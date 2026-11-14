@@ -19,7 +19,8 @@
       "$pages/*": ["./src/pages/*"],
       "$codecs": ["../lib/ts/codecSupport.ts"],
       "$devices": ["../lib/ts/device.ts"],
-      "$quality": ["../lib/ts/quality.ts"]
+      "$quality": ["../lib/ts/quality.ts"],
+      "$segments": ["../lib/ts/segments.ts"]
     }
   },
   "include": ["src", "vite.config.ts"]

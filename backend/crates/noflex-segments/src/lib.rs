@@ -11,13 +11,24 @@ pub mod detect;
 
 use noflex_core::Segment;
 
-/// What an edition shows: for each kind, the segment from the most trusted
-/// source that found one ([`noflex_core::SegmentSource`]'s order), in
-/// order of start.
+/// What an edition shows: for each kind, every segment from the most trusted
+/// source that found one ([`noflex_core::SegmentSource`]'s order), in order
+/// of start.
 pub fn shown(found: impl IntoIterator<Item = Segment>) -> Vec<Segment> {
     let mut found: Vec<Segment> = found.into_iter().collect();
-    found.sort_by_key(|s| (s.kind, s.source));
-    found.dedup_by_key(|s| s.kind);
+    let trusted = |kind| {
+        found
+            .iter()
+            .filter(|s| s.kind == kind)
+            .map(|s| s.source)
+            .min()
+    };
+    let best: Vec<_> = found
+        .iter()
+        .map(|s| trusted(s.kind) == Some(s.source))
+        .collect();
+    let mut best = best.into_iter();
+    found.retain(|_| best.next().unwrap_or(false));
     found.sort_by_key(|s| (s.start_ms, s.kind));
     found
 }
@@ -41,12 +52,15 @@ mod tests {
             segment(SegmentKind::Intro, SegmentSource::Audio, 61_000),
             segment(SegmentKind::Credits, SegmentSource::Audio, 1_260_000),
             segment(SegmentKind::Intro, SegmentSource::Manual, 60_000),
+            segment(SegmentKind::Credits, SegmentSource::Audio, 1_200_000),
             segment(SegmentKind::Intro, SegmentSource::Chapter, 62_000),
         ]);
+        // Credits split by a mid-credits scene show as both their parts.
         assert_eq!(
             shown,
             [
                 segment(SegmentKind::Intro, SegmentSource::Manual, 60_000),
+                segment(SegmentKind::Credits, SegmentSource::Audio, 1_200_000),
                 segment(SegmentKind::Credits, SegmentSource::Audio, 1_260_000),
             ]
         );

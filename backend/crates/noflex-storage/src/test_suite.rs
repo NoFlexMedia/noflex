@@ -9103,6 +9103,31 @@ async fn segments_replace_only_their_source<S: Storage + ?Sized>(store: &S) {
         ]
     );
 
+    // Credits a mid-credits scene splits are two segments of one kind.
+    let after_scene = segment(
+        SegmentKind::Credits,
+        SegmentSource::Audio,
+        1_380_000,
+        1_400_000,
+    );
+    let before_scene = segment(
+        SegmentKind::Credits,
+        SegmentSource::Audio,
+        1_300_000,
+        1_350_000,
+    );
+    store
+        .replace_edition_segments(
+            edition.id,
+            SegmentSource::Audio,
+            &[after_scene, before_scene],
+        )
+        .await
+        .expect("split credits");
+    assert_eq!(
+        store.edition_segments(edition.id).await.expect("segments"),
+        [manual_credits, before_scene, after_scene]
+    );
     store
         .replace_edition_segments(edition.id, SegmentSource::Audio, &[])
         .await
@@ -9116,7 +9141,12 @@ async fn segments_replace_only_their_source<S: Storage + ?Sized>(store: &S) {
         vec![audio_intro],
         vec![
             manual_credits,
-            segment(SegmentKind::Credits, SegmentSource::Manual, 0, 10),
+            segment(
+                SegmentKind::Credits,
+                SegmentSource::Manual,
+                1_380_000,
+                1_390_000,
+            ),
         ],
         vec![segment(SegmentKind::Intro, SegmentSource::Manual, 10, 10)],
     ] {

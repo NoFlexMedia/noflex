@@ -72,9 +72,12 @@ pub(crate) fn validate(source: SegmentSource, segments: &[Segment]) -> StorageRe
                 segment.start_ms, segment.end_ms
             )));
         }
-        if segments[..i].iter().any(|s| s.kind == segment.kind) {
+        let overlaps = |s: &&Segment| {
+            s.kind == segment.kind && s.start_ms < segment.end_ms && segment.start_ms < s.end_ms
+        };
+        if segments[..i].iter().any(|s| overlaps(&s)) {
             return Err(StorageError::InvalidInput(format!(
-                "two {} segments from one source",
+                "two {} segments from one source overlap",
                 segment.kind.as_str()
             )));
         }

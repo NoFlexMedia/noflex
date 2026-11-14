@@ -672,16 +672,18 @@ CREATE TABLE IF NOT EXISTS trickplay_sheets (
     PRIMARY KEY (edition_id, sheet_index)
 );
 
--- An edition's recap, intro, credits and preview, one row per kind and per
--- source that found it; readers show each kind's most trusted source. What
--- chapter titles name is read from `chapters_json`, never stored here.
+-- An edition's recaps, intros, credits and previews, by the source that found
+-- them; readers show each kind from its most trusted source. A source's
+-- segments of one kind never overlap, as credits split by a mid-credits scene
+-- are two. What chapter titles name is read from `chapters_json`, never stored
+-- here.
 CREATE TABLE IF NOT EXISTS edition_segments (
     edition_id  BLOB NOT NULL REFERENCES editions(id) ON DELETE CASCADE,
     kind        TEXT NOT NULL,
     source      TEXT NOT NULL,
     start_ms    INTEGER NOT NULL,
     end_ms      INTEGER NOT NULL,
-    PRIMARY KEY (edition_id, kind, source)
+    PRIMARY KEY (edition_id, kind, source, start_ms)
 );
 
 -- Chromaprints of the start and end of a media file's audio, kept so an

@@ -195,7 +195,7 @@ pub trait Storage: Send + Sync + 'static {
     ///
     /// # Errors
     /// [`StorageError::InvalidInput`] if a segment isn't from `source`, two
-    /// share a kind, or one ends at or before its start.
+    /// of one kind overlap, or one ends at or before its start.
     async fn replace_edition_segments(
         &self,
         edition: EditionId,

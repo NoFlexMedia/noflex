@@ -41,8 +41,9 @@
   `);
 
   let kinds = $derived(PICKABLE[work.kind] ?? ["PRIMARY"]);
-  let kind = $state("");
-  $effect(() => { if (!kinds.includes(kind)) kind = kinds[0]; });
+  let chosen = $state("");
+  // Derived rather than set by an effect, which runs after the first render reads it.
+  let kind = $derived(kinds.includes(chosen) ? chosen : kinds[0]);
   let items = $derived(kinds.map((value) => ({ value, label: LABEL[value] })));
 
   /** `null` until asked, then the answer for `kind`, or `"failed"`. */
@@ -65,7 +66,7 @@
   }
 
   function switchKind(next) {
-    kind = next;
+    chosen = next;
     picked = "";
     if (result || loading) load();
   }

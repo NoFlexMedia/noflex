@@ -2,14 +2,20 @@
 
 Finds an edition's recap, intro and credits. Pure: callers decode media with ffmpeg and store what comes back.
 
+- `audio` — `AudioPrint`, Chromaprint's algorithm 2 over a window of 11.025 kHz mono, and the runs two windows share.
 - `align` — the runs two dense fingerprints share: exact-frame votes propose diagonals, X-drop over per-frame bit errors finds runs with unblurred edges, `chain` joins runs a re-timed stretch splits.
-- `landmarks` — the same for sparse landmark fingerprints (Panako, Wang), scored in one-second bins.
 - `consensus` — the stretch most neighbouring episodes share, with median edges, so a recap (shared with one episode) loses to the intro (shared with all).
-- `audio` — the fingerprint algorithms under evaluation.
+- `detect` — intros from head windows, credits from tail windows, in milliseconds into the file.
+
+## Measured
+
+`cargo run --release -p noflex-segments --example evaluate -- [--credits] labels.tsv` decodes the head (or tail) of each listed episode, detects each one's segment from all the others through `detect`, and scores the edges against labels: `path<TAB>start<TAB>end` in seconds into the file (`-12.5` counts back from the end, `end` is the end), or `path<TAB>-` for none.
+
+Person of Interest season 1 through `detect`, 2026-11-14: intros 0 missed, 0 false, start exact, end 0.27–0.83 s early (Chromaprint frames are 124 ms; a decode starting a few samples differently moves an edge a frame or two). Credits 1 missed (the pilot's music is its own), start 0.6–1.8 s late.
 
 ## Choosing an audio fingerprint
 
-`cargo run --release -p noflex-segments --example evaluate -- [--tail] labels.tsv` decodes a 12-minute window of each episode (the head, or the tail with `--tail`), runs every hash through the same consensus, and scores the agreed edges against hand labels (`path<TAB>start<TAB>end` in seconds into the window, or `path<TAB>-`).
+Measured at `bf5878c`, where `evaluate` ran every hash through the same consensus; the landmark hashes left with `audiofp` after it.
 
 ### Person of Interest, season 1 (2026-11-14)
 

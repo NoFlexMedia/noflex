@@ -221,31 +221,7 @@ fn runs_on_diagonal(a: &[u32], b: &[u32], diagonal: i64, config: &AlignConfig) -
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A deterministic stand-in for a fingerprint of unrelated audio.
-    fn noise(seed: u64, len: usize) -> Vec<u32> {
-        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-        (0..len)
-            .map(|_| {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                state as u32
-            })
-            .collect()
-    }
-
-    /// Flips `bits` pseudo-random bits per frame, as a second encode would.
-    fn degrade(frames: &[u32], bits: u32, seed: u64) -> Vec<u32> {
-        let masks = noise(seed, frames.len() * bits as usize);
-        frames
-            .iter()
-            .enumerate()
-            .map(|(i, &f)| {
-                (0..bits as usize).fold(f, |f, k| f ^ (1 << (masks[i * bits as usize + k] % 32)))
-            })
-            .collect()
-    }
+    use crate::testing::{degrade, noise};
 
     const CONFIG: AlignConfig = AlignConfig {
         max_errors: 10,
@@ -259,7 +235,7 @@ mod tests {
     fn finds_a_shared_stretch_at_different_offsets() {
         let intro = noise(1, 3_000);
         let a = [noise(2, 1_000), intro.clone(), noise(3, 4_000)].concat();
-        let b = [noise(4, 2_500), degrade(&intro, 4, 9), noise(5, 4_000)].concat();
+        let b = [noise(4, 2_500), degrade(&intro, 9), noise(5, 4_000)].concat();
         let runs = shared_runs(&a, &b, &CONFIG);
         assert_eq!(runs.len(), 1, "{runs:?}");
         let run = runs[0];

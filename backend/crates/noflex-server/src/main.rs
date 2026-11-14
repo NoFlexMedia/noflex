@@ -391,11 +391,12 @@ async fn run(
         image_cache_dir.clone(),
     ));
     let _trickplay_worker = trickplay_worker.spawn(&event_bus);
+    let segment_wake = Arc::new(tokio::sync::Notify::new());
     let _segment_worker = Arc::new(noflex_server::segments::SegmentWorker::new(
         storage.clone(),
         ffmpeg_path.clone(),
     ))
-    .spawn(&event_bus);
+    .spawn(&event_bus, segment_wake.clone());
     let _episode_thumb_worker = Arc::new(noflex_server::episode_thumbs::EpisodeThumbWorker::new(
         storage.clone(),
         ffmpeg_path.clone(),
@@ -563,6 +564,7 @@ async fn run(
             max_version_gb: cfg.transcoder.optimize.max_version_gb,
         }),
         smart_transcode_wake: Some(smart_transcode_wake.clone()),
+        segment_detection: Some(noflex_graphql::SegmentDetection(segment_wake)),
         erasure: Some(erasure.clone()),
     });
     let download_output_dir = cfg.download_dir();

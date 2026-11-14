@@ -22,7 +22,7 @@ use noflex_storage::{
 };
 use time::OffsetDateTime;
 use tokio::{
-    sync::{broadcast::error::RecvError, mpsc},
+    sync::{Notify, broadcast::error::RecvError, mpsc},
     task::JoinHandle,
     time::{Duration, Instant, interval_at},
 };
@@ -78,10 +78,11 @@ impl SegmentWorker {
         }
     }
 
-    /// Sweeps now, after every scan, and hourly.
-    pub fn spawn(self: Arc<Self>, events: &DomainEventBus) -> JoinHandle<()> {
+    /// Sweeps now, after every scan, whenever `wake` is notified, and hourly.
+    pub fn spawn(self: Arc<Self>, events: &DomainEventBus, wake: Arc<Notify>) -> JoinHandle<()> {
         let (tx, rx) = mpsc::channel(1);
         tokio::spawn(forward_scans(events.clone(), tx.clone()));
+        tokio::spawn(forward_wakes(wake, tx.clone()));
         tokio::spawn(self.run(rx, tx))
     }
 
@@ -347,6 +348,16 @@ fn detect_episodes(episodes: &[EpisodeAudioPrints]) -> Vec<(EditionId, Vec<Segme
             (episode.edition_id, segments)
         })
         .collect()
+}
+
+async fn forward_wakes(wake: Arc<Notify>, tx: mpsc::Sender<()>) {
+    loop {
+        wake.notified().await;
+        if tx.is_closed() {
+            break;
+        }
+        let _ = tx.try_send(());
+    }
 }
 
 async fn forward_scans(bus: DomainEventBus, tx: mpsc::Sender<()>) {

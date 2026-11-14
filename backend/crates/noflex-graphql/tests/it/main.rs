@@ -36,6 +36,7 @@ mod request_budget;
 mod scan_jobs;
 mod schema_snapshot;
 mod search;
+mod segments;
 mod sessions;
 mod setup_wizard;
 mod smart_marks;

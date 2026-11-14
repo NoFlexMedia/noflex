@@ -2235,6 +2235,20 @@ type Mutation {
 	removed, or null when there was nothing to remove.
 	"""
 	deleteDownloadedSubtitle(id: ID!): DownloadedSubtitle
+	"""
+	Replace what an administrator has marked on `editionId`. Each kind
+	marked shows instead of whatever was found for it; an empty list
+	hands every kind back to detection. Segments of one kind mustn't
+	overlap, nor run past the runtime. Admin only.
+	"""
+	setEditionSegments(editionId: ID!, segments: [SegmentInput!]!): Edition!
+	"""
+	Detect `editionId`'s segments again: its audio is printed afresh and
+	its series compared again, in the background. What it shows stays
+	until then, and an administrator's own segments outrank whatever is
+	found. Admin only.
+	"""
+	detectEditionSegments(editionId: ID!): Edition!
 }
 
 type NetworkInterface {
@@ -3840,6 +3854,18 @@ first part.
 type Segment {
 	kind: SegmentKind!
 	source: SegmentSource!
+	startMs: Int!
+	"""
+	Exclusive; at most the edition's runtime.
+	"""
+	endMs: Int!
+}
+
+"""
+A segment an administrator marks by hand.
+"""
+input SegmentInput {
+	kind: SegmentKind!
 	startMs: Int!
 	"""
 	Exclusive; at most the edition's runtime.

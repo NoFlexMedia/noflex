@@ -97,8 +97,10 @@
   // source time, i.e. `offset + video.currentTime`.
   let transcoding = $derived(playback.route === "TRANSCODE");
   let offset = $derived(transcoding ? (playback.startPositionMs ?? 0) / 1000 : 0);
-  let inIntro = $derived(edition?.introEndMs != null && current * 1000 >= (edition.introStartMs ?? 0) && current * 1000 < edition.introEndMs - 1500);
-  let inCredits = $derived(edition?.creditsStartMs != null && duration > 0 && current * 1000 >= edition.creditsStartMs);
+  let intro = $derived(edition?.segments?.find((s) => s.kind === "INTRO"));
+  let credits = $derived(edition?.segments?.find((s) => s.kind === "CREDITS"));
+  let inIntro = $derived(intro != null && current * 1000 >= intro.startMs && current * 1000 < intro.endMs - 1500);
+  let inCredits = $derived(credits != null && duration > 0 && current * 1000 >= credits.startMs);
   // Live sessions started elsewhere may only carry the job id, which is
   // the session id on the transcode route.
   let sessionId = $derived(playback.sessionId ?? playback.jobId);
@@ -512,7 +514,7 @@
       f: toggleFullscreen,
       p: togglePip,
       n: () => next && playNext(),
-      s: () => inIntro && seekTo(edition.introEndMs / 1000),
+      s: () => inIntro && seekTo(intro.endMs / 1000),
       i: () => (infoOpen = !infoOpen),
       c: () => { if (stops.length) stripOpen = !stripOpen; },
       Escape: () => { if (!document.fullscreenElement) close(); },
@@ -776,7 +778,7 @@
   {/if}
 
   {#if inIntro && !isGuest}
-    <button class="pill skip-intro" onclick={() => seekTo(edition.introEndMs / 1000)}><SkipForward size={16} />Skip intro</button>
+    <button class="pill skip-intro" onclick={() => seekTo(intro.endMs / 1000)}><SkipForward size={16} />Skip intro</button>
   {/if}
 
   {#if countdown != null && next}
@@ -812,7 +814,7 @@
           <span class="buffer" style:width="{duration ? (buffered / duration) * 100 : 0}%"></span>
           <span class="played" style:width="{duration ? (current / duration) * 100 : 0}%"></span>
           {#each chapters as chapter}{#if duration && chapter.positionMs > 0}<span class="tick" style:left="{(chapter.positionMs / 1000 / duration) * 100}%"></span>{/if}{/each}
-          {#if edition?.introEndMs != null && duration}<span class="intro-zone" style:left="{((edition.introStartMs ?? 0) / 1000 / duration) * 100}%" style:width="{((edition.introEndMs - (edition.introStartMs ?? 0)) / 1000 / duration) * 100}%"></span>{/if}
+          {#if intro && duration}<span class="intro-zone" style:left="{(intro.startMs / 1000 / duration) * 100}%" style:width="{((intro.endMs - intro.startMs) / 1000 / duration) * 100}%"></span>{/if}
           <span class="knob" style:left="{duration ? (current / duration) * 100 : 0}%"></span>
         </div>
         {#if hover}

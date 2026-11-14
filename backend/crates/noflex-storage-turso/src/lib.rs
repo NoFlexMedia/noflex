@@ -10,19 +10,20 @@ use async_trait::async_trait;
 use noflex_core::{
     ApiKeyId, ChannelId, CollectionId, DeviceCodeId, EditionId, EmbeddingTarget, EpgProgramId,
     ExportJobId, ExternalIdKind, ImageKind, LibraryId, LiveTvSourceId, MediaFileId, PlayTarget,
-    PlaylistId, RecordingId, RecordingScheduleId, SessionId, TagId, TagTarget, UserId, WatchRoomId,
-    WorkId, WorkKind,
+    PlaylistId, RecordingId, RecordingScheduleId, Segment, SegmentSource, SessionId, TagId,
+    TagTarget, UserId, WatchRoomId, WorkId, WorkKind,
 };
 use noflex_storage::{
     domain::{
-        AccountPurge, ActivityKind, ApiKey, Collection, DeviceCode, Edition, EpgProgram, ExportJob,
-        ExportJobStatus, ExternalIdentity, Image, ImageSource, ImageTarget, Library, LiveTvChannel,
-        LiveTvSource, MediaFile, MediaRemoval, Playlist, PluginCollectionSync, PluginDataRemoval,
-        PluginOverrideRow, PluginSettingWrite, PluginTaskPayload, PluginTaskState, Recording,
-        RecordingSchedule, RecordingStatus, RefreshTokenLookup, ScanEvent, ServerReset, Session,
-        SourceTag, Tag, TagAssignment, TagSummary, TrickplayAsset, User, UserData,
-        UserPluginSecret, UserPreference, UserRestrictions, UserStateEntry, UserStateImport,
-        WatchRoom, WatchRoomMember, WatchRoomState, Work,
+        AccountPurge, ActivityKind, ApiKey, AudioPrints, Collection, DeviceCode, Edition,
+        EpgProgram, EpisodeAudioPrints, ExportJob, ExportJobStatus, ExternalIdentity, Image,
+        ImageSource, ImageTarget, Library, LiveTvChannel, LiveTvSource, MediaFile, MediaRemoval,
+        Playlist, PluginCollectionSync, PluginDataRemoval, PluginOverrideRow, PluginSettingWrite,
+        PluginTaskPayload, PluginTaskState, Recording, RecordingSchedule, RecordingStatus,
+        RefreshTokenLookup, ScanEvent, ServerReset, Session, SourceTag, Tag, TagAssignment,
+        TagSummary, TrickplayAsset, User, UserData, UserPluginSecret, UserPreference,
+        UserRestrictions, UserStateEntry, UserStateImport, WatchRoom, WatchRoomMember,
+        WatchRoomState, Work,
     },
     error::{StorageError, StorageResult},
     query::{
@@ -378,6 +379,49 @@ impl Storage for TursoStore {
     ) -> StorageResult<Page<Edition>> {
         let (_schema, conn) = self.reader().await?;
         repo::trickplay::missing(&conn, limit, cursor.as_ref()).await
+    }
+
+    // ---- Segments -------------------------------------------------------
+    async fn edition_segments(&self, edition: EditionId) -> StorageResult<Vec<Segment>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::segments::for_edition(&conn, edition).await
+    }
+    async fn replace_edition_segments(
+        &self,
+        edition: EditionId,
+        source: SegmentSource,
+        segments: &[Segment],
+    ) -> StorageResult<()> {
+        repo::segments::validate(source, segments)?;
+        transact!(self, Lane::Concurrent, |conn| repo::segments::replace(
+            conn, edition, source, segments
+        ))
+    }
+    async fn upsert_audio_prints(&self, prints: &AudioPrints) -> StorageResult<()> {
+        transact!(
+            self,
+            Lane::Concurrent,
+            |conn| repo::segments::upsert_prints(conn, prints)
+        )
+    }
+    async fn delete_audio_prints(&self, edition: EditionId) -> StorageResult<()> {
+        transact!(
+            self,
+            Lane::Concurrent,
+            |conn| repo::segments::delete_prints(conn, edition)
+        )
+    }
+    async fn editions_missing_audio_prints(
+        &self,
+        limit: u32,
+        cursor: Option<PageCursor>,
+    ) -> StorageResult<Page<Edition>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::segments::missing_prints(&conn, limit, cursor.as_ref()).await
+    }
+    async fn series_audio_prints(&self, series: WorkId) -> StorageResult<Vec<EpisodeAudioPrints>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::segments::for_series(&conn, series).await
     }
 
     // ---- Tags -----------------------------------------------------------

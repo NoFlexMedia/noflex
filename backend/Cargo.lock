@@ -2826,6 +2826,7 @@ name = "noflex-segments"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "noflex-core",
  "rusty-chromaprint",
 ]
 
@@ -2883,6 +2884,7 @@ dependencies = [
  "bytes",
  "futures",
  "noflex-core",
+ "noflex-segments",
  "serde",
  "serde_json",
  "thiserror 2.0.18",

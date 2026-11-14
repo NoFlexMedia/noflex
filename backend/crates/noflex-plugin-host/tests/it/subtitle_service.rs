@@ -123,9 +123,6 @@ async fn harness(episode_title: &str) -> Option<Harness> {
         work_id: episode.id,
         name: "Default".into(),
         runtime_ms: None,
-        intro_start_ms: None,
-        intro_end_ms: None,
-        credits_start_ms: None,
         chapters: vec![],
     };
     storage.upsert_edition(&edition).await.expect("edition");

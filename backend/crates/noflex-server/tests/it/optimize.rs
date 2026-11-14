@@ -165,9 +165,6 @@ async fn fixture(source: &Path, dir: std::path::PathBuf) -> Fixture {
         work_id: work.id,
         name: "Default".to_string(),
         runtime_ms: Some(10_000),
-        intro_start_ms: None,
-        intro_end_ms: None,
-        credits_start_ms: None,
         chapters: vec![],
     };
     store.upsert_edition(&edition).await.expect("edition");
@@ -532,9 +529,6 @@ async fn another_title(fixture: &Fixture) -> MediaFile {
         work_id: work.id,
         name: "Default".to_string(),
         runtime_ms: Some(10_000),
-        intro_start_ms: None,
-        intro_end_ms: None,
-        credits_start_ms: None,
         chapters: vec![],
     };
     fixture

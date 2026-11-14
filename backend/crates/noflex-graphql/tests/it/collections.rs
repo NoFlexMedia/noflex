@@ -140,9 +140,6 @@ fn seed_edition(work: WorkId, name: &str) -> Edition {
         work_id: work,
         name: name.to_string(),
         runtime_ms: None,
-        intro_start_ms: None,
-        intro_end_ms: None,
-        credits_start_ms: None,
         chapters: vec![],
     }
 }

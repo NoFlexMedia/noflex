@@ -76,14 +76,47 @@ pub struct Edition {
     pub work_id: WorkId,
     pub name: String,
     pub runtime_ms: Option<i64>,
-    pub intro_start_ms: Option<i64>,
-    pub intro_end_ms: Option<i64>,
-    pub credits_start_ms: Option<i64>,
     pub chapters: Vec<Chapter>,
+}
+
+impl Edition {
+    /// The segments this edition shows: for each kind, the one from the
+    /// most trusted source among what's stored for it and what its chapter
+    /// titles name.
+    ///
+    /// # Errors
+    /// Whatever reading the stored segments fails with.
+    pub async fn segments_shown<S: crate::Storage + ?Sized>(
+        &self,
+        storage: &S,
+    ) -> crate::error::StorageResult<Vec<noflex_core::Segment>> {
+        let stored = storage.edition_segments(self.id).await?;
+        let named = noflex_segments::chapters::from_chapters(
+            self.chapters
+                .iter()
+                .map(|c| (c.position_ms, c.title.as_deref())),
+            self.runtime_ms,
+        );
+        Ok(noflex_segments::shown(stored.into_iter().chain(named)))
+    }
 }
 
 #[async_graphql::ComplexObject]
 impl Edition {
+    /// The recap, intro, credits and preview, where found, in order. Clients
+    /// offer to skip each.
+    async fn segments(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Vec<noflex_core::Segment>> {
+        let storage = ctx
+            .data::<std::sync::Arc<dyn crate::Storage>>()
+            .map_err(|_| async_graphql::Error::new("storage not configured"))?;
+        self.segments_shown(storage.as_ref())
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))
+    }
+
     async fn trickplay(
         &self,
         ctx: &async_graphql::Context<'_>,
@@ -230,6 +263,36 @@ impl TrickplayChapterCue {
     }
 }
 
+/// Chromaprints of the start and end of a media file's audio
+/// (`noflex_segments::audio::AudioPrint` bytes). Both are empty for a file
+/// with no audio, so it isn't printed again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioPrints {
+    pub media_file_id: MediaFileId,
+    /// The media version printed, from
+    /// [`crate::canonical::media_source_fingerprint`]. A file whose path, size
+    /// or mtime changes is printed again.
+    pub source_fingerprint: String,
+    /// From the file's start.
+    pub head: Vec<u8>,
+    /// Ending at the file's end.
+    pub tail: Vec<u8>,
+    /// Where `tail` starts.
+    pub tail_start_ms: i64,
+    pub runtime_ms: i64,
+    pub printed_at: OffsetDateTime,
+}
+
+/// An episode's current [`AudioPrints`], placed in its series.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EpisodeAudioPrints {
+    pub edition_id: EditionId,
+    /// Season number; `0` for specials.
+    pub season: i32,
+    pub episode: i32,
+    pub prints: AudioPrints,
+}
+
 /// Durable sprite manifest for one edition. Paths are server-internal;
 /// clients receive the authenticated serving URLs instead.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, SimpleObject)]
@@ -247,7 +310,7 @@ pub struct TrickplayAsset {
     /// Identity of the source media file: `"{path}\n{size_bytes}\n{mtime}"`
     /// with `mtime` rendered as UTC RFC 3339 with exactly nine fractional
     /// digits and a `Z` suffix. Producers must build it with
-    /// `noflex_storage::canonical::trickplay_source_fingerprint`; backends
+    /// `noflex_storage::canonical::media_source_fingerprint`; backends
     /// may recompute it from stored media columns to detect staleness.
     pub source_fingerprint: String,
     pub generated_at: OffsetDateTime,

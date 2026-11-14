@@ -7,26 +7,27 @@ use noflex_core::{
     ApiKeyId, ChannelId, CollectionId, DeviceCodeId, DeviceId, DownloadedSubtitleId, EditionId,
     EmbeddingTarget, EpgProgramId, ExportJobId, ExternalIdKind, ImageKind, InviteId, LibraryId,
     LinkedServerId, LiveTvSourceId, MediaFileId, OptimizedVersionId, PlaySessionId, PlayTarget,
-    PlaylistId, RecordingId, RecordingScheduleId, SessionId, TagId, TagTarget, UserId, WatchRoomId,
-    WorkId, WorkKind,
+    PlaylistId, RecordingId, RecordingScheduleId, Segment, SegmentSource, SessionId, TagId,
+    TagTarget, UserId, WatchRoomId, WorkId, WorkKind,
 };
 use time::OffsetDateTime;
 use tokio::io::AsyncWrite;
 
 use crate::{
     domain::{
-        AccountPurge, ActivityEntry, ActivityKind, ApiKey, Collection, ContentCategoryCount,
-        Device, DeviceCode, DownloadedSubtitle, Edition, EmbeddingEndpoint, EmbeddingModel,
-        EpgProgram, ExportFormat, ExportJob, ExportJobStatus, ExternalIdentity, HistoryPage, Image,
-        ImageSource, ImageTarget, Invite, Library, LinkedServer, LiveTvChannel, LiveTvSource,
-        MediaFile, OptimizedVersion, OptimizedVersionStats, OptimizedVersionStatus, PlaySession,
-        Playlist, PluginCollectionSync, PluginDataRemoval, PluginOverrideRow, PluginSettingWrite,
-        PluginTaskPayload, PluginTaskState, Recording, RecordingSchedule, RecordingStatus,
-        RefreshTokenLookup, ScanEvent, ServerReset, Session, SmartTranscodeMark,
-        SmartTranscodeOutcome, SmartTranscodingSettings, SourceTag, Tag, TagAssignment, TagSummary,
-        TrickplayAsset, User, UserData, UserPluginSecret, UserPreference, UserRestrictions,
-        UserStateEntry, UserStateImport, WatchRoom, WatchRoomMember, WatchRoomState, WatchedWork,
-        Work, WorkFeatures,
+        AccountPurge, ActivityEntry, ActivityKind, ApiKey, AudioPrints, Collection,
+        ContentCategoryCount, Device, DeviceCode, DownloadedSubtitle, Edition, EmbeddingEndpoint,
+        EmbeddingModel, EpgProgram, EpisodeAudioPrints, ExportFormat, ExportJob, ExportJobStatus,
+        ExternalIdentity, HistoryPage, Image, ImageSource, ImageTarget, Invite, Library,
+        LinkedServer, LiveTvChannel, LiveTvSource, MediaFile, OptimizedVersion,
+        OptimizedVersionStats, OptimizedVersionStatus, PlaySession, Playlist, PluginCollectionSync,
+        PluginDataRemoval, PluginOverrideRow, PluginSettingWrite, PluginTaskPayload,
+        PluginTaskState, Recording, RecordingSchedule, RecordingStatus, RefreshTokenLookup,
+        ScanEvent, ServerReset, Session, SmartTranscodeMark, SmartTranscodeOutcome,
+        SmartTranscodingSettings, SourceTag, Tag, TagAssignment, TagSummary, TrickplayAsset, User,
+        UserData, UserPluginSecret, UserPreference, UserRestrictions, UserStateEntry,
+        UserStateImport, WatchRoom, WatchRoomMember, WatchRoomState, WatchedWork, Work,
+        WorkFeatures,
     },
     error::StorageResult,
     query::{
@@ -183,6 +184,40 @@ pub trait Storage: Send + Sync + 'static {
         limit: u32,
         cursor: Option<PageCursor>,
     ) -> StorageResult<Page<Edition>>;
+
+    // ---- Segments -------------------------------------------------------
+    /// Every stored segment of `edition`, from each source that found one,
+    /// in order of start. What its chapter titles name isn't stored; see
+    /// [`Edition::segments_shown`].
+    async fn edition_segments(&self, edition: EditionId) -> StorageResult<Vec<Segment>>;
+    /// Replaces `source`'s segments of `edition` with `segments`, leaving
+    /// other sources' alone. Empty clears them.
+    ///
+    /// # Errors
+    /// [`StorageError::InvalidInput`] if a segment isn't from `source`, two
+    /// share a kind, or one ends at or before its start.
+    async fn replace_edition_segments(
+        &self,
+        edition: EditionId,
+        source: SegmentSource,
+        segments: &[Segment],
+    ) -> StorageResult<()>;
+    async fn upsert_audio_prints(&self, prints: &AudioPrints) -> StorageResult<()>;
+    /// Forgets the audio prints of `edition`'s media files, so they're made
+    /// again.
+    async fn delete_audio_prints(&self, edition: EditionId) -> StorageResult<()>;
+    /// Episode editions whose first part has no current [`AudioPrints`],
+    /// keyset-paginated by edition id. A print made from another version of
+    /// the file (path, size or mtime) isn't current.
+    async fn editions_missing_audio_prints(
+        &self,
+        limit: u32,
+        cursor: Option<PageCursor>,
+    ) -> StorageResult<Page<Edition>>;
+    /// Each episode of `series` whose edition's first part has current
+    /// [`AudioPrints`], in viewing order (season, then episode, specials
+    /// first). An episode with several editions appears once per edition.
+    async fn series_audio_prints(&self, series: WorkId) -> StorageResult<Vec<EpisodeAudioPrints>>;
 
     // ---- Tags -----------------------------------------------------------
     async fn upsert_tag(&self, tag: &Tag) -> StorageResult<TagId>;

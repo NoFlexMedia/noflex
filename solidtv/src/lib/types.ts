@@ -37,11 +37,16 @@ export interface Edition {
   workId: string;
   name?: string | null;
   runtimeMs?: number | null;
-  introStartMs?: number | null;
-  introEndMs?: number | null;
-  creditsStartMs?: number | null;
+  segments?: Segment[] | null;
   chapters?: { positionMs: number; title?: string | null }[] | null;
   trickplay?: Trickplay | null;
+}
+export type SegmentKind = "RECAP" | "INTRO" | "CREDITS" | "PREVIEW";
+export interface Segment {
+  kind: SegmentKind;
+  source: "MANUAL" | "CHAPTER" | "AUDIO" | "VIDEO";
+  startMs: number;
+  endMs: number;
 }
 export interface Trickplay {
   chapterCues?: { positionMs: number; title?: string | null }[] | null;

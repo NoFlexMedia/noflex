@@ -90,9 +90,6 @@ async fn fixture() -> Fixture {
         work_id: work.id,
         name: "Director's Cut".into(),
         runtime_ms: Some(7_140_000),
-        intro_start_ms: None,
-        intro_end_ms: None,
-        credits_start_ms: None,
         chapters: vec![],
     };
     storage.upsert_edition(&edition).await.expect("edition");

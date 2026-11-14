@@ -97,9 +97,6 @@ CREATE TABLE IF NOT EXISTS editions (
     work_id                    BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
     name                       TEXT NOT NULL,
     runtime_ms                 INTEGER,
-    intro_start_ms             INTEGER,
-    intro_end_ms               INTEGER,
-    credits_start_ms           INTEGER,
     chapters_json              TEXT NOT NULL DEFAULT '[]'
 );
 
@@ -673,6 +670,33 @@ CREATE TABLE IF NOT EXISTS trickplay_sheets (
     path        TEXT NOT NULL,
     tile_count  INTEGER NOT NULL,
     PRIMARY KEY (edition_id, sheet_index)
+);
+
+-- An edition's recap, intro, credits and preview, one row per kind and per
+-- source that found it; readers show each kind's most trusted source. What
+-- chapter titles name is read from `chapters_json`, never stored here.
+CREATE TABLE IF NOT EXISTS edition_segments (
+    edition_id  BLOB NOT NULL REFERENCES editions(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL,
+    source      TEXT NOT NULL,
+    start_ms    INTEGER NOT NULL,
+    end_ms      INTEGER NOT NULL,
+    PRIMARY KEY (edition_id, kind, source)
+);
+
+-- Chromaprints of the start and end of a media file's audio, kept so an
+-- episode arriving later is matched against its neighbours without decoding
+-- them again. Empty prints mean the file has no audio to print.
+-- `source_fingerprint` is the media version they were made from, as for
+-- trickplay.
+CREATE TABLE IF NOT EXISTS audio_prints (
+    media_file_id       BLOB PRIMARY KEY REFERENCES media_files(id) ON DELETE CASCADE,
+    source_fingerprint  TEXT NOT NULL,
+    head                BLOB NOT NULL,
+    tail                BLOB NOT NULL,
+    tail_start_ms       INTEGER NOT NULL,
+    runtime_ms          INTEGER NOT NULL,
+    printed_at          TEXT NOT NULL
 );
 
 -- Synchronised playback rooms. `sequence` increments on every control

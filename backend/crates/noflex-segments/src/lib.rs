@@ -5,8 +5,53 @@
 
 pub mod align;
 pub mod audio;
+pub mod chapters;
 pub mod consensus;
 pub mod detect;
+
+use noflex_core::Segment;
+
+/// What an edition shows: for each kind, the segment from the most trusted
+/// source that found one ([`noflex_core::SegmentSource`]'s order), in
+/// order of start.
+pub fn shown(found: impl IntoIterator<Item = Segment>) -> Vec<Segment> {
+    let mut found: Vec<Segment> = found.into_iter().collect();
+    found.sort_by_key(|s| (s.kind, s.source));
+    found.dedup_by_key(|s| s.kind);
+    found.sort_by_key(|s| (s.start_ms, s.kind));
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use noflex_core::{SegmentKind, SegmentSource};
+
+    use super::*;
+
+    #[test]
+    fn each_kind_shows_its_most_trusted_source() {
+        let segment = |kind, source, start_ms| Segment {
+            kind,
+            source,
+            start_ms,
+            end_ms: start_ms + 30_000,
+        };
+        let shown = shown([
+            segment(SegmentKind::Credits, SegmentSource::Video, 1_250_000),
+            segment(SegmentKind::Intro, SegmentSource::Audio, 61_000),
+            segment(SegmentKind::Credits, SegmentSource::Audio, 1_260_000),
+            segment(SegmentKind::Intro, SegmentSource::Manual, 60_000),
+            segment(SegmentKind::Intro, SegmentSource::Chapter, 62_000),
+        ]);
+        assert_eq!(
+            shown,
+            [
+                segment(SegmentKind::Intro, SegmentSource::Manual, 60_000),
+                segment(SegmentKind::Credits, SegmentSource::Audio, 1_260_000),
+            ]
+        );
+    }
+}
 
 #[cfg(test)]
 mod testing {

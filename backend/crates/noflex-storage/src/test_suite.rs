@@ -13,9 +13,9 @@ use time::OffsetDateTime;
 use crate::{
     RequestUser,
     domain::{
-        ActivityKind, Chapter, Collection, DeviceCode, Edition, ExternalIdentity, ImageSource,
-        Library, LibraryKind, MediaFile, Playlist, RefreshTokenLookup, Session, SubtitleTrack,
-        TrickplayAsset, TrickplayChapterCue, TrickplaySheet, User, UserPreference,
+        ActivityKind, AudioPrints, Chapter, Collection, DeviceCode, Edition, ExternalIdentity,
+        ImageSource, Library, LibraryKind, MediaFile, Playlist, RefreshTokenLookup, Session,
+        SubtitleTrack, TrickplayAsset, TrickplayChapterCue, TrickplaySheet, User, UserPreference,
         UserRestrictions, WatchRoom, WatchRoomMember, WatchRoomState, Work,
     },
     error::{StorageError, StorageResult},
@@ -162,6 +162,8 @@ where
     trickplay_round_trip_sweep_and_staleness(store).await;
     play_sessions_round_trip_filter_and_page(store).await;
     trickplay_cascades_with_edition(store).await;
+    segments_replace_only_their_source(store).await;
+    audio_prints_sweep_by_version_and_list_by_series(store).await;
     collection_crud_round_trip(store).await;
     collection_items_order_and_dedupe(store).await;
     visible_item_pagination(store).await;
@@ -842,9 +844,6 @@ async fn round_trip_work_edition_media<S: Storage + ?Sized>(store: &S) {
         work_id: work.id,
         name: "Final Cut".to_string(),
         runtime_ms: Some(7_140_000),
-        intro_start_ms: None,
-        intro_end_ms: None,
-        credits_start_ms: None,
         chapters: vec![],
     };
     store
@@ -1504,9 +1503,6 @@ fn make_edition(work_id: WorkId, name: &str) -> Edition {
         work_id,
         name: name.to_string(),
         runtime_ms: None,
-        intro_start_ms: None,
-        intro_end_ms: None,
-        credits_start_ms: None,
         chapters: vec![],
     }
 }
@@ -8881,9 +8877,6 @@ async fn get_edition_round_trip<S: Storage + ?Sized>(store: &S) {
     store.upsert_work(&work).await.expect("work");
     let edition = Edition {
         runtime_ms: Some(7_200_000),
-        intro_start_ms: Some(1_000),
-        intro_end_ms: Some(91_000),
-        credits_start_ms: Some(7_000_000),
         chapters: vec![
             Chapter {
                 position_ms: 1_000,
@@ -8907,14 +8900,6 @@ async fn get_edition_round_trip<S: Storage + ?Sized>(store: &S) {
     assert_eq!(fetched.work_id, work.id);
     assert_eq!(fetched.name, "Theatrical");
     assert_eq!(fetched.runtime_ms, Some(7_200_000));
-    assert_eq!(
-        (
-            fetched.intro_start_ms,
-            fetched.intro_end_ms,
-            fetched.credits_start_ms
-        ),
-        (Some(1_000), Some(91_000), Some(7_000_000))
-    );
     let chapters: Vec<_> = fetched
         .chapters
         .iter()
@@ -8958,7 +8943,7 @@ async fn trickplay_round_trip_sweep_and_staleness<S: Storage + ?Sized>(store: &S
         tile_rows: 10,
         interval_ms: 10_000,
         source_media_mtime: now,
-        source_fingerprint: crate::canonical::trickplay_source_fingerprint(
+        source_fingerprint: crate::canonical::media_source_fingerprint(
             "/media/trickplay.mkv",
             1024,
             now,
@@ -9047,6 +9032,245 @@ async fn trickplay_cascades_with_edition<S: Storage + ?Sized>(store: &S) {
             .is_none()
     );
     store.delete_work(work.id).await.ok();
+    store.delete_library(lib.id).await.ok();
+}
+
+async fn segments_replace_only_their_source<S: Storage + ?Sized>(store: &S) {
+    use noflex_core::{Segment, SegmentKind, SegmentSource};
+
+    let lib = test_library("Segments Lib");
+    store.upsert_library(&lib).await.expect("library");
+    let now = OffsetDateTime::now_utc();
+    let work = make_work(lib.id, "Segments", now);
+    store.upsert_work(&work).await.expect("work");
+    let edition = Edition {
+        runtime_ms: Some(1_400_000),
+        chapters: vec![
+            Chapter {
+                position_ms: 0,
+                title: Some("Opening".to_string()),
+            },
+            Chapter {
+                position_ms: 85_000,
+                title: Some("Episode".to_string()),
+            },
+        ],
+        ..make_edition(work.id, "Default")
+    };
+    store.upsert_edition(&edition).await.expect("edition");
+    let segment = |kind, source, start_ms, end_ms| Segment {
+        kind,
+        source,
+        start_ms,
+        end_ms,
+    };
+    let audio_intro = segment(SegmentKind::Intro, SegmentSource::Audio, 2_000, 51_000);
+    let audio_credits = segment(
+        SegmentKind::Credits,
+        SegmentSource::Audio,
+        1_300_000,
+        1_400_000,
+    );
+    let manual_credits = segment(
+        SegmentKind::Credits,
+        SegmentSource::Manual,
+        1_290_000,
+        1_400_000,
+    );
+
+    store
+        .replace_edition_segments(
+            edition.id,
+            SegmentSource::Audio,
+            &[audio_credits, audio_intro],
+        )
+        .await
+        .expect("audio");
+    store
+        .replace_edition_segments(edition.id, SegmentSource::Manual, &[manual_credits])
+        .await
+        .expect("manual");
+    assert_eq!(
+        store.edition_segments(edition.id).await.expect("segments"),
+        [audio_intro, manual_credits, audio_credits]
+    );
+    // Chapters outrank audio; an administrator outranks both.
+    assert_eq!(
+        edition.segments_shown(store).await.expect("shown"),
+        [
+            segment(SegmentKind::Intro, SegmentSource::Chapter, 0, 85_000),
+            manual_credits
+        ]
+    );
+
+    store
+        .replace_edition_segments(edition.id, SegmentSource::Audio, &[])
+        .await
+        .expect("clear audio");
+    assert_eq!(
+        store.edition_segments(edition.id).await.expect("segments"),
+        [manual_credits]
+    );
+
+    for invalid in [
+        vec![audio_intro],
+        vec![
+            manual_credits,
+            segment(SegmentKind::Credits, SegmentSource::Manual, 0, 10),
+        ],
+        vec![segment(SegmentKind::Intro, SegmentSource::Manual, 10, 10)],
+    ] {
+        assert!(matches!(
+            store
+                .replace_edition_segments(edition.id, SegmentSource::Manual, &invalid)
+                .await,
+            Err(StorageError::InvalidInput(_))
+        ));
+    }
+    assert_eq!(
+        store.edition_segments(edition.id).await.expect("segments"),
+        [manual_credits],
+        "a refused replacement changes nothing"
+    );
+
+    store.delete_edition(edition.id).await.expect("delete");
+    assert!(
+        store
+            .edition_segments(edition.id)
+            .await
+            .expect("segments")
+            .is_empty()
+    );
+    store.delete_work(work.id).await.ok();
+    store.delete_library(lib.id).await.ok();
+}
+
+/// Every page of [`Storage::editions_missing_audio_prints`], one at a time.
+async fn editions_missing_prints<S: Storage + ?Sized>(store: &S) -> Vec<EditionId> {
+    let mut ids = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = store
+            .editions_missing_audio_prints(1, cursor)
+            .await
+            .expect("missing");
+        ids.extend(page.items.iter().map(|e| e.id));
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    ids.sort_by_key(|id| id.into_uuid());
+    ids
+}
+
+async fn audio_prints_sweep_by_version_and_list_by_series<S: Storage + ?Sized>(store: &S) {
+    let lib = test_library("Audio Prints Lib");
+    store.upsert_library(&lib).await.expect("library");
+    let now = OffsetDateTime::now_utc();
+    let show = ContinueSeries::create(store, lib.id, "Printed Show").await;
+    let mut episodes = Vec::new();
+    // Created out of order, so the listing's order is its own.
+    for (season, number) in [(1, 2), (0, 1), (1, 1)] {
+        let work = show.episode(store, season, number).await;
+        let edition = make_edition(work, "Default");
+        store.upsert_edition(&edition).await.expect("edition");
+        let media = make_media(
+            edition.id,
+            &format!("/media/printed/s{season}e{number}.mkv"),
+            now,
+        );
+        store.upsert_media_file(&media).await.expect("media");
+        episodes.push((edition, media));
+    }
+    // Movies have no neighbours to share audio with.
+    let movie = make_work(lib.id, "Printed Movie", now);
+    store.upsert_work(&movie).await.expect("movie");
+    let movie_edition = make_edition(movie.id, "Default");
+    store
+        .upsert_edition(&movie_edition)
+        .await
+        .expect("movie edition");
+    store
+        .upsert_media_file(&make_media(
+            movie_edition.id,
+            "/media/printed/movie.mkv",
+            now,
+        ))
+        .await
+        .expect("movie media");
+
+    let mut all: Vec<EditionId> = episodes.iter().map(|(e, _)| e.id).collect();
+    all.sort_by_key(|id| id.into_uuid());
+    let ours = |ids: Vec<EditionId>| {
+        ids.into_iter()
+            .filter(|id| all.contains(id))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ours(editions_missing_prints(store).await), all);
+    assert!(
+        !editions_missing_prints(store)
+            .await
+            .contains(&movie_edition.id)
+    );
+
+    let prints_for = |media: &MediaFile| AudioPrints {
+        media_file_id: media.id,
+        source_fingerprint: crate::canonical::media_source_fingerprint(
+            &media.path,
+            media.size_bytes,
+            media.mtime,
+        ),
+        head: vec![1, 2, 3, 4],
+        tail: Vec::new(),
+        tail_start_ms: 600_000,
+        runtime_ms: 1_320_000,
+        printed_at: now,
+    };
+    for (_, media) in &episodes {
+        store
+            .upsert_audio_prints(&prints_for(media))
+            .await
+            .expect("prints");
+    }
+    assert!(ours(editions_missing_prints(store).await).is_empty());
+    let listed = store
+        .series_audio_prints(show.series)
+        .await
+        .expect("series");
+    let order: Vec<(i32, i32)> = listed.iter().map(|e| (e.season, e.episode)).collect();
+    assert_eq!(order, [(0, 1), (1, 1), (1, 2)]);
+    assert_eq!(listed[1].prints, prints_for(&episodes[2].1));
+
+    // A new version of the file makes its prints stale.
+    let (edition, mut media) = episodes[0].clone();
+    media.mtime += time::Duration::seconds(1);
+    store.upsert_media_file(&media).await.expect("touch");
+    assert_eq!(ours(editions_missing_prints(store).await), [edition.id]);
+    assert_eq!(
+        store
+            .series_audio_prints(show.series)
+            .await
+            .expect("series")
+            .len(),
+        2
+    );
+
+    store
+        .upsert_audio_prints(&prints_for(&media))
+        .await
+        .expect("reprint");
+    store
+        .delete_audio_prints(episodes[1].0.id)
+        .await
+        .expect("forget");
+    assert_eq!(
+        ours(editions_missing_prints(store).await),
+        [episodes[1].0.id]
+    );
+
+    store.delete_work(show.series).await.ok();
+    store.delete_work(movie.id).await.ok();
     store.delete_library(lib.id).await.ok();
 }
 
@@ -10977,7 +11201,7 @@ async fn lookup_and_cleanup_operations<S: Storage + ?Sized>(store: &S) {
         tile_rows: 10,
         interval_ms: 10_000,
         source_media_mtime: now,
-        source_fingerprint: crate::canonical::trickplay_source_fingerprint(
+        source_fingerprint: crate::canonical::media_source_fingerprint(
             &media.path,
             media.size_bytes,
             media.mtime,

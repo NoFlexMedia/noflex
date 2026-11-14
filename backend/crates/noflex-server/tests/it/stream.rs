@@ -92,9 +92,6 @@ async fn seed_store() -> (
         work_id: work.id,
         name: "Default".to_string(),
         runtime_ms: None,
-        intro_start_ms: None,
-        intro_end_ms: None,
-        credits_start_ms: None,
         chapters: vec![],
     };
     store.upsert_edition(&edition).await.expect("edition");

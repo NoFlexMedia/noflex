@@ -725,14 +725,14 @@ impl host_library::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
         id: String,
     ) -> wasmtime::Result<Option<host_library::EditionSummary>> {
         // Same shape as lookup_work_by_id: an unparseable id or a host
-        // without storage answers `none`, never an error — detection
-        // inputs are best-effort by design.
+        // without storage answers `none`, never an error: what plugins
+        // read here is best-effort by design.
         let (storage, plugin_id) = accessor.with(|mut access| {
             let ctx = access.get();
             (ctx.storage.clone(), ctx.plugin_id.clone())
         });
         let parsed_uuid: Result<uuid::Uuid, _> = id.parse();
-        let hit = match (parsed_uuid, storage) {
+        let hit = match (parsed_uuid, &storage) {
             (Ok(u), Some(storage)) => {
                 let edition_id = noflex_core::EditionId::from_uuid(u);
                 storage.get_edition(edition_id).await.ok().flatten()
@@ -740,6 +740,19 @@ impl host_library::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
             _ => None,
         };
         crate::audit::library_lookup(&plugin_id.0, "lookup_edition_by_id", &id, hit.is_some());
+        let segments = match (&hit, &storage) {
+            (Some(e), Some(storage)) => {
+                e.segments_shown(storage.as_ref()).await.unwrap_or_default()
+            }
+            _ => Vec::new(),
+        };
+        let segment = |kind| {
+            segments
+                .iter()
+                .find(|s: &&noflex_core::Segment| s.kind == kind)
+        };
+        let intro = segment(noflex_core::SegmentKind::Intro);
+        let credits = segment(noflex_core::SegmentKind::Credits);
         Ok(hit.map(|e| host_library::EditionSummary {
             id: e.id.to_string(),
             work_id: e.work_id.to_string(),
@@ -753,9 +766,9 @@ impl host_library::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
                     title: c.title,
                 })
                 .collect(),
-            intro_start_ms: e.intro_start_ms,
-            intro_end_ms: e.intro_end_ms,
-            credits_start_ms: e.credits_start_ms,
+            intro_start_ms: intro.map(|s| s.start_ms),
+            intro_end_ms: intro.map(|s| s.end_ms),
+            credits_start_ms: credits.map(|s| s.start_ms),
         }))
     }
 

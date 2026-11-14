@@ -27,6 +27,7 @@ import 'package:window_manager/window_manager.dart';
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/control_watch_room.req.gql.dart';
+import '../../graphql/queries/fragments/__generated__/edition_full.data.gql.dart';
 import '../../graphql/queries/__generated__/mark_played.req.gql.dart';
 import '../../graphql/queries/__generated__/report_progress.req.gql.dart';
 import '../../graphql/queries/__generated__/watch_room.req.gql.dart';
@@ -227,16 +228,26 @@ class PlayerController {
   /// Throughput while the stream fills its buffer, in bits per second.
   final estimateBps = signal<int?>(null);
 
+  /// The playing edition's segment of [kind], if it has one.
+  GEditionFull_segments? _segment(GSegmentKind kind) => _service
+      .current
+      .value
+      ?.edition
+      ?.segments
+      .where((s) => s.kind == kind)
+      .firstOrNull;
+
+  late final intro = computed(() => _segment(GSegmentKind.INTRO));
+
   late final inIntro = computed(() {
-    final edition = _service.current.value?.edition;
-    final end = edition?.introEndMs;
-    if (end == null) return false;
-    return position.value >= (edition!.introStartMs ?? 0) &&
-        position.value < end - 1500;
+    final segment = intro.value;
+    return segment != null &&
+        position.value >= segment.startMs &&
+        position.value < segment.endMs - 1500;
   });
 
   late final inCredits = computed(() {
-    final start = _service.current.value?.edition?.creditsStartMs;
+    final start = _segment(GSegmentKind.CREDITS)?.startMs;
     return start != null && position.value >= start;
   });
 
@@ -1274,7 +1285,7 @@ class PlayerController {
       };
     } else if (key == LogicalKeyboardKey.keyS) {
       action = () {
-        final end = _current?.edition?.introEndMs;
+        final end = intro.value?.endMs;
         if (inIntro.value && end != null) seekTo(end);
       };
     } else if (key == LogicalKeyboardKey.keyI) {

@@ -8,6 +8,7 @@ rust-version.workspace = true
 description = "Intro, recap and credits detection: audio fingerprint alignment and frame segmentation"
 
 [dependencies]
+noflex-core = { workspace = true }
 rusty-chromaprint = { workspace = true }
 
 [dev-dependencies]

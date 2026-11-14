@@ -495,11 +495,7 @@ fn format_seconds(milliseconds: u64) -> String {
 }
 
 fn source_fingerprint(media: &MediaFile) -> String {
-    noflex_storage::canonical::trickplay_source_fingerprint(
-        &media.path,
-        media.size_bytes,
-        media.mtime,
-    )
+    noflex_storage::canonical::media_source_fingerprint(&media.path, media.size_bytes, media.mtime)
 }
 
 fn format_vtt_time(milliseconds: u64) -> String {

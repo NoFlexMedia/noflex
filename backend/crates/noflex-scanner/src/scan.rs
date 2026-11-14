@@ -35,7 +35,6 @@ use tokio::sync::Mutex;
 use crate::{
     ScanSummary,
     artwork::{ArtClaims, ArtRole},
-    markers::ChapterMarkers,
     parser::{
         EpisodeClassification, MovieClassification, MovieIdentity, MusicClassification,
         PhotoClassification, classify_episode, classify_movie, classify_music, classify_photo,
@@ -963,9 +962,6 @@ impl<'a> ScanRun<'a> {
             work_id,
             name: name.to_string(),
             runtime_ms: None,
-            intro_start_ms: None,
-            intro_end_ms: None,
-            credits_start_ms: None,
             chapters: vec![],
         };
         let id = edition.id;
@@ -1023,8 +1019,8 @@ enum WriteOp {
 }
 
 /// What a probed file says about its whole edition: how long it runs and its
-/// chapters, for an edition without them, and the intro and credits those chapters
-/// name. The rest is true of that file alone, and stays on it.
+/// chapters, for an edition without them. The rest is true of that file alone,
+/// and stays on it.
 fn populate_edition_from_probe(mut edition: Edition, probe: &ProbeReport) -> Edition {
     if edition.runtime_ms.is_none() {
         edition.runtime_ms = probe.duration_ms.and_then(|ms| i64::try_from(ms).ok());
@@ -1039,7 +1035,6 @@ fn populate_edition_from_probe(mut edition: Edition, probe: &ProbeReport) -> Edi
             })
             .collect();
     }
-    ChapterMarkers::mark(&mut edition);
     edition
 }
 
@@ -1179,15 +1174,12 @@ mod tests {
     use super::{populate_edition_from_probe, reconcile_edition_cache};
 
     #[test]
-    fn a_probe_gives_a_new_edition_its_chapters_and_the_markers_they_name() {
+    fn a_probe_gives_a_new_edition_its_runtime_and_chapters() {
         let edition = Edition {
             id: EditionId::new(),
             work_id: WorkId::new(),
             name: "Default".into(),
             runtime_ms: None,
-            intro_start_ms: None,
-            intro_end_ms: None,
-            credits_start_ms: None,
             chapters: vec![],
         };
         let chapter = |start_ms, title: &str| ChapterProbe {
@@ -1217,14 +1209,6 @@ mod tests {
                 (85_000, Some("Episode")),
                 (1_300_000, Some("End Credits"))
             ]
-        );
-        assert_eq!(
-            (
-                edition.intro_start_ms,
-                edition.intro_end_ms,
-                edition.credits_start_ms
-            ),
-            (Some(0), Some(85_000), Some(1_300_000))
         );
     }
 

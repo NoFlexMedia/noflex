@@ -29,6 +29,7 @@ pub(crate) mod ratings;
 pub(crate) mod restrictions;
 pub(crate) mod scan_events;
 pub(crate) mod search;
+pub(crate) mod segments;
 pub(crate) mod server_settings;
 pub(crate) mod sessions;
 pub(crate) mod smart_transcode_marks;

@@ -66,9 +66,6 @@ async fn attach_media(storage: &dyn Storage, work: WorkId, runtime_ms: Option<i6
         work_id: work,
         name: "Default".to_string(),
         runtime_ms,
-        intro_start_ms: None,
-        intro_end_ms: None,
-        credits_start_ms: None,
         chapters: Vec::new(),
     };
     let edition_id = storage.upsert_edition(&edition).await.expect("edition");

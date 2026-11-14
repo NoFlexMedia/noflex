@@ -72,9 +72,6 @@ async fn seed_with_real_file(
         work_id: work.id,
         name: "Default".to_string(),
         runtime_ms: None,
-        intro_start_ms: None,
-        intro_end_ms: None,
-        credits_start_ms: None,
         chapters: vec![],
     };
     store.upsert_edition(&edition).await.expect("edition");
@@ -339,9 +336,6 @@ async fn worker_marks_missing_media_file_as_failed() {
         work_id: work.id,
         name: "X".to_string(),
         runtime_ms: None,
-        intro_start_ms: None,
-        intro_end_ms: None,
-        credits_start_ms: None,
         chapters: vec![],
     };
     store.upsert_edition(&edition).await.expect("edition");

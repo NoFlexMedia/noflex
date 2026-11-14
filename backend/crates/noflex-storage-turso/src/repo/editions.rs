@@ -15,15 +15,12 @@ use crate::{
 };
 
 const UPSERT: &str = "INSERT INTO editions (\
-    id, work_id, name, runtime_ms, intro_start_ms, intro_end_ms, credits_start_ms, chapters_json\
-) VALUES (?1,?2,?3,?4,?5,?6,?7,?8) \
+    id, work_id, name, runtime_ms, chapters_json\
+) VALUES (?1,?2,?3,?4,?5) \
 ON CONFLICT(work_id, name) DO UPDATE SET \
     work_id = excluded.work_id, \
     name = excluded.name, \
     runtime_ms = excluded.runtime_ms, \
-    intro_start_ms = excluded.intro_start_ms, \
-    intro_end_ms = excluded.intro_end_ms, \
-    credits_start_ms = excluded.credits_start_ms, \
     chapters_json = excluded.chapters_json \
 RETURNING id";
 
@@ -33,16 +30,13 @@ const UPDATE_BY_ID: &str = "UPDATE editions SET \
     work_id = ?2, \
     name = ?3, \
     runtime_ms = ?4, \
-    intro_start_ms = ?5, \
-    intro_end_ms = ?6, \
-    credits_start_ms = ?7, \
-    chapters_json = ?8 \
+    chapters_json = ?5 \
 WHERE id = ?1";
 
-const FOR_WORK: &str = "SELECT id, work_id, name, runtime_ms, intro_start_ms, intro_end_ms, credits_start_ms, chapters_json \
+const FOR_WORK: &str = "SELECT id, work_id, name, runtime_ms, chapters_json \
     FROM editions WHERE work_id = ?1 ORDER BY name";
 
-const GET: &str = "SELECT id, work_id, name, runtime_ms, intro_start_ms, intro_end_ms, credits_start_ms, chapters_json \
+const GET: &str = "SELECT id, work_id, name, runtime_ms, chapters_json \
     FROM editions WHERE id = ?1";
 
 const DELETE: &str = "DELETE FROM editions WHERE id = ?1";
@@ -53,11 +47,6 @@ pub(crate) async fn upsert(conn: &Connection, ed: &Edition) -> StorageResult<Edi
         Value::Blob(uuid_to_blob(ed.work_id.into_uuid())),
         Value::Text(ed.name.clone()),
         ed.runtime_ms.map(Value::Integer).unwrap_or(Value::Null),
-        ed.intro_start_ms.map(Value::Integer).unwrap_or(Value::Null),
-        ed.intro_end_ms.map(Value::Integer).unwrap_or(Value::Null),
-        ed.credits_start_ms
-            .map(Value::Integer)
-            .unwrap_or(Value::Null),
         Value::Text(to_json(&ed.chapters)?),
     ];
     let updated = conn
@@ -127,19 +116,13 @@ pub(super) fn row_to_edition(row: &turso::Row) -> StorageResult<Edition> {
     let work_id = row.get_value(1).map_err(map_turso)?;
     let name = row.get_value(2).map_err(map_turso)?;
     let runtime_ms = row.get_value(3).map_err(map_turso)?;
-    let intro_start_ms = row.get_value(4).map_err(map_turso)?;
-    let intro_end_ms = row.get_value(5).map_err(map_turso)?;
-    let credits_start_ms = row.get_value(6).map_err(map_turso)?;
-    let chapters_json = row.get_value(7).map_err(map_turso)?;
+    let chapters_json = row.get_value(4).map_err(map_turso)?;
     let chapters: Vec<Chapter> = parse_json(col_text(&chapters_json)?)?;
     Ok(Edition {
         id: EditionId::from_uuid(blob_to_uuid(col_blob(&id)?)?),
         work_id: WorkId::from_uuid(blob_to_uuid(col_blob(&work_id)?)?),
         name: col_text(&name)?.to_string(),
         runtime_ms: col_int_opt(&runtime_ms)?,
-        intro_start_ms: col_int_opt(&intro_start_ms)?,
-        intro_end_ms: col_int_opt(&intro_end_ms)?,
-        credits_start_ms: col_int_opt(&credits_start_ms)?,
         chapters,
     })
 }

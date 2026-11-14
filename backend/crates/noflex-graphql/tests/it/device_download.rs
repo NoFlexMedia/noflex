@@ -131,9 +131,6 @@ async fn fixture() -> Fixture {
         work_id: work.id,
         name: "Theatrical".into(),
         runtime_ms: None,
-        intro_start_ms: None,
-        intro_end_ms: None,
-        credits_start_ms: None,
         chapters: vec![],
     };
     storage.upsert_edition(&edition).await.expect("edition");

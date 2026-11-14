@@ -364,9 +364,6 @@ async fn prepared_versions_list_ready_titles_a_viewer_can_see() {
         work_id: fixture.film,
         name: "Theatrical".into(),
         runtime_ms: None,
-        intro_start_ms: None,
-        intro_end_ms: None,
-        credits_start_ms: None,
         chapters: vec![],
     };
     fixture
@@ -460,9 +457,6 @@ async fn an_administrator_sees_who_a_version_is_for_and_can_clear_it() {
         work_id: fixture.film,
         name: "Theatrical".into(),
         runtime_ms: None,
-        intro_start_ms: None,
-        intro_end_ms: None,
-        credits_start_ms: None,
         chapters: vec![],
     };
     fixture

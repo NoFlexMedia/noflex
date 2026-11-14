@@ -752,10 +752,12 @@ type Edition {
 	workId: ID!
 	name: String!
 	runtimeMs: Int
-	introStartMs: Int
-	introEndMs: Int
-	creditsStartMs: Int
 	chapters: [Chapter!]!
+	"""
+	The recap, intro, credits and preview, where found, in order. Clients
+	offer to skip each.
+	"""
+	segments: [Segment!]!
 	trickplay: TrickplayAsset
 }
 
@@ -3831,6 +3833,65 @@ enum SearchMode {
 	HYBRID
 }
 
+"""
+A stretch of an edition's runtime, in milliseconds from the start of its
+first part.
+"""
+type Segment {
+	kind: SegmentKind!
+	source: SegmentSource!
+	startMs: Int!
+	"""
+	Exclusive; at most the edition's runtime.
+	"""
+	endMs: Int!
+}
+
+"""
+A part of an edition a viewer may want to skip.
+"""
+enum SegmentKind {
+	"""
+	"Previously on": scenes from earlier episodes.
+	"""
+	RECAP
+	"""
+	The title sequence.
+	"""
+	INTRO
+	"""
+	The end credits, including any logos after them.
+	"""
+	CREDITS
+	"""
+	Scenes from the next episode, after the credits.
+	"""
+	PREVIEW
+}
+
+"""
+Who found a segment. Declared most trusted first: an edition shows each
+kind of segment from the most trusted source that found one.
+"""
+enum SegmentSource {
+	"""
+	An administrator.
+	"""
+	MANUAL
+	"""
+	The file's chapter titles ("Opening", "End Credits").
+	"""
+	CHAPTER
+	"""
+	Audio the edition shares with other episodes of its series.
+	"""
+	AUDIO
+	"""
+	The picture: credits rolling over black.
+	"""
+	VIDEO
+}
+
 type ServerInfo {
 	name: String!
 	version: String!
@@ -4559,7 +4620,7 @@ type TrickplayAsset {
 	Identity of the source media file: `"{path}\n{size_bytes}\n{mtime}"`
 	with `mtime` rendered as UTC RFC 3339 with exactly nine fractional
 	digits and a `Z` suffix. Producers must build it with
-	`noflex_storage::canonical::trickplay_source_fingerprint`; backends
+	`noflex_storage::canonical::media_source_fingerprint`; backends
 	may recompute it from stored media columns to detect staleness.
 	"""
 	sourceFingerprint: String!

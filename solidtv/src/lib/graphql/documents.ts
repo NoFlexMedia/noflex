@@ -29,9 +29,7 @@ fragment EditionFull on Edition {
   workId
   name
   runtimeMs
-  introStartMs
-  introEndMs
-  creditsStartMs
+  segments { kind source startMs endMs }
   chapters { positionMs title }
   trickplay { intervalMs thumbWidth thumbHeight tileColumns tileRows sheets { index tileCount url } chapterCues { positionMs title } }
 }`;

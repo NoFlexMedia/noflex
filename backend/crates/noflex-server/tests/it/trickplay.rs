@@ -87,9 +87,6 @@ async fn seed(root: &std::path::Path) -> (Arc<dyn Storage>, Edition, MediaFile) 
         work_id: work.id,
         name: "Default".to_string(),
         runtime_ms: Some(1_010_000),
-        intro_start_ms: None,
-        intro_end_ms: None,
-        credits_start_ms: None,
         chapters: vec![Chapter {
             position_ms: 1_000_500,
             title: Some("Finale".to_string()),

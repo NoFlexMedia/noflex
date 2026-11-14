@@ -138,9 +138,6 @@ fn edition(work_id: WorkId, runtime_ms: Option<i64>) -> Edition {
         work_id,
         name: "Default".to_string(),
         runtime_ms,
-        intro_start_ms: None,
-        intro_end_ms: None,
-        credits_start_ms: None,
         chapters: vec![],
     }
 }

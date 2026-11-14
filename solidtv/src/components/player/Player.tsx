@@ -20,7 +20,7 @@ import { cueAt, parseVtt, type Cue } from "$lib/player/vtt.js";
 import { app } from "$lib/session.js";
 import { CAPTION_BACKGROUNDS, CAPTION_SIZES, settings } from "$lib/settings.js";
 import { audioChoices, type Choice, isImageSubtitle, subtitleChoices } from "$lib/tracks.js";
-import type { StreamSummary, Work } from "$lib/types.js";
+import type { SegmentKind, StreamSummary, Work } from "$lib/types.js";
 import { poll, toast } from "$lib/ui.js";
 import { AutoQuality, decodeChoice, encodeChoice, frameLabel, megabits, ORIGINAL, sameChoice, type QualityChoice } from "$quality";
 import { setUserData } from "$lib/watch.js";
@@ -130,11 +130,16 @@ export default function Player(props: { playback: Playback }) {
   const realChapters = () => (edition()?.trickplay?.chapterCues?.length ? edition()!.trickplay!.chapterCues! : edition()?.chapters ?? []);
   const shown = () => scrub() ?? (focusedStop() ? focusedStop()!.positionMs / 1000 : position());
   const fraction = () => (length() > 0 ? Math.min(1, shown() / length()) : 0);
+  const segment = (kind: SegmentKind) => edition()?.segments?.find((s) => s.kind === kind);
+  const intro = () => segment("INTRO");
   const inIntro = () => {
-    const end = edition()?.introEndMs;
-    return end != null && position() * 1000 >= (edition()?.introStartMs ?? 0) && position() * 1000 < end - 1500;
+    const found = intro();
+    return found != null && position() * 1000 >= found.startMs && position() * 1000 < found.endMs - 1500;
   };
-  const inCredits = () => edition()?.creditsStartMs != null && length() > 0 && position() * 1000 >= edition()!.creditsStartMs!;
+  const inCredits = () => {
+    const found = segment("CREDITS");
+    return found != null && length() > 0 && position() * 1000 >= found.startMs;
+  };
   const delivered = () => playback().subtitles ?? [];
   // Measured ahead of the renderer, which would answer a frame late; Inter averages about half an em.
   const captionSize = () => CAPTION_SIZES[settings.captionSize];
@@ -268,7 +273,7 @@ export default function Player(props: { playback: Playback }) {
             setBuffered(offset() + created.buffered());
             if (settings.autoSkipIntro && !introSkipped && inIntro()) {
               introSkipped = true;
-              seekTo(edition()!.introEndMs! / 1000);
+              seekTo(intro()!.endMs / 1000);
             }
             if (cues().length) {
               const found = cueAt(cues(), created.position(), cueIndex);
@@ -466,7 +471,7 @@ export default function Player(props: { playback: Playback }) {
     showChrome();
   }
   function onEnter(): boolean {
-    if (inIntro()) seekTo(edition()!.introEndMs! / 1000);
+    if (inIntro()) seekTo(intro()!.endMs / 1000);
     else if (countdown() != null) void playNext();
     else if (!chrome()) showChrome();
     else toggle();
@@ -492,9 +497,9 @@ export default function Player(props: { playback: Playback }) {
   const chapterName = () => stopAt(shown() * 1000)?.title ?? "";
   const marks = () => (length() > 0 ? realChapters().filter((stop) => stop.positionMs > 0).map((stop) => stop.positionMs / 1000 / length()) : []);
   const introZone = () => {
-    const end = edition()?.introEndMs;
-    if (end == null || !length()) return null;
-    return { from: (edition()?.introStartMs ?? 0) / 1000 / length(), to: end / 1000 / length() };
+    const found = intro();
+    if (found == null || !length()) return null;
+    return { from: found.startMs / 1000 / length(), to: found.endMs / 1000 / length() };
   };
   const lift = () => (chaptersOpen() ? -LIFT : 0);
   // ---- track pickers --------------------------------------------------------

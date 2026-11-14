@@ -421,7 +421,6 @@ class _SkipAndNext extends SignalWidget {
 
   @override
   Widget build(BuildContext context) {
-    final current = getIt<PlaybackService>().current.value;
     final intro = player.inIntro.value;
     final next = player.nextUp.value;
     final left = player.countdown.value;
@@ -435,7 +434,7 @@ class _SkipAndNext extends SignalWidget {
               label: 'Skip intro',
               style: NfButtonStyle.glass,
               icon: const Icon(PhosphorIconsRegular.skipForward),
-              onPressed: () => player.seekTo(current!.edition!.introEndMs!),
+              onPressed: () => player.seekTo(player.intro.value!.endMs),
             ),
           ),
         if (left != null && next != null) ...[

@@ -106,9 +106,6 @@ fn seed_edition(work: WorkId) -> noflex_storage::domain::Edition {
         work_id: work,
         name: "Default".to_string(),
         runtime_ms: Some(7_020_000),
-        intro_start_ms: None,
-        intro_end_ms: None,
-        credits_start_ms: None,
         chapters: vec![],
     }
 }

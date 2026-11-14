@@ -929,3 +929,97 @@ impl FromStr for SubtitleCodec {
         })
     }
 }
+
+/// A part of an edition a viewer may want to skip.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Enum,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SegmentKind {
+    /// "Previously on": scenes from earlier episodes.
+    Recap,
+    /// The title sequence.
+    Intro,
+    /// The end credits, including any logos after them.
+    Credits,
+    /// Scenes from the next episode, after the credits.
+    Preview,
+}
+
+impl SegmentKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Recap => "recap",
+            Self::Intro => "intro",
+            Self::Credits => "credits",
+            Self::Preview => "preview",
+        }
+    }
+}
+
+impl FromStr for SegmentKind {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "recap" => Ok(Self::Recap),
+            "intro" => Ok(Self::Intro),
+            "credits" => Ok(Self::Credits),
+            "preview" => Ok(Self::Preview),
+            other => Err(format!("unknown segment kind `{other}`")),
+        }
+    }
+}
+
+/// Who found a segment. Declared most trusted first: an edition shows each
+/// kind of segment from the most trusted source that found one.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Enum,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SegmentSource {
+    /// An administrator.
+    Manual,
+    /// The file's chapter titles ("Opening", "End Credits").
+    Chapter,
+    /// Audio the edition shares with other episodes of its series.
+    Audio,
+    /// The picture: credits rolling over black.
+    Video,
+}
+
+impl SegmentSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Chapter => "chapter",
+            Self::Audio => "audio",
+            Self::Video => "video",
+        }
+    }
+}
+
+impl FromStr for SegmentSource {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "manual" => Ok(Self::Manual),
+            "chapter" => Ok(Self::Chapter),
+            "audio" => Ok(Self::Audio),
+            "video" => Ok(Self::Video),
+            other => Err(format!("unknown segment source `{other}`")),
+        }
+    }
+}
+
+/// A stretch of an edition's runtime, in milliseconds from the start of its
+/// first part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, SimpleObject)]
+pub struct Segment {
+    pub kind: SegmentKind,
+    pub source: SegmentSource,
+    pub start_ms: i64,
+    /// Exclusive; at most the edition's runtime.
+    pub end_ms: i64,
+}

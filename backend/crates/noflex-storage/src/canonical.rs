@@ -20,11 +20,13 @@ pub fn canonical_timestamp(at: OffsetDateTime) -> String {
     )
 }
 
-/// The [`TrickplayAsset::source_fingerprint`][crate::TrickplayAsset::source_fingerprint]
-/// for a media file: `"{path}\n{size_bytes}\n{canonical_timestamp(mtime)}"`.
+/// Which version of a media file something was made from, as
+/// [`TrickplayAsset::source_fingerprint`][crate::TrickplayAsset::source_fingerprint]
+/// and [`AudioPrints::source_fingerprint`][crate::domain::AudioPrints::source_fingerprint]
+/// record it: `"{path}\n{size_bytes}\n{canonical_timestamp(mtime)}"`.
 /// Backends may recompute this from stored media columns, so producers
 /// must use this function rather than formatting their own.
-pub fn trickplay_source_fingerprint(path: &str, size_bytes: u64, mtime: OffsetDateTime) -> String {
+pub fn media_source_fingerprint(path: &str, size_bytes: u64, mtime: OffsetDateTime) -> String {
     format!("{path}\n{size_bytes}\n{}", canonical_timestamp(mtime))
 }
 

@@ -13,7 +13,8 @@ use std::{
 
 use async_graphql::{Context, Enum, ID, InputObject, Object};
 use noflex_core::{
-    DomainEvent, DomainEventBus, EditionId, MediaFileId, PlayTarget, PlayTargetKind, UserId, WorkId,
+    DomainEvent, DomainEventBus, EditionId, MediaFileId, PlayTarget, PlayTargetKind, SegmentKind,
+    UserId, WorkId,
 };
 use noflex_storage::{
     Storage,
@@ -190,10 +191,23 @@ async fn past_completion_point(
             return false;
         }
     };
-    editions
+    let Some(edition) = editions.iter().max_by_key(|edition| edition.runtime_ms) else {
+        return false;
+    };
+    let segments = match edition.segments_shown(storage.as_ref()).await {
+        Ok(segments) => segments,
+        Err(error) => {
+            tracing::warn!(%error, "play completion: segment lookup failed");
+            return false;
+        }
+    };
+    let credits_start_ms = segments
         .iter()
-        .max_by_key(|edition| edition.runtime_ms)
-        .and_then(|edition| completion_point(edition.runtime_ms?, edition.credits_start_ms))
+        .find(|segment| segment.kind == SegmentKind::Credits)
+        .map(|segment| segment.start_ms);
+    edition
+        .runtime_ms
+        .and_then(|runtime_ms| completion_point(runtime_ms, credits_start_ms))
         .is_some_and(|point| position_ms >= point)
 }
 

@@ -24,5 +24,6 @@ mod optimize;
 mod plugin_lifecycle;
 mod plugin_links;
 mod restrictions;
+mod segments;
 mod stream;
 mod trickplay;

@@ -2850,6 +2850,7 @@ dependencies = [
  "noflex-graphql",
  "noflex-plugin-host",
  "noflex-scanner",
+ "noflex-segments",
  "noflex-storage",
  "noflex-storage-turso",
  "noflex-transcoder",

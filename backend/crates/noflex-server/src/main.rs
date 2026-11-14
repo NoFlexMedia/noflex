@@ -391,6 +391,11 @@ async fn run(
         image_cache_dir.clone(),
     ));
     let _trickplay_worker = trickplay_worker.spawn(&event_bus);
+    let _segment_worker = Arc::new(noflex_server::segments::SegmentWorker::new(
+        storage.clone(),
+        ffmpeg_path.clone(),
+    ))
+    .spawn(&event_bus);
     let _episode_thumb_worker = Arc::new(noflex_server::episode_thumbs::EpisodeThumbWorker::new(
         storage.clone(),
         ffmpeg_path.clone(),

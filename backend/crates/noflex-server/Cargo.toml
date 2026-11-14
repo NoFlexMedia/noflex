@@ -25,6 +25,7 @@ noflex-scanner = { workspace = true }
 noflex-plugin-host = { workspace = true }
 noflex-transcoder = { workspace = true }
 noflex-auth = { workspace = true }
+noflex-segments = { workspace = true }
 
 axum = { workspace = true }
 async-trait = { workspace = true }

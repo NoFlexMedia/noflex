@@ -36,6 +36,7 @@ pub mod optimized_serve;
 pub mod plugin_links;
 pub mod restricted_routes;
 pub mod scan_scheduler;
+pub mod segments;
 pub mod stream;
 pub mod subprocess;
 pub mod system_status;

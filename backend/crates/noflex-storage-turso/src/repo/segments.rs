@@ -66,10 +66,18 @@ pub(crate) fn validate(source: SegmentSource, segments: &[Segment]) -> StorageRe
                 source.as_str()
             )));
         }
-        if segment.end_ms <= segment.start_ms || segment.start_ms < 0 {
+        let none_marker = segment.start_ms == 0 && segment.end_ms == 0;
+        if !none_marker && (segment.end_ms <= segment.start_ms || segment.start_ms < 0) {
             return Err(StorageError::InvalidInput(format!(
                 "segment {}–{} ms is empty or negative",
                 segment.start_ms, segment.end_ms
+            )));
+        }
+        let alone = |s: &&Segment| s.kind == segment.kind && (none_marker || s.end_ms == 0);
+        if segments[..i].iter().any(|s| alone(&s)) {
+            return Err(StorageError::InvalidInput(format!(
+                "an edition can't have no {} and some",
+                segment.kind.as_str()
             )));
         }
         let overlaps = |s: &&Segment| {

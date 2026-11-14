@@ -32,14 +32,16 @@ pub(crate) struct SegmentsMutation;
 #[Object]
 impl SegmentsMutation {
     /// Replace what an administrator has marked on `editionId`. Each kind
-    /// marked shows instead of whatever was found for it; an empty list
-    /// hands every kind back to detection. Segments of one kind mustn't
-    /// overlap, nor run past the runtime. Admin only.
+    /// marked shows instead of whatever was found for it, and each kind in
+    /// `without` shows none, however detection disagrees. Empty lists hand
+    /// every kind back to detection. Segments of one kind mustn't overlap,
+    /// nor run past the runtime. Admin only.
     async fn set_edition_segments(
         &self,
         ctx: &Context<'_>,
         edition_id: EditionId,
         segments: Vec<SegmentInput>,
+        #[graphql(default)] without: Vec<SegmentKind>,
     ) -> async_graphql::Result<Edition> {
         access::require_admin(ctx)?;
         let storage = storage(ctx)?;
@@ -52,6 +54,12 @@ impl SegmentsMutation {
                 start_ms: s.start_ms,
                 end_ms: s.end_ms,
             })
+            .chain(without.into_iter().map(|kind| Segment {
+                kind,
+                source: SegmentSource::Manual,
+                start_ms: 0,
+                end_ms: 0,
+            }))
             .collect();
         if let Some(runtime) = edition.runtime_ms
             && segments.iter().any(|s| s.end_ms > runtime)

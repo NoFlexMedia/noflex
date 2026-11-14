@@ -191,11 +191,14 @@ pub trait Storage: Send + Sync + 'static {
     /// [`Edition::segments_shown`].
     async fn edition_segments(&self, edition: EditionId) -> StorageResult<Vec<Segment>>;
     /// Replaces `source`'s segments of `edition` with `segments`, leaving
-    /// other sources' alone. Empty clears them.
+    /// other sources' alone. Empty clears them. A segment from 0 to 0 says
+    /// the edition has none of its kind, which outranks a less trusted
+    /// source finding one; it's never shown.
     ///
     /// # Errors
     /// [`StorageError::InvalidInput`] if a segment isn't from `source`, two
-    /// of one kind overlap, or one ends at or before its start.
+    /// of one kind overlap, one ends at or before its start, or a kind is
+    /// said to have none and some.
     async fn replace_edition_segments(
         &self,
         edition: EditionId,

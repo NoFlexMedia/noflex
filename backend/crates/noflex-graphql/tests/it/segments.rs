@@ -196,6 +196,17 @@ async fn marks_set_by_hand_outrank_detection_until_cleared() {
         "viewers can't"
     );
 
+    let without = "mutation($e: ID!) { setEditionSegments(editionId: $e, segments: [], without: [CREDITS]) \
+        { segments { kind } } }";
+    let data = run(&f, true, without, json!({ "e": id }))
+        .await
+        .expect("without");
+    assert_eq!(
+        data["setEditionSegments"]["segments"],
+        json!([{ "kind": "INTRO" }]),
+        "the detected intro stays, the credits don't"
+    );
+
     let data = run(&f, true, SET, json!({ "e": id, "s": [] }))
         .await
         .expect("clear");

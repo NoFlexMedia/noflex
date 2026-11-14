@@ -2237,11 +2237,12 @@ type Mutation {
 	deleteDownloadedSubtitle(id: ID!): DownloadedSubtitle
 	"""
 	Replace what an administrator has marked on `editionId`. Each kind
-	marked shows instead of whatever was found for it; an empty list
-	hands every kind back to detection. Segments of one kind mustn't
-	overlap, nor run past the runtime. Admin only.
+	marked shows instead of whatever was found for it, and each kind in
+	`without` shows none, however detection disagrees. Empty lists hand
+	every kind back to detection. Segments of one kind mustn't overlap,
+	nor run past the runtime. Admin only.
 	"""
-	setEditionSegments(editionId: ID!, segments: [SegmentInput!]!): Edition!
+	setEditionSegments(editionId: ID!, segments: [SegmentInput!]!, without: [SegmentKind!]! = []): Edition!
 	"""
 	Detect `editionId`'s segments again: its audio is printed afresh and
 	its series compared again, in the background. What it shows stays

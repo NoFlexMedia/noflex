@@ -20,9 +20,10 @@ import { cueAt, parseVtt, type Cue } from "$lib/player/vtt.js";
 import { app } from "$lib/session.js";
 import { CAPTION_BACKGROUNDS, CAPTION_SIZES, settings } from "$lib/settings.js";
 import { audioChoices, type Choice, isImageSubtitle, subtitleChoices } from "$lib/tracks.js";
-import type { SegmentKind, StreamSummary, Work } from "$lib/types.js";
+import type { StreamSummary, Work } from "$lib/types.js";
 import { poll, toast } from "$lib/ui.js";
 import { AutoQuality, decodeChoice, encodeChoice, frameLabel, megabits, ORIGINAL, sameChoice, type QualityChoice } from "$quality";
+import { autoSkips, offerAt } from "$segments";
 import { setUserData } from "$lib/watch.js";
 import { color, gradient, GUTTER, motion, radius, SCREEN, toward, type, weight } from "../../theme.js";
 import Artwork from "$components/Artwork.js";
@@ -86,7 +87,8 @@ export default function Player(props: { playback: Playback }) {
   const [buffered, setBuffered] = createSignal(0);
   const [chaptersOpen, setChaptersOpen] = createSignal(false);
   const [focusedStop, setFocusedStop] = createSignal<Stop | null>(null);
-  let introSkipped = false;
+  // Recaps and intros skipped by themselves this title, by start, so seeking back plays them.
+  const autoSkipped = new Set<number>();
   const [subtitleIndex, setSubtitleIndex] = createSignal<number | null>(untrack(() => props.playback.subtitleIndex ?? null));
   const [cues, setCues] = createSignal<Cue[]>([]);
   const [caption, setCaption] = createSignal("");
@@ -130,15 +132,11 @@ export default function Player(props: { playback: Playback }) {
   const realChapters = () => (edition()?.trickplay?.chapterCues?.length ? edition()!.trickplay!.chapterCues! : edition()?.chapters ?? []);
   const shown = () => scrub() ?? (focusedStop() ? focusedStop()!.positionMs / 1000 : position());
   const fraction = () => (length() > 0 ? Math.min(1, shown() / length()) : 0);
-  const segment = (kind: SegmentKind) => edition()?.segments?.find((s) => s.kind === kind);
-  const intro = () => segment("INTRO");
-  const inIntro = () => {
-    const found = intro();
-    return found != null && position() * 1000 >= found.startMs && position() * 1000 < found.endMs - 1500;
-  };
-  const inCredits = () => {
-    const found = segment("CREDITS");
-    return found != null && length() > 0 && position() * 1000 >= found.startMs;
+  // Skip what's playing, or play what's next once the credits run to the end.
+  const offer = () => offerAt(edition()?.segments, position() * 1000, length() * 1000, next() != null);
+  const skipping = () => {
+    const found = offer();
+    return found?.kind === "skip" ? found : null;
   };
   const delivered = () => playback().subtitles ?? [];
   // Measured ahead of the renderer, which would answer a frame late; Inter averages about half an em.
@@ -271,16 +269,17 @@ export default function Player(props: { playback: Playback }) {
             setPosition(mediaTime());
             setLength(timeline());
             setBuffered(offset() + created.buffered());
-            if (settings.autoSkipIntro && !introSkipped && inIntro()) {
-              introSkipped = true;
-              seekTo(intro()!.endMs / 1000);
+            const skip = skipping();
+            if (settings.autoSkip && skip && autoSkips(skip.segment.kind) && !autoSkipped.has(skip.segment.startMs)) {
+              autoSkipped.add(skip.segment.startMs);
+              seekTo(skip.segment.endMs / 1000);
             }
             if (cues().length) {
               const found = cueAt(cues(), created.position(), cueIndex);
               cueIndex = found.index;
               setCaption(found.text);
             }
-            if (app.playbackPrefs.autoplayNext && inCredits() && next() && countdown() == null && !countdownTimer && !created.paused()) startCountdown();
+            if (app.playbackPrefs.autoplayNext && offer()?.kind === "next" && countdown() == null && !countdownTimer && !created.paused()) startCountdown();
             break;
           case "ended":
             // The server infers completion from progress, but only with a known runtime.
@@ -312,7 +311,7 @@ export default function Player(props: { playback: Playback }) {
     setPosition((playback().resumeMs ?? 0) / 1000);
     setTracks([]);
     cancelCountdown();
-    introSkipped = false;
+    autoSkipped.clear();
     setFocusedStop(null);
     setChaptersOpen(false);
   }, { defer: true }));
@@ -471,7 +470,8 @@ export default function Player(props: { playback: Playback }) {
     showChrome();
   }
   function onEnter(): boolean {
-    if (inIntro()) seekTo(intro()!.endMs / 1000);
+    const skip = skipping();
+    if (skip) seekTo(skip.segment.endMs / 1000);
     else if (countdown() != null) void playNext();
     else if (!chrome()) showChrome();
     else toggle();
@@ -496,11 +496,7 @@ export default function Player(props: { playback: Playback }) {
   };
   const chapterName = () => stopAt(shown() * 1000)?.title ?? "";
   const marks = () => (length() > 0 ? realChapters().filter((stop) => stop.positionMs > 0).map((stop) => stop.positionMs / 1000 / length()) : []);
-  const introZone = () => {
-    const found = intro();
-    if (found == null || !length()) return null;
-    return { from: found.startMs / 1000 / length(), to: found.endMs / 1000 / length() };
-  };
+  const zones = () => (length() > 0 ? (edition()?.segments ?? []).map((s) => ({ from: s.startMs / 1000 / length(), to: Math.min(1, s.endMs / 1000 / length()) })) : []);
   const lift = () => (chaptersOpen() ? -LIFT : 0);
   // ---- track pickers --------------------------------------------------------
   const audioOptions = () => (tracks().length > 1 ? tracks().map((track) => ({ value: String(track.id), label: track.label })) : audioChoices(playback().audioStreams));
@@ -640,7 +636,7 @@ export default function Player(props: { playback: Playback }) {
                 played={fraction()}
                 buffered={length() > 0 ? Math.min(1, buffered() / length()) : 0}
                 marks={marks()}
-                intro={introZone()}
+                zones={zones()}
                 active={!controlsFocused() && !chaptersOpen()}
               />
             </Show>
@@ -708,11 +704,16 @@ export default function Player(props: { playback: Playback }) {
       </view>
 
       {/* Outside the overlay: they matter whether it's showing or not, and OK takes them. */}
-      <Show when={inIntro()}>
-        <view x={SCREEN.width - GUTTER - 260} y={chrome() ? SCREEN.height - 310 : SCREEN.height - 140} width={260} height={76} borderRadius={38} color={controlsFocused() ? 0xffffff24 : color.light} transition={{ y: motion.out, color: motion.fast }} skipFocus>
-          <Icon name="skip-forward" size={32} x={30} y={22} color={controlsFocused() ? color.text : color.lightInk} />
-          <text x={76} height={76} lineHeight={76} fontSize={type.body} fontWeight={weight.semibold} color={controlsFocused() ? color.text : color.lightInk}>Skip intro</text>
-        </view>
+      <Show when={skipping()} keyed>
+        {(skip) => {
+          const width = 76 + labelWidth(skip.label, type.body) + 34;
+          return (
+            <view x={SCREEN.width - GUTTER - width} y={chrome() ? SCREEN.height - 310 : SCREEN.height - 140} width={width} height={76} borderRadius={38} color={controlsFocused() ? 0xffffff24 : color.light} transition={{ y: motion.out, color: motion.fast }} skipFocus>
+              <Icon name="skip-forward" size={32} x={30} y={22} color={controlsFocused() ? color.text : color.lightInk} />
+              <text x={76} height={76} lineHeight={76} fontSize={type.body} fontWeight={weight.semibold} color={controlsFocused() ? color.text : color.lightInk}>{skip.label}</text>
+            </view>
+          );
+        }}
       </Show>
       <Show when={countdown() != null && next()}>
         {(upNext) => (

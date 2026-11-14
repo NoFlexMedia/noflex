@@ -14,7 +14,8 @@ const DEFAULTS = {
   captionBackground: "dim" as "none" | "dim" | "solid",
   /** Seconds the skip buttons and a press of Left or Right move. */
   skipStep: 10,
-  autoSkipIntro: false,
+  /** Whether recaps and intros skip themselves. Credits always ask. */
+  autoSkip: false,
   /** Seconds the next episode waits, from when the credits start. */
   upNextSeconds: 10,
   allowHdr: true,

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // The web player's scrub rail: what's buffered, what's played, where chapters fall and
-// where the intro runs. The knob shows while the rail is what Left and Right move.
+// where the skippable parts run. The knob shows while the rail is what Left and Right move.
 
-import { For, Show } from "solid-js";
+import { For } from "solid-js";
 import type { NodeProps } from "@solidtv/solid";
 import { color, motion } from "../../theme.js";
 
@@ -18,7 +18,8 @@ interface TimelineProps extends NodeProps {
   buffered: number;
   /** Fractions of the length where a chapter starts. */
   marks: number[];
-  intro?: { from: number; to: number } | null;
+  /** Fractions of the length each recap, intro, credits or preview runs between. */
+  zones: { from: number; to: number }[];
   active: boolean;
 }
 
@@ -29,9 +30,9 @@ export default function Timeline(props: TimelineProps) {
     <view {...props} width={props.width} height={HIT} skipFocus>
       <view y={top()} width={props.width} height={height()} borderRadius={height() / 2} color={0xffffff2e} transition={{ y: motion.fast, height: motion.fast }}>
         <view width={props.width * props.buffered} height={height()} borderRadius={height() / 2} color={0xffffff47} transition={{ height: motion.fast }} />
-        <Show when={props.intro}>
-          {(zone) => <view x={props.width * zone().from} width={props.width * (zone().to - zone().from)} height={height()} color={0xffffff33} />}
-        </Show>
+        <For each={props.zones}>
+          {(zone) => <view x={props.width * zone.from} width={props.width * (zone.to - zone.from)} height={height()} color={0xffffff33} />}
+        </For>
         <view width={props.width * props.played} height={height()} borderRadius={height() / 2} color={color.accent} transition={{ height: motion.fast }} />
         <For each={props.marks}>
           {(mark) => <view x={props.width * mark - 1.5} width={3} height={height()} color={0x000000a6} />}

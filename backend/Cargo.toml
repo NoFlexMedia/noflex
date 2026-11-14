@@ -13,6 +13,7 @@ members = [
     "crates/noflex-plugin-sdk",
     "crates/noflex-auth",
     "crates/noflex-server",
+    "crates/noflex-segments",
     "xtask",
 ]
 exclude = [
@@ -47,6 +48,7 @@ noflex-auth = { path = "crates/noflex-auth" }
 noflex-plugin-wit = { path = "crates/noflex-plugin-wit" }
 noflex-plugin-host = { path = "crates/noflex-plugin-host" }
 noflex-plugin-sdk = { path = "crates/noflex-plugin-sdk" }
+noflex-segments = { path = "crates/noflex-segments" }
 
 # Async / runtime
 tokio = { version = "1", features = ["full"] }
@@ -100,6 +102,8 @@ sysinfo = { version = "0.40", default-features = false, features = ["system", "n
 # Media processing
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+audiofp = { version = "0.4.6", default-features = false }
+rusty-chromaprint = "0.3"
 
 # WASM plugin runtime (host side). Pins to WASIp3-capable wasmtime — the
 # `component-model-async` + `p3` feature combo lights up native WASI 0.3

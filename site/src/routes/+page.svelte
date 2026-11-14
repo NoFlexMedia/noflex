@@ -6,6 +6,7 @@
   import Broadcast from "phosphor-svelte/lib/Broadcast";
   import ChartLine from "phosphor-svelte/lib/ChartLine";
   import DownloadSimple from "phosphor-svelte/lib/DownloadSimple";
+  import FastForward from "phosphor-svelte/lib/FastForward";
   import FilmStrip from "phosphor-svelte/lib/FilmStrip";
   import GitPullRequest from "phosphor-svelte/lib/GitPullRequest";
   import GithubLogo from "phosphor-svelte/lib/GithubLogo";
@@ -42,7 +43,8 @@
     { icon: Television, title: "Live TV and DVR", text: "Bring M3U and XMLTV sources for channels and a programme guide, and record what's on." },
     { icon: Sun, title: "HDR, handled", text: "HDR10, HDR10+, HLG and Dolby Vision, tone-mapped on the GPU for screens that can't show them." },
     { icon: Subtitles, title: "Subtitles and audio", text: "Text subtitles stay text, image ones are burned in only when needed, and picking a language only transcodes if it must." },
-    { icon: FilmStrip, title: "Trickplay and chapters", text: "Scrub with thumbnails, jump by chapter, and skip intros the file's chapters mark." },
+    { icon: FastForward, title: "Skip the intro", text: "Intros and credits are found from the audio a show's episodes share, and recaps from chapter titles. Skip with a button, or let intros skip themselves; Up Next waits for a scene after the credits." },
+    { icon: FilmStrip, title: "Trickplay and chapters", text: "Scrub with thumbnails and jump by chapter." },
     { icon: DownloadSimple, title: "Offline copies", text: "Keep the original as one file, or let Smart Downloads pick for you within the space you give it." },
     { icon: ShieldCheck, title: "Parental controls", text: "Allowed ratings, library access, and bitrate limits for each person." },
     { icon: Key, title: "Your own sign-in", text: "OpenID Connect with Authentik, Keycloak and the rest on the web, a code approved there for the apps and TVs, and API keys for your scripts." },

@@ -29,6 +29,7 @@ A crate's `lib.rs` is the right starting point.
 - `noflex-scanner` — filesystem walker, Plex-style filename/folder parser, local artwork discovery.
 - `noflex-metadata` — shared metadata helpers (payload application, merging). Providers ship as plugins.
 - `noflex-transcoder` — ffmpeg subprocess manager, playback decisions, HLS planning.
+- `noflex-segments` — pure intro, recap and credits detection: Chromaprint alignment, consensus across episodes, chapter titles. Its `README.md` records what was measured.
 - `noflex-auth` — accounts, sessions, tokens.
 - `noflex-plugin-wit` — the canonical WIT world; single source of truth for the plugin ABI.
 - `noflex-plugin-host` — Wasmtime runtime: registry, dispatch, hot-reload, audit.
@@ -125,6 +126,17 @@ Don't break these without an architecture discussion in the PR description.
 - **Runs splice because they agree**: timestamps are source time plus `PTS_PAD_SECS` (`-output_ts_offset`, `-use_editlist 0`, `frag_discont`), which gives every run the same init segment. Audio is encoded in runs (`audio_for_runs`), as copied audio ignores the input seek, and `-copyts` misplaces streams of a source that doesn't start at zero.
 - **`adaptive` makes the master a ladder**, best first: `ladder_steps` takes the encode's rung, then each smaller 16:9 frame on its own rung, rated by area. `PlaybackSession.qualities` is that ladder for any route, and pinning a quality is asking again with its `bitrateBps` as `maxBitrateBps`, which `within` lands on exactly. The original still plays when the client can play it; leaving it is a new session.
 - A session's files are `v<n>.m3u8`, `v<n>_init.mp4` and `v<n>_<index>.m4s`; ffmpeg's own `v<n>_run.m3u8` is how a run says what it finished, and is never served. A variant nobody asks for in 12 s stops encoding, a session in 2 min, and one untouched in 30 min goes with its files.
+
+### Segments
+
+- **An edition's segments are rows per source** (`edition_segments`: manual, audio, video), and `Edition::segments_shown` shows each kind from its most trusted source: manual, chapter, audio, video. Chapter titles are read from `chapters_json` on every read, never stored. A source replaces only its own rows (`replace_edition_segments`).
+- **A source may have several segments of a kind**, never overlapping: credits a mid-credits scene splits are two. A manual segment from 0 to 0 says the edition has none of its kind, hiding what detection found.
+- **Audio detection is Chromaprint, chosen by measurement** (`noflex-segments/README.md`): Panako, Wang and Haitsma–Kalker started later or ended earlier on real episodes. Don't swap hashes without rerunning `examples/evaluate.rs`.
+- **Prints are per media file version** (`audio_prints`, keyed by `media_source_fingerprint`): the first part's head and tail, 12 minutes or 40% of the runtime each. A file with no audio gets empty prints, so it isn't decoded again.
+- **Detection runs per series from stored prints** (`SegmentWorker`): any new print redetects its series, each episode against the 8 nearest in viewing order, another edition of the same episode excluded. A stretch needs 2 neighbours once 3 are compared, which keeps recaps out; edges are the neighbours' median.
+- An intro starting within 3 s of the file's start starts at 0, and one over 200 s isn't one. Credits ending within 3 s of the end run to it; ending earlier, a scene follows.
+- `detectEditionSegments` forgets the edition's prints and wakes the worker; what it shows stays until detection replaces it.
+- **Clients decide skip and Up Next with `lib/ts/segments.ts`** (`offerAt`; Flutter ports it): Up Next only once credits or a preview run to the end, so a post-credits scene is never skipped by it. Play completion is the first credits' start.
 
 ### Connect
 

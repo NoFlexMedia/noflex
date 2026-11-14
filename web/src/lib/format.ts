@@ -45,6 +45,14 @@ export function timecode(milliseconds: number): string {
   return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}` : `${minutes}:${seconds}`;
 }
 
+/** Reads what `timecode` writes, or plain seconds, with fractions: "1:02.5" is 62500. Null for anything else. */
+export function parseTimecode(value: string): number | null {
+  const parts = value.trim().split(":");
+  if (parts.length > 3 || parts.some((part) => !/^\d+(\.\d+)?$/.test(part))) return null;
+  const seconds = parts.reduce((total, part) => total * 60 + Number(part), 0);
+  return Math.round(seconds * 1000);
+}
+
 const CODEC_NAMES: Record<string, string> = { h264: "H.264", h265: "HEVC", hevc: "HEVC", av1: "AV1", vp9: "VP9", mpeg2video: "MPEG-2", vc1: "VC-1" };
 
 /** What HDR a probed video stream carries, as viewers name it; "" for SDR. */

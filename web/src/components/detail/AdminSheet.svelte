@@ -1,19 +1,23 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import ArrowsClockwise from "phosphor-svelte/lib/ArrowsClockwise";
+  import FastForward from "phosphor-svelte/lib/FastForward";
   import ImageIcon from "phosphor-svelte/lib/ImageIcon";
   import Lock from "phosphor-svelte/lib/Lock";
   import LockOpen from "phosphor-svelte/lib/LockOpen";
   import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
   import PencilSimple from "phosphor-svelte/lib/PencilSimple";
+  import Plus from "phosphor-svelte/lib/Plus";
   import Trash from "phosphor-svelte/lib/Trash";
+  import X from "phosphor-svelte/lib/X";
   import { goto } from "$app/navigation";
   import { cache, graphql } from "$houdini";
-  import { titleCase } from "$lib/format.js";
+  import { parseTimecode, timecode, titleCase } from "$lib/format.js";
   import { request } from "$lib/graphql.js";
-  import { ask, attempt } from "$lib/ui.svelte.js";
+  import { ask, attempt, toast } from "$lib/ui.svelte.js";
   import ProviderLogo from "$components/ProviderLogo.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
+  import Select from "$components/ui/Select.svelte";
   import ArtworkPicker, { PICKABLE } from "./ArtworkPicker.svelte";
 
   /** Edits land in the cache by themselves; `onremoved` follows an edition or file removal. */
@@ -57,6 +61,14 @@
   const deleteEdition = graphql(`
     mutation DeleteEdition($id: ID!, $files: Boolean!) { deleteEdition(id: $id, deleteFile: $files) }
   `);
+  const setSegments = graphql(`
+    mutation SetEditionSegments($id: ID!, $segments: [SegmentInput!]!, $without: [SegmentKind!]!) {
+      setEditionSegments(editionId: $id, segments: $segments, without: $without) { ...EditionFull }
+    }
+  `);
+  const detectSegments = graphql(`
+    mutation DetectEditionSegments($id: ID!) { detectEditionSegments(editionId: $id) { ...EditionFull } }
+  `);
   const deleteMedia = graphql(`
     mutation DeleteMediaFile($id: ID!, $files: Boolean!) { deleteMediaFile(id: $id, deleteFile: $files) }
   `);
@@ -65,6 +77,14 @@
   const LOCKS = ["TITLE", "SORT_TITLE", "ORIGINAL_TITLE", "YEAR", "RELEASE_DATE", "OVERVIEW", "TAGLINE", "COMMUNITY_RATING", "GENRES", "STUDIOS", "PEOPLE", "PARENTAL_RATING"];
   // Picking artwork locks its kind; these unlock it for refreshes again.
   let locks = $derived([...LOCKS, ...(PICKABLE[work.kind] ?? ["PRIMARY"]).map((kind) => `${kind}_IMAGE`)]);
+
+  const KINDS = [{ value: "RECAP", label: "Recap" }, { value: "INTRO", label: "Intro" }, { value: "CREDITS", label: "Credits" }, { value: "PREVIEW", label: "Preview" }];
+  const SOURCES = { MANUAL: "set by hand", CHAPTER: "chapter title", AUDIO: "shared audio", VIDEO: "picture" };
+  // Tenths where an edge has them: detected edges rarely fall on a whole second.
+  const clock = (ms) => (ms % 1000 >= 100 ? `${timecode(ms)}.${Math.floor((ms % 1000) / 100)}` : timecode(ms));
+  const asRow = (segment) => ({ kind: segment.kind, start: clock(segment.startMs), end: clock(segment.endMs), source: segment.source, from: segment });
+  let rows = $state([]);
+  $effect(() => { rows = (edition?.segments ?? []).map(asRow); });
 
   let query = $state("");
   let year = $state("");
@@ -107,6 +127,41 @@
     if (!Object.keys(fields).length) return;
     busy = "save";
     await attempt(() => updateWork.mutate({ id: work.id, fields }), "Saved — edited fields are now locked");
+    busy = "";
+  }
+
+  async function saveSegments(event) {
+    event.preventDefault();
+    const untouched = (row) => row.from && row.kind === row.from.kind && row.start === clock(row.from.startMs) && row.end === clock(row.from.endMs);
+    const shown = edition.segments;
+    // Saving replaces every segment set by hand, so a kind goes along when it's edited, added or
+    // removed, or was already set by hand. The rest stay detection's.
+    const changed = new Set([
+      ...rows.filter((row) => !untouched(row)).map((row) => row.kind),
+      ...shown.filter((s) => s.source === "MANUAL" || !rows.some((row) => row.from?.kind === s.kind && row.from.startMs === s.startMs)).map((s) => s.kind),
+    ]);
+    const segments = [];
+    for (const row of rows.filter((row) => changed.has(row.kind))) {
+      const [startMs, endMs] = untouched(row) ? [row.from.startMs, row.from.endMs] : [parseTimecode(row.start), parseTimecode(row.end)];
+      if (startMs == null || endMs == null || endMs <= startMs) return toast(`Check the ${row.kind.toLowerCase()}'s times: start before end, like 1:05`);
+      segments.push({ kind: row.kind, startMs, endMs });
+    }
+    // A kind that showed and was removed is one the edition has none of, whatever detection says.
+    const without = [...changed].filter((kind) => !segments.some((s) => s.kind === kind));
+    busy = "segments";
+    await attempt(() => setSegments.mutate({ id: edition.id, segments, without }), "Segments saved");
+    busy = "";
+  }
+
+  async function detectAgain() {
+    busy = "detect";
+    await attempt(() => detectSegments.mutate({ id: edition.id }), "Detecting again in the background");
+    busy = "";
+  }
+
+  async function useDetection() {
+    busy = "segments";
+    await attempt(() => setSegments.mutate({ id: edition.id, segments: [], without: [] }), "Back to what detection finds");
     busy = "";
   }
 
@@ -175,6 +230,32 @@
     {/key}
   </section>
 
+  {#if edition}
+    <section>
+      <h3><FastForward size={16} />Skippable parts</h3>
+      <p class="hint">What players offer to skip in the “{edition.name}” edition. Intros and credits are found from audio a series' episodes share and from chapter titles; what you save here wins over both.</p>
+      <form class="segments" onsubmit={saveSegments}>
+        {#each rows as row, index}
+          <div class="segment">
+            <Select bind:value={row.kind} items={KINDS} label="Part" />
+            <input class="input" bind:value={row.start} aria-label="Starts at" inputmode="decimal" />
+            <input class="input" bind:value={row.end} aria-label="Ends at" inputmode="decimal" />
+            <small>{row.source ? SOURCES[row.source] : "new"}</small>
+            <button type="button" class="btn ghost sm icon" aria-label="Remove" onclick={() => rows.splice(index, 1)}><X size={15} /></button>
+          </div>
+        {:else}
+          <p class="hint">None found yet. Episodes are compared once their neighbours are scanned.</p>
+        {/each}
+        <div class="row">
+          <button type="button" class="btn ghost sm" onclick={() => rows.push({ kind: "INTRO", start: "0:00", end: "1:00", source: null })}><Plus size={15} />Add</button>
+          <button class="btn primary sm" disabled={!!busy}>{#if busy === "segments"}<span class="spinner sm"></span>{/if}Save</button>
+          <button type="button" class="btn sm" onclick={detectAgain} disabled={!!busy}>{#if busy === "detect"}<span class="spinner sm"></span>{:else}<ArrowsClockwise size={15} />{/if}Detect again</button>
+          <button type="button" class="btn sm ghost" onclick={useDetection} disabled={!!busy}>Use detection</button>
+        </div>
+      </form>
+    </section>
+  {/if}
+
   <section>
     <h3><Lock size={16} />Field locks</h3>
     <p class="hint">Locked fields are never overwritten by provider refreshes.</p>
@@ -217,5 +298,9 @@
   .locks { display: flex; flex-wrap: wrap; gap: 6px; }
   .locks button { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border-radius: 99px; border: 1px solid var(--line-strong); font-size: 0.8rem; font-weight: 550; color: var(--text-2); transition: all var(--t); }
   .locks button.on { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
-  @media (max-width: 520px) { .identify, .fields { grid-template-columns: 1fr; } }
+  .segments { display: grid; gap: 8px; }
+  .segment { display: grid; grid-template-columns: 130px 1fr 1fr 96px auto; gap: 8px; align-items: center; }
+  .segment small { color: var(--text-3); font-size: 0.8rem; }
+  .segment input { font-variant-numeric: tabular-nums; }
+  @media (max-width: 520px) { .identify, .fields { grid-template-columns: 1fr; } .segment { grid-template-columns: 1fr 1fr; } .segment small { display: none; } }
 </style>

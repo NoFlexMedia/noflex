@@ -35,6 +35,7 @@
   import { onReconnect } from "$lib/live.js";
   import { closePlayer, measured, nextSibling, player, playWork, rememberQuality, restartSession, stopSession } from "$lib/playback.svelte.js";
   import { AutoQuality, frameLabel, megabits, sameChoice } from "$quality";
+  import { autoSkips, offerAt } from "$segments";
   import { reportSoon } from "$lib/receiver.svelte.js";
   import { transport } from "$lib/transport.svelte.js";
   import { poll, toast } from "$lib/ui.svelte.js";
@@ -97,10 +98,12 @@
   // source time, i.e. `offset + video.currentTime`.
   let transcoding = $derived(playback.route === "TRANSCODE");
   let offset = $derived(transcoding ? (playback.startPositionMs ?? 0) / 1000 : 0);
-  let intro = $derived(edition?.segments?.find((s) => s.kind === "INTRO"));
-  let credits = $derived(edition?.segments?.find((s) => s.kind === "CREDITS"));
-  let inIntro = $derived(intro != null && current * 1000 >= intro.startMs && current * 1000 < intro.endMs - 1500);
-  let inCredits = $derived(credits != null && duration > 0 && current * 1000 >= credits.startMs);
+  let segments = $derived(edition?.segments ?? []);
+  // Skip what's playing, or play what's next once the credits run to the end.
+  let offer = $derived(offerAt(segments, current * 1000, duration * 1000, next != null));
+  // Recaps and intros skip themselves where a viewer asks, each once a playback.
+  let autoSkip = $state(readAutoSkip());
+  let autoSkipped = new Set();
   // Live sessions started elsewhere may only carry the job id, which is
   // the session id on the transcode route.
   let sessionId = $derived(playback.sessionId ?? playback.jobId);
@@ -124,6 +127,11 @@
     try { const value = Number(localStorage.getItem("noflex.volume")); return Number.isFinite(value) && value > 0 ? Math.min(1, value) : 1; } catch { return 1; }
   }
   $effect(() => { try { localStorage.setItem("noflex.volume", String(volume)); } catch { /* storage unavailable */ } });
+  function readAutoSkip() {
+    try { return localStorage.getItem("noflex.autoSkip") === "1"; } catch { return false; }
+  }
+  $effect(() => { try { localStorage.setItem("noflex.autoSkip", autoSkip ? "1" : "0"); } catch { /* storage unavailable */ } });
+  $effect(() => { if (edition?.id) untrack(() => autoSkipped.clear()); });
   $effect(() => { if (video) { video.volume = volume; video.muted = muted; } });
 
   const mediaTime = () => restarting ?? offset + (Number.isFinite(video?.currentTime) ? video.currentTime : 0);
@@ -302,7 +310,11 @@
     if (restarting != null) return;
     if (!scrubbing) current = mediaTime();
     if (video.buffered.length) buffered = offset + video.buffered.end(video.buffered.length - 1);
-    if (inCredits && next && countdown == null && !countdownTimer && !video.paused) startCountdown();
+    if (offer?.kind === "next" && countdown == null && !countdownTimer && !video.paused) startCountdown();
+    if (autoSkip && !isGuest && offer?.kind === "skip" && autoSkips(offer.segment.kind) && !autoSkipped.has(offer.segment.startMs)) {
+      autoSkipped.add(offer.segment.startMs);
+      skipSegment();
+    }
   }
   function onPlaying() {
     restarting = null;
@@ -371,6 +383,11 @@
   }
   function skip(seconds) { seekTo(mediaTime() + seconds); pulse(seconds > 0 ? ArrowClockwise : ArrowCounterClockwise); }
   function pulse(icon) { flash = { icon, key: Date.now() }; }
+  function skipSegment() {
+    if (offer?.kind !== "skip") return;
+    seekTo(offer.segment.endMs / 1000);
+    pulse(SkipForward);
+  }
 
   async function toggleFullscreen() {
     try {
@@ -514,7 +531,7 @@
       f: toggleFullscreen,
       p: togglePip,
       n: () => next && playNext(),
-      s: () => inIntro && seekTo(intro.endMs / 1000),
+      s: () => !isGuest && skipSegment(),
       i: () => (infoOpen = !infoOpen),
       c: () => { if (stops.length) stripOpen = !stripOpen; },
       Escape: () => { if (!document.fullscreenElement) close(); },
@@ -777,8 +794,8 @@
     </aside>
   {/if}
 
-  {#if inIntro && !isGuest}
-    <button class="pill skip-intro" onclick={() => seekTo(intro.endMs / 1000)}><SkipForward size={16} />Skip intro</button>
+  {#if offer?.kind === "skip" && !isGuest}
+    {#key offer.segment.startMs}<button class="pill skip" onclick={skipSegment}><SkipForward size={16} />{offer.label}</button>{/key}
   {/if}
 
   {#if countdown != null && next}
@@ -814,7 +831,7 @@
           <span class="buffer" style:width="{duration ? (buffered / duration) * 100 : 0}%"></span>
           <span class="played" style:width="{duration ? (current / duration) * 100 : 0}%"></span>
           {#each chapters as chapter}{#if duration && chapter.positionMs > 0}<span class="tick" style:left="{(chapter.positionMs / 1000 / duration) * 100}%"></span>{/if}{/each}
-          {#if intro && duration}<span class="intro-zone" style:left="{(intro.startMs / 1000 / duration) * 100}%" style:width="{((intro.endMs - intro.startMs) / 1000 / duration) * 100}%"></span>{/if}
+          {#if duration}{#each segments as segment (`${segment.kind}${segment.startMs}`)}<span class="segment-zone" style:left="{(segment.startMs / 1000 / duration) * 100}%" style:width="{((segment.endMs - segment.startMs) / 1000 / duration) * 100}%"></span>{/each}{/if}
           <span class="knob" style:left="{duration ? (current / duration) * 100 : 0}%"></span>
         </div>
         {#if hover}
@@ -869,6 +886,7 @@
       <Menu portal={root} side="top" width={240}>
         {#snippet trigger(props)}<button {...props} class="ctl" aria-label="Settings"><Gear size={20} /></button>{/snippet}
         <MenuItem icon={infoOpen ? Check : Info} hint="i" onSelect={() => (infoOpen = !infoOpen)}>Playback info</MenuItem>
+        {#if !live}<MenuItem icon={autoSkip ? Check : SkipForward} onSelect={() => (autoSkip = !autoSkip)}>Skip intros and recaps</MenuItem>{/if}
         {#if !live && !isGuest && playback.qualities?.length}
           <div class="nf-menu-sep"></div>
           <div class="nf-menu-label">Quality</div>
@@ -926,10 +944,10 @@
   .scrub { position: relative; height: 22px; display: flex; align-items: center; cursor: pointer; touch-action: none; margin-bottom: 6px; outline: none; }
   .rail { position: relative; width: 100%; height: 4px; border-radius: 9px; background: rgb(255 255 255 / 0.22); transition: height 200ms var(--ease-out); }
   .scrub.active .rail, .scrub:focus-visible .rail { height: 7px; }
-  .buffer, .played, .intro-zone { position: absolute; top: 0; bottom: 0; left: 0; border-radius: inherit; }
+  .buffer, .played, .segment-zone { position: absolute; top: 0; bottom: 0; left: 0; border-radius: inherit; }
   .buffer { background: rgb(255 255 255 / 0.3); }
   .played { background: var(--accent); }
-  .intro-zone { background: rgb(255 255 255 / 0.18); border-radius: 0; }
+  .segment-zone { background: rgb(255 255 255 / 0.18); border-radius: 0; }
   .tick { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1.5px; background: rgb(0 0 0 / 0.65); }
   .knob { position: absolute; top: 50%; width: 15px; height: 15px; margin: -7.5px 0 0 -7.5px; border-radius: 50%; background: #fff; box-shadow: 0 2px 8px rgb(0 0 0 / 0.5); transform: scale(0); transition: transform 200ms var(--ease-spring); }
   .scrub.active .knob, .scrub:focus-visible .knob { transform: scale(1); }

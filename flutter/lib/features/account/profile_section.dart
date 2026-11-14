@@ -769,6 +769,13 @@ class _ThisDevicePanel extends SignalWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          AccountToggle(
+            title: 'Skip intros and recaps',
+            detail: 'Where the server has found them. Credits always ask.',
+            value: playback.autoSkip.value,
+            onChanged: (value) => unawaited(playback.rememberAutoSkip(value)),
+          ),
+          const SizedBox(height: 4),
           InkWell(
             onTap: () => unawaited(_chooseQuality(playback)),
             borderRadius: BorderRadius.circular(NfRadii.s),

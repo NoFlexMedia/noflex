@@ -421,20 +421,24 @@ class _SkipAndNext extends SignalWidget {
 
   @override
   Widget build(BuildContext context) {
-    final intro = player.inIntro.value;
+    final offer = player.offer.value;
+    final skip = offer != null && !offer.next && !player.isGuest.value
+        ? offer
+        : null;
     final next = player.nextUp.value;
     final left = player.countdown.value;
     return Row(
       mainAxisAlignment: MainAxisAlignment.end,
       children: [
-        if (intro)
+        if (skip != null)
           Padding(
             padding: const EdgeInsets.only(left: 8, bottom: 8),
             child: NfButton(
-              label: 'Skip intro',
+              key: ValueKey(skip.span.startMs),
+              label: skip.label,
               style: NfButtonStyle.glass,
               icon: const Icon(PhosphorIconsRegular.skipForward),
-              onPressed: () => player.seekTo(player.intro.value!.endMs),
+              onPressed: player.skipSegment,
             ),
           ),
         if (left != null && next != null) ...[
@@ -528,6 +532,15 @@ class _Scrubber extends SignalWidget {
                           borderRadius: BorderRadius.circular(2),
                         ),
                       ),
+                      for (final span in player.segments.value)
+                        Positioned(
+                          left: fraction(span.startMs) * constraints.maxWidth,
+                          width:
+                              (fraction(span.endMs) - fraction(span.startMs)) *
+                              constraints.maxWidth,
+                          height: 4,
+                          child: const ColoredBox(color: Color(0x2EFFFFFF)),
+                        ),
                       FractionallySizedBox(
                         widthFactor: fraction(player.buffered.value),
                         child: Container(

@@ -250,6 +250,7 @@ int displayPixels() {
 }
 
 const _qualityKey = 'noflex.quality';
+const _autoSkipKey = 'noflex.autoSkip';
 
 class PlaybackService {
   PlaybackService() {
@@ -268,6 +269,9 @@ class PlaybackService {
   /// The quality this device streams at, Original until the viewer picks.
   final quality = signal(QualityChoice.original);
 
+  /// Whether recaps and intros skip themselves on this device.
+  final autoSkip = signal(false);
+
   /// The last stream's bandwidth estimate, so the next starts at a step it
   /// can hold.
   int? measuredBps;
@@ -275,6 +279,13 @@ class PlaybackService {
   Future<void> _loadPrefs() async {
     final prefs = await SharedPreferences.getInstance();
     quality.value = decodeChoice(prefs.getString(_qualityKey));
+    autoSkip.value = prefs.getBool(_autoSkipKey) ?? false;
+  }
+
+  Future<void> rememberAutoSkip(bool value) async {
+    autoSkip.value = value;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_autoSkipKey, value);
   }
 
   Future<void> rememberQuality(QualityChoice value) async {

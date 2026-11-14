@@ -27,7 +27,6 @@ import 'package:window_manager/window_manager.dart';
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/control_watch_room.req.gql.dart';
-import '../../graphql/queries/fragments/__generated__/edition_full.data.gql.dart';
 import '../../graphql/queries/__generated__/mark_played.req.gql.dart';
 import '../../graphql/queries/__generated__/report_progress.req.gql.dart';
 import '../../graphql/queries/__generated__/watch_room.req.gql.dart';
@@ -41,6 +40,7 @@ import '../../services/watch_state.dart';
 import '../downloads/downloads_service.dart';
 import 'decoder_probe.dart';
 import 'decoders.dart';
+import 'segments.dart';
 import 'ladder.dart';
 import 'playback_position.dart';
 import 'playback_service.dart';
@@ -228,28 +228,37 @@ class PlayerController {
   /// Throughput while the stream fills its buffer, in bits per second.
   final estimateBps = signal<int?>(null);
 
-  /// The playing edition's segment of [kind], if it has one.
-  GEditionFull_segments? _segment(GSegmentKind kind) => _service
-      .current
-      .value
-      ?.edition
-      ?.segments
-      .where((s) => s.kind == kind)
-      .firstOrNull;
-
-  late final intro = computed(() => _segment(GSegmentKind.INTRO));
-
-  late final inIntro = computed(() {
-    final segment = intro.value;
-    return segment != null &&
-        position.value >= segment.startMs &&
-        position.value < segment.endMs - 1500;
+  /// The playing edition's recaps, intros, credits and previews.
+  late final segments = computed(() {
+    final found = _service.current.value?.edition?.segments;
+    return [
+      if (found != null)
+        for (final s in found) Span(s.kind, s.startMs, s.endMs),
+    ];
   });
 
-  late final inCredits = computed(() {
-    final start = _segment(GSegmentKind.CREDITS)?.startMs;
-    return start != null && position.value >= start;
-  });
+  /// Skip what's playing, or play what's next once the credits run to the
+  /// end (`lib/ts/segments.ts`).
+  late final offer = computed(
+    () => offerAt(
+      segments.value,
+      position.value,
+      duration.value,
+      hasNext: nextUp.value != null,
+    ),
+  );
+
+  /// Segments of [_autoSkippedIn] skipped by themselves, by start, so seeking
+  /// back into one plays it. A restart of the same edition keeps them.
+  final _autoSkipped = <int>{};
+  String? _autoSkippedIn;
+
+  /// Skips the segment on offer, if there's one to skip.
+  void skipSegment() {
+    final span = offer.value;
+    if (span == null || span.next) return;
+    seekTo(span.span.endMs);
+  }
 
   /// The ladder step playing, by the server's name for it.
   late final stepName = computed(() {
@@ -340,6 +349,10 @@ class PlayerController {
   }
 
   Future<void> _open(ActivePlayback next) async {
+    if (next.edition?.id != _autoSkippedIn) {
+      _autoSkipped.clear();
+      _autoSkippedIn = next.edition?.id;
+    }
     batch(() {
       error.value = '';
       waiting.value = true;
@@ -510,12 +523,21 @@ class PlayerController {
     if (falseEnd || _isStillLanding(at)) return;
     _reached = at;
     position.value = at;
-    if (inCredits.value &&
-        nextUp.value != null &&
+    final offered = offer.value;
+    if (offered != null &&
+        offered.next &&
         countdown.value == null &&
         _countdownTimer == null &&
         _player.state.playing) {
       _startCountdown();
+    }
+    if (offered != null &&
+        !offered.next &&
+        autoSkips(offered.span.kind) &&
+        _service.autoSkip.value &&
+        !isGuest.value &&
+        _autoSkipped.add(offered.span.startMs)) {
+      skipSegment();
     }
   }
 
@@ -1285,8 +1307,7 @@ class PlayerController {
       };
     } else if (key == LogicalKeyboardKey.keyS) {
       action = () {
-        final end = intro.value?.endMs;
-        if (inIntro.value && end != null) seekTo(end);
+        if (!isGuest.value) skipSegment();
       };
     } else if (key == LogicalKeyboardKey.keyI) {
       action = toggleInfo;

@@ -16,7 +16,7 @@
 
 #![cfg(target_arch = "wasm32")]
 
-use std::cell::OnceCell;
+use std::sync::OnceLock;
 
 use tokenizers::{Tokenizer, TruncationParams};
 
@@ -52,15 +52,12 @@ const DIMENSIONS: usize = 512;
 /// host caps document text well under this already.
 const MAX_TOKENS: usize = 256;
 
-thread_local! {
-    // Single-threaded component instance, so no OnceLock/Sync needed.
-    static TOKENIZER: OnceCell<Tokenizer> = const { OnceCell::new() };
-}
+static TOKENIZER: OnceLock<Tokenizer> = OnceLock::new();
 
 struct Embeddings;
 
 async fn ensure_tokenizer() -> Result<(), embedder::PluginError> {
-    if TOKENIZER.with(|cell| cell.get().is_some()) {
+    if TOKENIZER.get().is_some() {
         return Ok(());
     }
     let bytes = host_assets::read_file(TOKENIZER_ASSET.to_string())
@@ -78,7 +75,7 @@ async fn ensure_tokenizer() -> Result<(), embedder::PluginError> {
         .map_err(|e| embedder::PluginError::Internal(format!("embeddings: truncation: {e}")))?;
     // Concurrent embed calls may race the load; both copies are
     // identical, so losing the race is not an error.
-    let _ = TOKENIZER.with(|cell| cell.set(tokenizer));
+    let _ = TOKENIZER.set(tokenizer);
     Ok(())
 }
 
@@ -94,22 +91,18 @@ fn prompt(input: &EmbedInput) -> String {
 }
 
 fn tokenize(inputs: &[EmbedInput]) -> Result<Vec<Vec<u32>>, embedder::PluginError> {
-    TOKENIZER.with(|cell| {
-        let tokenizer = cell.get().ok_or_else(|| {
-            embedder::PluginError::Internal("embeddings: tokenizer missing after load".into())
-        })?;
-        inputs
-            .iter()
-            .map(|input| {
-                tokenizer
-                    .encode(prompt(input), true)
-                    .map(|encoding| encoding.get_ids().to_vec())
-                    .map_err(|e| {
-                        embedder::PluginError::Internal(format!("embeddings: tokenize: {e}"))
-                    })
-            })
-            .collect()
-    })
+    let tokenizer = TOKENIZER.get().ok_or_else(|| {
+        embedder::PluginError::Internal("embeddings: tokenizer missing after load".into())
+    })?;
+    inputs
+        .iter()
+        .map(|input| {
+            tokenizer
+                .encode(prompt(input), true)
+                .map(|encoding| encoding.get_ids().to_vec())
+                .map_err(|e| embedder::PluginError::Internal(format!("embeddings: tokenize: {e}")))
+        })
+        .collect()
 }
 
 /// A shortened vector is only comparable once it's back to unit length.

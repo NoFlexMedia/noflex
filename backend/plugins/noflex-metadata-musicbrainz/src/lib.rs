@@ -32,6 +32,7 @@ mod guest {
         host_net,
         types::{ExternalIdKind, MetadataPerson, Rating},
     };
+    use noflex_plugin_sdk::Shared;
 
     use crate::{
         api::{self, EntityKind, IdKind},
@@ -40,11 +41,9 @@ mod guest {
 
     const TIMEOUT_MS: u32 = 15_000;
 
-    thread_local! {
-        /// MusicBrainz allows 1 request/s; queue at most 10s of requests so
-        /// a waiting call stays well inside the host's call deadline.
-        static PACER: Pacer = const { Pacer::new(1_000_000_000, 10_000_000_000) };
-    }
+    /// MusicBrainz allows 1 request/s; queue at most 10s of requests so
+    /// a waiting call stays well inside the host's call deadline.
+    static PACER: Shared<Pacer> = Shared::new(|| Pacer::new(1_000_000_000, 10_000_000_000));
 
     /// Wait for this request's send slot, or answer `rate-limited` when the
     /// queue is already too long.

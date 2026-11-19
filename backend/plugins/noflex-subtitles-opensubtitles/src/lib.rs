@@ -45,7 +45,7 @@ mod guest {
     static NOFLEX_MANIFEST: [u8; include_bytes!("manifest.toml").len()] =
         *include_bytes!("manifest.toml");
 
-    use std::{cell::RefCell, time::SystemTime};
+    use std::time::SystemTime;
 
     use exports::noflex::plugin::{
         background,
@@ -55,6 +55,7 @@ mod guest {
         host_net, host_secrets,
         types::{ExternalIdKind, PluginError, WorkKind},
     };
+    use noflex_plugin_sdk::Shared;
 
     use crate::{
         api::{self, IdKind, Search},
@@ -63,15 +64,13 @@ mod guest {
 
     const TIMEOUT_MS: u32 = 15_000;
 
-    thread_local! {
-        /// 5 requests a second, OpenSubtitles' limit; queue at most 10s.
-        static PACER: Pacer = const { Pacer::new(200_000_000, 10_000_000_000) };
-        /// Read once: every secret read is audit-logged host-side, and the
-        /// host reloads the plugin when a setting changes.
-        static API_KEY: RefCell<Option<String>> = const { RefCell::new(None) };
-        /// The signed-in session, once a download needed one.
-        static SESSION: RefCell<Option<api::Session>> = const { RefCell::new(None) };
-    }
+    /// 5 requests a second, OpenSubtitles' limit; queue at most 10s.
+    static PACER: Shared<Pacer> = Shared::new(|| Pacer::new(200_000_000, 10_000_000_000));
+    /// Read once: every secret read is audit-logged host-side, and the
+    /// host reloads the plugin when a setting changes.
+    static API_KEY: Shared<Option<String>> = Shared::new(|| None);
+    /// The signed-in session, once a download needed one.
+    static SESSION: Shared<Option<api::Session>> = Shared::new(|| None);
 
     fn now() -> u64 {
         wasi::clocks::monotonic_clock::now()
@@ -100,7 +99,7 @@ mod guest {
     }
 
     async fn api_key() -> Result<String, PluginError> {
-        if let Some(key) = API_KEY.with(|k| k.borrow().clone()) {
+        if let Some(key) = API_KEY.with(|k| k.clone()) {
             return Ok(key);
         }
         let key = secret("api_key").await?.ok_or_else(|| {
@@ -108,7 +107,7 @@ mod guest {
                 "no API key is set; add one from opensubtitles.com in the plugin's settings".into(),
             )
         })?;
-        API_KEY.with(|k| *k.borrow_mut() = Some(key.clone()));
+        API_KEY.with(|k| *k = Some(key.clone()));
         Ok(key)
     }
 
@@ -147,8 +146,8 @@ mod guest {
         match response.status {
             200 => Ok(response),
             401 | 403 => {
-                API_KEY.with(|k| *k.borrow_mut() = None);
-                SESSION.with(|s| *s.borrow_mut() = None);
+                API_KEY.with(|k| *k = None);
+                SESSION.with(|s| *s = None);
                 Err(PluginError::Unavailable(
                     "OpenSubtitles turned down the API key or sign-in".into(),
                 ))
@@ -173,7 +172,7 @@ mod guest {
     /// The session to download with: signed in when the operator gave an
     /// account, else none, which downloads on the API key's own quota.
     async fn session() -> Result<Option<api::Session>, PluginError> {
-        if let Some(session) = SESSION.with(|s| s.borrow().clone()) {
+        if let Some(session) = SESSION.with(|s| s.clone()) {
             return Ok(Some(session));
         }
         let (Some(username), Some(password)) =
@@ -189,7 +188,7 @@ mod guest {
         )
         .await?;
         let session = api::parse_login(&response.body).map_err(PluginError::Internal)?;
-        SESSION.with(|s| *s.borrow_mut() = Some(session.clone()));
+        SESSION.with(|s| *s = Some(session.clone()));
         Ok(Some(session))
     }
 
@@ -225,7 +224,7 @@ mod guest {
                 return Ok(Vec::new());
             }
             let host = SESSION
-                .with(|s| s.borrow().as_ref().map(|s| s.host.clone()))
+                .with(|s| s.as_ref().map(|s| s.host.clone()))
                 .unwrap_or_else(|| api::API_HOST.to_string());
             let search = Search {
                 episode: query.kind == WorkKind::Episode,

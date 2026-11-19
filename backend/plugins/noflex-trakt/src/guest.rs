@@ -18,16 +18,14 @@
 // lengthens the wait. `unlink` marks the user's device code revoked, so a
 // poll already in flight can't hand tokens back after they unlinked.
 
-use std::{
-    cell::RefCell,
-    collections::{HashMap, HashSet},
-};
+use std::collections::{HashMap, HashSet};
 
 use exports::noflex::plugin::{background, scrobbler, user_link};
 use noflex::plugin::{
     host_log, host_net, host_secrets, host_tasks,
     types::{ExternalId, ExternalIdKind, PluginError, ScrobbleAction, ScrobbleEvent, WorkKind},
 };
+use noflex_plugin_sdk::Shared;
 
 use crate::api::{self, Action, IdKind, MediaKind, PollAnswer, PollCursor, Scrobble};
 
@@ -60,18 +58,16 @@ static NOFLEX_MANIFEST: [u8; include_bytes!("manifest.toml").len()] =
 const TIMEOUT_MS: u32 = 10_000;
 const NANOS_PER_SEC: u64 = 1_000_000_000;
 
-thread_local! {
-    // In-flight device links, user id → device code. `link-start`
-    // inserts, `link-complete` validates its state against the map,
-    // and the poll task removes on success or terminal failure. The
-    // cursor is what survives instance recycling; the map is the
-    // single-instance coherence check on top of it.
-    static PENDING: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
-    // Device codes whose user unlinked while their poll may still be in
-    // flight. Only this instance's polls can race an unlink: after a
-    // restart the host no longer has the chain.
-    static REVOKED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
-}
+/// In-flight device links, user id → device code. `link-start` inserts,
+/// `link-complete` validates its state against the map, and the poll task
+/// removes on success or terminal failure. The cursor is what survives
+/// instance recycling; the map is the single-instance coherence check on top
+/// of it.
+static PENDING: Shared<HashMap<String, String>> = Shared::new(HashMap::new);
+/// Device codes whose user unlinked while their poll may still be in flight.
+/// Only this instance's polls can race an unlink: after a restart the host no
+/// longer has the chain.
+static REVOKED: Shared<HashSet<String>> = Shared::new(HashSet::new);
 
 struct Trakt;
 
@@ -80,18 +76,17 @@ pub(crate) fn log(level: host_log::Level, message: &str) {
 }
 
 fn revoked(device_code: &str) -> bool {
-    REVOKED.with(|revoked| revoked.borrow().contains(device_code))
+    REVOKED.with(|revoked| revoked.contains(device_code))
 }
 
 /// End `cursor`'s chain.
 fn finish(cursor: &PollCursor) -> background::TaskOutcome {
     PENDING.with(|pending| {
-        let mut pending = pending.borrow_mut();
         if pending.get(&cursor.user) == Some(&cursor.device_code) {
             pending.remove(&cursor.user);
         }
     });
-    REVOKED.with(|revoked| revoked.borrow_mut().remove(&cursor.device_code));
+    REVOKED.with(|revoked| revoked.remove(&cursor.device_code));
     background::TaskOutcome::Done
 }
 
@@ -136,15 +131,12 @@ impl user_link::Guest for Trakt {
         }
         let device = api::parse_device_code(&response.body).map_err(PluginError::Internal)?;
 
-        let replaced = PENDING.with(|pending| {
-            pending
-                .borrow_mut()
-                .insert(user.clone(), device.device_code.clone())
-        });
+        let replaced =
+            PENDING.with(|pending| pending.insert(user.clone(), device.device_code.clone()));
         // A restarted link supersedes the old one, whose poll the host's new
         // chain for this user replaces.
         if let Some(old) = replaced {
-            REVOKED.with(|revoked| revoked.borrow_mut().insert(old));
+            REVOKED.with(|revoked| revoked.insert(old));
         }
         // The host binds the run to this call's user, so the chain can
         // write their tokens and nobody else's.
@@ -177,7 +169,7 @@ impl user_link::Guest for Trakt {
         // this instance actually started; beyond that there is nothing
         // to exchange — "linked, nothing to store".
         let _ = callback_query;
-        let known = PENDING.with(|pending| pending.borrow().get(&user) == Some(&state));
+        let known = PENDING.with(|pending| pending.get(&user) == Some(&state));
         if !known {
             return Err(PluginError::BadInput(format!(
                 "trakt: no pending device link for user {user} with that state"
@@ -187,8 +179,8 @@ impl user_link::Guest for Trakt {
     }
 
     async fn unlink(user: String) -> Result<(), PluginError> {
-        if let Some(device_code) = PENDING.with(|pending| pending.borrow_mut().remove(&user)) {
-            REVOKED.with(|revoked| revoked.borrow_mut().insert(device_code));
+        if let Some(device_code) = PENDING.with(|pending| pending.remove(&user)) {
+            REVOKED.with(|revoked| revoked.insert(device_code));
         }
         let Ok(token) = host_secrets::read_for_user(user.clone(), "access_token".into()).await
         else {

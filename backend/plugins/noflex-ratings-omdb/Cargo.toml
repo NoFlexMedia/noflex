@@ -10,6 +10,8 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
+noflex-plugin-sdk = { path = "../../crates/noflex-plugin-sdk" }
+
 # See noflex-metadata-tmdb for why this must stay a single direct
 # wit-bindgen dep with exactly these features.
 wit-bindgen = { version = "0.60", default-features = false, features = ["macros", "realloc", "bitflags", "async"] }

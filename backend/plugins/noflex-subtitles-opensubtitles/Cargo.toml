@@ -10,6 +10,8 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
+noflex-plugin-sdk = { path = "../../crates/noflex-plugin-sdk" }
+
 # Async wasip2 stack (WASI 0.3 native async + streams; `async-spawn` for
 # writing `subtitle::download` streams after returning). Single direct
 # wit-bindgen dep, as in noflex-metadata-tmdb.

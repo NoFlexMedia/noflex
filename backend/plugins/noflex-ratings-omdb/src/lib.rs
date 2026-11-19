@@ -39,13 +39,14 @@ mod guest {
     static NOFLEX_MANIFEST: [u8; include_bytes!("manifest.toml").len()] =
         *include_bytes!("manifest.toml");
 
-    use std::cell::{Cell, RefCell};
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
     use exports::noflex::plugin::{background, ratings};
     use noflex::plugin::{
         host_config, host_net, host_secrets,
         types::{ExternalId, ExternalIdKind, PluginError, Rating, WorkKind},
     };
+    use noflex_plugin_sdk::Shared;
 
     use crate::api::{self, Answer};
 
@@ -53,21 +54,19 @@ mod guest {
     const SECRET_KEY: &str = "api_key";
     const NANOS_PER_SEC: u64 = 1_000_000_000;
 
-    thread_local! {
-        /// Read once: every secret read is audit-logged host-side, and a
-        /// change of key reloads the plugin.
-        static API_KEY: RefCell<Option<String>> = const { RefCell::new(None) };
-        static EPISODES: Cell<Option<bool>> = const { Cell::new(None) };
-        /// The monotonic mark before which the allowance is spent.
-        static LIMITED_UNTIL: Cell<u64> = const { Cell::new(0) };
-    }
+    /// Read once: every secret read is audit-logged host-side, and a
+    /// change of key reloads the plugin.
+    static API_KEY: Shared<Option<String>> = Shared::new(|| None);
+    static EPISODES: Shared<Option<bool>> = Shared::new(|| None);
+    /// The monotonic mark before which the allowance is spent.
+    static LIMITED_UNTIL: AtomicU64 = AtomicU64::new(0);
 
     fn now() -> u64 {
         wasi::clocks::monotonic_clock::now()
     }
 
     async fn api_key() -> Result<String, PluginError> {
-        if let Some(key) = API_KEY.with(|k| k.borrow().clone()) {
+        if let Some(key) = API_KEY.with(|k| k.clone()) {
             return Ok(key);
         }
         let key = match host_secrets::read(SECRET_KEY.into()).await {
@@ -83,12 +82,12 @@ mod guest {
                 )));
             }
         };
-        API_KEY.with(|k| *k.borrow_mut() = Some(key.clone()));
+        API_KEY.with(|k| *k = Some(key.clone()));
         Ok(key)
     }
 
     fn rates_episodes() -> bool {
-        if let Some(episodes) = EPISODES.get() {
+        if let Some(episodes) = EPISODES.with(|e| *e) {
             return episodes;
         }
         let episodes = host_config::read()
@@ -96,12 +95,12 @@ mod guest {
             .ok()
             .and_then(|config| config.get("episodes").and_then(toml::Value::as_bool))
             .unwrap_or(false);
-        EPISODES.set(Some(episodes));
+        EPISODES.with(|e| *e = Some(episodes));
         episodes
     }
 
     fn limited_for() -> Option<u32> {
-        let left = LIMITED_UNTIL.get().saturating_sub(now());
+        let left = LIMITED_UNTIL.load(Relaxed).saturating_sub(now());
         (left > 0).then(|| left.div_ceil(NANOS_PER_SEC).try_into().unwrap_or(u32::MAX))
     }
 
@@ -174,14 +173,17 @@ mod guest {
                     .collect()),
                 Answer::NotFound => Ok(Vec::new()),
                 Answer::KeyRefused(error) => {
-                    API_KEY.with(|k| *k.borrow_mut() = None);
+                    API_KEY.with(|k| *k = None);
                     Err(PluginError::Unavailable(format!(
                         "omdb refused the API key: {error}"
                     )))
                 }
                 Answer::LimitReached(_) => {
                     let secs = api::LIMIT_BACKOFF_SECS;
-                    LIMITED_UNTIL.set(now().saturating_add(u64::from(secs) * NANOS_PER_SEC));
+                    LIMITED_UNTIL.store(
+                        now().saturating_add(u64::from(secs) * NANOS_PER_SEC),
+                        Relaxed,
+                    );
                     Err(PluginError::RateLimited(secs))
                 }
                 Answer::Refused(error) => Err(PluginError::Unavailable(format!("omdb: {error}"))),

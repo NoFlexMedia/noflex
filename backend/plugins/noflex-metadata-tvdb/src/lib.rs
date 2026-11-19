@@ -30,7 +30,7 @@ mod guest {
     static NOFLEX_MANIFEST: [u8; include_bytes!("manifest.toml").len()] =
         *include_bytes!("manifest.toml");
 
-    use std::{cell::RefCell, time::Duration};
+    use std::time::Duration;
 
     use exports::noflex::plugin::{background, image, metadata};
     use noflex::plugin::{
@@ -39,31 +39,28 @@ mod guest {
             ExternalId, ExternalIdKind, ImageKind, MetadataImage, MetadataPerson, PluginError,
         },
     };
-    use noflex_plugin_sdk::cache::TtlCache;
+    use noflex_plugin_sdk::{Shared, cache::TtlCache};
 
     use crate::api::{self, ArtKind, CandidateHandle, IdKind, SearchKind, TvdbId};
 
     const TIMEOUT_MS: u32 = 15_000;
     const IMAGE_TIMEOUT_MS: u32 = 60_000;
 
-    thread_local! {
-        /// Read once: every secret read is audit-logged host-side.
-        static TOKEN: RefCell<Option<String>> = const { RefCell::new(None) };
-        /// Ten minutes covers the host fetching each kind of one record.
-        static ART: RefCell<TtlCache<String, Vec<api::ArtEntry>>> =
-            RefCell::new(TtlCache::new(64, Duration::from_secs(600)));
-        /// Every season and episode of a series needs its season ids.
-        static SEASONS: RefCell<TtlCache<u64, Vec<api::SeasonRef>>> =
-            RefCell::new(TtlCache::new(64, Duration::from_secs(600)));
-        /// Person id → photo URL from the credits a fetch just parsed, so the
-        /// host's photo requests that follow need no person request.
-        static PHOTOS: RefCell<TtlCache<u64, String>> =
-            RefCell::new(TtlCache::new(1024, Duration::from_secs(3600)));
-    }
+    /// Read once: every secret read is audit-logged host-side.
+    static TOKEN: Shared<Option<String>> = Shared::new(|| None);
+    /// Ten minutes covers the host fetching each kind of one record.
+    static ART: Shared<TtlCache<String, Vec<api::ArtEntry>>> =
+        Shared::new(|| TtlCache::new(64, Duration::from_secs(600)));
+    /// Every season and episode of a series needs its season ids.
+    static SEASONS: Shared<TtlCache<u64, Vec<api::SeasonRef>>> =
+        Shared::new(|| TtlCache::new(64, Duration::from_secs(600)));
+    /// Person id → photo URL from the credits a fetch just parsed, so the
+    /// host's photo requests that follow need no person request.
+    static PHOTOS: Shared<TtlCache<u64, String>> =
+        Shared::new(|| TtlCache::new(1024, Duration::from_secs(3600)));
 
     fn remember_photos(payload: &api::Payload) {
-        PHOTOS.with(|c| {
-            let mut cache = c.borrow_mut();
+        PHOTOS.with(|cache| {
             for person in &payload.people {
                 if let (Some(id), Some(photo)) = (person.id, &person.photo) {
                     cache.put(id, photo.clone());
@@ -74,24 +71,24 @@ mod guest {
 
     /// The photo URL of TVDB person `id`.
     async fn photo_of(id: u64) -> Result<String, PluginError> {
-        if let Some(photo) = PHOTOS.with(|c| c.borrow_mut().get(&id)) {
+        if let Some(photo) = PHOTOS.with(|c| c.get(&id)) {
             return Ok(photo);
         }
         let body = get_api(api::person_url(id)).await?;
         let photo = api::parse_person_photo(&body)
             .map_err(PluginError::Internal)?
             .ok_or(PluginError::NotFound)?;
-        PHOTOS.with(|c| c.borrow_mut().put(id, photo.clone()));
+        PHOTOS.with(|c| c.put(id, photo.clone()));
         Ok(photo)
     }
 
     /// Every image `tvdb` lists, from the cache or its record.
     async fn artwork(tvdb: TvdbId) -> Result<Vec<api::ArtEntry>, PluginError> {
-        if let Some(entries) = ART.with(|c| c.borrow_mut().get(&tvdb.path())) {
+        if let Some(entries) = ART.with(|c| c.get(&tvdb.path())) {
             return Ok(entries);
         }
         let (_, entries) = details(tvdb).await?;
-        ART.with(|c| c.borrow_mut().put(tvdb.path(), entries.clone()));
+        ART.with(|c| c.put(tvdb.path(), entries.clone()));
         Ok(entries)
     }
 
@@ -121,7 +118,7 @@ mod guest {
 
     /// A bearer token, logging in when none is held.
     async fn token() -> Result<String, PluginError> {
-        if let Some(token) = TOKEN.with(|t| t.borrow().clone()) {
+        if let Some(token) = TOKEN.with(|t| t.clone()) {
             return Ok(token);
         }
         let key = secret("api_key").await;
@@ -143,7 +140,7 @@ mod guest {
         match response.status {
             200 => {
                 let token = api::parse_login(&response.body).map_err(PluginError::Internal)?;
-                TOKEN.with(|t| *t.borrow_mut() = Some(token.clone()));
+                TOKEN.with(|t| *t = Some(token.clone()));
                 Ok(token)
             }
             401 => Err(PluginError::Unavailable(
@@ -174,7 +171,7 @@ mod guest {
             .map_err(|e| PluginError::Unavailable(format!("tvdb request failed: {e:?}")))?;
             match response.status {
                 200 => return Ok(response.body),
-                401 if !fresh_login => TOKEN.with(|t| *t.borrow_mut() = None),
+                401 if !fresh_login => TOKEN.with(|t| *t = None),
                 401 => {
                     return Err(PluginError::Unavailable(
                         "tvdb refused a fresh token".into(),
@@ -241,12 +238,12 @@ mod guest {
 
     /// The series' seasons in its default order, from the cache or `body`'s request.
     async fn seasons_of(series: u64) -> Result<Vec<api::SeasonRef>, PluginError> {
-        if let Some(seasons) = SEASONS.with(|c| c.borrow_mut().get(&series)) {
+        if let Some(seasons) = SEASONS.with(|c| c.get(&series)) {
             return Ok(seasons);
         }
         let body = get_api(api::series_url(series)).await?;
         let seasons = api::parse_seasons(&body).map_err(PluginError::Internal)?;
-        SEASONS.with(|c| c.borrow_mut().put(series, seasons.clone()));
+        SEASONS.with(|c| c.put(series, seasons.clone()));
         Ok(seasons)
     }
 
@@ -276,7 +273,7 @@ mod guest {
             TvdbId::Series(series) => {
                 let body = get_api(api::series_url(series)).await?;
                 if let Ok(seasons) = api::parse_seasons(&body) {
-                    SEASONS.with(|c| c.borrow_mut().put(series, seasons));
+                    SEASONS.with(|c| c.put(series, seasons));
                 }
                 api::parse_series(&body).map_err(PluginError::Internal)
             }
@@ -452,7 +449,7 @@ mod guest {
         ) -> Result<metadata::MetadataPayload, metadata::PluginError> {
             let tvdb = resolve(&id).await?;
             let (payload, art) = details(tvdb).await?;
-            ART.with(|c| c.borrow_mut().put(tvdb.path(), art));
+            ART.with(|c| c.put(tvdb.path(), art));
             remember_photos(&payload);
             Ok(to_wit(payload))
         }

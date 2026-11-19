@@ -5,7 +5,7 @@
 // `host-net` import (guests have no socket access). Compiled only for
 // wasm32 — the host-testable mapping lives in `crate::payload`.
 
-use std::cell::OnceCell;
+use std::sync::OnceLock;
 
 use exports::noflex::plugin::{background, notifier};
 use noflex::plugin::{
@@ -33,14 +33,11 @@ const TIMEOUT_MS: u32 = 10_000;
 /// The secret sent as a bearer token, if set.
 const AUTH_TOKEN: &str = "auth_token";
 
-thread_local! {
-    // Config is read once and cached: the host re-instantiates the
-    // plugin on config change, so a stale cache is impossible. `None`
-    // means "parsed once, unusable" — misconfig is an operator error,
-    // logged once, and every notify no-ops rather than trapping the
-    // instance.
-    static CONFIG: OnceCell<Option<Config>> = const { OnceCell::new() };
-}
+/// Config is read once and cached: the host re-instantiates the plugin on
+/// config change, so a stale cache is impossible. `None` means "parsed once,
+/// unusable" — misconfig is an operator error, logged once, and every notify
+/// no-ops rather than trapping the instance.
+static CONFIG: OnceLock<Option<Config>> = OnceLock::new();
 
 struct Webhook;
 
@@ -49,8 +46,8 @@ fn log(level: host_log::Level, message: &str) {
 }
 
 fn config() -> Option<Config> {
-    CONFIG.with(|cell| {
-        cell.get_or_init(|| match payload::parse_config(&host_config::read()) {
+    CONFIG
+        .get_or_init(|| match payload::parse_config(&host_config::read()) {
             Ok(cfg) => Some(cfg),
             Err(e) => {
                 log(
@@ -61,7 +58,6 @@ fn config() -> Option<Config> {
             }
         })
         .clone()
-    })
 }
 
 impl From<NotifyEvent> for payload::Event {

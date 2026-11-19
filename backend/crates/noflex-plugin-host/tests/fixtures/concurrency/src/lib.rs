@@ -21,7 +21,7 @@ wit_bindgen::generate!({
 static NOFLEX_MANIFEST: [u8; include_bytes!("manifest.toml").len()] =
     *include_bytes!("manifest.toml");
 
-use std::cell::Cell;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use exports::noflex::plugin::{background, image, metadata};
 use noflex::plugin::types::ExternalIdKind;
@@ -29,10 +29,10 @@ use noflex::plugin::types::ExternalIdKind;
 /// Deterministic fake image payload the host test asserts byte-for-byte.
 const IMAGE_BYTES: &[u8] = b"noflex-fixture-image-bytes";
 
-thread_local! {
-    static IN_FLIGHT: Cell<u32> = const { Cell::new(0) };
-    static MAX_IN_FLIGHT: Cell<u32> = const { Cell::new(0) };
-}
+// Statics, not `thread_local!`s: on wasm32-wasip2 each call runs on a thread
+// of its own, so a thread-local count would never pass 1.
+static IN_FLIGHT: AtomicU32 = AtomicU32::new(0);
+static MAX_IN_FLIGHT: AtomicU32 = AtomicU32::new(0);
 
 struct Fixture;
 
@@ -48,19 +48,15 @@ impl metadata::Guest for Fixture {
     async fn search(
         query: metadata::SearchQuery,
     ) -> Result<Vec<metadata::MetadataMatch>, metadata::PluginError> {
-        let n = IN_FLIGHT.with(|c| {
-            let n = c.get() + 1;
-            c.set(n);
-            n
-        });
-        MAX_IN_FLIGHT.with(|c| c.set(c.get().max(n)));
+        let n = IN_FLIGHT.fetch_add(1, Relaxed) + 1;
+        MAX_IN_FLIGHT.fetch_max(n, Relaxed);
         // Park this task repeatedly so the host event loop can enter the
         // instance with the next concurrent call.
         for _ in 0..20 {
             wit_bindgen::yield_async().await;
         }
-        IN_FLIGHT.with(|c| c.set(c.get() - 1));
-        let max = MAX_IN_FLIGHT.with(|c| c.get());
+        IN_FLIGHT.fetch_sub(1, Relaxed);
+        let max = MAX_IN_FLIGHT.load(Relaxed);
         Ok(vec![metadata::MetadataMatch {
             external_id: metadata::ExternalId {
                 kind: ExternalIdKind::Custom,

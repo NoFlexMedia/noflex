@@ -10,9 +10,8 @@ use std::{hash::Hash, num::NonZeroUsize, time::Duration};
 use lru::LruCache;
 use serde::{Deserialize, Serialize};
 
-/// A bounded LRU with per-entry expiry. Not thread-safe — single-instance
-/// plugins access it directly; multi-store plugins (rare in v1) wrap in a
-/// `std::sync::Mutex` themselves.
+/// A bounded LRU with per-entry expiry. Not `Sync`: share it across an
+/// instance's calls in a `static` [`Shared`](crate::Shared).
 pub struct TtlCache<K, V>
 where
     K: Hash + Eq,

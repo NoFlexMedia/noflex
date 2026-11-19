@@ -48,7 +48,7 @@ mod guest {
     static NOFLEX_MANIFEST: [u8; include_bytes!("manifest.toml").len()] =
         *include_bytes!("manifest.toml");
 
-    use std::{cell::RefCell, time::Duration};
+    use std::time::Duration;
 
     use exports::noflex::plugin::{background, image, metadata};
     use noflex::plugin::{
@@ -58,7 +58,7 @@ mod guest {
             Rating,
         },
     };
-    use noflex_plugin_sdk::cache::TtlCache;
+    use noflex_plugin_sdk::{Shared, cache::TtlCache};
 
     use crate::{
         api::{self, ArtKind, CandidateHandle, FindSource, IdKind, Images, SearchKind, TmdbId},
@@ -69,20 +69,18 @@ mod guest {
     const IMAGE_TIMEOUT_MS: u32 = 60_000;
     const SECRET_KEY: &str = "api_key";
 
-    thread_local! {
-        /// ~40 requests/s against TMDb's ~50; queue at most 10s so a
-        /// waiting call stays inside the host's call deadline.
-        static PACER: Pacer = const { Pacer::new(25_000_000, 10_000_000_000) };
-        /// Read once: every secret read is audit-logged host-side.
-        static API_KEY: RefCell<Option<String>> = const { RefCell::new(None) };
-        /// Ten minutes covers the host fetching each kind of one record.
-        static LISTINGS: RefCell<TtlCache<String, Images>> =
-            RefCell::new(TtlCache::new(64, Duration::from_secs(600)));
-        /// Person id → photo path from the credits a fetch just parsed, so
-        /// the host's photo requests that follow need no listing request.
-        static PROFILES: RefCell<TtlCache<u64, String>> =
-            RefCell::new(TtlCache::new(1024, Duration::from_secs(3600)));
-    }
+    /// ~40 requests/s against TMDb's ~50; queue at most 10s so a
+    /// waiting call stays inside the host's call deadline.
+    static PACER: Shared<Pacer> = Shared::new(|| Pacer::new(25_000_000, 10_000_000_000));
+    /// Read once: every secret read is audit-logged host-side.
+    static API_KEY: Shared<Option<String>> = Shared::new(|| None);
+    /// Ten minutes covers the host fetching each kind of one record.
+    static LISTINGS: Shared<TtlCache<String, Images>> =
+        Shared::new(|| TtlCache::new(64, Duration::from_secs(600)));
+    /// Person id → photo path from the credits a fetch just parsed, so
+    /// the host's photo requests that follow need no listing request.
+    static PROFILES: Shared<TtlCache<u64, String>> =
+        Shared::new(|| TtlCache::new(1024, Duration::from_secs(3600)));
 
     fn now() -> u64 {
         wasi::clocks::monotonic_clock::now()
@@ -100,7 +98,7 @@ mod guest {
     }
 
     async fn api_key() -> Result<String, PluginError> {
-        if let Some(key) = API_KEY.with(|k| k.borrow().clone()) {
+        if let Some(key) = API_KEY.with(|k| k.clone()) {
             return Ok(key);
         }
         let secret = match host_secrets::read(SECRET_KEY.into()).await {
@@ -114,7 +112,7 @@ mod guest {
             }
         };
         let key = api::key_to_use(secret.as_deref()).to_string();
-        API_KEY.with(|k| *k.borrow_mut() = Some(key.clone()));
+        API_KEY.with(|k| *k = Some(key.clone()));
         Ok(key)
     }
 
@@ -142,7 +140,7 @@ mod guest {
             200 => Ok(response.body),
             // A rotated key needs a fresh read.
             401 => {
-                API_KEY.with(|k| *k.borrow_mut() = None);
+                API_KEY.with(|k| *k = None);
                 Err(PluginError::Unavailable("tmdb rejected the API key".into()))
             }
             404 => Err(PluginError::NotFound),
@@ -233,8 +231,7 @@ mod guest {
     }
 
     fn remember_profiles(payload: &api::Payload) {
-        PROFILES.with(|c| {
-            let mut cache = c.borrow_mut();
+        PROFILES.with(|cache| {
             for person in &payload.people {
                 if let (Some(id), Some(path)) = (person.id, &person.profile) {
                     cache.put(id, path.clone());
@@ -245,13 +242,13 @@ mod guest {
 
     /// The photo of TMDb person `id` as a CDN file path.
     async fn profile_path(id: u64) -> Result<String, PluginError> {
-        if let Some(path) = PROFILES.with(|c| c.borrow_mut().get(&id)) {
+        if let Some(path) = PROFILES.with(|c| c.get(&id)) {
             return Ok(path);
         }
         let body = get_api(api::person_images_url(id)).await?;
         let images = api::parse_images(&body).map_err(PluginError::Internal)?;
         let path = api::best_profile(&images).ok_or(PluginError::NotFound)?;
-        PROFILES.with(|c| c.borrow_mut().put(id, path.clone()));
+        PROFILES.with(|c| c.put(id, path.clone()));
         Ok(path)
     }
 
@@ -270,12 +267,12 @@ mod guest {
     /// when `None`), from the cache or a request.
     async fn listing(tmdb: TmdbId, language: Option<&str>) -> Result<Images, PluginError> {
         let key = listing_key(tmdb, language);
-        if let Some(images) = LISTINGS.with(|c| c.borrow_mut().get(&key)) {
+        if let Some(images) = LISTINGS.with(|c| c.get(&key)) {
             return Ok(images);
         }
         let body = get_api(api::images_url(tmdb, language)).await?;
         let images = api::parse_images(&body).map_err(PluginError::Internal)?;
-        LISTINGS.with(|c| c.borrow_mut().put(key, images.clone()));
+        LISTINGS.with(|c| c.put(key, images.clone()));
         Ok(images)
     }
 
@@ -424,7 +421,7 @@ mod guest {
             let payload = api::parse_details(tmdb, &body).map_err(PluginError::Internal)?;
             // The details response already carries the English listing.
             if let Ok(images) = api::parse_images_appended(&body) {
-                LISTINGS.with(|c| c.borrow_mut().put(listing_key(tmdb, Some("en")), images));
+                LISTINGS.with(|c| c.put(listing_key(tmdb, Some("en")), images));
             }
             remember_profiles(&payload);
             Ok(to_wit(payload))

@@ -21,9 +21,7 @@ use std::{collections::HashMap, hash::Hash, sync::Mutex};
 /// [`SingleFlight::cached`] return the cached value if present; the
 /// caller is expected to record fresh results via [`SingleFlight::store`].
 ///
-/// Single-threaded interior mutability — wrap in `tokio::sync::Mutex` if
-/// you need cross-await access (you generally don't; plugins are
-/// single-instance under WASI 0.3 and their async runtime is the host's).
+/// `Sync`, so an instance's calls can share one held in a `static`.
 pub struct SingleFlight<K, V>
 where
     K: Eq + Hash + Clone,

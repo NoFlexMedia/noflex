@@ -18,7 +18,7 @@ members = [
 ]
 exclude = [
     # First-party WASM plugins live outside the main workspace because
-    # they target `wasm32-wasip2`; the host workspace builds for the
+    # they target `wasm32-wasip3`; the host workspace builds for the
     # native triple. Build them via `cargo xtask plugin-build`.
     "plugins",
 ]
@@ -107,8 +107,8 @@ rusty-chromaprint = "0.3"
 # WASM plugin runtime (host side). Pins to WASIp3-capable wasmtime — the
 # `component-model-async` + `p3` feature combo lights up native WASI 0.3
 # async at both the engine and standard-library layers.
-wasmtime = { version = "47", default-features = false, features = ["async", "component-model", "component-model-async", "cranelift", "runtime", "std", "addr2line", "demangle", "parallel-compilation"] }
-wasmtime-wasi = { version = "47", default-features = false, features = ["p2", "p3"] }
+wasmtime = { version = "50", default-features = false, features = ["async", "component-model", "component-model-async", "task-group-hook", "cranelift", "runtime", "std", "addr2line", "demangle", "parallel-compilation"] }
+wasmtime-wasi = { version = "50", default-features = false, features = ["p3"] }
 sha2 = "0.10"
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-24", "cuda", "openvino", "qnn", "vitis", "coreml", "directml"] }
 directories = "5"

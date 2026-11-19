@@ -21,7 +21,7 @@ wit_bindgen::generate!({
     generate_all,
 });
 
-/// Embedded plugin manifest. wit-bindgen + the wasm32-wasip2 linker
+/// Embedded plugin manifest. wit-bindgen + the wasm32-wasip3 linker
 /// preserves `#[link_section]` items as custom sections in the final
 /// component binary, so the host can read this without a post-build step.
 #[unsafe(link_section = "noflex:manifest")]

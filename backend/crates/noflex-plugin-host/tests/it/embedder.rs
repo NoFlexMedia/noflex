@@ -8,7 +8,7 @@
 // None path, capability-gated asset reads (with and without a
 // configured assets dir), and concurrent calls on the one instance.
 //
-// Both fixtures are built on demand (cargo, wasm32-wasip2) when their
+// Both fixtures are built on demand (cargo, wasm32-wasip3) when their
 // artifacts are missing; the tests self-skip if the toolchain can't
 // produce them (e.g. a host without the target installed).
 

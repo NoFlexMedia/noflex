@@ -1,6 +1,6 @@
 # Rust Backend
 
-All Rust lives in `backend/` under a single Cargo workspace. Run cargo from here, inside `nix develop`. First-party WASM plugins in `plugins/` sit **outside** the workspace — they target `wasm32-wasip2`.
+All Rust lives in `backend/` under a single Cargo workspace. Run cargo from here, inside `nix develop`. First-party WASM plugins in `plugins/` sit **outside** the workspace — they target `wasm32-wasip3`.
 
 ## Build/Lint/Test Commands
 
@@ -178,6 +178,10 @@ Don't break these without an architecture discussion in the PR description.
 
 - The WIT in `noflex-plugin-wit/wit/` is canonical; each provider trait in `noflex-core/src/providers/` mirrors one hook (`background` is host plumbing and has no trait).
 - Pre-1.0, the WIT, host runtime, SDK, every shipped plugin, and the fixture guests under `noflex-plugin-host/tests/fixtures/` move together in **one co-versioned change**: bump `noflex-plugin-wit`'s `VERSION`/`API_MINOR` and every manifest's `noflex_api_version`. No shims, no mixed host/guest versions. wasmtime and wit-bindgen bumps follow the same rule.
+- Guests target `wasm32-wasip3` and import WASI 0.3 alone; the host links `wasmtime_wasi::p3` and nothing from 0.2. `wit/deps/` is the WASI 0.3 WIT the pinned `wasmtime-wasi` ships: replace it when wasmtime moves, or a guest's imports and std's disagree.
+- **A host import finds its call through the store's `TaskGroupHook`** (`CallTable::hook`), which tracks the task group running; read it (`current_principal`) before the import's first `.await`.
+- **A guest's `thread_local!` lives for one call**: wasip3 runs each export call on its own component-model thread. Instance state goes in a `static` (`noflex_plugin_sdk::Shared`, `OnceLock`, atomics); the concurrency fixture fails if it doesn't.
+- getrandom 0.3 fails to compile for `wasm32-wasip3`; a plugin depending on it selects its `custom` backend (`noflex-embeddings/.cargo/config.toml`). xtask builds each plugin from its own directory so that file applies.
 - From 1.0, the trait surface is semver-stable: add methods with default implementations; change a signature by shipping `FooProvider2`, deprecating the old trait, and removing it after two minor versions. Review the `cargo public-api` diff of `noflex-core` whenever a provider trait changes.
 
 ## Recipes

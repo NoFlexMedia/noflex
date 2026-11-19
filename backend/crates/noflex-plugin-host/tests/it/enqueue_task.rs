@@ -9,7 +9,7 @@
 // registered (the scheduler drains per registered name, so anything
 // else would sit in the queue forever).
 //
-// The fixture components are built on demand (cargo, wasm32-wasip2)
+// The fixture components are built on demand (cargo, wasm32-wasip3)
 // when the artifacts are missing; the tests self-skip if the toolchain
 // can't produce them.
 

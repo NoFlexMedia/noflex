@@ -6,7 +6,7 @@
 //
 // Available commands:
 //   - `plugin-build [<name>...]` — compile first-party plugins to
-//     `wasm32-wasip2` components. Each embeds its own `src/manifest.toml` as
+//     `wasm32-wasip3` components. Each embeds its own `src/manifest.toml` as
 //     the `noflex:manifest` custom section. With no arguments, builds every
 //     plugin under `plugins/`.
 //   - `plugin-dev <name>` — same as plugin-build, then symlinks the
@@ -33,8 +33,8 @@ use std::{
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
-// Sync wasip2 stack — stable rustc target, no `-Z build-std` needed.
-const WASI_TARGET: &str = "wasm32-wasip2";
+// Tier 2 since Rust 1.100: stable, no `-Z build-std` needed.
+const WASI_TARGET: &str = "wasm32-wasip3";
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -98,7 +98,7 @@ COMMANDS:
     third-party sync           Write the apps' license assets from it.
     third-party source <out>   Gather the pinned sources it names into <out>.
 
-Requires the `wasm32-wasip2` rustc target and `wasm-tools` on PATH (both
+Requires the `wasm32-wasip3` rustc target and `wasm-tools` on PATH (both
 provided by `nix develop`)."#
     );
 }
@@ -193,6 +193,14 @@ fn plugin_build(names: &[String]) -> Result<()> {
                 "--manifest-path",
             ])
             .arg(&plugin.manifest_path)
+            // From the plugin's own directory, so its `.cargo/config.toml`
+            // applies.
+            .current_dir(
+                plugin
+                    .manifest_path
+                    .parent()
+                    .context("a plugin manifest has a parent")?,
+            )
             .status()
             .with_context(|| format!("invoke cargo for {}", plugin.crate_name))?;
         if !status.success() {

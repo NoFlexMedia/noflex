@@ -9,7 +9,7 @@
 // panics on any field containing "boom", which the second test uses to
 // prove a trapping notifier never kills the dispatch loop.
 //
-// The fixture component is built on demand (cargo, wasm32-wasip2) when
+// The fixture component is built on demand (cargo, wasm32-wasip3) when
 // the artifact is missing; the tests self-skip if the toolchain can't
 // produce it (e.g. a host without the target installed).
 

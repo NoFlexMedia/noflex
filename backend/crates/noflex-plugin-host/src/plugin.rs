@@ -1286,7 +1286,7 @@ pub(crate) fn extract_manifest(bytes: &[u8], path: &Path) -> Result<PluginManife
 /// Walks the section table. When a component's "core module" subsection
 /// is encountered, recurses one level to also scan the embedded module's
 /// custom sections — this is where Rust's `#[link_section]` items
-/// actually land when a plugin is compiled with wit-bindgen + wasm32-wasip2.
+/// actually land when a plugin is compiled with wit-bindgen + wasm32-wasip3.
 ///
 /// Component preamble:
 ///   00 61 73 6d                  -- magic "\0asm"
@@ -1396,7 +1396,7 @@ fn detect_exported_hooks(_component: &Component, manifest: &PluginManifest) -> V
 }
 
 /// The component's export names as strings (e.g.
-/// `noflex:plugin/metadata@0.2.0`). Gathered once at load time so
+/// `noflex:plugin/metadata@0.3.0`). Gathered once at load time so
 /// validation never instantiates.
 fn component_export_names(component: &Component) -> Vec<String> {
     component
@@ -1562,9 +1562,9 @@ async fn serve_instance(
     // only when the call executing right now is past its own deadline, and
     // otherwise yields to the executor. A call that overruns while parked
     // (awaiting a host import) is caught by `CallEnv::track`'s timer.
-    store.epoch_deadline_callback(|mut store| {
-        let calls = store.data().calls.clone();
-        Ok(if calls.current_overdue(&mut store) {
+    store.task_group_hook(store.data().calls.hook());
+    store.epoch_deadline_callback(|store| {
+        Ok(if store.data().calls.current_overdue() {
             UpdateDeadline::Interrupt
         } else {
             UpdateDeadline::Yield(1)
@@ -1820,7 +1820,7 @@ where
     let (call, _registration) = accessor
         .with(|mut access| {
             let call = func.start_call_concurrent(&mut access, params)?;
-            let registration = calls.register(call.task(), user, deadline);
+            let registration = calls.register(call.group(), user, deadline);
             Ok::<_, wasmtime::Error>((call, registration))
         })
         .map_err(|e| HostError::Wasm(format!("call {what}: {e}")))?;
@@ -2530,8 +2530,8 @@ mod tests {
     #[test]
     fn validation_accepts_versioned_interface_names() {
         let names = vec![
-            "noflex:plugin/metadata@0.2.0".to_string(),
-            "noflex:plugin/background@0.2.0".to_string(),
+            "noflex:plugin/metadata@0.3.0".to_string(),
+            "noflex:plugin/background@0.3.0".to_string(),
             "component:adapted/plugin".to_string(),
         ];
         let id = PluginId("p".into());
@@ -2546,7 +2546,7 @@ mod tests {
 
     #[test]
     fn validation_rejects_a_claimed_but_missing_export() {
-        let names = vec!["noflex:plugin/metadata@0.2.0".to_string()];
+        let names = vec!["noflex:plugin/metadata@0.3.0".to_string()];
         let err = validate_declared_hooks(
             &names,
             &[HookKind::Metadata, HookKind::Image],
@@ -2563,7 +2563,7 @@ mod tests {
     #[test]
     fn validation_rejects_a_hookless_manifest() {
         let err = validate_declared_hooks(
-            &["noflex:plugin/metadata@0.2.0".to_string()],
+            &["noflex:plugin/metadata@0.3.0".to_string()],
             &[],
             Path::new("p.wasm"),
             &PluginId("p".into()),
@@ -2580,7 +2580,7 @@ mod tests {
             plugin_id = "p"
             display_name = "P"
             version = "0.1.0"
-            noflex_api_version = "0.2"
+            noflex_api_version = "0.3"
             hooks = ["metadata"]
             capabilities = ["background"]
 

@@ -4,7 +4,7 @@ Everything you need to build and run NoFlex from source.
 
 ## Dev environment
 
-The Nix flake is the only supported toolchain. It pins Rust (from `backend/rust-toolchain.toml`), nightly `rustfmt`, Node.js, ffmpeg, SQLite, the `wasm32-wasip2` target and WASM tools, the cargo extensions CI uses, and Flutter with an Android SDK.
+The Nix flake is the only supported toolchain. It pins Rust (from `backend/rust-toolchain.toml`), nightly `rustfmt`, Node.js, ffmpeg, SQLite, the `wasm32-wasip3` target and WASM tools, the cargo extensions CI uses, and Flutter with an Android SDK.
 
 ```sh
 nix develop      # or: direnv allow, with the committed .envrc

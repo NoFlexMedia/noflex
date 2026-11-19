@@ -8,7 +8,7 @@
 // upstream. Capability / allowlist / size-cap rejections all happen
 // host-side before any network I/O, so those cases need no server.
 //
-// The fixture components are built on demand (cargo, wasm32-wasip2)
+// The fixture components are built on demand (cargo, wasm32-wasip3)
 // when the artifacts are missing; the tests self-skip if the toolchain
 // can't produce them.
 

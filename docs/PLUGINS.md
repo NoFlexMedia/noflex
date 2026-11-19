@@ -6,7 +6,7 @@ First-party plugins get no special treatment: they ship as `.wasm` and cross the
 
 ## First-party plugins
 
-They live in `backend/plugins/`, outside the main Cargo workspace because they build for `wasm32-wasip2`.
+They live in `backend/plugins/`, outside the main Cargo workspace because they build for `wasm32-wasip3`.
 
 | Path                              | Plugin ID       | Purpose                                                                 |
 | --------------------------------- | --------------- | ----------------------------------------------------------------------- |
@@ -44,7 +44,7 @@ Hooks are `async func`s on the WASI 0.3 native-async ABI: one instance serves ma
 
 ## Write a plugin
 
-1. **Enter the dev shell** (`nix develop`). It provides the `wasm32-wasip2` target, `wasm-tools`, and `wit-bindgen`. Run cargo from `backend/`.
+1. **Enter the dev shell** (`nix develop`). It provides the `wasm32-wasip3` target, `wasm-tools`, and `wit-bindgen`. Run cargo from `backend/`.
 
 2. **Create a crate** under `backend/plugins/` so `cargo xtask` discovers it. Use the same `wit-bindgen` version and features as the first-party plugins:
 
@@ -73,7 +73,7 @@ Hooks are `async func`s on the WASI 0.3 native-async ABI: one instance serves ma
    plugin_id = "my-plugin"
    display_name = "My Plugin"
    version = "0.1.0"
-   noflex_api_version = "0.2"
+   noflex_api_version = "0.3"
    hooks = ["metadata"]
    capabilities = ["http.egress"]
    http_egress_hosts = ["api.example.com"]
@@ -250,7 +250,7 @@ Plugins have no sockets, files, or database access of their own. They call back 
 
 ## Library writes
 
-Plugins never see `Storage`. What they write goes through three narrow imports, each behind its own capability and audit-logged, and lands as data marked as the plugin's. None of them is in a convenience world; import them beside yours (`import noflex:plugin/host-user-state@0.2.0;`, as `noflex-trakt` does). A call carries at most 500 tags, works or entries; chunk a bigger sync across `background` runs with `more(cursor)`.
+Plugins never see `Storage`. What they write goes through three narrow imports, each behind its own capability and audit-logged, and lands as data marked as the plugin's. None of them is in a convenience world; import them beside yours (`import noflex:plugin/host-user-state@0.3.0;`, as `noflex-trakt` does). A call carries at most 500 tags, works or entries; chunk a bigger sync across `background` runs with `more(cursor)`.
 
 ### Tags
 
@@ -389,7 +389,13 @@ Any plugin in a search-path directory loads immediately, on the assumption that 
 
 ## ABI stability
 
-Plugins build for `wasm32-wasip2` on the component-model async ABI, which is still moving upstream. Until Component Model 1.0 / WASI 1.0 freeze it, the host and plugins are **co-versioned**: a plugin's `noflex_api_version` must match the host exactly, and upstream breaks are absorbed by clean re-bumps of the WIT, host, SDK, and every first-party plugin together — no compatibility shims. Rebuild your plugin against the matching `noflex-plugin-wit` when you upgrade NoFlex.
+Plugins build for `wasm32-wasip3` (Tier 2 since Rust 1.100) on the component-model async ABI, which is still moving upstream. Until Component Model 1.0 / WASI 1.0 freeze it, the host and plugins are **co-versioned**: a plugin's `noflex_api_version` must match the host exactly, and upstream breaks are absorbed by clean re-bumps of the WIT, host, SDK, and every first-party plugin together — no compatibility shims. Rebuild your plugin against the matching `noflex-plugin-wit` when you upgrade NoFlex.
+
+What `wasm32-wasip3` does differently:
+
+- **`thread_local!` is per call.** Each export call runs on a component-model thread of its own, with its own thread-locals. Keep state calls share (pacers, caches, tokens) in a `static`: `noflex_plugin_sdk::Shared`, a `OnceLock`, or an atomic.
+- **No threads.** `std::thread::spawn` returns `Unsupported` until Rust enables cooperative threads by default; take concurrency from async instead.
+- **getrandom 0.3 doesn't build.** Only 0.4 knows WASI 0.3. A dependency still on 0.3 (tokenizers, ahash, rand 0.9) needs its `custom` backend: see `noflex-embeddings`' `.cargo/config.toml` and `__getrandom_v03_custom`.
 
 ## Licensing
 

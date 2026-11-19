@@ -32,7 +32,7 @@ mod guest {
             package noflex:tmdb;
 
             world tmdb {
-                include noflex:plugin/metadata-image-plugin@0.2.0;
+                include noflex:plugin/metadata-image-plugin@0.3.0;
                 import wasi:clocks/monotonic-clock@0.3.0;
             }
         "#,

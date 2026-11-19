@@ -7,7 +7,7 @@ repository.workspace = true
 rust-version.workspace = true
 description = "SDK for authoring NoFlex WASM plugins"
 
-# Targets `wasm32-wasip2` when building a plugin; also compiles on the host
+# Targets `wasm32-wasip3` when building a plugin; also compiles on the host
 # so the workspace's normal `cargo build` keeps the crate honest (the host
 # build only exercises the type signatures + helpers, not the WIT bindings).
 [lib]

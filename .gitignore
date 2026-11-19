@@ -3,6 +3,8 @@
 **/*.rs.bk
 Cargo.lock.bak
 .cargo/
+# A plugin's build settings, which xtask builds it from its own directory to apply.
+!backend/plugins/*/.cargo/
 
 # Nix
 /result

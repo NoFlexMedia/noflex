@@ -29,7 +29,7 @@ use noflex::plugin::types::ExternalIdKind;
 /// Deterministic fake image payload the host test asserts byte-for-byte.
 const IMAGE_BYTES: &[u8] = b"noflex-fixture-image-bytes";
 
-// Statics, not `thread_local!`s: on wasm32-wasip2 each call runs on a thread
+// Statics, not `thread_local!`s: on wasm32-wasip3 each call runs on a thread
 // of its own, so a thread-local count would never pass 1.
 static IN_FLIGHT: AtomicU32 = AtomicU32::new(0);
 static MAX_IN_FLIGHT: AtomicU32 = AtomicU32::new(0);

@@ -20,13 +20,23 @@ use std::sync::OnceLock;
 
 use tokenizers::{Tokenizer, TruncationParams};
 
+// The canonical `embedder-plugin` world plus WASI 0.3's random, which
+// `__getrandom_v03_custom` draws from.
 wit_bindgen::generate!({
+    inline: r#"
+        package noflex:embeddings;
+
+        world embeddings {
+            include noflex:plugin/embedder-plugin@0.3.0;
+            import wasi:random/random@0.3.0;
+        }
+    "#,
     path: "../../crates/noflex-plugin-wit/wit",
-    world: "embedder-plugin",
+    world: "noflex:embeddings/embeddings",
     generate_all,
 });
 
-/// Embedded plugin manifest. wit-bindgen + the wasm32-wasip2 linker
+/// Embedded plugin manifest. wit-bindgen + the wasm32-wasip3 linker
 /// preserves `#[link_section]` items as custom sections in the final
 /// component binary, so the host can read this without a post-build step.
 #[unsafe(link_section = "noflex:manifest")]
@@ -55,6 +65,30 @@ const MAX_TOKENS: usize = 256;
 static TOKENIZER: OnceLock<Tokenizer> = OnceLock::new();
 
 struct Embeddings;
+
+/// The randomness behind tokenizers' getrandom 0.3, which predates WASI 0.3
+/// and refuses to build for it; `.cargo/config.toml` selects its `custom`
+/// backend, which calls this.
+///
+/// # Safety
+///
+/// `dest` must be valid for writes of `len` bytes, as getrandom guarantees.
+#[unsafe(no_mangle)]
+unsafe extern "Rust" fn __getrandom_v03_custom(
+    dest: *mut u8,
+    len: usize,
+) -> Result<(), getrandom::Error> {
+    let mut filled = 0;
+    while filled < len {
+        // A short read is allowed, but never an empty one.
+        let bytes = wasi::random::random::get_random_bytes((len - filled) as u64);
+        let n = bytes.len().min(len - filled);
+        // SAFETY: `filled + n <= len`, within the caller's `dest`.
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), dest.add(filled), n) };
+        filled += n;
+    }
+    Ok(())
+}
 
 async fn ensure_tokenizer() -> Result<(), embedder::PluginError> {
     if TOKENIZER.get().is_some() {

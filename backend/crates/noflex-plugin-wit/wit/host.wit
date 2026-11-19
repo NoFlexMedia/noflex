@@ -1,4 +1,4 @@
-package noflex:plugin@0.2.0;
+package noflex:plugin@0.3.0;
 
 /// Structured logging from the plugin into the host's tracing subscriber.
 /// Logs appear in the same process output as the rest of the server,
@@ -308,8 +308,8 @@ interface host-inference {
     ) -> result<list<list<f32>>, plugin-error>;
 }
 
-/// Host-performed HTTP egress. Guests on `wasm32-wasip2` have no socket
-/// access, so outbound HTTP (webhooks, scrobblers, upstream metadata
+/// Host-performed HTTP egress. Guests' WASI sockets are denied every
+/// address, so outbound HTTP (webhooks, scrobblers, upstream metadata
 /// APIs) goes through the host, which performs the request on the
 /// plugin's behalf. Requires the `http.egress` capability; the URL's
 /// host must also match the manifest's `http_egress_hosts` allowlist —

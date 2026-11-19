@@ -14,7 +14,7 @@ use serde_json::json;
 /// integer and a secret setting. Built by `noflex-plugin-host`'s tests.
 fn fixture() -> Option<PathBuf> {
     let wasm = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
-        "../noflex-plugin-host/tests/fixtures/target/wasm32-wasip2/release/\
+        "../noflex-plugin-host/tests/fixtures/target/wasm32-wasip3/release/\
          noflex_fixture_concurrency.wasm",
     );
     wasm.is_file().then_some(wasm)

@@ -13,7 +13,7 @@
 // Assertions poll with generous timeouts instead of fixed sleeps: the
 // scheduler's cadence is host-timing-dependent.
 //
-// The fixture component is built on demand (cargo, wasm32-wasip2) when
+// The fixture component is built on demand (cargo, wasm32-wasip3) when
 // the artifact is missing; the tests self-skip if the toolchain can't
 // produce it (e.g. a host without the target installed).
 

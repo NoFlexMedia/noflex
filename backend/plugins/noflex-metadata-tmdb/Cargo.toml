@@ -12,11 +12,11 @@ crate-type = ["cdylib"]
 [dependencies]
 noflex-plugin-sdk = { path = "../../crates/noflex-plugin-sdk" }
 
-# Async wasip2 stack (WASI 0.3 native async + streams; `async-spawn` for
+# Async WASI 0.3 stack (native async + streams; `async-spawn` for
 # writing `image::fetch` streams after returning). Single direct
 # wit-bindgen dep — no transitive copies via wasip3 etc., which would
 # otherwise cause duplicate `cabi_realloc_wit_bindgen_*` symbol collisions.
-wit-bindgen = { version = "0.60", default-features = false, features = ["macros", "realloc", "bitflags", "async", "async-spawn"] }
+wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc", "bitflags", "async", "async-spawn"] }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

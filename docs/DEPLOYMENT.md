@@ -153,7 +153,7 @@ system, state or user tier's `plugins/`. To build a first-party plugin from sour
 
 ```sh
 nix develop --command sh -c 'cd backend && cargo xtask plugin-build tmdb'
-install -Dm644 backend/plugins/noflex-metadata-tmdb/target/wasm32-wasip2/release/noflex_metadata_tmdb.wasm \
+install -Dm644 backend/plugins/noflex-metadata-tmdb/target/wasm32-wasip3/release/noflex_metadata_tmdb.wasm \
   /var/lib/noflex/plugins/tmdb.wasm
 ```
 

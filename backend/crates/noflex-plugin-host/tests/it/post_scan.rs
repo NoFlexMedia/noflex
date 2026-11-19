@@ -6,7 +6,7 @@
 // in instance-global state; the host reads the log back through the
 // fixture's `report` background task.
 //
-// The fixture components are built on demand (cargo, wasm32-wasip2)
+// The fixture components are built on demand (cargo, wasm32-wasip3)
 // when the artifacts are missing; the test self-skips if the toolchain
 // can't produce them.
 

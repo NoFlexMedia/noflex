@@ -42,7 +42,7 @@ snapshot:
 # Rebuild the plugin-host fixture guests; tests only build them when missing, so do this after an ABI change.
 [working-directory('../backend')]
 fixtures:
-    cargo build --release --target wasm32-wasip2 --workspace --manifest-path crates/noflex-plugin-host/tests/fixtures/Cargo.toml
+    cargo build --release --target wasm32-wasip3 --workspace --manifest-path crates/noflex-plugin-host/tests/fixtures/Cargo.toml
 
 # Download the pinned embedding model into DIR, for semantic search (`plugin.assets_dir`).
 [working-directory('../backend')]

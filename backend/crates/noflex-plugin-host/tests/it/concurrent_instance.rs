@@ -11,7 +11,7 @@
 // streams a fixed payload and the host must deliver it as one contiguous
 // buffer.
 //
-// The fixture component is built on demand (cargo, wasm32-wasip2) when the
+// The fixture component is built on demand (cargo, wasm32-wasip3) when the
 // artifact is missing; the test self-skips if the toolchain can't produce
 // it (e.g. a host without the target installed).
 

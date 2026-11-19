@@ -11,10 +11,7 @@ use std::{
 };
 
 use noflex_storage::Storage;
-use wasmtime::{
-    AsContextMut as _, StoreContextMut,
-    component::{Access, Accessor, GuestTaskId, HasSelf},
-};
+use wasmtime::component::{Access, Accessor, HasSelf, TaskGroupHook, TaskGroupId};
 use wasmtime_wasi::{ResourceTable, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
 use crate::{
@@ -39,23 +36,27 @@ pub(crate) const MAX_SECRET_VALUE_BYTES: usize = 64 * 1024;
 pub(crate) const MAX_TASK_PAYLOAD_BYTES: usize = 1024 * 1024;
 
 /// The in-flight export calls of one store, keyed by the component-model
-/// task the host started for each. Records what a host import or the epoch
-/// callback needs to know about "the call currently running": which user it
-/// acts for and when its deadline passes. Lookups walk the current async
-/// call stack to its root task, so guest-spawned futures inherit their own
-/// call's entry and never observe another call's.
+/// task group the host started for each. Records what a host import or the
+/// epoch callback needs to know about "the call currently running": which
+/// user it acts for and when its deadline passes. A group spans the call's
+/// root task and every subtask it spawns, so guest-spawned futures inherit
+/// their own call's entry and never observe another call's.
 ///
-/// Every dispatched call registers an entry (`user: None` when unbound), so
-/// a reused task slot never inherits a stale binding. [`CallRegistration`]
-/// removes the entry on drop, which makes cleanup cancel-safe; the sequence
-/// number keeps a late drop from evicting a newer call in the same slot.
+/// [`CallTable::hook`] is the store's [`TaskGroupHook`], which tracks the
+/// group whose thread the store is running. Every dispatched call registers
+/// an entry (`user: None` when unbound), so a reused group id never inherits
+/// a stale binding. [`CallRegistration`] removes the entry on drop, which
+/// makes cleanup cancel-safe; the sequence number keeps a late drop from
+/// evicting a newer call under the same id.
 #[derive(Clone, Default)]
 pub(crate) struct CallTable(Arc<Mutex<CallTableInner>>);
 
 #[derive(Default)]
 struct CallTableInner {
     next_seq: u64,
-    calls: HashMap<GuestTaskId, CallEntry>,
+    calls: HashMap<TaskGroupId, CallEntry>,
+    /// The group whose thread the store is running, if any.
+    current: Option<TaskGroupId>,
 }
 
 struct CallEntry {
@@ -67,7 +68,7 @@ struct CallEntry {
 /// Live registration of one call; dropping it unregisters.
 pub(crate) struct CallRegistration {
     table: CallTable,
-    task: GuestTaskId,
+    group: TaskGroupId,
     seq: u64,
 }
 
@@ -76,11 +77,37 @@ impl Drop for CallRegistration {
         let mut table = self.table.lock();
         if table
             .calls
-            .get(&self.task)
+            .get(&self.group)
             .is_some_and(|entry| entry.seq == self.seq)
         {
-            table.calls.remove(&self.task);
+            table.calls.remove(&self.group);
         }
+    }
+}
+
+/// Follows the store into and out of each call's task group.
+struct CallTracker(CallTable);
+
+impl TaskGroupHook for CallTracker {
+    fn handle_start(&mut self, _: TaskGroupId) -> wasmtime::Result<()> {
+        Ok(())
+    }
+
+    fn handle_enter(&mut self, group: TaskGroupId) -> wasmtime::Result<()> {
+        self.0.lock().current = Some(group);
+        Ok(())
+    }
+
+    fn handle_exit(&mut self, group: TaskGroupId) -> wasmtime::Result<()> {
+        let mut table = self.0.lock();
+        if table.current == Some(group) {
+            table.current = None;
+        }
+        Ok(())
+    }
+
+    fn handle_finish(&mut self, _: TaskGroupId) -> wasmtime::Result<()> {
+        Ok(())
     }
 }
 
@@ -93,9 +120,14 @@ impl CallTable {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// The hook to install on the store whose calls this table records.
+    pub(crate) fn hook(&self) -> impl TaskGroupHook + use<> {
+        CallTracker(self.clone())
+    }
+
     pub(crate) fn register(
         &self,
-        task: GuestTaskId,
+        group: TaskGroupId,
         user: Option<noflex_core::UserId>,
         deadline: Instant,
     ) -> CallRegistration {
@@ -103,7 +135,7 @@ impl CallTable {
         table.next_seq += 1;
         let seq = table.next_seq;
         table.calls.insert(
-            task,
+            group,
             CallEntry {
                 seq,
                 user,
@@ -112,31 +144,24 @@ impl CallTable {
         );
         CallRegistration {
             table: self.clone(),
-            task,
+            group,
             seq,
         }
     }
 
-    fn with_entry<R>(
-        &self,
-        stack: impl IntoIterator<Item = GuestTaskId>,
-        f: impl FnOnce(&CallEntry) -> R,
-    ) -> Option<R> {
+    fn with_current<R>(&self, f: impl FnOnce(&CallEntry) -> R) -> Option<R> {
         let table = self.lock();
-        stack
-            .into_iter()
-            .find_map(|task| table.calls.get(&task))
+        table
+            .current
+            .and_then(|group| table.calls.get(&group))
             .map(f)
     }
 
-    /// True when the call running on `store`'s current thread has passed
-    /// its deadline. Called from the epoch callback.
-    pub(crate) fn current_overdue(&self, store: &mut StoreContextMut<'_, PluginCtx>) -> bool {
-        let Ok(stack) = store.async_call_stack() else {
-            return false;
-        };
+    /// True when the call the store is running has passed its deadline.
+    /// Called from the epoch callback.
+    pub(crate) fn current_overdue(&self) -> bool {
         let now = Instant::now();
-        self.with_entry(stack, |entry| entry.deadline <= now)
+        self.with_current(|entry| entry.deadline <= now)
             .unwrap_or(false)
     }
 }
@@ -144,15 +169,15 @@ impl CallTable {
 /// The user the calling export task acts for, or `None` for unbound calls.
 ///
 /// Must run before the host import's first `.await`: only the import's
-/// first poll is guaranteed to see the calling guest task as the store's
-/// current thread.
+/// first poll is guaranteed to run inside the calling task's group.
 pub(crate) fn current_principal(
     access: &mut Access<'_, PluginCtx, HasSelf<PluginCtx>>,
 ) -> Option<noflex_core::UserId> {
-    let calls = access.get().calls.clone();
-    let mut store = access.as_context_mut();
-    let stack = store.async_call_stack().ok()?;
-    calls.with_entry(stack, |entry| entry.user).flatten()
+    access
+        .get()
+        .calls
+        .with_current(|entry| entry.user)
+        .flatten()
 }
 
 pub(crate) fn has_capability(capabilities: &[String], capability: &str) -> bool {
@@ -168,11 +193,10 @@ fn valid_secret_key(key: &str) -> bool {
 /// audit-logged with the right `plugin_id`) and exposes the limited
 /// surface plugins can call back into the host.
 ///
-/// Also embeds a WASI 0.2 context for the runtime-level imports
-/// (`wasi:io`, `wasi:cli`, etc.) that wit-bindgen's adapter drags in when
-/// targeting `wasm32-wasip2`. v1 grants no filesystem preopens and an
-/// inherited stdio; tighter sandboxing follows in the capability-grant
-/// rollout.
+/// Also embeds a WASI 0.3 context for the runtime-level imports
+/// (`wasi:cli`, `wasi:clocks`, etc.) that std imports on `wasm32-wasip3`.
+/// v1 grants no filesystem preopens and an inherited stdio; tighter
+/// sandboxing follows in the capability-grant rollout.
 pub struct PluginCtx {
     pub plugin_id: PluginId,
     /// Plugin-specific config blob (TOML text). The host loads the
@@ -1163,16 +1187,10 @@ pub fn build_linker(
     engine: &wasmtime::Engine,
 ) -> wasmtime::Result<wasmtime::component::Linker<PluginCtx>> {
     let mut linker = wasmtime::component::Linker::<PluginCtx>::new(engine);
-    // WASI 0.2 async implementations — Rust's `wasm32-wasip2` std imports
-    // `wasi:cli/*@0.2.0` and friends for runtime support. The async linker
-    // variants let those imports run inside an async store; the plugin's
-    // own async ABI (streams, concurrent calls) is canonical-ABI level and
-    // needs no wasi:io-style imports at all.
-    wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
-    // WASI 0.3 clocks: their async `wait-for` / `wait-until` let a guest
-    // sleep (e.g. to pace upstream requests) without blocking the
-    // instance's other calls. Grants nothing beyond what 0.2 clocks do.
-    wasmtime_wasi::p3::clocks::add_to_linker(&mut linker)?;
+    // WASI 0.3, which `wasm32-wasip3` std imports for its runtime support.
+    // `PluginCtx`'s `WasiCtx` grants no preopens and denies every socket
+    // address, so filesystem and sockets link but reach nothing.
+    wasmtime_wasi::p3::add_to_linker(&mut linker)?;
     MetadataPlugin::add_to_linker::<_, wasmtime::component::HasSelf<PluginCtx>>(
         &mut linker,
         |ctx| ctx,

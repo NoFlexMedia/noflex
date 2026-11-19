@@ -33,7 +33,7 @@ fn plugin_wasm_path() -> Option<PathBuf> {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let workspace_root = manifest_dir.parent()?.parent()?;
     let p = workspace_root
-        .join("plugins/noflex-webhook/target/wasm32-wasip2/release/noflex_webhook.wasm");
+        .join("plugins/noflex-webhook/target/wasm32-wasip3/release/noflex_webhook.wasm");
     p.is_file().then_some(p)
 }
 

@@ -5,19 +5,19 @@ use std::{path::PathBuf, process::Command};
 /// The component for the fixture guest in `tests/fixtures/<name>/`,
 /// building it first if the artifact is missing.
 ///
-/// Returns `None` when the build fails — typically no `wasm32-wasip2`
+/// Returns `None` when the build fails — typically no `wasm32-wasip3`
 /// toolchain — so the caller can skip instead of failing.
 pub fn wasm(name: &str) -> Option<PathBuf> {
     let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let wasm = workspace.join(format!(
-        "target/wasm32-wasip2/release/noflex_fixture_{}.wasm",
+        "target/wasm32-wasip3/release/noflex_fixture_{}.wasm",
         name.replace('-', "_")
     ));
     if wasm.is_file() {
         return Some(wasm);
     }
     let status = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
-        .args(["build", "--release", "--target", "wasm32-wasip2"])
+        .args(["build", "--release", "--target", "wasm32-wasip3"])
         .arg("--package")
         .arg(format!("noflex-fixture-{name}"))
         .arg("--manifest-path")

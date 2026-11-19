@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // End-to-end smoke test: load the actual first-party TMDb `.wasm` component
-// (built by `cargo build --release --target wasm32-wasip2` in
+// (built by `cargo build --release --target wasm32-wasip3` in
 // `plugins/noflex-metadata-tmdb/`) and confirm the host can:
 //
 //   1. Find the embedded `noflex:manifest` custom section,
@@ -11,7 +11,7 @@
 //
 // The test is gated on the plugin artifact existing on disk so it doesn't
 // fail in environments that haven't built the plugin yet (e.g. cold CI
-// without the `wasm32-wasip2` target preinstalled). A separate CI job
+// without the `wasm32-wasip3` target preinstalled). A separate CI job
 // builds the plugins first, then runs this test.
 
 use std::path::PathBuf;
@@ -28,7 +28,7 @@ fn plugin_wasm_path(crate_name: &str, plugin_id: &str) -> Option<PathBuf> {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let workspace_root = manifest_dir.parent()?.parent()?;
     let p = workspace_root.join(format!(
-        "plugins/{crate_name}/target/wasm32-wasip2/release/{}.wasm",
+        "plugins/{crate_name}/target/wasm32-wasip3/release/{}.wasm",
         crate_name.replace('-', "_")
     ));
     p.is_file().then_some(p)
@@ -51,7 +51,7 @@ async fn loads_real_tmdb_plugin() {
 
     assert_eq!(info.id, "tmdb", "plugin_id from embedded manifest");
     assert_eq!(info.display_name, "The Movie Database");
-    assert_eq!(info.api_version, "0.2");
+    assert_eq!(info.api_version, "0.3");
     assert!(
         info.hooks.contains(&HookKind::Metadata),
         "exports metadata hook"
@@ -365,7 +365,7 @@ async fn loads_real_embeddings_plugin() {
         .unwrap_or_else(|e| panic!("load embeddings plugin: {e}"));
 
     assert_eq!(info.id, "embeddings", "plugin_id from embedded manifest");
-    assert_eq!(info.api_version, "0.2");
+    assert_eq!(info.api_version, "0.3");
     assert!(
         info.hooks.contains(&HookKind::Embedder),
         "exports embedder hook"

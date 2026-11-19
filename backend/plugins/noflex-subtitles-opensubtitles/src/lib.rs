@@ -29,7 +29,7 @@ mod guest {
             package noflex:opensubtitles;
 
             world opensubtitles {
-                include noflex:plugin/subtitle-plugin@0.2.0;
+                include noflex:plugin/subtitle-plugin@0.3.0;
                 import wasi:clocks/monotonic-clock@0.3.0;
             }
         "#,

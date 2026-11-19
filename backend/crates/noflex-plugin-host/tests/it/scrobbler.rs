@@ -11,7 +11,7 @@
 // the tests assert both the enriched payload and the persisted secret
 // write over the real wasm boundary.
 //
-// The fixture component is built on demand (cargo, wasm32-wasip2) when
+// The fixture component is built on demand (cargo, wasm32-wasip3) when
 // the artifact is missing; the tests self-skip if the toolchain can't
 // produce it (e.g. a host without the target installed).
 

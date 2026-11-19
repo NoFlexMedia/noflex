@@ -23,7 +23,7 @@ mod guest {
             package noflex:omdb;
 
             world omdb {
-                include noflex:plugin/ratings-plugin@0.2.0;
+                include noflex:plugin/ratings-plugin@0.3.0;
                 import wasi:clocks/monotonic-clock@0.3.0;
             }
         "#,

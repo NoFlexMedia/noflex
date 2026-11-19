@@ -165,7 +165,7 @@ start() {
   fi
   mkdir -p "$home/data" "$home/cache" "$home/config/noflex/plugins"
   for plugin in metadata-tmdb metadata-tvdb embeddings; do
-    cp "$root/backend/plugins/noflex-$plugin/target/wasm32-wasip2/release/noflex_${plugin//-/_}.wasm" \
+    cp "$root/backend/plugins/noflex-$plugin/target/wasm32-wasip3/release/noflex_${plugin//-/_}.wasm" \
       "$home/config/noflex/plugins/${plugin#metadata-}.wasm"
   done
   (

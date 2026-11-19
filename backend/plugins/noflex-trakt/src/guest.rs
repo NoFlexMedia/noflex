@@ -37,8 +37,8 @@ wit_bindgen::generate!({
         package noflex:trakt;
 
         world trakt {
-            include noflex:plugin/scrobbler-plugin@0.2.0;
-            import noflex:plugin/host-user-state@0.2.0;
+            include noflex:plugin/scrobbler-plugin@0.3.0;
+            import noflex:plugin/host-user-state@0.3.0;
             import wasi:clocks/monotonic-clock@0.3.0;
         }
     "#,
@@ -47,7 +47,7 @@ wit_bindgen::generate!({
     generate_all,
 });
 
-/// Embedded plugin manifest. wit-bindgen + the wasm32-wasip2 linker
+/// Embedded plugin manifest. wit-bindgen + the wasm32-wasip3 linker
 /// preserves `#[link_section]` items as custom sections in the final
 /// component binary, so the host can read this without a post-build step.
 #[unsafe(link_section = "noflex:manifest")]

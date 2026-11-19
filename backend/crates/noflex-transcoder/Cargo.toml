@@ -9,7 +9,6 @@ description = "ffmpeg subprocess manager + HLS segment planner"
 
 [dependencies]
 noflex-core = { workspace = true }
-noflex-storage = { workspace = true }
 async-trait = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }

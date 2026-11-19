@@ -28,7 +28,7 @@ edition = "2024"
 version = "0.0.1"
 license = "AGPL-3.0-only"
 repository = "https://github.com/godtamit/noflex"
-rust-version = "1.99.1"
+rust-version = "1.100.0"
 
 # Crane reads workspace.metadata.crane.name to label the workspace build.
 # Without it, crane emits an evaluation warning and falls back to a placeholder.
@@ -47,7 +47,6 @@ noflex-transcoder = { path = "crates/noflex-transcoder" }
 noflex-auth = { path = "crates/noflex-auth" }
 noflex-plugin-wit = { path = "crates/noflex-plugin-wit" }
 noflex-plugin-host = { path = "crates/noflex-plugin-host" }
-noflex-plugin-sdk = { path = "crates/noflex-plugin-sdk" }
 noflex-segments = { path = "crates/noflex-segments" }
 
 # Async / runtime
@@ -76,7 +75,6 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"]
 axum = { version = "0.8", features = ["macros", "ws"] }
 tower = "0.5"
 tower-http = { version = "0.6", features = ["trace", "cors", "compression-gzip", "fs"] }
-hyper = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip", "stream"] }
 url = "2"
 quick-xml = "0.38"
@@ -86,7 +84,9 @@ async-graphql = { version = "7.2", features = ["dataloader", "time", "uuid"] }
 async-graphql-axum = "7.2"
 
 # Storage engines
-turso = "0.8"
+# A pre-release until a stable one builds on Rust 1.100: 0.8.3 calls
+# `DynVec::new_in` unqualified, which the now-stable `Vec::new_in` shadows.
+turso = "=0.9.0-pre.5"
 
 # Config
 figment = { version = "0.10", features = ["toml", "env"] }
@@ -123,7 +123,6 @@ hex = "0.4"
 
 # Dev
 tempfile = "3"
-tokio-test = "0.4"
 bitflags = { version = "2", features = ["serde"] }
 proptest = "1"
 

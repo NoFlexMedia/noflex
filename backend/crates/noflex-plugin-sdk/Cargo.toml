@@ -27,8 +27,5 @@ noflex-plugin-wit = { workspace = true }
 # under different feature sets, which duplicates `cabi_realloc_wit_bindgen_*`
 # at the WASM symbol level.
 lru = "0.12"
-hashbrown = "0.14"
 
 serde = { workspace = true }
-serde_json = { workspace = true }
-thiserror = { workspace = true }

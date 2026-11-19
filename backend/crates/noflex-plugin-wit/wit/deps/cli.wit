@@ -1,14 +1,6 @@
 package wasi:cli@0.3.0;
 
 @since(version = 0.3.0)
-world command {
-  @since(version = 0.3.0)
-  include imports;
-
-  @since(version = 0.3.0)
-  export run;
-}
-@since(version = 0.3.0)
 interface environment {
   /// Get the POSIX-style environment variables.
   ///
@@ -30,6 +22,7 @@ interface environment {
   @since(version = 0.3.0)
   get-initial-cwd: func() -> option<string>;
 }
+
 @since(version = 0.3.0)
 interface exit {
   /// Exit the current instance and any linked instances.
@@ -49,43 +42,12 @@ interface exit {
 }
 
 @since(version = 0.3.0)
-world imports {
-  @since(version = 0.3.0)
-  include wasi:clocks/imports@0.3.0;
-  @since(version = 0.3.0)
-  include wasi:filesystem/imports@0.3.0;
-  @since(version = 0.3.0)
-  include wasi:sockets/imports@0.3.0;
-  @since(version = 0.3.0)
-  include wasi:random/imports@0.3.0;
-
-  @since(version = 0.3.0)
-  import environment;
-  @since(version = 0.3.0)
-  import exit;
-  @since(version = 0.3.0)
-  import stdin;
-  @since(version = 0.3.0)
-  import stdout;
-  @since(version = 0.3.0)
-  import stderr;
-  @since(version = 0.3.0)
-  import terminal-input;
-  @since(version = 0.3.0)
-  import terminal-output;
-  @since(version = 0.3.0)
-  import terminal-stdin;
-  @since(version = 0.3.0)
-  import terminal-stdout;
-  @since(version = 0.3.0)
-  import terminal-stderr;
-}
-@since(version = 0.3.0)
 interface run {
   /// Run the program.
   @since(version = 0.3.0)
   run: async func() -> result;
 }
+
 @since(version = 0.3.0)
 interface types {
   @since(version = 0.3.0)
@@ -151,6 +113,7 @@ interface stderr {
   @since(version = 0.3.0)
   write-via-stream: func(data: stream<u8>) -> future<result<_, error-code>>;
 }
+
 /// Terminal input.
 ///
 /// In the future, this may include functions for disabling echoing,
@@ -158,9 +121,9 @@ interface stderr {
 /// immediately, querying supported features, and so on.
 @since(version = 0.3.0)
 interface terminal-input {
-    /// The input side of a terminal.
-    @since(version = 0.3.0)
-    resource terminal-input;
+  /// The input side of a terminal.
+  @since(version = 0.3.0)
+  resource terminal-input;
 }
 
 /// Terminal output.
@@ -170,46 +133,124 @@ interface terminal-input {
 /// features, and so on.
 @since(version = 0.3.0)
 interface terminal-output {
-    /// The output side of a terminal.
-    @since(version = 0.3.0)
-    resource terminal-output;
+  /// The output side of a terminal.
+  @since(version = 0.3.0)
+  resource terminal-output;
 }
 
 /// An interface providing an optional `terminal-input` for stdin as a
 /// link-time authority.
 @since(version = 0.3.0)
 interface terminal-stdin {
-    @since(version = 0.3.0)
-    use terminal-input.{terminal-input};
+  @since(version = 0.3.0)
+  use terminal-input.{terminal-input};
 
-    /// If stdin is connected to a terminal, return a `terminal-input` handle
-    /// allowing further interaction with it.
-    @since(version = 0.3.0)
-    get-terminal-stdin: func() -> option<terminal-input>;
+  /// If stdin is connected to a terminal, return a `terminal-input` handle
+  /// allowing further interaction with it.
+  @since(version = 0.3.0)
+  get-terminal-stdin: func() -> option<terminal-input>;
 }
 
 /// An interface providing an optional `terminal-output` for stdout as a
 /// link-time authority.
 @since(version = 0.3.0)
 interface terminal-stdout {
-    @since(version = 0.3.0)
-    use terminal-output.{terminal-output};
+  @since(version = 0.3.0)
+  use terminal-output.{terminal-output};
 
-    /// If stdout is connected to a terminal, return a `terminal-output` handle
-    /// allowing further interaction with it.
-    @since(version = 0.3.0)
-    get-terminal-stdout: func() -> option<terminal-output>;
+  /// If stdout is connected to a terminal, return a `terminal-output` handle
+  /// allowing further interaction with it.
+  @since(version = 0.3.0)
+  get-terminal-stdout: func() -> option<terminal-output>;
 }
 
 /// An interface providing an optional `terminal-output` for stderr as a
 /// link-time authority.
 @since(version = 0.3.0)
 interface terminal-stderr {
-    @since(version = 0.3.0)
-    use terminal-output.{terminal-output};
+  @since(version = 0.3.0)
+  use terminal-output.{terminal-output};
 
-    /// If stderr is connected to a terminal, return a `terminal-output` handle
-    /// allowing further interaction with it.
-    @since(version = 0.3.0)
-    get-terminal-stderr: func() -> option<terminal-output>;
+  /// If stderr is connected to a terminal, return a `terminal-output` handle
+  /// allowing further interaction with it.
+  @since(version = 0.3.0)
+  get-terminal-stderr: func() -> option<terminal-output>;
+}
+
+@since(version = 0.3.0)
+world imports {
+  @since(version = 0.3.0)
+  import environment;
+  @since(version = 0.3.0)
+  import exit;
+  @since(version = 0.3.0)
+  import types;
+  @since(version = 0.3.0)
+  import stdin;
+  @since(version = 0.3.0)
+  import stdout;
+  @since(version = 0.3.0)
+  import stderr;
+  @since(version = 0.3.0)
+  import terminal-input;
+  @since(version = 0.3.0)
+  import terminal-output;
+  @since(version = 0.3.0)
+  import terminal-stdin;
+  @since(version = 0.3.0)
+  import terminal-stdout;
+  @since(version = 0.3.0)
+  import terminal-stderr;
+  import wasi:clocks/types@0.3.0;
+  import wasi:clocks/monotonic-clock@0.3.0;
+  import wasi:clocks/system-clock@0.3.0;
+  @unstable(feature = clocks-timezone)
+  import wasi:clocks/timezone@0.3.0;
+  import wasi:filesystem/types@0.3.0;
+  import wasi:filesystem/preopens@0.3.0;
+  import wasi:sockets/types@0.3.0;
+  import wasi:sockets/ip-name-lookup@0.3.0;
+  import wasi:random/random@0.3.0;
+  import wasi:random/insecure@0.3.0;
+  import wasi:random/insecure-seed@0.3.0;
+}
+@since(version = 0.3.0)
+world command {
+  @since(version = 0.3.0)
+  import environment;
+  @since(version = 0.3.0)
+  import exit;
+  @since(version = 0.3.0)
+  import types;
+  @since(version = 0.3.0)
+  import stdin;
+  @since(version = 0.3.0)
+  import stdout;
+  @since(version = 0.3.0)
+  import stderr;
+  @since(version = 0.3.0)
+  import terminal-input;
+  @since(version = 0.3.0)
+  import terminal-output;
+  @since(version = 0.3.0)
+  import terminal-stdin;
+  @since(version = 0.3.0)
+  import terminal-stdout;
+  @since(version = 0.3.0)
+  import terminal-stderr;
+  import wasi:clocks/types@0.3.0;
+  import wasi:clocks/monotonic-clock@0.3.0;
+  import wasi:clocks/system-clock@0.3.0;
+  @unstable(feature = clocks-timezone)
+  import wasi:clocks/timezone@0.3.0;
+  import wasi:filesystem/types@0.3.0;
+  import wasi:filesystem/preopens@0.3.0;
+  import wasi:sockets/types@0.3.0;
+  import wasi:sockets/ip-name-lookup@0.3.0;
+  import wasi:random/random@0.3.0;
+  import wasi:random/insecure@0.3.0;
+  import wasi:random/insecure-seed@0.3.0;
+
+  @since(version = 0.3.0)
+  export run;
 }

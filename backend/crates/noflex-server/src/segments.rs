@@ -1,27 +1,36 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // Finds episodes' intros and credits from the audio they share with their
-// neighbours. Each episode's first part is printed once per version of the
-// file (the start and end of its audio, see `noflex_segments::audio`), and
-// every series that gains a print is detected again from what's stored, so an
-// episode arriving next week costs one decode, not a season's.
+// neighbours, and any film's or episode's credits from its picture. Each
+// episode's first part is printed once per version of the file (the start and
+// end of its audio, see `noflex_segments::audio`), and every series that gains
+// a print is detected again from what's stored, so an episode arriving next
+// week costs one decode, not a season's. The picture needs no neighbours: each
+// version of a first part is searched once (`noflex_segments::video`).
 
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
+    process::Stdio,
     sync::{Arc, Mutex},
 };
 
 use noflex_core::{
     DomainEvent, DomainEventBus, EditionId, Segment, SegmentKind, SegmentSource, WorkId,
 };
-use noflex_segments::{audio::AudioPrint, detect};
+use noflex_segments::{
+    audio::AudioPrint,
+    detect,
+    video::{CreditSearch, FrameStats, Raster},
+};
 use noflex_storage::{
     Storage, StorageError,
-    domain::{AudioPrints, Edition, EpisodeAudioPrints, MediaFile},
+    domain::{AudioPrints, Edition, EpisodeAudioPrints, MediaFile, VideoScan},
 };
 use time::OffsetDateTime;
 use tokio::{
+    io::{AsyncReadExt, BufReader},
+    process::Command,
     sync::{Notify, broadcast::error::RecvError, mpsc},
     task::JoinHandle,
     time::{Duration, Instant, interval_at},
@@ -43,6 +52,13 @@ const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 /// past this the read is stuck.
 const DECODE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const FAILURE_BACKOFF: Duration = Duration::from_secs(24 * 60 * 60);
+/// Frames are measured this small: the smallest credits stay a few pixels
+/// tall, and a frame is 130 KB.
+const FRAME_WIDTH: usize = 480;
+const FRAME_HEIGHT: usize = 270;
+/// Reading a half hour of keyframes, or a few seconds of every frame, takes
+/// seconds even from a 4K AV1 remux; past this the read is stuck.
+const FRAMES_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Debug, thiserror::Error)]
 pub enum SegmentError {
@@ -58,15 +74,26 @@ pub enum SegmentError {
     NoSeries,
     #[error("fingerprinting panicked")]
     Panicked,
+    #[error("reading frames: {0}")]
+    Frames(std::io::Error),
 }
 
-/// Prints episodes' audio and detects their intros and credits from it.
+/// What a failure backs off from: an edition can fail one and not the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Pass {
+    Audio,
+    Video,
+}
+
+/// Prints episodes' audio and detects their intros and credits from it, and
+/// searches films' and episodes' pictures for credits.
 pub struct SegmentWorker {
     storage: Arc<dyn Storage>,
     ffmpeg_path: PathBuf,
-    /// Editions that failed, and when to try them again. In memory, as the
-    /// listing has no failure state; a restart tries them all once more.
-    backoff: Mutex<HashMap<EditionId, Instant>>,
+    /// Editions that failed a pass, and when to try them again. In memory, as
+    /// the listings have no failure state; a restart tries them all once
+    /// more.
+    backoff: Mutex<HashMap<(Pass, EditionId), Instant>>,
 }
 
 impl SegmentWorker {
@@ -101,7 +128,8 @@ impl SegmentWorker {
     }
 
     /// Prints every episode missing a current print, then detects each
-    /// series that gained one. Failures are logged and backed off.
+    /// series that gained one, then searches every edition missing a current
+    /// scan. Failures are logged and backed off.
     pub async fn sweep(&self) {
         let mut printed: HashSet<WorkId> = HashSet::new();
         let mut cursor = None;
@@ -118,7 +146,7 @@ impl SegmentWorker {
                 }
             };
             for edition in &page.items {
-                if self.backed_off(edition.id) {
+                if self.backed_off(Pass::Audio, edition.id) {
                     continue;
                 }
                 match self.print(edition).await {
@@ -127,7 +155,7 @@ impl SegmentWorker {
                     }
                     Err(error) => {
                         tracing::warn!(edition = %edition.id, %error, "segments: printing audio failed");
-                        self.back_off(edition.id);
+                        self.back_off(Pass::Audio, edition.id);
                     }
                 }
             }
@@ -141,37 +169,61 @@ impl SegmentWorker {
                 tracing::warn!(%series, %error, "segments: detecting a series failed");
             }
         }
+        self.scan_missing().await;
     }
 
-    fn backed_off(&self, edition: EditionId) -> bool {
+    async fn scan_missing(&self) {
+        let mut cursor = None;
+        loop {
+            let page = match self
+                .storage
+                .editions_missing_video_scans(SWEEP_PAGE, cursor)
+                .await
+            {
+                Ok(page) => page,
+                Err(error) => {
+                    tracing::warn!(%error, "segments: listing unscanned editions failed");
+                    break;
+                }
+            };
+            for edition in &page.items {
+                if self.backed_off(Pass::Video, edition.id) {
+                    continue;
+                }
+                if let Err(error) = self.scan(edition).await {
+                    tracing::warn!(edition = %edition.id, %error, "segments: searching the picture failed");
+                    self.back_off(Pass::Video, edition.id);
+                }
+            }
+            match page.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+    }
+
+    fn backed_off(&self, pass: Pass, edition: EditionId) -> bool {
         let Ok(mut backoff) = self.backoff.lock() else {
             return false;
         };
-        match backoff.get(&edition) {
+        match backoff.get(&(pass, edition)) {
             Some(until) if *until > Instant::now() => true,
             Some(_) => {
-                backoff.remove(&edition);
+                backoff.remove(&(pass, edition));
                 false
             }
             None => false,
         }
     }
 
-    fn back_off(&self, edition: EditionId) {
+    fn back_off(&self, pass: Pass, edition: EditionId) {
         if let Ok(mut backoff) = self.backoff.lock() {
-            backoff.insert(edition, Instant::now() + FAILURE_BACKOFF);
+            backoff.insert((pass, edition), Instant::now() + FAILURE_BACKOFF);
         }
     }
 
-    /// Prints the start and end of `edition`'s first part and stores them,
-    /// returning the series to detect again.
-    ///
-    /// # Errors
-    /// [`SegmentError`] when the edition has no media, runtime or series, or
-    /// ffmpeg fails. A file without audio isn't an error: it gets empty
-    /// prints.
-    pub async fn print(&self, edition: &Edition) -> Result<WorkId, SegmentError> {
-        let series = self.series_of(edition).await?;
+    /// The first part of `edition` and its runtime.
+    async fn first_part(&self, edition: &Edition) -> Result<(MediaFile, i64), SegmentError> {
         let media = self
             .storage
             .media_files_for_edition(edition.id)
@@ -183,6 +235,19 @@ impl SegmentWorker {
             .runtime_ms
             .filter(|ms| *ms > 0)
             .ok_or(SegmentError::NoRuntime)?;
+        Ok((media, runtime_ms))
+    }
+
+    /// Prints the start and end of `edition`'s first part and stores them,
+    /// returning the series to detect again.
+    ///
+    /// # Errors
+    /// [`SegmentError`] when the edition has no media, runtime or series, or
+    /// ffmpeg fails. A file without audio isn't an error: it gets empty
+    /// prints.
+    pub async fn print(&self, edition: &Edition) -> Result<WorkId, SegmentError> {
+        let series = self.series_of(edition).await?;
+        let (media, runtime_ms) = self.first_part(edition).await?;
         let window_ms = WINDOW_MS.min((runtime_ms as f64 * WINDOW_SHARE) as i64);
         let tail_start_ms = runtime_ms - window_ms;
         let head = self.decode(&media, 0, window_ms).await?;
@@ -211,6 +276,164 @@ impl SegmentWorker {
             })
             .await?;
         Ok(series)
+    }
+
+    /// Searches the picture of `edition`'s first part for credits, replaces
+    /// its video segments with what's found, and records the version
+    /// searched, returning how many runs of credits there are.
+    ///
+    /// # Errors
+    /// [`SegmentError`] when the edition has no media or runtime, ffmpeg
+    /// fails, or storing fails.
+    pub async fn scan(&self, edition: &Edition) -> Result<usize, SegmentError> {
+        let (media, runtime_ms) = self.first_part(edition).await?;
+        let mut raster = Raster::new(FRAME_WIDTH, FRAME_HEIGHT);
+        let from_ms = CreditSearch::window_start_ms(runtime_ms);
+        let keyframes = self.frames(&media, from_ms, None, &mut raster).await?;
+        let search = CreditSearch::new(&raster, &keyframes, runtime_ms);
+        let mut dense = Vec::new();
+        for span in search.spans() {
+            let len_ms = span.end_ms - span.start_ms;
+            let frames = self
+                .frames(&media, span.start_ms, Some(len_ms), &mut raster)
+                .await?;
+            dense.push((span, frames));
+        }
+        let segments: Vec<Segment> = search
+            .credits(&raster, &dense)
+            .into_iter()
+            .map(|(start_ms, end_ms)| Segment {
+                kind: SegmentKind::Credits,
+                source: SegmentSource::Video,
+                start_ms,
+                end_ms,
+            })
+            .collect();
+        self.storage
+            .replace_edition_segments(edition.id, SegmentSource::Video, &segments)
+            .await?;
+        self.storage
+            .upsert_video_scan(&VideoScan {
+                media_file_id: media.id,
+                source_fingerprint: noflex_storage::canonical::media_source_fingerprint(
+                    &media.path,
+                    media.size_bytes,
+                    media.mtime,
+                ),
+                scanned_at: OffsetDateTime::now_utc(),
+            })
+            .await?;
+        Ok(segments.len())
+    }
+
+    /// Frames of the file's first video track from `from_ms`, each measured
+    /// into `raster` as it's read, with when it shows: every keyframe to the
+    /// end, or for `len_ms` [`CreditSearch::DENSE_FPS`] a second.
+    ///
+    /// # Errors
+    /// [`SegmentError`] when ffmpeg fails, as it does for a file without a
+    /// video track, or outlives [`FRAMES_TIMEOUT`].
+    async fn frames(
+        &self,
+        media: &MediaFile,
+        from_ms: i64,
+        len_ms: Option<i64>,
+        raster: &mut Raster,
+    ) -> Result<Vec<(i64, FrameStats)>, SegmentError> {
+        let secs = |ms: i64| format!("{}.{:03}", ms / 1000, ms % 1000);
+        let mut args: Vec<String> = ["-hide_banner", "-nostdin", "-nostats", "-loglevel", "info"]
+            .map(String::from)
+            .to_vec();
+        let mut filter = format!("scale={FRAME_WIDTH}:{FRAME_HEIGHT},format=gray,showinfo");
+        match len_ms {
+            None => args.extend(["-skip_frame".into(), "nokey".into()]),
+            Some(_) => filter = format!("fps={},{filter}", CreditSearch::DENSE_FPS),
+        }
+        args.extend(["-ss".into(), secs(from_ms), "-i".into(), media.path.clone()]);
+        if let Some(len_ms) = len_ms {
+            args.extend(["-t".into(), secs(len_ms)]);
+        }
+        args.extend(
+            [
+                "-map",
+                "0:v:0",
+                "-an",
+                "-sn",
+                "-dn",
+                "-vf",
+                &filter,
+                "-fps_mode",
+                "passthrough",
+                "-f",
+                "rawvideo",
+                "-",
+            ]
+            .map(String::from),
+        );
+        let program = self.ffmpeg_path.display().to_string();
+        let mut child = Command::new(&self.ffmpeg_path)
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|source| CommandError::Spawn {
+                program: program.clone(),
+                source,
+            })?;
+        let (Some(stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
+            return Err(SegmentError::Frames(std::io::ErrorKind::BrokenPipe.into()));
+        };
+        let read = async {
+            // A frame is measured as it arrives, so a long window never holds
+            // more than one.
+            let measure = async {
+                let mut stdout = BufReader::new(stdout);
+                let mut frame = vec![0; raster.frame_len()];
+                let mut stats = Vec::new();
+                loop {
+                    match stdout.read_exact(&mut frame).await {
+                        Ok(_) => stats.push(raster.measure(&frame)),
+                        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                        Err(e) => return Err(e),
+                    }
+                }
+                Ok(stats)
+            };
+            let mut log = String::new();
+            let (stats, logged) = tokio::join!(measure, stderr.read_to_string(&mut log));
+            logged?;
+            Ok::<_, std::io::Error>((stats?, log, child.wait().await?))
+        };
+        let (stats, log, status) = tokio::time::timeout(FRAMES_TIMEOUT, read)
+            .await
+            .map_err(|_| CommandError::Timeout {
+                program: program.clone(),
+                timeout: FRAMES_TIMEOUT,
+            })?
+            .map_err(SegmentError::Frames)?;
+        if !status.success() {
+            // Every frame logs a line; what went wrong is at the end.
+            let tail: Vec<&str> = log.lines().rev().take(5).collect();
+            return Err(CommandError::Process {
+                program,
+                status,
+                stderr: tail.into_iter().rev().collect::<Vec<_>>().join("\n"),
+            }
+            .into());
+        }
+        let shown = log.lines().filter_map(|line| {
+            let secs: f64 = line
+                .split("pts_time:")
+                .nth(1)?
+                .split_whitespace()
+                .next()?
+                .parse()
+                .ok()?;
+            Some(from_ms + (secs * 1000.0).round() as i64)
+        });
+        Ok(shown.zip(stats).collect())
     }
 
     async fn series_of(&self, edition: &Edition) -> Result<WorkId, SegmentError> {

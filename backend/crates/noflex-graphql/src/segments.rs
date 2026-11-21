@@ -80,7 +80,8 @@ impl SegmentsMutation {
     }
 
     /// Detect `editionId`'s segments again: its audio is printed afresh and
-    /// its series compared again, in the background. What it shows stays
+    /// its series compared again, and its picture searched for credits, in
+    /// the background. What it shows stays
     /// until then, and an administrator's own segments outrank whatever is
     /// found. Admin only.
     async fn detect_edition_segments(
@@ -91,8 +92,12 @@ impl SegmentsMutation {
         access::require_admin(ctx)?;
         let storage = storage(ctx)?;
         let edition = edition(storage, edition_id).await?;
-        storage.delete_audio_prints(edition_id).await.map_err(|e| {
-            tracing::warn!(edition = %edition_id, error = %e, "forgetting audio prints failed");
+        let forgotten = match storage.delete_audio_prints(edition_id).await {
+            Ok(()) => storage.delete_video_scans(edition_id).await,
+            Err(e) => Err(e),
+        };
+        forgotten.map_err(|e| {
+            tracing::warn!(edition = %edition_id, error = %e, "forgetting segment detection failed");
             async_graphql::Error::new("couldn't start detection")
         })?;
         if let Some(SegmentDetection(wake)) = ctx.data_opt::<SegmentDetection>() {

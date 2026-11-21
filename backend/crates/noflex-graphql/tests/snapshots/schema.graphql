@@ -2245,7 +2245,8 @@ type Mutation {
 	setEditionSegments(editionId: ID!, segments: [SegmentInput!]!, without: [SegmentKind!]! = []): Edition!
 	"""
 	Detect `editionId`'s segments again: its audio is printed afresh and
-	its series compared again, in the background. What it shows stays
+	its series compared again, and its picture searched for credits, in
+	the background. What it shows stays
 	until then, and an administrator's own segments outrank whatever is
 	found. Admin only.
 	"""

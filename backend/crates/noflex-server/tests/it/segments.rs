@@ -51,13 +51,18 @@ fn pcm(samples: &[Vec<i16>]) -> Vec<u8> {
         .collect()
 }
 
-/// Stands in for ffmpeg's decode: the head window is asked for from 0, the
-/// tail from anywhere else, and each is the file beside the input.
+/// Stands in for ffmpeg's decode. Audio: the head window is asked for from
+/// 0, the tail from anywhere else, and each is the file beside the input.
+/// Keyframes are the frames and showinfo log beside it, if any; dense frames
+/// are none.
 fn fake_ffmpeg(dir: &Path) -> PathBuf {
     let path = dir.join("ffmpeg");
     std::fs::write(
         &path,
-        "#!/bin/sh\nwhile [ $# -gt 0 ]; do case \"$1\" in -ss) ss=$2; shift;; -i) in=$2; shift;; esac; shift; done\n\
+        "#!/bin/sh\nwhile [ $# -gt 0 ]; do case \"$1\" in -ss) ss=$2; shift;; -i) in=$2; shift;; \
+         -skip_frame) key=1;; -vf) vf=$2; shift;; esac; shift; done\n\
+         if [ -n \"$key\" ]; then cat \"$in.keyframes\" 2>/dev/null; cat \"$in.log\" >&2 2>/dev/null; exit 0; fi\n\
+         case \"$vf\" in fps=*) exit 0;; esac\n\
          if [ \"$ss\" = 0.000 ]; then cat \"$in.head\"; else cat \"$in.tail\"; fi\n",
     )
     .expect("write ffmpeg");
@@ -204,5 +209,95 @@ async fn a_sweep_marks_the_intro_and_credits_episodes_share() {
             .items
             .is_empty(),
         "every episode is printed once"
+    );
+}
+
+const FRAME: (usize, usize) = (480, 270);
+
+/// A ten-minute film whose last 40 s are credits on black: keyframes every
+/// 10 s from where the search starts, at 450 s.
+async fn film(dir: &Path) -> (Arc<dyn Storage>, EditionId) {
+    let store = TursoStore::open_temp().await.expect("store");
+    store.migrate().await.expect("migrate");
+    let library = Library {
+        id: LibraryId::new(),
+        name: "Films".to_string(),
+        kind: LibraryKind::Movies,
+        paths: vec![dir.to_string_lossy().into_owned()],
+        ..Default::default()
+    };
+    store.upsert_library(&library).await.expect("library");
+    let movie = work(library.id, WorkKind::Movie, None, None);
+    store.upsert_work(&movie).await.expect("movie");
+    let edition = Edition {
+        id: EditionId::new(),
+        work_id: movie.id,
+        name: "Default".to_string(),
+        runtime_ms: Some(600_000),
+        chapters: Vec::new(),
+    };
+    store.upsert_edition(&edition).await.expect("edition");
+    let path = dir.join("film.mkv");
+    std::fs::write(&path, b"video").expect("media");
+
+    let (width, height) = FRAME;
+    let scene = vec![120_u8; width * height];
+    // Lines of glyph-like strokes: two-pixel white bars on black.
+    let mut card = vec![16_u8; width * height];
+    for line in 0..4 {
+        for y in 100 + 20 * line..104 + 20 * line {
+            for x in 120..360 {
+                card[y * width + x] = if (x / 2) % 2 == 0 { 235 } else { 16 };
+            }
+        }
+    }
+    let (mut frames, mut log) = (Vec::new(), String::new());
+    for (i, secs) in (450..600).step_by(10).enumerate() {
+        frames.extend(if secs < 560 { &scene } else { &card });
+        log.push_str(&format!(
+            "[Parsed_showinfo_2 @ 0x0] n:{i} pts:{i} pts_time:{} type:I\n",
+            secs - 450
+        ));
+    }
+    std::fs::write(format!("{}.keyframes", path.display()), frames).expect("keyframes");
+    std::fs::write(format!("{}.log", path.display()), log).expect("log");
+    let media = MediaFile {
+        id: MediaFileId::new(),
+        edition_id: edition.id,
+        path: path.to_string_lossy().into_owned(),
+        part_index: 0,
+        size_bytes: 5,
+        mtime: OffsetDateTime::now_utc(),
+        container: Some("matroska".to_string()),
+        probe: serde_json::json!({}).into(),
+        subtitle_tracks: Vec::new(),
+    };
+    store.upsert_media_file(&media).await.expect("media");
+    (Arc::new(store), edition.id)
+}
+
+#[tokio::test]
+async fn a_sweep_finds_a_films_credits_in_its_picture() {
+    let temp = tempfile::tempdir().expect("temp");
+    let (storage, edition) = film(temp.path()).await;
+    let worker = SegmentWorker::new(storage.clone(), fake_ffmpeg(temp.path()));
+    worker.sweep().await;
+
+    let segments = storage.edition_segments(edition).await.expect("segments");
+    assert_eq!(segments.len(), 1, "{segments:?}");
+    let credits = segments[0];
+    assert_eq!(
+        (credits.kind, credits.source),
+        (SegmentKind::Credits, SegmentSource::Video)
+    );
+    assert_eq!((credits.start_ms, credits.end_ms), (560_000, 600_000));
+    assert!(
+        storage
+            .editions_missing_video_scans(10, None)
+            .await
+            .expect("missing")
+            .items
+            .is_empty(),
+        "the film is searched once"
     );
 }

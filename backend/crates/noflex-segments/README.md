@@ -6,12 +6,47 @@ Finds an edition's recap, intro and credits. Pure: callers decode media with ffm
 - `align` — the runs two dense fingerprints share: exact-frame votes propose diagonals, X-drop over per-frame bit errors finds runs with unblurred edges, `chain` joins runs a re-timed stretch splits.
 - `consensus` — the stretch most neighbouring episodes share, with median edges, so a recap (shared with one episode) loses to the intro (shared with all).
 - `detect` — intros from head windows, credits from tail windows, in milliseconds into the file.
+- `video` — credits from the picture: text on black in the keyframes of a file's last 25% (at most 30 minutes), edges placed on frames decoded densely between keyframes, and kept only if they close the file.
 
 ## Measured
 
 `cargo run --release -p noflex-segments --example evaluate -- [--credits] labels.tsv` decodes the head (or tail) of each listed episode, detects each one's segment from all the others through `detect`, and scores the edges against labels: `path<TAB>start<TAB>end` in seconds into the file (`-12.5` counts back from the end, `end` is the end), or `path<TAB>-` for none.
 
 Person of Interest season 1 through `detect`, 2026-11-14: intros 0 missed, 0 false, start exact, end 0.27–0.83 s early (Chromaprint frames are 124 ms; a decode starting a few samples differently moves an edge a frame or two). Credits 1 missed (the pilot's music is its own), start 0.6–1.8 s late.
+
+## Credits in the picture
+
+`cargo run --release -p noflex-segments --example video_credits -- [-v] labels.tsv` runs `video` as the server does, one labelled run of credits per line (`path<TAB>start<TAB>end`, several for credits a scene splits, `path<TAB>-` for none), and scores each edge.
+
+A crawl or an end card is thin, sharp strokes on black. What tells it from a dark scene is edges per lit pixel: almost every pixel of a glyph sits on a sharp step, where light in a scene falls on surfaces with soft edges. Measured on 480×270 greyscale keyframes, as a share of the picture inside any letterbox:
+
+| Frames | Lit | Edges per lit pixel |
+| --- | --- | --- |
+| End cards (Person of Interest) | 0.01–0.05 | 1.1–1.3 |
+| Crawl (Spider-Man: Far From Home, HDR10) | 0.005–0.17 | 0.4–0.6 |
+| Vanity logos on black | 0.01–0.10 | 0.3–0.7 |
+| Scenes lit under 0.2, last 12 minutes of seven episodes | 0.03–0.2 | most under 0.23; nine lone frames of screens 0.26–0.87 |
+
+So text is lit at most 0.2 with at least 0.25 edges per lit pixel, and black is lit at most 0.003. The lone dark screens that pass are what the run rules are for: credits run to within 20 s of the end, and each run before the last is at least 15 s with no more than 5 minutes of scene after it.
+
+Keyframes alone put an edge anywhere in a GOP: Person of Interest's run up to 20 s apart, and the first keyframe of one episode's run was a dark screen 10 s before its credits. Each run's start is placed on 4 fps frames from the picture keyframe before it to its second keyframe, at the last turn into credits, and its end from its last keyframe to the picture after it, at the last turn out, so a logo animating in at the end of a crawl doesn't end it.
+
+### Person of Interest season 1 and Spider-Man: Far From Home (2026-11-21)
+
+Labels are the frame the picture goes black, from per-frame luma. Seven episodes, one of them (e04) a file cut off 5 minutes before its end, and a 4K AV1 HDR10 film whose crawl is split from its closing cards by a post-credits scene.
+
+| File | Found | Start | End |
+| --- | --- | --- | --- |
+| e01 (the pilot, which audio misses) | 43:31.5 to the end | −0.10 | exact |
+| e02 (fades out over 1.6 s) | 43:23.1 to the end | −0.57, inside the fade | exact |
+| e03, e11, e12, e23 | to the end | −0.08 to +0.10 | exact |
+| e04 (cut off) | nothing | | |
+| Spider-Man, crawl | 1:59:22.4–2:07:16.8 | +0.09 | exact, at the post-credits scene |
+| Spider-Man, closing cards | 2:08:55.4 to the end | −0.01 | exact |
+
+Under 4 s a file: keyframes of the window and 6–40 s of dense frames, where decoding every frame of a 4K AV1 window costs 68 CPU-seconds a minute.
+
+Not found: Spider-Man's designed credits over artwork (about 1:55:30–1:57:30, before the mid-credits scene) aren't text on black, and nothing here reads text over a picture. Credits over a show's last scene are audio's to find.
 
 ## Choosing an audio fingerprint
 

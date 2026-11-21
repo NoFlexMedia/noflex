@@ -47,7 +47,7 @@ NoFlex is a self-hosted media server for movies, shows, music, live TV and photo
 - **Shared devices:** "Who's watching?" profiles, PINs enforced by the server, and QR-code sign-in on TVs.
 - **Live TV and DVR** from M3U and XMLTV sources.
 - **HDR10, HDR10+, HLG and Dolby Vision,** tone-mapped on the GPU where a screen can't show them.
-- **Skip intros, recaps and credits:** found from the audio a show's episodes share and from chapter titles, skipped with one button or by themselves, and correctable by hand. Up Next waits for a scene after the credits.
+- **Skip intros, recaps and credits:** found from the audio a show's episodes share, from chapter titles, and for films and shows alike from credits on screen, skipped with one button or by themselves, and correctable by hand. Up Next waits for a scene after the credits.
 - **Subtitles and audio tracks** that only transcode when they must, trickplay thumbnails, and chapters.
 - **Parental controls:** allowed ratings, per-library access, and bitrate limits for each person.
 - **Collections, playlists, invites,** OpenID Connect sign-in on the web (the apps and TVs sign in with a code you approve there), and API keys.

@@ -26,7 +26,7 @@ use crate::{
         ScanEvent, ServerReset, Session, SmartTranscodeMark, SmartTranscodeOutcome,
         SmartTranscodingSettings, SourceTag, Tag, TagAssignment, TagSummary, TrickplayAsset, User,
         UserData, UserPluginSecret, UserPreference, UserRestrictions, UserStateEntry,
-        UserStateImport, WatchRoom, WatchRoomMember, WatchRoomState, WatchedWork, Work,
+        UserStateImport, VideoScan, WatchRoom, WatchRoomMember, WatchRoomState, WatchedWork, Work,
         WorkFeatures,
     },
     error::StorageResult,
@@ -221,6 +221,18 @@ pub trait Storage: Send + Sync + 'static {
     /// [`AudioPrints`], in viewing order (season, then episode, specials
     /// first). An episode with several editions appears once per edition.
     async fn series_audio_prints(&self, series: WorkId) -> StorageResult<Vec<EpisodeAudioPrints>>;
+    async fn upsert_video_scan(&self, scan: &VideoScan) -> StorageResult<()>;
+    /// Forgets that `edition`'s media files were searched for credits, so
+    /// they're searched again.
+    async fn delete_video_scans(&self, edition: EditionId) -> StorageResult<()>;
+    /// Movie and episode editions whose first part has no current
+    /// [`VideoScan`], keyset-paginated by edition id. A scan of another
+    /// version of the file (path, size or mtime) isn't current.
+    async fn editions_missing_video_scans(
+        &self,
+        limit: u32,
+        cursor: Option<PageCursor>,
+    ) -> StorageResult<Page<Edition>>;
 
     // ---- Tags -----------------------------------------------------------
     async fn upsert_tag(&self, tag: &Tag) -> StorageResult<TagId>;

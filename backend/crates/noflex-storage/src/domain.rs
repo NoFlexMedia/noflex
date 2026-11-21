@@ -283,6 +283,17 @@ pub struct AudioPrints {
     pub printed_at: OffsetDateTime,
 }
 
+/// A media file version whose picture has been searched for credits. What the
+/// search found is the edition's video segments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoScan {
+    pub media_file_id: MediaFileId,
+    /// The media version searched, from
+    /// [`crate::canonical::media_source_fingerprint`].
+    pub source_fingerprint: String,
+    pub scanned_at: OffsetDateTime,
+}
+
 /// An episode's current [`AudioPrints`], placed in its series.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EpisodeAudioPrints {

@@ -16,7 +16,7 @@ use crate::{
         ActivityKind, AudioPrints, Chapter, Collection, DeviceCode, Edition, ExternalIdentity,
         ImageSource, Library, LibraryKind, MediaFile, Playlist, RefreshTokenLookup, Session,
         SubtitleTrack, TrickplayAsset, TrickplayChapterCue, TrickplaySheet, User, UserPreference,
-        UserRestrictions, WatchRoom, WatchRoomMember, WatchRoomState, Work,
+        UserRestrictions, VideoScan, WatchRoom, WatchRoomMember, WatchRoomState, Work,
     },
     error::{StorageError, StorageResult},
     query::PageCursor,
@@ -164,6 +164,7 @@ where
     trickplay_cascades_with_edition(store).await;
     segments_replace_only_their_source(store).await;
     audio_prints_sweep_by_version_and_list_by_series(store).await;
+    video_scans_sweep_movies_and_episodes_by_version(store).await;
     collection_crud_round_trip(store).await;
     collection_items_order_and_dedupe(store).await;
     visible_item_pagination(store).await;
@@ -9301,6 +9302,99 @@ async fn audio_prints_sweep_by_version_and_list_by_series<S: Storage + ?Sized>(s
 
     store.delete_work(show.series).await.ok();
     store.delete_work(movie.id).await.ok();
+    store.delete_library(lib.id).await.ok();
+}
+
+/// Every page of [`Storage::editions_missing_video_scans`], one at a time.
+async fn editions_missing_scans<S: Storage + ?Sized>(store: &S) -> Vec<EditionId> {
+    let mut ids = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = store
+            .editions_missing_video_scans(1, cursor)
+            .await
+            .expect("missing");
+        ids.extend(page.items.iter().map(|e| e.id));
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    ids
+}
+
+async fn video_scans_sweep_movies_and_episodes_by_version<S: Storage + ?Sized>(store: &S) {
+    let lib = test_library("Video Scans Lib");
+    store.upsert_library(&lib).await.expect("library");
+    let now = OffsetDateTime::now_utc();
+    let show = ContinueSeries::create(store, lib.id, "Scanned Show").await;
+    let episode = show.episode(store, 1, 1).await;
+    let movie = make_work(lib.id, "Scanned Movie", now);
+    store.upsert_work(&movie).await.expect("movie");
+    // A track has no picture to search.
+    let track = make_work_of_kind(lib.id, WorkKind::Track, "Scanned Track", now);
+    store.upsert_work(&track).await.expect("track");
+    let mut editions = Vec::new();
+    for (i, work) in [episode, movie.id, track.id].into_iter().enumerate() {
+        let edition = make_edition(work, "Default");
+        store.upsert_edition(&edition).await.expect("edition");
+        let media = make_media(edition.id, &format!("/media/scanned/{i}.mkv"), now);
+        store.upsert_media_file(&media).await.expect("media");
+        editions.push((edition, media));
+    }
+    let ours = |ids: Vec<EditionId>| {
+        let mut ids: Vec<_> = ids
+            .into_iter()
+            .filter(|id| editions.iter().any(|(e, _)| e.id == *id))
+            .collect();
+        ids.sort_by_key(|id| id.into_uuid());
+        ids
+    };
+    let mut visual = vec![editions[0].0.id, editions[1].0.id];
+    visual.sort_by_key(|id| id.into_uuid());
+    assert_eq!(ours(editions_missing_scans(store).await), visual);
+
+    let scan_of = |media: &MediaFile| VideoScan {
+        media_file_id: media.id,
+        source_fingerprint: crate::canonical::media_source_fingerprint(
+            &media.path,
+            media.size_bytes,
+            media.mtime,
+        ),
+        scanned_at: now,
+    };
+    for (_, media) in &editions[..2] {
+        store
+            .upsert_video_scan(&scan_of(media))
+            .await
+            .expect("scan");
+    }
+    assert!(ours(editions_missing_scans(store).await).is_empty());
+
+    // A new version of the file is searched again, as is a forgotten one.
+    let (movie_edition, mut media) = editions[1].clone();
+    media.mtime += time::Duration::seconds(1);
+    store.upsert_media_file(&media).await.expect("touch");
+    assert_eq!(
+        ours(editions_missing_scans(store).await),
+        [movie_edition.id]
+    );
+    store
+        .upsert_video_scan(&scan_of(&media))
+        .await
+        .expect("rescan");
+    store
+        .delete_video_scans(editions[0].0.id)
+        .await
+        .expect("forget");
+    assert_eq!(
+        ours(editions_missing_scans(store).await),
+        [editions[0].0.id]
+    );
+
+    store.delete_work(show.series).await.ok();
+    store.delete_work(movie.id).await.ok();
+    store.delete_work(track.id).await.ok();
     store.delete_library(lib.id).await.ok();
 }
 

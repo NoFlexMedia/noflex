@@ -701,6 +701,14 @@ CREATE TABLE IF NOT EXISTS audio_prints (
     printed_at          TEXT NOT NULL
 );
 
+-- The media versions whose picture has been searched for credits, so each is
+-- decoded once. What the search found is in edition_segments.
+CREATE TABLE IF NOT EXISTS video_scans (
+    media_file_id       BLOB PRIMARY KEY REFERENCES media_files(id) ON DELETE CASCADE,
+    source_fingerprint  TEXT NOT NULL,
+    scanned_at          TEXT NOT NULL
+);
+
 -- Synchronised playback rooms. `sequence` increments on every control
 -- event so clients can discard stale updates.
 CREATE TABLE IF NOT EXISTS watch_rooms (

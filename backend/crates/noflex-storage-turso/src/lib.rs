@@ -22,7 +22,7 @@ use noflex_storage::{
         PluginTaskPayload, PluginTaskState, Recording, RecordingSchedule, RecordingStatus,
         RefreshTokenLookup, ScanEvent, ServerReset, Session, SourceTag, Tag, TagAssignment,
         TagSummary, TrickplayAsset, User, UserData, UserPluginSecret, UserPreference,
-        UserRestrictions, UserStateEntry, UserStateImport, WatchRoom, WatchRoomMember,
+        UserRestrictions, UserStateEntry, UserStateImport, VideoScan, WatchRoom, WatchRoomMember,
         WatchRoomState, Work,
     },
     error::{StorageError, StorageResult},
@@ -422,6 +422,24 @@ impl Storage for TursoStore {
     async fn series_audio_prints(&self, series: WorkId) -> StorageResult<Vec<EpisodeAudioPrints>> {
         let (_schema, conn) = self.reader().await?;
         repo::segments::for_series(&conn, series).await
+    }
+    async fn upsert_video_scan(&self, scan: &VideoScan) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| repo::segments::upsert_scan(
+            conn, scan
+        ))
+    }
+    async fn delete_video_scans(&self, edition: EditionId) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| repo::segments::delete_scans(
+            conn, edition
+        ))
+    }
+    async fn editions_missing_video_scans(
+        &self,
+        limit: u32,
+        cursor: Option<PageCursor>,
+    ) -> StorageResult<Page<Edition>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::segments::missing_scans(&conn, limit, cursor.as_ref()).await
     }
 
     // ---- Tags -----------------------------------------------------------

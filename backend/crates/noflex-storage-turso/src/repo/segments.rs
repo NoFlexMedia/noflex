@@ -2,7 +2,7 @@
 
 use noflex_core::{EditionId, MediaFileId, Segment, SegmentSource, WorkId};
 use noflex_storage::{
-    domain::{AudioPrints, Edition, EpisodeAudioPrints},
+    domain::{AudioPrints, Edition, EpisodeAudioPrints, VideoScan},
     error::{StorageError, StorageResult},
     query::{Page, PageCursor},
 };
@@ -161,16 +161,63 @@ pub(crate) async fn missing_prints(
     limit: u32,
     cursor: Option<&PageCursor>,
 ) -> StorageResult<Page<Edition>> {
+    missing(conn, "audio_prints", "'episode'", limit, cursor).await
+}
+
+pub(crate) async fn upsert_scan(conn: &Connection, scan: &VideoScan) -> StorageResult<()> {
+    conn.execute(
+        "INSERT INTO video_scans (media_file_id, source_fingerprint, scanned_at) \
+         VALUES (?1, ?2, ?3) ON CONFLICT(media_file_id) DO UPDATE SET \
+         source_fingerprint = excluded.source_fingerprint, scanned_at = excluded.scanned_at",
+        vec![
+            Value::Blob(uuid_to_blob(scan.media_file_id.into_uuid())),
+            Value::Text(scan.source_fingerprint.clone()),
+            Value::Text(dt_to_text(scan.scanned_at)?),
+        ],
+    )
+    .await
+    .map_err(map_turso)?;
+    Ok(())
+}
+
+pub(crate) async fn delete_scans(conn: &Connection, edition: EditionId) -> StorageResult<()> {
+    conn.execute(
+        "DELETE FROM video_scans WHERE media_file_id IN \
+         (SELECT id FROM media_files WHERE edition_id = ?1)",
+        vec![edition_blob(edition)],
+    )
+    .await
+    .map_err(map_turso)?;
+    Ok(())
+}
+
+pub(crate) async fn missing_scans(
+    conn: &Connection,
+    limit: u32,
+    cursor: Option<&PageCursor>,
+) -> StorageResult<Page<Edition>> {
+    missing(conn, "video_scans", "'movie', 'episode'", limit, cursor).await
+}
+
+/// Editions of works of `kinds` whose first part has no current row in
+/// `table`, keyed by `media_file_id` with a `source_fingerprint`.
+async fn missing(
+    conn: &Connection,
+    table: &str,
+    kinds: &str,
+    limit: u32,
+    cursor: Option<&PageCursor>,
+) -> StorageResult<Page<Edition>> {
     let mut sql = format!(
         "SELECT e.id, e.work_id, e.name, e.runtime_ms, e.chapters_json \
-         FROM editions e JOIN works w ON w.id = e.work_id AND w.kind = 'episode' \
+         FROM editions e JOIN works w ON w.id = e.work_id AND w.kind IN ({kinds}) \
          JOIN media_files m ON {FIRST_PART} \
-         LEFT JOIN audio_prints p ON p.media_file_id = m.id \
+         LEFT JOIN {table} p ON p.media_file_id = m.id \
          WHERE (p.media_file_id IS NULL OR NOT ({CURRENT}))"
     );
     let mut params = Vec::new();
     if let Some(cursor) = cursor {
-        params.push(Value::Blob(parse_missing_cursor(cursor, "audio print")?));
+        params.push(Value::Blob(parse_missing_cursor(cursor, table)?));
         sql.push_str(" AND e.id > ?1");
     }
     let limit = limit.max(1) as usize;

@@ -470,9 +470,23 @@ mod guest {
                 return Err(PluginError::NotFound);
             }
             let lang = language.as_deref().and_then(api::primary_language);
-            let images = listing(tmdb, lang.as_deref()).await?;
-            let chosen =
-                api::choose(&images, tmdb, art, lang.as_deref()).ok_or(PluginError::NotFound)?;
+            let chosen = match lang.as_deref() {
+                // With no language asked, text-free art wins, and the English
+                // listing `fetch` kept has all of it: a text-free pick from
+                // that is the full listing's pick, with no request.
+                None => LISTINGS
+                    .with(|c| c.get(&listing_key(tmdb, Some("en"))))
+                    .and_then(|images| api::choose(&images, tmdb, art, None))
+                    .filter(|chosen| chosen.language.is_none()),
+                Some(_) => None,
+            };
+            let chosen = match chosen {
+                Some(chosen) => chosen,
+                None => {
+                    let images = listing(tmdb, lang.as_deref()).await?;
+                    api::choose(&images, tmdb, art, lang.as_deref()).ok_or(PluginError::NotFound)?
+                }
+            };
             let (bytes, content_type) = download(chosen.url.clone()).await?;
             let meta = image::ImageMeta {
                 kind,

@@ -15,6 +15,8 @@ use noflex_storage::{
         ContentCategory, ContentCategoryCount, Edition, Image, ImageTarget, MediaFile, Tag, Work,
     },
 };
+use noflex_transcoder::{ClientCapabilities, ProbeReport, version_rank};
+use serde::Deserialize;
 use time::OffsetDateTime;
 
 use crate::{access, error::gql_err, paging, parse_id};
@@ -340,12 +342,16 @@ impl BrowseQuery {
         storage.editions_for_work(work_id).await.map_err(gql_err)
     }
 
-    /// Every physical file backing an edition (multi-part media has
-    /// more than one).
+    /// Every physical file backing an edition, in part order (multi-part
+    /// media has more than one). Files of one part are versions of it: the
+    /// same cut, encoded more than one way. With `bestFor`, each part's
+    /// versions come best for that client first (see `VersionRank`), under
+    /// the caller's quality ceiling, so its first file is the one to play.
     async fn media_files(
         &self,
         ctx: &Context<'_>,
         edition_id: EditionId,
+        best_for: Option<ClientCapabilities>,
     ) -> async_graphql::Result<Vec<MediaFile>> {
         let storage = ctx
             .data::<Arc<dyn Storage>>()
@@ -354,10 +360,23 @@ impl BrowseQuery {
         if !access::can_edition(storage, request_user, edition_id).await? {
             return Ok(Vec::new());
         }
-        storage
+        let mut files = storage
             .media_files_for_edition(edition_id)
             .await
-            .map_err(gql_err)
+            .map_err(gql_err)?;
+        if let Some(mut caps) = best_for {
+            crate::playback_preferences::playback_preferences(storage, request_user.user_id)
+                .await
+                .limit(&mut caps);
+            files.sort_by_cached_key(|file| {
+                let probe = ProbeReport::deserialize(&file.probe.0).unwrap_or_default();
+                (
+                    file.part_index,
+                    version_rank(&probe, &caps, file.size_bytes),
+                )
+            });
+        }
+        Ok(files)
     }
 
     /// The effective image of each kind attached to a work/edition/tag

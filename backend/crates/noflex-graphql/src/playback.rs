@@ -487,7 +487,8 @@ impl PlaybackMutation {
     /// Start a playback session for a media file. The server decides
     /// direct play vs. HLS from the stored probe and the client's
     /// self-measured `capabilities`, spawning an HLS job when needed.
-    /// `burnSubtitle` indexes the media file's subtitle tracks and
+    /// The ceiling in the caller's `playbackPreferences.quality` holds
+    /// whatever `capabilities.maxHeight` says. `burnSubtitle` indexes the media file's subtitle tracks and
     /// forces a video re-encode; text tracks are otherwise delivered
     /// out of band through `subtitles`. `decision` explains the route.
     /// `startPositionMs` starts a transcode at that source position, so
@@ -501,7 +502,7 @@ impl PlaybackMutation {
         &self,
         ctx: &Context<'_>,
         media_file_id: ID,
-        capabilities: ClientCapabilities,
+        mut capabilities: ClientCapabilities,
         burn_subtitle: Option<i32>,
         start_position_ms: Option<i64>,
         #[graphql(desc = "Index among the file's audio streams to play instead of its default.")]
@@ -524,6 +525,11 @@ impl PlaybackMutation {
                 u32::try_from(v).map_err(|_| async_graphql::Error::new("burnSubtitle must be >= 0"))
             })
             .transpose()?;
+        if let Ok(storage) = ctx.data::<Arc<dyn Storage>>() {
+            crate::playback_preferences::playback_preferences(storage, user)
+                .await
+                .limit(&mut capabilities);
+        }
         let device = caller_device(ctx).await;
         service
             .start(

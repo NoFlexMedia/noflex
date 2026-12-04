@@ -92,6 +92,8 @@ async fn preference_surfaces_reject_anonymous() {
         r#"{ preferences { key } }"#,
         r#"mutation { setPreference(key: "theme", value: "dark") { key } }"#,
         r#"mutation { deletePreference(key: "theme") { key } }"#,
+        r#"{ playbackPreferences { quality } }"#,
+        r#"mutation { setPlaybackPreferences(input: { autoplayNext: false }) { quality } }"#,
     ] {
         let resp = schema.execute(query).await;
         assert!(
@@ -111,7 +113,7 @@ async fn set_then_list_round_trip() {
     let set = schema
         .execute(
             Request::new(
-                r#"mutation { setPreference(key: "playback", value: { quality: "auto", subtitles: { enabled: true, languages: ["en", "ja"] } }) { key value } }"#,
+                r#"mutation { setPreference(key: "layout", value: { density: "compact", rows: ["continue", "recent"] }) { key value } }"#,
             )
             .data(admin).data(as_request_user(admin)),
         )
@@ -128,12 +130,62 @@ async fn set_then_list_round_trip() {
     assert!(listed.errors.is_empty(), "preferences: {:?}", listed.errors);
     let data = listed.data.into_json().unwrap();
     assert_eq!(data["preferences"].as_array().unwrap().len(), 1);
-    assert_eq!(data["preferences"][0]["key"], "playback");
-    assert_eq!(data["preferences"][0]["value"]["quality"], "auto");
+    assert_eq!(data["preferences"][0]["key"], "layout");
+    assert_eq!(data["preferences"][0]["value"]["density"], "compact");
     assert_eq!(
-        data["preferences"][0]["value"]["subtitles"]["languages"],
-        serde_json::json!(["en", "ja"])
+        data["preferences"][0]["value"]["rows"],
+        serde_json::json!(["continue", "recent"])
     );
+}
+
+#[tokio::test]
+async fn playback_preferences_change_only_what_is_sent_and_stay_out_of_the_generic_api() {
+    let (schema, jwt, _store) = authed_schema().await;
+    let admin = setup_admin(&schema, &jwt).await;
+    let run = |query: &'static str| {
+        let schema = schema.clone();
+        async move {
+            let resp = schema
+                .execute(Request::new(query).data(admin).data(as_request_user(admin)))
+                .await;
+            (resp.data.into_json().unwrap(), resp.errors)
+        }
+    };
+
+    let (data, errors) = run(
+        r#"{ playbackPreferences { quality autoplayNext audioLanguages subtitles subtitleLanguages } }"#,
+    )
+    .await;
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(
+        data["playbackPreferences"],
+        serde_json::json!({ "quality": "AUTO", "autoplayNext": true, "audioLanguages": [], "subtitles": false, "subtitleLanguages": [] })
+    );
+
+    let (_, errors) = run(
+        r#"mutation { setPlaybackPreferences(input: { quality: UP_TO_720P, subtitleLanguages: ["ja", "en"] }) { quality } }"#,
+    )
+    .await;
+    assert!(errors.is_empty(), "{errors:?}");
+    let (data, errors) =
+        run(r#"mutation { setPlaybackPreferences(input: { autoplayNext: false }) { quality autoplayNext subtitleLanguages } }"#)
+            .await;
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(
+        data["setPlaybackPreferences"],
+        serde_json::json!({ "quality": "UP_TO_720P", "autoplayNext": false, "subtitleLanguages": ["ja", "en"] })
+    );
+
+    let (data, errors) = run(r#"{ preferences { key } }"#).await;
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(data["preferences"], serde_json::json!([]));
+    for query in [
+        r#"mutation { setPreference(key: "playback", value: {}) { key } }"#,
+        r#"mutation { deletePreference(key: "playback") { key } }"#,
+    ] {
+        let (_, errors) = run(query).await;
+        assert!(!errors.is_empty(), "{query} must be refused");
+    }
 }
 
 #[tokio::test]

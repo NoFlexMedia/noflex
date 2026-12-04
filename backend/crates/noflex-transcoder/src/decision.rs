@@ -579,6 +579,44 @@ pub fn decide(
     }
 }
 
+/// How well one version suits a client, for choosing among the versions of
+/// one part: the same cut encoded more than one way. Never compare versions
+/// of different editions with it, as a cut is the viewer's choice. Lower is
+/// better: what plays as it is, then what copies the picture, then what
+/// encodes it, and tone-mapping last; then the most picture the client is
+/// sent, then the least source to scale down, then the smaller file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct VersionRank {
+    work: u8,
+    picture: std::cmp::Reverse<u32>,
+    source: u32,
+    size_bytes: u64,
+}
+
+pub fn version_rank(
+    probe: &ProbeReport,
+    caps: &ClientCapabilities,
+    size_bytes: u64,
+) -> VersionRank {
+    let source = probe.video.as_ref().map_or(0, |video| video.height);
+    let shown = source.min(caps.max_height.unwrap_or(u32::MAX));
+    let (work, picture) = match decide(probe, caps, &DecideOptions::default()).route {
+        PlaybackRoute::Direct => (0, shown),
+        PlaybackRoute::Transcoding { plan, .. } => match plan.video {
+            VideoPlan::None | VideoPlan::Copy { .. } => (1, shown),
+            VideoPlan::Encode {
+                height, tonemap, ..
+            } => (2 + u8::from(tonemap), height),
+        },
+    };
+    VersionRank {
+        work,
+        picture: std::cmp::Reverse(picture),
+        source,
+        size_bytes,
+    }
+}
+
 fn pick_audio(audio: &[AudioStreamProbe]) -> Option<usize> {
     audio
         .iter()
@@ -928,6 +966,37 @@ mod tests {
             video_ranges: vec![VideoRange::Hdr10, VideoRange::Hlg],
         });
         caps
+    }
+
+    #[test]
+    fn a_version_that_plays_as_it_is_outranks_more_picture_that_needs_work() {
+        let sdr_1080 = basic();
+        let hdr_4k = probe("mov", hevc_hdr10_4k(), audio("aac", 2));
+        let browser = ClientCapabilities::web();
+        assert!(version_rank(&sdr_1080, &browser, 9) < version_rank(&hdr_4k, &browser, 1));
+
+        // A client that shows HDR10 at 4K gets the 4K.
+        let mut hdr = hdr_browser();
+        hdr.max_height = None;
+        assert!(version_rank(&hdr_4k, &hdr, 9) < version_rank(&sdr_1080, &hdr, 1));
+    }
+
+    #[test]
+    fn among_versions_that_play_as_they_are_the_most_picture_shown_wins_then_the_smaller() {
+        let mut caps = hdr_browser();
+        caps.max_height = Some(1080);
+        let sdr_1080 = basic();
+        let sdr_720 = probe(
+            "mov",
+            VideoStreamProbe {
+                width: 1280,
+                height: 720,
+                ..h264_1080p()
+            },
+            audio("aac", 2),
+        );
+        assert!(version_rank(&sdr_1080, &caps, 9) < version_rank(&sdr_720, &caps, 1));
+        assert!(version_rank(&sdr_1080, &caps, 1) < version_rank(&sdr_1080, &caps, 9));
     }
 
     fn transcoding(d: &PlaybackDecision) -> (TranscodePlan, TranscodeReasons) {

@@ -225,7 +225,11 @@ impl SubtitlesQuery {
         let (media, user) = playable_media(ctx, &media_file_id).await?;
         let languages = match languages {
             Some(languages) => languages,
-            None => preferred_subtitle_languages(storage(ctx)?, user).await,
+            None => {
+                crate::playback_preferences::playback_preferences(storage(ctx)?, user)
+                    .await
+                    .subtitle_languages
+            }
         };
         let search = service(ctx)?
             .search(&media, &languages)
@@ -257,32 +261,6 @@ impl SubtitlesQuery {
                 .collect(),
         })
     }
-}
-
-/// The languages a user's playback preference names for subtitles, as the
-/// web's Account → Profile writes them (`playback.subtitles.languages`).
-async fn preferred_subtitle_languages(storage: &Arc<dyn Storage>, user: UserId) -> Vec<String> {
-    let preferences = match storage.list_user_preferences(user).await {
-        Ok(preferences) => preferences,
-        Err(error) => {
-            tracing::warn!(%user, %error, "subtitle search: preferences unreadable");
-            return Vec::new();
-        }
-    };
-    preferences
-        .into_iter()
-        .find(|p| p.key == "playback")
-        .and_then(|p| {
-            p.value.0["subtitles"]["languages"]
-                .as_array()
-                .map(|languages| {
-                    languages
-                        .iter()
-                        .filter_map(|l| l.as_str().map(str::to_string))
-                        .collect()
-                })
-        })
-        .unwrap_or_default()
 }
 
 #[derive(Default)]

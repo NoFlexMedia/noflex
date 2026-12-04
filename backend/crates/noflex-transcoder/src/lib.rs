@@ -33,8 +33,8 @@ pub mod subtitles;
 
 pub use decision::{
     AudioCodecSupport, AudioPlan, ClientCapabilities, DecideOptions, DirectPlayProfile, HlsProfile,
-    HlsSegmentContainer, PlaybackDecision, PlaybackRoute, TranscodePlan, VideoCodecSupport,
-    VideoPlan, VideoRange, decide, fit_pixels,
+    HlsSegmentContainer, PlaybackDecision, PlaybackRoute, TranscodePlan, VersionRank,
+    VideoCodecSupport, VideoPlan, VideoRange, decide, fit_pixels, version_rank,
 };
 pub use encoder::{Encoder, HwBackend};
 pub use explain::{

@@ -54,6 +54,7 @@ mod live_tv;
 mod local_urls;
 mod paging;
 mod playback;
+mod playback_preferences;
 mod playback_session;
 mod plugin_links;
 mod plugin_settings;
@@ -114,6 +115,7 @@ pub struct Query(
     users::UsersQuery,
     auth::AuthQuery,
     preferences::PreferencesQuery,
+    playback_preferences::PlaybackPreferencesQuery,
     collections::CollectionsQuery,
     credentials::CredentialsQuery,
     external_auth::ExternalAuthQuery,
@@ -145,6 +147,7 @@ pub struct Mutation(
     users::UsersMutation,
     profile::ProfileMutation,
     preferences::PreferencesMutation,
+    playback_preferences::PlaybackPreferencesMutation,
     collections::CollectionsMutation,
     credentials::CredentialsMutation,
     deletion::DeletionMutation,

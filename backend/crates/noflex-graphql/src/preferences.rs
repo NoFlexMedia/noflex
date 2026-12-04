@@ -7,11 +7,24 @@ use noflex_storage::{Storage, domain::UserPreference};
 use serde_json::Value;
 use time::OffsetDateTime;
 
-use crate::{error::gql_err, users::authed_principal};
+use crate::{error::gql_err, playback_preferences, users::authed_principal};
 
 fn storage<'a>(ctx: &'a Context<'a>) -> async_graphql::Result<&'a Arc<dyn Storage>> {
     ctx.data::<Arc<dyn Storage>>()
         .map_err(|_| async_graphql::Error::new("storage not configured"))
+}
+
+/// Refuse an empty key, and the key the typed playback preferences own.
+fn check_key(key: &str) -> async_graphql::Result<()> {
+    if key.is_empty() {
+        return Err(async_graphql::Error::new("preference key is required"));
+    }
+    if key == playback_preferences::KEY {
+        return Err(async_graphql::Error::new(
+            "playback preferences are set with setPlaybackPreferences",
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Default)]
@@ -21,10 +34,12 @@ pub struct PreferencesQuery;
 impl PreferencesQuery {
     async fn preferences(&self, ctx: &Context<'_>) -> async_graphql::Result<Vec<UserPreference>> {
         let principal = authed_principal(ctx)?;
-        storage(ctx)?
+        let mut preferences = storage(ctx)?
             .list_user_preferences(principal.user_id)
             .await
-            .map_err(gql_err)
+            .map_err(gql_err)?;
+        preferences.retain(|preference| preference.key != playback_preferences::KEY);
+        Ok(preferences)
     }
 }
 
@@ -40,9 +55,7 @@ impl PreferencesMutation {
         value: Json<Value>,
     ) -> async_graphql::Result<UserPreference> {
         let principal = authed_principal(ctx)?;
-        if key.is_empty() {
-            return Err(async_graphql::Error::new("preference key is required"));
-        }
+        check_key(&key)?;
         let preference = UserPreference {
             user_id: principal.user_id,
             key,
@@ -64,9 +77,7 @@ impl PreferencesMutation {
         key: String,
     ) -> async_graphql::Result<Option<UserPreference>> {
         let principal = authed_principal(ctx)?;
-        if key.is_empty() {
-            return Err(async_graphql::Error::new("preference key is required"));
-        }
+        check_key(&key)?;
         let storage = storage(ctx)?;
         let preference = storage
             .list_user_preferences(principal.user_id)

@@ -2022,7 +2022,8 @@ type Mutation {
 	Start a playback session for a media file. The server decides
 	direct play vs. HLS from the stored probe and the client's
 	self-measured `capabilities`, spawning an HLS job when needed.
-	`burnSubtitle` indexes the media file's subtitle tracks and
+	The ceiling in the caller's `playbackPreferences.quality` holds
+	whatever `capabilities.maxHeight` says. `burnSubtitle` indexes the media file's subtitle tracks and
 	forces a video re-encode; text tracks are otherwise delivered
 	out of band through `subtitles`. `decision` explains the route.
 	`startPositionMs` starts a transcode at that source position, so
@@ -2292,6 +2293,11 @@ type Mutation {
 	hadn't set it.
 	"""
 	deletePreference(key: String!): UserPreference
+	"""
+	Change the caller's playback preferences. Fields left out keep their
+	value. Returns the whole record.
+	"""
+	setPlaybackPreferences(input: PlaybackPreferencesInput!): PlaybackPreferences!
 	"""
 	Create a collection in a library. `sortTitle` defaults to
 	`title`. Admin only.
@@ -2964,6 +2970,46 @@ enum PlaybackPlanKind {
 	Both re-encoded.
 	"""
 	TRANSCODE
+}
+
+"""
+What the viewer asked of playback, on every device they use.
+"""
+type PlaybackPreferences {
+	"""
+	The quality a device starts at until the viewer picks one there.
+	A ceiling holds on every device, whatever is picked.
+	"""
+	quality: StreamingQuality!
+	"""
+	Count down into the next episode or track when one ends.
+	"""
+	autoplayNext: Boolean!
+	"""
+	Audio languages to start on, most preferred first, before the
+	device's own.
+	"""
+	audioLanguages: [String!]!
+	"""
+	Start with subtitles on.
+	"""
+	subtitles: Boolean!
+	"""
+	Subtitle languages to start on, most preferred first.
+	"""
+	subtitleLanguages: [String!]!
+}
+
+"""
+A change to the viewer's playback preferences: fields left out keep their
+value.
+"""
+input PlaybackPreferencesInput {
+	quality: StreamingQuality
+	autoplayNext: Boolean
+	audioLanguages: [String!]
+	subtitles: Boolean
+	subtitleLanguages: [String!]
 }
 
 type PlaybackReason {
@@ -3733,10 +3779,13 @@ type Query {
 	"""
 	editions(workId: ID!): [Edition!]!
 	"""
-	Every physical file backing an edition (multi-part media has
-	more than one).
+	Every physical file backing an edition, in part order (multi-part
+	media has more than one). Files of one part are versions of it: the
+	same cut, encoded more than one way. With `bestFor`, each part's
+	versions come best for that client first (see `VersionRank`), under
+	the caller's quality ceiling, so its first file is the one to play.
 	"""
-	mediaFiles(editionId: ID!): [MediaFile!]!
+	mediaFiles(editionId: ID!, bestFor: ClientCapabilities): [MediaFile!]!
 	"""
 	The effective image of each kind attached to a work/edition/tag
 	target, under the owning library's artwork preference. Each
@@ -3842,6 +3891,10 @@ type Query {
 	"""
 	rememberedProfiles(refreshTokens: [String!]!): [RememberedProfile]!
 	preferences: [UserPreference!]!
+	"""
+	The caller's playback preferences.
+	"""
+	playbackPreferences: PlaybackPreferences!
 	"""
 	Collections in a library, ordered by sort title. `first`
 	defaults to 50, max 100.
@@ -4884,6 +4937,25 @@ type StreamSummary {
 	audioCodec: String
 	audioChannels: Int
 	bitrateBps: Int
+}
+
+"""
+How a viewer's streams start, and the tallest picture they may have.
+"""
+enum StreamingQuality {
+	"""
+	Start on the original and leave it for the transcode ladder when the
+	connection can't hold it.
+	"""
+	AUTO
+	"""
+	Start on the original and stay there until the viewer picks another.
+	"""
+	ORIGINAL
+	UP_TO_2160P
+	UP_TO_1080P
+	UP_TO_720P
+	UP_TO_480P
 }
 
 type Subscription {

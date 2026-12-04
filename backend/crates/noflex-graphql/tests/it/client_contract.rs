@@ -536,6 +536,107 @@ async fn browse_catalog_queries() {
     assert_eq!(files[0]["path"], "/srv/films/alien.mkv");
 }
 
+/// A stored probe for a version of `height` lines, HDR10 HEVC in Matroska or
+/// SDR H.264 in MP4.
+fn version_probe(height: u32, hdr: bool) -> serde_json::Value {
+    let video = if hdr {
+        serde_json::json!({ "codec": "h265", "profile": "hevc_main10", "level": 153.0, "width": height * 16 / 9, "height": height,
+            "bit_depth": 10, "pixel_format": "yuv420p10le", "color_space": "bt2020", "transfer": "pq", "matrix": "bt2020_ncl", "side_data": {} })
+    } else {
+        serde_json::json!({ "codec": "h264", "profile": "h264_high", "level": 40.0, "width": height * 16 / 9, "height": height,
+            "bit_depth": 8, "pixel_format": "yuv420p", "color_space": "bt709", "transfer": "sdr", "matrix": "bt709", "side_data": {} })
+    };
+    let probe = serde_json::json!({
+        "container": if hdr { "matroska" } else { "mov,mp4,m4a,3gp,3g2,mj2" },
+        "video": video,
+        "audio": [{ "index": 1, "codec": "aac", "channels": 2, "default": true, "forced": false }],
+        "subtitle": [],
+        "format_bit_rate": 8_000_000,
+    });
+    serde_json::from_value::<noflex_transcoder::ProbeReport>(probe.clone()).expect("a whole probe");
+    probe
+}
+
+#[tokio::test]
+async fn media_files_best_for_a_client_rank_versions_within_each_part() {
+    let (schema, _jwt, store) = authed_schema().await;
+    let (_user_id, principal) = run_setup_wizard(&schema).await;
+    let lib = seed_library();
+    store.upsert_library(&lib).await.expect("library");
+    let work = seed_work(lib.id, WorkKind::Movie, "Alien", Some(1979));
+    store.upsert_work(&work).await.expect("work");
+    let edition = seed_edition(work.id);
+    store.upsert_edition(&edition).await.expect("edition");
+    let now = OffsetDateTime::now_utc();
+    for (path, part_index, height, hdr) in [
+        ("/srv/a-uhd.mkv", 0, 2160, true),
+        ("/srv/a-720.mp4", 0, 720, false),
+        ("/srv/a-1080.mp4", 0, 1080, false),
+        ("/srv/b-1080.mp4", 1, 1080, false),
+    ] {
+        let media = noflex_storage::domain::MediaFile {
+            id: noflex_core::MediaFileId::new(),
+            edition_id: edition.id,
+            path: path.to_string(),
+            part_index,
+            size_bytes: 1_000_000,
+            mtime: now,
+            container: None,
+            probe: version_probe(height, hdr).into(),
+            subtitle_tracks: Vec::new(),
+        };
+        store.upsert_media_file(&media).await.expect("media");
+    }
+    let paths = |query: String| {
+        let schema = schema.clone();
+        async move {
+            let resp = schema.execute(authed_request(query, principal)).await;
+            assert!(resp.errors.is_empty(), "mediaFiles: {:?}", resp.errors);
+            resp.data.into_json().unwrap()["mediaFiles"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|file| file["path"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        }
+    };
+    // An SDR browser that plays H.264 in MP4: the 1080p plays as it is.
+    let browser = r#"{ directPlay: [{ container: "mp4", videoCodecs: [H264], audioCodecs: [AAC] }],
+        hls: [{ segmentContainer: FMP4, videoCodecs: [H264], audioCodecs: [AAC] }],
+        videoCodecs: [{ codec: H264, profiles: [H264_HIGH], maxBitDepth: 8, videoRanges: [] }],
+        audioCodecs: [{ codec: AAC }], subtitleCodecs: [] }"#;
+    let ranked = paths(format!(
+        r#"{{ mediaFiles(editionId: "{}", bestFor: {browser}) {{ path }} }}"#,
+        edition.id
+    ))
+    .await;
+    assert_eq!(
+        ranked,
+        [
+            "/srv/a-1080.mp4",
+            "/srv/a-720.mp4",
+            "/srv/a-uhd.mkv",
+            "/srv/b-1080.mp4"
+        ]
+    );
+
+    // A 720p ceiling: the 720p is the most it's sent, and plays as it is.
+    let resp = schema
+        .execute(authed_request(
+            r#"mutation { setPlaybackPreferences(input: { quality: UP_TO_720P }) { quality } }"#,
+            principal,
+        ))
+        .await;
+    assert!(resp.errors.is_empty(), "{:?}", resp.errors);
+    let ranked = paths(format!(
+        r#"{{ mediaFiles(editionId: "{}", bestFor: {browser}) {{ path }} }}"#,
+        edition.id
+    ))
+    .await;
+    assert_eq!(ranked[0], "/srv/a-720.mp4");
+    assert_eq!(ranked[3], "/srv/b-1080.mp4");
+}
+
 #[tokio::test]
 async fn browse_filters_watched_rating_and_title_cursor() {
     let (schema, _jwt, store) = authed_schema().await;

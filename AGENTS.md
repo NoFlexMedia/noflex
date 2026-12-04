@@ -80,9 +80,10 @@ NoFlex has one design language, and every client designs around it rather than a
 CI runs these; run them before committing (details in each subdirectory's `AGENTS.md`). `just check` has them as recipes, along with `just check crate <name>` for one crate:
 
 ```sh
-nix flake check                                          # repo root: release package + fmt
 cd backend && cargo fmt --all && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 cd web && npm run check
 cd flutter && flutter analyze --no-pub && flutter test --no-pub
 cd solidtv && npm run check
 ```
+
+`nix flake check` builds the release package, the site and every first-party plugin, so it's slow, and CI runs it. Run it locally only when a change reaches what Nix builds: `flake.nix`, `nix/`, or a lockfile Nix builds from (a `package-lock.json` behind an `npmDepsHash`, a plugin's `Cargo.lock`). `nix build .#<package>` checks just one.

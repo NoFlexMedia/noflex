@@ -79,6 +79,13 @@ in
       description = "Open the configured port in the firewall.";
     };
 
+    logLevel = lib.mkOption {
+      type = lib.types.str;
+      default = "info";
+      example = "info,noflex=debug";
+      description = "Log filter, in `RUST_LOG` syntax.";
+    };
+
     logFile = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
       default = null;
@@ -175,6 +182,7 @@ in
         NOFLEX_CACHE_DIR = toString cfg.cacheDir;
         NOFLEX_TRANSCODER_HWACCEL = cfg.hwaccel;
         NOFLEX_CONFIG_FILE = toString cfg.configFile;
+        NOFLEX_LOG_LEVEL = cfg.logLevel;
       } // lib.optionalAttrs (searchPath != [ ]) {
         NOFLEX_PLUGIN_SEARCH_PATH = lib.concatStringsSep ":" (map toString searchPath);
       } // lib.optionalAttrs (cfg.pluginAssetsDir != null) {

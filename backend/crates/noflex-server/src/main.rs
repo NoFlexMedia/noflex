@@ -923,9 +923,16 @@ fn init_tracing(
 ) -> Arc<noflex_server::system_status::LogBuffer> {
     use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
+    // `NOFLEX_LOG` wins over `log.level`, for a filter set in passing.
     let filter = EnvFilter::try_from_env("NOFLEX_LOG")
-        .or_else(|_| EnvFilter::try_new("info,noflex=debug"))
-        .expect("static filter parses");
+        .or_else(|_| EnvFilter::try_new(&log_cfg.level))
+        .unwrap_or_else(|error| {
+            eprintln!(
+                "can't use log.level {:?}, logging at info: {error}",
+                log_cfg.level
+            );
+            EnvFilter::new("info")
+        });
     // `log.file` replaces stdout, which a Windows service doesn't have.
     let file = log_cfg.file.as_ref().and_then(|path| {
         if let Some(parent) = path.parent() {

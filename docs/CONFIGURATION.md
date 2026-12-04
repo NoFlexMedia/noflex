@@ -22,7 +22,7 @@ path list, and `local_urls`, which takes URLs separated by commas or spaces.
 
 ```sh
 NOFLEX_BIND=0.0.0.0:9999                    # -> bind
-NOFLEX_LOG_LEVEL=debug                     # -> log.level
+NOFLEX_LOG_LEVEL=info,noflex=debug         # -> log.level
 NOFLEX_TRANSCODER_HWACCEL=vaapi            # -> transcoder.hwaccel
 NOFLEX_LIVE_TV_RECORDING_CONCURRENCY=4     # -> live_tv.recording_concurrency
 NOFLEX_EXTERNAL_AUTH_AUTO_PROVISION=true   # -> external_auth.auto_provision
@@ -175,7 +175,9 @@ How many backups to keep. Older ones are pruned at the start of each run.
 - **Env:** `NOFLEX_LOG_LEVEL`
 
 Standard `tracing` filter. `info,noflex=debug` keeps the third-party
-crate noise down while debugging NoFlex itself.
+crate noise down while debugging NoFlex itself. `NOFLEX_LOG`, when set, takes
+its place, and an invalid filter logs at `info`. On NixOS, set
+`services.noflex.logLevel`.
 
 ### `log.file`
 - **Type:** path (optional)

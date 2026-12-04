@@ -1,0 +1,131 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# The iOS app's own libmpv and the native picture around it, which only a Mac
+# can build or run. `libmpv` builds Mpv.xcframework from packaging/darwin (once
+# per content key; the cache keeps it), checks its exports and linkage, and
+# plays the decoder probes through it in the Simulator. `app` builds the app
+# for the Simulator and the device against that framework, which compiles
+# packages/noflex_video_ios.
+#
+# Run by hand with `publish` to attach the framework to a prerelease named
+# libmpv-ios-<key> (packaging/darwin/libmpv-key.sh), then point
+# flutter/packages/noflex_video_ios/ios/media_kit_libs_ios_video/Package.swift
+# at it with the checksum the run prints. packaging/AGENTS.md has the steps.
+
+name: ios
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - packaging/darwin/**
+      - flutter/packages/noflex_video_ios/**
+      - flutter/ios/**
+      - flutter/pubspec.*
+      - .github/workflows/ios.yml
+  pull_request:
+    paths:
+      - packaging/darwin/**
+      - flutter/packages/noflex_video_ios/**
+      - flutter/ios/**
+      - flutter/pubspec.*
+      - .github/workflows/ios.yml
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Attach the framework to a libmpv-ios-<key> prerelease
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: 3.47.4
+
+jobs:
+  libmpv:
+    # The spatial audio output needs the iOS 26 SDK.
+    runs-on: macos-26
+    timeout-minutes: 240
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Name the build
+        id: key
+        run: echo "key=$(packaging/darwin/libmpv-key.sh)" >>"$GITHUB_OUTPUT"
+      - name: Restore the framework
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: dist/libmpv-ios
+          key: libmpv-ios-${{ steps.key.outputs.key }}
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          packaging/darwin/build-libmpv.sh
+          packaging/darwin/package-mpv-framework.sh
+      - name: Check, and play the probes in the Simulator
+        run: packaging/darwin/check-mpv-framework.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libmpv-ios
+          path: |
+            dist/libmpv-ios/Mpv.xcframework.zip
+            dist/libmpv-ios/Mpv.xcframework.zip.sha256
+          retention-days: 14
+          if-no-files-found: error
+
+  publish:
+    if: inputs.publish
+    needs: libmpv
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: libmpv-ios
+      - name: Attach to libmpv-ios-${{ needs.libmpv.outputs.key }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: libmpv-ios-${{ needs.libmpv.outputs.key }}
+        run: |
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$TAG is already published; a key never changes its build" >&2
+            exit 1
+          fi
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
+            --title "$TAG" --notes "Mpv.xcframework for the iOS app, built by packaging/darwin at $GITHUB_SHA." \
+            Mpv.xcframework.zip
+          echo "url: https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/Mpv.xcframework.zip"
+          echo "checksum: $(cat Mpv.xcframework.zip.sha256)"
+
+  app:
+    needs: libmpv
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: libmpv-ios
+          path: dist/libmpv-ios
+      # This tree's framework, rather than the release Package.swift names.
+      - name: Use the framework just built
+        run: |
+          cd flutter/packages/noflex_video_ios/ios/media_kit_libs_ios_video
+          unzip -q "$GITHUB_WORKSPACE/dist/libmpv-ios/Mpv.xcframework.zip"
+      - name: Build for the Simulator and the device
+        working-directory: flutter
+        run: |
+          flutter pub get
+          dart run build_runner build
+          flutter build ios --simulator --debug
+          flutter build ios --release --no-codesign

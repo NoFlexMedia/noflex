@@ -110,12 +110,13 @@ A TV is shared, so it keeps a session for everyone who has signed in on it (`lib
 - **Each account has its own device id** (`Account.deviceId`, `thisDeviceId`). The server keeps a device per user and refuses an id that's someone else's, so one shared id left everyone after the first unregistered. It follows that the TV is in the Connect list of whoever is watching, and nobody else's.
 - **A tile's picture comes from `rememberedProfiles`**, signed for no session. `viewer.avatarUrl` is signed for the session and stops loading once it's locked.
 - **`resetCache` starts a new epoch**, and an answer from the last one is dropped rather than cached: a request still out when the viewer changes was the previous viewer's.
+- **`resetLive` reconnects the socket** as whoever is active now: every subscription shares it, and it speaks for the viewer it opened as.
 - Leaving a profile clears kept pages, closes the player and returns to `/` (`App`), as signing out does.
 - Sign out removes only the active account. Change server forgets everyone, since sessions belong to the server that issued them.
 
 ## NoFlex Connect
 
-The viewer's other devices play on this TV, and steer what it's playing. `lib/remote.ts` is the receiver, `lib/live.ts` the `graphql-transport-ws` client it listens through.
+The viewer's other devices play on this TV, and steer what it's playing. `lib/remote.ts` is the receiver, `lib/live.ts` the subscription client it listens through: `graphql-ws`, as on the web, with every subscription on one socket that opens while something listens. A subscription the server rejects (errors and no data) retries with backoff and never counts as live.
 
 - `startRemote` (from `App`) subscribes to `deviceCommands` and reports with `reportDeviceState` every 5 s, which is also how the server keeps the TV listed as online. It reports at once when the player starts, pauses or seeks.
 - **`Player` hands over its transport** (`setTransport`) for as long as it's open, so a command steers it as the remote does: it shows the overlay and answers on screen. `LOAD` ends the session as the next episode does (`Transport.finish`) and then calls `playWork` with only the title's id: the TV picks the version it plays best.

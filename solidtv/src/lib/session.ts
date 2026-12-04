@@ -7,6 +7,7 @@
 import { availableCategories } from "$lib/categories.js";
 import { BOOTSTRAP, LIBRARIES, LOCK_SESSION, LOGIN, LOGOUT, CREATE_DEVICE_CODE, POLL_DEVICE_CODE, REGISTER_DEVICE, REMEMBERED_PROFILES, SET_PREFERENCE, SERVER_INFO, UNLOCK_SESSION } from "$lib/graphql/documents.js";
 import { request, resetCache } from "$lib/graphql.js";
+import { resetLive } from "$lib/live.js";
 import { host } from "$lib/host.js";
 import { reactive } from "$lib/state.js";
 import { activate, activeAccount, adoptSession, ApiError, clearAccounts, listAccounts, normalizeOrigin, onSessionExpired, refreshSettled, removeAccount, restore, serverOrigin, SessionExpiredError, updateAccount, useServer, type Account, type SessionResult } from "$lib/tokens.js";
@@ -61,6 +62,7 @@ let storedPlayback: any = null;
 /** Nothing of the last viewer's stays for the next. */
 function dropViewerState(): void {
   resetCache();
+  resetLive();
   resetWatch();
   resetIndexing();
   storedPlayback = null;

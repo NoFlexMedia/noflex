@@ -87,7 +87,7 @@ async-graphql-axum = "7.2"
 # Storage engines
 # A pre-release until a stable one builds on Rust 1.100: 0.8.3 calls
 # `DynVec::new_in` unqualified, which the now-stable `Vec::new_in` shadows.
-turso = "=0.9.0-pre.5"
+turso = "=0.9.0-pre.8"
 
 # Config
 figment = { version = "0.10", features = ["toml", "env"] }

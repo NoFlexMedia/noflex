@@ -197,7 +197,7 @@ async fn sweep_grabs_one_frame_for_episodes_without_a_thumb() {
     // The first keyframe from 20% of the 10-minute runtime, input-side seek,
     // one scaled frame.
     assert!(
-        argv.starts_with("-hide_banner\n-loglevel\nerror\n-skip_frame\nnokey\n-ss\n120.000\n-i\n")
+        argv.starts_with("-skip_frame\nnokey\n-hide_banner\n-loglevel\nerror\n-ss\n120.000\n-i\n")
     );
     assert!(argv.contains("\nscale=640:-2\n-frames:v\n1\n"));
 
@@ -263,6 +263,31 @@ async fn failed_grabs_leave_nothing_behind_and_back_off() {
     assert!(entries(&cache.join(THUMB_DIR)).is_empty());
     let runs = std::fs::read_to_string(temp.path().join("runs")).expect("runs");
     assert_eq!(runs.lines().count(), 1, "second sweep is backed off");
+}
+
+#[tokio::test]
+async fn a_source_without_keyframes_is_decoded_whole() {
+    let temp = tempfile::tempdir().expect("temp");
+    let media_root = temp.path().join("media");
+    std::fs::create_dir(&media_root).expect("media root");
+    let cache = temp.path().join("cache");
+    let f = seed(&media_root).await;
+    let ffmpeg = temp.path().join("ffmpeg-keyless");
+    // Decodes nothing with keyframes alone, as ffmpeg does for an encode
+    // that flags none.
+    executable(
+        &ffmpeg,
+        "#!/bin/sh\nlog=\"$(dirname \"$0\")/argv\"\n: > \"$log\"\nout=\nfor arg in \"$@\"; do\n  if [ \"$arg\" = -skip_frame ]; then\n    echo 'Nothing was written into output file, because at least one of its streams received no packets.' >&2\n    exit 234\n  fi\n  printf '%s\\n' \"$arg\" >> \"$log\"; out=$arg\ndone\nprintf jpeg > \"$out\"\n",
+    );
+
+    EpisodeThumbWorker::new(f.storage.clone(), ffmpeg, cache.clone())
+        .run_sweep()
+        .await;
+
+    let expected = cache.join(THUMB_DIR).join(format!("{}.jpg", f.bare.id));
+    assert_eq!(std::fs::read(&expected).expect("thumb file"), b"jpeg");
+    let argv = std::fs::read_to_string(temp.path().join("argv")).expect("argv");
+    assert!(argv.starts_with("-hide_banner\n-loglevel\nerror\n-ss\n120.000\n-i\n"));
 }
 
 #[tokio::test]

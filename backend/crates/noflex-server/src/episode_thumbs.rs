@@ -26,7 +26,7 @@ use tokio::{
     time::{Duration, Instant, interval_at},
 };
 
-use crate::subprocess::{CommandError, decode_args, decode_output};
+use crate::subprocess::{CommandError, decode_args, keyframe_output};
 
 const SWEEP_PAGE: u32 = 32;
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
@@ -277,8 +277,6 @@ impl EpisodeThumbWorker {
             "-hide_banner".to_string(),
             "-loglevel".to_string(),
             "error".to_string(),
-            "-skip_frame".to_string(),
-            "nokey".to_string(),
             "-ss".to_string(),
             format!("{}.{:03}", at_ms / 1000, at_ms % 1000),
             "-i".to_string(),
@@ -295,7 +293,7 @@ impl EpisodeThumbWorker {
             "-y".to_string(),
             out.to_string_lossy().into_owned(),
         ];
-        decode_output(&self.ffmpeg_path, decode, &args, GRAB_TIMEOUT).await?;
+        keyframe_output(&self.ffmpeg_path, decode, &args, out, GRAB_TIMEOUT).await?;
         // ffmpeg exits 0 without writing when the seek lands past the
         // last frame.
         tokio::fs::metadata(out).await?;

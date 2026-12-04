@@ -19,7 +19,9 @@ use tokio::{
     time::{Duration, Instant, interval_at},
 };
 
-use crate::subprocess::{CommandError, command_output, decode_args, decode_output};
+use crate::subprocess::{
+    CommandError, Decoded, command_output, decode_args, decode_output, keyframe_output,
+};
 
 const INTERVAL_MS: u64 = 10_000;
 const THUMB_WIDTH: u32 = 160;
@@ -327,6 +329,7 @@ impl TrickplayWorker {
         tiles_per_sheet: u64,
     ) -> Result<(), TrickplayError> {
         let decode = decode_args(&self.decoder, media);
+        let mut decoded = Decoded::Keyframes;
         for index in 0..sheet_count {
             let tile_count = (frame_count - index * tiles_per_sheet).min(tiles_per_sheet);
             let start_ms = index * tiles_per_sheet * INTERVAL_MS;
@@ -341,13 +344,12 @@ impl TrickplayWorker {
             );
             // A tile only has to show about where it is: keyframes alone are
             // a fraction of the decoding, and every tile still lands within
-            // a GOP of its time.
+            // a GOP of its time. A source without them is decoded whole for
+            // every sheet once one sheet found none.
             let args = vec![
                 "-hide_banner".to_string(),
                 "-loglevel".to_string(),
                 "error".to_string(),
-                "-skip_frame".to_string(),
-                "nokey".to_string(),
                 "-ss".to_string(),
                 format_seconds(start_ms),
                 "-i".to_string(),
@@ -363,11 +365,17 @@ impl TrickplayWorker {
                 "-y".to_string(),
                 output.to_string_lossy().into_owned(),
             ];
-            decode_output(&self.ffmpeg_path, &decode, &args, SHEET_TIMEOUT)
-                .await
-                .inspect_err(|_| {
-                    tracing::debug!(%edition, sheet = index, "ffmpeg trickplay sheet failed");
-                })?;
+            let rendered = match decoded {
+                Decoded::Keyframes => {
+                    keyframe_output(&self.ffmpeg_path, &decode, &args, &output, SHEET_TIMEOUT).await
+                }
+                Decoded::Every => decode_output(&self.ffmpeg_path, &decode, &args, SHEET_TIMEOUT)
+                    .await
+                    .map(|_| Decoded::Every),
+            };
+            decoded = rendered.inspect_err(|_| {
+                tracing::debug!(%edition, sheet = index, "ffmpeg trickplay sheet failed");
+            })?;
             tokio::fs::metadata(output).await?;
         }
         Ok(())

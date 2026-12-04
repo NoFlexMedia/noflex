@@ -87,6 +87,73 @@ pub async fn decode_output(
     command_output(program, args, timeout).await
 }
 
+/// Input options decoding keyframes alone, a fraction of the work for a
+/// frame that only has to land near its time.
+const KEYFRAMES_ONLY: [&str; 2] = ["-skip_frame", "nokey"];
+
+/// What ffmpeg logs, at `error`, for an output no frame reached.
+const NOTHING_DECODED: &str = "received no packets";
+
+/// Which frames a [`keyframe_output`] run decoded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decoded {
+    Keyframes,
+    /// The source had no keyframe to decode where it was read, which
+    /// later runs over the same file can expect too.
+    Every,
+}
+
+/// [`decode_output`] of `args` decoding keyframes alone, then decoding
+/// every frame if that wrote nothing to `out`, before falling back to the
+/// CPU. Some encodes flag no keyframe at all (an AV1 film had none in two
+/// hours), and with no frame decoded ffmpeg opens its encoder on the
+/// stream's defaults: a JPEG fails as `Non full-range YUV is non-standard`.
+///
+/// `out` is removed first, so what's there after is this run's. `Ok`
+/// doesn't promise it exists: a seek past the last frame writes nothing
+/// either way.
+pub async fn keyframe_output(
+    program: &Path,
+    decode: &[String],
+    args: &[String],
+    out: &Path,
+    timeout: Duration,
+) -> Result<Decoded, CommandError> {
+    let keyframes = |decode: &[String]| [decode, &KEYFRAMES_ONLY.map(String::from), args].concat();
+    if !decode.is_empty() {
+        let every = [decode, args].concat();
+        match frames_output(program, &keyframes(decode), &every, out, timeout).await {
+            Err(CommandError::Process { stderr, .. }) => {
+                tracing::debug!(%stderr, "decoding on the GPU failed; retrying on the CPU");
+            }
+            done => return done,
+        }
+    }
+    frames_output(program, &keyframes(&[]), args, out, timeout).await
+}
+
+/// One decoder's half of [`keyframe_output`].
+async fn frames_output(
+    program: &Path,
+    keyframes: &[String],
+    every: &[String],
+    out: &Path,
+    timeout: Duration,
+) -> Result<Decoded, CommandError> {
+    let _ = tokio::fs::remove_file(out).await;
+    match command_output(program, keyframes, timeout).await {
+        Ok(_) if tokio::fs::try_exists(out).await.unwrap_or(false) => {
+            return Ok(Decoded::Keyframes);
+        }
+        Ok(_) => {}
+        Err(CommandError::Process { stderr, .. }) if stderr.contains(NOTHING_DECODED) => {}
+        Err(error) => return Err(error),
+    }
+    tracing::debug!(out = %out.display(), "no keyframe decoded; decoding every frame");
+    command_output(program, every, timeout).await?;
+    Ok(Decoded::Every)
+}
+
 /// Run `program` to completion with stdin closed, at background priority
 /// ([`background_command`]), killing it if it outlives `timeout`. A
 /// non-zero exit is [`CommandError::Process`] carrying the trimmed stderr.

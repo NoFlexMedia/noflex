@@ -245,8 +245,8 @@ type BackgroundRun {
 	"""
 	waitingSince: DateTime
 	"""
-	The title in hand, as it was when the run took it up; null between
-	items.
+	The title in hand, as it was when the run took it up: the latest
+	one taken up while it has several. Null between items.
 	"""
 	work: Work
 }

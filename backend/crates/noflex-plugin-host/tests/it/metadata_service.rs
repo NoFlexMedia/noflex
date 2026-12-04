@@ -681,6 +681,41 @@ async fn worker_sweep_identifies_parents_first_then_backfills_art() {
 }
 
 #[tokio::test]
+async fn titles_matched_at_once_share_the_people_they_credit() {
+    let h = harness!(ART);
+    let library = h.library(&[ART], &[]).await;
+    let mut titles = Vec::new();
+    for n in 0..8 {
+        titles.push(
+            h.work(&library, WorkKind::Series, &format!("Cast Show {n}"))
+                .await,
+        );
+        titles.push(
+            h.work(&library, WorkKind::Movie, &format!("Cast Film {n}"))
+                .await,
+        );
+    }
+
+    let worker = MetadataWorker::new(Arc::new(h.service()));
+    let report = worker.run_sweep().await;
+    assert_eq!(report.identified, 16, "{report:?}");
+    let person = h
+        .storage
+        .tag_by_slug("person", "person-1")
+        .await
+        .expect("by slug")
+        .expect("credited");
+    for title in titles {
+        let tags = h
+            .storage
+            .tags_for_target(noflex_core::TagTarget::Work(title.id))
+            .await
+            .expect("tags");
+        assert!(tags.iter().any(|t| t.id == person.id), "{}", title.title);
+    }
+}
+
+#[tokio::test]
 async fn a_rate_limited_provider_defers_the_work_without_falling_back_or_parking() {
     let h = harness!(ART, CONCURRENCY);
     let library = h.library(&[ART, CONCURRENCY], &[]).await;
@@ -715,18 +750,29 @@ async fn a_rate_limited_provider_defers_the_work_without_falling_back_or_parking
         "{backfill:?}"
     );
 
-    // Added after the limited one, so a pass that went on would match it.
-    let heat = h.work(&library, WorkKind::Movie, "Heat").await;
-    let worker = MetadataWorker::new(Arc::new(h.service()));
-    for _ in 0..2 {
-        assert_eq!(
-            worker.run_sweep().await,
-            Default::default(),
-            "a limit is no miss, so nothing is parked, and an hour's wait ends the pass"
+    // Added after the limited one, three times as many as are matched at
+    // once: those under way when the limit comes back finish, and no more
+    // start. Were the limited one parked, the second pass would match the rest.
+    let mut heats = Vec::new();
+    for n in 0..24 {
+        heats.push(
+            h.work(&library, WorkKind::Movie, &format!("Heat {n}"))
+                .await,
         );
     }
-    let heat = h.storage.get_work(heat.id).await.unwrap().unwrap();
-    assert_eq!(heat.metadata_status, MetadataStatus::Unconfirmed);
+    let worker = MetadataWorker::new(Arc::new(h.service()));
+    for _ in 0..2 {
+        let report = worker.run_sweep().await;
+        assert_eq!(report.unmatched, 0, "a limit is no miss");
+    }
+    let mut waiting = 0;
+    for heat in heats {
+        let heat = h.storage.get_work(heat.id).await.unwrap().unwrap();
+        waiting += usize::from(heat.metadata_status == MetadataStatus::Unconfirmed);
+    }
+    assert!(waiting > 0, "an hour's wait ends the pass");
+    let throttled = h.storage.get_work(throttled.id).await.unwrap().unwrap();
+    assert_eq!(throttled.metadata_status, MetadataStatus::Unconfirmed);
 }
 
 #[tokio::test]
@@ -798,6 +844,52 @@ async fn indexing_follows_a_scan_into_the_sweep_and_ends_with_its_answer() {
 }
 
 /// `(source, value, provider)` of each of `work`'s ratings, in order.
+#[tokio::test]
+async fn works_a_scan_adds_are_matched_before_it_ends() {
+    let h = harness!(ART);
+    let library = h.library(&[ART], &[]).await;
+    let service = Arc::new(h.service());
+    let indexing = service.indexing().clone();
+    let bus = DomainEventBus::new(8);
+    let worker = spawn_metadata_worker(
+        service,
+        &bus,
+        BackgroundTasks::default().register(BackgroundTaskKind::Metadata),
+    );
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    bus.emit(DomainEvent::ScanStarted {
+        library: library.id,
+        library_name: library.name.clone(),
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let show = h.work(&library, WorkKind::Series, "Midscan Show").await;
+    bus.emit(DomainEvent::WorkAdded {
+        work: show.id,
+        library: library.id,
+        title: show.title.clone(),
+    });
+    let matched = async {
+        loop {
+            let fresh = h
+                .storage
+                .get_work(show.id)
+                .await
+                .expect("get")
+                .expect("work");
+            if fresh.metadata_status == MetadataStatus::Confirmed {
+                break fresh;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let fresh = tokio::time::timeout(Duration::from_secs(20), matched)
+        .await
+        .expect("matched while the scan goes on");
+    assert_eq!(indexing.stage(&fresh), None, "done, though the scan isn't");
+    worker.abort();
+}
+
 async fn ratings_of(h: &Harness, work: WorkId) -> Vec<(String, f32, String)> {
     h.storage
         .work_ratings(work)

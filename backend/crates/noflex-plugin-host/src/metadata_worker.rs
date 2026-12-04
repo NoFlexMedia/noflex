@@ -11,9 +11,27 @@
 // (rate-limited, no key) is left until the next. A rate-limited metadata or
 // image provider is waited out when it asks for a short pause, and otherwise
 // ends that pass, without parking the work it couldn't answer for.
+//
+// A scan's new works are matched while it goes on, too: the first one wakes
+// the worker, which lets a few seconds' more arrive and then sweeps for
+// matches alone, and whatever arrives meanwhile wakes it again.
+//
+// Matching is mostly waiting on providers, so the identify pass keeps
+// several works in flight. The first season of a series, and the first
+// episode of a season, goes ahead of its siblings: it loads what a provider
+// keeps for the rest (TheTVDB lists the season's episodes once), so they
+// don't all ask for it at the same moment.
 
-use std::{collections::HashMap, ops::ControlFlow, sync::Arc};
+use std::{
+    collections::HashMap,
+    ops::ControlFlow,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
+use futures::{FutureExt, StreamExt};
 use noflex_core::{
     WorkId, WorkKind,
     events::{DomainEvent, DomainEventBus},
@@ -43,6 +61,12 @@ const FAILURE_BACKOFF: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(60);
 /// Pauses waited out for one work; another ends the pass.
 const RATE_LIMIT_WAITS: u32 = 3;
+/// Works the identify pass matches at once. Each spends most of its time on
+/// a provider's round trips; the providers pace what they send (TheTVDB at
+/// ~20 requests a second), so more would only queue there.
+const MATCHING_AT_ONCE: usize = 8;
+/// How long the worker lets a scan's new works gather before matching them.
+const SCAN_SETTLE: Duration = Duration::from_secs(5);
 
 /// Identification order: a season or episode matches through its
 /// series, so parents go first.
@@ -71,17 +95,38 @@ pub fn spawn_metadata_worker(
     task: BackgroundTaskHandle,
 ) -> JoinHandle<()> {
     let (tx, rx) = mpsc::channel::<()>(8);
-    tokio::spawn(forward_events(events.clone(), service.clone(), tx.clone()));
-    tokio::spawn(worker(MetadataWorker::new(service).with_task(task), rx, tx))
+    // One pending wake-up stands for any number of new works.
+    let (added_tx, added) = mpsc::channel::<()>(1);
+    tokio::spawn(forward_events(
+        events.clone(),
+        service.clone(),
+        tx.clone(),
+        added_tx,
+    ));
+    tokio::spawn(worker(
+        MetadataWorker::new(service).with_task(task),
+        rx,
+        added,
+        tx,
+    ))
 }
 
-async fn forward_events(bus: DomainEventBus, service: Arc<MetadataService>, tx: mpsc::Sender<()>) {
+async fn forward_events(
+    bus: DomainEventBus,
+    service: Arc<MetadataService>,
+    tx: mpsc::Sender<()>,
+    added: mpsc::Sender<()>,
+) {
     let mut rx = bus.subscribe();
     let indexing = service.indexing();
     loop {
         match rx.recv().await {
             Ok(DomainEvent::ScanStarted { library, .. }) => {
                 indexing.scan_started(library, OffsetDateTime::now_utc());
+            }
+            Ok(DomainEvent::WorkAdded { .. }) => {
+                // Full means a wake-up is already pending.
+                let _ = added.try_send(());
             }
             Ok(DomainEvent::ScanCompleted { library, .. }) => {
                 // Ahead of the scan ending, so nothing goes quiet between the two.
@@ -107,6 +152,7 @@ async fn forward_events(bus: DomainEventBus, service: Arc<MetadataService>, tx: 
 async fn worker(
     worker: MetadataWorker,
     mut rx: mpsc::Receiver<()>,
+    mut added: mpsc::Receiver<()>,
     // Keeps `rx` open after the forwarder exits so the hourly tick lives on.
     _keepalive: mpsc::Sender<()>,
 ) {
@@ -116,10 +162,24 @@ async fn worker(
         tokio::select! {
             message = rx.recv() => match message {
                 Some(()) => {
-                    worker.sweep(true).await;
+                    worker.sweep(Sweep::AfterScan).await;
                 }
                 None => break,
             },
+            Some(()) = added.recv() => {
+                // A scan that ends meanwhile sweeps them at once.
+                tokio::select! {
+                    message = rx.recv() => match message {
+                        Some(()) => {
+                            worker.sweep(Sweep::AfterScan).await;
+                        }
+                        None => break,
+                    },
+                    () = tokio::time::sleep(SCAN_SETTLE) => {
+                        worker.sweep(Sweep::DuringScan).await;
+                    }
+                }
+            }
             _ = tick.tick() => {
                 worker.run_sweep().await;
             }
@@ -175,27 +235,28 @@ impl MetadataWorker {
     /// then ratings. Storage errors end the affected pass early and are
     /// logged.
     pub async fn run_sweep(&self) -> SweepReport {
-        self.sweep(false).await
+        self.sweep(Sweep::Scheduled).await
     }
 
-    /// [`Self::run_sweep`]. `queued` when a scan's end queued it, which
-    /// claimed its works were being matched until the identify pass is over.
-    async fn sweep(&self, queued: bool) -> SweepReport {
+    /// [`Self::run_sweep`], or as much of it as `why` calls for.
+    async fn sweep(&self, why: Sweep) -> SweepReport {
         let mut report = SweepReport::default();
         let run = self.task.start();
         if self.service.has_exporters(HookKind::Metadata) {
             self.service.indexing().sweep_begun();
-            self.identify_pass(&run, &mut report).await;
+            self.identify_pass(&run, &mut report, why).await;
             self.service.indexing().sweep_ended();
         }
         // Artwork and ratings don't hold up a title's details.
-        if queued {
+        if why == Sweep::AfterScan {
             self.service.indexing().sweep_ended();
         }
-        if self.service.has_exporters(HookKind::Image) {
+        // While a scan goes on they wait for its end, which sweeps them all.
+        let rest = why != Sweep::DuringScan;
+        if rest && self.service.has_exporters(HookKind::Image) {
             self.artwork_pass(&run, &mut report).await;
         }
-        if self.service.has_exporters(HookKind::Ratings) {
+        if rest && self.service.has_exporters(HookKind::Ratings) {
             self.ratings_pass(&run, &mut report).await;
         }
         if report != SweepReport::default() {
@@ -210,7 +271,7 @@ impl MetadataWorker {
         report
     }
 
-    async fn identify_pass(&self, run: &RunGuard<'_>, report: &mut SweepReport) {
+    async fn identify_pass(&self, run: &RunGuard<'_>, report: &mut SweepReport, why: Sweep) {
         let storage = self.service.storage().clone();
         let libraries = match storage.list_libraries().await {
             Ok(libraries) => libraries,
@@ -254,25 +315,79 @@ impl MetadataWorker {
                 }
             }
             run.step(step, u32::try_from(works.len()).ok());
-            for work in &works {
-                run.working_on(Some(work));
-                let flow = self.identify_one(work, run, report).await;
-                run.working_on(None);
-                if flow.is_break() {
-                    return;
-                }
+            if self.identify_all(&works, run, report, why).await.is_break() {
+                return;
             }
         }
     }
 
+    /// Match `works`, [`MATCHING_AT_ONCE`] at a time, each after the first of
+    /// its parent's. `Break` when a provider can't answer for longer than the
+    /// pass waits: no more are started, and those under way finish.
+    async fn identify_all(
+        &self,
+        works: &[Work],
+        run: &RunGuard<'_>,
+        report: &mut SweepReport,
+        why: Sweep,
+    ) -> ControlFlow<()> {
+        let mut firsts: HashMap<WorkId, Arc<tokio::sync::Mutex<bool>>> = HashMap::new();
+        let stop = AtomicBool::new(false);
+        let stop = &stop;
+        let mut jobs = Vec::with_capacity(works.len());
+        for work in works {
+            let first = work
+                .parent_id
+                .map(|parent| Arc::clone(firsts.entry(parent).or_default()));
+            let job = async move {
+                // Siblings wait while the first is matched; it holds this
+                // until it has been.
+                let mut warm = match &first {
+                    Some(first) => Some(first.lock().await),
+                    None => None,
+                };
+                if warm.as_deref().is_some_and(|warmed| *warmed) {
+                    warm = None;
+                }
+                self.yield_to_host(run).await;
+                if stop.load(Ordering::Relaxed) {
+                    return None;
+                }
+                let _in_hand = run.take_up(work);
+                let outcome = self.identify_one(work, run, why).await;
+                if let Some(warmed) = warm.as_mut() {
+                    **warmed = true;
+                }
+                if outcome.is_break() {
+                    stop.store(true, Ordering::Relaxed);
+                }
+                Some(outcome)
+            };
+            jobs.push(job.boxed());
+        }
+        let mut matching = futures::stream::iter(jobs).buffer_unordered(MATCHING_AT_ONCE);
+        while let Some(outcome) = matching.next().await {
+            match outcome {
+                Some(ControlFlow::Continue(Some(Matched::Identified))) => report.identified += 1,
+                Some(ControlFlow::Continue(Some(Matched::Unmatched))) => report.unmatched += 1,
+                Some(ControlFlow::Continue(None) | ControlFlow::Break(())) | None => {}
+            }
+        }
+        if stop.load(Ordering::Relaxed) {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    }
+
+    /// What became of `work`, when it was matched or found unmatched.
     /// `Break` when a provider can't answer for longer than the pass waits.
     async fn identify_one(
         &self,
         work: &Work,
         run: &RunGuard<'_>,
-        report: &mut SweepReport,
-    ) -> ControlFlow<()> {
-        self.yield_to_host(run).await;
+        why: Sweep,
+    ) -> ControlFlow<(), Option<Matched>> {
         let mut waits = 0;
         let answer = loop {
             match self.service.auto_identify(work.id).await {
@@ -286,27 +401,31 @@ impl MetadataWorker {
                 answer => break answer,
             }
         };
-        match &answer {
+        let matched = match &answer {
             Ok(AutoIdentify::Matched { provider, .. }) => {
                 tracing::debug!(work = %work.id, provider = %provider.0, "auto-identified");
-                report.identified += 1;
+                Some(Matched::Identified)
             }
             // The series isn't identified yet; it may be next sweep.
-            Ok(AutoIdentify::Skipped | AutoIdentify::Deferred { .. }) => {}
+            Ok(AutoIdentify::Skipped | AutoIdentify::Deferred { .. }) => None,
             Ok(AutoIdentify::NoMatch) => {
-                report.unmatched += 1;
                 park(&self.identify_backoff, work.id);
+                Some(Matched::Unmatched)
             }
             Err(error) => {
                 tracing::warn!(work = %work.id, %error, "auto-identify failed");
                 park(&self.identify_backoff, work.id);
+                None
             }
-        }
-        if !matches!(answer, Ok(AutoIdentify::Matched { .. })) {
+        };
+        // Mid-scan, a work skipped for its series not being matched yet is
+        // still to be matched once it is.
+        let pending = why == Sweep::DuringScan && matches!(answer, Ok(AutoIdentify::Skipped));
+        if !matches!(answer, Ok(AutoIdentify::Matched { .. })) && !pending {
             self.service.indexing().asked(work.id);
         }
         run.finished(answer.is_ok());
-        ControlFlow::Continue(())
+        ControlFlow::Continue(matched)
     }
 
     async fn artwork_pass(&self, run: &RunGuard<'_>, report: &mut SweepReport) {
@@ -450,6 +569,25 @@ async fn wait_out(
         "metadata sweep: provider rate-limited; waiting it out");
     tokio::time::sleep(wait).await;
     ControlFlow::Continue(())
+}
+
+/// What started a [`MetadataWorker::sweep`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sweep {
+    /// At start, hourly, or by a test.
+    Scheduled,
+    /// A scan's end, which claimed its works were being matched until the
+    /// identify pass is over.
+    AfterScan,
+    /// A scan still under way added works: matching only, as artwork and
+    /// ratings wait for the scan's end.
+    DuringScan,
+}
+
+/// How [`MetadataWorker::identify_one`] left a work, for the report.
+enum Matched {
+    Identified,
+    Unmatched,
 }
 
 fn backed_off<K: Eq + std::hash::Hash>(

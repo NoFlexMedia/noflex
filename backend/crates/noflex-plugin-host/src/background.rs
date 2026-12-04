@@ -9,6 +9,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_graphql::{Enum, SimpleObject};
+use noflex_core::WorkId;
 use noflex_storage::domain::Work;
 use time::OffsetDateTime;
 
@@ -79,9 +80,12 @@ pub struct BackgroundRun {
     /// item anyway after `pressure.max_defer_secs` (six times that while
     /// critical).
     pub waiting_since: Option<OffsetDateTime>,
-    /// The title in hand, as it was when the run took it up; null between
-    /// items.
+    /// The title in hand, as it was when the run took it up: the latest
+    /// one taken up while it has several. Null between items.
     pub work: Option<Work>,
+    /// Every title in hand, in the order they were taken up.
+    #[graphql(skip)]
+    in_hand: Vec<Work>,
 }
 
 /// A sweep's finished run.
@@ -149,6 +153,7 @@ impl BackgroundTaskHandle {
             failed: 0,
             waiting_since: None,
             work: None,
+            in_hand: Vec::new(),
         });
         RunGuard { task: self }
     }
@@ -174,13 +179,31 @@ impl RunGuard<'_> {
             run.step_done = 0;
             run.step_total = total;
             run.work = None;
+            run.in_hand.clear();
         });
     }
 
-    /// The title the run has taken up, or `None` between items.
+    /// The title the run has taken up, or `None` between items, for a run
+    /// that takes up one at a time.
     pub fn working_on(&self, work: Option<&Work>) {
-        let work = work.cloned();
-        self.task.with_run(|run| run.work = work);
+        let in_hand: Vec<Work> = work.into_iter().cloned().collect();
+        self.task.with_run(|run| {
+            run.work = in_hand.last().cloned();
+            run.in_hand = in_hand;
+        });
+    }
+
+    /// Take up `work` alongside whatever else is in hand, until the returned
+    /// guard drops.
+    pub fn take_up(&self, work: &Work) -> InHand<'_> {
+        self.task.with_run(|run| {
+            run.in_hand.push(work.clone());
+            run.work = Some(work.clone());
+        });
+        InHand {
+            task: self.task,
+            work: work.id,
+        }
     }
 
     /// One item done with, successfully or not.
@@ -223,6 +246,23 @@ impl Drop for RunGuard<'_> {
     }
 }
 
+/// A title a run has taken up with [`RunGuard::take_up`].
+pub struct InHand<'a> {
+    task: &'a BackgroundTaskHandle,
+    work: WorkId,
+}
+
+impl Drop for InHand<'_> {
+    fn drop(&mut self) {
+        self.task.with_run(|run| {
+            if let Some(at) = run.in_hand.iter().position(|w| w.id == self.work) {
+                run.in_hand.remove(at);
+            }
+            run.work = run.in_hand.last().cloned();
+        });
+    }
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -251,5 +291,58 @@ mod tests {
 
         drop(handle.start());
         assert_eq!(tasks.snapshot()[0].last_run, Some(last));
+    }
+
+    #[test]
+    fn a_run_with_several_in_hand_shows_the_latest_still_going() {
+        let work = |title: &str| {
+            let now = OffsetDateTime::now_utc();
+            Work {
+                id: WorkId::new(),
+                kind: noflex_core::WorkKind::Episode,
+                parent_id: None,
+                library_id: noflex_core::LibraryId::new(),
+                title: title.into(),
+                sort_title: title.into(),
+                year: None,
+                release_date: None,
+                overview: None,
+                tagline: None,
+                original_title: None,
+                community_rating: None,
+                external_ids: vec![],
+                index_number: None,
+                index_end: None,
+                parent_index: None,
+                metadata_status: noflex_core::MetadataStatus::Unconfirmed,
+                locked_fields: vec![],
+                metadata_provider: None,
+                added_at: now,
+                updated_at: now,
+            }
+        };
+        let tasks = BackgroundTasks::default();
+        let handle = tasks.register(BackgroundTaskKind::Metadata);
+        let run = handle.start();
+        let shown = || {
+            tasks.snapshot()[0]
+                .run
+                .clone()
+                .and_then(|r| r.work)
+                .map(|w| w.title)
+        };
+        let (first, second) = (work("Pilot"), work("Ghosts"));
+
+        let pilot = run.take_up(&first);
+        let ghosts = run.take_up(&second);
+        assert_eq!(shown().as_deref(), Some("Ghosts"));
+        drop(ghosts);
+        assert_eq!(
+            shown().as_deref(),
+            Some("Pilot"),
+            "back to the one still going"
+        );
+        drop(pilot);
+        assert_eq!(shown(), None);
     }
 }

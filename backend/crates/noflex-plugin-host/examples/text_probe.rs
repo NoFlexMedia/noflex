@@ -78,7 +78,7 @@ fn main() {
         .collect();
     let (mean, std) = ([0.485f32, 0.456, 0.406], [0.229f32, 0.224, 0.225]);
     let started = std::time::Instant::now();
-    for (t, px) in times.iter().zip(out.stdout.chunks_exact(W * H * 3)) {
+    for (t, px) in times.iter().zip(out.stdout.as_chunks::<{ W * H * 3 }>().0) {
         let mut chw = vec![0f32; 3 * W * H];
         let mut dark = 0;
         for i in 0..W * H {

@@ -5313,6 +5313,10 @@ enum VideoCodec {
 	VP9
 	VP8
 	MPEG2
+	"""
+	MPEG-4 Part 2: DivX and Xvid.
+	"""
+	MPEG4
 	PRORES
 	THEORA
 }

@@ -20,6 +20,7 @@ fn arb_video_codec() -> impl Strategy<Value = VideoCodec> {
         Just(VideoCodec::Vp9),
         Just(VideoCodec::Vp8),
         Just(VideoCodec::Mpeg2),
+        Just(VideoCodec::Mpeg4),
         Just(VideoCodec::Prores),
         Just(VideoCodec::Theora),
     ]

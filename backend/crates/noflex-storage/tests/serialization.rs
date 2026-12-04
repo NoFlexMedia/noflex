@@ -19,6 +19,7 @@ fn enums_serialize_to_snake_case_and_parse_back() {
         VideoCodec::Vp9,
         VideoCodec::Vp8,
         VideoCodec::Mpeg2,
+        VideoCodec::Mpeg4,
         VideoCodec::Prores,
         VideoCodec::Theora,
     ] {

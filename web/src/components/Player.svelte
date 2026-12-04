@@ -488,7 +488,7 @@
 
   // ---- playback info ------------------------------------------------------
   const PLAN = { DIRECT_PLAY: "Direct play", REMUX: "Direct stream (remux)", TRANSCODE_AUDIO: "Transcoding audio", TRANSCODE_VIDEO: "Transcoding video", TRANSCODE: "Transcoding" };
-  const CODEC = { H264: "H.264", H265: "HEVC", AV1: "AV1", VP9: "VP9", VP8: "VP8", MPEG2: "MPEG-2", AC3: "AC-3", EAC3: "E-AC-3", MP3: "MP3" };
+  const CODEC = { H264: "H.264", H265: "HEVC", AV1: "AV1", VP9: "VP9", VP8: "VP8", MPEG2: "MPEG-2", MPEG4: "MPEG-4", AC3: "AC-3", EAC3: "E-AC-3", MP3: "MP3" };
   function videoText(s) {
     if (!s?.videoCodec) return "none";
     return [CODEC[s.videoCodec] ?? s.videoCodec, profileName(s.videoProfile), levelName(s.videoCodec, s.videoLevel), s.width && `${s.width}×${s.height}`, s.bitDepth && `${s.bitDepth}-bit`, s.videoRange && s.videoRange !== "SDR" && s.videoRange.replace(/_/g, " ")].filter(Boolean).join(" · ");

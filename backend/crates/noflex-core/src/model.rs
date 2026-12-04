@@ -269,6 +269,9 @@ pub enum VideoCodec {
     Vp8,
     #[graphql(name = "MPEG2")]
     Mpeg2,
+    /// MPEG-4 Part 2: DivX and Xvid.
+    #[graphql(name = "MPEG4")]
+    Mpeg4,
     Prores,
     Theora,
 }
@@ -282,6 +285,7 @@ impl VideoCodec {
             VideoCodec::Vp9 => "vp9",
             VideoCodec::Vp8 => "vp8",
             VideoCodec::Mpeg2 => "mpeg2",
+            VideoCodec::Mpeg4 => "mpeg4",
             VideoCodec::Prores => "prores",
             VideoCodec::Theora => "theora",
         }
@@ -299,6 +303,7 @@ impl FromStr for VideoCodec {
             "vp9" => VideoCodec::Vp9,
             "vp8" => VideoCodec::Vp8,
             "mpeg2" => VideoCodec::Mpeg2,
+            "mpeg4" => VideoCodec::Mpeg4,
             "prores" => VideoCodec::Prores,
             "theora" => VideoCodec::Theora,
             other => return Err(format!("unknown video codec {other}")),

@@ -68,6 +68,7 @@ GClientCapabilities buildCapabilities(
     ..._videoCodecs.values,
     GVideoCodec.VP8,
     GVideoCodec.MPEG2,
+    GVideoCodec.MPEG4,
     GVideoCodec.THEORA,
   ];
 

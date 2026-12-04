@@ -130,7 +130,7 @@ impl ProbeReport {
     ///
     /// The single source of truth for ffprobe's free-form
     /// string codec names ("h264", "hevc", "av1", "vp9", "vp8",
-    /// "mpeg2video", "prores", "theora", plus audio "aac",
+    /// "mpeg2video", "mpeg4", "prores", "theora", plus audio "aac",
     /// "ac-3", "eac3", "truehd", "flac", "opus", "mp3", "vorbis",
     /// "pcm_*" and subtitle "subrip", "hdmv_pgs_subtitle",
     /// "dvd_subtitle", "mov_text", "ass", "webvtt", ...) →
@@ -580,6 +580,7 @@ pub fn map_video_codec(name: &str) -> Option<VideoCodec> {
         "vp9" => VideoCodec::Vp9,
         "vp8" => VideoCodec::Vp8,
         "mpeg2video" => VideoCodec::Mpeg2,
+        "mpeg4" => VideoCodec::Mpeg4,
         "prores" => VideoCodec::Prores,
         "theora" => VideoCodec::Theora,
         _ => return None,

@@ -94,6 +94,7 @@ const _codecs = {
   'VP9': 'VP9',
   'VP8': 'VP8',
   'MPEG2': 'MPEG-2',
+  'MPEG4': 'MPEG-4',
   'PRORES': 'ProRes',
   'THEORA': 'Theora',
 };

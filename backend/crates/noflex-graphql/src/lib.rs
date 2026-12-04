@@ -34,6 +34,7 @@ use crate::error::gql_err;
 
 mod metadata;
 mod multi_server;
+mod photos;
 pub use metadata::MetadataSearch;
 mod access;
 pub mod admin_status;
@@ -135,6 +136,7 @@ pub struct Query(
     filesystem::FilesystemQuery,
     storage_locations::StorageLocationsQuery,
     local_urls::LocalUrlsQuery,
+    photos::PhotosQuery,
 );
 
 #[derive(MergedObject, Default)]
@@ -167,6 +169,7 @@ pub struct Mutation(
     segments::SegmentsMutation,
     storage_locations::StorageLocationsMutation,
     local_urls::LocalUrlsMutation,
+    photos::PhotosMutation,
 );
 
 pub struct Subscription;
@@ -290,14 +293,15 @@ impl CoreQuery {
             .data::<Arc<dyn Storage>>()
             .map_err(|_| async_graphql::Error::new("storage not configured"))?;
         let user = access::request_user(ctx)?;
-        let mut libs = storage.list_libraries().await.map_err(gql_err)?;
-        if !user.is_admin {
-            let grants = storage
-                .list_user_libraries(user.user_id)
-                .await
-                .map_err(gql_err)?;
-            libs.retain(|library| grants.contains(&library.id));
-        }
+        let mut libs = storage
+            .list_libraries()
+            .await
+            .map_err(gql_err)?;
+        let visible = storage
+            .visible_library_ids(user.user_id)
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        libs.retain(|library| visible.contains(&library.id));
         Ok(libs)
     }
 
@@ -311,12 +315,9 @@ impl CoreQuery {
             .map_err(|_| async_graphql::Error::new("storage not configured"))?;
         let user = access::request_user(ctx)?;
         let lib_id = id;
-        if !user.is_admin
-            && !storage
-                .list_user_libraries(user.user_id)
-                .await
-                .map_err(gql_err)?
-                .contains(&lib_id)
+        if !noflex_storage::access::user_can_see_library(storage.as_ref(), user, lib_id)
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?
         {
             return Ok(None);
         }
@@ -417,13 +418,6 @@ impl CoreQuery {
                     .map_err(gql_err)
             }
         };
-        if user.is_admin {
-            let resumed = window.after.is_some();
-            return Ok(paging::from_item_page(
-                fetch(window.first, window.after).await?,
-                resumed,
-            ));
-        }
         paging::filtered(window, fetch, |rows| visible_activity(storage, user, rows)).await
     }
 
@@ -672,9 +666,6 @@ async fn visible_works(
     works: Vec<Work>,
     limit: usize,
 ) -> async_graphql::Result<Vec<Work>> {
-    if user.is_admin {
-        return Ok(works.into_iter().take(limit).collect());
-    }
     let ids = works.iter().map(|work| work.id).collect::<Vec<_>>();
     let accessible = storage
         .accessible_work_ids(user.user_id, &ids)
@@ -737,6 +728,13 @@ async fn visible_activity(
         .iter()
         .filter_map(|(_, row)| subject_of(row))
         .collect::<Vec<_>>();
+    if user.is_admin {
+        let hidden = hidden_from_admin(storage, user, &ids).await?;
+        return Ok(rows
+            .into_iter()
+            .filter(|(_, row)| subject_of(row).is_none_or(|id| !hidden.contains(&id)))
+            .collect());
+    }
     let (works, editions) = access::visible_targets(
         storage,
         user,
@@ -775,6 +773,73 @@ async fn visible_activity(
             Some((cursor, row))
         })
         .collect())
+}
+
+/// Which of `ids`, read as work or edition ids, name something in a Photos
+/// library that isn't the administrator's own. Everything else in the
+/// activity log is theirs to read.
+async fn hidden_from_admin(
+    storage: &Arc<dyn Storage>,
+    user: noflex_storage::RequestUser,
+    ids: &[uuid::Uuid],
+) -> async_graphql::Result<std::collections::HashSet<uuid::Uuid>> {
+    let gql = |e: noflex_storage::StorageError| async_graphql::Error::new(e.to_string());
+    let work_ids = ids
+        .iter()
+        .copied()
+        .map(WorkId::from_uuid)
+        .collect::<Vec<_>>();
+    let edition_ids = ids
+        .iter()
+        .copied()
+        .map(EditionId::from_uuid)
+        .collect::<Vec<_>>();
+    let mut subjects: Vec<(uuid::Uuid, WorkId)> = storage
+        .get_works(&work_ids)
+        .await
+        .map_err(gql)?
+        .into_iter()
+        .map(|work| (work.id.into_uuid(), work.id))
+        .collect();
+    if !edition_ids.is_empty() {
+        subjects.extend(
+            storage
+                .get_editions(&edition_ids)
+                .await
+                .map_err(gql)?
+                .into_iter()
+                .map(|edition| (edition.id.into_uuid(), edition.work_id)),
+        );
+    }
+    let candidates = subjects.iter().map(|(_, work)| *work).collect::<Vec<_>>();
+    let visible = storage
+        .accessible_work_ids(user.user_id, &candidates)
+        .await
+        .map_err(gql)?
+        .into_iter()
+        .collect::<std::collections::HashSet<_>>();
+    Ok(subjects
+        .into_iter()
+        .filter(|(_, work)| !visible.contains(work))
+        .map(|(id, _)| id)
+        .collect())
+}
+
+/// Refuses a user's Photos library as "library not found": the server's
+/// library mutations are an administrator's, and a Photos library is only
+/// ever its owner's, managed through the Photos API.
+pub(crate) async fn server_library_only(
+    storage: &Arc<dyn Storage>,
+    library: LibraryId,
+) -> async_graphql::Result<()> {
+    let photos = storage
+        .get_photo_library(library)
+        .await
+        .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+    match photos {
+        Some(_) => Err(async_graphql::Error::new("library not found")),
+        None => Ok(()),
+    }
 }
 
 async fn notify_library_changed(ctx: &Context<'_>, library: LibraryId) {
@@ -1110,6 +1175,7 @@ impl CoreMutation {
             .await
             .map_err(gql_err)?
             .ok_or_else(|| async_graphql::Error::new("library not found"))?;
+        server_library_only(storage, lib_id).await?;
         if let Some(n) = name {
             if n.trim().is_empty() {
                 return Err(async_graphql::Error::new("name cannot be empty"));
@@ -1147,6 +1213,7 @@ impl CoreMutation {
             .await
             .map_err(gql_err)?
             .ok_or_else(|| async_graphql::Error::new("library not found"))?;
+        server_library_only(storage, lib_id).await?;
         // A scan left running would carry on through every remaining file,
         // each failing to reference the deleted row.
         if let Ok(scans) = ctx.data::<Arc<ScanRegistry>>() {
@@ -1180,6 +1247,7 @@ impl CoreMutation {
             .await
             .map_err(gql_err)?
             .ok_or_else(|| async_graphql::Error::new("library not found"))?;
+        server_library_only(storage, lib_id).await?;
         if let Some(v) = preferred_languages {
             current.config.preferred_languages = v;
         }
@@ -1298,6 +1366,7 @@ impl CoreMutation {
             .await
             .map_err(gql_err)?
             .ok_or_else(|| async_graphql::Error::new("library not found"))?;
+        server_library_only(storage, lib_id).await?;
         let status = registry.trigger(lib.id).await;
         Ok(scan_status_to_wire(status))
     }

@@ -278,6 +278,7 @@ impl UsersMutation {
                     .ok_or_else(|| {
                         async_graphql::Error::new(format!("library not found: {}", id.0))
                     })?;
+                crate::server_library_only(storage, lib_id).await?;
                 wanted.push(lib_id);
             }
             let current = storage.list_user_libraries(uid).await.map_err(gql_err)?;

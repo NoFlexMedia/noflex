@@ -3114,6 +3114,25 @@ type Mutation {
 	it up on their next connection check. Administrator only.
 	"""
 	setLocalUrls(urls: [String!]): LocalUrlSettings!
+	"""
+	Set what a user may do with Photos. It gates only what comes next:
+	a library they already have stays. Administrator only.
+	"""
+	setPhotoPolicy(userId: ID!, input: PhotoPolicyInput!): PhotoPolicy!
+	"""
+	Create the caller's own Photos library, private to them,
+	administrators included. Needs an administrator's permission, which
+	administrators always have. A user has one at most.
+	"""
+	createPhotoLibrary(name: String!): PhotoLibrary!
+	"""
+	Change the settings across the caller's own Photos library.
+	"""
+	updatePhotoLibrary(input: PhotoLibrarySettingsInput!): PhotoLibrary!
+	"""
+	Rename the caller's own Photos library.
+	"""
+	renamePhotoLibrary(name: String!): PhotoLibrary!
 }
 
 type NetworkInterface {
@@ -3320,6 +3339,97 @@ type PageInfo {
 	When paginating forwards, the cursor to continue.
 	"""
 	endCursor: String
+}
+
+"""
+How a photo or video is kept.
+"""
+enum PhotoFidelity {
+	"""
+	An AVIF or AV1 copy is kept; the original goes after the grace
+	period.
+	"""
+	OPTIMIZED
+	"""
+	The original is kept as it was uploaded.
+	"""
+	ORIGINAL
+}
+
+"""
+A user's own Photos library: a library private to its owner,
+administrators included, with the settings that apply across it.
+"""
+type PhotoLibrary {
+	libraryId: ID!
+	ownerId: ID!
+	"""
+	How a new photo is kept when nothing more specific says.
+	"""
+	defaultFidelity: PhotoFidelity!
+	"""
+	Days an optimized photo's original is kept before it's discarded;
+	null is the server's default.
+	"""
+	originalGraceDays: Int
+	"""
+	Whether previews are made ahead of time, when the owner's photo
+	policy allows it.
+	"""
+	pregeneratePreviews: Boolean!
+	createdAt: DateTime!
+	"""
+	The library itself: its name and the folders it's kept in.
+	"""
+	library: Library
+}
+
+input PhotoLibrarySettingsInput {
+	defaultFidelity: PhotoFidelity!
+	"""
+	Days an optimized photo's original is kept; null is the server's
+	default.
+	"""
+	originalGraceDays: Int
+	pregeneratePreviews: Boolean!
+}
+
+"""
+What an administrator lets a user do with Photos.
+
+A user an administrator hasn't set one for can't create a library;
+administrators may create one regardless.
+"""
+type PhotoPolicy {
+	userId: ID!
+	"""
+	Whether the user may create their own Photos library.
+	"""
+	canCreateLibrary: Boolean!
+	"""
+	Bytes the user's photos may take up; null is no limit.
+	"""
+	quotaBytes: Int
+	"""
+	Whether the user may keep originals. Without it every photo is kept
+	only as its optimized copy once the grace period ends.
+	"""
+	allowOriginal: Boolean!
+	"""
+	Whether previews may be made ahead of time. Without it they're made
+	when first asked for, which spends less disk and more waiting.
+	"""
+	allowPregeneratedPreviews: Boolean!
+}
+
+input PhotoPolicyInput {
+	canCreateLibrary: Boolean!
+	"""
+	Bytes the user's photos may take up; null is no limit.
+	"""
+	quotaBytes: Int
+	allowOriginal: Boolean!
+	allowPregeneratedPreviews: Boolean!
 }
 
 type PlayHistoryChart {
@@ -4593,6 +4703,15 @@ type Query {
 	Administrator only.
 	"""
 	localUrlSettings: LocalUrlSettings!
+	"""
+	The caller's own Photos library; null until they create one.
+	"""
+	photoLibrary: PhotoLibrary
+	"""
+	What a user may do with Photos. Without `userId` it's the caller's
+	own; anyone else's is for administrators.
+	"""
+	photoPolicy(userId: ID): PhotoPolicy!
 }
 
 """

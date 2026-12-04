@@ -215,7 +215,7 @@ mod tests {
             PluginLimitState::new("test", PluginLimits::from_mb(1)),
         );
         store.limiter(|state| state);
-        let memory = wasmtime::MemoryType::new(32, None);
+        let memory = wasmtime::MemoryType::new(32, None).unwrap();
         assert!(wasmtime::Memory::new(&mut store, memory).is_err());
     }
 }

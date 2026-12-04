@@ -634,7 +634,7 @@ impl StreamConsumer<PluginCtx> for ByteCollector {
         _finish: bool,
     ) -> Poll<wasmtime::Result<StreamResult>> {
         let mut source = source.as_direct(store);
-        let chunk = source.remaining();
+        let chunk = source.remaining()?;
         if chunk.is_empty() {
             // An empty source is a writability probe on the guest's behalf
             // (WebAssembly/component-model#561), not data; report progress

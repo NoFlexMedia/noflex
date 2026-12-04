@@ -17,6 +17,7 @@ import 'services/network_service.dart';
 import 'services/pip_service.dart';
 import 'services/session.dart';
 import 'services/toast_service.dart';
+import 'services/local_route.dart';
 import 'services/tokens.dart';
 import 'services/watch_state.dart';
 
@@ -33,6 +34,13 @@ void configureDependencies() {
     ..registerSingleton(PipService())
     ..registerSingleton(DecoderProbeService())
     ..registerSingleton(GraphqlService(getIt<TokenStore>()))
+    ..registerSingleton(
+      LocalRoute(
+        getIt<TokenStore>(),
+        networkChanges: getIt<NetworkService>().changes,
+      ),
+      dispose: (route) => route.dispose(),
+    )
     ..registerSingleton(
       SessionService(
         tokens: getIt<TokenStore>(),

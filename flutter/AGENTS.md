@@ -134,6 +134,7 @@ Ferry, against `lib/graphql/schema.graphql`, a symlink to `backend/crates/noflex
 ### Streams and seeking
 
 - Server-encoded streams wait for their playlist before `open` (`_awaitPlaylist`). libmpv gives up on the first failed fetch, media_kit's network timeout is 5 s, and the server holds a playlist request for up to 10 s before answering 404, so a live channel or slow encoder would otherwise never start. Web clients get this from hls.js retrying.
+- **The home server's media takes its local route when there is one** (`LocalRoute`, `services/local_route.dart`): the first of `serverInfo.localUrls` that answers `serverInfo { id }` with the home server's id, found after bootstrap and again on every connection change (`NetworkService.changes`). Only `PlaybackService` resolves through it. GraphQL and credentials stay on the origin, and downloads too, as `background_downloader` keeps a task's URL past leaving home.
 - A ready version has two forms: HLS (`url`) and the file (`fileUrl`).
 - Android starts on HLS and moves to the file for a resume or any seek but one ahead into the buffer, because libmpv's HLS seek there reads to the end without landing.
 - Every other platform stays on HLS. nixpkgs' mpv on Linux seeks it fine; iOS, macOS and Windows are unknown.

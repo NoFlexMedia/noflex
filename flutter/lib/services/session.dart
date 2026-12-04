@@ -36,6 +36,7 @@ import '../utils/tracks.dart';
 import 'device_identity.dart';
 import 'graphql.dart';
 import 'indexing_service.dart';
+import 'local_route.dart';
 import 'nav_service.dart';
 import 'tokens.dart';
 import 'watch_state.dart';
@@ -234,6 +235,12 @@ class SessionService {
         phase.value = AppPhase.app;
       });
       unawaited(registerThisDevice());
+      unawaited(
+        getIt<LocalRoute>().offer(
+          data.serverInfo.id,
+          data.serverInfo.localUrls.toList(),
+        ),
+      );
     } on SessionExpired {
       // The expiry and lock handlers have already moved on from here.
     } on ApiError catch (cause) {

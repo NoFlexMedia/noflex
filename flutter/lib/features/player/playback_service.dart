@@ -26,6 +26,7 @@ import '../../graphql/queries/fragments/__generated__/media_file_full.data.gql.d
 import '../../models/media_probe.dart';
 import '../../models/work.dart';
 import '../../services/graphql.dart';
+import '../../services/local_route.dart';
 import '../../services/nav_service.dart';
 import '../../services/session.dart';
 import '../../services/toast_service.dart';
@@ -306,10 +307,11 @@ class PlaybackService {
     await prefs.setString(_qualityKey, encodeChoice(value));
   }
 
+  /// Media from the home server takes its local route when there is one.
   String _absolute(String url, ServerRef? server) => url.startsWith('/')
       ? (server != null
             ? '${server.origin}$url'
-            : getIt<TokenStore>().absolute(url))
+            : getIt<LocalRoute>().media(url))
       : url;
 
   /// Open a session. A transcode starts at [startMs] so far seeks don't wait on

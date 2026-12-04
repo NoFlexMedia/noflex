@@ -20,8 +20,13 @@ class NetworkService {
   /// Wi-Fi or a wire, the connections downloads may wait for.
   final unmetered = signal(true);
 
+  /// Counts every change of connection, including one network for another of
+  /// the same kind, which leaves [online] and [unmetered] as they were.
+  final changes = signal(0);
+
   void _apply(List<ConnectivityResult> results) {
     batch(() {
+      changes.value++;
       online.value = results.any((r) => r != ConnectivityResult.none);
       unmetered.value = results.any(
         (r) => r == ConnectivityResult.wifi || r == ConnectivityResult.ethernet,

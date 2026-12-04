@@ -9,5 +9,5 @@ query Bootstrap {
   contentCategories { category workCount }
   preferences { key value }
   linkedServers { ...LinkedServerFields }
-  serverInfo { name version backend isConfigured }
+  serverInfo { id localUrls name version backend isConfigured }
 }

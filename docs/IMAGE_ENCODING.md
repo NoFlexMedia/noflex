@@ -17,7 +17,7 @@ Measured 2026-12-04 on an AMD Threadripper PRO 5955WX (16 cores, AVX2), one enco
   - Tizen before 2022 and webOS before webOS 22 run Chromium too old for AVIF.
   - Fire OS's WebView and RDK builds older than WPE 2.40 lack it or aren't known to have it.
   - Google's Cast documentation lists no AVIF.
-- **SVT-AV1 is v4.3.1 everywhere**, for AV1 transcodes: the release ffmpeg's pin (`packaging/ffmpeg/pipeline/scripts.d/50-svtav1.sh`) and an override of nixpkgs' 4.1.0 for `ffmpeg-full` in `flake.nix`.
+- **SVT-AV1 is the pinned ffmpeg build's everywhere**, for AV1 transcodes: v4.3.1 when this was measured. ffmpeg-builds tracks SVT-AV1's newest 4.x release and the dev shell runs the pinned build, so `packaging/ffmpeg/prebuilt.lock`'s `[components]` says which ships.
 
 ## Method
 

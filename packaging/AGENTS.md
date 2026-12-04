@@ -26,6 +26,7 @@ model.toml, onnxruntime.toml  # what a server bundle downloads, by hash
 - `.sh` files stay LF (`.gitattributes`), since Windows runners run them in Git Bash.
 - **Windows uses Inno Setup 6** (`is-6_7_4`, by hash in `release.yml`): 7's compiler labels itself non-commercial. The installer's `AppId` never changes; Windows matches upgrades by it.
 - Windows has no Nix: its release build uses rustup and MSVC. `docs/PACKAGING.md` says how to check a change with zig and Wine.
+
 ## ffmpeg
 
 The server's ffmpeg is a release of [GodTamIt/ffmpeg-builds](https://github.com/GodTamIt/ffmpeg-builds), a separate public repository whose `README.md` and `AGENTS.md` say how builds are made, which libraries update themselves, and how to change the build. NoFlex never compiles ffmpeg.

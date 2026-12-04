@@ -158,7 +158,7 @@ Anyone can delete their own account, from Account in the web client or You in th
 
 - AMD cards use `amf` on Windows and `vaapi` on Linux.
 - The startup probe is logged. The same GPU also decodes, for transcodes, trickplay, thumbnails and credits detection: each codec and bit depth it proves at startup is logged with `hardware decoding verified`, and anything else decodes on the CPU.
-- A release bundle carries its own ffmpeg. Otherwise ffmpeg must be on the `PATH`, or named by `FFMPEG_BIN` and `FFPROBE_BIN`.
+- A release bundle, the container image and the Nix package carry the same ffmpeg build. Otherwise ffmpeg must be on the `PATH`, or named by `FFMPEG_BIN` and `FFPROBE_BIN` (`services.noflex.ffmpeg` on NixOS). [`PACKAGING.md`](PACKAGING.md) says what each accelerator needs on the host.
 
 ## Remote access
 

@@ -13,7 +13,7 @@ Each project directory has an `AGENTS.md` for its stack, commands, and conventio
 - [`cast/AGENTS.md`](cast/AGENTS.md) — the Google Cast receiver and how senders drive it.
 - [`lib/AGENTS.md`](lib/AGENTS.md) — source shared between clients.
 - [`site/AGENTS.md`](site/AGENTS.md) — noflex.dev: marketing, legal and support pages, and the Cast receiver's host.
-- [`packaging/AGENTS.md`](packaging/AGENTS.md) — release packaging; `darwin/` (iOS libmpv) and `third-party/` (what the apps ship) have their own.
+- [`packaging/AGENTS.md`](packaging/AGENTS.md) — release packaging and the pinned ffmpeg build; `darwin/` (iOS libmpv) and `third-party/` (what the apps ship) have their own.
 
 ### Writing an `AGENTS.md`
 
@@ -36,7 +36,7 @@ Each project directory has an `AGENTS.md` for its stack, commands, and conventio
 - `cast/` — the Google Cast receiver, served from the site.
 - `lib/` — source shared between clients, split by language: `lib/ts/` for `web/` and `solidtv/`.
 - `site/` — the website at noflex.dev, a prerendered SvelteKit site.
-- `packaging/` — release bundles, the ffmpeg pipeline, client builds, and the record of third-party code the apps ship.
+- `packaging/` — release bundles, the pinned ffmpeg build, client builds, and the record of third-party code the apps ship.
 - `nix/` — NixOS module. `flake.nix` at the root provides the dev shell, packages, and checks.
 - `justfile`, `tasks/`, `scripts/tasks/` — the command interface: one `mod` per group, with anything longer than a few lines in a script.
 - `docs/` — operator and contributor docs, linked from `README.md`.

@@ -16,7 +16,7 @@ The server looks beside its own executable first, so unpacking and running it is
 cargo xtask bundle x86_64-unknown-linux-gnu [--ffmpeg <dir>] [--web <dir>]
 ```
 
-`--ffmpeg` and `--web` reuse a finished ffmpeg build and web client, as the release does. A Linux bundle also carries `linux/`: the systemd unit, its sysusers account, and the service's config. Windows bundles are zips. NixOS doesn't use bundles: the flake's package pins all of this through nixpkgs.
+The bundle's ffmpeg is the build `packaging/ffmpeg/prebuilt.lock` pins (see [ffmpeg](#ffmpeg)), unless `--ffmpeg` names another. `--web` reuses a built web client, as the release does. A Linux bundle also carries `linux/`: the systemd unit, its sysusers account, and the service's config. Windows bundles are zips. NixOS doesn't use bundles: the flake's package pins the rest through nixpkgs, and fetches the same ffmpeg.
 
 ## Server targets
 
@@ -27,9 +27,9 @@ cargo xtask bundle x86_64-unknown-linux-gnu [--ffmpeg <dir>] [--web <dir>]
 | `x86_64-pc-windows-msvc`    | zip, installer             | `release.yml`              |
 | `aarch64-apple-darwin`      | tar.zst                    | `macos.yml` (not on a tag) |
 
-On a tag, `.github/workflows/release.yml` builds ffmpeg once per target (cached on a hash of the pipeline), then a bundle on each target's own runner, smoke-tests it there outside any Nix shell (`packaging/smoke/`), and packages it. It attaches everything to a draft release with `SHA256SUMS` and a provenance attestation, and pushes the container image.
+On a tag, `.github/workflows/release.yml` builds a bundle with the pinned ffmpeg on each target's own runner, smoke-tests it there outside any Nix shell (`packaging/smoke/`), and packages it. It attaches everything to a draft release with `SHA256SUMS` and a provenance attestation, and pushes the container image.
 
-No tag has run the server jobs: the cold ffmpeg builds, the arm64 runner, the MSVC build, and the installer on real Windows are untested, and the macOS bundle has run only on GitHub's runner.
+No tag has run the server jobs: the arm64 runner, the MSVC build, and the installer on real Windows are untested, and the macOS bundle has run only on GitHub's runner.
 
 ## Linux packages
 
@@ -37,7 +37,7 @@ No tag has run the server jobs: the cold ffmpeg builds, the arm64 runner, the MS
 
 ## Container image
 
-`packaging/container/Containerfile` wraps the Linux bundles for amd64 and arm64 in `debian:trixie-slim`, with what the bundle's ffmpeg looks for on a host: VAAPI with Mesa's and Intel's drivers, the oneVPL runtime for QSV on x86, Vulkan for tone-mapping, and the NVIDIA Container Toolkit's variables for Nvidia. It's about 430 MB before the bundle, mostly Mesa. tini is PID 1, to reap children.
+`packaging/container/Containerfile` wraps the Linux bundles for amd64 and arm64 on `Containerfile.runtime`: `debian:trixie-slim` with what the bundle's ffmpeg looks for on a host (VAAPI with Mesa's and Intel's drivers, Intel's OpenCL driver and the oneVPL runtime on x86, Vulkan for tone-mapping, and the NVIDIA Container Toolkit's variables for Nvidia), plus that ffmpeg. The runtime is about 430 MB, mostly Mesa, and is pushed once per ffmpeg pin as `noflex-runtime`, so updating to a release with the same ffmpeg pulls only the server's layer. tini is PID 1, to reap children.
 
 ## Windows
 
@@ -52,40 +52,41 @@ Wine can't set a service to restart after a non-crash failure, which `service in
 
 ## ffmpeg
 
-`packaging/ffmpeg/pipeline/` builds ffmpeg from source. It's based on [BtbN's FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) (MIT): one script per dependency, each pinning a commit, compiled in a container against a cross-toolchain for the target's oldest libc. `cargo xtask ffmpeg-build` builds that image the first time (an hour or more), tags it with a hash of `pipeline/`, and reuses it until something there changes. Nothing is pulled from BtbN at build time. [`pipeline/README.md`](../packaging/ffmpeg/pipeline/README.md) lists how it differs from upstream and which inputs aren't pinned.
+NoFlex ships the builds from [GodTamIt/ffmpeg-builds](https://github.com/GodTamIt/ffmpeg-builds), which we maintain for NoFlex and other servers: FFmpeg with only the libraries a media server uses, for Linux (glibc 2.28 and newer), Windows and Apple Silicon. Each change there is built once, tested on each platform, and published as a release with a `manifest.toml` of every archive's URL and sha256.
 
-`packaging/ffmpeg/ffmpeg.toml` pins the ffmpeg commit, and `pipeline/scripts.d` each dependency. Dependency pins are taken alongside a commit of ffmpeg's release branch, whose APIs they can outrun, so bump them together. `cargo xtask ffmpeg-verify` checks that a build has every encoder, filter, and muxer the transcoder can ask for.
+`packaging/ffmpeg/prebuilt.lock` is the manifest of the release NoFlex pins. Bundles, packages, the container image and the Nix flake all download that build, so a NoFlex release whose pin didn't move ships the same bytes, and Nix, Docker and package managers keep what they already have. `packaging/ffmpeg/ffmpeg.toml` lists what NoFlex needs from a build, which `cargo xtask ffmpeg-verify` checks, as every bundle does where it can run the build. [`packaging/AGENTS.md`](../packaging/AGENTS.md#ffmpeg) says how to move the pin.
 
-The NVENC headers alone set the oldest Nvidia driver that works: FFmpeg refuses to encode if the driver is older than the SDK it compiled against, whatever FFmpeg's own version. The pipeline uses `sdk/12.0`, the oldest with AV1 NVENC:
+The builds' NVENC headers alone set the oldest Nvidia driver that encodes: FFmpeg refuses to encode if the driver is older than the SDK it compiled against, whatever FFmpeg's own version.
 
-| Headers               | Oldest driver (Linux) | AV1 NVENC |
-| --------------------- | --------------------- | --------- |
-| `master`              | 610                   | yes       |
-| `sdk/13.0`            | 570                   | yes       |
-| **`sdk/12.0`** (ours) | **520.56**            | yes       |
-| `sdk/11.1`            | 470.57                | no        |
+| Build          | Headers    | Oldest driver (Linux) | AV1 NVENC | Split-frame encoding |
+| -------------- | ---------- | --------------------- | --------- | -------------------- |
+| BtbN 9.0       | `master`   | 610                   | yes       | yes                  |
+| BtbN 8.1       | `sdk/13.0` | 570                   | yes       | yes                  |
+| **Ours**       | `sdk/12.1` | **530.41**            | **yes**   | **yes**              |
+| SDK 12.0       | `sdk/12.0` | 520.56                | yes       | no                   |
 
-Every AV1-capable GPU needs a driver that new anyway; only Kepler-era cards on the 470 legacy driver fall back to software encoding. NoFlex doesn't use what 12.0 lacks (UHQ tuning, temporal filter, 4:2:2, MV-HEVC), so raise the headers only for a feature the transcoder actually passes to ffmpeg.
+12.1 is the oldest SDK with split-frame encoding, which other users of the builds need, and every AV1-capable GPU needs a driver that new anyway. NoFlex doesn't ask for what it lacks (UHQ tuning, temporal filter, 4:2:2, MV-HEVC).
 
 ### What the host provides
 
 ffmpeg loads these at runtime and does without them when they're absent:
 
-- **NVENC:** the Nvidia driver, 520.56 or newer (Windows 522.25).
-- **VAAPI:** `libva` and a driver for the GPU. BtbN's images load libva lazily, and ffmpeg aborts rather than errors if it's missing, but only when VAAPI is tried, which hardware detection survives.
+- **NVENC:** the Nvidia driver, 530.41 or newer (Windows 531.61).
+- **VAAPI:** `libva` and a driver for the GPU. The builds load libva lazily, and ffmpeg aborts rather than errors if it's missing, but only when VAAPI is tried, which hardware detection survives.
 - **QSV:** Intel's oneVPL runtime.
 - **AMF:** AMD's AMF runtime, which ships with the Adrenalin driver on Windows and only with the proprietary AMDGPU-PRO stack on Linux, where Mesa's VAAPI is the usual path.
 - **libplacebo tone-mapping:** a Vulkan loader and driver.
+- **OpenCL tone-mapping on VAAPI surfaces:** an OpenCL driver that can share them, Intel's compute runtime. The OpenCL loader is built in and reads drivers from `/etc/OpenCL/vendors`; the Nix package points it at `/run/opengl-driver/etc/OpenCL/vendors`. Without one, VAAPI encodes tone-map with the driver's `tonemap_vaapi`.
 
 ### License
 
-The `gpl` variant is required for libx264 and libx265, so a bundle ships GPL-3.0 software alongside AGPL-3.0 NoFlex, as separate programs. Its source is offered under GPL-3.0 §6(d) by pointing upstream: every bundle's `ffmpeg/SOURCE.txt` (`ffmpeg::write_source`) names FFmpeg's commit, this repository's `packaging/ffmpeg` at the bundle's commit, and each library's repository and revision. That source must stay available as long as a release offers the binary: if an upstream disappears, mirror its repository under the NoFlexMedia organization and say so in the notes of every release that still points at it.
+The builds include libx264 and libx265, so a bundle ships GPL-3.0 software alongside AGPL-3.0 NoFlex, as separate programs. Their source is offered under GPL-3.0 §6(d) by pointing upstream: every build's `ffmpeg/SOURCE.txt` names FFmpeg's commit, ffmpeg-builds at the release's tag, and each library's repository and revision. That source must stay available as long as a NoFlex release offers the binary: if an upstream disappears, mirror its repository and say so in the notes of every release that still points at it.
 
 ## macOS
 
 The server bundle is Apple Silicon only, because Microsoft publishes no Intel ONNX Runtime for macOS. `packaging/macos/build-and-test.sh` builds and exercises it on any Apple Silicon Mac, and `.github/workflows/macos.yml` runs it on a GitHub runner, since Apple's linker, SDK, and VideoToolbox exist nowhere else.
 
-`packaging/ffmpeg/build-macos.sh` compiles the same dependency commits as the Linux images, natively and statically, so versions can't drift. It also runs on Linux, without VideoToolbox, to test changes without a Mac runner. Tone-mapping stays on the CPU, since libplacebo would need MoltenVK.
+The macOS ffmpeg build is native, for VideoToolbox, from the same library versions as the others. Tone-mapping stays on the CPU there, since libplacebo would need MoltenVK.
 
 Release builds use rustup and Xcode rather than the Nix flake, because a binary linked by Nix points into `/nix/store`; `packaging/macos/check-linkage.sh` fails the build if anything does. `search.device` reaches the GPU or Neural Engine through CoreML. Bundles are ad-hoc signed by the linker, so Gatekeeper quarantines a downloaded one until it's notarized, which needs an Apple Developer account.
 

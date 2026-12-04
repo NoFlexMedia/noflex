@@ -85,7 +85,7 @@ Don't break these, or those in a crate's `AGENTS.md`, without an architecture di
 ### Scanner
 
 - **Probes run ahead; writes stay in walk order.** `noflex-scanner/src/prefetch.rs` probes new and changed files on background tasks, adding slots while a typical probe stays within `TOLERANCE` (1.5×) of the quickest and shedding them once probes slow (cores, disk or share saturated, by us or a transcode), never more than one per core. The scan loop plans and writes each file serially.
-- **A cold scan is bound by the serial writes and ffprobe's start-up, not the walk**: about 5 ms a file to write, a quarter of it the works FTS indexes, and 0.1 s of CPU a probe, nearly all of it loading `ffmpeg-full`'s ~300 libraries.
+- **A cold scan is bound by the serial writes and ffprobe's start-up, not the walk**: about 5 ms a file to write, a quarter of it the works FTS indexes, and 0.1 s of CPU a probe, nearly all of it loading the ~300 libraries of nixpkgs' `ffmpeg-full`, which the dev shell ran when this was measured.
 - **ffprobe gives up on a whole file when any stream's decoder won't open** (a VobSub header saying `size: 0x0`), and no option skips one. It says so only as a warning, so probes run at `-v warning`. `probe_without_subtitles` then probes a stream copy of the first millisecond without subtitle and data streams, mapping indices, container, duration and bitrate back to the source. The copy needs a packet: Matroska on a pipe writes no tracks until one arrives.
 - **Plex's extras folders inside a title's folder are skipped** (`EXTRAS_FOLDERS` in `walker.rs`): their files are neither episodes nor films. At a library's top level they're ordinary folders.
 

@@ -7,6 +7,7 @@
 // stopped answering.
 
 import type { DocumentArtifact } from "houdini/runtime";
+import { untrack } from "svelte";
 import { request } from "$lib/graphql.js";
 import { onLiveState } from "$lib/live.js";
 import { poll } from "$lib/ui.svelte.js";
@@ -47,6 +48,13 @@ export class LiveQuery<Data extends Record<string, unknown>> {
    * `$effect`. Hidden tabs stop listening, and catch up when shown.
    */
   start(): () => void {
+    // Untracked: stores and the socket's state call back synchronously, and
+    // the caller's effect reading `data` there would restart on every push,
+    // which listens again and is pushed again, without end.
+    return untrack(() => this.#follow());
+  }
+
+  #follow(): () => void {
     let polling: (() => void) | null = null;
     let grace: ReturnType<typeof setTimeout> | undefined;
     let listening = false;

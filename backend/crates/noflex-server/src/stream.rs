@@ -40,8 +40,8 @@ use noflex_transcoder::{
     FfmpegJobManager, HlsSegmentContainer, HwBackend, JobHandle, JobStatus, LadderEntry,
     PlaybackDecision, PlaybackDecisionInfo, PlaybackRoute, PlaylistType, SegmentConfig,
     SegmentGrid, SegmentedRequest, SubtitleBurnSource, TonemapOptions, TranscodeInput,
-    TranscodeJobRegistry, TranscodePlan, TranscodeReasons, TranscodeRequest, Transcoder, VideoPlan,
-    decide, fit_pixels,
+    TranscodeJobRegistry, TranscodePlan, TranscodeReasons, TranscodeRequest, Transcoder,
+    VaapiTonemap, VideoPlan, decide, fit_pixels,
     hls::HlsVariant,
     hwdecode::HwDecoder,
     optimize::version_plays,
@@ -612,9 +612,9 @@ pub struct ServerPlaybackSessions {
     encode_video: Vec<VideoCodec>,
     /// Tone-map HDR on the GPU; see [`noflex_transcoder::hwdetect::gpu_tonemap_works`].
     gpu_tonemap: bool,
-    /// Tone-map HDR10 on VAAPI surfaces; see
-    /// [`noflex_transcoder::hwdetect::vaapi_tonemap_works`].
-    vaapi_tonemap: bool,
+    /// What tone-maps HDR10 on VAAPI surfaces; see
+    /// [`noflex_transcoder::hwdetect::vaapi_tonemap`].
+    vaapi_tonemap: Option<VaapiTonemap>,
     /// Decodes on the GPU what it proved it can.
     decoder: HwDecoder,
     /// Startup-resolved hardware family.
@@ -706,7 +706,7 @@ impl ServerPlaybackSessions {
             jwt,
             encode_video,
             gpu_tonemap: false,
-            vaapi_tonemap: false,
+            vaapi_tonemap: None,
             decoder: HwDecoder::default(),
             events: None,
             subtitles: None,
@@ -728,8 +728,9 @@ impl ServerPlaybackSessions {
         self
     }
 
-    /// Tone-map HDR10 on VAAPI surfaces, where a VAAPI encode allows it.
-    pub fn with_vaapi_tonemap(mut self, vaapi_tonemap: bool) -> Self {
+    /// Tone-map HDR10 on VAAPI surfaces with `vaapi_tonemap`, where a VAAPI
+    /// encode allows it.
+    pub fn with_vaapi_tonemap(mut self, vaapi_tonemap: Option<VaapiTonemap>) -> Self {
         self.vaapi_tonemap = vaapi_tonemap;
         self
     }
@@ -1526,11 +1527,12 @@ impl PlaybackSessionService for ServerPlaybackSessions {
                 let tonemap = match plan.video {
                     VideoPlan::Encode { tonemap: true, .. } => TonemapOptions {
                         gpu: self.gpu_tonemap,
-                        vaapi: self.vaapi_tonemap
-                            && probe
+                        vaapi: self.vaapi_tonemap.filter(|_| {
+                            probe
                                 .video
                                 .as_ref()
-                                .is_some_and(TonemapOptions::vaapi_takes),
+                                .is_some_and(TonemapOptions::vaapi_takes)
+                        }),
                         curve: match self.storage.tonemap_curve().await {
                             Ok(curve) => curve.unwrap_or(self.cfg.tonemap_curve),
                             Err(e) => {

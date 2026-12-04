@@ -20,7 +20,10 @@ use tokio::io::AsyncWriteExt;
 
 use crate::{
     encoder::{Encoder, HwBackend},
-    ffmpeg_argv::{GPU_TONEMAP_DEVICE_ARGS, VAAPI_TONEMAP, gpu_tonemap_filter},
+    ffmpeg_argv::{
+        GPU_TONEMAP_DEVICE_ARGS, VAAPI_TONEMAP, VaapiTonemap, gpu_tonemap_filter,
+        opencl_tonemap_filter,
+    },
     hwdecode::make_clip,
 };
 
@@ -38,9 +41,8 @@ pub struct HwDetect {
     pub vaapi_device: Option<PathBuf>,
     /// HDR can be tone-mapped on the GPU; see [`gpu_tonemap_works`].
     pub gpu_tonemap: bool,
-    /// HDR10 can be tone-mapped on VAAPI surfaces; see
-    /// [`vaapi_tonemap_works`].
-    pub vaapi_tonemap: bool,
+    /// What tone-maps HDR10 on VAAPI surfaces here; see [`vaapi_tonemap`].
+    pub vaapi_tonemap: Option<VaapiTonemap>,
     /// Hardware backends whose H.264 encoder produced a frame here.
     pub working: Vec<HwBackend>,
 }
@@ -89,8 +91,11 @@ pub async fn detect(ffmpeg: &Path) -> HwDetect {
             working.push(encoder.backend());
         }
     }
-    let vaapi_tonemap = working.contains(&HwBackend::Vaapi)
-        && vaapi_tonemap_works(ffmpeg, &encoders, vaapi_device.as_deref()).await;
+    let vaapi_tonemap = if working.contains(&HwBackend::Vaapi) {
+        vaapi_tonemap(ffmpeg, &encoders, vaapi_device.as_deref()).await
+    } else {
+        None
+    };
     HwDetect {
         hwaccels,
         encoders,
@@ -102,11 +107,17 @@ pub async fn detect(ffmpeg: &Path) -> HwDetect {
 }
 
 /// HDR10 test clips by encoder: the stream is tagged PQ in BT.2020 and
-/// carries mastering display metadata, as [`VAAPI_TONEMAP`] requires.
+/// carries mastering display metadata, as [`VAAPI_TONEMAP`] requires. The
+/// frames are tagged too ([`HDR10_FRAME_TAGS`]): told only by `-color_trc`
+/// and `-color_primaries`, the encoders here leave PQ and BT.2020 out of the
+/// stream, and `tonemap_opencl` refuses a frame whose transfer it doesn't
+/// know.
 const HDR10_CLIPS: [(&str, &[&str]); 2] = [
     (
         "libx265",
         &[
+            "-vf",
+            HDR10_FRAME_TAGS,
             "-color_primaries",
             "bt2020",
             "-color_trc",
@@ -121,6 +132,8 @@ const HDR10_CLIPS: [(&str, &[&str]); 2] = [
     (
         "libsvtav1",
         &[
+            "-vf",
+            HDR10_FRAME_TAGS,
             "-color_primaries",
             "bt2020",
             "-color_trc",
@@ -134,23 +147,48 @@ const HDR10_CLIPS: [(&str, &[&str]); 2] = [
     ),
 ];
 
-/// Whether VAAPI tone-maps here: [`VAAPI_TONEMAP`] on an HDR10 clip from
-/// [`HDR10_CLIPS`]. A synthetic frame won't do, as the filter refuses one
-/// without mastering display metadata. Drivers differ: Intel's tone-maps,
-/// and Mesa's don't. `false` when no encoder here makes the clip.
-pub async fn vaapi_tonemap_works(
+/// PQ in BT.2020 on each frame of an [`HDR10_CLIPS`] clip.
+const HDR10_FRAME_TAGS: &str =
+    "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc";
+
+/// What tone-maps HDR10 on VAAPI surfaces here, tried on an HDR10 clip from
+/// [`HDR10_CLIPS`]: OpenCL where it works, as the driver's tone-mapper
+/// crushes shadows (see [`VAAPI_TONEMAP`]), else the driver's. OpenCL takes
+/// an OpenCL runtime for the GPU that can share VAAPI surfaces, such as
+/// Intel's compute runtime. A synthetic frame won't do for the driver's,
+/// which refuses one without mastering display metadata. Drivers differ:
+/// Intel's tone-maps, and Mesa's don't. `None` when neither works, or no
+/// encoder here makes the clip.
+pub async fn vaapi_tonemap(
     ffmpeg: &Path,
     encoders: &[String],
     vaapi_device: Option<&Path>,
-) -> bool {
-    let Some(clip) = hdr10_clip(ffmpeg, encoders).await else {
-        return false;
-    };
-    let filter = format!("format=p010,hwupload,{VAAPI_TONEMAP},hwdownload,format=nv12");
+) -> Option<VaapiTonemap> {
+    let clip = hdr10_clip(ffmpeg, encoders).await?;
+    for (tonemapper, filter) in [
+        (
+            VaapiTonemap::OpenCl,
+            format!(
+                "scale_vaapi=format=p010,{}",
+                opencl_tonemap_filter(TonemapCurve::Hable)
+            ),
+        ),
+        (VaapiTonemap::Driver, VAAPI_TONEMAP.to_string()),
+    ] {
+        let filter = format!("format=p010,hwupload,{filter},hwdownload,format=nv12");
+        if tonemaps(ffmpeg, &clip, vaapi_device, &filter).await {
+            return Some(tonemapper);
+        }
+    }
+    None
+}
+
+/// Whether `filter` runs over `clip` on VAAPI.
+async fn tonemaps(ffmpeg: &Path, clip: &[u8], vaapi_device: Option<&Path>, filter: &str) -> bool {
     let child = tokio::process::Command::new(ffmpeg)
         .args(["-hide_banner", "-loglevel", "error", "-nostdin"])
         .args(Encoder::Vaapi264.extra_args(vaapi_device))
-        .args(["-f", "matroska", "-i", "pipe:0", "-vf", &filter])
+        .args(["-f", "matroska", "-i", "pipe:0", "-vf", filter])
         .args(["-f", "null", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -162,7 +200,7 @@ pub async fn vaapi_tonemap_works(
     };
     let run = async {
         if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(&clip).await;
+            let _ = stdin.write_all(clip).await;
         }
         child.wait().await
     };

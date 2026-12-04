@@ -476,23 +476,37 @@ pub struct TonemapOptions {
     /// Run on the GPU where the encoder allows it; see
     /// [`crate::hwdetect::gpu_tonemap_works`].
     pub gpu: bool,
-    /// A VAAPI encode tone-maps on its own surfaces, with [`VAAPI_TONEMAP`].
-    /// Set only where [`crate::hwdetect::vaapi_tonemap_works`] and
-    /// [`TonemapOptions::vaapi_takes`] the source; a source without mastering
-    /// display metadata fails the run, which
-    /// [`TranscodeRequest::fall_back_to_cpu`] then clears it for.
-    pub vaapi: bool,
-    /// The curve on the CPU and with libplacebo; VAAPI's tone-mapper has
-    /// its own.
+    /// A VAAPI encode tone-maps on its own surfaces, with this. Set only where
+    /// [`crate::hwdetect::vaapi_tonemap`] found one that works and
+    /// [`TonemapOptions::vaapi_takes`] the source. A run that fails with it
+    /// is run again on the CPU, as [`TranscodeRequest::fall_back_to_cpu`]
+    /// clears it.
+    pub vaapi: Option<VaapiTonemap>,
+    /// The curve on the CPU, with libplacebo and with OpenCL; the driver's
+    /// tone-mapper has its own.
     pub curve: TonemapCurve,
 }
 
+/// What tone-maps HDR on VAAPI surfaces, so the frames never leave the GPU.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VaapiTonemap {
+    /// [`opencl_tonemap_filter`], on the same surfaces mapped into OpenCL and
+    /// back. Preferred wherever it works: the driver's tone-mapper crushes
+    /// shadows, and this one doesn't.
+    OpenCl,
+    /// The driver's own tone-mapper, [`VAAPI_TONEMAP`], where OpenCL isn't
+    /// available (no OpenCL runtime installed, or a driver without VAAPI
+    /// sharing).
+    Driver,
+}
+
 impl TonemapOptions {
-    /// Whether [`VAAPI_TONEMAP`] takes `video`: PQ in BT.2020, which takes in
+    /// Whether a [`VaapiTonemap`] takes `video`: PQ in BT.2020, which takes in
     /// Dolby Vision with an HDR10 base layer. HLG and Dolby Vision profile 5
-    /// are neither, and tone-map on the CPU. The filter also wants mastering
-    /// display metadata, which isn't asked for here: Dolby Vision carries
-    /// its base layer's in the stream, where a probe doesn't see it.
+    /// are neither, and tone-map on the CPU. The driver's tone-mapper also
+    /// wants mastering display metadata, which isn't asked for here: Dolby
+    /// Vision carries its base layer's in the stream, where a probe doesn't
+    /// see it.
     pub fn vaapi_takes(video: &VideoStreamProbe) -> bool {
         matches!(
             VideoRange::of(video),
@@ -520,8 +534,37 @@ pub fn cpu_tonemap_filter(width: u32, height: u32, curve: TonemapCurve) -> Strin
 
 /// HDR10 to SDR on VAAPI surfaces, by the driver's tone-mapper: on an Arc
 /// A380, a 4K HDR10 AV1 source re-encodes at 6.8× real time this way, against
-/// 0.44× decoding and tone-mapping on the CPU.
+/// 0.44× decoding and tone-mapping on the CPU. Only a fallback for
+/// [`opencl_tonemap_filter`], as its fixed curve crushes shadows: on a dark
+/// scene of a 4K HDR10 AV1 episode, its frame averaged a luma of 12.8 against
+/// 24-32 from libplacebo, the CPU and OpenCL, and a face in shadow all but
+/// vanished. The curve can't be changed.
 pub const VAAPI_TONEMAP: &str = "tonemap_vaapi=format=nv12:t=bt709:m=bt709:p=bt709";
+
+/// HDR to SDR on VAAPI surfaces with ffmpeg's OpenCL tone-mapper, on
+/// P010 frames at the output size. The surfaces are mapped into OpenCL
+/// and back without a copy, so this keeps nearly all of [`VAAPI_TONEMAP`]'s
+/// speed (5.7× real time for that 4K HDR10 AV1 source on an Arc A380,
+/// against 7.4×) while tone-mapping with `curve` as the CPU does, shadows
+/// included. libplacebo, which would be better still, can't share VAAPI
+/// surfaces there, and copying frames through memory to it runs at 0.45×.
+///
+/// Unlike the libplacebo path this can't hold the peak still: the filter
+/// always measures it, averaged over the scene so far, from the frame
+/// before. A run's first frame is tone-mapped by the mastering display's
+/// peak alone, so it can differ from what follows for that one frame after
+/// each seek. Within a run the result is steady, and a dark scene isn't
+/// compressed for a peak it never reaches.
+///
+/// The `format=vaapi` after mapping back is what lets `hwdownload` follow,
+/// as a burned-in subtitle needs.
+pub fn opencl_tonemap_filter(curve: TonemapCurve) -> String {
+    format!(
+        "hwmap=derive_device=opencl,tonemap_opencl=format=nv12:t=bt709:m=bt709:p=bt709:\
+         tonemap={}:desat=0,hwmap=derive_device=vaapi:reverse=1,format=vaapi",
+        curve.cpu_name()
+    )
+}
 
 /// Arguments creating the device [`gpu_tonemap_filter`] runs on.
 pub const GPU_TONEMAP_DEVICE_ARGS: [&str; 4] =
@@ -573,9 +616,9 @@ impl TranscodeRequest {
     /// metadata. `false` when it did neither, so failing again on the CPU
     /// is all that's left.
     pub fn fall_back_to_cpu(&mut self) -> bool {
-        let leaned = self.hw_decode.is_some() || self.tonemap.vaapi;
+        let leaned = self.hw_decode.is_some() || self.tonemap.vaapi.is_some();
         self.hw_decode = None;
-        self.tonemap.vaapi = false;
+        self.tonemap.vaapi = None;
         leaned
     }
 
@@ -591,7 +634,7 @@ impl TranscodeRequest {
     pub(crate) fn on_vaapi_surfaces(&self) -> bool {
         self.encoder.backend() == HwBackend::Vaapi
             && match self.plan.video {
-                VideoPlan::Encode { tonemap, .. } => !tonemap || self.tonemap.vaapi,
+                VideoPlan::Encode { tonemap, .. } => !tonemap || self.tonemap.vaapi.is_some(),
                 _ => false,
             }
     }
@@ -623,12 +666,20 @@ impl TranscodeRequest {
 /// The picture on VAAPI surfaces at `height`: frames decoded on the GPU stay
 /// there, and frames decoded on the CPU are uploaded, at 10 bits where the
 /// source has them so the GPU does the conversion. Then it's scaled to 8 bits,
-/// or, with `tonemap`, scaled and tone-mapped.
-fn vaapi_picture_filter(height: u32, tonemap: bool) -> String {
-    if tonemap {
-        format!("format=p010|vaapi,hwupload,scale_vaapi=w=-2:h={height},{VAAPI_TONEMAP}")
-    } else {
-        format!("format=nv12|p010|vaapi,hwupload,scale_vaapi=w=-2:h={height}:format=nv12")
+/// or, with `tonemap`, scaled and tone-mapped by it (with `curve`, for OpenCL).
+fn vaapi_picture_filter(height: u32, tonemap: Option<VaapiTonemap>, curve: TonemapCurve) -> String {
+    let upload = "format=p010|vaapi,hwupload";
+    match tonemap {
+        Some(VaapiTonemap::OpenCl) => format!(
+            "{upload},scale_vaapi=w=-2:h={height}:format=p010,{}",
+            opencl_tonemap_filter(curve)
+        ),
+        Some(VaapiTonemap::Driver) => {
+            format!("{upload},scale_vaapi=w=-2:h={height},{VAAPI_TONEMAP}")
+        }
+        None => {
+            format!("format=nv12|p010|vaapi,hwupload,scale_vaapi=w=-2:h={height}:format=nv12")
+        }
     }
 }
 
@@ -676,7 +727,9 @@ fn video_filter(req: &TranscodeRequest, width: u32, height: u32, tonemap: bool) 
     let burns = req.subtitle_burn.is_some();
     let mut chain: Vec<String> = Vec::new();
     let output = if req.on_vaapi_surfaces() {
-        chain.push(vaapi_picture_filter(height, tonemap));
+        // On VAAPI surfaces, a tone-map has a `VaapiTonemap`.
+        let tonemapper = req.tonemap.vaapi.filter(|_| tonemap);
+        chain.push(vaapi_picture_filter(height, tonemapper, req.tonemap.curve));
         if !burns {
             return VideoFilter::Chain(chain.join(","));
         }
@@ -1084,7 +1137,7 @@ mod tests {
         let mut r = req(Encoder::Vaapi264);
         r.plan = encode_plan(true);
         r.hw_decode = vaapi();
-        r.tonemap.vaapi = true;
+        r.tonemap.vaapi = Some(VaapiTonemap::Driver);
         let argv = build_ffmpeg_argv(&r);
         assert!(
             before_input(&argv).contains(
@@ -1096,6 +1149,18 @@ mod tests {
         assert_eq!(
             vf(&argv),
             format!("format=p010|vaapi,hwupload,scale_vaapi=w=-2:h=1080,{VAAPI_TONEMAP}")
+        );
+        assert!(!argv.contains(&"-filter_threads".to_string()));
+        // OpenCL tone-maps the same surfaces, at 10 bits, with the curve asked for.
+        r.tonemap.vaapi = Some(VaapiTonemap::OpenCl);
+        r.tonemap.curve = TonemapCurve::Mobius;
+        let argv = build_ffmpeg_argv(&r);
+        assert!(before_input(&argv).contains("-hwaccel_output_format vaapi"));
+        assert_eq!(
+            vf(&argv),
+            "format=p010|vaapi,hwupload,scale_vaapi=w=-2:h=1080:format=p010,\
+             hwmap=derive_device=opencl,tonemap_opencl=format=nv12:t=bt709:m=bt709:p=bt709:\
+             tonemap=mobius:desat=0,hwmap=derive_device=vaapi:reverse=1,format=vaapi"
         );
         assert!(!argv.contains(&"-filter_threads".to_string()));
         // Decoded on the CPU, the same chain uploads the frames itself.
@@ -1165,7 +1230,7 @@ mod tests {
         let mut r = req(Encoder::Vaapi264);
         r.plan = encode_plan(true);
         r.hw_decode = vaapi();
-        r.tonemap.vaapi = true;
+        r.tonemap.vaapi = Some(VaapiTonemap::OpenCl);
         assert!(r.fall_back_to_cpu());
         let argv = build_ffmpeg_argv(&r);
         assert!(!argv.contains(&"-hwaccel".to_string()));
@@ -1238,6 +1303,12 @@ mod tests {
             "format=nv12|p010|vaapi,hwupload,scale_vaapi=w=-2:h=1080:format=nv12,\
              hwdownload,format=nv12,subtitles=filename='/subs/a.srt',format=nv12,hwupload"
         );
+        // Tone-mapped by OpenCL, it comes down from the surfaces mapped back.
+        r.plan = encode_plan(true);
+        r.tonemap.vaapi = Some(VaapiTonemap::OpenCl);
+        assert!(vf(&build_ffmpeg_argv(&r)).contains(
+            "hwmap=derive_device=vaapi:reverse=1,format=vaapi,hwdownload,format=nv12,subtitles="
+        ));
         let mut r = req(Encoder::Software264);
         r.subtitle_burn = Some(SubtitleBurnSource::Embedded(2));
         let argv = build_ffmpeg_argv(&r);

@@ -442,7 +442,7 @@ async fn run(
         detected_encoders = ?hw_detect.encoders,
         resolved = ?resolved_hwaccel,
         gpu_tonemap = hw_detect.gpu_tonemap,
-        vaapi_tonemap = hw_detect.vaapi_tonemap,
+        vaapi_tonemap = ?hw_detect.vaapi_tonemap,
         "transcoder hardware acceleration resolved"
     );
     let decoder = noflex_transcoder::hwdecode::probe(

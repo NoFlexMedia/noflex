@@ -226,7 +226,7 @@ fn worker(fixture: &Fixture, config: OptimizeConfig) -> OptimizeWorker {
         backend: HwBackend::Software,
         vaapi_device: None,
         gpu_tonemap: false,
-        vaapi_tonemap: false,
+        vaapi_tonemap: None,
         decoder: Default::default(),
         tonemap_curve: Default::default(),
         dir: fixture.dir.join("optimized"),

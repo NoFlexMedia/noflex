@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { CachePolicy, ChildPageStore, MediaFilesStore, StartPlaybackStore, StopPlaybackStore, WorkDetailStore } from "$houdini";
+import type { CachePolicies } from "houdini/runtime";
 import { clientCapabilities } from "$codecs";
 import { decodeChoice, encodeChoice, sessionQuality, type QualityChoice, type StreamQuality } from "$quality";
 import { connect } from "$lib/connect.svelte.js";
@@ -204,11 +205,11 @@ export const byIndex = (a: any, b: any) => (a.parentIndex ?? 0) - (b.parentIndex
  * Every direct child of `parentId`, in index order. Pages through the
  * cursor because the request-complexity budget caps a page at 60 cards.
  */
-export async function fetchChildren(libraryId: string, parentId: string): Promise<any[]> {
+export async function fetchChildren(libraryId: string, parentId: string, policy: CachePolicies = CachePolicy.CacheAndNetwork): Promise<any[]> {
   const items: any[] = [];
   let cursor: string | null = null;
   do {
-    const data: any = await request(new ChildPageStore(), { library: libraryId, parent: parentId, after: cursor }, { policy: CachePolicy.CacheAndNetwork });
+    const data: any = await request(new ChildPageStore(), { library: libraryId, parent: parentId, after: cursor }, { policy });
     items.push(...data.works.nodes);
     cursor = data.works.pageInfo.hasNextPage ? data.works.pageInfo.endCursor : null;
   } while (cursor);

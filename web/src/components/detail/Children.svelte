@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import Check from "phosphor-svelte/lib/Check";
+  import CheckCircle from "phosphor-svelte/lib/CheckCircle";
   import ListBullets from "phosphor-svelte/lib/ListBullets";
   import Play from "phosphor-svelte/lib/Play";
   import SquaresFour from "phosphor-svelte/lib/SquaresFour";
@@ -15,9 +16,10 @@
   /**
    * Browse a container work: series → seasons → episodes, artist → albums,
    * album → tracks. `seasonStats`: { [seasonId]: { total, watched } };
-   * `upNextId` marks the episode a Play would start.
+   * `upNextId` marks the episode a Play would start. `onmarkseason(season,
+   * played)` marks a whole season watched or not.
    */
-  let { work, art = null, seasonStats = {}, upNextId = null } = $props();
+  let { work, art = null, seasonStats = {}, upNextId = null, onmarkseason = null } = $props();
 
   // Episode layout is a per-browser preference; storage may be unavailable.
   const VIEW_KEY = "noflex.episodeView";
@@ -63,6 +65,13 @@
   let current = $derived(seasons.find((item) => item.id === season));
   const seasonName = (item) => (item.indexNumber === 0 ? "Specials" : item.indexNumber != null ? `Season ${item.indexNumber}` : item.title);
   let isTracks = $derived(work.kind === "ALBUM");
+  let currentStats = $derived(current ? seasonStats[current.id] : null);
+  let seasonWatched = $derived(!!currentStats?.total && currentStats.watched === currentStats.total);
+  let marking = $state(false);
+  async function markSeason() {
+    marking = true;
+    try { await onmarkseason(current, !seasonWatched); } finally { marking = false; }
+  }
 
   function progress(item) {
     const data = item.userData;
@@ -91,7 +100,17 @@
         </button>
       {/each}
     </div>
-    {#if current}<h3 class="season-title">{seasonName(current)}{#if seasonStats[current.id]}<small class="tabular">{seasonStats[current.id].watched} of {seasonStats[current.id].total} watched</small>{/if}</h3>{/if}
+  {/if}
+  {#if current}
+    <div class="season-head">
+      {#if seasons.length > 1}<h3 class="season-title">{seasonName(current)}{#if currentStats}<small class="tabular">{currentStats.watched} of {currentStats.total} watched</small>{/if}</h3>{/if}
+      {#if onmarkseason && currentStats?.total}
+        <button class="btn ghost sm mark-season" class:on={seasonWatched} disabled={marking} onclick={markSeason}>
+          {#if marking}<span class="spinner sm"></span>{:else if seasonWatched}<CheckCircle size={16} weight="fill" />{:else}<Check size={16} />{/if}
+          {seasonWatched ? "Mark season unwatched" : "Mark season watched"}
+        </button>
+      {/if}
+    </div>
   {/if}
 
   {#if listLoading && !rows.length}
@@ -176,7 +195,10 @@
   .season-bar { height: 3px; border-radius: 9px; background: var(--surface-3); overflow: hidden; margin-top: 3px; }
   .season-bar span { display: block; height: 100%; background: var(--accent); }
   .done { position: absolute; top: 7px; right: 7px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); }
-  .season-title { display: flex; align-items: baseline; gap: 12px; font-size: 1.04rem; margin: 10px 0 14px; }
+  .season-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 0 14px; }
+  .season-title { display: flex; align-items: baseline; gap: 12px; font-size: 1.04rem; margin: 0; }
+  .mark-season { margin-left: auto; }
+  .mark-season.on :global(svg) { color: var(--accent); }
   .season-title small { color: var(--text-3); font-size: 0.82rem; font-weight: 500; }
 
   /* Dense episode tiles. */

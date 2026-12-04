@@ -24,6 +24,7 @@
   import { goto } from "$app/navigation";
   import {
     cache,
+    CachePolicy,
     CollectionMenuStore,
     CreateCollectionStore,
     CreateExportJobStore,
@@ -213,15 +214,18 @@
   let seasonStats = $state({});
   let workId = $derived(work?.id);
   let workKind = $derived(work?.kind);
+  // Set when this title's episodes were marked in bulk, to read them again past the cache.
+  let bulkMarked = $state(null);
   $effect(() => {
-    upNext = null;
-    seasonStats = {};
+    const again = bulkMarked?.id === workId;
+    const policy = again ? CachePolicy.NetworkOnly : CachePolicy.CacheAndNetwork;
+    if (!again) { upNext = null; seasonStats = {}; }
     if (!workId || !["SERIES", "SEASON"].includes(workKind)) return;
     let stale = false;
     (async () => {
-      const top = await fetchChildren(libraryId, workId);
+      const top = await fetchChildren(libraryId, workId, policy);
       const groups = top.some((item) => item.kind === "SEASON")
-        ? await Promise.all(top.filter((item) => item.kind === "SEASON").map((season) => fetchChildren(libraryId, season.id)))
+        ? await Promise.all(top.filter((item) => item.kind === "SEASON").map((season) => fetchChildren(libraryId, season.id, policy)))
         : [top];
       const seasonIds = top.filter((item) => item.kind === "SEASON").map((item) => item.id);
       const stats = Object.fromEntries(seasonIds.map((id, index) => [id, { total: groups[index].length, watched: groups[index].filter((item) => item.userData?.played).length }]));
@@ -276,6 +280,15 @@
     writeUserData(work.id, { ...before, played });
     const result = await attempt(() => (played ? markPlayed : markUnplayed).mutate({ id: work.id }), played ? "Marked as watched" : "Marked as unwatched");
     writeUserData(work.id, result ? (played ? result.data.markPlayed : result.data.markUnplayed) : before);
+    if (result && isContainer) bulkMarked = { id: work.id };
+  }
+
+  /** A season's episodes all go with it, on the server. */
+  async function markSeason(season, played) {
+    const result = await attempt(() => (played ? markPlayed : markUnplayed).mutate({ id: season.id }), played ? "Season marked as watched" : "Season marked as unwatched");
+    if (!result) return;
+    writeUserData(season.id, played ? result.data.markPlayed : result.data.markUnplayed);
+    bulkMarked = { id: work.id };
   }
 
   async function addToPlaylist(playlist) {
@@ -470,7 +483,7 @@
     </div>
 
     {#if isContainer}
-      <Children {work} art={backdropWork} {seasonStats} upNextId={upNext && !upNext.rewatch ? upNext.work.id : null} />
+      <Children {work} art={backdropWork} {seasonStats} upNextId={upNext && !upNext.rewatch ? upNext.work.id : null} onmarkseason={markSeason} />
     {/if}
 
     <Credits {credits} />

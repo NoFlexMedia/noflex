@@ -347,9 +347,14 @@ class WorkDetailController {
 
   /// A show's seasons and what to start with: the episode in progress, then the
   /// first unwatched, else the very first, for a rewatch.
-  Future<void> _loadChildren(WorkSummary container) async {
+  /// A [refresh] keeps the season chosen and the episodes on screen meanwhile.
+  Future<void> _loadChildren(
+    WorkSummary container, {
+    bool refresh = false,
+  }) async {
     final playback = getIt<PlaybackService>();
-    loadingEpisodes.value = true;
+    final keepSeason = refresh ? selectedSeason.value?.id : null;
+    if (!refresh) loadingEpisodes.value = true;
     try {
       final top = await playback.fetchChildren(
         container.libraryId,
@@ -379,7 +384,10 @@ class WorkDetailController {
           .where((item) => !(item.userData?.played ?? false))
           .firstOrNull;
       final next = started ?? unwatched;
-      final focusIndex = next == null || seasonList.isEmpty
+      final kept = seasonList.indexWhere((item) => item.id == keepSeason);
+      final focusIndex = kept >= 0
+          ? kept
+          : next == null || seasonList.isEmpty
           ? 0
           : groups.indexWhere(
               (group) => group.any((item) => item.id == next.id),
@@ -465,23 +473,83 @@ class WorkDetailController {
   Future<void> togglePlayed() async {
     final current = work.value;
     if (current == null) return;
+    final played = !getIt<WatchStateService>().of(current).played;
+    await _markPlayed(
+      current,
+      played,
+      success: played ? 'Marked as watched' : 'Marked as unwatched',
+    );
+  }
+
+  /// The season's episodes on screen, all watched.
+  bool seasonWatched() {
     final watch = getIt<WatchStateService>();
-    final before = watch.of(current);
-    final played = !before.played;
-    watch.set(current.id, before.copyWith(played: played));
+    final list = episodes.value;
+    return list.isNotEmpty && list.every((item) => watch.of(item).played);
+  }
+
+  final markingSeason = signal(false);
+
+  Future<void> toggleSeasonPlayed() async {
+    final season = selectedSeason.value;
+    if (season == null || markingSeason.value) return;
+    final played = !seasonWatched();
+    markingSeason.value = true;
+    try {
+      await _markPlayed(
+        season,
+        played,
+        success: played
+            ? 'Season marked as watched'
+            : 'Season marked as unwatched',
+      );
+    } finally {
+      if (!_disposed) markingSeason.value = false;
+    }
+  }
+
+  /// Marks [target]; a series or season takes its episodes with it on the
+  /// server, so the ones on screen follow, and what plays next is worked out
+  /// again.
+  Future<void> _markPlayed(
+    WorkSummary target,
+    bool played, {
+    required String success,
+  }) async {
+    final watch = getIt<WatchStateService>();
+    final container = target.kind == 'SERIES' || target.kind == 'SEASON';
+    final shown =
+        container &&
+            (target.id == work.value?.id ||
+                target.id == selectedSeason.value?.id)
+        ? episodes.value
+        : const <WorkSummary>[];
+    final before = {
+      for (final item in [target, ...shown]) item.id: watch.of(item),
+    };
+    for (final item in [target, ...shown]) {
+      watch.set(item.id, before[item.id]!.copyWith(played: played));
+    }
     final ok = await getIt<ToastService>().attempt(
       () => played
           ? _graphql.run(
-              GMarkPlayedReq((b) => b.vars.id = current.id),
+              GMarkPlayedReq((b) => b.vars.id = target.id),
               server: server,
             )
           : _graphql.run(
-              GMarkUnplayedReq((b) => b.vars.id = current.id),
+              GMarkUnplayedReq((b) => b.vars.id = target.id),
               server: server,
             ),
-      success: played ? 'Marked as watched' : 'Marked as unwatched',
+      success: success,
     );
-    if (ok == null) watch.set(current.id, before);
+    if (ok == null) {
+      before.forEach(watch.set);
+      return;
+    }
+    final current = work.value;
+    if (container && current != null && !_disposed) {
+      await _loadChildren(current, refresh: true);
+    }
   }
 
   void dispose() {

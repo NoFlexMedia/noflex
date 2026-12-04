@@ -1027,12 +1027,42 @@ class _Children extends SignalWidget {
             NfSectionHead(selected.title),
             const SizedBox(height: 10),
           ],
+          if (selected != null &&
+              episodes.isNotEmpty &&
+              !controller.loadingEpisodes.value) ...[
+            Align(
+              alignment: Alignment.centerRight,
+              child: _MarkSeason(controller: controller),
+            ),
+            const SizedBox(height: 4),
+          ],
           if (controller.loadingEpisodes.value)
             const NfSkeletonRows(height: 84)
           else
             for (final episode in episodes) _EpisodeRow(work: episode),
         ],
       ),
+    );
+  }
+}
+
+class _MarkSeason extends SignalWidget {
+  const _MarkSeason({required this.controller});
+  final WorkDetailController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final watched = controller.seasonWatched();
+    return NfButton(
+      label: watched ? 'Mark season unwatched' : 'Mark season watched',
+      style: NfButtonStyle.ghost,
+      size: NfButtonSize.small,
+      busy: controller.markingSeason.value,
+      icon: Icon(
+        watched ? PhosphorIconsFill.checkCircle : PhosphorIconsRegular.check,
+        color: watched ? NfColors.accent : null,
+      ),
+      onPressed: controller.toggleSeasonPlayed,
     );
   }
 }

@@ -43,6 +43,7 @@ const FACT_ROW = 88;
 const FACT_WIDTH = (PAGE_WIDTH - 64) / 3;
 const FACE_TINTS = [0x5a688cff, 0x7a5a8cff, 0x5a8c7aff, 0x8c7a5aff, 0x8c5a68ff, 0x5a7a8cff];
 const CREW_ROLES = ["Director", "Writer", "Producer", "Composer"];
+const MARK_ROW = 64 + 24;
 
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part.charAt(0)).join("").toUpperCase();
 const tintOf = (name: string) => FACE_TINTS[name.split("").reduce((sum, char) => sum + char.charCodeAt(0), 0) % FACE_TINTS.length];
@@ -87,37 +88,49 @@ function CastCard(props: NodeProps & { name: string; detail?: string }) {
 }
 type SheetKind = "version" | "edition" | "audio" | "subtitle";
 
-function Children(props: { work: Work; onUpNext: (next: { work: Work; resume?: boolean; rewatch?: boolean } | null) => void }) {
+function Children(props: {
+  work: Work;
+  /** Counts marks that took a series' or season's episodes with them. */
+  marked: number;
+  onMark: (target: Work, played: boolean) => Promise<unknown>;
+  onUpNext: (next: { work: Work; resume?: boolean; rewatch?: boolean } | null) => void;
+}) {
   const navigate = useNavigate();
   const [top, setTop] = createSignal<Work[]>([]);
   const [seasonId, setSeasonId] = createSignal<string | null>(null);
   const [episodes, setEpisodes] = createSignal<Work[]>([]);
 
-  createEffect(on(() => props.work.id, () => {
+  // Rereads after a mark: the server marked each episode, which overrides set
+  // before it (a finished episode, say) would hide.
+  const reread = (list: Work[]) => { if (props.marked) for (const item of list) if (item.userData) setUserData(item.id, item.userData); };
+
+  createEffect(on(() => [props.work.id, props.marked] as const, ([, marked]) => {
     let stale = false;
     onCleanup(() => { stale = true; });
     (async () => {
       const children = await fetchChildren(props.work.libraryId, props.work.id);
       if (stale) return;
+      reread(children);
       setTop(children);
       const seasons = children.filter((child) => child.kind === "SEASON");
-      setSeasonId(seasons[0]?.id ?? null);
+      if (!marked || !seasons.some((season) => season.id === seasonId())) setSeasonId(seasons[0]?.id ?? null);
       if (props.work.kind !== "SERIES" && props.work.kind !== "SEASON") return;
       // The episode to start from: in progress first, then the first unwatched, else the very first.
       const groups = seasons.length ? await Promise.all(seasons.map((season) => fetchChildren(props.work.libraryId, season.id))) : [children];
       if (stale) return;
       const all = groups.reduce((sum, group) => sum.concat(group), [] as Work[]);
+      reread(all);
       const started = all.find((item) => !item.userData?.played && (item.userData?.positionMs ?? 0) > 0);
       const next = started ?? all.find((item) => !item.userData?.played);
       props.onUpNext(next ? { work: next, resume: !!started } : all[0] ? { work: all[0], rewatch: true } : null);
     })().catch(() => {});
   }));
 
-  createEffect(on(seasonId, (id) => {
+  createEffect(on(() => [seasonId(), props.marked] as const, ([id]) => {
     if (!id) { setEpisodes([]); return; }
     let stale = false;
     onCleanup(() => { stale = true; });
-    fetchChildren(props.work.libraryId, id).then((list) => { if (!stale) setEpisodes(list); }).catch(() => {});
+    fetchChildren(props.work.libraryId, id).then((list) => { if (!stale) { reread(list); setEpisodes(list); } }).catch(() => {});
   }));
 
   const seasons = () => top().filter((child) => child.kind === "SEASON");
@@ -128,11 +141,32 @@ function Children(props: { work: Work; onUpNext: (next: { work: Work; resume?: b
     if (season.id === seasonId()) navigate(`/works/${season.id}`);
     else setSeasonId(season.id);
   };
+  const season = () => seasons().find((item) => item.id === seasonId());
+  // Judged by the episodes on screen.
+  const seasonWatched = () => episodes().length > 0 && episodes().every((item) => userDataOf(item)?.played);
+  const [marking, setMarking] = createSignal(false);
+  const markSeason = () => {
+    const chosen = season();
+    if (!chosen || marking() || !episodes().length) return true;
+    setMarking(true);
+    void props.onMark(chosen, !seasonWatched()).finally(() => setMarking(false));
+    return true;
+  };
 
   return (
     <>
       <Show when={seasons().length}>
         <Rail title="Seasons" items={seasons()} height={railHeight()} onChosen={pickSeason} />
+      </Show>
+      <Show when={season() && episodes().length}>
+        <view width={PAGE_WIDTH} height={MARK_ROW} forwardFocus={0}>
+          <Button
+            icon={seasonWatched() ? "check-circle" : "check"}
+            busy={marking()}
+            label={`Mark ${season()!.title} as ${seasonWatched() ? "unwatched" : "watched"}`}
+            onEnter={markSeason}
+          />
+        </view>
       </Show>
       <Show when={episodes().length}>
         <Rail title={seasons().find((season) => season.id === seasonId())?.title ?? "Episodes"} items={episodes()} wide height={railHeight(true)} />
@@ -246,13 +280,16 @@ export default function Title() {
     });
     return true;
   };
+  // Marking a series or season marks its episodes on the server, so `Children` rereads them.
+  const [bulkMarked, setBulkMarked] = createSignal(0);
+  const markWatched = (target: Work, played: boolean) => attempt(async () => {
+    const data = played ? (await request(MARK_PLAYED, { id: target.id })).markPlayed : (await request(MARK_UNPLAYED, { id: target.id })).markUnplayed;
+    setUserData(target.id, data);
+    if (target.kind === "SERIES" || target.kind === "SEASON") setBulkMarked((count) => count + 1);
+  });
   const toggleWatched = () => {
     const current = work();
-    if (!current) return true;
-    void attempt(async () => {
-      if (known()?.played) setUserData(current.id, (await request(MARK_UNPLAYED, { id: current.id })).markUnplayed);
-      else setUserData(current.id, (await request(MARK_PLAYED, { id: current.id })).markPlayed);
-    });
+    if (current) void markWatched(current, !known()?.played);
     return true;
   };
 
@@ -387,7 +424,7 @@ export default function Title() {
                 </Show>
                 <text x={INFO_X} y={704} fontSize={22} color={color.text2}>{tip()}</text>
               </view>
-              <Children work={current} onUpNext={setUpNext} />
+              <Children work={current} marked={bulkMarked()} onMark={markWatched} onUpNext={setUpNext} />
               <Show when={stops().length}>
                 <view width={PAGE_WIDTH} height={SECTION_HEAD + CHAPTER_HEIGHT + 40} forwardFocus={1}>
                   <text height={56} lineHeight={56} fontSize={type.lead} fontWeight={weight.semibold}>Chapters</text>

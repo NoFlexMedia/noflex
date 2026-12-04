@@ -557,55 +557,57 @@ impl PlaybackQuery {
         let service = ctx
             .data::<Arc<dyn PlaybackSessionService>>()
             .map_err(|_| async_graphql::Error::new("playback sessions unavailable"))?;
-        let records = service
-            .active_streams()
+        read_active_streams(storage.as_ref(), service.as_ref())
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
-        let mut users = HashMap::new();
-        let mut works = HashMap::new();
-        let mut out = Vec::with_capacity(records.len());
-        for record in records {
-            if let Entry::Vacant(slot) = users.entry(record.user_id) {
-                slot.insert(
-                    storage
-                        .get_user(record.user_id)
-                        .await
-                        .map_err(|e| async_graphql::Error::new(e.to_string()))?,
-                );
-            }
-            let Some(user) = users.get(&record.user_id).cloned().flatten() else {
-                continue;
-            };
-            let work = match record.work_id {
-                Some(id) => {
-                    if let Entry::Vacant(slot) = works.entry(id) {
-                        slot.insert(
-                            storage
-                                .get_work(id)
-                                .await
-                                .map_err(|e| async_graphql::Error::new(e.to_string()))?,
-                        );
-                    }
-                    works.get(&id).cloned().flatten()
-                }
-                None => None,
-            };
-            out.push(ActiveStream {
-                id: ID(record.id),
-                user,
-                work,
-                media_file_id: ID(record.media_file_id.to_string()),
-                channel_id: record.channel_id.map(|c| ID(c.to_string())),
-                device: record.device,
-                started_at: record.started_at,
-                last_active_at: record.last_active_at,
-                position_ms: record.position_ms,
-                decision: record.decision,
-                transcode: record.transcode,
-            });
-        }
-        Ok(out)
+            .map_err(|e| async_graphql::Error::new(e.to_string()))
     }
+}
+
+/// Every playback in progress with its user and work resolved, oldest
+/// first, for `activeStreams` and its feed. Streams whose user no longer
+/// exists are left out.
+///
+/// # Errors
+/// Whatever the service or a storage read fails with.
+pub(crate) async fn read_active_streams(
+    storage: &dyn Storage,
+    service: &dyn PlaybackSessionService,
+) -> anyhow::Result<Vec<ActiveStream>> {
+    let records = service.active_streams().await?;
+    let mut users = HashMap::new();
+    let mut works = HashMap::new();
+    let mut out = Vec::with_capacity(records.len());
+    for record in records {
+        if let Entry::Vacant(slot) = users.entry(record.user_id) {
+            slot.insert(storage.get_user(record.user_id).await?);
+        }
+        let Some(user) = users.get(&record.user_id).cloned().flatten() else {
+            continue;
+        };
+        let work = match record.work_id {
+            Some(id) => {
+                if let Entry::Vacant(slot) = works.entry(id) {
+                    slot.insert(storage.get_work(id).await?);
+                }
+                works.get(&id).cloned().flatten()
+            }
+            None => None,
+        };
+        out.push(ActiveStream {
+            id: ID(record.id),
+            user,
+            work,
+            media_file_id: ID(record.media_file_id.to_string()),
+            channel_id: record.channel_id.map(|c| ID(c.to_string())),
+            device: record.device,
+            started_at: record.started_at,
+            last_active_at: record.last_active_at,
+            position_ms: record.position_ms,
+            decision: record.decision,
+            transcode: record.transcode,
+        });
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

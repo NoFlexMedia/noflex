@@ -114,7 +114,7 @@ pub struct ActiveStreamRecord {
 }
 
 /// An active playback, for the admin dashboard.
-#[derive(SimpleObject, Debug, Clone)]
+#[derive(SimpleObject, Debug, Clone, PartialEq)]
 pub struct ActiveStream {
     /// Job id for transcodes; a generated id for direct sessions.
     pub id: ID,

@@ -35,4 +35,4 @@ uuid = { workspace = true }
 noflex-storage-turso = { workspace = true }
 axum = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }

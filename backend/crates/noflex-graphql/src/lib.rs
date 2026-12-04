@@ -46,6 +46,7 @@ mod embedding;
 mod erasure;
 mod external_auth;
 mod filesystem;
+mod live;
 mod live_tv;
 mod paging;
 mod playback;
@@ -826,7 +827,8 @@ pub fn build_schema(ctx: SchemaContext) -> NoflexSchema {
         .data(ctx.watch_room_bus.unwrap_or_default())
         .data(ctx.connect_hub.unwrap_or_default())
         .data(ctx.cast_sdk.unwrap_or_default())
-        .data(Arc::new(noflex_auth::LoginThrottle::default()));
+        .data(Arc::new(noflex_auth::LoginThrottle::default()))
+        .data(Arc::new(live::LiveFeeds::default()));
     let erasure = ctx.erasure.unwrap_or_default();
     builder = builder
         .data(erasure.clone())
@@ -1655,6 +1657,42 @@ impl Subscription {
         std::pin::Pin<Box<dyn futures::Stream<Item = Arc<admin_status::SystemStatus>> + Send>>,
     > {
         admin_status::system_status_stream(ctx)
+    }
+
+    /// What the server is busy with now, and again whenever that changes.
+    /// Administrator only.
+    async fn server_activity(
+        &self,
+        ctx: &Context<'_>,
+    ) -> async_graphql::Result<live::Live<live::ServerActivity>> {
+        live::server_activity_feed(ctx)
+    }
+
+    /// Every playback in progress now, and again whenever one starts, stops
+    /// or moves on. Administrator only.
+    async fn active_streams(
+        &self,
+        ctx: &Context<'_>,
+    ) -> async_graphql::Result<live::Live<Vec<playback_session::ActiveStream>>> {
+        live::active_streams_feed(ctx)
+    }
+
+    /// Indexing health of every library now, and again whenever it changes.
+    /// Administrator only.
+    async fn scanner_status(
+        &self,
+        ctx: &Context<'_>,
+    ) -> async_graphql::Result<live::Live<Vec<admin_status::LibraryIndexStatus>>> {
+        live::scanner_status_feed(ctx)
+    }
+
+    /// Vector-index coverage now, and again whenever it changes.
+    /// Administrator only.
+    async fn search_index_status(
+        &self,
+        ctx: &Context<'_>,
+    ) -> async_graphql::Result<live::Live<admin_status::SearchIndexStatus>> {
+        live::search_index_feed(ctx)
     }
 }
 

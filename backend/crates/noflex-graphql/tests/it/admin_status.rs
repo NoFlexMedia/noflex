@@ -114,6 +114,9 @@ impl AdminStatusService for StubService {
             ..Default::default()
         }
     }
+    fn active_scan(&self, _library: noflex_core::LibraryId) -> Option<IndexScanRun> {
+        None
+    }
     async fn search_index_status(&self) -> Result<SearchIndexStatus, AdminStatusError> {
         Ok(SearchIndexStatus::default())
     }
@@ -183,6 +186,15 @@ const ADMIN_QUERIES: &[&str] = &[
     "{ searchIndexStatus { pendingWorks } }",
     "{ recentLogs { edges { cursor } } }",
     "{ pluginEvents { edges { cursor } } }",
+    "{ serverActivity { databaseHealthy } }",
+];
+
+const ADMIN_SUBSCRIPTIONS: &[&str] = &[
+    "subscription { systemStatusUpdates { sampledAt } }",
+    "subscription { serverActivity { databaseHealthy } }",
+    "subscription { activeStreams { id } }",
+    "subscription { scannerStatus { failureCount } }",
+    "subscription { searchIndexStatus { pendingWorks } }",
 ];
 
 #[tokio::test]
@@ -199,15 +211,39 @@ async fn non_admins_and_anonymous_callers_are_rejected() {
         assert!(!resp.errors.is_empty(), "{query} must require auth");
     }
 
-    let mut stream = schema.execute_stream(as_user(
-        "subscription { systemStatusUpdates { sampledAt } }",
-        false,
+    for subscription in ADMIN_SUBSCRIPTIONS {
+        let mut stream = schema.execute_stream(as_user(subscription, false));
+        let first = stream.next().await.expect("one frame");
+        assert_eq!(
+            first.errors.first().map(|e| e.message.as_str()),
+            Some("administrator required"),
+            "{subscription} must be admin-only"
+        );
+    }
+}
+
+#[tokio::test]
+async fn admins_get_the_current_state_on_subscribing() {
+    let (schema, _tx) = schema().await;
+    let mut libraries = schema.execute_stream(as_user(
+        "subscription { scannerStatus { library { name } watcher { state } } }",
+        true,
     ));
-    let first = stream.next().await.expect("one frame");
-    assert_eq!(
-        first.errors.first().map(|e| e.message.as_str()),
-        Some("administrator required")
-    );
+    let first = libraries.next().await.expect("one frame");
+    assert!(first.errors.is_empty(), "{:?}", first.errors);
+    let data = first.data.into_json().expect("json");
+    assert_eq!(data["scannerStatus"][0]["library"]["name"], "Films");
+    assert_eq!(data["scannerStatus"][0]["watcher"]["state"], "ACTIVE");
+
+    let mut activity = schema.execute_stream(as_user(
+        "subscription { serverActivity { scans { libraryName } streams { id } optimizing { running } } }",
+        true,
+    ));
+    let first = activity.next().await.expect("one frame");
+    assert!(first.errors.is_empty(), "{:?}", first.errors);
+    let data = first.data.into_json().expect("json");
+    assert_eq!(data["serverActivity"]["scans"], serde_json::json!([]));
+    assert_eq!(data["serverActivity"]["optimizing"]["running"], 0);
 }
 
 #[tokio::test]

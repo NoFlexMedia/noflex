@@ -20,13 +20,14 @@ use std::{
 
 use async_graphql::ID;
 pub use logs::{LogBuffer, LogCaptureLayer};
+use noflex_core::LibraryId;
 use noflex_graphql::{
     AdminStatusError, AdminStatusService,
     admin_status::{
-        CodecMediaKind, CodecSupport, ConfigEntry, DatabaseStatus, LadderRung, LibraryActivity,
-        LibraryRootStatus, LogFilter, LogPage, LogSummary, PluginEventPage, PluginHealthSummary,
-        SearchIndexStatus, ServerRuntime, StatusSample, StorageLocation, StorageLocationKind,
-        SystemStatus, TranscoderInfo, embedder_plugin_ids,
+        CodecMediaKind, CodecSupport, ConfigEntry, DatabaseStatus, IndexScanRun, LadderRung,
+        LibraryActivity, LibraryRootStatus, LogFilter, LogPage, LogSummary, PluginEventPage,
+        PluginHealthSummary, SearchIndexStatus, ServerRuntime, StatusSample, StorageLocation,
+        StorageLocationKind, SystemStatus, TranscoderInfo, embedder_plugin_ids,
     },
 };
 use noflex_plugin_host::PluginRegistry;
@@ -501,6 +502,10 @@ impl AdminStatusService for SystemStatusService {
             recent_failures,
             failure_count,
         }
+    }
+
+    fn active_scan(&self, library: LibraryId) -> Option<IndexScanRun> {
+        self.deps.recorder.library(library).0
     }
 
     async fn search_index_status(&self) -> Result<SearchIndexStatus, AdminStatusError> {

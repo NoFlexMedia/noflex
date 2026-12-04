@@ -59,6 +59,10 @@ pub trait AdminStatusService: Send + Sync {
     /// and per-file failures still in the retention window.
     async fn library_activity(&self, library: &Library) -> LibraryActivity;
 
+    /// The scan run observed in flight for `library`, if any: the cheap
+    /// part of [`Self::library_activity`], which also checks every root.
+    fn active_scan(&self, library: noflex_core::LibraryId) -> Option<IndexScanRun>;
+
     /// Vector-index coverage for the active embedder.
     async fn search_index_status(&self) -> Result<SearchIndexStatus, AdminStatusError>;
 
@@ -432,7 +436,7 @@ pub struct ScanFailure {
     pub error: Option<String>,
 }
 
-#[derive(SimpleObject, Debug, Clone)]
+#[derive(SimpleObject, Debug, Clone, PartialEq)]
 pub struct LibraryIndexStatus {
     pub library: Library,
     /// Manual (`scanLibrary`) scan status from the scan registry.
@@ -446,7 +450,7 @@ pub struct LibraryIndexStatus {
     pub failure_count: u32,
 }
 
-#[derive(SimpleObject, Debug, Clone, Default)]
+#[derive(SimpleObject, Debug, Clone, Default, PartialEq)]
 pub struct SearchIndexStatus {
     /// Plugins exporting the embedder hook; the first is active.
     pub embedder_plugins: Vec<String>,
@@ -617,6 +621,16 @@ impl AdminStatusQuery {
         Ok(service(ctx)?.transcoder_info().await)
     }
 
+    /// What the server is busy with, for the status indicator; the
+    /// `serverActivity` subscription pushes it as it changes. Administrator
+    /// only.
+    async fn server_activity(
+        &self,
+        ctx: &Context<'_>,
+    ) -> async_graphql::Result<crate::live::ServerActivity> {
+        crate::live::server_activity(ctx).await
+    }
+
     /// Indexing health of every library. Administrator only.
     async fn scanner_status(
         &self,
@@ -628,15 +642,13 @@ impl AdminStatusQuery {
             .data::<Arc<dyn Storage>>()
             .map_err(|_| async_graphql::Error::new("storage not configured"))?;
         let registry = ctx.data::<Arc<noflex_scanner::ScanRegistry>>().ok();
-        let libraries = storage
-            .list_libraries()
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
-        let mut out = Vec::with_capacity(libraries.len());
-        for library in libraries {
-            out.push(index_status(service.as_ref(), registry, library).await);
-        }
-        Ok(out)
+        read_scanner_status(
+            service.as_ref(),
+            storage.as_ref(),
+            registry.map(Arc::as_ref),
+        )
+        .await
+        .map_err(|e| async_graphql::Error::new(e.to_string()))
     }
 
     /// Vector-index coverage for the active embedder. Administrator only.
@@ -712,26 +724,60 @@ impl AdminStatusQuery {
     }
 }
 
-async fn index_status(
+/// Indexing health of every library, for `scannerStatus` and its feed.
+///
+/// # Errors
+/// Listing the libraries failed.
+pub(crate) async fn read_scanner_status(
     service: &dyn AdminStatusService,
-    registry: Option<&Arc<noflex_scanner::ScanRegistry>>,
-    library: Library,
-) -> LibraryIndexStatus {
-    let scan = match registry {
-        Some(registry) => crate::scan_status_to_wire(registry.status(library.id).await),
+    storage: &dyn Storage,
+    registry: Option<&noflex_scanner::ScanRegistry>,
+) -> Result<Vec<LibraryIndexStatus>, AdminStatusError> {
+    let libraries = storage.list_libraries().await?;
+    let mut out = Vec::with_capacity(libraries.len());
+    for library in libraries {
+        out.push(index_status(service, registry, library).await);
+    }
+    Ok(out)
+}
+
+/// The registry's scan status for `library`, idle without a registry.
+pub(crate) async fn registry_scan(
+    registry: Option<&noflex_scanner::ScanRegistry>,
+    library: noflex_core::LibraryId,
+) -> LibraryScanStatus {
+    match registry {
+        Some(registry) => crate::scan_status_to_wire(registry.status(library).await),
         None => LibraryScanStatus::default(),
-    };
-    let activity = service.library_activity(&library).await;
-    // A failed scan emits no completion event, so the observed run
-    // would otherwise stay "active" forever; the registry's failure
-    // record is what closes it.
+    }
+}
+
+/// The observed run still in flight, given the registry's `scan`.
+///
+/// A failed scan emits no completion event, so the observed run would
+/// otherwise stay "active" forever; the registry's failure record is what
+/// closes it.
+pub(crate) fn running_scan(
+    scan: &LibraryScanStatus,
+    active: Option<IndexScanRun>,
+) -> Option<IndexScanRun> {
     let failed_at = (scan.state == ScanState::Failed)
         .then_some(scan.finished_at.as_deref())
         .flatten()
         .and_then(|t| OffsetDateTime::parse(t, &Rfc3339).ok());
-    let active_scan = activity.active_scan.filter(|run| {
+    active.filter(|run| {
         !matches!((failed_at, run.started_at), (Some(failed), Some(started)) if failed >= started)
-    });
+    })
+}
+
+async fn index_status(
+    service: &dyn AdminStatusService,
+    registry: Option<&noflex_scanner::ScanRegistry>,
+    library: Library,
+) -> LibraryIndexStatus {
+    let scan = registry_scan(registry, library.id).await;
+    let activity = service.library_activity(&library).await;
+    let active_scan = running_scan(&scan, activity.active_scan);
     LibraryIndexStatus {
         library,
         scan,

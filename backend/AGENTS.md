@@ -91,6 +91,7 @@ Don't break these without an architecture discussion in the PR description.
 
 - Domain logic lives behind services and traits, never in HTTP handlers.
 - A mutation that removes something returns what it removed, never a `Boolean`, so clients can drop it from their caches by id. Make it nullable where removing nothing isn't an error.
+- **State that changes on its own is pushed, never polled.** `serverActivity`, `activeStreams`, `scannerStatus` and `searchIndexStatus` are subscriptions with their query's name and type, each a `Feed` (`noflex-graphql/src/live.rs`): one task reads while anyone subscribes, faster while there's work under way, sooner after a `DomainEvent` that changes it, and pushes only a value that differs (`PartialEq`), so subscribers cost a socket each, not a read. New ones follow the pattern; their query stays as clients' fallback.
 - Schema changes regenerate `noflex-graphql/tests/snapshots/schema.graphql` (`NOFLEX_UPDATE_SNAPSHOTS=1 cargo test -p noflex-graphql --test it schema_snapshot`); the drift test fails otherwise, and the web and Flutter clients validate against it.
 
 ### Server folders

@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 /// A logical work — the abstract thing a user thinks of as "the movie" or
 /// "the episode," regardless of how many files it's stored as.
-#[derive(Debug, Clone, Serialize, Deserialize, SimpleObject)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, SimpleObject)]
 #[graphql(complex)]
 pub struct Work {
     pub id: WorkId,
@@ -514,7 +514,7 @@ impl MediaFile {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, SimpleObject)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, SimpleObject)]
 #[graphql(complex)]
 pub struct User {
     pub id: UserId,
@@ -1369,7 +1369,7 @@ pub struct MediaRemoval {
     pub removed_works: Vec<WorkId>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, SimpleObject)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, SimpleObject)]
 pub struct Library {
     pub id: LibraryId,
     pub name: String,
@@ -2146,7 +2146,7 @@ pub struct HistoryPage {
 /// Canonical representation of a library scan's status. Rendered
 /// as a flat GQL object with the closed [`ScanState`] enum, RFC 3339
 /// timestamp strings, and an optional [`ScanSummary`].
-#[derive(Debug, Clone, Default, Serialize, Deserialize, SimpleObject)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, SimpleObject)]
 #[graphql(name = "LibraryScanStatus")]
 pub struct LibraryScanStatus {
     pub state: ScanState,

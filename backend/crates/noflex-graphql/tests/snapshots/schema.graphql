@@ -2511,6 +2511,19 @@ enum OptimizedVersionStatus {
 }
 
 """
+Optimized versions being made.
+"""
+type OptimizingActivity {
+	running: Int!
+	queued: Int!
+	"""
+	Mean progress of the running ones, 0 to 1, in whole percent so a
+	change shows only once it's visible.
+	"""
+	progress: Float!
+}
+
+"""
 Information about pagination in a connection
 """
 type PageInfo {
@@ -3311,6 +3324,12 @@ type Query {
 	"""
 	transcoderInfo: TranscoderInfo!
 	"""
+	What the server is busy with, for the status indicator; the
+	`serverActivity` subscription pushes it as it changes. Administrator
+	only.
+	"""
+	serverActivity: ServerActivity!
+	"""
 	Indexing health of every library. Administrator only.
 	"""
 	scannerStatus: [LibraryIndexStatus!]!
@@ -3820,6 +3839,19 @@ type RememberedProfile {
 }
 
 """
+A library scan in flight.
+"""
+type ScanActivity {
+	libraryId: ID!
+	libraryName: String!
+	"""
+	The run observed so far; null while the scan is still looking for
+	changes.
+	"""
+	run: IndexScanRun
+}
+
+"""
 A media file the scanner failed on.
 """
 type ScanFailure {
@@ -4025,6 +4057,27 @@ enum SegmentSource {
 	The picture: credits rolling over black.
 	"""
 	VIDEO
+}
+
+"""
+What the server is busy with, for the status indicator in every
+administrator's navigation.
+"""
+type ServerActivity {
+	databaseHealthy: Boolean!
+	"""
+	Plugins paused by their circuit breaker after repeated failures.
+	"""
+	pluginsPaused: Int!
+	"""
+	Libraries being scanned, in library order.
+	"""
+	scans: [ScanActivity!]!
+	"""
+	Playbacks in progress, oldest first.
+	"""
+	streams: [StreamActivity!]!
+	optimizing: OptimizingActivity!
 }
 
 type ServerInfo {
@@ -4354,6 +4407,26 @@ type StorageSettings {
 }
 
 """
+A playback in progress.
+"""
+type StreamActivity {
+	id: ID!
+	"""
+	The viewer's name.
+	"""
+	viewer: String!
+	"""
+	The work's title; null for live TV.
+	"""
+	title: String
+	"""
+	Whether ffmpeg is producing it now, rather than serving the file or
+	output already finished.
+	"""
+	transcoding: Boolean!
+}
+
+"""
 One step of the transcode ladder a session offers.
 """
 type StreamQuality {
@@ -4426,6 +4499,26 @@ type Subscription {
 	on subscribe, then one per sampler tick. Administrator only.
 	"""
 	systemStatusUpdates: SystemStatus!
+	"""
+	What the server is busy with now, and again whenever that changes.
+	Administrator only.
+	"""
+	serverActivity: ServerActivity!
+	"""
+	Every playback in progress now, and again whenever one starts, stops
+	or moves on. Administrator only.
+	"""
+	activeStreams: [ActiveStream!]!
+	"""
+	Indexing health of every library now, and again whenever it changes.
+	Administrator only.
+	"""
+	scannerStatus: [LibraryIndexStatus!]!
+	"""
+	Vector-index coverage now, and again whenever it changes.
+	Administrator only.
+	"""
+	searchIndexStatus: SearchIndexStatus!
 }
 
 """

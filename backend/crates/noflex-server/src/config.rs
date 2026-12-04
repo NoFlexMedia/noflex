@@ -373,7 +373,8 @@ impl Config {
         Self::load_from(&default_user_config_path())
     }
 
-    #[allow(dead_code)]
+    /// The user-tier config file: the one [`CONFIG_FILE_ENV`] names, or the
+    /// one under `$XDG_CONFIG_HOME`.
     pub fn user_config_path() -> PathBuf {
         default_user_config_path()
     }

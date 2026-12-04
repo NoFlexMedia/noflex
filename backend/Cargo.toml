@@ -64,6 +64,7 @@ bytes = { version = "1", features = ["serde"] }
 time = { version = "0.3", features = ["serde", "formatting", "parsing", "macros"] }
 uuid = { version = "1", features = ["v7", "serde"] }
 toml = "0.8"
+toml_edit = "0.22"
 
 # Errors / logging
 thiserror = "2"

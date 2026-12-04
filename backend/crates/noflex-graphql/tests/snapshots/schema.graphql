@@ -360,6 +360,29 @@ type ConfigEntry {
 }
 
 """
+Where a location's value comes from, highest precedence first.
+"""
+enum ConfigSource {
+	"""
+	A `NOFLEX_*` variable in the server's environment, which outranks
+	every file.
+	"""
+	ENVIRONMENT
+	"""
+	The config file the server writes (`StorageSettings.configFile`).
+	"""
+	CONFIG_FILE
+	"""
+	The system-wide config file (`/etc/noflex/config.toml`).
+	"""
+	SYSTEM_FILE
+	"""
+	Nothing sets it.
+	"""
+	DEFAULT
+}
+
+"""
 A device of the caller's and whether it can be controlled right now.
 """
 type ConnectDevice {
@@ -2299,6 +2322,21 @@ type Mutation {
 	found. Admin only.
 	"""
 	detectEditionSegments(editionId: ID!): Edition!
+	"""
+	Moves a storage location at the next start; a null `path` goes back to
+	the default. The data folder must be empty or not exist yet, and is
+	filled from the current one then. Administrator only. Fails with
+	`LOCATION_LOCKED` where the environment or a read-only file sets it,
+	`LOCATION_INVALID` for a folder the server can't use, and
+	`CONFIG_UNWRITABLE`.
+	"""
+	setStorageFolder(key: StorageFolderKey!, path: String): StorageSettings!
+	"""
+	Restarts the server in process, which applies changed storage
+	locations. It stops answering for a moment, longer while the data
+	folder moves: ask `serverInfo` until it answers. Administrator only.
+	"""
+	restartServer: Boolean!
 }
 
 type NetworkInterface {
@@ -3603,6 +3641,16 @@ type Query {
 	`UNREADABLE` or `RELATIVE_PATH`.
 	"""
 	directoryListing(path: String, showHidden: Boolean! = false): DirectoryListing!
+	"""
+	Folders worth opening a folder picker at: where the existing
+	libraries' folders sit, then the usual mount points that exist.
+	Administrators only.
+	"""
+	folderPlaces: [DirectoryEntry!]!
+	"""
+	Where the server keeps its data and caches. Administrator only.
+	"""
+	storageSettings: StorageSettings!
 }
 
 """
@@ -4194,6 +4242,54 @@ type StatusSample {
 }
 
 """
+One location: what's in use and what the next start will use.
+"""
+type StorageFolder {
+	key: StorageFolderKey!
+	"""
+	In use now.
+	"""
+	path: String!
+	"""
+	What the next start uses; differs from `path` until a restart.
+	"""
+	pending: String!
+	"""
+	What it is with nothing set.
+	"""
+	defaultPath: String!
+	source: ConfigSource!
+	"""
+	Whether `setStorageFolder` can change it.
+	"""
+	editable: Boolean!
+	"""
+	Why it can't be changed here, and where it can.
+	"""
+	lockedReason: String
+}
+
+"""
+A folder the server keeps something in.
+"""
+enum StorageFolderKey {
+	"""
+	The database, signing key, recordings, and by default optimized
+	versions. Moved with everything in it when the server restarts.
+	"""
+	DATA
+	"""
+	Artwork, search embeddings, subtitles and, by default, transcodes.
+	Nothing is moved: it fills again as it's needed.
+	"""
+	CACHE
+	"""
+	Transcoded segments being played. A fast disk with room helps.
+	"""
+	TRANSCODE
+}
+
+"""
 A directory NoFlex depends on and the filesystem holding it.
 """
 type StorageLocation {
@@ -4229,6 +4325,32 @@ enum StorageLocationKind {
 	EMBED_CACHE
 	RECORDINGS
 	LIBRARY_ROOT
+}
+
+"""
+The server's storage locations and how they can be changed.
+"""
+type StorageSettings {
+	"""
+	The file changes are written to.
+	"""
+	configFile: String!
+	"""
+	Whether the server can write `configFile`. Not on NixOS, where it's
+	part of the system configuration.
+	"""
+	configWritable: Boolean!
+	locations: [StorageFolder!]!
+	"""
+	Whether a location changes at the next start. `restartServer` applies
+	it now.
+	"""
+	restartRequired: Boolean!
+	"""
+	Why the last start couldn't move the data folder, which then stayed
+	where it was.
+	"""
+	lastError: String
 }
 
 """

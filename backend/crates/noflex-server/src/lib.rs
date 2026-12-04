@@ -37,6 +37,7 @@ pub mod plugin_links;
 pub mod restricted_routes;
 pub mod scan_scheduler;
 pub mod segments;
+pub mod storage_locations;
 pub mod stream;
 pub mod subprocess;
 pub mod system_status;

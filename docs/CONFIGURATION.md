@@ -90,6 +90,10 @@ Whether the web client may load Google's Cast sender script, which it needs to s
 The directory the SQLite database (`noflex.db`) lives in. The plugin
 secrets store and the scan event log also live here.
 
+An administrator can move this, `cache_dir` and `cache.transcode_dir` from
+Administration → Server → Storage, or from the first-run flow's advanced step.
+See [Moving folders from the admin UI](#moving-folders-from-the-admin-ui).
+
 ### `cache_dir`
 - **Type:** path
 - **Default:** XDG cache dir (`~/.cache/noflex` on Linux)
@@ -439,3 +443,31 @@ before triggering a rescan. Lower = snappier, higher = fewer rescans.
 
 How many `walk_videos` passes run in parallel during a full library
 scan. Set to `1` on slow disks.
+
+## Moving folders from the admin UI
+
+Administration → Server → Storage shows where the data, cache and transcode
+folders are, and where each value comes from: the environment, the config
+file, the system config file, or the default.
+
+- **What it can change.** A change is written to the user-tier config file
+  (the one `NOFLEX_CONFIG_FILE` names, if set), keeping its comments. A
+  folder set by a `NOFLEX_*` variable is locked, since the environment would
+  override the file; so is every folder when the server can't write that file.
+  The NixOS module sets `NOFLEX_DATA_DIR` and `NOFLEX_CACHE_DIR` and keeps the
+  file read-only, so on NixOS these are changed in `services.noflex` instead.
+  The page says which case applies.
+- **When it applies.** At the next start. The page offers **Restart now**,
+  which restarts the server in its own process and reads the config files
+  again.
+- **The data folder moves whole.** The new folder must be empty or not yet
+  exist. Saving leaves a `.noflex-move-from` marker in it, and every start
+  checks for one before opening the database, so the move happens however
+  the server is restarted. Everything is renamed when both folders are on one
+  filesystem. Otherwise it's copied first and the originals removed only after
+  the whole copy succeeds, and the server can't be reached until then. If the
+  move fails, the server keeps using the old folder, reports why on the page,
+  and tries again at the next start.
+- **Caches don't move.** A new cache or transcode folder starts empty and
+  fills again as needed.
+

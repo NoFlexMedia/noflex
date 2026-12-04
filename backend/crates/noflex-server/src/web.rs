@@ -141,6 +141,7 @@ fn is_client_route(path: &str) -> bool {
             | "/account"
             | "/admin"
             | "/invite"
+            | "/welcome"
     ) || has_single_parameter(path, "/browse/")
         || path
             .strip_suffix("/all")

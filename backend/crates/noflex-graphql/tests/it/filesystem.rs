@@ -121,3 +121,61 @@ async fn only_administrators_browse_the_server() {
     let response = listing(&schema, &member, r#"path: "/""#).await;
     assert_eq!(response.errors[0].message, "administrator required");
 }
+
+#[tokio::test]
+async fn places_start_where_the_libraries_are() {
+    let schema = schema().await;
+    let admin = user("admin", true);
+    let as_admin = |query: String| {
+        Request::new(query)
+            .data(Principal {
+                user_id: admin.id,
+                is_admin: true,
+                session_id: None,
+            })
+            .data(RequestUser {
+                user_id: admin.id,
+                is_admin: true,
+            })
+    };
+    let root = tempfile::tempdir().unwrap();
+    let media = root.path().join("media");
+    for dir in ["films", "shows"] {
+        std::fs::create_dir_all(media.join(dir)).unwrap();
+    }
+    let folders = [
+        media.join("films"),
+        media.join("shows"),
+        root.path().join("gone/music"),
+    ]
+    .map(|path| format!("{:?}", path.display().to_string()))
+    .join(", ");
+    let create = format!(
+        r#"mutation {{ createLibrary(name: "All", kind: MIXED, paths: [{folders}]) {{ id }} }}"#
+    );
+    let response = schema.execute(as_admin(create)).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+
+    let response = schema
+        .execute(as_admin("{ folderPlaces { name path } }".into()))
+        .await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let data = response.data.into_json().unwrap();
+    let first = &data["folderPlaces"][0];
+    assert_eq!(first["name"], "media");
+    assert_eq!(first["path"], media.display().to_string());
+    let paths: Vec<&str> = data["folderPlaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|place| place["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        paths
+            .iter()
+            .filter(|path| **path == media.display().to_string())
+            .count(),
+        1
+    );
+    assert!(!paths.iter().any(|path| path.ends_with("gone")));
+}

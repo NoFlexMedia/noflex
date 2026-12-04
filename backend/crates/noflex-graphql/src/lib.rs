@@ -62,6 +62,7 @@ mod sessions;
 pub mod smart;
 mod smart_marks;
 mod stats;
+pub mod storage_locations;
 pub mod subscriptions;
 mod subtitles;
 mod users;
@@ -122,6 +123,7 @@ pub struct Query(
     stats::StatsQuery,
     subtitles::SubtitlesQuery,
     filesystem::FilesystemQuery,
+    storage_locations::StorageLocationsQuery,
 );
 
 #[derive(MergedObject, Default)]
@@ -150,6 +152,7 @@ pub struct Mutation(
     live_tv::LiveTvMutation,
     subtitles::SubtitlesMutation,
     segments::SegmentsMutation,
+    storage_locations::StorageLocationsMutation,
 );
 
 pub struct Subscription;
@@ -797,6 +800,10 @@ pub struct SchemaContext {
     /// administrator's erases the server. Defaults to a fresh one when absent,
     /// which nothing hears.
     pub erasure: Option<Arc<Erasure>>,
+    /// Where the server keeps its data, and restarting it to move them.
+    /// Absent → `storageSettings` errors with "storage locations not
+    /// configured".
+    pub storage_locations: Option<Arc<dyn storage_locations::StorageFolderService>>,
 }
 
 impl SchemaContext {
@@ -887,6 +894,9 @@ pub fn build_schema(ctx: SchemaContext) -> NoflexSchema {
     }
     if let Some(admin_status) = ctx.admin_status {
         builder = builder.data(admin_status);
+    }
+    if let Some(storage_locations) = ctx.storage_locations {
+        builder = builder.data(storage_locations);
     }
     if let Some(metadata_service) = ctx.metadata_service {
         builder = builder.data(metadata_service.indexing().clone());

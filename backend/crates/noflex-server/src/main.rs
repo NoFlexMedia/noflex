@@ -37,6 +37,7 @@ use noflex_server::{
     download::DownloadWorker,
     download_serve::serve_download_job,
     file_serve::RootCapability,
+    storage_locations::{ServerStorageLocations, relocate_data},
     stream,
 };
 use noflex_storage::Storage;
@@ -82,6 +83,9 @@ enum Exit {
     Stopped,
     /// An erasure was recorded, which the next start carries out.
     Restart,
+    /// An administrator asked, to apply changed settings: the config files
+    /// are read again.
+    Reload,
 }
 
 #[cfg(windows)]
@@ -99,9 +103,9 @@ fn main() -> anyhow::Result<()> {
 }
 
 /// Runs the server until it's asked to stop, starting it again in process
-/// after an erasure.
+/// after an erasure or when an administrator asks.
 fn serve() -> anyhow::Result<()> {
-    let cfg = Config::load().context("load config")?;
+    let mut cfg = Config::load().context("load config")?;
     let log_buffer = init_tracing(&cfg.log);
     // A panic's report goes to stderr, which a service or `log.file` loses.
     let report = std::panic::take_hook();
@@ -109,19 +113,36 @@ fn serve() -> anyhow::Result<()> {
         tracing::error!(%panic, "panicked");
         report(panic);
     }));
+    let mut relocation_error = relocate_data(&mut cfg);
     loop {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .thread_stack_size(WORKER_STACK_BYTES)
             .build()
             .context("start runtime")?;
-        let result = runtime.block_on(run(&cfg, log_buffer.clone()));
+        let reload = Arc::new(tokio::sync::Notify::new());
+        let result = runtime.block_on(run(
+            &cfg,
+            log_buffer.clone(),
+            reload,
+            relocation_error.take(),
+        ));
         // Drops every task, and with them the ffmpeg each one is watching, and
         // every hold on the database before it's opened again.
         runtime.shutdown_timeout(SHUTDOWN_GRACE);
         match result? {
             Exit::Stopped => return Ok(()),
             Exit::Restart => info!("restarting to erase the server"),
+            Exit::Reload => {
+                info!("restarting to apply changed settings");
+                match Config::load() {
+                    Ok(next) => cfg = next,
+                    Err(error) => {
+                        tracing::error!(%error, "config unreadable; keeping the last one")
+                    }
+                }
+                relocation_error = relocate_data(&mut cfg);
+            }
         }
     }
 }
@@ -157,6 +178,8 @@ async fn shutdown_signal() {
 async fn run(
     cfg: &Config,
     log_buffer: Arc<noflex_server::system_status::LogBuffer>,
+    reload: Arc<tokio::sync::Notify>,
+    relocation_error: Option<String>,
 ) -> anyhow::Result<Exit> {
     std::fs::create_dir_all(&cfg.data_dir)
         .with_context(|| format!("create data dir {}", cfg.data_dir.display()))?;
@@ -566,6 +589,11 @@ async fn run(
         smart_transcode_wake: Some(smart_transcode_wake.clone()),
         segment_detection: Some(noflex_graphql::SegmentDetection(segment_wake)),
         erasure: Some(erasure.clone()),
+        storage_locations: Some(Arc::new(ServerStorageLocations::new(
+            cfg.clone(),
+            reload.clone(),
+            relocation_error,
+        ))),
     });
     let download_output_dir = cfg.download_dir();
     std::fs::create_dir_all(&download_output_dir)
@@ -707,10 +735,15 @@ async fn run(
         erasure.restart_requested().await;
         tokio::time::sleep(RESTART_GRACE).await;
     };
+    let reload = async {
+        reload.notified().await;
+        tokio::time::sleep(RESTART_GRACE).await;
+    };
     tokio::select! {
         result = async { serve.await } => result.context("serve")?,
         () = shutdown_signal() => info!("shutting down"),
         () = restart => return Ok(Exit::Restart),
+        () = reload => return Ok(Exit::Reload),
     }
     Ok(Exit::Stopped)
 }

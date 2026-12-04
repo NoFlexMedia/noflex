@@ -7,11 +7,17 @@
 use std::{
     io,
     path::{Component, Path, PathBuf},
+    sync::Arc,
 };
 
 use async_graphql::{Context, ErrorExtensions as _, Object, SimpleObject};
+use noflex_storage::Storage;
 
 use crate::access::require_admin;
+
+/// Where media usually lives on a server: the container's media volume and
+/// the usual mount points. Only the ones that exist are offered.
+const USUAL_PLACES: &[&str] = &["/media", "/mnt", "/srv", "/Volumes"];
 
 /// The most subfolders one listing returns; past it, `truncated` is set.
 const MAX_ENTRIES: usize = 5000;
@@ -86,6 +92,55 @@ impl FilesystemQuery {
                 }
             })
     }
+
+    /// Folders worth opening a folder picker at: where the existing
+    /// libraries' folders sit, then the usual mount points that exist.
+    /// Administrators only.
+    async fn folder_places(&self, ctx: &Context<'_>) -> async_graphql::Result<Vec<DirectoryEntry>> {
+        require_admin(ctx)?;
+        let storage = ctx
+            .data::<Arc<dyn Storage>>()
+            .map_err(|_| async_graphql::Error::new("storage not configured"))?;
+        let libraries = storage.list_libraries().await.map_err(|e| {
+            tracing::warn!(error = %e, "folder places: libraries unreadable");
+            async_graphql::Error::new("couldn't read the libraries")
+        })?;
+        let mut candidates: Vec<PathBuf> = libraries
+            .iter()
+            .flat_map(|library| &library.paths)
+            .filter_map(|path| Path::new(path).parent().map(Path::to_path_buf))
+            .collect();
+        candidates.extend(USUAL_PLACES.iter().map(PathBuf::from));
+        tokio::task::spawn_blocking(move || places(candidates))
+            .await
+            .map_err(|e| {
+                tracing::warn!(error = %e, "folder places: task failed");
+                async_graphql::Error::new("couldn't list places")
+            })
+    }
+}
+
+/// The candidates that are folders, other than a root, once each.
+fn places(candidates: Vec<PathBuf>) -> Vec<DirectoryEntry> {
+    let mut places: Vec<DirectoryEntry> = Vec::new();
+    for candidate in candidates {
+        if candidate.parent().is_none() || !candidate.is_dir() {
+            continue;
+        }
+        let path = candidate.to_string_lossy().into_owned();
+        if places.iter().any(|place| place.path == path) {
+            continue;
+        }
+        let name = candidate
+            .file_name()
+            .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned());
+        places.push(DirectoryEntry {
+            hidden: name.starts_with('.'),
+            name,
+            path,
+        });
+    }
+    places
 }
 
 fn refusal(code: &'static str, message: &str) -> async_graphql::Error {

@@ -93,6 +93,13 @@ Don't break these without an architecture discussion in the PR description.
 - A mutation that removes something returns what it removed, never a `Boolean`, so clients can drop it from their caches by id. Make it nullable where removing nothing isn't an error.
 - Schema changes regenerate `noflex-graphql/tests/snapshots/schema.graphql` (`NOFLEX_UPDATE_SNAPSHOTS=1 cargo test -p noflex-graphql --test it schema_snapshot`); the drift test fails otherwise, and the web and Flutter clients validate against it.
 
+### Server folders
+
+- **Clients pick paths on the server with `directoryListing`, opening where `folderPlaces` suggests** (`noflex-graphql/src/filesystem.rs`): the existing libraries' parent folders, then `/media`, `/mnt`, `/srv` and `/Volumes` where they exist. Paths are normalized lexically, so symlinks keep the names they were browsed by; the top level on Windows is its drives (`path` is empty).
+- **Storage folders are edited in the user-tier config file** (`noflex-server/src/storage_locations.rs`, with `toml_edit` so comments survive). A key the environment sets, or any key when that file can't be written (NixOS), is locked with a reason saying where to change it. Never write the system-tier file.
+- **A new data folder is filled at start, never by the mutation.** `setStorageFolder(DATA)` leaves `.noflex-move-from` naming the old folder, and `relocate_data` runs before every `run`, however the process was restarted, so a server can't come up on an empty folder while its data sits in the old one. It renames entries when it can, rolls back and copies everything before removing anything when it can't, and on failure runs from the old folder and reports `StorageSettings.lastError`.
+- **`restartServer` is `Exit::Reload`**: the serve loop reads the config files again and starts `run` in process. Logging isn't set up again, so `log.*` still needs a real restart.
+
 ### Search
 
 - Modes are lexical, vector, and hybrid (default). Hybrid fuses both with reciprocal rank fusion.

@@ -131,9 +131,9 @@ async fn run(command: &str) -> String {
                 work: work.to_string(),
                 played_at: number(played),
                 play_count: None,
-                rating: number(rating).zip(number(rated)).map(|(value, rated_at)| {
-                    host_user_state::UserRating { value, rated_at }
-                }),
+                rating: number(rating)
+                    .zip(number(rated))
+                    .map(|(value, rated_at)| host_user_state::UserRating { value, rated_at }),
                 favorite: false,
             };
             match host_user_state::import_user_state(user.to_string(), vec![item]).await {
@@ -147,9 +147,7 @@ async fn run(command: &str) -> String {
                     .entries
                     .iter()
                     .map(|entry| {
-                        let played = entry
-                            .played_at
-                            .map_or("-".to_string(), |at| at.to_string());
+                        let played = entry.played_at.map_or("-".to_string(), |at| at.to_string());
                         let rating = entry
                             .rating
                             .as_ref()

@@ -1,7 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import ArrowsClockwise from "phosphor-svelte/lib/ArrowsClockwise";
+  import Copy from "phosphor-svelte/lib/Copy";
   import FastForward from "phosphor-svelte/lib/FastForward";
+  import FileVideo from "phosphor-svelte/lib/FileVideo";
+  import FolderSimple from "phosphor-svelte/lib/FolderSimple";
   import ImageIcon from "phosphor-svelte/lib/ImageIcon";
   import Lock from "phosphor-svelte/lib/Lock";
   import LockOpen from "phosphor-svelte/lib/LockOpen";
@@ -18,6 +21,7 @@
   import ProviderLogo from "$components/ProviderLogo.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
   import Select from "$components/ui/Select.svelte";
+  import Tip from "$components/ui/Tip.svelte";
   import ArtworkPicker, { PICKABLE } from "./ArtworkPicker.svelte";
 
   /** Edits land in the cache by themselves; `onremoved` follows an edition or file removal. */
@@ -28,6 +32,9 @@
       searchMetadata(query: $query, kind: $kind, year: $year) { externalId { kind value } title year confidence provider }
       providerAttributions { provider name logoUrl }
     }
+  `);
+  const workFolder = graphql(`
+    query WorkFolder($id: ID!) @cache(policy: NetworkOnly) { workFolder(id: $id) }
   `);
   const identifyWork = graphql(`
     mutation IdentifyWork($id: ID!, $provider: String!, $kind: ExternalIdKind!, $value: String!) {
@@ -74,9 +81,37 @@
   `);
 
   const FIELDS = [["title", "Title"], ["sortTitle", "Sort title"], ["originalTitle", "Original title"], ["year", "Year"], ["releaseDate", "Release date"], ["communityRating", "Rating"], ["tagline", "Tagline"]];
-  const LOCKS = ["TITLE", "SORT_TITLE", "ORIGINAL_TITLE", "YEAR", "RELEASE_DATE", "OVERVIEW", "TAGLINE", "COMMUNITY_RATING", "GENRES", "STUDIOS", "PEOPLE", "PARENTAL_RATING"];
+  // The lock for each field, which sits beside it; the rest have no field here.
+  const lockOf = (key) => key.replace(/[A-Z]/g, (c) => `_${c}`).toUpperCase();
+  const LOCKS = ["GENRES", "STUDIOS", "PEOPLE", "PARENTAL_RATING"];
   // Picking artwork locks its kind; these unlock it for refreshes again.
   let locks = $derived([...LOCKS, ...(PICKABLE[work.kind] ?? ["PRIMARY"]).map((kind) => `${kind}_IMAGE`)]);
+
+  // What the title was found as: the chosen file, or for a series or season the folder its files share.
+  // A lock or an edit hands over a new `work`; only another title asks again.
+  let workId = $derived(work.id);
+  let folder = $state(null);
+  $effect(() => {
+    folder = null;
+    if (!open || media) return;
+    const id = workId;
+    request(workFolder, { id }).then((result) => { if (workId === id) folder = result?.workFolder ?? null; }, () => {});
+  });
+  let onDisk = $derived.by(() => {
+    const path = media?.path ?? folder;
+    if (!path) return null;
+    const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+    return { path, file: !!media, name: path.slice(cut + 1) || path, parent: cut > 0 ? path.slice(0, cut) : path.slice(0, cut + 1) };
+  });
+
+  async function copyPath() {
+    try {
+      await navigator.clipboard.writeText(onDisk.path);
+      toast("Path copied", "success");
+    } catch {
+      toast("Couldn’t reach the clipboard — select the path and copy it instead", "error");
+    }
+  }
 
   const KINDS = [{ value: "RECAP", label: "Recap" }, { value: "INTRO", label: "Intro" }, { value: "CREDITS", label: "Credits" }, { value: "PREVIEW", label: "Preview" }];
   const SOURCES = { MANUAL: "set by hand", CHAPTER: "chapter title", AUDIO: "shared audio", VIDEO: "picture" };
@@ -187,6 +222,16 @@
 <Dialog bind:open title="Manage “{work.title}”" description="Metadata, matching and files. Changes apply for everyone on this server." variant="sheet" width={560}>
   <section>
     <h3><MagnifyingGlass size={16} />Identify</h3>
+    {#if onDisk}
+      <div class="on-disk" aria-label={onDisk.file ? "File" : "Folder"}>
+        {#if onDisk.file}<FileVideo size={18} />{:else}<FolderSimple size={18} />{/if}
+        <span class="where">
+          <strong>{onDisk.name}</strong>
+          {#if onDisk.parent}<small dir="rtl" title={onDisk.path}><bdi>{onDisk.parent}</bdi></small>{/if}
+        </span>
+        <Tip text="Copy path">{#snippet children(tip)}<button {...tip} type="button" class="icon-btn sm" aria-label="Copy path" onclick={copyPath}><Copy size={16} /></button>{/snippet}</Tip>
+      </div>
+    {/if}
     <form class="identify" onsubmit={search}>
       <label class="field">Title<input bind:value={query} placeholder={work.title} /></label>
       <label class="field">Year<input bind:value={year} type="number" placeholder={work.year ?? "Any"} /></label>
@@ -219,12 +264,22 @@
 
   <section>
     <h3><PencilSimple size={16} />Edit details</h3>
-    {#key work}
+    <p class="hint">Saving locks what you changed, so refreshes leave it alone.</p>
+    <!-- Keyed on the title alone, so toggling a lock mid-edit keeps what's typed. -->
+    {#key work.id}
       <form class="fields" onsubmit={save}>
         {#each FIELDS as [key, label]}
-          <label class="field">{label}{#if work.lockedFields.includes(key.replace(/[A-Z]/g, (c) => `_${c}`).toUpperCase())}<small><Lock size={11} /> locked</small>{/if}<input name={key} value={work[key] ?? ""} inputmode={key === "year" || key === "communityRating" ? "decimal" : undefined} /></label>
+          <div class="field">
+            <span class="label">
+              <label for="edit-{key}">{label}</label>{@render lockToggle(lockOf(key), label)}
+            </span>
+            <input id="edit-{key}" name={key} value={work[key] ?? ""} inputmode={key === "year" || key === "communityRating" ? "decimal" : undefined} />
+          </div>
         {/each}
-        <label class="field full">Overview<textarea name="overview" rows="5">{work.overview ?? ""}</textarea></label>
+        <div class="field full">
+          <span class="label"><label for="edit-overview">Overview</label>{@render lockToggle("OVERVIEW", "Overview")}</span>
+          <textarea id="edit-overview" name="overview" rows="5" value={work.overview ?? ""}></textarea>
+        </div>
         <div class="form-actions full"><button class="btn primary sm" disabled={busy === "save"}>{#if busy === "save"}<span class="spinner sm"></span>{/if}Save changes</button></div>
       </form>
     {/key}
@@ -257,8 +312,8 @@
   {/if}
 
   <section>
-    <h3><Lock size={16} />Field locks</h3>
-    <p class="hint">Locked fields are never overwritten by provider refreshes.</p>
+    <h3><Lock size={16} />More locks</h3>
+    <p class="hint">For what has no field above. Locked fields are never overwritten by provider refreshes.</p>
     <div class="locks">
       {#each locks as field}
         <button class:on={work.lockedFields.includes(field)} aria-pressed={work.lockedFields.includes(field)} onclick={() => toggleLock(field)}>
@@ -278,6 +333,17 @@
   </section>
 </Dialog>
 
+{#snippet lockToggle(field, label)}
+  {@const locked = work.lockedFields.includes(field)}
+  <Tip text={locked ? "Refreshes leave this alone. Unlock to let them update it." : "Lock to keep refreshes from changing this"}>
+    {#snippet children(tip)}
+      <button {...tip} type="button" class="lock" class:on={locked} aria-pressed={locked} aria-label="Lock {label.toLowerCase()}" onclick={() => toggleLock(field)}>
+        {#if locked}<Lock size={13} weight="fill" />Locked{:else}<LockOpen size={14} />{/if}
+      </button>
+    {/snippet}
+  </Tip>
+{/snippet}
+
 <style>
   section { display: grid; gap: 14px; padding: 22px 0; border-top: 1px solid var(--line); }
   section:first-child { border-top: 0; padding-top: 4px; }
@@ -293,7 +359,18 @@
   .pct { padding: 2px 8px; border-radius: 99px; font-weight: 650; background: color-mix(in srgb, var(--accent) calc(var(--p) * 30%), transparent); color: var(--text); }
   .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .fields .full { grid-column: 1 / -1; }
-  .field small { display: inline-flex; align-items: center; gap: 4px; color: var(--warning); margin-left: 8px; }
+  .field .label { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; }
+  .lock { display: inline-flex; align-items: center; gap: 5px; height: 24px; min-width: 28px; justify-content: center; padding: 0 7px; margin: -4px 0; border-radius: 99px; font-size: 0.74rem; font-weight: 600; color: var(--text-3); opacity: 0.6; transition: opacity var(--t), color var(--t), background var(--t); }
+  .field:hover .lock, .field:focus-within .lock, .lock:focus-visible { opacity: 1; }
+  .lock:hover { color: var(--text); background: var(--surface-2); }
+  .lock:active { transform: scale(0.94); }
+  .lock.on { opacity: 1; color: var(--accent); background: var(--accent-soft); }
+  @media (hover: none) { .lock { opacity: 1; } }
+  .on-disk { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 8px 10px 13px; border-radius: 12px; background: var(--surface); color: var(--text-3); }
+  .where { display: grid; gap: 2px; min-width: 0; }
+  .where strong { color: var(--text); font-size: 0.9rem; font-weight: 600; overflow-wrap: anywhere; user-select: text; }
+  /* Right to left so a long folder loses its start, keeping the folders nearest the file. */
+  .where small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; font-size: 0.8rem; user-select: text; }
   .hint { color: var(--text-3); font-size: 0.86rem; margin-top: -6px; }
   .locks { display: flex; flex-wrap: wrap; gap: 6px; }
   .locks button { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border-radius: 99px; border: 1px solid var(--line-strong); font-size: 0.8rem; font-weight: 550; color: var(--text-2); transition: all var(--t); }

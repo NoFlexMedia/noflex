@@ -268,7 +268,7 @@ const SERVER_ACTIVITY_FIELDS = `
 fragment ServerActivityFields on ServerActivity {
   databaseHealthy
   pluginsPaused
-  scans { libraryId }
+  scans { libraryId run { added } }
   streams { id transcoding }
   optimizing { running }
 }`;

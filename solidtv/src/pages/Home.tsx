@@ -3,11 +3,12 @@
 import { useNavigate } from "@solidjs/router";
 import { Column, Row } from "@solidtv/solid/primitives";
 import { createEffect, createMemo, createSignal, onCleanup, Show, For } from "solid-js";
-import { HOME } from "$lib/graphql/documents.js";
+import { HOME, SERVER_ACTIVITY_UPDATES } from "$lib/graphql/documents.js";
 import { createQuery } from "$lib/graphql.js";
 import { pickImage } from "$lib/images.js";
 import { player, playWork } from "$lib/playback.js";
 import { runtime, titleCase } from "$lib/format.js";
+import { canSubscribe, subscribe } from "$lib/live.js";
 import { app, refreshLibraries } from "$lib/session.js";
 import { serverOrigin } from "$lib/tokens.js";
 import type { Work } from "$lib/types.js";
@@ -28,6 +29,8 @@ const STACK_TOP = 120;
 const STACK_BOTTOM = 572;
 // Libraries are added and scanned in a browser; an empty Home follows along.
 const EMPTY_POLL_MS = 10_000;
+/** The least time between two reads of an empty Home as a scan fills it. */
+const FILL_MS = 4000;
 
 interface HomeData {
   contentCategories: { category: string; workCount: number }[];
@@ -122,8 +125,27 @@ export default function Home(props: { isAlive?: () => boolean }) {
   });
   const empty = () => !!data() && !data()!.recentlyAdded.nodes.length && !data()!.continueWatching.nodes.length;
   const checkAgain = () => { void refreshLibraries(); void home.refetch(); };
+  // An administrator's empty Home fills as a first scan goes. The server pushes
+  // each change in what its scans have added, so it's read again only then, a
+  // few seconds apart at most; without the socket (tvOS, a reconnect) it's polled.
+  const waiting = () => empty() && !!app.viewer?.isAdmin && props.isAlive?.() !== false;
+  const [scansLive, setScansLive] = createSignal(false);
   createEffect(() => {
-    if (!empty() || !app.viewer?.isAdmin || props.isAlive?.() === false) return;
+    if (!waiting() || !canSubscribe()) return;
+    let found = "";
+    let filled = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = subscribe(SERVER_ACTIVITY_UPDATES, {}, (data: { serverActivity: { scans: { libraryId: string; run: { added: number } | null }[] } }) => {
+      const now = data.serverActivity.scans.map((scan) => `${scan.libraryId}:${scan.run?.added ?? 0}`).join();
+      if (now === found) return;
+      found = now;
+      clearTimeout(timer);
+      timer = setTimeout(() => { filled = Date.now(); checkAgain(); }, Math.max(0, filled + FILL_MS - Date.now()));
+    }, setScansLive);
+    onCleanup(() => { stop(); clearTimeout(timer); setScansLive(false); });
+  });
+  createEffect(() => {
+    if (!waiting() || scansLive()) return;
     onCleanup(poll(checkAgain, EMPTY_POLL_MS));
   });
   const Welcome = () => (

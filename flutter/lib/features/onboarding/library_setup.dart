@@ -6,13 +6,11 @@
 
 import 'dart:async';
 
-import 'package:ferry/ferry.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/create_library.req.gql.dart';
-import '../../graphql/queries/__generated__/library_scan_status.req.gql.dart';
 import '../../graphql/queries/__generated__/trigger_library_scan.req.gql.dart';
 import '../../graphql/queries/__generated__/update_library_config.req.gql.dart';
 import '../../graphql/queries/fragments/__generated__/scan_status_fields.data.gql.dart';
@@ -21,6 +19,7 @@ import '../../services/session.dart';
 import '../../services/toast_service.dart';
 import '../admin/admin_format.dart';
 import '../admin/admin_libraries.dart';
+import '../admin/scan_follower.dart';
 import '../home/home_service.dart';
 
 /// A library added here, and its first scan as last heard.
@@ -33,8 +32,33 @@ class AddedLibrary {
 }
 
 class LibrarySetup {
+  LibrarySetup() {
+    _stopRefreshing = effect(() {
+      final busy = scanning.value.isNotEmpty;
+      untracked(() {
+        if (!busy) {
+          _refresh?.cancel();
+          _refresh = null;
+          return;
+        }
+        _refresh ??= Timer.periodic(
+          _refreshEvery,
+          (_) => getIt<HomeService>().refresh(),
+        );
+      });
+    });
+  }
+
+  final _libraries = signal<List<AdminLibrary>>(const []);
+  late final _scans = ScanFollower(_finished);
+
   /// Added this session, oldest first.
-  final added = signal<List<AddedLibrary>>(const []);
+  late final added = computed(
+    () => [
+      for (final library in _libraries.value)
+        AddedLibrary(library, _scans.byLibrary.value[library.id]),
+    ],
+  );
 
   /// Names of the libraries still on their first scan.
   late final scanning = computed(
@@ -48,13 +72,11 @@ class LibrarySetup {
   /// would.
   final onScreen = signal(false);
 
-  static const _pollEvery = Duration(milliseconds: 2500);
+  /// So a long scan shows what it's found.
+  static const _refreshEvery = Duration(seconds: 15);
 
-  /// Polls between home refreshes, so a long scan shows what it's found.
-  static const _refreshEvery = 6;
-
-  Timer? _poll;
-  var _ticks = 0;
+  late final void Function() _stopRefreshing;
+  Timer? _refresh;
 
   /// Creates a library, configures it and starts its first scan. Null when
   /// creating it failed, which has been toasted.
@@ -94,12 +116,14 @@ class LibrarySetup {
           )).updateLibraryConfig,
         ) ??
         library;
-    added.value = [...added.value, AddedLibrary(library)];
+    _libraries.value = [..._libraries.value, library];
     _changed();
     final scan = await toasts.attempt(
       () => graphql.run(GTriggerLibraryScanReq((b) => b.vars.id = library.id)),
     );
-    if (scan != null) _record(library.id, scan.triggerLibraryScan);
+    if (scan != null) {
+      _scans.record(library.id, scan.triggerLibraryScan, started: true);
+    }
     return library;
   }
 
@@ -108,48 +132,10 @@ class LibrarySetup {
     getIt<HomeService>().refresh();
   }
 
-  void _record(String id, GScanStatusFields scan) {
-    final entries = added.value;
-    final index = entries.indexWhere((entry) => entry.library.id == id);
-    if (index < 0) return;
-    final previous = entries[index];
-    added.value = [...entries]..[index] = AddedLibrary(previous.library, scan);
-    final wasRunning = previous.scan == null || previous.running;
-    if (wasRunning && scan.state != GScanState.RUNNING) {
-      _finished(previous.library.name, scan);
-    }
-    _schedule();
-  }
-
-  void _schedule() {
-    if (scanning.value.isEmpty) {
-      _poll?.cancel();
-      _poll = null;
-      return;
-    }
-    _poll ??= Timer.periodic(_pollEvery, (_) => unawaited(_tick()));
-  }
-
-  Future<void> _tick() async {
-    if (++_ticks % _refreshEvery == 0) getIt<HomeService>().refresh();
-    for (final entry in added.value.where((entry) => entry.running)) {
-      try {
-        final data = await getIt<GraphqlService>().run(
-          GLibraryScanStatusReq(
-            (b) => b
-              ..fetchPolicy = FetchPolicy.NoCache
-              ..vars.id = entry.library.id,
-          ),
-        );
-        if (_poll == null) return;
-        _record(entry.library.id, data.libraryScanStatus);
-      } on Exception {
-        // The next tick asks again.
-      }
-    }
-  }
-
-  void _finished(String name, GScanStatusFields scan) {
+  void _finished(String libraryId, GScanStatusFields scan) {
+    final name = _libraries.value
+        .firstWhere((library) => library.id == libraryId)
+        .name;
     _changed();
     final toasts = getIt<ToastService>();
     if (scan.state == GScanState.FAILED) {
@@ -170,7 +156,9 @@ class LibrarySetup {
   }
 
   void dispose() {
-    _poll?.cancel();
-    _poll = null;
+    _stopRefreshing();
+    _refresh?.cancel();
+    _refresh = null;
+    _scans.dispose();
   }
 }

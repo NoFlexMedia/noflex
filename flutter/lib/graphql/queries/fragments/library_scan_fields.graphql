@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# A library's scan as a screen follows it: the query and the subscription share it.
+#import 'scan_status_fields.graphql'
+
+fragment LibraryScanFields on LibraryIndexStatus {
+  library { id }
+  scan { ...ScanStatusFields }
+}

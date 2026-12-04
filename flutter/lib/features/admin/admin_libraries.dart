@@ -2,7 +2,6 @@
 
 import 'dart:async';
 
-import 'package:ferry/ferry.dart';
 import 'package:flutter/material.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
@@ -12,7 +11,6 @@ import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/cancel_library_scan.req.gql.dart';
 import '../../graphql/queries/__generated__/create_library.req.gql.dart';
 import '../../graphql/queries/__generated__/delete_library.req.gql.dart';
-import '../../graphql/queries/__generated__/library_scan_status.req.gql.dart';
 import '../../graphql/queries/__generated__/trigger_library_scan.req.gql.dart';
 import '../../graphql/queries/__generated__/update_library.req.gql.dart';
 import '../../graphql/queries/__generated__/update_library_config.req.gql.dart';
@@ -36,6 +34,7 @@ import 'admin_controller.dart';
 import 'admin_format.dart';
 import 'admin_widgets.dart';
 import 'folder_picker.dart';
+import 'scan_follower.dart';
 
 typedef AdminLibrary = GAdminLibraryFields;
 
@@ -61,12 +60,13 @@ class LibrariesSection extends StatefulWidget {
 }
 
 class _LibrariesSectionState extends State<LibrariesSection> {
-  final _scans = signal<Map<String, GScanStatusFields>>(const {});
+  late final _scans = ScanFollower(_finished);
   final _starting = signal<String?>(null);
   final _stopping = signal<String?>(null);
   final _now = signal(DateTime.now());
   late final void Function() _stopKnown;
-  Timer? _poll;
+  late final void Function() _stopClock;
+  Timer? _clock;
 
   AdminController get _controller => widget.controller;
   List<AdminLibrary> get _libraries =>
@@ -79,10 +79,25 @@ class _LibrariesSectionState extends State<LibrariesSection> {
       final libraries = _libraries;
       untracked(() {
         for (final library in libraries) {
-          if (!_scans.value.containsKey(library.id)) {
-            unawaited(_status(library));
+          if (!_scans.byLibrary.value.containsKey(library.id)) {
+            unawaited(_scans.read(library.id));
           }
         }
+      });
+    });
+    // Ticks the elapsed times only while something is scanning.
+    _stopClock = effect(() {
+      final running = _scans.running.value;
+      untracked(() {
+        if (!running) {
+          _clock?.cancel();
+          _clock = null;
+          return;
+        }
+        _clock ??= Timer.periodic(
+          const Duration(milliseconds: 2500),
+          (_) => _now.value = DateTime.now(),
+        );
       });
     });
   }
@@ -90,57 +105,17 @@ class _LibrariesSectionState extends State<LibrariesSection> {
   @override
   void dispose() {
     _stopKnown();
-    _poll?.cancel();
+    _stopClock();
+    _clock?.cancel();
+    _scans.dispose();
     super.dispose();
   }
 
-  /// Polls and ticks the elapsed times only while something is scanning.
-  void _schedule() {
-    final running = _scans.value.values.any(
-      (scan) => scan.state == GScanState.RUNNING,
-    );
-    if (!running) {
-      _poll?.cancel();
-      _poll = null;
-      return;
-    }
-    _poll ??= Timer.periodic(const Duration(milliseconds: 2500), (_) {
-      _now.value = DateTime.now();
-      for (final library in _libraries) {
-        if (_scans.value[library.id]?.state == GScanState.RUNNING) {
-          unawaited(_status(library));
-        }
-      }
-    });
-  }
-
-  Future<void> _status(AdminLibrary library) async {
-    try {
-      final data = await getIt<GraphqlService>().run(
-        GLibraryScanStatusReq(
-          (b) => b
-            ..fetchPolicy = FetchPolicy.NoCache
-            ..vars.id = library.id,
-        ),
-      );
-      if (!mounted) return;
-      _record(library, data.libraryScanStatus);
-    } on Exception {
-      // Status is decorative; the card still works without it.
-    }
-  }
-
-  void _record(AdminLibrary library, GScanStatusFields next) {
-    final previous = _scans.value[library.id];
-    _scans.value = {..._scans.value, library.id: next};
-    if (previous?.state == GScanState.RUNNING &&
-        next.state != GScanState.RUNNING) {
-      _finished(library, next);
-    }
-    _schedule();
-  }
-
-  void _finished(AdminLibrary library, GScanStatusFields scan) {
+  void _finished(String libraryId, GScanStatusFields scan) {
+    final library = _libraries
+        .where((each) => each.id == libraryId)
+        .firstOrNull;
+    if (library == null) return;
     _controller.libraryContentChanged();
     final toasts = getIt<ToastService>();
     if (scan.state == GScanState.FAILED) {
@@ -174,14 +149,11 @@ class _LibrariesSectionState extends State<LibrariesSection> {
     _starting.value = null;
     if (data == null) return;
     _now.value = DateTime.now();
-    final scan = data.triggerLibraryScan;
-    _scans.value = {..._scans.value, library.id: scan};
-    if (scan.state != GScanState.RUNNING) _finished(library, scan);
-    _schedule();
+    _scans.record(library.id, data.triggerLibraryScan, started: true);
   }
 
-  /// Waits for the scan to finish the file in hand; a poll can see it end
-  /// first, and `_record` toasts only once.
+  /// Waits for the scan to finish the file in hand; a push can show it end
+  /// first, and the watch toasts only once.
   Future<void> _cancel(AdminLibrary library) async {
     _stopping.value = library.id;
     final data = await getIt<ToastService>().attempt(
@@ -192,7 +164,7 @@ class _LibrariesSectionState extends State<LibrariesSection> {
     if (!mounted) return;
     _stopping.value = null;
     if (data == null) return;
-    _record(library, data.cancelLibraryScan);
+    _scans.record(library.id, data.cancelLibraryScan);
   }
 
   Future<void> _setWatching(AdminLibrary library, bool watching) async {
@@ -355,7 +327,7 @@ class _LibrariesSectionState extends State<LibrariesSection> {
               for (final library in libraries)
                 _LibraryCard(
                   library: library,
-                  scan: _scans.value[library.id],
+                  scan: _scans.byLibrary.value[library.id],
                   starting: _starting.value == library.id,
                   stopping: _stopping.value == library.id,
                   now: _now.value,

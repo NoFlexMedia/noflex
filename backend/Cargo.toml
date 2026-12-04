@@ -98,7 +98,7 @@ notify = "8"
 regex = "1"
 libc = "0.2"
 # Host resource sampling for the admin status surface.
-sysinfo = { version = "0.40", default-features = false, features = ["system", "network"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system", "network", "disk"] }
 
 # Media processing
 base64 = "0.22"

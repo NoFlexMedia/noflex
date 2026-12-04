@@ -13,8 +13,8 @@ use std::{
 };
 
 use noflex_graphql::admin_status::{
-    CpuCore, CpuStatus, HostInfo, LoadAverage, MemoryStatus, NetworkInterface, NetworkTotals,
-    ProcessStatus,
+    CpuBreakdown, CpuCore, CpuStatus, DiskDevice, DiskIo, HostInfo, LoadAverage, MemoryStatus,
+    NetworkInterface, NetworkTotals, ProcessStatus, ServerTraffic, Traffic,
 };
 use sysinfo::{
     CpuRefreshKind, MemoryRefreshKind, Networks, Pid, ProcessRefreshKind, ProcessesToUpdate,
@@ -31,6 +31,18 @@ pub struct HostSample {
     pub process: ProcessStatus,
     pub network: Vec<NetworkInterface>,
     pub network_total: NetworkTotals,
+    pub server_traffic: ServerTraffic,
+    /// Every block device the OS counts, by name, without mount points.
+    pub disks: HashMap<String, DiskDevice>,
+    pub server_io: Option<DiskIo>,
+}
+
+/// NoFlex's own byte counters at one instant, each `(received, sent)`
+/// since the process started.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TrafficTotals {
+    pub clients: (u64, u64),
+    pub plugins: (u64, u64),
 }
 
 pub struct HostSampler {
@@ -38,6 +50,12 @@ pub struct HostSampler {
     networks: Option<Networks>,
     pid: Option<Pid>,
     prev_net: HashMap<String, (u64, u64)>,
+    prev_traffic: Option<TrafficTotals>,
+    prev_disks: HashMap<String, DiskCounters>,
+    prev_io: Option<(u64, u64)>,
+    prev_cpu_times: HashMap<String, CpuTimes>,
+    /// Each child's CPU ticks at the last sample, by pid.
+    prev_child_ticks: HashMap<u32, u64>,
     prev_at: Option<Instant>,
 }
 
@@ -55,13 +73,19 @@ impl HostSampler {
             networks: Networks::new_with_refreshed_list().ok(),
             pid: sysinfo::get_current_pid().ok(),
             prev_net: HashMap::new(),
+            prev_traffic: None,
+            prev_disks: HashMap::new(),
+            prev_io: None,
+            prev_cpu_times: HashMap::new(),
+            prev_child_ticks: HashMap::new(),
             prev_at: None,
         }
     }
 
-    /// Refresh and read. Blocking (reads `/proc`); call off the async
-    /// executor. CPU figures are meaningful from the second call on.
-    pub fn sample(&mut self) -> HostSample {
+    /// Refresh and read, taking NoFlex's own counters as read by the
+    /// caller. Blocking (reads `/proc`); call off the async executor. CPU
+    /// figures and rates are meaningful from the second call on.
+    pub fn sample(&mut self, traffic: TrafficTotals) -> HostSample {
         let now = Instant::now();
         let elapsed = self.prev_at.map(|t| now.duration_since(t).as_secs_f64());
         self.prev_at = Some(now);
@@ -91,12 +115,72 @@ impl HostSampler {
                 .map(|p| process_status(p, out.cpu.logical_cores))
                 .unwrap_or_default();
         }
+        if let Some(times) = read_cpu_times() {
+            out.cpu.breakdown = times
+                .get("cpu")
+                .and_then(|cur| Some(cur.since(self.prev_cpu_times.get("cpu")?)));
+            for core in &mut out.cpu.cores {
+                let name = format!("cpu{}", core.index);
+                core.breakdown = times
+                    .get(&name)
+                    .and_then(|cur| Some(cur.since(self.prev_cpu_times.get(&name)?)));
+            }
+            self.prev_cpu_times = times;
+        }
+        if let Some(ticks) = child_ticks() {
+            out.process.child_processes = Some(u32::try_from(ticks.len()).unwrap_or(u32::MAX));
+            out.process.children_cpu_percent = elapsed.map(|dt| {
+                // A child new since the last sample started within it, so
+                // all its time falls in the interval.
+                let spent: u64 = ticks
+                    .iter()
+                    .map(|(pid, &t)| {
+                        t.saturating_sub(self.prev_child_ticks.get(pid).copied().unwrap_or(0))
+                    })
+                    .sum();
+                (spent as f64 / clock_ticks_per_sec() / dt * 100.0) as f32
+            });
+            self.prev_child_ticks = ticks;
+        }
         if let Some(networks) = self.networks.as_mut() {
             networks.refresh(true);
             let (ifaces, totals) = network_status(networks, &mut self.prev_net, elapsed);
             out.network = ifaces;
             out.network_total = totals;
         }
+        let prev = self.prev_traffic.replace(traffic);
+        out.server_traffic = ServerTraffic {
+            clients: traffic_since(prev.map(|p| p.clients), traffic.clients, elapsed),
+            plugins: traffic_since(prev.map(|p| p.plugins), traffic.plugins, elapsed),
+        };
+        let disks = read_diskstats();
+        out.disks = disks
+            .iter()
+            .map(|(name, cur)| {
+                let device = disk_since(name, self.prev_disks.get(name), cur, elapsed);
+                (name.clone(), device)
+            })
+            .collect();
+        self.prev_disks = disks;
+        // Cumulative, so never lower: a child exited but not yet reaped
+        // reads as zero for a moment before the kernel adds it to ours.
+        let io = own_io().map(|(r, w)| match self.prev_io {
+            Some((pr, pw)) => (r.max(pr), w.max(pw)),
+            None => (r, w),
+        });
+        out.server_io = io.map(|(r, w)| {
+            let (read_rate, write_rate) = match (self.prev_io, elapsed) {
+                (Some((pr, pw)), Some(dt)) => (rate(pr, r, dt), rate(pw, w, dt)),
+                _ => (0.0, 0.0),
+            };
+            DiskIo {
+                read_bytes_per_sec: read_rate,
+                write_bytes_per_sec: write_rate,
+                read_total_bytes: r,
+                write_total_bytes: w,
+            }
+        });
+        self.prev_io = io;
         out
     }
 }
@@ -143,6 +227,7 @@ fn cpu_status(sys: &System) -> CpuStatus {
                 index: u32::try_from(i).unwrap_or(u32::MAX),
                 usage_percent: c.usage(),
                 frequency_mhz: c.frequency(),
+                breakdown: None,
             })
             .collect(),
         load_average: System::load_average().ok().map(|l| LoadAverage {
@@ -150,6 +235,7 @@ fn cpu_status(sys: &System) -> CpuStatus {
             five: l.five,
             fifteen: l.fifteen,
         }),
+        breakdown: None,
     }
 }
 
@@ -183,6 +269,8 @@ fn process_status(p: &sysinfo::Process, logical_cores: u32) -> ProcessStatus {
         threads: p.tasks().and_then(|t| u32::try_from(t.len()).ok()),
         open_files: p.open_files().and_then(|n| u32::try_from(n).ok()),
         open_files_limit: p.open_files_limit().and_then(|n| u32::try_from(n).ok()),
+        child_processes: None,
+        children_cpu_percent: None,
     }
 }
 
@@ -235,6 +323,236 @@ fn network_status(
     ifaces.sort_by(|a, b| a.name.cmp(&b.name));
     *prev = next;
     (ifaces, totals)
+}
+
+fn traffic_since(prev: Option<(u64, u64)>, cur: (u64, u64), elapsed: Option<f64>) -> Traffic {
+    let (rx_bytes_per_sec, tx_bytes_per_sec) = match (prev, elapsed) {
+        (Some((prx, ptx)), Some(dt)) => (rate(prx, cur.0, dt), rate(ptx, cur.1, dt)),
+        _ => (0.0, 0.0),
+    };
+    Traffic {
+        rx_bytes_per_sec,
+        tx_bytes_per_sec,
+        rx_total_bytes: cur.0,
+        tx_total_bytes: cur.1,
+    }
+}
+
+/// One `/proc/diskstats` row's running totals.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DiskCounters {
+    pub read_bytes: u64,
+    pub write_bytes: u64,
+    /// Milliseconds with I/O in flight.
+    pub busy_ms: u64,
+}
+
+fn disk_since(
+    name: &str,
+    prev: Option<&DiskCounters>,
+    cur: &DiskCounters,
+    elapsed: Option<f64>,
+) -> DiskDevice {
+    let (read, write, busy) = match (prev, elapsed) {
+        (Some(p), Some(dt)) if dt > 0.0 => (
+            rate(p.read_bytes, cur.read_bytes, dt),
+            rate(p.write_bytes, cur.write_bytes, dt),
+            (rate(p.busy_ms, cur.busy_ms, dt) / 10.0).min(100.0),
+        ),
+        _ => (0.0, 0.0, 0.0),
+    };
+    DiskDevice {
+        name: name.to_owned(),
+        mount_points: Vec::new(),
+        read_bytes_per_sec: read,
+        write_bytes_per_sec: write,
+        busy_percent: busy as f32,
+        read_total_bytes: cur.read_bytes,
+        write_total_bytes: cur.write_bytes,
+    }
+}
+
+/// Every block device's counters; empty where `/proc` isn't available
+/// (anything but Linux).
+pub fn read_diskstats() -> HashMap<String, DiskCounters> {
+    std::fs::read_to_string("/proc/diskstats")
+        .map(|s| parse_diskstats(&s))
+        .unwrap_or_default()
+}
+
+/// Rows of `major minor name` and then counters; sectors are 512 bytes
+/// whatever the device's own sector size.
+pub fn parse_diskstats(table: &str) -> HashMap<String, DiskCounters> {
+    table
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace().skip(2);
+            let name = parts.next()?.to_owned();
+            let f: Vec<u64> = parts
+                .take(10)
+                .map(|v| v.parse().ok())
+                .collect::<Option<_>>()?;
+            (f.len() == 10).then(|| {
+                let counters = DiskCounters {
+                    read_bytes: f[2].saturating_mul(512),
+                    write_bytes: f[6].saturating_mul(512),
+                    busy_ms: f[9],
+                };
+                (name, counters)
+            })
+        })
+        .collect()
+}
+
+/// `read_bytes` and `write_bytes` from a `/proc/<pid>/io`: what reached
+/// storage, so not reads the page cache answered.
+fn parse_proc_io(text: &str) -> Option<(u64, u64)> {
+    let field = |key: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(key)?.trim().parse::<u64>().ok())
+    };
+    Some((field("read_bytes:")?, field("write_bytes:")?))
+}
+
+/// One `/proc/stat` CPU row, in clock ticks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CpuTimes {
+    user: u64,
+    system: u64,
+    idle: u64,
+    iowait: u64,
+    steal: u64,
+}
+
+impl CpuTimes {
+    fn total(&self) -> u64 {
+        self.user + self.system + self.idle + self.iowait + self.steal
+    }
+
+    /// Shares of the interval since `prev`; all zero if none passed.
+    fn since(&self, prev: &Self) -> CpuBreakdown {
+        let total = self.total().saturating_sub(prev.total());
+        let share = |cur: u64, old: u64| {
+            if total == 0 {
+                0.0
+            } else {
+                (cur.saturating_sub(old) as f64 / total as f64 * 100.0) as f32
+            }
+        };
+        CpuBreakdown {
+            user_percent: share(self.user, prev.user),
+            system_percent: share(self.system, prev.system),
+            iowait_percent: share(self.iowait, prev.iowait),
+            steal_percent: share(self.steal, prev.steal),
+        }
+    }
+}
+
+/// `cpu` (the machine) and `cpuN` rows; `None` without `/proc`.
+fn read_cpu_times() -> Option<HashMap<String, CpuTimes>> {
+    std::fs::read_to_string("/proc/stat")
+        .ok()
+        .map(|s| parse_cpu_times(&s))
+}
+
+/// Columns are user, nice, system, idle, iowait, irq, softirq, steal;
+/// guest time is already inside user.
+pub fn parse_cpu_times(table: &str) -> HashMap<String, CpuTimes> {
+    table
+        .lines()
+        .filter(|l| l.starts_with("cpu"))
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let name = parts.next()?.to_owned();
+            let f: Vec<u64> = parts
+                .take(8)
+                .map(|v| v.parse().ok())
+                .collect::<Option<_>>()?;
+            (f.len() == 8).then(|| {
+                let times = CpuTimes {
+                    user: f[0] + f[1],
+                    system: f[2] + f[5] + f[6],
+                    idle: f[3],
+                    iowait: f[4],
+                    steal: f[7],
+                };
+                (name, times)
+            })
+        })
+        .collect()
+}
+
+/// Pids of this process's children, from every thread's `children`.
+/// `None` without `/proc`.
+fn child_pids() -> Option<Vec<u32>> {
+    let tasks = std::fs::read_dir("/proc/self/task").ok()?;
+    Some(
+        tasks
+            .flatten()
+            .filter_map(|task| std::fs::read_to_string(task.path().join("children")).ok())
+            .flat_map(|list| {
+                list.split_whitespace()
+                    .filter_map(|pid| pid.parse().ok())
+                    .collect::<Vec<u32>>()
+            })
+            .collect(),
+    )
+}
+
+/// CPU ticks (user and system) each running child has used, by pid.
+fn child_ticks() -> Option<HashMap<u32, u64>> {
+    Some(
+        child_pids()?
+            .into_iter()
+            .filter_map(|pid| {
+                let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+                Some((pid, parse_stat_ticks(&stat)?))
+            })
+            .collect(),
+    )
+}
+
+/// utime plus stime from a `/proc/<pid>/stat`. The command name is in
+/// parentheses and may hold spaces, so fields count from its close.
+fn parse_stat_ticks(stat: &str) -> Option<u64> {
+    let mut fields = stat
+        .get(stat.rfind(')')? + 1..)?
+        .split_whitespace()
+        .skip(11);
+    let utime: u64 = fields.next()?.parse().ok()?;
+    let stime: u64 = fields.next()?.parse().ok()?;
+    Some(utime + stime)
+}
+
+#[cfg(unix)]
+fn clock_ticks_per_sec() -> f64 {
+    // SAFETY: sysconf reads a constant and has no preconditions.
+    let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    if ticks > 0 { ticks as f64 } else { 100.0 }
+}
+
+#[cfg(not(unix))]
+fn clock_ticks_per_sec() -> f64 {
+    100.0
+}
+
+/// This process's storage I/O plus its running children's (ffmpeg). The
+/// kernel adds a child's into ours when it's reaped, so the sum runs on.
+/// `None` without `/proc`: Windows and macOS count I/O differently (all
+/// of it, cache hits and sockets included), so their figures would
+/// mean something else.
+fn own_io() -> Option<(u64, u64)> {
+    let (mut read, mut write) = parse_proc_io(&std::fs::read_to_string("/proc/self/io").ok()?)?;
+    for pid in child_pids().unwrap_or_default() {
+        if let Some((r, w)) = std::fs::read_to_string(format!("/proc/{pid}/io"))
+            .ok()
+            .and_then(|t| parse_proc_io(&t))
+        {
+            read = read.saturating_add(r);
+            write = write.saturating_add(w);
+        }
+    }
+    Some((read, write))
 }
 
 /// Bytes per second between two readings of a monotonic counter. A
@@ -291,37 +609,106 @@ pub fn fs_usage(path: &Path) -> std::io::Result<FsUsage> {
     })
 }
 
+/// Filesystem capacity for `path`, from the volume holding it among
+/// those the OS lists. `Unsupported` for a path that exists on none of
+/// them, such as a UNC share. Blocking.
 #[cfg(not(unix))]
-pub fn fs_usage(_path: &Path) -> std::io::Result<FsUsage> {
-    Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        "filesystem usage is only sampled on unix",
-    ))
+pub fn fs_usage(path: &Path) -> std::io::Result<FsUsage> {
+    let path = plain_path(&std::fs::canonicalize(path)?);
+    let disks = sysinfo::Disks::new_with_refreshed_list_specifics(
+        sysinfo::DiskRefreshKind::nothing().with_storage(),
+    )
+    .map_err(std::io::Error::other)?;
+    let disk = disks
+        .iter()
+        .filter(|d| path.starts_with(d.mount_point()))
+        .max_by_key(|d| d.mount_point().as_os_str().len())
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "no local volume holds this folder",
+            )
+        })?;
+    let (total, available) = (disk.total_space(), disk.available_space());
+    Ok(FsUsage {
+        total,
+        available,
+        used: total.saturating_sub(available),
+    })
+}
+
+/// `path` without Windows' verbatim prefix (`\\?\C:\…`), which
+/// `canonicalize` adds and volume mount points (`C:\`) lack, so
+/// `starts_with` would never match. Unchanged elsewhere.
+pub fn plain_path(path: &Path) -> PathBuf {
+    match path.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+        Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
+        _ => path.to_path_buf(),
+    }
 }
 
 /// One `/proc/self/mounts` row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mount {
+    /// What's mounted: `/dev/nvme0n1p2`, `nas:/media`, `tmpfs`.
+    pub source: String,
     pub mount_point: PathBuf,
     pub fs_type: String,
 }
 
+impl Mount {
+    /// The block device's kernel name, as `/proc/diskstats` lists it.
+    /// `None` for what isn't a device: tmpfs, a network share. Blocking:
+    /// resolves `/dev/mapper` and `/dev/disk/by-*` links.
+    pub fn device(&self) -> Option<String> {
+        let path = Path::new(&self.source);
+        if !path.starts_with("/dev") {
+            return None;
+        }
+        let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        Some(real.file_name()?.to_string_lossy().into_owned())
+    }
+}
+
 /// The current mount table, empty where `/proc` isn't available.
+#[cfg(target_os = "linux")]
 pub fn read_mounts() -> Vec<Mount> {
     std::fs::read_to_string("/proc/self/mounts")
         .map(|s| parse_mounts(&s))
         .unwrap_or_default()
 }
 
+/// The volumes the OS lists (Windows' drives, macOS's mounts), without
+/// asking any for its capacity.
+#[cfg(not(target_os = "linux"))]
+pub fn read_mounts() -> Vec<Mount> {
+    sysinfo::Disks::new_with_refreshed_list_specifics(
+        sysinfo::DiskRefreshKind::nothing().with_kind(),
+    )
+    .map(|disks| {
+        disks
+            .iter()
+            .map(|d| Mount {
+                source: d.name().to_string_lossy().into_owned(),
+                mount_point: d.mount_point().to_path_buf(),
+                fs_type: d.file_system().to_string_lossy().into_owned(),
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+#[cfg(any(target_os = "linux", test))]
 pub fn parse_mounts(table: &str) -> Vec<Mount> {
     table
         .lines()
         .filter_map(|line| {
             let mut parts = line.split_whitespace();
-            let _device = parts.next()?;
+            let source = unescape_mount(parts.next()?);
             let mount_point = unescape_mount(parts.next()?);
             let fs_type = parts.next()?.to_owned();
             Some(Mount {
+                source,
                 mount_point: PathBuf::from(mount_point),
                 fs_type,
             })
@@ -331,6 +718,7 @@ pub fn parse_mounts(table: &str) -> Vec<Mount> {
 
 /// `/proc/self/mounts` escapes space, tab, newline and backslash as
 /// three-digit octal (`\040`).
+#[cfg(any(target_os = "linux", test))]
 fn unescape_mount(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -367,11 +755,20 @@ pub fn mount_for<'a>(mounts: &'a [Mount], path: &Path) -> Option<&'a Mount> {
         })
 }
 
-/// Total bytes of regular files under `root`, without following
-/// symlinks. Stops after `max_entries` entries and reports whether it
-/// finished. Blocking.
-pub fn dir_size(root: &Path, max_entries: usize) -> (u64, bool) {
+/// What [`dir_size`] found under a directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DirSize {
+    pub bytes: u64,
+    pub files: u64,
+    /// False when the walk stopped at its entry cap.
+    pub complete: bool,
+}
+
+/// Total bytes and count of regular files under `root`, without
+/// following symlinks. Stops after `max_entries` entries. Blocking.
+pub fn dir_size(root: &Path, max_entries: usize) -> DirSize {
     let mut total = 0u64;
+    let mut files = 0u64;
     let mut seen = 0usize;
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -381,17 +778,26 @@ pub fn dir_size(root: &Path, max_entries: usize) -> (u64, bool) {
         for entry in entries.flatten() {
             seen += 1;
             if seen > max_entries {
-                return (total, false);
+                return DirSize {
+                    bytes: total,
+                    files,
+                    complete: false,
+                };
             }
             let Ok(ft) = entry.file_type() else { continue };
             if ft.is_dir() {
                 stack.push(entry.path());
             } else if ft.is_file() {
+                files += 1;
                 total = total.saturating_add(entry.metadata().map(|m| m.len()).unwrap_or(0));
             }
         }
     }
-    (total, true)
+    DirSize {
+        bytes: total,
+        files,
+        complete: true,
+    }
 }
 
 #[cfg(test)]
@@ -423,6 +829,62 @@ mod tests {
     }
 
     #[test]
+    fn verbatim_drive_paths_lose_their_prefix() {
+        assert_eq!(
+            plain_path(Path::new(r"\\?\C:\NoFlex\cache")),
+            PathBuf::from(r"C:\NoFlex\cache")
+        );
+        let unc = Path::new(r"\\?\UNC\nas\media");
+        assert_eq!(plain_path(unc), unc);
+        assert_eq!(plain_path(Path::new("/srv/media")), Path::new("/srv/media"));
+    }
+
+    #[test]
+    fn cpu_times_split_into_shares_of_the_interval() {
+        let before = parse_cpu_times("cpu  100 0 50 800 10 0 0 0 0 0\n");
+        let after = parse_cpu_times(
+            "cpu  160 10 60 900 20 5 5 0 0 0\ncpu0 1 2 3 4 5 6 7 8 0 0\nintr 1 2 3\n",
+        );
+        assert!(after.contains_key("cpu0"));
+        assert!(!after.contains_key("intr"));
+        // 200 ticks passed: 70 user, 20 system, 100 idle, 10 iowait.
+        let shares = after["cpu"].since(&before["cpu"]);
+        assert_eq!(shares.user_percent, 35.0);
+        assert_eq!(shares.system_percent, 10.0);
+        assert_eq!(shares.iowait_percent, 5.0);
+        assert_eq!(shares.steal_percent, 0.0);
+    }
+
+    #[test]
+    fn stat_ticks_skip_a_command_name_with_spaces() {
+        let stat = "42 (ff mpeg) R 1 42 42 0 -1 4194304 340 0 0 0 7 3 0 0 20 0 1 0 1 1 1";
+        assert_eq!(parse_stat_ticks(stat), Some(10));
+    }
+
+    #[test]
+    fn diskstats_parse_to_bytes_and_busy_time() {
+        let table = " 259       2 nvme0n1p2 402 174 22264 56 6983 64075 568464 97291 0 11516 97405 17 1 134217720 57 0 0\n\
+                       7       0 loop0 1 0 2 0 0 0 0 0 0 0 0\n";
+        let disks = parse_diskstats(table);
+        assert_eq!(
+            disks["nvme0n1p2"],
+            DiskCounters {
+                read_bytes: 22264 * 512,
+                write_bytes: 568464 * 512,
+                busy_ms: 11516,
+            }
+        );
+        assert!(disks.contains_key("loop0"));
+    }
+
+    #[test]
+    fn proc_io_reads_storage_bytes_not_chars() {
+        let io = "rchar: 8971\nwchar: 8\nsyscr: 12\nsyscw: 1\nread_bytes: 4096\nwrite_bytes: 512\ncancelled_write_bytes: 0\n";
+        assert_eq!(parse_proc_io(io), Some((4096, 512)));
+        assert_eq!(parse_proc_io("rchar: 1\n"), None);
+    }
+
+    #[test]
     fn mount_for_picks_longest_component_prefix() {
         let mounts =
             parse_mounts("a / ext4 rw 0 0\nb /mnt/media nfs4 rw 0 0\nc /mnt/med xfs rw 0 0\n");
@@ -438,8 +900,15 @@ mod tests {
         std::fs::write(dir.path().join("a"), [0u8; 10]).expect("write");
         std::fs::create_dir(dir.path().join("sub")).expect("mkdir");
         std::fs::write(dir.path().join("sub/b"), [0u8; 5]).expect("write");
-        assert_eq!(dir_size(dir.path(), 100), (15, true));
-        assert!(!dir_size(dir.path(), 1).1);
+        assert_eq!(
+            dir_size(dir.path(), 100),
+            DirSize {
+                bytes: 15,
+                files: 2,
+                complete: true
+            }
+        );
+        assert!(!dir_size(dir.path(), 1).complete);
     }
 
     #[cfg(unix)]
@@ -455,10 +924,16 @@ mod tests {
     #[test]
     fn sampler_produces_rates_on_second_sample() {
         let mut s = HostSampler::new();
-        let first = s.sample();
+        let first = s.sample(TrafficTotals::default());
         assert!(first.network.iter().all(|n| n.rx_bytes_per_sec == 0.0));
+        assert_eq!(first.server_traffic.clients.tx_bytes_per_sec, 0.0);
         std::thread::sleep(std::time::Duration::from_millis(250));
-        let second = s.sample();
+        let second = s.sample(TrafficTotals {
+            clients: (0, 1_000),
+            plugins: (0, 0),
+        });
+        assert!(second.server_traffic.clients.tx_bytes_per_sec > 0.0);
+        assert_eq!(second.server_traffic.clients.tx_total_bytes, 1_000);
         assert!(second.memory.total_bytes > 0);
         assert!(second.cpu.logical_cores > 0);
         assert!(second.process.pid > 0);

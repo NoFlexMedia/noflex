@@ -41,6 +41,7 @@ pub mod storage_locations;
 pub mod stream;
 pub mod subprocess;
 pub mod system_status;
+pub mod traffic;
 pub mod trickplay;
 pub mod trickplay_serve;
 pub mod web;

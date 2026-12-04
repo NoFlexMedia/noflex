@@ -52,6 +52,8 @@ fn status(cpu: f32) -> SystemStatus {
         process: Default::default(),
         network: Vec::new(),
         network_total: Default::default(),
+        server_traffic: Default::default(),
+        disk_activity: Default::default(),
         storage: Vec::new(),
         plugins: Default::default(),
         logs: Default::default(),

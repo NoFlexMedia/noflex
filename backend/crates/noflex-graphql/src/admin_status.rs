@@ -92,6 +92,12 @@ pub struct SystemStatus {
     pub network: Vec<NetworkInterface>,
     /// Aggregate rates across non-loopback interfaces.
     pub network_total: NetworkTotals,
+    /// Traffic NoFlex itself moved, which the interface figures include
+    /// along with everything else on the host.
+    pub server_traffic: ServerTraffic,
+    /// Reads and writes on the drives holding NoFlex's folders, and
+    /// NoFlex's own share.
+    pub disk_activity: DiskActivity,
     /// Usage of the filesystems backing NoFlex's directories and every
     /// library root.
     pub storage: Vec<StorageLocation>,
@@ -162,6 +168,8 @@ pub struct CpuStatus {
     pub cores: Vec<CpuCore>,
     /// `None` where the OS has no load average (Windows).
     pub load_average: Option<LoadAverage>,
+    /// Where the whole machine's time went. Linux only.
+    pub breakdown: Option<CpuBreakdown>,
 }
 
 #[derive(SimpleObject, Debug, Clone, Default)]
@@ -170,6 +178,22 @@ pub struct CpuCore {
     /// 0–100.
     pub usage_percent: f32,
     pub frequency_mhz: u64,
+    /// Linux only.
+    pub breakdown: Option<CpuBreakdown>,
+}
+
+/// Shares of an interval, each 0–100; what's left was idle. From
+/// `/proc/stat`, so they can differ slightly from `usage_percent`.
+#[derive(SimpleObject, Debug, Clone, Copy, Default, PartialEq)]
+pub struct CpuBreakdown {
+    /// Programs' own code, niced ones included.
+    pub user_percent: f32,
+    /// The kernel working for them, interrupts included.
+    pub system_percent: f32,
+    /// Idle with a disk read or write outstanding: waiting on storage.
+    pub iowait_percent: f32,
+    /// Taken by the hypervisor for other guests; 0 outside a VM.
+    pub steal_percent: f32,
 }
 
 #[derive(SimpleObject, Debug, Clone, Copy, Default)]
@@ -204,6 +228,11 @@ pub struct ProcessStatus {
     pub threads: Option<u32>,
     pub open_files: Option<u32>,
     pub open_files_limit: Option<u32>,
+    /// Processes NoFlex is running now, ffmpeg mostly. Linux only, `None`
+    /// elsewhere.
+    pub child_processes: Option<u32>,
+    /// Their CPU, summed across cores like `cpu_percent`. Linux only.
+    pub children_cpu_percent: Option<f32>,
 }
 
 #[derive(SimpleObject, Debug, Clone, Default)]
@@ -228,6 +257,69 @@ pub struct NetworkTotals {
     pub tx_bytes_per_sec: f64,
 }
 
+/// NoFlex's own traffic, counted where it passes through the server.
+/// Not counted: what ffmpeg reads itself (a live TV tuner's stream) and
+/// what the OS reads from network filesystems.
+#[derive(SimpleObject, Debug, Clone, Copy, Default)]
+pub struct ServerTraffic {
+    /// Bytes over connections to the server's HTTP listener, headers
+    /// included: playback, artwork, the API. `rx` is what clients sent.
+    pub clients: Traffic,
+    /// Request and response bodies of plugins' `host-net` requests to
+    /// metadata providers and other services. `rx` is what came back.
+    pub plugins: Traffic,
+}
+
+/// Drive throughput, read from the OS's block device counters. Linux
+/// only: elsewhere `devices` is empty and `server` `None`.
+#[derive(SimpleObject, Debug, Clone, Default)]
+pub struct DiskActivity {
+    /// What NoFlex and the processes it runs, such as ffmpeg, read from
+    /// and wrote to storage. Reads the page cache answered aren't
+    /// counted, and a network filesystem's are, which no device shows.
+    pub server: Option<DiskIo>,
+    /// Each block device holding one of NoFlex's folders, by name.
+    pub devices: Vec<DiskDevice>,
+}
+
+#[derive(SimpleObject, Debug, Clone, Copy, Default, PartialEq)]
+pub struct DiskIo {
+    pub read_bytes_per_sec: f64,
+    pub write_bytes_per_sec: f64,
+    pub read_total_bytes: u64,
+    pub write_total_bytes: u64,
+}
+
+/// A block device (a partition, or a mapped device such as LVM's).
+#[derive(SimpleObject, Debug, Clone, Default, PartialEq)]
+pub struct DiskDevice {
+    /// Kernel name: `nvme0n1p2`, `sda1`, `dm-0`.
+    pub name: String,
+    /// Where NoFlex's folders on it are mounted.
+    pub mount_points: Vec<String>,
+    pub read_bytes_per_sec: f64,
+    pub write_bytes_per_sec: f64,
+    /// Share of the interval the device had I/O in flight, 0–100, as
+    /// `iostat`'s `%util`. An SSD serving requests in parallel can be
+    /// near 100 and still have room.
+    pub busy_percent: f32,
+    /// Since the host booted.
+    pub read_total_bytes: u64,
+    /// Since the host booted.
+    pub write_total_bytes: u64,
+}
+
+/// One direction-split byte counter.
+#[derive(SimpleObject, Debug, Clone, Copy, Default, PartialEq)]
+pub struct Traffic {
+    pub rx_bytes_per_sec: f64,
+    pub tx_bytes_per_sec: f64,
+    /// Since the server started.
+    pub rx_total_bytes: u64,
+    /// Since the server started.
+    pub tx_total_bytes: u64,
+}
+
 #[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StorageLocationKind {
     Data,
@@ -248,14 +340,27 @@ pub struct StorageLocation {
     pub library_id: Option<ID>,
     pub library_name: Option<String>,
     pub exists: bool,
+    /// From the mount table on Linux, and the volumes the OS lists
+    /// elsewhere (Windows' drives).
     pub mount_point: Option<String>,
     pub file_system: Option<String>,
+    /// `None` with no `error` when the folder exists but the OS lists no
+    /// volume holding it: a UNC share on Windows.
     pub total_bytes: Option<u64>,
     pub available_bytes: Option<u64>,
     pub used_bytes: Option<u64>,
-    /// Bytes under the directory itself. Measured only for caches, on a
-    /// slower cadence than the filesystem figures.
+    /// Bytes of the files under the directory, symlinks not followed.
+    /// Walked in the background on a slower cadence than the filesystem
+    /// figures, library roots least often; `None` until the first walk
+    /// of the directory finishes.
     pub content_bytes: Option<u64>,
+    /// Files counted in `content_bytes`.
+    pub content_files: Option<u64>,
+    /// False when the walk stopped at its entry cap, making the content
+    /// figures a lower bound.
+    pub content_complete: bool,
+    /// When the content figures were taken.
+    pub content_measured_at: Option<OffsetDateTime>,
     /// Why the filesystem figures are missing.
     pub error: Option<String>,
 }
@@ -290,8 +395,20 @@ pub struct StatusSample {
     pub memory_used_bytes: u64,
     pub process_cpu_percent: f32,
     pub process_rss_bytes: u64,
+    /// The server and its children, as a share of the whole machine:
+    /// comparable with `cpu_percent`.
+    pub server_cpu_percent_of_host: f32,
     pub rx_bytes_per_sec: f64,
     pub tx_bytes_per_sec: f64,
+    /// [`ServerTraffic`] summed: clients and plugins.
+    pub server_rx_bytes_per_sec: f64,
+    pub server_tx_bytes_per_sec: f64,
+    /// Summed over [`DiskActivity::devices`].
+    pub disk_read_bytes_per_sec: f64,
+    pub disk_write_bytes_per_sec: f64,
+    /// [`DiskActivity::server`], 0 where unknown.
+    pub server_disk_read_bytes_per_sec: f64,
+    pub server_disk_write_bytes_per_sec: f64,
     pub load_one: Option<f64>,
 }
 

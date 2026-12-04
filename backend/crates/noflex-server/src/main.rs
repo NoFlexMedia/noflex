@@ -530,6 +530,7 @@ async fn run(
     )?);
     let _recording_worker = live_tv.clone().spawn();
     let _guide_refresh_worker = live_tv.clone().spawn_guide_refresh();
+    let client_traffic = noflex_server::traffic::TrafficCounter::new();
     let admin_status = noflex_server::system_status::SystemStatusService::start(
         noflex_server::system_status::SystemStatusDeps {
             config: cfg.clone(),
@@ -542,6 +543,7 @@ async fn run(
             resolved_backend: resolved_hwaccel,
             ffmpeg_path: ffmpeg_path.clone(),
             db_path: Some(db_path.clone()),
+            client_traffic: client_traffic.clone(),
         },
     )
     .await;
@@ -726,8 +728,8 @@ async fn run(
         .context("bind tcp")?;
     // Peer addresses feed the login throttle (`ClientAddr`).
     let serve = axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        noflex_server::traffic::CountingListener::new(listener, client_traffic),
+        app.into_make_service_with_connect_info::<noflex_server::traffic::PeerAddr>(),
     );
     // Not a graceful shutdown: a stream can stay open for hours, and a client
     // whose connection drops just reconnects.
@@ -1136,7 +1138,9 @@ fn client_addr(peer: std::net::SocketAddr) -> noflex_auth::ClientAddr {
 async fn graphql_handler(
     State(state): State<AppState>,
     axum::Extension(principal): axum::Extension<noflex_auth::Principal>,
-    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    axum::extract::ConnectInfo(noflex_server::traffic::PeerAddr(peer)): axum::extract::ConnectInfo<
+        noflex_server::traffic::PeerAddr,
+    >,
     req: GraphQLRequest,
 ) -> GraphQLResponse {
     let authenticated = principal.is_authenticated();
@@ -1191,7 +1195,9 @@ fn is_subscription_request(request: &async_graphql::Request) -> bool {
 
 async fn graphql_ws(
     State(state): State<AppState>,
-    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    axum::extract::ConnectInfo(noflex_server::traffic::PeerAddr(peer)): axum::extract::ConnectInfo<
+        noflex_server::traffic::PeerAddr,
+    >,
     protocol: async_graphql_axum::GraphQLProtocol,
     headers: axum::http::HeaderMap,
     ws: axum::extract::ws::WebSocketUpgrade,

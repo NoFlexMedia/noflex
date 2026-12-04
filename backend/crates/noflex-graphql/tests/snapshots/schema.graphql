@@ -427,6 +427,29 @@ type ContentCategoryCount {
 	workCount: Int!
 }
 
+"""
+Shares of an interval, each 0–100; what's left was idle. From
+`/proc/stat`, so they can differ slightly from `usage_percent`.
+"""
+type CpuBreakdown {
+	"""
+	Programs' own code, niced ones included.
+	"""
+	userPercent: Float!
+	"""
+	The kernel working for them, interrupts included.
+	"""
+	systemPercent: Float!
+	"""
+	Idle with a disk read or write outstanding: waiting on storage.
+	"""
+	iowaitPercent: Float!
+	"""
+	Taken by the hypervisor for other guests; 0 outside a VM.
+	"""
+	stealPercent: Float!
+}
+
 type CpuCore {
 	index: Int!
 	"""
@@ -434,6 +457,10 @@ type CpuCore {
 	"""
 	usagePercent: Float!
 	frequencyMhz: Int!
+	"""
+	Linux only.
+	"""
+	breakdown: CpuBreakdown
 }
 
 type CpuStatus {
@@ -449,6 +476,10 @@ type CpuStatus {
 	`None` where the OS has no load average (Windows).
 	"""
 	loadAverage: LoadAverage
+	"""
+	Where the whole machine's time went. Linux only.
+	"""
+	breakdown: CpuBreakdown
 }
 
 input CreateLiveTvSourceInput {
@@ -744,6 +775,60 @@ type DirectoryListing {
 	More than the listing's limit were found; the rest are left out.
 	"""
 	truncated: Boolean!
+}
+
+"""
+Drive throughput, read from the OS's block device counters. Linux
+only: elsewhere `devices` is empty and `server` `None`.
+"""
+type DiskActivity {
+	"""
+	What NoFlex and the processes it runs, such as ffmpeg, read from
+	and wrote to storage. Reads the page cache answered aren't
+	counted, and a network filesystem's are, which no device shows.
+	"""
+	server: DiskIo
+	"""
+	Each block device holding one of NoFlex's folders, by name.
+	"""
+	devices: [DiskDevice!]!
+}
+
+"""
+A block device (a partition, or a mapped device such as LVM's).
+"""
+type DiskDevice {
+	"""
+	Kernel name: `nvme0n1p2`, `sda1`, `dm-0`.
+	"""
+	name: String!
+	"""
+	Where NoFlex's folders on it are mounted.
+	"""
+	mountPoints: [String!]!
+	readBytesPerSec: Float!
+	writeBytesPerSec: Float!
+	"""
+	Share of the interval the device had I/O in flight, 0–100, as
+	`iostat`'s `%util`. An SSD serving requests in parallel can be
+	near 100 and still have room.
+	"""
+	busyPercent: Float!
+	"""
+	Since the host booted.
+	"""
+	readTotalBytes: Int!
+	"""
+	Since the host booted.
+	"""
+	writeTotalBytes: Int!
+}
+
+type DiskIo {
+	readBytesPerSec: Float!
+	writeBytesPerSec: Float!
+	readTotalBytes: Int!
+	writeTotalBytes: Int!
 }
 
 """
@@ -3194,6 +3279,15 @@ type ProcessStatus {
 	threads: Int
 	openFiles: Int
 	openFilesLimit: Int
+	"""
+	Processes NoFlex is running now, ffmpeg mostly. Linux only, `None`
+	elsewhere.
+	"""
+	childProcesses: Int
+	"""
+	Their CPU, summed across cores like `cpu_percent`. Linux only.
+	"""
+	childrenCpuPercent: Float
 }
 
 """
@@ -4121,6 +4215,24 @@ type ServerRuntime {
 	database: DatabaseStatus!
 }
 
+"""
+NoFlex's own traffic, counted where it passes through the server.
+Not counted: what ffmpeg reads itself (a live TV tuner's stream) and
+what the OS reads from network filesystems.
+"""
+type ServerTraffic {
+	"""
+	Bytes over connections to the server's HTTP listener, headers
+	included: playback, artwork, the API. `rx` is what clients sent.
+	"""
+	clients: Traffic!
+	"""
+	Request and response bodies of plugins' `host-net` requests to
+	metadata providers and other services. `rx` is what came back.
+	"""
+	plugins: Traffic!
+}
+
 type Session {
 	id: ID!
 	userId: ID!
@@ -4289,8 +4401,28 @@ type StatusSample {
 	memoryUsedBytes: Int!
 	processCpuPercent: Float!
 	processRssBytes: Int!
+	"""
+	The server and its children, as a share of the whole machine:
+	comparable with `cpu_percent`.
+	"""
+	serverCpuPercentOfHost: Float!
 	rxBytesPerSec: Float!
 	txBytesPerSec: Float!
+	"""
+	[`ServerTraffic`] summed: clients and plugins.
+	"""
+	serverRxBytesPerSec: Float!
+	serverTxBytesPerSec: Float!
+	"""
+	Summed over [`DiskActivity::devices`].
+	"""
+	diskReadBytesPerSec: Float!
+	diskWriteBytesPerSec: Float!
+	"""
+	[`DiskActivity::server`], 0 where unknown.
+	"""
+	serverDiskReadBytesPerSec: Float!
+	serverDiskWriteBytesPerSec: Float!
 	loadOne: Float
 }
 
@@ -4354,16 +4486,39 @@ type StorageLocation {
 	libraryId: ID
 	libraryName: String
 	exists: Boolean!
+	"""
+	From the mount table on Linux, and the volumes the OS lists
+	elsewhere (Windows' drives).
+	"""
 	mountPoint: String
 	fileSystem: String
+	"""
+	`None` with no `error` when the folder exists but the OS lists no
+	volume holding it: a UNC share on Windows.
+	"""
 	totalBytes: Int
 	availableBytes: Int
 	usedBytes: Int
 	"""
-	Bytes under the directory itself. Measured only for caches, on a
-	slower cadence than the filesystem figures.
+	Bytes of the files under the directory, symlinks not followed.
+	Walked in the background on a slower cadence than the filesystem
+	figures, library roots least often; `None` until the first walk
+	of the directory finishes.
 	"""
 	contentBytes: Int
+	"""
+	Files counted in `content_bytes`.
+	"""
+	contentFiles: Int
+	"""
+	False when the walk stopped at its entry cap, making the content
+	figures a lower bound.
+	"""
+	contentComplete: Boolean!
+	"""
+	When the content figures were taken.
+	"""
+	contentMeasuredAt: DateTime
 	"""
 	Why the filesystem figures are missing.
 	"""
@@ -4722,6 +4877,16 @@ type SystemStatus {
 	"""
 	networkTotal: NetworkTotals!
 	"""
+	Traffic NoFlex itself moved, which the interface figures include
+	along with everything else on the host.
+	"""
+	serverTraffic: ServerTraffic!
+	"""
+	Reads and writes on the drives holding NoFlex's folders, and
+	NoFlex's own share.
+	"""
+	diskActivity: DiskActivity!
+	"""
 	Usage of the filesystems backing NoFlex's directories and every
 	library root.
 	"""
@@ -4840,6 +5005,22 @@ type TopPlayedLibrary {
 	"""
 	items: [TopPlayedItem!]!
 	library: Library
+}
+
+"""
+One direction-split byte counter.
+"""
+type Traffic {
+	rxBytesPerSec: Float!
+	txBytesPerSec: Float!
+	"""
+	Since the server started.
+	"""
+	rxTotalBytes: Int!
+	"""
+	Since the server started.
+	"""
+	txTotalBytes: Int!
 }
 
 """

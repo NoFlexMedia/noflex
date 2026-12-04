@@ -151,6 +151,13 @@ Don't break these without an architecture discussion in the PR description.
 - **Some encodes flag no keyframe at all**, so `subprocess::keyframe_output` decodes every frame when keyframes alone wrote nothing. Otherwise ffmpeg opens its encoder at EOF on the stream's defaults, and a JPEG fails as `Non full-range YUV is non-standard`. Such a 4K AV1 film's trickplay sheet took 340 s with VAAPI decode on an Arc A380.
 - A session's files are `v<n>.m3u8`, `v<n>_init.mp4` and `v<n>_<index>.m4s`; ffmpeg's own `v<n>_run.m3u8` is how a run says what it finished, and is never served. A variant nobody asks for in 12 s stops encoding, a session in 2 min, and one untouched in 30 min goes with its files.
 
+### Images
+
+- **Artwork is JPEG, never AVIF**: every TV has to show it, and tvOS's renderer, pre-2022 Tizen and webOS, and Cast can't decode AVIF. A resize keeps its source's format (`noflex-server/src/images.rs`); originals are served untouched.
+- **The server's own JPEGs are jpegli's encoder, through zenjpeg** (`noflex_core::jpeg::encode_rgb`). That's resizes at `JPEG_QUALITY` 80, generated movie art and profile pictures. ffmpeg still writes episode thumbnails and trickplay sheets.
+- **[`docs/IMAGE_ENCODING.md`](../docs/IMAGE_ENCODING.md) measured the choice**: zenjpeg is within a point of C++ jpegli, and q80 is about 85% of the `image` crate's bytes at a slightly higher SSIMULACRA2. The `jpegli` crate's C++ build breaks `cargo zigbuild`'s link. Rerun the doc's comparison before changing the encoder or a quality. It also has the AVIF measurements for photo libraries.
+- **SVT-AV1 is pinned twice:** in `packaging/ffmpeg/pipeline/scripts.d/50-svtav1.sh` for the release ffmpeg, and as a `flake.nix` override for Nix's `ffmpeg-full`. Move them together.
+
 ### Segments
 
 - **An edition's segments are rows per source** (`edition_segments`: manual, audio, video), and `Edition::segments_shown` shows each kind from its most trusted source: manual, chapter, audio, video. Chapter titles are read from `chapters_json` on every read, never stored. A source replaces only its own rows (`replace_edition_segments`).

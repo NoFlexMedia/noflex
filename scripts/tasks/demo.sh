@@ -137,7 +137,8 @@ pid_of() {
   file=$(home_of "$1")/pid
   [ -f "$file" ] || return 1
   pid=$(cat "$file")
-  [[ "$(ps -p "$pid" -o comm= 2>/dev/null)" == noflex-server* ]] && echo "$pid"
+  # macOS names the command by its whole path, Linux by its file name.
+  [[ "$(basename "$(ps -p "$pid" -o comm= 2>/dev/null)")" == noflex-server* ]] && echo "$pid"
 }
 
 stop_all() {

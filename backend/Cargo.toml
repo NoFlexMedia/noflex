@@ -94,7 +94,7 @@ figment = { version = "0.10", features = ["toml", "env"] }
 
 # Filesystem / scanning
 walkdir = "2"
-notify = "8"
+notify = "9"
 regex = "1"
 libc = "0.2"
 # Host resource sampling for the admin status surface.

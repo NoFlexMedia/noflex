@@ -104,32 +104,30 @@ pub enum Decoded {
 }
 
 /// [`decode_output`] of `args` decoding keyframes alone, then decoding
-/// every frame if that wrote nothing to `out`, before falling back to the
+/// every frame if that wrote nothing to stdout, before falling back to the
 /// CPU. Some encodes flag no keyframe at all (an AV1 film had none in two
 /// hours), and with no frame decoded ffmpeg opens its encoder on the
-/// stream's defaults: a JPEG fails as `Non full-range YUV is non-standard`.
+/// stream's defaults, which can fail outright.
 ///
-/// `out` is removed first, so what's there after is this run's. `Ok`
-/// doesn't promise it exists: a seek past the last frame writes nothing
-/// either way.
+/// The output is the last run's. `Ok` doesn't promise its stdout holds a
+/// frame: a seek past the last frame writes nothing either way.
 pub async fn keyframe_output(
     program: &Path,
     decode: &[String],
     args: &[String],
-    out: &Path,
     timeout: Duration,
-) -> Result<Decoded, CommandError> {
+) -> Result<(Decoded, std::process::Output), CommandError> {
     let keyframes = |decode: &[String]| [decode, &KEYFRAMES_ONLY.map(String::from), args].concat();
     if !decode.is_empty() {
         let every = [decode, args].concat();
-        match frames_output(program, &keyframes(decode), &every, out, timeout).await {
+        match frames_output(program, &keyframes(decode), &every, timeout).await {
             Err(CommandError::Process { stderr, .. }) => {
                 tracing::debug!(%stderr, "decoding on the GPU failed; retrying on the CPU");
             }
             done => return done,
         }
     }
-    frames_output(program, &keyframes(&[]), args, out, timeout).await
+    frames_output(program, &keyframes(&[]), args, timeout).await
 }
 
 /// One decoder's half of [`keyframe_output`].
@@ -137,21 +135,68 @@ async fn frames_output(
     program: &Path,
     keyframes: &[String],
     every: &[String],
-    out: &Path,
     timeout: Duration,
-) -> Result<Decoded, CommandError> {
-    let _ = tokio::fs::remove_file(out).await;
+) -> Result<(Decoded, std::process::Output), CommandError> {
     match command_output(program, keyframes, timeout).await {
-        Ok(_) if tokio::fs::try_exists(out).await.unwrap_or(false) => {
-            return Ok(Decoded::Keyframes);
-        }
+        Ok(output) if !output.stdout.is_empty() => return Ok((Decoded::Keyframes, output)),
         Ok(_) => {}
         Err(CommandError::Process { stderr, .. }) if stderr.contains(NOTHING_DECODED) => {}
         Err(error) => return Err(error),
     }
-    tracing::debug!(out = %out.display(), "no keyframe decoded; decoding every frame");
-    command_output(program, every, timeout).await?;
-    Ok(Decoded::Every)
+    tracing::debug!("no keyframe decoded; decoding every frame");
+    Ok((
+        Decoded::Every,
+        command_output(program, every, timeout).await?,
+    ))
+}
+
+/// The end of a grab's filter chain: whatever the source, RGB, converted from
+/// the matrix the frame is tagged with. Interpolating chroma at full
+/// resolution matters: without it the conversion alone cost 7–10 points of
+/// SSIMULACRA2 on episode stills (docs/IMAGE_ENCODING.md).
+pub const TO_RGB: &str = "scale=flags=accurate_rnd+full_chroma_int,format=rgb24";
+
+/// Output options writing a grab's one frame to stdout as a PPM, for
+/// [`frame`] to read. ffmpeg's own JPEG encoder would put the source's
+/// BT.709 YUV in a file every decoder reads as BT.601, shifting its colours,
+/// and is beaten by zenjpeg on size anyway.
+pub const FRAME_TO_STDOUT: [&str; 5] = ["-c:v", "ppm", "-f", "image2pipe", "pipe:1"];
+
+#[derive(Debug, thiserror::Error)]
+pub enum FrameError {
+    #[error("reading the frame: {0}")]
+    Image(#[from] image::ImageError),
+    #[error(transparent)]
+    Jpeg(#[from] noflex_core::jpeg::JpegError),
+    #[error("frame task: {0}")]
+    Task(#[from] tokio::task::JoinError),
+}
+
+/// The frame a grab ([`FRAME_TO_STDOUT`]) wrote, or `None` if it wrote none.
+pub fn frame(stdout: &[u8]) -> Result<Option<image::RgbImage>, image::ImageError> {
+    if stdout.is_empty() {
+        return Ok(None);
+    }
+    image::load_from_memory_with_format(stdout, image::ImageFormat::Pnm)
+        .map(|image| Some(image.into_rgb8()))
+}
+
+/// The frame a grab wrote, as a JPEG at `quality`, off the async runtime;
+/// `None` if it wrote none.
+pub async fn frame_jpeg(stdout: Vec<u8>, quality: u8) -> Result<Option<Vec<u8>>, FrameError> {
+    tokio::task::spawn_blocking(move || {
+        let Some(rgb) = frame(&stdout)? else {
+            return Ok(None);
+        };
+        let (width, height) = rgb.dimensions();
+        Ok(Some(noflex_core::jpeg::encode_rgb(
+            rgb.as_raw(),
+            width,
+            height,
+            quality,
+        )?))
+    })
+    .await?
 }
 
 /// Run `program` to completion with stdin closed, at background priority

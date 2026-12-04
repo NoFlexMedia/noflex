@@ -154,7 +154,8 @@ Don't break these without an architecture discussion in the PR description.
 ### Images
 
 - **Artwork is JPEG, never AVIF**: every TV has to show it, and tvOS's renderer, pre-2022 Tizen and webOS, and Cast can't decode AVIF. A resize keeps its source's format (`noflex-server/src/images.rs`); originals are served untouched.
-- **The server's own JPEGs are jpegli's encoder, through zenjpeg** (`noflex_core::jpeg::encode_rgb`). That's resizes at `JPEG_QUALITY` 80, generated movie art and profile pictures. ffmpeg still writes episode thumbnails and trickplay sheets.
+- **Every JPEG the server writes is jpegli's encoder, through zenjpeg** (`noflex_core::jpeg::encode_rgb`): resizes at `JPEG_QUALITY` 80, movie art, profile pictures, episode thumbnails and trickplay sheets.
+- **ffmpeg never writes a JPEG.** A grab ends its filter chain with `subprocess::TO_RGB` and writes a PPM to stdout (`FRAME_TO_STDOUT`), which `frame`/`frame_jpeg` read. ffmpeg's `mjpeg` stores BT.709 YUV that decoders read as BT.601, and `TO_RGB`'s `full_chroma_int` is worth 7–10 SSIMULACRA2 points.
 - **[`docs/IMAGE_ENCODING.md`](../docs/IMAGE_ENCODING.md) measured the choice**: zenjpeg is within a point of C++ jpegli, and q80 is about 85% of the `image` crate's bytes at a slightly higher SSIMULACRA2. The `jpegli` crate's C++ build breaks `cargo zigbuild`'s link. Rerun the doc's comparison before changing the encoder or a quality. It also has the AVIF measurements for photo libraries.
 - **SVT-AV1 is pinned twice:** in `packaging/ffmpeg/pipeline/scripts.d/50-svtav1.sh` for the release ffmpeg, and as a `flake.nix` override for Nix's `ffmpeg-full`. Move them together.
 

@@ -30,7 +30,9 @@ use tokio::{
     time::{Duration, Instant, interval_at, sleep_until},
 };
 
-use crate::subprocess::{CommandError, decode_args, keyframe_output};
+use crate::subprocess::{
+    CommandError, FRAME_TO_STDOUT, TO_RGB, decode_args, frame, keyframe_output,
+};
 
 const SWEEP_PAGE: u32 = 32;
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
@@ -265,10 +267,7 @@ impl MovieArtWorker {
         // Unique temp siblings + rename: concurrent sweeps never publish a partial
         // file, and a failed grab never clobbers a previous one.
         let temp_id = uuid::Uuid::now_v7();
-        let frame_path = dir.join(format!(".{}.{temp_id}.jpg", movie.id));
-        let frame = self.pick_frame(&media, duration_ms, &frame_path).await;
-        let _ = tokio::fs::remove_file(&frame_path).await;
-        let frame = frame?;
+        let frame = self.pick_frame(&media, duration_ms).await?;
 
         let mut written = Vec::new();
         for kind in missing {
@@ -289,23 +288,17 @@ impl MovieArtWorker {
         &self,
         media: &MediaFile,
         duration_ms: u64,
-        out: &Path,
     ) -> Result<Arc<RgbImage>, MovieArtError> {
         let filter = frame_filter(&media.probe.0);
         let decode = decode_args(&self.decoder, media);
         let mut last = None;
         for percent in LOOK_AT_PERCENT {
             let at_ms = seek_ms(duration_ms, percent);
-            self.grab(&media.path, &decode, at_ms, &filter, out).await?;
+            let stdout = self.grab(&media.path, &decode, at_ms, &filter).await?;
             // ffmpeg exits 0 without writing when the window holds no frame.
-            if tokio::fs::metadata(out).await.is_err() {
+            let Some(frame) = tokio::task::spawn_blocking(move || frame(&stdout)).await?? else {
                 continue;
-            }
-            let path = out.to_path_buf();
-            let frame = tokio::task::spawn_blocking(move || {
-                image::open(path).map(image::DynamicImage::into_rgb8)
-            })
-            .await??;
+            };
             if !is_dark(&frame) {
                 return Ok(Arc::new(frame));
             }
@@ -393,12 +386,11 @@ impl MovieArtWorker {
         decode: &[String],
         at_ms: u64,
         filter: &str,
-        out: &Path,
-    ) -> Result<(), MovieArtError> {
+    ) -> Result<Vec<u8>, MovieArtError> {
         // The decoder skips all but keyframes, which makes three minutes of 4K
         // AV1 about 4 s of CPU. `-discard nokey` doesn't: the demuxer passes
         // every packet on regardless, and the window costs 23 s.
-        let args = vec![
+        let mut args = vec![
             "-hide_banner".to_string(),
             "-loglevel".to_string(),
             "error".to_string(),
@@ -412,16 +404,13 @@ impl MovieArtWorker {
             "-sn".to_string(),
             "-dn".to_string(),
             "-vf".to_string(),
-            filter.to_string(),
+            format!("{filter},{TO_RGB}"),
             "-frames:v".to_string(),
             "1".to_string(),
-            "-q:v".to_string(),
-            "2".to_string(),
-            "-y".to_string(),
-            out.to_string_lossy().into_owned(),
         ];
-        keyframe_output(&self.ffmpeg_path, decode, &args, out, GRAB_TIMEOUT).await?;
-        Ok(())
+        args.extend(FRAME_TO_STDOUT.map(String::from));
+        let (_, output) = keyframe_output(&self.ffmpeg_path, decode, &args, GRAB_TIMEOUT).await?;
+        Ok(output.stdout)
     }
 }
 

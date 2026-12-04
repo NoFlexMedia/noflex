@@ -116,7 +116,7 @@ async fn worker_uses_deterministic_ffmpeg_argv_and_persists_rollover() {
     let ffmpeg = temp.path().join("ffmpeg");
     executable(
         &ffmpeg,
-        "#!/bin/sh\nlog=\"$(dirname \"$0\")/argv\"\n: > \"$log\"\nout=\nfor arg in \"$@\"; do printf '%s\\n' \"$arg\" >> \"$log\"; out=$arg; done\nprintf jpeg > \"$out\"\n",
+        "#!/bin/sh\nlog=\"$(dirname \"$0\")/argv\"\n: > \"$log\"\nfor arg in \"$@\"; do printf '%s\\n' \"$arg\" >> \"$log\"; done\nprintf 'P6\\n2 1\\n255\\n\\377\\000\\000\\000\\000\\377'\n",
     );
     let (storage, edition, _) = seed(temp.path()).await;
     let worker = TrickplayWorker::new(storage.clone(), ffmpeg, temp.path().join("cache"));
@@ -146,7 +146,7 @@ async fn failed_stale_regeneration_keeps_old_asset_for_later_retry() {
     let good = temp.path().join("ffmpeg-good");
     executable(
         &good,
-        "#!/bin/sh\nout=\nfor arg in \"$@\"; do out=$arg; done\nprintf jpeg > \"$out\"\n",
+        "#!/bin/sh\nprintf 'P6\\n2 1\\n255\\n\\377\\000\\000\\000\\000\\377'\n",
     );
     let bad = temp.path().join("ffmpeg-bad");
     executable(&bad, "#!/bin/sh\nexit 9\n");
@@ -207,7 +207,7 @@ async fn serving_honors_range_mime_and_validates_sheet_index() {
     let ffmpeg = temp.path().join("ffmpeg");
     executable(
         &ffmpeg,
-        "#!/bin/sh\nout=\nfor arg in \"$@\"; do out=$arg; done\nprintf jpeg-data > \"$out\"\n",
+        "#!/bin/sh\nprintf 'P6\\n2 1\\n255\\n\\377\\000\\000\\000\\000\\377'\n",
     );
     let (storage, edition, _) = seed(temp.path()).await;
     TrickplayWorker::new(storage.clone(), ffmpeg, temp.path().join("cache"))
@@ -305,7 +305,7 @@ async fn graphql_trickplay_urls_only_carry_tokens_for_authenticated_requests() {
     let ffmpeg = temp.path().join("ffmpeg");
     executable(
         &ffmpeg,
-        "#!/bin/sh\nout=\nfor arg in \"$@\"; do out=$arg; done\nprintf jpeg > \"$out\"\n",
+        "#!/bin/sh\nprintf 'P6\\n2 1\\n255\\n\\377\\000\\000\\000\\000\\377'\n",
     );
     let (storage, edition, _) = seed(temp.path()).await;
     TrickplayWorker::new(storage.clone(), ffmpeg, temp.path().join("cache"))

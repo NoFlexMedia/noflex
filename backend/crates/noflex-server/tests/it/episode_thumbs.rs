@@ -3,6 +3,7 @@
 use std::{os::unix::fs::PermissionsExt, path::Path, sync::Arc};
 
 use axum::http::StatusCode;
+use image::GenericImageView;
 use noflex_core::{EditionId, ImageKind, LibraryId, MediaFileId, MetadataStatus, WorkId, WorkKind};
 use noflex_server::{
     episode_thumbs::{EpisodeThumbError, EpisodeThumbWorker, THUMB_DIR},
@@ -22,13 +23,21 @@ fn executable(path: &Path, body: &str) {
     std::fs::set_permissions(path, permissions).expect("chmod");
 }
 
-/// Records its argv (one per line) next to itself and writes a stub
-/// JPEG to its last argument.
+/// The size of the JPEG at `path`.
+fn dimensions(path: &Path) -> (u32, u32) {
+    let jpeg = std::fs::read(path).expect("thumb file");
+    image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg)
+        .expect("a JPEG")
+        .dimensions()
+}
+
+/// Records its argv (one per line) next to itself and writes a 2×1 frame
+/// to stdout, as ffmpeg writes a grab.
 fn fake_ffmpeg(dir: &Path) -> std::path::PathBuf {
     let ffmpeg = dir.join("ffmpeg");
     executable(
         &ffmpeg,
-        "#!/bin/sh\nlog=\"$(dirname \"$0\")/argv\"\n: > \"$log\"\nout=\nfor arg in \"$@\"; do printf '%s\\n' \"$arg\" >> \"$log\"; out=$arg; done\nprintf jpeg > \"$out\"\n",
+        "#!/bin/sh\nlog=\"$(dirname \"$0\")/argv\"\n: > \"$log\"\nfor arg in \"$@\"; do printf '%s\\n' \"$arg\" >> \"$log\"; done\nprintf 'P6\\n2 1\\n255\\n\\377\\000\\000\\000\\000\\377'\n",
     );
     ffmpeg
 }
@@ -186,7 +195,7 @@ async fn sweep_grabs_one_frame_for_episodes_without_a_thumb() {
         .expect("generated thumb");
     let expected = cache.join(THUMB_DIR).join(format!("{}.jpg", f.bare.id));
     assert_eq!(thumb.path, expected.to_string_lossy());
-    assert_eq!(std::fs::read(&expected).expect("thumb file"), b"jpeg");
+    assert_eq!(dimensions(&expected), (2, 1));
     assert_eq!(
         entries(&cache.join(THUMB_DIR)),
         vec![format!("{}.jpg", f.bare.id)],
@@ -199,7 +208,10 @@ async fn sweep_grabs_one_frame_for_episodes_without_a_thumb() {
     assert!(
         argv.starts_with("-skip_frame\nnokey\n-hide_banner\n-loglevel\nerror\n-ss\n120.000\n-i\n")
     );
-    assert!(argv.contains("\nscale=640:-2\n-frames:v\n1\n"));
+    assert!(argv.contains(
+        "\nscale=640:-2,scale=flags=accurate_rnd+full_chroma_int,format=rgb24\n-frames:v\n1\n\
+         -c:v\nppm\n-f\nimage2pipe\npipe:1\n"
+    ));
 
     let local = f
         .storage
@@ -239,10 +251,10 @@ async fn failed_grabs_leave_nothing_behind_and_back_off() {
     let cache = temp.path().join("cache");
     let f = seed(&media_root).await;
     let ffmpeg = temp.path().join("ffmpeg-bad");
-    // Writes a partial file, counts invocations, then fails.
+    // Writes part of a frame, counts invocations, then fails.
     executable(
         &ffmpeg,
-        "#!/bin/sh\necho run >> \"$(dirname \"$0\")/runs\"\nout=\nfor arg in \"$@\"; do out=$arg; done\nprintf partial > \"$out\"\nexit 3\n",
+        "#!/bin/sh\necho run >> \"$(dirname \"$0\")/runs\"\nprintf 'P6\\n2 1'\nexit 3\n",
     );
 
     let worker = EpisodeThumbWorker::new(f.storage.clone(), ffmpeg, cache.clone());
@@ -277,7 +289,7 @@ async fn a_source_without_keyframes_is_decoded_whole() {
     // that flags none.
     executable(
         &ffmpeg,
-        "#!/bin/sh\nlog=\"$(dirname \"$0\")/argv\"\n: > \"$log\"\nout=\nfor arg in \"$@\"; do\n  if [ \"$arg\" = -skip_frame ]; then\n    echo 'Nothing was written into output file, because at least one of its streams received no packets.' >&2\n    exit 234\n  fi\n  printf '%s\\n' \"$arg\" >> \"$log\"; out=$arg\ndone\nprintf jpeg > \"$out\"\n",
+        "#!/bin/sh\nlog=\"$(dirname \"$0\")/argv\"\n: > \"$log\"\nfor arg in \"$@\"; do\n  if [ \"$arg\" = -skip_frame ]; then\n    echo 'Nothing was written into output file, because at least one of its streams received no packets.' >&2\n    exit 234\n  fi\n  printf '%s\\n' \"$arg\" >> \"$log\"\ndone\nprintf 'P6\\n2 1\\n255\\n\\377\\000\\000\\000\\000\\377'\n",
     );
 
     EpisodeThumbWorker::new(f.storage.clone(), ffmpeg, cache.clone())
@@ -285,7 +297,7 @@ async fn a_source_without_keyframes_is_decoded_whole() {
         .await;
 
     let expected = cache.join(THUMB_DIR).join(format!("{}.jpg", f.bare.id));
-    assert_eq!(std::fs::read(&expected).expect("thumb file"), b"jpeg");
+    assert_eq!(dimensions(&expected), (2, 1));
     let argv = std::fs::read_to_string(temp.path().join("argv")).expect("argv");
     assert!(argv.starts_with("-hide_banner\n-loglevel\nerror\n-ss\n120.000\n-i\n"));
 }

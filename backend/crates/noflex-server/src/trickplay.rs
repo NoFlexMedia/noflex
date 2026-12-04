@@ -22,13 +22,18 @@ use tokio::{
 };
 
 use crate::subprocess::{
-    CommandError, Decoded, command_output, decode_args, decode_output, keyframe_output,
+    CommandError, Decoded, FRAME_TO_STDOUT, FrameError, TO_RGB, command_output, decode_args,
+    decode_output, frame_jpeg, keyframe_output,
 };
 
 const INTERVAL_MS: u64 = 10_000;
 const THUMB_WIDTH: u32 = 160;
 const TILE_COLUMNS: u32 = 10;
 const TILE_ROWS: u32 = 10;
+/// zenjpeg's quality: SSIMULACRA2 about 85 on sheets of episode stills, what
+/// ffmpeg's `-q:v 3` reached before, in the same bytes. A grid of small tiles
+/// is all edges, where jpegli's encoder saves little.
+const JPEG_QUALITY: u8 = 90;
 const SWEEP_PAGE: u32 = 32;
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 /// One sheet reads at most `TILE_COLUMNS * TILE_ROWS * INTERVAL_MS` (~17 min)
@@ -54,6 +59,10 @@ pub enum TrickplayError {
     MissingDimensions,
     #[error("trickplay is only generated for movies and episodes")]
     NotVideo,
+    #[error("no frame came out of the source")]
+    NoFrame,
+    #[error(transparent)]
+    Frame(#[from] FrameError),
     #[error(transparent)]
     Command(#[from] CommandError),
 }
@@ -349,9 +358,9 @@ impl TrickplayWorker {
         for index in 0..sheet_count {
             let tile_count = (frame_count - index * tiles_per_sheet).min(tiles_per_sheet);
             let start_ms = index * tiles_per_sheet * INTERVAL_MS;
-            let output = output_dir.join(format!("sheet-{index:04}.jpg"));
+            let sheet_path = output_dir.join(format!("sheet-{index:04}.jpg"));
             let filter = format!(
-                "fps=1/{}:start_time=0,scale={}:-2,tile={}x{}:nb_frames={}:padding=0:margin=0",
+                "fps=1/{}:start_time=0,scale={}:-2,tile={}x{}:nb_frames={}:padding=0:margin=0,{TO_RGB}",
                 INTERVAL_MS / 1000,
                 THUMB_WIDTH,
                 TILE_COLUMNS,
@@ -362,7 +371,7 @@ impl TrickplayWorker {
             // a fraction of the decoding, and every tile still lands within
             // a GOP of its time. A source without them is decoded whole for
             // every sheet once one sheet found none.
-            let args = vec![
+            let mut args = vec![
                 "-hide_banner".to_string(),
                 "-loglevel".to_string(),
                 "error".to_string(),
@@ -376,23 +385,24 @@ impl TrickplayWorker {
                 filter,
                 "-frames:v".to_string(),
                 "1".to_string(),
-                "-q:v".to_string(),
-                "3".to_string(),
-                "-y".to_string(),
-                output.to_string_lossy().into_owned(),
             ];
+            args.extend(FRAME_TO_STDOUT.map(String::from));
             let rendered = match decoded {
                 Decoded::Keyframes => {
-                    keyframe_output(&self.ffmpeg_path, &decode, &args, &output, SHEET_TIMEOUT).await
+                    keyframe_output(&self.ffmpeg_path, &decode, &args, SHEET_TIMEOUT).await
                 }
                 Decoded::Every => decode_output(&self.ffmpeg_path, &decode, &args, SHEET_TIMEOUT)
                     .await
-                    .map(|_| Decoded::Every),
+                    .map(|output| (Decoded::Every, output)),
             };
-            decoded = rendered.inspect_err(|_| {
+            let (sheet_decoded, output) = rendered.inspect_err(|_| {
                 tracing::debug!(%edition, sheet = index, "ffmpeg trickplay sheet failed");
             })?;
-            tokio::fs::metadata(output).await?;
+            decoded = sheet_decoded;
+            let jpeg = frame_jpeg(output.stdout, JPEG_QUALITY)
+                .await?
+                .ok_or(TrickplayError::NoFrame)?;
+            tokio::fs::write(sheet_path, jpeg).await?;
         }
         Ok(())
     }

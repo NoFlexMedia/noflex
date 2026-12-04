@@ -16,13 +16,14 @@ use noflex_storage::{
 use noflex_storage_turso::TursoStore;
 use time::{Duration, OffsetDateTime};
 
-/// Counts its runs next to itself and copies `frame.jpg` to its last argument.
+/// Counts its runs next to itself and writes `frame` to stdout, as ffmpeg
+/// writes a grab.
 fn fake_ffmpeg(dir: &Path, frame: &RgbImage) -> std::path::PathBuf {
-    frame.save(dir.join("frame.jpg")).expect("frame");
+    frame.save(dir.join("frame.ppm")).expect("frame");
     let ffmpeg = dir.join("ffmpeg");
     std::fs::write(
         &ffmpeg,
-        "#!/bin/sh\nhere=\"$(dirname \"$0\")\"\necho run >> \"$here/runs\"\nout=\nfor arg in \"$@\"; do out=$arg; done\ncp \"$here/frame.jpg\" \"$out\"\n",
+        "#!/bin/sh\nhere=\"$(dirname \"$0\")\"\necho run >> \"$here/runs\"\ncat \"$here/frame.ppm\"\n",
     )
     .expect("script");
     let mut permissions = std::fs::metadata(&ffmpeg).expect("metadata").permissions();
@@ -271,10 +272,10 @@ async fn a_failed_grab_leaves_nothing_behind_and_is_not_retried_at_once() {
     let f = Fixture::new().await;
     let work = f.film("Broken", settled()).await;
     let ffmpeg = fake_ffmpeg(f.temp.path(), &bright());
-    // Writes a partial file, counts the run, then fails.
+    // Writes part of a frame, counts the run, then fails.
     std::fs::write(
         &ffmpeg,
-        "#!/bin/sh\necho run >> \"$(dirname \"$0\")/runs\"\nout=\nfor arg in \"$@\"; do out=$arg; done\nprintf partial > \"$out\"\nexit 1\n",
+        "#!/bin/sh\necho run >> \"$(dirname \"$0\")/runs\"\nprintf 'P6\\n2 1'\nexit 1\n",
     )
     .expect("script");
 

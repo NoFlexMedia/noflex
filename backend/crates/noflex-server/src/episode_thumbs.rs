@@ -7,11 +7,7 @@
 // thumb from any source are skipped; a local or provider thumb found
 // later outranks the generated one, which the scanner never deletes.
 
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use noflex_core::{DomainEvent, DomainEventBus, ImageKind, WorkId, WorkKind};
 use noflex_plugin_host::{
@@ -28,7 +24,9 @@ use tokio::{
     time::{Duration, Instant, interval_at},
 };
 
-use crate::subprocess::{CommandError, decode_args, keyframe_output};
+use crate::subprocess::{
+    CommandError, FRAME_TO_STDOUT, FrameError, TO_RGB, decode_args, frame_jpeg, keyframe_output,
+};
 
 const SWEEP_PAGE: u32 = 32;
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
@@ -38,6 +36,9 @@ const GRAB_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 /// memory to avoid re-running ffmpeg on them every sweep.
 const FAILURE_BACKOFF: Duration = Duration::from_secs(24 * 60 * 60);
 const THUMB_WIDTH: u32 = 640;
+/// zenjpeg's quality: SSIMULACRA2 about 84 on episode stills, a point above
+/// what ffmpeg's `-q:v 3` reached before, in about 90% of its bytes.
+const JPEG_QUALITY: u8 = 85;
 /// Directory under the image cache root holding `<work id>.jpg`.
 pub const THUMB_DIR: &str = "episode-thumbs";
 
@@ -53,6 +54,10 @@ pub enum EpisodeThumbError {
     NoMedia,
     #[error("media has no usable duration")]
     MissingDuration,
+    #[error("no frame came out of the source")]
+    NoFrame,
+    #[error(transparent)]
+    Frame(#[from] FrameError),
     #[error(transparent)]
     Command(#[from] CommandError),
 }
@@ -208,17 +213,10 @@ impl EpisodeThumbWorker {
         let dir = self.cache_root.join(THUMB_DIR);
         tokio::fs::create_dir_all(&dir).await?;
         let dest = dir.join(format!("{}.jpg", episode.id));
-        // Unique temp sibling + rename: concurrent sweeps never publish a
-        // partial file, and a failed grab never clobbers a previous one.
-        let tmp = dir.join(format!(".{}.{}.jpg", episode.id, uuid::Uuid::now_v7()));
         let decode = decode_args(&self.decoder, &media);
-        let grabbed = self
-            .grab(&media.path, &decode, seek_ms(duration_ms), &tmp)
-            .await;
-        if let Err(error) = grabbed {
-            let _ = tokio::fs::remove_file(&tmp).await;
-            return Err(error);
-        }
+        let jpeg = self
+            .grab(&media.path, &decode, seek_ms(duration_ms))
+            .await?;
 
         let target = ImageTarget::Work(episode.id);
         if self
@@ -227,10 +225,13 @@ impl EpisodeThumbWorker {
             .await?
             .is_some()
         {
-            let _ = tokio::fs::remove_file(&tmp).await;
             return Ok(None);
         }
-        if let Err(error) = tokio::fs::rename(&tmp, &dest).await {
+        // Unique temp sibling + rename: concurrent sweeps never publish a
+        // partial file.
+        let tmp = dir.join(format!(".{}.{}.jpg", episode.id, uuid::Uuid::now_v7()));
+        let written = tokio::fs::write(&tmp, jpeg).await;
+        if let Err(error) = written.and(tokio::fs::rename(&tmp, &dest).await) {
             let _ = tokio::fs::remove_file(&tmp).await;
             return Err(error.into());
         }
@@ -279,17 +280,17 @@ impl EpisodeThumbWorker {
         Err(EpisodeThumbError::NoMedia)
     }
 
-    /// The first keyframe from `at_ms`, decoded with `decode` in front.
+    /// The first keyframe from `at_ms`, decoded with `decode` in front, as a
+    /// JPEG.
     async fn grab(
         &self,
         source: &str,
         decode: &[String],
         at_ms: u64,
-        out: &Path,
-    ) -> Result<(), EpisodeThumbError> {
+    ) -> Result<Vec<u8>, EpisodeThumbError> {
         // Only keyframes are decoded, so the seek doesn't decode its way
         // through a GOP of 4K to reach one exact frame nobody needs.
-        let args = vec![
+        let mut args = vec![
             "-hide_banner".to_string(),
             "-loglevel".to_string(),
             "error".to_string(),
@@ -301,19 +302,17 @@ impl EpisodeThumbWorker {
             "-sn".to_string(),
             "-dn".to_string(),
             "-vf".to_string(),
-            format!("scale={THUMB_WIDTH}:-2"),
+            format!("scale={THUMB_WIDTH}:-2,{TO_RGB}"),
             "-frames:v".to_string(),
             "1".to_string(),
-            "-q:v".to_string(),
-            "3".to_string(),
-            "-y".to_string(),
-            out.to_string_lossy().into_owned(),
         ];
-        keyframe_output(&self.ffmpeg_path, decode, &args, out, GRAB_TIMEOUT).await?;
+        args.extend(FRAME_TO_STDOUT.map(String::from));
+        let (_, output) = keyframe_output(&self.ffmpeg_path, decode, &args, GRAB_TIMEOUT).await?;
         // ffmpeg exits 0 without writing when the seek lands past the
         // last frame.
-        tokio::fs::metadata(out).await?;
-        Ok(())
+        frame_jpeg(output.stdout, JPEG_QUALITY)
+            .await?
+            .ok_or(EpisodeThumbError::NoFrame)
     }
 }
 

@@ -4,7 +4,8 @@
 //
 // Scanner identity is filesystem-location-based: same folder = same Movie
 // (multi-part / multi-edition); different folder OR bare-vs-folder = SEPARATE
-// candidate Works. Merging across candidates is the metadata provider's job,
+// candidate Works. A year-less folder of dated files is a collection, where
+// each title and year is its own Movie. Merging across candidates is the metadata provider's job,
 // which is intentionally not exercised here.
 
 use noflex_core::{ExternalIdKind, MetadataStatus};
@@ -19,6 +20,14 @@ fn folder_key(lib: uuid::Uuid, folder_rel: &str) -> String {
 
 fn bare_key(lib: uuid::Uuid, stem_rel: &str) -> String {
     format!("fs:movie:{lib}:bare:{}", slugify(stem_rel))
+}
+
+fn collection_key(lib: uuid::Uuid, folder_rel: &str, movie: &str) -> String {
+    format!(
+        "fs:movie:{lib}:collection:{}:{}",
+        slugify(folder_rel),
+        slugify(movie)
+    )
 }
 
 // ---- 1. Plex-strict layout ----------------------------------------------
@@ -796,6 +805,70 @@ async fn quality_versions_share_one_edition() {
         (br[0].title.as_str(), br[0].year),
         ("Blade Runner 2049", Some(2017))
     );
+}
+
+#[tokio::test]
+async fn collection_folder_holds_one_work_per_movie() {
+    let h = common::build(LibraryKind::Movies).await;
+    for name in [
+        "Guardians of the Galaxy (2014) - 2160p AV1 BluRay HDR10.mkv",
+        "Guardians of the Galaxy (2014) - 1080p.mkv",
+        "Guardians of the Galaxy Vol. 2 (2017) - 2160p AV1 BluRay HDR10.mkv",
+        "Guardians of the Galaxy Vol. 3 (2023) - 2160p AV1 BluRay.mkv",
+    ] {
+        common::touch(
+            &h.lib_root,
+            &format!("Guardians of the Galaxy/{name}"),
+            name.as_bytes(),
+        );
+    }
+
+    let scanner = FilesystemScanner::new(h.storage.clone());
+    let summary = scanner.scan_library(h.library_id).await.expect("scan");
+    assert_eq!((summary.added, summary.errored), (4, 0));
+
+    let lib_uuid = h.library_id.into_uuid();
+    for (movie, title, year, versions) in [
+        (
+            "Guardians of the Galaxy (2014)",
+            "Guardians of the Galaxy",
+            2014,
+            2,
+        ),
+        (
+            "Guardians of the Galaxy Vol. 2 (2017)",
+            "Guardians of the Galaxy Vol. 2",
+            2017,
+            1,
+        ),
+        (
+            "Guardians of the Galaxy Vol. 3 (2023)",
+            "Guardians of the Galaxy Vol. 3",
+            2023,
+            1,
+        ),
+    ] {
+        let works = h
+            .storage
+            .works_by_external_id(
+                ExternalIdKind::Custom,
+                &collection_key(lib_uuid, "Guardians of the Galaxy", movie),
+            )
+            .await
+            .unwrap();
+        assert_eq!(works.len(), 1, "{movie}");
+        assert_eq!(
+            (works[0].title.as_str(), works[0].year),
+            (title, Some(year))
+        );
+        let editions = h.storage.editions_for_work(works[0].id).await.unwrap();
+        let files = h
+            .storage
+            .media_files_for_edition(editions[0].id)
+            .await
+            .unwrap();
+        assert_eq!(files.len(), versions, "{movie}");
+    }
 }
 
 // ---- Stopping a scan ----------------------------------------------------

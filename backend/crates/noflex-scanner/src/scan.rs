@@ -533,6 +533,8 @@ impl<'a> ScanRun<'a> {
         match classified {
             Classified::Movie(c) => {
                 let key = movie_scan_key(self.library.id, &c.identity, roots);
+                // A collection folder's own poster is the franchise's, not
+                // any one movie's.
                 let in_folder = matches!(c.identity, MovieIdentity::InFolder(_));
                 if let Some(role) = ArtRole::movie(path, in_folder) {
                     self.art.add(parent, role, &key);
@@ -1105,6 +1107,11 @@ fn movie_scan_key(library_id: LibraryId, identity: &MovieIdentity, roots: &[Path
         MovieIdentity::InFolder(p) => {
             format!("fs:movie:{lib_uuid}:folder:{}", relative_slug(p, roots))
         }
+        MovieIdentity::InCollection { folder, movie } => format!(
+            "fs:movie:{lib_uuid}:collection:{}:{}",
+            relative_slug(folder, roots),
+            slugify(movie)
+        ),
         MovieIdentity::Bare(p) => {
             // For bare files, drop the extension so two re-encodes of the
             // same bare file (`x.mkv` → `x.mp4`) still dedupe — but two

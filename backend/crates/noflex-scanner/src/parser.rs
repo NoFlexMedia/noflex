@@ -41,6 +41,11 @@ pub enum MovieIdentity {
     /// File lives in an enclosing per-movie folder. Identity is that
     /// folder's absolute path; cd1/cd2 in the same folder share identity.
     InFolder(PathBuf),
+    /// File lives in a folder of several movies, such as a franchise's
+    /// `Alien/` holding `Aliens (1986).mkv` and `Alien 3 (1992).mkv`.
+    /// Identity is the folder plus the file's own title and year
+    /// (`movie`), so a movie's versions and parts there still share one.
+    InCollection { folder: PathBuf, movie: String },
     /// File lives at a library root with no enclosing folder. Identity is
     /// the file path itself (each bare file is its own candidate).
     Bare(PathBuf),
@@ -352,12 +357,17 @@ pub fn parse_filename_movie(input: &str) -> ParsedMovie {
         work = edition_brace_re().replace(&work, "").to_string();
     }
 
-    // 2. Part marker " - cd1", " - disc1", " - part1".
-    let part = part_re()
+    // 2. Part marker " - cd1", " - disc1", " - part1". One before the
+    //    release year is the title's ("Harry Potter and the Deathly
+    //    Hallows - Part 1 (2010)").
+    let marker = part_re()
         .captures(&work)
+        .filter(|c| !year_re().is_match(&work[c.get(0).unwrap().end()..]));
+    let part = marker
+        .as_ref()
         .and_then(|c| c.get(1).unwrap().as_str().parse::<u32>().ok());
-    if part.is_some() {
-        work = part_re().replace(&work, "").to_string();
+    if let Some(range) = marker.map(|c| c.get(0).unwrap().range()) {
+        work.replace_range(range, "");
     }
 
     // 3. Normalise separators.
@@ -653,34 +663,41 @@ pub fn classify_movie(file: &Path, roots: &[PathBuf]) -> Option<MovieClassificat
     let root = find_root(file, roots)?;
     let parent = file.parent()?;
 
-    let identity = if parent == root {
-        MovieIdentity::Bare(file.to_path_buf())
-    } else {
-        MovieIdentity::InFolder(parent.to_path_buf())
-    };
-
     // Parse the filename stem for edition/part (only the file itself can
     // carry those) and as a fallback for title/year.
     let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("");
     let file_parsed = parse_filename_movie(stem);
 
-    // If we're in a folder, prefer the folder's parse for title/year.
-    let parsed = match &identity {
-        MovieIdentity::InFolder(folder) => {
-            let folder_name = folder.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            let folder_parsed = parse_filename_movie(folder_name);
-            ParsedMovie {
-                title: if folder_parsed.title.is_empty() {
-                    file_parsed.title.clone()
-                } else {
-                    folder_parsed.title
+    // A folder names its movie unless it's a collection: a year-less folder
+    // over a dated file ("Black Panther/Black Panther - Wakanda Forever
+    // (2022).mkv") is a franchise, and the file names the movie.
+    let (identity, parsed) = if parent == root {
+        (MovieIdentity::Bare(file.to_path_buf()), file_parsed)
+    } else {
+        let folder_name = parent.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        let folder_parsed = parse_filename_movie(folder_name);
+        match (folder_parsed.year, file_parsed.year) {
+            (None, Some(year)) if !file_parsed.title.is_empty() => (
+                MovieIdentity::InCollection {
+                    folder: parent.to_path_buf(),
+                    movie: format!("{} ({year})", file_parsed.title),
                 },
-                year: folder_parsed.year.or(file_parsed.year),
-                edition: file_parsed.edition.clone(),
-                part: file_parsed.part,
-            }
+                file_parsed,
+            ),
+            _ => (
+                MovieIdentity::InFolder(parent.to_path_buf()),
+                ParsedMovie {
+                    title: if folder_parsed.title.is_empty() {
+                        file_parsed.title
+                    } else {
+                        folder_parsed.title
+                    },
+                    year: folder_parsed.year.or(file_parsed.year),
+                    edition: file_parsed.edition,
+                    part: file_parsed.part,
+                },
+            ),
         }
-        MovieIdentity::Bare(_) => file_parsed,
     };
 
     Some(MovieClassification { identity, parsed })
@@ -1122,6 +1139,11 @@ mod tests {
             ("1917.2019.2160p.UHD", "1917", Some(2019)),
             ("1917", "1917", None),
             ("Zodiac (2007) - 1080p AV1 BluRay", "Zodiac", Some(2007)),
+            (
+                "Harry Potter and the Deathly Hallows - Part 1 (2010) - 2160p HEVC",
+                "Harry Potter and the Deathly Hallows - Part 1",
+                Some(2010),
+            ),
         ] {
             let p = parse_filename_movie(input);
             assert_eq!((p.title.as_str(), p.year), (title, year), "{input}");
@@ -1369,6 +1391,75 @@ mod tests {
             c1.identity, c2.identity,
             "folder candidate and bare candidate must NOT merge at scan time"
         );
+    }
+
+    #[test]
+    fn classify_collection_folder_names_each_movie() {
+        for (path, title, year) in [
+            (
+                "/lib/Black Panther/Black Panther - Wakanda Forever (2022) - 2160p HEVC Web IMAX DV.mkv",
+                "Black Panther - Wakanda Forever",
+                2022,
+            ),
+            (
+                "/lib/Guardians of the Galaxy/Guardians of the Galaxy Vol. 3 (2023) - 2160p AV1 BluRay.mkv",
+                "Guardians of the Galaxy Vol. 3",
+                2023,
+            ),
+            ("/lib/Alien/Aliens (1986).mkv", "Aliens", 1986),
+        ] {
+            let c = classify_movie(Path::new(path), &roots()).expect(path);
+            assert!(
+                matches!(c.identity, MovieIdentity::InCollection { .. }),
+                "{path}"
+            );
+            assert_eq!(
+                (c.parsed.title.as_str(), c.parsed.year),
+                (title, Some(year))
+            );
+        }
+    }
+
+    #[test]
+    fn classify_collection_keeps_versions_together_and_movies_apart() {
+        let identity = |name: &str| {
+            let path = PathBuf::from("/lib/Fantastic Four").join(name);
+            classify_movie(&path, &roots()).expect(name).identity
+        };
+        assert_eq!(
+            identity("Creed (2015) - 2160p HEVC BluRay HDR10.mkv"),
+            identity("Creed (2015).mkv"),
+        );
+        assert_ne!(
+            identity("Fantastic Four (2005).mkv"),
+            identity("Fantastic Four (2015).mkv"),
+        );
+        assert_ne!(
+            identity("Guardians of the Galaxy (2014).mkv"),
+            identity("Guardians of the Galaxy Vol. 2 (2017).mkv"),
+        );
+    }
+
+    #[test]
+    fn classify_folder_names_its_movie_when_it_can() {
+        // A dated folder, or an undated file, keeps the folder's identity.
+        for (path, title, year) in [
+            (
+                "/lib/Inception (2010)/inception-grp.mkv",
+                "Inception",
+                Some(2010),
+            ),
+            (
+                "/lib/Inception (2010)/Inception.2010.1080p.mkv",
+                "Inception",
+                Some(2010),
+            ),
+            ("/lib/Inception/inception-1080p.mkv", "Inception", None),
+        ] {
+            let c = classify_movie(Path::new(path), &roots()).expect(path);
+            assert!(matches!(c.identity, MovieIdentity::InFolder(_)), "{path}");
+            assert_eq!((c.parsed.title.as_str(), c.parsed.year), (title, year));
+        }
     }
 
     // ---- classify_episode ---------------------------------------------------

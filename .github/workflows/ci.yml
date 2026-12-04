@@ -8,6 +8,12 @@
 # Every job reads from the noflex Cachix cache, and on main pushes whatever it
 # built or fetched that cache.nixos.org doesn't have: the Rust toolchain, the
 # dev shells, and the server and first-party plugins `nix flake check` builds.
+#
+# `changes` decides which jobs a push or pull request reaches, from the paths
+# each one reads. A job left out is skipped, which a required check accepts.
+# Keep the filters in step with what each side reads from outside its own
+# directory: the schema snapshot, lib/ts, the plugins' logos, and whatever
+# flake.nix puts in the packages it checks.
 
 name: ci
 
@@ -17,7 +23,64 @@ on:
   pull_request:
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      cargo: ${{ steps.filter.outputs.cargo }}
+      nix: ${{ steps.filter.outputs.nix }}
+      tv: ${{ steps.filter.outputs.tv }}
+      site: ${{ steps.filter.outputs.site }}
+      flutter: ${{ steps.filter.outputs.flutter }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            ci: &ci
+              - flake.nix
+              - flake.lock
+              - .github/workflows/ci.yml
+              - .github/actions/**
+            schema: &schema
+              - backend/crates/noflex-graphql/tests/snapshots/schema.graphql
+            # The server embeds web/ and its tests read web/'s routes.
+            cargo:
+              - *ci
+              - backend/**
+              - web/**
+              - packaging/**
+            nix:
+              - *ci
+              - backend/**
+              - web/**
+              - lib/ts/**
+              - site/**
+              - cast/**
+              - nix/**
+              - packaging/**
+            tv:
+              - *ci
+              - *schema
+              - solidtv/**
+              - lib/ts/**
+            site:
+              - *ci
+              - site/**
+              - cast/**
+              - lib/ts/**
+            flutter:
+              - *ci
+              - *schema
+              - flutter/**
+              - backend/plugins/*/assets/**
+
   unit:
+    needs: changes
+    if: needs.changes.outputs.cargo == 'true' || needs.changes.outputs.nix == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -33,6 +96,7 @@ jobs:
       # The dev shell points sccache at `.cache/sccache` under the project
       # root; persist it across runs.
       - name: Restore sccache cache
+        if: needs.changes.outputs.cargo == 'true'
         uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.cache/sccache
@@ -40,15 +104,21 @@ jobs:
           restore-keys: |
             sccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock') }}-
             sccache-${{ runner.os }}-${{ runner.arch }}-
-      - run: nix develop .#no-flutter --command sh -c 'cd backend && cargo fmt --all -- --check'
-      - run: nix develop .#no-flutter --command sh -c 'cd backend && cargo clippy --workspace --all-targets -- -D warnings'
-      - run: nix develop .#no-flutter --command sh -c 'cd backend && cargo test --workspace'
-      - run: nix flake check
+      - if: needs.changes.outputs.cargo == 'true'
+        run: nix develop .#no-flutter --command sh -c 'cd backend && cargo fmt --all -- --check'
+      - if: needs.changes.outputs.cargo == 'true'
+        run: nix develop .#no-flutter --command sh -c 'cd backend && cargo clippy --workspace --all-targets -- -D warnings'
+      - if: needs.changes.outputs.cargo == 'true'
+        run: nix develop .#no-flutter --command sh -c 'cd backend && cargo test --workspace'
+      - if: needs.changes.outputs.nix == 'true'
+        run: nix flake check
       - name: Print sccache stats
-        if: always()
+        if: always() && needs.changes.outputs.cargo == 'true'
         run: nix develop .#no-flutter --command sccache --show-stats
 
   tv:
+    needs: changes
+    if: needs.changes.outputs.tv == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -63,6 +133,8 @@ jobs:
       - run: nix develop .#no-flutter --command sh -c 'cd solidtv && npm ci && npm run check && for target in browser tizen webos android firebolt; do npx vite build --mode "$target" || exit 1; done'
 
   site:
+    needs: changes
+    if: needs.changes.outputs.site == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -77,6 +149,8 @@ jobs:
       - run: nix develop .#no-flutter --command sh -c 'cd site && npm ci && npm run check && npm run build'
 
   flutter:
+    needs: changes
+    if: needs.changes.outputs.flutter == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

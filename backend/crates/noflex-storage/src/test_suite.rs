@@ -75,6 +75,7 @@ where
     content_categories_split_by_kind_and_anime(store).await;
     work_features_collect_comparison_facts(store).await;
     episodes_after_lists_regular_episodes_in_order(store).await;
+    media_path_span_reaches_every_level(store).await;
     devices_belong_to_their_user(store).await;
     smart_transcode_marks_queue_by_scope(store).await;
     downloaded_subtitles_follow_their_media_file(store).await;
@@ -3734,6 +3735,39 @@ async fn episodes_after_lists_regular_episodes_in_order<S: Storage + ?Sized>(sto
             .expect("across seasons")),
         [s2e1]
     );
+
+    store.delete_library(library.id).await.ok();
+}
+
+async fn media_path_span_reaches_every_level<S: Storage + ?Sized>(store: &S) {
+    let library = test_library("Path Span Lib");
+    store.upsert_library(&library).await.expect("library");
+    let show = ContinueSeries::create(store, library.id, "Show").await;
+    let now = OffsetDateTime::now_utc();
+    for (number, path) in [(2, "/tv/Show/S01/e2.mkv"), (1, "/tv/Show/S01/e1.mkv")] {
+        let episode = show.episode(store, 1, number).await;
+        let edition = make_edition(episode, "Default");
+        store.upsert_edition(&edition).await.expect("edition");
+        store
+            .upsert_media_file(&make_media(edition.id, path, now))
+            .await
+            .expect("media");
+    }
+    let span = Some((
+        "/tv/Show/S01/e1.mkv".to_string(),
+        "/tv/Show/S01/e2.mkv".to_string(),
+    ));
+    assert_eq!(
+        store.media_path_span(show.series).await.expect("series"),
+        span
+    );
+    assert_eq!(
+        store.media_path_span(show.season).await.expect("season"),
+        span
+    );
+    let empty = make_work(library.id, "Nothing on disk", now);
+    store.upsert_work(&empty).await.expect("work");
+    assert_eq!(store.media_path_span(empty.id).await.expect("empty"), None);
 
     store.delete_library(library.id).await.ok();
 }

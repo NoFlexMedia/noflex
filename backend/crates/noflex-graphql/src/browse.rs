@@ -240,6 +240,40 @@ impl BrowseQuery {
         access::visible_work(storage, request_user, work).await
     }
 
+    /// The folder holding every file beneath a work, at any depth: for a
+    /// series, the one its seasons sit in, which the scanner named it after.
+    /// Null when the work has no files or the caller can't see it.
+    async fn work_folder(
+        &self,
+        ctx: &Context<'_>,
+        id: WorkId,
+    ) -> async_graphql::Result<Option<String>> {
+        let Some(work) = self.work(ctx, id).await? else {
+            return Ok(None);
+        };
+        let storage = ctx
+            .data::<Arc<dyn Storage>>()
+            .map_err(|_| async_graphql::Error::new("storage not configured"))?;
+        let Some((first, last)) = storage
+            .media_path_span(work.id)
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+        else {
+            return Ok(None);
+        };
+        let Some(folder) = shared_folder(&first, &last) else {
+            return Ok(None);
+        };
+        // One season's files share its folder; the series is the one above.
+        if work.kind == WorkKind::Series
+            && let Some((parent, name)) = split_folder(&folder)
+            && noflex_scanner::parser::parse_season_folder(name).is_some()
+        {
+            return Ok(Some(parent.to_string()));
+        }
+        Ok(Some(folder))
+    }
+
     /// The given works the caller can see, in the order asked, for keeping
     /// cards already on screen up to date. At most 60 ids.
     #[graphql(complexity = "ids.len() * child_complexity + 1")]
@@ -382,5 +416,60 @@ impl BrowseQuery {
             .list_images(target, order)
             .await
             .map_err(|e| async_graphql::Error::new(e.to_string()))
+    }
+}
+
+/// The deepest folder both paths sit in, without a trailing separator.
+fn shared_folder(first: &str, last: &str) -> Option<String> {
+    let shared = first
+        .char_indices()
+        .zip(last.chars())
+        .find(|((_, a), b)| a != b)
+        .map_or(first.len().min(last.len()), |((at, _), _)| at);
+    let (parent, _) = split_folder(&first[..shared])?;
+    Some(parent.to_string())
+}
+
+/// A path's folder and last name. A root (`/`, `C:\`) keeps its separator.
+fn split_folder(path: &str) -> Option<(&str, &str)> {
+    let cut = path.rfind(['/', '\\'])?;
+    let root = cut == 0 || path[..cut].ends_with(':');
+    Some((&path[..if root { cut + 1 } else { cut }], &path[cut + 1..]))
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::shared_folder;
+
+    #[test]
+    fn shared_folder_stops_at_a_whole_folder() {
+        for (first, last, folder) in [
+            (
+                "/tv/Andor/S01/e1.mkv",
+                "/tv/Andor/S02/e1.mkv",
+                Some("/tv/Andor"),
+            ),
+            ("/tv/Andor/e1.mkv", "/tv/Andor/e2.mkv", Some("/tv/Andor")),
+            (
+                "/films/Heat (1995).mkv",
+                "/films/Heat (1995).mkv",
+                Some("/films"),
+            ),
+            ("/a.mkv", "/b.mkv", Some("/")),
+            (
+                r"C:\TV\Andor\e1.mkv",
+                r"C:\TV\Andor\e2.mkv",
+                Some(r"C:\TV\Andor"),
+            ),
+            (r"C:\e1.mkv", r"C:\e2.mkv", Some(r"C:\")),
+            (r"C:\e1.mkv", r"D:\e1.mkv", None),
+            ("/tv/Café/é1.mkv", "/tv/Café/é2.mkv", Some("/tv/Café")),
+        ] {
+            assert_eq!(
+                shared_folder(first, last).as_deref(),
+                folder,
+                "{first} … {last}"
+            );
+        }
     }
 }

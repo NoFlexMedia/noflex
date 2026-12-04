@@ -1025,6 +1025,10 @@ pub trait Storage: Send + Sync + 'static {
         library: LibraryId,
     ) -> StorageResult<Vec<MediaFile>>;
 
+    /// The first and last path, in byte order, of the files beneath `work`
+    /// at any depth: whatever all its files share is a prefix of both.
+    async fn media_path_span(&self, work: WorkId) -> StorageResult<Option<(String, String)>>;
+
     // ---- Provider attributions -----------------------------------------
     /// Inserts or replaces `attribution`, whose `logo_mime` and `logo_digest`
     /// describe `logo`. `None` clears a previous logo.

@@ -3707,6 +3707,12 @@ type Query {
 	"""
 	work(id: ID!): Work
 	"""
+	The folder holding every file beneath a work, at any depth: for a
+	series, the one its seasons sit in, which the scanner named it after.
+	Null when the work has no files or the caller can't see it.
+	"""
+	workFolder(id: ID!): String
+	"""
 	The given works the caller can see, in the order asked, for keeping
 	cards already on screen up to date. At most 60 ids.
 	"""

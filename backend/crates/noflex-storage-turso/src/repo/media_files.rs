@@ -45,6 +45,14 @@ const FOR_LIBRARY: &str = "SELECT m.id, m.edition_id, m.path, m.part_index, m.si
     JOIN works w ON w.id = e.work_id \
     WHERE w.library_id = ?1";
 
+// A work's descendants are its children and, below a top-level work, everything
+// sharing its root: no kind nests deeper than that.
+const PATH_SPAN: &str = "SELECT MIN(m.path), MAX(m.path) \
+    FROM media_files m \
+    JOIN editions e ON e.id = m.edition_id \
+    JOIN works w ON w.id = e.work_id \
+    WHERE w.id = ?1 OR w.parent_id = ?1 OR w.root_id = ?1";
+
 const DELETE: &str = "DELETE FROM media_files WHERE id = ?1";
 
 pub(crate) async fn upsert(conn: &Connection, mf: &MediaFile) -> StorageResult<()> {
@@ -278,6 +286,22 @@ pub(crate) async fn for_library(
         out.push(row_to_mf(&row)?);
     }
     Ok(out)
+}
+
+pub(crate) async fn path_span(
+    conn: &Connection,
+    work: WorkId,
+) -> StorageResult<Option<(String, String)>> {
+    let mut rows = conn
+        .query(PATH_SPAN, vec![Value::Blob(uuid_to_blob(work.into_uuid()))])
+        .await
+        .map_err(map_turso)?;
+    let Some(row) = rows.next().await.map_err(map_turso)? else {
+        return Ok(None);
+    };
+    let first = col_text_opt(&row.get_value(0).map_err(map_turso)?)?;
+    let last = col_text_opt(&row.get_value(1).map_err(map_turso)?)?;
+    Ok(first.zip(last))
 }
 
 fn row_to_mf(row: &turso::Row) -> StorageResult<MediaFile> {

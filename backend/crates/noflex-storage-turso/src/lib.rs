@@ -1667,6 +1667,11 @@ impl Storage for TursoStore {
         repo::media_files::for_library(&conn, library).await
     }
 
+    async fn media_path_span(&self, work: WorkId) -> StorageResult<Option<(String, String)>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::media_files::path_span(&conn, work).await
+    }
+
     async fn upsert_provider_attribution(
         &self,
         attribution: &noflex_storage::domain::ProviderAttribution,

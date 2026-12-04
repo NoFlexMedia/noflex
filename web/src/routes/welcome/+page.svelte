@@ -301,13 +301,19 @@
   .switch-row strong { font-size: 0.9rem; font-weight: 600; }
   .switch-row small { color: var(--text-3); font-size: 0.8rem; }
   .later { margin: 0; color: var(--text-3); font-size: 0.82rem; }
-  .libraries { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-  .libraries li { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); animation: fade-up 360ms var(--ease-out) both; }
+  .libraries { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; container-type: inline-size; }
+  .libraries li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); animation: fade-up 360ms var(--ease-out) both; }
   .libraries .glyph { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 11px; background: var(--surface-2); color: var(--text-2); flex: none; }
   .libraries .what { display: grid; flex: 1; min-width: 0; }
   .libraries .what strong { font-size: 0.95rem; font-weight: 600; }
   .libraries .what small { color: var(--text-3); font-size: 0.8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
-  .libraries .state { display: inline-flex; align-items: center; gap: 7px; max-width: 45%; color: var(--text-3); font-size: 0.82rem; text-align: right; }
+  .libraries .state { display: inline-flex; align-items: center; gap: 7px; max-width: 220px; color: var(--text-3); font-size: 0.82rem; text-align: right; }
+  /* Narrow, the scan's state goes under the name rather than squeezing beside it. */
+  @container (max-width: 480px) {
+    .libraries li { grid-template-columns: auto minmax(0, 1fr); }
+    .libraries .glyph { grid-row: span 2; align-self: start; }
+    .libraries .state { grid-column: 2; max-width: none; text-align: left; }
+  }
   .libraries .running .state { color: var(--accent); }
   .libraries .running .glyph { background: var(--accent-soft); color: var(--accent); }
   .libraries .done .state { color: var(--success); }

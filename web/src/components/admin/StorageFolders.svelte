@@ -109,12 +109,12 @@
 <FolderPicker bind:open={() => !!editing, (next) => { if (!next) editing = null; }} title={editing ? `Move the ${ABOUT[editing.key].title.toLowerCase()} folder` : ""} description={editing?.key === "DATA" ? "Choose an empty folder, or type a new one. Everything moves there when the server restarts." : "Choose a folder, or type a new one. It’s used from the next restart."} start={editing ? startAt(editing) : ""} allowNew onpick={(path) => save(editing.key, path)} />
 
 <style>
-  .folders { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+  .folders { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; container-type: inline-size; }
   .skeleton.row { height: 92px; border-radius: var(--r); }
-  li { display: flex; gap: 14px; align-items: flex-start; padding: 14px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); }
+  li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 14px; align-items: start; padding: 14px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); }
   .glyph { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px; background: var(--surface-2); color: var(--text-2); flex: none; }
   .body { display: grid; gap: 4px; flex: 1; min-width: 0; }
-  .head { display: flex; align-items: center; gap: 8px; }
+  .head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .head strong { font-size: 0.95rem; font-weight: 600; }
   .head .chip { height: 20px; font-size: 0.7rem; }
   .body > p { margin: 0; color: var(--text-3); font-size: 0.82rem; }
@@ -123,12 +123,16 @@
   .moving code { color: var(--accent); overflow-wrap: anywhere; }
   .why { display: flex; gap: 6px; align-items: flex-start; }
   .why :global(svg) { flex: none; margin-top: 2px; }
-  .act { display: grid; gap: 6px; justify-items: end; flex: none; }
+  .act { display: grid; gap: 6px; justify-items: end; }
   .restart { display: flex; align-items: center; gap: 14px; justify-content: space-between; flex-wrap: wrap; margin-top: 12px; padding: 12px 14px; border-radius: var(--r); background: var(--accent-soft); color: var(--text-2); font-size: 0.86rem; }
   .restart strong { color: var(--text); }
   .note { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 12px; color: var(--text-3); font-size: 0.86rem; }
   .note.error { color: var(--danger); }
   .note :global(svg) { flex: none; margin-top: 1px; }
   .file { margin: 12px 0 0; color: var(--text-3); font-size: 0.78rem; overflow-wrap: anywhere; }
-  @media (max-width: 520px) { li { flex-wrap: wrap; } .act { justify-items: start; grid-auto-flow: column; } }
+  /* A card in a narrow column puts its buttons under the text, not beside it. */
+  @container (max-width: 480px) {
+    li { grid-template-columns: auto minmax(0, 1fr); }
+    .act { grid-column: 2; display: flex; flex-wrap: wrap; justify-content: flex-start; }
+  }
 </style>

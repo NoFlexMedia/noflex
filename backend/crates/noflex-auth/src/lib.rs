@@ -498,17 +498,17 @@ pub fn issue_jwt(
         exp,
         sid: session.to_string(),
     };
-    encode(
-        &Header::new(Algorithm::HS256),
-        &claims,
-        &EncodingKey::from_secret(&cfg.secret),
-    )
-    .map_err(|e| AuthError::JwtEncode(e.to_string()))
+    let key =
+        EncodingKey::from_secret(&cfg.secret).map_err(|e| AuthError::JwtEncode(e.to_string()))?;
+    encode(&Header::new(Algorithm::HS256), &claims, &key)
+        .map_err(|e| AuthError::JwtEncode(e.to_string()))
 }
 
 pub fn verify_jwt(cfg: &JwtConfig, token: &str) -> Result<Claims, AuthError> {
     let validation = Validation::new(Algorithm::HS256);
-    let data = decode::<Claims>(token, &DecodingKey::from_secret(&cfg.secret), &validation)
+    let key =
+        DecodingKey::from_secret(&cfg.secret).map_err(|e| AuthError::JwtDecode(e.to_string()))?;
+    let data = decode::<Claims>(token, &key, &validation)
         .map_err(|e| AuthError::JwtDecode(e.to_string()))?;
     Ok(data.claims)
 }
@@ -592,12 +592,10 @@ fn encode_media_token(
         exp: usize::try_from(exp).unwrap_or(usize::MAX),
         sid: session.map(|s| s.to_string()),
     };
-    encode(
-        &Header::new(Algorithm::HS256),
-        &claims,
-        &EncodingKey::from_secret(&cfg.secret),
-    )
-    .map_err(|e| AuthError::JwtEncode(e.to_string()))
+    let key =
+        EncodingKey::from_secret(&cfg.secret).map_err(|e| AuthError::JwtEncode(e.to_string()))?;
+    encode(&Header::new(Algorithm::HS256), &claims, &key)
+        .map_err(|e| AuthError::JwtEncode(e.to_string()))
 }
 
 /// Verify a media token's signature, expiry, and shape (`sub` a user
@@ -608,8 +606,8 @@ fn encode_media_token(
 /// and theirs, and that `user` may access `target`.
 pub fn verify_media_token(cfg: &JwtConfig, token: &str) -> Option<MediaToken> {
     let validation = Validation::new(Algorithm::HS256);
-    let data =
-        decode::<MediaClaims>(token, &DecodingKey::from_secret(&cfg.secret), &validation).ok()?;
+    let key = DecodingKey::from_secret(&cfg.secret).ok()?;
+    let data = decode::<MediaClaims>(token, &key, &validation).ok()?;
     if data.claims.kind != MEDIA_TOKEN_KIND {
         return None;
     }
@@ -1143,7 +1141,7 @@ mod tests {
         let token = encode(
             &Header::new(Algorithm::HS256),
             &claims,
-            &EncodingKey::from_secret(TEST_SECRET),
+            &EncodingKey::from_secret(TEST_SECRET).unwrap(),
         )
         .unwrap();
         assert!(verify_jwt(&cfg, &token).is_err());
@@ -1456,7 +1454,7 @@ mod tests {
         let token = encode(
             &Header::new(Algorithm::HS256),
             &claims,
-            &EncodingKey::from_secret(&cfg.secret),
+            &EncodingKey::from_secret(&cfg.secret).unwrap(),
         )
         .expect("encode");
         assert!(verify_media_token(&cfg, &token).is_none());

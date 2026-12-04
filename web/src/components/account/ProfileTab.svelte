@@ -326,7 +326,7 @@
       <form class="stack" onsubmit={savePlayback}>
         <div class="form-grid">
           <label class="field" for="pref-quality">Streaming quality<Select id="pref-quality" bind:value={playback.quality} items={QUALITIES} label="Streaming quality" /></label>
-          <label class="field">Preferred audio languages<input bind:value={playback.audioLanguages} placeholder="en, ja" /><small>Comma-separated, most preferred first.</small></label>
+          <label class="field">Preferred audio languages<input bind:value={playback.audioLanguages} placeholder="en, ja" /><small>Comma-separated, most preferred first. Then each device’s own language.</small></label>
           <label class="field">Preferred subtitle languages<input bind:value={playback.subtitleLanguages} placeholder="en" /><small>Used when subtitles are on.</small></label>
         </div>
         <div class="toggles">

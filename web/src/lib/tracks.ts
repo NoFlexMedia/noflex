@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // Which audio and subtitle tracks to start a title on: the viewer's preferred
-// languages from their playback preferences, else what the file marks default.
+// languages from their playback preferences, then this device's languages for
+// audio, else what the file marks default.
 
 import { audioFormat, languageCode, languageName } from "$lib/format.js";
 
@@ -18,13 +19,21 @@ export function readPlaybackPrefs(value: any): PlaybackPrefs {
   };
 }
 
-const speaks = (track: any, language: string) => !!track.language && languageCode(track.language) === languageCode(language);
+/** This device's languages, most preferred first: what audio tries after the viewer's own. */
+export function deviceLanguages(): string[] {
+  if (typeof navigator === "undefined") return [];
+  return navigator.languages?.length ? [...navigator.languages] : navigator.language ? [navigator.language] : [];
+}
 
-/** Index of the audio stream to start on; null without any to choose from. */
-export function preferredAudio(streams: any[] | null | undefined, prefs: PlaybackPrefs): number | null {
+// A device says "en-US" where a file says "eng": the region never decides the track.
+const base = (code: string) => languageCode(code.replace(/[-_].*$/, ""));
+const speaks = (track: any, language: string) => !!track.language && base(track.language) === base(language);
+
+/** Index of the audio stream to start on: the viewer's languages, then the device's; null without any to choose from. */
+export function preferredAudio(streams: any[] | null | undefined, prefs: PlaybackPrefs, device = deviceLanguages()): number | null {
   if (!streams?.length) return null;
   const indexed = streams.map((stream, index) => ({ ...stream, index }));
-  for (const language of prefs.audioLanguages) {
+  for (const language of [...prefs.audioLanguages, ...device]) {
     const matching = indexed.filter((stream) => speaks(stream, language));
     if (matching.length) return (matching.find((stream) => stream.default) ?? matching[0]).index;
   }

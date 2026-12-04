@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // Which audio and subtitle tracks to start a title on: the viewer's preferred
-// languages from their playback preferences, else what the file marks default.
+// languages from their playback preferences, then this device's languages for
+// audio, else what the file marks default.
+
+import 'dart:ui' show PlatformDispatcher;
 
 import '../models/media_probe.dart';
 import 'format.dart';
@@ -75,14 +78,30 @@ class SubtitleChoice {
           : 'Track ${index + 1}');
 }
 
-bool _speaks(String? trackLanguage, String language) =>
-    trackLanguage != null &&
-    languageCode(trackLanguage) == languageCode(language);
+/// This device's languages, most preferred first: what audio tries after the
+/// viewer's own.
+List<String> deviceLanguages() => [
+  for (final locale in PlatformDispatcher.instance.locales) locale.languageCode,
+];
 
-/// Index of the audio stream to start on; null without any to choose from.
-int? preferredAudio(List<AudioProbe> streams, PlaybackPrefs prefs) {
+// A device says "en-US" where a file says "eng": the region never decides the track.
+String _base(String code) => languageCode(code.split(RegExp('[-_]')).first);
+
+bool _speaks(String? trackLanguage, String language) =>
+    trackLanguage != null && _base(trackLanguage) == _base(language);
+
+/// Index of the audio stream to start on: the viewer's languages, then
+/// [device]'s (this device's unless given); null without any to choose from.
+int? preferredAudio(
+  List<AudioProbe> streams,
+  PlaybackPrefs prefs, {
+  List<String>? device,
+}) {
   if (streams.isEmpty) return null;
-  for (final language in prefs.audioLanguages) {
+  for (final language in [
+    ...prefs.audioLanguages,
+    ...(device ?? deviceLanguages()),
+  ]) {
     final matching = streams.where((s) => _speaks(s.language, language));
     if (matching.isNotEmpty) {
       return matching

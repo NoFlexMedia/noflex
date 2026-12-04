@@ -680,7 +680,10 @@ class _PlaybackPanelState extends State<_PlaybackPanel> {
           autocorrect: false,
         ),
         const SizedBox(height: 4),
-        Text('Comma-separated, most preferred first.', style: NfType.caption),
+        Text(
+          'Comma-separated, most preferred first. Then this device’s language.',
+          style: NfType.caption,
+        ),
         const SizedBox(height: 12),
         SignalBuilder(
           builder: (context) => AccountToggle(

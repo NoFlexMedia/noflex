@@ -679,6 +679,7 @@ class PlaybackService {
     final defaultAudio = preferredAudio(
       version.probe.audio,
       const PlaybackPrefs(),
+      device: const [],
     );
     if (opened.transcoding &&
         (burn != null || (audio != null && audio != defaultAudio))) {

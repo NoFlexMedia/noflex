@@ -196,7 +196,7 @@
 {/if}
 
 <style>
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 18px; align-items: start; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 18px; }
   .skeleton.head { height: 38px; width: 60%; margin-bottom: 22px; border-radius: 11px; }
   .skeleton.line { height: 44px; margin-top: 12px; border-radius: 10px; }
   .skeleton.short { width: 65%; }

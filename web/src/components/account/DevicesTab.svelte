@@ -321,7 +321,7 @@
 <style>
   /* Fixed columns keep the selects lined up whether or not a row can be forgotten. */
   .smart-devices li { display: grid; grid-template-columns: minmax(0, 1fr) 190px 72px; }
-  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
   @media (max-width: 820px) { .grid { grid-template-columns: minmax(0, 1fr); } }
   .wide { grid-column: 1 / -1; }
   .row-skel { height: 44px; margin-top: 12px; border-radius: 10px; }

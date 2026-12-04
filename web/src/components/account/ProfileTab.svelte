@@ -224,13 +224,17 @@
 
 {#if ($account.fetching && !$account.data)}
   <div class="grid" aria-busy="true">
-    {#each [4, 3, 5] as lines}
-      <div class="panel"><div class="skeleton head"></div>{#each Array(lines) as _}<div class="skeleton line"></div>{/each}</div>
-    {/each}
+    <div class="panel"><div class="skeleton head"></div>{#each Array(3) as _}<div class="skeleton line"></div>{/each}</div>
+    <div class="quick">
+      {#each [3, 2, 3] as lines}
+        <div class="panel"><div class="skeleton head"></div>{#each Array(lines) as _}<div class="skeleton line"></div>{/each}</div>
+      {/each}
+    </div>
+    <div class="panel"><div class="skeleton head"></div>{#each Array(2) as _}<div class="skeleton line"></div>{/each}</div>
   </div>
 {:else if data}
   <div class="grid stagger">
-    <section class="panel wide" style:--i={0}>
+    <section class="panel" style:--i={0}>
       <header class="panel-head">
         <span class="panel-icon"><UserCircle size={19} /></span>
         <div><h2>Your profile</h2><p>How you appear to everyone on this server</p></div>
@@ -244,29 +248,60 @@
             {#if app.viewer.avatarUrl}<button type="button" class="btn ghost sm" onclick={dropPicture}>Remove</button>{/if}
           </div>
         </div>
-        <form class="stack" onsubmit={saveName}>
-          <label class="field">Name<input bind:value={name} placeholder={app.viewer.username} maxlength="100" autocomplete="name" /><small>Leave it blank to go by your username.</small></label>
-          <div class="form-actions"><button class="btn primary sm" disabled={savingName}>{#if savingName}<span class="spinner sm"></span>{/if}Save name</button></div>
-          <div class="username">
-            <span><small>Username, for signing in</small><strong>{app.viewer.username}</strong></span>
-            <button type="button" class="btn sm" onclick={openRename}>Change</button>
+        <div class="identity">
+          <form class="field" onsubmit={saveName}>
+            <label for="profile-name">Name</label>
+            <div class="inline">
+              <input id="profile-name" bind:value={name} placeholder={app.viewer.username} maxlength="100" autocomplete="name" />
+              <button class="btn primary" disabled={savingName}>{#if savingName}<span class="spinner sm"></span>{/if}Save</button>
+            </div>
+            <small>Leave it blank to go by your username.</small>
+          </form>
+          <div class="field">
+            <span>Username, for signing in</span>
+            <div class="inline">
+              <strong class="username">{app.viewer.username}</strong>
+              <button type="button" class="btn" onclick={openRename}>Change</button>
+            </div>
           </div>
-        </form>
+        </div>
       </div>
     </section>
 
-    <section class="panel" style:--i={1}>
-      <header class="panel-head">
-        <span class="panel-icon"><ShieldCheck size={19} /></span>
-        <div><h2>Playback limits</h2><p>Set by your server’s administrator</p></div>
-      </header>
-      <dl class="facts">
-        <div><dt>Content ratings</dt><dd>{#if !limits.allowedParentalRatingIds.length}Every rating{:else if ratingNames.length}{ratingNames.join(", ")}{:else}{limits.allowedParentalRatingIds.length} allowed{/if}</dd></div>
-        <div><dt>Unrated titles</dt><dd>{limits.allowUnrated ? "Visible" : "Hidden"}</dd></div>
-        <div><dt>Stream bitrate</dt><dd>{limits.maxStreamBitrateBps ? `Up to ${Math.round(limits.maxStreamBitrateBps / 100_000) / 10} Mbps` : "No cap"}</dd></div>
-        <div><dt>Simultaneous transcodes</dt><dd>{limits.maxConcurrentTranscodes ?? "Server default"}</dd></div>
-      </dl>
-    </section>
+    <div class="quick" style:--i={1}>
+      <section class="panel">
+        <header class="panel-head">
+          <span class="panel-icon"><Numpad size={19} /></span>
+          <div><h2>Profile PIN</h2><p>{app.viewer.hasPin ? "Asked for when someone switches to you" : "For a TV or tablet you share"}</p></div>
+        </header>
+        <p class="note">A PIN keeps your profile yours on a TV or tablet you share. It’s asked for when someone switches to you there, and never signs anyone in on its own: your password still does that.</p>
+        <div class="form-actions">
+          {#if app.viewer.hasPin}<button type="button" class="btn ghost sm" onclick={() => openPin(true)}>Remove PIN</button>{/if}
+          <button type="button" class="btn sm" class:primary={!app.viewer.hasPin} onclick={() => openPin(false)}>{app.viewer.hasPin ? "Change PIN" : "Set a PIN"}</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <header class="panel-head">
+          <span class="panel-icon"><Books size={19} /></span>
+          <div><h2>Browsing</h2><p>NoFlex browses by movies, shows and other content types across your libraries</p></div>
+        </header>
+        <label class="toggle"><input type="checkbox" class="switch" checked={app.showLibraries} onchange={toggleLibraries} /><span><strong>Show libraries in the sidebar</strong><small>List each library too, for browsing by where files live.</small></span></label>
+      </section>
+
+      <section class="panel">
+        <header class="panel-head">
+          <span class="panel-icon"><ShieldCheck size={19} /></span>
+          <div><h2>Playback limits</h2><p>Set by your server’s administrator</p></div>
+        </header>
+        <dl class="facts">
+          <div><dt>Content ratings</dt><dd>{#if !limits.allowedParentalRatingIds.length}Every rating{:else if ratingNames.length}{ratingNames.join(", ")}{:else}{limits.allowedParentalRatingIds.length} allowed{/if}</dd></div>
+          <div><dt>Unrated titles</dt><dd>{limits.allowUnrated ? "Visible" : "Hidden"}</dd></div>
+          <div><dt>Stream bitrate</dt><dd>{limits.maxStreamBitrateBps ? `Up to ${Math.round(limits.maxStreamBitrateBps / 100_000) / 10} Mbps` : "No cap"}</dd></div>
+          <div><dt>Simultaneous transcodes</dt><dd>{limits.maxConcurrentTranscodes ?? "Server default"}</dd></div>
+        </dl>
+      </section>
+    </div>
 
     <section class="panel" style:--i={2}>
       <header class="panel-head">
@@ -274,38 +309,16 @@
         <div><h2>Password</h2><p>Changing it signs out every other device</p></div>
       </header>
       <form class="stack" onsubmit={changePassword}>
-        <label class="field">Current password<input type="password" bind:value={password.current} autocomplete="current-password" required /></label>
-        <label class="field">New password<input type="password" bind:value={password.next} autocomplete="new-password" minlength="8" required /><small>At least 8 characters.</small></label>
-        <label class="field">Confirm new password<input type="password" bind:value={password.confirm} autocomplete="new-password" required aria-invalid={mismatch} aria-describedby="pw-mismatch" />{#if mismatch}<small id="pw-mismatch" class="error">Passwords don’t match yet.</small>{/if}</label>
+        <div class="form-grid">
+          <label class="field">Current password<input type="password" bind:value={password.current} autocomplete="current-password" required /></label>
+          <label class="field">New password<input type="password" bind:value={password.next} autocomplete="new-password" minlength="8" required /><small>At least 8 characters.</small></label>
+          <label class="field">Confirm new password<input type="password" bind:value={password.confirm} autocomplete="new-password" required aria-invalid={mismatch} aria-describedby="pw-mismatch" />{#if mismatch}<small id="pw-mismatch" class="error">Passwords don’t match yet.</small>{/if}</label>
+        </div>
         <div class="form-actions"><button class="btn primary sm" disabled={changing || mismatch || !password.current || password.next.length < 8}>{#if changing}<span class="spinner sm"></span>{/if}Update password</button></div>
       </form>
     </section>
 
-    <section class="panel wide" style:--i={2}>
-      <header class="panel-head">
-        <span class="panel-icon"><Numpad size={19} /></span>
-        <div><h2>Profile PIN</h2><p>{app.viewer.hasPin ? "Asked for when someone switches to you" : "For a TV or tablet you share"}</p></div>
-      </header>
-      <div class="pin">
-        <p>A PIN keeps your profile yours on a TV or tablet you share. It’s asked for when someone switches to you there, and never signs anyone in on its own: your password still does that.</p>
-        <div class="form-actions">
-          {#if app.viewer.hasPin}<button type="button" class="btn ghost sm" onclick={() => openPin(true)}>Remove PIN</button>{/if}
-          <button type="button" class="btn sm" class:primary={!app.viewer.hasPin} onclick={() => openPin(false)}>{app.viewer.hasPin ? "Change PIN" : "Set a PIN"}</button>
-        </div>
-      </div>
-    </section>
-
-    <section class="panel wide" style:--i={2}>
-      <header class="panel-head">
-        <span class="panel-icon"><Books size={19} /></span>
-        <div><h2>Browsing</h2><p>NoFlex browses by movies, shows and other content types across your libraries</p></div>
-      </header>
-      <div class="toggles">
-        <label class="toggle"><input type="checkbox" class="switch" checked={app.showLibraries} onchange={toggleLibraries} /><span><strong>Show libraries in the sidebar</strong><small>List each library too, for browsing by where files live.</small></span></label>
-      </div>
-    </section>
-
-    <section class="panel wide" style:--i={2}>
+    <section class="panel" style:--i={3}>
       <header class="panel-head">
         <span class="panel-icon"><Gear size={19} /></span>
         <div><h2>Playback preferences</h2><p>Synced to your account, so every NoFlex client can honour them</p></div>
@@ -379,20 +392,22 @@
 </Dialog>
 
 <style>
-  .profile { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px 28px; align-items: start; }
+  .grid { display: grid; gap: 18px; }
+  /* Small settings share a row and a height, so none is a stub beside a tall one. */
+  .quick { display: flex; flex-wrap: wrap; gap: 18px; }
+  .quick > .panel { flex: 1 1 300px; display: flex; flex-direction: column; }
+  .quick .form-actions { margin-top: auto; padding-top: 14px; }
+  .note { color: var(--text-2); font-size: 0.92rem; }
+  .profile { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px 28px; align-items: center; }
   @media (max-width: 560px) { .profile { grid-template-columns: minmax(0, 1fr); } }
   .picture { display: grid; justify-items: center; gap: 12px; }
   .picture-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
-  .username { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
-  .username span { display: grid; gap: 2px; min-width: 0; }
-  .username small { color: var(--text-3); font-size: 0.8rem; }
-  .username strong { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
-  .pin { display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap; }
-  .pin p { flex: 1 1 320px; color: var(--text-2); font-size: 0.92rem; max-width: 62ch; }
-  .pin .form-actions { margin-top: 0; }
+  .identity { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 18px 28px; align-items: start; }
+  .inline { display: flex; align-items: center; gap: 8px; min-height: 42px; }
+  .inline input { flex: 1; min-width: 0; }
+  .inline .btn { flex: none; }
+  .username { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.96rem; font-weight: 600; color: var(--text); }
   .pin-input { font-family: ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 0.4em; font-size: 1.1rem !important; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 18px; align-items: start; }
-  .wide { grid-column: 1 / -1; }
   .skeleton.head { height: 38px; width: 60%; margin-bottom: 22px; border-radius: 11px; }
   .skeleton.line { height: 16px; margin-top: 14px; border-radius: 6px; }
   .skeleton.line:nth-child(odd) { width: 72%; }

@@ -110,6 +110,17 @@ in
       description = "Hardware-accelerated transcode backend.";
     };
 
+    ffmpeg = lib.mkOption {
+      type = lib.types.nullOr lib.types.package;
+      default = null;
+      example = lib.literalExpression "pkgs.ffmpeg-full";
+      description = ''
+        An ffmpeg to run instead of the package's, which is the build every
+        NoFlex release bundles. It needs every encoder and filter
+        `cargo xtask ffmpeg-verify` checks for.
+      '';
+    };
+
     plugins = lib.mapAttrs
       (id: plugin: {
         enable = lib.mkOption {
@@ -206,6 +217,10 @@ in
         NOFLEX_BACKUP_DIR = toString cfg.backupDir;
         NOFLEX_BACKUP_INTERVAL_HOURS = toString cfg.backupIntervalHours;
         NOFLEX_BACKUP_KEEP = toString cfg.backupKeep;
+      } // lib.optionalAttrs (cfg.ffmpeg != null) {
+        # noflex_core::bundle::ffmpeg_tool reads these ahead of anything bundled.
+        FFMPEG_BIN = "${cfg.ffmpeg}/bin/ffmpeg";
+        FFPROBE_BIN = "${cfg.ffmpeg}/bin/ffprobe";
       };
       serviceConfig = {
         ExecStart = "${lib.getExe cfg.package}";

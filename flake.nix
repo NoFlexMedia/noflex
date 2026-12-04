@@ -42,23 +42,73 @@
         # import style. Invoked via `cargo +nightly fmt`.
         rustfmtNightly = pkgs.rust-bin.nightly.latest.rustfmt;
 
-        # SVT-AV1 ahead of nixpkgs, matching the release ffmpeg's pin
-        # (packaging/ffmpeg/pipeline/scripts.d/50-svtav1.sh). Upstream puts
-        # 4.3.1 at 14-15% less CPU than 4.3.0 for VOD at preset 5, and it took
-        # 14-24% less than nixpkgs' 4.1.0 for stills here
-        # (docs/IMAGE_ENCODING.md). Only ffmpeg takes it, so nothing else in
-        # the shell rebuilds.
-        ffmpeg = pkgs.ffmpeg-full.override {
-          svt-av1 = pkgs.svt-av1.overrideAttrs (finalAttrs: _: {
-            version = "4.3.1";
-            src = pkgs.fetchFromGitHub {
-              owner = "AOMediaCodec";
-              repo = "SVT-AV1";
-              rev = "v${finalAttrs.version}";
-              hash = "sha256-3Z23LtZNgyimaYGgXQVDrNVNPNSWgZ8fWEsBZuoCSgs=";
+        # The ffmpeg every release bundles: the GodTamIt/ffmpeg-builds release
+        # packaging/ffmpeg/prebuilt.lock pins, fetched rather than built, since
+        # it's built in containers Nix's sandbox can't run (packaging/AGENTS.md).
+        # The package, the NixOS module and the dev shells all use it, so tests
+        # run against what ships. A system it has no build for gets nixpkgs'.
+        ffmpegLock = let
+          path = ./packaging/ffmpeg/prebuilt.lock;
+        in
+          if builtins.pathExists path
+          then builtins.fromTOML (builtins.readFile path)
+          else null;
+        ffmpegTarget =
+          {
+            x86_64-linux = "linux-x86_64";
+            aarch64-linux = "linux-arm64";
+            aarch64-darwin = "macos-arm64";
+          }
+          .${system}
+          or null;
+        ffmpegArchive =
+          if ffmpegLock == null || ffmpegTarget == null
+          then null
+          else ffmpegLock.targets.${ffmpegTarget} or null;
+        ffmpeg =
+          if ffmpegArchive == null
+          then pkgs.ffmpeg-full
+          else
+            pkgs.stdenv.mkDerivation {
+              pname = "noflex-ffmpeg";
+              version = "${ffmpegLock.version}-r${toString ffmpegLock.revision}";
+              src = pkgs.fetchurl {inherit (ffmpegArchive) url sha256;};
+              sourceRoot = "ffmpeg";
+              nativeBuildInputs =
+                [pkgs.zstd]
+                ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [pkgs.autoPatchelfHook pkgs.addDriverRunpath];
+              # Built against glibc 2.28 with its own libraries beside it; this
+              # gives it Nix's loader, libc and libstdc++.
+              buildInputs = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [pkgs.stdenv.cc.cc.lib];
+              dontConfigure = true;
+              dontBuild = true;
+              dontAutoPatchelf = true;
+              installPhase = ''
+                runHook preInstall
+                mkdir -p $out
+                cp -RP . $out/
+                runHook postInstall
+              '';
+              # ffmpeg dlopens what drives the GPU, from libavutil and the rest,
+              # so every library gets these: libva, Vulkan and oneVPL from
+              # nixpkgs, and the driver's own (libcuda, Mesa's, the oneVPL runtime)
+              # from /run/opengl-driver.
+              postFixup = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+                autoPatchelf -- $out
+                for elf in $out/bin/* $out/lib/*.so*; do
+                  [ -L "$elf" ] && continue
+                  patchelf --add-rpath ${pkgs.lib.makeLibraryPath ([pkgs.libva pkgs.vulkan-loader]
+                    ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isx86_64 pkgs.libvpl)} "$elf"
+                  addDriverRunpath "$elf"
+                done
+              '';
+              meta = {
+                description = "FFmpeg as NoFlex bundles it";
+                license = pkgs.lib.licenses.gpl3Plus;
+                sourceProvenance = [pkgs.lib.sourceTypes.binaryNativeCode];
+                mainProgram = "ffmpeg";
+              };
             };
-          });
-        };
 
         # Runtime dependencies we need at both build and run time.
         runtimeDeps = with pkgs; [
@@ -442,7 +492,7 @@
         packages =
           {
             default = noflex;
-            inherit noflex web site;
+            inherit noflex web site ffmpeg;
             embeddings-model = embeddingsModel;
             # Every first-party plugin in one directory, for a plugin search path.
             plugins = pkgs.symlinkJoin {

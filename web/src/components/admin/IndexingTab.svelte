@@ -4,6 +4,7 @@
   import BookOpen from "phosphor-svelte/lib/BookOpen";
   import Books from "phosphor-svelte/lib/Books";
   import FilmStrip from "phosphor-svelte/lib/FilmStrip";
+  import Gear from "phosphor-svelte/lib/Gear";
   import ImageIcon from "phosphor-svelte/lib/ImageIcon";
   import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
   import MusicNotes from "phosphor-svelte/lib/MusicNotes";
@@ -11,22 +12,27 @@
   import StopCircle from "phosphor-svelte/lib/StopCircle";
   import Television from "phosphor-svelte/lib/Television";
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
-  import { AdminIndexingStore, AdminScannerStatusUpdatesStore, AdminSearchIndexUpdatesStore, cache, CancelLibraryScanStore, graphql, StartScanStore } from "$houdini";
+  import { AdminBackgroundTasksUpdatesStore, AdminIndexingStore, AdminScannerStatusUpdatesStore, AdminSearchIndexUpdatesStore, cache, CancelLibraryScanStore, graphql, StartScanStore } from "$houdini";
+  import { STEP_LABEL, stepProgress, TASK_ABOUT, TASK_LABEL, workLabel, working } from "$lib/backgroundTasks.js";
   import { timecode, titleCase } from "$lib/format.js";
   import { refetch } from "$lib/graphql.js";
   import { LiveQuery } from "$lib/liveQuery.svelte.js";
   import { attempt } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
   import { ago } from "$components/account/relative.js";
-  import { stamp } from "./status/fmt.js";
+  import { ratio, stamp } from "./status/fmt.js";
+  import Meter from "./status/Meter.svelte";
 
-  const indexing = new LiveQuery(new AdminIndexingStore(), [new AdminScannerStatusUpdatesStore(), new AdminSearchIndexUpdatesStore()], 15000);
+  const indexing = new LiveQuery(new AdminIndexingStore(), [new AdminScannerStatusUpdatesStore(), new AdminSearchIndexUpdatesStore(), new AdminBackgroundTasksUpdatesStore()], 15000);
   const triggerScan = new StartScanStore();
   const cancelScan = new CancelLibraryScanStore();
 
   let entries = $derived(indexing.data?.scannerStatus ?? []);
   let search = $derived(indexing.data?.searchIndexStatus);
-  let busy = $derived(entries.some((entry) => entry.activeScan || entry.scan.state === "RUNNING"));
+  let tasks = $derived(indexing.data?.serverActivity?.tasks ?? []);
+  let pressure = $derived(indexing.data?.serverActivity?.pressure);
+  let active = $derived(tasks.filter(working));
+  let busy = $derived(active.length > 0 || entries.some((entry) => entry.activeScan || entry.scan.state === "RUNNING"));
   let now = $state(Date.now());
   let starting = $state("");
   let stopping = $state("");
@@ -114,6 +120,19 @@
     return { tone: "", label: "Never scanned" };
   }
 
+  function taskState(task) {
+    if (!working(task)) return { tone: "", label: "Idle" };
+    if (task.run.waitingSince) return { tone: "warn", label: "Waiting for the server" };
+    return { tone: "accent", label: "Running" };
+  }
+
+  const lastRunLine = (last) => [
+    `Last run ${ago(last.finishedAt, now)}`,
+    `${last.done.toLocaleString()} done`,
+    last.failed && `${last.failed.toLocaleString()} failed`,
+    `took ${timecode(Date.parse(last.finishedAt) - Date.parse(last.startedAt))}`,
+  ].filter(Boolean).join(" · ");
+
   const elapsed = (entry) => {
     const started = entry.activeScan?.startedAt ?? entry.scan.startedAt;
     return started ? timecode(Math.max(0, now - Date.parse(started))) : "";
@@ -142,6 +161,43 @@
   <State kind="error" title="Couldn’t read indexing state" message={indexing.error} action={() => indexing.refresh()} />
 {:else}
   <div class="diag">
+    {#if tasks.length}
+      <section class="panel dense" aria-labelledby="background-work">
+        <header class="panel-head">
+          <span class="panel-icon"><Gear size={18} /></span>
+          <div><h2 id="background-work">Background work</h2><p>What the server does with new files after a scan. A title still finding details is waiting on Metadata.</p></div>
+          <span class="spacer"></span>
+          {#if active.length}<span class="state accent"><span class="spinner sm"></span>{active.length} running</span>{:else}<span class="state ok">All caught up</span>{/if}
+        </header>
+        <ul class="tasks">
+          {#each tasks as task (task.kind)}
+            {@const st = taskState(task)}
+            {@const run = working(task) ? task.run : null}
+            <li class="task" class:running={!!run}>
+              <div class="task-head">
+                <strong>{TASK_LABEL[task.kind] ?? titleCase(task.kind)}</strong>
+                <span class="state {st.tone}" aria-live="polite">{st.label}</span>
+              </div>
+              {#if run}
+                <p class="step">
+                  {STEP_LABEL[run.step] ?? "Looking for work"}{#if stepProgress(run)}<span class="tabular">{` · ${stepProgress(run)}`}</span>{/if}
+                </p>
+                {#if run.stepTotal}<Meter pct={ratio(run.stepDone, run.stepTotal)} warn={101} bad={101} thin label="{STEP_LABEL[run.step]} progress" />{/if}
+                {#if run.work}<p class="now">Now on <a href="/works/{run.work.id}">{workLabel(run.work)}</a></p>{/if}
+                {#if run.waitingSince}
+                  <p class="held"><WarningCircle size={14} />Held back for <span class="tabular">{timecode(Math.max(0, now - Date.parse(run.waitingSince)))}</span> while the host is busy{pressure && pressure !== "NORMAL" ? ` (${pressure.toLowerCase()} pressure)` : ""}. If it stays busy, one item at a time still goes through.</p>
+                {/if}
+                <p class="small faint tabular">Started {ago(run.startedAt, now)} · {run.done.toLocaleString()} done{#if run.failed} · <span class="warn-text">{run.failed.toLocaleString()} failed</span>{/if}</p>
+              {:else if task.lastRun}
+                <p class="small faint tabular" title={stamp(task.lastRun.finishedAt)}>{lastRunLine(task.lastRun)}</p>
+              {:else}
+                <p class="small faint">{TASK_ABOUT[task.kind] ?? ""}</p>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
     {#if !entries.length}
       <State icon={Books} title="No libraries" message="Create a library on the Libraries tab; its scans, watcher and schedule show up here." />
     {/if}
@@ -288,6 +344,17 @@
 
 <style>
   .tall { height: 260px; }
+  .tasks { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
+  .task { display: grid; gap: 6px; align-content: start; padding: 12px 14px; border-radius: var(--r); background: rgb(255 255 255 / 0.025); border: 1px solid var(--line); min-width: 0; }
+  .task.running { border-color: rgb(212 255 90 / 0.25); }
+  .task-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .task-head strong { font-weight: 600; }
+  .step { font-size: 0.88rem; color: var(--text-2); }
+  .now { font-size: 0.84rem; color: var(--text-2); overflow-wrap: anywhere; }
+  .now a { color: var(--text); }
+  .now a:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .held { display: flex; align-items: flex-start; gap: 6px; font-size: 0.8rem; color: var(--warning); }
+  .held :global(svg) { flex: none; margin-top: 2px; }
   .endpoint { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); margin-top: 16px; }
   .endpoint .wide, .endpoint .privacy { grid-column: 1 / -1; }
   .privacy { display: flex; gap: 10px; padding: 10px 12px; border-radius: var(--r-s); background: rgb(255 255 255 / 0.03); color: var(--warning); font-size: 0.86rem; }

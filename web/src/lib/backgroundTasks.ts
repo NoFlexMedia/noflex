@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// Names for the server's background sweeps (`serverActivity.tasks`), shared by
+// the status indicator and the Indexing tab.
+
+import { subtitleFor } from "$lib/playback.svelte.js";
+
+export const TASK_LABEL: Record<string, string> = {
+  METADATA: "Metadata",
+  EPISODE_THUMBNAILS: "Episode thumbnails",
+  MOVIE_ART: "Film artwork",
+  TRICKPLAY: "Seek previews",
+  SEGMENTS: "Intros and credits",
+};
+
+export const TASK_ABOUT: Record<string, string> = {
+  METADATA: "Matches new titles with metadata providers, then fills in artwork and ratings.",
+  EPISODE_THUMBNAILS: "Grabs a frame for episodes whose files bring no thumbnail.",
+  MOVIE_ART: "Makes a poster and backdrop for films nothing else has art for.",
+  TRICKPLAY: "Renders the previews shown while seeking.",
+  SEGMENTS: "Finds intros, recaps and credits so they can be skipped.",
+};
+
+export const STEP_LABEL: Record<string, string> = {
+  MATCHING_TITLES: "Matching films and series",
+  MATCHING_SEASONS: "Matching seasons",
+  MATCHING_EPISODES: "Matching episodes",
+  FETCHING_ARTWORK: "Fetching artwork",
+  FETCHING_RATINGS: "Fetching ratings",
+  EPISODE_THUMBNAILS: "Making episode thumbnails",
+  MOVIE_ART: "Making film artwork",
+  TRICKPLAY: "Rendering seek previews",
+  AUDIO_PRINTS: "Fingerprinting episode audio",
+  DETECTING_SEGMENTS: "Comparing episodes",
+  READING_CREDITS: "Reading credits from the picture",
+};
+
+/** "Andor · S2 · E1, One Year Later" for an episode; a film or series is its title. */
+export function workLabel(work: any): string {
+  if (!work) return "";
+  if (work.kind === "EPISODE" && work.seriesTitle) {
+    const title = /^episode \d+$/i.test(work.title) ? "" : work.title;
+    return [`${work.seriesTitle} · ${subtitleFor(work)}`, title].filter(Boolean).join(", ");
+  }
+  if (work.kind === "SEASON" && work.seriesTitle) return `${work.seriesTitle} · ${work.title}`;
+  return work.year ? `${work.title} (${work.year})` : work.title;
+}
+
+/** "412 of 7,930" when the step knows its size, else "412 done". */
+export function stepProgress(run: any): string {
+  if (!run) return "";
+  if (run.stepTotal != null) return `${run.stepDone.toLocaleString()} of ${run.stepTotal.toLocaleString()}`;
+  return run.stepDone ? `${run.stepDone.toLocaleString()} done` : "";
+}
+
+/** A run with something in hand, as opposed to a sweep checking and finding nothing. */
+export function working(task: any): boolean {
+  const run = task?.run;
+  return !!run && (!!run.work || run.done > 0 || !!run.waitingSince || (run.stepTotal ?? 0) > 0);
+}

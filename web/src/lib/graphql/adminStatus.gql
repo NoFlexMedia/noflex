@@ -87,9 +87,19 @@ fragment SearchIndexFields on SearchIndexStatus {
   embedderPlugins remoteHost inferenceDevice namespace modelId dimensions pendingWorks pendingIsLowerBound
 }
 
+fragment BackgroundTaskFields on BackgroundTask {
+  kind
+  run {
+    startedAt step stepDone stepTotal done failed waitingSince
+    work { id kind title year indexNumber indexEnd parentIndex seriesTitle }
+  }
+  lastRun { startedAt finishedAt done failed }
+}
+
 query AdminIndexing @cache(policy: NetworkOnly) {
   scannerStatus { ...LibraryIndexFields }
   searchIndexStatus { ...SearchIndexFields }
+  serverActivity { pressure tasks { ...BackgroundTaskFields } }
 }
 
 subscription AdminScannerStatusUpdates {
@@ -98,6 +108,10 @@ subscription AdminScannerStatusUpdates {
 
 subscription AdminSearchIndexUpdates {
   searchIndexStatus { ...SearchIndexFields }
+}
+
+subscription AdminBackgroundTasksUpdates {
+  serverActivity { pressure tasks { ...BackgroundTaskFields } }
 }
 
 fragment StreamSummaryFields on StreamSummary {

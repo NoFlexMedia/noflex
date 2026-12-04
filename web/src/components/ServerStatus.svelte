@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import { graphql } from "$houdini";
+  import { STEP_LABEL, stepProgress, TASK_LABEL, workLabel, working } from "$lib/backgroundTasks.js";
   import { LiveQuery } from "$lib/liveQuery.svelte.js";
   import { servers } from "$lib/servers.svelte.js";
   import { app } from "$lib/session.svelte.js";
@@ -14,6 +15,10 @@
       scans { libraryId libraryName run { added updated removed } }
       streams { id viewer title transcoding }
       optimizing { running queued progress }
+      tasks {
+        kind
+        run { step stepDone stepTotal done waitingSince work { id kind title year indexNumber indexEnd parentIndex seriesTitle } }
+      }
     }
   `);
   // The server pushes changes; the query is the fallback while its socket is down.
@@ -43,6 +48,14 @@
   let playing = $derived(streams.filter((stream) => !stream.transcoding));
   let scanning = $derived(status?.scans ?? []);
   let optimizing = $derived(status?.optimizing);
+  let tasks = $derived((status?.tasks ?? []).filter(working));
+
+  function taskDetail(task) {
+    const run = task.run;
+    const doing = [STEP_LABEL[run.step], stepProgress(run)].filter(Boolean).join(" · ");
+    if (run.waitingSince) return `${doing || TASK_LABEL[task.kind]} · waiting for the host to quiet down`;
+    return [doing, workLabel(run.work)].filter(Boolean).join(" · ") || TASK_LABEL[task.kind];
+  }
 
   function scanDetail(rows) {
     const run = rows.length === 1 ? rows[0].run : null;
@@ -71,6 +84,13 @@
       title: `${count(playing.length, "stream")} playing`,
       detail: playing.map(watcher).join(", "),
       href: "/admin?tab=playback",
+    },
+    tasks.length && {
+      kind: "work",
+      short: "Working",
+      title: tasks.length === 1 ? TASK_LABEL[tasks[0].kind] ?? "Background work" : `${count(tasks.length, "background task")}`,
+      detail: tasks.length === 1 ? taskDetail(tasks[0]) : tasks.map((task) => STEP_LABEL[task.run.step] ?? TASK_LABEL[task.kind]).join(", "),
+      href: "/admin?tab=indexing",
     },
     optimizing?.running && {
       kind: "optimize",
@@ -152,6 +172,7 @@
   .transcode { --tone: var(--accent); }
   .playing { --tone: var(--success); }
   .optimize { --tone: var(--text-2); }
+  .work { --tone: var(--text-3); }
   .warn { --tone: var(--warning); }
   .bad { --tone: var(--danger); }
 
@@ -161,6 +182,7 @@
   .ring.transcode { background: repeating-conic-gradient(var(--tone) 0 16%, transparent 16% 25%); animation: ring-in 320ms var(--ease-out), orbit 1.1s linear infinite; }
   .ring.playing { background: var(--tone); animation: ring-in 320ms var(--ease-out), breathe 2.4s var(--ease-in-out) infinite; }
   .ring.optimize { background: conic-gradient(var(--tone) calc(var(--progress) * 100%), color-mix(in srgb, var(--tone) 18%, transparent) 0); }
+  .ring.work { background: repeating-conic-gradient(var(--tone) 0 3%, transparent 3% 12.5%); animation: ring-in 320ms var(--ease-out), orbit 6.6s linear infinite; }
   @keyframes ring-in { from { opacity: 0; scale: 0.7; } }
   @keyframes orbit { to { rotate: 360deg; } }
   @keyframes breathe { 50% { opacity: 0.45; } }
@@ -171,12 +193,13 @@
   .swatch { flex: none; width: 12px; height: 12px; border: 2px solid var(--tone); border-radius: 50%; }
   .swatch.scan { border-right-color: transparent; border-bottom-color: transparent; }
   .swatch.transcode { border-style: dashed; }
+  .swatch.work { border-style: dotted; }
   .static { padding: 0 11px; font-size: 0.9rem; color: var(--text-2); }
   .static small { color: var(--text-3); font-size: 0.78rem; }
   .idle { padding: 6px 11px 8px; font-size: 0.88rem; color: var(--text-3); }
 
   @media (prefers-reduced-motion: reduce) {
     .label { transition: none; }
-    .ring, .ring.scan, .ring.transcode, .ring.playing { animation: none; }
+    .ring, .ring.scan, .ring.transcode, .ring.playing, .ring.work { animation: none; }
   }
 </style>

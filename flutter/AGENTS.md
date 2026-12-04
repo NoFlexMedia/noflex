@@ -169,11 +169,27 @@ Ferry, against `lib/graphql/schema.graphql`, a symlink to `backend/crates/noflex
 
 - In-file audio and subtitle tracks switch in libmpv. Only a transcode needs the server: `audioStream`, or `burnSubtitle` for a track it can't deliver as text.
 - libass draws subtitles into the picture.
-- Picture-in-picture is Android only (`PipService`, `MainActivity.kt`): libmpv draws into a Flutter texture, and iOS's API wants an AVPlayer layer or sample buffers. Leaving the app while something plays enters it, and `PlaybackService` keeps its shape and buttons (back 10s, play or pause, forward 10s; none for a guest, no seeking live) current.
-- The window grows out of the picture: `PlayerPicture` reports its box as it's painted, and `MainActivity` fits the window's exact shape into it for `setSourceRectHint`. Android only animates from a hint bigger than the window it opens (108dp on the short side, or 23% of the screen's) and shrinks the whole app with its icon otherwise, so a mini player's picture is widened around itself to that size. Hints are ignored while in the window, where the app is laid out small.
+- Picture-in-picture is Android's (`PipService`, `MainActivity.kt`) and iOS's (below). Leaving the app while something plays enters it, and `PlaybackService` keeps its buttons (back 10s, play or pause, forward 10s; none for a guest, no seeking live) current through `PipService.update`. Both send the same `PipAction`s back.
+- On Android the window grows out of the picture: `PlayerPicture` reports its box as it's painted, and `MainActivity` fits the window's exact shape into it for `setSourceRectHint`. Android only animates from a hint bigger than the window it opens (108dp on the short side, or 23% of the screen's) and shrinks the whole app with its icon otherwise, so a mini player's picture is widened around itself to that size. Hints are ignored while in the window, where the app is laid out small.
 - Android can lay the app out at the window's size a frame before it reports the mode, so `showsIn` also counts a window under 60% of the screen's short side as the small one. On the API 36 emulator no `onUserLeaveHint` arrived before auto-entry, so there is no earlier signal to use.
 - Closing the window pauses (a guest leaves the room's playback): it stops the activity before leaving the mode. Opening it back up lands in the full player.
 - HDR on Android forces `mediacodec-copy`, because SurfaceTexture's conversion doesn't know PQ or HLG. This hasn't been run on a real HDR device.
+
+### iOS's picture
+
+iOS doesn't draw through media_kit_video's texture. mpv's AVFoundation output (`vo=avfoundation`, from our own libmpv, `packaging/AGENTS.md`) enqueues frames on an `AVSampleBufferDisplayLayer`, which is what the system's picture-in-picture, background playback and HDR need. `packages/noflex_video_ios` owns the layer and stands in for `media_kit_libs_ios_video`; `video_surface.dart` is its Dart side.
+
+- **One layer per player, for its whole life** (`VideoSurface.swift`), handed to mpv as `wid`. Every `PlayerPicture` is a `UiKitView` (`NativePicture`), and the layer's view moves into the newest one on screen, so the Hero and the mini card never reopen the output. `PlayerController.video` is null on iOS; `surfaceHandle` says when the layer is ready.
+- **Never clip the platform view in Flutter.** Its corners are rounded natively (`radius`), the mini card clips only what's over it, and its box is the video's own aspect, so `fill` draws the bars and the full player's blurred backdrop still shows.
+- **The main thread.** Flutter 3.47 runs Dart on iOS's main thread, media_kit calls libmpv synchronously from Dart, and vo_avfoundation waits on the main thread to set up and on every resize. Our mpv patch (`packaging/darwin/patches/mpv/9001-…`) makes a main thread waiting inside libmpv run that work itself, including `mpv_terminate_destroy`. The plugin still sets its own options from a serial queue per player, never from the main thread.
+- The options it sets: `vo=avfoundation`, `avfoundation-presentation=host` (frames stamped on the host clock, so a seek can't strand one), `avfoundation-composite-osd=no` (subtitles in a layer beside the video, keeping HDR's metadata), `hwdec=videotoolbox` (`no` in the Simulator), and `ao=spatial,avfoundation,audiounit` on iOS 26 (TrueHD Atmos and DTS:X as spatial audio). media_kit sets `vid=no` until a VideoController attaches, so it sets `vid=auto` too.
+- The layer shows HDR as HDR only while the version playing is HDR (`VideoSurface.hdr`), so SDR isn't dimmed. The audio session is activated before a file opens.
+- **Picture-in-picture** is `AVPictureInPictureController` on the layer (`PictureInPicture.swift`). It starts by itself on leaving the app only while something plays and its picture is on screen. Subtitles are composited into the frames while it's up, as the window shows the display layer alone. Its time range is in the layer's own clock (host time minus the position), or infinite for live; `requiresLinearPlayback` when it can't seek. Its buttons and Now Playing's (lock screen, Control Center) send the same `PipAction`s as Android's.
+- iOS keeps the window's clock itself, so `PipService` only sends `update` when something changes or the position drifts more than 1.5 s (`pipNeedsTelling`). Paused, the layer's clock runs on, so the window is re-anchored every second.
+- **In the background** video stops (`vid=no`) unless it went to PiP, and comes back on returning: VideoToolbox can't decode while the app is away and fails rather than resuming (-12903). Sound plays on (`UIBackgroundModes` `audio`).
+- `showsIn` stays false on iOS: the window is the system's, not the app laid out small, so `PipPicture` never shows there.
+- **Seen only in the Simulator** so far: playback, seeking, the mini card and its flights (with seeks between them), rotation, a second title replacing the first, closing, and video stopping and coming back around the background. PiP, started from the app and automatically on leaving it, plays on over other apps in the **iPad** Simulator. The iPhone Simulator reports PiP unsupported. The Simulator decodes in software here and has no HDR display or spatial audio.
+- Still to check on a device: hardware decoding into the layer, HDR and Dolby Vision, spatial audio, PiP's own buttons and subtitles inside it, the home gesture's automatic entry, and App Review.
 
 ## NoFlex Connect
 
@@ -271,7 +287,7 @@ adb exec-out screencap -d <display id> -p > shot.png           # foldables have 
 You → About shows the app's version, its source, and every license in the build: Flutter's registry for Dart packages and the engine, plus what `services/licenses.dart` adds from `assets/licenses/manifest.json`.
 
 - **`assets/licenses/` is generated** by `cargo xtask third-party sync` from `packaging/third-party/apps.toml`. Change the record, never the assets; [`packaging/AGENTS.md`](../packaging/AGENTS.md) says how, including what to do when media_kit moves.
-- The record covers what Flutter can't see: the native libraries media_kit downloads prebuilt for each platform, and Inter. A new Dart package needs nothing.
+- The record covers what Flutter can't see: the native libraries media_kit downloads prebuilt for each platform, iOS's own libmpv, and Inter. A new Dart package needs nothing.
 - Linux plays through the system's libmpv, which the app doesn't ship; only mimalloc is linked in.
 
 ## Motion and loading

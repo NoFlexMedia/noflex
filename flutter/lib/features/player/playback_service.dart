@@ -268,21 +268,31 @@ class PlaybackService {
     _bridgePip();
   }
 
-  /// Android's picture-in-picture follows whatever's playing: the window's
-  /// shape, whether leaving the app opens it, and its buttons.
+  /// Picture-in-picture follows whatever's playing: the window's shape,
+  /// whether leaving the app opens it, and its buttons. iOS's window and Now
+  /// Playing also show the title and how far through it is.
   void _bridgePip() {
     final pip = getIt<PipService>();
     if (!pip.supported) return;
+    final ios = Platform.isIOS;
     effect(() {
       final playing = player.value;
-      if (playing == null) return pip.update(playing: false);
+      if (playing == null) return pip.update(const PipState());
       final guest = playing.isGuest.value;
       final failed = playing.error.value.isNotEmpty;
+      final now = current.value;
+      final live = now?.live ?? false;
       pip.update(
-        playing: playing.playing.value,
-        video: playing.videoSize.value,
-        canPause: !guest && !failed,
-        canSeek: !guest && !failed && !(current.value?.live ?? false),
+        PipState(
+          playing: playing.playing.value,
+          video: playing.videoSize.value,
+          canPause: !guest && !failed,
+          canSeek: !guest && !failed && !live,
+          live: live,
+          positionMs: ios ? playing.position.value : 0,
+          durationMs: ios ? playing.duration.value : 0,
+          title: now?.title,
+        ),
       );
     });
     pip

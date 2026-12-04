@@ -4,16 +4,19 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
-/// Android's picture-in-picture, bridged once, here. libmpv draws into a Flutter
-/// texture rather than an AVPlayer layer, so iOS's has nothing to show, and
-/// desktops have windows.
+/// The system's picture-in-picture, bridged once, here: Android's
+/// (`MainActivity.kt`) and iOS's (packages/noflex_video_ios). Desktops have
+/// windows.
 ///
 /// The playback service says what's playing and what the window's buttons may
-/// do; the picture on screen says where it is, so the system grows the window
-/// out of the picture rather than shrinking the whole app.
+/// do. On Android the picture on screen says where it is, so the system grows
+/// the window out of the picture rather than shrinking the whole app. On iOS
+/// the window is the system's, showing the player's own display layer, and
+/// its time runs on natively from where it was last told.
 class PipService {
   PipService() {
     if (!supported) return;
@@ -37,16 +40,17 @@ class PipService {
 
   static const _channel = MethodChannel('dev.noflex.app/pip');
 
-  bool get supported => Platform.isAndroid;
+  bool get supported => Platform.isAndroid || Platform.isIOS;
 
   /// In the small window, where the player shows the picture and nothing else.
   final active = signal(false);
 
   /// Whether a [window] this size is the small one. Android can lay the app
   /// out at the window's size a frame before it says the window is up, and
-  /// nothing else makes it that small: split screen's halves are bigger.
+  /// nothing else makes it that small: split screen's halves are bigger. iOS's
+  /// window is never the app's.
   bool showsIn(Size window) {
-    if (!supported) return false;
+    if (!Platform.isAndroid) return false;
     if (active.value) return true;
     final view = PlatformDispatcher.instance.views.first;
     final screen = view.display.size / view.display.devicePixelRatio;
@@ -63,36 +67,27 @@ class PipService {
   void Function()? onReturned;
 
   bool _dismissed = false;
-  bool _playing = false;
-  Size? _video;
-  bool _canPause = false;
-  bool _canSeek = false;
+  PipState _state = const PipState();
   Rect? _box;
   Object? _boxOwner;
   Timer? _pending;
   String? _sent;
+  ({PipState state, DateTime at})? _told;
 
   /// Leaving the app goes to picture-in-picture only while something plays.
-  /// [canPause] and [canSeek] put those buttons in the window.
-  void update({
-    required bool playing,
-    Size? video,
-    bool canPause = false,
-    bool canSeek = false,
-  }) {
+  /// The state's `canPause` and `canSeek` put those buttons in the window.
+  void update(PipState state) {
     if (!supported) return;
-    _playing = playing;
-    _video = video;
-    _canPause = canPause;
-    _canSeek = canSeek;
+    _state = state;
     _schedule();
   }
 
   /// The box the picture is drawn in, in logical pixels from the window's top
   /// left, from whichever picture is on screen. The picture itself is the
-  /// video's shape, centred in it.
+  /// video's shape, centred in it. Android's only: iOS's window grows out of
+  /// the layer itself.
   void source(Rect box, {required Object from}) {
-    if (!supported || active.peek()) return;
+    if (!Platform.isAndroid || active.peek()) return;
     if (_boxOwner == from && _box == box) return;
     _box = box;
     _boxOwner = from;
@@ -119,13 +114,14 @@ class PipService {
 
   void _send() {
     _pending = null;
-    final video = _video;
+    if (Platform.isIOS) return _sendIos();
+    final video = _state.video;
     final args = <String, Object?>{
-      'playing': _playing,
+      'playing': _state.playing,
       'width': video?.width.round(),
       'height': video?.height.round(),
-      'canPause': _canPause,
-      'canSeek': _canSeek,
+      'canPause': _state.canPause,
+      'canSeek': _state.canSeek,
       'box': _boxInPixels(),
     };
     // The box is a list, which a map's == doesn't look inside.
@@ -133,6 +129,18 @@ class PipService {
     if (key == _sent) return;
     _sent = key;
     unawaited(_channel.invokeMethod<void>('update', args));
+  }
+
+  /// iOS carries the position on itself, so it's told only what it couldn't
+  /// work out: a change, or a position its clock wouldn't reach.
+  void _sendIos() {
+    final now = DateTime.now();
+    final told = _told;
+    if (told != null && !pipNeedsTelling(told.state, told.at, _state, now)) {
+      return;
+    }
+    _told = (state: _state, at: now);
+    unawaited(_channel.invokeMethod<void>('update', _state.toIos()));
   }
 
   /// The picture's box in physical pixels; Android fits the picture to it,
@@ -150,5 +158,61 @@ class PipService {
   }
 }
 
-/// The buttons Android shows in the window.
+/// The buttons the window shows: Android's, and iOS's skip and play buttons.
 enum PipAction { back, toggle, forward }
+
+/// What's playing, as picture-in-picture shows it.
+@immutable
+class PipState {
+  const PipState({
+    this.playing = false,
+    this.video,
+    this.canPause = false,
+    this.canSeek = false,
+    this.live = false,
+    this.positionMs = 0,
+    this.durationMs = 0,
+    this.title,
+  });
+
+  final bool playing;
+  final Size? video;
+  final bool canPause;
+  final bool canSeek;
+  final bool live;
+  final int positionMs;
+  final int durationMs;
+  final String? title;
+
+  Map<String, Object?> toIos() => {
+    'playing': playing,
+    'canPause': canPause,
+    'canSeek': canSeek,
+    'live': live,
+    'position': positionMs,
+    'duration': durationMs,
+    'title': title,
+  };
+}
+
+/// How far a position may stray from where iOS's own clock would have it
+/// before iOS is told again.
+const _drift = Duration(milliseconds: 1500);
+
+/// Whether iOS, told [told] at [at], needs telling [next] at [now]: anything
+/// but the position changed, or the position isn't where playing on from the
+/// last one would have it, as after a seek or a stall.
+@visibleForTesting
+bool pipNeedsTelling(PipState told, DateTime at, PipState next, DateTime now) {
+  if (told.playing != next.playing ||
+      told.canPause != next.canPause ||
+      told.canSeek != next.canSeek ||
+      told.live != next.live ||
+      told.durationMs != next.durationMs ||
+      told.title != next.title) {
+    return true;
+  }
+  final expected =
+      told.positionMs + (told.playing ? now.difference(at).inMilliseconds : 0);
+  return (next.positionMs - expected).abs() > _drift.inMilliseconds;
+}

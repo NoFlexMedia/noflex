@@ -52,7 +52,6 @@ pub struct Config {
     pub plugin: PluginConfig,
     #[serde(default)]
     pub metadata: MetadataConfig,
-    pub scanner: ScannerConfig,
     pub search: SearchConfig,
     #[serde(default)]
     pub pressure: PressureConfig,
@@ -233,12 +232,6 @@ impl Default for MetadataConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ScannerConfig {
-    pub debounce_ms: u64,
-    pub concurrency: u32,
-}
-
 /// How indexing and semantic search share the host. See
 /// `docs/CONFIGURATION.md`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -358,10 +351,6 @@ impl Default for Config {
                 per_plugin_config: std::collections::HashMap::new(),
             },
             metadata: MetadataConfig::default(),
-            scanner: ScannerConfig {
-                debounce_ms: 500,
-                concurrency: 4,
-            },
             search: SearchConfig::default(),
             pressure: PressureConfig::default(),
             live_tv: LiveTvConfig {
@@ -631,8 +620,6 @@ pub const ENV_KEYS: &[(&str, &str)] = &[
         "transcoder.optimize.recommendations",
     ),
     ("PLUGIN_ASSETS_DIR", "plugin.assets_dir"),
-    ("SCANNER_DEBOUNCE_MS", "scanner.debounce_ms"),
-    ("SCANNER_CONCURRENCY", "scanner.concurrency"),
     ("SEARCH_DEVICE", "search.device"),
     ("SEARCH_THREADS", "search.threads"),
     ("SEARCH_BATCH_SIZE", "search.batch_size"),
@@ -685,7 +672,6 @@ mod tests {
     fn defaults_are_sensible() {
         let c = Config::default();
         assert!(c.bind.contains("28793"));
-        assert_eq!(c.scanner.debounce_ms, 500);
         assert!(!c.plugin.search_path.is_empty());
     }
 
@@ -718,7 +704,6 @@ mod tests {
             ("NOFLEX_BIND", "0.0.0.0:9999".as_ref()),
             ("NOFLEX_PUBLIC_URL", "https://media.example".as_ref()),
             ("NOFLEX_LIVE_TV_RECORDING_CONCURRENCY", "7".as_ref()),
-            ("NOFLEX_SCANNER_DEBOUNCE_MS", "123".as_ref()),
             ("NOFLEX_EXTERNAL_AUTH_AUTO_PROVISION", "true".as_ref()),
             ("NOFLEX_CACHE_IMAGE_DIR", "/srv/images".as_ref()),
             (
@@ -748,7 +733,6 @@ mod tests {
         );
         assert_eq!(c.public_url.as_deref(), Some("https://media.example"));
         assert_eq!(c.live_tv.recording_concurrency, 7);
-        assert_eq!(c.scanner.debounce_ms, 123);
         assert!(c.external_auth.auto_provision);
         assert_eq!(c.cache.image_dir, "/srv/images");
         assert_eq!(

@@ -377,10 +377,11 @@ class DownloadSettingsScreen extends SignalWidget {
       }
       return;
     }
-    final path = await FilePicker.getDirectoryPath(
+    // Desktop only past here, where the picker hands back a `file:` URI.
+    final picked = await FilePicker.pickDirectory(
       dialogTitle: 'Save downloads to',
     );
-    if (path != null) await downloads.setTargetDirectory(path);
+    if (picked != null) await downloads.setTargetDirectory(picked.toFilePath());
   }
 
   @override

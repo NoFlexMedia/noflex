@@ -661,11 +661,12 @@ pub fn classify_movie(file: &Path, roots: &[PathBuf]) -> Option<MovieClassificat
 // ---- Episode classifier ----------------------------------------------------
 
 /// Classify a file as a TV episode candidate. Returns `None` if the filename
-/// has no SxxExx marker, or if no library root is an ancestor.
+/// has no SxxExx marker, if no library root is an ancestor, or if a season
+/// folder other than season 0 disagrees with the filename's season.
 pub fn classify_episode(file: &Path, roots: &[PathBuf]) -> Option<EpisodeClassification> {
     let root = find_root(file, roots)?;
     let filename = file.file_name()?.to_str()?;
-    let from_file = match parse_episode_filename(filename) {
+    let mut from_file = match parse_episode_filename(filename) {
         Some(parsed) => parsed,
         None => {
             let parent = file.parent().filter(|p| p != &root.as_path())?;
@@ -692,10 +693,15 @@ pub fn classify_episode(file: &Path, roots: &[PathBuf]) -> Option<EpisodeClassif
 
     let (season_folder_path, season_info, show_dir) = match season_folder {
         Some(sf) => {
-            // If a season folder was found it MUST agree with the filename —
-            // guards against misclassifying loose files.
+            // A season folder must agree with the filename, which guards
+            // against misfiled episodes. A specials folder is the exception:
+            // what's in it is no regular episode, whatever its name says, and
+            // taking the name's season would make it a version of one.
             if sf.1.number != from_file.season {
-                return None;
+                if sf.1.number != 0 {
+                    return None;
+                }
+                from_file.season = 0;
             }
             let show_dir = sf.0.parent().map(Path::to_path_buf);
             (sf.0, sf.1, show_dir)
@@ -1499,6 +1505,21 @@ mod tests {
         let c = classify_episode(&p, &roots()).expect("classifies");
         assert_eq!(c.parsed.season, 0);
         assert_eq!(c.parsed.episode, 1);
+    }
+
+    #[test]
+    fn classify_specials_folder_overrides_filename_season() {
+        let p = PathBuf::from(
+            "/lib/South Park/Specials/South Park - s01e05 - Six Days to Air The Making of South Park.mkv",
+        );
+        let c = classify_episode(&p, &roots()).expect("classifies");
+        assert_eq!(c.parsed.show, "South Park");
+        assert_eq!(c.parsed.season, 0);
+        assert_eq!(c.parsed.episode, 5);
+        assert_eq!(
+            c.parsed.title.as_deref(),
+            Some("Six Days to Air The Making of South Park")
+        );
     }
 
     #[test]

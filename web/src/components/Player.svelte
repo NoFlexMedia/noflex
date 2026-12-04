@@ -33,7 +33,7 @@
   import { reportOnExit } from "$lib/api.js";
   import { chapterStops } from "$lib/chapters.js";
   import { codecName, languageName, levelName, profileName, timecode } from "$lib/format.js";
-  import { audioChoices } from "$lib/tracks.js";
+  import { audioChoices, subtitleLabel } from "$lib/tracks.js";
   import { mediaUrl } from "$lib/tokens.js";
   import { request, writeUserData } from "$lib/graphql.js";
   import { onReconnect } from "$lib/live.js";
@@ -603,7 +603,7 @@
   });
   const sourceText = (s) => [frameLabel(s?.width, s?.height), megabits(s?.bitrateBps)].filter(Boolean).join(" · ");
 
-  const trackLabel = (track) => track.title || track.language?.toUpperCase() || `Track ${track.index + 1}`;
+  const trackLabel = (track) => subtitleLabel(track, track.index);
 
   // ---- playback info ------------------------------------------------------
   const PLAN = { DIRECT_PLAY: "Direct play", REMUX: "Direct stream (remux)", TRANSCODE_AUDIO: "Transcoding audio", TRANSCODE_VIDEO: "Transcoding video", TRANSCODE: "Transcoding" };

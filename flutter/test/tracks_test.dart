@@ -48,4 +48,11 @@ void main() {
       );
     });
   });
+
+  test('a subtitle names its language and keeps its own title', () {
+    expect(subtitleLabel('fre', 'VFF', 0), 'French · VFF');
+    expect(subtitleLabel('eng', 'English', 1), 'English');
+    expect(subtitleLabel(null, 'Signs', 2), 'Signs');
+    expect(subtitleLabel(null, null, 3), 'Track 4');
+  });
 }

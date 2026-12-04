@@ -62,13 +62,23 @@ export function audioChoices(streams: any[] | null | undefined): { value: string
   }));
 }
 
+/**
+ * A subtitle track's name in every picker: its language, then its own title
+ * ("French · VFF", "English · SDH"), since several tracks often share a language.
+ */
+export function subtitleLabel(track: { language?: string | null; title?: string | null }, index: number): string {
+  const language = languageName(track.language);
+  const title = track.title?.trim();
+  return [language, title && title.toLowerCase() !== language.toLowerCase() ? title : ""].filter(Boolean).join(" · ") || `Track ${index + 1}`;
+}
+
 export function subtitleChoices(tracks: any[] | null | undefined): { value: string; label: string; hint?: string }[] {
   return [
     { value: "off", label: "Off" },
     ...(tracks ?? []).map((track, index) => ({
       value: String(index),
-      label: languageName(track.language) || track.title || `Track ${index + 1}`,
-      hint: [languageName(track.language) && track.title, track.forced && "Forced", isImageSubtitle(track) && "Burned in"].filter(Boolean).join(" · "),
+      label: subtitleLabel(track, index),
+      hint: [track.forced && "Forced", isImageSubtitle(track) && "Burned in"].filter(Boolean).join(" · "),
     })),
   ];
 }

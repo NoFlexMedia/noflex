@@ -1218,10 +1218,11 @@ class CastService implements RemoteRoute {
                   'trackContentId': subtitles[i].url,
                   'trackContentType': 'text/vtt',
                   'subtype': 'SUBTITLES',
-                  'name':
-                      subtitles[i].title ??
-                      subtitles[i].language ??
-                      'Track ${i + 1}',
+                  'name': subtitleLabel(
+                    subtitles[i].language,
+                    subtitles[i].title,
+                    subtitles[i].index,
+                  ),
                   'language': ?subtitles[i].language,
                 },
             ],

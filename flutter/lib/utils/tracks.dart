@@ -71,11 +71,20 @@ class SubtitleChoice {
   bool get isImage =>
       RegExp(r'pgs|dvd|dvb|vobsub|xsub', caseSensitive: false).hasMatch(codec);
 
-  String get label =>
-      title ??
-      (languageName(language).isNotEmpty
-          ? languageName(language)
-          : 'Track ${index + 1}');
+  String get label => subtitleLabel(language, title, index);
+}
+
+/// A subtitle track's name in every picker: its language, then its own title
+/// ("French · VFF", "English · SDH"), since several tracks often share a
+/// language.
+String subtitleLabel(String? language, String? title, int index) {
+  final name = languageName(language);
+  final own = title?.trim() ?? '';
+  final parts = [
+    if (name.isNotEmpty) name,
+    if (own.isNotEmpty && own.toLowerCase() != name.toLowerCase()) own,
+  ];
+  return parts.isEmpty ? 'Track ${index + 1}' : parts.join(' · ');
 }
 
 /// This device's languages, most preferred first: what audio tries after the

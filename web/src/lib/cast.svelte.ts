@@ -17,6 +17,7 @@ import { pickImage } from "$lib/images.js";
 import { qualityChoice, rememberQuality, resolvePlayable, startSession, stopSession, subtitleFor, type PlaybackDecision } from "$lib/playback.svelte.js";
 import { app } from "$lib/session.svelte.js";
 import { activeGraphqlUrl, mediaUrl } from "$lib/tokens.js";
+import { subtitleLabel } from "$lib/tracks.js";
 import { toast } from "$lib/ui.svelte.js";
 
 const SDK = "https://www.gstatic.com/cast/sdk/libs/sender/1.0/cast_framework.js?loadCastFramework=1";
@@ -408,7 +409,7 @@ class Cast {
         track.trackContentId = absolute(item.url);
         track.trackContentType = "text/vtt";
         track.subtype = chrome.cast.media.TextTrackType.SUBTITLES;
-        track.name = item.title || item.language || `Track ${position + 1}`;
+        track.name = subtitleLabel(item, item.index);
         track.language = item.language ?? undefined;
         return track;
       });

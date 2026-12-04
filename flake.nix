@@ -275,6 +275,8 @@
           export SCCACHE_CACHE_SIZE="''${SCCACHE_CACHE_SIZE:-8G}"
           # Set a separate port so NoFlex gets a unique port
           export SCCACHE_SERVER_PORT=42225
+          # Hash sources relative to the worktrees' parent, so every worktree shares hits
+          export SCCACHE_BASEDIRS="''${SCCACHE_BASEDIRS:+$SCCACHE_BASEDIRS:}$PROJECT_ROOT"
 
           echo "🎬 NoFlex development environment loaded!"
           echo ""

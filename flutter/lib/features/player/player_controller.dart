@@ -43,6 +43,7 @@ import 'ladder.dart';
 import 'playback_position.dart';
 import 'playback_service.dart';
 import 'quality.dart';
+import 'video_surface.dart';
 
 /// libmpv's GL output can't get a context under the Android emulator's EGL
 /// translation, so test devices build with `mediacodec_embed`; see AGENTS.md.
@@ -96,14 +97,26 @@ class PlayerController {
         libassAndroidFontName: 'Inter',
       ),
     );
-    video = VideoController(
-      _player,
-      configuration: VideoControllerConfiguration(
-        vo: Platform.isAndroid && _androidVo.isNotEmpty ? _androidVo : null,
-        hwdec: decoderApi,
-      ),
-    );
     _native = _player.platform as NativePlayer;
+    if (nativeVideo) {
+      _surface = VideoSurface.attach(_native)
+        ..then(
+          (surface) {
+            if (!_disposed) surfaceHandle.value = surface.handle;
+          },
+          onError: (Object failure) {
+            if (!_disposed) error.value = '$failure';
+          },
+        );
+    } else {
+      video = VideoController(
+        _player,
+        configuration: VideoControllerConfiguration(
+          vo: Platform.isAndroid && _androidVo.isNotEmpty ? _androidVo : null,
+          hwdec: decoderApi,
+        ),
+      );
+    }
     _subscriptions.addAll([
       _player.stream.position.listen(_onPosition),
       _player.stream.duration.listen((_) => _updateDuration()),
@@ -156,7 +169,13 @@ class PlayerController {
 
   late final Player _player;
   late final NativePlayer _native;
-  late final VideoController video;
+
+  /// media_kit's texture, where the picture is one (see video_surface.dart).
+  VideoController? video;
+
+  /// The native picture's surface on iOS, and its handle once it's ready.
+  Future<VideoSurface>? _surface;
+  final surfaceHandle = signal<int?>(null);
   final _subscriptions = <StreamSubscription<dynamic>>[];
   late final void Function() _stopWatchingCurrent;
   String? _openedUrl;
@@ -401,6 +420,12 @@ class PlayerController {
     if (Platform.isAndroid && _androidVo.isEmpty) {
       final hdr = next.version?.probe.video?.isHdr ?? false;
       await _native.setProperty('hwdec', hdr ? 'mediacodec-copy' : 'auto-safe');
+    }
+    if (_surface case final pending?) {
+      final surface = await pending;
+      await surface.hdr(next.version?.probe.video?.isHdr ?? false);
+      await VideoSurface.activateAudio();
+      if (_disposed || _openedUrl != next.url) return;
     }
     if (next.transcoding || next.live) {
       // The server has dropped whatever's playing by now, and an encoder can
@@ -1389,6 +1414,17 @@ class PlayerController {
     }
     unawaited(_roomEvents?.cancel());
     unawaited(WakelockPlus.disable());
-    unawaited(_player.dispose());
+    unawaited(_release());
+  }
+
+  /// The native surface goes before the player, taking picture-in-picture
+  /// with it.
+  Future<void> _release() async {
+    try {
+      await (await _surface)?.detach();
+    } on Exception {
+      // It never attached; there's nothing to let go of.
+    }
+    await _player.dispose();
   }
 }

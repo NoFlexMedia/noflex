@@ -25,6 +25,7 @@ import '../../widgets/nf_button.dart';
 import 'mini_geometry.dart';
 import 'playback_service.dart';
 import 'player_controller.dart';
+import 'video_surface.dart';
 
 const _pictureTag = 'noflex.player.picture';
 
@@ -34,8 +35,9 @@ const _grip = 12.0;
 const _margin = 16.0;
 const _revealFor = Duration(milliseconds: 2600);
 
-/// The picture, the same texture wherever it's drawn. [radius] is the corners
-/// it's drawn with, for the flight between the full player and the mini one.
+/// The picture, the same texture or native layer wherever it's drawn. [radius]
+/// is the corners it's drawn with, for the flight between the full player and
+/// the mini one.
 class PlayerPicture extends StatelessWidget {
   const PlayerPicture({
     super.key,
@@ -55,15 +57,18 @@ class PlayerPicture extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final video = Video(
-      controller: player.video,
-      controls: NoVideoControls,
-      fill: fill,
-      // libmpv draws subtitles into the picture through libass.
-      subtitleViewConfiguration: const SubtitleViewConfiguration(
-        visible: false,
+    final video = switch (player.video) {
+      final controller? => Video(
+        controller: controller,
+        controls: NoVideoControls,
+        fill: fill,
+        // libmpv draws subtitles into the picture through libass.
+        subtitleViewConfiguration: const SubtitleViewConfiguration(
+          visible: false,
+        ),
       ),
-    );
+      null => _NativeVideo(player: player, radius: radius, fill: fill),
+    };
     if (!hero) return video;
     return _PipSource(
       child: Hero(
@@ -71,6 +76,36 @@ class PlayerPicture extends StatelessWidget {
         flightShuttleBuilder: _shuttle,
         child: video,
       ),
+    );
+  }
+}
+
+/// The native layer's view, at the video's shape inside the box so [fill]
+/// draws the bars beside it.
+class _NativeVideo extends SignalWidget {
+  const _NativeVideo({
+    required this.player,
+    required this.radius,
+    required this.fill,
+  });
+
+  final PlayerController player;
+  final double radius;
+  final Color fill;
+
+  @override
+  Widget build(BuildContext context) {
+    final handle = player.surfaceHandle.value;
+    final size = player.videoSize.value;
+    if (handle == null) return ColoredBox(color: fill);
+    final picture = NativePicture(handle: handle, radius: radius);
+    return ColoredBox(
+      color: fill,
+      child: size == null
+          ? picture
+          : Center(
+              child: AspectRatio(aspectRatio: size.aspectRatio, child: picture),
+            ),
     );
   }
 }
@@ -115,6 +150,27 @@ Widget _shuttle(
   final (start, end) = direction == HeroFlightDirection.push
       ? (radiusOf(from), radiusOf(to))
       : (radiusOf(to), radiusOf(from));
+  final player = to.findAncestorWidgetOfExactType<PlayerPicture>()?.player;
+  if (player != null && player.video == null) {
+    // A platform view rounds its own corners; only the black under it is
+    // clipped.
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, _) {
+        final radius = lerpDouble(start, end, animation.value)!;
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(radius),
+              child: const ColoredBox(color: Colors.black),
+            ),
+            PlayerPicture(player: player, radius: radius, hero: false),
+          ],
+        );
+      },
+    );
+  }
   return AnimatedBuilder(
     animation: animation,
     // Black under the flying picture, though the full player leaves its bars
@@ -364,6 +420,78 @@ class _FloatingCardState extends State<_FloatingCard> {
       });
     }
 
+    // A platform view (iOS) stays out of Flutter's clip, which it's clipped
+    // and hit-tested badly under, and rounds its own corners.
+    final native = widget.player.video == null;
+    final clipped = ClipRRect(
+      borderRadius: radius,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        // The scale gesture doesn't say when the last finger of a pinch
+        // lifts without moving after the first, so it's counted here. After
+        // the gesture's own end, which knows how fast it was thrown.
+        child: Listener(
+          onPointerDown: (_) => _fingers++,
+          onPointerUp: (_) => _lifted(settle),
+          onPointerCancel: (_) => _lifted(settle),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapUp: (details) {
+              if (details.kind == PointerDeviceKind.touch && !_revealed.value) {
+                _reveal();
+              } else {
+                _service.expand();
+              }
+            },
+            // One finger (or the mouse) moves it; two pinch it bigger or
+            // smaller about where they are.
+            onScaleStart: (_) {
+              _pinchFrom = card.width;
+              _held.value ??= origin + card.center(Offset.zero);
+            },
+            onScaleUpdate: (details) => batch(() {
+              final center = _held.value;
+              if (center == null) return;
+              _held.value = center + details.focalPointDelta;
+              if (details.pointerCount > 1) {
+                _resized.value = fit(_pinchFrom * details.scale);
+              }
+            }),
+            // One finger of a pinch lifting starts the gesture over with the
+            // other, so it's still held.
+            onScaleEnd: (details) {
+              if (details.pointerCount == 0) {
+                settle(details.velocity.pixelsPerSecond);
+              }
+            },
+            // As Android's own window does: between where it starts and as
+            // big as it gets.
+            onDoubleTap: () {
+              final largest = fit(double.infinity);
+              final width = card.width < (start + largest) / 2
+                  ? largest
+                  : fit(start);
+              unawaited(
+                _service.rememberMiniPlace(width: width, compact: compact),
+              );
+            },
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (!native)
+                  PlayerPicture(player: widget.player, radius: NfRadii.m),
+                _MiniStatus(player: widget.player),
+                _CardControls(player: widget.player, visible: controls),
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: _Progress(player: widget.player, thickness: 3),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
     return Container(
       decoration: BoxDecoration(
         color: Colors.black,
@@ -380,75 +508,15 @@ class _FloatingCardState extends State<_FloatingCard> {
         borderRadius: radius,
         border: Border.all(color: NfColors.lineStrong),
       ),
-      child: ClipRRect(
-        borderRadius: radius,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          // The scale gesture doesn't say when the last finger of a pinch
-          // lifts without moving after the first, so it's counted here. After
-          // the gesture's own end, which knows how fast it was thrown.
-          child: Listener(
-            onPointerDown: (_) => _fingers++,
-            onPointerUp: (_) => _lifted(settle),
-            onPointerCancel: (_) => _lifted(settle),
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTapUp: (details) {
-                if (details.kind == PointerDeviceKind.touch &&
-                    !_revealed.value) {
-                  _reveal();
-                } else {
-                  _service.expand();
-                }
-              },
-              // One finger (or the mouse) moves it; two pinch it bigger or
-              // smaller about where they are.
-              onScaleStart: (_) {
-                _pinchFrom = card.width;
-                _held.value ??= origin + card.center(Offset.zero);
-              },
-              onScaleUpdate: (details) => batch(() {
-                final center = _held.value;
-                if (center == null) return;
-                _held.value = center + details.focalPointDelta;
-                if (details.pointerCount > 1) {
-                  _resized.value = fit(_pinchFrom * details.scale);
-                }
-              }),
-              // One finger of a pinch lifting starts the gesture over with the
-              // other, so it's still held.
-              onScaleEnd: (details) {
-                if (details.pointerCount == 0) {
-                  settle(details.velocity.pixelsPerSecond);
-                }
-              },
-              // As Android's own window does: between where it starts and as
-              // big as it gets.
-              onDoubleTap: () {
-                final largest = fit(double.infinity);
-                final width = card.width < (start + largest) / 2
-                    ? largest
-                    : fit(start);
-                unawaited(
-                  _service.rememberMiniPlace(width: width, compact: compact),
-                );
-              },
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  PlayerPicture(player: widget.player, radius: NfRadii.m),
-                  _MiniStatus(player: widget.player),
-                  _CardControls(player: widget.player, visible: controls),
-                  Align(
-                    alignment: Alignment.bottomCenter,
-                    child: _Progress(player: widget.player, thickness: 3),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+      child: native
+          ? Stack(
+              fit: StackFit.expand,
+              children: [
+                PlayerPicture(player: widget.player, radius: NfRadii.m),
+                clipped,
+              ],
+            )
+          : clipped,
     );
   }
 

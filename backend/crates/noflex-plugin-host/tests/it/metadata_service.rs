@@ -18,8 +18,8 @@ use noflex_core::{
     events::{DomainEvent, DomainEventBus},
 };
 use noflex_plugin_host::{
-    AutoIdentify, EngineConfig, HookKind, MetadataService, MetadataWorker, Overrides, PluginId,
-    PluginRegistry, PriorityTable, build_engine, spawn_metadata_worker,
+    AutoIdentify, EngineConfig, HookKind, MetadataError, MetadataService, MetadataWorker,
+    Overrides, PluginId, PluginRegistry, PriorityTable, build_engine, spawn_metadata_worker,
 };
 use noflex_storage::{
     IndexingStage, Storage,
@@ -677,6 +677,55 @@ async fn worker_sweep_identifies_parents_first_then_backfills_art() {
         Default::default(),
         "matched works are done; misses are parked"
     );
+}
+
+#[tokio::test]
+async fn a_rate_limited_provider_defers_the_work_without_falling_back_or_parking() {
+    let h = harness!(ART, CONCURRENCY);
+    let library = h.library(&[ART, CONCURRENCY], &[]).await;
+    let service = h.service();
+
+    let throttled = h.work(&library, WorkKind::Movie, "Throttled").await;
+    let answer = service.auto_identify(throttled.id).await.expect("identify");
+    assert!(
+        matches!(&answer, AutoIdentify::Deferred { provider, retry_after_secs: 3600 } if provider.0 == ART),
+        "{answer:?}"
+    );
+    let stored = h.storage.get_work(throttled.id).await.unwrap().unwrap();
+    assert_eq!(stored.metadata_status, MetadataStatus::Unconfirmed);
+    assert!(
+        stored.metadata_provider.is_none(),
+        "the next candidate wasn't asked instead"
+    );
+
+    let mut framed = h.work(&library, WorkKind::Movie, "Framed").await;
+    framed.external_ids.push(tmdb("movie/throttled"));
+    framed.metadata_status = MetadataStatus::Confirmed;
+    h.save(&framed).await;
+    let backfill = service.backfill_artwork(&framed).await;
+    assert!(
+        matches!(
+            backfill,
+            Err(MetadataError::RateLimited {
+                retry_after_secs: 3600,
+                ..
+            })
+        ),
+        "{backfill:?}"
+    );
+
+    // Added after the limited one, so a pass that went on would match it.
+    let heat = h.work(&library, WorkKind::Movie, "Heat").await;
+    let worker = MetadataWorker::new(Arc::new(h.service()));
+    for _ in 0..2 {
+        assert_eq!(
+            worker.run_sweep().await,
+            Default::default(),
+            "a limit is no miss, so nothing is parked, and an hour's wait ends the pass"
+        );
+    }
+    let heat = h.storage.get_work(heat.id).await.unwrap().unwrap();
+    assert_eq!(heat.metadata_status, MetadataStatus::Unconfirmed);
 }
 
 #[tokio::test]

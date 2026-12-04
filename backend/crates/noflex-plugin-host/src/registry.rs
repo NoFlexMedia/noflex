@@ -845,7 +845,8 @@ const OVERLOADED_BACKOFF: std::time::Duration = std::time::Duration::from_millis
 /// so it does not advance to a lower-priority provider: the candidate is
 /// retried with backoff, and if it stays overloaded the walk stops and
 /// returns `None`, leaving the work to a later attempt rather than letting
-/// a transient queue spike pick its provider.
+/// a transient queue spike pick its provider. A candidate answering
+/// `rate-limited` stops the walk the same way, without retries.
 pub async fn metadata_fetch(
     registry: &PluginRegistry,
     candidates: &[PluginId],
@@ -877,6 +878,11 @@ pub async fn metadata_fetch(
             match outcome {
                 Ok(Ok(payload)) => {
                     return Some((id.clone(), metadata_payload_from_wit(payload)));
+                }
+                Ok(Err(crate::plugin_types::PluginError::RateLimited(retry_after_secs))) => {
+                    tracing::warn!(plugin = %id.0, retry_after_secs,
+                        "metadata fetch: provider rate-limited; not falling back");
+                    return None;
                 }
                 Ok(Err(e)) => {
                     tracing::warn!(plugin = %id.0, error = ?e, "metadata fetch: plugin returned error");

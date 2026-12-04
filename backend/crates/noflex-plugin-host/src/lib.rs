@@ -57,7 +57,8 @@ pub use manifest::{
     SettingSpec, TaskRegistration, WorkKindFilter,
 };
 pub use metadata_service::{
-    ArtworkCandidate, AutoIdentify, MetadataError, MetadataService, RatingsFetch, ServableImage,
+    ArtworkCandidate, ArtworkFetch, AutoIdentify, MetadataError, MetadataService, RatingsFetch,
+    ServableImage,
 };
 pub use metadata_worker::{MetadataWorker, SweepReport, spawn_metadata_worker};
 pub use net::egress_totals;

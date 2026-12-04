@@ -8,9 +8,11 @@
 // apart from the scan, so scans never wait on provider round trips. Works
 // that found no match or no art are parked in memory for a day rather than
 // re-asked every sweep; a ratings plugin that can't answer for now
-// (rate-limited, no key) is left until the next.
+// (rate-limited, no key) is left until the next. A rate-limited metadata or
+// image provider is waited out when it asks for a short pause, and otherwise
+// ends that pass, without parking the work it couldn't answer for.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, ops::ControlFlow, sync::Arc};
 
 use noflex_core::{
     WorkId, WorkKind,
@@ -29,12 +31,17 @@ use tokio::{
 
 use crate::{
     HookKind, PluginId,
-    metadata_service::{AutoIdentify, MetadataService, RatingsFetch},
+    metadata_service::{AutoIdentify, MetadataError, MetadataService, RatingsFetch},
 };
 
 const SWEEP_PAGE: u32 = 200;
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 const FAILURE_BACKOFF: Duration = Duration::from_secs(24 * 60 * 60);
+/// The longest pause a rate-limited provider asks for that a pass waits
+/// out; past it, the pass ends.
+const MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(60);
+/// Pauses waited out for one work; another ends the pass.
+const RATE_LIMIT_WAITS: u32 = 3;
 
 /// Identification order: a season or episode matches through its
 /// series, so parents go first.
@@ -208,7 +215,9 @@ impl MetadataWorker {
                         }
                     };
                     for work in page.items.iter().filter(|w| w.awaits_identification()) {
-                        self.identify_one(work, report).await;
+                        if self.identify_one(work, report).await.is_break() {
+                            return;
+                        }
                     }
                     cursor = page.next_cursor();
                     if cursor.is_none() {
@@ -219,18 +228,31 @@ impl MetadataWorker {
         }
     }
 
-    async fn identify_one(&self, work: &Work, report: &mut SweepReport) {
+    /// `Break` when a provider can't answer for longer than the pass waits.
+    async fn identify_one(&self, work: &Work, report: &mut SweepReport) -> ControlFlow<()> {
         if backed_off(&self.identify_backoff, &work.id) {
-            return;
+            return ControlFlow::Continue(());
         }
-        let answer = self.service.auto_identify(work.id).await;
+        let mut waits = 0;
+        let answer = loop {
+            match self.service.auto_identify(work.id).await {
+                Ok(AutoIdentify::Deferred {
+                    provider,
+                    retry_after_secs,
+                }) => {
+                    // Not an answer, so neither parked nor marked asked.
+                    wait_out(&provider, retry_after_secs, &mut waits, "identify").await?;
+                }
+                answer => break answer,
+            }
+        };
         match &answer {
             Ok(AutoIdentify::Matched { provider, .. }) => {
                 tracing::debug!(work = %work.id, provider = %provider.0, "auto-identified");
                 report.identified += 1;
             }
             // The series isn't identified yet; it may be next sweep.
-            Ok(AutoIdentify::Skipped) => {}
+            Ok(AutoIdentify::Skipped | AutoIdentify::Deferred { .. }) => {}
             Ok(AutoIdentify::NoMatch) => {
                 report.unmatched += 1;
                 park(&self.identify_backoff, work.id);
@@ -243,6 +265,7 @@ impl MetadataWorker {
         if !matches!(answer, Ok(AutoIdentify::Matched { .. })) {
             self.service.indexing().asked(work.id);
         }
+        ControlFlow::Continue(())
     }
 
     async fn artwork_pass(&self, report: &mut SweepReport) {
@@ -263,7 +286,25 @@ impl MetadataWorker {
                 if backed_off(&self.art_backoff, &work.id) {
                     continue;
                 }
-                match self.service.backfill_artwork(work).await {
+                let mut waits = 0;
+                let answer = loop {
+                    match self.service.backfill_artwork(work).await {
+                        Err(MetadataError::RateLimited {
+                            provider,
+                            retry_after_secs,
+                        }) => {
+                            let provider = PluginId(provider);
+                            if wait_out(&provider, retry_after_secs, &mut waits, "artwork")
+                                .await
+                                .is_break()
+                            {
+                                return;
+                            }
+                        }
+                        answer => break answer,
+                    }
+                };
+                match answer {
                     Ok(0) => park(&self.art_backoff, work.id),
                     Ok(written) => report.artwork_written += written,
                     Err(error) => {
@@ -322,6 +363,27 @@ impl MetadataWorker {
             }
         }
     }
+}
+
+/// Sleep out the pause `provider` asked for, when it is short and this work
+/// hasn't already waited [`RATE_LIMIT_WAITS`] times; `Break` otherwise.
+async fn wait_out(
+    provider: &PluginId,
+    retry_after_secs: u32,
+    waits: &mut u32,
+    pass: &str,
+) -> ControlFlow<()> {
+    let wait = Duration::from_secs(u64::from(retry_after_secs.max(1)));
+    if *waits >= RATE_LIMIT_WAITS || wait > MAX_RATE_LIMIT_WAIT {
+        tracing::info!(plugin = %provider.0, retry_after_secs, pass,
+            "metadata sweep: provider rate-limited; the rest waits for the next sweep");
+        return ControlFlow::Break(());
+    }
+    *waits += 1;
+    tracing::debug!(plugin = %provider.0, retry_after_secs, pass,
+        "metadata sweep: provider rate-limited; waiting it out");
+    tokio::time::sleep(wait).await;
+    ControlFlow::Continue(())
 }
 
 fn backed_off<K: Eq + std::hash::Hash>(

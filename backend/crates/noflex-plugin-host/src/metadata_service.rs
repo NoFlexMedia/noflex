@@ -76,6 +76,11 @@ pub enum MetadataError {
     NotMetadataProvider(String),
     #[error("provider {provider} rejected the fetch: {error}")]
     Rejected { provider: String, error: String },
+    #[error("provider {provider} is rate-limited; try again in {retry_after_secs}s")]
+    RateLimited {
+        provider: String,
+        retry_after_secs: u32,
+    },
     #[error("metadata fetch failed: {0}")]
     Dispatch(#[from] HostError),
     #[error("storage: {0}")]
@@ -168,6 +173,16 @@ pub enum RatingsFetch {
     Failed,
 }
 
+/// What [`MetadataService::fetch_artwork`] did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ArtworkFetch {
+    /// Images written.
+    pub written: u32,
+    /// The image provider that couldn't answer for now, and for how many
+    /// seconds; the kinds after it weren't asked.
+    pub deferred: Option<(PluginId, u32)>,
+}
+
 /// What [`MetadataService::auto_identify`] did with one work.
 #[derive(Debug, Clone)]
 pub enum AutoIdentify {
@@ -180,6 +195,13 @@ pub enum AutoIdentify {
     /// Searched, but no candidate produced a confident, unambiguous match
     /// that could be fetched.
     NoMatch,
+    /// `provider` can't answer for now (rate-limited, or its queue full).
+    /// Nothing changed: a lower-priority candidate isn't asked instead, so
+    /// a passing limit doesn't choose the work's provider.
+    Deferred {
+        provider: PluginId,
+        retry_after_secs: u32,
+    },
 }
 
 /// Applies provider metadata and artwork to works. Cheap to share behind
@@ -435,7 +457,7 @@ impl MetadataService {
                 .map(|k| (*k, None))
                 .collect();
         }
-        let written = self
+        let ArtworkFetch { written, .. } = self
             .fetch_artwork(&work, Some(provider), &kinds, library)
             .await;
         if exclusive {
@@ -530,21 +552,23 @@ impl MetadataService {
     /// external ids. The language asked for is the library's preferred
     /// languages in order, else the payload's, else none. A kind an
     /// administrator picked by hand is left alone. Returns how many images
-    /// were written; every failure is logged and skipped. A no-op without
-    /// an image dir or provider ids.
+    /// were written; every failure is logged and skipped. A provider that
+    /// can't answer for now ends it, rather than a lower-priority one
+    /// filling in. A no-op without an image dir or provider ids.
     pub async fn fetch_artwork(
         &self,
         work: &Work,
         winner: Option<&PluginId>,
         kinds: &[(ImageKind, Option<String>)],
         library: Option<&Library>,
-    ) -> u32 {
+    ) -> ArtworkFetch {
+        let mut done = ArtworkFetch::default();
         let Some(root) = &self.image_dir else {
-            return 0;
+            return done;
         };
         let ids: Vec<&ExternalId> = provider_ids(work).collect();
         if ids.is_empty() || kinds.is_empty() {
-            return 0;
+            return done;
         }
         let mut plugins: Vec<PluginId> = Vec::new();
         if let Some(winner) = winner
@@ -564,7 +588,6 @@ impl MetadataService {
             .map(|l| l.config.preferred_languages.clone())
             .unwrap_or_default();
 
-        let mut written = 0;
         for (kind, payload_language) in kinds.iter().filter(|(kind, _)| !picked(work, *kind)) {
             let languages: Vec<Option<String>> = if !library_languages.is_empty() {
                 library_languages
@@ -576,8 +599,15 @@ impl MetadataService {
             } else {
                 vec![payload_language.clone()]
             };
-            let Some(fetched) = self.fetch_one_kind(&plugins, &ids, *kind, &languages).await else {
-                continue;
+            let fetched = match self.fetch_one_kind(&plugins, &ids, *kind, &languages).await {
+                ImageAnswer::Art(fetched) => fetched,
+                ImageAnswer::Missing => continue,
+                ImageAnswer::Deferred(plugin, retry_after_secs) => {
+                    tracing::debug!(work = %work.id, plugin = %plugin.0, retry_after_secs,
+                        "provider art: plugin can't answer for now");
+                    done.deferred = Some((plugin, retry_after_secs));
+                    break;
+                }
             };
             match store_art(
                 self.storage.as_ref(),
@@ -588,25 +618,26 @@ impl MetadataService {
             )
             .await
             {
-                Ok(()) => written += 1,
+                Ok(()) => done.written += 1,
                 Err(error) => {
                     tracing::warn!(work = %work.id, kind = kind.as_str(), %error, "provider art not stored");
                 }
             }
         }
-        written
+        done
     }
 
     /// The first usable image of `kind` across `plugins` × `ids`. Each
     /// language in `languages` is tried until one comes back in that
-    /// language or text-free; otherwise the first answer is kept.
+    /// language or text-free; otherwise the first answer is kept. A plugin
+    /// that can't answer for now ends the walk.
     async fn fetch_one_kind(
         &self,
         plugins: &[PluginId],
         ids: &[&ExternalId],
         kind: ImageKind,
         languages: &[Option<String>],
-    ) -> Option<FetchedArt> {
+    ) -> ImageAnswer {
         for plugin_id in plugins {
             let Some(plugin) = self.registry.get_plugin(plugin_id) else {
                 continue;
@@ -615,21 +646,24 @@ impl MetadataService {
                 let mut fallback = None;
                 for language in languages {
                     match fetch_image(&plugin, id, kind, language.clone()).await {
-                        Some(art) if art.matches_language(language.as_deref()) => {
-                            return Some(art);
+                        ImageAnswer::Art(art) if art.matches_language(language.as_deref()) => {
+                            return ImageAnswer::Art(art);
                         }
-                        Some(art) => {
+                        ImageAnswer::Art(art) => {
                             fallback.get_or_insert(art);
                         }
-                        None => break,
+                        ImageAnswer::Missing => break,
+                        deferred @ ImageAnswer::Deferred(..) => {
+                            return fallback.map_or(deferred, ImageAnswer::Art);
+                        }
                     }
                 }
-                if fallback.is_some() {
-                    return fallback;
+                if let Some(art) = fallback {
+                    return ImageAnswer::Art(art);
                 }
             }
         }
-        None
+        ImageAnswer::Missing
     }
 
     async fn drop_provider_art_except(&self, work: &Work, keep: &[(ImageKind, Option<String>)]) {
@@ -670,15 +704,29 @@ impl MetadataService {
     /// Fill `Provider` artwork for an identified work without re-fetching
     /// its metadata: the kinds [`default_art_kinds`] lists for its kind,
     /// from the image candidates in order. Returns images written.
+    ///
+    /// # Errors
+    /// [`MetadataError::RateLimited`] when a provider couldn't answer for
+    /// now and nothing was written.
     pub async fn backfill_artwork(&self, work: &Work) -> Result<u32, MetadataError> {
         let library = self.storage.get_library(work.library_id).await?;
         let kinds: Vec<(ImageKind, Option<String>)> = default_art_kinds(work.kind)
             .iter()
             .map(|k| (*k, None))
             .collect();
-        Ok(self
+        match self
             .fetch_artwork(work, None, &kinds, library.as_ref())
-            .await)
+            .await
+        {
+            ArtworkFetch {
+                written: 0,
+                deferred: Some((provider, retry_after_secs)),
+            } => Err(MetadataError::RateLimited {
+                provider: provider.0,
+                retry_after_secs,
+            }),
+            ArtworkFetch { written, .. } => Ok(written),
+        }
     }
 
     /// Every `kind` image the loaded image providers offer for `id`, for an
@@ -911,7 +959,8 @@ impl MetadataService {
     /// Only `Unconfirmed` works without provider ids are touched (the
     /// work is re-read just before writing, so a concurrent user edit
     /// wins); seasons and episodes match through their identified series
-    /// via search hints. Locked fields stay locked.
+    /// via search hints. Locked fields stay locked. A candidate that can't
+    /// answer for now ends the walk with [`AutoIdentify::Deferred`].
     pub async fn auto_identify(&self, id: WorkId) -> Result<AutoIdentify, MetadataError> {
         let (work, library) = self.load(id).await?;
         if !work.awaits_identification() {
@@ -929,6 +978,18 @@ impl MetadataService {
             };
             let matches = match plugin.call_search(query.clone()).await {
                 Ok(Ok(matches)) => matches,
+                Ok(Err(plugin_types::PluginError::RateLimited(retry_after_secs))) => {
+                    return Ok(AutoIdentify::Deferred {
+                        provider,
+                        retry_after_secs,
+                    });
+                }
+                Err(HostError::Overloaded { .. }) => {
+                    return Ok(AutoIdentify::Deferred {
+                        provider,
+                        retry_after_secs: 1,
+                    });
+                }
                 Ok(Err(error)) => {
                     tracing::debug!(work = %work.id, plugin = %provider.0, ?error, "auto-identify: search refused");
                     continue;
@@ -943,6 +1004,20 @@ impl MetadataService {
             };
             let payload = match fetch_one(&plugin, &best).await {
                 Ok(payload) => payload,
+                Err(MetadataError::RateLimited {
+                    retry_after_secs, ..
+                }) => {
+                    return Ok(AutoIdentify::Deferred {
+                        provider,
+                        retry_after_secs,
+                    });
+                }
+                Err(MetadataError::Dispatch(HostError::Overloaded { .. })) => {
+                    return Ok(AutoIdentify::Deferred {
+                        provider,
+                        retry_after_secs: 1,
+                    });
+                }
                 Err(error) => {
                     tracing::debug!(work = %work.id, plugin = %provider.0, %error, "auto-identify: fetch failed");
                     continue;
@@ -1115,6 +1190,12 @@ async fn fetch_one(
     };
     match plugin.call_fetch(wit_id).await {
         Ok(Ok(payload)) => Ok(metadata_payload_from_wit(payload)),
+        Ok(Err(plugin_types::PluginError::RateLimited(retry_after_secs))) => {
+            Err(MetadataError::RateLimited {
+                provider: plugin.id.0.clone(),
+                retry_after_secs,
+            })
+        }
         Ok(Err(error)) => Err(MetadataError::Rejected {
             provider: plugin.id.0.clone(),
             error: format!("{error:?}"),
@@ -1151,12 +1232,22 @@ impl FetchedArt {
     }
 }
 
+/// What one `image.fetch` call, or a walk of them, came back with.
+enum ImageAnswer {
+    Art(FetchedArt),
+    /// Nothing usable.
+    Missing,
+    /// The plugin can't answer for now: rate-limited for this many
+    /// seconds, or its queue full.
+    Deferred(PluginId, u32),
+}
+
 async fn fetch_image(
     plugin: &LoadedPlugin,
     id: &ExternalId,
     kind: ImageKind,
     language: Option<String>,
-) -> Option<FetchedArt> {
+) -> ImageAnswer {
     let wit_id = image_types::ExternalId {
         kind: image_kind_id(id.kind),
         value: id.value.clone(),
@@ -1169,9 +1260,9 @@ async fn fetch_image(
             let Some(ext) = sniff_image(&bytes) else {
                 tracing::debug!(plugin = %plugin.id.0, kind = kind.as_str(), mime = %meta.mime,
                     "provider image is not a servable format; skipped");
-                return None;
+                return ImageAnswer::Missing;
             };
-            Some(FetchedArt {
+            ImageAnswer::Art(FetchedArt {
                 provider: plugin.id.0.clone(),
                 bytes,
                 ext,
@@ -1180,13 +1271,17 @@ async fn fetch_image(
                 height: meta.height,
             })
         }
+        Ok(Err(image_types::PluginError::RateLimited(retry_after_secs))) => {
+            ImageAnswer::Deferred(plugin.id.clone(), retry_after_secs)
+        }
+        Err(HostError::Overloaded { .. }) => ImageAnswer::Deferred(plugin.id.clone(), 1),
         Ok(Err(error)) => {
             tracing::debug!(plugin = %plugin.id.0, kind = kind.as_str(), ?error, "image fetch refused");
-            None
+            ImageAnswer::Missing
         }
         Err(error) => {
             tracing::debug!(plugin = %plugin.id.0, kind = kind.as_str(), %error, "image fetch failed");
-            None
+            ImageAnswer::Missing
         }
     }
 }
@@ -1376,8 +1471,12 @@ async fn fetch_photos(
             }
         }
         for id in &person.ids {
-            let Some(art) = fetch_image(plugin, id, ImageKind::Primary, None).await else {
-                continue;
+            let art = match fetch_image(plugin, id, ImageKind::Primary, None).await {
+                ImageAnswer::Art(art) => art,
+                ImageAnswer::Missing => continue,
+                // The rest would only be refused too; they're asked again
+                // when their credits next come in.
+                ImageAnswer::Deferred(..) => return,
             };
             if let Err(error) = store_art(storage, root, target, ImageKind::Primary, art).await {
                 tracing::warn!(tag = %person.tag, %error, "person photo not stored");

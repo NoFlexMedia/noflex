@@ -10,7 +10,9 @@
 // second of whom (`person/2-noart`) has no photo. `list-candidates`
 // offers two candidates per served kind, with handles
 // `<value>|<kind>|<n>`; `fetch-candidate` answers any handle but
-// `missing`, reporting a width of 1 for a preview and 2 otherwise.
+// `missing`, reporting a width of 1 for a preview and 2 otherwise. A
+// search for `Throttled`, and `fetch` or `image::fetch` of a value
+// containing `throttled`, answer `rate-limited` for an hour.
 
 #![cfg(target_arch = "wasm32")]
 
@@ -38,6 +40,9 @@ const PNG: &[u8] = &[
     0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
     0x42, 0x60, 0x82,
 ];
+
+/// How long a `throttled` answer asks the host to wait.
+const THROTTLE_SECS: u32 = 3600;
 
 struct Fixture;
 
@@ -93,6 +98,7 @@ impl metadata::Guest for Fixture {
             return Ok(vec![tmdb(value, query.title, 1.0)]);
         }
         Ok(match query.title.as_str() {
+            "Throttled" => return Err(PluginError::RateLimited(THROTTLE_SECS)),
             "Ambiguous" => vec![
                 tmdb("movie/1".into(), "Ambiguous".into(), 0.95),
                 tmdb("movie/2".into(), "Ambiguous".into(), 0.94),
@@ -111,6 +117,9 @@ impl metadata::Guest for Fixture {
     }
 
     async fn fetch(id: ExternalId) -> Result<metadata::MetadataPayload, PluginError> {
+        if id.value.contains("throttled") {
+            return Err(PluginError::RateLimited(THROTTLE_SECS));
+        }
         if id.value.contains("fail") {
             return Err(PluginError::Unavailable("fixture: fetch fails".into()));
         }
@@ -212,6 +221,9 @@ impl image::Guest for Fixture {
         kind: ImageKind,
         language: Option<String>,
     ) -> Result<(image::ImageMeta, wit_bindgen::StreamReader<u8>), PluginError> {
+        if id.value.contains("throttled") {
+            return Err(PluginError::RateLimited(THROTTLE_SECS));
+        }
         if id.value.contains("noart") || !serves(kind) {
             return Err(PluginError::NotFound);
         }

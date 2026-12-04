@@ -360,7 +360,12 @@
     const dy = event.clientY - gesture.y;
     if (!gesture.moved && Math.hypot(dx, dy) < 6) return;
     gesture.moved = true;
-    if (gesture.kind === "resize") place.width = clampWidth(gesture.width + (place.corner[1] === "r" ? -dx : dx));
+    if (gesture.kind === "resize") {
+      // Away from the anchored corner grows it, along whichever axis moved further.
+      const across = place.corner[1] === "r" ? -dx : dx;
+      const down = ((place.corner[0] === "b" ? -dy : dy) * 16) / 9;
+      place.width = clampWidth(gesture.width + (Math.abs(across) > Math.abs(down) ? across : down));
+    }
     else if (gesture.kind === "swipe") shift = { x: 0, y: Math.max(0, dy) };
     else shift = { x: dx, y: dy };
   }
@@ -1139,6 +1144,7 @@
   .mini-progress { position: absolute; z-index: 1; left: 0; bottom: 0; height: 3px; background: var(--accent); pointer-events: none; }
   /* The corner that points into the window resizes. */
   .grip { position: absolute; z-index: 2; width: 14px; height: 14px; border: 0 solid rgb(255 255 255 / 0.85); }
+  .grip::after { content: ""; position: absolute; inset: -8px; }
   [data-corner="br"] .grip { top: 4px; left: 4px; border-width: 2px 0 0 2px; border-top-left-radius: 6px; cursor: nwse-resize; }
   [data-corner="bl"] .grip { top: 4px; right: 4px; border-width: 2px 2px 0 0; border-top-right-radius: 6px; cursor: nesw-resize; }
   [data-corner="tr"] .grip { bottom: 4px; left: 4px; border-width: 0 0 2px 2px; border-bottom-left-radius: 6px; cursor: nesw-resize; }

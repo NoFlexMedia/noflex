@@ -122,10 +122,11 @@ class _Picture extends StatelessWidget {
     child: Stack(
       fit: StackFit.expand,
       children: [
+        const _Backdrop(),
         Video(
           controller: player.video,
           controls: NoVideoControls,
-          fill: Colors.black,
+          fill: Colors.transparent,
           // libmpv draws subtitles into the picture through libass.
           subtitleViewConfiguration: const SubtitleViewConfiguration(
             visible: false,
@@ -140,6 +141,34 @@ class _Picture extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// The title's art in the bars the picture leaves, as on the web. A tiny
+/// image stretched is the blur: a filter would run again every video frame.
+class _Backdrop extends SignalWidget {
+  const _Backdrop();
+
+  @override
+  Widget build(BuildContext context) {
+    final playback = getIt<PlaybackService>();
+    final work = playback.current.value?.work;
+    final url = work == null ? null : pickImage(work.images, ArtKind.backdrop);
+    if (!playback.backdrop.value || url == null) return const SizedBox.shrink();
+    final sized = sizedImage(getIt<TokenStore>().absolute(url), 32, height: 18);
+    return IgnorePointer(
+      child: Image(
+        image: CachedNetworkImageProvider(
+          sized,
+          cacheKey: imageCacheKey(sized),
+        ),
+        fit: BoxFit.cover,
+        filterQuality: FilterQuality.medium,
+        opacity: const AlwaysStoppedAnimation(0.25),
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+      ),
+    );
+  }
 }
 
 /// Tap for chrome; on touch, double-tap a side to skip. Desktop clicks toggle
@@ -726,6 +755,8 @@ class _BottomBar extends SignalWidget {
     final hasSubtitles =
         current.subtitleTracks.isNotEmpty ||
         player.embeddedSubtitles.value.isNotEmpty;
+    final playback = getIt<PlaybackService>();
+    final backdrop = playback.backdrop.value;
     return Row(
       children: [
         if (!current.live)
@@ -774,6 +805,15 @@ class _BottomBar extends SignalWidget {
                 : PhosphorIconsRegular.speakerHigh,
             label: player.muted.value ? 'Unmute' : 'Mute',
             onPressed: player.toggleMute,
+          ),
+        if (current.work case final work?
+            when pickImage(work.images, ArtKind.backdrop) != null)
+          NfIconButton(
+            icon: backdrop
+                ? PhosphorIconsFill.image
+                : PhosphorIconsRegular.image,
+            label: backdrop ? 'Black background' : 'Blurred background',
+            onPressed: () => unawaited(playback.rememberBackdrop(!backdrop)),
           ),
         if (getIt<PipService>().supported)
           NfIconButton(

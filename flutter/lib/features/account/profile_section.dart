@@ -775,6 +775,14 @@ class _ThisDevicePanel extends SignalWidget {
             value: playback.autoSkip.value,
             onChanged: (value) => unawaited(playback.rememberAutoSkip(value)),
           ),
+          AccountToggle(
+            title: 'Blurred background',
+            detail:
+                'The title’s art around a picture that doesn’t fill the '
+                'screen. Off leaves it black.',
+            value: playback.backdrop.value,
+            onChanged: (value) => unawaited(playback.rememberBackdrop(value)),
+          ),
           const SizedBox(height: 4),
           InkWell(
             onTap: () => unawaited(_chooseQuality(playback)),

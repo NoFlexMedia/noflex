@@ -195,6 +195,7 @@ export default function Account() {
       <>
         <Note text="These stay on this TV." />
         <SettingRow width={PANEL_WIDTH} label="Skip intros and recaps" detail="Where the server has found them. Credits always ask." checked={settings.autoSkip} onEnter={() => { device("autoSkip", !settings.autoSkip); return true; }} />
+        <SettingRow width={PANEL_WIDTH} label="Blurred background" detail="The title’s art around a picture that doesn’t fill the screen. Off leaves it black." checked={settings.playerBackdrop} onEnter={() => { device("playerBackdrop", !settings.playerBackdrop); return true; }} />
         <SettingRow width={PANEL_WIDTH} label="Skip by" detail="Each press of Left or Right" value={labelOf(SKIPS, String(settings.skipStep))} onEnter={() => choose("Skip by", SKIPS, String(settings.skipStep), (value) => device("skipStep", Number(value)))} />
         <SettingRow width={PANEL_WIDTH} label="Wait before the next episode" value={labelOf(COUNTDOWNS, String(settings.upNextSeconds))} onEnter={() => choose("Wait before the next episode", COUNTDOWNS, String(settings.upNextSeconds), (value) => device("upNextSeconds", Number(value)))} />
         <SettingRow width={PANEL_WIDTH} label="Subtitle size" value={labelOf(CAPTION_SIZES, settings.captionSize)} onEnter={() => choose("Subtitle size", CAPTION_SIZES, settings.captionSize, (value) => device("captionSize", value as DeviceSettings["captionSize"]))} />

@@ -251,6 +251,7 @@ int displayPixels() {
 
 const _qualityKey = 'noflex.quality';
 const _autoSkipKey = 'noflex.autoSkip';
+const _backdropKey = 'noflex.playerBackdrop';
 
 class PlaybackService {
   PlaybackService() {
@@ -272,6 +273,10 @@ class PlaybackService {
   /// Whether recaps and intros skip themselves on this device.
   final autoSkip = signal(false);
 
+  /// Whether the title's art, blurred, fills the bars around the picture on
+  /// this device, rather than black.
+  final backdrop = signal(true);
+
   /// The last stream's bandwidth estimate, so the next starts at a step it
   /// can hold.
   int? measuredBps;
@@ -280,12 +285,19 @@ class PlaybackService {
     final prefs = await SharedPreferences.getInstance();
     quality.value = decodeChoice(prefs.getString(_qualityKey));
     autoSkip.value = prefs.getBool(_autoSkipKey) ?? false;
+    backdrop.value = prefs.getBool(_backdropKey) ?? true;
   }
 
   Future<void> rememberAutoSkip(bool value) async {
     autoSkip.value = value;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_autoSkipKey, value);
+  }
+
+  Future<void> rememberBackdrop(bool value) async {
+    backdrop.value = value;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_backdropKey, value);
   }
 
   Future<void> rememberQuality(QualityChoice value) async {

@@ -6,7 +6,7 @@
 
 import { Row } from "@solidtv/solid/primitives";
 import { activeElement, type ElementNode } from "@solidtv/solid";
-import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from "solid-js";
 import { timecode } from "$lib/format.js";
 import { MARK_PLAYED, REPORT_PROGRESS } from "$lib/graphql/documents.js";
 import { request } from "$lib/graphql.js";
@@ -15,10 +15,10 @@ import { pickImage, sized } from "$lib/images.js";
 import { closePlayer, isAudioOnly, measured, nextSibling, type Playback, playWork, rememberQuality, restartSession, type SessionChange, stopSession } from "$lib/playback.js";
 import { clearTransport, reportNow, setTransport, type Transport } from "$lib/remote.js";
 import { chapterStops, thumbAt, type Stop } from "$lib/player/trickplay.js";
-import type { AudioTrack, VideoPlayer } from "$lib/player/types.js";
+import type { AudioTrack, PlayerStats, VideoPlayer } from "$lib/player/types.js";
 import { cueAt, parseVtt, type Cue } from "$lib/player/vtt.js";
 import { app } from "$lib/session.js";
-import { CAPTION_BACKGROUNDS, CAPTION_SIZES, settings } from "$lib/settings.js";
+import { CAPTION_BACKGROUNDS, CAPTION_SIZES, changeSetting, settings } from "$lib/settings.js";
 import { audioChoices, type Choice, isImageSubtitle, subtitleChoices } from "$lib/tracks.js";
 import type { StreamSummary, Work } from "$lib/types.js";
 import { poll, toast } from "$lib/ui.js";
@@ -52,6 +52,7 @@ const SCRIM = 460;
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 const PILL_PAD = 24;
 
+const pictureSize = ({ width, height }: PlayerStats) => (width && height ? { width, height } : null);
 const sourceText = (source: StreamSummary | null | undefined) => [frameLabel(source?.width, source?.height), megabits(source?.bitrateBps)].filter(Boolean).join(" · ");
 
 export default function Player(props: { playback: Playback }) {
@@ -95,6 +96,8 @@ export default function Player(props: { playback: Playback }) {
   /** The step of a ladder the engine is playing. */
   const [level, setLevel] = createSignal<{ height: number; bitrateBps: number } | null>(null);
   const [routeWidth, setRouteWidth] = createSignal(0);
+  /** The picture's size once it's showing, for the bars around it. */
+  const [frame, setFrame] = createSignal<{ width: number; height: number } | null>(null);
 
   const live = () => !!playback().live || !playback().workId;
   const edition = () => playback().edition;
@@ -236,6 +239,7 @@ export default function Player(props: { playback: Playback }) {
             created.setRate(rate());
             break;
           case "playing":
+            setFrame(pictureSize(created.stats()));
             setRestarting(null);
             auto().resumed();
             setWaiting(false);
@@ -310,6 +314,7 @@ export default function Player(props: { playback: Playback }) {
     setSubtitleIndex(playback().subtitleIndex ?? null);
     setPosition((playback().resumeMs ?? 0) / 1000);
     setTracks([]);
+    setFrame(null);
     cancelCountdown();
     autoSkipped.clear();
     setFocusedStop(null);
@@ -566,6 +571,23 @@ export default function Player(props: { playback: Playback }) {
   const canPickQuality = () => !live() && (playback().qualities?.length ?? 0) > 0;
   const canPickSubtitles = () => !live() && (playback().subtitleTracks?.length ?? 0) > 0;
   const art = () => (isAudioOnly(playback().work) ? pickImage(playback().work?.images, "poster") : null);
+  // The video is under the canvas, so the art can only go where the picture isn't: all of
+  // the screen until it shows, then the bars it leaves. A tiny image stretched is the blur.
+  const backdropArt = () => (art() ? null : pickImage(playback().work?.images, "backdrop"));
+  const backdrop = () => (settings.playerBackdrop ? backdropArt() : null);
+  const bars = () => {
+    const picture = frame();
+    if (!picture) return waiting() ? [{ x: 0, y: 0, width: SCREEN.width, height: SCREEN.height }] : [];
+    const aspect = picture.width / picture.height;
+    const screen = SCREEN.width / SCREEN.height;
+    if (Math.abs(aspect - screen) < 0.01) return [];
+    if (aspect > screen) {
+      const band = (SCREEN.height - SCREEN.width / aspect) / 2;
+      return [{ x: 0, y: 0, width: SCREEN.width, height: band }, { x: 0, y: SCREEN.height - band, width: SCREEN.width, height: band }];
+    }
+    const band = (SCREEN.width - SCREEN.height * aspect) / 2;
+    return [{ x: 0, y: 0, width: band, height: SCREEN.height }, { x: SCREEN.width - band, y: 0, width: band, height: SCREEN.height }];
+  };
 
   return (
     <view
@@ -586,6 +608,18 @@ export default function Player(props: { playback: Playback }) {
       onFastForward={(event: KeyboardEvent) => nudge(1, !!event?.repeat)}
       onRewind={(event: KeyboardEvent) => nudge(-1, !!event?.repeat)}
     >
+      <Show when={backdrop()} keyed>
+        {(url) => (
+          <For each={bars()}>
+            {(bar) => (
+              <view x={bar.x} y={bar.y} width={bar.width} height={bar.height} clipping skipFocus>
+                <view x={-bar.x} y={-bar.y} width={SCREEN.width} height={SCREEN.height} src={sized(url, 32, 18)} alpha={0.25} />
+              </view>
+            )}
+          </For>
+        )}
+      </Show>
+
       <Show when={art()}>
         <view width={SCREEN.width} height={SCREEN.height} color={color.bg} skipFocus />
         <view src={sized(art()!, 640, 640)} x={(SCREEN.width - 640) / 2} y={120} width={640} height={640} borderRadius={radius.l} skipFocus />
@@ -677,6 +711,9 @@ export default function Player(props: { playback: Playback }) {
             </Show>
             <Show when={!live()}>
               <Button icon="gauge" size="lg" label={rate() === 1 ? "Speed" : `${rate()}×`} onEnter={() => { setSheet("speed"); return true; }} />
+            </Show>
+            <Show when={backdropArt()}>
+              <Button icon="image" size="lg" label={settings.playerBackdrop ? "Blur on" : "Blur off"} onEnter={() => { changeSetting("playerBackdrop", !settings.playerBackdrop); showChrome(); return true; }} />
             </Show>
             <Button icon="info" size="lg" label="Info" onEnter={() => { setInfo(!info()); showChrome(); return true; }} />
           </Row>

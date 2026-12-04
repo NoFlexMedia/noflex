@@ -14,6 +14,7 @@
   import CornersIn from "phosphor-svelte/lib/CornersIn";
   import CornersOut from "phosphor-svelte/lib/CornersOut";
   import Gear from "phosphor-svelte/lib/Gear";
+  import ImageSquare from "phosphor-svelte/lib/ImageSquare";
   import Pause from "phosphor-svelte/lib/Pause";
   import PictureInPicture from "phosphor-svelte/lib/PictureInPicture";
   import Play from "phosphor-svelte/lib/Play";
@@ -104,6 +105,8 @@
   // Recaps and intros skip themselves where a viewer asks, each once a playback.
   let autoSkip = $state(readAutoSkip());
   let autoSkipped = new Set();
+  // The title's art, blurred, where the picture leaves bars; off for pure black.
+  let backdrop = $state(readBackdrop());
   // Live sessions started elsewhere may only carry the job id, which is
   // the session id on the transcode route.
   let sessionId = $derived(playback.sessionId ?? playback.jobId);
@@ -131,6 +134,10 @@
     try { return localStorage.getItem("noflex.autoSkip") === "1"; } catch { return false; }
   }
   $effect(() => { try { localStorage.setItem("noflex.autoSkip", autoSkip ? "1" : "0"); } catch { /* storage unavailable */ } });
+  function readBackdrop() {
+    try { return localStorage.getItem("noflex.playerBackdrop") !== "0"; } catch { return true; }
+  }
+  $effect(() => { try { localStorage.setItem("noflex.playerBackdrop", backdrop ? "1" : "0"); } catch { /* storage unavailable */ } });
   $effect(() => { if (edition?.id) untrack(() => autoSkipped.clear()); });
   $effect(() => { if (video) { video.volume = volume; video.muted = muted; } });
 
@@ -726,7 +733,7 @@
   onkeydown={key}
   onpointermove={showChrome}
 >
-  {#if playback.work}<div class="poster-bg" aria-hidden="true"><Artwork work={playback.work} kind="backdrop" width={1280} rounded={false} /></div>{/if}
+  {#if playback.work && backdrop}<div class="poster-bg" aria-hidden="true"><Artwork work={playback.work} kind="backdrop" width={1280} rounded={false} /></div>{/if}
 
   <!-- svelte-ignore a11y_media_has_caption -->
   <video
@@ -886,6 +893,7 @@
         {#snippet trigger(props)}<button {...props} class="ctl" aria-label="Settings"><Gear size={20} /></button>{/snippet}
         <MenuItem icon={infoOpen ? Check : Info} hint="i" onSelect={() => (infoOpen = !infoOpen)}>Playback info</MenuItem>
         {#if !live}<MenuItem icon={autoSkip ? Check : SkipForward} onSelect={() => (autoSkip = !autoSkip)}>Skip intros and recaps</MenuItem>{/if}
+        <MenuItem icon={backdrop ? Check : ImageSquare} onSelect={() => (backdrop = !backdrop)}>Blurred background</MenuItem>
         {#if !live && !isGuest && playback.qualities?.length}
           <div class="nf-menu-sep"></div>
           <div class="nf-menu-label">Quality</div>

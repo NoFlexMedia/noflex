@@ -16,6 +16,8 @@ const DEFAULTS = {
   skipStep: 10,
   /** Whether recaps and intros skip themselves. Credits always ask. */
   autoSkip: false,
+  /** The title's art, blurred, in the bars a picture leaves; off leaves them black. */
+  playerBackdrop: true,
   /** Seconds the next episode waits, from when the credits start. */
   upNextSeconds: 10,
   allowHdr: true,

@@ -156,6 +156,7 @@ The transport is one component (`player/Player.tsx`) over `VideoPlayer` (`lib/pl
 - **Smart transcode marks** (`Title`, Settings) are the hard signal: "Mark for smart transcoding" is for every device with it on, "Smart transcode for this TV" for this one whatever its setting. Both are independent. OK on a row in Settings offers Go to this title or Unmark, never unmarks outright. **Ready to play** beneath it is `preparedVersions`, which outlive their marks.
 
 - **Video sits behind the canvas, which clears to transparent.** `clearColor: 0` plus the renderer's alpha, premultiplied context. On the web hosts it's a `<video>` under `#app`, measured working in Chrome with a 4K stream under the UI. Don't draw video into a GL texture: it loses HDR and hardware composition.
+- **The player's blurred background is art drawn only in the bars** the picture leaves (`bars()` in `Player`, from the engine's `stats()` size), and over the whole screen until the first frame: anything on the canvas covers the video. The blur is a 32×18 image stretched; Lightning has no blur. Measured in Chrome with a 2.35:1 file.
 - Subtitles draw on the canvas (`lib/player/vtt.ts`) on every host: `<track>` doesn't exist on tvOS, and AVPlayer takes no sidecar without a manifest rewrite. Image formats are burned in by the server.
 - Web hosts use hls.js wherever there's MSE, as the web client does: it retries playlists the transcoder hasn't finished writing, and its `fragLoadPolicy` waits 50 s for a segment, as the server holds a request up to 45 s while it encodes.
 

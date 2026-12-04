@@ -87,6 +87,11 @@ Don't break these without an architecture discussion in the PR description.
 - **`Lane::Serial` runs alone, for deletes of referenced rows and checks spanning rows.** MVCC catches only write-write conflicts: an insert referencing a row a concurrent transaction deletes commits dangling (foreign keys don't help), and two writers acting on each other's stale reads both commit. `Storage::begin` is serial, as the scanner's transactions prune.
 - Storage-shape domain types (`Library`, `Work`, `Edition`, `HistoryRow`, ...) derive `async_graphql::SimpleObject` in their home crate and are used directly by GraphQL — no `XxxGql` mirrors, `pub type` aliases, or re-tagging `From` impls. The trait surface itself stays GraphQL-free.
 
+### Scanner
+
+- **Probes run ahead; writes stay in walk order.** `noflex-scanner/src/prefetch.rs` probes new and changed files on background tasks, adding slots while a typical probe stays within 1.5× the quickest and shedding them once probes slow (cores, disk or share saturated, by us or a transcode), never more than one per core. The scan loop plans and writes each file serially.
+- **A cold scan is bound by the serial writes and ffprobe's start-up, not the walk.** Measured on 32 cores: ~5 ms a file to write (about a quarter of it the works FTS indexes) and ~0.1 s of CPU a probe, nearly all of it loading `ffmpeg-full`'s ~300 libraries.
+
 ### GraphQL
 
 - Domain logic lives behind services and traits, never in HTTP handlers.

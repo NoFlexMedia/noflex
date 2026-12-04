@@ -41,6 +41,7 @@ use crate::{
         PhotoClassification, classify_episode, classify_movie, classify_music, classify_photo,
         parse_season_folder, slugify,
     },
+    prefetch::{Prefetch, ProbeResult},
     walker::{MediaFileCandidate, normalize_excluded_folder, walk_media},
 };
 
@@ -146,16 +147,25 @@ impl<'a> ScanRun<'a> {
             let files =
                 tokio::task::spawn_blocking(move || walk_media(&root, kind, &excluded_folders))
                     .await?;
-            for vf in files {
+            let classified: Vec<_> = files.iter().map(|vf| self.classify(&vf.path)).collect();
+            let mut probes = Prefetch::new(
+                files
+                    .iter()
+                    .zip(&classified)
+                    .filter(|(vf, c)| c.is_ok() && !self.is_unchanged(vf))
+                    .map(|(vf, _)| vf.path.clone())
+                    .collect(),
+            );
+            for (vf, classified) in files.into_iter().zip(classified) {
                 if stop.is_cancelled() {
                     stopped = true;
                     break 'roots;
                 }
-                let classified = self.classify(&vf.path);
                 if let Ok(c) = &classified {
                     self.claim_artwork(&vf.path, c);
                 }
-                if let Err(err) = self.handle_file(&vf, classified).await {
+                let probe = probes.take(&vf.path).await;
+                if let Err(err) = self.handle_file(&vf, classified, probe).await {
                     tracing::warn!(path = ?vf.path, %err, "scan: file errored");
                     self.summary.errored += 1;
                 }
@@ -228,10 +238,23 @@ impl<'a> ScanRun<'a> {
         Ok(self.summary)
     }
 
+    /// Whether `vf` is stored with the size and mtime it has on disk.
+    fn is_unchanged(&self, vf: &MediaFileCandidate) -> bool {
+        let (Some(prev), Ok(mtime)) = (
+            vf.path.to_str().and_then(|p| self.existing.get(p)),
+            vf.meta.modified(),
+        ) else {
+            return false;
+        };
+        prev.mtime == OffsetDateTime::from(mtime) && prev.size_bytes == vf.meta.len()
+    }
+
+    /// `probe` is `vf`'s, when it was probed ahead.
     async fn handle_file(
         &mut self,
         vf: &MediaFileCandidate,
         classified: anyhow::Result<Classified>,
+        probe: Option<ProbeResult>,
     ) -> anyhow::Result<()> {
         let path_str = vf
             .path
@@ -240,19 +263,16 @@ impl<'a> ScanRun<'a> {
             .to_string();
 
         let mtime: OffsetDateTime = vf.meta.modified()?.into();
-        let size_bytes = vf.meta.len();
 
+        let unchanged = self.is_unchanged(vf);
         let existing_mf = self.existing.remove(&path_str);
-        let unchanged = existing_mf
-            .as_ref()
-            .is_some_and(|prev| prev.mtime == mtime && prev.size_bytes == size_bytes);
         // A stored file that no longer classifies keeps its current work.
         if unchanged && (!self.replan || classified.is_err()) {
             tracing::trace!(path = %path_str, "scan: unchanged");
             return Ok(());
         }
         let result = self
-            .write_file(vf, classified, path_str, mtime, size_bytes, existing_mf)
+            .write_file(vf, classified, probe, path_str, mtime, existing_mf)
             .await;
         if unchanged && result.is_err() {
             self.replan_failed = true;
@@ -265,9 +285,9 @@ impl<'a> ScanRun<'a> {
         &mut self,
         vf: &MediaFileCandidate,
         classified: anyhow::Result<Classified>,
+        probe: Option<ProbeResult>,
         path_str: String,
         mtime: OffsetDateTime,
-        size_bytes: u64,
         existing_mf: Option<MediaFile>,
     ) -> anyhow::Result<()> {
         // Plan the writes (reads on the main connection), then apply
@@ -277,9 +297,9 @@ impl<'a> ScanRun<'a> {
             .plan_file_target(
                 vf,
                 classified?,
+                probe,
                 &path_str,
                 mtime,
-                size_bytes,
                 existing_mf.as_ref(),
             )
             .await?
@@ -384,11 +404,12 @@ impl<'a> ScanRun<'a> {
         &mut self,
         vf: &MediaFileCandidate,
         classified: Classified,
+        probe: Option<ProbeResult>,
         path_str: &str,
         mtime: OffsetDateTime,
-        size_bytes: u64,
         existing: Option<&MediaFile>,
     ) -> anyhow::Result<Option<TargetPlan>> {
+        let size_bytes = vf.meta.len();
         let target = match classified {
             Classified::Movie(c) => self.plan_movie_from(c).await?,
             Classified::Episode(c) => self.plan_episode_from(c).await?,
@@ -408,16 +429,15 @@ impl<'a> ScanRun<'a> {
                 return Ok(None);
             }
             Some(prev) => serde_json::from_value::<ProbeReport>(prev.probe.0.clone()).ok(),
-            // Best-effort post-scan probe. Failure to run ffprobe
-            // (binary missing, timeout, parse error) is logged and
-            // the scan continues without the codec/HDR fields.
-            None => match crate::ffprobe::probe_media_file(&vf.path, None).await {
-                Ok(p) => Some(p),
-                Err(err) => {
-                    tracing::warn!(path = %path_str, %err, "scan: ffprobe failed");
-                    None
-                }
-            },
+            // Best-effort probe. Failure to run ffprobe (binary missing,
+            // timeout, parse error) is logged and the scan continues
+            // without the codec/HDR fields.
+            None => match probe {
+                Some(probe) => probe,
+                None => crate::ffprobe::probe_media_file(&vf.path, None).await,
+            }
+            .inspect_err(|err| tracing::warn!(path = %path_str, %err, "scan: ffprobe failed"))
+            .ok(),
         };
 
         let id = existing.map(|m| m.id).unwrap_or_default();

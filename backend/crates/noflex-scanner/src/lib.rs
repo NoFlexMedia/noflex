@@ -18,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 mod artwork;
 pub mod ffprobe;
 pub mod parser;
+mod prefetch;
 pub mod registry;
 mod scan;
 mod subtitles;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // Recursive walker that yields files supported by a library kind. Hidden
-// dot-paths and non-whitelisted extensions are skipped.
+// dot-paths, extras folders and non-whitelisted extensions are skipped.
 
 use std::{
     fs::Metadata,
@@ -18,6 +18,21 @@ pub const VIDEO_EXTS: &[&str] = &[
 ];
 pub const AUDIO_EXTS: &[&str] = &["flac", "mp3", "m4a", "ogg", "opus", "wav"];
 pub const PHOTO_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "heic", "heif", "tif", "tiff"];
+/// Folders Plex keeps a film's or a show's extras in, lower-case. NoFlex
+/// has no extras, and a file in one is neither an episode nor a film (it
+/// would become one named after the folder). Only a folder inside a
+/// title's folder is one: at a library's top level, `Shorts` is a category.
+const EXTRAS_FOLDERS: &[&str] = &[
+    "extras",
+    "behind the scenes",
+    "deleted scenes",
+    "featurettes",
+    "interviews",
+    "scenes",
+    "shorts",
+    "trailers",
+    "other",
+];
 
 #[derive(Debug)]
 pub struct MediaFileCandidate {
@@ -35,6 +50,10 @@ pub fn walk_media(
     excluded_folders: &[PathBuf],
 ) -> Vec<MediaFileCandidate> {
     let mut out = Vec::new();
+    let has_extras = matches!(
+        kind,
+        LibraryKind::Movies | LibraryKind::Shows | LibraryKind::Mixed
+    );
     let iter = WalkDir::new(root)
         .follow_links(false)
         .into_iter()
@@ -42,7 +61,13 @@ pub fn walk_media(
             if entry.depth() == 0 {
                 return true;
             }
-            !is_hidden(entry.file_name().to_str().unwrap_or(""))
+            let name = entry.file_name().to_str().unwrap_or("");
+            let extras = has_extras
+                && entry.depth() >= 2
+                && entry.file_type().is_dir()
+                && EXTRAS_FOLDERS.contains(&name.to_lowercase().as_str());
+            !is_hidden(name)
+                && !extras
                 && !entry.path().strip_prefix(root).is_ok_and(|relative| {
                     excluded_folders
                         .iter()
@@ -160,6 +185,34 @@ mod tests {
         assert!(normalize_excluded_folder("../outside").is_err());
         assert!(normalize_excluded_folder("/outside").is_err());
         assert!(normalize_excluded_folder(".").is_err());
+    }
+
+    #[test]
+    fn extras_folders_inside_a_title_are_skipped() {
+        let root = tempfile::tempdir().unwrap();
+        for file in [
+            "Samurai Jack (2001)/Season 01/Samurai Jack - s01e01.mkv",
+            "Samurai Jack (2001)/Extras/Samurai Jack - Extras - The Pitch.mkv",
+            "Samurai Jack (2001)/Season 01/Behind the Scenes/Making of.mkv",
+            "Shorts/Bao (2018).mkv",
+        ] {
+            let path = root.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"x").unwrap();
+        }
+
+        let mut found: Vec<_> = walk_media(root.path(), LibraryKind::Shows, &[])
+            .into_iter()
+            .map(|f| f.path.strip_prefix(root.path()).unwrap().to_path_buf())
+            .collect();
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                PathBuf::from("Samurai Jack (2001)/Season 01/Samurai Jack - s01e01.mkv"),
+                PathBuf::from("Shorts/Bao (2018).mkv"),
+            ]
+        );
     }
 
     #[test]

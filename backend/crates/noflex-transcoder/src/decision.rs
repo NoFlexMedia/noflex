@@ -1313,6 +1313,7 @@ mod tests {
         let mut p = basic();
         p.subtitle = vec![crate::probe::SubtitleStreamProbe {
             index: 2,
+            position: 0,
             codec: SubtitleCodec::PgsImage,
             language: None,
             default: true,

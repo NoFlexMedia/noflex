@@ -4248,8 +4248,9 @@ type Subscription {
 }
 
 """
-Subtitle codec carried by a `SubtitleTrack`. Covers text subs
-(WebVTT, TTML, SRT, ASS/SSA) and image-based subs (PGS, DVB).
+Subtitle codec carried by a `SubtitleTrack`: text subs (WebVTT, TTML,
+SRT, ASS/SSA, MP4 text, closed captions) and image subs (PGS, DVB,
+DVD, XSUB, teletext), which can only be burned in.
 """
 enum SubtitleCodec {
 	WEB_VTT
@@ -4261,6 +4262,30 @@ enum SubtitleCodec {
 	PGS_IMAGE
 	DVB_SUB
 	MOV_TEXT
+	"""
+	DVD (VobSub) bitmaps, from DVD rips in Matroska or MP4.
+	"""
+	DVD_SUB
+	"""
+	DivX bitmaps, in AVI.
+	"""
+	XSUB
+	"""
+	Broadcast teletext, in MPEG-TS.
+	"""
+	DVB_TELETEXT
+	"""
+	CEA-608 closed captions carried as their own stream.
+	"""
+	EIA_608
+	"""
+	Japanese broadcast captions, in MPEG-TS.
+	"""
+	ARIB_CAPTION
+	"""
+	Unstyled UTF-8 text, as Matroska's `S_TEXT/ASCII`.
+	"""
+	PLAIN_TEXT
 }
 
 """

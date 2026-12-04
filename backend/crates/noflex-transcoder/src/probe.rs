@@ -97,6 +97,11 @@ pub struct AudioStreamProbe {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SubtitleStreamProbe {
     pub index: u32,
+    /// Position among all the container's subtitle streams, as ffmpeg's
+    /// `0:s:N` and the `subtitles` filter's `si=N` count them. Counts the
+    /// streams [`ProbeReport::from_ffprobe_json`] skipped, so it can run
+    /// ahead of this stream's place in [`ProbeReport::subtitle`].
+    pub position: u32,
     pub codec: SubtitleCodec,
     pub language: Option<String>,
     pub default: bool,
@@ -128,8 +133,12 @@ impl ProbeReport {
     /// "mpeg2video", "prores", "theora", plus audio "aac",
     /// "ac-3", "eac3", "truehd", "flac", "opus", "mp3", "vorbis",
     /// "pcm_*" and subtitle "subrip", "hdmv_pgs_subtitle",
-    /// "mov_text", "ass", "ssa", "dvb_subtitle", "webvtt") →
+    /// "dvd_subtitle", "mov_text", "ass", "webvtt", ...) →
     /// typed enums in `noflex-core`.
+    ///
+    /// A subtitle stream whose codec isn't one of [`SubtitleCodec`] is
+    /// left out with a warning, rather than failing the file over one
+    /// track.
     pub fn from_ffprobe_json(json: serde_json::Value) -> Result<Self, ProbeError> {
         let streams = json
             .get("streams")
@@ -139,6 +148,7 @@ impl ProbeReport {
         let mut video: Option<VideoStreamProbe> = None;
         let mut audio: Vec<AudioStreamProbe> = Vec::new();
         let mut subtitle: Vec<SubtitleStreamProbe> = Vec::new();
+        let mut subtitle_position = 0_u32;
 
         for raw in streams {
             let codec_type = raw.get("codec_type").and_then(|v| v.as_str()).unwrap_or("");
@@ -148,7 +158,10 @@ impl ProbeReport {
                     video = Some(parse_video_stream(raw)?);
                 }
                 "audio" => audio.push(parse_audio_stream(raw)?),
-                "subtitle" => subtitle.push(parse_subtitle_stream(raw)?),
+                "subtitle" => {
+                    subtitle.extend(parse_subtitle_stream(raw, subtitle_position));
+                    subtitle_position += 1;
+                }
                 _ => {}
             }
         }
@@ -392,18 +405,23 @@ fn parse_audio_stream(raw: &serde_json::Value) -> Result<AudioStreamProbe, Probe
     })
 }
 
-fn parse_subtitle_stream(raw: &serde_json::Value) -> Result<SubtitleStreamProbe, ProbeError> {
+/// `None`, with a warning, for a stream whose codec ffprobe couldn't name
+/// or [`SubtitleCodec`] doesn't cover.
+fn parse_subtitle_stream(raw: &serde_json::Value, position: u32) -> Option<SubtitleStreamProbe> {
     let index = raw
         .get("index")
         .and_then(parse_int_as_u64)
         .and_then(|v| u32::try_from(v).ok())
         .unwrap_or(0);
-    let codec_name = raw
-        .get("codec_name")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| ProbeError::Parse("subtitle stream missing `codec_name`".to_string()))?;
-    let codec = map_subtitle_codec(codec_name)
-        .ok_or_else(|| ProbeError::UnsupportedCodec(codec_name.to_string()))?;
+    let codec_name = raw.get("codec_name").and_then(|v| v.as_str());
+    let Some(codec) = codec_name.and_then(map_subtitle_codec) else {
+        tracing::warn!(
+            stream = index,
+            codec = codec_name.unwrap_or("unknown"),
+            "probe: skipping a subtitle stream of an unsupported codec"
+        );
+        return None;
+    };
     let language = raw
         .get("tags")
         .and_then(|t| t.get("language"))
@@ -430,8 +448,9 @@ fn parse_subtitle_stream(raw: &serde_json::Value) -> Result<SubtitleStreamProbe,
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
 
-    Ok(SubtitleStreamProbe {
+    Some(SubtitleStreamProbe {
         index,
+        position,
         codec,
         language,
         default,
@@ -682,6 +701,12 @@ fn map_subtitle_codec(name: &str) -> Option<SubtitleCodec> {
         "ass" => SubtitleCodec::Ass,
         "ssa" => SubtitleCodec::Ssa,
         "dvb_subtitle" | "dvbsub" => SubtitleCodec::DvbSub,
+        "dvd_subtitle" | "dvdsub" => SubtitleCodec::DvdSub,
+        "xsub" => SubtitleCodec::Xsub,
+        "dvb_teletext" => SubtitleCodec::DvbTeletext,
+        "eia_608" => SubtitleCodec::Eia608,
+        "arib_caption" => SubtitleCodec::AribCaption,
+        "text" => SubtitleCodec::PlainText,
         "webvtt" => SubtitleCodec::WebVtt,
         "ttml" => SubtitleCodec::Ttml,
         _ => return None,
@@ -995,18 +1020,18 @@ mod tests {
     }
 
     #[test]
-    fn unknown_subtitle_codec_is_unsupported() {
+    fn unknown_subtitle_streams_are_skipped_but_still_counted() {
         let v = serde_json::json!({
             "streams": [
-                {
-                    "codec_type": "subtitle",
-                    "codec_name": "not-a-codec",
-                    "index": 2
-                }
+                {"codec_type": "subtitle", "codec_name": "hdmv_text_subtitle", "index": 2},
+                {"codec_type": "subtitle", "index": 3},
+                {"codec_type": "subtitle", "codec_name": "dvd_subtitle", "index": 4}
             ]
         });
-        let err = parse(v).expect_err("parse should fail");
-        assert!(matches!(err, ProbeError::UnsupportedCodec(s) if s == "not-a-codec"));
+        let r = parse(v).expect("one unknown track doesn't fail the file");
+        assert_eq!(r.subtitle.len(), 1);
+        assert_eq!(r.subtitle[0].codec, SubtitleCodec::DvdSub);
+        assert_eq!(r.subtitle[0].position, 2);
     }
 
     #[test]

@@ -31,19 +31,18 @@ pub fn embedded_tracks(probe: &ProbeReport) -> Vec<SubtitleTrack> {
         .subtitle
         .iter()
         .filter(|s| !s.external)
-        .enumerate()
-        .map(|(position, s)| SubtitleTrack {
+        .map(|s| SubtitleTrack {
             language: s.language.clone(),
             codec: s.codec.as_str().to_string(),
             default: s.default,
             forced: s.forced,
             external: false,
             codec_profile: None,
-            srt_compatible: !matches!(s.codec, SubtitleCodec::PgsImage | SubtitleCodec::DvbSub),
+            srt_compatible: !s.codec.is_bitmap(),
             image_count: None,
             title: s.title.clone(),
             path: None,
-            stream_index: u32::try_from(position).ok(),
+            stream_index: Some(s.position),
             downloaded: None,
         })
         .collect()
@@ -221,9 +220,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn embedded_tracks_number_subtitle_streams_from_zero() {
-        let stream = |index, codec| SubtitleStreamProbe {
+    fn embedded_tracks_keep_ffmpeg_subtitle_positions() {
+        let stream = |index, position, codec| SubtitleStreamProbe {
             index,
+            position,
             codec,
             language: Some("eng".into()),
             default: false,
@@ -236,8 +236,9 @@ mod tests {
             video: None,
             audio: Vec::new(),
             subtitle: vec![
-                stream(2, SubtitleCodec::PgsImage),
-                stream(3, SubtitleCodec::SubRip),
+                stream(2, 0, SubtitleCodec::DvdSub),
+                // The probe skipped stream 3, a codec it doesn't know.
+                stream(4, 2, SubtitleCodec::SubRip),
             ],
             format_bit_rate: None,
             duration_ms: None,
@@ -246,7 +247,7 @@ mod tests {
         let tracks = embedded_tracks(&probe);
         assert_eq!(
             tracks.iter().map(|t| t.stream_index).collect::<Vec<_>>(),
-            [Some(0), Some(1)]
+            [Some(0), Some(2)]
         );
         assert!(!tracks[0].srt_compatible && tracks[1].srt_compatible);
         assert!(tracks.iter().all(|t| !t.external && t.path.is_none()));

@@ -22,12 +22,10 @@ pub fn converts_to_webvtt(codec: SubtitleCodec) -> bool {
 }
 
 /// Whether a muxed-in track of `codec` can be extracted to WebVTT by
-/// ffmpeg. Bitmap formats can only be burned in.
+/// ffmpeg. Bitmap formats can only be burned in, and ffmpeg has no TTML
+/// decoder.
 pub fn extracts_to_webvtt(codec: SubtitleCodec) -> bool {
-    !matches!(
-        codec,
-        SubtitleCodec::PgsImage | SubtitleCodec::DvbSub | SubtitleCodec::Ttml
-    )
+    !codec.is_bitmap() && codec != SubtitleCodec::Ttml
 }
 
 /// argv (without the binary) that writes the input's `stream`-th
@@ -264,6 +262,8 @@ mod tests {
         assert!(to_webvtt(SubtitleCodec::PgsImage, "").is_none());
         assert!(!converts_to_webvtt(SubtitleCodec::DvbSub));
         assert!(converts_to_webvtt(SubtitleCodec::Ssa));
+        assert!(!extracts_to_webvtt(SubtitleCodec::DvdSub));
+        assert!(extracts_to_webvtt(SubtitleCodec::Eia608));
     }
 
     #[test]

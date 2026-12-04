@@ -228,6 +228,7 @@ fn arb_audio_stream() -> impl Strategy<Value = AudioStreamProbe> {
 fn arb_subtitle_stream() -> impl Strategy<Value = SubtitleStreamProbe> {
     (arb_subtitle_codec(), 2u32..5u32).prop_map(|(codec, idx)| SubtitleStreamProbe {
         index: idx,
+        position: idx - 2,
         codec,
         language: Some("eng".to_string()),
         default: true,

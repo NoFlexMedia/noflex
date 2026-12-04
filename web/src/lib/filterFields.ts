@@ -48,7 +48,7 @@ const FILES = "Counts if any version of a title has it, or any episode of a show
 const titleCaseWord = (text: string) => text.replace(/^\w/, (letter) => letter.toUpperCase());
 
 const AUDIO_CODECS: Record<string, string> = { aac: "AAC", ac3: "Dolby Digital", eac3: "Dolby Digital Plus", truehd: "Dolby TrueHD", dts: "DTS", flac: "FLAC", opus: "Opus", mp3: "MP3", vorbis: "Vorbis" };
-const SUBTITLE_CODECS: Record<string, string> = { sub_rip: "SRT", subrip: "SRT", srt: "SRT", ass: "ASS", ssa: "SSA", web_vtt: "WebVTT", webvtt: "WebVTT", vtt: "WebVTT", ttml: "TTML", mov_text: "MP4 text", pgs_image: "PGS", dvb_sub: "DVB" };
+const SUBTITLE_CODECS: Record<string, string> = { sub_rip: "SRT", subrip: "SRT", srt: "SRT", ass: "ASS", ssa: "SSA", web_vtt: "WebVTT", webvtt: "WebVTT", vtt: "WebVTT", ttml: "TTML", mov_text: "MP4 text", pgs_image: "PGS", dvb_sub: "DVB", dvd_sub: "DVD", xsub: "XSUB", dvb_teletext: "Teletext", eia_608: "CEA-608", arib_caption: "ARIB", plain_text: "Plain text" };
 const RESOLUTIONS: Record<string, string> = { "8k": "8K", "4k": "4K", "1440p": "1440p", "1080p": "1080p", "720p": "720p", sd: "SD" };
 const RANGES: Record<string, string> = { dolby_vision: "Dolby Vision", hdr10: "HDR10", hlg: "HLG", sdr: "SDR" };
 const LAYOUTS: Record<string, string> = { atmos: "Dolby Atmos", "7.1": "7.1 surround", "5.1": "5.1 surround", stereo: "Stereo", mono: "Mono" };

@@ -879,8 +879,9 @@ impl FromStr for AudioObjectType {
     }
 }
 
-/// Subtitle codec carried by a `SubtitleTrack`. Covers text subs
-/// (WebVTT, TTML, SRT, ASS/SSA) and image-based subs (PGS, DVB).
+/// Subtitle codec carried by a `SubtitleTrack`: text subs (WebVTT, TTML,
+/// SRT, ASS/SSA, MP4 text, closed captions) and image subs (PGS, DVB,
+/// DVD, XSUB, teletext), which can only be burned in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum SubtitleCodec {
@@ -893,6 +894,19 @@ pub enum SubtitleCodec {
     PgsImage,
     DvbSub,
     MovText,
+    /// DVD (VobSub) bitmaps, from DVD rips in Matroska or MP4.
+    DvdSub,
+    /// DivX bitmaps, in AVI.
+    Xsub,
+    /// Broadcast teletext, in MPEG-TS.
+    DvbTeletext,
+    /// CEA-608 closed captions carried as their own stream.
+    #[serde(rename = "eia_608")]
+    Eia608,
+    /// Japanese broadcast captions, in MPEG-TS.
+    AribCaption,
+    /// Unstyled UTF-8 text, as Matroska's `S_TEXT/ASCII`.
+    PlainText,
 }
 
 impl SubtitleCodec {
@@ -907,7 +921,27 @@ impl SubtitleCodec {
             SubtitleCodec::PgsImage => "pgs_image",
             SubtitleCodec::DvbSub => "dvb_sub",
             SubtitleCodec::MovText => "mov_text",
+            SubtitleCodec::DvdSub => "dvd_sub",
+            SubtitleCodec::Xsub => "xsub",
+            SubtitleCodec::DvbTeletext => "dvb_teletext",
+            SubtitleCodec::Eia608 => "eia_608",
+            SubtitleCodec::AribCaption => "arib_caption",
+            SubtitleCodec::PlainText => "plain_text",
         }
+    }
+
+    /// Whether ffmpeg decodes the codec to pictures rather than text, so a
+    /// track can only be shown burned into the video. Teletext counts:
+    /// ffmpeg's decoder renders pages as bitmaps unless told otherwise.
+    pub fn is_bitmap(self) -> bool {
+        matches!(
+            self,
+            SubtitleCodec::PgsImage
+                | SubtitleCodec::DvbSub
+                | SubtitleCodec::DvdSub
+                | SubtitleCodec::Xsub
+                | SubtitleCodec::DvbTeletext
+        )
     }
 }
 
@@ -925,6 +959,12 @@ impl FromStr for SubtitleCodec {
             "pgs_image" => SubtitleCodec::PgsImage,
             "dvb_sub" => SubtitleCodec::DvbSub,
             "mov_text" => SubtitleCodec::MovText,
+            "dvd_sub" => SubtitleCodec::DvdSub,
+            "xsub" => SubtitleCodec::Xsub,
+            "dvb_teletext" => SubtitleCodec::DvbTeletext,
+            "eia_608" => SubtitleCodec::Eia608,
+            "arib_caption" => SubtitleCodec::AribCaption,
+            "plain_text" => SubtitleCodec::PlainText,
             other => return Err(format!("unknown subtitle codec {other}")),
         })
     }

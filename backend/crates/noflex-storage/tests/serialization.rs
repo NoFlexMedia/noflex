@@ -163,8 +163,16 @@ fn enums_serialize_to_snake_case_and_parse_back() {
         noflex_core::SubtitleCodec::PgsImage,
         noflex_core::SubtitleCodec::DvbSub,
         noflex_core::SubtitleCodec::MovText,
+        noflex_core::SubtitleCodec::DvdSub,
+        noflex_core::SubtitleCodec::Xsub,
+        noflex_core::SubtitleCodec::DvbTeletext,
+        noflex_core::SubtitleCodec::Eia608,
+        noflex_core::SubtitleCodec::AribCaption,
+        noflex_core::SubtitleCodec::PlainText,
     ] {
         let s = serde_json::to_string(&v).expect("subtitle codec serialize");
+        // A stored probe holds the serde name and a track `as_str`'s: keep them one.
+        assert_eq!(s, format!("\"{}\"", v.as_str()));
         let back: noflex_core::SubtitleCodec =
             serde_json::from_str(&s).expect("subtitle codec deserialize");
         assert_eq!(back, v);

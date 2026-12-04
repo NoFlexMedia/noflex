@@ -75,7 +75,10 @@
           preBuild = pkgs.lib.optionalString pkgs.stdenv.isLinux ''
             autoPatchelf node_modules/houdini-core-linux-* node_modules/houdini-svelte-linux-*
           '';
-          npmDepsHash = "sha256-eMS6Fg1TTTZCC+csAxXk9AXHE1ii+wbDBDD9rm1ZGBw=";
+          # Fetched per package from the lockfile's integrity hashes, so a
+          # lockfile change needs no hash bump here.
+          npmDeps = pkgs.importNpmLock {npmRoot = ./web;};
+          npmConfigHook = pkgs.importNpmLock.npmConfigHook;
           npmBuildScript = "build";
           installPhase = ''
             runHook preInstall
@@ -104,7 +107,13 @@
             ];
           };
           sourceRoot = "source/site";
-          npmDepsHash = "sha256-dc9A7mkp6mhj1gEfHrbj3WGAa8aDki1vaATD1mCYEwM=";
+          # Unpacking leaves only the source root writable, and the build copies
+          # the receiver into build/ with its modes before writing beside it.
+          postUnpack = ''
+            chmod -R u+w source/cast
+          '';
+          npmDeps = pkgs.importNpmLock {npmRoot = ./site;};
+          npmConfigHook = pkgs.importNpmLock.npmConfigHook;
           npmBuildScript = "build";
           installPhase = ''
             runHook preInstall

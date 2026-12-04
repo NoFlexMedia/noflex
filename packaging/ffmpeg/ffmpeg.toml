@@ -13,12 +13,12 @@
 [target.x86_64-unknown-linux-gnu]
 build = "linux-x86_64"
 encoders = ["h264_nvenc", "hevc_nvenc", "av1_nvenc", "h264_vaapi", "hevc_vaapi", "av1_vaapi", "h264_qsv", "hevc_qsv", "av1_qsv", "h264_amf", "hevc_amf", "av1_amf"]
-filters = ["scale_vaapi", "scale_qsv", "libplacebo"]
+filters = ["scale_vaapi", "scale_qsv", "tonemap_vaapi", "tonemap_opencl", "libplacebo"]
 
 [target.aarch64-unknown-linux-gnu]
 build = "linux-arm64"
 encoders = ["h264_vaapi", "hevc_vaapi", "av1_vaapi"]
-filters = ["scale_vaapi", "libplacebo"]
+filters = ["scale_vaapi", "tonemap_vaapi", "tonemap_opencl", "libplacebo"]
 
 [target.x86_64-pc-windows-msvc]
 build = "windows-x86_64"
@@ -32,5 +32,5 @@ encoders = ["h264_videotoolbox", "hevc_videotoolbox"]
 # What the transcoder, trickplay and thumbnails ask for on every target.
 [required]
 encoders = ["libx264", "libx265", "libsvtav1", "libvpx-vp9", "aac", "flac", "libopus", "libmp3lame", "mov_text", "webvtt", "ass", "srt", "png"]
-filters = ["format", "fps", "hwupload", "hwdownload", "scale", "setpts", "subtitles", "tile", "tonemap", "zscale"]
+filters = ["format", "fps", "hwupload", "hwdownload", "hwmap", "scale", "setparams", "setpts", "subtitles", "tile", "tonemap", "zscale"]
 muxers = ["hls", "mp4", "matroska", "mpegts", "webvtt", "image2", "null"]

@@ -11,6 +11,20 @@
 #
 # Packages refreshed: 2026-12-04
 
+# Intel's OpenCL driver, with which ffmpeg tone-maps VAAPI surfaces without a
+# copy (tonemap_opencl). Debian trixie doesn't package it, so it comes from
+# Intel's own releases, built for Ubuntu 24.04, for x86 only. Move these together,
+# to the versions compute-runtime's newest release notes list.
+FROM scratch AS intel-opencl
+ADD --checksum=sha256:9d54a23957cb695a9602d389e70d124b3734331a732e7e20074bb6894e221d22 \
+    https://github.com/intel/compute-runtime/releases/download/26.44.40734.8/intel-opencl-icd_26.44.40734.8-0_amd64.deb /debs/
+ADD --checksum=sha256:053fceadb84a1d2f9a30a0d1bc9b16424b3f1a90cc49900fcd80aadcf25c8a4d \
+    https://github.com/intel/compute-runtime/releases/download/26.44.40734.8/libigdgmm12_22.10.2_amd64.deb /debs/
+ADD --checksum=sha256:552916f771d8ec69a04e88f7c5a760f29c9cb2302dbf721ebde2144eae94817f \
+    https://github.com/intel/intel-graphics-compiler/releases/download/v2.43.9/intel-igc-core-2_2.43.9+23453_amd64.deb /debs/
+ADD --checksum=sha256:aec09bf2e1f30f6bfb79597a42b3f7d9935c5835c5cfbf863f28ceff48fc88d6 \
+    https://github.com/intel/intel-graphics-compiler/releases/download/v2.43.9/intel-igc-opencl-2_2.43.9+23453_amd64.deb /debs/
+
 FROM docker.io/library/debian:trixie-slim
 
 ARG TARGETARCH
@@ -18,14 +32,15 @@ ARG TARGETARCH
 # What the bundle's ffmpeg loads when it finds it: VAAPI with Mesa's and Intel's
 # drivers, the oneVPL runtime for QSV, which Intel ships only for x86, and a
 # Vulkan driver for tone-mapping. Nvidia's libraries come from the host, through
-# the NVIDIA Container Toolkit.
-RUN set -eux; \
+# the NVIDIA Container Toolkit. On x86, Intel's OpenCL driver from above too.
+RUN --mount=type=bind,from=intel-opencl,source=/debs,target=/tmp/intel-opencl \
+    set -eux; \
     sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.list.d/debian.sources; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
         ca-certificates tini \
         libva2 libva-drm2 mesa-va-drivers libvulkan1 mesa-vulkan-drivers \
-        $(if [ "$TARGETARCH" = amd64 ]; then echo intel-media-va-driver-non-free libvpl2 libmfx-gen1.2; fi); \
+        $(if [ "$TARGETARCH" = amd64 ]; then echo intel-media-va-driver-non-free libvpl2 libmfx-gen1.2 /tmp/intel-opencl/*.deb; fi); \
     rm -rf /var/lib/apt/lists/*
 
 COPY ${TARGETARCH}/ffmpeg/ /opt/noflex/ffmpeg/

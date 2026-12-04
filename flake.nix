@@ -76,7 +76,7 @@
               sourceRoot = "ffmpeg";
               nativeBuildInputs =
                 [pkgs.zstd]
-                ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [pkgs.autoPatchelfHook pkgs.addDriverRunpath];
+                ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [pkgs.autoPatchelfHook pkgs.addDriverRunpath pkgs.makeBinaryWrapper];
               # Built against glibc 2.28 with its own libraries beside it; this
               # gives it Nix's loader, libc and libstdc++.
               buildInputs = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [pkgs.stdenv.cc.cc.lib];
@@ -100,6 +100,13 @@
                   patchelf --add-rpath ${pkgs.lib.makeLibraryPath ([pkgs.libva pkgs.vulkan-loader]
                     ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isx86_64 pkgs.libvpl)} "$elf"
                   addDriverRunpath "$elf"
+                done
+                # Its OpenCL loader is built in and reads /etc/OpenCL/vendors,
+                # where NixOS has none: the drivers (Intel's compute runtime) are
+                # beside the rest of the GPU's, in /run/opengl-driver.
+                for program in ffmpeg ffprobe; do
+                  wrapProgram $out/bin/$program \
+                    --set-default OCL_ICD_VENDORS ${pkgs.addDriverRunpath.driverLink}/etc/OpenCL/vendors
                 done
               '';
               meta = {

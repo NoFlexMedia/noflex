@@ -37,7 +37,7 @@ No tag has run the server jobs: the arm64 runner, the MSVC build, and the instal
 
 ## Container image
 
-`packaging/container/Containerfile` wraps the Linux bundles for amd64 and arm64 on `Containerfile.runtime`: `debian:trixie-slim` with what the bundle's ffmpeg looks for on a host (VAAPI with Mesa's and Intel's drivers, Intel's OpenCL driver and the oneVPL runtime on x86, Vulkan for tone-mapping, and the NVIDIA Container Toolkit's variables for Nvidia), plus that ffmpeg. The runtime is about 430 MB, mostly Mesa, and is pushed once per ffmpeg pin as `noflex-runtime`, so updating to a release with the same ffmpeg pulls only the server's layer. tini is PID 1, to reap children.
+`packaging/container/Containerfile` wraps the Linux bundles for amd64 and arm64 on `Containerfile.runtime`: `debian:trixie-slim` with what the bundle's ffmpeg looks for on a host (VAAPI with Mesa's and Intel's drivers, on x86 the oneVPL runtime for QSV and Intel's OpenCL driver from its own releases, Vulkan for tone-mapping, and the NVIDIA Container Toolkit's variables for Nvidia), plus that ffmpeg. The runtime is about 870 MB on x86, over half of it Intel's OpenCL compiler, and less on arm64, and is pushed once per ffmpeg pin as `noflex-runtime`, so updating to a release with the same ffmpeg pulls only the server's layer. tini is PID 1, to reap children.
 
 ## Windows
 

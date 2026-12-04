@@ -3,7 +3,7 @@
 #
 # Regenerates assets/decoder-probes/: a few black frames per codec, resolution
 # and bit depth. The app plays these hidden to measure what this device decodes
-# in hardware. Run from flutter/ inside `nix develop` (ffmpeg-full).
+# in hardware. Run from flutter/ inside `nix develop` (the pinned ffmpeg).
 set -euo pipefail
 out=assets/decoder-probes
 mkdir -p "$out"

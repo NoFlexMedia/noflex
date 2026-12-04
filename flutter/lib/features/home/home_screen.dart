@@ -9,6 +9,7 @@ import 'package:signals_flutter/signals_flutter.dart';
 import '../../di.dart';
 import '../../layout/window.dart';
 import '../../models/work.dart';
+import '../../services/nav_service.dart';
 import '../../services/session.dart';
 import '../../services/watch_state.dart';
 import '../../theme.dart';
@@ -19,6 +20,10 @@ import '../../widgets/nf_button.dart';
 import '../../widgets/nf_state.dart';
 import '../../widgets/rail.dart';
 import '../../widgets/work_card.dart';
+import '../admin/admin_controller.dart';
+import '../admin/admin_screen.dart';
+import '../onboarding/library_setup.dart';
+import '../onboarding/onboarding_screen.dart';
 import '../player/playback_service.dart';
 import 'home_service.dart';
 
@@ -41,6 +46,34 @@ class HomeScreen extends SignalWidget {
     }
     if (shelves.isEmpty) {
       final admin = session.viewer.value?.isAdmin ?? false;
+      final scanning = getIt<LibrarySetup>().scanning.value.firstOrNull;
+      final hasLibraries = session.libraries.value.isNotEmpty;
+      final (message, action, onAction) = switch ((admin, hasLibraries)) {
+        _ when scanning != null => (
+          'Scanning $scanning… Titles appear here as they’re found.',
+          null,
+          null,
+        ),
+        (true, false) => (
+          'Point NoFlex at a folder of films, shows, music or photos to get started.',
+          'Add your first library',
+          () => unawaited(openOnboarding()),
+        ),
+        (true, true) => (
+          'Your libraries are empty so far — run a scan once media is in place.',
+          'Manage libraries',
+          () => getIt<NavService>().open(
+            NavPlace.administration,
+            const AdminScreen(initial: AdminSection.libraries),
+            fresh: true,
+          ),
+        ),
+        (false, _) => (
+          'Nothing has been shared with you yet. Ask the server’s administrator to grant you a library.',
+          null,
+          null,
+        ),
+      };
       return RefreshIndicator(
         onRefresh: () async => home.refresh(),
         child: ListView(
@@ -50,9 +83,18 @@ class HomeScreen extends SignalWidget {
               child: NfState(
                 icon: PhosphorIconsRegular.sparkle,
                 title: 'Welcome, ${session.viewer.value?.name ?? 'there'}.',
-                message: admin
-                    ? 'Your libraries are empty so far. Add a library and run a scan from Administration.'
-                    : 'Nothing has been shared with you yet. Ask the server’s administrator to grant you a library.',
+                message: message,
+                actionLabel: action,
+                onAction: onAction,
+                child: scanning == null
+                    ? null
+                    : const Padding(
+                        padding: EdgeInsets.only(top: 18),
+                        child: SizedBox.square(
+                          dimension: 22,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      ),
               ),
             ),
           ],

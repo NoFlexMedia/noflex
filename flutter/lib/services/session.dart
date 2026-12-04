@@ -15,6 +15,7 @@ import 'package:signals_flutter/signals_flutter.dart';
 import '../di.dart';
 import '../features/downloads/downloads_service.dart';
 import '../features/home/home_service.dart';
+import '../features/onboarding/library_setup.dart';
 import '../features/player/capabilities.dart';
 import '../features/player/decoder_probe.dart';
 import '../graphql/__generated__/schema.schema.gql.dart';
@@ -109,6 +110,10 @@ class SessionService {
   final showLibraries = signal(false);
   final device = signal<GDeviceFields?>(null);
   final error = signal('');
+
+  /// Whether to open on onboarding rather than home: the viewer has just made
+  /// this server, so it has nothing in it yet.
+  final welcome = signal(false);
 
   /// What went wrong on the way in, for the sign-in screen and "Who's watching?".
   final authError = signal('');
@@ -350,6 +355,7 @@ class SessionService {
           ..password = password,
       ),
     );
+    welcome.value = true;
     await signIn(
       userId: data.completeSetupWizard.userId,
       name: username,
@@ -659,6 +665,7 @@ class SessionService {
     watchState.clear();
     getIt.resetLazySingleton<HomeService>();
     getIt.resetLazySingleton<IndexingService>();
+    getIt.resetLazySingleton<LibrarySetup>();
   }
 
   void _signedOut(String message, {AppPhase to = AppPhase.auth}) {
@@ -671,6 +678,7 @@ class SessionService {
       device.value = null;
       authError.value = message;
       signingInFor.value = null;
+      welcome.value = false;
       phase.value = to;
       getIt<NavService>().tab.value = ShellTab.home;
     });

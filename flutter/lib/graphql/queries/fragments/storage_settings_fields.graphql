@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+fragment StorageSettingsFields on StorageSettings {
+  configFile
+  configWritable
+  restartRequired
+  lastError
+  locations { key path pending defaultPath source editable lockedReason }
+}

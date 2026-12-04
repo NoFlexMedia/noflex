@@ -35,6 +35,7 @@ import 'admin_activity.dart';
 import 'admin_controller.dart';
 import 'admin_format.dart';
 import 'admin_widgets.dart';
+import 'folder_picker.dart';
 
 typedef AdminLibrary = GAdminLibraryFields;
 
@@ -250,7 +251,7 @@ class _LibrariesSectionState extends State<LibrariesSection> {
   }
 
   Future<void> _openForm({AdminLibrary? library}) async {
-    final result = await getIt<NavService>().openSheet<_FormResult>(
+    final result = await getIt<NavService>().openSheet<LibraryFormResult>(
       (context) => LibraryForm(
         library: library,
         providers: _providers(),
@@ -526,8 +527,9 @@ class _LibraryCard extends StatelessWidget {
   }
 }
 
-class _FormResult {
-  const _FormResult(this.library, {this.scan = false});
+/// A saved library, and whether its first scan was asked for.
+class LibraryFormResult {
+  const LibraryFormResult(this.library, {this.scan = false});
   final AdminLibrary library;
   final bool scan;
 }
@@ -690,8 +692,18 @@ class _LibraryFormState extends State<LibraryForm> {
     _saving.value = false;
     if (result != null) {
       Navigator.of(context)
-          .pop(_FormResult(result, scan: library == null && _scan.value));
+          .pop(LibraryFormResult(result, scan: library == null && _scan.value));
     }
+  }
+
+  /// Adds a folder chosen on the server, starting from the last one listed.
+  Future<void> _browse() async {
+    final listed = splitList(_paths.text);
+    final chosen = await pickServerFolder(from: listed.lastOrNull);
+    if (chosen == null || !mounted || listed.contains(chosen)) return;
+    _paths.text = [...listed, chosen].join('\n');
+    if (_name.text.trim().isEmpty) _name.text = folderName(chosen);
+    _ready.value = _filled();
   }
 
   void _move(int index, int by) {
@@ -772,6 +784,13 @@ class _LibraryFormState extends State<LibraryForm> {
                   ),
                   const FieldNote(
                     'One absolute path per line, as the server sees it.',
+                  ),
+                  const SizedBox(height: 8),
+                  NfButton(
+                    label: 'Browse the server…',
+                    size: NfButtonSize.small,
+                    icon: const Icon(PhosphorIconsRegular.folderOpen),
+                    onPressed: () => unawaited(_browse()),
                   ),
                 ],
               ),

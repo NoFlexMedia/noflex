@@ -11,6 +11,7 @@ import 'features/auth/connect_screen.dart';
 import 'features/auth/profiles_screen.dart';
 import 'features/downloads/downloads_screen.dart';
 import 'features/downloads/leave_account.dart';
+import 'features/onboarding/onboarding_screen.dart';
 import 'features/shell/app_shell.dart';
 import 'services/nav_service.dart';
 import 'services/session.dart';
@@ -44,7 +45,7 @@ class _AppFrame extends SignalWidget {
     return AnimatedSwitcher(
       duration: NfMotion.base,
       child: KeyedSubtree(
-        key: ValueKey(session.phase.value),
+        key: ValueKey((session.phase.value, session.welcome.value)),
         child: switch (session.phase.value) {
           AppPhase.boot => const _Boot(),
           AppPhase.connect => const ConnectScreen(),
@@ -72,6 +73,9 @@ class _AppFrame extends SignalWidget {
           AppPhase.setup => const SetupScreen(),
           AppPhase.profiles => const ProfilesScreen(),
           AppPhase.auth => const SignInScreen(),
+          AppPhase.app when session.welcome.value => OnboardingScreen(
+            onDone: () => session.welcome.value = false,
+          ),
           AppPhase.app => const AppShell(),
           AppPhase.offline => const OfflineShell(),
           AppPhase.resetting => const _Resetting(),

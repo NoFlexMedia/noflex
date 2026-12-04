@@ -11,6 +11,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:noflex/di.dart';
 import 'package:noflex/features/home/home_service.dart';
+import 'package:noflex/features/onboarding/library_setup.dart';
 import 'package:noflex/features/player/decoder_probe.dart';
 import 'package:noflex/services/device_identity.dart';
 import 'package:noflex/services/graphql.dart';
@@ -61,7 +62,8 @@ void main() {
     getIt
       ..registerSingleton(NavService())
       ..registerLazySingleton(HomeService.new)
-      ..registerLazySingleton(IndexingService.new);
+      ..registerLazySingleton(IndexingService.new)
+      ..registerLazySingleton(LibrarySetup.new);
   });
   tearDown(getIt.reset);
 

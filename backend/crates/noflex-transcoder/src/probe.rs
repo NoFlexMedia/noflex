@@ -463,39 +463,31 @@ fn parse_subtitle_stream(raw: &serde_json::Value, position: u32) -> Option<Subti
     })
 }
 
+/// ST 2086 metadata as ffprobe writes it: each chromaticity and luminance a
+/// rational of its own, `"red_x": "17/25"`, `"max_luminance": "4000/1"`.
 fn parse_mastering_display(entry: &serde_json::Value) -> Option<MasteringDisplay> {
-    let raw = entry
-        .get("mastering_display_primaries")
-        .and_then(|v| v.as_str())?;
-    // SMPTE ST 2086 string: "R(x1,y1)G(x2,y2)B(x3,y3)WP(x4,y4)"
-    // e.g. "R(0.6800,0.3200)G(0.2650,0.6900)B(0.1500,0.0600)WP(0.3127,0.3290)"
-    let r = extract_chroma_pair(raw, "R(")?;
-    let g = extract_chroma_pair(raw, "G(")?;
-    let b = extract_chroma_pair(raw, "B(")?;
-    let wp = extract_chroma_pair(raw, "WP(")?;
-    let min_lum = entry
-        .get("mastering_display_minimum_luminance")
-        .and_then(parse_f64)?;
-    let max_lum = entry
-        .get("mastering_display_maximum_luminance")
-        .and_then(parse_f64)?;
+    let value = |key: &str| entry.get(key).and_then(parse_rational);
+    let pair = |x: &str, y: &str| Some(scale_chroma((value(x)?, value(y)?)));
     Some(MasteringDisplay {
-        primary_r: scale_chroma(r),
-        primary_g: scale_chroma(g),
-        primary_b: scale_chroma(b),
-        white_point: scale_chroma(wp),
-        min_luminance: scale_min_luminance(min_lum),
-        max_luminance: scale_max_luminance(max_lum),
+        primary_r: pair("red_x", "red_y")?,
+        primary_g: pair("green_x", "green_y")?,
+        primary_b: pair("blue_x", "blue_y")?,
+        white_point: pair("white_point_x", "white_point_y")?,
+        min_luminance: scale_min_luminance(value("min_luminance")?),
+        max_luminance: scale_max_luminance(value("max_luminance")?),
     })
 }
 
-fn extract_chroma_pair(s: &str, marker: &str) -> Option<(f64, f64)> {
-    let after = s.find(marker)? + marker.len();
-    let rest = &s[after..];
-    let end = rest.find(')')?;
-    let pair = &rest[..end];
-    let (xs, ys) = pair.split_once(',')?;
-    Some((xs.trim().parse().ok()?, ys.trim().parse().ok()?))
+/// `"num/den"`, or a plain number. `None` for a zero denominator, which
+/// ffprobe writes for a value the stream leaves out.
+fn parse_rational(v: &serde_json::Value) -> Option<f64> {
+    match v.as_str().and_then(|s| s.split_once('/')) {
+        Some((num, den)) => {
+            let den: f64 = den.trim().parse().ok()?;
+            (den != 0.0).then_some(num.trim().parse::<f64>().ok()? / den)
+        }
+        None => parse_f64(v),
+    }
 }
 
 fn scale_chroma(p: (f64, f64)) -> (u16, u16) {
@@ -963,10 +955,16 @@ mod tests {
                     "side_data_list": [
                         {
                             "side_data_type": "Mastering display metadata",
-                            "mastering_display_primaries":
-                                "R(0.6800,0.3200)G(0.2650,0.6900)B(0.1500,0.0600)WP(0.3127,0.3290)",
-                            "mastering_display_minimum_luminance": "0.0050",
-                            "mastering_display_maximum_luminance": "1000"
+                            "red_x": "17/25",
+                            "red_y": "8/25",
+                            "green_x": "53/200",
+                            "green_y": "69/100",
+                            "blue_x": "3/20",
+                            "blue_y": "3/50",
+                            "white_point_x": "3127/10000",
+                            "white_point_y": "329/1000",
+                            "min_luminance": "1/200",
+                            "max_luminance": "1000/1"
                         },
                         {
                             "side_data_type": "Content light level metadata",
@@ -1094,11 +1092,15 @@ mod tests {
     }
 
     #[test]
-    fn chroma_extraction_handles_canonical_smpte_string() {
-        let s = "R(0.6800,0.3200)G(0.2650,0.6900)B(0.1500,0.0600)WP(0.3127,0.3290)";
-        assert_eq!(extract_chroma_pair(s, "R(").unwrap(), (0.6800, 0.3200));
-        assert_eq!(extract_chroma_pair(s, "WP(").unwrap(), (0.3127, 0.3290));
-        assert!(extract_chroma_pair(s, "Z(").is_none());
+    fn mastering_without_a_value_is_not_reported() {
+        // A stream may give only its luminance, which ffprobe writes as 0/0
+        // primaries.
+        let entry = serde_json::json!({
+            "red_x": "0/0", "red_y": "0/0", "green_x": "0/0", "green_y": "0/0",
+            "blue_x": "0/0", "blue_y": "0/0", "white_point_x": "0/0", "white_point_y": "0/0",
+            "min_luminance": "1/10000", "max_luminance": "1000/1"
+        });
+        assert_eq!(parse_mastering_display(&entry), None);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use async_graphql::Context;
-use noflex_core::{EditionId, MediaFileId, SessionId, UserId, WorkId};
+use noflex_core::{EditionId, LibraryId, MediaFileId, SessionId, UserId, WorkId};
 
 use crate::{Storage, domain::Work, error::StorageResult};
 
@@ -24,8 +24,12 @@ pub fn caller_session(ctx: &Context<'_>) -> Option<SessionId> {
 }
 
 impl RequestUser {
+    /// The user every read on this caller's behalf is filtered for. An
+    /// administrator too: their pass over everything lives in the storage
+    /// predicate, which keeps other users' Photos libraries out of it. Only
+    /// the server's own work reads unfiltered, with `None`.
     pub fn access_user_id(self) -> Option<UserId> {
-        (!self.is_admin).then_some(self.user_id)
+        Some(self.user_id)
     }
 }
 
@@ -40,10 +44,20 @@ pub async fn user_can_access_work(
     user: RequestUser,
     work: WorkId,
 ) -> StorageResult<bool> {
-    if user.is_admin {
-        return Ok(storage.get_work(work).await?.is_some());
-    }
     storage.user_can_access_work(user.user_id, work).await
+}
+
+/// Whether `user` can see `library`; see
+/// [`Storage::visible_library_ids`].
+pub async fn user_can_see_library(
+    storage: &dyn Storage,
+    user: RequestUser,
+    library: LibraryId,
+) -> StorageResult<bool> {
+    Ok(storage
+        .visible_library_ids(user.user_id)
+        .await?
+        .contains(&library))
 }
 
 pub async fn visible_work(

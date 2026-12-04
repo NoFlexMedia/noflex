@@ -48,16 +48,12 @@ const DELETE_ITEMS: &str = "DELETE FROM collection_items WHERE collection_id = ?
 const INSERT_ITEM: &str =
     "INSERT INTO collection_items (collection_id, work_id, position) VALUES (?1, ?2, ?3)";
 
-fn item_sql(select: &str, cursor_clause: &str, limit_clause: &str, enforce_access: bool) -> String {
-    let access_clause = if enforce_access {
-        let access = crate::repo::restrictions::accessible_work_predicate("w", 4);
-        format!("AND {access}")
-    } else {
-        String::new()
-    };
+/// The principal's id is `?4`, which every item query binds.
+fn item_sql(select: &str, cursor_clause: &str, limit_clause: &str) -> String {
+    let access = crate::repo::restrictions::accessible_work_predicate("w", 4);
     format!(
         "SELECT {select} FROM collection_items ci JOIN works w ON w.id = ci.work_id \
-         WHERE ci.collection_id = ?1 {cursor_clause} {access_clause} {limit_clause}"
+         WHERE ci.collection_id = ?1 {cursor_clause} AND {access} {limit_clause}"
     )
 }
 
@@ -300,15 +296,11 @@ pub(crate) async fn items(
 ) -> StorageResult<ItemPage<WorkId>> {
     let limit = limit.clamp(1, ITEM_PAGE_MAX);
     let decoded = cursor.as_ref().map(decode_cursor).transpose()?;
-    let enforce_access = !principal.is_admin;
-    let principal_param = || Value::Blob(uuid_to_blob(principal.user_id.into_uuid()));
     let (position, work_id) = decoded.unzip();
-    let limit_param = if enforce_access { 5 } else { 4 };
     let sql = item_sql(
         "ci.work_id, ci.position",
         "AND (?2 IS NULL OR ci.position > ?2 OR (ci.position = ?2 AND ci.work_id > ?3))",
-        &format!("ORDER BY ci.position, ci.work_id LIMIT ?{limit_param}"),
-        enforce_access,
+        "ORDER BY ci.position, ci.work_id LIMIT ?5",
     );
     let mut params = vec![
         Value::Blob(uuid_to_blob(id.into_uuid())),
@@ -317,9 +309,7 @@ pub(crate) async fn items(
             .map(|id| Value::Blob(uuid_to_blob(id.into_uuid())))
             .unwrap_or(Value::Null),
     ];
-    if enforce_access {
-        params.push(principal_param());
-    }
+    params.push(Value::Blob(uuid_to_blob(principal.user_id.into_uuid())));
     params.push(Value::Integer(i64::from(limit) + 1));
     let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
     let mut out = Vec::with_capacity(limit as usize + 1);

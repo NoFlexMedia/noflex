@@ -91,6 +91,7 @@ pub(crate) async fn delete_account(
     )
     .await
     .map_err(map_turso)?;
+    crate::repo::photos::delete_library_of(conn, user).await?;
     conn.execute("DELETE FROM users WHERE id = ?1", vec![id])
         .await
         .map_err(map_turso)?;

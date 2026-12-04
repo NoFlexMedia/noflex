@@ -47,26 +47,17 @@ pub async fn likely_watched(
     let continuing = storage
         .continue_watching(user.user_id, now - CONTINUE_WATCHING_DECAY, CONTINUE_LIMIT)
         .await?;
-    let accessible = if user.is_admin {
-        None
-    } else {
-        let ids = continuing.iter().map(|work| work.id).collect::<Vec<_>>();
-        Some(
-            storage
-                .accessible_work_ids(user.user_id, &ids)
-                .await?
-                .into_iter()
-                .collect::<HashSet<_>>(),
-        )
-    };
+    let ids = continuing.iter().map(|work| work.id).collect::<Vec<_>>();
+    let accessible = storage
+        .accessible_work_ids(user.user_id, &ids)
+        .await?
+        .into_iter()
+        .collect::<HashSet<_>>();
 
     let mut seen: HashSet<WorkId> = HashSet::new();
     let mut likely = Vec::new();
     for work in continuing {
-        if accessible
-            .as_ref()
-            .is_some_and(|set| !set.contains(&work.id))
-        {
+        if !accessible.contains(&work.id) {
             continue;
         }
         let following = following_episodes(storage, &work, options.lookahead_episodes).await?;

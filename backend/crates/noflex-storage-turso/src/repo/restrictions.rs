@@ -132,10 +132,11 @@ pub(crate) async fn work_for_media(
     crate::repo::works::get(conn, WorkId::from_uuid(blob_to_uuid(col_blob(&value)?)?)).await
 }
 
-/// The single SQL definition of work visibility for user `?{user_param}`:
-/// administrators see everything; everyone else needs a library grant
-/// and, when a restriction row exists, must pass the parental policy
-/// documented on `UserRestrictions`. Callers bind the user id blob at
+/// The single SQL definition of work visibility for user `?{user_param}`.
+/// A work in a Photos library is its owner's alone, whoever else asks.
+/// Otherwise administrators see everything, and everyone else needs a
+/// library grant and, when a restriction row exists, must pass the parental
+/// policy documented on `UserRestrictions`. Callers bind the user id blob at
 /// `user_param`. `work_alias` must name a `works` row.
 ///
 /// A season or episode is rated as its nearest rated ancestor, since
@@ -166,11 +167,13 @@ pub(crate) fn accessible_work_predicate(work_alias: &str, user_param: usize) -> 
         })
         .concat();
     format!(
-        "(EXISTS (SELECT 1 FROM users u WHERE u.id = ?{u} AND u.is_admin = 1) OR (\
+        "(CASE WHEN EXISTS (SELECT 1 FROM photo_libraries pl WHERE pl.library_id = {work_alias}.library_id) \
+         THEN EXISTS (SELECT 1 FROM photo_libraries pl WHERE pl.library_id = {work_alias}.library_id AND pl.owner_id = ?{u}) \
+         ELSE (EXISTS (SELECT 1 FROM users u WHERE u.id = ?{u} AND u.is_admin = 1) OR (\
          EXISTS (SELECT 1 FROM user_library_access ula WHERE ula.user_id = ?{u} AND ula.library_id = {work_alias}.library_id) AND (\
          NOT EXISTS (SELECT 1 FROM user_restrictions ur WHERE ur.user_id = ?{u}) OR \
          CASE {nearest_rated}\
-         ELSE EXISTS (SELECT 1 FROM user_restrictions ur WHERE ur.user_id = ?{u} AND ur.allow_unrated = 1) END)))"
+         ELSE EXISTS (SELECT 1 FROM user_restrictions ur WHERE ur.user_id = ?{u} AND ur.allow_unrated = 1) END))) END)"
     )
 }
 

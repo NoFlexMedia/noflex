@@ -42,16 +42,17 @@ const DELETE_ITEMS: &str = "DELETE FROM playlist_items WHERE playlist_id = ?1";
 const INSERT_ITEM: &str = "INSERT INTO playlist_items (playlist_id, target_kind, target_id, position) \
     VALUES (?1, ?2, ?3, ?4)";
 
-fn item_sql(select: &str, cursor_clause: &str, limit_clause: &str, enforce_access: bool) -> String {
-    let access_clause = if enforce_access {
-        let access = crate::repo::restrictions::accessible_work_predicate("w", 5);
-        format!(
-            "AND EXISTS (SELECT 1 FROM playlists p WHERE p.id = pi.playlist_id AND p.owner_id = ?5) \
-             AND {access}"
-        )
+/// The principal's id is `?5`, which every item query binds. Only an
+/// administrator reads a playlist they don't own, and still only the items
+/// they can see.
+fn item_sql(select: &str, cursor_clause: &str, limit_clause: &str, owner_only: bool) -> String {
+    let access = crate::repo::restrictions::accessible_work_predicate("w", 5);
+    let owner_clause = if owner_only {
+        "AND EXISTS (SELECT 1 FROM playlists p WHERE p.id = pi.playlist_id AND p.owner_id = ?5)"
     } else {
-        String::new()
+        ""
     };
+    let access_clause = format!("{owner_clause} AND {access}");
     format!(
         "SELECT {select} FROM playlist_items pi \
          LEFT JOIN editions e ON pi.target_kind = 'edition' AND e.id = pi.target_id \
@@ -306,20 +307,17 @@ pub(crate) async fn items(
 ) -> StorageResult<ItemPage<PlayTarget>> {
     let limit = limit.clamp(1, ITEM_PAGE_MAX);
     let decoded = cursor.as_ref().map(decode_cursor).transpose()?;
-    let enforce_access = !principal.is_admin;
-    let principal_param = || Value::Blob(uuid_to_blob(principal.user_id.into_uuid()));
     let (position, target_kind, target_id) = match decoded {
         Some((position, target_kind, target_id)) => {
             (Some(position), Some(target_kind), Some(target_id))
         }
         None => (None, None, None),
     };
-    let limit_param = if enforce_access { 6 } else { 5 };
     let sql = item_sql(
         "pi.target_kind, pi.target_id, pi.position",
         "AND (?2 IS NULL OR pi.position > ?2 OR (pi.position = ?2 AND (pi.target_kind > ?3 OR (pi.target_kind = ?3 AND pi.target_id > ?4))))",
-        &format!("ORDER BY pi.position, pi.target_kind, pi.target_id LIMIT ?{limit_param}"),
-        enforce_access,
+        "ORDER BY pi.position, pi.target_kind, pi.target_id LIMIT ?6",
+        !principal.is_admin,
     );
     let mut params = vec![
         Value::Blob(uuid_to_blob(id.into_uuid())),
@@ -331,9 +329,7 @@ pub(crate) async fn items(
             .map(|id| Value::Blob(uuid_to_blob(id)))
             .unwrap_or(Value::Null),
     ];
-    if enforce_access {
-        params.push(principal_param());
-    }
+    params.push(Value::Blob(uuid_to_blob(principal.user_id.into_uuid())));
     params.push(Value::Integer(i64::from(limit) + 1));
     let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
     let mut out = Vec::with_capacity(limit as usize + 1);

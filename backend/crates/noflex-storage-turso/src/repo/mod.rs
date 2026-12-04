@@ -19,6 +19,7 @@ pub(crate) mod media_files;
 pub(crate) mod media_streams;
 pub(crate) mod multi_server;
 pub(crate) mod optimized_versions;
+pub(crate) mod photos;
 pub(crate) mod play_sessions;
 pub(crate) mod playlists;
 pub(crate) mod plugin_overrides;

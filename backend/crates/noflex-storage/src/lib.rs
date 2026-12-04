@@ -14,6 +14,7 @@ pub mod connection;
 pub mod domain;
 pub mod error;
 pub mod indexing;
+pub mod photos;
 pub mod query;
 pub mod search;
 pub mod store;
@@ -31,6 +32,7 @@ pub use domain::{
 };
 pub use error::{StorageError, StorageResult};
 pub use indexing::{IndexingProgress, IndexingStage};
+pub use photos::{PhotoFidelity, PhotoLibrary, PhotoPolicy};
 pub use query::{
     HybridQuery, ItemPage, ListTagsQuery, ListWorksQuery, MatchMode, Page, PageCursor, SearchMode,
     SortOrder, TagQuery, WatchedFilter, WorkFacet, WorkFacetValue, WorkFacetValues,

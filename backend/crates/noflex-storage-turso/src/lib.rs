@@ -26,6 +26,7 @@ use noflex_storage::{
         VideoScan, WatchRoom, WatchRoomMember, WatchRoomState, Work,
     },
     error::{StorageError, StorageResult},
+    photos::{PhotoLibrary, PhotoPolicy},
     query::{
         HybridQuery, ItemPage, ListTagsQuery, ListWorksQuery, Page, PageCursor, SearchMode,
         TagQuery,
@@ -730,6 +731,42 @@ impl Storage for TursoStore {
     async fn list_user_libraries(&self, user: UserId) -> StorageResult<Vec<LibraryId>> {
         let (_schema, conn) = self.reader().await?;
         repo::library_access::list_for_user(&conn, user).await
+    }
+    async fn visible_library_ids(&self, user: UserId) -> StorageResult<Vec<LibraryId>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photos::visible_library_ids(&conn, user).await
+    }
+
+    async fn get_photo_policy(&self, user: UserId) -> StorageResult<Option<PhotoPolicy>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photos::get_policy(&conn, user).await
+    }
+    async fn set_photo_policy(&self, policy: &PhotoPolicy) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| repo::photos::set_policy(
+            conn, policy
+        ))
+    }
+    async fn create_photo_library(
+        &self,
+        library: &Library,
+        photos: &PhotoLibrary,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Serial, |conn| repo::photos::create_library(
+            conn, library, photos
+        ))
+    }
+    async fn photo_library_of(&self, owner: UserId) -> StorageResult<Option<PhotoLibrary>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photos::library_of(&conn, owner).await
+    }
+    async fn get_photo_library(&self, library: LibraryId) -> StorageResult<Option<PhotoLibrary>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photos::get_library(&conn, library).await
+    }
+    async fn update_photo_library(&self, photos: &PhotoLibrary) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| repo::photos::update_library(
+            conn, photos
+        ))
     }
 
     async fn get_user_restrictions(&self, user: UserId) -> StorageResult<Option<UserRestrictions>> {

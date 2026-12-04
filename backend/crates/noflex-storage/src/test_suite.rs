@@ -19,6 +19,7 @@ use crate::{
         UserRestrictions, VideoScan, WatchRoom, WatchRoomMember, WatchRoomState, Work,
     },
     error::{StorageError, StorageResult},
+    photos::{PhotoFidelity, PhotoLibrary, PhotoPolicy},
     query::PageCursor,
     store::{Storage, atomic},
 };
@@ -181,6 +182,9 @@ where
     playlist_items_mixed_targets(store).await;
     playlist_user_delete_cascade(store).await;
     user_restrictions_and_access(store).await;
+    photo_libraries_are_private_to_their_owner(store).await;
+    photo_library_is_one_per_owner_and_goes_with_them(store).await;
+    photo_policy_round_trip(store).await;
     episodes_are_rated_as_their_series(store).await;
     batch_work_reads_preserve_order_and_access(store).await;
     watch_room_lifecycle(store).await;
@@ -1491,9 +1495,13 @@ fn make_media(edition_id: EditionId, path: &str, mtime: OffsetDateTime) -> Media
     }
 }
 
-fn admin_principal() -> RequestUser {
+/// A fresh administrator, stored: the store checks an administrator's pass
+/// against their user row.
+async fn admin_principal<S: Storage + ?Sized>(store: &S) -> RequestUser {
+    let admin = make_user(&format!("admin-{}", UserId::new()), true);
+    store.upsert_user(&admin).await.expect("admin");
     RequestUser {
-        user_id: UserId::new(),
+        user_id: admin.id,
         is_admin: true,
     }
 }
@@ -9746,7 +9754,7 @@ async fn plugin_collections_follow_their_list<S: Storage + ?Sized>(store: &S) {
     };
     let members = |id: CollectionId| async move {
         store
-            .collection_items(id, admin_principal(), 50, None)
+            .collection_items(id, admin_principal(store).await, 50, None)
             .await
             .expect("items")
             .items
@@ -10214,7 +10222,7 @@ async fn collection_items_order_and_dedupe<S: Storage + ?Sized>(store: &S) {
         .await
         .expect("set items");
     let first = store
-        .collection_items(collection.id, admin_principal(), 1, None)
+        .collection_items(collection.id, admin_principal(store).await, 1, None)
         .await
         .expect("first page");
     assert_eq!(first.items, vec![w2.id]);
@@ -10223,7 +10231,7 @@ async fn collection_items_order_and_dedupe<S: Storage + ?Sized>(store: &S) {
     let foreign = store
         .collection_items(
             CollectionId::new(),
-            admin_principal(),
+            admin_principal(store).await,
             1,
             Some(cursor_for_another_collection),
         )
@@ -10231,13 +10239,23 @@ async fn collection_items_order_and_dedupe<S: Storage + ?Sized>(store: &S) {
         .expect("cursor from another collection");
     assert!(foreign.items.is_empty());
     let middle = store
-        .collection_items(collection.id, admin_principal(), 1, first.end_cursor)
+        .collection_items(
+            collection.id,
+            admin_principal(store).await,
+            1,
+            first.end_cursor,
+        )
         .await
         .expect("middle page");
     assert_eq!(middle.items, vec![w1.id]);
     assert!(middle.has_next);
     let final_page = store
-        .collection_items(collection.id, admin_principal(), 1, middle.end_cursor)
+        .collection_items(
+            collection.id,
+            admin_principal(store).await,
+            1,
+            middle.end_cursor,
+        )
         .await
         .expect("final page");
     assert_eq!(final_page.items, vec![w3.id]);
@@ -10246,7 +10264,7 @@ async fn collection_items_order_and_dedupe<S: Storage + ?Sized>(store: &S) {
     let err = store
         .collection_items(
             collection.id,
-            admin_principal(),
+            admin_principal(store).await,
             10,
             Some(PageCursor("bad".to_string())),
         )
@@ -10260,7 +10278,7 @@ async fn collection_items_order_and_dedupe<S: Storage + ?Sized>(store: &S) {
         .await
         .expect("reorder");
     let items = store
-        .collection_items(collection.id, admin_principal(), 10, None)
+        .collection_items(collection.id, admin_principal(store).await, 10, None)
         .await
         .expect("reordered");
     assert_eq!(items.items, vec![w3.id, w2.id]);
@@ -10271,7 +10289,7 @@ async fn collection_items_order_and_dedupe<S: Storage + ?Sized>(store: &S) {
         .await
         .expect("dedupe set");
     let items = store
-        .collection_items(collection.id, admin_principal(), u32::MAX, None)
+        .collection_items(collection.id, admin_principal(store).await, u32::MAX, None)
         .await
         .expect("deduped");
     assert_eq!(items.items, vec![w1.id, w3.id, w2.id]);
@@ -10456,7 +10474,7 @@ async fn visible_item_pagination<S: Storage + ?Sized>(store: &S) {
     );
     assert_eq!(
         store
-            .playlist_items(playlist.id, admin_principal(), 10, None)
+            .playlist_items(playlist.id, admin_principal(store).await, 10, None)
             .await
             .expect("admin page")
             .items
@@ -10492,7 +10510,7 @@ async fn collection_items_cascade<S: Storage + ?Sized>(store: &S) {
     // Deleting a work pulls it out of the membership list.
     store.delete_work(w2.id).await.expect("delete work");
     let items = store
-        .collection_items(collection.id, admin_principal(), 10, None)
+        .collection_items(collection.id, admin_principal(store).await, 10, None)
         .await
         .expect("items after work delete");
     assert_eq!(items.items, vec![w1.id]);
@@ -10503,7 +10521,7 @@ async fn collection_items_cascade<S: Storage + ?Sized>(store: &S) {
         .await
         .expect("delete collection");
     let items = store
-        .collection_items(collection.id, admin_principal(), 10, None)
+        .collection_items(collection.id, admin_principal(store).await, 10, None)
         .await
         .expect("items after collection delete");
     assert!(items.items.is_empty());
@@ -10620,7 +10638,7 @@ async fn playlist_items_mixed_targets<S: Storage + ?Sized>(store: &S) {
         .await
         .expect("set items");
     let first = store
-        .playlist_items(playlist.id, admin_principal(), 1, None)
+        .playlist_items(playlist.id, admin_principal(store).await, 1, None)
         .await
         .expect("first page");
     assert_eq!(first.items, vec![PlayTarget::Edition(edition.id)]);
@@ -10629,7 +10647,7 @@ async fn playlist_items_mixed_targets<S: Storage + ?Sized>(store: &S) {
     let foreign = store
         .playlist_items(
             PlaylistId::new(),
-            admin_principal(),
+            admin_principal(store).await,
             1,
             Some(cursor_for_another_playlist),
         )
@@ -10637,7 +10655,12 @@ async fn playlist_items_mixed_targets<S: Storage + ?Sized>(store: &S) {
         .expect("cursor from another playlist");
     assert!(foreign.items.is_empty());
     let final_page = store
-        .playlist_items(playlist.id, admin_principal(), 1, first.end_cursor)
+        .playlist_items(
+            playlist.id,
+            admin_principal(store).await,
+            1,
+            first.end_cursor,
+        )
         .await
         .expect("final page");
     assert_eq!(final_page.items, vec![PlayTarget::Work(work.id)]);
@@ -10645,7 +10668,7 @@ async fn playlist_items_mixed_targets<S: Storage + ?Sized>(store: &S) {
     let err = store
         .playlist_items(
             playlist.id,
-            admin_principal(),
+            admin_principal(store).await,
             10,
             Some(PageCursor("bad".to_string())),
         )
@@ -10661,7 +10684,7 @@ async fn playlist_items_mixed_targets<S: Storage + ?Sized>(store: &S) {
         .await
         .expect("deduped append");
     let items = store
-        .playlist_items(playlist.id, admin_principal(), u32::MAX, None)
+        .playlist_items(playlist.id, admin_principal(store).await, u32::MAX, None)
         .await
         .expect("items after append");
     assert_eq!(
@@ -10698,7 +10721,7 @@ async fn playlist_user_delete_cascade<S: Storage + ?Sized>(store: &S) {
         "playlists wipe with their owner"
     );
     let items = store
-        .playlist_items(playlist.id, admin_principal(), 10, None)
+        .playlist_items(playlist.id, admin_principal(store).await, 10, None)
         .await
         .expect("items after user delete");
     assert!(items.items.is_empty());
@@ -12613,5 +12636,271 @@ async fn play_sessions_round_trip_filter_and_page<S: Storage + ?Sized>(store: &S
             .await
             .expect("get a1")
             .is_some()
+    );
+}
+
+fn make_photo_library(owner: UserId, name: &str) -> (Library, PhotoLibrary) {
+    let library = Library {
+        id: LibraryId::new(),
+        name: name.to_string(),
+        kind: LibraryKind::Photos,
+        paths: Vec::new(),
+        ..Default::default()
+    };
+    let photos = PhotoLibrary {
+        library_id: library.id,
+        owner_id: owner,
+        default_fidelity: PhotoFidelity::Optimized,
+        original_grace_days: None,
+        pregenerate_previews: true,
+        created_at: OffsetDateTime::now_utc()
+            .replace_nanosecond(0)
+            .expect("whole second"),
+    };
+    (library, photos)
+}
+
+/// A Photos library is its owner's alone: an administrator's pass over
+/// every library stops at it, and a grant to it does nothing.
+async fn photo_libraries_are_private_to_their_owner<S: Storage + ?Sized>(store: &S) {
+    let owner = make_user("photo-owner", false);
+    let other = make_user("photo-other", false);
+    let admin = make_user("photo-admin", true);
+    for user in [&owner, &other, &admin] {
+        store.upsert_user(user).await.expect("user");
+    }
+    let (library, photos) = make_photo_library(owner.id, "Owner's Photos");
+    store
+        .create_photo_library(&library, &photos)
+        .await
+        .expect("create");
+    let server = test_library("Photo Privacy Server Library");
+    store.upsert_library(&server).await.expect("server library");
+    let now = OffsetDateTime::now_utc();
+    let photo = make_work_of_kind(library.id, WorkKind::Photo, "Private Beach", now);
+    store.upsert_work(&photo).await.expect("photo");
+    let movie = make_work(server.id, "Photo Privacy Movie", now);
+    store.upsert_work(&movie).await.expect("movie");
+    store
+        .grant_library_access(other.id, library.id)
+        .await
+        .expect("grant");
+
+    for (user, sees_photo) in [(owner.id, true), (other.id, false), (admin.id, false)] {
+        assert_eq!(
+            store
+                .user_can_access_work(user, photo.id)
+                .await
+                .expect("can access"),
+            sees_photo,
+        );
+        assert_eq!(
+            store
+                .accessible_work_ids(user, &[photo.id, movie.id])
+                .await
+                .expect("accessible")
+                .contains(&photo.id),
+            sees_photo,
+        );
+        let listed = store
+            .list_works(&crate::query::ListWorksQuery {
+                access_user_id: Some(user),
+                library: Some(library.id),
+                limit: 10,
+                ..Default::default()
+            })
+            .await
+            .expect("list")
+            .items;
+        assert_eq!(listed.iter().any(|w| w.id == photo.id), sees_photo);
+        let found = store
+            .search_lexical("Private Beach", &[], Some(user), 10)
+            .await
+            .expect("search");
+        assert_eq!(found.iter().any(|hit| hit.work == photo.id), sees_photo);
+        assert_eq!(
+            store
+                .visible_library_ids(user)
+                .await
+                .expect("visible")
+                .contains(&library.id),
+            sees_photo,
+        );
+    }
+    assert!(
+        store
+            .user_can_access_work(admin.id, movie.id)
+            .await
+            .expect("admin still sees server libraries")
+    );
+    let admin_libraries = store.visible_library_ids(admin.id).await.expect("visible");
+    assert!(admin_libraries.contains(&server.id));
+    assert!(
+        !store
+            .visible_library_ids(other.id)
+            .await
+            .expect("visible")
+            .contains(&server.id),
+        "an ungranted server library stays hidden"
+    );
+    assert!(
+        store
+            .visible_library_ids(UserId::new())
+            .await
+            .expect("unknown user")
+            .is_empty()
+    );
+
+    for user in [owner.id, other.id, admin.id] {
+        store.delete_user(user).await.expect("delete user");
+    }
+    store
+        .delete_library(server.id)
+        .await
+        .expect("delete server");
+}
+
+async fn photo_library_is_one_per_owner_and_goes_with_them<S: Storage + ?Sized>(store: &S) {
+    let owner = make_user("photo-single-owner", false);
+    store.upsert_user(&owner).await.expect("owner");
+    assert!(
+        store
+            .photo_library_of(owner.id)
+            .await
+            .expect("none")
+            .is_none()
+    );
+    let (library, photos) = make_photo_library(owner.id, "Only Photos");
+    store
+        .create_photo_library(&library, &photos)
+        .await
+        .expect("create");
+    assert_eq!(
+        store.photo_library_of(owner.id).await.expect("of owner"),
+        Some(photos.clone())
+    );
+    assert_eq!(
+        store
+            .get_photo_library(library.id)
+            .await
+            .expect("by library"),
+        Some(photos.clone())
+    );
+    let stored = store
+        .get_library(library.id)
+        .await
+        .expect("get")
+        .expect("library row");
+    assert_eq!(stored.kind, LibraryKind::Photos);
+
+    let (second, second_photos) = make_photo_library(owner.id, "Second Photos");
+    assert!(matches!(
+        store.create_photo_library(&second, &second_photos).await,
+        Err(StorageError::Conflict(_))
+    ));
+    assert!(
+        store.get_library(second.id).await.expect("get").is_none(),
+        "a refused library leaves no row behind"
+    );
+    let (orphan, orphan_photos) = make_photo_library(UserId::new(), "Nobody's Photos");
+    assert!(matches!(
+        store.create_photo_library(&orphan, &orphan_photos).await,
+        Err(StorageError::NotFound)
+    ));
+
+    let updated = PhotoLibrary {
+        default_fidelity: PhotoFidelity::Original,
+        original_grace_days: Some(7),
+        pregenerate_previews: false,
+        ..photos.clone()
+    };
+    store.update_photo_library(&updated).await.expect("update");
+    assert_eq!(
+        store.photo_library_of(owner.id).await.expect("of owner"),
+        Some(updated)
+    );
+    assert!(matches!(
+        store
+            .update_photo_library(&PhotoLibrary {
+                library_id: LibraryId::new(),
+                ..photos
+            })
+            .await,
+        Err(StorageError::NotFound)
+    ));
+
+    let photo = make_work_of_kind(
+        library.id,
+        WorkKind::Photo,
+        "Kept Photo",
+        OffsetDateTime::now_utc(),
+    );
+    store.upsert_work(&photo).await.expect("photo");
+    store.delete_user(owner.id).await.expect("delete owner");
+    assert!(store.get_library(library.id).await.expect("get").is_none());
+    assert!(store.get_work(photo.id).await.expect("get").is_none());
+
+    let leaving = make_user("photo-leaving-owner", false);
+    store.upsert_user(&leaving).await.expect("leaving");
+    let (library, photos) = make_photo_library(leaving.id, "Leaving Photos");
+    store
+        .create_photo_library(&library, &photos)
+        .await
+        .expect("create");
+    store
+        .delete_account(leaving.id, OffsetDateTime::now_utc())
+        .await
+        .expect("delete account");
+    assert!(
+        store.get_library(library.id).await.expect("get").is_none(),
+        "deleting an account takes its Photos library too"
+    );
+}
+
+async fn photo_policy_round_trip<S: Storage + ?Sized>(store: &S) {
+    let user = make_user("photo-policy-user", false);
+    store.upsert_user(&user).await.expect("user");
+    assert!(
+        store
+            .get_photo_policy(user.id)
+            .await
+            .expect("none")
+            .is_none()
+    );
+    let policy = PhotoPolicy {
+        user_id: user.id,
+        can_create_library: true,
+        quota_bytes: Some(50 * 1024 * 1024 * 1024),
+        allow_original: false,
+        allow_pregenerated_previews: false,
+    };
+    store.set_photo_policy(&policy).await.expect("set");
+    assert_eq!(
+        store.get_photo_policy(user.id).await.expect("get"),
+        Some(policy.clone())
+    );
+    let unlimited = PhotoPolicy {
+        quota_bytes: None,
+        allow_original: true,
+        ..policy
+    };
+    store.set_photo_policy(&unlimited).await.expect("replace");
+    assert_eq!(
+        store.get_photo_policy(user.id).await.expect("get"),
+        Some(unlimited)
+    );
+    assert!(matches!(
+        store
+            .set_photo_policy(&PhotoPolicy::default_for(UserId::new()))
+            .await,
+        Err(StorageError::NotFound)
+    ));
+    store.delete_user(user.id).await.expect("delete");
+    assert!(
+        store
+            .get_photo_policy(user.id)
+            .await
+            .expect("gone")
+            .is_none()
     );
 }

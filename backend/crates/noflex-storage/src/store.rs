@@ -30,6 +30,7 @@ use crate::{
         WatchRoomMember, WatchRoomState, WatchedWork, Work, WorkFeatures,
     },
     error::StorageResult,
+    photos::{PhotoLibrary, PhotoPolicy},
     query::{
         HybridQuery, ItemPage, ListTagsQuery, ListWorksQuery, Page, PageCursor, PlaySessionQuery,
         TagQuery, WorkFacetValues, WorkFacetsQuery,
@@ -427,6 +428,37 @@ pub trait Storage: Send + Sync + 'static {
     async fn grant_library_access(&self, user: UserId, library: LibraryId) -> StorageResult<()>;
     async fn revoke_library_access(&self, user: UserId, library: LibraryId) -> StorageResult<()>;
     async fn list_user_libraries(&self, user: UserId) -> StorageResult<Vec<LibraryId>>;
+    /// The libraries `user` can see, in name order: their own Photos library,
+    /// and every server library if they're an administrator or else the ones
+    /// they've been granted. Another user's Photos library is never among
+    /// them, whoever asks. An unknown user sees nothing.
+    async fn visible_library_ids(&self, user: UserId) -> StorageResult<Vec<LibraryId>>;
+
+    // ---- Photos ----------------------------------------------------------
+    /// The policy an administrator set for `user`, if any; see
+    /// [`PhotoPolicy::default_for`] for the one that applies without.
+    async fn get_photo_policy(&self, user: UserId) -> StorageResult<Option<PhotoPolicy>>;
+    /// Replace `policy.user_id`'s policy. It only gates what comes next: a
+    /// library the user already has stays. An unknown user is
+    /// [`StorageError::NotFound`](crate::StorageError::NotFound).
+    async fn set_photo_policy(&self, policy: &PhotoPolicy) -> StorageResult<()>;
+    /// Create `library` as `photos.owner_id`'s own Photos library, both rows
+    /// at once. `photos.library_id` must be `library.id`. A user has at most
+    /// one: a second is [`StorageError::Conflict`](crate::StorageError::Conflict),
+    /// and an unknown owner [`StorageError::NotFound`](crate::StorageError::NotFound).
+    async fn create_photo_library(
+        &self,
+        library: &Library,
+        photos: &PhotoLibrary,
+    ) -> StorageResult<()>;
+    /// `owner`'s Photos library, if they have one.
+    async fn photo_library_of(&self, owner: UserId) -> StorageResult<Option<PhotoLibrary>>;
+    /// The Photos library `library` is, if it's one.
+    async fn get_photo_library(&self, library: LibraryId) -> StorageResult<Option<PhotoLibrary>>;
+    /// Replace the settings of `photos.library_id`'s Photos library; its
+    /// owner and creation time never change. An unknown library is
+    /// [`StorageError::NotFound`](crate::StorageError::NotFound).
+    async fn update_photo_library(&self, photos: &PhotoLibrary) -> StorageResult<()>;
 
     // ---- Restrictions / target access ----------------------------------
     async fn get_user_restrictions(&self, user: UserId) -> StorageResult<Option<UserRestrictions>>;

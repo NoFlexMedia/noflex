@@ -52,7 +52,7 @@ impl Loader<WorkLoadKey> for WorkLoader {
         let mut allowed_by_user: HashMap<_, HashSet<_>> = HashMap::new();
         for user in keys
             .iter()
-            .filter(|key| !key.access_checked && !key.user.is_admin)
+            .filter(|key| !key.access_checked)
             .map(|key| key.user.user_id)
             .collect::<HashSet<_>>()
         {
@@ -68,7 +68,6 @@ impl Loader<WorkLoadKey> for WorkLoader {
             .copied()
             .map(|key| {
                 let visible = key.access_checked
-                    || key.user.is_admin
                     || allowed_by_user
                         .get(&key.user.user_id)
                         .is_some_and(|ids| ids.contains(&key.work_id));

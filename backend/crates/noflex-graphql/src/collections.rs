@@ -130,12 +130,9 @@ impl CollectionsQuery {
         let window = paging::Window::new(first, after, ITEM_PAGE_DEFAULT, ITEM_PAGE_MAX)?;
         let storage = storage(ctx)?;
         let user = access::request_user(ctx)?;
-        if !user.is_admin
-            && !storage
-                .list_user_libraries(user.user_id)
-                .await
-                .map_err(gql_err)?
-                .contains(&library_id)
+        if !noflex_storage::access::user_can_see_library(storage.as_ref(), user, library_id)
+            .await
+            .map_err(gql_err)?
         {
             return Ok(paging::empty());
         }
@@ -159,12 +156,13 @@ impl CollectionsQuery {
         let Some(collection) = collection else {
             return Ok(None);
         };
-        if !user.is_admin
-            && !storage
-                .list_user_libraries(user.user_id)
-                .await
-                .map_err(gql_err)?
-                .contains(&collection.library_id)
+        if !noflex_storage::access::user_can_see_library(
+            storage.as_ref(),
+            user,
+            collection.library_id,
+        )
+        .await
+        .map_err(gql_err)?
         {
             return Ok(None);
         }

@@ -335,6 +335,19 @@ async fn graphql_trickplay_urls_only_carry_tokens_for_authenticated_requests() {
         .generate(&edition)
         .await
         .expect("generate");
+    let caller = User {
+        id: UserId::new(),
+        username: "trickplay-admin".to_string(),
+        display_name: None,
+        password_hash: String::new(),
+        is_admin: true,
+        role: UserRole::Admin,
+        created_at: OffsetDateTime::now_utc(),
+        avatar_updated_at: None,
+        has_pin: false,
+    };
+    storage.upsert_user(&caller).await.expect("admin");
+    let caller = caller.id;
     let jwt = Arc::new(JwtConfig::for_server(temp.path()).expect("JWT config"));
     let schema = build_schema(SchemaContext {
         storage: Some(storage),
@@ -349,7 +362,6 @@ async fn graphql_trickplay_urls_only_carry_tokens_for_authenticated_requests() {
     let anonymous = schema.execute(query.clone()).await;
     assert!(!anonymous.errors.is_empty(), "anonymous request must fail");
 
-    let caller = UserId::new();
     let authenticated = schema
         .execute(async_graphql::Request::new(query).data(RequestUser {
             user_id: caller,

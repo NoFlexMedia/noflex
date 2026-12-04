@@ -10,6 +10,7 @@ The backend-agnostic `Storage` trait, the storage-shape domain types, and the co
 - **Model subtypes with Class Table Inheritance**: the parent table holds the shared columns and a `kind` discriminator, and each subtype's table only its own, keyed by the parent's id `ON DELETE CASCADE` (`media_streams` and `video_streams` in `noflex-storage-turso`).
 - **Every backend passes the conformance suite** (`test_suite.rs`); a new `Storage` method gets conformance tests.
 - **Storage-shape domain types (`Library`, `Work`, `Edition`, ...) derive `async_graphql::SimpleObject` here** and GraphQL uses them directly: no `XxxGql` mirrors, aliases or re-tagging `From` impls. The trait surface itself stays GraphQL-free.
+- **Every read on a caller's behalf is filtered for them, administrators included** (`RequestUser::access_user_id` is always `Some`). An administrator's pass over every library is the backend's to apply, since it stops at other users' Photos libraries; never short-circuit a visibility check on `is_admin`. Only the server's own work reads unfiltered.
 - Search is lexical, vector or hybrid (the default, by reciprocal rank fusion); every backend implements all three.
 - **"Is it still indexing" is `Work.indexing`, never `metadataStatus`**: a work with no match stays `Unconfirmed` for good.
 

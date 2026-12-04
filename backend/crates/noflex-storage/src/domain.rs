@@ -3026,12 +3026,9 @@ impl Collection {
         )?;
         let storage = complex_storage(ctx)?;
         let user = crate::access::request_user(ctx)?;
-        if !user.is_admin
-            && !storage
-                .list_user_libraries(user.user_id)
-                .await
-                .map_err(|e| async_graphql::Error::new(e.to_string()))?
-                .contains(&self.library_id)
+        if !crate::access::user_can_see_library(storage.as_ref(), user, self.library_id)
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?
         {
             return Ok(crate::connection::empty());
         }

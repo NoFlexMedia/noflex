@@ -119,7 +119,10 @@ pub(crate) async fn list_all(conn: &Connection) -> StorageResult<Vec<User>> {
     Ok(out)
 }
 
+/// Must run in a serial transaction: it deletes the user's Photos library,
+/// whose works others may be writing to.
 pub(crate) async fn delete(conn: &Connection, id: UserId) -> StorageResult<()> {
+    crate::repo::photos::delete_library_of(conn, id).await?;
     conn.execute(DELETE, vec![Value::Blob(uuid_to_blob(id.into_uuid()))])
         .await
         .map_err(map_turso)?;

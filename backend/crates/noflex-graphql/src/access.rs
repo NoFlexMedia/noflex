@@ -93,14 +93,6 @@ pub(crate) async fn visible_targets(
     candidates.dedup();
     let visible: HashSet<WorkId> = if candidates.is_empty() {
         HashSet::new()
-    } else if user.is_admin {
-        storage
-            .get_works(&candidates)
-            .await
-            .map_err(gql)?
-            .into_iter()
-            .map(|work| work.id)
-            .collect()
     } else {
         storage
             .accessible_work_ids(user.user_id, &candidates)

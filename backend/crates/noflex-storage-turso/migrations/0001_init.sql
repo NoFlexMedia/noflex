@@ -616,6 +616,32 @@ CREATE TABLE IF NOT EXISTS user_restriction_ratings (
     PRIMARY KEY (user_id, tag_id)
 );
 
+-- What an administrator lets a user do with Photos. Without a row a user
+-- can't create a Photos library (administrators always can). NULL quota is
+-- no limit.
+CREATE TABLE IF NOT EXISTS user_photo_policies (
+    user_id                     BLOB PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    can_create_library          INTEGER NOT NULL,
+    quota_bytes                 INTEGER,
+    allow_original              INTEGER NOT NULL,
+    allow_pregenerated_previews INTEGER NOT NULL
+);
+
+-- A user's own Photos library: the `libraries` subtype that makes a library
+-- private to its owner, administrators included (`accessible_work_predicate`).
+-- The owner FK restricts so a user is never deleted out from under their
+-- library, which would leave it a server library every administrator sees;
+-- deleting a user deletes their library first. NULL grace days is the
+-- server's default.
+CREATE TABLE IF NOT EXISTS photo_libraries (
+    library_id           BLOB PRIMARY KEY REFERENCES libraries(id) ON DELETE CASCADE,
+    owner_id             BLOB NOT NULL UNIQUE REFERENCES users(id) ON DELETE RESTRICT,
+    default_fidelity     TEXT NOT NULL,
+    original_grace_days  INTEGER,
+    pregenerate_previews INTEGER NOT NULL,
+    created_at           TEXT NOT NULL
+);
+
 -- Host-side bookkeeping for plugin background tasks. Plugins never see
 -- these tables; the plugin-host scheduler is the only writer. No FKs —
 -- rows belong to plugins, not users, and uninstall cleanup is an

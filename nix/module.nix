@@ -101,7 +101,7 @@ in
       type = lib.types.nullOr lib.types.path;
       default = null;
       example = "/var/log/noflex/noflex.log";
-      description = "Optional path to the log file (rotation planned).";
+      description = "File to append log lines to instead of the journal. NoFlex never rotates it.";
     };
 
     hwaccel = lib.mkOption {

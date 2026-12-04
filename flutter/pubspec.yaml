@@ -43,7 +43,7 @@ dependencies:
   window_manager: ^0.5.2
 
   # Downloads. URLSession and WorkManager underneath; see AGENTS.md "Downloads".
-  background_downloader: ^9.6.5
+  background_downloader: ^9.6.8
   workmanager: ^0.10.10
   connectivity_plus: ^7.3.2
   file_picker: ^13.3.2

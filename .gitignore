@@ -5,6 +5,10 @@ Cargo.lock.bak
 .cargo/
 # A plugin's build settings, which xtask builds it from its own directory to apply.
 !backend/plugins/*/.cargo/
+# The workspace's: only the `cargo xtask` alias.
+!backend/.cargo/
+backend/.cargo/*
+!backend/.cargo/config.toml
 
 # Nix
 /result

@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# `cargo xtask <task>`, as the docs, justfiles and release workflow run it.
+[alias]
+xtask = "run --quiet --package xtask --"

@@ -12,7 +12,7 @@
   import { player } from "$lib/playback.svelte.js";
   import { ScanWatch } from "$lib/scans.svelte.js";
   import { app } from "$lib/session.svelte.js";
-  import { poll, toast } from "$lib/ui.svelte.js";
+  import { toast } from "$lib/ui.svelte.js";
   import { date, titleCase } from "$lib/format.js";
   import { pickImage } from "$lib/images.js";
   import Hero from "$components/Hero.svelte";
@@ -84,10 +84,15 @@
   });
   let scanning = $derived(app.libraries.filter((library) => scans.running.includes(library.id)));
   $effect(() => {
-    if (!scanning.length) return;
-    const stopScans = scans.follow();
-    const stopHome = poll(() => refetch(home), 5000);
-    return () => { stopScans(); stopHome(); };
+    if (scanning.length) return scans.follow();
+  });
+  // The rows refill as the scan pushes that it's added works, a few seconds apart at most.
+  const FILL_MS = 4000;
+  let filled = 0;
+  $effect(() => {
+    if (!scans.found) return;
+    const timer = setTimeout(() => { filled = Date.now(); refetch(home); }, Math.max(0, filled + FILL_MS - Date.now()));
+    return () => clearTimeout(timer);
   });
   const ACTIVITY_ICON = { PLAY: Play, SCAN: ArrowsClockwise, DELETE: Trash };
   const activityIcon = (kind) => ACTIVITY_ICON[Object.keys(ACTIVITY_ICON).find((prefix) => kind.startsWith(prefix))] ?? Plus;

@@ -10,11 +10,13 @@
   import Stack from "phosphor-svelte/lib/Stack";
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
   import X from "phosphor-svelte/lib/X";
-  import { AdminTranscoderStore, graphql } from "$houdini";
+  import { untrack } from "svelte";
+  import { AdminOptimizedVersionStatsUpdatesStore, AdminOptimizedVersionsStore, AdminOptimizedVersionsUpdatesStore, AdminTranscoderStore, graphql } from "$houdini";
   import { clientCapabilities } from "$codecs";
   import { bytes, pixelTier, profileName } from "$lib/format.js";
   import { failure, fetchQuery, refetch, request } from "$lib/graphql.js";
-  import { attempt, poll } from "$lib/ui.svelte.js";
+  import { LiveQuery } from "$lib/liveQuery.svelte.js";
+  import { attempt } from "$lib/ui.svelte.js";
   import Avatar from "$components/Avatar.svelte";
   import State from "$components/State.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
@@ -27,15 +29,8 @@
   $effect(() => { fetchQuery(transcoder); });
 
   const PAGE_SIZE = 25;
-  const versions = graphql(`
-    query AdminOptimizedVersions($after: String) @cache(policy: NetworkOnly) {
-      optimizedVersionStats { ready queued running failed readyBytes }
-      optimizedVersions(first: 25, after: $after) {
-        nodes { id variantKey status progress sizeBytes error description lastUsedAt finishedAt work { id title } }
-        pageInfo { hasNextPage endCursor }
-      }
-    }
-  `);
+  // Pushed as they change; polled only while the socket is down.
+  const versions = new LiveQuery(new AdminOptimizedVersionsStore(), [new AdminOptimizedVersionStatsUpdatesStore(), new AdminOptimizedVersionsUpdatesStore()], 5000);
   const versionDetail = graphql(`
     query OptimizedVersionDetail($id: ID!) @cache(policy: NetworkOnly) {
       optimizedVersion(id: $id) {
@@ -64,17 +59,16 @@
   let after = $derived(cursors[cursors.length - 1]);
   $effect(() => {
     const current = after;
-    fetchQuery(versions, { after: current });
-    return poll(() => fetchQuery(versions, { after: current }), 5000);
+    return untrack(() => versions.start({ after: current }));
   });
-  let stats = $derived($versions.data?.optimizedVersionStats);
-  let versionList = $derived($versions.data?.optimizedVersions.nodes ?? []);
-  let pageInfo = $derived($versions.data?.optimizedVersions.pageInfo);
+  let stats = $derived(versions.data?.optimizedVersionStats);
+  let versionList = $derived(versions.data?.optimizedVersions.nodes ?? []);
+  let pageInfo = $derived(versions.data?.optimizedVersions.pageInfo);
   let versionTotal = $derived(stats ? stats.ready + stats.queued + stats.running + stats.failed : 0);
   let preparedGb = $derived((stats?.readyBytes ?? 0) / 1024 ** 3);
   let pageStart = $derived((cursors.length - 1) * PAGE_SIZE);
   // Removing the last row of the last page leaves nothing to stand on.
-  $effect(() => { if ($versions.data && !versionList.length && cursors.length > 1) cursors = cursors.slice(0, -1); });
+  $effect(() => { if (versions.data && !versionList.length && cursors.length > 1) cursors = cursors.slice(0, -1); });
   const STATUS_LABEL = { RUNNING: "Preparing", FAILED: "Failed", QUEUED: "In the queue", READY: "Ready" };
   const REASON = { MARKED: "Marked to watch next", PREDICTED: "Predicted, with smart transcoding on", EARLIER: "Asked for earlier, not any more" };
 
@@ -103,7 +97,7 @@
     const id = removing.id;
     if ((await attempt(() => request(removeVersion, { id }), "Removed")) === null) return;
     removeOpen = false;
-    fetchQuery(versions, { after });
+    versions.refresh();
   }
   async function unmark(version, mark) {
     const done = await attempt(() => request(unmarkViewer, { user: mark.user.id, work: mark.work.id, device: mark.device?.id ?? null }), `Unmarked for ${mark.user.name}`);
@@ -318,7 +312,7 @@
             <button class="btn ghost sm" disabled={!pageInfo?.hasNextPage} onclick={() => { cursors = [...cursors, pageInfo.endCursor]; opened = null; }}>Next</button>
           </div>
         {/if}
-      {:else if $versions.data}
+      {:else if versions.data}
         <p class="muted-note">Nothing prepared yet. Versions appear here once viewers mark titles or turn smart transcoding on for a device.</p>
       {/if}
     </section>

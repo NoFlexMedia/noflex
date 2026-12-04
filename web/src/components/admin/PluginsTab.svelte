@@ -8,11 +8,13 @@
   import PencilSimple from "phosphor-svelte/lib/PencilSimple";
   import Play from "phosphor-svelte/lib/Play";
   import Plug from "phosphor-svelte/lib/Plug";
-  import { AdminPluginEventsStore, ClearPluginOverrideStore, graphql } from "$houdini";
+  import { untrack } from "svelte";
+  import { AdminPluginEventsAddedStore, AdminPluginEventsStore, ClearPluginOverrideStore, graphql } from "$houdini";
   import { webUrl } from "$lib/api.js";
   import { titleCase } from "$lib/format.js";
   import { nextPage, refetch } from "$lib/graphql.js";
-  import { attempt, confirmAction, poll, toast } from "$lib/ui.svelte.js";
+  import { Tail } from "$lib/tail.svelte.js";
+  import { attempt, confirmAction, toast } from "$lib/ui.svelte.js";
   import ProviderLogo from "$components/ProviderLogo.svelte";
   import State from "$components/State.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
@@ -90,13 +92,16 @@
 
   const clearOverride = new ClearPluginOverrideStore();
   const events = new AdminPluginEventsStore();
-  let eventEdges = $derived($events.data?.pluginEvents.edges ?? []);
+  const eventTail = new Tail(new AdminPluginEventsAddedStore(), "pluginEventsAdded");
+  let eventPage = $derived(($events.data?.pluginEvents.edges ?? []).map((edge) => edge.node));
+  let eventList = $derived(eventTail.merged(eventPage));
   let olderEvents = $state(false);
   $effect(() => useLiveStatus());
+  // New events arrive pushed. Without the socket the first page is refetched
+  // instead, unless that would drop older pages the admin loaded.
   $effect(() => {
     refetch(events);
-    if (olderEvents) return;
-    return poll(() => refetch(events), 10_000);
+    return eventTail.follow({}, () => untrack(() => eventPage[0]?.id ?? null), () => { if (!olderEvents) refetch(events); }, 10_000);
   });
   let pluginHealth = $derived(liveStatus.status?.plugins);
 
@@ -262,9 +267,9 @@
         <span class="panel-icon"><ClockCounterClockwise size={19} /></span>
         <div><h2>Lifecycle events</h2><p>Discovery, loads, load failures, unloads and crashes since the server started, newest first.</p></div>
       </header>
-      {#if eventEdges.length}
+      {#if eventList.length}
         <ol class="events">
-          {#each eventEdges as { node } (node.id)}
+          {#each eventList as node (node.id)}
             {@const kind = EVENT[node.event.kind] ?? { tone: "", label: node.event.kind }}
             <li>
               <time class="tabular" datetime={node.at} title={stamp(node.at)}>{ago(node.at)}</time>

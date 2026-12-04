@@ -3,6 +3,7 @@
 fragment LibraryScanFields on LibraryIndexStatus {
   library { id }
   scan { ...ScanStatusFields }
+  activeScan { added }
 }
 
 query ScanProgress($id: ID!) @cache(policy: NetworkOnly) {

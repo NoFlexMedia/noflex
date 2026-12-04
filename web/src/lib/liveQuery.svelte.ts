@@ -22,7 +22,8 @@ interface Query<Data> {
 
 interface Pushed {
   subscribe(run: (result: { data: Record<string, unknown> | null; errors?: unknown[] | null }) => void): () => void;
-  listen(): unknown;
+  // Each store types its own variables, and one without any takes none.
+  listen(variables?: any): unknown;
   unlisten(): unknown;
 }
 
@@ -35,6 +36,7 @@ export class LiveQuery<Data extends Record<string, unknown>> {
   #pollMs: number;
   /** Bumped by every push, so a poll answered after one doesn't replace it. */
   #version = 0;
+  #variables: Record<string, unknown> = {};
 
   /** `pushed` are subscription stores whose fields together are the query's; `pollMs` is the fallback's pace. */
   constructor(query: Query<Data>, pushed: Pushed[], pollMs: number) {
@@ -46,15 +48,17 @@ export class LiveQuery<Data extends Record<string, unknown>> {
   /**
    * Follow the server until the returned disposer is called; call from an
    * `$effect`. Hidden tabs stop listening, and catch up when shown.
+   * `variables` go to the query and to every subscription.
    */
-  start(): () => void {
+  start(variables: Record<string, unknown> = {}): () => void {
+    this.#variables = variables;
     // Untracked: stores and the socket's state call back synchronously, and
     // the caller's effect reading `data` there would restart on every push,
     // which listens again and is pushed again, without end.
-    return untrack(() => this.#follow());
+    return untrack(() => this.#follow(variables));
   }
 
-  #follow(): () => void {
+  #follow(variables: Record<string, unknown>): () => void {
     let polling: (() => void) | null = null;
     let grace: ReturnType<typeof setTimeout> | undefined;
     let listening = false;
@@ -75,7 +79,7 @@ export class LiveQuery<Data extends Record<string, unknown>> {
       const visible = !document.hidden;
       if (visible === listening) return;
       listening = visible;
-      for (const store of this.#pushed) void (visible ? store.listen() : store.unlisten());
+      for (const store of this.#pushed) void (visible ? store.listen(variables) : store.unlisten());
     };
     listen();
     document.addEventListener("visibilitychange", listen);
@@ -101,9 +105,11 @@ export class LiveQuery<Data extends Record<string, unknown>> {
   /** Read the query now, as after a mutation that changes what it shows. */
   async refresh(): Promise<void> {
     const version = this.#version;
+    const variables = this.#variables;
     try {
-      const data = await request<Data>(this.#query);
-      if (version !== this.#version) return;
+      const data = await request<Data>(this.#query, variables);
+      // A push, or a start with other variables, has overtaken it.
+      if (version !== this.#version || variables !== this.#variables) return;
       this.data = { ...this.data, ...data };
       this.error = "";
     } catch (cause) {

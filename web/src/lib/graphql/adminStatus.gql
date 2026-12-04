@@ -135,18 +135,61 @@ subscription AdminActiveStreamsUpdates {
   activeStreams { ...ActiveStreamFields }
 }
 
+fragment LogEntryFields on LogEntry {
+  id at level target message fields { name value } spans
+}
+
 query AdminLogs($minLevel: LogLevel, $target: String, $contains: String) @cache(policy: NetworkOnly) {
   recentLogs(first: 200, minLevel: $minLevel, target: $target, contains: $contains) @paginate(mode: Infinite) {
-    edges { node { id at level target message fields { name value } spans } }
+    edges { node { ...LogEntryFields } }
   }
+}
+
+subscription AdminLogsAdded($after: ID, $minLevel: LogLevel, $target: String, $contains: String) {
+  recentLogsAdded(after: $after, minLevel: $minLevel, target: $target, contains: $contains) { ...LogEntryFields }
+}
+
+fragment PluginEventFields on PluginEventEntry {
+  id at event { kind pluginId path sha256 hooks reason trap }
 }
 
 query AdminPluginEvents @cache(policy: NetworkOnly) {
   pluginEvents(first: 30) @paginate(mode: Infinite) {
-    edges { node { id at event { kind pluginId path sha256 hooks reason trap } } }
+    edges { node { ...PluginEventFields } }
   }
+}
+
+subscription AdminPluginEventsAdded($after: ID) {
+  pluginEventsAdded(after: $after) { ...PluginEventFields }
 }
 
 mutation ClearPluginOverride($plugin: String!, $hook: HookKind!, $kind: WorkKindFilter!) {
   clearPluginOverride(pluginId: $plugin, hook: $hook, workKind: $kind) { pluginId hook workKind priority adminSet }
+}
+
+fragment OptimizedVersionRow on OptimizedVersion {
+  id variantKey status progress sizeBytes error description lastUsedAt finishedAt work { id title }
+}
+
+fragment OptimizedVersionStatsFields on OptimizedVersionStats {
+  ready queued running failed readyBytes
+}
+
+query AdminOptimizedVersions($after: String) @cache(policy: NetworkOnly) {
+  optimizedVersionStats { ...OptimizedVersionStatsFields }
+  optimizedVersions(first: 25, after: $after) {
+    nodes { ...OptimizedVersionRow }
+    pageInfo { hasNextPage endCursor }
+  }
+}
+
+subscription AdminOptimizedVersionStatsUpdates {
+  optimizedVersionStats { ...OptimizedVersionStatsFields }
+}
+
+subscription AdminOptimizedVersionsUpdates($after: String) {
+  optimizedVersions(first: 25, after: $after) {
+    nodes { ...OptimizedVersionRow }
+    pageInfo { hasNextPage endCursor }
+  }
 }

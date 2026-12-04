@@ -29,6 +29,8 @@ const stop = new CancelLibraryScanStore();
 export class ScanWatch {
   byLibrary = $state<Record<string, ScanStatus>>({});
   running = $derived(Object.keys(this.byLibrary).filter((id) => this.byLibrary[id]?.state === "RUNNING"));
+  /** Works the running scans have added so far, while followed. */
+  found = $state(0);
 
   private onfinish: (libraryId: string, scan: ScanStatus) => void;
 
@@ -65,7 +67,9 @@ export class ScanWatch {
     const stopApply = $effect.root(() => {
       $effect(() => {
         const rows = live.data?.scannerStatus;
-        if (rows) untrack(() => { for (const row of rows) this.record(row.library.id, row.scan as ScanStatus); });
+        if (!rows) return;
+        untrack(() => { for (const row of rows) this.record(row.library.id, row.scan as ScanStatus); });
+        this.found = rows.reduce((sum, row) => sum + (row.activeScan?.added ?? 0), 0);
       });
     });
     return () => { stopApply(); stopLive(); };

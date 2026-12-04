@@ -4,14 +4,16 @@
   import CaretDown from "phosphor-svelte/lib/CaretDown";
   import CheckCircle from "phosphor-svelte/lib/CheckCircle";
   import { untrack } from "svelte";
-  import { AdminLogsStore } from "$houdini";
+  import { AdminLogsAddedStore, AdminLogsStore } from "$houdini";
   import { failure, fetchQuery, nextPage, refetch } from "$lib/graphql.js";
-  import { attempt, poll } from "$lib/ui.svelte.js";
+  import { Tail } from "$lib/tail.svelte.js";
+  import { attempt } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
   import Select from "$components/ui/Select.svelte";
   import { clock, stamp } from "./status/fmt.js";
 
   const logs = new AdminLogsStore();
+  const tail = new Tail(new AdminLogsAddedStore(), "recentLogsAdded");
 
   let level = $state("WARN");
   let target = $state("");
@@ -31,15 +33,19 @@
   let variables = $derived({ minLevel: level === "ALL" ? null : level, target: applied.target || null, contains: applied.contains || null });
   $effect(() => {
     const vars = variables;
-    untrack(() => fetchQuery(logs, vars));
+    untrack(() => {
+      tail.clear();
+      fetchQuery(logs, vars);
+    });
   });
 
-  let edges = $derived($logs.data?.recentLogs.edges ?? []);
+  let page = $derived(($logs.data?.recentLogs.edges ?? []).map((edge) => edge.node));
+  let entries = $derived(tail.merged(page));
   // A failing background task logs the same line every few seconds;
   // consecutive repeats fold into one row with a count.
   let rows = $derived.by(() => {
     const out = [];
-    for (const { node } of edges) {
+    for (const node of entries) {
       const last = out.at(-1);
       if (last && last.node.level === node.level && last.node.target === node.target && last.node.message === node.message) {
         last.count += 1;
@@ -53,11 +59,13 @@
   const ERROR_FIELDS = ["error", "err", "reason"];
   const errorOf = (node) => node.fields.find((field) => ERROR_FIELDS.includes(field.name))?.value ?? "";
   let hasMore = $derived($logs.pageInfo?.hasNextPage ?? false);
-  // Following refetches the first page, which would drop older pages the admin loaded.
-  let paged = $derived(edges.length > 200);
+  // Without the socket, following refetches the first page instead, which
+  // would drop older pages the admin loaded.
+  let paged = $derived(page.length > 200);
   $effect(() => {
-    if (!follow || paged) return;
-    return poll(() => refetch(logs), 5000);
+    if (!follow) return;
+    const vars = variables;
+    return untrack(() => tail.follow(vars, () => page[0]?.id ?? null, () => { if (!paged) refetch(logs); }, 5000));
   });
 
   async function more() {
@@ -81,7 +89,7 @@
     <input class="input search-input" type="search" placeholder="Module, e.g. noflex_scanner" bind:value={target} aria-label="Filter by module" spellcheck="false" />
     <input class="input search-input" type="search" placeholder="Search messages and fields" bind:value={contains} aria-label="Search log text" />
     <span class="spacer"></span>
-    <label class="check" title={paged ? "Paused while older entries are loaded" : "Refresh the newest entries every 5 s"}><input type="checkbox" bind:checked={follow} disabled={paged} />Follow</label>
+    <label class="check" title="Show new entries as the server logs them"><input type="checkbox" bind:checked={follow} />Follow</label>
     <button class="icon-btn sm" aria-label="Refresh" onclick={() => refetch(logs)}><ArrowsClockwise size={16} /></button>
   </div>
   <p class="hint">The server keeps the last 2,000 events at info level and above, and its last 1,000 warnings and errors, in memory. They reset when it restarts.</p>
@@ -90,7 +98,7 @@
     <div class="panel dense">{#each Array(8) as _}<div class="skeleton line"></div>{/each}</div>
   {:else if failure($logs) && !$logs.data}
     <State kind="error" title="Couldn’t read the log" message={failure($logs)} action={() => refetch(logs)} />
-  {:else if !edges.length}
+  {:else if !entries.length}
     <div class="panel empty-panel"><State compact icon={CheckCircle} title="Nothing logged" message={level === "ALL" || level === "INFO" ? "No events match these filters." : "No warnings or errors since the server started."} /></div>
   {:else}
     <ol class="panel dense log" aria-busy={$logs.fetching}>

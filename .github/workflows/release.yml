@@ -6,6 +6,9 @@
 # release for a person to look over and publish, and pushes the image; running it
 # by hand just leaves them as this run's artifacts. Any target can fail without
 # stopping the others. See docs/PACKAGING.md, which also says what each needs.
+#
+# The Nix jobs read from the noflex Cachix cache, as CI's do. Only the arm64
+# server bundle pushes to it, and only from a tag or main.
 
 name: release
 
@@ -41,6 +44,11 @@ jobs:
       - uses: cachix/install-nix-action@v32
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: cachix/cachix-action@v18
+        with:
+          name: noflex
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          skipPush: true
       - name: Compare Flutter with the flake's
         run: |
           flake=$(nix develop .#flutter-check --command flutter --version --machine | sed -n 's/.*"frameworkVersion": "\(.*\)".*/\1/p')
@@ -59,6 +67,11 @@ jobs:
       - uses: cachix/install-nix-action@v32
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: cachix/cachix-action@v18
+        with:
+          name: noflex
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          skipPush: true
       - run: nix develop .#no-flutter --command sh -c 'cd web && npm ci --no-audit --no-fund && npm run build'
       - run: mkdir -p dist && mv web/build dist/web && tar -cf dist/web.tar -C dist web
       - uses: actions/upload-artifact@v7
@@ -91,6 +104,12 @@ jobs:
         uses: cachix/install-nix-action@v32
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: cachix/cachix-action@v18
+        with:
+          name: noflex
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          skipPush: true
       - if: steps.cache.outputs.cache-hit != 'true'
         run: nix develop .#no-flutter --command sh -c 'cd backend && cargo xtask ffmpeg-build ${{ matrix.target }} ../dist/ffmpeg-${{ matrix.target }}'
       # An artifact keeps no file modes, so the binaries travel in a tar.
@@ -137,6 +156,15 @@ jobs:
         uses: cachix/install-nix-action@v32
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      # The one job that pushes. CI's main pushes already hold everything the
+      # x86_64 jobs use; the arm64 runner's shell is the gap. The Android job
+      # is left out: its SDK is unfree, and it holds the signing key.
+      - if: runner.os == 'Linux'
+        uses: cachix/cachix-action@v18
+        with:
+          name: noflex
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          skipPush: ${{ matrix.target != 'aarch64-unknown-linux-gnu' || (github.ref_type != 'tag' && github.ref != 'refs/heads/main') }}
       - name: Build the bundle
         if: runner.os == 'Linux'
         run: nix develop .#no-flutter --command sh -c "cd backend && cargo xtask bundle $TARGET --ffmpeg ../dist/ffmpeg-$TARGET --web ../dist/web"
@@ -249,6 +277,11 @@ jobs:
       - uses: cachix/install-nix-action@v32
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: cachix/cachix-action@v18
+        with:
+          name: noflex
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          skipPush: true
       - name: Install the release key
         if: env.ANDROID_KEYSTORE_BASE64 != ''
         working-directory: flutter/android
@@ -316,6 +349,11 @@ jobs:
       - uses: cachix/install-nix-action@v32
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: cachix/cachix-action@v18
+        with:
+          name: noflex
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          skipPush: true
       - name: Gather the apps' third-party sources
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then

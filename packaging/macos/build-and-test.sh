@@ -30,7 +30,7 @@ if [ "${#missing[@]}" -gt 0 ]; then
 fi
 
 echo "==> build tools"
-brew install --quiet nasm cmake meson ninja pkg-config autoconf automake libtool subversion zstd
+brew install --quiet zstd
 
 echo "==> Rust"
 cd "$root/backend"
@@ -40,10 +40,8 @@ export PATH
 # Nothing from a Nix dev shell may reach the compiler or linker.
 unset RUSTC_WRAPPER NIX_CFLAGS_COMPILE NIX_LDFLAGS SDKROOT CC CXX AR LD
 
-if [ ! -x "$root/dist/ffmpeg-macos/bin/ffmpeg" ]; then
-    cargo run -q -p xtask -- ffmpeg-build "$target" "$root/dist/ffmpeg-macos"
-fi
-cargo run -q -p xtask -- bundle "$target" --ffmpeg "$root/dist/ffmpeg-macos" --profile "$profile"
+# The ffmpeg build packaging/ffmpeg/prebuilt.lock pins.
+cargo run -q -p xtask -- bundle "$target" --profile "$profile"
 
 echo "==> linkage"
 "$root/packaging/macos/check-linkage.sh" "$bundle"

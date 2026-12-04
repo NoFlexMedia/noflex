@@ -1,30 +1,34 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// Builds and checks the ffmpeg a release bundle ships, as pinned in
-// `packaging/ffmpeg/ffmpeg.toml`.
+// The ffmpeg a release bundle ships: a build from GodTamIt/ffmpeg-builds, pinned by
+// `packaging/ffmpeg/prebuilt.lock`, and checked against what
+// `packaging/ffmpeg/ffmpeg.toml` says NoFlex needs. See packaging/AGENTS.md.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
 };
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
+use crate::download;
+
+const BUILDS: &str = "https://github.com/GodTamIt/ffmpeg-builds/releases";
+const LOCK: &str = "packaging/ffmpeg/prebuilt.lock";
+
+/// `packaging/ffmpeg/ffmpeg.toml`: what NoFlex needs from a build.
 #[derive(Debug, Deserialize)]
 pub struct Pin {
-    ffmpeg_commit: String,
-    nvenc_sdk: String,
     target: BTreeMap<String, TargetPin>,
     required: Required,
 }
 
 #[derive(Debug, Deserialize)]
 struct TargetPin {
-    /// The target in `packaging/ffmpeg/pipeline`. None builds natively; see
-    /// `build-macos.sh`.
-    pipeline: Option<String>,
+    /// The target's name in the lock.
+    build: String,
     #[serde(default)]
     encoders: Vec<String>,
     #[serde(default)]
@@ -40,187 +44,131 @@ struct Required {
 
 impl Pin {
     pub fn load(root: &Path) -> Result<Self> {
-        let path = root.join("packaging/ffmpeg/ffmpeg.toml");
-        let text =
-            std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
-        toml::from_str(&text).with_context(|| format!("parse {}", path.display()))
+        download::read_toml(&root.join("packaging/ffmpeg/ffmpeg.toml"))
     }
 
     fn target(&self, target: &str) -> Result<&TargetPin> {
         self.target.get(target).with_context(|| {
             let known = self.target.keys().cloned().collect::<Vec<_>>().join(", ");
-            format!("no ffmpeg pinned for `{target}` (have: {known})")
+            format!("no ffmpeg for `{target}` (have: {known})")
         })
     }
 }
 
-/// Compile the pinned ffmpeg for `target` into `out`, as `bin/`, `lib/` and
-/// `LICENSE.txt`. Targets with a pipeline need Docker or Podman, and an hour or more
-/// the first time, while it compiles every dependency; the image is then reused.
-/// The others build natively, so must be built on the target.
-pub fn build(root: &Path, pin: &Pin, target: &str, out: &Path) -> Result<()> {
-    println!("==> building ffmpeg {} for {target}", pin.ffmpeg_commit);
-    let scripts = root.join("packaging/ffmpeg");
-    let mut command = match &pin.target(target)?.pipeline {
-        Some(pipeline) => {
-            let images = Command::new(scripts.join("build-images.sh"))
-                .arg(pipeline)
-                .output()
-                .context("run packaging/ffmpeg/build-images.sh")?;
-            std::io::Write::write_all(&mut std::io::stderr(), &images.stderr)?;
-            if !images.status.success() {
-                std::io::Write::write_all(&mut std::io::stderr(), &images.stdout)?;
-                bail!("building the ffmpeg image failed for {target}");
-            }
-            // The script's last line of output names the image.
-            let stdout = String::from_utf8_lossy(&images.stdout);
-            let image = stdout
-                .lines()
-                .next_back()
-                .context("build-images.sh named no image")?;
-            let mut command = Command::new(scripts.join("build.sh"));
-            command.args([image, &pin.ffmpeg_commit, &pin.nvenc_sdk]);
-            command
+/// `packaging/ffmpeg/prebuilt.lock`: a release's `manifest.toml`, as published.
+#[derive(Debug, Deserialize)]
+pub struct Lock {
+    pub tag: String,
+    pub targets: BTreeMap<String, LockedArchive>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LockedArchive {
+    pub url: String,
+    pub sha256: String,
+}
+
+impl Lock {
+    pub fn load(root: &Path) -> Result<Self> {
+        let path = root.join(LOCK);
+        if !path.exists() {
+            bail!("{LOCK} is missing; run `cargo xtask ffmpeg-lock` to pin the newest build");
         }
-        None => {
-            let mut command = Command::new(scripts.join("build-macos.sh"));
-            command.arg(&pin.ffmpeg_commit);
-            command
-        }
-    };
-    let status = command.arg(out).status().context("run the ffmpeg build")?;
-    if !status.success() {
-        bail!("ffmpeg build failed for {target}");
+        download::read_toml(&path)
     }
+}
+
+/// Fails unless the lock has a build for every target NoFlex ships.
+pub fn check_lock(root: &Path, pin: &Pin) -> Result<Lock> {
+    let lock = Lock::load(root)?;
+    let missing: Vec<_> = pin
+        .target
+        .values()
+        .filter(|t| !lock.targets.contains_key(&t.build))
+        .map(|t| t.build.as_str())
+        .collect();
+    if !missing.is_empty() {
+        bail!(
+            "{LOCK} ({}) has no build for {}",
+            lock.tag,
+            missing.join(", ")
+        );
+    }
+    Ok(lock)
+}
+
+/// Pins the release `tag`, or the newest, by copying its `manifest.toml` to the lock.
+pub fn pull_lock(root: &Path, pin: &Pin, tag: Option<&str>) -> Result<()> {
+    let url = match tag {
+        Some(tag) => format!("{BUILDS}/download/{tag}/manifest.toml"),
+        None => format!("{BUILDS}/latest/download/manifest.toml"),
+    };
+    let output = Command::new("curl")
+        .args(["--fail", "--location", "--silent", "--show-error", &url])
+        .output()
+        .context("run curl")?;
+    if !output.status.success() {
+        bail!(
+            "fetching {url} failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    let text = String::from_utf8(output.stdout)?;
+    let lock: Lock = toml::from_str(&text).with_context(|| format!("parse {url}"))?;
+    let path = root.join(LOCK);
+    let header = "# SPDX-License-Identifier: AGPL-3.0-only\n#\n\
+        # The ffmpeg build NoFlex ships: a release's manifest.toml from\n\
+        # https://github.com/GodTamIt/ffmpeg-builds, written by `cargo xtask ffmpeg-lock`.\n\
+        # Don't edit it; see packaging/AGENTS.md.\n\n";
+    std::fs::write(&path, format!("{header}{text}"))
+        .with_context(|| format!("write {}", path.display()))?;
+    check_lock(root, pin)?;
+    println!("==> {LOCK} now pins {}", lock.tag);
     Ok(())
 }
 
-/// Writes `SOURCE.txt` into a bundle's `ffmpeg/`: where its corresponding source
-/// is, which the GPL asks to sit beside it. Upstream hosts every part at the
-/// revision we pin, and GPL-3.0 section 6(d) lets a third party's server hold it,
-/// so long as it stays available for as long as a release offers the binary.
-///
-/// The build scripts are named by this checkout's `HEAD`, so a bundle built with
-/// uncommitted changes under `packaging/ffmpeg` points at the wrong ones, which
-/// is only warned about.
-pub fn write_source(root: &Path, pin: &Pin, ffmpeg_dir: &Path) -> Result<()> {
-    let git = |args: &[&str]| -> Result<String> {
-        let output = Command::new("git")
-            .current_dir(root)
-            .args(args)
-            .output()
-            .context("run git")?;
-        if !output.status.success() {
-            bail!("git {} failed", args.join(" "));
-        }
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
-    };
-    let head = git(&["rev-parse", "HEAD"])?;
-    if !git(&["status", "--porcelain", "--", "packaging/ffmpeg"])?.is_empty() {
-        println!("==> warning: packaging/ffmpeg has uncommitted changes SOURCE.txt can't point at");
+/// Puts the locked build for `target` at `out`, downloading it into `cache` once.
+pub fn fetch(root: &Path, pin: &Pin, target: &str, cache: &Path, out: &Path) -> Result<()> {
+    let lock = check_lock(root, pin)?;
+    let build = &pin.target(target)?.build;
+    let locked = &lock.targets[build];
+    let name = locked
+        .url
+        .rsplit('/')
+        .next()
+        .context("a lock url without a file name")?;
+    let archive_dir = cache.join("ffmpeg");
+    let archive = archive_dir.join(name);
+    download::fetch(&locked.url, &locked.sha256, &archive)?;
+
+    let unpacked = archive_dir.join("unpacked");
+    let _ = std::fs::remove_dir_all(&unpacked);
+    std::fs::create_dir_all(&unpacked)?;
+    let mut tar = Command::new("tar");
+    if name.ends_with(".zst") {
+        // Not `--zstd`, which macOS's tar may lack.
+        tar.arg("--use-compress-program=zstd");
     }
-
-    let pins = dependency_pins(&root.join("packaging/ffmpeg/pipeline/scripts.d"))?;
-    let width = pins.iter().map(|p| p.name.len()).max().unwrap_or(0);
-    let mut text = format!(
-        "\
-The source of the ffmpeg in this directory, under the GPL-3.0 (LICENSE.txt).
-
-FFmpeg, at the commit it was built from:
-  https://github.com/FFmpeg/FFmpeg/tree/{ffmpeg}
-
-The scripts and patches that built it, and each library's pin:
-  https://github.com/NoFlexMedia/noflex/tree/{head}/packaging/ffmpeg
-
-Every library those scripts can build in, at the revision they fetch:
-",
-        ffmpeg = pin.ffmpeg_commit,
-    );
-    for p in &pins {
-        text.push_str(&format!(
-            "  {:width$}  {}  {}\n",
-            p.name, p.repo, p.revision
-        ));
+    // A zip is for Windows, whose own tar reads it.
+    let status = tar
+        .arg("-xf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&unpacked)
+        .status()
+        .context("run tar")?;
+    if !status.success() {
+        bail!("could not unpack {}", archive.display());
     }
-    std::fs::write(ffmpeg_dir.join("SOURCE.txt"), text)
-        .with_context(|| format!("write {}", ffmpeg_dir.display()))
+    let _ = std::fs::remove_dir_all(out);
+    crate::bundle::run_cp(&unpacked.join("ffmpeg"), out)?;
+    println!("==> ffmpeg {} for {target}", lock.tag);
+    Ok(())
 }
 
-/// One repository a script in `pipeline/scripts.d` fetches.
-#[derive(Debug)]
-struct DependencyPin {
-    /// The script's name without its order prefix: `50-x264.sh` is `x264`.
-    name: String,
-    repo: String,
-    /// A commit, a tag, or an SVN revision.
-    revision: String,
-}
-
-/// Every repository the scripts under `scripts_d` pin, in script order. A script
-/// assigns `SCRIPT_REPO` and `SCRIPT_COMMIT` (or `SCRIPT_REV` for SVN), with a
-/// numeric suffix for a second repository.
-///
-/// # Errors
-///
-/// Fails on a repository without a revision, or a `SCRIPT_` variable this doesn't
-/// know, so a script that fetches some other way can't go unlisted.
-fn dependency_pins(scripts_d: &Path) -> Result<Vec<DependencyPin>> {
-    const IGNORED: [&str; 4] = ["BRANCH", "MIRROR", "SKIP", "TAGFILTER"];
-    let mut scripts = Vec::new();
-    let mut dirs = vec![scripts_d.to_path_buf()];
-    while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(&dir).with_context(|| format!("read {}", dir.display()))? {
-            let path = entry?.path();
-            if path.is_dir() {
-                dirs.push(path);
-            } else if path.extension().is_some_and(|e| e == "sh") {
-                scripts.push(path);
-            }
-        }
-    }
-    scripts.sort_by_key(|path| path.file_name().map(ToOwned::to_owned));
-
-    let mut pins = Vec::new();
-    for script in scripts {
-        let stem = script
-            .file_stem()
-            .context("a script has no name")?
-            .to_string_lossy();
-        let name = stem.split_once('-').map_or(&*stem, |(_, name)| name);
-        let text = std::fs::read_to_string(&script)?;
-        // Suffix -> (repo, revision).
-        let mut found = BTreeMap::<String, (Option<String>, Option<String>)>::new();
-        for line in text.lines() {
-            let Some((key, value)) = line.strip_prefix("SCRIPT_").and_then(|l| l.split_once('='))
-            else {
-                continue;
-            };
-            let value = value.trim_matches('"').to_owned();
-            let kind = key.trim_end_matches(|c: char| c.is_ascii_digit());
-            let slot = found.entry(key[kind.len()..].to_owned()).or_default();
-            match kind {
-                "REPO" => slot.0 = Some(value),
-                "COMMIT" | "REV" => slot.1 = Some(value),
-                kind if IGNORED.contains(&kind) => {}
-                _ => bail!(
-                    "{} sets SCRIPT_{key}, which SOURCE.txt can't list",
-                    script.display()
-                ),
-            }
-        }
-        for (repo, revision) in found.into_values() {
-            match (repo, revision) {
-                (Some(repo), Some(revision)) => pins.push(DependencyPin {
-                    name: name.to_owned(),
-                    repo,
-                    revision,
-                }),
-                (Some(repo), None) => bail!("{} pins no revision of {repo}", script.display()),
-                (None, _) => {}
-            }
-        }
-    }
-    Ok(pins)
+/// Where `cargo xtask` keeps downloads.
+pub fn cache_dir(root: &Path) -> PathBuf {
+    root.join("dist/cache")
 }
 
 /// Check the ffmpeg in `dir` has everything `target` requires. Runs the binary,
@@ -294,24 +242,15 @@ mod tests {
     }
 
     #[test]
-    fn pin_covers_what_the_transcoder_can_ask_for() {
+    fn every_target_names_a_locked_build() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let pin = Pin::load(&root).expect("ffmpeg.toml parses");
-        let linux = pin
-            .target("x86_64-unknown-linux-gnu")
-            .expect("linux target");
-        assert_eq!(linux.pipeline.as_deref(), Some("linux64"));
-        let mac = pin.target("aarch64-apple-darwin").expect("macOS target");
-        assert_eq!(mac.pipeline, None, "VideoToolbox needs a native build");
-    }
-
-    #[test]
-    fn every_dependency_script_pins_a_revision_source_txt_can_list() {
-        let scripts_d =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/ffmpeg/pipeline/scripts.d");
-        let pins = dependency_pins(&scripts_d).expect("every script parses");
-        let lame = pins.iter().find(|p| p.name == "libmp3lame").expect("lame");
-        assert_eq!(lame.repo, "https://svn.code.sf.net/p/lame/svn/trunk/lame");
-        assert!(pins.iter().any(|p| p.name == "x264"));
+        if root.join(LOCK).exists() {
+            check_lock(&root, &pin).expect("the lock covers every target");
+        }
+        assert_eq!(
+            pin.target("aarch64-apple-darwin").unwrap().build,
+            "macos-arm64"
+        );
     }
 }

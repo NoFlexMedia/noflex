@@ -106,7 +106,7 @@ fn runtime_fetch(root: &Path, target: &str, cache: &Path, out: &Path) -> Result<
 }
 
 /// `cp -P`, because a library's symlinks have to stay symlinks.
-fn run_cp(from: &Path, to: &Path) -> Result<()> {
+pub(crate) fn run_cp(from: &Path, to: &Path) -> Result<()> {
     let status = Command::new("cp")
         .args(["-RP"])
         .arg(from)
@@ -122,7 +122,7 @@ fn run_cp(from: &Path, to: &Path) -> Result<()> {
 /// Options for [`bundle`].
 pub struct BundleOptions {
     pub target: String,
-    /// Reuse a finished `ffmpeg-build` rather than compiling one.
+    /// Another ffmpeg than the locked build.
     pub ffmpeg_dir: Option<PathBuf>,
     /// Embed this build of the web client rather than building one, so every
     /// platform's bundle serves the same one.
@@ -134,7 +134,7 @@ pub struct BundleOptions {
 
 /// Builds `dist/noflex-<target>/` and its `.tar.zst`, or `.zip` for Windows. Linux
 /// targets link through cargo-zigbuild against glibc 2.28, matching the ffmpeg
-/// image, because a binary linked in the Nix shell would only run on a machine with
+/// build, because a binary linked in the Nix shell would only run on a machine with
 /// that Nix store. macOS and Windows targets need their own toolchains, and so
 /// their own runners: see `release.yml` and `macos.yml` in `.github/workflows/`.
 pub fn bundle(root: &Path, options: &BundleOptions) -> Result<()> {
@@ -205,9 +205,8 @@ pub fn bundle(root: &Path, options: &BundleOptions) -> Result<()> {
     let pin = ffmpeg::Pin::load(root)?;
     match &options.ffmpeg_dir {
         Some(dir) => run_cp(dir, &ffmpeg_dest)?,
-        None => ffmpeg::build(root, &pin, target, &ffmpeg_dest)?,
+        None => ffmpeg::fetch(root, &pin, target, &cache, &ffmpeg_dest)?,
     }
-    ffmpeg::write_source(root, &pin, &ffmpeg_dest)?;
     if target == host_target() {
         ffmpeg::verify(&pin, target, &ffmpeg_dest)?;
     } else {

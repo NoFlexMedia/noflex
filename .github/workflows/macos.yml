@@ -3,6 +3,7 @@
 # Builds and exercises the Apple Silicon bundle. macOS can't be built or tested
 # anywhere else: VideoToolbox and Apple's linker need a Mac. The steps live in
 # packaging/macos/build-and-test.sh, so a Mac at hand runs exactly the same thing.
+# Its ffmpeg is the GodTamIt/ffmpeg-builds release packaging/ffmpeg/prebuilt.lock pins.
 
 name: macos
 
@@ -24,11 +25,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-      - name: Restore ffmpeg
-        uses: actions/cache@v6
-        with:
-          path: dist/ffmpeg-macos
-          key: ffmpeg-aarch64-apple-darwin-${{ hashFiles('packaging/ffmpeg/ffmpeg.toml', 'packaging/ffmpeg/build-macos.sh', 'packaging/ffmpeg/pipeline/scripts.d/**') }}
       - run: packaging/macos/build-and-test.sh ${{ inputs.profile || 'dev' }}
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}

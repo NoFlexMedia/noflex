@@ -12,8 +12,9 @@
 //   - `plugin-dev <name>` — same as plugin-build, then symlinks the
 //     output into `$XDG_CONFIG_HOME/noflex/plugins/` so the running
 //     server picks it up via hot-reload.
-//   - `ffmpeg-build <target> <out>` — compile the pinned ffmpeg for a target.
+//   - `ffmpeg-fetch <target> <out>` — download the ffmpeg build the lock pins.
 //   - `ffmpeg-verify <target> <dir>` — check an ffmpeg has what we require.
+//   - `ffmpeg-lock [<tag> | --check]` — pin an ffmpeg-builds release.
 //   - `model-fetch <assets_dir>` — download the pinned embedding model.
 //   - `bundle <target>` — assemble a release bundle under `dist/`.
 //   - `third-party check|sync|source <out>` — the third-party code the apps
@@ -41,7 +42,10 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("plugin-build") => plugin_build(&args[1..]),
         Some("plugin-dev") => plugin_dev(&args[1..]),
-        Some("ffmpeg-build") => ffmpeg_command(&args[1..], ffmpeg::build),
+        Some("ffmpeg-fetch") => ffmpeg_command(&args[1..], |root, pin, target, dir| {
+            ffmpeg::fetch(root, pin, target, &ffmpeg::cache_dir(root), dir)
+        }),
+        Some("ffmpeg-lock") => ffmpeg_lock(&args[1..]),
         Some("ffmpeg-verify") => ffmpeg_command(&args[1..], |_, pin, target, dir| {
             ffmpeg::verify(pin, target, dir)
         }),
@@ -79,10 +83,13 @@ COMMANDS:
                                arguments builds everything under plugins/.
     plugin-dev <name>          Build a plugin and symlink it into the
                                user plugin dir for hot-reload pickup.
-    ffmpeg-build <target> <out>
-                               Compile the ffmpeg pinned in
-                               packaging/ffmpeg/ffmpeg.toml. Needs Docker or
-                               Podman.
+    ffmpeg-fetch <target> <out>
+                               Download the ffmpeg build
+                               packaging/ffmpeg/prebuilt.lock pins.
+    ffmpeg-lock [<tag> | --check]
+                               Pin GodTamIt/ffmpeg-builds' release <tag>, or
+                               its newest; --check fails if the lock lacks a
+                               target.
     ffmpeg-verify <target> <dir>
                                Check the ffmpeg in <dir> has every encoder,
                                filter and muxer that target requires.
@@ -91,8 +98,8 @@ COMMANDS:
     bundle <target> [--ffmpeg <dir>] [--web <dir>] [--profile <profile>]
                                Assemble dist/noflex-<target>/ and its archive:
                                the server, plugins, ffmpeg, ONNX Runtime and the
-                               model. --ffmpeg reuses a finished ffmpeg-build,
-                               --web a built web client.
+                               model. ffmpeg is the locked build unless --ffmpeg
+                               names another; --web reuses a built web client.
     third-party check          Check packaging/third-party/apps.toml against
                                the app's media_kit and the license assets.
     third-party sync           Write the apps' license assets from it.
@@ -110,6 +117,21 @@ fn third_party_command(args: &[String]) -> Result<()> {
         [command] if command == "sync" => third_party::sync(&root),
         [command, out] if command == "source" => third_party::source(&root, Path::new(out)),
         _ => bail!("expected check, sync, or source <out>"),
+    }
+}
+
+fn ffmpeg_lock(args: &[String]) -> Result<()> {
+    let root = checkout_root()?;
+    let pin = ffmpeg::Pin::load(&root)?;
+    match args {
+        [flag] if flag == "--check" => {
+            let lock = ffmpeg::check_lock(&root, &pin)?;
+            println!("==> packaging/ffmpeg/prebuilt.lock pins {}", lock.tag);
+            Ok(())
+        }
+        [] => ffmpeg::pull_lock(&root, &pin, None),
+        [tag] => ffmpeg::pull_lock(&root, &pin, Some(tag)),
+        _ => bail!("expected [<tag> | --check]"),
     }
 }
 

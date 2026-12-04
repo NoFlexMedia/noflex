@@ -54,7 +54,6 @@ updates:
   - package-ecosystem: docker
     directories:
       - /packaging/container
-      - /packaging/ffmpeg/pipeline/images/base
     schedule:
       interval: weekly
     open-pull-requests-limit: 5

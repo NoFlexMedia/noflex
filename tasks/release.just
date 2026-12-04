@@ -27,10 +27,15 @@ libmpv-ios:
     packaging/darwin/check-mpv-framework.sh
     packaging/darwin/fetch-mpv-framework.sh dist/libmpv-ios/Mpv.xcframework.zip
 
-# Compile the pinned ffmpeg for a target into OUT.
+# Download the ffmpeg build packaging/ffmpeg/prebuilt.lock pins for a target into OUT.
 [working-directory('../backend')]
-ffmpeg-build target out:
-    cargo xtask ffmpeg-build {{ target }} {{ quote(absolute_path(join(invocation_directory(), out))) }}
+ffmpeg-fetch target out:
+    cargo xtask ffmpeg-fetch {{ target }} {{ quote(absolute_path(join(invocation_directory(), out))) }}
+
+# Pin an ffmpeg-builds release, e.g. `just release ffmpeg-lock 9.0.3-r1`, or the newest with no TAG.
+[working-directory('../backend')]
+ffmpeg-lock *tag:
+    cargo xtask ffmpeg-lock {{ tag }}
 
 # Check that the ffmpeg in DIR has everything NoFlex requires.
 [working-directory('../backend')]

@@ -13,7 +13,7 @@ use std::{
     sync::Arc,
 };
 
-use image::{RgbImage, codecs::jpeg::JpegEncoder, imageops};
+use image::{RgbImage, imageops};
 use noflex_core::{DomainEvent, DomainEventBus, ImageKind, TonemapCurve, WorkId, WorkKind};
 use noflex_plugin_host::{
     BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, PressureHandle,
@@ -81,6 +81,8 @@ pub enum MovieArtError {
     NoFrame,
     #[error("image: {0}")]
     Image(#[from] image::ImageError),
+    #[error(transparent)]
+    Jpeg(#[from] noflex_core::jpeg::JpegError),
     #[error("image task: {0}")]
     Task(#[from] tokio::task::JoinError),
     #[error(transparent)]
@@ -324,8 +326,10 @@ impl MovieArtWorker {
         let path = tmp.clone();
         let (width, height) = tokio::task::spawn_blocking(move || {
             let rendered = render(&frame, kind);
-            let file = std::io::BufWriter::new(std::fs::File::create(path)?);
-            JpegEncoder::new_with_quality(file, JPEG_QUALITY).encode_image(&rendered)?;
+            let (width, height) = rendered.dimensions();
+            let jpeg =
+                noflex_core::jpeg::encode_rgb(rendered.as_raw(), width, height, JPEG_QUALITY)?;
+            std::fs::write(path, jpeg)?;
             Ok::<_, MovieArtError>(rendered.dimensions())
         })
         .await??;

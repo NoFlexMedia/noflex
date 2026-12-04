@@ -9,6 +9,7 @@ pub mod bundle;
 pub mod error;
 pub mod events;
 pub mod ids;
+pub mod jpeg;
 pub mod model;
 pub mod providers;
 pub mod system_dirs;

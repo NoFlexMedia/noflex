@@ -173,15 +173,9 @@ fn prepare_picture(bytes: &[u8]) -> Result<Vec<u8>, PictureError> {
     // JPEG has no transparency, and dark is what's behind a picture on every client.
     let mut flat = RgbaImage::from_pixel(PICTURE_SIDE, PICTURE_SIDE, Rgba([0, 0, 0, 255]));
     imageops::overlay(&mut flat, &square.to_rgba8(), 0, 0);
-    let mut out = Vec::new();
-    DynamicImage::ImageRgba8(flat)
-        .to_rgb8()
-        .write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(
-            &mut out,
-            PICTURE_QUALITY,
-        ))
-        .map_err(unreadable)?;
-    Ok(out)
+    let rgb = DynamicImage::ImageRgba8(flat).to_rgb8();
+    noflex_core::jpeg::encode_rgb(rgb.as_raw(), PICTURE_SIDE, PICTURE_SIDE, PICTURE_QUALITY)
+        .map_err(|_| PictureError::Unreadable)
 }
 
 #[derive(Default)]

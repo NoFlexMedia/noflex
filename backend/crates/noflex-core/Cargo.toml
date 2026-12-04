@@ -17,6 +17,7 @@ uuid = { workspace = true }
 bytes = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
+zenjpeg = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

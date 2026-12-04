@@ -29,6 +29,11 @@ use crate::file_serve::{OpenedFile, RootCapability, ServeOpts, open_from_roots, 
 /// render gets silly-expensive for a poster fetch.
 const MAX_DIMENSION: u32 = 4096;
 
+/// jpegli's quality for JPEG renders, which every TV can show: SSIMULACRA2
+/// about 79, in 82–90% of the bytes the `image` crate's encoder took for 78.
+/// `docs/IMAGE_ENCODING.md` has the measurements; rerun them before changing it.
+const JPEG_QUALITY: u8 = 80;
+
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct ImageQuery {
     pub w: Option<u32>,
@@ -259,9 +264,21 @@ async fn render_resize(
             dest.file_name().and_then(|n| n.to_str()).unwrap_or("image"),
             uuid::Uuid::now_v7()
         ));
-        resized
-            .save_with_format(&tmp, format)
+        if format == image::ImageFormat::Jpeg {
+            let rgb = resized.into_rgb8();
+            let jpeg = noflex_core::jpeg::encode_rgb(
+                rgb.as_raw(),
+                rgb.width(),
+                rgb.height(),
+                JPEG_QUALITY,
+            )
             .map_err(|e| format!("encode {}: {e}", tmp.display()))?;
+            std::fs::write(&tmp, jpeg).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+        } else {
+            resized
+                .save_with_format(&tmp, format)
+                .map_err(|e| format!("encode {}: {e}", tmp.display()))?;
+        }
         std::fs::rename(&tmp, &dest).map_err(|e| format!("rename {}: {e}", dest.display()))?;
         Ok(())
     })

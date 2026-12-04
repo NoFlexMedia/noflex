@@ -376,3 +376,46 @@ async fn effective_source_follows_the_library_preference() {
     .await;
     assert_eq!(resp.status(), axum::http::StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn a_jpeg_renders_as_a_jpeg() {
+    let (store, work_id, png, cache_dir, _bytes) = setup("jpeg").await;
+    let jpg = png.with_extension("jpg");
+    image::RgbImage::from_fn(300, 200, |x, y| image::Rgb([x as u8, y as u8, 90]))
+        .save(&jpg)
+        .expect("jpeg source");
+    store
+        .upsert_image(&noflex_storage::domain::Image {
+            target: target(work_id),
+            kind: noflex_core::ImageKind::Primary,
+            source: noflex_storage::domain::ImageSource::Local,
+            path: jpg.to_string_lossy().into_owned(),
+            width: Some(300),
+            height: Some(200),
+            language: None,
+            provider: None,
+        })
+        .await
+        .expect("replace image");
+
+    let resp = serve_image(
+        &store,
+        &cache_dir,
+        target(work_id),
+        noflex_core::ImageKind::Primary,
+        ImageQuery {
+            w: Some(150),
+            ..no_resize()
+        },
+    )
+    .await;
+    assert_eq!(resp.status(), axum::http::StatusCode::OK);
+    assert_eq!(
+        resp.headers()
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok()),
+        Some("image/jpeg")
+    );
+    let decoded = image::load_from_memory(&body_bytes(resp).await).expect("decode render");
+    assert_eq!((decoded.width(), decoded.height()), (150, 100));
+}

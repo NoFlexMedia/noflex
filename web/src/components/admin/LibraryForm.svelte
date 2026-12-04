@@ -11,6 +11,7 @@
   import ProviderLogo from "$components/ProviderLogo.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
   import Select from "$components/ui/Select.svelte";
+  import FolderList from "./FolderList.svelte";
 
   /** `library` null → create (centered dialog); otherwise edit (sheet). */
   let { open = $bindable(false), library = null, providers = [], credits = new Map(), onsaved } = $props();
@@ -41,14 +42,14 @@
   let saving = $state(false);
 
   function blank() {
-    return { name: "", kind: "MOVIES", paths: "", languages: "", providers: [], excluded: "", schedule: "DAILY", watch: true, artwork: "PREFER_PROVIDER", category: "AUTO", scan: true };
+    return { name: "", kind: "MOVIES", paths: [], languages: "", providers: [], excluded: [], schedule: "DAILY", watch: true, artwork: "PREFER_PROVIDER", category: "AUTO", scan: true };
   }
 
   $effect(() => {
     if (!open) return;
     // Seed once per open; a background refresh mustn't clobber edits.
     form = untrack(() => library
-      ? { name: library.name, kind: library.kind, paths: library.paths.join("\n"), languages: library.config.preferredLanguages.join(", "), providers: [...library.config.preferredProviders], excluded: library.config.excludedFolders.join("\n"), schedule: library.config.scanSchedule, watch: library.config.watchEnabled, artwork: library.config.artworkPreference, category: library.config.contentCategory, scan: false }
+      ? { name: library.name, kind: library.kind, paths: [...library.paths], languages: library.config.preferredLanguages.join(", "), providers: [...library.config.preferredProviders], excluded: [...library.config.excludedFolders], schedule: library.config.scanSchedule, watch: library.config.watchEnabled, artwork: library.config.artworkPreference, category: library.config.contentCategory, scan: false }
       : blank());
   });
 
@@ -61,12 +62,13 @@
     [next[index], next[index + by]] = [next[index + by], next[index]];
     form.providers = next;
   }
+  const cleaned = (list) => list.map((item) => item.trim()).filter(Boolean);
+  let paths = $derived(cleaned(form.paths));
   const same = (a, b) => a.length === b.length && a.every((item, index) => item === b[index]);
 
   async function submit(event) {
     event.preventDefault();
-    const paths = splitList(form.paths);
-    const config = { languages: splitList(form.languages), providers: [...chosen], excluded: splitList(form.excluded), watch: form.watch, schedule: form.schedule, artwork: form.artwork, category: form.category };
+    const config = { languages: splitList(form.languages), providers: [...chosen], excluded: cleaned(form.excluded), watch: form.watch, schedule: form.schedule, artwork: form.artwork, category: form.category };
     saving = true;
     let result;
     if (!library) {
@@ -101,7 +103,7 @@
         <label class="field">Name<input bind:value={form.name} required placeholder="Films" autocomplete="off" /></label>
         <label class="field">Type<Select bind:value={form.kind} items={KINDS} label="Library type" /></label>
       </div>
-      <label class="field">Folders<textarea bind:value={form.paths} required rows="3" placeholder={"/srv/media/films\n/mnt/archive/films"} spellcheck="false" class="mono"></textarea><small>One absolute path per line, as the server sees it.</small></label>
+      <FolderList bind:values={form.paths} label="Folders" placeholder="Type a path or browse the server" hint="Absolute paths, as the server sees them." pickerTitle="Choose a media folder" />
     </fieldset>
 
     <fieldset>
@@ -110,7 +112,7 @@
         <label class="field">Scheduled rescans<Select bind:value={form.schedule} items={SCHEDULES} label="Scan schedule" /></label>
         <label class="toggle"><input type="checkbox" class="switch" bind:checked={form.watch} /><span><strong>Watch folders</strong><small>Pick up changes as they happen</small></span></label>
       </div>
-      <label class="field">Excluded folders<textarea bind:value={form.excluded} rows="2" placeholder={"incoming/.staging\nfailed"} spellcheck="false" class="mono"></textarea><small>Relative to each folder above; skipped recursively.</small></label>
+      <FolderList bind:values={form.excluded} label="Excluded folders" placeholder="incoming/staging" hint="Relative to each folder above; skipped with everything inside. Hidden folders are always skipped." roots={paths} pickerTitle="Exclude a folder" disabledHint="Add a folder above first" />
     </fieldset>
 
     <fieldset>
@@ -151,7 +153,7 @@
   </form>
   {#snippet footer()}
     <button class="btn ghost" onclick={() => (open = false)}>Cancel</button>
-    <button class="btn primary" form="library-form" disabled={saving || !form.name.trim() || !form.paths.trim()}>{#if saving}<span class="spinner sm"></span>{/if}{library ? "Save changes" : "Create library"}</button>
+    <button class="btn primary" form="library-form" disabled={saving || !form.name.trim() || !paths.length}>{#if saving}<span class="spinner sm"></span>{/if}{library ? "Save changes" : "Create library"}</button>
   {/snippet}
 </Dialog>
 
@@ -160,7 +162,6 @@
   fieldset { display: grid; gap: 14px; margin: 0; padding: 0; border: 0; min-width: 0; }
   legend { padding: 0; margin-bottom: 12px; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-3); }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: end; }
-  textarea.mono { font-size: 0.86rem; }
   .toggle { display: flex; align-items: center; gap: 12px; min-height: 42px; cursor: pointer; }
   .toggle span { display: grid; }
   .toggle strong { font-size: 0.9rem; font-weight: 600; }

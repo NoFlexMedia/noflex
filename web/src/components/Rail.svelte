@@ -48,7 +48,8 @@
 </section>
 
 <style>
-  .rail { margin-top: 38px; }
+  /* A grid or flex item would otherwise grow to its whole track. */
+  .rail { margin-top: 38px; min-width: 0; }
   header { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
   h2 { font-size: 1.16rem; }
   h2 a { display: inline-flex; align-items: center; gap: 4px; transition: color var(--t); }

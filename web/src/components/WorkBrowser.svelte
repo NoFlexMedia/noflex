@@ -60,7 +60,7 @@
   const clearAll = () => update({ rules: "", kind: "", all: "" });
 </script>
 
-<div class="page">
+<div class="page full-bleed">
   {@render above?.()}
   <header class="page-head">
     <div>

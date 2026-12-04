@@ -49,7 +49,7 @@
 {#if !route.category.shelves}
   <CategoryGrid category={route.category} works={route.works} />
 {:else}
-  <div class="page">
+  <div class="page full-bleed">
     <CategoryTabs category={route.category} current="recommended" />
     <header class="page-head"><div><p class="eyebrow">Browse</p><h1>{route.category.label}</h1></div></header>
     {#if failure($shelves) && !own}

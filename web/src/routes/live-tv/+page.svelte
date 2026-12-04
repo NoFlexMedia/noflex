@@ -111,7 +111,7 @@
 
 <svelte:head><title>Live TV · NoFlex</title></svelte:head>
 
-<div class="page">
+<div class="page full-bleed">
   <header class="page-head">
     <div>
       <p class="eyebrow">Live & recorded</p>

@@ -111,7 +111,7 @@
 
 <svelte:head><title>{text ? `“${text}”` : "Search"} · NoFlex</title></svelte:head>
 
-<div class="page">
+<div class="page full-bleed">
   <header class="head">
     <label class="box" class:busy={loading}>
       <MagnifyingGlass size={24} />

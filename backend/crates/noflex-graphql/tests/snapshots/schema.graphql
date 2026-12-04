@@ -683,6 +683,47 @@ input DirectPlayProfile {
 }
 
 """
+One subfolder in a directory listing.
+"""
+type DirectoryEntry {
+	name: String!
+	"""
+	Absolute path, ready to use as a library folder.
+	"""
+	path: String!
+	"""
+	Its name starts with a dot. The scanner skips such folders inside a
+	library, though one can still be a library's folder itself.
+	"""
+	hidden: Boolean!
+}
+
+"""
+A folder on the server and the folders directly inside it.
+"""
+type DirectoryListing {
+	"""
+	The folder listed: absolute, without `.` or `..`, and with symlinks
+	kept as named. Empty for the list of drives on Windows.
+	"""
+	path: String!
+	"""
+	The folder above, or null at the root. On Windows, empty above a
+	drive: the list of drives.
+	"""
+	parent: String
+	"""
+	Subfolders, symlinks to folders included, sorted by name ignoring
+	case. Files and names that aren't UTF-8 are left out.
+	"""
+	entries: [DirectoryEntry!]!
+	"""
+	More than the listing's limit were found; the rest are left out.
+	"""
+	truncated: Boolean!
+}
+
+"""
 A subtitle a viewer fetched from a provider for one media file. The text
 lives in the server's own cache, never in the media folder, as UTF-8 in a
 format the subtitle pipeline reads. Everyone who can see the title shares
@@ -3548,6 +3589,13 @@ type Query {
 	fails is in `failures` and hides nothing the others found.
 	"""
 	searchSubtitles(mediaFileId: ID!, languages: [String!]): SubtitleSearchResult!
+	"""
+	The folders inside `path` on the server, for choosing library folders.
+	Without `path`, the filesystem's root (on Windows, its drives).
+	Administrators only. Fails with `code` `NOT_FOUND`, `NOT_A_FOLDER`,
+	`UNREADABLE` or `RELATIVE_PATH`.
+	"""
+	directoryListing(path: String, showHidden: Boolean! = false): DirectoryListing!
 }
 
 """

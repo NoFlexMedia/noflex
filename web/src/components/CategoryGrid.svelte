@@ -42,7 +42,7 @@
 </WorkBrowser>
 
 {#if elsewhere.length}
-  <div class="page elsewhere">
+  <div class="page full-bleed elsewhere">
     {#each elsewhere as answer (answer.server.id)}<Rail title="On {answer.server.name}" items={answer.works} />{/each}
   </div>
 {/if}

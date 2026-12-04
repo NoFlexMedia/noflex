@@ -45,6 +45,7 @@ mod devices;
 mod embedding;
 mod erasure;
 mod external_auth;
+mod filesystem;
 mod live_tv;
 mod paging;
 mod playback;
@@ -120,6 +121,7 @@ pub struct Query(
     live_tv::LiveTvQuery,
     stats::StatsQuery,
     subtitles::SubtitlesQuery,
+    filesystem::FilesystemQuery,
 );
 
 #[derive(MergedObject, Default)]

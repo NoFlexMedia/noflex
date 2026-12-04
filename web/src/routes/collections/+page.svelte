@@ -185,7 +185,7 @@
   {/if}
 {/snippet}
 
-<div class="page">
+<div class="page full-bleed">
   <header class="page-head">
     <div><p class="eyebrow">Curated by people, not feeds</p><h1>Collections</h1></div>
     <div class="actions">

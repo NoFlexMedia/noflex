@@ -101,7 +101,7 @@ libc = "0.2"
 sysinfo = { version = "0.40", default-features = false, features = ["system", "network", "disk"] }
 
 # Media processing
-base64 = "0.22"
+base64 = "0.23"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "pnm", "webp"] }
 # jpegli's encoder in Rust; docs/IMAGE_ENCODING.md measured it against C++ jpegli.
 zenjpeg = { version = "0.8", default-features = false }

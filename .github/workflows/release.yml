@@ -228,7 +228,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
       - if: github.ref_type == 'tag'
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-name: ghcr.io/${{ github.repository_owner }}/noflex
           subject-digest: ${{ steps.build.outputs.digest }}
@@ -348,7 +348,7 @@ jobs:
       # What the server jobs built from, not what a release offers.
       - run: rm -f dist/web.tar dist/ffmpeg-*.tar
       - run: cd dist && sha256sum noflex-* >SHA256SUMS
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@v4
         with:
           subject-path: dist/noflex-*
       - name: Attach to a draft release

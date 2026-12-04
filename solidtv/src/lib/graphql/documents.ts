@@ -271,6 +271,7 @@ fragment ServerActivityFields on ServerActivity {
   scans { libraryId run { added } }
   streams { id transcoding }
   optimizing { running }
+  tasks { run { done stepTotal waitingSince work { id } } }
 }`;
 
 // The subscription is the source; the query fills in while the socket is down.

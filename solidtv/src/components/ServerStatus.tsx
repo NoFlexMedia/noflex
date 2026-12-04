@@ -29,9 +29,13 @@ interface Activity {
   scans: { libraryId: string }[];
   streams: { id: string; transcoding: boolean }[];
   optimizing: { running: number };
+  tasks: { run: { done: number; stepTotal: number | null; waitingSince: string | null; work: { id: string } | null } | null }[];
 }
 
-interface Summary { databaseHealthy: boolean; pluginsPaused: number; scans: number; transcoding: number; playing: number; optimizing: number }
+interface Summary { databaseHealthy: boolean; pluginsPaused: number; scans: number; transcoding: number; playing: number; optimizing: number; working: number }
+
+// A sweep with something in hand, as opposed to one checking and finding nothing.
+const working = ({ run }: Activity["tasks"][number]) => !!run && (!!run.work || run.done > 0 || !!run.waitingSince || (run.stepTotal ?? 0) > 0);
 
 function summarize(activity: Activity): Summary {
   const transcoding = activity.streams.filter((stream) => stream.transcoding).length;
@@ -42,6 +46,7 @@ function summarize(activity: Activity): Summary {
     transcoding,
     playing: activity.streams.length - transcoding,
     optimizing: activity.optimizing.running,
+    working: (activity.tasks ?? []).filter(working).length,
   };
 }
 
@@ -99,6 +104,7 @@ export default function ServerStatus(props: NodeProps & { open: Accessor<boolean
     if (transcoding() > 0) active.push({ tone: color.accent, label: `${transcoding()} transcoding` });
     if (playing() > 0) active.push({ tone: color.success, label: `${playing()} playing` });
     if (optimizing() > 0) active.push({ tone: color.text2, label: "Optimizing" });
+    if ((status()?.working ?? 0) > 0) active.push({ tone: color.text3, label: "Working" });
     return active;
   };
   const problem = () => unreachable() ? "Can’t reach the server" : status()?.databaseHealthy === false ? "Database unhealthy" : (status()?.pluginsPaused ?? 0) > 0 ? "Plugin trouble" : "";

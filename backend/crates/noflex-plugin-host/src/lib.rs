@@ -60,6 +60,7 @@ pub use metadata_service::{
     ArtworkCandidate, AutoIdentify, MetadataError, MetadataService, RatingsFetch, ServableImage,
 };
 pub use metadata_worker::{MetadataWorker, SweepReport, spawn_metadata_worker};
+pub use net::egress_totals;
 pub use plugin::{HostServices, LoadedPlugin, PluginHealth, PluginId, TaskHealth, TaskOutcome};
 pub use priority::{Overrides, PluginOverride, PluginOverrideEntry, PriorityTable};
 pub use registry::{

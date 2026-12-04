@@ -11,7 +11,10 @@ use std::{
     error::Error as StdError,
     fmt,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
-    sync::{Arc, OnceLock},
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -42,6 +45,19 @@ const STRIPPED_HEADERS: &[&str] = &[
     "keep-alive",
     "upgrade",
 ];
+
+static EGRESS_SENT: AtomicU64 = AtomicU64::new(0);
+static EGRESS_RECEIVED: AtomicU64 = AtomicU64::new(0);
+
+/// Body bytes every plugin's `host-net` requests have moved since the
+/// process started, as `(received, sent)`. Headers aren't counted, and a
+/// response refused for exceeding its cap counts what was read of it.
+pub fn egress_totals() -> (u64, u64) {
+    (
+        EGRESS_RECEIVED.load(Ordering::Relaxed),
+        EGRESS_SENT.load(Ordering::Relaxed),
+    )
+}
 
 /// A destination the address policy refuses. Raised by the resolver inside
 /// reqwest's connector, so it is recovered from the error's source chain.
@@ -349,6 +365,7 @@ impl host_net::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
         if let Some(body) = req.body.clone() {
             request = request.body(body);
         }
+        let sent = req.body.as_ref().map_or(0, Vec::len);
 
         let resp = match request.send().await {
             Ok(resp) => resp,
@@ -362,6 +379,7 @@ impl host_net::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
                 ))));
             }
         };
+        EGRESS_SENT.fetch_add(sent as u64, Ordering::Relaxed);
         let status = resp.status().as_u16();
         let response_headers = resp
             .headers()
@@ -381,6 +399,7 @@ impl host_net::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
                     ))));
                 }
             };
+            EGRESS_RECEIVED.fetch_add(chunk.len() as u64, Ordering::Relaxed);
             if body.len() + chunk.len() > MAX_RESPONSE_BODY {
                 audit(Some(status));
                 return Ok(Err(PluginError::Internal(format!(

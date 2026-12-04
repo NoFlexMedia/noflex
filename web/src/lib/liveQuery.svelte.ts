@@ -37,6 +37,8 @@ export class LiveQuery<Data extends Record<string, unknown>> {
   /** Bumped by every push, so a poll answered after one doesn't replace it. */
   #version = 0;
   #variables: Record<string, unknown> = {};
+  /** Pushes held back until every subscription has answered once, so `data` never lacks one of the query's fields. */
+  #held: Record<string, unknown> | null = null;
 
   /** `pushed` are subscription stores whose fields together are the query's; `pollMs` is the fallback's pace. */
   constructor(query: Query<Data>, pushed: Pushed[], pollMs: number) {
@@ -64,6 +66,8 @@ export class LiveQuery<Data extends Record<string, unknown>> {
     let listening = false;
     // A subscription the server refused won't come back by itself.
     let refused = false;
+    const answered = new Set<Pushed>();
+    this.#held = null;
     const fallBack = () => {
       polling ??= poll(() => void this.refresh(), this.#pollMs);
       if (!document.hidden) void this.refresh();
@@ -72,7 +76,12 @@ export class LiveQuery<Data extends Record<string, unknown>> {
       if (result.errors?.length) { refused = true; fallBack(); return; }
       if (!result.data) return;
       this.#version += 1;
-      this.data = { ...this.data, ...result.data } as Data;
+      answered.add(store);
+      const merged = { ...(this.data ?? this.#held), ...result.data };
+      if (this.data || answered.size === this.#pushed.length) {
+        this.data = merged as Data;
+        this.#held = null;
+      } else this.#held = merged;
       this.error = "";
     }));
     const listen = () => {
@@ -108,9 +117,12 @@ export class LiveQuery<Data extends Record<string, unknown>> {
     const variables = this.#variables;
     try {
       const data = await request<Data>(this.#query, variables);
-      // A push, or a start with other variables, has overtaken it.
-      if (version !== this.#version || variables !== this.#variables) return;
-      this.data = { ...this.data, ...data };
+      if (variables !== this.#variables) return;
+      // A push overtook it and is newer, but it still fills fields no push has brought yet.
+      const overtaken = version !== this.#version;
+      if (overtaken && this.data) return;
+      this.data = (overtaken ? { ...data, ...this.#held } : { ...this.data, ...data }) as Data;
+      this.#held = null;
       this.error = "";
     } catch (cause) {
       this.error = cause instanceof Error ? cause.message : String(cause);

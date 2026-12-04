@@ -19,6 +19,17 @@ linux-packages bundle version out:
 app target:
     packaging/flutter/build.sh {{ target }}
 
+ios_mpv := "flutter/packages/noflex_video_ios/ios/media_kit_libs_ios_video/Mpv.xcframework"
+
+# Build the iOS app's libmpv from the pinned mpv-build, LGPL, check it in the Simulator, and have the app link it instead of the release. Needs a Mac with Xcode.
+[working-directory('..')]
+libmpv-ios:
+    packaging/darwin/build-libmpv.sh
+    packaging/darwin/package-mpv-framework.sh
+    packaging/darwin/check-mpv-framework.sh
+    rm -rf {{ ios_mpv }}
+    cp -R dist/libmpv-ios/Mpv.xcframework {{ ios_mpv }}
+
 # Compile the pinned ffmpeg for a target into OUT.
 [working-directory('../backend')]
 ffmpeg-build target out:

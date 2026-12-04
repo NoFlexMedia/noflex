@@ -1,0 +1,31 @@
+diff --git a/Sources/BuildScripts/XCFrameworkBuild/main.swift b/Sources/BuildScripts/XCFrameworkBuild/main.swift
+index a594d93..c226d3a 100644
+--- a/Sources/BuildScripts/XCFrameworkBuild/main.swift
++++ b/Sources/BuildScripts/XCFrameworkBuild/main.swift
+@@ -302,7 +302,8 @@ private class BuildMPV: BaseBuild {
+             "-Dvapoursynth=disabled",
+             "-Drubberband=disabled",
+         ]
+-        array.append("-Dgpl=true")
++        // noflex: LGPL build. mpv-build builds GPL; we ship under the LGPL.
++        array.append("-Dgpl=false")
+         array.append("-Dspatial-audio=\(spatialTarget(platform: platform, arch: arch) == nil ? "disabled" : "enabled")")
+         let blurayLibPath =
+             URL.currentDirectory + [
+@@ -468,7 +469,6 @@ private class BuildFFMPEG: BaseBuild {
+             arguments.append("--enable-stripping")
+             arguments.append("--enable-optimizations")
+         }
+-        arguments.append("--enable-gpl")
+         // arguments += Build.ffmpegConfiguers
+         arguments.append("--disable-large-tests")
+         arguments.append("--ignore-tests=TESTS")
+@@ -549,7 +549,7 @@ private class BuildFFMPEG: BaseBuild {
+         "--disable-shared", "--disable-small", "--disable-symver", "--disable-xlib",
+         "--enable-cross-compile", "--enable-libxml2",
+         "--enable-optimizations", "--enable-pic", "--enable-runtime-cpudetect", "--enable-static",
+-        "--enable-thumb", "--enable-version3",
++        "--enable-thumb",
+         "--pkg-config-flags=--static",
+         // Documentation options:
+         "--disable-doc", "--disable-htmlpages", "--disable-manpages", "--disable-podpages",

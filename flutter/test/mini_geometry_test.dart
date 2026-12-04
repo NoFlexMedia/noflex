@@ -59,4 +59,34 @@ void main() {
       );
     });
   });
+
+  group('on a phone', () {
+    const room = Size(380, 700);
+
+    test('goes smaller than a desktop card and as wide as the room', () {
+      expect(
+        clampMiniWidth(100, window: 412, room: room, compact: true),
+        miniCompactMinWidth,
+      );
+      expect(clampMiniWidth(600, window: 412, room: room, compact: true), 380);
+    });
+
+    test('starts a little over half the window', () {
+      expect(miniStartWidth(window: 400, compact: true), closeTo(220, 1e-9));
+      expect(miniStartWidth(window: 1400, compact: false), miniDefaultWidth);
+    });
+  });
+
+  group('flungAway', () {
+    test('past a side or the bottom', () {
+      expect(flungAway(const Offset(10, 400), area), isTrue);
+      expect(flungAway(const Offset(1090, 400), area), isTrue);
+      expect(flungAway(const Offset(500, 890), area), isTrue);
+    });
+
+    test('not inside the area, nor off the top', () {
+      expect(flungAway(const Offset(500, 400), area), isFalse);
+      expect(flungAway(const Offset(500, 0), area), isFalse);
+    });
+  });
 }

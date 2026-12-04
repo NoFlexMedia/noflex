@@ -1,31 +1,75 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package dev.noflex.app
 
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
+import android.graphics.Rect
+import android.graphics.drawable.Icon
 import android.os.Build
+import android.os.Bundle
 import android.util.Rational
+import androidx.annotation.RequiresApi
+import androidx.lifecycle.Lifecycle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import kotlin.math.roundToInt
 
 /** Picture-in-picture, which Flutter has no API for. See services/pip_service.dart. */
 class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
     private var playing = false
+    private var canPause = false
+    private var canSeek = false
     private var aspect = Rational(16, 9)
+
+    /** The box the picture is drawn in, centred at its own shape. */
+    private var box: Rect? = null
+
+    /** The window's buttons come back here, from the system. */
+    private val buttons = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            channel?.invokeMethod("action", intent.getStringExtra(EXTRA_ACTION))
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val filter = IntentFilter(ACTION_BUTTON)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(buttons, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(buttons, filter)
+        }
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(buttons)
+        super.onDestroy()
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.noflex.app/pip").also {
             it.setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "setPlaying" -> {
+                    "update" -> {
                         playing = call.argument<Boolean>("playing") ?: false
-                        val width = call.argument<Int>("width") ?: 16
-                        val height = call.argument<Int>("height") ?: 9
-                        aspect = clampAspect(width, height)
-                        applyAutoEnter()
+                        canPause = call.argument<Boolean>("canPause") ?: false
+                        canSeek = call.argument<Boolean>("canSeek") ?: false
+                        aspect = clampAspect(call.argument<Int>("width") ?: 16, call.argument<Int>("height") ?: 9)
+                        // In the window the app is laid out small, so where the
+                        // picture is there says nothing about where it'll be.
+                        if (!isInPictureInPictureMode) {
+                            box = call.argument<List<Int>>("box")?.let { r -> Rect(r[0], r[1], r[2], r[3]) }
+                        }
+                        apply()
                         result.success(null)
                     }
                     "enter" -> {
@@ -49,8 +93,12 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.O)
     private fun params(): PictureInPictureParams {
-        val builder = PictureInPictureParams.Builder().setAspectRatio(aspect)
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(aspect)
+            .setActions(actions())
+        hint()?.let { builder.setSourceRectHint(it) }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setAutoEnterEnabled(playing)
             builder.setSeamlessResizeEnabled(false)
@@ -58,8 +106,67 @@ class MainActivity : FlutterActivity() {
         return builder.build()
     }
 
-    private fun applyAutoEnter() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setPictureInPictureParams(params())
+    /**
+     * Where the window grows out of: the picture, at exactly the window's
+     * shape. Android only animates from a picture bigger than the window it
+     * opens, and shrinks the whole app otherwise, so a small one (the mini
+     * player's) takes in a little of what's around it.
+     */
+    private fun hint(): Rect? {
+        val box = box?.takeIf { !it.isEmpty } ?: return null
+        val ratio = aspect.toFloat()
+        var width = box.width().toFloat()
+        var height = width / ratio
+        if (height > box.height()) {
+            height = box.height().toFloat()
+            width = height * ratio
+        }
+        // The window's short side: the larger of 108dp and 23% of the
+        // screen's, as Android sizes it, with some room for a device that
+        // sizes it a little bigger.
+        val metrics = resources.displayMetrics
+        val short = maxOf(108 * metrics.density, 0.23f * minOf(metrics.widthPixels, metrics.heightPixels)) * 1.08f
+        val least = if (ratio >= 1) short / height else short / width
+        val scale = maxOf(1f, least)
+        width *= scale
+        height *= scale
+        val screenWidth = metrics.widthPixels.toFloat()
+        val screenHeight = metrics.heightPixels.toFloat()
+        if (width > screenWidth || height > screenHeight) return null
+        val left = (box.exactCenterX() - width / 2).coerceIn(0f, screenWidth - width)
+        val top = (box.exactCenterY() - height / 2).coerceIn(0f, screenHeight - height)
+        return Rect(left.roundToInt(), top.roundToInt(), (left + width).roundToInt(), (top + height).roundToInt())
+    }
+
+    /** Back ten seconds, play or pause, forward ten seconds: what the title allows. */
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun actions(): List<RemoteAction> = buildList {
+        if (canSeek) add(button("back", R.drawable.pip_back, "Back 10 seconds", 1))
+        if (canPause) {
+            add(
+                if (playing) button("toggle", R.drawable.pip_pause, "Pause", 2)
+                else button("toggle", R.drawable.pip_play, "Play", 2),
+            )
+        }
+        if (canSeek) add(button("forward", R.drawable.pip_forward, "Forward 10 seconds", 3))
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun button(name: String, icon: Int, title: String, code: Int): RemoteAction {
+        val intent = Intent(ACTION_BUTTON).setPackage(packageName).putExtra(EXTRA_ACTION, name)
+        val pending = PendingIntent.getBroadcast(
+            this,
+            code,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return RemoteAction(Icon.createWithResource(this, icon), title, title, pending)
+    }
+
+    // Kept current on every change: Android 12+ enters by itself from them, and
+    // the buttons change while the window is up.
+    private fun apply() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) setPictureInPictureParams(params())
     }
 
     private fun enter() {
@@ -74,6 +181,16 @@ class MainActivity : FlutterActivity() {
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        // Closing the window stops the activity before it leaves the mode;
+        // opening it back up resumes it.
+        if (!isInPictureInPictureMode && lifecycle.currentState == Lifecycle.State.CREATED) {
+            channel?.invokeMethod("dismissed", null)
+        }
         channel?.invokeMethod("changed", isInPictureInPictureMode)
+    }
+
+    private companion object {
+        const val ACTION_BUTTON = "dev.noflex.app.PIP_BUTTON"
+        const val EXTRA_ACTION = "action"
     }
 }

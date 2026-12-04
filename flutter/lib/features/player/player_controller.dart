@@ -15,7 +15,7 @@ import 'dart:io';
 import 'package:ferry/ferry.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart' show IconData, KeyEventResult;
+import 'package:flutter/widgets.dart' show IconData, KeyEventResult, Size;
 import 'package:http/http.dart' as http;
 import 'package:media_kit/media_kit.dart' hide SubtitleTrack;
 import 'package:media_kit/media_kit.dart' as mk show SubtitleTrack;
@@ -33,7 +33,6 @@ import '../../graphql/queries/__generated__/watch_room.req.gql.dart';
 import '../../graphql/queries/__generated__/watch_room_events.req.gql.dart';
 import '../../models/work.dart';
 import '../../services/graphql.dart';
-import '../../services/pip_service.dart';
 import '../../services/toast_service.dart';
 import '../../services/watch_state.dart';
 import '../downloads/downloads_service.dart';
@@ -134,6 +133,8 @@ class PlayerController {
         _applyTracks();
       }),
       _player.stream.error.listen(_onError),
+      _player.stream.width.listen((_) => _onSize()),
+      _player.stream.height.listen((_) => _onSize()),
     ]);
     _stopWatchingCurrent = effect(() {
       final playing = _service.current.value;
@@ -197,6 +198,9 @@ class PlayerController {
   final duration = signal(0);
   final buffered = signal(0);
   final playing = signal(false);
+
+  /// The decoded picture's size, once there's a frame.
+  final videoSize = signal<Size?>(null);
   final waiting = signal(true);
   final error = signal('');
   final chromeVisible = signal(true);
@@ -550,11 +554,6 @@ class PlayerController {
 
   void _onPlaying(bool isPlaying) {
     playing.value = isPlaying;
-    getIt<PipService>().setPlaying(
-      isPlaying,
-      width: _player.state.width,
-      height: _player.state.height,
-    );
     _heartbeatTimer?.cancel();
     if (isPlaying) {
       unawaited(_report(GPlaybackState.PLAYING));
@@ -569,6 +568,14 @@ class PlayerController {
       _roomSend(GWatchRoomAction.PAUSE);
       showChrome();
     }
+  }
+
+  void _onSize() {
+    final width = _player.state.width;
+    final height = _player.state.height;
+    videoSize.value = width != null && height != null && width > 0 && height > 0
+        ? Size(width.toDouble(), height.toDouble())
+        : null;
   }
 
   void _onError(String message) {
@@ -756,6 +763,13 @@ class PlayerController {
     if (isGuest.value || restarting.value != null) return;
     unawaited(_player.playOrPause());
     showChrome();
+  }
+
+  /// Stops where it is, as leaving it in the background does. A guest follows
+  /// the host, so it has nothing to pause.
+  void pause() {
+    if (isGuest.value) return;
+    unawaited(_player.pause());
   }
 
   void seekTo(int ms) {
@@ -1356,7 +1370,6 @@ class PlayerController {
 
   void dispose() {
     _disposed = true;
-    getIt<PipService>().setPlaying(false);
     _stopWatchingCurrent();
     for (final timer in [
       _idle,

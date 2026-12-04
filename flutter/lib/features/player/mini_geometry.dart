@@ -26,22 +26,37 @@ const miniMaxWidth = 720.0;
 const miniDefaultWidth = 360.0;
 const miniAspect = 16 / 9;
 
-/// The card's width, between [miniMinWidth] and the smaller of [miniMaxWidth],
-/// 60% of the [window] and the [room] it has to sit in. Height follows at 16:9,
-/// so a short window caps it too.
+/// A phone's card may be smaller, and as wide as the room it has.
+const miniCompactMinWidth = 160.0;
+
+/// Where a card starts before the viewer has sized it: on a phone, a little
+/// over half the window.
+double miniStartWidth({required double window, required bool compact}) =>
+    compact ? window * 0.55 : miniDefaultWidth;
+
+/// The card's width. On wider windows, between [miniMinWidth] and the smaller
+/// of [miniMaxWidth] and 60% of the [window]; on a [compact] one, from
+/// [miniCompactMinWidth] up. Either way it fits the [room] it has to sit in,
+/// and height follows at 16:9, so a short window caps it too.
 double clampMiniWidth(
   double width, {
   required double window,
   required Size room,
+  bool compact = false,
 }) {
   final most = [
-    miniMaxWidth,
-    window * 0.6,
+    if (!compact) ...[miniMaxWidth, window * 0.6],
     room.width,
     room.height * miniAspect,
   ].reduce(math.min);
-  return width.clamp(math.min(miniMinWidth, most), most).toDouble();
+  final least = compact ? miniCompactMinWidth : miniMinWidth;
+  return width.clamp(math.min(least, most), most).toDouble();
 }
+
+/// Whether a card let go with its center at [point] was thrown past a side or
+/// the bottom of [area], which puts it away. The top is the status bar's.
+bool flungAway(Offset point, Rect area) =>
+    point.dx < area.left || point.dx > area.right || point.dy > area.bottom;
 
 /// The card's top left when it sits in [corner] of [area].
 Offset miniOrigin(MiniCorner corner, Size card, Rect area) => Offset(

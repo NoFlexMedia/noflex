@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // What's playing, kept small while the viewer browses: a card floating over the
-// content on wider windows, a bar docked above a phone's bottom navigation. Both
-// draw the full player's own controller, so minimizing and expanding leave the
-// stream alone, and the picture flies between them.
+// content, in a corner it can be dragged to, sized by its handle or a pinch, and
+// thrown off a side to put it away. It draws the full player's own controller,
+// so minimizing and expanding leave the stream alone, and the picture flies
+// between them.
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -11,11 +12,13 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
+import '../../layout/window.dart';
 import '../../services/pip_service.dart';
 import '../../theme.dart';
 import '../../widgets/nf_button.dart';
@@ -29,7 +32,6 @@ const _pictureTag = 'noflex.player.picture';
 /// corner.
 const _grip = 12.0;
 const _margin = 16.0;
-const _barHeight = 64.0;
 const _revealFor = Duration(milliseconds: 2600);
 
 /// The picture, the same texture wherever it's drawn. [radius] is the corners
@@ -63,7 +65,40 @@ class PlayerPicture extends StatelessWidget {
       ),
     );
     if (!hero) return video;
-    return Hero(tag: _pictureTag, flightShuttleBuilder: _shuttle, child: video);
+    return _PipSource(
+      child: Hero(
+        tag: _pictureTag,
+        flightShuttleBuilder: _shuttle,
+        child: video,
+      ),
+    );
+  }
+}
+
+/// Tells picture-in-picture where the picture is whenever it's painted
+/// somewhere new, so Android's window grows out of it.
+class _PipSource extends SingleChildRenderObjectWidget {
+  const _PipSource({required super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderPipSource();
+}
+
+class _RenderPipSource extends RenderProxyBox {
+  PipService get _pip => getIt<PipService>();
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    super.paint(context, offset);
+    if (_pip.supported) {
+      _pip.source(localToGlobal(Offset.zero) & size, from: this);
+    }
+  }
+
+  @override
+  void detach() {
+    if (_pip.supported) _pip.forget(this);
+    super.detach();
   }
 }
 
@@ -95,12 +130,9 @@ Widget _shuttle(
   );
 }
 
-/// The mini player, where the shell puts it: [docked] above a phone's bottom
-/// navigation, or floating over the content.
+/// The mini player, floating over the content the shell gives it.
 class MiniPlayer extends SignalWidget {
-  const MiniPlayer({super.key, required this.docked});
-
-  final bool docked;
+  const MiniPlayer({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -109,7 +141,7 @@ class MiniPlayer extends SignalWidget {
     if (player == null || !service.minimized.value) {
       return const SizedBox.shrink();
     }
-    return docked ? _DockedBar(player: player) : _FloatingCard(player: player);
+    return _FloatingCard(player: player);
   }
 }
 
@@ -123,7 +155,7 @@ class PipPicture extends SignalWidget {
   Widget build(BuildContext context) {
     final service = getIt<PlaybackService>();
     final player = service.player.value;
-    if (!getIt<PipService>().active.value ||
+    if (!getIt<PipService>().showsIn(MediaQuery.sizeOf(context)) ||
         player == null ||
         !service.minimized.value) {
       return const SizedBox.shrink();
@@ -147,16 +179,26 @@ class _FloatingCard extends StatefulWidget {
 }
 
 class _FloatingCardState extends State<_FloatingCard> {
-  /// Where the card is while it's being dragged, before it snaps to a corner.
-  final _dragged = signal<Offset?>(null);
+  /// Where the card's centre is while it's held, before it settles into a
+  /// corner.
+  final _held = signal<Offset?>(null);
 
-  /// Its width while the handle is being dragged.
+  /// Its width while it's being resized, by the handle or a pinch.
   final _resized = signal<double?>(null);
+
+  /// Where it's sliding off to, once thrown away.
+  final _away = signal<Offset?>(null);
   final _hover = signal(false);
 
   /// Touch has no hover, so a first tap shows the controls for a while.
   final _revealed = signal(false);
   Timer? _conceal;
+
+  /// The width a pinch started from.
+  double _pinchFrom = 0;
+
+  /// Fingers on the card.
+  int _fingers = 0;
 
   PlaybackService get _service => getIt<PlaybackService>();
 
@@ -176,27 +218,47 @@ class _FloatingCardState extends State<_FloatingCard> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
       final padding = MediaQuery.paddingOf(context);
-      final window = MediaQuery.sizeOf(context).width;
+      final screen = MediaQuery.sizeOf(context);
+      final compact = WindowClass.ofWidth(screen.width).isCompact;
       final still = MediaQuery.disableAnimationsOf(context);
+      // The keyboard rises over whatever is below this layer (a phone's
+      // navigation) before it reaches the card.
+      final keyboard = math.max(
+        0.0,
+        MediaQuery.viewInsetsOf(context).bottom -
+            (screen.height - constraints.maxHeight),
+      );
       final area = Rect.fromLTRB(
-        _margin,
+        padding.left + _margin,
         padding.top + _margin,
         constraints.maxWidth - padding.right - _margin,
-        constraints.maxHeight - padding.bottom - _margin,
+        constraints.maxHeight - math.max(padding.bottom, keyboard) - _margin,
+      );
+      double fit(double width) => clampMiniWidth(
+        width,
+        window: screen.width,
+        room: area.size,
+        compact: compact,
       );
       return SignalBuilder(
         builder: (context) {
           final corner = _service.miniCorner.value;
-          final width = clampMiniWidth(
-            _resized.value ?? _service.miniWidth.value,
-            window: window,
-            room: area.size,
-          );
+          final stored = compact
+              ? _service.miniCompactWidth.value ??
+                    miniStartWidth(window: screen.width, compact: true)
+              : _service.miniWidth.value;
+          final width = fit(_resized.value ?? stored);
           final card = Size(width, width / miniAspect);
-          final dragged = _dragged.value;
-          final origin = dragged ?? miniOrigin(corner, card, area);
-          final moving = dragged != null || _resized.value != null;
-          final controls = (_hover.value || _revealed.value) && dragged == null;
+          final held = _held.value;
+          final away = _away.value;
+          final origin =
+              away ??
+              (held != null
+                  ? held - card.center(Offset.zero)
+                  : miniOrigin(corner, card, area));
+          final moving = held != null || _resized.value != null;
+          final controls =
+              (_hover.value || _revealed.value) && held == null && away == null;
           return Stack(
             children: [
               AnimatedPositioned(
@@ -204,23 +266,54 @@ class _FloatingCardState extends State<_FloatingCard> {
                 top: origin.dy - _grip,
                 width: card.width + _grip * 2,
                 height: card.height + _grip * 2,
-                duration: moving || still ? Duration.zero : NfMotion.slow,
-                curve: NfMotion.spring,
-                child: MouseRegion(
-                  hitTestBehavior: HitTestBehavior.deferToChild,
-                  onEnter: (_) => _hover.value = true,
-                  onExit: (_) => _hover.value = false,
-                  child: Stack(
-                    children: [
-                      Positioned.fill(
-                        left: _grip,
-                        top: _grip,
-                        right: _grip,
-                        bottom: _grip,
-                        child: _card(card, area, origin, controls),
-                      ),
-                      _handle(corner, card, area, window, visible: controls),
-                    ],
+                duration: moving || still
+                    ? Duration.zero
+                    : away != null
+                    ? NfMotion.base
+                    : NfMotion.slow,
+                curve: away != null ? NfMotion.easeOut : NfMotion.spring,
+                onEnd: away != null
+                    ? () => unawaited(widget.player.close())
+                    : null,
+                child: AnimatedOpacity(
+                  opacity: away != null ? 0 : 1,
+                  duration: still ? Duration.zero : NfMotion.base,
+                  child: MouseRegion(
+                    hitTestBehavior: HitTestBehavior.deferToChild,
+                    onEnter: (_) => _hover.value = true,
+                    onExit: (_) => _hover.value = false,
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          left: _grip,
+                          top: _grip,
+                          right: _grip,
+                          bottom: _grip,
+                          child: _card(
+                            start: miniStartWidth(
+                              window: screen.width,
+                              compact: compact,
+                            ),
+                            card: card,
+                            origin: origin,
+                            area: area,
+                            bounds: constraints.biggest,
+                            fit: fit,
+                            compact: compact,
+                            controls: controls,
+                          ),
+                        ),
+                        // A mouse has no pinch. Touch resizes the way the
+                        // system's own picture-in-picture does.
+                        _handle(
+                          corner,
+                          card,
+                          fit: fit,
+                          compact: compact,
+                          visible: _hover.value && held == null && away == null,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -231,8 +324,46 @@ class _FloatingCardState extends State<_FloatingCard> {
     },
   );
 
-  Widget _card(Size card, Rect area, Offset origin, bool controls) {
+  Widget _card({
+    required double start,
+    required Size card,
+    required Offset origin,
+    required Rect area,
+    required Size bounds,
+    required double Function(double) fit,
+    required bool compact,
+    required bool controls,
+  }) {
     final radius = BorderRadius.circular(NfRadii.m);
+
+    void settle(Offset velocity) {
+      final center = _held.value;
+      final width = _resized.value;
+      if (center == null) return;
+      // A flick carries on a little, so it lands where it was thrown.
+      final landing = center + velocity * 0.12;
+      batch(() {
+        _held.value = null;
+        _resized.value = null;
+        if (width != null) {
+          unawaited(_service.rememberMiniPlace(width: width, compact: compact));
+        }
+        if (flungAway(landing, area)) {
+          // Off the way it was going, from where it was let go.
+          final at = center - card.center(Offset.zero);
+          _away.value = landing.dx < area.left
+              ? Offset(-card.width - _grip * 2, at.dy)
+              : landing.dx > area.right
+              ? Offset(bounds.width + _grip * 2, at.dy)
+              : Offset(at.dx, bounds.height + _grip * 2);
+        } else {
+          unawaited(
+            _service.rememberMiniPlace(corner: nearestCorner(landing, area)),
+          );
+        }
+      });
+    }
+
     return Container(
       decoration: BoxDecoration(
         color: Colors.black,
@@ -253,47 +384,67 @@ class _FloatingCardState extends State<_FloatingCard> {
         borderRadius: radius,
         child: MouseRegion(
           cursor: SystemMouseCursors.click,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTapUp: (details) {
-              if (details.kind == PointerDeviceKind.touch && !_revealed.value) {
-                _reveal();
-              } else {
-                _service.expand();
-              }
-            },
-            onPanStart: (_) => _dragged.value = origin,
-            onPanUpdate: (details) =>
-                _dragged.value = (_dragged.value ?? origin) + details.delta,
-            onPanEnd: (details) {
-              final at = _dragged.value;
-              if (at == null) return;
-              // A flick carries on a little, so it lands where it was thrown.
-              final center =
-                  at +
-                  card.center(Offset.zero) +
-                  details.velocity.pixelsPerSecond * 0.12;
-              batch(() {
-                _dragged.value = null;
+          // The scale gesture doesn't say when the last finger of a pinch
+          // lifts without moving after the first, so it's counted here. After
+          // the gesture's own end, which knows how fast it was thrown.
+          child: Listener(
+            onPointerDown: (_) => _fingers++,
+            onPointerUp: (_) => _lifted(settle),
+            onPointerCancel: (_) => _lifted(settle),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapUp: (details) {
+                if (details.kind == PointerDeviceKind.touch &&
+                    !_revealed.value) {
+                  _reveal();
+                } else {
+                  _service.expand();
+                }
+              },
+              // One finger (or the mouse) moves it; two pinch it bigger or
+              // smaller about where they are.
+              onScaleStart: (_) {
+                _pinchFrom = card.width;
+                _held.value ??= origin + card.center(Offset.zero);
+              },
+              onScaleUpdate: (details) => batch(() {
+                final center = _held.value;
+                if (center == null) return;
+                _held.value = center + details.focalPointDelta;
+                if (details.pointerCount > 1) {
+                  _resized.value = fit(_pinchFrom * details.scale);
+                }
+              }),
+              // One finger of a pinch lifting starts the gesture over with the
+              // other, so it's still held.
+              onScaleEnd: (details) {
+                if (details.pointerCount == 0) {
+                  settle(details.velocity.pixelsPerSecond);
+                }
+              },
+              // As Android's own window does: between where it starts and as
+              // big as it gets.
+              onDoubleTap: () {
+                final largest = fit(double.infinity);
+                final width = card.width < (start + largest) / 2
+                    ? largest
+                    : fit(start);
                 unawaited(
-                  _service.rememberMiniPlace(
-                    corner: nearestCorner(center, area),
-                  ),
+                  _service.rememberMiniPlace(width: width, compact: compact),
                 );
-              });
-            },
-            onPanCancel: () => _dragged.value = null,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                PlayerPicture(player: widget.player, radius: NfRadii.m),
-                _MiniStatus(player: widget.player),
-                _CardControls(player: widget.player, visible: controls),
-                Align(
-                  alignment: Alignment.bottomCenter,
-                  child: _Progress(player: widget.player, thickness: 3),
-                ),
-              ],
+              },
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  PlayerPicture(player: widget.player, radius: NfRadii.m),
+                  _MiniStatus(player: widget.player),
+                  _CardControls(player: widget.player, visible: controls),
+                  Align(
+                    alignment: Alignment.bottomCenter,
+                    child: _Progress(player: widget.player, thickness: 3),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -301,13 +452,19 @@ class _FloatingCardState extends State<_FloatingCard> {
     );
   }
 
+  void _lifted(void Function(Offset velocity) settle) {
+    _fingers = math.max(0, _fingers - 1);
+    if (_fingers > 0) return;
+    scheduleMicrotask(() => settle(Offset.zero));
+  }
+
   /// On the corner facing the middle of the window, so it pulls the card out
   /// into the room it has.
   Widget _handle(
     MiniCorner corner,
-    Size card,
-    Rect area,
-    double window, {
+    Size card, {
+    required double Function(double) fit,
+    required bool compact,
     required bool visible,
   }) {
     final left = !corner.left;
@@ -330,18 +487,16 @@ class _FloatingCardState extends State<_FloatingCard> {
             final across = (left ? -1 : 1) * details.delta.dx;
             final down = (top ? -1 : 1) * details.delta.dy * miniAspect;
             final growth = across.abs() > down.abs() ? across : down;
-            _resized.value = clampMiniWidth(
-              (_resized.value ?? card.width) + growth,
-              window: window,
-              room: area.size,
-            );
+            _resized.value = fit((_resized.value ?? card.width) + growth);
           },
           onPanEnd: (_) {
             final width = _resized.value;
             batch(() {
               _resized.value = null;
               if (width != null) {
-                unawaited(_service.rememberMiniPlace(width: width));
+                unawaited(
+                  _service.rememberMiniPlace(width: width, compact: compact),
+                );
               }
             });
           },
@@ -517,138 +672,6 @@ class _Progress extends SignalWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _DockedBar extends StatefulWidget {
-  const _DockedBar({required this.player});
-
-  final PlayerController player;
-
-  @override
-  State<_DockedBar> createState() => _DockedBarState();
-}
-
-class _DockedBarState extends State<_DockedBar> {
-  /// How far it's been pulled down, toward dismissing it.
-  final _pulled = signal(0.0);
-  final _pulling = signal(false);
-
-  void _release(DragEndDetails details) {
-    final away =
-        _pulled.value > _barHeight * 0.45 ||
-        (details.primaryVelocity ?? 0) > 700;
-    batch(() {
-      _pulling.value = false;
-      _pulled.value = away ? _barHeight : 0;
-    });
-    if (away) unawaited(widget.player.close());
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final still = MediaQuery.disableAnimationsOf(context);
-    return SignalBuilder(
-      builder: (context) {
-        final service = getIt<PlaybackService>();
-        final current = service.current.value;
-        if (current == null) return const SizedBox.shrink();
-        final player = widget.player;
-        final pulled = _pulled.value / _barHeight;
-        final duration = _pulling.value || still
-            ? Duration.zero
-            : NfMotion.base;
-        final subtitle = current.room != null ? 'Watch room' : current.subtitle;
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: service.expand,
-          onVerticalDragStart: (_) => _pulling.value = true,
-          onVerticalDragUpdate: (details) =>
-              _pulled.value = math.max(0, _pulled.value + details.delta.dy),
-          onVerticalDragEnd: _release,
-          onVerticalDragCancel: () => batch(() {
-            _pulling.value = false;
-            _pulled.value = 0;
-          }),
-          child: AnimatedSlide(
-            offset: Offset(0, pulled),
-            duration: duration,
-            curve: NfMotion.easeOut,
-            child: AnimatedOpacity(
-              opacity: 1 - pulled.clamp(0.0, 1.0) * 0.8,
-              duration: duration,
-              child: Container(
-                height: _barHeight,
-                decoration: const BoxDecoration(
-                  color: Color(0xF0080A0C),
-                  border: Border(top: BorderSide(color: NfColors.line)),
-                ),
-                child: Stack(
-                  children: [
-                    Row(
-                      children: [
-                        SizedBox(
-                          width: _barHeight * miniAspect,
-                          height: _barHeight,
-                          child: ColoredBox(
-                            color: Colors.black,
-                            child: PlayerPicture(player: player),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                current.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: nfText(14, weight: 600),
-                              ),
-                              if (subtitle.isNotEmpty)
-                                Text(
-                                  subtitle,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: NfType.caption,
-                                ),
-                            ],
-                          ),
-                        ),
-                        _MiniStatus(player: player),
-                        if (!player.isGuest.value && player.error.value.isEmpty)
-                          NfIconButton(
-                            icon: player.playing.value
-                                ? PhosphorIconsFill.pause
-                                : PhosphorIconsFill.play,
-                            label: player.playing.value ? 'Pause' : 'Play',
-                            iconSize: 22,
-                            onPressed: player.toggle,
-                          ),
-                        NfIconButton(
-                          icon: PhosphorIconsRegular.x,
-                          label: 'Close player',
-                          onPressed: () => unawaited(player.close()),
-                        ),
-                        const SizedBox(width: 6),
-                      ],
-                    ),
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      top: 0,
-                      child: _Progress(player: player, thickness: 2),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-      },
     );
   }
 }

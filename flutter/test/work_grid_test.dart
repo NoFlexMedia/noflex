@@ -6,6 +6,7 @@ import 'package:noflex/di.dart';
 import 'package:noflex/features/player/playback_service.dart';
 import 'package:noflex/graphql/query.dart';
 import 'package:noflex/models/work.dart';
+import 'package:noflex/services/pip_service.dart';
 import 'package:noflex/services/watch_state.dart';
 import 'package:noflex/widgets/work_grid.dart';
 
@@ -13,6 +14,7 @@ void main() {
   setUp(() {
     getIt
       ..registerSingleton(WatchStateService())
+      ..registerSingleton(PipService())
       ..registerSingleton(PlaybackService());
   });
   tearDown(getIt.reset);

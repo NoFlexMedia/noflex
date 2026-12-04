@@ -304,7 +304,9 @@ class _Chrome extends SignalWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (getIt<PipService>().active.value) return const SizedBox.shrink();
+    if (getIt<PipService>().showsIn(MediaQuery.sizeOf(context))) {
+      return const SizedBox.shrink();
+    }
     final visible = docked || player.chromeVisible.value;
     final current = getIt<PlaybackService>().current.value;
     if (current == null) return const SizedBox.shrink();

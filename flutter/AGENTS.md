@@ -127,7 +127,10 @@ Ferry, against `lib/graphql/schema.graphql`, a symlink to `backend/crates/noflex
 - **`PlaybackService.player` owns the `PlayerController`**, created with the first title and disposed in `closed()`, after the frame that drops its last `Video`: disposing first pulls the texture out from under it. `PlayerScreen` and `MiniPlayer` only draw it, so minimizing and expanding never reopen the stream.
 - Leaving the full player (back, its arrow, Escape) goes through `leave()`: `minimize()` while "Keep playing in a mini player" is on (`keepMini`, per device, in the player's Settings sheet), `close()` otherwise. Minimizing pops the route; expanding pushes a new one.
 - `minimized` turns false only once the expanding route has finished covering the shell, so the `PlayerPicture` `Hero` has both ends. Read `covering` for "the full player is over everything", not `current != null`.
-- The mini player lives in `AppShell`: a bar in the bottom navigation's column on a phone, so content above stays reachable, and a card in the content's layer beside the navigation, above the remote's bar. Its corner and width are per device (`mini_geometry.dart`). Elsewhere (offline, onboarding) leaving closes, and playback ends if the shell goes away under it.
+- The mini player is a floating card everywhere, in `AppShell`'s content layer: above a phone's bottom navigation and clear of the keyboard, beside the navigation and above the remote's bar on wider windows. It snaps to the corner it's dropped nearest, and thrown past a side or the bottom it slides off and closes (`flungAway`).
+- Touch resizes it as Android's own picture-in-picture window does: pinch, or double-tap between its starting size and the largest that fits. A mouse gets the grip on the inner corner instead. A phone's card (`miniCompactWidth`, from 160dp up to the room it has) is sized apart from a wider window's (240 to 720dp, at most 60% of the window), so unfolding doesn't carry one to the other (`mini_geometry.dart`).
+- The scale gesture doesn't report a pinch's last finger lifting if it doesn't move after the first lifts, so the card counts fingers itself and settles in a microtask after the gesture's own end.
+- Elsewhere (offline, onboarding) leaving closes, and playback ends if the shell goes away under it.
 - While minimized nothing has focus or keys, the countdown to the next episode doesn't run (the next one still follows the end), and Android's picture-in-picture shows `PipPicture`, laid over the whole app from `MaterialApp.builder`.
 - A new title while one plays ends that one first (`PlayerController.handOver`), then shows full.
 
@@ -166,7 +169,10 @@ Ferry, against `lib/graphql/schema.graphql`, a symlink to `backend/crates/noflex
 
 - In-file audio and subtitle tracks switch in libmpv. Only a transcode needs the server: `audioStream`, or `burnSubtitle` for a track it can't deliver as text.
 - libass draws subtitles into the picture.
-- Picture-in-picture is Android only (`PipService`, `MainActivity.kt`): libmpv draws into a Flutter texture, and iOS's API wants an AVPlayer layer. Leaving the app while something plays enters it.
+- Picture-in-picture is Android only (`PipService`, `MainActivity.kt`): libmpv draws into a Flutter texture, and iOS's API wants an AVPlayer layer or sample buffers. Leaving the app while something plays enters it, and `PlaybackService` keeps its shape and buttons (back 10s, play or pause, forward 10s; none for a guest, no seeking live) current.
+- The window grows out of the picture: `PlayerPicture` reports its box as it's painted, and `MainActivity` fits the window's exact shape into it for `setSourceRectHint`. Android only animates from a hint bigger than the window it opens (108dp on the short side, or 23% of the screen's) and shrinks the whole app with its icon otherwise, so a mini player's picture is widened around itself to that size. Hints are ignored while in the window, where the app is laid out small.
+- Android can lay the app out at the window's size a frame before it reports the mode, so `showsIn` also counts a window under 60% of the screen's short side as the small one. On the API 36 emulator no `onUserLeaveHint` arrived before auto-entry, so there is no earlier signal to use.
+- Closing the window pauses (a guest leaves the room's playback): it stops the activity before leaving the mode. Opening it back up lands in the full player.
 - HDR on Android forces `mediacodec-copy`, because SurfaceTexture's conversion doesn't know PQ or HLG. This hasn't been run on a real HDR device.
 
 ## NoFlex Connect

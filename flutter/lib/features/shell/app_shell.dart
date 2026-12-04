@@ -74,7 +74,7 @@ class AppShell extends SignalWidget {
           // In the bar's column, the content above keeps clear of them.
           ? const Column(
               mainAxisSize: MainAxisSize.min,
-              children: [RemoteBar(), MiniPlayer(docked: true), _BottomNav()],
+              children: [RemoteBar(), _BottomNav()],
             )
           : null,
       body: Stack(
@@ -91,9 +91,12 @@ class AppShell extends SignalWidget {
               ),
             ],
           ),
-          // Over the content, beside the navigation; on a phone they sit above
-          // the bar instead. The mini player keeps above the remote's bar.
-          if (!compact)
+          // Over the content, beside the navigation, and clear of the remote's
+          // bar. On a phone the remote's bar sits above the bottom navigation
+          // instead, below all of this.
+          if (compact)
+            const Positioned.fill(child: MiniPlayer())
+          else
             Positioned(
               left: navigationWidth,
               top: 0,
@@ -101,7 +104,7 @@ class AppShell extends SignalWidget {
               bottom: 0,
               child: const Column(
                 children: [
-                  Expanded(child: MiniPlayer(docked: false)),
+                  Expanded(child: MiniPlayer()),
                   Padding(
                     padding: EdgeInsets.symmetric(horizontal: 8),
                     child: RemoteBar(),

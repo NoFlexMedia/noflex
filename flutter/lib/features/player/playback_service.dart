@@ -29,6 +29,7 @@ import '../../models/work.dart';
 import '../../services/graphql.dart';
 import '../../services/local_route.dart';
 import '../../services/nav_service.dart';
+import '../../services/pip_service.dart';
 import '../../services/session.dart';
 import '../../services/toast_service.dart';
 import '../../services/tokens.dart';
@@ -259,10 +260,57 @@ const _backdropKey = 'noflex.playerBackdrop';
 const _keepMiniKey = 'noflex.miniPlayer';
 const _miniCornerKey = 'noflex.miniCorner';
 const _miniWidthKey = 'noflex.miniWidth';
+const _miniCompactWidthKey = 'noflex.miniCompactWidth';
 
 class PlaybackService {
   PlaybackService() {
     unawaited(_loadPrefs());
+    _bridgePip();
+  }
+
+  /// Android's picture-in-picture follows whatever's playing: the window's
+  /// shape, whether leaving the app opens it, and its buttons.
+  void _bridgePip() {
+    final pip = getIt<PipService>();
+    if (!pip.supported) return;
+    effect(() {
+      final playing = player.value;
+      if (playing == null) return pip.update(playing: false);
+      final guest = playing.isGuest.value;
+      final failed = playing.error.value.isNotEmpty;
+      pip.update(
+        playing: playing.playing.value,
+        video: playing.videoSize.value,
+        canPause: !guest && !failed,
+        canSeek: !guest && !failed && !(current.value?.live ?? false),
+      );
+    });
+    pip
+      ..onAction = (action) {
+        final playing = player.peek();
+        switch (action) {
+          case PipAction.back:
+            playing?.skip(-10000);
+          case PipAction.toggle:
+            playing?.toggle();
+          case PipAction.forward:
+            playing?.skip(10000);
+        }
+      }
+      // Putting the window away stops the sound with it; a guest leaves the
+      // room's playback, having nothing to pause.
+      ..onDismissed = () {
+        final playing = player.peek();
+        if (playing == null) return;
+        if (playing.isGuest.peek()) {
+          unawaited(playing.close());
+        } else {
+          playing.pause();
+        }
+      }
+      // Opening the window back up lands in the full player, as it does from
+      // the mini one.
+      ..onReturned = expand;
   }
 
   GraphqlService get _graphql => getIt<GraphqlService>();
@@ -292,6 +340,10 @@ class PlaybackService {
   final miniCorner = signal(MiniCorner.bottomRight);
   final miniWidth = signal(miniDefaultWidth);
 
+  /// A phone's card is sized apart from a wider window's, so unfolding a
+  /// foldable doesn't carry one over to the other. Null until it's resized.
+  final miniCompactWidth = signal<double?>(null);
+
   PageRoute<void>? _fullRoute;
   void Function()? _stopWatchingShell;
 
@@ -320,6 +372,7 @@ class PlaybackService {
     keepMini.value = prefs.getBool(_keepMiniKey) ?? true;
     miniCorner.value = MiniCorner.parse(prefs.getString(_miniCornerKey));
     miniWidth.value = prefs.getDouble(_miniWidthKey) ?? miniDefaultWidth;
+    miniCompactWidth.value = prefs.getDouble(_miniCompactWidthKey);
   }
 
   Future<void> rememberKeepMini(bool value) async {
@@ -328,14 +381,24 @@ class PlaybackService {
     await prefs.setBool(_keepMiniKey, value);
   }
 
-  Future<void> rememberMiniPlace({MiniCorner? corner, double? width}) async {
+  Future<void> rememberMiniPlace({
+    MiniCorner? corner,
+    double? width,
+    bool compact = false,
+  }) async {
     batch(() {
       if (corner != null) miniCorner.value = corner;
-      if (width != null) miniWidth.value = width;
+      if (width != null && compact) miniCompactWidth.value = width;
+      if (width != null && !compact) miniWidth.value = width;
     });
     final prefs = await SharedPreferences.getInstance();
     if (corner != null) await prefs.setString(_miniCornerKey, corner.name);
-    if (width != null) await prefs.setDouble(_miniWidthKey, width);
+    if (width != null) {
+      await prefs.setDouble(
+        compact ? _miniCompactWidthKey : _miniWidthKey,
+        width,
+      );
+    }
   }
 
   Future<void> rememberAutoSkip(bool value) async {

@@ -86,4 +86,4 @@ cd flutter && flutter analyze --no-pub && flutter test --no-pub
 cd solidtv && npm run check
 ```
 
-`nix flake check` builds the release package, the site and every first-party plugin, so it's slow, and CI runs it. Run it locally only when a change reaches what Nix builds: `flake.nix`, `nix/`, or a lockfile Nix builds from (a `package-lock.json` behind an `npmDepsHash`, a plugin's `Cargo.lock`). `nix build .#<package>` checks just one.
+`nix flake check` builds the release package, the site and every first-party plugin, so it's slow, and CI runs it. Run it locally only when a change reaches what Nix builds: `flake.nix`, `nix/`, or a lockfile Nix builds from (`web/` or `site/` `package-lock.json`, a plugin's `Cargo.lock`). `nix build .#<package>` checks just one.

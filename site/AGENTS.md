@@ -15,7 +15,7 @@ just site deploy    # build, then `wrangler deploy` to Cloudflare; needs `nix de
 ```
 
 - **The build is the link checker.** Prerendering crawls every internal link and `#anchor`, and fails on a 404 or a missing id. Add the page or the id before linking to it.
-- `nix build .#site` builds the same output, and `nix flake check` builds it too. A change to `package-lock.json` needs a new `npmDepsHash` in `flake.nix`.
+- `nix build .#site` builds the same output, and `nix flake check` builds it too. Nix reads the dependencies from `package-lock.json`, so a lockfile change needs no hash in `flake.nix`.
 
 ## Layout
 

@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# The iOS app's libmpv: the LGPL Mpv.xcframework packaging/darwin builds from
+# mpv-build, in place of media_kit's. Named media_kit_libs_ios_video so the
+# app's dependency_overrides can swap it in and media_kit_video, which links
+# that package's Mpv product by name, links this one unchanged.
+name: media_kit_libs_ios_video
+description: "NoFlex's libmpv for iOS and the picture it draws: mpv's AVFoundation output, platform views and picture-in-picture."
+version: 1.1.5
+publish_to: 'none'
+
+environment:
+  sdk: ^3.13.0
+  flutter: ^3.47.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      ios:
+        pluginClass: NoflexVideoPlugin

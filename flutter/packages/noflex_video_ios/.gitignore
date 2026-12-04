@@ -1,0 +1,2 @@
+# A local build from `just release libmpv-ios`; the release is what ships.
+/ios/media_kit_libs_ios_video/Mpv.xcframework/

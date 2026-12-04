@@ -16,6 +16,7 @@ members = [
     "crates/noflex-server",
     "crates/noflex-segments",
     "crates/noflex-crypto",
+    "crates/noflex-photos",
     "xtask",
 ]
 exclude = [
@@ -82,6 +83,8 @@ tower-http = { version = "0.7", features = ["trace", "cors", "compression-gzip",
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip", "stream"] }
 url = "2"
 quick-xml = "0.42"
+imagesize = "0.15"
+kamadak-exif = "0.6"
 
 # GraphQL — pin both halves to the same minor so the derive macro stays in sync
 async-graphql = { version = "7.2", features = ["dataloader", "time", "uuid"] }

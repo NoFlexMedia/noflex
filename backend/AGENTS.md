@@ -32,6 +32,7 @@ A crate's `lib.rs` is the right starting point. Crates marked with an `AGENTS.md
 - `noflex-segments` ([`AGENTS.md`](crates/noflex-segments/AGENTS.md)): pure intro, recap and credits detection. Its `README.md` records the measurements behind it.
 - `noflex-auth`: accounts, sessions, tokens.
 - `noflex-crypto`: encryption at rest: key files, wrapped keys, and the seekable segmented file format.
+- `noflex-photos`: what a photo's bytes say about it (capture time, place, camera, orientation) and the parts multi-frame captures carry: motion clips, gain maps, depth maps, Top Shot frames. Pure: no pixels, no filesystem.
 - `noflex-plugin-wit`: the canonical WIT world, the single source of truth for the plugin ABI.
 - `noflex-plugin-host` ([`AGENTS.md`](crates/noflex-plugin-host/AGENTS.md)): Wasmtime runtime: registry, dispatch, hot-reload, audit, and the metadata and subtitle services built on it.
 - `noflex-plugin-sdk`: plugin-author crate: bindings macro, caching and singleflight helpers.

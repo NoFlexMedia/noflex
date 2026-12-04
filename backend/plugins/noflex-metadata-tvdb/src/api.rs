@@ -321,14 +321,13 @@ pub fn season_url(id: u64) -> String {
     format!("{API_BASE}/seasons/{id}/extended")
 }
 
-/// Finds an episode's own number from its place in the series' default order.
-pub fn episode_lookup_url(series: u64, season: u32, episode: u32) -> String {
-    format!(
-        "{API_BASE}/series/{series}/episodes/default?page=0&season={season}&episodeNumber={episode}"
-    )
+/// Page `page` of a season's episodes in the series' default order, which
+/// give each episode's own number. TVDB lists 500 to a page.
+pub fn season_episodes_url(series: u64, season: u32, page: u32) -> String {
+    format!("{API_BASE}/series/{series}/episodes/default?page={page}&season={season}")
 }
 
-/// `id` is TVDB's own number for the episode, from [`parse_episode_lookup`].
+/// `id` is TVDB's own number for the episode, from [`parse_season_episodes`].
 pub fn episode_url(id: u64) -> String {
     format!("{API_BASE}/episodes/{id}/extended?meta=translations")
 }
@@ -492,6 +491,19 @@ where
 #[derive(Debug, Deserialize)]
 struct Envelope<T> {
     data: T,
+}
+
+/// A listing that may continue on another page.
+#[derive(Debug, Deserialize)]
+struct Paged<T> {
+    data: T,
+    #[serde(default)]
+    links: Option<Links>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Links {
+    next: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -697,6 +709,8 @@ struct EpisodeBase {
     runtime: Option<i64>,
     image: Option<String>,
     number: Option<u32>,
+    #[serde(rename = "seasonNumber")]
+    season_number: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -859,13 +873,31 @@ fn default_order(
     })
 }
 
-/// The episode's own number from an [`episode_lookup_url`] response.
+/// One page of a season's episodes, from a [`season_episodes_url`] response.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeasonEpisodes {
+    /// Each episode's number in the season, with TVDB's own number for it.
+    pub ids: Vec<(u32, u64)>,
+    /// Another page follows.
+    pub more: bool,
+}
+
+/// The `season` episodes a [`season_episodes_url`] page lists.
 ///
 /// # Errors
 /// The body is not an episode listing.
-pub fn parse_episode_lookup(body: &[u8]) -> Result<Option<u64>, String> {
-    let listing: EpisodeListing = data(body, "episode listing")?;
-    Ok(listing.episodes.first().map(|e| e.id))
+pub fn parse_season_episodes(season: u32, body: &[u8]) -> Result<SeasonEpisodes, String> {
+    let page: Paged<EpisodeListing> = json(body, "episode listing")?;
+    Ok(SeasonEpisodes {
+        ids: page
+            .data
+            .episodes
+            .into_iter()
+            .filter(|e| e.season_number.is_none_or(|n| n == season))
+            .filter_map(|e| Some((e.number?, e.id)))
+            .collect(),
+        more: page.links.and_then(|l| l.next).is_some(),
+    })
 }
 
 /// The payload and full artwork listing of a [`movie_url`] response.
@@ -1842,12 +1874,29 @@ mod tests {
     }
 
     #[test]
-    fn episode_lookup_finds_tvdbs_own_number() {
-        assert_eq!(parse_episode_lookup(LOOKUP).unwrap(), Some(3254641));
+    fn season_listing_maps_numbers_to_tvdbs_own() {
         assert_eq!(
-            parse_episode_lookup(br#"{"data":{"episodes":[]}}"#).unwrap(),
-            None
+            parse_season_episodes(1, LOOKUP).unwrap(),
+            SeasonEpisodes {
+                ids: vec![(1, 3254641)],
+                more: false,
+            }
         );
+        let page = br#"{"data":{"episodes":[
+            {"id":11,"seasonNumber":2,"number":1},
+            {"id":12,"seasonNumber":2,"number":2},
+            {"id":99,"seasonNumber":3,"number":1},
+            {"id":13,"seasonNumber":2,"number":null}
+        ]},"links":{"next":"/v4/series/1/episodes/default?page=1&season=2"}}"#;
+        assert_eq!(
+            parse_season_episodes(2, page).unwrap(),
+            SeasonEpisodes {
+                ids: vec![(1, 11), (2, 12)],
+                more: true,
+            }
+        );
+        let last = br#"{"data":{"episodes":null},"links":{"next":null}}"#;
+        assert!(!parse_season_episodes(2, last).unwrap().more);
     }
 
     #[test]

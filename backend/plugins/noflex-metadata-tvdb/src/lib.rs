@@ -11,15 +11,28 @@
 //
 // Season and episode matches need no request: the host's search hints name the
 // parent series' id and the numbers, from which the child's id follows; `fetch`
-// then fails for numbers TVDB does not have.
+// then fails for numbers TVDB does not have. TVDB keys episodes by its own
+// numbers, so the first episode fetched from a season lists the whole season's
+// once, and its siblings look theirs up from that.
 
 mod api;
 
 #[cfg(target_arch = "wasm32")]
 mod guest {
+    // The canonical `metadata-image-plugin` world plus WASI 0.3's
+    // monotonic clock, whose async `wait-until` lets the pacer sleep
+    // without blocking the instance's other calls.
     wit_bindgen::generate!({
+        inline: r#"
+            package noflex:tvdb;
+
+            world tvdb {
+                include noflex:plugin/metadata-image-plugin@0.3.0;
+                import wasi:clocks/monotonic-clock@0.3.0;
+            }
+        "#,
         path: "../../crates/noflex-plugin-wit/wit",
-        world: "metadata-image-plugin",
+        world: "noflex:tvdb/tvdb",
         generate_all,
     });
 
@@ -30,7 +43,7 @@ mod guest {
     static NOFLEX_MANIFEST: [u8; include_bytes!("manifest.toml").len()] =
         *include_bytes!("manifest.toml");
 
-    use std::time::Duration;
+    use std::{collections::HashMap, time::Duration};
 
     use exports::noflex::plugin::{background, image, metadata};
     use noflex::plugin::{
@@ -39,12 +52,18 @@ mod guest {
             ExternalId, ExternalIdKind, ImageKind, MetadataImage, MetadataPerson, PluginError,
         },
     };
-    use noflex_plugin_sdk::{Shared, cache::TtlCache};
+    use noflex_plugin_sdk::{Shared, cache::TtlCache, pace::Pacer};
 
     use crate::api::{self, ArtKind, CandidateHandle, IdKind, SearchKind, TvdbId};
 
     const TIMEOUT_MS: u32 = 15_000;
     const IMAGE_TIMEOUT_MS: u32 = 60_000;
+    /// Pages of 500 episodes; more than this is no real season.
+    const MAX_EPISODE_PAGES: u32 = 20;
+
+    /// TVDB publishes no rate, so ~20 requests/s; queue at most 10s so a
+    /// waiting call stays inside the host's call deadline.
+    static PACER: Shared<Pacer> = Shared::new(|| Pacer::new(50_000_000, 10_000_000_000));
 
     /// Read once: every secret read is audit-logged host-side.
     static TOKEN: Shared<Option<String>> = Shared::new(|| None);
@@ -53,6 +72,10 @@ mod guest {
         Shared::new(|| TtlCache::new(64, Duration::from_secs(600)));
     /// Every season and episode of a series needs its season ids.
     static SEASONS: Shared<TtlCache<u64, Vec<api::SeasonRef>>> =
+        Shared::new(|| TtlCache::new(64, Duration::from_secs(600)));
+    /// (series, season) → episode number → TVDB's own episode id. Ten
+    /// minutes covers the host working through one season's episodes.
+    static EPISODES: Shared<TtlCache<(u64, u32), HashMap<u32, u64>>> =
         Shared::new(|| TtlCache::new(64, Duration::from_secs(600)));
     /// Person id → photo URL from the credits a fetch just parsed, so the
     /// host's photo requests that follow need no person request.
@@ -152,10 +175,28 @@ mod guest {
         }
     }
 
+    fn now() -> u64 {
+        wasi::clocks::monotonic_clock::now()
+    }
+
+    /// Wait for this request's send slot, or answer `rate-limited` when the
+    /// queue is already too long.
+    async fn paced() -> Result<(), PluginError> {
+        let now = now();
+        let slot = PACER
+            .with(|pacer| pacer.reserve(now))
+            .map_err(PluginError::RateLimited)?;
+        if slot > now {
+            wasi::clocks::monotonic_clock::wait_until(slot).await;
+        }
+        Ok(())
+    }
+
     async fn get_api(url: String) -> Result<Vec<u8>, PluginError> {
         // A token expires after a month, or sooner if revoked: one fresh login.
         for fresh_login in [false, true] {
             let token = token().await?;
+            paced().await?;
             let response = host_net::request(host_net::HttpRequest {
                 method: "GET".into(),
                 url: url.clone(),
@@ -182,6 +223,7 @@ mod guest {
                     let retry_after = header(&response.headers, "retry-after")
                         .and_then(|v| v.trim().parse().ok())
                         .unwrap_or(1);
+                    PACER.with(|pacer| pacer.back_off(now(), retry_after));
                     return Err(PluginError::RateLimited(retry_after));
                 }
                 status => {
@@ -257,10 +299,30 @@ mod guest {
     }
 
     async fn episode_id(series: u64, season: u32, episode: u32) -> Result<u64, PluginError> {
-        let body = get_api(api::episode_lookup_url(series, season, episode)).await?;
-        api::parse_episode_lookup(&body)
-            .map_err(PluginError::Internal)?
-            .ok_or(PluginError::NotFound)
+        let ids = match EPISODES.with(|c| c.get(&(series, season))) {
+            Some(ids) => ids,
+            None => {
+                let ids = season_episodes(series, season).await?;
+                EPISODES.with(|c| c.put((series, season), ids.clone()));
+                ids
+            }
+        };
+        ids.get(&episode).copied().ok_or(PluginError::NotFound)
+    }
+
+    /// Every episode of the season, by its number, with TVDB's own number.
+    async fn season_episodes(series: u64, season: u32) -> Result<HashMap<u32, u64>, PluginError> {
+        let mut ids = HashMap::new();
+        for page in 0..MAX_EPISODE_PAGES {
+            let body = get_api(api::season_episodes_url(series, season, page)).await?;
+            let listed =
+                api::parse_season_episodes(season, &body).map_err(PluginError::Internal)?;
+            ids.extend(listed.ids);
+            if !listed.more {
+                break;
+            }
+        }
+        Ok(ids)
     }
 
     /// The record's payload and every image it lists.

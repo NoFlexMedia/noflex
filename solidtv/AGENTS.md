@@ -166,7 +166,7 @@ Every engine moves along a ladder by itself; what Auto gets from each differs:
 | hls.js | `startPosition` | 50 s, set | `LEVEL_SWITCHED`, `bandwidthEstimate` | Leaves the original and comes back. Measured |
 | native HLS in `<video>` (no MSE) | seek on `loadedmetadata`, after the first fetch | the engine's, not settable | none | Leaves the original, never comes back: no estimate |
 | AVPlayer | seek once ready, holding play | the engine's, not settable | access log, polled | Both, unverified |
-- **HDR is only reported where `matchMedia("(dynamic-range: high)")` says so**, which Tizen and older webOS don't implement, so those TVs get tone-mapped SDR for now. Tizen's `webapis.avinfo` is the likely fix.
+- **HDR is only reported where `matchMedia("(dynamic-range: high)")` says so**, or in desktop Chromium, which tone-maps it itself (see [`lib/AGENTS.md`](../lib/AGENTS.md)). Tizen and older webOS don't implement the query, so those TVs get tone-mapped SDR for now. Tizen's `webapis.avinfo` is the likely fix.
 
 ### Apple
 

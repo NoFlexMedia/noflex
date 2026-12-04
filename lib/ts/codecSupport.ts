@@ -275,8 +275,11 @@ export interface ProbeEnv {
   nativeHls: boolean;
   /** `decodingInfo`'s answer, or null where nothing can say. */
   decodes(config: DecodingConfig): Promise<{ supported: boolean; smooth: boolean } | null>;
-  /** Whether the display path can present HDR at all. */
-  hdrDisplay: boolean;
+  /**
+   * Whether HDR video comes out right: shown on an HDR display, or mapped to
+   * SDR by the browser itself (`mapsHdrToSdr`). Otherwise the server tone-maps.
+   */
+  presentsHdr: boolean;
   /** Demuxes Matroska for a plain `<video src>`, whatever it answers for the MIME. */
   matroska: boolean;
   textTracks: boolean;
@@ -306,6 +309,40 @@ export function displayHasHdr(): boolean {
   }
 }
 
+/** The parts of `navigator` that say whose media stack this is. */
+export interface EngineHints {
+  userAgent: string;
+  userAgentData?: { brands?: readonly { brand: string }[]; mobile?: boolean; platform?: string };
+}
+
+const DESKTOPS = ["Windows", "macOS", "Linux", "Chrome OS"];
+
+/**
+ * Whether this browser tone-maps HDR video onto an SDR display by itself, so a
+ * copied HDR10 stream looks right without the server's tone map. Desktop
+ * Chromium does in its GPU compositor: Chrome and Brave on Linux matched a
+ * proper PQ tone map, while software compositing (SwiftShader) and Firefox
+ * draw the PQ signal as if it were SDR, washed out. TVs present video on
+ * hardware planes the browser doesn't colour, so they're left out.
+ * `gpuRenderer` is WebGL's renderer string, null without WebGL.
+ */
+export function mapsHdrToSdr(hints: EngineHints, gpuRenderer: () => string | null): boolean {
+  const data = hints.userAgentData;
+  if (!data?.brands?.some((b) => b.brand === "Chromium") || data.mobile || !DESKTOPS.includes(data.platform ?? "")) return false;
+  if (/\b(Web0S|webOS|Tizen|VIDAA|CrKey|SMART-TV|Android)\b/.test(hints.userAgent)) return false;
+  const renderer = gpuRenderer();
+  return renderer != null && !/SwiftShader|llvmpipe|softpipe/i.test(renderer);
+}
+
+function webglRenderer(): string | null {
+  const gl = document.createElement("canvas").getContext("webgl");
+  if (!gl) return null;
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  const renderer = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  gl.getExtension("WEBGL_lose_context")?.loseContext();
+  return renderer;
+}
+
 function browserEnv(): ProbeEnv {
   const video = document.createElement("video");
   const canPlay: Probe = (type) => video.canPlayType(type) !== "";
@@ -317,7 +354,7 @@ function browserEnv(): ProbeEnv {
     mse: Source?.isTypeSupported ? (type) => !!Source.isTypeSupported(type) : null,
     nativeHls: canPlay("application/vnd.apple.mpegurl"),
     decodes: browserDecodes,
-    hdrDisplay: displayHasHdr(),
+    presentsHdr: displayHasHdr() || mapsHdrToSdr(navigator as EngineHints, webglRenderer),
     // Chromium answers "" for Matroska MIME types yet demuxes Matroska for
     // `<video src>` with every codec it decodes elsewhere.
     matroska: canPlay("video/x-matroska") || !!(navigator as any).userAgentData?.brands?.some((b: any) => b.brand === "Chromium"),
@@ -349,7 +386,7 @@ async function videoRanges(env: ProbeEnv, codec: VideoCodec, profile: VideoProfi
   const mime = mimeFor(codec);
   const base = codecString(codec, profile, level, 10);
   const tenBit = codec === "H265" ? profile === "HEVC_MAIN10" : codec === "AV1" || (codec === "VP9" && (profile === "VP9_PROFILE2" || profile === "VP9_PROFILE3"));
-  if (tenBit && env.hdrDisplay) {
+  if (tenBit && env.presentsHdr) {
     // AV1 and VP9 codec strings carry colour fields, so the transfer
     // function is part of the type itself; HEVC has none and relies on
     // decodingInfo alone. The helper's AV1 form omits the monochrome
@@ -555,7 +592,7 @@ export async function probeElsewhere(ask: (questions: MediaQuestion[]) => Promis
           : config.audio ? answer(question(config.audio.contentType, { channels: Number(config.audio.channels) })) : false;
         return { supported, smooth: supported };
       },
-      hdrDisplay: hdr,
+      presentsHdr: hdr,
       matroska: false,
       textTracks: true,
     });

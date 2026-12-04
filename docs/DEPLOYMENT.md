@@ -100,6 +100,13 @@ asks before running it.
   `\\server\share` path and set the service to log on as an account that can
   reach it, in Services.
 - Uninstalling removes the service and the program, and leaves `%ProgramData%\NoFlex`.
+- Administration → Resources shows less than on Linux, as some of it comes
+  from Linux's `/proc`: there's no disk activity graph, no split of CPU time
+  into user, system and I/O wait, and no CPU figure for the ffmpeg the server
+  runs, so NoFlex's share of the CPU counts the server alone. Folder sizes,
+  free space and network traffic work, except free space for a library on a
+  `\\server\share` path, which Windows lists no volume for. A server on
+  macOS lacks the same `/proc` figures.
 
 The `.zip` is the same bundle without an installer: `noflex-server.exe` runs in
 the foreground, and `noflex-server.exe service install` registers it as the
@@ -298,6 +305,11 @@ patch versions; major upgrades may need a clean restore.
 - `/healthz/deep` — storage + plugin host + ffmpeg presence;
   503 if anything's wrong.
 - `/graphql` — the canonical API (GraphiQL in dev).
+- Administration → Resources: CPU, memory, network and disks, live. Folder
+  sizes are walked in the background, every minute and every 15 for library
+  folders, and a library past two million files shows a lower bound. NoFlex's
+  own traffic is counted on its connections and plugins' requests, so a live
+  TV tuner's stream and network-mounted libraries aren't in it.
 - Logs: `journalctl -u noflex` under systemd, `docker compose logs` in a
   container, `%ProgramData%\NoFlex\logs\noflex.log` on Windows, and the Logs
   tab in the web client's administration everywhere.

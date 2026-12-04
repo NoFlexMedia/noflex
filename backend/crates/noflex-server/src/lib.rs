@@ -29,6 +29,7 @@ pub mod images;
 pub mod library_watchers;
 pub mod live_tv;
 pub mod live_tv_runtime;
+pub mod local_network;
 pub mod metrics;
 pub mod movie_art;
 pub mod optimize_worker;

@@ -599,6 +599,16 @@ async fn run(
         watch_room_bus: Some(Arc::new(noflex_graphql::WatchRoomBus::default())),
         connect_hub: Some(Arc::new(noflex_graphql::ConnectHub::default())),
         cast_sdk: Some(noflex_graphql::CastSdk(cfg.cast_sdk)),
+        server_identity: Some(noflex_graphql::ServerIdentity {
+            id: noflex_server::local_network::server_id(&cfg.data_dir),
+            local: Arc::new(noflex_server::local_network::LocalAddresses::new(
+                cfg.local_urls
+                    .iter()
+                    .map(|url| url.trim_end_matches('/').to_string())
+                    .collect(),
+                &cfg.bind,
+            )),
+        }),
         admin_status: Some(admin_status),
         metadata_service: Some(metadata_service.clone()),
         subtitles: Some(subtitles.clone()),

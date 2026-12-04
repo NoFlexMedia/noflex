@@ -613,3 +613,44 @@ async fn linked_servers_are_private_and_their_origins_validated() {
         false
     );
 }
+
+struct Lan;
+
+impl noflex_graphql::LocalUrls for Lan {
+    fn local_urls(&self) -> Vec<String> {
+        vec!["http://192.168.1.5:28793".to_string()]
+    }
+}
+
+#[tokio::test]
+async fn only_a_signed_in_client_learns_where_the_server_is_on_its_network() {
+    let store = Arc::new(TursoStore::open_temp().await.expect("temp store"));
+    store.migrate().await.expect("migrate");
+    let schema = build_schema(SchemaContext {
+        storage: Some(store.clone()),
+        server_identity: Some(noflex_graphql::ServerIdentity {
+            id: "0193f5b2-2f4e-7c3a-9d1e-5b6a7c8d9e0f".to_string(),
+            local: Arc::new(Lan),
+        }),
+        ..SchemaContext::default()
+    });
+    let query = "{ serverInfo { id localUrls } }";
+    let anonymous = schema.execute(query).await.data.into_json().expect("json");
+    assert_eq!(
+        anonymous["serverInfo"],
+        json!({ "id": "0193f5b2-2f4e-7c3a-9d1e-5b6a7c8d9e0f", "localUrls": [] })
+    );
+    let signed_in = schema
+        .execute(Request::new(query).data(RequestUser {
+            user_id: UserId::new(),
+            is_admin: false,
+        }))
+        .await
+        .data
+        .into_json()
+        .expect("json");
+    assert_eq!(
+        signed_in["serverInfo"]["localUrls"],
+        json!(["http://192.168.1.5:28793"])
+    );
+}

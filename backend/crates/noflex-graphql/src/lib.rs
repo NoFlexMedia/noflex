@@ -166,6 +166,15 @@ struct CoreMutation;
 
 #[derive(SimpleObject)]
 struct ServerInfo {
+    /// This server, whatever address it's reached at: a client that knows it
+    /// by one URL tells it's the same server at another by this. Public, and
+    /// no secret. Empty without a [`ServerIdentity`].
+    id: async_graphql::ID,
+    /// Base URLs clients on the server's own network can reach it at, for
+    /// media bytes to skip the way out through a router and back. A client
+    /// confirms `id` at one before using it. Empty unless signed in, as they
+    /// map the server's network.
+    local_urls: Vec<String>,
     name: String,
     version: String,
     backend: String,
@@ -188,15 +197,34 @@ struct ServerInfo {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CastSdk(pub bool);
 
+/// Where the server answers on its own network, as of now: interfaces come
+/// and go.
+pub trait LocalUrls: Send + Sync {
+    /// Absolute base URLs with no path, best first.
+    fn local_urls(&self) -> Vec<String>;
+}
+
+/// What `serverInfo` says about which server this is and where else to
+/// find it.
+#[derive(Clone)]
+pub struct ServerIdentity {
+    /// Stable for the life of the server's data.
+    pub id: String,
+    pub local: Arc<dyn LocalUrls>,
+}
+
 #[Object]
 impl CoreQuery {
     async fn server_info(&self, ctx: &Context<'_>) -> async_graphql::Result<ServerInfo> {
+        let identity = ctx.data_opt::<ServerIdentity>();
         // The erasure holds storage, so this answers without it.
         if ctx
             .data_opt::<Arc<Erasure>>()
             .is_some_and(|erasure| erasure.is_resetting())
         {
             return Ok(ServerInfo {
+                id: async_graphql::ID::from(identity.map(|i| i.id.clone()).unwrap_or_default()),
+                local_urls: Vec::new(),
                 name: "noflex".to_string(),
                 version: env!("CARGO_PKG_VERSION").to_string(),
                 backend: String::new(),
@@ -217,7 +245,13 @@ impl CoreQuery {
             .list_users()
             .await
             .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        let local_urls = match identity {
+            Some(identity) if access::request_user(ctx).is_ok() => identity.local.local_urls(),
+            _ => Vec::new(),
+        };
         Ok(ServerInfo {
+            id: async_graphql::ID::from(identity.map(|i| i.id.clone()).unwrap_or_default()),
+            local_urls,
             name: "noflex".to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),
             backend: health.backend,
@@ -776,6 +810,8 @@ pub struct SchemaContext {
     pub connect_hub: Option<Arc<ConnectHub>>,
     /// Defaults to off.
     pub cast_sdk: Option<CastSdk>,
+    /// Absent → `serverInfo` gives an empty `id` and no `localUrls`.
+    pub server_identity: Option<ServerIdentity>,
     /// Admin diagnostics (host, transcoder, indexing, logs). Absent →
     /// the admin status queries error with "admin status not configured".
     pub admin_status: Option<Arc<dyn AdminStatusService>>,
@@ -829,6 +865,9 @@ pub fn build_schema(ctx: SchemaContext) -> NoflexSchema {
         .data(ctx.cast_sdk.unwrap_or_default())
         .data(Arc::new(noflex_auth::LoginThrottle::default()))
         .data(Arc::new(live::LiveFeeds::default()));
+    if let Some(identity) = ctx.server_identity {
+        builder = builder.data(identity);
+    }
     let erasure = ctx.erasure.unwrap_or_default();
     builder = builder
         .data(erasure.clone())

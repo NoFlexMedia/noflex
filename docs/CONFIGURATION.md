@@ -18,7 +18,7 @@ table (because key names themselves contain `_`), so unlisted `NOFLEX_*`
 variables are ignored. Arrays and maps (`transcoder.ladder`,
 `plugin.overrides`, `plugin.per_plugin_config`, `metadata.rating_sources`) can
 only be set in TOML, except `plugin.search_path`, which takes the platform's
-path list.
+path list, and `local_urls`, which takes URLs separated by commas or spaces.
 
 ```sh
 NOFLEX_BIND=0.0.0.0:9999                    # -> bind
@@ -55,6 +55,27 @@ The URL must not contain userinfo, a path, a query, or a fragment: NoFlex
 `localhost`, `127.0.0.1`, and `[::1]`, where HTTP is allowed for local
 development. A trailing slash is ignored. Provider callback URIs have the form
 `${public_url}/auth/<plugin-id>/callback`.
+
+### `local_urls`
+- **Type:** array of absolute HTTP(S) URLs
+- **Default:** derived from `bind`
+- **Env:** `NOFLEX_LOCAL_URLS` (separated by commas or spaces)
+
+Where clients on the server's own network can reach it, for example
+`["http://192.168.1.10:28793"]`. The apps play from the first one that answers
+as this server, rather than going out through the router to `public_url` and
+back in, which consumer routers do far slower than they switch traffic. Only
+media bytes go there, each request carrying a token for that stream alone:
+signing in and everything else stays on the address the app was given. The
+web app can't use them from an HTTPS page; a browser at home can open a local
+URL itself.
+
+Left empty, they're derived from `bind`: a private address it's bound to, or,
+bound to all interfaces (`0.0.0.0`, `::`), every private address of the host
+but those of container bridges, at `bind`'s port over HTTP. A server bound to
+loopback behind a reverse proxy has none until they're set: point them at the
+proxy, or at a port the server listens on and the router doesn't forward. In a
+container, set them to the host's address. Only signed-in clients are told.
 
 ### `external_auth.auto_provision`
 - **Type:** boolean

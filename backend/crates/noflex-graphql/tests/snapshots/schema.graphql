@@ -4178,6 +4178,19 @@ type ServerActivity {
 }
 
 type ServerInfo {
+	"""
+	This server, whatever address it's reached at: a client that knows it
+	by one URL tells it's the same server at another by this. Public, and
+	no secret. Empty without a [`ServerIdentity`].
+	"""
+	id: ID!
+	"""
+	Base URLs clients on the server's own network can reach it at, for
+	media bytes to skip the way out through a router and back. A client
+	confirms `id` at one before using it. Empty unless signed in, as they
+	map the server's network.
+	"""
+	localUrls: [String!]!
 	name: String!
 	version: String!
 	backend: String!

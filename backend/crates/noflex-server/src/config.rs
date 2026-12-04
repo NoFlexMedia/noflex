@@ -32,6 +32,11 @@ pub struct Config {
     /// authentication is unavailable when this is absent or invalid.
     #[serde(default)]
     pub public_url: Option<String>,
+    /// Base URLs clients on the server's own network reach it at, for media
+    /// bytes to take; empty derives them from `bind`. See
+    /// [`crate::local_network`].
+    #[serde(default)]
+    pub local_urls: Vec<String>,
     pub data_dir: PathBuf,
     pub cache_dir: PathBuf,
     /// Answer cross-origin requests, so clients connected to several servers
@@ -297,6 +302,7 @@ impl Default for Config {
         Self {
             bind: "127.0.0.1:28793".to_string(),
             public_url: None,
+            local_urls: Vec::new(),
             data_dir,
             cache_dir,
             cross_origin: true,
@@ -398,6 +404,13 @@ impl Config {
             let paths: Vec<PathBuf> = std::env::split_paths(&list).collect();
             fig = fig.merge(Serialized::default("plugin.search_path", paths));
         }
+        if let Some(list) = std::env::var(LOCAL_URLS_ENV).ok().filter(|v| !v.is_empty()) {
+            let urls: Vec<&str> = list
+                .split([',', ' '])
+                .filter(|url| !url.is_empty())
+                .collect();
+            fig = fig.merge(Serialized::default("local_urls", urls));
+        }
         let config = fig
             .extract::<Config>()
             .map_err(|e| ConfigError::Parse(e.to_string()))?;
@@ -459,6 +472,24 @@ impl Config {
 
     fn validate(&self) -> Result<(), ConfigError> {
         use noflex_core::{VideoCodec, VideoProfile};
+        for configured in &self.local_urls {
+            let invalid = |reason: &str| ConfigError::Invalid {
+                field: "local_urls",
+                reason: format!("{configured:?}: {reason}"),
+            };
+            let url = url::Url::parse(configured).map_err(|e| invalid(&e.to_string()))?;
+            if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
+                return Err(invalid("expected an absolute HTTP(S) URL"));
+            }
+            if !url.username().is_empty()
+                || url.password().is_some()
+                || url.path() != "/"
+                || url.query().is_some()
+                || url.fragment().is_some()
+            {
+                return Err(invalid("expected a scheme, host and port alone"));
+            }
+        }
         if let Some(source) = self
             .metadata
             .rating_sources
@@ -528,11 +559,15 @@ pub const CONFIG_FILE_ENV: &str = "NOFLEX_CONFIG_FILE";
 /// a service manager sets it.
 pub const PLUGIN_SEARCH_PATH_ENV: &str = "NOFLEX_PLUGIN_SEARCH_PATH";
 
+/// `local_urls`, separated by commas or spaces.
+pub const LOCAL_URLS_ENV: &str = "NOFLEX_LOCAL_URLS";
+
 /// `NOFLEX_<NAME>` → config key. Explicit because keys themselves
 /// contain `_`, so splitting the name on `_` can't recover the nesting
 /// (`LIVE_TV_RECORDING_CONCURRENCY` would become
 /// `live.tv.recording.concurrency`). Arrays and maps are TOML-only, but for
-/// [`PLUGIN_SEARCH_PATH_ENV`]; unlisted `NOFLEX_*` variables are ignored.
+/// [`PLUGIN_SEARCH_PATH_ENV`] and [`LOCAL_URLS_ENV`]; unlisted `NOFLEX_*`
+/// variables are ignored.
 pub const ENV_KEYS: &[(&str, &str)] = &[
     ("BIND", "bind"),
     ("PUBLIC_URL", "public_url"),
@@ -660,6 +695,10 @@ mod tests {
             ("NOFLEX_SCANNER_DEBOUNCE_MS", "123".as_ref()),
             ("NOFLEX_EXTERNAL_AUTH_AUTO_PROVISION", "true".as_ref()),
             ("NOFLEX_CACHE_IMAGE_DIR", "/srv/images".as_ref()),
+            (
+                "NOFLEX_LOCAL_URLS",
+                "http://192.168.1.5:28793, http://nas.lan:28793".as_ref(),
+            ),
             ("NOFLEX_NOT_A_KEY", "ignored".as_ref()),
         ];
         // SAFETY: no other test in this binary reads or writes the environment.
@@ -686,6 +725,37 @@ mod tests {
         assert_eq!(c.scanner.debounce_ms, 123);
         assert!(c.external_auth.auto_provision);
         assert_eq!(c.cache.image_dir, "/srv/images");
+        assert_eq!(
+            c.local_urls,
+            ["http://192.168.1.5:28793", "http://nas.lan:28793"]
+        );
+    }
+
+    #[test]
+    fn local_urls_are_bare_origins() {
+        let mut c = Config {
+            local_urls: vec!["http://192.168.1.5:28793".into(), "https://nas.lan".into()],
+            ..Config::default()
+        };
+        c.validate().expect("origins");
+        for bad in [
+            "192.168.1.5:28793",
+            "ftp://nas.lan",
+            "http://nas.lan/noflex",
+            "http://u@nas.lan",
+        ] {
+            c.local_urls = vec![bad.into()];
+            assert!(
+                matches!(
+                    c.validate(),
+                    Err(ConfigError::Invalid {
+                        field: "local_urls",
+                        ..
+                    })
+                ),
+                "{bad}"
+            );
+        }
     }
 
     /// Service units, images and installers configure the server through its
@@ -716,6 +786,7 @@ mod tests {
         let known = |name: &str| {
             name == CONFIG_FILE_ENV
                 || name == PLUGIN_SEARCH_PATH_ENV
+                || name == LOCAL_URLS_ENV
                 || name == "NOFLEX_LOG"
                 || ENV_KEYS
                     .iter()

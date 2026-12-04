@@ -76,6 +76,8 @@ fragment StreamFields on StreamSummary { container videoCodec videoProfile video
 
 export const SERVER_INFO = `query ServerInfo { serverInfo { name version backend isConfigured } }`;
 
+export const LIBRARIES = `query Libraries { libraries { id name kind } }`;
+
 export const BOOTSTRAP = `
 query Bootstrap {
   viewer { id name username avatarUrl isAdmin hasPin }

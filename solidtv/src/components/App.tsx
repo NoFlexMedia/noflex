@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { useNavigate } from "@solidjs/router";
-import { createEffect, Match, onCleanup, Show, Switch, type ParentProps } from "solid-js";
+import { createEffect, Match, onCleanup, onMount, Show, Switch, type ParentProps } from "solid-js";
 import { useFocusManager, useMouse } from "@solidtv/solid/primitives";
 import { clearKeepAliveRoute } from "@solidtv/solid/primitives/router";
 import type { KeyMap } from "@solidtv/solid";
@@ -10,16 +10,38 @@ import { SCREEN } from "../theme.js";
 import { host } from "$lib/host.js";
 import { closePlayer, player } from "$lib/playback.js";
 import { startRemote } from "$lib/remote.js";
-import { app, start } from "$lib/session.js";
-import { ui } from "$lib/ui.js";
+import { app, changeServer, checkSetup, start } from "$lib/session.js";
+import { serverOrigin } from "$lib/tokens.js";
+import { poll, ui } from "$lib/ui.js";
 import Backdrop from "$components/Backdrop.js";
 import BrandMark from "$components/BrandMark.js";
+import Button from "$components/Button.js";
+import HandOff from "$components/HandOff.js";
 import Player from "$components/player/Player.js";
 import State from "$components/State.js";
 import Toaster from "$components/Toaster.js";
 import Connect from "$pages/Connect.js";
 import Login from "$pages/Login.js";
 import Profiles from "$pages/Profiles.js";
+
+const SETUP_POLL_MS = 5000;
+
+/** A server nobody has set up: that happens in a browser, and this follows along. */
+function Setup() {
+  onMount(() => onCleanup(poll(() => void checkSetup(), SETUP_POLL_MS)));
+  return (
+    <HandOff
+      autofocus
+      eyebrow="FIRST RUN"
+      title="Set up NoFlex from your phone or computer"
+      message="This server has no accounts yet. Create the administrator there, then add your media. This screen moves on by itself."
+      url={serverOrigin() ?? ""}
+    >
+      <Button size="lg" kind="primary" icon="arrow-clockwise" label="Check now" onEnter={() => { void checkSetup(); return true; }} />
+      <Button size="lg" icon="globe" label="Change server" onEnter={() => { changeServer(); return true; }} />
+    </HandOff>
+  );
+}
 
 // The framework reads `event.key` before `event.keyCode`, so the names TVs report
 // have to be listed, not just their codes. Back: Tizen 10009, webOS 461. Media keys
@@ -68,9 +90,7 @@ export default function App(props: ParentProps) {
           <Match when={app.phase === "connect"}><Connect /></Match>
           <Match when={app.phase === "profiles"}><Profiles /></Match>
           <Match when={app.phase === "auth"}><Login /></Match>
-          <Match when={app.phase === "setup"}>
-            <State autofocus title="Almost there" message="This server hasn’t been set up yet. Open it in a browser to create the first account, then try again here." action={start} actionLabel="Try again" />
-          </Match>
+          <Match when={app.phase === "setup"}><Setup /></Match>
           <Match when={app.phase === "error"}>
             <State autofocus kind="error" title="The server is out of reach" message={app.error} action={start} />
           </Match>

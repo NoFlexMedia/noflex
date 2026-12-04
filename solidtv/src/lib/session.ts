@@ -5,7 +5,7 @@
 // decides whose is in use and what the screen is showing because of it.
 
 import { availableCategories } from "$lib/categories.js";
-import { BOOTSTRAP, LOCK_SESSION, LOGIN, LOGOUT, CREATE_DEVICE_CODE, POLL_DEVICE_CODE, REGISTER_DEVICE, REMEMBERED_PROFILES, SET_PREFERENCE, SERVER_INFO, UNLOCK_SESSION } from "$lib/graphql/documents.js";
+import { BOOTSTRAP, LIBRARIES, LOCK_SESSION, LOGIN, LOGOUT, CREATE_DEVICE_CODE, POLL_DEVICE_CODE, REGISTER_DEVICE, REMEMBERED_PROFILES, SET_PREFERENCE, SERVER_INFO, UNLOCK_SESSION } from "$lib/graphql/documents.js";
 import { request, resetCache } from "$lib/graphql.js";
 import { host } from "$lib/host.js";
 import { reactive } from "$lib/state.js";
@@ -178,6 +178,28 @@ export async function start(): Promise<void> {
     app.error = cause instanceof Error ? cause.message : String(cause);
     app.phase = "error";
   }
+}
+
+/**
+ * Ask again whether the server has been set up, staying on the setup screen until it
+ * has. Setting up happens in a browser, so nothing here hears about it otherwise.
+ */
+export async function checkSetup(): Promise<void> {
+  try {
+    const server = (await request(SERVER_INFO, {}, { noRefresh: true })).serverInfo;
+    if (app.phase !== "setup") return;
+    app.server = server;
+    if (!server?.isConfigured) return;
+    activate(null);
+    settle("");
+  } catch { /* the next check asks again */ }
+}
+
+/** Libraries change in a browser; Home asks while it has nothing to show. */
+export async function refreshLibraries(): Promise<void> {
+  try {
+    app.libraries = (await request(LIBRARIES)).libraries;
+  } catch { /* the next check asks again */ }
 }
 
 /** Point at a server, throwing what to tell the viewer if nothing there answers. */

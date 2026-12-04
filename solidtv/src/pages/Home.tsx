@@ -8,12 +8,14 @@ import { createQuery } from "$lib/graphql.js";
 import { pickImage } from "$lib/images.js";
 import { player, playWork } from "$lib/playback.js";
 import { runtime, titleCase } from "$lib/format.js";
-import { app } from "$lib/session.js";
+import { app, refreshLibraries } from "$lib/session.js";
+import { serverOrigin } from "$lib/tokens.js";
 import type { Work } from "$lib/types.js";
 import { poll, ui } from "$lib/ui.js";
 import { userDataOf } from "$lib/watch.js";
 import { color, motion, PAGE_WIDTH, PAGE_X, SCREEN, type, weight } from "../theme.js";
 import Button from "$components/Button.js";
+import HandOff from "$components/HandOff.js";
 import Icon from "$components/Icon.js";
 import Rail, { railHeight } from "$components/Rail.js";
 import Skeleton from "$components/Skeleton.js";
@@ -24,6 +26,8 @@ const DWELL = 9000;
 const HERO_HEIGHT = 760;
 const STACK_TOP = 120;
 const STACK_BOTTOM = 572;
+// Libraries are added and scanned in a browser; an empty Home follows along.
+const EMPTY_POLL_MS = 10_000;
 
 interface HomeData {
   contentCategories: { category: string; workCount: number }[];
@@ -117,6 +121,31 @@ export default function Home(props: { isAlive?: () => boolean }) {
     return (withArt.length ? withArt : pool).slice(0, 6);
   });
   const empty = () => !!data() && !data()!.recentlyAdded.nodes.length && !data()!.continueWatching.nodes.length;
+  const checkAgain = () => { void refreshLibraries(); void home.refetch(); };
+  createEffect(() => {
+    if (!empty() || !app.viewer?.isAdmin || props.isAlive?.() === false) return;
+    onCleanup(poll(checkAgain, EMPTY_POLL_MS));
+  });
+  const Welcome = () => (
+    <Show when={app.viewer?.isAdmin} fallback={
+      <State areaWidth={PAGE_WIDTH} autofocus icon="sparkle" title={`Welcome, ${app.viewer?.name ?? ""}.`} message="Nothing has been shared with you yet. Ask the server’s administrator to grant you a library." action={() => void home.refetch()} actionLabel="Check again" />
+    }>
+      <Show when={!app.libraries.length} fallback={
+        <State areaWidth={PAGE_WIDTH} autofocus icon="books" title={`Welcome, ${app.viewer?.name ?? ""}.`} message="Your libraries are empty so far. While a scan runs, titles appear here as they’re found. Scan or check the folders from Administration in a browser." action={checkAgain} actionLabel="Check again" />
+      }>
+        <HandOff
+          areaWidth={PAGE_WIDTH}
+          autofocus
+          eyebrow={`WELCOME, ${(app.viewer?.name ?? "").toUpperCase()}`}
+          title="Add your first library"
+          message="Tell NoFlex what kind of media you have and where it lives on the server. It takes a minute from a phone or computer, and this screen fills in by itself."
+          url={`${serverOrigin() ?? ""}/welcome`}
+        >
+          <Button size="lg" kind="primary" icon="arrow-clockwise" label="Check again" onEnter={() => { checkAgain(); return true; }} />
+        </HandOff>
+      </Show>
+    </Show>
+  );
 
   return (
     <view x={PAGE_X} width={PAGE_WIDTH} height={SCREEN.height} forwardFocus={0}>
@@ -125,9 +154,7 @@ export default function Home(props: { isAlive?: () => boolean }) {
           <State areaWidth={PAGE_WIDTH} autofocus kind="error" title="Home is out of reach" message={home.error()} action={() => void home.refetch()} />
         </Show>
       }>
-        <Show when={!empty()} fallback={
-          <State areaWidth={PAGE_WIDTH} autofocus icon="sparkle" title={`Welcome, ${app.viewer?.name ?? ""}.`} message={app.viewer?.isAdmin ? "Your libraries are empty so far. Add one from a browser, and run a scan once media is in place." : "Nothing has been shared with you yet. Ask the server’s administrator to grant you a library."} action={() => void home.refetch()} actionLabel="Check again" />
-        }>
+        <Show when={!empty()} fallback={<Welcome />}>
           <Column autofocus width={PAGE_WIDTH} height={SCREEN.height * 3} scroll="always" gap={8}>
             <Show when={featured().length}><Hero items={featured()} /></Show>
             <Show when={data()!.continueWatching.nodes.length}><Rail title="Continue watching" items={data()!.continueWatching.nodes} wide height={railHeight(true)} /></Show>

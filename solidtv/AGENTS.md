@@ -97,6 +97,7 @@ Signals only, no stores. Solid's stores are Proxies, and webOS 3's Chrome 38 has
 - A code comes first (`createDeviceCode`, then `pollDeviceCode` every 3 s, as Flutter does); the password is the fallback. Approval is Devices → Link a device on the web and in the apps.
 - `QrCode` draws the approval URL with the code in it (`&code=`), which the web's Devices tab fills in. It's rectangles, not a canvas: no host-specific drawing, and one quad per run of dark modules.
 - The same screen adds someone to a TV others are on. Back and "Who's watching" return to the tiles, and take the place of Change server.
+- **What a remote is no good at goes to a browser** through `HandOff`: the address and a QR code of it. A server nobody has set up shows its origin and polls `serverInfo` every 5 s (`checkSetup`), moving on to sign-in once it's configured. An administrator's Home with no libraries points at the web's `/welcome`, and an empty Home polls every 10 s so a first scan fills it. A loopback address gets no QR code, as it reaches nothing from a phone.
 - A code lives 10 minutes and renews itself three times, then the screen stops asking the server. A TV's clock can be wrong, so an `expiresAt` that makes no sense counts as the whole 10 minutes.
 
 ## Who's watching

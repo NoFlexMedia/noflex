@@ -11,7 +11,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
 
@@ -625,8 +625,12 @@ pub struct ServerPlaybackSessions {
     events: Option<DomainEventBus>,
     /// Downloaded subtitles, to burn in; none without it.
     subtitles: Option<Arc<SubtitleService>>,
-    transcode_accounting: tokio::sync::Mutex<TranscodeAccounting>,
-    active: tokio::sync::Mutex<HashMap<String, ActiveSession>>,
+    /// Synchronous so a [`TranscodeReservation`] can release in `Drop`; never
+    /// held across an `.await`.
+    transcode_accounting: Mutex<TranscodeAccounting>,
+    /// Never held across an `.await`, so a started job is registered without
+    /// a point where a cancelled start could stop in between.
+    active: Mutex<HashMap<String, ActiveSession>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -644,7 +648,62 @@ struct PlaybackJobAccess {
 #[derive(Default)]
 struct TranscodeAccounting {
     jobs: HashMap<String, PlaybackJobAccess>,
+    /// Starts under way, per user, that may yet become jobs.
     reserved: HashMap<UserId, u32>,
+}
+
+impl TranscodeAccounting {
+    fn release(&mut self, user: UserId) {
+        if let Some(count) = self.reserved.get_mut(&user) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.reserved.remove(&user);
+            }
+        }
+    }
+}
+
+/// A slot under a user's concurrent-transcode limit, held while a start
+/// is under way. Dropping it gives the slot back, so a start that fails,
+/// returns early, panics or is cancelled mid-await never strands one;
+/// [`Self::into_job`] hands the slot to the job that started.
+#[must_use = "dropping a reservation releases it"]
+struct TranscodeReservation<'a> {
+    accounting: &'a Mutex<TranscodeAccounting>,
+    user: UserId,
+}
+
+impl TranscodeReservation<'_> {
+    /// Count `job` against the user in place of this reservation, in one
+    /// step so no concurrent start sees both or neither.
+    fn into_job(self, job: String, target: PlaybackJobTarget) {
+        let mut accounting = lock(self.accounting);
+        accounting.release(self.user);
+        accounting.jobs.insert(
+            job,
+            PlaybackJobAccess {
+                owner: self.user,
+                target,
+            },
+        );
+        drop(accounting);
+        // Released above; `Drop` would release it twice.
+        std::mem::forget(self);
+    }
+}
+
+impl Drop for TranscodeReservation<'_> {
+    fn drop(&mut self) {
+        lock(self.accounting).release(self.user);
+    }
+}
+
+/// Lock a registry `Mutex`. Every critical section is a few map updates, so
+/// one that panicked leaves nothing half-done worth refusing to read.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[async_trait::async_trait]
@@ -710,8 +769,8 @@ impl ServerPlaybackSessions {
             decoder: HwDecoder::default(),
             events: None,
             subtitles: None,
-            transcode_accounting: tokio::sync::Mutex::new(TranscodeAccounting::default()),
-            active: tokio::sync::Mutex::new(HashMap::new()),
+            transcode_accounting: Mutex::new(TranscodeAccounting::default()),
+            active: Mutex::new(HashMap::new()),
         }
     }
 
@@ -816,53 +875,61 @@ impl ServerPlaybackSessions {
         }
     }
 
-    async fn reserve_transcode(&self, user: UserId, limit: Option<u32>) -> anyhow::Result<()> {
-        let mut accounting = self.transcode_accounting.lock().await;
-        let mut running = 0_u32;
-        for (id, access) in &accounting.jobs {
-            if access.owner == user
-                && self
+    /// Hold a slot under `user`'s concurrent-transcode `limit` for a start
+    /// about to launch a job. Fails when their running jobs and starts under
+    /// way already fill it.
+    async fn reserve_transcode(
+        &self,
+        user: UserId,
+        limit: Option<u32>,
+    ) -> anyhow::Result<TranscodeReservation<'_>> {
+        if let Some(limit) = limit {
+            // The registry awaits, so its statuses are read outside the lock.
+            let owned: Vec<String> = lock(&self.transcode_accounting)
+                .jobs
+                .iter()
+                .filter(|(_, access)| access.owner == user)
+                .map(|(id, _)| id.clone())
+                .collect();
+            let mut running = 0_usize;
+            for id in &owned {
+                if self
                     .transcoder
                     .registry()
                     .get(id)
                     .await
                     .is_some_and(|job| job.status == JobStatus::Running)
-            {
-                running += 1;
+                {
+                    running += 1;
+                }
             }
-        }
-        let reserved = accounting.reserved.get(&user).copied().unwrap_or(0);
-        if limit.is_some_and(|limit| running.saturating_add(reserved) >= limit) {
-            anyhow::bail!("concurrent transcode limit reached");
-        }
-        *accounting.reserved.entry(user).or_default() += 1;
-        Ok(())
-    }
-
-    async fn finish_reservation(&self, user: UserId, job: Option<(String, PlaybackJobTarget)>) {
-        let mut accounting = self.transcode_accounting.lock().await;
-        if let Some(count) = accounting.reserved.get_mut(&user) {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
-                accounting.reserved.remove(&user);
+            let mut accounting = lock(&self.transcode_accounting);
+            // A job counted since was a reservation a moment ago, and runs.
+            running += accounting
+                .jobs
+                .iter()
+                .filter(|(id, access)| access.owner == user && !owned.contains(id))
+                .count();
+            let reserved = accounting.reserved.get(&user).copied().unwrap_or(0);
+            if running.saturating_add(reserved as usize) >= limit as usize {
+                anyhow::bail!("concurrent transcode limit reached");
             }
+            *accounting.reserved.entry(user).or_default() += 1;
+        } else {
+            *lock(&self.transcode_accounting)
+                .reserved
+                .entry(user)
+                .or_default() += 1;
         }
-        if let Some((job, target)) = job {
-            accounting.jobs.insert(
-                job,
-                PlaybackJobAccess {
-                    owner: user,
-                    target,
-                },
-            );
-        }
+        Ok(TranscodeReservation {
+            accounting: &self.transcode_accounting,
+            user,
+        })
     }
 
     #[doc(hidden)]
     pub async fn playback_job_target(&self, job_id: &str) -> Option<PlaybackJobTarget> {
-        self.transcode_accounting
-            .lock()
-            .await
+        lock(&self.transcode_accounting)
             .jobs
             .get(job_id)
             .map(|access| access.target)
@@ -885,10 +952,7 @@ impl ServerPlaybackSessions {
     /// whose job died, was stopped, or finished and went quiet.
     async fn prune(&self) {
         let now = OffsetDateTime::now_utc();
-        let snapshot: Vec<(String, Option<String>, OffsetDateTime)> = self
-            .active
-            .lock()
-            .await
+        let snapshot: Vec<(String, Option<String>, OffsetDateTime)> = lock(&self.active)
             .iter()
             .map(|(id, s)| (id.clone(), s.job.clone(), s.last_active_at))
             .collect();
@@ -929,16 +993,18 @@ impl ServerPlaybackSessions {
             }
         }
         if !dead.is_empty() {
-            let mut active = self.active.lock().await;
+            let mut active = lock(&self.active);
             for id in dead {
                 active.remove(&id);
             }
         }
     }
 
+    /// Add a session, then prune. The insert comes first and doesn't wait,
+    /// so a start cancelled here still leaves its job reachable for pruning.
     async fn register(&self, id: String, session: ActiveSession) {
+        lock(&self.active).insert(id, session);
         self.prune().await;
-        self.active.lock().await.insert(id, session);
     }
 
     /// Scope receiver heartbeats to one session; authenticated senders keep
@@ -957,7 +1023,7 @@ impl ServerPlaybackSessions {
         let mut ended = Vec::new();
         let mut turned = Vec::new();
         {
-            let mut active = self.active.lock().await;
+            let mut active = lock(&self.active);
             for (id, session) in active.iter_mut() {
                 let matches = session.user == user
                     && session_id.is_none_or(|session_id| session_id == id)
@@ -1161,7 +1227,8 @@ impl ServerPlaybackSessions {
                 .await?
                 .unwrap_or_else(|| noflex_storage::domain::UserRestrictions::unrestricted(user))
         };
-        self.reserve_transcode(user, policy.max_concurrent_transcodes)
+        let reservation = self
+            .reserve_transcode(user, policy.max_concurrent_transcodes)
             .await?;
         // Tuner feeds are re-encoded to the ladder; their probe isn't known up
         // front, and broadcast tops out at 1080p.
@@ -1210,18 +1277,8 @@ impl ServerPlaybackSessions {
             "index.m3u8",
         );
         let media_file = MediaFileId::new();
-        let handle = match self.transcoder.start_job(media_file, request).await {
-            Ok(handle) => handle,
-            Err(error) => {
-                self.finish_reservation(user, None).await;
-                return Err(error);
-            }
-        };
-        self.finish_reservation(
-            user,
-            Some((handle.id.clone(), PlaybackJobTarget::LiveChannel(channel))),
-        )
-        .await;
+        let handle = self.transcoder.start_job(media_file, request).await?;
+        reservation.into_job(handle.id.clone(), PlaybackJobTarget::LiveChannel(channel));
         let token = self.media_token(user, None, &format!("job:{}", handle.id))?;
         let decision = PlaybackDecisionInfo::live(&plan, encoder, Some(encoded));
         let now = OffsetDateTime::now_utc();
@@ -1267,10 +1324,7 @@ impl PlaybackJobAuthorizer for ServerPlaybackSessions {
         if !principal.is_authenticated() {
             return Err(StatusCode::UNAUTHORIZED);
         }
-        let access = self
-            .transcode_accounting
-            .lock()
-            .await
+        let access = lock(&self.transcode_accounting)
             .jobs
             .get(job_id)
             .copied()
@@ -1297,7 +1351,7 @@ impl PlaybackJobAuthorizer for ServerPlaybackSessions {
         }
         // Every playlist / segment fetch counts as activity.
         if access.owner == principal.user_id
-            && let Some(session) = self.active.lock().await.get_mut(job_id)
+            && let Some(session) = lock(&self.active).get_mut(job_id)
         {
             session.last_active_at = OffsetDateTime::now_utc();
         }
@@ -1522,7 +1576,8 @@ impl PlaybackSessionService for ServerPlaybackSessions {
                 }
             }
             (PlaybackRoute::Transcoding { plan, reasons }, None) => {
-                self.reserve_transcode(user, policy.max_concurrent_transcodes)
+                let reservation = self
+                    .reserve_transcode(user, policy.max_concurrent_transcodes)
                     .await?;
                 let tonemap = match plan.video {
                     VideoPlan::Encode { tonemap: true, .. } => TonemapOptions {
@@ -1533,13 +1588,12 @@ impl PlaybackSessionService for ServerPlaybackSessions {
                                 .as_ref()
                                 .is_some_and(TonemapOptions::vaapi_takes)
                         }),
-                        curve: match self.storage.tonemap_curve().await {
-                            Ok(curve) => curve.unwrap_or(self.cfg.tonemap_curve),
-                            Err(e) => {
-                                self.finish_reservation(user, None).await;
-                                anyhow::bail!("storage error: {e}");
-                            }
-                        },
+                        curve: self
+                            .storage
+                            .tonemap_curve()
+                            .await
+                            .map_err(|e| anyhow::anyhow!("storage error: {e}"))?
+                            .unwrap_or(self.cfg.tonemap_curve),
                     },
                     _ => TonemapOptions::default(),
                 };
@@ -1713,16 +1767,11 @@ impl PlaybackSessionService for ServerPlaybackSessions {
                 let (handle, encoder, encoded, start_position_ms, adaptive, audio) = match started {
                     Ok(started) => started,
                     Err(e) => {
-                        self.finish_reservation(user, None).await;
                         tracing::error!(error = %e, "transcode job start failed");
                         return Err(anyhow::anyhow!("transcode start failed"));
                     }
                 };
-                self.finish_reservation(
-                    user,
-                    Some((handle.id.clone(), PlaybackJobTarget::Work(work.id))),
-                )
-                .await;
+                reservation.into_job(handle.id.clone(), PlaybackJobTarget::Work(work.id));
                 let token = self.media_token(user, login, &format!("job:{}", handle.id))?;
                 let mut decision = decision.clone();
                 if let Some(audio) = audio
@@ -1775,7 +1824,7 @@ impl PlaybackSessionService for ServerPlaybackSessions {
     /// its terminal status.
     async fn stop(&self, user: UserId, session_id: &str) -> anyhow::Result<()> {
         let direct = {
-            let mut active = self.active.lock().await;
+            let mut active = lock(&self.active);
             match active.get(session_id) {
                 Some(session) if session.user != user => anyhow::bail!("session not found"),
                 Some(session) if session.job.is_none() => active.remove(session_id),
@@ -1788,10 +1837,7 @@ impl PlaybackSessionService for ServerPlaybackSessions {
             }
             return Ok(());
         }
-        let owner = self
-            .transcode_accounting
-            .lock()
-            .await
+        let owner = lock(&self.transcode_accounting)
             .jobs
             .get(session_id)
             .map(|access| access.owner)
@@ -1810,14 +1856,10 @@ impl PlaybackSessionService for ServerPlaybackSessions {
             tracing::error!(error = %e, "stop transcode job failed");
             anyhow::anyhow!("stop failed")
         })?;
-        self.transcode_accounting
-            .lock()
-            .await
-            .jobs
-            .remove(session_id);
+        lock(&self.transcode_accounting).jobs.remove(session_id);
         // Only the caller that removes the session emits its stop. A sender
         // and receiver can both be waiting for the same job to finish.
-        let stopped = self.active.lock().await.remove(session_id);
+        let stopped = lock(&self.active).remove(session_id);
         if let Some(session) = stopped
             && let Some(edition) = session.edition
         {
@@ -1862,10 +1904,7 @@ impl PlaybackSessionService for ServerPlaybackSessions {
         )
         .await
         .map_err(|_| anyhow::anyhow!("progress login unavailable"))?;
-        let session = self
-            .active
-            .lock()
-            .await
+        let session = lock(&self.active)
             .get(session_id)
             .filter(|session| {
                 session.user == principal.user_id
@@ -1950,10 +1989,7 @@ impl PlaybackSessionService for ServerPlaybackSessions {
 
     async fn active_streams(&self) -> anyhow::Result<Vec<ActiveStreamRecord>> {
         self.prune().await;
-        let sessions: Vec<(String, ActiveSession)> = self
-            .active
-            .lock()
-            .await
+        let sessions: Vec<(String, ActiveSession)> = lock(&self.active)
             .iter()
             .map(|(id, s)| (id.clone(), s.clone()))
             .collect();

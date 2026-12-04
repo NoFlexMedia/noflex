@@ -15,7 +15,7 @@ use noflex_server::stream::{
     serve_job_file, serve_media_file, serve_subtitle,
 };
 use noflex_storage::{
-    domain::{MediaFile, User},
+    domain::{MediaFile, User, UserRestrictions},
     store::Storage,
 };
 use noflex_storage_turso::TursoStore;
@@ -1530,19 +1530,9 @@ fn hevc_hdr10_truehd_mkv_probe() -> ProbeReport {
     probe
 }
 
-#[tokio::test]
-async fn hevc_hdr_mkv_copies_video_into_fmp4_for_hevc_client() {
-    let dir = temp_dir("session-hevc");
-    let (store, edition, user) = seed_store().await;
-    let probe = serde_json::to_value(hevc_hdr10_truehd_mkv_probe()).expect("probe json");
-    let (id, _path) = insert_media_file(&store, edition, &dir, b"fake mkv", probe).await;
-    let ffmpeg_dir = temp_dir("session-hevc-ffmpeg");
-    let transcoder = Arc::new(FfmpegJobManager::new(
-        make_mock_ffmpeg(&ffmpeg_dir),
-        ffmpeg_dir.join("cache"),
-    ));
-    let service = session_service(&store, &transcoder);
-
+/// A browser that plays HEVC Main 10 in HDR10 from HLS, so
+/// [`hevc_hdr10_truehd_mkv_probe`] copies its video and encodes only audio.
+fn hevc_hdr10_client() -> ClientCapabilities {
     let mut caps = ClientCapabilities::web();
     caps.hls[0].video_codecs.push(VideoCodec::H265);
     caps.video_codecs
@@ -1556,8 +1546,24 @@ async fn hevc_hdr_mkv_copies_video_into_fmp4_for_hevc_client() {
             max_pixels: None,
             video_ranges: vec![VideoRange::Hdr10],
         });
+    caps
+}
+
+#[tokio::test]
+async fn hevc_hdr_mkv_copies_video_into_fmp4_for_hevc_client() {
+    let dir = temp_dir("session-hevc");
+    let (store, edition, user) = seed_store().await;
+    let probe = serde_json::to_value(hevc_hdr10_truehd_mkv_probe()).expect("probe json");
+    let (id, _path) = insert_media_file(&store, edition, &dir, b"fake mkv", probe).await;
+    let ffmpeg_dir = temp_dir("session-hevc-ffmpeg");
+    let transcoder = Arc::new(FfmpegJobManager::new(
+        make_mock_ffmpeg(&ffmpeg_dir),
+        ffmpeg_dir.join("cache"),
+    ));
+    let service = session_service(&store, &transcoder);
+
     let session = service
-        .start(user, None, PlaybackStart::new(id, caps))
+        .start(user, None, PlaybackStart::new(id, hevc_hdr10_client()))
         .await
         .expect("start");
     assert_eq!(session.route, PlaybackRouteKind::Transcode);
@@ -1620,6 +1626,65 @@ async fn hevc_hdr_mkv_copies_video_into_fmp4_for_hevc_client() {
 
     stop_and_wait(&service, &transcoder, user, &job_id).await;
     assert!(service.active_streams().await.expect("streams").is_empty());
+}
+
+/// A start cancelled mid-await, as when a client hangs up on the request,
+/// gives its slot under the concurrent-transcode limit back.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_cancelled_start_gives_back_its_transcode_slot() {
+    let (store, edition, user) = seed_store().await;
+    store
+        .set_user_restrictions(&UserRestrictions {
+            max_concurrent_transcodes: Some(1),
+            ..UserRestrictions::unrestricted(user)
+        })
+        .await
+        .expect("policy");
+    // Copying video, a start that seeks asks ffprobe for the keyframe before
+    // the offset, after reserving. A FIFO nobody writes to keeps it there.
+    let stall_dir = temp_dir("session-cancel-stall");
+    let probe = serde_json::to_value(hevc_hdr10_truehd_mkv_probe()).expect("probe json");
+    let (stalls, fifo) = insert_media_file(&store, edition, &stall_dir, b"", probe).await;
+    std::fs::remove_file(&fifo).expect("remove placeholder");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("mkfifo");
+    assert!(made.success(), "mkfifo failed");
+    let play_dir = temp_dir("session-cancel-play");
+    let probe = serde_json::to_value(web_matching_probe()).expect("probe json");
+    let (plays, _) = insert_media_file(&store, edition, &play_dir, b"fake mp4", probe).await;
+
+    let ffmpeg_dir = temp_dir("session-cancel-ffmpeg");
+    let transcoder = Arc::new(FfmpegJobManager::new(
+        make_mock_ffmpeg(&ffmpeg_dir),
+        ffmpeg_dir.join("cache"),
+    ));
+    let service = session_service(&store, &transcoder);
+
+    let cancelled = tokio::time::timeout(
+        Duration::from_millis(500),
+        service.start(
+            user,
+            None,
+            PlaybackStart {
+                start_position_ms: Some(60_000),
+                ..PlaybackStart::new(stalls, hevc_hdr10_client())
+            },
+        ),
+    )
+    .await;
+    assert!(cancelled.is_err(), "the start should wait on ffprobe");
+
+    let mut caps = ClientCapabilities::web();
+    caps.max_height = Some(480);
+    let session = service
+        .start(user, None, PlaybackStart::new(plays, caps))
+        .await
+        .expect("the cancelled start's slot is free");
+    let job_id = session.job_id.expect("job").to_string();
+    stop_and_wait(&service, &transcoder, user, &job_id).await;
 }
 
 #[tokio::test]

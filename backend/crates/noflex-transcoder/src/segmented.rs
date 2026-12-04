@@ -253,6 +253,9 @@ struct Variant {
     done: BTreeSet<u32>,
     run: Option<Run>,
     last_request: Instant,
+    /// A run failed on the GPU and `template` now runs on the CPU, which
+    /// earns a waiting request one more start.
+    retry: bool,
 }
 
 /// Why an [`Artifact`] can't be served.
@@ -318,6 +321,7 @@ impl SegmentedJob {
                         done: BTreeSet::new(),
                         run: None,
                         last_request: now,
+                        retry: false,
                     })
                     .collect(),
             ),
@@ -400,8 +404,9 @@ impl SegmentedJob {
                     None => Next::Start,
                 };
                 if wanted == Next::Start {
-                    // One that died on the way to it won't do better a second time.
-                    if started {
+                    // One that died on the way to it won't do better a second
+                    // time, unless it died of the GPU and the CPU takes over.
+                    if started && !std::mem::take(&mut state.retry) {
                         return Err(FetchError::Unavailable);
                     }
                     self.start_run(state, variant, target)
@@ -462,6 +467,14 @@ impl SegmentedJob {
             job => {
                 if let Some(error) = job.and_then(|job| job.error) {
                     tracing::warn!(session = %self.id, variant, %error, "on-demand run failed");
+                    if state.template.fall_back_to_cpu() {
+                        tracing::warn!(
+                            session = %self.id,
+                            variant,
+                            "decoding and tone-mapping on the CPU from here"
+                        );
+                        state.retry = true;
+                    }
                 }
                 state.run = None;
             }

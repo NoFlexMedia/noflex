@@ -1771,3 +1771,63 @@ async fn adaptive_session_encodes_whatever_segment_and_variant_is_asked_for() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
+
+#[tokio::test]
+async fn a_run_the_gpu_fails_is_encoded_again_on_the_cpu() {
+    let dir = temp_dir("gpu-fallback");
+    let source = dir.join("source.mkv");
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y"])
+        .args(["-f", "lavfi", "-i", "testsrc2=s=1280x720:r=24:d=12"])
+        .args(["-c:v", "libx264", "-preset", "ultrafast"])
+        .arg(&source)
+        .status()
+        .is_ok_and(|status| status.success());
+    if !made {
+        eprintln!("skipping: no ffmpeg to make a source with");
+        return;
+    }
+    let probe = noflex_scanner::ffprobe::probe_media_file(&source, None)
+        .await
+        .expect("probe");
+    let (store, edition, user) = seed_store().await;
+    let payload = std::fs::read(&source).expect("source");
+    let (id, _path) = insert_media_file(
+        &store,
+        edition,
+        &dir,
+        &payload,
+        serde_json::to_value(&probe).expect("probe json"),
+    )
+    .await;
+    let cache_root = dir.join("cache");
+    let transcoder = Arc::new(FfmpegJobManager::new("ffmpeg", cache_root.clone()));
+    // A decoder said to work on a render node that isn't there: ffmpeg
+    // can't open it, as it couldn't decode a stream the probe passed.
+    let decoder = noflex_transcoder::hwdecode::HwDecoder::new(
+        noflex_transcoder::HwBackend::Vaapi
+            .hwaccel()
+            .expect("vaapi decodes"),
+        Some("/nonexistent/renderD128".into()),
+        vec![noflex_transcoder::hwdecode::DecodeTarget {
+            codec: noflex_core::VideoCodec::H264,
+            bit_depth: 8,
+        }],
+    );
+    let service = session_service(&store, &transcoder).with_decoder(decoder);
+
+    let mut caps = ClientCapabilities::web();
+    caps.max_height = Some(480);
+    let session = service
+        .start(user, None, PlaybackStart::new(id, caps))
+        .await
+        .expect("start");
+    assert_eq!(session.route, PlaybackRouteKind::Transcode);
+    let job_id = session.job_id.expect("job_id").to_string();
+    let fetch = |name: &'static str| serve_job_file(&transcoder, &cache_root, &job_id, name, None);
+    let (status, _) = body_of(fetch("v0_00001.m4s").await).await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    let (status, _) = body_of(fetch("v0_init.mp4").await).await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    stop_and_wait(&service, &transcoder, user, &job_id).await;
+}

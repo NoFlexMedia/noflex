@@ -16,10 +16,12 @@ use std::{
 };
 
 use noflex_core::TonemapCurve;
+use tokio::io::AsyncWriteExt;
 
 use crate::{
     encoder::{Encoder, HwBackend},
-    ffmpeg_argv::{GPU_TONEMAP_DEVICE_ARGS, gpu_tonemap_filter},
+    ffmpeg_argv::{GPU_TONEMAP_DEVICE_ARGS, VAAPI_TONEMAP, gpu_tonemap_filter},
+    hwdecode::make_clip,
 };
 
 const ENCODER_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -36,6 +38,9 @@ pub struct HwDetect {
     pub vaapi_device: Option<PathBuf>,
     /// HDR can be tone-mapped on the GPU; see [`gpu_tonemap_works`].
     pub gpu_tonemap: bool,
+    /// HDR10 can be tone-mapped on VAAPI surfaces; see
+    /// [`vaapi_tonemap_works`].
+    pub vaapi_tonemap: bool,
     /// Hardware backends whose H.264 encoder produced a frame here.
     pub working: Vec<HwBackend>,
 }
@@ -84,13 +89,99 @@ pub async fn detect(ffmpeg: &Path) -> HwDetect {
             working.push(encoder.backend());
         }
     }
+    let vaapi_tonemap = working.contains(&HwBackend::Vaapi)
+        && vaapi_tonemap_works(ffmpeg, &encoders, vaapi_device.as_deref()).await;
     HwDetect {
         hwaccels,
         encoders,
         vaapi_device,
         gpu_tonemap: gpu_tonemap_works(ffmpeg).await,
+        vaapi_tonemap,
         working,
     }
+}
+
+/// HDR10 test clips by encoder: the stream is tagged PQ in BT.2020 and
+/// carries mastering display metadata, as [`VAAPI_TONEMAP`] requires.
+const HDR10_CLIPS: [(&str, &[&str]); 2] = [
+    (
+        "libx265",
+        &[
+            "-color_primaries",
+            "bt2020",
+            "-color_trc",
+            "smpte2084",
+            "-colorspace",
+            "bt2020nc",
+            "-x265-params",
+            "log-level=none:hdr10=1:max-cll=1000,400:\
+             master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1)",
+        ],
+    ),
+    (
+        "libsvtav1",
+        &[
+            "-color_primaries",
+            "bt2020",
+            "-color_trc",
+            "smpte2084",
+            "-colorspace",
+            "bt2020nc",
+            "-svtav1-params",
+            "content-light=1000,400:\
+             mastering-display=G(0.265,0.69)B(0.15,0.06)R(0.68,0.32)WP(0.3127,0.329)L(1000,0.0001)",
+        ],
+    ),
+];
+
+/// Whether VAAPI tone-maps here: [`VAAPI_TONEMAP`] on an HDR10 clip from
+/// [`HDR10_CLIPS`]. A synthetic frame won't do, as the filter refuses one
+/// without mastering display metadata. Drivers differ: Intel's tone-maps,
+/// and Mesa's don't. `false` when no encoder here makes the clip.
+pub async fn vaapi_tonemap_works(
+    ffmpeg: &Path,
+    encoders: &[String],
+    vaapi_device: Option<&Path>,
+) -> bool {
+    let Some(clip) = hdr10_clip(ffmpeg, encoders).await else {
+        return false;
+    };
+    let filter = format!("format=p010,hwupload,{VAAPI_TONEMAP},hwdownload,format=nv12");
+    let child = tokio::process::Command::new(ffmpeg)
+        .args(["-hide_banner", "-loglevel", "error", "-nostdin"])
+        .args(Encoder::Vaapi264.extra_args(vaapi_device))
+        .args(["-f", "matroska", "-i", "pipe:0", "-vf", &filter])
+        .args(["-f", "null", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn();
+    let Ok(mut child) = child else {
+        return false;
+    };
+    let run = async {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(&clip).await;
+        }
+        child.wait().await
+    };
+    matches!(
+        tokio::time::timeout(ENCODER_CHECK_TIMEOUT, run).await,
+        Ok(Ok(status)) if status.success()
+    )
+}
+
+/// The first HDR10 clip an encoder here makes.
+async fn hdr10_clip(ffmpeg: &Path, encoders: &[String]) -> Option<Vec<u8>> {
+    for (encoder, tags) in HDR10_CLIPS {
+        if encoders.iter().any(|name| name == encoder)
+            && let Some(clip) = make_clip(ffmpeg, encoder, 10, tags).await
+        {
+            return Some(clip);
+        }
+    }
+    None
 }
 
 /// Whether ffmpeg can run [`gpu_tonemap_filter`] here, which takes libplacebo

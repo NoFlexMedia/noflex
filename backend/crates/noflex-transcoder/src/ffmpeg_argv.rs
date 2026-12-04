@@ -7,9 +7,11 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::{
-    decision::{AudioPlan, HlsSegmentContainer, TranscodePlan, VideoPlan},
+    decision::{AudioPlan, HlsSegmentContainer, TranscodePlan, VideoPlan, VideoRange},
     encoder::{Encoder, HwBackend},
     hls::{HlsVariant, audio_bitrate_bps},
+    hwdecode::HwAccel,
+    probe::VideoStreamProbe,
     reasons::TranscodeReasons,
 };
 
@@ -204,6 +206,10 @@ pub struct TranscodeRequest {
     pub segment: SegmentConfig,
     /// Resolved VAAPI render node for `-vaapi_device` / `hwupload`.
     pub vaapi_device: Option<PathBuf>,
+    /// Decodes the source on the GPU, as
+    /// [`HwDecoder::accel_for`](crate::hwdecode::HwDecoder::accel_for) found
+    /// for it; `None` decodes on the CPU. Only an encode decodes.
+    pub hw_decode: Option<HwAccel>,
     /// How to tone-map, when the plan does.
     pub tonemap: TonemapOptions,
     pub start_secs: Option<f64>,
@@ -238,6 +244,7 @@ impl TranscodeRequest {
             ladder,
             segment: SegmentConfig::default(),
             vaapi_device: None,
+            hw_decode: None,
             tonemap: TonemapOptions::default(),
             start_secs: None,
             duration_secs: None,
@@ -275,12 +282,7 @@ pub fn build_ffmpeg_argv(req: &TranscodeRequest) -> Vec<String> {
     .map(|s| s.to_string())
     .collect();
 
-    if matches!(req.plan.video, VideoPlan::Encode { .. }) {
-        argv.extend(req.encoder.extra_args(req.vaapi_device.as_deref()));
-    }
-    if req.tonemaps_on_gpu() {
-        argv.extend(GPU_TONEMAP_DEVICE_ARGS.map(String::from));
-    }
+    argv.extend(req.device_args());
     push_input(&mut argv, req, req.duration_secs);
     if req.image_subtitle_input() == 1 {
         argv.push("-noaccurate_seek".to_string());
@@ -404,7 +406,7 @@ pub(crate) fn push_video(argv: &mut Vec<String>, req: &TranscodeRequest) {
                     .iter()
                     .map(|arg| arg.to_string()),
             );
-            if tonemap && !req.tonemaps_on_gpu() {
+            if req.tonemaps_on_cpu() {
                 let flag = match filter {
                     VideoFilter::Chain(_) => "-filter_threads",
                     VideoFilter::Graph(_) => "-filter_complex_threads",
@@ -474,7 +476,29 @@ pub struct TonemapOptions {
     /// Run on the GPU where the encoder allows it; see
     /// [`crate::hwdetect::gpu_tonemap_works`].
     pub gpu: bool,
+    /// A VAAPI encode tone-maps on its own surfaces, with [`VAAPI_TONEMAP`].
+    /// Set only where [`crate::hwdetect::vaapi_tonemap_works`] and
+    /// [`TonemapOptions::vaapi_takes`] the source; a source without mastering
+    /// display metadata fails the run, which
+    /// [`TranscodeRequest::fall_back_to_cpu`] then clears it for.
+    pub vaapi: bool,
+    /// The curve on the CPU and with libplacebo; VAAPI's tone-mapper has
+    /// its own.
     pub curve: TonemapCurve,
+}
+
+impl TonemapOptions {
+    /// Whether [`VAAPI_TONEMAP`] takes `video`: PQ in BT.2020, which takes in
+    /// Dolby Vision with an HDR10 base layer. HLG and Dolby Vision profile 5
+    /// are neither, and tone-map on the CPU. The filter also wants mastering
+    /// display metadata, which isn't asked for here: Dolby Vision carries
+    /// its base layer's in the stream, where a probe doesn't see it.
+    pub fn vaapi_takes(video: &VideoStreamProbe) -> bool {
+        matches!(
+            VideoRange::of(video),
+            VideoRange::Hdr10 | VideoRange::Hdr10Plus | VideoRange::DoviWithHdr10
+        )
+    }
 }
 
 /// Filter threads for tone-mapping on the CPU. Its passes scale poorly: past
@@ -493,6 +517,11 @@ pub fn cpu_tonemap_filter(width: u32, height: u32, curve: TonemapCurve) -> Strin
         curve.cpu_name()
     )
 }
+
+/// HDR10 to SDR on VAAPI surfaces, by the driver's tone-mapper: on an Arc
+/// A380, a 4K HDR10 AV1 source re-encodes at 6.8× real time this way, against
+/// 0.44× decoding and tone-mapping on the CPU.
+pub const VAAPI_TONEMAP: &str = "tonemap_vaapi=format=nv12:t=bt709:m=bt709:p=bt709";
 
 /// Arguments creating the device [`gpu_tonemap_filter`] runs on.
 pub const GPU_TONEMAP_DEVICE_ARGS: [&str; 4] =
@@ -528,13 +557,78 @@ impl TranscodeRequest {
         }
     }
 
-    /// Whether this request's tone-mapping runs on the GPU. VAAPI and QSV stay
-    /// on the CPU path: they bind the filter device to their own, which their
-    /// final upload needs.
+    /// Whether this request's tone-mapping runs on the GPU with libplacebo.
+    /// VAAPI and QSV can't: they bind the filter device to their own, which
+    /// their final upload needs. VAAPI has [`Self::on_vaapi_surfaces`]
+    /// instead.
     pub(crate) fn tonemaps_on_gpu(&self) -> bool {
         self.tonemap.gpu
             && matches!(self.plan.video, VideoPlan::Encode { tonemap: true, .. })
             && !matches!(self.encoder.backend(), HwBackend::Vaapi | HwBackend::Qsv)
+    }
+
+    /// Stops leaning on the GPU for more than encoding: decoding, which a
+    /// stream can trip up in ways the startup probe didn't, and tone-mapping
+    /// on VAAPI surfaces, which refuses HDR10 without mastering display
+    /// metadata. `false` when it did neither, so failing again on the CPU
+    /// is all that's left.
+    pub fn fall_back_to_cpu(&mut self) -> bool {
+        let leaned = self.hw_decode.is_some() || self.tonemap.vaapi;
+        self.hw_decode = None;
+        self.tonemap.vaapi = false;
+        leaned
+    }
+
+    /// Whether this request's tone-mapping runs on the CPU.
+    fn tonemaps_on_cpu(&self) -> bool {
+        matches!(self.plan.video, VideoPlan::Encode { tonemap: true, .. })
+            && !self.tonemaps_on_gpu()
+            && !self.on_vaapi_surfaces()
+    }
+
+    /// Whether the picture is scaled and tone-mapped on VAAPI surfaces, which
+    /// a VAAPI encode does unless its tone-mapping can't be done there.
+    pub(crate) fn on_vaapi_surfaces(&self) -> bool {
+        self.encoder.backend() == HwBackend::Vaapi
+            && match self.plan.video {
+                VideoPlan::Encode { tonemap, .. } => !tonemap || self.tonemap.vaapi,
+                _ => false,
+            }
+    }
+
+    /// Options creating the encode's devices and choosing its decoder, for
+    /// before the first input. A decode on VAAPI surfaces keeps its frames
+    /// there; any other copies them back to memory for the filters.
+    pub(crate) fn device_args(&self) -> Vec<String> {
+        if !matches!(self.plan.video, VideoPlan::Encode { .. }) {
+            return Vec::new();
+        }
+        let mut args = self.encoder.extra_args(self.vaapi_device.as_deref());
+        if self.tonemaps_on_gpu() {
+            args.extend(GPU_TONEMAP_DEVICE_ARGS.map(String::from));
+        }
+        if let Some(accel) = self.hw_decode {
+            args.extend(accel.args(self.vaapi_device.as_deref()));
+            if self.on_vaapi_surfaces() && Some(accel) == HwBackend::Vaapi.hwaccel() {
+                args.extend([
+                    "-hwaccel_output_format".to_string(),
+                    accel.frames.to_string(),
+                ]);
+            }
+        }
+        args
+    }
+}
+
+/// The picture on VAAPI surfaces at `height`: frames decoded on the GPU stay
+/// there, and frames decoded on the CPU are uploaded, at 10 bits where the
+/// source has them so the GPU does the conversion. Then it's scaled to 8 bits,
+/// or, with `tonemap`, scaled and tone-mapped.
+fn vaapi_picture_filter(height: u32, tonemap: bool) -> String {
+    if tonemap {
+        format!("format=p010|vaapi,hwupload,scale_vaapi=w=-2:h={height},{VAAPI_TONEMAP}")
+    } else {
+        format!("format=nv12|p010|vaapi,hwupload,scale_vaapi=w=-2:h={height}:format=nv12")
     }
 }
 
@@ -549,16 +643,14 @@ enum VideoFilter {
 
 /// Scale / tonemap / burn-in filters. VAAPI and QSV encode from hardware
 /// frames, so the chain ends in an upload; software-side work (tonemap,
-/// subtitles) always runs before it. Software and other encoders get an
-/// explicit 8-bit 4:2:0 format, or a 10-bit or tonemapped source would
-/// make libx264 emit High 10 / 4:4:4 that browsers can't decode.
+/// subtitles) always runs before it. On VAAPI surfaces
+/// ([`TranscodeRequest::on_vaapi_surfaces`]) the picture is ready on the GPU
+/// and only burned-in subtitles come down for the CPU, at the output size.
+/// Software and other encoders get an explicit 8-bit 4:2:0 format, or a
+/// 10-bit or tonemapped source would make libx264 emit High 10 / 4:4:4 that
+/// browsers can't decode.
 fn video_filter(req: &TranscodeRequest, width: u32, height: u32, tonemap: bool) -> VideoFilter {
-    let mut chain: Vec<String> = Vec::new();
-    let on_gpu = req.tonemaps_on_gpu();
     let width = width & !1;
-    if tonemap && !on_gpu {
-        chain.push(cpu_tonemap_filter(width, height, req.tonemap.curve));
-    }
     let mut image = None;
     let subtitles = req.subtitle_burn.as_ref().and_then(|source| match source {
         SubtitleBurnSource::Embedded(idx) => {
@@ -581,56 +673,64 @@ fn video_filter(req: &TranscodeRequest, width: u32, height: u32, tonemap: bool) 
             quoted_filter_value(&path.display().to_string())
         )),
     });
-    let software_scale = tonemap || req.subtitle_burn.is_some();
-    match req.encoder.backend() {
-        HwBackend::Vaapi if !software_scale => {
-            chain.push(format!("format=nv12,hwupload,scale_vaapi=-2:{height}"));
+    let burns = req.subtitle_burn.is_some();
+    let mut chain: Vec<String> = Vec::new();
+    let output = if req.on_vaapi_surfaces() {
+        chain.push(vaapi_picture_filter(height, tonemap));
+        if !burns {
+            return VideoFilter::Chain(chain.join(","));
         }
-        HwBackend::Qsv if !software_scale => {
+        chain.push("hwdownload,format=nv12".to_string());
+        "format=nv12,hwupload"
+    } else {
+        let backend = req.encoder.backend();
+        if req.tonemaps_on_cpu() {
+            chain.push(cpu_tonemap_filter(width, height, req.tonemap.curve));
+        }
+        if backend == HwBackend::Qsv && !tonemap && !burns {
             chain.push(format!(
                 "format=nv12,hwupload=extra_hw_frames=64,scale_qsv=-2:{height}"
             ));
+            return VideoFilter::Chain(chain.join(","));
         }
-        backend => {
-            if on_gpu {
-                chain.push(gpu_tonemap_filter(width, height, req.tonemap.curve));
-            } else if !tonemap {
-                chain.push(format!("scale=-2:{height}"));
-            }
-            if let Some(subtitles) = subtitles {
-                // An input seek restarts timestamps at zero, but the
-                // subtitles filter matches cues by source time: shift
-                // frames back to source time for it, then rebase.
-                match req.start_secs.filter(|start| *start > 0.0) {
-                    Some(start) => chain.extend([
-                        format!("setpts=PTS+{start}/TB"),
-                        subtitles,
-                        "setpts=PTS-STARTPTS".to_string(),
-                    ]),
-                    None => chain.push(subtitles),
-                }
-            }
-            let output = match backend {
-                HwBackend::Vaapi => "format=nv12,hwupload",
-                HwBackend::Qsv => "format=nv12,hwupload=extra_hw_frames=64",
-                _ => "format=yuv420p",
-            };
-            if let Some(stream) = image {
-                let output = match req.duration_secs {
-                    Some(d) => format!("trim=end={d},{output}"),
-                    None => output.to_string(),
-                };
-                return VideoFilter::Graph(image_burn_graph(
-                    &chain.join(","),
-                    &format!("{}:s:{stream}", req.image_subtitle_input()),
-                    width,
-                    height,
-                    &output,
-                ));
-            }
-            chain.push(output.to_string());
+        if req.tonemaps_on_gpu() {
+            chain.push(gpu_tonemap_filter(width, height, req.tonemap.curve));
+        } else if !tonemap {
+            chain.push(format!("scale=-2:{height}"));
+        }
+        match backend {
+            HwBackend::Vaapi => "format=nv12,hwupload",
+            HwBackend::Qsv => "format=nv12,hwupload=extra_hw_frames=64",
+            _ => "format=yuv420p",
+        }
+    };
+    if let Some(subtitles) = subtitles {
+        // An input seek restarts timestamps at zero, but the subtitles filter
+        // matches cues by source time: shift frames back to source time for
+        // it, then rebase.
+        match req.start_secs.filter(|start| *start > 0.0) {
+            Some(start) => chain.extend([
+                format!("setpts=PTS+{start}/TB"),
+                subtitles,
+                "setpts=PTS-STARTPTS".to_string(),
+            ]),
+            None => chain.push(subtitles),
         }
     }
+    if let Some(stream) = image {
+        let output = match req.duration_secs {
+            Some(d) => format!("trim=end={d},{output}"),
+            None => output.to_string(),
+        };
+        return VideoFilter::Graph(image_burn_graph(
+            &chain.join(","),
+            &format!("{}:s:{stream}", req.image_subtitle_input()),
+            width,
+            height,
+            &output,
+        ));
+    }
+    chain.push(output.to_string());
     VideoFilter::Chain(chain.join(","))
 }
 
@@ -833,7 +933,10 @@ mod tests {
         assert_eq!(after(&argv, "-c:v"), "h264_nvenc");
         let argv = build_ffmpeg_argv(&req(Encoder::Vaapi265));
         assert_eq!(after(&argv, "-vaapi_device"), "/dev/dri/renderD128");
-        assert_eq!(vf(&argv), "format=nv12,hwupload,scale_vaapi=-2:1080");
+        assert_eq!(
+            vf(&argv),
+            "format=nv12|p010|vaapi,hwupload,scale_vaapi=w=-2:h=1080:format=nv12"
+        );
         let argv = build_ffmpeg_argv(&req(Encoder::Qsv264));
         assert!(!argv.contains(&"-vaapi_device".to_string()));
         assert_eq!(
@@ -967,6 +1070,111 @@ mod tests {
         }
     }
 
+    fn vaapi() -> Option<HwAccel> {
+        HwBackend::Vaapi.hwaccel()
+    }
+
+    fn before_input(argv: &[String]) -> String {
+        let input = argv.iter().position(|arg| arg == "-i").expect("input");
+        argv[..input].join(" ")
+    }
+
+    #[test]
+    fn vaapi_decodes_and_tonemaps_on_its_own_surfaces() {
+        let mut r = req(Encoder::Vaapi264);
+        r.plan = encode_plan(true);
+        r.hw_decode = vaapi();
+        r.tonemap.vaapi = true;
+        let argv = build_ffmpeg_argv(&r);
+        assert!(
+            before_input(&argv).contains(
+                "-vaapi_device /dev/dri/renderD128 -hwaccel vaapi \
+                 -hwaccel_device /dev/dri/renderD128 -hwaccel_output_format vaapi"
+            ),
+            "{argv:?}"
+        );
+        assert_eq!(
+            vf(&argv),
+            format!("format=p010|vaapi,hwupload,scale_vaapi=w=-2:h=1080,{VAAPI_TONEMAP}")
+        );
+        assert!(!argv.contains(&"-filter_threads".to_string()));
+        // Decoded on the CPU, the same chain uploads the frames itself.
+        r.hw_decode = None;
+        let argv = build_ffmpeg_argv(&r);
+        assert!(!argv.contains(&"-hwaccel".to_string()));
+        assert!(vf(&argv).starts_with("format=p010|vaapi,hwupload,"));
+    }
+
+    #[test]
+    fn a_cpu_tonemap_takes_decoded_frames_back_to_memory() {
+        let mut r = req(Encoder::Vaapi264);
+        r.plan = encode_plan(true);
+        r.hw_decode = vaapi();
+        let argv = build_ffmpeg_argv(&r);
+        assert!(argv.contains(&"-hwaccel".to_string()));
+        assert!(!argv.contains(&"-hwaccel_output_format".to_string()));
+        assert!(vf(&argv).starts_with("zscale="));
+        // Another backend's encoder copies them back to memory as well.
+        let mut r = req(Encoder::Nvenc264);
+        r.hw_decode = HwBackend::Nvenc.hwaccel();
+        let argv = build_ffmpeg_argv(&r);
+        assert_eq!(after(&argv, "-hwaccel"), "cuda");
+        assert!(!argv.contains(&"-hwaccel_output_format".to_string()));
+        // A stream copy decodes nothing.
+        r.plan.video = VideoPlan::Copy {
+            codec: VideoCodec::H264,
+            range: VideoRange::Sdr,
+        };
+        assert!(!build_ffmpeg_argv(&r).contains(&"-hwaccel".to_string()));
+    }
+
+    #[test]
+    fn vaapi_tonemaps_pq_but_not_hlg_or_profile_5() {
+        use noflex_core::{DolbyVisionProfile, HdrTransfer};
+        let video = |transfer, dovi_profile| VideoStreamProbe {
+            codec: VideoCodec::H265,
+            codec_name: "hevc".to_string(),
+            profile: None,
+            level: None,
+            width: 3840,
+            height: 2160,
+            bit_depth: Some(10),
+            pixel_format: None,
+            frame_rate: None,
+            color_space: None,
+            transfer: Some(transfer),
+            matrix: None,
+            dovi_profile,
+            side_data: Default::default(),
+        };
+        let takes = |v: VideoStreamProbe| TonemapOptions::vaapi_takes(&v);
+        assert!(takes(video(HdrTransfer::Pq, None)));
+        assert!(takes(video(
+            HdrTransfer::Pq,
+            Some(DolbyVisionProfile::Profile8)
+        )));
+        assert!(!takes(video(HdrTransfer::Hlg, None)));
+        assert!(!takes(video(
+            HdrTransfer::Pq,
+            Some(DolbyVisionProfile::Profile5)
+        )));
+    }
+
+    #[test]
+    fn falling_back_to_the_cpu_keeps_the_encoder() {
+        let mut r = req(Encoder::Vaapi264);
+        r.plan = encode_plan(true);
+        r.hw_decode = vaapi();
+        r.tonemap.vaapi = true;
+        assert!(r.fall_back_to_cpu());
+        let argv = build_ffmpeg_argv(&r);
+        assert!(!argv.contains(&"-hwaccel".to_string()));
+        assert!(vf(&argv).starts_with("zscale="));
+        assert_eq!(after(&argv, "-c:v"), "h264_vaapi");
+        // Nothing left to drop.
+        assert!(!r.fall_back_to_cpu());
+    }
+
     #[test]
     fn tonemap_runs_first_and_vaapi_uploads_last() {
         let mut r = req(Encoder::Vaapi264);
@@ -1013,13 +1221,22 @@ mod tests {
 
     #[test]
     fn burn_in_chains_after_scale_and_before_upload() {
-        let mut r = req(Encoder::Vaapi264);
+        let mut r = req(Encoder::Qsv264);
         r.subtitle_burn = Some(SubtitleBurnSource::External("/subs/a\\b's file.srt".into()));
         let argv = build_ffmpeg_argv(&r);
         let chain = vf(&argv);
         assert_eq!(
             chain,
-            "scale=-2:1080,subtitles=filename='/subs/a\\\\b\\'s file.srt',format=nv12,hwupload"
+            "scale=-2:1080,subtitles=filename='/subs/a\\\\b\\'s file.srt',format=nv12,\
+             hwupload=extra_hw_frames=64"
+        );
+        // VAAPI draws them on its picture brought down at the output size.
+        let mut r = req(Encoder::Vaapi264);
+        r.subtitle_burn = Some(SubtitleBurnSource::External("/subs/a.srt".into()));
+        assert_eq!(
+            vf(&build_ffmpeg_argv(&r)),
+            "format=nv12|p010|vaapi,hwupload,scale_vaapi=w=-2:h=1080:format=nv12,\
+             hwdownload,format=nv12,subtitles=filename='/subs/a.srt',format=nv12,hwupload"
         );
         let mut r = req(Encoder::Software264);
         r.subtitle_burn = Some(SubtitleBurnSource::Embedded(2));

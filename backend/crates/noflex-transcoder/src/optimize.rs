@@ -15,10 +15,11 @@ use crate::{
     },
     encoder::Encoder,
     ffmpeg_argv::{
-        GPU_TONEMAP_DEVICE_ARGS, LadderEntry, TonemapOptions, TranscodeInput, TranscodeRequest,
-        audio_encoder_flag, push_video, scaled_bitrate_kbps,
+        LadderEntry, TonemapOptions, TranscodeInput, TranscodeRequest, audio_encoder_flag,
+        push_video, scaled_bitrate_kbps,
     },
     hls::{HlsVariant, HlsVideoRange, audio_bitrate_bps, audio_codec_string, video_codec_string},
+    hwdecode::HwAccel,
     package::{AudioRendition, PACKAGE_MOVFLAGS, PackageIndex, TrackKind, master_playlist},
     probe::{AudioStreamProbe, ProbeReport, map_audio_codec},
 };
@@ -387,6 +388,7 @@ pub fn build_optimize_argv(
     target: &OptimizeTarget,
     encoder: Encoder,
     vaapi_device: Option<&Path>,
+    hw_decode: Option<HwAccel>,
     tonemap: TonemapOptions,
     output: &Path,
 ) -> Vec<String> {
@@ -403,20 +405,10 @@ pub fn build_optimize_argv(
     ]
     .map(String::from)
     .to_vec();
-    if matches!(target.video, VideoPlan::Encode { .. }) {
-        argv.extend(encoder.extra_args(vaapi_device));
-    }
     let source = TranscodeInput::File(input.to_path_buf());
-    argv.extend([
-        "-protocol_whitelist".to_string(),
-        source.protocol_whitelist().to_string(),
-        "-i".to_string(),
-        source.ffmpeg_arg(),
-    ]);
-
     // Shares the live path's video arguments, with a ladder of just this rate.
     let mut request = TranscodeRequest::new(
-        source,
+        source.clone(),
         output,
         TranscodePlan {
             segment_container: HlsSegmentContainer::Fmp4,
@@ -435,18 +427,16 @@ pub fn build_optimize_argv(
         },
     );
     request.vaapi_device = vaapi_device.map(Path::to_path_buf);
+    request.hw_decode = hw_decode;
     request.tonemap = tonemap;
     // A device created after the input opened would be too late.
-    if request.tonemaps_on_gpu() {
-        let input_at = argv
-            .iter()
-            .position(|arg| arg == "-protocol_whitelist")
-            .unwrap_or(argv.len());
-        argv.splice(
-            input_at..input_at,
-            GPU_TONEMAP_DEVICE_ARGS.map(String::from),
-        );
-    }
+    argv.extend(request.device_args());
+    argv.extend([
+        "-protocol_whitelist".to_string(),
+        source.protocol_whitelist().to_string(),
+        "-i".to_string(),
+        source.ffmpeg_arg(),
+    ]);
     push_video(&mut argv, &request);
 
     for (output_index, track) in target.audio.iter().enumerate() {
@@ -793,6 +783,7 @@ mod tests {
             &input,
             &target,
             Encoder::Software264,
+            None,
             None,
             TonemapOptions::default(),
             &raw,

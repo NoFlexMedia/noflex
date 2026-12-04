@@ -197,7 +197,9 @@ Live transcodes prefer codecs your hardware encoder has proven it can do at star
 - **Default:** `hable`
 - **Env:** `NOFLEX_TRANSCODER_TONEMAP_CURVE`
 
-The curve HDR is mapped to SDR with when a client can't present the HDR itself. Administrators can override it under Administration → Transcoding. Tone-mapping runs on the GPU when ffmpeg has libplacebo and a working Vulkan driver, except with VAAPI and Quick Sync, and on the CPU otherwise. `spline` and `bt2390` only exist on the GPU, so the CPU uses `hable` for them.
+The curve HDR is mapped to SDR with when a client can't present the HDR itself. Administrators can override it under Administration → Transcoding. Tone-mapping runs on the GPU when ffmpeg has libplacebo and a working Vulkan driver, and on the CPU otherwise. `spline` and `bt2390` only exist on the GPU, so the CPU uses `hable` for them.
+
+VAAPI tone-maps HDR10 and Dolby Vision with an HDR10 base layer with its driver's own tone-mapper where it has one (Intel's does; Mesa's doesn't), which takes no curve. HLG, Dolby Vision profile 5, a source without HDR10 mastering metadata, and Quick Sync tone-map on the CPU.
 
 ### `transcoder.optimize`
 - **Type:** table

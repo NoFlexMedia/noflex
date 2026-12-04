@@ -205,6 +205,9 @@ The `hwaccel` option takes `none` (software only), `auto`
 (recommended; picks the first available backend), `vaapi`,
 `videotoolbox`, `nvenc`, `qsv`, `amf`, or `mf`. The `auto` probe runs at
 startup and is logged. AMD cards use `amf` on Windows and `vaapi` on Linux.
+The same GPU decodes too, for transcodes, trickplay, thumbnails and credits
+detection: each codec and bit depth it proves at startup is logged with
+`hardware decoding verified`, and anything else decodes on the CPU.
 A release bundle carries its own ffmpeg; otherwise
 it must be on the host's PATH, or named by `FFMPEG_BIN` and `FFPROBE_BIN`.
 See [`PACKAGING.md`](PACKAGING.md) for what each accelerator needs on the host.

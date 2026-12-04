@@ -71,6 +71,11 @@ pub struct OptimizeWorker {
     pub vaapi_device: Option<PathBuf>,
     /// Tone-map HDR on the GPU; see [`noflex_transcoder::hwdetect::gpu_tonemap_works`].
     pub gpu_tonemap: bool,
+    /// Tone-map HDR10 on VAAPI surfaces; see
+    /// [`noflex_transcoder::hwdetect::vaapi_tonemap_works`].
+    pub vaapi_tonemap: bool,
+    /// Decodes on the GPU what it proved it can.
+    pub decoder: noflex_transcoder::hwdecode::HwDecoder,
     /// The configured curve, until an administrator picks one.
     pub tonemap_curve: noflex_core::TonemapCurve,
     /// Finished versions live directly in here, as `{id}.mp4`, until an
@@ -630,8 +635,17 @@ impl OptimizeWorker {
             &target,
             encoder,
             self.vaapi_device.as_deref(),
+            probe
+                .video
+                .as_ref()
+                .and_then(|video| self.decoder.accel_for(video)),
             TonemapOptions {
                 gpu: self.gpu_tonemap,
+                vaapi: self.vaapi_tonemap
+                    && probe
+                        .video
+                        .as_ref()
+                        .is_some_and(TonemapOptions::vaapi_takes),
                 curve: self
                     .storage
                     .tonemap_curve()

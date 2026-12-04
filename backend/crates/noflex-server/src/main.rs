@@ -430,6 +430,8 @@ async fn run(
         detected_hwaccels = ?hw_detect.hwaccels,
         detected_encoders = ?hw_detect.encoders,
         resolved = ?resolved_hwaccel,
+        gpu_tonemap = hw_detect.gpu_tonemap,
+        vaapi_tonemap = hw_detect.vaapi_tonemap,
         "transcoder hardware acceleration resolved"
     );
     let decoder = noflex_transcoder::hwdecode::probe(
@@ -535,6 +537,8 @@ async fn run(
             &live_codecs,
         ))
         .with_gpu_tonemap(hw_detect.gpu_tonemap)
+        .with_vaapi_tonemap(hw_detect.vaapi_tonemap)
+        .with_decoder(decoder.clone())
         .with_events(event_bus.clone())
         .with_subtitles(subtitles.clone()),
     );
@@ -639,6 +643,8 @@ async fn run(
         backend: resolved_hwaccel,
         vaapi_device: hw_detect.vaapi_device.clone(),
         gpu_tonemap: hw_detect.gpu_tonemap,
+        vaapi_tonemap: hw_detect.vaapi_tonemap,
+        decoder,
         tonemap_curve: cfg.transcoder.tonemap_curve,
         dir: optimized_dir,
         wake: smart_transcode_wake,

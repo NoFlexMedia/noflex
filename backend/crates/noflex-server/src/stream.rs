@@ -43,6 +43,7 @@ use noflex_transcoder::{
     TranscodeJobRegistry, TranscodePlan, TranscodeReasons, TranscodeRequest, Transcoder, VideoPlan,
     decide, fit_pixels,
     hls::HlsVariant,
+    hwdecode::HwDecoder,
     optimize::version_plays,
     probe::ProbeReport,
     scaled_bitrate_kbps,
@@ -610,6 +611,11 @@ pub struct ServerPlaybackSessions {
     encode_video: Vec<VideoCodec>,
     /// Tone-map HDR on the GPU; see [`noflex_transcoder::hwdetect::gpu_tonemap_works`].
     gpu_tonemap: bool,
+    /// Tone-map HDR10 on VAAPI surfaces; see
+    /// [`noflex_transcoder::hwdetect::vaapi_tonemap_works`].
+    vaapi_tonemap: bool,
+    /// Decodes on the GPU what it proved it can.
+    decoder: HwDecoder,
     /// Startup-resolved hardware family.
     backend: HwBackend,
     /// Detected VAAPI render node, threaded into the filter graph.
@@ -699,6 +705,8 @@ impl ServerPlaybackSessions {
             jwt,
             encode_video,
             gpu_tonemap: false,
+            vaapi_tonemap: false,
+            decoder: HwDecoder::default(),
             events: None,
             subtitles: None,
             transcode_accounting: tokio::sync::Mutex::new(TranscodeAccounting::default()),
@@ -716,6 +724,18 @@ impl ServerPlaybackSessions {
     /// Tone-map HDR on the GPU where the encoder allows it.
     pub fn with_gpu_tonemap(mut self, gpu_tonemap: bool) -> Self {
         self.gpu_tonemap = gpu_tonemap;
+        self
+    }
+
+    /// Tone-map HDR10 on VAAPI surfaces, where a VAAPI encode allows it.
+    pub fn with_vaapi_tonemap(mut self, vaapi_tonemap: bool) -> Self {
+        self.vaapi_tonemap = vaapi_tonemap;
+        self
+    }
+
+    /// Decode sources on the GPU where `decoder` proved it can.
+    pub fn with_decoder(mut self, decoder: HwDecoder) -> Self {
+        self.decoder = decoder;
         self
     }
 
@@ -1492,6 +1512,11 @@ impl PlaybackSessionService for ServerPlaybackSessions {
                 let tonemap = match plan.video {
                     VideoPlan::Encode { tonemap: true, .. } => TonemapOptions {
                         gpu: self.gpu_tonemap,
+                        vaapi: self.vaapi_tonemap
+                            && probe
+                                .video
+                                .as_ref()
+                                .is_some_and(TonemapOptions::vaapi_takes),
                         curve: match self.storage.tonemap_curve().await {
                             Ok(curve) => curve.unwrap_or(self.cfg.tonemap_curve),
                             Err(e) => {
@@ -1512,6 +1537,10 @@ impl PlaybackSessionService for ServerPlaybackSessions {
                     );
                     req.reasons = *reasons;
                     req.vaapi_device = self.vaapi_device.clone();
+                    req.hw_decode = probe
+                        .video
+                        .as_ref()
+                        .and_then(|video| self.decoder.accel_for(video));
                     req.tonemap = tonemap;
                     req.audio_stream = decision.audio_stream;
                     req.subtitle_burn = burn_source.clone();

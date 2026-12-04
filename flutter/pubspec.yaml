@@ -35,14 +35,14 @@ dependencies:
   built_value: ^8.13.1
   built_collection: ^5.1.1
 
-  # Playback. libmpv with dav1d on every platform; see AGENTS.md "Playback".
+  # Playback. libmpv with dav1d on every platform; see lib/features/player/AGENTS.md.
   media_kit: ^1.2.6
   media_kit_video: ^2.0.1
   media_kit_libs_video: ^1.0.7
   wakelock_plus: ^1.8.2
   window_manager: ^0.5.2
 
-  # Downloads. URLSession and WorkManager underneath; see AGENTS.md "Downloads".
+  # Downloads. URLSession and WorkManager underneath; see lib/features/downloads/AGENTS.md.
   background_downloader: ^9.6.8
   workmanager: ^0.10.10
   connectivity_plus: ^7.3.2

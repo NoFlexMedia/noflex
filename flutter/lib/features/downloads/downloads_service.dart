@@ -12,7 +12,7 @@
 //
 // iOS gives no guarantee about when an app runs in the background, so everything
 // wanted is handed to the system at once rather than one at a time: the transfers
-// then finish whether or not Dart ever wakes. See AGENTS.md "Downloads".
+// then finish whether or not Dart ever wakes. See this folder's AGENTS.md.
 
 import 'dart:async';
 import 'dart:convert';

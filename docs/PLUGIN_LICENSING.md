@@ -1,64 +1,26 @@
-# Plugin Licensing
+# Plugin licensing
 
-NoFlex itself is licensed under **AGPL-3.0-only**. This document explains
-how that license applies (and doesn't apply) to plugins.
+NoFlex is licensed under AGPL-3.0-only. WASM plugins that NoFlex loads are independent works: their authors may distribute them under any license, proprietary included, and loading a plugin doesn't extend the AGPL to it.
 
-## TL;DR
+This is the project's good-faith reading of its own license boundary, not legal advice.
 
-> WASM plugins loaded by NoFlex are independent works. They may be
-> distributed under **any license the author chooses**, including
-> proprietary licenses. Loading a plugin does not extend NoFlex's AGPL
-> terms to the plugin source.
+## Basis
 
-## Why this is the project's position
+- A plugin is a standalone WebAssembly component loaded across the WIT (WebAssembly Interface Types) boundary. It shares no source with NoFlex, isn't linked statically or dynamically against its binary, and shares no address space at compile time.
+- Plugins talk to the server only through capability-typed function calls and streams.
+- The FSF treats programs that communicate over a network protocol as separate works, not derivative ones. The WIT contract is the same kind of interface, so a plugin is a separate program exchanging data with NoFlex.
 
-NoFlex plugins are compiled to standalone WebAssembly components and
-loaded by the NoFlex server through the WIT (WebAssembly Interface Types)
-boundary. There is no source linkage, no shared address space at compile
-time, and no static or dynamic linking against NoFlex's binary. Plugins
-communicate with the server exclusively through capability-typed
-function calls and streams.
+## For plugin authors
 
-In the language of the FSF's interpretation of the GPL: a plugin
-communicating across this kind of boundary is more like a *separate
-program that exchanges data* than a *derivative work*. The WIT contract
-is the same kind of interface as a network protocol — and the FSF has
-consistently treated programs that communicate over a network protocol
-as independent works.
+- License your plugin however you like: Apache-2.0, MIT, BSD, GPL, AGPL, or proprietary.
+- You don't have to publish source unless your license requires it.
+- You may sell plugins or distribute them commercially.
+- A plugin that pulls NoFlex code in as a Cargo dependency, instead of reaching it through the WIT boundary, is under the AGPL. The plugin SDK exposes WIT types, not NoFlex's domain crates.
 
-## What this means for plugin authors
+## For operators
 
-- **You choose the license.** Apache-2.0, MIT, BSD, GPL, AGPL,
-  proprietary — your choice.
-- **You don't need to publish source** to distribute a plugin, unless
-  your chosen license requires it.
-- **You can sell plugins** or distribute them commercially.
+- Running plugins under any license doesn't change your obligations under NoFlex's AGPL.
+- The AGPL still covers NoFlex itself: if you modify it and run it as a network service, offer users the modified source.
+- This reading covers the WASM plugin runtime only. A fork that loads plugins in-process draws a different boundary.
 
-## What this means for NoFlex operators
-
-- **You can run plugins under any license** without that affecting your
-  obligations under NoFlex's AGPL.
-- The AGPL still applies to NoFlex itself: if you modify NoFlex and
-  expose it as a network service, you must offer the modified NoFlex
-  source.
-
-## What this is NOT
-
-This document is **not legal advice**. It is a good-faith statement of
-how the project understands its own license boundary and intends to
-apply it.
-
-## Edge cases
-
-- **Plugins that statically link NoFlex source.** If a plugin somehow
-  pulls in NoFlex code as a Cargo dependency (rather than through the
-  WIT boundary), AGPL terms apply to that plugin. This is unusual —
-  the plugin SDK exposes WIT types, not NoFlex's domain crates.
-- **Forks of NoFlex with a different plugin contract.** A fork that
-  embeds plugins in-process (rather than across WASM) creates a
-  different boundary; the analysis above is specific to the WASM
-  plugin runtime.
-
-## Questions
-
-Open an issue on the repository.
+Ask questions in an issue on the repository.

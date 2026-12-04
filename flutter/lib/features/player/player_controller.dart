@@ -46,7 +46,8 @@ import 'quality.dart';
 import 'video_surface.dart';
 
 /// libmpv's GL output can't get a context under the Android emulator's EGL
-/// translation, so test devices build with `mediacodec_embed`; see AGENTS.md.
+/// translation, so test devices build with `mediacodec_embed`; see "Test
+/// devices" in `flutter/AGENTS.md`.
 const _androidVo = String.fromEnvironment('NOFLEX_ANDROID_VO');
 
 /// How long a stream may take to produce its first playlist.

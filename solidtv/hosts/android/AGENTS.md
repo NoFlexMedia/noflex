@@ -1,0 +1,11 @@
+# Android host
+
+`hosts/android/` is the `android` target's shell: one `MainActivity` hosting a `WebView`, in Java so there's no Kotlin plugin to keep in step.
+
+- **`WebViewAssetLoader` serves the app on `http://appassets.androidplatform.net`**, a real origin, so module scripts load. It's `http`, not the usual `https`: an https page's `<video>` is upgraded to https whatever the mixed content mode says, so a plain-HTTP home server fails with "Format error" while `fetch` and images work. The page isn't a secure context as a result; nothing needs one.
+- **`dispatchKeyEvent` re-dispatches Back and media keys into the page**, which a WebView otherwise keeps. From `targetSdk` 36 Back never reaches it and would leave the app, hence the `OnBackInvokedCallback`.
+- `getDefaultVideoPoster` returns a blank bitmap, or the WebView draws a grey play button over every `<video>`.
+- `window.NoFlexHost` is `exit`, `keepAwake` and `deviceName`. A `<video>` in a WebView doesn't hold off the screensaver, so `keepAwake` does; `deviceName` tells Fire TV, Google TV and Android TV apart.
+- Performance is the system WebView's. GeckoView is the documented fallback for boxes whose WebView can't cope.
+- The debug APK enables WebView debugging: `adb forward tcp:9222 localabstract:webview_devtools_remote_<pid>`, then `chrome://inspect`. On a phone AVD, set `immersive_mode_confirmations` to `confirmed`, or a dialog eats the first keys.
+- `just tv package android` builds with the flake's `gradle` in the `flutter-android` shell (`nix develop .#flutter-android`), not a wrapper: keep the AGP version in `settings.gradle.kts` one that Gradle supports.

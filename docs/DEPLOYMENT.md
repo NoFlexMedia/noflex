@@ -1,49 +1,38 @@
 # Deployment
 
-Every release has the server for Linux, on x86_64 and arm64, and for Windows on
-x86_64, each with its own ffmpeg, plugins and search model. Pick the install
-that suits the machine; the sections after them apply to all. Server settings
-are documented in [`CONFIGURATION.md`](CONFIGURATION.md), and what each hardware
-accelerator needs from the host in [`PACKAGING.md`](PACKAGING.md#what-the-host-still-provides).
+Every release has the server for Linux on x86_64 and arm64, and for Windows on x86_64, each with its own ffmpeg, plugins and search model. Settings are in [`CONFIGURATION.md`](CONFIGURATION.md); what each hardware accelerator needs from the host is in [`PACKAGING.md`](PACKAGING.md#what-the-host-provides).
 
-| Install | For | Config | Data |
-| --- | --- | --- | --- |
-| [Container](#container) | Docker, Podman, a NAS's app store, Unraid, TrueNAS | `/config/noflex/config.toml` | `/data`, `/cache` |
-| [.deb or .rpm](#debian-ubuntu-fedora) | Debian, Ubuntu, Fedora, RHEL and their relatives | `/etc/noflex/config.toml` | `/var/lib/noflex`, `/var/cache/noflex` |
-| [Bundle](#any-linux-from-the-bundle) | any Linux with glibc 2.28 or newer | `/etc/noflex/config.toml` | as you set it |
-| [Installer](#windows) | Windows 10 and 11 | `%ProgramData%\NoFlex\config.toml` | `%ProgramData%\NoFlex` |
-| [NixOS module](#nixos) | NixOS | the module's options | `/var/lib/noflex`, `/var/cache/noflex` |
+| Install                               | For                                                | Config                             | Data                                   |
+| ------------------------------------- | -------------------------------------------------- | ---------------------------------- | -------------------------------------- |
+| [Container](#container)               | Docker, Podman, a NAS's app store, Unraid, TrueNAS | `/config/noflex/config.toml`       | `/data`, `/cache`                      |
+| [.deb or .rpm](#debian-ubuntu-fedora) | Debian, Ubuntu, Fedora, RHEL and their relatives   | `/etc/noflex/config.toml`          | `/var/lib/noflex`, `/var/cache/noflex` |
+| [Bundle](#any-linux-from-the-bundle)  | any Linux with glibc 2.28 or newer                 | `/etc/noflex/config.toml`          | as you set it                          |
+| [Installer](#windows)                 | Windows 10 and 11                                  | `%ProgramData%\NoFlex\config.toml` | `%ProgramData%\NoFlex`                 |
+| [NixOS module](#nixos)                | NixOS                                              | the module's options               | `/var/lib/noflex`, `/var/cache/noflex` |
 
-Each listens on port 28793. Open `http://<the server>:28793` once it's running:
-the first visit creates the administrator's account, then a library.
+Each listens on port 28793. Open `http://<server>:28793`: the first visit creates the administrator's account, then a library.
 
 ## Container
 
-`ghcr.io/noflexmedia/noflex`, for amd64 and arm64, tagged with each release's
-version, its `major.minor`, and `latest` for the newest that isn't a pre-release. [`packaging/container/compose.yaml`](../packaging/container/compose.yaml)
-is a starting point: copy it, point the media volume at your library, then:
+`ghcr.io/noflexmedia/noflex` is built for amd64 and arm64 and tagged with each release's version, its `major.minor`, and `latest` for the newest release that isn't a pre-release. Copy [`packaging/container/compose.yaml`](../packaging/container/compose.yaml), point the media volume at your library, and run:
 
 ```sh
 docker compose up -d
 ```
 
-| Volume | Holds |
-| --- | --- |
+| Volume    | Holds                                                      |
+| --------- | ---------------------------------------------------------- |
 | `/config` | `noflex/config.toml`, `noflex/plugins/`, `noflex/secrets/` |
-| `/data` | the database, optimized versions, recordings |
-| `/cache` | transcodes, images and embeddings, all made again as needed |
-| `/media` | your library, mounted read-only |
+| `/data`   | the database, optimized versions, recordings               |
+| `/cache`  | transcodes, images and embeddings, all rebuilt as needed   |
+| `/media`  | your library, mounted read-only                            |
 
-The image runs as root unless given `user:`, which should own the volumes. For
-hardware transcoding, uncomment the GPU section for your card in `compose.yaml`:
-Intel and AMD pass `/dev/dri` and the group that owns it, and Nvidia needs the
-[NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/)
-on the host.
+- The image runs as root unless given `user:`, which must own the volumes.
+- For hardware transcoding, uncomment your card's GPU section in `compose.yaml`. Intel and AMD pass `/dev/dri` and the group that owns it; Nvidia needs the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/) on the host.
 
 ## Debian, Ubuntu, Fedora
 
-Download the package for your architecture from the
-[latest release](https://github.com/NoFlexMedia/noflex/releases), then:
+Download the package for your architecture from the [latest release](https://github.com/NoFlexMedia/noflex/releases), then:
 
 ```sh
 sudo apt install ./noflex-server_<version>_amd64.deb     # or arm64
@@ -51,26 +40,20 @@ sudo dnf install ./noflex-server-<version>-1.x86_64.rpm  # or aarch64
 sudo systemctl enable --now noflex
 ```
 
-The server goes in `/opt/noflex` and runs as the `noflex` account, which the
-package creates, with a hardened unit: it reads media anywhere, home directories
-included, and writes only to `/var/lib/noflex` and `/var/cache/noflex`. Settings
-go in `/etc/noflex/config.toml`, which upgrades leave alone. A directory the
-server should also write to, such as a backup folder, goes in an override:
+- The server installs to `/opt/noflex` and runs as the `noflex` account, which the package creates.
+- The unit is hardened: the server reads media anywhere, home directories included, and writes only to `/var/lib/noflex` and `/var/cache/noflex`. Give it another writable folder, such as a backup folder, in an override:
 
-```sh
-sudo systemctl edit noflex
-# [Service]
-# ReadWritePaths=/srv/backups
-```
+  ```sh
+  sudo systemctl edit noflex
+  # [Service]
+  # ReadWritePaths=/srv/backups
+  ```
 
-Upgrading is installing the next package, which restarts the server if it was
-running. Removing it stops the server and leaves its data.
+- Upgrades leave `/etc/noflex/config.toml` alone. Installing the next package upgrades, and restarts the server if it was running. Removing the package stops the server and keeps its data.
 
 ## Any Linux, from the bundle
 
-`noflex-<version>-server-<target>.tar.zst` unpacks into a directory that runs as
-it is, from anywhere: `./noflex-server`. To run it as a service the way the
-packages do, unpack it into `/opt/noflex` and install the files in its `linux/`:
+`noflex-<version>-server-<target>.tar.zst` unpacks into a folder that runs as it is: `./noflex-server`. To run it as a service the way the packages do, unpack it into `/opt/noflex` and install the files in its `linux/`:
 
 ```sh
 sudo mkdir -p /opt/noflex
@@ -84,40 +67,19 @@ sudo systemd-sysusers && sudo systemctl daemon-reload && sudo systemctl enable -
 
 ## Windows
 
-`noflex-<version>-server-windows-x64-setup.exe` installs the server under
-Program Files and runs it as the `NoFlex` service, which starts with Windows and
-restarts after a failure. It opens port 28793 to the server in the firewall, and
-adds NoFlex to the Start menu. The installer isn't signed yet, so SmartScreen
-asks before running it.
+`noflex-<version>-server-windows-x64-setup.exe` installs the server under Program Files as the `NoFlex` service, which starts with Windows and restarts after a failure. It opens port 28793 in the firewall and adds NoFlex to the Start menu. The installer isn't signed, so SmartScreen asks before running it.
 
-- Config is `%ProgramData%\NoFlex\config.toml`, which upgrades leave alone, and
-  the log is `%ProgramData%\NoFlex\logs\noflex.log`. Restart the service after
-  editing the config: `sc stop NoFlex`, then `sc start NoFlex`.
-- `%ProgramData%\NoFlex` is open only to SYSTEM and Administrators, as the
-  database holds keys to the servers people link.
-- The service runs as LocalSystem, which reads local drives but not network
-  shares, nor drive letters someone mapped. For a library on a share, use its
-  `\\server\share` path and set the service to log on as an account that can
-  reach it, in Services.
-- Uninstalling removes the service and the program, and leaves `%ProgramData%\NoFlex`.
-- Administration → Resources shows less than on Linux, as some of it comes
-  from Linux's `/proc`: there's no disk activity graph, no split of CPU time
-  into user, system and I/O wait, and no CPU figure for the ffmpeg the server
-  runs, so NoFlex's share of the CPU counts the server alone. Folder sizes,
-  free space and network traffic work, except free space for a library on a
-  `\\server\share` path, which Windows lists no volume for. A server on
-  macOS lacks the same `/proc` figures. Host pressure there judges memory by
-  what's available alone, without stall figures, and never raises network
-  pressure.
+- The config is `%ProgramData%\NoFlex\config.toml`, which upgrades leave alone, and the log is `%ProgramData%\NoFlex\logs\noflex.log`. After editing the config, run `sc stop NoFlex`, then `sc start NoFlex`.
+- `%ProgramData%\NoFlex` is open only to SYSTEM and Administrators, as the database holds keys to the servers people link.
+- The service runs as LocalSystem, which reads local drives but not network shares or mapped drive letters. For a library on a share, use its `\\server\share` path and, in Services, set the service to log on as an account that can reach it.
+- Uninstalling removes the service and the program and keeps `%ProgramData%\NoFlex`.
+- Administration → Resources lacks what Linux's `/proc` provides: the disk activity graph, the split of CPU time into user, system and I/O wait, and the CPU of the server's ffmpeg, so NoFlex's CPU share counts the server alone. Free space for a library on a `\\server\share` path is missing too. Host pressure judges memory by what's available alone and never raises network pressure. A macOS server has the same gaps.
 
-The `.zip` is the same bundle without an installer: `noflex-server.exe` runs in
-the foreground, and `noflex-server.exe service install` registers it as the
-service from wherever it is, as an administrator.
+The `.zip` is the same bundle without an installer: `noflex-server.exe` runs in the foreground, and `noflex-server.exe service install`, run as an administrator, registers it as the service from wherever it is.
 
 ## NixOS
 
-The flake's module (`nix/module.nix`) covers the common production knobs; for
-every option, read the module source.
+The flake's module, [`nix/module.nix`](../nix/module.nix), lists every option.
 
 ```nix
 {
@@ -136,44 +98,33 @@ every option, read the module source.
 }
 ```
 
-The systemd unit is hardened: `ProtectSystem=strict`, `PrivateTmp`,
-`NoNewPrivileges`, `ReadWritePaths` limited to `dataDir` and
-`cacheDir`, and `ReadOnlyPaths` covering `mediaPaths` (so the
-process can read but not modify your media library).
+- The unit is hardened: `ProtectSystem=strict`, `PrivateTmp`, `NoNewPrivileges`, `ReadWritePaths` limited to `dataDir`, `cacheDir` and `backupDir`, and `ReadOnlyPaths` covering `mediaPaths`.
+- The module loads the first-party plugins from the flake, with the embedding model. All but `oidc`, `trakt` and `webhook` are on by default, since those three need setting up first:
 
-The module loads the first-party plugins from the flake, and the embedding
-model with them. All but OpenID Connect, Trakt and the webhook notifier are on
-by default, since those three only work once you've set them up:
+  ```nix
+  {
+    services.noflex.plugins = {
+      oidc.enable = true;
+      embeddings.enable = false; # also drops the model, about 300 MB
+    };
+  }
+  ```
 
-```nix
-{
-  services.noflex.plugins = {
-    oidc.enable = true;
-    embeddings.enable = false; # also drops the model, about 300 MB
-  };
-}
-```
-
-A plugin in `pluginPath` (`/etc/noflex/plugins` and `/var/lib/noflex/plugins`
-by default) shadows a first-party one with the same id. Outside NixOS, the
-flake's `plugins` package is every first-party plugin in one directory, and
-`embeddings-model` is an assets directory holding the model.
+- A plugin in `pluginPath` (`/etc/noflex/plugins` and `/var/lib/noflex/plugins` by default) shadows a first-party one with the same id.
+- Outside NixOS, the flake's `plugins` package is every first-party plugin in one folder, and `embeddings-model` is an assets folder holding the model.
 
 ## Adding a plugin
 
-A plugin is a `.wasm` file in one of the server's plugin directories, which it
-loads as soon as it appears. Later tiers shadow earlier ones:
+A plugin is a `.wasm` file in one of the server's plugin folders; the server loads it as soon as it appears. Later tiers shadow earlier ones:
 
-| Tier | Linux | Windows | Container |
-| --- | --- | --- | --- |
-| Bundled | `plugins/` beside the server | the same | the same |
-| System | `/etc/noflex/plugins` | `%ProgramData%\NoFlex\plugins` | |
-| State | `/var/lib/noflex/plugins` | | |
-| User | `$XDG_CONFIG_HOME/noflex/plugins` | | `/config/noflex/plugins` |
+| Tier    | Linux                             | Windows                        | Container                |
+| ------- | --------------------------------- | ------------------------------ | ------------------------ |
+| Bundled | `plugins/` beside the server      | the same                       | the same                 |
+| System  | `/etc/noflex/plugins`             | `%ProgramData%\NoFlex\plugins` |                          |
+| State   | `/var/lib/noflex/plugins`         |                                |                          |
+| User    | `$XDG_CONFIG_HOME/noflex/plugins` |                                | `/config/noflex/plugins` |
 
-`NOFLEX_PLUGIN_SEARCH_PATH` replaces the list; the NixOS module sets it to its
-first-party plugins followed by `pluginPath`. Plugin API keys go in `<plugin-id>.toml` in a `secrets/` folder beside the
-system, state or user tier's `plugins/`. To build a first-party plugin from source:
+`NOFLEX_PLUGIN_SEARCH_PATH` replaces the list; the NixOS module sets it to its first-party plugins followed by `pluginPath`. API keys go in a `secrets/` folder beside a tier's `plugins/` ([Plugin secrets](CONFIGURATION.md#plugin-secrets)). To build a first-party plugin from source:
 
 ```sh
 nix develop --command sh -c 'cd backend && cargo xtask plugin-build tmdb'
@@ -181,57 +132,45 @@ install -Dm644 backend/plugins/noflex-metadata-tmdb/target/wasm32-wasip3/release
   /var/lib/noflex/plugins/tmdb.wasm
 ```
 
-See [`PLUGINS.md`](PLUGINS.md).
+Writing one is covered in [`PLUGINS.md`](PLUGINS.md).
 
 ## Backups
 
-Set `backupDir` to a path on a separate volume. The scheduler
-runs once at startup and then every `backupIntervalHours`, keeping
-`backupKeep` old files. Files are named `backup-<RFC3339>.sql` and
-are a complete SQLite dump — restore by loading it into an empty
-Turso database.
+Set `backup.dir` to a folder on another volume ([keys](CONFIGURATION.md#backups); `backupDir`, `backupIntervalHours` and `backupKeep` on NixOS). A backup runs at startup and every `backup.interval_hours`.
 
-Backups include each user's keys for the other servers they've linked, and those keys aren't encrypted in the database, so store backups as you would passwords. Optimized versions in `data_dir/optimized/` can be left out: the server prepares them again as needed.
+- Each `backup-<RFC3339>.sql` is a complete copy of the database made with `VACUUM INTO`: an SQLite database file, despite the extension.
+- To restore, stop the server, move `noflex.db` and any `noflex.db-*` files out of `data_dir`, copy the backup in as `noflex.db`, and start the server.
+- Backups hold each user's keys to the servers they've linked, unencrypted, so store them as you would passwords.
+- `jwt.key` in `data_dir` signs sessions; without it, everyone signs in again. `optimized/` can be left out, as the server prepares versions again as needed.
 
 ## Deleted accounts
 
-Anyone can delete their own account, from Account in the web client or You in the apps, and an administrator can delete anyone else's.
+Anyone can delete their own account, from Account in the web client or You in the apps, and an administrator can delete anyone's.
 
-- The account goes at once with everything that's theirs: sessions and API keys, watch history, devices, playlists, invites, linked services and servers, picture. Their entries in the activity log, their offline copies and their recordings are cleared in the background, at the next start if the server stops first.
-- Backups and log files made before keep what they held until they're pruned or rotated. Nothing rewrites them.
-- **The last administrator deleting their account erases the server.** The apps and the web warn twice before it happens. Everyone is signed out, and the server restarts itself to empty its database, the transcode, image and embed caches, `data_dir/downloads/` and `data_dir/recordings/`, and the optimized versions it made, then waits at first-run setup. Media files, the configuration file and backups stay. An erasure interrupted by a stop is finished at the next start, before anything else runs. Point the cache directories only at folders that hold nothing else: they're emptied whole.
+- The account goes at once with everything that's theirs: sessions and API keys, watch history, devices, playlists, invites, linked services and servers, picture. Their activity log entries, offline copies and recordings are cleared in the background, or at the next start if the server stops first.
+- Backups and log files made earlier keep what they hold until they're pruned or rotated.
+- **The last administrator deleting their account erases the server.** The apps and the web client warn twice first. Everyone is signed out, and the server restarts to empty its database, the transcode, image and embedding caches, `downloads/` and `recordings/` in `data_dir`, and the optimized versions it made, then waits at first-run setup. Media files, the config file and backups stay. An erasure interrupted by a stop finishes at the next start, before anything else runs.
+- Point each cache setting only at a folder that holds nothing else: erasure empties it whole.
 
 ## Hardware transcoding
 
-The `hwaccel` option takes `none` (software only), `auto`
-(recommended; picks the first available backend), `vaapi`,
-`videotoolbox`, `nvenc`, `qsv`, `amf`, or `mf`. The `auto` probe runs at
-startup and is logged. AMD cards use `amf` on Windows and `vaapi` on Linux.
-The same GPU decodes too, for transcodes, trickplay, thumbnails and credits
-detection: each codec and bit depth it proves at startup is logged with
-`hardware decoding verified`, and anything else decodes on the CPU.
-A release bundle carries its own ffmpeg; otherwise
-it must be on the host's PATH, or named by `FFMPEG_BIN` and `FFPROBE_BIN`.
-See [`PACKAGING.md`](PACKAGING.md) for what each accelerator needs on the host.
+`transcoder.hwaccel` takes `none`, `auto` (the default), `vaapi`, `qsv`, `nvenc`, `amf`, `videotoolbox` or `mf` ([keys](CONFIGURATION.md#transcoding); `hwaccel` on NixOS).
+
+- AMD cards use `amf` on Windows and `vaapi` on Linux.
+- The startup probe is logged. The same GPU also decodes, for transcodes, trickplay, thumbnails and credits detection: each codec and bit depth it proves at startup is logged with `hardware decoding verified`, and anything else decodes on the CPU.
+- A release bundle carries its own ffmpeg. Otherwise ffmpeg must be on the `PATH`, or named by `FFMPEG_BIN` and `FFPROBE_BIN`.
 
 ## Remote access
 
-There is no relay — NoFlex is self-hosted end to end, and media
-bytes never transit a third-party service. Pick
-one of the supported paths:
+NoFlex has no relay: media never passes through a third-party service. Use one of these.
 
-### Mesh VPN (recommended for private access)
+### Mesh VPN
 
-Tailscale or WireGuard puts every client on the same private
-network as the server; nothing is exposed publicly and TLS is
-the VPN's problem. Bind `bind` to the tailnet interface address
-(or firewall the port to it) and you're done — TV clients with a
-Tailscale app work unchanged.
+Tailscale or WireGuard puts clients on the server's private network, so nothing is public and the VPN handles encryption. Set `bind` to the tailnet interface's address, or firewall the port to it. TV clients with a Tailscale app work unchanged.
 
-### Reverse proxy + TLS (public exposure)
+### Reverse proxy with TLS
 
-NoFlex doesn't terminate TLS itself; a standard nginx/Caddy/HAProxy
-sits in front:
+NoFlex doesn't terminate TLS. Put nginx, Caddy or HAProxy in front:
 
 ```nginx
 server {
@@ -240,8 +179,7 @@ server {
   ssl_certificate /var/lib/acme/cert.pem;
   ssl_certificate_key /var/lib/acme/key.pem;
 
-  # Streaming means large, long-lived responses — don't buffer
-  # or cap them.
+  # Streams are large, long-lived responses: don't buffer or cap them.
   client_max_body_size 0;
   proxy_buffering off;
   proxy_read_timeout 1h;
@@ -250,8 +188,7 @@ server {
     proxy_pass http://127.0.0.1:28793;
   }
 
-  # GraphQL subscriptions (watch rooms, live admin gauges) need the
-  # WebSocket upgrade forwarded.
+  # GraphQL subscriptions (watch rooms, live admin gauges) need the WebSocket upgrade.
   location /graphql/ws {
     proxy_pass http://127.0.0.1:28793;
     proxy_http_version 1.1;
@@ -261,63 +198,36 @@ server {
 }
 ```
 
-Caddy's `reverse_proxy` forwards WebSocket upgrades on its own.
+Caddy's `reverse_proxy` forwards WebSocket upgrades by itself.
 
-Set the canonical callback base in `/etc/noflex/config.toml`; forwarded host
-headers are deliberately not used for authentication redirects:
+Set `public_url` to the proxy's address, and register `https://media.example.com/auth/<plugin-id>/callback` with each identity provider. External login is unavailable while `public_url` is missing or invalid, as forwarded host headers are never trusted for redirects:
 
 ```toml
 public_url = "https://media.example.com"
 ```
 
-External login and identity linking remain unavailable if `public_url` is
-missing or invalid. Register
-`https://media.example.com/auth/<plugin-id>/callback` with the identity
-provider. Use HTTPS in production; plain HTTP is accepted only for loopback
-hosts during local development.
+- Everything uses one port: `/graphql` for the API, `/graphql/ws` for subscriptions (`graphql-transport-ws`), and `/stream/*`, `/images/*`, `/trickplay/*` and `/live-tv/channels/*/logo` for media.
+- Players that can't set headers authenticate media requests with a `?token=` or `?api_key=` query parameter. The proxy must forward query strings (the default), and logs credentials unless you filter them.
+- Rate-limit `/graphql` at the proxy: the `login` mutation is where passwords get guessed.
+- Set [`local_urls`](CONFIGURATION.md#local_urls) so clients at home skip the router.
 
-Notes:
+### Port forward
 
-- Everything rides one port: `/graphql` for the API, `/graphql/ws`
-  for subscriptions (`graphql-transport-ws`), `/stream/*`, `/images/*`,
-  `/trickplay/*` and `/live-tv/channels/*/logo` for media bytes.
-- Media players that can't set headers authenticate byte requests
-  with a `?token=` / `?api_key=` query parameter, so the proxy must
-  forward query strings (the default) — and will see credentials in
-  its access logs unless you filter them.
-- If you expose the port publicly, rate-limit `/graphql` at the
-  proxy; the `login` mutation is the password-guessing surface.
-
-### Raw port forward
-
-Works, but only behind TLS you terminate elsewhere — never expose
-the plain-HTTP port to the internet.
+Only forward a port that serves TLS you terminate elsewhere. Never expose the plain-HTTP port to the internet.
 
 ## Updating
 
 - **Container:** `docker compose pull && docker compose up -d`.
 - **.deb or .rpm:** install the new release's package.
 - **Windows:** run the new release's installer over the old one.
-- **Bundle:** stop the server, unpack the new bundle over the old, start it.
-- **NixOS:** `nix flake update --update-input noflex`, then `nixos-rebuild switch`.
+- **Bundle:** stop the server, unpack the new bundle over the old one, start it.
+- **NixOS:** `nix flake update noflex`, then `nixos-rebuild switch`.
 
-Backups made before an upgrade are forward-compatible across
-patch versions; major upgrades may need a clean restore.
+## Monitoring
 
-## Day-to-day
-
-- `/health` — cheap storage-only check.
-- `/healthz/deep` — storage + plugin host + ffmpeg presence;
-  503 if anything's wrong.
-- `/graphql` — the canonical API (GraphiQL in dev).
-- Administration → Resources: CPU, memory, network and disks, live. Folder
-  sizes are walked in the background, every minute and every 15 for library
-  folders, and a library past two million files shows a lower bound. NoFlex's
-  own traffic is counted on its connections and plugins' requests, so a live
-  TV tuner's stream and network-mounted libraries aren't in it.
-  Its banner shows the host's pressure when it's above normal, with each
-  resource's level and why; background work waits meanwhile (see
-  [Host pressure](CONFIGURATION.md#host-pressure)).
-- Logs: `journalctl -u noflex` under systemd, `docker compose logs` in a
-  container, `%ProgramData%\NoFlex\logs\noflex.log` on Windows, and the Logs
-  tab in the web client's administration everywhere.
+- `/health`: a cheap storage check.
+- `/healthz/deep`: storage, plugin host and ffmpeg; `503` if any fails.
+- `/metrics`: Prometheus metrics, `noflex_host_pressure_level` among them.
+- `/graphql`: the API, with GraphiQL on `GET`.
+- Administration → Resources: CPU, memory, network and disks, live. Folder sizes are walked in the background, every minute and every 15 minutes for library folders, and a folder past two million files shows a lower bound. NoFlex's traffic counts its own connections and plugins' requests, so a live TV tuner's stream and network-mounted libraries aren't in it. When the host is under [pressure](CONFIGURATION.md#host-pressure), a banner shows each resource's level and why, and background work waits.
+- Logs: `journalctl -u noflex` under systemd, `docker compose logs` in a container, `%ProgramData%\NoFlex\logs\noflex.log` on Windows, and Administration → Logs everywhere.

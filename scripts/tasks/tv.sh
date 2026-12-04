@@ -48,7 +48,7 @@ build() {
 package_tizen() {
   build_one tizen
   if ! command -v tizen >/dev/null; then
-    echo "tv: solidtv/dist/tizen is ready, but signing needs Samsung's tizen CLI on PATH; see solidtv/AGENTS.md" >&2
+    echo "tv: solidtv/dist/tizen is ready, but signing needs Samsung's tizen CLI on PATH; see solidtv/hosts/AGENTS.md" >&2
     return
   fi
   (cd "$tv/dist/tizen" && tizen package -t wgt ${TIZEN_PROFILE:+-s "$TIZEN_PROFILE"} -o "$out")

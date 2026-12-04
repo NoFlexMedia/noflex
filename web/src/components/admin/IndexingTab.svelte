@@ -11,32 +11,28 @@
   import StopCircle from "phosphor-svelte/lib/StopCircle";
   import Television from "phosphor-svelte/lib/Television";
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
-  import { AdminIndexingStore, cache, CancelLibraryScanStore, graphql, TriggerLibraryScanStore } from "$houdini";
+  import { AdminIndexingStore, AdminScannerStatusUpdatesStore, AdminSearchIndexUpdatesStore, cache, CancelLibraryScanStore, graphql, TriggerLibraryScanStore } from "$houdini";
   import { timecode, titleCase } from "$lib/format.js";
-  import { failure, refetch } from "$lib/graphql.js";
-  import { attempt, poll } from "$lib/ui.svelte.js";
+  import { refetch } from "$lib/graphql.js";
+  import { LiveQuery } from "$lib/liveQuery.svelte.js";
+  import { attempt } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
   import { ago } from "$components/account/relative.js";
   import { stamp } from "./status/fmt.js";
 
-  const indexing = new AdminIndexingStore();
+  const indexing = new LiveQuery(new AdminIndexingStore(), [new AdminScannerStatusUpdatesStore(), new AdminSearchIndexUpdatesStore()], 15000);
   const triggerScan = new TriggerLibraryScanStore();
   const cancelScan = new CancelLibraryScanStore();
 
-  let entries = $derived($indexing.data?.scannerStatus ?? []);
-  let search = $derived($indexing.data?.searchIndexStatus);
+  let entries = $derived(indexing.data?.scannerStatus ?? []);
+  let search = $derived(indexing.data?.searchIndexStatus);
   let busy = $derived(entries.some((entry) => entry.activeScan || entry.scan.state === "RUNNING"));
   let now = $state(Date.now());
   let starting = $state("");
   let stopping = $state("");
   let expanded = $state({});
 
-  $effect(() => {
-    const ms = busy ? 2500 : 15000;
-    const stop = poll(() => refetch(indexing), ms);
-    return stop;
-  });
-  $effect(() => { refetch(indexing); });
+  $effect(() => indexing.start());
   $effect(() => {
     if (!busy) return;
     const tick = setInterval(() => (now = Date.now()), 1000);
@@ -78,11 +74,11 @@
     const input = { url: draft.url, model: draft.model, apiKey: draft.apiKey || null, requestDimensions: draft.requestDimensions ? Number(draft.requestDimensions) : null, queryPrefix: draft.queryPrefix, documentPrefix: draft.documentPrefix };
     const saved = await attempt(() => saveEndpoint.mutate({ input }), "Embeddings API saved; reindexing");
     saving = false;
-    if (saved) { editing = false; refetch(endpoint); refetch(indexing); }
+    if (saved) { editing = false; refetch(endpoint); indexing.refresh(); }
   }
 
   async function useLocal() {
-    if (await attempt(() => clearEndpoint.mutate(null), "Embedding on this server again")) { editing = false; refetch(endpoint); refetch(indexing); }
+    if (await attempt(() => clearEndpoint.mutate(null), "Embedding on this server again")) { editing = false; refetch(endpoint); indexing.refresh(); }
   }
 
   const KIND_ICON = { MOVIES: FilmStrip, SHOWS: Television, MUSIC: MusicNotes, AUDIOBOOKS: BookOpen, PHOTOS: ImageIcon, MIXED: Stack };
@@ -127,7 +123,7 @@
     starting = entry.library.id;
     const result = await attempt(() => triggerScan.mutate({ id: entry.library.id }), `Scanning ${entry.library.name}`);
     starting = "";
-    if (result) { now = Date.now(); refetch(indexing); cache.markStale(); }
+    if (result) { now = Date.now(); indexing.refresh(); cache.markStale(); }
   }
 
   // Only a scan started here or on schedule can be cancelled; a watcher's
@@ -136,14 +132,14 @@
     stopping = entry.library.id;
     const result = await attempt(() => cancelScan.mutate({ id: entry.library.id }), `Cancelled scanning ${entry.library.name}`);
     stopping = "";
-    if (result) { refetch(indexing); cache.markStale(); }
+    if (result) { indexing.refresh(); cache.markStale(); }
   }
 </script>
 
-{#if $indexing.fetching && !$indexing.data}
+{#if !indexing.data && !indexing.error}
   <div class="diag">{#each Array(2) as _}<div class="panel skeleton tall"></div>{/each}</div>
-{:else if failure($indexing) && !$indexing.data}
-  <State kind="error" title="Couldn’t read indexing state" message={failure($indexing)} action={() => refetch(indexing)} />
+{:else if indexing.error && !indexing.data}
+  <State kind="error" title="Couldn’t read indexing state" message={indexing.error} action={() => indexing.refresh()} />
 {:else}
   <div class="diag">
     {#if !entries.length}

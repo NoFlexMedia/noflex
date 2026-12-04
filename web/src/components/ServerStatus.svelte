@@ -1,32 +1,27 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import { graphql } from "$houdini";
-  import { failure, refetch } from "$lib/graphql.js";
+  import { LiveQuery } from "$lib/liveQuery.svelte.js";
   import { servers } from "$lib/servers.svelte.js";
   import { app } from "$lib/session.svelte.js";
-  import { poll } from "$lib/ui.svelte.js";
   import Menu from "$components/ui/Menu.svelte";
   import MenuItem from "$components/ui/MenuItem.svelte";
 
-  const POLL_MS = 5000;
-
-  const activity = graphql(`
-    query ServerActivity @cache(policy: NetworkOnly) {
-      systemStatus { activeScans plugins { circuitOpen } server { database { healthy } } }
-      activeStreams { id user { id name } work { id title } transcode { status } }
+  graphql(`
+    fragment ServerActivityFields on ServerActivity {
+      databaseHealthy
+      pluginsPaused
+      scans { libraryId libraryName run { added updated removed } }
+      streams { id viewer title transcoding }
+      optimizing { running queued progress }
     }
   `);
-  const scans = graphql(`
-    query ServerActivityScans @cache(policy: NetworkOnly) {
-      scannerStatus { library { id name } scan { state } activeScan { added updated removed } }
-    }
-  `);
-  const versions = graphql(`
-    query ServerActivityVersions @cache(policy: NetworkOnly) {
-      optimizedVersionStats { queued }
-      optimizedVersions(first: 4) { nodes { id status progress } }
-    }
-  `);
+  // The server pushes changes; the query is the fallback while its socket is down.
+  const activity = new LiveQuery(
+    graphql(`query ServerActivity @cache(policy: NetworkOnly) { serverActivity { ...ServerActivityFields } }`),
+    [graphql(`subscription ServerActivityUpdates { serverActivity { ...ServerActivityFields } }`)],
+    5000,
+  );
 
   let admin = $derived(!!app.viewer?.isAdmin);
   // Requests follow the active linked server, and this row describes our own.
@@ -34,51 +29,32 @@
 
   $effect(() => {
     if (!watching) return;
-    refetch(activity);
-    return poll(() => refetch(activity), POLL_MS);
-  });
-  // The whole table, every row, so it runs at a gentler pace.
-  $effect(() => {
-    if (!watching) return;
-    refetch(versions);
-    return poll(() => refetch(versions), POLL_MS * 3);
-  });
-
-  let status = $derived(watching ? $activity.data?.systemStatus : null);
-  let scanCount = $derived(status?.activeScans ?? 0);
-  // Stats every library root, so only ask while there's a scan to name.
-  $effect(() => {
-    if (!scanCount) return;
-    refetch(scans);
-    return poll(() => refetch(scans), POLL_MS);
+    return activity.start();
   });
 
   const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-  const watcher = (stream) => [stream.user.name, stream.work?.title ?? "Live TV"].join(" · ");
+  const watcher = (stream) => [stream.viewer, stream.title ?? "Live TV"].join(" · ");
 
-  let unreachable = $derived(watching && !!failure($activity));
-  let streams = $derived(watching ? $activity.data?.activeStreams ?? [] : []);
+  let unreachable = $derived(watching && !!activity.error);
+  let status = $derived(watching && !unreachable ? activity.data?.serverActivity : null);
+  let streams = $derived(status?.streams ?? []);
   // By the job, not the route: a stream outlives ffmpeg once the output is finished.
-  let transcoding = $derived(streams.filter((stream) => stream.transcode?.status === "running"));
-  let playing = $derived(streams.filter((stream) => stream.transcode?.status !== "running"));
-  let scanning = $derived(scanCount ? ($scans.data?.scannerStatus ?? []).filter((row) => row.activeScan || row.scan.state === "RUNNING") : []);
-  // Polled more slowly, so it can outlive the moment the server stops answering.
-  let versionData = $derived(watching && !unreachable ? $versions.data : null);
-  // Running ones lead the list, so the first few hold them all.
-  let optimizing = $derived((versionData?.optimizedVersions.nodes ?? []).filter((version) => version.status === "RUNNING"));
-  let queued = $derived(versionData?.optimizedVersionStats.queued ?? 0);
+  let transcoding = $derived(streams.filter((stream) => stream.transcoding));
+  let playing = $derived(streams.filter((stream) => !stream.transcoding));
+  let scanning = $derived(status?.scans ?? []);
+  let optimizing = $derived(status?.optimizing);
 
   function scanDetail(rows) {
-    const run = rows.length === 1 ? rows[0].activeScan : null;
+    const run = rows.length === 1 ? rows[0].run : null;
     return run ? `${run.added} added · ${run.updated} updated · ${run.removed} removed` : "Looking for changes";
   }
 
   // Outermost last: each entry takes the next ring out from the dot.
   let rings = $derived([
-    scanCount && {
+    scanning.length && {
       kind: "scan",
       short: "Scanning",
-      title: scanning.length === 1 ? `Scanning ${scanning[0].library.name}` : `Scanning ${count(scanCount, "library", "libraries")}`,
+      title: scanning.length === 1 ? `Scanning ${scanning[0].libraryName}` : `Scanning ${count(scanning.length, "library", "libraries")}`,
       detail: scanDetail(scanning),
       href: "/admin?tab=indexing",
     },
@@ -96,20 +72,20 @@
       detail: playing.map(watcher).join(", "),
       href: "/admin?tab=playback",
     },
-    optimizing.length && {
+    optimizing?.running && {
       kind: "optimize",
       short: "Optimizing",
-      title: `Optimizing ${count(optimizing.length, "version")}`,
-      detail: queued ? `${queued} more queued` : "Nothing else queued",
-      progress: optimizing.reduce((total, version) => total + version.progress, 0) / optimizing.length,
+      title: `Optimizing ${count(optimizing.running, "version")}`,
+      detail: optimizing.queued ? `${optimizing.queued} more queued` : "Nothing else queued",
+      progress: optimizing.progress,
       href: "/admin?tab=transcoding",
     },
   ].filter(Boolean));
 
   let problems = $derived([
     unreachable && { kind: "bad", title: "Can’t reach the server", detail: "Status will return when it answers.", short: "Can’t reach the server" },
-    status?.server.database.healthy === false && { kind: "bad", title: "The database is unhealthy", detail: "See the server tab for details.", short: "Database unhealthy", href: "/admin?tab=server" },
-    status?.plugins.circuitOpen > 0 && { kind: "warn", title: `${count(status.plugins.circuitOpen, "plugin")} paused after failures`, detail: "See the plugins tab for details.", short: "Plugin trouble", href: "/admin?tab=plugins" },
+    status?.databaseHealthy === false && { kind: "bad", title: "The database is unhealthy", detail: "See the server tab for details.", short: "Database unhealthy", href: "/admin?tab=server" },
+    status?.pluginsPaused > 0 && { kind: "warn", title: `${count(status.pluginsPaused, "plugin")} paused after failures`, detail: "See the plugins tab for details.", short: "Plugin trouble", href: "/admin?tab=plugins" },
   ].filter(Boolean));
 
   let name = $derived(app.server?.name ?? "NoFlex");

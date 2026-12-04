@@ -15,9 +15,9 @@
   import Stack from "phosphor-svelte/lib/Stack";
   import Users from "phosphor-svelte/lib/Users";
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
-  import { AdminActiveStreamsStore, AdminIndexingStore, AdminTranscoderStore } from "$houdini";
-  import { fetchQuery, refetch } from "$lib/graphql.js";
-  import { poll } from "$lib/ui.svelte.js";
+  import { AdminActiveStreamsStore, AdminActiveStreamsUpdatesStore, AdminIndexingStore, AdminScannerStatusUpdatesStore, AdminSearchIndexUpdatesStore, AdminTranscoderStore } from "$houdini";
+  import { fetchQuery } from "$lib/graphql.js";
+  import { LiveQuery } from "$lib/liveQuery.svelte.js";
   import { ago } from "$components/account/relative.js";
   import LiveBadge from "./status/LiveBadge.svelte";
   import Meter from "./status/Meter.svelte";
@@ -29,26 +29,21 @@
   /** `admin` is the page's Admin store; `navigate(tab)` switches tabs. */
   let { admin, navigate } = $props();
 
-  const streams = new AdminActiveStreamsStore();
   const transcoder = new AdminTranscoderStore();
-  const indexing = new AdminIndexingStore();
+  const streams = new LiveQuery(new AdminActiveStreamsStore(), [new AdminActiveStreamsUpdatesStore()], 5000);
+  const indexing = new LiveQuery(new AdminIndexingStore(), [new AdminScannerStatusUpdatesStore(), new AdminSearchIndexUpdatesStore()], 20000);
 
   $effect(() => useLiveStatus());
-  $effect(() => {
-    fetchQuery(transcoder);
-    fetchQuery(indexing);
-    const stopStreams = poll(() => refetch(streams), 5000);
-    const stopIndexing = poll(() => refetch(indexing), 20000);
-    refetch(streams);
-    return () => { stopStreams(); stopIndexing(); };
-  });
+  $effect(() => { fetchQuery(transcoder); });
+  $effect(() => streams.start());
+  $effect(() => indexing.start());
 
   let s = $derived(liveStatus.status);
   let history = $derived(liveStatus.history);
-  let active = $derived($streams.data?.activeStreams ?? []);
+  let active = $derived(streams.data?.activeStreams ?? []);
   let transcoding = $derived(active.filter((stream) => stream.decision.route === "TRANSCODE"));
   let info = $derived($transcoder.data?.transcoderInfo);
-  let libraries = $derived($indexing.data?.scannerStatus ?? []);
+  let libraries = $derived(indexing.data?.scannerStatus ?? []);
   let adminData = $derived($admin.data);
 
   let memPct = $derived(s ? ratio(s.memory.usedBytes, s.memory.cgroupLimitBytes ?? s.memory.totalBytes) : 0);

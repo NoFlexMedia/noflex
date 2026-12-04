@@ -12,12 +12,24 @@ import { authHeaders, currentAccessToken, refreshAccessToken } from "$lib/tokens
 const REFUSED = new Set([4403]);
 
 const reconnectListeners = new Set<() => void>();
+const stateListeners = new Set<(connected: boolean) => void>();
+let connected = false;
 let refusedHandler: () => void = () => {};
 let everConnected = false;
 let initAccess: string | null = null;
 let refreshing: Promise<void> | null = null;
 // Whether a token refresh was already spent on a refusal since the last ack.
 let refreshed = false;
+
+// The server pings every 15 s, and status is pushed only when it changes:
+// this long without a word means the socket died silently (a laptop asleep,
+// a network change), so it's dropped and reconnected.
+const SILENT_MS = 35_000;
+let silence: ReturnType<typeof setTimeout> | undefined;
+const heard = () => {
+  clearTimeout(silence);
+  silence = setTimeout(() => socket.terminate(), SILENT_MS);
+};
 
 const isRefusal = (error: unknown) => typeof error === "object" && error !== null && "code" in error && REFUSED.has((error as { code: number }).code);
 
@@ -34,13 +46,37 @@ const socket = createClient({
   shouldRetry: (event) => typeof event === "object" && event !== null && "code" in event && !isRefusal(event),
   retryWait: (retries) => new Promise((resolve) => setTimeout(resolve, Math.min(30_000, 500 * 2 ** retries) * (0.75 + Math.random() * 0.5))),
   on: {
+    message: heard,
     connected: () => {
+      heard();
       refreshed = false;
+      setConnected(true);
       if (everConnected) for (const listener of reconnectListeners) listener();
       everConnected = true;
     },
+    closed: () => {
+      clearTimeout(silence);
+      setConnected(false);
+    },
   },
 });
+
+function setConnected(value: boolean) {
+  if (connected === value) return;
+  connected = value;
+  for (const listener of stateListeners) listener(value);
+}
+
+/**
+ * Call `listener` with whether the socket is connected, now and on every
+ * change. It connects only while something is subscribed. Returns the
+ * disposer.
+ */
+export function onLiveState(listener: (connected: boolean) => void): () => void {
+  stateListeners.add(listener);
+  listener(connected);
+  return () => { stateListeners.delete(listener); };
+}
 
 /** Called when the socket is still refused after a token refresh. */
 export function onLiveRefused(handler: () => void): void { refusedHandler = handler; }

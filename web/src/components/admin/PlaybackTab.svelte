@@ -3,10 +3,9 @@
   import Avatar from "$components/Avatar.svelte";
   import Play from "phosphor-svelte/lib/Play";
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
-  import { AdminActiveStreamsStore } from "$houdini";
+  import { AdminActiveStreamsStore, AdminActiveStreamsUpdatesStore } from "$houdini";
   import { titleCase } from "$lib/format.js";
-  import { failure, refetch } from "$lib/graphql.js";
-  import { poll } from "$lib/ui.svelte.js";
+  import { LiveQuery } from "$lib/liveQuery.svelte.js";
   import State from "$components/State.svelte";
   import Tip from "$components/ui/Tip.svelte";
   import { ago } from "$components/account/relative.js";
@@ -15,14 +14,11 @@
   import { bitrate, channels, codec, range, ratio, resolution } from "./status/fmt.js";
   import { timecode } from "$lib/format.js";
 
-  const streams = new AdminActiveStreamsStore();
-  $effect(() => {
-    refetch(streams);
-    return poll(() => refetch(streams), 3000);
-  });
+  const streams = new LiveQuery(new AdminActiveStreamsStore(), [new AdminActiveStreamsUpdatesStore()], 3000);
+  $effect(() => streams.start());
 
-  let list = $derived($streams.data?.activeStreams ?? []);
-  let loading = $derived($streams.fetching && !$streams.data);
+  let list = $derived(streams.data?.activeStreams ?? []);
+  let loading = $derived(!streams.data && !streams.error);
   let counts = $derived({
     direct: list.filter((stream) => stream.decision.route === "DIRECT").length,
     transcode: list.filter((stream) => stream.decision.route === "TRANSCODE").length,
@@ -74,8 +70,8 @@
 
   {#if loading}
     <div class="streams">{#each Array(2) as _}<div class="panel skeleton stream-skel"></div>{/each}</div>
-  {:else if failure($streams) && !$streams.data}
-    <State kind="error" title="Couldn’t read active streams" message={failure($streams)} action={() => refetch(streams)} />
+  {:else if streams.error && !streams.data}
+    <State kind="error" title="Couldn’t read active streams" message={streams.error} action={() => streams.refresh()} />
   {:else if !list.length}
     <State icon={Play} title="Nothing is playing" message="Streams appear here the moment someone presses play — with the direct-play decision, the reasons behind a transcode, and ffmpeg’s live progress." />
   {:else}

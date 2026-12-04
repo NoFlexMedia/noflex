@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// A query the server keeps current. Its subscriptions, which share the
+// query's root fields, push each change over the shared socket, so nothing
+// polls while that's up. While it's down (a proxy without upgrade, a restart)
+// the query is polled instead, which is also how a view tells the server has
+// stopped answering.
+
+import type { DocumentArtifact } from "houdini/runtime";
+import { request } from "$lib/graphql.js";
+import { onLiveState } from "$lib/live.js";
+import { poll } from "$lib/ui.svelte.js";
+
+/** How long the socket may be down before polling takes over; a reconnect usually takes less. */
+const GRACE_MS = 3000;
+
+interface Query<Data> {
+  artifact: DocumentArtifact;
+  fetch(...args: never[]): Promise<{ data: Data | null }>;
+}
+
+interface Pushed {
+  subscribe(run: (result: { data: Record<string, unknown> | null; errors?: unknown[] | null }) => void): () => void;
+  listen(): unknown;
+  unlisten(): unknown;
+}
+
+export class LiveQuery<Data extends Record<string, unknown>> {
+  data = $state.raw<Data | null>(null);
+  /** Why the last poll failed, while polling. */
+  error = $state("");
+  #query: Query<Data>;
+  #pushed: Pushed[];
+  #pollMs: number;
+  /** Bumped by every push, so a poll answered after one doesn't replace it. */
+  #version = 0;
+
+  /** `pushed` are subscription stores whose fields together are the query's; `pollMs` is the fallback's pace. */
+  constructor(query: Query<Data>, pushed: Pushed[], pollMs: number) {
+    this.#query = query;
+    this.#pushed = pushed;
+    this.#pollMs = pollMs;
+  }
+
+  /**
+   * Follow the server until the returned disposer is called; call from an
+   * `$effect`. Hidden tabs stop listening, and catch up when shown.
+   */
+  start(): () => void {
+    let polling: (() => void) | null = null;
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    let listening = false;
+    // A subscription the server refused won't come back by itself.
+    let refused = false;
+    const fallBack = () => {
+      polling ??= poll(() => void this.refresh(), this.#pollMs);
+      if (!document.hidden) void this.refresh();
+    };
+    const offs = this.#pushed.map((store) => store.subscribe((result) => {
+      if (result.errors?.length) { refused = true; fallBack(); return; }
+      if (!result.data) return;
+      this.#version += 1;
+      this.data = { ...this.data, ...result.data } as Data;
+      this.error = "";
+    }));
+    const listen = () => {
+      const visible = !document.hidden;
+      if (visible === listening) return;
+      listening = visible;
+      for (const store of this.#pushed) void (visible ? store.listen() : store.unlisten());
+    };
+    listen();
+    document.addEventListener("visibilitychange", listen);
+    const offState = onLiveState((connected) => {
+      clearTimeout(grace);
+      if (connected && !refused) {
+        polling?.();
+        polling = null;
+        return;
+      }
+      if (!connected) grace = setTimeout(fallBack, this.data ? GRACE_MS : 0);
+    });
+    return () => {
+      clearTimeout(grace);
+      offState();
+      document.removeEventListener("visibilitychange", listen);
+      for (const off of offs) off();
+      if (listening) for (const store of this.#pushed) void store.unlisten();
+      polling?.();
+    };
+  }
+
+  /** Read the query now, as after a mutation that changes what it shows. */
+  async refresh(): Promise<void> {
+    const version = this.#version;
+    try {
+      const data = await request<Data>(this.#query);
+      if (version !== this.#version) return;
+      this.data = { ...this.data, ...data };
+      this.error = "";
+    } catch (cause) {
+      this.error = cause instanceof Error ? cause.message : String(cause);
+    }
+  }
+}

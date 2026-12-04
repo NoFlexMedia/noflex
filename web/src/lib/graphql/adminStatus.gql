@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Admin diagnostics: the live host/server sample (query + subscription
-# share one fragment), transcoder and indexing state, active streams,
-# and the in-memory log and plugin-event rings.
+# Admin diagnostics: the live host/server sample, transcoder and indexing
+# state, active streams, and the in-memory log and plugin-event rings. What
+# the server pushes has a query and a subscription sharing one fragment.
 
 fragment SystemStatusFields on SystemStatus {
   sampledAt
@@ -59,48 +59,68 @@ query AdminTranscoder {
 
 fragment IndexRunFields on IndexScanRun { startedAt finishedAt added updated removed failures }
 
+fragment LibraryIndexFields on LibraryIndexStatus {
+  library { ...LibraryFields }
+  scan { ...ScanStatusFields }
+  activeScan { ...IndexRunFields }
+  lastScan { ...IndexRunFields }
+  watcher { state since error }
+  roots { path exists isDir readable error }
+  recentFailures { at path stage error }
+  failureCount
+}
+
+fragment SearchIndexFields on SearchIndexStatus {
+  embedderPlugins remoteHost inferenceDevice namespace modelId dimensions pendingWorks pendingIsLowerBound
+}
+
 query AdminIndexing @cache(policy: NetworkOnly) {
-  scannerStatus {
-    library { ...LibraryFields }
-    scan { ...ScanStatusFields }
-    activeScan { ...IndexRunFields }
-    lastScan { ...IndexRunFields }
-    watcher { state since error }
-    roots { path exists isDir readable error }
-    recentFailures { at path stage error }
-    failureCount
-  }
-  searchIndexStatus { embedderPlugins remoteHost inferenceDevice namespace modelId dimensions pendingWorks pendingIsLowerBound }
+  scannerStatus { ...LibraryIndexFields }
+  searchIndexStatus { ...SearchIndexFields }
+}
+
+subscription AdminScannerStatusUpdates {
+  scannerStatus { ...LibraryIndexFields }
+}
+
+subscription AdminSearchIndexUpdates {
+  searchIndexStatus { ...SearchIndexFields }
 }
 
 fragment StreamSummaryFields on StreamSummary {
   container videoCodec videoProfile videoLevel bitDepth width height videoRange audioCodec audioChannels bitrateBps
 }
 
-query AdminActiveStreams @cache(policy: NetworkOnly) {
-  activeStreams {
-    id
-    user { id name avatarUrl }
-    work { id title kind year runtimeMs parentId }
-    mediaFileId
-    channelId
-    device
-    startedAt
-    lastActiveAt
-    positionMs
-    decision {
-      route
-      plan
-      reasons { code description }
-      source { ...StreamSummaryFields }
-      target { ...StreamSummaryFields }
-      encoder
-      audioEncoder
-      hardware
-      tonemap
-    }
-    transcode { jobId status encoder hardware fps speed outTimeMs error }
+fragment ActiveStreamFields on ActiveStream {
+  id
+  user { id name avatarUrl }
+  work { id title kind year runtimeMs parentId }
+  mediaFileId
+  channelId
+  device
+  startedAt
+  lastActiveAt
+  positionMs
+  decision {
+    route
+    plan
+    reasons { code description }
+    source { ...StreamSummaryFields }
+    target { ...StreamSummaryFields }
+    encoder
+    audioEncoder
+    hardware
+    tonemap
   }
+  transcode { jobId status encoder hardware fps speed outTimeMs error }
+}
+
+query AdminActiveStreams @cache(policy: NetworkOnly) {
+  activeStreams { ...ActiveStreamFields }
+}
+
+subscription AdminActiveStreamsUpdates {
+  activeStreams { ...ActiveStreamFields }
 }
 
 query AdminLogs($minLevel: LogLevel, $target: String, $contains: String) @cache(policy: NetworkOnly) {

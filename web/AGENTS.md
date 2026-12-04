@@ -21,7 +21,7 @@ npm run build   # writes build/, which the next noflex-server build embeds
 - `src/lib/` — session, playback, and UI state, plus helpers: `ui.svelte.ts` (`toast`, `attempt`, `confirmAction`, `poll`), `graphql.ts` (store helpers), `format.ts` (display formatting).
 - `src/lib/graphql/*.gql` — shared fragments and documents used by loaders and `lib/`. Component-only documents sit inline in `graphql(...)`.
 - `$codecs` — `lib/ts/codecSupport.ts`, shared with `solidtv/`. See [`lib/AGENTS.md`](../lib/AGENTS.md).
-- `src/client.ts` — the Houdini client: auth headers, one refresh-and-retry, transport errors as GraphQL errors. `src/lib/live.ts` carries subscriptions over `graphql-ws`.
+- `src/client.ts` — the Houdini client: auth headers, one refresh-and-retry, transport errors as GraphQL errors. `src/lib/live.ts` carries subscriptions over `graphql-ws`, and `src/lib/liveQuery.svelte.ts` follows a query the server pushes.
 - `src/app.css` — design tokens (`--bg`, `--text-2`, `--accent`, `--r`, ...) and shared classes (`btn`, `field`, `chip`, ...).
 
 ## Conventions
@@ -32,6 +32,7 @@ npm run build   # writes build/, which the next noflex-server build embeds
 - GraphQL documents are validated against the server's committed SDL snapshot (`backend/crates/noflex-graphql/tests/snapshots/schema.graphql`). A backend schema change regenerates that snapshot first; then update documents here.
 - Home lists 24 `WorkFull`s, so each field there costs 24 times over. What only the title page draws goes on `WorkDetail` instead, as `attributions` does.
 - `Artwork` handles a title still indexing, and asks `lib/indexing.svelte.ts` to watch it. One `worksById` covers the screen, and the answer goes through the normalized cache, so nothing else has to refetch. A linked server's title isn't followed.
+- **Don't poll what the server pushes.** Admin status (`serverActivity`, `activeStreams`, `scannerStatus`, `searchIndexStatus`) goes through `LiveQuery`: its subscriptions while the socket is up, its query on a timer only while it's down, which is also how `error` says the server isn't answering.
 - Wrap user-triggered mutations in `attempt(...)` so failures surface as toasts and successes can confirm with one.
 - **Removals are declarative.** Select `id @Session_delete` on what the mutation returns, or `...Preferences_remove` for a type keyed on something else, and tag the query's field with `@list`; a connection needs `edges { node }` for that. Refetch only where a row leaving mid-action has side effects: `leaveWatchRoom` would otherwise re-trigger the page's auto-join.
 - A list returned by a mutation doesn't update a query: Houdini stores it under the mutation's own key. Only records it can key update, and `cache.get(...).delete()` repaints no list without `@list` (`Session` rows stayed on screen until a reload).

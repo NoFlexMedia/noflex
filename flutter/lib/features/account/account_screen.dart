@@ -411,18 +411,22 @@ class _Header extends SignalWidget {
         ),
       ],
     );
-    if (stacked) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [identity, const SizedBox(height: 12), leave],
-      );
-    }
-    return Row(
-      children: [
-        Expanded(child: identity),
-        const SizedBox(width: 8),
-        leave,
-      ],
+    Widget column() => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [identity, const SizedBox(height: 12), leave],
+    );
+    if (stacked) return column();
+    // Beside the buttons on a phone, the name had room for its first letter.
+    return LayoutBuilder(
+      builder: (context, constraints) => constraints.maxWidth <= 480
+          ? column()
+          : Row(
+              children: [
+                Expanded(child: identity),
+                const SizedBox(width: 8),
+                leave,
+              ],
+            ),
     );
   }
 }

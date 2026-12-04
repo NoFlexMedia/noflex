@@ -383,6 +383,7 @@ class _LibraryCard extends StatelessWidget {
       title: library.name,
       detail:
           '${titleCase(library.kind.name)} · ${plural(library.paths.length, 'folder')}',
+      trailingFits: true,
       trailing: NfIconButton(
         icon: PhosphorIconsBold.dotsThree,
         label: 'Manage ${library.name}',

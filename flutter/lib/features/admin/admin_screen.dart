@@ -162,12 +162,10 @@ class _SectionList extends SignalWidget {
         constraints: panes
             ? const BoxConstraints(minWidth: 170, maxWidth: 280)
             : const BoxConstraints(),
-        // Beside a section it takes what its labels need and leaves the rest.
-        // A ListView couldn't measure them.
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 12, 12, 24),
-          child: IntrinsicWidth(
-            child: Column(
+          child: _fitWhenBeside(
+            Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (info != null && !panes)
@@ -199,6 +197,12 @@ class _SectionList extends SignalWidget {
       ),
     );
   }
+
+  // Beside a section it takes what its labels need and leaves the rest; a
+  // ListView couldn't measure them. Alone on a phone it spans the screen, so
+  // rows reach the edge with their chevrons.
+  Widget _fitWhenBeside(Widget list) =>
+      panes ? IntrinsicWidth(child: list) : list;
 }
 
 class _SectionItem extends StatelessWidget {

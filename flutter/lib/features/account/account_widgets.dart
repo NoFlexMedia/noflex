@@ -16,6 +16,7 @@ class AccountPanel extends StatelessWidget {
     this.mark,
     this.detail,
     this.trailing,
+    this.trailingFits = false,
   });
 
   final IconData icon;
@@ -25,15 +26,30 @@ class AccountPanel extends StatelessWidget {
   final String title;
   final String? detail;
   final Widget? trailing;
+
+  /// [trailing] is small enough to stay beside the title on a phone: an icon
+  /// button or a figure. A labelled button or a pill goes under the title
+  /// there instead, as on the web, or it squeezes the title into a sliver.
+  final bool trailingFits;
   final Widget child;
 
   @override
   Widget build(BuildContext context) => NfPanel(
     padding: const EdgeInsets.all(18),
-    child: Column(
+    child: LayoutBuilder(builder: _build),
+  );
+
+  Widget _build(BuildContext context, BoxConstraints constraints) {
+    final narrow = constraints.maxWidth <= 480;
+    final below = !trailingFits && narrow;
+    return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
+          // A heading that wraps there keeps its glyph beside the title.
+          crossAxisAlignment: narrow && detail != null
+              ? CrossAxisAlignment.start
+              : CrossAxisAlignment.center,
           children: [
             if (mark case final mark?)
               Container(
@@ -58,17 +74,24 @@ class AccountPanel extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(detail!, style: NfType.caption),
                   ],
+                  if (below && trailing != null) ...[
+                    const SizedBox(height: 8),
+                    trailing!,
+                  ],
                 ],
               ),
             ),
-            ?trailing,
+            if (!below && trailing != null) ...[
+              const SizedBox(width: 8),
+              trailing!,
+            ],
           ],
         ),
         const SizedBox(height: 16),
         child,
       ],
-    ),
-  );
+    );
+  }
 }
 
 class AccountGlyph extends StatelessWidget {

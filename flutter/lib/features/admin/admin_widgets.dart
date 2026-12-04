@@ -130,18 +130,26 @@ class AdminColumns extends StatelessWidget {
     super.key,
     required this.children,
     this.minWidth = 420,
+    this.minCount = 1,
     this.gap = 14,
   });
 
   final List<Widget> children;
   final double minWidth;
+
+  /// Columns kept however narrow the pane gets: stat tiles go two abreast on a
+  /// phone, as the web's do, rather than one tall stack.
+  final int minCount;
   final double gap;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
       final width = constraints.maxWidth;
-      final count = math.max(1, ((width + gap) / (minWidth + gap)).floor());
+      final count = math.max(
+        minCount,
+        ((width + gap) / (minWidth + gap)).floor(),
+      );
       final cell = (width - gap * (count - 1)) / count;
       return Wrap(
         spacing: gap,
@@ -453,10 +461,15 @@ class StatTile extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    // Half a phone is too narrow for a figure and its unit on one line.
+    builder: (context, constraints) => _build(constraints.maxWidth < 200),
+  );
+
+  Widget _build(bool narrow) {
     final color = tone == StateTone.none ? NfColors.text : toneColors(tone).fg;
     return NfPanel(
-      padding: const EdgeInsets.all(14),
+      padding: EdgeInsets.all(narrow ? 12 : 14),
       onTap: onTap,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -489,13 +502,20 @@ class StatTile extends StatelessWidget {
                     features: NfType.tabular,
                   ),
                 ),
-                if (small != null)
+                if (small != null && !narrow)
                   TextSpan(text: '  $small', style: NfType.caption),
               ],
             ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
+          if (small != null && narrow)
+            Text(
+              small!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: NfType.caption,
+            ),
           if (sub != null) ...[
             const SizedBox(height: 2),
             Text(
@@ -513,12 +533,21 @@ class StatTile extends StatelessWidget {
 }
 
 class AdminCol {
-  const AdminCol(this.label, {this.numeric = false, this.flex = false});
+  const AdminCol(
+    this.label, {
+    this.numeric = false,
+    this.flex = false,
+    this.wide = false,
+  });
   final String label;
   final bool numeric;
 
   /// Takes the room the other columns leave: a path, a description.
   final bool flex;
+
+  /// Takes a line of its own as a card, as [flex] does, while keeping to its
+  /// own width as a column: a meter with its caption.
+  final bool wide;
 }
 
 const _cardCellWidth = 110.0;
@@ -623,7 +652,9 @@ class AdminTable extends StatelessWidget {
                     for (final (index, value) in row.indexed.skip(1))
                       if (columns[index].label.isNotEmpty)
                         SizedBox(
-                          width: columns[index].flex ? width : cell,
+                          width: columns[index].flex || columns[index].wide
+                              ? width
+                              : cell,
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [

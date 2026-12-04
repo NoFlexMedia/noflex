@@ -197,6 +197,7 @@ class _ActivitySectionState extends State<ActivitySection> {
           ),
           AdminColumns(
             minWidth: 165,
+            minCount: 2,
             children: [
               StatTile(
                 icon: PhosphorIconsFill.play,

@@ -167,6 +167,7 @@ class _OverviewSectionState extends State<OverviewSection> {
           else
             AdminColumns(
               minWidth: 165,
+              minCount: 2,
               children: [
                 StatTile(
                   icon: PhosphorIconsRegular.squaresFour,
@@ -243,6 +244,7 @@ class _OverviewSectionState extends State<OverviewSection> {
             ),
           AdminColumns(
             minWidth: 165,
+            minCount: 2,
             children: [
               StatTile(
                 icon: PhosphorIconsFill.play,

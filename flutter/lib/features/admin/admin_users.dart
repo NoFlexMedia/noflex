@@ -202,6 +202,67 @@ class UsersSection extends StatelessWidget {
     }
   }
 
+  Widget _userRow(
+    _User user,
+    List<_Library> libraries, {
+    required String? viewerId,
+    required int? signedIn,
+    required String grants,
+    required bool narrow,
+  }) {
+    final role = StatePill(
+      titleCase(user.role.name),
+      tone: user.role == GUserRole.ADMIN ? StateTone.accent : StateTone.none,
+    );
+    return Row(
+      children: [
+        UserAvatar(name: user.name, avatarUrl: user.avatarUrl, size: 36),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(user.name, style: nfText(14.5, weight: 600)),
+                  if (user.id == viewerId) const TagChip('You'),
+                  if (narrow) role,
+                ],
+              ),
+              Text(
+                [
+                  if (user.username != user.name) user.username,
+                  grants,
+                  'joined ${formatDate(user.createdAt)}',
+                  if (signedIn != null) '$signedIn signed in',
+                ].join(' · '),
+                style: NfType.caption,
+              ),
+            ],
+          ),
+        ),
+        if (!narrow) ...[const SizedBox(width: 8), role],
+        NfIconButton(
+          icon: PhosphorIconsBold.dotsThree,
+          label: 'Manage ${user.name}',
+          size: 34,
+          iconSize: 18,
+          onPressed: () => unawaited(
+            _menu(
+              user,
+              libraries,
+              signedIn: signedIn != null,
+              isYou: user.id == viewerId,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) => SignalBuilder(
     builder: (context) {
@@ -270,64 +331,17 @@ class UsersSection extends StatelessWidget {
                 for (final user in users)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: Row(
-                      children: [
-                        UserAvatar(
-                          name: user.name,
-                          avatarUrl: user.avatarUrl,
-                          size: 36,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Wrap(
-                                spacing: 8,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  Text(
-                                    user.name,
-                                    style: nfText(14.5, weight: 600),
-                                  ),
-                                  if (user.id == viewerId) const TagChip('You'),
-                                ],
-                              ),
-                              Text(
-                                [
-                                  if (user.username != user.name) user.username,
-                                  grants(user),
-                                  'joined ${formatDate(user.createdAt)}',
-                                  if (signedIn[user.id] != null)
-                                    '${signedIn[user.id]} signed in',
-                                ].join(' · '),
-                                style: NfType.caption,
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        StatePill(
-                          titleCase(user.role.name),
-                          tone: user.role == GUserRole.ADMIN
-                              ? StateTone.accent
-                              : StateTone.none,
-                        ),
-                        NfIconButton(
-                          icon: PhosphorIconsBold.dotsThree,
-                          label: 'Manage ${user.name}',
-                          size: 34,
-                          iconSize: 18,
-                          onPressed: () => unawaited(
-                            _menu(
-                              user,
-                              libraries,
-                              signedIn: signedIn[user.id] != null,
-                              isYou: user.id == viewerId,
-                            ),
-                          ),
-                        ),
-                      ],
+                    child: LayoutBuilder(
+                      builder: (context, constraints) => _userRow(
+                        user,
+                        libraries,
+                        viewerId: viewerId,
+                        signedIn: signedIn[user.id],
+                        grants: grants(user),
+                        // Beside the details on a phone, the role squeezed
+                        // them to a word a line.
+                        narrow: constraints.maxWidth < 400,
+                      ),
                     ),
                   ),
               ],
@@ -364,79 +378,94 @@ class _SessionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final active = _isActive(session);
     final when = active ? 'active now' : relative(session.lastSeenAt);
+    final address = (session.remoteAddr?.isEmpty ?? true)
+        ? 'local'
+        : session.remoteAddr!;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        children: [
-          Stack(
-            clipBehavior: Clip.none,
-            children: [
-              AccountGlyph(
-                icon: PhosphorIconsRegular.devices,
-                color: active ? NfColors.text : NfColors.text2,
-              ),
-              if (active)
-                Positioned(
-                  right: -2,
-                  bottom: -2,
-                  child: Container(
-                    width: 11,
-                    height: 11,
-                    decoration: BoxDecoration(
-                      color: NfColors.success,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: NfColors.bgRaised, width: 2),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  withOwner ? owner : _device(session),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: nfText(14, weight: 600),
-                ),
-                Tooltip(
-                  message: stamp(session.lastSeenAt),
-                  child: Text(
-                    [
-                      if (withOwner) _device(session),
-                      if (!withOwner && (session.client?.isNotEmpty ?? false))
-                        session.client!,
-                      when,
-                    ].join(' · '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: NfType.caption,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Text(
-            (session.remoteAddr?.isEmpty ?? true)
-                ? 'local'
-                : session.remoteAddr!,
-            style: NfType.mono.copyWith(fontSize: 11.5, color: NfColors.text3),
-          ),
-          NfIconButton(
-            icon: PhosphorIconsRegular.x,
-            label: 'Sign out $owner’s session on ${_device(session)}',
-            size: 34,
-            iconSize: 16,
-            onPressed: onRevoke,
-          ),
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) =>
+            _row(active, when, address, narrow: constraints.maxWidth < 400),
       ),
     );
   }
+
+  Widget _row(
+    bool active,
+    String when,
+    String address, {
+    required bool narrow,
+  }) => Row(
+    children: [
+      Stack(
+        clipBehavior: Clip.none,
+        children: [
+          AccountGlyph(
+            icon: PhosphorIconsRegular.devices,
+            color: active ? NfColors.text : NfColors.text2,
+          ),
+          if (active)
+            Positioned(
+              right: -2,
+              bottom: -2,
+              child: Container(
+                width: 11,
+                height: 11,
+                decoration: BoxDecoration(
+                  color: NfColors.success,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: NfColors.bgRaised, width: 2),
+                ),
+              ),
+            ),
+        ],
+      ),
+      const SizedBox(width: 12),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              withOwner ? owner : _device(session),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: nfText(14, weight: 600),
+            ),
+            Tooltip(
+              message: stamp(session.lastSeenAt),
+              child: Text(
+                [
+                  if (withOwner) _device(session),
+                  if (!withOwner && (session.client?.isNotEmpty ?? false))
+                    session.client!,
+                  when,
+                  // A column of its own squeezed the device to a word.
+                  if (narrow) address,
+                ].join(' · '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: NfType.caption,
+              ),
+            ),
+          ],
+        ),
+      ),
+      if (!narrow) ...[
+        const SizedBox(width: 8),
+        Text(
+          address,
+          style: NfType.mono.copyWith(fontSize: 11.5, color: NfColors.text3),
+        ),
+      ],
+      NfIconButton(
+        icon: PhosphorIconsRegular.x,
+        label: 'Sign out $owner’s session on ${_device(session)}',
+        size: 34,
+        iconSize: 16,
+        onPressed: onRevoke,
+      ),
+    ],
+  );
 }
 
 class _SessionsPanel extends StatelessWidget {
@@ -468,6 +497,7 @@ class _SessionsPanel extends StatelessWidget {
       detail: sessions.isEmpty
           ? 'Every signed-in device on this server'
           : '${sessions.length} signed in · $active active now · $people ${people == 1 ? 'person' : 'people'}',
+      trailingFits: true,
       trailing: NfIconButton(
         icon: PhosphorIconsRegular.arrowsClockwise,
         label: 'Refresh sessions',

@@ -91,6 +91,7 @@ class _ResourcesSectionState extends State<ResourcesSection> {
                 title: 'CPU',
                 detail:
                     '${status.cpu.brand.isEmpty ? 'Processor' : status.cpu.brand} · ${status.cpu.physicalCores ?? '?'} cores / ${status.cpu.logicalCores} threads',
+                trailingFits: true,
                 trailing: _Big(percent(status.cpu.usagePercent)),
                 child: AdminStack(
                   children: [
@@ -107,7 +108,7 @@ class _ResourcesSectionState extends State<ResourcesSection> {
                         Fact('Load 1 min', load.one.toStringAsFixed(2)),
                         Fact('5 min', load.five.toStringAsFixed(2)),
                         Fact('15 min', load.fifteen.toStringAsFixed(2)),
-                      ], minWidth: 80),
+                      ], minWidth: 64),
                     _Cores(cores: _coresOf(status)),
                     if (status.cpu.breakdown != null)
                       Wrap(
@@ -137,6 +138,7 @@ class _ResourcesSectionState extends State<ResourcesSection> {
                 detail: memory.cgroupLimitBytes != null
                     ? 'Container limit ${size(memory.cgroupLimitBytes)} (host ${size(memory.totalBytes)})'
                     : '${size(memory.totalBytes)} installed',
+                trailingFits: true,
                 trailing: _Big(percent(ratio(memory.usedBytes, limit))),
                 child: AdminStack(
                   children: [
@@ -183,6 +185,7 @@ class _ResourcesSectionState extends State<ResourcesSection> {
                 title: 'NoFlex process',
                 detail:
                     'pid ${process.pid} · up ${uptime(status.server.uptimeSeconds)} · started ${relative(status.server.startedAt)}',
+                trailingFits: true,
                 trailing: _Big(percent(process.cpuPercent)),
                 child: AdminStack(
                   children: [
@@ -213,6 +216,7 @@ class _ResourcesSectionState extends State<ResourcesSection> {
                 icon: PhosphorIconsRegular.broadcast,
                 title: 'Network',
                 detail: 'Non-loopback interfaces combined.',
+                trailingFits: true,
                 trailing: Text(
                   '↓ ${rate(status.networkTotal.rxBytesPerSec)}\n↑ ${rate(status.networkTotal.txBytesPerSec)}',
                   textAlign: TextAlign.right,
@@ -345,7 +349,7 @@ class _ResourcesSectionState extends State<ResourcesSection> {
                   columns: const [
                     AdminCol('Folder', flex: true),
                     AdminCol('Size', numeric: true),
-                    AdminCol('Drive'),
+                    AdminCol('Drive', wide: true),
                   ],
                   rows: [
                     for (final location in status.storage)
@@ -421,6 +425,7 @@ class _ResourcesSectionState extends State<ResourcesSection> {
       icon: PhosphorIconsRegular.hardDrive,
       title: 'Disk activity',
       detail: "Reads and writes on the drives holding NoFlex's folders, and how much of it is NoFlex.",
+      trailingFits: true,
       trailing: devices.isEmpty ? null : _Big(throughput(total)),
       child: devices.isEmpty && own == null
           ? Text(

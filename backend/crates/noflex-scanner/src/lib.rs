@@ -13,6 +13,7 @@ use std::{path::PathBuf, sync::Arc};
 use async_trait::async_trait;
 use noflex_core::{DomainEventBus, LibraryId};
 use noflex_storage::Storage;
+use tokio_util::sync::CancellationToken;
 
 mod artwork;
 pub mod ffprobe;
@@ -34,7 +35,13 @@ pub use watcher::Watcher;
 
 #[async_trait]
 pub trait Scanner: Send + Sync {
-    async fn scan_library(&self, library: LibraryId) -> anyhow::Result<ScanSummary>;
+    /// Scan `library`, ending early, with what it wrote kept, once `stop`
+    /// is cancelled.
+    async fn scan_library(
+        &self,
+        library: LibraryId,
+        stop: &CancellationToken,
+    ) -> anyhow::Result<ScanSummary>;
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -66,7 +73,18 @@ impl FilesystemScanner {
     }
 
     pub async fn scan_library(&self, library: LibraryId) -> anyhow::Result<ScanSummary> {
-        scan::run(self.storage.as_ref(), library, self.events.as_ref()).await
+        self.scan_library_until(library, &CancellationToken::new())
+            .await
+    }
+
+    /// [`scan_library`](Self::scan_library), ending early once `stop` is
+    /// cancelled: files it didn't reach are left as they were.
+    pub async fn scan_library_until(
+        &self,
+        library: LibraryId,
+        stop: &CancellationToken,
+    ) -> anyhow::Result<ScanSummary> {
+        scan::run(self.storage.as_ref(), library, self.events.as_ref(), stop).await
     }
 
     /// Start a `notify`-based watcher on every root of the library. The
@@ -85,7 +103,11 @@ impl FilesystemScanner {
 
 #[async_trait]
 impl Scanner for FilesystemScanner {
-    async fn scan_library(&self, library: LibraryId) -> anyhow::Result<ScanSummary> {
-        FilesystemScanner::scan_library(self, library).await
+    async fn scan_library(
+        &self,
+        library: LibraryId,
+        stop: &CancellationToken,
+    ) -> anyhow::Result<ScanSummary> {
+        self.scan_library_until(library, stop).await
     }
 }

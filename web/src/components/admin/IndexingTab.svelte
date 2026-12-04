@@ -8,9 +8,10 @@
   import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
   import MusicNotes from "phosphor-svelte/lib/MusicNotes";
   import Stack from "phosphor-svelte/lib/Stack";
+  import StopCircle from "phosphor-svelte/lib/StopCircle";
   import Television from "phosphor-svelte/lib/Television";
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
-  import { AdminIndexingStore, cache, graphql, TriggerLibraryScanStore } from "$houdini";
+  import { AdminIndexingStore, cache, CancelLibraryScanStore, graphql, TriggerLibraryScanStore } from "$houdini";
   import { timecode, titleCase } from "$lib/format.js";
   import { failure, refetch } from "$lib/graphql.js";
   import { attempt, poll } from "$lib/ui.svelte.js";
@@ -20,12 +21,14 @@
 
   const indexing = new AdminIndexingStore();
   const triggerScan = new TriggerLibraryScanStore();
+  const cancelScan = new CancelLibraryScanStore();
 
   let entries = $derived($indexing.data?.scannerStatus ?? []);
   let search = $derived($indexing.data?.searchIndexStatus);
   let busy = $derived(entries.some((entry) => entry.activeScan || entry.scan.state === "RUNNING"));
   let now = $state(Date.now());
   let starting = $state("");
+  let stopping = $state("");
   let expanded = $state({});
 
   $effect(() => {
@@ -110,6 +113,7 @@
   function scanState(entry) {
     if (entry.activeScan || entry.scan.state === "RUNNING") return { tone: "accent", label: "Scanning" };
     if (entry.scan.state === "FAILED") return { tone: "bad", label: "Last scan failed" };
+    if (entry.scan.state === "CANCELLED") return { tone: "warn", label: "Last scan cancelled" };
     if (lastAt(entry)) return { tone: "ok", label: "Indexed" };
     return { tone: "", label: "Never scanned" };
   }
@@ -124,6 +128,15 @@
     const result = await attempt(() => triggerScan.mutate({ id: entry.library.id }), `Scanning ${entry.library.name}`);
     starting = "";
     if (result) { now = Date.now(); refetch(indexing); cache.markStale(); }
+  }
+
+  // Only a scan started here or on schedule can be cancelled; a watcher's
+  // rescan shows as active but stops with the watcher.
+  async function cancel(entry) {
+    stopping = entry.library.id;
+    const result = await attempt(() => cancelScan.mutate({ id: entry.library.id }), `Cancelled scanning ${entry.library.name}`);
+    stopping = "";
+    if (result) { refetch(indexing); cache.markStale(); }
   }
 </script>
 
@@ -150,9 +163,15 @@
           <div class="title"><h2><a href="/libraries/{lib.id}">{lib.name}</a></h2><p>{titleCase(lib.kind)} · {lib.paths.length} {lib.paths.length === 1 ? "folder" : "folders"}</p></div>
           <span class="spacer"></span>
           <span class="state {st.tone}" aria-live="polite">{#if running}<span class="spinner sm"></span>{/if}{st.label}{#if running} <span class="tabular">{elapsed(entry)}</span>{/if}</span>
-          <button class="btn sm" onclick={() => scan(entry)} disabled={running || starting === lib.id}>
-            {#if starting === lib.id}<span class="spinner sm"></span>{:else}<ArrowsClockwise size={14} />{/if}Scan now
-          </button>
+          {#if entry.scan.state === "RUNNING"}
+            <button class="btn sm" onclick={() => cancel(entry)} disabled={stopping === lib.id}>
+              {#if stopping === lib.id}<span class="spinner sm"></span>{:else}<StopCircle size={14} />{/if}Cancel scan
+            </button>
+          {:else}
+            <button class="btn sm" onclick={() => scan(entry)} disabled={running || starting === lib.id}>
+              {#if starting === lib.id}<span class="spinner sm"></span>{:else}<ArrowsClockwise size={14} />{/if}Scan now
+            </button>
+          {/if}
         </header>
 
         <dl class="kv">

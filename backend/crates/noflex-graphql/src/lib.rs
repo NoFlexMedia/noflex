@@ -1073,6 +1073,11 @@ impl CoreMutation {
             .await
             .map_err(|e| async_graphql::Error::new(e.to_string()))?
             .ok_or_else(|| async_graphql::Error::new("library not found"))?;
+        // A scan left running would carry on through every remaining file,
+        // each failing to reference the deleted row.
+        if let Ok(scans) = ctx.data::<Arc<ScanRegistry>>() {
+            scans.forget(lib_id).await;
+        }
         storage
             .delete_library(lib_id)
             .await
@@ -1227,6 +1232,22 @@ impl CoreMutation {
             .ok_or_else(|| async_graphql::Error::new("library not found"))?;
         let status = registry.trigger(lib.id).await;
         Ok(scan_status_to_wire(status))
+    }
+
+    /// Stop the library's running scan. It finishes the file in hand and
+    /// keeps what it wrote; files it didn't reach wait for the next scan.
+    /// Returns once it has stopped, as `CANCELLED`, or the last scan's
+    /// status when none was running. Admin only.
+    async fn cancel_library_scan(
+        &self,
+        ctx: &Context<'_>,
+        id: LibraryId,
+    ) -> async_graphql::Result<LibraryScanStatus> {
+        access::require_admin(ctx)?;
+        let registry = ctx
+            .data::<Arc<ScanRegistry>>()
+            .map_err(|_| async_graphql::Error::new("scan registry not configured"))?;
+        Ok(scan_status_to_wire(registry.cancel(id).await))
     }
 
     /// Enqueue a new export job. The worker
@@ -1658,6 +1679,17 @@ fn scan_status_to_wire(s: noflex_scanner::ScanStatus) -> LibraryScanStatus {
             summary: sum,
         } => LibraryScanStatus {
             state: noflex_storage::domain::ScanState::Completed,
+            started_at: Some(format_rfc3339(started_at)),
+            finished_at: Some(format_rfc3339(finished_at)),
+            summary: Some(summary(sum)),
+            error: None,
+        },
+        noflex_scanner::ScanStatus::Cancelled {
+            started_at,
+            finished_at,
+            summary: sum,
+        } => LibraryScanStatus {
+            state: noflex_storage::domain::ScanState::Cancelled,
             started_at: Some(format_rfc3339(started_at)),
             finished_at: Some(format_rfc3339(finished_at)),
             summary: Some(summary(sum)),

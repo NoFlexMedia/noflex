@@ -2257,6 +2257,8 @@ pub enum ScanState {
     Idle,
     Running,
     Completed,
+    /// Stopped by an administrator; what it reached is kept.
+    Cancelled,
     Failed,
 }
 

@@ -13,11 +13,12 @@
   import PencilSimple from "phosphor-svelte/lib/PencilSimple";
   import Plus from "phosphor-svelte/lib/Plus";
   import Stack from "phosphor-svelte/lib/Stack";
+  import StopCircle from "phosphor-svelte/lib/StopCircle";
   import Television from "phosphor-svelte/lib/Television";
   import Trash from "phosphor-svelte/lib/Trash";
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
   import { untrack } from "svelte";
-  import { cache, graphql, UpdateLibraryConfigStore } from "$houdini";
+  import { cache, CancelLibraryScanStore, graphql, UpdateLibraryConfigStore } from "$houdini";
   import { timecode, titleCase } from "$lib/format.js";
   import { request } from "$lib/graphql.js";
   import { ask, attempt, poll, toast } from "$lib/ui.svelte.js";
@@ -41,6 +42,7 @@
     mutation DeleteLibrary($id: ID!) { deleteLibrary(id: $id) { id @Library_delete } }
   `);
   const updateConfig = new UpdateLibraryConfigStore();
+  const cancelScan = new CancelLibraryScanStore();
 
   const KIND_ICON = { MOVIES: FilmStrip, SHOWS: Television, MUSIC: MusicNotes, AUDIOBOOKS: BookOpen, PHOTOS: ImageIcon, MIXED: Stack };
   const SCHEDULE = { DISABLED: "Manual only", HOURLY: "Hourly", DAILY: "Daily", WEEKLY: "Weekly" };
@@ -50,6 +52,7 @@
   let credits = $derived(new Map(($admin.data?.providerAttributions ?? []).map((credit) => [credit.provider, credit])));
   let scans = $state({});
   let starting = $state("");
+  let stopping = $state("");
   let editing = $state({ open: false, library: null });
   let now = $state(Date.now());
 
@@ -67,6 +70,7 @@
     cache.markStale();
     if (scan.state === "FAILED") { toast(`Scan of ${library.name} failed: ${scan.error ?? "unknown error"}`, "error"); return; }
     const added = scan.summary?.added ?? 0;
+    if (scan.state === "CANCELLED") { toast(`Scan of ${library.name} cancelled${added ? ` — ${added} new ${added === 1 ? "item" : "items"} kept` : ""}`); return; }
     toast(`${library.name} is up to date${added ? ` — ${added} new ${added === 1 ? "item" : "items"}` : ""}`, "success");
   }
 
@@ -93,6 +97,17 @@
     scans[library.id] = result.triggerLibraryScan;
     now = Date.now();
     if (result.triggerLibraryScan.state !== "RUNNING") finished(library, result.triggerLibraryScan);
+  }
+
+  // Waits for the scan to finish the file in hand; a poll can see it end first.
+  async function cancel(library) {
+    stopping = library.id;
+    const result = (await attempt(() => cancelScan.mutate({ id: library.id })))?.data;
+    stopping = "";
+    if (!result) return;
+    const wasRunning = scans[library.id]?.state === "RUNNING";
+    scans[library.id] = result.cancelLibraryScan;
+    if (wasRunning && result.cancelLibraryScan.state !== "RUNNING") finished(library, result.cancelLibraryScan);
   }
 
   async function toggleWatch(library, input) {
@@ -149,13 +164,19 @@
               <Tip text={scanState.error ?? "Unknown error"}>{#snippet children(props)}<button {...props} class="chip danger" onclick={() => status(library)}><WarningCircle size={13} />Scan failed</button>{/snippet}</Tip>
             {:else if scanState?.state === "COMPLETED"}
               <Tip text={summary(scanState.summary)}>{#snippet children(props)}<button {...props} class="chip" onclick={() => status(library)}><span class="dot on"></span>Scanned {ago(scanState.finishedAt)}</button>{/snippet}</Tip>
+            {:else if scanState?.state === "CANCELLED"}
+              <Tip text={summary(scanState.summary)}>{#snippet children(props)}<button {...props} class="chip" onclick={() => status(library)}><StopCircle size={13} />Scan cancelled {ago(scanState.finishedAt)}</button>{/snippet}</Tip>
             {/if}
           </span>
           <Menu width={220}>
             {#snippet trigger(props)}<button {...props} class="icon-btn sm" aria-label="Manage {library.name}"><DotsThree size={18} weight="bold" /></button>{/snippet}
             <MenuItem icon={PencilSimple} onSelect={() => (editing = { open: true, library })}>Edit library…</MenuItem>
             <MenuItem icon={ArrowRight} href="/libraries/{library.id}">Browse</MenuItem>
-            <MenuItem icon={ArrowsClockwise} disabled={isRunning} onSelect={() => scan(library)}>Scan now</MenuItem>
+            {#if isRunning}
+              <MenuItem icon={StopCircle} disabled={stopping === library.id} onSelect={() => cancel(library)}>Cancel scan</MenuItem>
+            {:else}
+              <MenuItem icon={ArrowsClockwise} onSelect={() => scan(library)}>Scan now</MenuItem>
+            {/if}
             <div class="nf-menu-sep"></div>
             <MenuItem icon={Trash} danger onSelect={() => remove(library)}>Delete library</MenuItem>
           </Menu>
@@ -177,7 +198,7 @@
           {#if library.config.excludedFolders.length}<div><dt>Excluded</dt><dd class="mono small">{library.config.excludedFolders.join(", ")}</dd></div>{/if}
         </dl>
 
-        {#if scanState?.state === "COMPLETED" && scanState.summary}
+        {#if (scanState?.state === "COMPLETED" || scanState?.state === "CANCELLED") && scanState.summary}
           <p class="summary tabular"><CheckCircle size={14} />{summary(scanState.summary)}</p>
         {/if}
 
@@ -185,9 +206,15 @@
           <label class="watch"><input type="checkbox" class="switch" checked={library.config.watchEnabled} onchange={(event) => toggleWatch(library, event.currentTarget)} />Watch for changes</label>
           <span class="spacer"></span>
           <button class="btn sm" onclick={() => (editing = { open: true, library })}>Edit</button>
-          <button class="btn sm primary" onclick={() => scan(library)} disabled={isRunning || starting === library.id}>
-            {#if isRunning || starting === library.id}<span class="spinner sm"></span>{:else}<ArrowsClockwise size={15} />{/if}{isRunning ? "Scanning…" : "Scan now"}
-          </button>
+          {#if isRunning}
+            <button class="btn sm" onclick={() => cancel(library)} disabled={stopping === library.id}>
+              {#if stopping === library.id}<span class="spinner sm"></span>Cancelling…{:else}<StopCircle size={15} />Cancel scan{/if}
+            </button>
+          {:else}
+            <button class="btn sm primary" onclick={() => scan(library)} disabled={starting === library.id}>
+              {#if starting === library.id}<span class="spinner sm"></span>{:else}<ArrowsClockwise size={15} />{/if}Scan now
+            </button>
+          {/if}
         </footer>
       </article>
     {/each}

@@ -797,3 +797,29 @@ async fn quality_versions_share_one_edition() {
         ("Blade Runner 2049", Some(2017))
     );
 }
+
+// ---- Stopping a scan ----------------------------------------------------
+
+#[tokio::test]
+async fn a_stopped_scan_leaves_files_it_did_not_reach() {
+    let h = common::build(LibraryKind::Movies).await;
+    common::touch(&h.lib_root, "Heat (1995)/Heat (1995).mkv", b"heat");
+    common::touch(&h.lib_root, "Ronin (1998)/Ronin (1998).mkv", b"ronin");
+    let scanner = FilesystemScanner::new(h.storage.clone());
+    scanner.scan_library(h.library_id).await.expect("scan");
+
+    // Stopped before its first file: nothing it skipped counts as missing.
+    let stop = tokio_util::sync::CancellationToken::new();
+    stop.cancel();
+    let summary = scanner
+        .scan_library_until(h.library_id, &stop)
+        .await
+        .expect("stopped scan");
+    assert_eq!(summary, ScanSummary::default());
+    let files = h
+        .storage
+        .list_media_files_for_library(h.library_id)
+        .await
+        .expect("files");
+    assert_eq!(files.len(), 2);
+}

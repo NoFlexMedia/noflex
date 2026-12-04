@@ -34,3 +34,7 @@ mutation UpdateLibrary($id: ID!, $name: String, $kind: LibraryKind, $paths: [Str
 mutation UpdateLibraryConfig($id: ID!, $languages: [String!], $providers: [String!], $excluded: [String!], $watch: Boolean, $schedule: ScanSchedule, $artwork: ArtworkPreference, $category: LibraryCategory) {
   updateLibraryConfig(id: $id, preferredLanguages: $languages, preferredProviders: $providers, excludedFolders: $excluded, watchEnabled: $watch, scanSchedule: $schedule, artworkPreference: $artwork, contentCategory: $category) { ...LibraryFields }
 }
+
+mutation CancelLibraryScan($id: ID!) {
+  cancelLibraryScan(id: $id) { ...ScanStatusFields }
+}

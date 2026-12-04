@@ -9,6 +9,7 @@ import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
+import '../../graphql/queries/__generated__/cancel_library_scan.req.gql.dart';
 import '../../graphql/queries/__generated__/create_library.req.gql.dart';
 import '../../graphql/queries/__generated__/delete_library.req.gql.dart';
 import '../../graphql/queries/__generated__/library_scan_status.req.gql.dart';
@@ -61,6 +62,7 @@ class LibrariesSection extends StatefulWidget {
 class _LibrariesSectionState extends State<LibrariesSection> {
   final _scans = signal<Map<String, GScanStatusFields>>(const {});
   final _starting = signal<String?>(null);
+  final _stopping = signal<String?>(null);
   final _now = signal(DateTime.now());
   late final void Function() _stopKnown;
   Timer? _poll;
@@ -148,6 +150,12 @@ class _LibrariesSectionState extends State<LibrariesSection> {
       return;
     }
     final added = scan.summary?.added ?? 0;
+    if (scan.state == GScanState.CANCELLED) {
+      toasts.show(
+        'Scan of ${library.name} cancelled${added > 0 ? ' — ${plural(added, 'new item')} kept' : ''}',
+      );
+      return;
+    }
     toasts.show(
       '${library.name} is up to date${added > 0 ? ' — ${plural(added, 'new item')}' : ''}',
       kind: ToastKind.success,
@@ -169,6 +177,21 @@ class _LibrariesSectionState extends State<LibrariesSection> {
     _scans.value = {..._scans.value, library.id: scan};
     if (scan.state != GScanState.RUNNING) _finished(library, scan);
     _schedule();
+  }
+
+  /// Waits for the scan to finish the file in hand; a poll can see it end
+  /// first, and `_record` toasts only once.
+  Future<void> _cancel(AdminLibrary library) async {
+    _stopping.value = library.id;
+    final data = await getIt<ToastService>().attempt(
+      () => getIt<GraphqlService>().run(
+        GCancelLibraryScanReq((b) => b.vars.id = library.id),
+      ),
+    );
+    if (!mounted) return;
+    _stopping.value = null;
+    if (data == null) return;
+    _record(library, data.cancelLibraryScan);
   }
 
   Future<void> _setWatching(AdminLibrary library, bool watching) async {
@@ -255,7 +278,13 @@ class _LibrariesSectionState extends State<LibrariesSection> {
           'Browse',
           leading: Icon(PhosphorIconsRegular.arrowRight, size: 18),
         ),
-        if (!running)
+        if (running)
+          const NfOption(
+            'cancel',
+            'Cancel scan',
+            leading: Icon(PhosphorIconsRegular.stopCircle, size: 18),
+          )
+        else
           const NfOption(
             'scan',
             'Scan now',
@@ -283,6 +312,8 @@ class _LibrariesSectionState extends State<LibrariesSection> {
         );
       case 'scan':
         await _scan(library);
+      case 'cancel':
+        await _cancel(library);
       case 'delete':
         await _remove(library);
     }
@@ -325,8 +356,10 @@ class _LibrariesSectionState extends State<LibrariesSection> {
                   library: library,
                   scan: _scans.value[library.id],
                   starting: _starting.value == library.id,
+                  stopping: _stopping.value == library.id,
                   now: _now.value,
                   onScan: () => unawaited(_scan(library)),
+                  onCancel: () => unawaited(_cancel(library)),
                   onEdit: () => unawaited(_openForm(library: library)),
                   onMenu: (running) => unawaited(_menu(library, running)),
                   onWatching: (value) =>
@@ -345,8 +378,10 @@ class _LibraryCard extends StatelessWidget {
     required this.library,
     required this.scan,
     required this.starting,
+    required this.stopping,
     required this.now,
     required this.onScan,
+    required this.onCancel,
     required this.onEdit,
     required this.onMenu,
     required this.onWatching,
@@ -355,8 +390,10 @@ class _LibraryCard extends StatelessWidget {
   final AdminLibrary library;
   final GScanStatusFields? scan;
   final bool starting;
+  final bool stopping;
   final DateTime now;
   final VoidCallback onScan;
+  final VoidCallback onCancel;
   final VoidCallback onEdit;
   final ValueChanged<bool> onMenu;
   final ValueChanged<bool> onWatching;
@@ -390,17 +427,25 @@ class _LibraryCard extends StatelessWidget {
             )
           else if (state == GScanState.FAILED)
             Notice('Scan failed: ${scan?.error ?? 'Unknown error'}')
-          else if (state == GScanState.COMPLETED)
+          else if (state == GScanState.COMPLETED ||
+              state == GScanState.CANCELLED)
             Wrap(
               spacing: 8,
               runSpacing: 6,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                StatePill(
-                  'Scanned ${relative(finished)}',
-                  tone: StateTone.ok,
-                  icon: PhosphorIconsRegular.checkCircle,
-                ),
+                if (state == GScanState.CANCELLED)
+                  StatePill(
+                    'Scan cancelled ${relative(finished)}',
+                    tone: StateTone.warn,
+                    icon: PhosphorIconsRegular.stopCircle,
+                  )
+                else
+                  StatePill(
+                    'Scanned ${relative(finished)}',
+                    tone: StateTone.ok,
+                    icon: PhosphorIconsRegular.checkCircle,
+                  ),
                 if (scan?.summary != null)
                   Text(scanSummaryText(scan!.summary), style: NfType.caption),
               ],
@@ -456,14 +501,23 @@ class _LibraryCard extends StatelessWidget {
                 size: NfButtonSize.small,
                 onPressed: onEdit,
               ),
-              NfButton(
-                label: running ? 'Scanning…' : 'Scan now',
-                style: NfButtonStyle.primary,
-                size: NfButtonSize.small,
-                busy: running || starting,
-                icon: const Icon(PhosphorIconsRegular.arrowsClockwise),
-                onPressed: running || starting ? null : onScan,
-              ),
+              if (running)
+                NfButton(
+                  label: stopping ? 'Cancelling…' : 'Cancel scan',
+                  size: NfButtonSize.small,
+                  busy: stopping,
+                  icon: const Icon(PhosphorIconsRegular.stopCircle),
+                  onPressed: stopping ? null : onCancel,
+                )
+              else
+                NfButton(
+                  label: 'Scan now',
+                  style: NfButtonStyle.primary,
+                  size: NfButtonSize.small,
+                  busy: starting,
+                  icon: const Icon(PhosphorIconsRegular.arrowsClockwise),
+                  onPressed: starting ? null : onScan,
+                ),
             ],
           ),
         ],

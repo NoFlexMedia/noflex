@@ -31,6 +31,7 @@ use noflex_storage::{
 use noflex_transcoder::probe::ProbeReport;
 use time::OffsetDateTime;
 use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     ScanSummary,
@@ -128,20 +129,28 @@ impl<'a> ScanRun<'a> {
         })
     }
 
-    pub(crate) async fn run(mut self) -> anyhow::Result<ScanSummary> {
+    /// Scan the library. Once `stop` is cancelled the scan finishes the
+    /// file in hand and ends early, keeping what it wrote: everything it
+    /// didn't reach is left as it was rather than counted missing.
+    pub(crate) async fn run(mut self, stop: &CancellationToken) -> anyhow::Result<ScanSummary> {
         if let Some(bus) = &self.events {
             bus.emit(DomainEvent::ScanStarted {
                 library: self.library.id,
                 library_name: self.library.name.clone(),
             });
         }
-        for root in self.library_roots.clone() {
+        let mut stopped = false;
+        'roots: for root in self.library_roots.clone() {
             let kind = self.library.kind;
             let excluded_folders = self.excluded_folders.clone();
             let files =
                 tokio::task::spawn_blocking(move || walk_media(&root, kind, &excluded_folders))
                     .await?;
             for vf in files {
+                if stop.is_cancelled() {
+                    stopped = true;
+                    break 'roots;
+                }
                 let classified = self.classify(&vf.path);
                 if let Ok(c) = &classified {
                     self.claim_artwork(&vf.path, c);
@@ -153,8 +162,14 @@ impl<'a> ScanRun<'a> {
             }
         }
 
-        // Anything still in `existing` was not seen on disk.
-        let removed: Vec<MediaFile> = self.existing.values().cloned().collect();
+        // Anything still in `existing` was not seen on disk, unless the scan
+        // stopped before looking.
+        let removed: Vec<MediaFile> = if stopped {
+            tracing::info!(library = %self.library.id, "scan: stopped early");
+            Vec::new()
+        } else {
+            self.existing.values().cloned().collect()
+        };
         for mf in removed {
             match self.storage.remove_media_file_and_prune(mf.id).await {
                 Ok(pruned) => {
@@ -168,7 +183,7 @@ impl<'a> ScanRun<'a> {
             }
         }
 
-        if self.replan && !self.replan_failed {
+        if self.replan && !self.replan_failed && !stopped {
             match self
                 .storage
                 .set_library_scan_version(self.library.id, SCAN_VERSION)
@@ -1150,6 +1165,7 @@ pub(crate) async fn run(
     storage: &dyn Storage,
     library: LibraryId,
     events: Option<&DomainEventBus>,
+    stop: &CancellationToken,
 ) -> anyhow::Result<ScanSummary> {
     let lock = {
         let mut locks = SCAN_LOCKS.lock().await;
@@ -1158,9 +1174,14 @@ pub(crate) async fn run(
             .or_insert_with(|| Arc::new(Mutex::new(())))
             .clone()
     };
-    let _scan_guard = lock.lock_owned().await;
+    // Stopped while queued behind another scan of the library, it never
+    // starts.
+    let _scan_guard = tokio::select! {
+        guard = lock.lock_owned() => guard,
+        () = stop.cancelled() => return Ok(ScanSummary::default()),
+    };
     let run = ScanRun::new(storage, library, events).await?;
-    run.run().await
+    run.run(stop).await
 }
 
 #[cfg(test)]

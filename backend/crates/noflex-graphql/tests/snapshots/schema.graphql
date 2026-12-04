@@ -1704,6 +1704,13 @@ type Mutation {
 	clearPluginOverride(pluginId: String!, hook: HookKind!, workKind: WorkKindFilter!): [PluginOverrideEntry!]!
 	triggerLibraryScan(id: ID!): LibraryScanStatus!
 	"""
+	Stop the library's running scan. It finishes the file in hand and
+	keeps what it wrote; files it didn't reach wait for the next scan.
+	Returns once it has stopped, as `CANCELLED`, or the last scan's
+	status when none was running. Admin only.
+	"""
+	cancelLibraryScan(id: ID!): LibraryScanStatus!
+	"""
 	Enqueue a new export job. The worker
 	(`DownloadWorker` in `noflex-server`) picks it up on its
 	next poll, runs ffmpeg, and stamps the row through
@@ -3794,6 +3801,10 @@ enum ScanState {
 	IDLE
 	RUNNING
 	COMPLETED
+	"""
+	Stopped by an administrator; what it reached is kept.
+	"""
+	CANCELLED
 	FAILED
 }
 

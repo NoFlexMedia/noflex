@@ -12,6 +12,7 @@ import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/admin_indexing.data.gql.dart';
 import '../../graphql/queries/__generated__/admin_indexing.req.gql.dart';
 import '../../graphql/queries/__generated__/admin_indexing.var.gql.dart';
+import '../../graphql/queries/__generated__/cancel_library_scan.req.gql.dart';
 import '../../graphql/queries/__generated__/clear_embedding_endpoint.req.gql.dart';
 import '../../graphql/queries/__generated__/embedding_endpoint_settings.data.gql.dart';
 import '../../graphql/queries/__generated__/embedding_endpoint_settings.req.gql.dart';
@@ -63,6 +64,7 @@ class _IndexingSectionState extends State<IndexingSection> {
   bool? _pollingBusy;
   final _now = signal(DateTime.now());
   final _starting = signal<String?>(null);
+  final _stopping = signal<String?>(null);
   final _expanded = signal<Set<String>>(const {});
   final _editing = signal(false);
   final _saving = signal(false);
@@ -187,6 +189,24 @@ class _IndexingSectionState extends State<IndexingSection> {
     }
   }
 
+  /// Only a scan started by hand or on schedule can be cancelled; a
+  /// watcher's rescan shows as active but stops with the watcher.
+  Future<void> _cancel(_Entry entry) async {
+    _stopping.value = entry.library.id;
+    final done = await getIt<ToastService>().attempt(
+      () => getIt<GraphqlService>().run(
+        GCancelLibraryScanReq((b) => b.vars.id = entry.library.id),
+      ),
+      success: 'Cancelled scanning ${entry.library.name}',
+    );
+    if (!mounted) return;
+    _stopping.value = null;
+    if (done != null) {
+      _indexing.refetch();
+      widget.controller.libraryContentChanged();
+    }
+  }
+
   @override
   Widget build(BuildContext context) => SignalBuilder(
     builder: (context) {
@@ -237,6 +257,8 @@ class _IndexingSectionState extends State<IndexingSection> {
           )
         : entry.scan.state == GScanState.FAILED
         ? ('Last scan failed', StateTone.bad)
+        : entry.scan.state == GScanState.CANCELLED
+        ? ('Last scan cancelled', StateTone.warn)
         : last != null
         ? ('Indexed', StateTone.ok)
         : ('Never scanned', StateTone.none);
@@ -284,13 +306,24 @@ class _IndexingSectionState extends State<IndexingSection> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               StatePill(scanLabel, tone: scanTone, busy: running),
-              NfButton(
-                label: 'Scan now',
-                size: NfButtonSize.small,
-                busy: _starting.value == library.id,
-                icon: const Icon(PhosphorIconsRegular.arrowsClockwise),
-                onPressed: running ? null : () => unawaited(_scan(entry)),
-              ),
+              if (entry.scan.state == GScanState.RUNNING)
+                NfButton(
+                  label: 'Cancel scan',
+                  size: NfButtonSize.small,
+                  busy: _stopping.value == library.id,
+                  icon: const Icon(PhosphorIconsRegular.stopCircle),
+                  onPressed: _stopping.value == library.id
+                      ? null
+                      : () => unawaited(_cancel(entry)),
+                )
+              else
+                NfButton(
+                  label: 'Scan now',
+                  size: NfButtonSize.small,
+                  busy: _starting.value == library.id,
+                  icon: const Icon(PhosphorIconsRegular.arrowsClockwise),
+                  onPressed: running ? null : () => unawaited(_scan(entry)),
+                ),
             ],
           ),
           Facts([

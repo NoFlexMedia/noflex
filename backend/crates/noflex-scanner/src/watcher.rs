@@ -19,6 +19,7 @@ use tokio::{
     task::JoinHandle,
     time::Instant,
 };
+use tokio_util::sync::CancellationToken;
 
 use crate::scan;
 
@@ -109,8 +110,26 @@ pub fn start(
                 }
                 _ = async { if let Some(s) = next_tick { s.await } }, if pending_until.is_some() => {
                     pending_until = None;
-                    if let Err(err) = scan::run(storage.as_ref(), library, events.as_ref()).await {
+                    // Stopping, for a deleted or changed library, mustn't wait
+                    // out a rescan, nor the whole scan it can queue behind:
+                    // it ends the rescan at the next file.
+                    let stop = CancellationToken::new();
+                    let rescan = scan::run(storage.as_ref(), library, events.as_ref(), &stop);
+                    tokio::pin!(rescan);
+                    let (result, stopping) = tokio::select! {
+                        biased;
+                        _ = &mut shutdown_rx => {
+                            tracing::debug!("watcher: shutdown signal mid-rescan");
+                            stop.cancel();
+                            ((&mut rescan).await, true)
+                        }
+                        result = &mut rescan => (result, false),
+                    };
+                    if let Err(err) = result {
                         tracing::warn!(%err, "watcher rescan failed");
+                    }
+                    if stopping {
+                        break;
                     }
                 }
             }

@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directories:
+      - /backend
+      - /backend/plugins/*
+      - /backend/crates/noflex-plugin-host/tests/fixtures
+    schedule:
+      interval: daily
+    open-pull-requests-limit: 15
+    groups:
+      shared-crates:
+        patterns: ['*']
+        group-by: dependency-name
+
+  - package-ecosystem: npm
+    directories:
+      - /web
+      - /site
+      - /solidtv
+      - /solidtv/hosts/nativescript
+    schedule:
+      interval: daily
+    open-pull-requests-limit: 15
+
+  - package-ecosystem: pub
+    directory: /flutter
+    schedule:
+      interval: daily
+    open-pull-requests-limit: 15
+
+  - package-ecosystem: gradle
+    directories:
+      - /flutter/android
+      - /solidtv/hosts/android
+    schedule:
+      interval: daily
+    open-pull-requests-limit: 10
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: daily
+    open-pull-requests-limit: 10
+
+  - package-ecosystem: nix
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: docker
+    directories:
+      - /packaging/container
+      - /packaging/ffmpeg/pipeline/images/base
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5

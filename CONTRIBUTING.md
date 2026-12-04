@@ -13,6 +13,7 @@ Thanks for your interest in NoFlex! This page covers how changes land. For build
   just check nix
   ```
 
+- When `web/package-lock.json` or `site/package-lock.json` changes, refresh the corresponding `npmDepsHash` in [`flake.nix`](flake.nix). From the repo root, run `nix run --inputs-from . nixpkgs#prefetch-npm-deps -- web/package-lock.json` (use `site/package-lock.json` for the site).
 - Schema changes include the regenerated GraphQL snapshot; see [`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md#check-your-work).
 - Architecture changes — anything that bends an invariant in [`backend/AGENTS.md`](backend/AGENTS.md) — need a discussion in the pull request description first.
 

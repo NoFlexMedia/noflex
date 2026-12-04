@@ -71,6 +71,18 @@ button.tile:hover, a.tile:hover { border-color: var(--line-strong); background: 
 .search-input { min-height: 36px !important; padding: 7px 12px !important; border-radius: 999px !important; width: min(100%, 260px) !important; font-size: 0.86rem !important; }
 
 @media (max-width: 560px) {
+  /* `.dtable.cards`: each row stacks as a card instead of scrolling
+     sideways. Cells take `span-2`/`span-all` for width, `end` to sit
+     right, and `data-label` to name a figure the hidden header named. */
+  .dtable.cards, .dtable.cards tbody { display: block; }
+  .dtable.cards thead { display: none; }
+  .dtable.cards tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-flow: row dense; gap: 8px 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+  .dtable.cards tbody tr:first-child { border-top: 0; }
+  .dtable.cards td { display: block; padding: 0; border: 0; min-width: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+  .dtable.cards td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 2px; font-size: 0.64rem; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-3); }
+  .dtable.cards .span-2 { grid-column: span 2; }
+  .dtable.cards .span-all { grid-column: 1 / -1; }
+  .dtable.cards .end { justify-self: end; text-align: right; }
   .panel.dense { padding: 14px; }
   .kv { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }
   .kv.wide { grid-template-columns: minmax(0, 1fr); }

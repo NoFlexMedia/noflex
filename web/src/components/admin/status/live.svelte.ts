@@ -43,8 +43,15 @@ class LiveStatus {
       memoryUsedBytes: status.memory.usedBytes,
       processCpuPercent: status.process.cpuPercent,
       processRssBytes: status.process.rssBytes,
+      serverCpuPercentOfHost: status.process.cpuPercentOfHost + (status.process.childrenCpuPercent ?? 0) / Math.max(1, status.cpu.logicalCores),
       rxBytesPerSec: status.networkTotal.rxBytesPerSec,
       txBytesPerSec: status.networkTotal.txBytesPerSec,
+      serverRxBytesPerSec: status.serverTraffic.clients.rxBytesPerSec + status.serverTraffic.plugins.rxBytesPerSec,
+      serverTxBytesPerSec: status.serverTraffic.clients.txBytesPerSec + status.serverTraffic.plugins.txBytesPerSec,
+      diskReadBytesPerSec: status.diskActivity.devices.reduce((sum, d) => sum + d.readBytesPerSec, 0),
+      diskWriteBytesPerSec: status.diskActivity.devices.reduce((sum, d) => sum + d.writeBytesPerSec, 0),
+      serverDiskReadBytesPerSec: status.diskActivity.server?.readBytesPerSec ?? 0,
+      serverDiskWriteBytesPerSec: status.diskActivity.server?.writeBytesPerSec ?? 0,
       loadOne: status.cpu.loadAverage?.one ?? null,
     };
     this.history = [...this.history.slice(-(HISTORY - 1)), sample];

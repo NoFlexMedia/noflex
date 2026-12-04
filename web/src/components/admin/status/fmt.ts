@@ -13,6 +13,11 @@ export function size(value?: number | null, digits = 1): string {
   return `${(value / 1024 ** power).toFixed(power >= 3 ? digits : 0)} ${UNITS[power]}`;
 }
 
+/** Bytes per second as storage rates them: "48.2 MB/s". */
+export function throughput(bytesPerSec?: number | null): string {
+  return bytesPerSec == null ? "—" : `${size(bytesPerSec)}/s`;
+}
+
 /** Bytes per second as bits per second, the way links are rated: "12.4 Mb/s". */
 export function rate(bytesPerSec?: number | null): string {
   if (bytesPerSec == null) return "—";

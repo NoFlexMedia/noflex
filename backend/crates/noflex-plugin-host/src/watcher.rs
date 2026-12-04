@@ -123,7 +123,7 @@ pub async fn sync_once(registry: &PluginRegistry, bus: &LifecycleBus, search_pat
     let mut candidates = HashMap::<PluginId, Candidate>::new();
     let mut failed_paths = HashSet::new();
 
-    for (_tier, path) in search_path.discover_wasm_files() {
+    for path in search_path.discover_wasm_files() {
         let parsed = std::fs::read(&path)
             .map_err(crate::HostError::from)
             .and_then(|bytes| {

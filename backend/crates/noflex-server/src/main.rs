@@ -281,11 +281,7 @@ async fn run(
         cfg.public_url.clone(),
         cfg.external_auth.auto_provision,
     ));
-    let search_path = if cfg.plugin.search_path.is_empty() {
-        SearchPath::default_tiers()
-    } else {
-        SearchPath::from_explicit(cfg.plugin.search_path.iter().cloned())
-    };
+    let search_path = SearchPath::from_explicit(cfg.plugin.search_path.iter().cloned());
     let _plugin_watcher = plugin_watcher::start(
         plugin_registry.clone(),
         lifecycle_bus.clone(),

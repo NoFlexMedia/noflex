@@ -52,7 +52,7 @@ pub use bindings::{
     ratings,
     user_link::{self, UserLinkPlugin},
 };
-pub use discovery::{PluginDir, SearchPath, Tier};
+pub use discovery::SearchPath;
 pub use dispatch::{PluginCtx, PluginCtxParts, build_linker};
 pub use embeddings::spawn_embedding_worker;
 pub use engine::{EngineConfig, build_engine, spawn_epoch_ticker};

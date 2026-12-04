@@ -1694,6 +1694,67 @@ impl Subscription {
     ) -> async_graphql::Result<live::Live<admin_status::SearchIndexStatus>> {
         live::search_index_feed(ctx)
     }
+
+    /// Log entries matching the filters as they're captured, newest first, a
+    /// batch at a time: those after `after` at once, then each new batch, at
+    /// most one a second. Without `after`, only what comes from now on. The
+    /// filters are `recentLogs`'s. Administrator only.
+    async fn recent_logs_added(
+        &self,
+        ctx: &Context<'_>,
+        after: Option<async_graphql::ID>,
+        min_level: Option<admin_status::LogLevel>,
+        target: Option<String>,
+        contains: Option<String>,
+    ) -> async_graphql::Result<live::Tail<admin_status::LogEntry>> {
+        let filter = admin_status::LogFilter {
+            min_level,
+            target_prefix: target.filter(|t| !t.is_empty()),
+            contains: contains.filter(|c| !c.is_empty()),
+            after: None,
+        };
+        live::recent_logs_tail(ctx, sequence(after)?, filter)
+    }
+
+    /// Plugin lifecycle events as they're retained, newest first, a batch at
+    /// a time: those after `after` at once, then each new batch. Without
+    /// `after`, only what comes from now on. Administrator only.
+    async fn plugin_events_added(
+        &self,
+        ctx: &Context<'_>,
+        after: Option<async_graphql::ID>,
+    ) -> async_graphql::Result<live::Tail<admin_status::PluginEventEntry>> {
+        live::plugin_events_tail(ctx, sequence(after)?)
+    }
+
+    /// How many optimized versions there are of each kind now, and again
+    /// whenever that changes. Administrator only.
+    async fn optimized_version_stats(
+        &self,
+        ctx: &Context<'_>,
+    ) -> async_graphql::Result<live::Live<noflex_storage::domain::OptimizedVersionStats>> {
+        live::optimized_stats_feed(ctx)
+    }
+
+    /// A page of optimized versions now, and again whenever it changes, as
+    /// the query of the same name pages them. Administrator only.
+    async fn optimized_versions(
+        &self,
+        ctx: &Context<'_>,
+        first: Option<i32>,
+        after: Option<String>,
+    ) -> async_graphql::Result<live::VersionPages> {
+        live::optimized_versions_feed(ctx, first, after)
+    }
+}
+
+/// A ring entry's id as its sequence number.
+fn sequence(id: Option<async_graphql::ID>) -> async_graphql::Result<Option<u64>> {
+    id.map(|id| {
+        id.parse::<u64>()
+            .map_err(|_| async_graphql::Error::new("invalid entry id"))
+    })
+    .transpose()
 }
 
 fn scan_status_to_wire(s: noflex_scanner::ScanStatus) -> LibraryScanStatus {

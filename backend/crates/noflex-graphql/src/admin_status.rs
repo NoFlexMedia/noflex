@@ -75,6 +75,14 @@ pub trait AdminStatusService: Send + Sync {
     /// sequence `before`. Returns at most `first` records plus whether
     /// older records remain.
     fn plugin_events(&self, before: Option<u64>, first: usize) -> PluginEventPage;
+
+    /// The newest retained log entry's sequence, changing as entries
+    /// arrive. Every entry up to the value seen is already retained.
+    fn watch_logs(&self) -> tokio::sync::watch::Receiver<u64>;
+
+    /// The newest plugin event's sequence, changing as events arrive.
+    /// Every event up to the value seen is already retained.
+    fn watch_plugin_events(&self) -> tokio::sync::watch::Receiver<u64>;
 }
 
 // ---- Host / server snapshot ---------------------------------------------
@@ -641,6 +649,9 @@ pub struct LogFilter {
     pub target_prefix: Option<String>,
     /// Case-insensitive substring over message and field values.
     pub contains: Option<String>,
+    /// Keeps entries numbered above this, so a reader that has the rest
+    /// stops there.
+    pub after: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -670,6 +681,16 @@ pub struct PluginEventEntry {
     pub id: ID,
     pub at: OffsetDateTime,
     pub event: PluginLifecycleEvent,
+}
+
+impl From<PluginEventRecord> for PluginEventEntry {
+    fn from(record: PluginEventRecord) -> Self {
+        Self {
+            id: ID(record.seq.to_string()),
+            at: record.at,
+            event: record.event.into(),
+        }
+    }
 }
 
 // ---- Resolvers --------------------------------------------------------------
@@ -803,6 +824,7 @@ impl AdminStatusQuery {
             min_level,
             target_prefix: target.filter(|t| !t.is_empty()),
             contains: contains.filter(|c| !c.is_empty()),
+            after: None,
         };
         let page = service.recent_logs(&filter, before, first);
         let mut conn = Connection::new(before.is_some(), page.has_more);
@@ -827,16 +849,11 @@ impl AdminStatusQuery {
         let before = parse_cursor(after)?;
         let page = service.plugin_events(before, first);
         let mut conn = Connection::new(before.is_some(), page.has_more);
-        conn.edges.extend(page.records.into_iter().map(|r| {
-            Edge::new(
-                r.seq,
-                PluginEventEntry {
-                    id: ID(r.seq.to_string()),
-                    at: r.at,
-                    event: r.event.into(),
-                },
-            )
-        }));
+        conn.edges.extend(
+            page.records
+                .into_iter()
+                .map(|r| Edge::new(r.seq, PluginEventEntry::from(r))),
+        );
         Ok(conn)
     }
 }

@@ -4674,6 +4674,29 @@ type Subscription {
 	Administrator only.
 	"""
 	searchIndexStatus: SearchIndexStatus!
+	"""
+	Log entries matching the filters as they're captured, newest first, a
+	batch at a time: those after `after` at once, then each new batch, at
+	most one a second. Without `after`, only what comes from now on. The
+	filters are `recentLogs`'s. Administrator only.
+	"""
+	recentLogsAdded(after: ID, minLevel: LogLevel, target: String, contains: String): [LogEntry!]!
+	"""
+	Plugin lifecycle events as they're retained, newest first, a batch at
+	a time: those after `after` at once, then each new batch. Without
+	`after`, only what comes from now on. Administrator only.
+	"""
+	pluginEventsAdded(after: ID): [PluginEventEntry!]!
+	"""
+	How many optimized versions there are of each kind now, and again
+	whenever that changes. Administrator only.
+	"""
+	optimizedVersionStats: OptimizedVersionStats!
+	"""
+	A page of optimized versions now, and again whenever it changes, as
+	the query of the same name pages them. Administrator only.
+	"""
+	optimizedVersions(first: Int, after: String): OptimizedVersionConnection!
 }
 
 """

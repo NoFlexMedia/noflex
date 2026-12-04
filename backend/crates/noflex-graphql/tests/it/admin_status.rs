@@ -138,6 +138,12 @@ impl AdminStatusService for StubService {
     fn plugin_events(&self, _before: Option<u64>, _first: usize) -> PluginEventPage {
         PluginEventPage::default()
     }
+    fn watch_logs(&self) -> watch::Receiver<u64> {
+        watch::channel(self.logs.iter().map(|e| e.seq).max().unwrap_or(0)).1
+    }
+    fn watch_plugin_events(&self) -> watch::Receiver<u64> {
+        watch::channel(0).1
+    }
 }
 
 async fn schema() -> (
@@ -197,6 +203,10 @@ const ADMIN_SUBSCRIPTIONS: &[&str] = &[
     "subscription { activeStreams { id } }",
     "subscription { scannerStatus { failureCount } }",
     "subscription { searchIndexStatus { pendingWorks } }",
+    "subscription { recentLogsAdded { id } }",
+    "subscription { pluginEventsAdded { id } }",
+    "subscription { optimizedVersionStats { ready } }",
+    "subscription { optimizedVersions { nodes { id } } }",
 ];
 
 #[tokio::test]
@@ -246,6 +256,34 @@ async fn admins_get_the_current_state_on_subscribing() {
     let data = first.data.into_json().expect("json");
     assert_eq!(data["serverActivity"]["scans"], serde_json::json!([]));
     assert_eq!(data["serverActivity"]["optimizing"]["running"], 0);
+
+    let mut versions = schema.execute_stream(as_user(
+        "subscription { optimizedVersions(first: 10) { nodes { id } pageInfo { hasNextPage } } }",
+        true,
+    ));
+    let first = versions.next().await.expect("one frame");
+    assert!(first.errors.is_empty(), "{:?}", first.errors);
+    let data = first.data.into_json().expect("json");
+    assert_eq!(data["optimizedVersions"]["nodes"], serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn a_log_tail_catches_up_from_the_entry_it_names() {
+    let (schema, _tx) = schema().await;
+    let mut tail = schema.execute_stream(as_user(
+        r#"subscription { recentLogsAdded(after: "1") { id message } }"#,
+        true,
+    ));
+    let first = tail.next().await.expect("one frame");
+    assert!(first.errors.is_empty(), "{:?}", first.errors);
+    let data = first.data.into_json().expect("json");
+    assert_eq!(
+        data["recentLogsAdded"],
+        serde_json::json!([
+            { "id": "3", "message": "ffmpeg crashed" },
+            { "id": "2", "message": "slow disk" },
+        ])
+    );
 }
 
 #[tokio::test]

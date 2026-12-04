@@ -19,6 +19,7 @@ use std::{
 use async_graphql::ID;
 use noflex_graphql::admin_status::{LogEntry, LogField, LogFilter, LogLevel, LogPage, ScanFailure};
 use time::OffsetDateTime;
+use tokio::sync::watch;
 use tracing::{
     Event, Subscriber,
     field::{Field, Visit},
@@ -37,7 +38,9 @@ const MAX_VALUE_LEN: usize = 2048;
 /// take `&self`.
 pub struct LogBuffer {
     inner: Mutex<Rings>,
-    next_seq: AtomicU64,
+    /// The newest entry's sequence, set under `inner`'s lock: whoever sees
+    /// `n` here finds every entry up to `n` in the rings.
+    head: watch::Sender<u64>,
     warnings: AtomicU64,
     errors: AtomicU64,
     capacities: Capacities,
@@ -56,6 +59,7 @@ struct Rings {
     problems: VecDeque<LogEntry>,
     scan_failures: VecDeque<ScanFailure>,
     last_error: Option<LogEntry>,
+    next_seq: u64,
 }
 
 impl Default for LogBuffer {
@@ -67,8 +71,11 @@ impl Default for LogBuffer {
 impl LogBuffer {
     fn with_capacities(recent: usize, problems: usize, scan_failures: usize) -> Self {
         Self {
-            inner: Mutex::new(Rings::default()),
-            next_seq: AtomicU64::new(1),
+            inner: Mutex::new(Rings {
+                next_seq: 1,
+                ..Rings::default()
+            }),
+            head: watch::channel(0).0,
             warnings: AtomicU64::new(0),
             errors: AtomicU64::new(0),
             capacities: Capacities {
@@ -110,10 +117,14 @@ impl LogBuffer {
             LogLevel::Error => self.errors.fetch_add(1, Ordering::Relaxed),
             _ => 0,
         };
-        let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
         let scan_failure = (level >= LogLevel::Warn && target.starts_with("noflex_scanner"))
             .then(|| scan_failure(at, &message, &fields))
             .flatten();
+        let caps = self.capacities;
+        let mut rings = self.rings();
+        // Numbered under the lock, so sequences enter the rings in order.
+        let seq = rings.next_seq;
+        rings.next_seq += 1;
         let entry = LogEntry {
             id: ID(seq.to_string()),
             seq,
@@ -124,8 +135,6 @@ impl LogBuffer {
             fields,
             spans,
         };
-        let caps = self.capacities;
-        let mut rings = self.rings();
         if let Some(failure) = scan_failure {
             push_bounded(&mut rings.scan_failures, failure, caps.scan_failures);
         }
@@ -136,6 +145,12 @@ impl LogBuffer {
             push_bounded(&mut rings.problems, entry.clone(), caps.problems);
         }
         push_bounded(&mut rings.recent, entry, caps.recent);
+        self.head.send_replace(seq);
+    }
+
+    /// The newest entry's sequence, changing as entries arrive.
+    pub fn watch(&self) -> watch::Receiver<u64> {
+        self.head.subscribe()
     }
 
     /// WARN and ERROR counts since startup, evicted entries included.
@@ -177,7 +192,11 @@ impl LogBuffer {
             .iter()
             .rev()
             .filter(move |e| problems_only || e.seq < oldest_recent);
-        let mut hits = general.chain(older_problems).filter(|e| matches(e));
+        // Newest first throughout, so the entries above `after` come first.
+        let mut hits = general
+            .chain(older_problems)
+            .take_while(|e| filter.after.is_none_or(|a| e.seq > a))
+            .filter(|e| matches(e));
         let entries: Vec<LogEntry> = hits.by_ref().take(first).cloned().collect();
         let has_more = hits.next().is_some();
         LogPage { entries, has_more }

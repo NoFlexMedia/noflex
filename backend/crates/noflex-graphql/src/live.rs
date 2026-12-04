@@ -14,13 +14,13 @@ use std::{
     time::Duration,
 };
 
-use async_graphql::{Context, ID, SimpleObject};
-use futures::{Stream, future::BoxFuture};
-use noflex_core::{DomainEvent, DomainEventBus, LibraryId};
+use async_graphql::{Context, ID, SimpleObject, connection::Connection};
+use futures::{Stream, StreamExt, future::BoxFuture};
+use noflex_core::{DomainEvent, DomainEventBus, LibraryId, OptimizedVersionId};
 use noflex_scanner::ScanRegistry;
 use noflex_storage::{
-    Storage,
-    domain::{OptimizedVersionStatus, ScanState},
+    ItemPage, Storage,
+    domain::{OptimizedVersion, OptimizedVersionStats, OptimizedVersionStatus, ScanState},
 };
 use tokio::{
     sync::{
@@ -32,7 +32,10 @@ use tokio::{
 
 use crate::{
     access,
-    admin_status::{self, AdminStatusService, IndexScanRun, LibraryIndexStatus, SearchIndexStatus},
+    admin_status::{
+        self, AdminStatusService, IndexScanRun, LibraryIndexStatus, LogEntry, LogFilter,
+        PluginEventEntry, PluginEventRecord, SearchIndexStatus,
+    },
     playback,
     playback_session::{ActiveStream, PlaybackSessionService},
 };
@@ -194,6 +197,7 @@ pub(crate) struct LiveFeeds {
     streams: Arc<Feed<Vec<ActiveStream>>>,
     scanners: Arc<Feed<Vec<LibraryIndexStatus>>>,
     search: Arc<Feed<SearchIndexStatus>>,
+    versions: Arc<Feed<VersionDigest>>,
 }
 
 /// What the server is busy with, for the status indicator in every
@@ -490,6 +494,234 @@ pub(crate) fn search_index_feed(
     }))
 }
 
+/// Body of the `optimizedVersionStats` subscription.
+pub(crate) fn optimized_stats_feed(
+    ctx: &Context<'_>,
+) -> async_graphql::Result<Live<OptimizedVersionStats>> {
+    access::require_admin(ctx)?;
+    let versions = optimizing(ctx)?;
+    Ok(changes(versions, |digest| {
+        let stats = digest.stats.clone();
+        async move { Some(stats) }
+    }))
+}
+
+/// Body of the `optimizedVersions` subscription: the page now, and again
+/// whenever the versions change.
+pub(crate) fn optimized_versions_feed(
+    ctx: &Context<'_>,
+    first: Option<i32>,
+    after: Option<String>,
+) -> async_graphql::Result<VersionPages> {
+    access::require_admin(ctx)?;
+    let window = crate::paging::Window::new(first, after, 25, 100)?;
+    let storage = Sources::from_ctx(ctx)?.storage;
+    let resumed = window.after.is_some();
+    let pages = changes(optimizing(ctx)?, move |_| {
+        let (storage, after) = (storage.clone(), window.after.clone());
+        async move {
+            let page = storage
+                .optimized_versions_page(None, window.first, after)
+                .await;
+            logged("optimizedVersions", page).map(VersionPage)
+        }
+    });
+    Ok(Box::pin(pages.map(move |page| {
+        crate::paging::from_item_page(page.0.clone(), resumed)
+    })))
+}
+
+/// The pages a subscriber to `optimizedVersions` sees.
+pub(crate) type VersionPages =
+    Pin<Box<dyn Stream<Item = Connection<String, OptimizedVersion>> + Send + 'static>>;
+
+/// One page of versions, compared by what it shows.
+struct VersionPage(ItemPage<OptimizedVersion>);
+
+impl PartialEq for VersionPage {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.items == other.0.items && self.0.has_next == other.0.has_next
+    }
+}
+
+/// What tells optimized versions changed, without reading them: how many
+/// there are of each kind, and how far along each running one is.
+#[derive(PartialEq)]
+pub(crate) struct VersionDigest {
+    stats: OptimizedVersionStats,
+    /// Whole percent, so a change shows only once it's visible.
+    running: Vec<(OptimizedVersionId, u8)>,
+}
+
+fn optimizing(ctx: &Context<'_>) -> async_graphql::Result<Live<VersionDigest>> {
+    let storage = Sources::from_ctx(ctx)?.storage;
+    Ok(feeds(ctx)?.versions.subscribe(|| {
+        Reader::new(
+            move || {
+                let storage = storage.clone();
+                async move { logged("optimizedVersions", version_digest(storage.as_ref()).await) }
+            },
+            // Progress moves while one runs; a queue can sit for hours.
+            |digest| Duration::from_secs(if digest.stats.running > 0 { 2 } else { 5 }),
+        )
+    }))
+}
+
+async fn version_digest(storage: &dyn Storage) -> anyhow::Result<VersionDigest> {
+    let stats = storage.optimized_version_stats().await?;
+    let mut running = Vec::new();
+    if stats.running > 0 {
+        let page = storage
+            .optimized_versions_page(Some(OptimizedVersionStatus::Running), stats.running, None)
+            .await?;
+        running.extend(page.items.into_iter().map(|v| {
+            // Clamped to 0..=100 first, so the cast can't truncate.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let percent = (v.progress.clamp(0.0, 1.0) * 100.0).round() as u8;
+            (v.id, percent)
+        }));
+    }
+    Ok(VersionDigest { stats, running })
+}
+
+/// `read` of each value `feed` pushes, pushed on only when it differs from
+/// the last one: a subscriber's own view of a shared feed.
+fn changes<S, T, F, Fut>(feed: Live<S>, read: F) -> Live<T>
+where
+    S: Send + Sync + 'static,
+    T: PartialEq + Send + Sync + 'static,
+    F: Fn(&S) -> Fut + Send + 'static,
+    Fut: Future<Output = Option<T>> + Send,
+{
+    Box::pin(async_stream::stream! {
+        let mut feed = feed;
+        let mut last: Option<Arc<T>> = None;
+        while let Some(value) = feed.next().await {
+            let Some(next) = read(&value).await else { continue };
+            if last.as_deref() != Some(&next) {
+                let next = Arc::new(next);
+                last = Some(Arc::clone(&next));
+                yield next;
+            }
+        }
+    })
+}
+
+/// The longest a tail holds a burst before sending it on.
+const TAIL_GAP: Duration = Duration::from_secs(1);
+
+/// A batch of a ring's newest entries, newest first.
+pub(crate) type Tail<T> = Pin<Box<dyn Stream<Item = Vec<T>> + Send + 'static>>;
+
+/// What arrives in a ring of numbered entries: those after `after` at once
+/// (or none, without it), then each new batch as the ring grows, at most one
+/// per [`TAIL_GAP`]. `head` is the newest entry's number, and `read(seen,
+/// newest)` lists those numbered above `seen` up to `newest`, newest first.
+/// Nothing reads while the ring is quiet.
+fn tail<T, R>(mut head: watch::Receiver<u64>, after: Option<u64>, read: R) -> Tail<T>
+where
+    T: Send + 'static,
+    R: Fn(u64, u64) -> Vec<T> + Send + 'static,
+{
+    // Taken now, not when the stream is first polled, so "from now on" is
+    // from subscribing. A number past the head is from before a restart.
+    let newest = *head.borrow_and_update();
+    let mut seen = after.filter(|after| *after <= newest).unwrap_or(newest);
+    Box::pin(async_stream::stream! {
+        loop {
+            let newest = *head.borrow_and_update();
+            if newest > seen {
+                let batch = read(seen, newest);
+                seen = newest;
+                if !batch.is_empty() {
+                    yield batch;
+                }
+                // Whatever comes meanwhile goes out together.
+                tokio::time::sleep(TAIL_GAP).await;
+                continue;
+            }
+            if head.changed().await.is_err() {
+                break;
+            }
+        }
+    })
+}
+
+/// Walk a newest-first ring from the top down to `seen`, a page at a time.
+fn walk<T>(
+    seen: u64,
+    newest: u64,
+    seq: fn(&T) -> u64,
+    page: impl Fn(Option<u64>) -> (Vec<T>, bool),
+) -> Vec<T> {
+    let mut out = Vec::new();
+    let mut before = Some(newest + 1);
+    loop {
+        let (entries, more) = page(before);
+        let reached = entries.last().is_none_or(|e| seq(e) <= seen + 1);
+        before = entries.last().map(seq);
+        out.extend(entries.into_iter().filter(|e| seq(e) > seen));
+        if reached || !more {
+            return out;
+        }
+    }
+}
+
+/// Body of the `recentLogsAdded` subscription.
+pub(crate) fn recent_logs_tail(
+    ctx: &Context<'_>,
+    after: Option<u64>,
+    filter: LogFilter,
+) -> async_graphql::Result<Tail<LogEntry>> {
+    access::require_admin(ctx)?;
+    let admin = Sources::from_ctx(ctx)?.admin;
+    Ok(tail(admin.watch_logs(), after, move |seen, newest| {
+        let filter = LogFilter {
+            after: Some(seen),
+            ..filter.clone()
+        };
+        walk(
+            seen,
+            newest,
+            |e: &LogEntry| e.seq,
+            |before| {
+                let page = admin.recent_logs(&filter, before, TAIL_PAGE);
+                (page.entries, page.has_more)
+            },
+        )
+    }))
+}
+
+/// Body of the `pluginEventsAdded` subscription.
+pub(crate) fn plugin_events_tail(
+    ctx: &Context<'_>,
+    after: Option<u64>,
+) -> async_graphql::Result<Tail<PluginEventEntry>> {
+    access::require_admin(ctx)?;
+    let admin = Sources::from_ctx(ctx)?.admin;
+    Ok(tail(
+        admin.watch_plugin_events(),
+        after,
+        move |seen, newest| {
+            walk(
+                seen,
+                newest,
+                |r: &PluginEventRecord| r.seq,
+                |before| {
+                    let page = admin.plugin_events(before, TAIL_PAGE);
+                    (page.records, page.has_more)
+                },
+            )
+            .into_iter()
+            .map(PluginEventEntry::from)
+            .collect()
+        },
+    ))
+}
+
+/// Entries read from a ring at a time while catching up.
+const TAIL_PAGE: usize = 500;
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -566,5 +798,61 @@ mod tests {
         assert_eq!(*stream.next().await.expect("value"), 2);
         assert!(started.elapsed() <= SETTLE, "well before the 2 s tick");
         assert_eq!(reads.load(Ordering::SeqCst), 2, "the burst is one reading");
+    }
+
+    /// A ring of numbered entries, `head` its newest, as `tail` reads them.
+    fn ring(entries: &Arc<Mutex<Vec<u64>>>) -> impl Fn(u64, u64) -> Vec<u64> + use<> {
+        let entries = entries.clone();
+        move |seen, newest| {
+            let entries = entries.lock().expect("ring");
+            walk(
+                seen,
+                newest,
+                |e| *e,
+                |before| {
+                    // Two at a time, so catching up takes more than one page.
+                    let older: Vec<u64> = entries
+                        .iter()
+                        .rev()
+                        .copied()
+                        .filter(|e| before.is_none_or(|b| *e < b))
+                        .collect();
+                    (older.iter().copied().take(2).collect(), older.len() > 2)
+                },
+            )
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_tail_catches_up_then_sends_bursts_together() {
+        let entries = Arc::new(Mutex::new((1..=5).collect::<Vec<u64>>()));
+        let (head, rx) = watch::channel(5);
+        let mut stream = tail(rx, Some(1), ring(&entries));
+        assert_eq!(stream.next().await, Some(vec![5, 4, 3, 2]));
+
+        let push = |n: u64| {
+            entries.lock().expect("ring").push(n);
+            head.send_replace(n);
+        };
+        push(6);
+        push(7);
+        sleep(TAIL_GAP / 2).await;
+        push(8);
+        let started = Instant::now();
+        assert_eq!(stream.next().await, Some(vec![8, 7, 6]), "one batch");
+        assert!(started.elapsed() <= TAIL_GAP);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_tail_without_a_start_or_from_another_run_begins_now() {
+        let entries = Arc::new(Mutex::new((1..=3).collect::<Vec<u64>>()));
+        let (head, rx) = watch::channel(3);
+        // 90 is past the head: the server restarted since the client read it.
+        let mut stream = tail(rx, Some(90), ring(&entries));
+        entries.lock().expect("ring").push(4);
+        head.send_replace(4);
+        assert_eq!(stream.next().await, Some(vec![4]));
+        drop(head);
+        assert_eq!(stream.next().await, None, "ends with the ring");
     }
 }

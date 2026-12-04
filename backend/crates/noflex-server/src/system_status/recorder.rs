@@ -10,7 +10,7 @@ use std::{
     collections::{HashMap, VecDeque},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicU32, Ordering},
     },
 };
 
@@ -22,7 +22,7 @@ use noflex_plugin_host::{LifecycleBus, PluginLifecycleEvent};
 use noflex_storage::{Storage, domain::ActivityKind};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
-use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::{broadcast::error::RecvError, watch};
 
 use super::logs::LogBuffer;
 use crate::metrics::Metrics;
@@ -52,7 +52,9 @@ struct LibraryTrack {
 
 pub struct Recorder {
     plugin_events: Mutex<VecDeque<PluginEventRecord>>,
-    next_seq: AtomicU64,
+    /// The newest event's sequence, set under `plugin_events`' lock: whoever
+    /// sees `n` here finds every event up to `n` in the ring.
+    events_head: watch::Sender<u64>,
     load_failures: AtomicU32,
     traps: AtomicU32,
     libraries: Mutex<HashMap<LibraryId, LibraryTrack>>,
@@ -73,7 +75,7 @@ impl Recorder {
     ) -> Arc<Self> {
         let recorder = Arc::new(Self {
             plugin_events: Mutex::new(VecDeque::with_capacity(64)),
-            next_seq: AtomicU64::new(1),
+            events_head: watch::channel(0).0,
             load_failures: AtomicU32::new(0),
             traps: AtomicU32::new(0),
             libraries: Mutex::new(HashMap::new()),
@@ -127,16 +129,23 @@ impl Recorder {
             }
             _ => {}
         }
-        let record = PluginEventRecord {
-            seq: self.next_seq.fetch_add(1, Ordering::Relaxed),
-            at: OffsetDateTime::now_utc(),
-            event,
-        };
         let mut ring = self.events();
+        // Numbered under the lock, so sequences enter the ring in order.
+        let seq = *self.events_head.borrow() + 1;
         while ring.len() >= PLUGIN_EVENT_CAPACITY {
             ring.pop_front();
         }
-        ring.push_back(record);
+        ring.push_back(PluginEventRecord {
+            seq,
+            at: OffsetDateTime::now_utc(),
+            event,
+        });
+        self.events_head.send_replace(seq);
+    }
+
+    /// The newest plugin event's sequence, changing as events arrive.
+    pub fn watch_plugin_events(&self) -> watch::Receiver<u64> {
+        self.events_head.subscribe()
     }
 
     /// `LOAD_FAILED` and `TRAPPED` counts since startup.

@@ -706,6 +706,14 @@ impl AdminStatusService for SystemStatusService {
     fn plugin_events(&self, before: Option<u64>, first: usize) -> PluginEventPage {
         self.deps.recorder.plugin_events(before, first)
     }
+
+    fn watch_logs(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.deps.logs.watch()
+    }
+
+    fn watch_plugin_events(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.deps.recorder.watch_plugin_events()
+    }
 }
 
 async fn fast_loop(

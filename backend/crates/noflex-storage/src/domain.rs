@@ -1045,7 +1045,7 @@ pub struct SmartTranscodeMark {
 
 /// A prepared copy of a media file, derived from it and never a media file
 /// itself. `plan`, `index` and `probe` are the transcoder's types, opaque here.
-#[derive(Debug, Clone, Serialize, Deserialize, SimpleObject)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, SimpleObject)]
 #[graphql(complex)]
 pub struct OptimizedVersion {
     pub id: OptimizedVersionId,

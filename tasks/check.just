@@ -34,9 +34,10 @@ tv:
     just tv check
     just tv build
 
-# Analyze and test the Flutter app.
+# Format-check, analyze and test the Flutter app.
 [working-directory('../flutter')]
 app:
+    git ls-files '*.dart' | xargs dart format --output=none --set-exit-if-changed
     flutter analyze --no-pub
     flutter test --no-pub
 

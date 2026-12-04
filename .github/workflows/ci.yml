@@ -162,4 +162,4 @@ jobs:
           name: noflex
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
           skipPush: ${{ github.ref != 'refs/heads/main' }}
-      - run: nix develop .#flutter-check --command sh -c 'cd flutter && flutter pub get && dart run build_runner build && flutter analyze --no-pub && flutter test --no-pub'
+      - run: nix develop .#flutter-check --command sh -c 'cd flutter && flutter pub get && git ls-files "*.dart" | xargs dart format --output=none --set-exit-if-changed && dart run build_runner build && flutter analyze --no-pub && flutter test --no-pub'

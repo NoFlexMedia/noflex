@@ -14,7 +14,10 @@ void main() {
       normalizeOrigin('https://media.example.com/graphql'),
       'https://media.example.com',
     );
-    expect(normalizeOrigin('http://nas.local:28793/'), 'http://nas.local:28793');
+    expect(
+      normalizeOrigin('http://nas.local:28793/'),
+      'http://nas.local:28793',
+    );
   });
 
   test('normalizeOrigin refuses what can’t be a server', () {

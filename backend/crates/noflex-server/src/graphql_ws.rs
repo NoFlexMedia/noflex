@@ -16,7 +16,7 @@ use axum::{
     http::{HeaderMap, HeaderName, HeaderValue, header},
     response::Response,
 };
-use futures::{SinkExt, StreamExt, future};
+use futures::{Sink, SinkExt, StreamExt, channel::mpsc, future};
 use noflex_auth::{ClientAddr, JwtConfig, Principal, principal_from_headers};
 use noflex_graphql::NoflexSchema;
 use noflex_storage::{CallerSession, RequestUser, Storage};
@@ -35,6 +35,12 @@ const AUTH_REQUIRED: &str = "authentication required";
 /// long a revoked session, deleted user, expired access token, or role
 /// change keeps receiving events; clients reconnect with a fresh token.
 const REVALIDATE_EVERY: Duration = Duration::from_secs(30);
+
+/// How often a connection tells the client it's alive, whatever else it
+/// sends. Status is pushed only when it changes, so without this a socket
+/// that died silently (a laptop asleep, a network change) looks the same as
+/// one with nothing to say.
+const KEEP_ALIVE_EVERY: Duration = Duration::from_secs(15);
 
 /// Upgrade to a GraphQL WebSocket. `upgrade_headers` are the upgrade
 /// request's headers, used as the credential when `connection_init`
@@ -78,16 +84,49 @@ pub fn upgrade(
                     Ok(data)
                 }
             };
+            // The legacy protocol's keep-alive is `ka`; graphql-transport-ws
+            // has pings, which the client answers.
+            let keep_alive = match socket.protocol().map(HeaderValue::as_bytes) {
+                Some(b"graphql-ws") => r#"{"type":"ka"}"#,
+                _ => r#"{"type":"ping"}"#,
+            };
             let (sink, stream) = socket.split();
-            let sink = sink.with(|message| future::ready(Ok::<_, axum::Error>(forbid(message))));
-            let serve = GraphQLWebSocket::new_with_pair(sink, stream, schema, protocol)
+            let (tx, rx) = mpsc::channel(16);
+            let serve = GraphQLWebSocket::new_with_pair(tx, stream, schema, protocol)
                 .on_connection_init(init)
                 .serve();
+            // Forwarding outlives serving until what's queued is sent, a
+            // refusal's close frame included.
             tokio::select! {
-                () = serve => {}
+                _ = future::join(serve, forward(rx, sink, keep_alive)) => {}
                 () = supervise(accepted_rx, jwt, storage) => {}
             }
         })
+}
+
+/// Send what the protocol layer says, and `keep_alive` every
+/// [`KEEP_ALIVE_EVERY`] between, until either side ends.
+async fn forward(
+    mut messages: mpsc::Receiver<Message>,
+    mut sink: impl Sink<Message> + Unpin,
+    keep_alive: &'static str,
+) {
+    let mut beat = tokio::time::interval_at(
+        tokio::time::Instant::now() + KEEP_ALIVE_EVERY,
+        KEEP_ALIVE_EVERY,
+    );
+    loop {
+        let message = tokio::select! {
+            message = messages.next() => match message {
+                Some(message) => forbid(message),
+                None => return,
+            },
+            _ = beat.tick() => Message::Text(keep_alive.into()),
+        };
+        if sink.send(message).await.is_err() {
+            return;
+        }
+    }
 }
 
 /// Resolves when the connection must be dropped: no successful init in

@@ -7,7 +7,7 @@ use std::{
 
 use argon2::{
     Argon2,
-    password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString, rand_core::OsRng},
+    password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
 };
 use axum::{
     extract::Request,
@@ -198,9 +198,8 @@ pub async fn hash_password(plaintext: &str) -> Result<String, AuthError> {
     }
     let plaintext = plaintext.as_bytes().to_vec();
     run_password_job(PASSWORD_SEMAPHORE.clone(), move || {
-        let salt = SaltString::generate(&mut OsRng);
         Argon2::default()
-            .hash_password(&plaintext, &salt)
+            .hash_password(&plaintext)
             .map(|h| h.to_string())
             .map_err(|e| AuthError::Argon2(e.to_string()))
     })
@@ -956,6 +955,20 @@ mod tests {
         verify_password("pw", &stored.password_hash)
             .await
             .expect("verify upgraded hash");
+    }
+
+    #[tokio::test]
+    async fn stored_argon2id_hashes_still_verify() {
+        // Made outside this crate (reference libargon2, default params), so
+        // an argon2 crate bump can't quietly orphan existing users' hashes.
+        const STORED: &str = "$argon2id$v=19$m=19456,t=2,p=1$bm9mbGV4Zml4dHVyZXNhbHQ$jS47Tx8t2698AbUbdS1xq908OSjZ6O4G3KBj3O21gBk";
+        verify_password("correct horse battery staple", STORED)
+            .await
+            .expect("verify stored hash");
+        assert!(matches!(
+            verify_password("wrong", STORED).await,
+            Err(AuthError::InvalidHash)
+        ));
     }
 
     #[tokio::test]

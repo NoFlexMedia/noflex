@@ -315,7 +315,8 @@ jobs:
           - { target: linux, os: ubuntu-24.04 }
           - { target: windows, os: windows-latest }
           - { target: macos, os: macos-15 }
-          - { target: ios, os: macos-15 }
+          # The Xcode that builds its libmpv (packaging/darwin), or newer.
+          - { target: ios, os: macos-26 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:

@@ -1,0 +1,3 @@
+Copyright © the FFmpeg developers.
+
+libavcodec, libavdevice, libavfilter, libavformat, libavutil, libswresample and libswscale, as mpv uses them. This build is configured without --enable-gpl and without --enable-version3, which makes it available under the GNU Lesser General Public License, version 2.1 or later.

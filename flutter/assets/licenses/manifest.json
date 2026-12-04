@@ -86,7 +86,7 @@
       },
       {
         "name": "mpv",
-        "version": "0.36.0",
+        "version": "0.41.0",
         "files": [
           "mpv.txt",
           "LGPL-2.1.txt"
@@ -94,30 +94,29 @@
       },
       {
         "name": "FFmpeg",
-        "version": "6.0",
+        "version": "8.0.1",
         "files": [
-          "ffmpeg.txt",
-          "LGPL-3.0.txt",
-          "GPL-3.0.txt"
+          "ffmpeg-lgpl2.txt",
+          "LGPL-2.1.txt"
         ]
       },
       {
         "name": "libass",
-        "version": "0.17.1",
+        "version": "0.17.5",
         "files": [
           "libass.txt"
         ]
       },
       {
         "name": "FreeType",
-        "version": "2.13.2",
+        "version": "2.12.1",
         "files": [
           "freetype.txt"
         ]
       },
       {
         "name": "GNU FriBidi",
-        "version": "1.0.13",
+        "version": "1.0.12",
         "files": [
           "fribidi.txt",
           "LGPL-2.1.txt"
@@ -131,25 +130,54 @@
         ]
       },
       {
-        "name": "Mbed TLS",
-        "version": "3.4.1",
+        "name": "libunibreak",
+        "version": "6.1",
         "files": [
-          "mbedtls.txt",
+          "libunibreak.txt"
+        ]
+      },
+      {
+        "name": "libbluray",
+        "version": "1.4.0",
+        "files": [
+          "libbluray.txt",
+          "LGPL-2.1.txt"
+        ]
+      },
+      {
+        "name": "libudfread",
+        "files": [
+          "libudfread.txt",
+          "LGPL-2.1.txt"
+        ]
+      },
+      {
+        "name": "OpenSSL",
+        "version": "3.3.5",
+        "files": [
+          "openssl.txt",
           "Apache-2.0.txt"
         ]
       },
       {
         "name": "dav1d",
-        "version": "1.2.1",
+        "version": "1.5.3",
         "files": [
           "dav1d.txt"
         ]
       },
       {
-        "name": "libpng",
-        "version": "1.6.40",
+        "name": "uavs3d",
+        "version": "1.2.1",
         "files": [
-          "libpng.txt"
+          "uavs3d.txt"
+        ]
+      },
+      {
+        "name": "libdovi",
+        "version": "3.3.2",
+        "files": [
+          "libdovi.txt"
         ]
       },
       {
@@ -161,10 +189,105 @@
         ]
       },
       {
-        "name": "libxml2",
-        "version": "2.11.5",
+        "name": "Little CMS",
+        "version": "2.17",
         "files": [
-          "libxml2.txt"
+          "lcms2.txt"
+        ]
+      },
+      {
+        "name": "libplacebo",
+        "version": "7.351.0",
+        "files": [
+          "libplacebo.txt",
+          "LGPL-2.1.txt"
+        ]
+      },
+      {
+        "name": "fast_float",
+        "version": "1bf7010",
+        "files": [
+          "fast_float.txt"
+        ]
+      },
+      {
+        "name": "glad",
+        "version": "73db193",
+        "files": [
+          "glad.txt"
+        ]
+      },
+      {
+        "name": "Vulkan-Headers",
+        "version": "cacef30",
+        "files": [
+          "vulkan-headers.txt"
+        ]
+      },
+      {
+        "name": "MoltenVK",
+        "version": "1.4.1",
+        "files": [
+          "moltenvk.txt"
+        ]
+      },
+      {
+        "name": "SPIRV-Cross",
+        "version": "adec7ac",
+        "files": [
+          "spirv-cross.txt",
+          "Apache-2.0.txt"
+        ]
+      },
+      {
+        "name": "SPIRV-Tools",
+        "version": "262bdab",
+        "files": [
+          "spirv-tools.txt",
+          "Apache-2.0.txt"
+        ]
+      },
+      {
+        "name": "SPIRV-Headers",
+        "version": "b824a46",
+        "files": [
+          "spirv-headers.txt"
+        ]
+      },
+      {
+        "name": "Vulkan-Headers",
+        "version": "6aefb8e",
+        "files": [
+          "vulkan-headers.txt"
+        ]
+      },
+      {
+        "name": "cereal",
+        "version": "a56bad8",
+        "files": [
+          "cereal.txt"
+        ]
+      },
+      {
+        "name": "Shaderc",
+        "version": "2025.5",
+        "files": [
+          "shaderc.txt",
+          "Apache-2.0.txt"
+        ]
+      },
+      {
+        "name": "glslang",
+        "version": "7a47e25",
+        "files": [
+          "glslang.txt"
+        ]
+      },
+      {
+        "name": "SpatialAudioBridge",
+        "version": "2.0.0",
+        "files": [
+          "spatialaudiobridge.txt"
         ]
       }
     ],

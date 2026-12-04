@@ -23,7 +23,7 @@ use tokio::{
 
 use crate::subprocess::{
     CommandError, Decoded, FRAME_TO_STDOUT, FrameError, TO_RGB, command_output, decode_args,
-    decode_output, frame_jpeg, keyframe_output,
+    decode_output, even_height, frame_jpeg, is_hdr, keyframe_output, sdr_scale,
 };
 
 const INTERVAL_MS: u64 = 10_000;
@@ -263,7 +263,7 @@ impl TrickplayWorker {
         let (source_width, source_height) = source_width
             .zip(source_height)
             .ok_or(TrickplayError::MissingDimensions)?;
-        let thumb_height = scaled_height(source_width, source_height);
+        let thumb_height = even_height(source_width, source_height, THUMB_WIDTH);
         let frame_count = duration_ms.div_ceil(INTERVAL_MS).max(1);
         let tiles_per_sheet = u64::from(TILE_COLUMNS * TILE_ROWS);
         let sheet_count = frame_count.div_ceil(tiles_per_sheet);
@@ -281,8 +281,8 @@ impl TrickplayWorker {
                 edition.id,
                 &temp_dir,
                 frame_count,
-                sheet_count,
                 tiles_per_sheet,
+                thumb_height,
             )
             .await;
         if let Err(error) = generated {
@@ -351,19 +351,20 @@ impl TrickplayWorker {
         edition: EditionId,
         output_dir: &Path,
         frame_count: u64,
-        sheet_count: u64,
         tiles_per_sheet: u64,
+        thumb_height: u32,
     ) -> Result<(), TrickplayError> {
+        let sheet_count = frame_count.div_ceil(tiles_per_sheet);
         let decode = decode_args(&self.decoder, media);
+        let scale = sdr_scale(is_hdr(&media.probe.0), THUMB_WIDTH, thumb_height);
         let mut decoded = Decoded::Keyframes;
         for index in 0..sheet_count {
             let tile_count = (frame_count - index * tiles_per_sheet).min(tiles_per_sheet);
             let start_ms = index * tiles_per_sheet * INTERVAL_MS;
             let sheet_path = output_dir.join(format!("sheet-{index:04}.jpg"));
             let filter = format!(
-                "fps=1/{}:start_time=0,scale={}:-2,tile={}x{}:nb_frames={}:padding=0:margin=0,{TO_RGB}",
+                "fps=1/{}:start_time=0,{scale},tile={}x{}:nb_frames={}:padding=0:margin=0,{TO_RGB}",
                 INTERVAL_MS / 1000,
-                THUMB_WIDTH,
                 TILE_COLUMNS,
                 TILE_ROWS,
                 tile_count
@@ -537,11 +538,6 @@ fn json_number(value: &serde_json::Value) -> Option<f64> {
         .as_f64()
         .or_else(|| value.as_str().and_then(|value| value.parse().ok()))
         .filter(|value| value.is_finite() && *value > 0.0)
-}
-
-fn scaled_height(width: u32, height: u32) -> u32 {
-    let scaled = (u64::from(height) * u64::from(THUMB_WIDTH)).div_ceil(u64::from(width));
-    scaled.div_ceil(2).max(1) as u32 * 2
 }
 
 fn format_seconds(milliseconds: u64) -> String {

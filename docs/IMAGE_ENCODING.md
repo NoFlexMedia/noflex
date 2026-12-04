@@ -9,7 +9,7 @@ Measured 2026-12-04 on an AMD Threadripper PRO 5955WX (16 cores, AVX2), one enco
 ## What ships
 
 - **Every JPEG the server writes is jpegli's encoder**, through zenjpeg (`noflex_core::jpeg`), progressive 4:4:4. That covers resized artwork (`?w=`/`?h=` renders of a JPEG, quality 80), generated movie art and profile pictures (quality 85), episode thumbnails and trickplay sheets (85). At quality 80 it scores SSIMULACRA2 78–80, against 78 for the `image` crate at its default 75, in 82–90% of the bytes.
-- **ffmpeg hands frames over as RGB**, not as JPEG: a PPM on stdout, converted from the matrix the frame is tagged with, chroma interpolated at full resolution (`TO_RGB` in `noflex-server/src/subprocess.rs`). See [Frames from video](#frames-from-video).
+- **ffmpeg hands frames over as RGB**, not as JPEG: a PPM on stdout, converted from the matrix the frame is tagged with, chroma interpolated at full resolution (`TO_RGB` in `noflex-server/src/subprocess.rs`). HDR sources are tone-mapped to SDR first, as movie art always was: a 100-tile sheet of a 4K HDR10 film took 4% more CPU for it, beside decoding. See [Frames from video](#frames-from-video).
 - **zenjpeg, not C++ jpegli:** it scored within a point of C++ jpegli on every set, at the same speed. It's pure Rust, so it builds under `cargo zigbuild` (the Linux bundles), MSVC and macOS as it is. The `jpegli` crate's C++ build broke the zig link, and needs CMake everywhere. It's AGPL-3.0-only, like the server.
 - **No AVIF artwork:** TVs can't count on decoding it.
   - The TV app's renderer decodes on Skia under tvOS, which has no AVIF decoder.

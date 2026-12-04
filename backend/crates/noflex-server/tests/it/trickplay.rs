@@ -130,7 +130,7 @@ async fn worker_uses_deterministic_ffmpeg_argv_and_persists_rollover() {
     assert!(std::path::Path::new(&asset.vtt_path).is_file());
     let argv = std::fs::read_to_string(temp.path().join("argv")).expect("argv");
     assert!(argv.contains("1000.000\n"));
-    assert!(argv.contains("fps=1/10:start_time=0,scale=160:-2,tile=10x10:nb_frames=1"));
+    assert!(argv.contains("fps=1/10:start_time=0,scale=160:90,tile=10x10:nb_frames=1"));
     assert!(
         storage
             .get_trickplay(edition.id)
@@ -138,6 +138,29 @@ async fn worker_uses_deterministic_ffmpeg_argv_and_persists_rollover() {
             .expect("stored")
             .is_some()
     );
+}
+
+#[tokio::test]
+async fn an_hdr_source_is_tone_mapped_to_the_tile_size() {
+    let temp = tempfile::tempdir().expect("temp");
+    let ffmpeg = temp.path().join("ffmpeg");
+    executable(
+        &ffmpeg,
+        "#!/bin/sh\nlog=\"$(dirname \"$0\")/argv\"\n: > \"$log\"\nfor arg in \"$@\"; do printf '%s\\n' \"$arg\" >> \"$log\"; done\nprintf 'P6\\n2 1\\n255\\n\\377\\000\\000\\000\\000\\377'\n",
+    );
+    let (storage, edition, mut media) = seed(temp.path()).await;
+    media.probe = serde_json::json!({
+        "video": { "width": 3840, "height": 1608, "transfer": "smpte2084" }
+    })
+    .into();
+    storage.upsert_media_file(&media).await.expect("media");
+    let worker = TrickplayWorker::new(storage, ffmpeg, temp.path().join("cache"));
+    let asset = worker.generate(&edition).await.expect("generate");
+
+    assert_eq!(asset.thumb_height, 68);
+    let argv = std::fs::read_to_string(temp.path().join("argv")).expect("argv");
+    assert!(argv.contains("fps=1/10:start_time=0,zscale=w=160:h=68:t=linear:"));
+    assert!(argv.contains(",tonemap=tonemap="));
 }
 
 #[tokio::test]

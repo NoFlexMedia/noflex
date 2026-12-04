@@ -278,6 +278,42 @@ async fn failed_grabs_leave_nothing_behind_and_back_off() {
 }
 
 #[tokio::test]
+async fn an_hdr_source_is_tone_mapped() {
+    let temp = tempfile::tempdir().expect("temp");
+    let media_root = temp.path().join("media");
+    std::fs::create_dir(&media_root).expect("media root");
+    let cache = temp.path().join("cache");
+    let f = seed(&media_root).await;
+    let edition = f
+        .storage
+        .editions_for_work(f.bare.id)
+        .await
+        .expect("editions")[0]
+        .id;
+    let mut media = f
+        .storage
+        .media_files_for_edition(edition)
+        .await
+        .expect("media")[0]
+        .clone();
+    media.probe = serde_json::json!({
+        "video": { "width": 3840, "height": 2160, "transfer": "arib-std-b67" }
+    })
+    .into();
+    f.storage.upsert_media_file(&media).await.expect("media");
+
+    EpisodeThumbWorker::new(f.storage.clone(), fake_ffmpeg(temp.path()), cache.clone())
+        .run_sweep()
+        .await;
+
+    let expected = cache.join(THUMB_DIR).join(format!("{}.jpg", f.bare.id));
+    assert_eq!(dimensions(&expected), (2, 1));
+    let argv = std::fs::read_to_string(temp.path().join("argv")).expect("argv");
+    assert!(argv.contains("\nzscale=w=640:h=360:t=linear:"));
+    assert!(argv.contains(",tonemap=tonemap="));
+}
+
+#[tokio::test]
 async fn a_source_without_keyframes_is_decoded_whole() {
     let temp = tempfile::tempdir().expect("temp");
     let media_root = temp.path().join("media");

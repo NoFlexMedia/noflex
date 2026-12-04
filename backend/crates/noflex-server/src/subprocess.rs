@@ -5,8 +5,9 @@
 
 use std::{path::Path, process::Stdio};
 
+use noflex_core::TonemapCurve;
 use noflex_storage::domain::MediaFile;
-use noflex_transcoder::{ProbeReport, hwdecode::HwDecoder};
+use noflex_transcoder::{ProbeReport, ffmpeg_argv::cpu_tonemap_filter, hwdecode::HwDecoder};
 use tokio::{process::Command, time::Duration};
 
 #[derive(Debug, thiserror::Error)]
@@ -148,6 +149,44 @@ async fn frames_output(
         Decoded::Every,
         command_output(program, every, timeout).await?,
     ))
+}
+
+/// Whether the video a stored probe ([`ProbeReport`]) describes is HDR: PQ
+/// (HDR10, and Dolby Vision on an HDR10 base) or HLG.
+pub fn is_hdr(probe: &serde_json::Value) -> bool {
+    matches!(
+        probe.pointer("/video/transfer").and_then(|v| v.as_str()),
+        Some("smpte2084" | "arib-std-b67")
+    )
+}
+
+/// The width and height of the video a stored probe describes, if known.
+pub fn video_size(probe: &serde_json::Value) -> Option<(u32, u32)> {
+    let size = |field: &str| {
+        probe
+            .pointer(&format!("/video/{field}"))
+            .and_then(|v| v.as_u64())
+            .and_then(|v| u32::try_from(v).ok())
+            .filter(|v| *v > 0)
+    };
+    size("width").zip(size("height"))
+}
+
+/// `source_height` scaled as `source_width` is to `width`, rounded up to even.
+pub fn even_height(source_width: u32, source_height: u32, width: u32) -> u32 {
+    let scaled = (u64::from(source_height) * u64::from(width)).div_ceil(u64::from(source_width));
+    u32::try_from(scaled.div_ceil(2).max(1) * 2).unwrap_or(u32::MAX)
+}
+
+/// A filter scaling a frame to `width`×`height`, tone-mapping it to SDR on the
+/// CPU if `hdr` ([`is_hdr`]): left alone, an HDR frame comes out grey and
+/// washed out. Only the frames kept are mapped, so it goes after any `fps`.
+pub fn sdr_scale(hdr: bool, width: u32, height: u32) -> String {
+    if hdr {
+        cpu_tonemap_filter(width, height, TonemapCurve::default())
+    } else {
+        format!("scale={width}:{height}")
+    }
 }
 
 /// The end of a grab's filter chain: whatever the source, RGB, converted from

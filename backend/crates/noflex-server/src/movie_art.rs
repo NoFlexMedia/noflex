@@ -31,7 +31,7 @@ use tokio::{
 };
 
 use crate::subprocess::{
-    CommandError, FRAME_TO_STDOUT, TO_RGB, decode_args, frame, keyframe_output,
+    CommandError, FRAME_TO_STDOUT, TO_RGB, decode_args, frame, is_hdr, keyframe_output, video_size,
 };
 
 const SWEEP_PAGE: u32 = 32;
@@ -431,24 +431,12 @@ fn tmp_and_dest(
     )
 }
 
-fn is_hdr(probe: &serde_json::Value) -> bool {
-    matches!(
-        probe.pointer("/video/transfer").and_then(|v| v.as_str()),
-        Some("smpte2084" | "arib-std-b67")
-    )
-}
-
 /// Candidates are scaled before `thumbnail` holds on to them. An HDR source is
 /// tone-mapped too, as its frames would otherwise come out grey and washed out.
 fn frame_filter(probe: &serde_json::Value) -> String {
-    let size = |field: &str| {
-        probe
-            .pointer(&format!("/video/{field}"))
-            .and_then(|v| v.as_u64())
-            .filter(|v| *v > 0)
-    };
-    let scale = match (is_hdr(probe), size("width"), size("height")) {
-        (true, Some(width), Some(height)) => {
+    let scale = match (is_hdr(probe), video_size(probe)) {
+        (true, Some((width, height))) => {
+            let (width, height) = (u64::from(width), u64::from(height));
             let scaled_width = width.min(u64::from(FRAME_WIDTH));
             let even = |v: u64| u32::try_from(v & !1).unwrap_or(FRAME_WIDTH);
             cpu_tonemap_filter(

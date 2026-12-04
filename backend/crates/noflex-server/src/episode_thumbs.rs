@@ -25,7 +25,8 @@ use tokio::{
 };
 
 use crate::subprocess::{
-    CommandError, FRAME_TO_STDOUT, FrameError, TO_RGB, decode_args, frame_jpeg, keyframe_output,
+    CommandError, FRAME_TO_STDOUT, FrameError, TO_RGB, decode_args, even_height, frame_jpeg,
+    is_hdr, keyframe_output, sdr_scale, video_size,
 };
 
 const SWEEP_PAGE: u32 = 32;
@@ -215,7 +216,12 @@ impl EpisodeThumbWorker {
         let dest = dir.join(format!("{}.jpg", episode.id));
         let decode = decode_args(&self.decoder, &media);
         let jpeg = self
-            .grab(&media.path, &decode, seek_ms(duration_ms))
+            .grab(
+                &media.path,
+                &decode,
+                &scale_filter(&media.probe.0),
+                seek_ms(duration_ms),
+            )
             .await?;
 
         let target = ImageTarget::Work(episode.id);
@@ -286,6 +292,7 @@ impl EpisodeThumbWorker {
         &self,
         source: &str,
         decode: &[String],
+        scale: &str,
         at_ms: u64,
     ) -> Result<Vec<u8>, EpisodeThumbError> {
         // Only keyframes are decoded, so the seek doesn't decode its way
@@ -302,7 +309,7 @@ impl EpisodeThumbWorker {
             "-sn".to_string(),
             "-dn".to_string(),
             "-vf".to_string(),
-            format!("scale={THUMB_WIDTH}:-2,{TO_RGB}"),
+            format!("{scale},{TO_RGB}"),
             "-frames:v".to_string(),
             "1".to_string(),
         ];
@@ -313,6 +320,19 @@ impl EpisodeThumbWorker {
         frame_jpeg(output.stdout, JPEG_QUALITY)
             .await?
             .ok_or(EpisodeThumbError::NoFrame)
+    }
+}
+
+/// Scales to [`THUMB_WIDTH`], tone-mapping HDR to SDR where the probe has the
+/// size the tone-mapper needs.
+fn scale_filter(probe: &serde_json::Value) -> String {
+    match video_size(probe) {
+        Some((width, height)) => sdr_scale(
+            is_hdr(probe),
+            THUMB_WIDTH,
+            even_height(width, height, THUMB_WIDTH),
+        ),
+        None => format!("scale={THUMB_WIDTH}:-2"),
     }
 }
 

@@ -19,7 +19,7 @@
   "dependencies": {
     "@firebolt-js/sdk": "1.7.0",
     "@solid-primitives/event-listener": "2.4.8",
-    "@solid-primitives/list": "0.1.2",
+    "@solid-primitives/list": "1.0.0",
     "@solid-primitives/mouse": "2.1.9",
     "@solid-primitives/scheduled": "1.5.4",
     "@solidjs/router": "0.16.3",

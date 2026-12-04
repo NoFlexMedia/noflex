@@ -9,6 +9,7 @@ import UIKit
 /// layer handed to vo_avfoundation as `wid`, the view holding it, and its
 /// picture-in-picture. Screens only borrow the view (PictureView), so
 /// minimizing, expanding and the flight between them never touch the output.
+@available(iOS 15.0, *)
 final class VideoSurface {
   let handle: OpaquePointer
   let host = HostView()
@@ -159,6 +160,7 @@ final class VideoSurface {
 
 /// Holds the display layer, and the subtitle layer vo_avfoundation puts beside
 /// it, so both move together between screens.
+@available(iOS 15.0, *)
 final class HostView: UIView {
   let display = AVSampleBufferDisplayLayer()
 
@@ -183,6 +185,7 @@ final class HostView: UIView {
   }
 }
 
+@available(iOS 15.0, *)
 private struct WeakPicture {
   weak var view: PictureView?
 }

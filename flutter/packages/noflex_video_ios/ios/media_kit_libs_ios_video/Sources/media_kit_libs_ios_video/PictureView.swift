@@ -6,6 +6,7 @@ import UIKit
 /// The platform view a PlayerPicture draws: a frame the surface's picture moves
 /// into while it's the newest one on screen. Corners are rounded here rather
 /// than by a Flutter clip, which platform views clip and hit-test badly.
+@available(iOS 15.0, *)
 final class PictureView: UIView {
   private weak var surface: VideoSurface?
 
@@ -46,6 +47,7 @@ final class PictureView: UIView {
   }
 }
 
+@available(iOS 15.0, *)
 final class PictureFactory: NSObject, FlutterPlatformViewFactory {
   private weak var plugin: NoflexVideoPlugin?
   private let messenger: FlutterBinaryMessenger
@@ -73,6 +75,7 @@ final class PictureFactory: NSObject, FlutterPlatformViewFactory {
 
 /// A picture's own channel carries its corner radius, which the flight between
 /// the full player and the mini one animates.
+@available(iOS 15.0, *)
 private final class Picture: NSObject, FlutterPlatformView {
   private let picture: PictureView
   private let channel: FlutterMethodChannel

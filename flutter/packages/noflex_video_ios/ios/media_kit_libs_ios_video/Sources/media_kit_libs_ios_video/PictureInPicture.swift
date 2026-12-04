@@ -7,6 +7,7 @@ import UIKit
 
 /// What's playing, as PipService says: whether, what may be done to it, and
 /// where it was when it said so.
+@available(iOS 15.0, *)
 struct PlaybackState {
   var playing = false
   var canPause = false
@@ -43,6 +44,7 @@ struct PlaybackState {
 /// The system's picture-in-picture for one surface, and the Now Playing it
 /// shares its state with. Its buttons become the actions Android's window
 /// sends (PipAction), so PlaybackService handles both alike.
+@available(iOS 15.0, *)
 final class PictureInPicture: NSObject {
   private weak var surface: VideoSurface?
   private let channel: FlutterMethodChannel
@@ -111,6 +113,7 @@ final class PictureInPicture: NSObject {
   }
 }
 
+@available(iOS 15.0, *)
 extension PictureInPicture: AVPictureInPictureControllerDelegate {
   func pictureInPictureControllerWillStartPictureInPicture(
     _ controller: AVPictureInPictureController
@@ -163,6 +166,7 @@ extension PictureInPicture: AVPictureInPictureControllerDelegate {
   }
 }
 
+@available(iOS 15.0, *)
 extension PictureInPicture: AVPictureInPictureSampleBufferPlaybackDelegate {
   func pictureInPictureController(
     _ controller: AVPictureInPictureController, setPlaying playing: Bool
@@ -210,6 +214,7 @@ extension PictureInPicture: AVPictureInPictureSampleBufferPlaybackDelegate {
 
 /// The lock screen's and Control Center's view of what's playing, and their
 /// buttons.
+@available(iOS 15.0, *)
 private final class NowPlaying {
   private var targets: [(MPRemoteCommand, Any)] = []
   /// Whose info is up, so a player going away doesn't clear the next one's.

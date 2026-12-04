@@ -9,6 +9,7 @@ import AVFoundation
 import Flutter
 import UIKit
 
+@available(iOS 15.0, *)
 public class NoflexVideoPlugin: NSObject, FlutterPlugin {
   private let pip: FlutterMethodChannel
   /// One per player, by its mpv handle.

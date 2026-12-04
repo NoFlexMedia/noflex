@@ -1,0 +1,21 @@
+[package]
+name = "noflex-crypto"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Envelope encryption at rest: key files, wrapped keys and seekable segmented AEAD streams"
+
+[dependencies]
+aes-gcm = { workspace = true }
+getrandom = { workspace = true }
+hkdf = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+tempfile = { workspace = true }

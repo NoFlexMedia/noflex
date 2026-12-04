@@ -15,6 +15,7 @@ members = [
     "crates/noflex-auth",
     "crates/noflex-server",
     "crates/noflex-segments",
+    "crates/noflex-crypto",
     "xtask",
 ]
 exclude = [
@@ -115,6 +116,10 @@ rusty-chromaprint = "0.3"
 wasmtime = { version = "51", default-features = false, features = ["async", "component-model", "component-model-async", "task-group-hook", "cranelift", "runtime", "std", "addr2line", "demangle", "parallel-compilation"] }
 wasmtime-wasi = { version = "51", default-features = false, features = ["p3"] }
 sha2 = "0.11"
+aes-gcm = "0.10"
+getrandom = "0.3"
+hkdf = "0.13"
+zeroize = "1"
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-24", "cuda", "openvino", "qnn", "vitis", "coreml", "directml", "migraphx"] }
 directories = "6"
 # The server as a Windows service.

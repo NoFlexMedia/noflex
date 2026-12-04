@@ -292,124 +292,137 @@ class _LocationCard extends StatelessWidget {
     final about = _about[location.key.name]!;
     final moving = location.pending != location.path;
     final locked = !location.editable;
+    final source = StatePill(
+      _sourceLabel(location.source),
+      tone: location.source == GConfigSource.DEFAULT
+          ? StateTone.none
+          : StateTone.info,
+    );
     return NfPanel(
       padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // Beside the explainer, the chip squeezes it to a sliver on a phone.
+          final narrow = constraints.maxWidth <= 480;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: NfColors.surface2,
-                  borderRadius: BorderRadius.circular(NfRadii.s),
-                ),
-                child: Icon(about.icon, size: 18, color: NfColors.text2),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(about.title, style: NfType.label),
-                    const SizedBox(height: 2),
-                    Text(about.detail, style: NfType.small),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              StatePill(
-                _sourceLabel(location.source),
-                tone: location.source == GConfigSource.DEFAULT
-                    ? StateTone.none
-                    : StateTone.info,
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: const Color(0x40000000),
-              borderRadius: BorderRadius.circular(NfRadii.s),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              child: Text(location.path, style: NfType.mono),
-            ),
-          ),
-          if (moving) ...[
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                const Icon(
-                  PhosphorIconsRegular.arrowRight,
-                  size: 14,
-                  color: NfColors.accent,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text.rich(
-                    TextSpan(
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: NfColors.surface2,
+                      borderRadius: BorderRadius.circular(NfRadii.s),
+                    ),
+                    child: Icon(about.icon, size: 18, color: NfColors.text2),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const TextSpan(text: 'Moves to '),
-                        TextSpan(text: location.pending, style: NfType.mono),
-                        const TextSpan(text: ' after a restart'),
+                        Text(about.title, style: NfType.label),
+                        const SizedBox(height: 2),
+                        Text(about.detail, style: NfType.small),
+                        if (narrow) ...[const SizedBox(height: 8), source],
                       ],
                     ),
-                    style: nfText(13, color: NfColors.accent),
                   ),
+                  if (!narrow) ...[const SizedBox(width: 8), source],
+                ],
+              ),
+              const SizedBox(height: 12),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: const Color(0x40000000),
+                  borderRadius: BorderRadius.circular(NfRadii.s),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  child: Text(location.path, style: NfType.mono),
+                ),
+              ),
+              if (moving) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    const Icon(
+                      PhosphorIconsRegular.arrowRight,
+                      size: 14,
+                      color: NfColors.accent,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text.rich(
+                        TextSpan(
+                          children: [
+                            const TextSpan(text: 'Moves to '),
+                            TextSpan(
+                              text: location.pending,
+                              style: NfType.mono,
+                            ),
+                            const TextSpan(text: ' after a restart'),
+                          ],
+                        ),
+                        style: nfText(13, color: NfColors.accent),
+                      ),
+                    ),
+                  ],
                 ),
               ],
-            ),
-          ],
-          const SizedBox(height: 12),
-          if (locked)
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Padding(
-                  padding: EdgeInsets.only(top: 1),
-                  child: Icon(
-                    PhosphorIconsRegular.lock,
-                    size: 15,
-                    color: NfColors.text3,
-                  ),
+              const SizedBox(height: 12),
+              if (locked)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.only(top: 1),
+                      child: Icon(
+                        PhosphorIconsRegular.lock,
+                        size: 15,
+                        color: NfColors.text3,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        location.lockedReason ?? 'This can’t be changed here.',
+                        style: NfType.small,
+                      ),
+                    ),
+                  ],
+                )
+              else
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (location.source == GConfigSource.CONFIG_FILE)
+                      NfButton(
+                        label: 'Use default',
+                        style: NfButtonStyle.ghost,
+                        size: NfButtonSize.small,
+                        onPressed: busy ? null : onDefault,
+                      ),
+                    NfButton(
+                      label: 'Change…',
+                      size: NfButtonSize.small,
+                      icon: const Icon(PhosphorIconsRegular.folderOpen),
+                      busy: busy,
+                      onPressed: busy ? null : onChange,
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    location.lockedReason ?? 'This can’t be changed here.',
-                    style: NfType.small,
-                  ),
-                ),
-              ],
-            )
-          else
-            Wrap(
-              alignment: WrapAlignment.end,
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                if (location.source == GConfigSource.CONFIG_FILE)
-                  NfButton(
-                    label: 'Use default',
-                    style: NfButtonStyle.ghost,
-                    size: NfButtonSize.small,
-                    onPressed: busy ? null : onDefault,
-                  ),
-                NfButton(
-                  label: 'Change…',
-                  size: NfButtonSize.small,
-                  icon: const Icon(PhosphorIconsRegular.folderOpen),
-                  busy: busy,
-                  onPressed: busy ? null : onChange,
-                ),
-              ],
-            ),
-        ],
+            ],
+          );
+        },
       ),
     );
   }

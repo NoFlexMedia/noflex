@@ -339,19 +339,17 @@ class _FolderBrowserState extends State<FolderBrowser> {
             onChanged: _toggleHidden,
           ),
           const SizedBox(height: 4),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  here.isEmpty ? 'Choose a folder' : here,
-                  style: here.isEmpty
-                      ? NfType.caption
-                      : NfType.mono.copyWith(color: NfColors.text3),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              const SizedBox(width: 10),
-              NfButton(
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final picked = Text(
+                here.isEmpty ? 'Choose a folder' : here,
+                style: here.isEmpty
+                    ? NfType.caption
+                    : NfType.mono.copyWith(color: NfColors.text3),
+                overflow: TextOverflow.ellipsis,
+              );
+              final button = NfButton(
+                expand: constraints.maxWidth <= 480,
                 label: already
                     ? 'Added'
                     : missing != null
@@ -367,8 +365,23 @@ class _FolderBrowserState extends State<FolderBrowser> {
                 onPressed: selection == null
                     ? null
                     : () => widget.onChoose(selection),
-              ),
-            ],
+              );
+              // A folder's name can be long: on a phone the button takes a
+              // line of its own rather than pushing past the edge.
+              if (constraints.maxWidth <= 480) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [picked, const SizedBox(height: 8), button],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(flex: 3, child: picked),
+                  const SizedBox(width: 10),
+                  Flexible(flex: 2, child: button),
+                ],
+              );
+            },
           ),
         ],
       );

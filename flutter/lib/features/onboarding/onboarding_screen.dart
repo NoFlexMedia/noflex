@@ -459,7 +459,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   children: [
                     _KindIcon(kind.icon, size: 36),
                     const SizedBox(width: 12),
-                    Text(kind.label, style: NfType.label),
+                    Expanded(child: Text(kind.label, style: NfType.label)),
                   ],
                 ),
                 const SizedBox(height: 12),
@@ -719,6 +719,7 @@ class _Actions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Row(
+    mainAxisAlignment: MainAxisAlignment.spaceBetween,
     children: [
       NfButton(
         label: 'Back',
@@ -726,8 +727,9 @@ class _Actions extends StatelessWidget {
         icon: const Icon(PhosphorIconsRegular.arrowLeft),
         onPressed: onBack,
       ),
-      const Spacer(),
-      primary,
+      const SizedBox(width: 12),
+      // Gives way before the row overflows: the label ellipsizes.
+      Flexible(child: primary),
     ],
   );
 }
@@ -857,7 +859,7 @@ class _AddedRow extends StatelessWidget {
             child: CircularProgressIndicator(strokeWidth: 1.8),
           ),
           const SizedBox(width: 8),
-          Text('Scanning…', style: NfType.small),
+          Flexible(child: Text('Scanning…', style: NfType.small)),
         ],
       ),
       GScanState.FAILED => Row(
@@ -869,9 +871,11 @@ class _AddedRow extends StatelessWidget {
             color: NfColors.danger,
           ),
           const SizedBox(width: 6),
-          Text(
-            'Scan failed',
-            style: NfType.small.copyWith(color: NfColors.danger),
+          Flexible(
+            child: Text(
+              'Scan failed',
+              style: NfType.small.copyWith(color: NfColors.danger),
+            ),
           ),
         ],
       ),
@@ -886,9 +890,11 @@ class _AddedRow extends StatelessWidget {
             color: NfColors.success,
           ),
           const SizedBox(width: 6),
-          Text(
-            'Found ${plural(scan?.summary?.added ?? 0, 'title')}',
-            style: NfType.small.copyWith(color: NfColors.success),
+          Flexible(
+            child: Text(
+              'Found ${plural(scan?.summary?.added ?? 0, 'title')}',
+              style: NfType.small.copyWith(color: NfColors.success),
+            ),
           ),
         ],
       ),
@@ -903,46 +909,55 @@ class _AddedRow extends StatelessWidget {
         ),
         child: Padding(
           padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final changing = AnimatedSwitcher(
+                duration: NfMotion.base,
+                child: KeyedSubtree(key: ValueKey(scan?.state), child: status),
+              );
+              // Beside the name, the status squeezes it on a phone; under it,
+              // both get the width.
+              final narrow = constraints.maxWidth <= 480;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _KindIcon(kind.icon, size: 40),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          library.name,
-                          style: NfType.label,
-                          overflow: TextOverflow.ellipsis,
+                  Row(
+                    children: [
+                      _KindIcon(kind.icon, size: 40),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              library.name,
+                              style: NfType.label,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${kind.label} · ${plural(library.paths.length, 'folder')}',
+                              style: NfType.caption,
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '${kind.label} · ${plural(library.paths.length, 'folder')}',
-                          style: NfType.caption,
-                        ),
-                      ],
-                    ),
+                      ),
+                      if (!narrow) ...[const SizedBox(width: 10), changing],
+                    ],
                   ),
-                  const SizedBox(width: 10),
-                  AnimatedSwitcher(
-                    duration: NfMotion.base,
-                    child: KeyedSubtree(
-                      key: ValueKey(scan?.state),
-                      child: status,
+                  if (narrow)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10, left: 52),
+                      child: changing,
                     ),
-                  ),
+                  if (scan?.state == GScanState.FAILED && scan?.error != null)
+                    Padding(
+                      padding: EdgeInsets.only(top: 10, left: narrow ? 52 : 0),
+                      child: Text(scan!.error!, style: NfType.small),
+                    ),
                 ],
-              ),
-              if (scan?.state == GScanState.FAILED && scan?.error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 10),
-                  child: Text(scan!.error!, style: NfType.small),
-                ),
-            ],
+              );
+            },
           ),
         ),
       ),

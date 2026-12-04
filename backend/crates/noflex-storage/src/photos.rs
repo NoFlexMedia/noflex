@@ -82,3 +82,113 @@ impl PhotoLibrary {
             .map_err(|e| async_graphql::Error::new(e.to_string()))
     }
 }
+
+/// Whether an asset is a still or a video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
+pub enum PhotoMedia {
+    Still,
+    Video,
+}
+
+/// A place on Earth, in degrees and metres above sea level.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, SimpleObject)]
+pub struct PhotoLocation {
+    pub latitude: f64,
+    pub longitude: f64,
+    pub altitude: Option<f64>,
+}
+
+/// A photo or video in a Photos library: the [`Work`](crate::Work) subtype
+/// with what the timeline orders and filters by.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, SimpleObject)]
+pub struct PhotoAsset {
+    pub work_id: noflex_core::WorkId,
+    pub library_id: LibraryId,
+    pub media: PhotoMedia,
+    /// When it was taken, in UTC.
+    pub taken_at: OffsetDateTime,
+    /// The offset from UTC the camera recorded, in minutes; null when it
+    /// recorded none and `takenAt` assumed one.
+    pub taken_offset_minutes: Option<i32>,
+    pub location: Option<PhotoLocation>,
+    /// Pixels as stored, before `orientation`.
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    /// EXIF orientation, 1 to 8.
+    pub orientation: u8,
+    pub camera_make: Option<String>,
+    pub camera_model: Option<String>,
+    pub lens: Option<String>,
+    /// Whether it carries a clip: a motion photo or a Live Photo.
+    pub has_motion: bool,
+    /// Whether it carries an HDR gain map.
+    pub has_gain_map: bool,
+    pub is_panorama: bool,
+    pub fidelity: PhotoFidelity,
+    /// When the original goes, leaving the optimized copy; null while it's
+    /// kept.
+    pub original_discard_at: Option<OffsetDateTime>,
+    /// SHA-256 of the original as uploaded, hex.
+    pub checksum: String,
+    /// The uploading device's id for it, for telling what's backed up.
+    pub device_asset_id: Option<String>,
+    pub favorite: bool,
+    pub archived: bool,
+    pub trashed_at: Option<OffsetDateTime>,
+}
+
+/// An upload in flight. Its id is the media file it becomes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhotoUpload {
+    pub id: noflex_core::MediaFileId,
+    pub library_id: LibraryId,
+    pub file_name: String,
+    pub size_bytes: u64,
+    /// SHA-256 the uploader declared, hex.
+    pub checksum: String,
+    pub device_asset_id: Option<String>,
+    /// What the uploader asked for; `None` is the library's default.
+    pub fidelity: Option<PhotoFidelity>,
+    /// When the uploader's device says it was taken, for a file that
+    /// doesn't say itself.
+    pub taken_at_hint: Option<OffsetDateTime>,
+    pub created_at: OffsetDateTime,
+}
+
+/// How [`Storage::begin_photo_upload`](crate::Storage::begin_photo_upload)
+/// answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UploadStart {
+    /// A new upload, to send from the start.
+    New(PhotoUpload),
+    /// The same content was already being uploaded: carry on with that one.
+    Resume(PhotoUpload),
+    /// The library already has it.
+    Existing(noflex_core::WorkId),
+    /// It would take the library past its quota.
+    OverQuota { used_bytes: u64, quota_bytes: u64 },
+}
+
+/// What a Photos library takes up, in bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, SimpleObject)]
+pub struct PhotoUsage {
+    /// Every file its assets keep.
+    pub stored_bytes: u64,
+    /// Uploads in flight, held against the quota until they land.
+    pub reserved_bytes: u64,
+}
+
+impl PhotoUsage {
+    pub fn total(self) -> u64 {
+        self.stored_bytes.saturating_add(self.reserved_bytes)
+    }
+}
+
+/// Everything a finished upload becomes, written together.
+#[derive(Debug, Clone)]
+pub struct NewPhotoAsset {
+    pub work: crate::Work,
+    pub edition: crate::Edition,
+    pub media_file: crate::MediaFile,
+    pub asset: PhotoAsset,
+}

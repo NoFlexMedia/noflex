@@ -639,7 +639,63 @@ CREATE TABLE IF NOT EXISTS photo_libraries (
     default_fidelity     TEXT NOT NULL,
     original_grace_days  INTEGER,
     pregenerate_previews INTEGER NOT NULL,
-    created_at           TEXT NOT NULL
+    created_at           TEXT NOT NULL,
+    -- The library's data key, wrapped under the server's photos.key. Set
+    -- once, the first time something is stored, and never replaced.
+    wrapped_key          BLOB
+);
+
+-- A photo or video in a Photos library: the `works` subtype carrying what
+-- the timeline orders and filters by. `taken_at` is UTC; `taken_offset_min`
+-- the offset the camera recorded, NULL when it recorded none. `checksum`
+-- is the SHA-256 of the original as uploaded, which stays the asset's
+-- identity after the original itself is discarded.
+CREATE TABLE IF NOT EXISTS photo_assets (
+    work_id             BLOB PRIMARY KEY REFERENCES works(id) ON DELETE CASCADE,
+    library_id          BLOB NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    media               TEXT NOT NULL,
+    taken_at            TEXT NOT NULL,
+    taken_offset_min    INTEGER,
+    latitude            REAL,
+    longitude           REAL,
+    altitude            REAL,
+    width               INTEGER,
+    height              INTEGER,
+    orientation         INTEGER NOT NULL DEFAULT 1,
+    camera_make         TEXT,
+    camera_model        TEXT,
+    lens                TEXT,
+    has_motion          INTEGER NOT NULL DEFAULT 0,
+    has_gain_map        INTEGER NOT NULL DEFAULT 0,
+    is_panorama         INTEGER NOT NULL DEFAULT 0,
+    fidelity            TEXT NOT NULL,
+    original_discard_at TEXT,
+    checksum            BLOB NOT NULL,
+    device_asset_id     TEXT,
+    favorite            INTEGER NOT NULL DEFAULT 0,
+    archived            INTEGER NOT NULL DEFAULT 0,
+    trashed_at          TEXT,
+    UNIQUE (library_id, checksum)
+);
+
+CREATE INDEX IF NOT EXISTS photo_assets_timeline
+    ON photo_assets(library_id, taken_at);
+
+-- An upload in flight. Its id is the media file it becomes, whose key seals
+-- the bytes as they arrive; what has arrived is the temporary file's to
+-- say. Its declared size counts against the owner's quota until it lands
+-- or is abandoned.
+CREATE TABLE IF NOT EXISTS photo_uploads (
+    id              BLOB PRIMARY KEY,
+    library_id      BLOB NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    file_name       TEXT NOT NULL,
+    size_bytes      INTEGER NOT NULL,
+    checksum        BLOB NOT NULL,
+    device_asset_id TEXT,
+    fidelity        TEXT,
+    taken_at_hint   TEXT,
+    created_at      TEXT NOT NULL,
+    UNIQUE (library_id, checksum)
 );
 
 -- Host-side bookkeeping for plugin background tasks. Plugins never see

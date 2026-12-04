@@ -3295,6 +3295,7 @@ name = "noflex-storage-turso"
 version = "0.0.1"
 dependencies = [
  "async-trait",
+ "hex",
  "noflex-core",
  "noflex-storage",
  "serde",

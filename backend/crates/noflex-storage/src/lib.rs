@@ -32,7 +32,10 @@ pub use domain::{
 };
 pub use error::{StorageError, StorageResult};
 pub use indexing::{IndexingProgress, IndexingStage};
-pub use photos::{PhotoFidelity, PhotoLibrary, PhotoPolicy};
+pub use photos::{
+    NewPhotoAsset, PhotoAsset, PhotoFidelity, PhotoLibrary, PhotoLocation, PhotoMedia, PhotoPolicy,
+    PhotoUpload, PhotoUsage, UploadStart,
+};
 pub use query::{
     HybridQuery, ItemPage, ListTagsQuery, ListWorksQuery, MatchMode, Page, PageCursor, SearchMode,
     SortOrder, TagQuery, WatchedFilter, WorkFacet, WorkFacetValue, WorkFacetValues,

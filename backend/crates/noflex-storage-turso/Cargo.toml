@@ -11,6 +11,7 @@ description = "Rust Turso (in-process SQLite-compatible) backend for noflex-stor
 noflex-core = { workspace = true }
 noflex-storage = { workspace = true }
 async-trait = { workspace = true }
+hex = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }

@@ -26,7 +26,9 @@ use noflex_storage::{
         VideoScan, WatchRoom, WatchRoomMember, WatchRoomState, Work,
     },
     error::{StorageError, StorageResult},
-    photos::{PhotoLibrary, PhotoPolicy},
+    photos::{
+        NewPhotoAsset, PhotoAsset, PhotoLibrary, PhotoPolicy, PhotoUpload, PhotoUsage, UploadStart,
+    },
     query::{
         HybridQuery, ItemPage, ListTagsQuery, ListWorksQuery, Page, PageCursor, SearchMode,
         TagQuery,
@@ -767,6 +769,72 @@ impl Storage for TursoStore {
         transact!(self, Lane::Concurrent, |conn| repo::photos::update_library(
             conn, photos
         ))
+    }
+    async fn photo_library_key(&self, library: LibraryId) -> StorageResult<Option<Vec<u8>>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photos::library_key(&conn, library).await
+    }
+    async fn init_photo_library_key(
+        &self,
+        library: LibraryId,
+        wrapped: &[u8],
+    ) -> StorageResult<Vec<u8>> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::photos::init_library_key(conn, library, wrapped)
+        })
+    }
+    async fn any_photo_library_key(&self) -> StorageResult<bool> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photos::any_library_key(&conn).await
+    }
+    async fn photo_usage(&self, library: LibraryId) -> StorageResult<PhotoUsage> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photos::usage(&conn, library).await
+    }
+    async fn begin_photo_upload(
+        &self,
+        upload: &PhotoUpload,
+        quota_bytes: Option<u64>,
+    ) -> StorageResult<UploadStart> {
+        transact!(self, Lane::Serial, |conn| repo::photos::begin_upload(
+            conn,
+            upload,
+            quota_bytes
+        ))
+    }
+    async fn get_photo_upload(&self, id: MediaFileId) -> StorageResult<Option<PhotoUpload>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photos::get_upload(&conn, id).await
+    }
+    async fn delete_photo_upload(&self, id: MediaFileId) -> StorageResult<Option<PhotoUpload>> {
+        transact!(self, Lane::Concurrent, |conn| repo::photos::delete_upload(
+            conn, id
+        ))
+    }
+    async fn stale_photo_uploads(&self, before: OffsetDateTime) -> StorageResult<Vec<PhotoUpload>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photos::stale_uploads(&conn, before).await
+    }
+    async fn commit_photo_upload(
+        &self,
+        upload: MediaFileId,
+        asset: &NewPhotoAsset,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Serial, |conn| repo::photos::commit_upload(
+            conn, upload, asset
+        ))
+    }
+    async fn get_photo_asset(&self, work: WorkId) -> StorageResult<Option<PhotoAsset>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photos::get_asset(&conn, work).await
+    }
+    async fn photo_checksums_present(
+        &self,
+        library: LibraryId,
+        checksums: &[String],
+    ) -> StorageResult<Vec<String>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photos::checksums_present(&conn, library, checksums).await
     }
 
     async fn get_user_restrictions(&self, user: UserId) -> StorageResult<Option<UserRestrictions>> {

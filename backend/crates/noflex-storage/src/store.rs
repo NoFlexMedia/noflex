@@ -30,7 +30,9 @@ use crate::{
         WatchRoomMember, WatchRoomState, WatchedWork, Work, WorkFeatures,
     },
     error::StorageResult,
-    photos::{PhotoLibrary, PhotoPolicy},
+    photos::{
+        NewPhotoAsset, PhotoAsset, PhotoLibrary, PhotoPolicy, PhotoUpload, PhotoUsage, UploadStart,
+    },
     query::{
         HybridQuery, ItemPage, ListTagsQuery, ListWorksQuery, Page, PageCursor, PlaySessionQuery,
         TagQuery, WorkFacetValues, WorkFacetsQuery,
@@ -459,6 +461,56 @@ pub trait Storage: Send + Sync + 'static {
     /// owner and creation time never change. An unknown library is
     /// [`StorageError::NotFound`](crate::StorageError::NotFound).
     async fn update_photo_library(&self, photos: &PhotoLibrary) -> StorageResult<()>;
+    /// The data key of `library`'s Photos library, as wrapped, if one has
+    /// been set.
+    async fn photo_library_key(&self, library: LibraryId) -> StorageResult<Option<Vec<u8>>>;
+    /// Set `library`'s wrapped data key unless one already is, and return
+    /// whichever is now stored: two callers racing to set one both get the
+    /// winner's. An unknown library is
+    /// [`StorageError::NotFound`](crate::StorageError::NotFound).
+    async fn init_photo_library_key(
+        &self,
+        library: LibraryId,
+        wrapped: &[u8],
+    ) -> StorageResult<Vec<u8>>;
+    /// Whether any Photos library has a data key, which only the server's
+    /// key can open.
+    async fn any_photo_library_key(&self) -> StorageResult<bool>;
+    /// What `library` takes up: what its assets keep, and its uploads in
+    /// flight.
+    async fn photo_usage(&self, library: LibraryId) -> StorageResult<PhotoUsage>;
+    /// Start `upload`, unless the library has its content already
+    /// ([`UploadStart::Existing`]) or is uploading it
+    /// ([`UploadStart::Resume`]), or it would take the library's
+    /// [`photo_usage`](Self::photo_usage) past `quota_bytes`.
+    async fn begin_photo_upload(
+        &self,
+        upload: &PhotoUpload,
+        quota_bytes: Option<u64>,
+    ) -> StorageResult<UploadStart>;
+    async fn get_photo_upload(&self, id: MediaFileId) -> StorageResult<Option<PhotoUpload>>;
+    /// Forget an upload, returning it; its reservation goes with it.
+    async fn delete_photo_upload(&self, id: MediaFileId) -> StorageResult<Option<PhotoUpload>>;
+    /// Uploads begun before `before`, oldest first, for abandoning.
+    async fn stale_photo_uploads(&self, before: OffsetDateTime) -> StorageResult<Vec<PhotoUpload>>;
+    /// Turn upload `upload` into `asset`, all at once: the upload is gone and
+    /// the work, edition, media file and asset are there, or nothing
+    /// changed. A missing upload is
+    /// [`StorageError::NotFound`](crate::StorageError::NotFound); content the
+    /// library got meanwhile is a
+    /// [`StorageError::Conflict`](crate::StorageError::Conflict).
+    async fn commit_photo_upload(
+        &self,
+        upload: MediaFileId,
+        asset: &NewPhotoAsset,
+    ) -> StorageResult<()>;
+    async fn get_photo_asset(&self, work: WorkId) -> StorageResult<Option<PhotoAsset>>;
+    /// Which of `checksums` (SHA-256, hex) `library` already has.
+    async fn photo_checksums_present(
+        &self,
+        library: LibraryId,
+        checksums: &[String],
+    ) -> StorageResult<Vec<String>>;
 
     // ---- Restrictions / target access ----------------------------------
     async fn get_user_restrictions(&self, user: UserId) -> StorageResult<Option<UserRestrictions>>;

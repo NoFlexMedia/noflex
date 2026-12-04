@@ -19,7 +19,10 @@ use crate::{
         UserRestrictions, VideoScan, WatchRoom, WatchRoomMember, WatchRoomState, Work,
     },
     error::{StorageError, StorageResult},
-    photos::{PhotoFidelity, PhotoLibrary, PhotoPolicy},
+    photos::{
+        NewPhotoAsset, PhotoAsset, PhotoFidelity, PhotoLibrary, PhotoLocation, PhotoMedia,
+        PhotoPolicy, PhotoUpload, UploadStart,
+    },
     query::PageCursor,
     store::{Storage, atomic},
 };
@@ -185,6 +188,8 @@ where
     photo_libraries_are_private_to_their_owner(store).await;
     photo_library_is_one_per_owner_and_goes_with_them(store).await;
     photo_policy_round_trip(store).await;
+    photo_library_key_is_set_once(store).await;
+    photo_uploads_dedupe_reserve_and_commit(store).await;
     episodes_are_rated_as_their_series(store).await;
     batch_work_reads_preserve_order_and_access(store).await;
     watch_room_lifecycle(store).await;
@@ -12679,6 +12684,21 @@ async fn photo_libraries_are_private_to_their_owner<S: Storage + ?Sized>(store: 
     let now = OffsetDateTime::now_utc();
     let photo = make_work_of_kind(library.id, WorkKind::Photo, "Private Beach", now);
     store.upsert_work(&photo).await.expect("photo");
+    let mut cursor = None;
+    loop {
+        let page = store
+            .works_missing_embedding("photo-privacy-test", 500, cursor)
+            .await
+            .expect("missing embeddings");
+        assert!(
+            page.items.iter().all(|w| w.id != photo.id),
+            "a photo never goes to the text embedder"
+        );
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
     let movie = make_work(server.id, "Photo Privacy Movie", now);
     store.upsert_work(&movie).await.expect("movie");
     store
@@ -12899,6 +12919,243 @@ async fn photo_policy_round_trip<S: Storage + ?Sized>(store: &S) {
     assert!(
         store
             .get_photo_policy(user.id)
+            .await
+            .expect("gone")
+            .is_none()
+    );
+}
+
+async fn photo_library_key_is_set_once<S: Storage + ?Sized>(store: &S) {
+    let owner = make_user("photo-key-owner", false);
+    store.upsert_user(&owner).await.expect("owner");
+    let (library, photos) = make_photo_library(owner.id, "Keyed Photos");
+    store
+        .create_photo_library(&library, &photos)
+        .await
+        .expect("create");
+    assert_eq!(
+        store.photo_library_key(library.id).await.expect("none"),
+        None
+    );
+    assert_eq!(
+        store
+            .init_photo_library_key(library.id, b"first")
+            .await
+            .expect("set"),
+        b"first"
+    );
+    assert_eq!(
+        store
+            .init_photo_library_key(library.id, b"second")
+            .await
+            .expect("kept"),
+        b"first",
+        "a set key is never replaced"
+    );
+    assert!(store.any_photo_library_key().await.expect("any"));
+    assert!(matches!(
+        store.init_photo_library_key(LibraryId::new(), b"x").await,
+        Err(StorageError::NotFound)
+    ));
+    store.delete_user(owner.id).await.expect("delete");
+}
+
+fn checksum(seed: u8) -> String {
+    format!("{seed:02x}").repeat(32)
+}
+
+fn make_upload(library: LibraryId, seed: u8, size_bytes: u64) -> PhotoUpload {
+    PhotoUpload {
+        id: MediaFileId::new(),
+        library_id: library,
+        file_name: format!("PXL_{seed}.jpg"),
+        size_bytes,
+        checksum: checksum(seed),
+        device_asset_id: Some(format!("device-{seed}")),
+        fidelity: Some(PhotoFidelity::Original),
+        taken_at_hint: None,
+        created_at: OffsetDateTime::now_utc()
+            .replace_nanosecond(0)
+            .expect("whole second"),
+    }
+}
+
+fn asset_from(upload: &PhotoUpload, size_bytes: u64) -> NewPhotoAsset {
+    let now = OffsetDateTime::now_utc()
+        .replace_nanosecond(0)
+        .expect("whole second");
+    let work = make_work_of_kind(upload.library_id, WorkKind::Photo, &upload.file_name, now);
+    let edition = make_edition(work.id, "Original");
+    let mut media_file = make_media(edition.id, &format!("/photos/{}", upload.id), now);
+    media_file.id = upload.id;
+    media_file.size_bytes = size_bytes;
+    let asset = PhotoAsset {
+        work_id: work.id,
+        library_id: upload.library_id,
+        media: PhotoMedia::Still,
+        taken_at: now,
+        taken_offset_minutes: Some(-420),
+        location: Some(PhotoLocation {
+            latitude: 37.8,
+            longitude: -122.4,
+            altitude: Some(12.5),
+        }),
+        width: Some(4000),
+        height: Some(3000),
+        orientation: 6,
+        camera_make: Some("Google".into()),
+        camera_model: Some("Pixel 9 Pro".into()),
+        lens: None,
+        has_motion: true,
+        has_gain_map: true,
+        is_panorama: false,
+        fidelity: PhotoFidelity::Original,
+        original_discard_at: None,
+        checksum: upload.checksum.clone(),
+        device_asset_id: upload.device_asset_id.clone(),
+        favorite: false,
+        archived: false,
+        trashed_at: None,
+    };
+    NewPhotoAsset {
+        work,
+        edition,
+        media_file,
+        asset,
+    }
+}
+
+async fn photo_uploads_dedupe_reserve_and_commit<S: Storage + ?Sized>(store: &S) {
+    let owner = make_user("photo-upload-owner", false);
+    store.upsert_user(&owner).await.expect("owner");
+    let (library, photos) = make_photo_library(owner.id, "Upload Photos");
+    store
+        .create_photo_library(&library, &photos)
+        .await
+        .expect("create");
+    let quota = Some(1_000);
+
+    let first = make_upload(library.id, 1, 600);
+    assert_eq!(
+        store
+            .begin_photo_upload(&first, quota)
+            .await
+            .expect("begin"),
+        UploadStart::New(first.clone())
+    );
+    assert_eq!(
+        store
+            .photo_usage(library.id)
+            .await
+            .expect("usage")
+            .reserved_bytes,
+        600
+    );
+    let again = PhotoUpload {
+        id: MediaFileId::new(),
+        ..first.clone()
+    };
+    assert_eq!(
+        store
+            .begin_photo_upload(&again, quota)
+            .await
+            .expect("resume"),
+        UploadStart::Resume(first.clone()),
+        "the same content carries on with the upload under way"
+    );
+    let second = make_upload(library.id, 2, 500);
+    assert_eq!(
+        store
+            .begin_photo_upload(&second, quota)
+            .await
+            .expect("over"),
+        UploadStart::OverQuota {
+            used_bytes: 600,
+            quota_bytes: 1_000,
+        }
+    );
+    assert_eq!(
+        store.get_photo_upload(second.id).await.expect("get"),
+        None,
+        "a refused upload reserves nothing"
+    );
+
+    let new = asset_from(&first, 550);
+    store
+        .commit_photo_upload(first.id, &new)
+        .await
+        .expect("commit");
+    assert_eq!(store.get_photo_upload(first.id).await.expect("get"), None);
+    assert_eq!(
+        store.get_photo_asset(new.work.id).await.expect("asset"),
+        Some(new.asset.clone())
+    );
+    assert!(
+        store
+            .media_file_by_id(first.id)
+            .await
+            .expect("media")
+            .is_some()
+    );
+    let usage = store.photo_usage(library.id).await.expect("usage");
+    assert_eq!((usage.stored_bytes, usage.reserved_bytes), (550, 0));
+    assert!(matches!(
+        store.commit_photo_upload(first.id, &new).await,
+        Err(StorageError::NotFound)
+    ));
+    assert_eq!(
+        store
+            .begin_photo_upload(&again, quota)
+            .await
+            .expect("existing"),
+        UploadStart::Existing(new.work.id)
+    );
+    assert_eq!(
+        store
+            .photo_checksums_present(library.id, &[checksum(1), checksum(2)])
+            .await
+            .expect("present"),
+        vec![checksum(1)]
+    );
+
+    let mismatched = make_upload(library.id, 3, 100);
+    store
+        .begin_photo_upload(&mismatched, None)
+        .await
+        .expect("begin");
+    let mut wrong = asset_from(&mismatched, 100);
+    wrong.asset.checksum = checksum(4);
+    assert!(
+        matches!(
+            store.commit_photo_upload(mismatched.id, &wrong).await,
+            Err(StorageError::InvalidInput(_))
+        ),
+        "an asset is the content the upload declared"
+    );
+    let stale = store
+        .stale_photo_uploads(OffsetDateTime::now_utc() + time::Duration::minutes(1))
+        .await
+        .expect("stale");
+    assert_eq!(stale, vec![mismatched.clone()]);
+    assert_eq!(
+        store
+            .delete_photo_upload(mismatched.id)
+            .await
+            .expect("delete"),
+        Some(mismatched.clone())
+    );
+    assert_eq!(
+        store
+            .delete_photo_upload(mismatched.id)
+            .await
+            .expect("again"),
+        None
+    );
+
+    store.delete_user(owner.id).await.expect("delete");
+    assert!(
+        store
+            .get_photo_asset(new.work.id)
             .await
             .expect("gone")
             .is_none()

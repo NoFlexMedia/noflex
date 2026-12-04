@@ -144,13 +144,17 @@ const EMB_NEAREST: &str = "SELECT e.target_id, vector_distance_cos(e.vector_blob
 // Anti-join on `embeddings` for the backfill sweep. Ordering by `w.id`
 // keeps the keyset cursor stable: a work's id is fixed at upsert, so
 // the same page can be re-resumed after a crash.
+/// Works in a Photos library never go to the text embedder, which an
+/// administrator may point at a remote service: a photo's title is its file
+/// name, and its owner's alone.
 const MISSING_EMBEDDING: &str = "SELECT w.id, w.kind, w.parent_id, w.library_id, w.title, w.sort_title, \
     w.year, w.release_date, w.overview, w.external_ids_json, w.index_number, w.index_end, \
     w.parent_index, w.metadata_status, w.added_at, w.updated_at, w.tagline, w.original_title, \
     w.community_rating, w.locked_fields_json, w.metadata_provider \
     FROM works w \
     WHERE NOT EXISTS (SELECT 1 FROM embeddings e \
-        WHERE e.target_kind = 'work' AND e.target_id = w.id AND e.namespace = ?1)";
+        WHERE e.target_kind = 'work' AND e.target_id = w.id AND e.namespace = ?1) \
+    AND NOT EXISTS (SELECT 1 FROM photo_libraries pl WHERE pl.library_id = w.library_id)";
 
 pub(crate) async fn search_lexical(
     conn: &Connection,

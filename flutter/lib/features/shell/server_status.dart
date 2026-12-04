@@ -20,17 +20,19 @@ import 'server_activity.dart';
 const _menuWidth = 290.0;
 const _pulseSize = 34.0;
 
-/// All three motions come round together at this, so the loop doesn't jump.
+/// Every motion comes round together at this, so the loop doesn't jump.
 const _loop = Duration(milliseconds: 79200);
 const _scanOrbitSeconds = 1.8;
 const _transcodeOrbitSeconds = 1.1;
 const _breatheSeconds = 2.4;
+const _workOrbitSeconds = 6.6;
 
 Color _tone(ActivityKind kind) => switch (kind) {
   ActivityKind.scan => NfColors.focus,
   ActivityKind.transcode => NfColors.accent,
   ActivityKind.playing => NfColors.success,
   ActivityKind.optimize => NfColors.text2,
+  ActivityKind.work => NfColors.text3,
   ActivityKind.warn => NfColors.warning,
   ActivityKind.bad => NfColors.danger,
 };
@@ -411,6 +413,18 @@ void paintRing(
         false,
         stroke..color = tone,
       );
+    case ActivityKind.work:
+      final start = top + turn * (seconds / _workOrbitSeconds % 1);
+      stroke.color = tone;
+      for (var dot = 0; dot < 8; dot++) {
+        canvas.drawArc(
+          rect,
+          start + dot * turn / 8,
+          turn * 0.03,
+          false,
+          stroke,
+        );
+      }
     case ActivityKind.warn || ActivityKind.bad:
       track(1);
   }

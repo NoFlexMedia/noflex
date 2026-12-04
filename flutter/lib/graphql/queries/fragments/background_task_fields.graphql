@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+fragment BackgroundTaskFields on BackgroundTask {
+  kind
+  run {
+    startedAt step stepDone stepTotal done failed waitingSince
+    work { id kind title year indexNumber indexEnd parentIndex seriesTitle }
+  }
+  lastRun { startedAt finishedAt done failed }
+}

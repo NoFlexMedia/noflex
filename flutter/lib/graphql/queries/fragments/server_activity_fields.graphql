@@ -6,4 +6,11 @@ fragment ServerActivityFields on ServerActivity {
   scans { libraryId libraryName run { added updated removed } }
   streams { id viewer title transcoding }
   optimizing { running queued progress }
+  tasks {
+    kind
+    run {
+      step stepDone stepTotal done waitingSince
+      work { id kind title year indexNumber indexEnd parentIndex seriesTitle }
+    }
+  }
 }

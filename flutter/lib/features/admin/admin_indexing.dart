@@ -9,6 +9,7 @@ import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
+import '../../graphql/queries/__generated__/admin_background_tasks_updates.req.gql.dart';
 import '../../graphql/queries/__generated__/admin_indexing.req.gql.dart';
 import '../../graphql/queries/__generated__/admin_scanner_status_updates.req.gql.dart';
 import '../../graphql/queries/__generated__/admin_search_index_updates.req.gql.dart';
@@ -19,6 +20,7 @@ import '../../graphql/queries/__generated__/embedding_endpoint_settings.req.gql.
 import '../../graphql/queries/__generated__/embedding_endpoint_settings.var.gql.dart';
 import '../../graphql/queries/__generated__/save_embedding_endpoint.req.gql.dart';
 import '../../graphql/queries/__generated__/trigger_library_scan.req.gql.dart';
+import '../../graphql/queries/fragments/__generated__/background_task_fields.data.gql.dart';
 import '../../graphql/queries/fragments/__generated__/library_index_fields.data.gql.dart';
 import '../../graphql/queries/fragments/__generated__/search_index_fields.data.gql.dart';
 import '../../graphql/query.dart';
@@ -35,11 +37,48 @@ import 'admin_controller.dart';
 import 'admin_format.dart';
 import 'admin_libraries.dart';
 import 'admin_widgets.dart';
+import 'background_tasks.dart';
 
 typedef _Entry = GLibraryIndexFields;
 
-/// Each half has its own subscription, so either can arrive first.
-typedef _Indexing = ({List<_Entry>? libraries, GSearchIndexFields? search});
+/// Each part has its own subscription, so any can arrive first.
+typedef _Indexing = ({
+  List<_Entry>? libraries,
+  GSearchIndexFields? search,
+  _Tasks? tasks,
+});
+
+typedef _Tasks = ({List<GBackgroundTaskFields> tasks, GPressureLevel pressure});
+
+TaskRun? _taskRun(GBackgroundTaskFields task) {
+  final run = task.run;
+  if (run == null) return null;
+  final work = run.work;
+  return (
+    kind: task.kind.name,
+    step: run.step?.name,
+    stepDone: run.stepDone,
+    stepTotal: run.stepTotal,
+    done: run.done,
+    waiting: run.waitingSince != null,
+    work: work == null
+        ? null
+        : (
+            kind: work.kind.name,
+            title: work.title,
+            year: work.year,
+            seriesTitle: work.seriesTitle,
+            indexNumber: work.indexNumber,
+            indexEnd: work.indexEnd,
+            parentIndex: work.parentIndex,
+          ),
+  );
+}
+
+bool _working(GBackgroundTaskFields task) {
+  final run = _taskRun(task);
+  return run != null && isWorking(run);
+}
 
 DateTime? _lastAt(_Entry entry) =>
     entry.lastScan?.finishedAt ??
@@ -92,15 +131,34 @@ class _IndexingSectionState extends State<IndexingSection> {
           GAdminScannerStatusUpdatesReq(
             (b) => b..fetchPolicy = FetchPolicy.NoCache,
           ),
-          (value, data) =>
-              (libraries: data.scannerStatus.toList(), search: value?.search),
+          (value, data) => (
+            libraries: data.scannerStatus.toList(),
+            search: value?.search,
+            tasks: value?.tasks,
+          ),
         ),
         LiveFeed.of(
           GAdminSearchIndexUpdatesReq(
             (b) => b..fetchPolicy = FetchPolicy.NoCache,
           ),
-          (value, data) =>
-              (libraries: value?.libraries, search: data.searchIndexStatus),
+          (value, data) => (
+            libraries: value?.libraries,
+            search: data.searchIndexStatus,
+            tasks: value?.tasks,
+          ),
+        ),
+        LiveFeed.of(
+          GAdminBackgroundTasksUpdatesReq(
+            (b) => b..fetchPolicy = FetchPolicy.NoCache,
+          ),
+          (value, data) => (
+            libraries: value?.libraries,
+            search: value?.search,
+            tasks: (
+              tasks: data.serverActivity.tasks.toList(),
+              pressure: data.serverActivity.pressure,
+            ),
+          ),
         ),
       ],
       fetch: () async {
@@ -110,6 +168,10 @@ class _IndexingSectionState extends State<IndexingSection> {
         return (
           libraries: data.scannerStatus.toList(),
           search: data.searchIndexStatus,
+          tasks: (
+            tasks: data.serverActivity.tasks.toList(),
+            pressure: data.serverActivity.pressure,
+          ),
         );
       },
       // Quick while a scan runs, so its counts move; idly otherwise.
@@ -128,7 +190,8 @@ class _IndexingSectionState extends State<IndexingSection> {
   }
 
   static bool _busy(_Indexing? value) =>
-      value?.libraries?.any(_running) ?? false;
+      (value?.libraries?.any(_running) ?? false) ||
+      (value?.tasks?.tasks.any(_working) ?? false);
 
   static Duration _cadence(bool busy) =>
       Duration(milliseconds: busy ? 2500 : 15000);
@@ -255,8 +318,10 @@ class _IndexingSectionState extends State<IndexingSection> {
         );
       }
       final search = data?.search;
+      final tasks = data?.tasks;
       return AdminStack(
         children: [
+          if (tasks != null && tasks.tasks.isNotEmpty) _tasksPanel(tasks),
           if (entries.isEmpty)
             const NfState(
               icon: PhosphorIconsRegular.books,
@@ -269,6 +334,32 @@ class _IndexingSectionState extends State<IndexingSection> {
       );
     },
   );
+
+  Widget _tasksPanel(_Tasks tasks) {
+    final running = tasks.tasks.where(_working).length;
+    return AccountPanel(
+      icon: PhosphorIconsRegular.gear,
+      title: 'Background work',
+      detail: 'What the server does with new files after a scan. A title still finding details is waiting on Metadata.',
+      child: AdminStack(
+        children: [
+          Wrap(
+            children: [
+              running > 0
+                  ? StatePill(
+                      '$running running',
+                      tone: StateTone.accent,
+                      busy: true,
+                    )
+                  : const StatePill('All caught up', tone: StateTone.ok),
+            ],
+          ),
+          for (final task in tasks.tasks)
+            _TaskCard(task: task, pressure: tasks.pressure, now: _now.value),
+        ],
+      ),
+    );
+  }
 
   Widget _entryPanel(_Entry entry) {
     final library = entry.library;
@@ -671,6 +762,105 @@ class _IndexingSectionState extends State<IndexingSection> {
       ),
     ],
   );
+}
+
+class _TaskCard extends StatelessWidget {
+  const _TaskCard({
+    required this.task,
+    required this.pressure,
+    required this.now,
+  });
+
+  final GBackgroundTaskFields task;
+  final GPressureLevel pressure;
+  final DateTime now;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = taskLabels[task.kind.name] ?? titleCase(task.kind.name);
+    final run = _working(task) ? task.run : null;
+    final summary = run == null ? null : _taskRun(task)!;
+    final last = task.lastRun;
+    final waitingSince = run?.waitingSince;
+    final (state, tone) = run == null
+        ? ('Idle', StateTone.none)
+        : waitingSince != null
+        ? ('Waiting for the server', StateTone.warn)
+        : ('Running', StateTone.accent);
+    final progress = summary == null
+        ? ''
+        : stepProgress(summary.stepDone, summary.stepTotal);
+    final total = run?.stepTotal;
+    final work = summary?.work;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: NfColors.surface,
+        borderRadius: BorderRadius.circular(NfRadii.m),
+        border: Border.all(
+          color: run != null ? NfColors.accentSoft : NfColors.line,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 6,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text(label, style: nfText(14, weight: 600))),
+              StatePill(state, tone: tone),
+            ],
+          ),
+          if (run != null) ...[
+            Text(
+              [
+                stepLabels[run.step?.name] ?? 'Looking for work',
+                if (progress.isNotEmpty) progress,
+              ].join(' · '),
+              style: nfText(13.5, color: NfColors.text2),
+            ),
+            if (total != null && total > 0)
+              Meter(
+                pct: ratio(run.stepDone, total),
+                warn: 101,
+                bad: 101,
+                thin: true,
+                label: '${stepLabels[run.step?.name] ?? label} progress',
+              ),
+            if (work != null)
+              Text(
+                'Now on ${workLabel(work)}',
+                style: nfText(13, color: NfColors.text2),
+              ),
+            if (waitingSince != null)
+              Notice(
+                'Held back for ${timecode(now.difference(waitingSince).inMilliseconds.clamp(0, 1 << 62))} while the host is busy${pressure == GPressureLevel.NORMAL ? '' : ' (${pressure.name.toLowerCase()} pressure)'}. If it stays busy, one item at a time still goes through.',
+                warn: true,
+              ),
+            Text(
+              [
+                'Started ${relative(run.startedAt, now: now)}',
+                '${run.done} done',
+                if (run.failed > 0) '${run.failed} failed',
+              ].join(' · '),
+              style: NfType.caption,
+            ),
+          ] else if (last != null)
+            Text(
+              [
+                'Last run ${relative(last.finishedAt, now: now)}',
+                '${last.done} done',
+                if (last.failed > 0) '${last.failed} failed',
+                'took ${timecode(last.finishedAt.difference(last.startedAt).inMilliseconds)}',
+              ].join(' · '),
+              style: NfType.caption,
+            )
+          else
+            Text(taskAbout[task.kind.name] ?? '', style: NfType.caption),
+        ],
+      ),
+    );
+  }
 }
 
 class _RunCard extends StatelessWidget {

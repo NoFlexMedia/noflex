@@ -2,6 +2,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noflex/features/admin/admin_controller.dart';
+import 'package:noflex/features/admin/background_tasks.dart';
 import 'package:noflex/features/shell/server_activity.dart';
 
 void main() {
@@ -82,4 +83,81 @@ void main() {
       'v1',
     );
   });
+
+  test(
+    'background work shows what a sweep has in hand, not one finding nothing',
+    () {
+      const episode = (
+        kind: 'EPISODE',
+        title: 'One Year Later',
+        year: null,
+        seriesTitle: 'Andor',
+        indexNumber: 1,
+        indexEnd: null,
+        parentIndex: 2,
+      );
+      const matching = (
+        kind: 'METADATA',
+        step: 'MATCHING_EPISODES',
+        stepDone: 412,
+        stepTotal: 7930,
+        done: 980,
+        waiting: false,
+        work: episode,
+      );
+      const idle = (
+        kind: 'TRICKPLAY',
+        step: 'TRICKPLAY',
+        stepDone: 0,
+        stepTotal: null,
+        done: 0,
+        waiting: false,
+        work: null,
+      );
+      final ring = activityRings(
+        scanning: const [],
+        streams: const [],
+        tasks: const [matching, idle],
+      ).single;
+      expect(ring.kind, ActivityKind.work);
+      expect(ring.title, 'Metadata');
+      expect(
+        ring.detail,
+        'Matching episodes · 412 of 7,930 · Andor · S2 · E1, One Year Later',
+      );
+      expect(ring.section, AdminSection.indexing);
+
+      final held = activityRings(
+        scanning: const [],
+        streams: const [],
+        tasks: [
+          (
+            kind: 'SEGMENTS',
+            step: 'AUDIO_PRINTS',
+            stepDone: 0,
+            stepTotal: null,
+            done: 0,
+            waiting: true,
+            work: null,
+          ),
+        ],
+      ).single;
+      expect(
+        held.detail,
+        'Fingerprinting episode audio · waiting for the host to quiet down',
+      );
+      expect(
+        workLabel((
+          kind: 'EPISODE',
+          title: 'Episode 3',
+          year: null,
+          seriesTitle: 'Andor',
+          indexNumber: 3,
+          indexEnd: null,
+          parentIndex: 1,
+        )),
+        'Andor · S1 · E3',
+      );
+    },
+  );
 }

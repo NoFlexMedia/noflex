@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #import 'fragments/library_index_fields.graphql'
 #import 'fragments/search_index_fields.graphql'
+#import 'fragments/background_task_fields.graphql'
 
 query AdminIndexing {
   scannerStatus { ...LibraryIndexFields }
   searchIndexStatus { ...SearchIndexFields }
+  serverActivity { pressure tasks { ...BackgroundTaskFields } }
 }

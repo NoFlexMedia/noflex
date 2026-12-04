@@ -15,8 +15,9 @@ import '../../graphql/query.dart';
 import '../../services/graphql.dart';
 import '../../services/session.dart';
 import '../admin/admin_controller.dart';
+import '../admin/background_tasks.dart';
 
-enum ActivityKind { scan, transcode, playing, optimize, warn, bad }
+enum ActivityKind { scan, transcode, playing, optimize, work, warn, bad }
 
 class ActivityEntry {
   const ActivityEntry({
@@ -58,7 +59,27 @@ List<ActivityEntry> activityRings({
   required List<ScanRow> scanning,
   required List<StreamRow> streams,
   OptimizingRow optimizing = (running: 0, queued: 0, progress: 0),
+  List<TaskRun> tasks = const [],
 }) {
+  final working = tasks.where(isWorking).toList();
+  String step(TaskRun run) =>
+      stepLabels[run.step] ?? taskLabels[run.kind] ?? run.kind;
+  String taskDetail(TaskRun run) {
+    final doing = [
+      stepLabels[run.step] ?? '',
+      stepProgress(run.stepDone, run.stepTotal),
+    ].where((part) => part.isNotEmpty).join(' · ');
+    if (run.waiting) {
+      return '${doing.isEmpty ? step(run) : doing} · waiting for the host to quiet down';
+    }
+    final work = run.work;
+    final detail = [
+      doing,
+      if (work != null) workLabel(work),
+    ].where((part) => part.isNotEmpty).join(' · ');
+    return detail.isEmpty ? step(run) : detail;
+  }
+
   String watchers(Iterable<StreamRow> rows) =>
       rows.map((row) => '${row.viewer} · ${row.title ?? 'Live TV'}').join(', ');
   // By the job, not the route: a stream outlives ffmpeg once the output is
@@ -105,6 +126,18 @@ List<ActivityEntry> activityRings({
             : 'Nothing else queued',
         progress: optimizing.progress,
         section: AdminSection.transcoding,
+      ),
+    if (working.isNotEmpty)
+      ActivityEntry(
+        kind: ActivityKind.work,
+        short: 'Working',
+        title: working.length == 1
+            ? taskLabels[working.single.kind] ?? 'Background work'
+            : _count(working.length, 'background task'),
+        detail: working.length == 1
+            ? taskDetail(working.single)
+            : working.map(step).join(', '),
+        section: AdminSection.indexing,
       ),
   ];
 }
@@ -220,6 +253,30 @@ class ServerActivity {
         queued: optimizing.queued,
         progress: optimizing.progress,
       ),
+      tasks: [
+        for (final task in activity.tasks)
+          if (task.run case final run?)
+            (
+              kind: task.kind.name,
+              step: run.step?.name,
+              stepDone: run.stepDone,
+              stepTotal: run.stepTotal,
+              done: run.done,
+              waiting: run.waitingSince != null,
+              work: switch (run.work) {
+                null => null,
+                final work => (
+                  kind: work.kind.name,
+                  title: work.title,
+                  year: work.year,
+                  seriesTitle: work.seriesTitle,
+                  indexNumber: work.indexNumber,
+                  indexEnd: work.indexEnd,
+                  parentIndex: work.parentIndex,
+                ),
+              },
+            ),
+      ],
     );
   });
 

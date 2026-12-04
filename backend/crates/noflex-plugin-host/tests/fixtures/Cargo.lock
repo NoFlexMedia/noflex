@@ -180,6 +180,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "noflex-fixture-load"
+version = "0.0.1"
+dependencies = [
+ "wit-bindgen",
+]
+
+[[package]]
 name = "noflex-fixture-net"
 version = "0.0.1"
 dependencies = [

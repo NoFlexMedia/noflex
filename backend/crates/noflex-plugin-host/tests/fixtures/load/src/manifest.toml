@@ -1,0 +1,17 @@
+manifest_version = 1
+plugin_id = "fixture-load"
+display_name = "Host Load Test Fixture"
+version = "0.0.1"
+noflex_api_version = "0.4"
+hooks = ["background", "metadata"]
+capabilities = ["background"]
+license = "AGPL-3.0-only"
+
+# Run only when a test calls them: a day apart.
+[[tasks]]
+name = "grow"
+interval_ms = 86400000
+
+[[tasks]]
+name = "probe"
+interval_ms = 86400000

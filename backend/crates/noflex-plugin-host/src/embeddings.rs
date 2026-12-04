@@ -24,14 +24,16 @@ use noflex_storage::{
     Storage,
     domain::{EmbeddingModel, TagAssignment, Work},
 };
-use sysinfo::{CpuRefreshKind, Pid, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
 use tokio::{
     sync::{Notify, broadcast::error::RecvError},
     task::JoinHandle,
     time::{Instant, interval_at, sleep},
 };
 
-use crate::{EmbedDocument, EmbedInput, PluginRegistry, registry::embed_inputs};
+use crate::{
+    EmbedDocument, EmbedInput, PluginRegistry, PressureHandle, pressure::Level,
+    registry::embed_inputs,
+};
 
 /// Quiet period after the first event of a burst before a pass starts — scans
 /// add works in bursts, and the pass finds them all at once.
@@ -41,8 +43,8 @@ const DEBOUNCE: Duration = Duration::from_millis(500);
 /// hot-reloaded embedder eventually converges.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
-/// How long a CPU reading averages over. Longer than a burst of page loads,
-/// short enough to back off soon after a transcode starts.
+/// How often a waiting batch looks at the host again: the status sampler's
+/// interval, so each look sees a fresh sample.
 const LOAD_WINDOW: Duration = Duration::from_secs(2);
 
 /// Works per call to a remote API; the `embed` dispatch cap.
@@ -121,7 +123,11 @@ async fn worker(
     wake: Arc<Notify>,
     config: EmbeddingWorkerConfig,
 ) {
-    let mut gate = IdleGate::new(HostLoad::new(), config.busy_percent, config.max_wait);
+    let mut gate = IdleGate::new(
+        HostLoad(registry.pressure().clone()),
+        config.busy_percent,
+        config.max_wait,
+    );
     let mut tick = interval_at(Instant::now() + SWEEP_INTERVAL, SWEEP_INTERVAL);
     let changed = registry.embedder_changed();
 
@@ -138,57 +144,33 @@ async fn worker(
     }
 }
 
-/// CPU use by everything but this process's own, as a reading averaged since
-/// the last one. A trait so tests can script a host.
+/// What the gate reads of the host. A trait so tests can script a host.
 trait Load: Send {
-    /// In percent of the whole host. Meaningful from the second call on.
+    /// CPU used by everything but this process, in percent of the host, as
+    /// of the latest sample. ffmpeg counts, being a child process; the batch
+    /// that just ran doesn't, or it would keep the next from ever starting.
     fn others_percent(&mut self) -> f32;
+    /// The host's overall pressure.
+    fn level(&mut self) -> Level;
 }
 
-/// [`Load`] read from the OS. Counts ffmpeg as other work, since it's a child
-/// process, and excludes the batch that just ran, which would otherwise keep the
-/// worker from ever starting another.
-struct HostLoad {
-    system: Option<System>,
-    pid: Option<Pid>,
-}
-
-impl HostLoad {
-    /// Never fails: a platform sysinfo can't read reports an idle host, which
-    /// degrades to embedding without yielding.
-    fn new() -> Self {
-        let system = System::new_with_specifics(
-            RefreshKind::nothing().with_cpu(CpuRefreshKind::nothing().with_usage()),
-        )
-        .ok();
-        Self {
-            system,
-            pid: sysinfo::get_current_pid().ok(),
-        }
-    }
-}
+/// [`Load`] read from the host's pressure monitor. Unmonitored (no server
+/// sampling the host), it reads as idle, and embedding never yields.
+struct HostLoad(PressureHandle);
 
 impl Load for HostLoad {
     fn others_percent(&mut self) -> f32 {
-        let Some(system) = self.system.as_mut() else {
-            return 0.0;
-        };
-        system.refresh_cpu_specifics(CpuRefreshKind::nothing().with_usage());
-        let mut own = 0.0;
-        if let Some(pid) = self.pid {
-            system.refresh_processes_specifics(
-                ProcessesToUpdate::Some(&[pid]),
-                true,
-                ProcessRefreshKind::nothing().with_cpu(),
-            );
-            let cores = system.cpus().len().max(1) as f32;
-            own = system.process(pid).map_or(0.0, |p| p.cpu_usage() / cores);
-        }
-        (system.global_cpu_usage() - own).max(0.0)
+        self.0.current().readings.cpu_others_percent.unwrap_or(0.0)
+    }
+
+    fn level(&mut self) -> Level {
+        self.0.overall()
     }
 }
 
-/// Holds batches back while the host is busy.
+/// Holds batches back while the host is busy: stricter than the
+/// [`BackgroundGate`](crate::BackgroundGate) other background work waits at,
+/// as a transformer takes whole cores for as long as a batch runs.
 struct IdleGate<L> {
     load: L,
     busy_percent: f32,
@@ -204,23 +186,27 @@ impl<L: Load> IdleGate<L> {
         }
     }
 
-    /// Returns once a full [`LOAD_WINDOW`] has passed with other work under the
-    /// threshold, or after [`Self::max_wait`] regardless.
+    /// Returns once a [`LOAD_WINDOW`] later the host is at normal pressure
+    /// with other work under the threshold, or after [`Self::max_wait`]
+    /// regardless (six times that while the host is critical).
     async fn wait(&mut self) {
         let started = Instant::now();
         loop {
-            // Discards whatever the last batch or reading left in the average.
-            self.load.others_percent();
             sleep(LOAD_WINDOW).await;
             let others = self.load.others_percent();
-            if others < self.busy_percent {
+            let level = self.load.level();
+            if others < self.busy_percent && level == Level::Normal {
                 return;
             }
-            if started.elapsed() >= self.max_wait {
-                tracing::debug!(others, "embedding: host never quieted; embedding anyway");
+            let limit = match level {
+                Level::Critical => self.max_wait * 6,
+                _ => self.max_wait,
+            };
+            if started.elapsed() >= limit {
+                tracing::debug!(others, %level, "embedding: host never quieted; embedding anyway");
                 return;
             }
-            tracing::trace!(others, "embedding: waiting for the host to quiet");
+            tracing::trace!(others, %level, "embedding: waiting for the host to quiet");
         }
     }
 }
@@ -530,23 +516,23 @@ mod tests {
         assert_eq!(text.chars().count(), MAX_TEXT_BYTES / 2);
     }
 
-    /// Reports each scripted reading in turn; every other call, the one
-    /// [`IdleGate::wait`] discards, reads as noise that must not count.
-    struct Scripted(std::vec::IntoIter<f32>, bool);
+    /// Reports each scripted `(cpu, level)` reading in turn, then a busy host.
+    struct Scripted(std::vec::IntoIter<(f32, Level)>, (f32, Level));
 
     impl Load for Scripted {
         fn others_percent(&mut self) -> f32 {
-            self.1 = !self.1;
-            if self.1 {
-                return 0.0;
-            }
-            self.0.next().unwrap_or(100.0)
+            self.1 = self.0.next().unwrap_or((100.0, Level::Elevated));
+            self.1.0
+        }
+
+        fn level(&mut self) -> Level {
+            self.1.1
         }
     }
 
-    fn gate(readings: Vec<f32>) -> IdleGate<Scripted> {
+    fn gate(readings: Vec<(f32, Level)>) -> IdleGate<Scripted> {
         IdleGate::new(
-            Scripted(readings.into_iter(), false),
+            Scripted(readings.into_iter(), (0.0, Level::Normal)),
             30.0,
             Duration::from_secs(60),
         )
@@ -555,7 +541,13 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn gate_waits_out_a_busy_host() {
         let started = Instant::now();
-        gate(vec![95.0, 80.0, 10.0]).wait().await;
+        gate(vec![
+            (95.0, Level::Normal),
+            (10.0, Level::Elevated),
+            (10.0, Level::Normal),
+        ])
+        .wait()
+        .await;
         assert_eq!(started.elapsed(), LOAD_WINDOW * 3);
     }
 
@@ -564,6 +556,6 @@ mod tests {
         let started = Instant::now();
         gate(vec![]).wait().await;
         assert!(started.elapsed() >= Duration::from_secs(60));
-        assert!(started.elapsed() < Duration::from_secs(60) + LOAD_WINDOW * 2);
+        assert!(started.elapsed() < Duration::from_secs(60) + LOAD_WINDOW);
     }
 }

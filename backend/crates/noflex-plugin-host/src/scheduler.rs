@@ -35,6 +35,7 @@ use crate::{
     LoadedPlugin, audit,
     manifest::TaskRegistration,
     plugin::{PluginHealth, TaskOutcome},
+    pressure::{BackgroundGate, PressureHandle},
 };
 
 /// Marks a queue row written by this host's envelope encoder. Rows without
@@ -166,6 +167,7 @@ const QUEUE_POLL: Duration = Duration::from_millis(500);
 pub(crate) fn spawn_for_plugin(
     plugin: &Arc<LoadedPlugin>,
     storage: Option<Arc<dyn Storage>>,
+    pressure: &PressureHandle,
 ) -> Vec<JoinHandle<()>> {
     plugin
         .manifest
@@ -177,7 +179,8 @@ pub(crate) fn spawn_for_plugin(
             let plugin_id = plugin.id.0.clone();
             let health = Arc::clone(&plugin.health);
             let storage = storage.clone();
-            tokio::spawn(run_task_loop(weak, plugin_id, reg, health, storage))
+            let gate = pressure.gate();
+            tokio::spawn(run_task_loop(weak, plugin_id, reg, health, storage, gate))
         })
         .collect()
 }
@@ -188,6 +191,7 @@ async fn run_task_loop(
     reg: TaskRegistration,
     health: Arc<std::sync::RwLock<PluginHealth>>,
     storage: Option<Arc<dyn Storage>>,
+    mut gate: BackgroundGate,
 ) {
     audit::task_run(
         &plugin_id,
@@ -230,11 +234,15 @@ async fn run_task_loop(
     // leave once they're seen unlinked, or an enqueue of theirs starts one.
     let mut unlinking: HashSet<noflex_core::UserId> = HashSet::new();
 
+    // A tick that came while the host was under pressure, kept for the turn
+    // the gate admits.
+    let mut tick_pending = false;
+
     let end_reason = loop {
-        let mut tick = false;
-        if !prompt_unbound && prompt_users.is_empty() {
+        let idle = !prompt_unbound && prompt_users.is_empty();
+        if idle {
             tokio::select! {
-                _ = interval.tick() => tick = true,
+                _ = interval.tick() => tick_pending = true,
                 _ = tokio::time::sleep(QUEUE_POLL) => {}
             }
         }
@@ -249,6 +257,28 @@ async fn run_task_loop(
         let cancelled = cancelled_users(&plugin, &reg.name, &mut chains, &mut prompt_users);
         let changed = !cancelled.is_empty();
         unlinking.extend(cancelled);
+
+        // Under pressure, ticks, continuations and queued payloads all wait
+        // their turn, and nothing is dequeued until they run.
+        if !gate.try_admit() {
+            if changed {
+                persist(
+                    &storage,
+                    &plugin_id,
+                    &reg.name,
+                    &chains,
+                    None,
+                    consecutive_failures,
+                )
+                .await;
+            }
+            drop(plugin);
+            if !idle {
+                tokio::time::sleep(QUEUE_POLL).await;
+            }
+            continue;
+        }
+        let tick = std::mem::take(&mut tick_pending);
 
         // Dynamic payloads (host-tasks.enqueue) take priority over the
         // scheduled payload on their chain.

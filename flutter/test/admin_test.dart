@@ -152,6 +152,16 @@ GSystemStatusFieldsData _status({
     'errors': errors,
     'lastError': null,
   },
+  'pressure': {
+    '__typename': 'HostPressure',
+    'overall': 'NORMAL',
+    'cpu': 'NORMAL',
+    'memory': 'NORMAL',
+    'disk': 'NORMAL',
+    'network': 'NORMAL',
+    'since': '2026-01-01T00:00:00Z',
+    'reasons': <Object>[],
+  },
 })!;
 
 StatusPoint _point(int second) => StatusPoint(

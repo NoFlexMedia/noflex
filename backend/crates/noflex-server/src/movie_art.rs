@@ -15,6 +15,7 @@ use std::{
 
 use image::{RgbImage, codecs::jpeg::JpegEncoder, imageops};
 use noflex_core::{DomainEvent, DomainEventBus, ImageKind, TonemapCurve, WorkId, WorkKind};
+use noflex_plugin_host::PressureHandle;
 use noflex_storage::{
     Storage,
     domain::{Image, ImageSource, ImageTarget, MediaFile, Work},
@@ -91,6 +92,8 @@ pub struct MovieArtWorker {
     cache_root: PathBuf,
     /// Decodes on the GPU what it proved it can.
     decoder: HwDecoder,
+    /// Each sweep waits between items while the host is under pressure.
+    pressure: PressureHandle,
     backoff: Arc<std::sync::Mutex<HashMap<WorkId, Instant>>>,
 }
 
@@ -102,6 +105,7 @@ impl MovieArtWorker {
             ffmpeg_path,
             cache_root,
             decoder: HwDecoder::default(),
+            pressure: PressureHandle::unmonitored(),
             backoff: Arc::default(),
         }
     }
@@ -109,6 +113,12 @@ impl MovieArtWorker {
     /// Decode sources on the GPU where `decoder` proved it can.
     pub fn with_decoder(mut self, decoder: HwDecoder) -> Self {
         self.decoder = decoder;
+        self
+    }
+
+    /// Hold sweeps back while the host is under pressure.
+    pub fn with_pressure(mut self, pressure: PressureHandle) -> Self {
+        self.pressure = pressure;
         self
     }
 
@@ -145,6 +155,7 @@ impl MovieArtWorker {
     /// Generate what's missing for every film past its grace period. Films that
     /// failed within the last day are skipped.
     pub async fn run_sweep(&self) {
+        let mut gate = self.pressure.gate();
         for kind in [ImageKind::Primary, ImageKind::Backdrop] {
             let mut cursor = None;
             loop {
@@ -169,6 +180,7 @@ impl MovieArtWorker {
                     if self.backed_off(work.id) || within_grace(work) {
                         continue;
                     }
+                    gate.admit().await;
                     if let Err(error) = self.generate(work).await {
                         tracing::warn!(work = %work.id, %error, "movie art generation failed");
                         self.park(work.id);

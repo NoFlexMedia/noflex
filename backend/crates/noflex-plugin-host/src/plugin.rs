@@ -67,6 +67,8 @@ use crate::{
         MetadataMatch as WitMetadataMatch, MetadataPayload as WitMetadataPayload,
         ProviderAttribution as WitProviderAttribution,
     },
+    pressure::{Level, Resource},
+    resource_limits::MemoryGauge,
 };
 
 const CALL_QUEUE_CAPACITY: usize = 64;
@@ -75,6 +77,11 @@ const CALL_QUEUE_CAPACITY: usize = 64;
 /// draining its queue, so the bounded queue fills and callers see
 /// [`HostError::Overloaded`] instead of an unbounded in-flight set.
 const MAX_INFLIGHT_CALLS: usize = 64;
+/// [`MAX_INFLIGHT_CALLS`] while host memory is critical: every call can
+/// hold host memory (request and response bodies, images), and callers
+/// already treat `Overloaded` as "later".
+const MAX_INFLIGHT_CALLS_MEMORY_CRITICAL: usize = 8;
+
 const IMAGE_STREAM_CHUNKS: usize = 8;
 const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 /// A feature's subtitles are well under a megabyte; anything near this is
@@ -341,6 +348,9 @@ pub struct PluginHealth {
     pub last_trap: Option<String>,
     /// Per-task health, keyed by manifest task name.
     pub tasks: BTreeMap<String, TaskHealth>,
+    /// Times an idle instance was recycled to give its memory back while
+    /// host memory was critical. Not traps: they never open the circuit.
+    pub reclaims: u32,
 }
 
 impl PluginHealth {
@@ -590,6 +600,8 @@ impl BoundHooks {
 /// in-flight calls and shut the store down.
 struct PluginInstance {
     calls: mpsc::Sender<HookCall>,
+    /// Asks the instance task to recycle the instance if it is idle.
+    reclaim: Arc<tokio::sync::Notify>,
 }
 
 impl PluginInstance {
@@ -670,10 +682,22 @@ pub struct LoadedPlugin {
     pub health: Arc<RwLock<PluginHealth>>,
     /// Users whose background chains the task loops are to drop, per task.
     task_cancels: std::sync::Mutex<BTreeMap<String, Vec<TaskCancel>>>,
+    /// The live instance's linear memory.
+    pub memory: Arc<MemoryGauge>,
+    /// The cap the instance's memory can't grow past, in bytes.
+    pub memory_limit_bytes: usize,
     instance: PluginInstance,
 }
 
 impl LoadedPlugin {
+    /// Ask the instance to recycle itself if it has been idle a while, to
+    /// give back the memory it grew. Cheap; an instance that is busy, or
+    /// was busy recently, ignores it. Counted in [`PluginHealth::reclaims`]
+    /// when it happens.
+    pub fn request_reclaim(&self) {
+        self.instance.reclaim.notify_one();
+    }
+
     /// Run the plugin's `metadata.search()` export on its single instance.
     ///
     /// The call is queued to the instance task, which runs it inside the
@@ -1140,6 +1164,13 @@ impl LoadedPlugin {
             &id,
         )?;
 
+        let memory = Arc::new(MemoryGauge::default());
+        let limits = PluginLimits::from_mb(
+            manifest
+                .memory_limit_mb
+                .unwrap_or(runtime_config.default_memory_limit_mb),
+        );
+        let memory_limit_bytes = limits.max_memory_bytes;
         let parts = PluginCtxParts {
             plugin_id: id.clone(),
             config_toml: config_toml.clone(),
@@ -1156,11 +1187,11 @@ impl LoadedPlugin {
             storage: services.storage.clone(),
             assets_dir: services.assets_dir.clone(),
             inference: runtime_config.inference.clone(),
-            limits: PluginLimits::from_mb(
-                manifest
-                    .memory_limit_mb
-                    .unwrap_or(runtime_config.default_memory_limit_mb),
-            ),
+            limits,
+            memory: Arc::clone(&memory),
+            pressure: runtime_config.pressure.clone(),
+            reclaim_idle: runtime_config.reclaim_idle,
+            reclaim: Arc::default(),
             tag_namespaces: manifest.tag_namespaces.clone(),
             events: services.events.clone(),
         };
@@ -1185,6 +1216,8 @@ impl LoadedPlugin {
             config_toml,
             health,
             task_cancels: std::sync::Mutex::default(),
+            memory,
+            memory_limit_bytes,
             instance,
         })
     }
@@ -1396,7 +1429,7 @@ fn detect_exported_hooks(_component: &Component, manifest: &PluginManifest) -> V
 }
 
 /// The component's export names as strings (e.g.
-/// `noflex:plugin/metadata@0.3.0`). Gathered once at load time so
+/// `noflex:plugin/metadata@0.4.0`). Gathered once at load time so
 /// validation never instantiates.
 fn component_export_names(component: &Component) -> Vec<String> {
     component
@@ -1462,18 +1495,21 @@ impl PluginInstance {
         let (tx, rx) = mpsc::channel(CALL_QUEUE_CAPACITY);
         let engine = engine.clone();
         let linker = linker.clone();
+        let reclaim = Arc::clone(&parts.reclaim);
         tokio::spawn(run_instance(
             engine, linker, component, parts, deadlines, rx, health,
         ));
-        PluginInstance { calls: tx }
+        PluginInstance { calls: tx, reclaim }
     }
 }
 
 /// Why one instance lifetime ended: the call channel closed for good
-/// (clean drain on unload) or a trap/event-loop failure forced a recycle.
+/// (clean drain on unload), a trap/event-loop failure forced a recycle, or
+/// the host asked an idle instance to give its memory back.
 enum ServeEnd {
     ChannelClosed,
     Trap(String),
+    Reclaimed,
 }
 
 /// Body of the instance task. Runs until the call channel closes (all
@@ -1498,10 +1534,21 @@ async fn run_instance(
     let mut consecutive_traps = 0u32;
     let mut backoff = RECYCLE_BACKOFF_INITIAL;
     loop {
+        let grown = parts.memory.grown();
         let (end, served_ok) =
             serve_instance(&engine, &linker, &component, &parts, &deadlines, &mut rx).await;
-        let ServeEnd::Trap(msg) = end else {
-            return;
+        let msg = match end {
+            ServeEnd::ChannelClosed => return,
+            ServeEnd::Trap(msg) => msg,
+            ServeEnd::Reclaimed => {
+                health.write().expect("health lock poisoned").reclaims += 1;
+                tracing::info!(
+                    plugin = %plugin_id,
+                    grown_bytes = grown,
+                    "idle plugin instance recycled to give memory back"
+                );
+                continue;
+            }
         };
         if served_ok > 0 {
             consecutive_traps = 0;
@@ -1606,6 +1653,7 @@ async fn serve_instance(
         }
         Err(e) => return (ServeEnd::Trap(format!("instantiate {plugin_id}: {e}")), 0),
     };
+    parts.memory.mark_baseline();
 
     // Shared with every in-flight call future: the first dispatch-level
     // failure (trap, deadline overrun, event-loop error) wins and ends the
@@ -1621,12 +1669,16 @@ async fn serve_instance(
     };
 
     let event_loop_plugin_id = plugin_id.clone();
+    let pressure = parts.pressure.clone();
+    let reclaim_idle = parts.reclaim_idle;
+    let reclaim = &parts.reclaim;
     let result = store
         .run_concurrent(async move |accessor: &Accessor<PluginCtx>| {
             let env = &env;
             let hooks = &hooks;
             let mut inflight: Inflight<'_> = futures::stream::FuturesUnordered::new();
             let mut open = true;
+            let mut last_active = tokio::time::Instant::now();
             while open || !inflight.is_empty() {
                 if env.trapped() {
                     break;
@@ -1634,16 +1686,34 @@ async fn serve_instance(
                 // Stop draining the queue while the in-flight set is full:
                 // the bounded channel then fills and `enqueue` answers
                 // `Overloaded`, which is the backpressure callers see.
-                let accepting = open && inflight.len() < MAX_INFLIGHT_CALLS;
+                let cap = if pressure.level(Resource::Memory) == Level::Critical {
+                    MAX_INFLIGHT_CALLS_MEMORY_CRITICAL
+                } else {
+                    MAX_INFLIGHT_CALLS
+                };
+                let accepting = open && inflight.len() < cap;
                 tokio::select! {
                     msg = rx.recv(), if accepting => match msg {
                         Some(call) if call.is_cancelled() => {}
-                        Some(call) => dispatch_call(env, &mut inflight, accessor, hooks, call),
+                        Some(call) => {
+                            last_active = tokio::time::Instant::now();
+                            dispatch_call(env, &mut inflight, accessor, hooks, call);
+                        }
                         None => open = false,
                     },
-                    Some(()) = inflight.next(), if !inflight.is_empty() => {}
+                    Some(()) = inflight.next(), if !inflight.is_empty() => {
+                        last_active = tokio::time::Instant::now();
+                    }
+                    () = reclaim.notified(), if open => {
+                        // Only an instance with nothing to do, for a while, is
+                        // worth rebuilding; otherwise the request lapses.
+                        if inflight.is_empty() && rx.is_empty() && last_active.elapsed() >= reclaim_idle {
+                            return true;
+                        }
+                    }
                 }
             }
+            false
         })
         .await;
 
@@ -1654,7 +1724,8 @@ async fn serve_instance(
         (None, Err(e)) => ServeEnd::Trap(format!(
             "{event_loop_plugin_id}: instance event loop failed: {e}"
         )),
-        (None, Ok(())) => ServeEnd::ChannelClosed,
+        (None, Ok(true)) => ServeEnd::Reclaimed,
+        (None, Ok(false)) => ServeEnd::ChannelClosed,
     };
     (end, served)
 }
@@ -2460,7 +2531,10 @@ mod tests {
     #[test]
     fn call_queue_rejects_overload() {
         let (calls, _rx) = mpsc::channel(1);
-        let instance = PluginInstance { calls };
+        let instance = PluginInstance {
+            calls,
+            reclaim: Arc::default(),
+        };
         let id = PluginId("test".into());
         let call = || {
             let (respond, _answer) = oneshot::channel();
@@ -2530,8 +2604,8 @@ mod tests {
     #[test]
     fn validation_accepts_versioned_interface_names() {
         let names = vec![
-            "noflex:plugin/metadata@0.3.0".to_string(),
-            "noflex:plugin/background@0.3.0".to_string(),
+            "noflex:plugin/metadata@0.4.0".to_string(),
+            "noflex:plugin/background@0.4.0".to_string(),
             "component:adapted/plugin".to_string(),
         ];
         let id = PluginId("p".into());
@@ -2546,7 +2620,7 @@ mod tests {
 
     #[test]
     fn validation_rejects_a_claimed_but_missing_export() {
-        let names = vec!["noflex:plugin/metadata@0.3.0".to_string()];
+        let names = vec!["noflex:plugin/metadata@0.4.0".to_string()];
         let err = validate_declared_hooks(
             &names,
             &[HookKind::Metadata, HookKind::Image],
@@ -2563,7 +2637,7 @@ mod tests {
     #[test]
     fn validation_rejects_a_hookless_manifest() {
         let err = validate_declared_hooks(
-            &["noflex:plugin/metadata@0.3.0".to_string()],
+            &["noflex:plugin/metadata@0.4.0".to_string()],
             &[],
             Path::new("p.wasm"),
             &PluginId("p".into()),
@@ -2580,7 +2654,7 @@ mod tests {
             plugin_id = "p"
             display_name = "P"
             version = "0.1.0"
-            noflex_api_version = "0.3"
+            noflex_api_version = "0.4"
             hooks = ["metadata"]
             capabilities = ["background"]
 

@@ -17,6 +17,9 @@ query Admin {
     homepage
     tasks { name intervalMs lastRunAt consecutiveFailures totalRuns }
     instanceRestarts
+    reclaims
+    memoryBytes
+    memoryLimitBytes
     circuitOpen
     settings { ...PluginSettingFields }
   }

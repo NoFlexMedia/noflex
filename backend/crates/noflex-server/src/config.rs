@@ -54,6 +54,8 @@ pub struct Config {
     pub metadata: MetadataConfig,
     pub scanner: ScannerConfig,
     pub search: SearchConfig,
+    #[serde(default)]
+    pub pressure: PressureConfig,
     pub live_tv: LiveTvConfig,
     pub backup: BackupConfig,
     pub cache: CacheConfig,
@@ -264,6 +266,37 @@ impl Default for SearchConfig {
     }
 }
 
+/// How background work yields to a busy host. See `docs/CONFIGURATION.md`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PressureConfig {
+    /// Longest background work waits for an elevated host to quiet before
+    /// running anyway; six times this while critical.
+    pub max_defer_secs: u64,
+    /// Restart idle plugins that have grown, and unload idle models, while
+    /// memory is critical.
+    pub reclaim: bool,
+}
+
+impl Default for PressureConfig {
+    fn default() -> Self {
+        Self {
+            max_defer_secs: noflex_plugin_host::PressureSettings::default()
+                .max_defer
+                .as_secs(),
+            reclaim: true,
+        }
+    }
+}
+
+impl PressureConfig {
+    pub fn settings(&self) -> noflex_plugin_host::PressureSettings {
+        noflex_plugin_host::PressureSettings {
+            max_defer: std::time::Duration::from_secs(self.max_defer_secs),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LiveTvConfig {
     pub recording_concurrency: usize,
@@ -330,6 +363,7 @@ impl Default for Config {
                 concurrency: 4,
             },
             search: SearchConfig::default(),
+            pressure: PressureConfig::default(),
             live_tv: LiveTvConfig {
                 recording_concurrency: 2,
             },
@@ -604,6 +638,8 @@ pub const ENV_KEYS: &[(&str, &str)] = &[
     ("SEARCH_BATCH_SIZE", "search.batch_size"),
     ("SEARCH_BUSY_PERCENT", "search.busy_percent"),
     ("SEARCH_ONNXRUNTIME_LIBRARY", "search.onnxruntime_library"),
+    ("PRESSURE_MAX_DEFER_SECS", "pressure.max_defer_secs"),
+    ("PRESSURE_RECLAIM", "pressure.reclaim"),
     (
         "LIVE_TV_RECORDING_CONCURRENCY",
         "live_tv.recording_concurrency",

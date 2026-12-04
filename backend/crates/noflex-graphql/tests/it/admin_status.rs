@@ -58,6 +58,7 @@ fn status(cpu: f32) -> SystemStatus {
         plugins: Default::default(),
         logs: Default::default(),
         active_scans: 0,
+        pressure: Default::default(),
     }
 }
 

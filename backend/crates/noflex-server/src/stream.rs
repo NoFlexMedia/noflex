@@ -866,6 +866,19 @@ impl ServerPlaybackSessions {
             .map(|access| access.target)
     }
 
+    /// Streams playing now: not stopped, not paused, and heard from within
+    /// [`DIRECT_SESSION_IDLE`]. Never waits and never prunes, so it can run on
+    /// every host sample; `None` when the sessions are locked this instant.
+    pub fn playing_count(&self) -> Option<u32> {
+        let active = self.active.try_lock().ok()?;
+        let now = OffsetDateTime::now_utc();
+        let playing = active
+            .values()
+            .filter(|s| !s.stopped && !s.paused && now - s.last_active_at < DIRECT_SESSION_IDLE)
+            .count();
+        Some(u32::try_from(playing).unwrap_or(u32::MAX))
+    }
+
     /// Drop direct sessions that stopped heartbeating and transcodes
     /// whose job died, was stopped, or finished and went quiet.
     async fn prune(&self) {

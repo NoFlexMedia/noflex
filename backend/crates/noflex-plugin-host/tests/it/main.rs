@@ -17,6 +17,7 @@ mod metadata_service;
 mod net;
 mod plugin_settings;
 mod post_scan;
+mod pressure;
 mod real_plugin;
 mod real_webhook;
 mod remote_embedder;

@@ -214,7 +214,12 @@ async fn run(
     // Bring up the plugin runtime. Loads any `.wasm` plugins from the
     // tiered search path; missing directories are tolerated. The epoch
     // ticker enforces per-call deadlines during dispatch.
+    // Judged from the status sampler's readings once it starts; until then
+    // the host reads as normal.
+    let pressure_monitor = noflex_plugin_host::PressureMonitor::new(cfg.pressure.settings());
+    let pressure = pressure_monitor.handle();
     let plugin_engine_cfg = EngineConfig {
+        pressure: pressure.clone(),
         inference: Arc::new(noflex_plugin_host::Inference::new(
             noflex_plugin_host::InferenceConfig {
                 device: cfg.search.device,
@@ -260,6 +265,12 @@ async fn run(
             // What admin-set settings layer over in each plugin's config.
             .with_plugin_config(cfg.plugin.per_plugin_config.clone()),
     );
+    // While memory is critical, recycle idle plugins that grew and unload
+    // idle models.
+    let _reclaimer = cfg
+        .pressure
+        .reclaim
+        .then(|| noflex_plugin_host::spawn_reclaimer(&plugin_registry));
     let plugin_links = Arc::new(noflex_server::plugin_links::ServerPluginLinks::new(
         plugin_registry.clone(),
         storage.clone(),
@@ -450,13 +461,15 @@ async fn run(
             ffmpeg_path.clone(),
             image_cache_dir.clone(),
         )
-        .with_decoder(decoder.clone()),
+        .with_decoder(decoder.clone())
+        .with_pressure(pressure.clone()),
     );
     let _trickplay_worker = trickplay_worker.spawn(&event_bus);
     let segment_wake = Arc::new(tokio::sync::Notify::new());
     let _segment_worker = Arc::new(
         noflex_server::segments::SegmentWorker::new(storage.clone(), ffmpeg_path.clone())
-            .with_decoder(decoder.clone()),
+            .with_decoder(decoder.clone())
+            .with_pressure(pressure.clone()),
     )
     .spawn(&event_bus, segment_wake.clone());
     let _episode_thumb_worker = Arc::new(
@@ -465,7 +478,8 @@ async fn run(
             ffmpeg_path.clone(),
             image_cache_dir.clone(),
         )
-        .with_decoder(decoder.clone()),
+        .with_decoder(decoder.clone())
+        .with_pressure(pressure.clone()),
     )
     .spawn(&event_bus);
     let _movie_art_worker = Arc::new(
@@ -474,7 +488,8 @@ async fn run(
             ffmpeg_path.clone(),
             image_cache_dir.clone(),
         )
-        .with_decoder(decoder.clone()),
+        .with_decoder(decoder.clone())
+        .with_pressure(pressure.clone()),
     )
     .spawn(&event_bus);
     // Provider metadata + artwork: refresh/identify through GraphQL, and
@@ -565,6 +580,11 @@ async fn run(
             ffmpeg_path: ffmpeg_path.clone(),
             db_path: Some(db_path.clone()),
             client_traffic: client_traffic.clone(),
+            pressure: std::sync::Mutex::new(pressure_monitor),
+            playing: {
+                let sessions = playback_sessions.clone();
+                Arc::new(move || sessions.playing_count())
+            },
         },
     )
     .await;
@@ -658,6 +678,7 @@ async fn run(
         tonemap_curve: cfg.transcoder.tonemap_curve,
         dir: optimized_dir,
         wake: smart_transcode_wake,
+        pressure: pressure.clone(),
     })
     .spawn();
     let recordings_dir = cfg.recordings_dir();

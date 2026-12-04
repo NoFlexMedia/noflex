@@ -1,4 +1,4 @@
-package noflex:plugin@0.3.0;
+package noflex:plugin@0.4.0;
 
 /// The umbrella world a NoFlex plugin targets. Plugins implement any subset
 /// of the hook exports; the host introspects the resulting `.wasm`
@@ -22,6 +22,7 @@ world plugin {
     import host-metrics;
     import host-tasks;
     import host-net;
+    import host-load;
     import host-assets;
     import host-inference;
     import host-tags;
@@ -51,6 +52,7 @@ world external-auth-plugin {
     import host-metrics;
     import host-tasks;
     import host-net;
+    import host-load;
     export external-auth;
     export background;
 }
@@ -64,6 +66,7 @@ world metadata-plugin {
     import host-metrics;
     import host-tasks;
     import host-net;
+    import host-load;
     export metadata;
     export background;
 }
@@ -78,6 +81,7 @@ world metadata-image-plugin {
     import host-metrics;
     import host-tasks;
     import host-net;
+    import host-load;
     export metadata;
     export image;
     export background;
@@ -93,6 +97,7 @@ world ratings-plugin {
     import host-metrics;
     import host-tasks;
     import host-net;
+    import host-load;
     export ratings;
     export background;
 }
@@ -108,6 +113,7 @@ world notifier-plugin {
     import host-metrics;
     import host-tasks;
     import host-net;
+    import host-load;
     export notifier;
     export background;
 }
@@ -125,6 +131,7 @@ world embedder-plugin {
     import host-metrics;
     import host-tasks;
     import host-net;
+    import host-load;
     import host-assets;
     import host-inference;
     export embedder;
@@ -142,6 +149,7 @@ world user-link-plugin {
     import host-metrics;
     import host-tasks;
     import host-net;
+    import host-load;
     export user-link;
     export background;
 }
@@ -158,6 +166,7 @@ world post-scan-plugin {
     import host-metrics;
     import host-tasks;
     import host-net;
+    import host-load;
     export post-scan;
     export background;
 }
@@ -174,6 +183,7 @@ world scrobbler-plugin {
     import host-metrics;
     import host-tasks;
     import host-net;
+    import host-load;
     export scrobbler;
     export user-link;
     export background;
@@ -189,6 +199,7 @@ world subtitle-plugin {
     import host-metrics;
     import host-tasks;
     import host-net;
+    import host-load;
     export subtitle;
     export background;
 }

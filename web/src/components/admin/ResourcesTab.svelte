@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import Broadcast from "phosphor-svelte/lib/Broadcast";
+  import Gauge from "phosphor-svelte/lib/Gauge";
   import HardDrive from "phosphor-svelte/lib/HardDrive";
   import HardDrives from "phosphor-svelte/lib/HardDrives";
   import SquaresFour from "phosphor-svelte/lib/SquaresFour";
@@ -45,24 +46,49 @@
   }
   const files = (n) => `${n.toLocaleString()} ${n === 1 ? "file" : "files"}`;
 
+  /** Above normal, background work (plugin tasks, metadata and search indexing) waits. */
+  const LEVEL = { NORMAL: { label: "Normal", tone: "ok" }, ELEVATED: { label: "Elevated", tone: "warn" }, CRITICAL: { label: "Critical", tone: "bad" } };
+  let pressure = $derived(s?.pressure);
+  let strained = $derived(pressure && pressure.overall !== "NORMAL");
+
+  const RESOURCE = { CPU: "CPU", MEMORY: "Memory", DISK: "Disk", NETWORK: "Network" };
   const KIND = { DATA: "Data", CACHE: "Cache", TRANSCODE_CACHE: "Transcode cache", IMAGE_CACHE: "Image cache", EMBED_CACHE: "Embedding cache", RECORDINGS: "Recordings", LIBRARY_ROOT: "Library" };
   const memLimit = (m) => m.cgroupLimitBytes ?? m.totalBytes;
 </script>
 
+{#snippet level(value)}{#if value !== "NORMAL"} <span class="state {LEVEL[value].tone} level">{LEVEL[value].label}</span>{/if}{/snippet}
+
 <div class="diag">
   <div class="diag-bar">
     <LiveBadge />
+    {#if pressure && !strained}<span class="state ok" title="Background work runs: plugin tasks, metadata and search indexing.">Pressure normal</span>{/if}
     {#if s}<span class="meta">{s.host.hostname} · {s.host.osVersion ?? s.host.osName} · kernel {s.host.kernelVersion ?? "?"} · {s.host.arch} · host up {uptime(s.host.uptimeSeconds)}</span>{/if}
   </div>
 
   {#if !s}
     <div class="diag-cols">{#each Array(4) as _}<div class="panel skeleton tall"></div>{/each}</div>
   {:else}
+    {#if strained}
+      <section class="panel dense pressure {LEVEL[pressure.overall].tone}" aria-live="polite">
+        <header class="panel-head">
+          <span class="panel-icon"><Gauge size={18} /></span>
+          <div class="grow">
+            <h2>Pressure {LEVEL[pressure.overall].label.toLowerCase()}</h2>
+            <p>Since {ago(pressure.since)}. Plugin tasks, metadata and search indexing wait for it to ease; playback, searches and sign-ins don't.</p>
+          </div>
+        </header>
+        <ul class="reasons">
+          {#each pressure.reasons as reason (reason.resource)}
+            <li><span class="state {LEVEL[reason.level].tone}">{RESOURCE[reason.resource]} · {LEVEL[reason.level].label.toLowerCase()}</span><span>{reason.detail}</span></li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
     <div class="diag-cols">
       <section class="panel dense">
         <header class="panel-head">
           <span class="panel-icon"><SquaresFour size={18} /></span>
-          <div class="grow"><h2>CPU</h2><p class="ellipsis">{s.cpu.brand || "Processor"} · {s.cpu.physicalCores ?? "?"} cores / {s.cpu.logicalCores} threads</p></div>
+          <div class="grow"><h2>CPU{@render level(pressure.cpu)}</h2><p class="ellipsis">{s.cpu.brand || "Processor"} · {s.cpu.physicalCores ?? "?"} cores / {s.cpu.logicalCores} threads</p></div>
           <span class="big tabular"><Num value={s.cpu.usagePercent} format={(n) => percent(n)} /></span>
         </header>
         <div class="spark-lg"><Spark values={history.map((h) => h.cpuPercent)} alt={history.map((h) => h.serverCpuPercentOfHost)} max={100} label="CPU usage (solid) and NoFlex's share of it (dashed)" /></div>
@@ -102,7 +128,7 @@
       <section class="panel dense">
         <header class="panel-head">
           <span class="panel-icon"><Stack size={18} /></span>
-          <div class="grow"><h2>Memory</h2><p>{s.memory.cgroupLimitBytes ? `Container limit ${size(s.memory.cgroupLimitBytes)} (host ${size(s.memory.totalBytes)})` : `${size(s.memory.totalBytes)} installed`}</p></div>
+          <div class="grow"><h2>Memory{@render level(pressure.memory)}</h2><p>{s.memory.cgroupLimitBytes ? `Container limit ${size(s.memory.cgroupLimitBytes)} (host ${size(s.memory.totalBytes)})` : `${size(s.memory.totalBytes)} installed`}</p></div>
           <span class="big tabular"><Num value={ratio(s.memory.usedBytes, memLimit(s.memory))} format={(n) => percent(n)} /></span>
         </header>
         <div class="spark-lg"><Spark values={history.map((h) => h.memoryUsedBytes)} max={memLimit(s.memory)} tone="blue" label="Memory used" /></div>
@@ -136,7 +162,7 @@
       <section class="panel dense">
         <header class="panel-head">
           <span class="panel-icon"><Broadcast size={18} /></span>
-          <div><h2>Network</h2><p>Non-loopback interfaces combined.</p></div>
+          <div><h2>Network{@render level(pressure.network)}</h2><p>Non-loopback interfaces combined.</p></div>
           <span class="spacer"></span>
           <span class="big tabular small-big rates"><span>↓ <Num value={s.networkTotal.rxBytesPerSec} format={rate} /></span><span>↑ <Num value={s.networkTotal.txBytesPerSec} format={rate} /></span></span>
         </header>
@@ -191,7 +217,7 @@
     <section class="panel dense">
       <header class="panel-head">
         <span class="panel-icon"><HardDrive size={18} /></span>
-        <div><h2>Disk activity</h2><p>Reads and writes on the drives holding NoFlex's folders, and how much of it is NoFlex.</p></div>
+        <div><h2>Disk activity{@render level(pressure.disk)}</h2><p>Reads and writes on the drives holding NoFlex's folders, and how much of it is NoFlex.</p></div>
         <span class="spacer"></span>
         {#if disks.devices.length}<span class="big tabular small-big"><Num value={diskTotal} format={throughput} /></span>{/if}
       </header>
@@ -347,5 +373,10 @@
   .swatch { width: 10px; height: 10px; border-radius: 3px; }
   .swatch.other { margin-left: 8px; }
   .warn-text { color: var(--warning) !important; }
+  .pressure.warn { border-color: rgb(255 193 100 / 0.35); }
+  .pressure.bad { border-color: var(--danger); }
+  .reasons { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 0.84rem; color: var(--text-2); }
+  .reasons li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+  h2 .level { margin-left: 8px; vertical-align: 2px; }
   @media (max-width: 560px) { .bar-row { grid-template-columns: 40px 1fr; } .bar-row > span:last-child { grid-column: 2; text-align: left; } .own, .cpu-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .folder, .size, .drive-col, .usage-col { min-width: 0; width: auto; } .dtable.cards.folders tr { grid-template-columns: minmax(0, 1fr) auto; } .dtable.cards.folders td.size { text-align: right; overflow-wrap: normal; } .dtable.cards.folders td.folder { display: grid; } .nics .addr { max-width: none; } .rates { display: flex; gap: 14px; } .spacer + .big { text-align: left; } }
 </style>

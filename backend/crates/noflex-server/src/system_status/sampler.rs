@@ -16,6 +16,7 @@ use noflex_graphql::admin_status::{
     CpuBreakdown, CpuCore, CpuStatus, DiskDevice, DiskIo, HostInfo, LoadAverage, MemoryStatus,
     NetworkInterface, NetworkTotals, ProcessStatus, ServerTraffic, Traffic,
 };
+use noflex_plugin_host::pressure::{Psi, TcpSegments};
 use sysinfo::{
     CpuRefreshKind, MemoryRefreshKind, Networks, Pid, ProcessRefreshKind, ProcessesToUpdate,
     RefreshKind, System,
@@ -35,6 +36,25 @@ pub struct HostSample {
     /// Every block device the OS counts, by name, without mount points.
     pub disks: HashMap<String, DiskDevice>,
     pub server_io: Option<DiskIo>,
+    pub pressure: PressureInputs,
+}
+
+/// What host pressure is judged from beyond the figures above. Each is
+/// `None` where the platform doesn't provide it (PSI and TCP counters are
+/// Linux-only).
+#[derive(Debug, Clone, Default)]
+pub struct PressureInputs {
+    /// Memory NoFlex can still use: the host's available memory, or what
+    /// its cgroup's limit leaves when that is less.
+    pub mem_available_bytes: Option<u64>,
+    /// The cgroup's limit when it has one below the host's total, else the
+    /// total.
+    pub mem_limit_bytes: Option<u64>,
+    /// The worse of the host's and NoFlex's cgroup's.
+    pub mem_psi: Option<Psi>,
+    pub io_psi: Option<Psi>,
+    /// TCP segments sent and resent since the previous sample.
+    pub tcp_segments: Option<TcpSegments>,
 }
 
 /// NoFlex's own byte counters at one instant, each `(received, sent)`
@@ -56,6 +76,10 @@ pub struct HostSampler {
     prev_cpu_times: HashMap<String, CpuTimes>,
     /// Each child's CPU ticks at the last sample, by pid.
     prev_child_ticks: HashMap<u32, u64>,
+    /// TCP `(OutSegs, RetransSegs)` at the last sample.
+    prev_tcp: Option<(u64, u64)>,
+    /// NoFlex's own cgroup v2 directory, when it has one.
+    cgroup: Option<PathBuf>,
     prev_at: Option<Instant>,
 }
 
@@ -78,6 +102,8 @@ impl HostSampler {
             prev_io: None,
             prev_cpu_times: HashMap::new(),
             prev_child_ticks: HashMap::new(),
+            prev_tcp: None,
+            cgroup: own_cgroup(),
             prev_at: None,
         }
     }
@@ -109,6 +135,13 @@ impl HostSampler {
             }
             out.cpu = cpu_status(sys);
             out.memory = memory_status(sys);
+            let (available, limit) = memory_headroom(
+                out.memory.available_bytes,
+                out.memory.total_bytes,
+                self.cgroup.as_deref().and_then(cgroup_memory),
+            );
+            out.pressure.mem_available_bytes = Some(available);
+            out.pressure.mem_limit_bytes = Some(limit).filter(|&l| l > 0);
             out.process = self
                 .pid
                 .and_then(|pid| sys.process(pid))
@@ -181,8 +214,135 @@ impl HostSampler {
             }
         });
         self.prev_io = io;
+        out.pressure.mem_psi = worse_psi(
+            read_psi(Path::new("/proc/pressure/memory")),
+            self.cgroup
+                .as_deref()
+                .and_then(|dir| read_psi(&dir.join("memory.pressure"))),
+        );
+        out.pressure.io_psi = worse_psi(
+            read_psi(Path::new("/proc/pressure/io")),
+            self.cgroup
+                .as_deref()
+                .and_then(|dir| read_psi(&dir.join("io.pressure"))),
+        );
+        let tcp = std::fs::read_to_string("/proc/net/snmp")
+            .ok()
+            .and_then(|t| parse_snmp_tcp(&t));
+        out.pressure.tcp_segments = match (self.prev_tcp, tcp) {
+            (Some((out_prev, re_prev)), Some((out_cur, re_cur))) => Some(TcpSegments {
+                sent: out_cur.saturating_sub(out_prev),
+                retransmitted: re_cur.saturating_sub(re_prev),
+            }),
+            _ => None,
+        };
+        self.prev_tcp = tcp;
         out
     }
+}
+
+/// What memory NoFlex has left and what that is a share of. A cgroup limit
+/// below the host's total wins, counting the cgroup's inactive page cache as
+/// available, as the kernel reclaims it before failing an allocation.
+fn memory_headroom(
+    host_available: u64,
+    host_total: u64,
+    cgroup: Option<CgroupMemory>,
+) -> (u64, u64) {
+    match cgroup {
+        Some(c) if c.max < host_total => {
+            let used = c.current.saturating_sub(c.inactive_file);
+            (c.max.saturating_sub(used).min(host_available), c.max)
+        }
+        _ => (host_available, host_total),
+    }
+}
+
+/// A cgroup v2's memory figures, in bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CgroupMemory {
+    max: u64,
+    current: u64,
+    inactive_file: u64,
+}
+
+/// `None` when the cgroup has no limit (`max`) or the files aren't there.
+fn cgroup_memory(dir: &Path) -> Option<CgroupMemory> {
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
+    let max = read("memory.max")?.trim().parse().ok()?;
+    let current = read("memory.current")?.trim().parse().ok()?;
+    let inactive_file = read("memory.stat")
+        .and_then(|stat| {
+            stat.lines()
+                .find_map(|l| l.strip_prefix("inactive_file ")?.trim().parse().ok())
+        })
+        .unwrap_or(0);
+    Some(CgroupMemory {
+        max,
+        current,
+        inactive_file,
+    })
+}
+
+/// NoFlex's cgroup v2 directory under `/sys/fs/cgroup`. `None` on cgroup v1,
+/// outside Linux, or where the directory isn't mounted.
+fn own_cgroup() -> Option<PathBuf> {
+    let table = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    let path = parse_cgroup_v2(&table)?;
+    let dir = Path::new("/sys/fs/cgroup").join(path.trim_start_matches('/'));
+    dir.is_dir().then_some(dir)
+}
+
+/// The unified hierarchy's path from `/proc/self/cgroup` (the `0::` line).
+fn parse_cgroup_v2(table: &str) -> Option<&str> {
+    table.lines().find_map(|l| l.strip_prefix("0::"))
+}
+
+fn read_psi(path: &Path) -> Option<Psi> {
+    parse_psi(&std::fs::read_to_string(path).ok()?)
+}
+
+/// `avg10` of a PSI file's `some` and `full` lines. A file without a `full`
+/// line (CPU, on older kernels) reads it as 0.
+fn parse_psi(text: &str) -> Option<Psi> {
+    let avg10 = |kind: &str| {
+        text.lines()
+            .find(|l| l.starts_with(kind))?
+            .split_whitespace()
+            .find_map(|f| f.strip_prefix("avg10=")?.parse::<f32>().ok())
+    };
+    Some(Psi {
+        some_avg10: avg10("some ")?,
+        full_avg10: avg10("full ").unwrap_or(0.0),
+    })
+}
+
+fn worse_psi(a: Option<Psi>, b: Option<Psi>) -> Option<Psi> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(Psi {
+            some_avg10: a.some_avg10.max(b.some_avg10),
+            full_avg10: a.full_avg10.max(b.full_avg10),
+        }),
+        (a, b) => a.or(b),
+    }
+}
+
+/// `(OutSegs, RetransSegs)` from `/proc/net/snmp`, whose `Tcp:` lines are a
+/// header row of names and a row of values.
+fn parse_snmp_tcp(table: &str) -> Option<(u64, u64)> {
+    let mut rows = table.lines().filter(|l| l.starts_with("Tcp:"));
+    let names = rows.next()?.split_whitespace();
+    let values = rows.next()?.split_whitespace();
+    let mut out = None;
+    let mut retrans = None;
+    for (name, value) in names.zip(values) {
+        match name {
+            "OutSegs" => out = value.parse().ok(),
+            "RetransSegs" => retrans = value.parse().ok(),
+            _ => {}
+        }
+    }
+    Some((out?, retrans?))
 }
 
 impl Default for HostSampler {
@@ -919,6 +1079,63 @@ mod tests {
         assert!(usage.total > 0);
         assert!(usage.available <= usage.total);
         assert!(fs_usage(Path::new("/definitely/not/here")).is_err());
+    }
+
+    #[test]
+    fn psi_reads_ten_second_averages() {
+        let text = "some avg10=12.50 avg60=3.00 avg300=1.00 total=123\n\
+                    full avg10=4.25 avg60=1.00 avg300=0.50 total=45\n";
+        assert_eq!(
+            parse_psi(text),
+            Some(Psi {
+                some_avg10: 12.5,
+                full_avg10: 4.25
+            })
+        );
+        assert_eq!(
+            parse_psi("some avg10=1.00 avg60=0 avg300=0 total=1\n").map(|p| p.full_avg10),
+            Some(0.0)
+        );
+    }
+
+    #[test]
+    fn cgroup_path_comes_from_the_unified_line() {
+        let v2 = "0::/system.slice/noflex.service\n";
+        assert_eq!(parse_cgroup_v2(v2), Some("/system.slice/noflex.service"));
+        let v1 = "12:memory:/docker/abc\n11:cpu,cpuacct:/docker/abc\n";
+        assert_eq!(parse_cgroup_v2(v1), None);
+    }
+
+    #[test]
+    fn a_cgroup_limit_counts_its_page_cache_as_available() {
+        const GIB: u64 = 1 << 30;
+        let cgroup = CgroupMemory {
+            max: 2 * GIB,
+            current: 2 * GIB,
+            inactive_file: GIB,
+        };
+        assert_eq!(
+            memory_headroom(10 * GIB, 16 * GIB, Some(cgroup)),
+            (GIB, 2 * GIB)
+        );
+        // A limit above the host's memory doesn't bind.
+        let loose = CgroupMemory {
+            max: 64 * GIB,
+            ..cgroup
+        };
+        assert_eq!(
+            memory_headroom(10 * GIB, 16 * GIB, Some(loose)),
+            (10 * GIB, 16 * GIB)
+        );
+    }
+
+    #[test]
+    fn snmp_tcp_pairs_names_with_values() {
+        let table = "Ip: Forwarding DefaultTTL\nIp: 1 64\n\
+                     Tcp: RtoAlgorithm RtoMin InSegs OutSegs RetransSegs InErrs\n\
+                     Tcp: 1 200 5000 4000 37 0\n\
+                     Udp: InDatagrams\nUdp: 9\n";
+        assert_eq!(parse_snmp_tcp(table), Some((4000, 37)));
     }
 
     #[test]

@@ -252,6 +252,11 @@ impl MetadataService {
         &self.indexing
     }
 
+    /// The host's pressure, which the worker's sweeps yield to.
+    pub fn pressure(&self) -> &crate::PressureHandle {
+        self.registry.pressure()
+    }
+
     /// The store this service reads and writes.
     pub fn storage(&self) -> &Arc<dyn Storage> {
         &self.storage

@@ -99,9 +99,9 @@ pub mod library_writes {
             package noflex:host-writes;
 
             world library-writes {
-                import noflex:plugin/host-tags@0.3.0;
-                import noflex:plugin/host-collections@0.3.0;
-                import noflex:plugin/host-user-state@0.3.0;
+                import noflex:plugin/host-tags@0.4.0;
+                import noflex:plugin/host-collections@0.4.0;
+                import noflex:plugin/host-user-state@0.4.0;
             }
         ",
         path: "../noflex-plugin-wit/wit",

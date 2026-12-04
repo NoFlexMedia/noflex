@@ -4,6 +4,11 @@
 // Memory growth is the only hard cap we enforce today; table growth is
 // bounded but not tightly limited (plugins rarely hit table caps in practice).
 
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+
 use wasmtime::ResourceLimiter;
 
 /// Memory + table caps applied per plugin instance.
@@ -38,24 +43,81 @@ impl Default for PluginLimits {
     }
 }
 
+/// A plugin instance's linear memory, readable outside its store. Linear
+/// memory never shrinks, so `allocated` only falls when the instance is
+/// recycled and the gauge starts over.
+#[derive(Debug, Default)]
+pub struct MemoryGauge {
+    allocated: AtomicUsize,
+    baseline: AtomicUsize,
+}
+
+impl MemoryGauge {
+    /// Bytes of linear memory the current instance holds.
+    pub fn allocated(&self) -> usize {
+        self.allocated.load(Ordering::Relaxed)
+    }
+
+    /// What the instance held once instantiated, before any call ran.
+    pub fn baseline(&self) -> usize {
+        self.baseline.load(Ordering::Relaxed)
+    }
+
+    /// Bytes grown past [`Self::baseline`]: what recycling would give back.
+    pub fn grown(&self) -> usize {
+        self.allocated().saturating_sub(self.baseline())
+    }
+
+    /// Record what a fresh instance holds as its baseline.
+    pub(crate) fn mark_baseline(&self) {
+        self.baseline.store(self.allocated(), Ordering::Relaxed);
+    }
+
+    fn start_over(&self) {
+        self.allocated.store(0, Ordering::Relaxed);
+        self.baseline.store(0, Ordering::Relaxed);
+    }
+}
+
 /// State threaded into the wasmtime `Store::limiter` callback. Tracks
 /// current allocation so trace events can include "tried to grow to N MB"
 /// context when a plugin trips the cap.
 pub struct PluginLimitState {
     limits: PluginLimits,
     plugin_id: String,
-    allocated_memory_bytes: usize,
+    memory: Arc<MemoryGauge>,
     pending_growth_bytes: Option<usize>,
 }
 
 impl PluginLimitState {
     pub fn new(plugin_id: impl Into<String>, limits: PluginLimits) -> Self {
+        Self::with_gauge(plugin_id, limits, Arc::default())
+    }
+
+    /// Like [`Self::new`], reporting into `memory`, which starts over: the
+    /// state belongs to a new store.
+    pub fn with_gauge(
+        plugin_id: impl Into<String>,
+        limits: PluginLimits,
+        memory: Arc<MemoryGauge>,
+    ) -> Self {
+        memory.start_over();
         Self {
             limits,
             plugin_id: plugin_id.into(),
-            allocated_memory_bytes: 0,
+            memory,
             pending_growth_bytes: None,
         }
+    }
+
+    /// Bytes of linear memory the store holds.
+    pub fn allocated_memory_bytes(&self) -> usize {
+        self.memory.allocated()
+    }
+
+    /// The cap [`Self::allocated_memory_bytes`] can't grow past.
+    pub fn max_memory_bytes(&self) -> usize {
+        self.limits.max_memory_bytes
     }
 }
 
@@ -68,7 +130,7 @@ impl ResourceLimiter for PluginLimitState {
     ) -> wasmtime::Result<bool> {
         self.pending_growth_bytes = None;
         let growth = desired.saturating_sub(current);
-        let total = self.allocated_memory_bytes.saturating_add(growth);
+        let total = self.memory.allocated().saturating_add(growth);
         if total > self.limits.max_memory_bytes {
             tracing::warn!(
                 target: "noflex_plugin::audit",
@@ -80,7 +142,7 @@ impl ResourceLimiter for PluginLimitState {
             );
             Ok(false)
         } else {
-            self.allocated_memory_bytes = total;
+            self.memory.allocated.store(total, Ordering::Relaxed);
             self.pending_growth_bytes = Some(growth);
             Ok(true)
         }
@@ -88,7 +150,8 @@ impl ResourceLimiter for PluginLimitState {
 
     fn memory_grow_failed(&mut self, _error: wasmtime::Error) -> wasmtime::Result<()> {
         if let Some(growth) = self.pending_growth_bytes.take() {
-            self.allocated_memory_bytes = self.allocated_memory_bytes.saturating_sub(growth);
+            let allocated = self.memory.allocated().saturating_sub(growth);
+            self.memory.allocated.store(allocated, Ordering::Relaxed);
         }
         Ok(())
     }

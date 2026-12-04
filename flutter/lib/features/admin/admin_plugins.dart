@@ -606,6 +606,13 @@ class _PluginCard extends StatelessWidget {
               '${plugin.instanceRestarts}',
               color: plugin.instanceRestarts > 0 ? NfColors.warning : null,
             ),
+            // A plugin's memory never shrinks while it runs; while the server
+            // is short of memory, an idle one is restarted to give it back.
+            Fact(
+              'Memory',
+              '${size(plugin.memoryBytes)} of ${size(plugin.memoryLimitBytes)}'
+                  '${plugin.reclaims > 0 ? ' · given back ${plugin.reclaims}×' : ''}',
+            ),
             if (plugin.author != null) Fact('Author', plugin.author!),
             if (plugin.license != null) Fact('License', plugin.license!),
             Fact(

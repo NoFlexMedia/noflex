@@ -10,6 +10,7 @@ members = [
     "embedder",
     "external-auth",
     "library-writes",
+    "load",
     "net",
     "net-denied",
     "notifier",

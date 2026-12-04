@@ -248,7 +248,7 @@ Smart transcoding: preparing versions in the background for titles users are lik
 | `dir` | `optimized/` under `data_dir` | Where finished versions live. They take real disk, so don't point this at a cache volume. Changing it leaves existing versions where they are. |
 | `max_storage_gb` | `200` | Versions nobody is likely to watch are evicted past this, least recently used first, and no new job starts while over it. A marked title waiting for space evicts guesses too. |
 | `max_version_gb` | unset | Titles whose version is estimated larger than this aren't prepared. |
-| `max_cpu_percent` | `40` | Jobs start only below this CPU use, marked titles included. Jobs also wait for playback to end, and running jobs pause while anyone is watching. |
+| `max_cpu_percent` | `40` | Jobs start only below this CPU use by other work, marked titles included, and while the host isn't under [pressure](#host-pressure). Jobs also wait for playback to end, and running jobs pause while anyone is watching. |
 | `plan_interval_secs` | `900` | How often to work out what's likely to be watched next. |
 | `lookahead_episodes` | `3` | Episodes to prepare beyond each next episode. |
 | `recommendations` | `5` | Top recommendations to prepare. |
@@ -452,9 +452,64 @@ bounds how long a search or transcode waits for the CPU back.
 - **Env:** `NOFLEX_SEARCH_BUSY_PERCENT`
 
 Indexing starts a batch only while everything else, ffmpeg included, uses less than
-this share of the host's CPU. A host that stays busy still gets one batch every ten
-minutes. An embeddings API (set from the Indexing tab) doesn't wait, since it isn't
-using this host's CPU.
+this share of the host's CPU, and the host's [pressure](#host-pressure) is normal. A
+host that stays busy still gets one batch every ten minutes (an hour while pressure
+is critical). An embeddings API (set from the Indexing tab) doesn't wait, since it
+isn't using this host's CPU.
+
+### Host pressure
+
+Every two seconds the server judges how hard the host is working, as **normal**,
+**elevated** or **critical**, for each of CPU, memory, disk and network. The
+highest is the overall level, shown with its reasons in the Resources tab and
+exported as `noflex_host_pressure_level`. Background work waits while it is above
+normal: plugins' scheduled tasks, their `more` continuations and queued payloads;
+the metadata, artwork, ratings and embedding sweeps; trickplay, episode
+thumbnails, film art and intro and credits detection; and starting an optimized
+version. A running optimized version isn't stopped. What someone is waiting
+on (searches, identifying a title by hand, playback, sign-ins) never waits.
+
+| Resource | Elevated                                                    | Critical                                          |
+| -------- | ----------------------------------------------------------- | ------------------------------------------------- |
+| CPU      | other work ≥ 50% (30% during playback)                      | ≥ 85%                                             |
+| Memory   | < 15% available, or tasks stalled on memory > 10% (PSI)     | < 7% available, or all tasks stalled > 5%         |
+| Disk     | a NoFlex disk ≥ 70% busy (50% during playback), or IO stalls | ≥ 95% busy, or all tasks stalled on IO > 25%     |
+| Network  | ≥ 3% of TCP segments resent (2% during playback)            | never                                             |
+
+- "Other work" is CPU used by everything but NoFlex's own process; ffmpeg counts.
+- Memory is judged against the cgroup's limit when NoFlex runs under one lower
+  than the host's memory (a container, a systemd `MemoryMax=`), counting its
+  reclaimable page cache as available.
+- There's no way to know a link's capacity without testing it, so network
+  pressure is congestion: retransmissions while sending at least 1 Mbit/s.
+- CPU, disk and network climb after two samples in a row, memory at once. A level
+  is left after 30 seconds below it.
+- PSI and TCP counters are Linux-only. Elsewhere memory is judged by what's
+  available alone, and network never raises pressure.
+
+While memory is critical, the server also runs at most 8 calls at once per plugin,
+recycles idle plugins that have grown (see `pressure.reclaim`), and unloads search
+models unused for a minute.
+
+### `pressure.max_defer_secs`
+- **Type:** integer
+- **Default:** `600`
+- **Env:** `NOFLEX_PRESSURE_MAX_DEFER_SECS`
+
+Longest background work waits for an elevated host to quiet before running anyway,
+one turn at a time; six times this while critical. A host that never quiets still
+gets its tasks run, slowly.
+
+### `pressure.reclaim`
+- **Type:** boolean
+- **Default:** `true`
+- **Env:** `NOFLEX_PRESSURE_RECLAIM`
+
+While memory is critical, recycle plugins idle for 30 seconds whose memory grew
+past what they started with by 0.5% of the host's memory (at least 8 MiB, and
+always at 128 MiB), and unload idle search models. A plugin's memory never
+shrinks while it runs, so this is the only way to get it back. A recycled plugin
+is left alone for ten minutes.
 
 ### `live_tv.recording_concurrency`
 - **Type:** integer

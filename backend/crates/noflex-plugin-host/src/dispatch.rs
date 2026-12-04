@@ -21,7 +21,8 @@ use crate::{
         metadata_only::{
             MetadataPlugin,
             noflex::plugin::{
-                host_config, host_library, host_log, host_metrics, host_secrets, host_tasks, types,
+                host_config, host_library, host_load, host_log, host_metrics, host_secrets,
+                host_tasks, types,
             },
         },
     },
@@ -232,6 +233,8 @@ pub struct PluginCtx {
     /// Runs the models behind `host-inference`, shared across plugins.
     pub inference: Arc<crate::Inference>,
     pub limits: PluginLimitState,
+    /// What `host-load.pressure` reports.
+    pub pressure: crate::PressureHandle,
     /// In-flight export calls: who each acts for and when it is due.
     pub(crate) calls: CallTable,
     /// The manifest's `tag_namespaces`, the only ones `host-tags` writes.
@@ -246,8 +249,8 @@ pub struct PluginCtx {
 
 /// Everything needed to build a fresh [`PluginCtx`]. The instance task
 /// keeps these parts so it can rebuild the store's data when it recycles
-/// a trapped instance (a consumed `WasiCtx` can't be reused across
-/// stores).
+/// an instance, trapped or reclaimed (a consumed `WasiCtx` can't be reused
+/// across stores).
 #[derive(Clone)]
 pub struct PluginCtxParts {
     pub plugin_id: PluginId,
@@ -262,6 +265,14 @@ pub struct PluginCtxParts {
     pub assets_dir: Option<PathBuf>,
     pub inference: Arc<crate::Inference>,
     pub limits: PluginLimits,
+    /// Shared by every store the instance task builds, so the host can read
+    /// the live instance's memory.
+    pub memory: Arc<crate::resource_limits::MemoryGauge>,
+    pub pressure: crate::PressureHandle,
+    /// See [`crate::EngineConfig::reclaim_idle`].
+    pub reclaim_idle: std::time::Duration,
+    /// Signalled to ask the instance task to recycle an idle instance.
+    pub reclaim: Arc<tokio::sync::Notify>,
     pub tag_namespaces: Vec<String>,
     pub events: Option<noflex_core::DomainEventBus>,
 }
@@ -281,7 +292,8 @@ impl PluginCtxParts {
         .with_assets_dir(self.assets_dir.clone())
         .with_inference(self.inference.clone())
         .with_egress_hosts(self.http_egress_hosts.clone())
-        .with_limits(self.limits.clone())
+        .with_limits_reporting(self.limits.clone(), self.memory.clone())
+        .with_pressure(self.pressure.clone())
         .with_tag_namespaces(self.tag_namespaces.clone())
         .with_events(self.events.clone())
     }
@@ -340,6 +352,7 @@ impl PluginCtx {
             assets_dir: None,
             inference: Arc::default(),
             limits,
+            pressure: crate::PressureHandle::unmonitored(),
             calls: CallTable::default(),
             tag_namespaces: Vec::new(),
             events: None,
@@ -370,6 +383,21 @@ impl PluginCtx {
 
     pub fn with_limits(mut self, limits: PluginLimits) -> Self {
         self.limits = PluginLimitState::new(self.plugin_id.0.clone(), limits);
+        self
+    }
+
+    /// [`Self::with_limits`], reporting the store's memory into `memory`.
+    pub fn with_limits_reporting(
+        mut self,
+        limits: PluginLimits,
+        memory: Arc<crate::resource_limits::MemoryGauge>,
+    ) -> Self {
+        self.limits = PluginLimitState::with_gauge(self.plugin_id.0.clone(), limits, memory);
+        self
+    }
+
+    pub fn with_pressure(mut self, pressure: crate::PressureHandle) -> Self {
+        self.pressure = pressure;
         self
     }
 
@@ -710,6 +738,41 @@ impl host_secrets::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
 impl host_config::Host for PluginCtx {
     fn read(&mut self) -> wasmtime::Result<String> {
         Ok(self.config_toml.clone())
+    }
+}
+
+// ----------------------------------------------------------------------
+// host-load: levels only, read from the shared pressure handle.
+// ----------------------------------------------------------------------
+
+impl From<crate::pressure::Level> for host_load::Level {
+    fn from(level: crate::pressure::Level) -> Self {
+        use crate::pressure::Level as L;
+        match level {
+            L::Normal => Self::Normal,
+            L::Elevated => Self::Elevated,
+            L::Critical => Self::Critical,
+        }
+    }
+}
+
+impl host_load::Host for PluginCtx {
+    fn read_pressure(&mut self) -> wasmtime::Result<host_load::Pressure> {
+        let p = self.pressure.current();
+        Ok(host_load::Pressure {
+            overall: p.overall.into(),
+            cpu: p.cpu.into(),
+            memory: p.memory.into(),
+            disk: p.disk.into(),
+            network: p.network.into(),
+        })
+    }
+
+    fn read_memory_budget(&mut self) -> wasmtime::Result<host_load::MemoryBudget> {
+        Ok(host_load::MemoryBudget {
+            used_bytes: self.limits.allocated_memory_bytes() as u64,
+            limit_bytes: self.limits.max_memory_bytes() as u64,
+        })
     }
 }
 

@@ -61,6 +61,14 @@ pub struct Plugin {
     /// Circuit breaker: the instance is disabled after repeated traps
     /// and stays down until the plugin is reloaded.
     pub circuit_open: bool,
+    /// Times an idle instance was recycled to give memory back while host
+    /// memory was critical.
+    pub reclaims: u32,
+    /// Linear memory the live instance holds. It never shrinks while the
+    /// instance lives.
+    pub memory_bytes: u64,
+    /// The cap the instance's memory can't grow past.
+    pub memory_limit_bytes: u64,
 }
 
 #[ComplexObject]
@@ -91,7 +99,7 @@ pub struct PluginTaskHealth {
 
 impl From<&LoadedPlugin> for Plugin {
     fn from(p: &LoadedPlugin) -> Self {
-        let (tasks, instance_restarts, circuit_open) = {
+        let (tasks, instance_restarts, circuit_open, reclaims) = {
             let health = p.health.read().expect("health lock poisoned");
             (
                 health
@@ -107,6 +115,7 @@ impl From<&LoadedPlugin> for Plugin {
                     .collect::<Vec<_>>(),
                 health.instance_restarts,
                 health.circuit_open,
+                health.reclaims,
             )
         };
         Plugin {
@@ -125,6 +134,9 @@ impl From<&LoadedPlugin> for Plugin {
             tasks,
             instance_restarts,
             circuit_open,
+            reclaims,
+            memory_bytes: p.memory.allocated() as u64,
+            memory_limit_bytes: p.memory_limit_bytes as u64,
         }
     }
 }
@@ -256,6 +268,17 @@ impl PluginRegistry {
         self
     }
 
+    /// Every loaded plugin, in no particular order.
+    pub(crate) fn loaded(&self) -> Vec<Arc<LoadedPlugin>> {
+        let guard = self.plugins.read().expect("registry mutex poisoned");
+        guard.values().cloned().collect()
+    }
+
+    /// The host's pressure, as the server's monitor judges it.
+    pub fn pressure(&self) -> &crate::PressureHandle {
+        &self.runtime_config.pressure
+    }
+
     pub fn engine(&self) -> &Engine {
         &self.engine
     }
@@ -326,7 +349,11 @@ impl PluginRegistry {
         let handles = if plugin.manifest.tasks.is_empty() {
             Vec::new()
         } else {
-            scheduler::spawn_for_plugin(&plugin, self.storage.clone())
+            scheduler::spawn_for_plugin(
+                &plugin,
+                self.storage.clone(),
+                &self.runtime_config.pressure,
+            )
         };
         let mut map = self.task_handles.lock().expect("task handles poisoned");
         if let Some(old) = map.insert(id, handles) {

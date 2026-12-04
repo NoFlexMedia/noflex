@@ -20,7 +20,7 @@
   import Dialog from "$components/ui/Dialog.svelte";
   import Select from "$components/ui/Select.svelte";
   import { ago, interval } from "$components/account/relative.js";
-  import { stamp } from "./status/fmt.js";
+  import { size, stamp } from "./status/fmt.js";
   import { liveStatus, useLiveStatus } from "./status/live.svelte.js";
   import PluginSettings from "./PluginSettings.svelte";
 
@@ -184,6 +184,7 @@
         <dl class="facts">
           <div><dt>Plugin API</dt><dd class="mono">{plugin.apiVersion}</dd></div>
           <div><dt>Restarts</dt><dd class="tabular" class:warn={plugin.instanceRestarts > 0}>{plugin.instanceRestarts}</dd></div>
+          <div><dt>Memory</dt><dd class="tabular" title="A plugin's memory never shrinks while it runs; while the server is short of memory, an idle plugin is restarted to give it back.">{size(plugin.memoryBytes)} of {size(plugin.memoryLimitBytes)}{plugin.reclaims ? ` · given back ${plugin.reclaims}×` : ""}</dd></div>
           {#if plugin.author}<div><dt>Author</dt><dd>{plugin.author}</dd></div>{/if}
           {#if plugin.license}<div><dt>License</dt><dd>{plugin.license}</dd></div>{/if}
           <div class="full"><dt>Capabilities</dt><dd class="caps">{#each plugin.capabilities as capability}<code>{capability}</code>{:else}<span class="faint">None requested</span>{/each}</dd></div>

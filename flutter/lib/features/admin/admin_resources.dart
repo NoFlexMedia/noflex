@@ -17,6 +17,21 @@ import 'admin_format.dart';
 import 'admin_overview.dart';
 import 'admin_widgets.dart';
 
+/// Above normal, background work (plugin tasks, metadata and search
+/// indexing) waits.
+const _levels = {
+  GPressureLevel.NORMAL: ('Normal', StateTone.ok),
+  GPressureLevel.ELEVATED: ('Elevated', StateTone.warn),
+  GPressureLevel.CRITICAL: ('Critical', StateTone.bad),
+};
+
+const _resources = {
+  GPressureResource.CPU: 'CPU',
+  GPressureResource.MEMORY: 'Memory',
+  GPressureResource.DISK: 'Disk',
+  GPressureResource.NETWORK: 'Network',
+};
+
 const _storageKinds = {
   'DATA': 'Data',
   'CACHE': 'Cache',
@@ -78,12 +93,16 @@ class _ResourcesSectionState extends State<ResourcesSection> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               LiveBadge(live: live),
+              if (status.pressure.overall == GPressureLevel.NORMAL)
+                const StatePill('Pressure normal', tone: StateTone.ok),
               Text(
                 '${host.hostname} · ${host.osVersion ?? host.osName} · kernel ${host.kernelVersion ?? '?'} · ${host.arch} · host up ${uptime(host.uptimeSeconds)}',
                 style: NfType.caption,
               ),
             ],
           ),
+          if (status.pressure.overall != GPressureLevel.NORMAL)
+            _pressure(status.pressure),
           AdminColumns(
             children: [
               AccountPanel(
@@ -605,6 +624,31 @@ class _ResourcesSectionState extends State<ResourcesSection> {
     return addresses.length > 2 ? '$shown +${addresses.length - 2}' : shown;
   }
 }
+
+Widget _pressure(GSystemStatusFields_pressure pressure) => AccountPanel(
+  icon: PhosphorIconsRegular.gauge,
+  title: 'Pressure ${_levels[pressure.overall]!.$1.toLowerCase()}',
+  detail:
+      "Since ${relative(pressure.since)}. Plugin tasks, metadata and search indexing wait for it to ease; playback, searches and sign-ins don't.",
+  child: AdminStack(
+    gap: 8,
+    children: [
+      for (final reason in pressure.reasons)
+        Wrap(
+          spacing: 10,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            StatePill(
+              '${_resources[reason.resource]} · ${_levels[reason.level]!.$1.toLowerCase()}',
+              tone: _levels[reason.level]!.$2,
+            ),
+            Text(reason.detail, style: NfType.small),
+          ],
+        ),
+    ],
+  ),
+);
 
 class _Swatch extends StatelessWidget {
   const _Swatch(this.color);

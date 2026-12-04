@@ -73,7 +73,7 @@ Hooks are `async func`s on the WASI 0.3 native-async ABI: one instance serves ma
    plugin_id = "my-plugin"
    display_name = "My Plugin"
    version = "0.1.0"
-   noflex_api_version = "0.3"
+   noflex_api_version = "0.4"
    hooks = ["metadata"]
    capabilities = ["http.egress"]
    http_egress_hosts = ["api.example.com"]
@@ -247,10 +247,11 @@ Plugins have no sockets, files, or database access of their own. They call back 
 - `host-inference.embed-tokens(model, tokens)` — run an ONNX embedding model from the assets directory natively, on whichever device the operator chose. Requires `inference.run`.
 - `host-net.request(req)` — HTTP egress performed by the host. Requires `http.egress`, and the URL's host must match `http_egress_hosts`. Destinations are vetted after DNS, at connect time: loopback, private (RFC 1918 / ULA), link-local, CGNAT, and other special-purpose addresses — including IPv6 forms embedding them (NAT64, 6to4, IPv4-mapped) — are refused unless you also declare `http.private-network` (LAN webhooks, self-hosted IdPs). A name resolving to a mix of public and forbidden addresses is refused outright; proxy environment variables are ignored; redirects are never followed. Requests are audit-logged by origin and a digest of the path and query, never the full URL.
 - `host-metrics.histogram(name, value)` / `host-metrics.counter(name, delta)` — metrics.
+- `host-load.read-pressure()` / `read-memory-budget()` — how hard the host is working, and this instance's memory against its cap; see [Host load](#host-load). Needs no capability.
 
 ## Library writes
 
-Plugins never see `Storage`. What they write goes through three narrow imports, each behind its own capability and audit-logged, and lands as data marked as the plugin's. None of them is in a convenience world; import them beside yours (`import noflex:plugin/host-user-state@0.3.0;`, as `noflex-trakt` does). A call carries at most 500 tags, works or entries; chunk a bigger sync across `background` runs with `more(cursor)`.
+Plugins never see `Storage`. What they write goes through three narrow imports, each behind its own capability and audit-logged, and lands as data marked as the plugin's. None of them is in a convenience world; import them beside yours (`import noflex:plugin/host-user-state@0.4.0;`, as `noflex-trakt` does). A call carries at most 500 tags, works or entries; chunk a bigger sync across `background` runs with `more(cursor)`.
 
 ### Tags
 
@@ -359,11 +360,31 @@ fn attribution() -> Option<metadata::ProviderAttribution> {
 
 ## Concurrency, deadlines, and backpressure
 
-- One instance serves every call. Up to 64 calls run at once and 64 more may queue before callers see `Overloaded`.
+- One instance serves every call. Up to 64 calls run at once (8 while host memory is critical) and 64 more may queue before callers see `Overloaded`.
 - Each call has a wall-clock deadline (30s, or the hook's `deadlines_secs`) from when the instance starts it. Time awaiting `host-net` counts, so size deadlines and request `timeout-ms` for slow upstreams.
 - A call past its deadline is cut off and the instance is recycled — the component model can't cancel a single task, so in-flight siblings fail too. CPU-heavy work isn't otherwise penalized; the host yields between epoch ticks.
 - To sleep without blocking the instance (pacing a rate-limited API), import `wasi:clocks/monotonic-clock@0.3.0` and await `wait-until` / `wait-for`.
 - When the host calls `metadata::fetch` and `image::fetch` for the same id back to back, both land on the same instance. `noflex-plugin-sdk` provides `TtlCache` (bounded LRU with expiry) and `SingleFlight` (coalesces concurrent requests for one key) so the upstream is hit once.
+
+## Host load
+
+The server judges its host's pressure every two seconds as `normal`, `elevated` or `critical`, for CPU, memory, disk and network (see [Host pressure](CONFIGURATION.md#host-pressure)). It enforces that itself, whatever a plugin does:
+
+| Level      | What the host does                                                                                                                                                                             |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `elevated` | Holds background calls back: scheduled `run-task`s, `more(cursor)` continuations, queued payloads, and the host's metadata, artwork, ratings and embedding sweeps. Each runs anyway after `pressure.max_defer_secs` (10 minutes). |
+| `critical` | The same, waiting six times as long. When memory is the cause, it also runs at most 8 calls at once per plugin, recycles idle plugins that grew, and unloads idle models.                                    |
+
+Calls someone is waiting on — searches, identifying a title by hand, subtitles, linking, sign-in — and event deliveries (`notify`, `on-scan-complete`, `scrobble`) are never held back.
+
+`host-load` lets a plugin size the work it controls itself:
+
+- `read-pressure()` gives the overall level and each resource's. Levels only, never figures.
+- `read-memory-budget()` gives this instance's linear memory and its cap, in bytes.
+- Check between chunks of a long `run-task`, and return `more(cursor)` sooner while the host isn't `normal`; the host decides when the next chunk runs.
+- Before fanning out upstream requests or prefetching, check whether the work can wait.
+- Size caches against `read-memory-budget()`. Linear memory never shrinks: freeing a cache makes room inside the instance but gives nothing back to the host, and past the cap a growth fails and usually traps the instance.
+- An instance idle for 30 seconds may be recycled while host memory is critical. Keep nothing in memory that a fresh instance can't rebuild; cursors and queued payloads are the host's and survive.
 
 ## Background tasks
 

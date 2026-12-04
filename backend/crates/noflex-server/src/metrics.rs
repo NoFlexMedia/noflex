@@ -44,6 +44,8 @@ pub struct HostGauges {
     pub log_warnings_total: u64,
     pub log_errors_total: u64,
     pub active_scans: u64,
+    /// Host pressure overall and per resource, by label.
+    pub pressure: [(&'static str, noflex_plugin_host::pressure::Level); 5],
 }
 
 #[allow(dead_code)]
@@ -191,6 +193,16 @@ pub fn render(m: &Metrics) -> String {
         for (name, help, kind, value) in &gauges {
             out.push_str(&format!(
                 "# HELP {name} {help}\n# TYPE {name} {kind}\n{name} {value}\n"
+            ));
+        }
+        out.push_str(
+            "# HELP noflex_host_pressure_level Host pressure: 0 normal, 1 elevated, 2 critical.\n\
+             # TYPE noflex_host_pressure_level gauge\n",
+        );
+        for (resource, level) in &g.pressure {
+            out.push_str(&format!(
+                "noflex_host_pressure_level{{resource=\"{resource}\"}} {}\n",
+                *level as u8
             ));
         }
     }

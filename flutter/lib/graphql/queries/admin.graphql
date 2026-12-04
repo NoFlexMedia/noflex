@@ -21,6 +21,9 @@ query Admin {
     homepage
     tasks { name intervalMs lastRunAt consecutiveFailures totalRuns }
     instanceRestarts
+    reclaims
+    memoryBytes
+    memoryLimitBytes
     circuitOpen
   }
   pluginOverrides { pluginId hook workKind priority adminSet }

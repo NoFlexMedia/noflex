@@ -1,4 +1,4 @@
-package noflex:plugin@0.3.0;
+package noflex:plugin@0.4.0;
 
 /// Structured logging from the plugin into the host's tracing subscriber.
 /// Logs appear in the same process output as the rest of the server,
@@ -273,6 +273,50 @@ interface host-tasks {
 interface host-metrics {
     histogram: func(name: string, value: f64);
     counter: func(name: string, delta: u64);
+}
+
+/// How hard the host is working, and how much memory this instance holds.
+/// Advisory: the host already holds its own background calls back under
+/// pressure (scheduled tasks, `more(cursor)` continuations and queued
+/// payloads wait while the host is elevated or critical), so this is for
+/// sizing the work a plugin controls itself: how much one `run-task` does
+/// before returning `more`, how many upstream requests it fans out, whether
+/// to prefetch, how large to let a cache grow. The host never relies on a
+/// plugin honouring it. Levels only, never figures: thresholds are the
+/// host's to tune. Both functions are cheap; call them between chunks.
+interface host-load {
+    enum level {
+        /// Background work runs.
+        normal,
+        /// The host defers background work; keep optional work small.
+        elevated,
+        /// Defer anything that can wait; the host runs fewer calls at once
+        /// and, when memory is the cause, recycles idle plugin instances.
+        critical,
+    }
+
+    record pressure {
+        /// The highest of the others.
+        overall: level,
+        cpu: level,
+        memory: level,
+        disk: level,
+        /// From congestion (TCP retransmissions); never critical.
+        network: level,
+    }
+
+    read-pressure: func() -> pressure;
+
+    /// This instance's linear memory against its cap, in bytes. Linear
+    /// memory never shrinks: freeing a cache makes room inside the instance
+    /// but gives nothing back to the host. Past the cap a growth fails,
+    /// which usually traps the instance.
+    record memory-budget {
+        used-bytes: u64,
+        limit-bytes: u64,
+    }
+
+    read-memory-budget: func() -> memory-budget;
 }
 
 /// Read-only access to host-managed asset files (embedding models,

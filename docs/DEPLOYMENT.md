@@ -106,7 +106,9 @@ asks before running it.
   runs, so NoFlex's share of the CPU counts the server alone. Folder sizes,
   free space and network traffic work, except free space for a library on a
   `\\server\share` path, which Windows lists no volume for. A server on
-  macOS lacks the same `/proc` figures.
+  macOS lacks the same `/proc` figures. Host pressure there judges memory by
+  what's available alone, without stall figures, and never raises network
+  pressure.
 
 The `.zip` is the same bundle without an installer: `noflex-server.exe` runs in
 the foreground, and `noflex-server.exe service install` registers it as the
@@ -313,6 +315,9 @@ patch versions; major upgrades may need a clean restore.
   folders, and a library past two million files shows a lower bound. NoFlex's
   own traffic is counted on its connections and plugins' requests, so a live
   TV tuner's stream and network-mounted libraries aren't in it.
+  Its banner shows the host's pressure when it's above normal, with each
+  resource's level and why; background work waits meanwhile (see
+  [Host pressure](CONFIGURATION.md#host-pressure)).
 - Logs: `journalctl -u noflex` under systemd, `docker compose logs` in a
   container, `%ProgramData%\NoFlex\logs\noflex.log` on Windows, and the Logs
   tab in the web client's administration everywhere.

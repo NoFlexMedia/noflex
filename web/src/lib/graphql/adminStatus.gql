@@ -39,6 +39,7 @@ fragment SystemStatusFields on SystemStatus {
   storage { kind path libraryId libraryName exists mountPoint fileSystem totalBytes availableBytes usedBytes contentBytes contentFiles contentComplete contentMeasuredAt error }
   plugins { loaded circuitOpen instanceRestarts loadFailures traps }
   logs { warnings errors lastError { id at level target message } }
+  pressure { overall cpu memory disk network since reasons { resource level detail } }
 }
 
 query AdminSystemStatus @cache(policy: NetworkOnly) {

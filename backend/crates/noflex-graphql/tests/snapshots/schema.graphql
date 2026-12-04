@@ -1248,6 +1248,28 @@ type HostInfo {
 	uptimeSeconds: Int
 }
 
+"""
+The host's pressure as of the latest sample.
+"""
+type HostPressure {
+	"""
+	The highest of the resources' levels.
+	"""
+	overall: PressureLevel!
+	cpu: PressureLevel!
+	memory: PressureLevel!
+	disk: PressureLevel!
+	network: PressureLevel!
+	"""
+	One for each resource above normal, highest first.
+	"""
+	reasons: [PressureReason!]!
+	"""
+	When `overall` last changed.
+	"""
+	since: DateTime!
+}
+
 type Image {
 	kind: ImageKind!
 	source: ImageSource!
@@ -3037,6 +3059,20 @@ type Plugin {
 	"""
 	circuitOpen: Boolean!
 	"""
+	Times an idle instance was recycled to give memory back while host
+	memory was critical.
+	"""
+	reclaims: Int!
+	"""
+	Linear memory the live instance holds. It never shrinks while the
+	instance lives.
+	"""
+	memoryBytes: Int!
+	"""
+	The cap the instance's memory can't grow past.
+	"""
+	memoryLimitBytes: Int!
+	"""
 	The settings the plugin's manifest declares, each with its value now
 	and where that comes from. A secret's value is never included.
 	"""
@@ -3288,6 +3324,48 @@ type PluginTaskHealth {
 	lastRunAt: DateTime
 	consecutiveFailures: Int!
 	totalRuns: Int!
+}
+
+"""
+How much other work the host is doing, from least to most. Ordered, so
+the overall level is the highest of the resources'.
+"""
+enum PressureLevel {
+	"""
+	Background work runs.
+	"""
+	NORMAL
+	"""
+	Background work waits, up to `pressure.max_defer_secs`.
+	"""
+	ELEVATED
+	"""
+	Background work waits longer, plugins run fewer calls at once, and
+	idle memory is reclaimed when memory is the cause.
+	"""
+	CRITICAL
+}
+
+"""
+Why a resource is above normal.
+"""
+type PressureReason {
+	resource: PressureResource!
+	level: PressureLevel!
+	"""
+	A short account of the reading, such as "6% of memory available".
+	"""
+	detail: String!
+}
+
+"""
+What a level is about.
+"""
+enum PressureResource {
+	CPU
+	MEMORY
+	DISK
+	NETWORK
 }
 
 """
@@ -4206,6 +4284,10 @@ type ServerActivity {
 	"""
 	streams: [StreamActivity!]!
 	optimizing: OptimizingActivity!
+	"""
+	The host's overall pressure: background work waits above normal.
+	"""
+	pressure: PressureLevel!
 }
 
 type ServerInfo {
@@ -4968,6 +5050,11 @@ type SystemStatus {
 	Libraries with a scan in flight (manual or watcher-triggered).
 	"""
 	activeScans: Int!
+	"""
+	How hard the host is working, which decides whether background
+	work (plugin tasks, metadata and embedding sweeps) runs or waits.
+	"""
+	pressure: HostPressure!
 }
 
 type Tag {

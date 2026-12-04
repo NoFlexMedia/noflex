@@ -183,6 +183,16 @@ impl Inference {
         Ok((session, static_tokens))
     }
 
+    /// Unload now every model unused for `idle_for`, without waiting for the
+    /// reaper, as when host memory runs short. A batch running keeps its
+    /// session until it ends. Returns how many were unloaded.
+    pub fn unload_idle(&self, idle_for: Duration) -> usize {
+        let mut models = self.models.lock().expect("inference mutex poisoned");
+        let before = models.len();
+        models.retain(|_, loaded| loaded.last_used.elapsed() < idle_for);
+        before - models.len()
+    }
+
     /// Starts the task that unloads idle models, if it isn't running. It ends when
     /// none are left, so a server that never embeds never has one.
     fn schedule_unload(self: &Arc<Self>) {

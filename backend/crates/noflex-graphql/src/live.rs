@@ -212,6 +212,8 @@ pub struct ServerActivity {
     /// Playbacks in progress, oldest first.
     pub streams: Vec<StreamActivity>,
     pub optimizing: OptimizingActivity,
+    /// The host's overall pressure: background work waits above normal.
+    pub pressure: noflex_plugin_host::pressure::Level,
 }
 
 impl ServerActivity {
@@ -351,6 +353,7 @@ impl Sources {
                 queued: stats.queued,
                 progress,
             },
+            pressure: status.pressure.overall,
         })
     }
 }

@@ -17,7 +17,7 @@ use noflex_graphql::{
     PlaybackSessionService,
     smart::{LikelyOptions, likely_watched, marked_works, playable_sources},
 };
-use noflex_plugin_host::PluginRegistry;
+use noflex_plugin_host::{PluginRegistry, PressureHandle};
 use noflex_storage::{
     RequestUser, Storage,
     domain::{
@@ -83,6 +83,8 @@ pub struct OptimizeWorker {
     pub dir: PathBuf,
     /// Woken when a viewer changes a smart transcode mark.
     pub wake: Arc<tokio::sync::Notify>,
+    /// Jobs start only while the host isn't under pressure.
+    pub pressure: PressureHandle,
 }
 
 /// The limits in force: an administrator's settings over the configuration.
@@ -116,11 +118,7 @@ impl OptimizeWorker {
             if let Err(error) = self.storage.requeue_running_optimized_versions().await {
                 tracing::warn!(%error, "smart transcoding: requeue after restart failed");
             }
-            let mut system = sysinfo::System::new_with_specifics(
-                sysinfo::RefreshKind::nothing()
-                    .with_cpu(sysinfo::CpuRefreshKind::nothing().with_usage()),
-            )
-            .ok();
+            let mut gate = self.pressure.gate();
             let mut last_plan: Option<Instant> = None;
             let plan_every = Duration::from_secs(self.config.plan_interval_secs.max(60));
             let mut woken = false;
@@ -131,14 +129,12 @@ impl OptimizeWorker {
                     }
                     last_plan = Some(Instant::now());
                 }
-                // sysinfo reports usage since the previous refresh, so this
-                // averages over the whole tick.
-                let cpu = system.as_mut().map_or(0.0, |system| {
-                    system.refresh_cpu_usage();
-                    system.global_cpu_usage()
-                });
+                // Other work's share, as the host's pressure judged it last.
+                let cpu = self.pressure.current().readings.cpu_others_percent;
+                let cpu = cpu.unwrap_or(0.0);
                 if cpu <= self.config.max_cpu_percent
                     && self.playback_idle().await
+                    && gate.try_admit()
                     && let Err(error) = self.run_next().await
                 {
                     tracing::warn!(%error, "smart transcoding: job failed");

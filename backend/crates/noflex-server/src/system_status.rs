@@ -31,7 +31,10 @@ use noflex_graphql::{
         StorageLocation, StorageLocationKind, SystemStatus, TranscoderInfo, embedder_plugin_ids,
     },
 };
-use noflex_plugin_host::PluginRegistry;
+use noflex_plugin_host::{
+    PluginRegistry,
+    pressure::{PressureHandle, PressureMonitor, Readings},
+};
 use noflex_storage::{Storage, domain::Library};
 use noflex_transcoder::{HwBackend, HwDetect};
 pub use recorder::Recorder;
@@ -82,6 +85,10 @@ pub struct SystemStatusDeps {
     pub db_path: Option<PathBuf>,
     /// Bytes over the HTTP listener's connections.
     pub client_traffic: Arc<TrafficCounter>,
+    /// Judges host pressure from each fast sample.
+    pub pressure: Mutex<PressureMonitor>,
+    /// Streams playing now, `None` when it can't be told without waiting.
+    pub playing: Arc<dyn Fn() -> Option<u32> + Send + Sync>,
 }
 
 #[derive(Default)]
@@ -117,6 +124,9 @@ pub struct SystemStatusService {
     /// Folders with a walk still running past `DIR_WALK_TIMEOUT`.
     walks_in_flight: Arc<Mutex<HashSet<PathBuf>>>,
     transcoder: OnceCell<Arc<TranscoderInfo>>,
+    pressure: PressureHandle,
+    /// The last count `playing` gave, for samples where it couldn't.
+    last_playing: std::sync::atomic::AtomicU32,
 }
 
 impl SystemStatusService {
@@ -133,6 +143,7 @@ impl SystemStatusService {
 
         let started_at = OffsetDateTime::now_utc();
         let (tx, _) = watch::channel(Arc::new(empty_status(started_at)));
+        let pressure = Self::lock(&deps.pressure).handle();
         let service = Arc::new(Self {
             deps,
             started_at,
@@ -144,6 +155,8 @@ impl SystemStatusService {
             contents: Mutex::new(HashMap::new()),
             walks_in_flight: Arc::new(Mutex::new(HashSet::new())),
             transcoder: OnceCell::new(),
+            pressure,
+            last_playing: Default::default(),
         });
         service.refresh_slow().await;
         service.publish(first);
@@ -189,6 +202,7 @@ impl SystemStatusService {
                 })
                 .collect(),
         };
+        let pressure = self.judge_pressure(&host, &disk_activity);
         let cfg = &self.deps.config;
         let active_scans = self.deps.recorder.active_scans();
         let status = SystemStatus {
@@ -229,6 +243,7 @@ impl SystemStatusService {
                 last_error: self.deps.logs.last_error(),
             },
             active_scans,
+            pressure,
         };
         let sample = StatusSample {
             at: now,
@@ -283,8 +298,50 @@ impl SystemStatusService {
             log_warnings_total: warnings,
             log_errors_total: errors,
             active_scans: u64::from(active_scans),
+            pressure: [
+                ("overall", status.pressure.overall),
+                ("cpu", status.pressure.cpu),
+                ("memory", status.pressure.memory),
+                ("disk", status.pressure.disk),
+                ("network", status.pressure.network),
+            ],
         });
         self.tx.send_replace(Arc::new(status));
+    }
+
+    /// Feed one sample to the pressure monitor and return its judgement.
+    fn judge_pressure(
+        &self,
+        host: &HostSample,
+        disks: &DiskActivity,
+    ) -> noflex_plugin_host::pressure::Pressure {
+        use std::sync::atomic::Ordering;
+        let playing = match (self.deps.playing)() {
+            Some(n) => {
+                self.last_playing.store(n, Ordering::Relaxed);
+                n
+            }
+            None => self.last_playing.load(Ordering::Relaxed),
+        };
+        let readings = Readings {
+            // The first sample has no interval to measure CPU over.
+            cpu_others_percent: (host.cpu.usage_percent > 0.0)
+                .then(|| (host.cpu.usage_percent - host.process.cpu_percent_of_host).max(0.0)),
+            mem_available_bytes: host.pressure.mem_available_bytes,
+            mem_limit_bytes: host.pressure.mem_limit_bytes,
+            mem_psi: host.pressure.mem_psi,
+            disk_busy_percent: disks
+                .devices
+                .iter()
+                .map(|d| d.busy_percent)
+                .reduce(f32::max),
+            io_psi: host.pressure.io_psi,
+            tcp_segments: host.pressure.tcp_segments,
+            net_tx_bytes_per_sec: Some(host.network_total.tx_bytes_per_sec as u64),
+            playing,
+        };
+        Self::lock(&self.deps.pressure).observe(readings, tokio::time::Instant::now());
+        self.pressure.current()
     }
 
     async fn refresh_slow(&self) {
@@ -869,5 +926,6 @@ fn empty_status(started_at: OffsetDateTime) -> SystemStatus {
         plugins: Default::default(),
         logs: Default::default(),
         active_scans: 0,
+        pressure: Default::default(),
     }
 }

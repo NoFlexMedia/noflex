@@ -21,7 +21,9 @@ pub mod metadata_service;
 pub mod metadata_worker;
 mod net;
 mod plugin;
+pub mod pressure;
 pub mod priority;
+pub mod reclaim;
 mod registry;
 pub mod remote_embedder;
 pub mod resource_limits;
@@ -63,13 +65,18 @@ pub use metadata_service::{
 pub use metadata_worker::{MetadataWorker, SweepReport, spawn_metadata_worker};
 pub use net::egress_totals;
 pub use plugin::{HostServices, LoadedPlugin, PluginHealth, PluginId, TaskHealth, TaskOutcome};
+pub use pressure::{
+    BackgroundGate, Level as PressureLevel, PressureHandle, PressureMonitor, PressureSettings,
+    Readings as PressureReadings,
+};
 pub use priority::{Overrides, PluginOverride, PluginOverrideEntry, PriorityTable};
+pub use reclaim::spawn_reclaimer;
 pub use registry::{
     EmbedOutcome, Plugin, PluginRegistry, PluginTaskHealth, embed_inputs, metadata_fanout,
     metadata_fetch, metadata_payload_from_wit, to_wit_kind_id,
 };
 pub use remote_embedder::{RemoteEmbedError, RemoteEmbedder};
-pub use resource_limits::{PluginLimitState, PluginLimits};
+pub use resource_limits::{MemoryGauge, PluginLimitState, PluginLimits};
 pub use scrobbler::spawn_scrobble_dispatcher;
 pub use secrets::SecretStore;
 pub use settings::{ConfigStanzas, PluginSetting, SettingSource, SettingsError};

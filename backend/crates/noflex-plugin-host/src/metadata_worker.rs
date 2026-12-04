@@ -30,7 +30,7 @@ use tokio::{
 };
 
 use crate::{
-    HookKind, PluginId,
+    BackgroundGate, HookKind, PluginId,
     metadata_service::{AutoIdentify, MetadataError, MetadataService, RatingsFetch},
 };
 
@@ -142,12 +142,16 @@ pub struct MetadataWorker {
     identify_backoff: std::sync::Mutex<HashMap<WorkId, Instant>>,
     art_backoff: std::sync::Mutex<HashMap<WorkId, Instant>>,
     rating_backoff: std::sync::Mutex<HashMap<(PluginId, WorkId), Instant>>,
+    /// Each work waits here while the host is under pressure; a sweep is
+    /// background work, however soon after a scan it runs.
+    gate: tokio::sync::Mutex<BackgroundGate>,
 }
 
 impl MetadataWorker {
     /// A worker with empty backoff memory.
     pub fn new(service: Arc<MetadataService>) -> Self {
         Self {
+            gate: tokio::sync::Mutex::new(service.pressure().gate()),
             service,
             identify_backoff: Default::default(),
             art_backoff: Default::default(),
@@ -233,6 +237,7 @@ impl MetadataWorker {
         if backed_off(&self.identify_backoff, &work.id) {
             return ControlFlow::Continue(());
         }
+        self.yield_to_host().await;
         let mut waits = 0;
         let answer = loop {
             match self.service.auto_identify(work.id).await {
@@ -286,6 +291,7 @@ impl MetadataWorker {
                 if backed_off(&self.art_backoff, &work.id) {
                     continue;
                 }
+                self.yield_to_host().await;
                 let mut waits = 0;
                 let answer = loop {
                     match self.service.backfill_artwork(work).await {
@@ -320,6 +326,10 @@ impl MetadataWorker {
         }
     }
 
+    async fn yield_to_host(&self) {
+        self.gate.lock().await.admit().await;
+    }
+
     async fn ratings_pass(&self, report: &mut SweepReport) {
         for plugin in self.service.ratings_plugins() {
             self.rate_unrated(&plugin, report).await;
@@ -347,6 +357,7 @@ impl MetadataWorker {
                 if backed_off(&self.rating_backoff, &key) {
                     continue;
                 }
+                self.yield_to_host().await;
                 match self.service.rate(plugin, work).await {
                     RatingsFetch::Stored => report.rated += 1,
                     RatingsFetch::Failed => park(&self.rating_backoff, key),

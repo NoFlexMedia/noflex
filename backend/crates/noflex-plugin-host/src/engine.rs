@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use wasmtime::{Config, Engine};
 
@@ -23,6 +23,13 @@ pub struct EngineConfig {
     pub debug_info: bool,
     /// Runs the models behind `host-inference`, shared across plugins.
     pub inference: Arc<crate::Inference>,
+    /// The host's pressure: what background work waits on, what bounds
+    /// calls in flight under memory pressure, and what `host-load` reports.
+    pub pressure: crate::PressureHandle,
+    /// How long an instance must have had nothing to do before a reclaim
+    /// request recycles it, so a plugin in steady use isn't rebuilt only to
+    /// grow straight back.
+    pub reclaim_idle: Duration,
 }
 
 impl Default for EngineConfig {
@@ -33,6 +40,8 @@ impl Default for EngineConfig {
             epoch_ticker_period_ms: 100,
             debug_info: false,
             inference: Arc::default(),
+            pressure: crate::PressureHandle::unmonitored(),
+            reclaim_idle: Duration::from_secs(30),
         }
     }
 }

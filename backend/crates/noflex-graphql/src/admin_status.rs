@@ -113,6 +113,9 @@ pub struct SystemStatus {
     pub logs: LogSummary,
     /// Libraries with a scan in flight (manual or watcher-triggered).
     pub active_scans: u32,
+    /// How hard the host is working, which decides whether background
+    /// work (plugin tasks, metadata and embedding sweeps) runs or waits.
+    pub pressure: noflex_plugin_host::pressure::Pressure,
 }
 
 #[derive(SimpleObject, Debug, Clone)]

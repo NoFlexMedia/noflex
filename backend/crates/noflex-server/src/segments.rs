@@ -18,6 +18,7 @@ use std::{
 use noflex_core::{
     DomainEvent, DomainEventBus, EditionId, Segment, SegmentKind, SegmentSource, WorkId,
 };
+use noflex_plugin_host::{BackgroundGate, PressureHandle};
 use noflex_segments::{
     audio::AudioPrint,
     detect,
@@ -92,6 +93,8 @@ pub struct SegmentWorker {
     ffmpeg_path: PathBuf,
     /// Decodes on the GPU what it proved it can.
     decoder: HwDecoder,
+    /// Each sweep waits between items while the host is under pressure.
+    pressure: PressureHandle,
     /// Editions that failed a pass, and when to try them again. In memory, as
     /// the listings have no failure state; a restart tries them all once
     /// more.
@@ -104,6 +107,7 @@ impl SegmentWorker {
             storage,
             ffmpeg_path,
             decoder: HwDecoder::default(),
+            pressure: PressureHandle::unmonitored(),
             backoff: Mutex::default(),
         }
     }
@@ -111,6 +115,12 @@ impl SegmentWorker {
     /// Decode pictures on the GPU where `decoder` proved it can.
     pub fn with_decoder(mut self, decoder: HwDecoder) -> Self {
         self.decoder = decoder;
+        self
+    }
+
+    /// Hold sweeps back while the host is under pressure.
+    pub fn with_pressure(mut self, pressure: PressureHandle) -> Self {
+        self.pressure = pressure;
         self
     }
 
@@ -140,6 +150,7 @@ impl SegmentWorker {
     /// series that gained one, then searches every edition missing a current
     /// scan. Failures are logged and backed off.
     pub async fn sweep(&self) {
+        let mut gate = self.pressure.gate();
         let mut printed: HashSet<WorkId> = HashSet::new();
         let mut cursor = None;
         loop {
@@ -158,6 +169,7 @@ impl SegmentWorker {
                 if self.backed_off(Pass::Audio, edition.id) {
                     continue;
                 }
+                gate.admit().await;
                 match self.print(edition).await {
                     Ok(series) => {
                         printed.insert(series);
@@ -174,14 +186,15 @@ impl SegmentWorker {
             }
         }
         for series in printed {
+            gate.admit().await;
             if let Err(error) = self.detect_series(series).await {
                 tracing::warn!(%series, %error, "segments: detecting a series failed");
             }
         }
-        self.scan_missing().await;
+        self.scan_missing(&mut gate).await;
     }
 
-    async fn scan_missing(&self) {
+    async fn scan_missing(&self, gate: &mut BackgroundGate) {
         let mut cursor = None;
         loop {
             let page = match self
@@ -199,6 +212,7 @@ impl SegmentWorker {
                 if self.backed_off(Pass::Video, edition.id) {
                     continue;
                 }
+                gate.admit().await;
                 if let Err(error) = self.scan(edition).await {
                     tracing::warn!(edition = %edition.id, %error, "segments: searching the picture failed");
                     self.back_off(Pass::Video, edition.id);

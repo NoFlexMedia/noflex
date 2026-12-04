@@ -1006,13 +1006,15 @@ async fn session_burn_subtitle_forces_transcode() {
     let srt_path = dir.join("movie.en.srt");
     std::fs::write(&srt_path, b"1\n00:00:01,000 --> 00:00:02,000\nHi\n").expect("write srt");
     let probe = serde_json::to_value(web_matching_probe()).expect("probe json");
+    let mut dvd = sidecar_track(&srt_path, "dvd_sub");
+    (dvd.external, dvd.path, dvd.stream_index) = (false, None, Some(2));
     let (id, _path) = insert_media_file_with_tracks(
         &store,
         edition,
         &dir,
         b"fake mp4",
         probe,
-        vec![sidecar_track(&srt_path, "srt")],
+        vec![sidecar_track(&srt_path, "srt"), dvd],
     )
     .await;
 
@@ -1069,7 +1071,26 @@ async fn session_burn_subtitle_forces_transcode() {
         session.subtitles.is_empty(),
         "burned track isn't also delivered"
     );
+    stop_and_wait(&service, &transcoder, user, &job_id).await;
 
+    // An image track is overlaid rather than drawn by the subtitles filter.
+    let session = service
+        .start(
+            user,
+            None,
+            PlaybackStart {
+                burn_subtitle: Some(1),
+                ..PlaybackStart::new(id, ClientCapabilities::web())
+            },
+        )
+        .await
+        .expect("start");
+    let job_id = session.job_id.expect("job_id").to_string();
+    let job = transcoder.registry().get(&job_id).await.expect("job");
+    assert_eq!(
+        job.request.subtitle_burn,
+        Some(SubtitleBurnSource::EmbeddedImage(2))
+    );
     stop_and_wait(&service, &transcoder, user, &job_id).await;
 }
 

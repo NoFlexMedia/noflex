@@ -175,13 +175,17 @@ impl Default for SegmentConfig {
     }
 }
 
-/// Where a burned-in subtitle track comes from.
+/// Where a burned-in subtitle track comes from. An embedded stream is
+/// named by its position among the input's subtitle streams (0-based), as
+/// ffmpeg's `0:s:N` and `subtitles=:si=` count them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SubtitleBurnSource {
-    /// Index among the input's subtitle streams (0-based) — ffmpeg's
-    /// `subtitles=:si=` counts subtitle streams only.
+    /// A text stream, drawn by the `subtitles` filter.
     Embedded(usize),
-    /// Sidecar file on disk (scanner-discovered).
+    /// An image stream (PGS, DVD, DVB, ...), overlaid on the picture: the
+    /// `subtitles` filter draws only text.
+    EmbeddedImage(usize),
+    /// A text sidecar on disk, scanner-discovered or downloaded.
     External(PathBuf),
 }
 
@@ -277,18 +281,11 @@ pub fn build_ffmpeg_argv(req: &TranscodeRequest) -> Vec<String> {
     if req.tonemaps_on_gpu() {
         argv.extend(GPU_TONEMAP_DEVICE_ARGS.map(String::from));
     }
-    if let Some(start) = req.start_secs {
-        argv.extend(["-ss".to_string(), format!("{start}")]);
+    push_input(&mut argv, req, req.duration_secs);
+    if req.image_subtitle_input() == 1 {
+        argv.push("-noaccurate_seek".to_string());
+        push_input(&mut argv, req, None);
     }
-    if let Some(d) = req.duration_secs {
-        argv.extend(["-t".to_string(), format!("{d}")]);
-    }
-    argv.extend([
-        "-protocol_whitelist".to_string(),
-        req.input.protocol_whitelist().to_string(),
-        "-i".to_string(),
-        req.input.ffmpeg_arg(),
-    ]);
 
     push_streams(&mut argv, req);
     if req.segment.start_number.is_some() {
@@ -308,6 +305,21 @@ pub fn build_ffmpeg_argv(req: &TranscodeRequest) -> Vec<String> {
     push_hls(&mut argv, req);
     argv.push(req.output.display().to_string());
     argv
+}
+
+fn push_input(argv: &mut Vec<String>, req: &TranscodeRequest, duration: Option<f64>) {
+    if let Some(start) = req.start_secs {
+        argv.extend(["-ss".to_string(), format!("{start}")]);
+    }
+    if let Some(d) = duration {
+        argv.extend(["-t".to_string(), format!("{d}")]);
+    }
+    argv.extend([
+        "-protocol_whitelist".to_string(),
+        req.input.protocol_whitelist().to_string(),
+        "-i".to_string(),
+        req.input.ffmpeg_arg(),
+    ]);
 }
 
 fn push_streams(argv: &mut Vec<String>, req: &TranscodeRequest) {
@@ -360,7 +372,15 @@ pub(crate) fn push_video(argv: &mut Vec<String>, req: &TranscodeRequest) {
             tonemap,
             profile,
         } => {
-            argv.extend(["-map", "0:v:0", "-c:v", req.encoder.video_flag()].map(String::from));
+            let filter = video_filter(req, width, height, tonemap);
+            let map = match &filter {
+                VideoFilter::Chain(_) => "0:v:0",
+                VideoFilter::Graph(graph) => {
+                    argv.extend(["-filter_complex".to_string(), graph.clone()]);
+                    "[v]"
+                }
+            };
+            argv.extend(["-map", map, "-c:v", req.encoder.video_flag()].map(String::from));
             push_hevc_tag(argv, codec, fmp4);
             if let Some(name) = profile_flag(profile, req.encoder.backend()) {
                 argv.extend(["-profile:v".to_string(), name.to_string()]);
@@ -385,12 +405,15 @@ pub(crate) fn push_video(argv: &mut Vec<String>, req: &TranscodeRequest) {
                     .map(|arg| arg.to_string()),
             );
             if tonemap && !req.tonemaps_on_gpu() {
-                argv.extend([
-                    "-filter_threads".to_string(),
-                    CPU_TONEMAP_THREADS.to_string(),
-                ]);
+                let flag = match filter {
+                    VideoFilter::Chain(_) => "-filter_threads",
+                    VideoFilter::Graph(_) => "-filter_complex_threads",
+                };
+                argv.extend([flag.to_string(), CPU_TONEMAP_THREADS.to_string()]);
             }
-            argv.extend(["-vf".to_string(), video_filter(req, width, height, tonemap)]);
+            if let VideoFilter::Chain(chain) = filter {
+                argv.extend(["-vf".to_string(), chain]);
+            }
         }
     }
 }
@@ -488,6 +511,23 @@ pub fn gpu_tonemap_filter(width: u32, height: u32, curve: TonemapCurve) -> Strin
 }
 
 impl TranscodeRequest {
+    /// The input an image burn-in reads its subtitle stream from. A file is
+    /// opened a second time for it, so ffmpeg's sub2video sees nothing but
+    /// subtitle packets: on the video's input it also replays the picture
+    /// at each video packet's pts, which runs ahead of display order in a
+    /// source with B-frames, and a cue or a PGS clear landing behind that
+    /// is shown late or dropped. That opening has no accurate seek, whose
+    /// trim would drop a cue already on screen when a run starts, and no
+    /// `-t`, whose trim counts from the first cue read, before the seek
+    /// point; [`image_burn_graph`] ends the run instead. A network input
+    /// can't be opened twice, so it reads its own.
+    fn image_subtitle_input(&self) -> usize {
+        match (&self.subtitle_burn, &self.input) {
+            (Some(SubtitleBurnSource::EmbeddedImage(_)), TranscodeInput::File(_)) => 1,
+            _ => 0,
+        }
+    }
+
     /// Whether this request's tone-mapping runs on the GPU. VAAPI and QSV stay
     /// on the CPU path: they bind the filter device to their own, which their
     /// final upload needs.
@@ -498,35 +538,50 @@ impl TranscodeRequest {
     }
 }
 
-/// Scale / tonemap / burn-in chain. VAAPI and QSV encode from hardware
+/// An encode's video filters.
+enum VideoFilter {
+    /// One chain over the first video stream, for `-vf`.
+    Chain(String),
+    /// A graph that also reads a subtitle stream, for `-filter_complex`;
+    /// its output is labelled `[v]`.
+    Graph(String),
+}
+
+/// Scale / tonemap / burn-in filters. VAAPI and QSV encode from hardware
 /// frames, so the chain ends in an upload; software-side work (tonemap,
 /// subtitles) always runs before it. Software and other encoders get an
 /// explicit 8-bit 4:2:0 format, or a 10-bit or tonemapped source would
 /// make libx264 emit High 10 / 4:4:4 that browsers can't decode.
-fn video_filter(req: &TranscodeRequest, width: u32, height: u32, tonemap: bool) -> String {
+fn video_filter(req: &TranscodeRequest, width: u32, height: u32, tonemap: bool) -> VideoFilter {
     let mut chain: Vec<String> = Vec::new();
     let on_gpu = req.tonemaps_on_gpu();
     let width = width & !1;
     if tonemap && !on_gpu {
         chain.push(cpu_tonemap_filter(width, height, req.tonemap.curve));
     }
-    let subtitles = req.subtitle_burn.as_ref().map(|source| match source {
+    let mut image = None;
+    let subtitles = req.subtitle_burn.as_ref().and_then(|source| match source {
         SubtitleBurnSource::Embedded(idx) => {
             let path = req
                 .input
                 .as_path()
                 .map(|p| p.display().to_string())
                 .unwrap_or_default();
-            format!("subtitles=filename={}:si={idx}", quoted_filter_value(&path))
+            Some(format!(
+                "subtitles=filename={}:si={idx}",
+                quoted_filter_value(&path)
+            ))
         }
-        SubtitleBurnSource::External(path) => {
-            format!(
-                "subtitles=filename={}",
-                quoted_filter_value(&path.display().to_string())
-            )
+        SubtitleBurnSource::EmbeddedImage(idx) => {
+            image = Some(*idx);
+            None
         }
+        SubtitleBurnSource::External(path) => Some(format!(
+            "subtitles=filename={}",
+            quoted_filter_value(&path.display().to_string())
+        )),
     });
-    let software_scale = tonemap || subtitles.is_some();
+    let software_scale = tonemap || req.subtitle_burn.is_some();
     match req.encoder.backend() {
         HwBackend::Vaapi if !software_scale => {
             chain.push(format!("format=nv12,hwupload,scale_vaapi=-2:{height}"));
@@ -555,17 +610,49 @@ fn video_filter(req: &TranscodeRequest, width: u32, height: u32, tonemap: bool) 
                     None => chain.push(subtitles),
                 }
             }
-            chain.push(
-                match backend {
-                    HwBackend::Vaapi => "format=nv12,hwupload",
-                    HwBackend::Qsv => "format=nv12,hwupload=extra_hw_frames=64",
-                    _ => "format=yuv420p",
-                }
-                .to_string(),
-            );
+            let output = match backend {
+                HwBackend::Vaapi => "format=nv12,hwupload",
+                HwBackend::Qsv => "format=nv12,hwupload=extra_hw_frames=64",
+                _ => "format=yuv420p",
+            };
+            if let Some(stream) = image {
+                let output = match req.duration_secs {
+                    Some(d) => format!("trim=end={d},{output}"),
+                    None => output.to_string(),
+                };
+                return VideoFilter::Graph(image_burn_graph(
+                    &chain.join(","),
+                    &format!("{}:s:{stream}", req.image_subtitle_input()),
+                    width,
+                    height,
+                    &output,
+                ));
+            }
+            chain.push(output.to_string());
         }
     }
-    chain.join(",")
+    VideoFilter::Chain(chain.join(","))
+}
+
+/// `picture` over the first video stream, then the `subtitles` stream
+/// overlaid, then `output`. The subtitles' canvas is fitted into the
+/// `width`×`height` picture and centred, rather than stretched: a
+/// Blu-ray's 1080p canvas over a 2160p encode scales up exactly, and over
+/// a remux cropped to 800 lines it keeps its shape and stays in frame.
+/// Once the video ends, overlay goes on emitting a frame for each new
+/// subtitle until those end too, so a bounded run's `output` trims.
+fn image_burn_graph(
+    picture: &str,
+    subtitles: &str,
+    width: u32,
+    height: u32,
+    output: &str,
+) -> String {
+    format!(
+        "[0:v:0]{picture}[base];\
+         [{subtitles}]scale=w={width}:h={height}:force_original_aspect_ratio=decrease[sub];\
+         [base][sub]overlay=x=(W-w)/2:y=(H-h)/2,{output}[v]"
+    )
 }
 
 fn push_hls(argv: &mut Vec<String>, req: &TranscodeRequest) {
@@ -938,6 +1025,41 @@ mod tests {
         r.subtitle_burn = Some(SubtitleBurnSource::Embedded(2));
         let argv = build_ffmpeg_argv(&r);
         assert!(vf(&argv).contains("subtitles=filename='/data/movies/blade_runner.mkv':si=2"));
+    }
+
+    #[test]
+    fn image_burn_in_overlays_a_second_opening_of_the_file() {
+        let mut r = req(Encoder::Vaapi264);
+        r.plan = encode_plan(true);
+        r.start_secs = Some(12.0);
+        r.duration_secs = Some(4.0);
+        r.subtitle_burn = Some(SubtitleBurnSource::EmbeddedImage(1));
+        let argv = build_ffmpeg_argv(&r);
+
+        let opens: Vec<usize> = (0..argv.len()).filter(|&i| argv[i] == "-i").collect();
+        assert_eq!(opens.len(), 2, "{argv:?}");
+        let before = |i: usize, n: usize| argv[i + 1 - n..=i].join(" ");
+        assert_eq!(
+            before(opens[0], 7),
+            "-ss 12 -t 4 -protocol_whitelist file -i"
+        );
+        assert_eq!(
+            before(opens[1], 6),
+            "-noaccurate_seek -ss 12 -protocol_whitelist file -i"
+        );
+
+        assert!(!argv.iter().any(|a| a == "-vf"), "{argv:?}");
+        assert_eq!(after(&argv, "-map"), "[v]");
+        assert_eq!(after(&argv, "-filter_complex_threads"), CPU_TONEMAP_THREADS);
+        assert_eq!(
+            after(&argv, "-filter_complex"),
+            format!(
+                "[0:v:0]{}[base];\
+                 [1:s:1]scale=w=1920:h=1080:force_original_aspect_ratio=decrease[sub];\
+                 [base][sub]overlay=x=(W-w)/2:y=(H-h)/2,trim=end=4,format=nv12,hwupload[v]",
+                cpu_tonemap_filter(1920, 1080, r.tonemap.curve)
+            )
+        );
     }
 
     #[test]

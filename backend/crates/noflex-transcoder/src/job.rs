@@ -517,7 +517,7 @@ mod tests {
     use crate::{
         Encoder,
         decision::{AudioPlan, HlsSegmentContainer, TranscodePlan, VideoPlan},
-        ffmpeg_argv::{LadderEntry, TranscodeInput},
+        ffmpeg_argv::{LadderEntry, SubtitleBurnSource, TranscodeInput},
     };
 
     fn make_request(input: PathBuf, output: PathBuf) -> TranscodeRequest {
@@ -1014,5 +1014,178 @@ mod tests {
         let job = wait_terminal(&mgr, &handle.id, Duration::from_secs(60)).await;
         assert_eq!(job.status, JobStatus::Completed, "error: {:?}", job.error);
         assert!(handle.output_dir.join("segment_00000.ts").exists());
+    }
+
+    /// A PGS stream (`.sup`) on a `canvas`-sized screen, showing an opaque
+    /// white `(x, y, w, h)` box from `from_ms` until `to_ms`.
+    fn pgs_box(
+        canvas: (u16, u16),
+        rect: (u16, u16, u16, u16),
+        from_ms: u32,
+        to_ms: u32,
+    ) -> Vec<u8> {
+        fn segment(out: &mut Vec<u8>, ms: u32, kind: u8, data: &[u8]) {
+            out.extend(b"PG");
+            out.extend((ms * 90).to_be_bytes());
+            out.extend(0_u32.to_be_bytes());
+            out.push(kind);
+            out.extend(u16::try_from(data.len()).unwrap().to_be_bytes());
+            out.extend(data);
+        }
+        let be = u16::to_be_bytes;
+        let (x, y, w, h) = rect;
+        let composition = |number, state, objects| {
+            [
+                &be(canvas.0)[..],
+                &be(canvas.1),
+                &[0x10],
+                &be(number),
+                &[state, 0, 0, objects],
+            ]
+            .concat()
+        };
+        let window = [&[1, 0][..], &be(x), &be(y), &be(w), &be(h)].concat();
+        // Each line is one run of `w` pixels in palette entry 1, then its end.
+        let rle = [0, 0xC0 | (w >> 8) as u8, w as u8, 1, 0, 0].repeat(usize::from(h));
+        let length = u32::try_from(rle.len() + 4).unwrap().to_be_bytes();
+        let object = [&be(0)[..], &[0, 0xC0], &length[1..], &be(w), &be(h), &rle].concat();
+
+        let mut out = Vec::new();
+        let shown = [
+            composition(0, 0x80, 1),
+            [&be(0)[..], &[0, 0], &be(x), &be(y)].concat(),
+        ];
+        segment(&mut out, from_ms, 0x16, &shown.concat());
+        segment(&mut out, from_ms, 0x17, &window);
+        segment(&mut out, from_ms, 0x14, &[0, 0, 1, 235, 128, 128, 255]);
+        segment(&mut out, from_ms, 0x15, &object);
+        segment(&mut out, from_ms, 0x80, &[]);
+        segment(&mut out, to_ms, 0x16, &composition(1, 0, 0));
+        segment(&mut out, to_ms, 0x17, &window);
+        segment(&mut out, to_ms, 0x80, &[]);
+        out
+    }
+
+    /// Each frame's mean brightness inside `crop` (`w:h:x:y`).
+    async fn brightness(ffmpeg: &PathBuf, video: &std::path::Path, crop: &str) -> Vec<u8> {
+        let out = tokio::process::Command::new(ffmpeg)
+            .args(["-v", "error", "-i"])
+            .arg(video)
+            .args([
+                "-vf",
+                &format!("crop={crop},scale=1:1:flags=area,format=gray"),
+            ])
+            .args(["-f", "rawvideo", "pipe:1"])
+            .output()
+            .await
+            .expect("decode output");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    }
+
+    #[tokio::test]
+    async fn real_ffmpeg_burns_in_image_subtitles() {
+        let Some(ffmpeg) = find_ffmpeg() else {
+            eprintln!("ffmpeg not on PATH; skipping real_ffmpeg_burns_in_image_subtitles");
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("noflex-job-burn-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sup = dir.join("box.sup");
+        std::fs::write(&sup, pgs_box((320, 240), (80, 180, 160, 40), 500, 1500)).unwrap();
+        // Black video with B-frames, which put video packets ahead of the
+        // subtitles in the file. Stream 0 is the PGS, stream 1 a DVD copy.
+        let input = dir.join("subs.mkv");
+        let generated = tokio::process::Command::new(&ffmpeg)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+            ])
+            .arg("color=c=black:size=320x240:rate=10:duration=3")
+            .args(["-fix_sub_duration", "-f", "sup", "-i"])
+            .arg(&sup)
+            .args(["-copyts", "-map", "0:v", "-map", "1:s", "-map", "1:s"])
+            .args([
+                "-c:v", "libx264", "-bf", "2", "-c:s:0", "copy", "-c:s:1", "dvdsub",
+            ])
+            .arg(&input)
+            .output()
+            .await
+            .expect("generate test input");
+        if !generated.status.success() {
+            eprintln!(
+                "can't generate the input; skipping: {}",
+                String::from_utf8_lossy(&generated.stderr)
+            );
+            return;
+        }
+
+        let mgr = FfmpegJobManager::new(&ffmpeg, &dir);
+        let ladder = LadderEntry {
+            max_pixels: 19_200,
+            video_codec: VideoCodec::H264,
+            video_profile: noflex_core::VideoProfile::H264High,
+            audio_codec: AudioCodec::Aac,
+            container: "ts".to_string(),
+            bitrate_kbps: 200,
+        };
+        let plan = TranscodePlan {
+            segment_container: HlsSegmentContainer::Ts,
+            video: VideoPlan::Encode {
+                codec: VideoCodec::H264,
+                width: 160,
+                height: 120,
+                tonemap: false,
+                profile: noflex_core::VideoProfile::H264High,
+            },
+            audio: AudioPlan::None,
+        };
+        // At 10 fps, and the box scaled with the picture to (40, 90, 80, 20).
+        for (stream, codec) in [(0, "PGS"), (1, "DVD")] {
+            // From the start the box comes and goes; a run started at 1 s,
+            // mid-cue, shows it from its first frame and still clears it.
+            for (start, lit, dark) in [(None, vec![10], vec![2, 18]), (Some(1.0), vec![0], vec![8])]
+            {
+                let mut request = TranscodeRequest::new(
+                    TranscodeInput::File(input.clone()),
+                    "index.m3u8",
+                    plan,
+                    Encoder::Software264,
+                    ladder.clone(),
+                );
+                request.start_secs = start;
+                request.duration_secs = Some(2.0 - start.unwrap_or(0.0));
+                request.subtitle_burn = Some(SubtitleBurnSource::EmbeddedImage(stream));
+                let handle = mgr
+                    .start_job(MediaFileId::new(), request)
+                    .await
+                    .expect("start burn-in");
+                let job = wait_terminal(&mgr, &handle.id, Duration::from_secs(60)).await;
+                assert_eq!(job.status, JobStatus::Completed, "{codec}: {:?}", job.error);
+
+                let frames = brightness(
+                    &ffmpeg,
+                    &handle.output_dir.join("segment_00000.ts"),
+                    "60:10:50:95",
+                )
+                .await;
+                let at = |i: usize| frames.get(i).copied();
+                for i in &lit {
+                    assert!(at(*i) > Some(200), "{codec} from {start:?}: {frames:?}");
+                }
+                for i in &dark {
+                    assert!(at(*i) < Some(50), "{codec} from {start:?}: {frames:?}");
+                }
+            }
+        }
     }
 }

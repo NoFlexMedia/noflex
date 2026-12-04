@@ -1358,10 +1358,17 @@ impl PlaybackSessionService for ServerPlaybackSessions {
                     .ok_or_else(|| anyhow::anyhow!("subtitle track not found"))?;
                 match (track.path.as_deref(), track.stream_index, &track.downloaded) {
                     (Some(p), _, _) => Some(SubtitleBurnSource::External(PathBuf::from(p))),
-                    (None, Some(stream), _) => Some(SubtitleBurnSource::Embedded(
-                        usize::try_from(stream)
-                            .map_err(|_| anyhow::anyhow!("subtitle track not found"))?,
-                    )),
+                    (None, Some(stream), _) => {
+                        let stream = usize::try_from(stream)
+                            .map_err(|_| anyhow::anyhow!("subtitle track not found"))?;
+                        Some(
+                            if sidecar_codec(&track.codec).is_some_and(SubtitleCodec::is_bitmap) {
+                                SubtitleBurnSource::EmbeddedImage(stream)
+                            } else {
+                                SubtitleBurnSource::Embedded(stream)
+                            },
+                        )
+                    }
                     // Burned in from the cache just as a sidecar is from beside the file.
                     (None, None, Some(downloaded)) => {
                         let downloads = self

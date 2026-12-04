@@ -114,10 +114,10 @@ impl Encoder {
     pub fn extra_args(self, vaapi_device: Option<&Path>) -> Vec<String> {
         match self {
             Encoder::Vaapi264 | Encoder::Vaapi265 | Encoder::VaapiAv1 => {
-                let device = vaapi_device
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| "/dev/dri/renderD128".to_string());
-                vec!["-vaapi_device".to_string(), device]
+                vec![
+                    "-vaapi_device".to_string(),
+                    crate::hwdecode::vaapi_device(vaapi_device),
+                ]
             }
             _ => Vec::new(),
         }

@@ -20,6 +20,7 @@ pub mod encoder;
 pub mod explain;
 pub mod ffmpeg_argv;
 pub mod hls;
+pub mod hwdecode;
 pub mod hwdetect;
 pub mod job;
 pub mod optimize;

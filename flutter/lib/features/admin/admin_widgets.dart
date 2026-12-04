@@ -259,6 +259,61 @@ class Meter extends StatelessWidget {
   }
 }
 
+/// How full a drive is, with one folder's share of it drawn over the rest:
+/// both percentages of the drive. The rest takes [Meter]'s warning colors.
+class DriveMeter extends StatelessWidget {
+  const DriveMeter({
+    super.key,
+    required this.used,
+    required this.mine,
+    this.label,
+  });
+
+  final double used;
+  final double mine;
+  final String? label;
+
+  static const other = Color(0x3DFFFFFF);
+
+  @override
+  Widget build(BuildContext context) {
+    final usedPct = used.clamp(0.0, 100.0);
+    final minePct = mine.clamp(0.0, usedPct);
+    final rest = switch (meterTone(usedPct)) {
+      MeterTone.ok => other,
+      MeterTone.warn => NfColors.warning,
+      MeterTone.bad => NfColors.danger,
+    };
+    Widget bar(double pct, Color color) => FractionallySizedBox(
+      alignment: Alignment.centerLeft,
+      widthFactor: pct / 100,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(6),
+        ),
+      ),
+    );
+    return Semantics(
+      label: label,
+      value: percent(usedPct),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(6),
+        child: SizedBox(
+          height: 6,
+          child: ColoredBox(
+            color: NfColors.surface3,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [bar(usedPct, rest), bar(minePct, NfColors.accent)],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// An inline sparkline. [values] run oldest first; [max] pins the top, or it
 /// scales to the window's peak. [alt] is a second series, dashed, on one scale.
 class Sparkline extends StatelessWidget {

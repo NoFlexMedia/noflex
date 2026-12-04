@@ -3,5 +3,5 @@
 
 query AdminSystemStatus {
   systemStatus { ...SystemStatusFields }
-  systemStatusHistory { at cpuPercent memoryUsedBytes processCpuPercent processRssBytes rxBytesPerSec txBytesPerSec loadOne }
+  systemStatusHistory { at cpuPercent memoryUsedBytes processCpuPercent processRssBytes serverCpuPercentOfHost rxBytesPerSec txBytesPerSec serverRxBytesPerSec serverTxBytesPerSec diskReadBytesPerSec diskWriteBytesPerSec serverDiskReadBytesPerSec serverDiskWriteBytesPerSec loadOne }
 }

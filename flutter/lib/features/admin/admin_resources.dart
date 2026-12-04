@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
@@ -55,6 +58,7 @@ class _ResourcesSectionState extends State<ResourcesSection> {
       final host = status.host;
       final process = status.process;
       final load = status.cpu.loadAverage;
+      final traffic = status.serverTraffic;
       final showAll = _showAllNics.value;
       final nics = [
         for (final nic in status.network)
@@ -92,9 +96,11 @@ class _ResourcesSectionState extends State<ResourcesSection> {
                   children: [
                     Sparkline(
                       values: [for (final h in history) h.cpuPercent],
+                      alt: [for (final h in history) h.serverCpuPercentOfHost],
                       max: 100,
                       height: 54,
-                      label: 'CPU usage',
+                      label:
+                          "CPU usage (solid) and NoFlex's share of it (dashed)",
                     ),
                     if (load != null)
                       Facts([
@@ -103,6 +109,25 @@ class _ResourcesSectionState extends State<ResourcesSection> {
                         Fact('15 min', load.fifteen.toStringAsFixed(2)),
                       ], minWidth: 80),
                     _Cores(cores: status.cpu.cores.toList()),
+                    if (status.cpu.breakdown != null)
+                      Wrap(
+                        spacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          const _Swatch(NfColors.accent),
+                          Text('user', style: NfType.caption),
+                          const _Swatch(NfColors.focus),
+                          Text('system', style: NfType.caption),
+                          const _Swatch(NfColors.warning),
+                          Text('I/O wait', style: NfType.caption),
+                          Text('· dashed is NoFlex', style: NfType.caption),
+                          Text(
+                            "· tap the bars for each thread's %",
+                            style: NfType.caption,
+                          ),
+                        ],
+                      ),
+                    _cpuStats(status),
                   ],
                 ),
               ),
@@ -206,6 +231,49 @@ class _ResourcesSectionState extends State<ResourcesSection> {
                       'Solid is receive; dashed is transmit.',
                       style: NfType.caption,
                     ),
+                    const Divider(height: 1, color: NfColors.line),
+                    Row(
+                      children: [
+                        Expanded(child: Text('NoFlex', style: NfType.label)),
+                        Text(
+                          '↓ ${rate(traffic.clients.rxBytesPerSec + traffic.plugins.rxBytesPerSec)} · ↑ ${rate(traffic.clients.txBytesPerSec + traffic.plugins.txBytesPerSec)}',
+                          style: nfText(
+                            13,
+                            color: NfColors.text2,
+                            features: NfType.tabular,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Sparkline(
+                      values: [for (final h in history) h.serverRxBytesPerSec],
+                      alt: [for (final h in history) h.serverTxBytesPerSec],
+                      color: NfColors.success,
+                      height: 32,
+                      label:
+                          "NoFlex's own receive (solid) and transmit (dashed)",
+                    ),
+                    Facts([
+                      Fact('To clients', rate(traffic.clients.txBytesPerSec)),
+                      Fact('From clients', rate(traffic.clients.rxBytesPerSec)),
+                      Fact(
+                        'Plugins',
+                        '↓ ${rate(traffic.plugins.rxBytesPerSec)}',
+                      ),
+                      Fact(
+                        'Served since start',
+                        size(traffic.clients.txTotalBytes),
+                      ),
+                      Fact('Received', size(traffic.clients.rxTotalBytes)),
+                      Fact(
+                        'Plugins fetched',
+                        size(traffic.plugins.rxTotalBytes),
+                      ),
+                    ]),
+                    Text(
+                      "Counted on NoFlex's own connections, so it includes clients on this machine, such as a reverse proxy, which the interfaces above don't. A live TV tuner's stream and network-mounted libraries aren't counted.",
+                      style: NfType.caption,
+                    ),
                   ],
                 ),
               ),
@@ -265,88 +333,36 @@ class _ResourcesSectionState extends State<ResourcesSection> {
               ],
             ),
           ),
+          _diskActivity(status.diskActivity, history),
           AccountPanel(
             icon: PhosphorIconsRegular.hardDrives,
             title: 'Disks & folders',
-            detail: 'Each folder NoFlex depends on and the filesystem that holds it. Cache sizes refresh every minute.',
-            child: AdminTable(
-              minWidth: 820,
-              columns: const [
-                AdminCol('Folder'),
-                AdminCol('Path', flex: true),
-                AdminCol('Filesystem'),
-                AdminCol('Used'),
-                AdminCol('Free', numeric: true),
-                AdminCol('Contents', numeric: true),
-              ],
-              rows: [
-                for (final location in status.storage)
-                  [
-                    cellText(
-                      '${_storageKinds[location.kind.name] ?? location.kind.name}${location.libraryName == null ? '' : ' · ${location.libraryName}'}',
-                      strong: true,
-                    ),
-                    cellMono(location.path),
-                    location.error != null
-                        ? Tooltip(
-                            message: location.error!,
-                            child: StatePill(
-                              location.exists
-                                  ? 'Error'
-                                  : location.kind ==
-                                        GStorageLocationKind.LIBRARY_ROOT
-                                  ? 'Missing'
-                                  : 'Not created',
-                              tone:
-                                  location.exists ||
-                                      location.kind ==
-                                          GStorageLocationKind.LIBRARY_ROOT
-                                  ? StateTone.bad
-                                  : StateTone.none,
-                            ),
-                          )
-                        : cellMono(
-                            '${location.fileSystem ?? '?'} ${location.mountPoint ?? ''}',
-                          ),
-                    (location.totalBytes ?? 0) > 0
-                        ? SizedBox(
-                            width: 110,
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Meter(
-                                    pct: ratio(
-                                      location.usedBytes,
-                                      location.totalBytes,
-                                    ),
-                                    thin: true,
-                                    label: '${location.path} used',
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                cellText(
-                                  percent(
-                                    ratio(
-                                      location.usedBytes,
-                                      location.totalBytes,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          )
-                        : cellText('—', color: NfColors.text3),
-                    cellText(
-                      (location.totalBytes ?? 0) > 0
-                          ? '${size(location.availableBytes)} of ${size(location.totalBytes)}'
-                          : '—',
-                    ),
-                    cellText(
-                      location.contentBytes == null
-                          ? '—'
-                          : size(location.contentBytes),
-                    ),
+            detail: "Each folder NoFlex depends on, how much it holds, and the drive it's on. Sizes refresh every minute, libraries every 15.",
+            child: AdminStack(
+              children: [
+                AdminTable(
+                  minWidth: 720,
+                  columns: const [
+                    AdminCol('Folder', flex: true),
+                    AdminCol('Size', numeric: true),
+                    AdminCol('Drive'),
                   ],
+                  rows: [
+                    for (final location in status.storage)
+                      [_folder(location), _size(location), _drive(location)],
+                  ],
+                ),
+                Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const _Swatch(NfColors.accent),
+                    Text('this folder', style: NfType.caption),
+                    const SizedBox(width: 4),
+                    const _Swatch(DriveMeter.other),
+                    Text('everything else on the drive', style: NfType.caption),
+                  ],
+                ),
               ],
             ),
           ),
@@ -355,11 +371,249 @@ class _ResourcesSectionState extends State<ResourcesSection> {
     },
   );
 
+  Widget _cpuStats(SystemStatus status) {
+    final cores = status.cpu.cores.toList();
+    final busiest = cores.isEmpty
+        ? null
+        : cores.reduce((a, b) => b.usagePercent > a.usagePercent ? b : a);
+    final clocks = [
+      for (final c in cores)
+        if (c.frequencyMhz > 0) c.frequencyMhz,
+    ];
+    String ghz(num mhz) => (mhz / 1000).toStringAsFixed(1);
+    final children = status.process.childProcesses ?? 0;
+    final breakdown = status.cpu.breakdown;
+    final steal = (breakdown?.stealPercent ?? 0) >= 0.5;
+    return Facts([
+      Fact(
+        'NoFlex',
+        '${percent(serverCpuOfHost(status), digits: 1)}${children > 0 ? ' · ${plural(children, 'child', 'children')}' : ''}',
+      ),
+      if (busiest != null)
+        Fact(
+          'Busiest thread',
+          '#${busiest.index} · ${percent(busiest.usagePercent)}',
+        ),
+      if (breakdown != null)
+        Fact(
+          steal ? 'I/O wait · steal' : 'I/O wait',
+          '${percent(breakdown.iowaitPercent, digits: 1)}${steal ? ' · ${percent(breakdown.stealPercent, digits: 1)}' : ''}',
+        ),
+      if (clocks.isNotEmpty)
+        Fact(
+          'Clock avg / max',
+          '${ghz(clocks.reduce((a, b) => a + b) / clocks.length)} / ${ghz(clocks.reduce(math.max))} GHz',
+        ),
+    ], minWidth: 110);
+  }
+
+  Widget _diskActivity(
+    GSystemStatusFields_diskActivity disks,
+    List<StatusPoint> history,
+  ) {
+    final own = disks.server;
+    final devices = disks.devices.toList();
+    final total = devices.fold(
+      0.0,
+      (sum, d) => sum + d.readBytesPerSec + d.writeBytesPerSec,
+    );
+    return AccountPanel(
+      icon: PhosphorIconsRegular.hardDrive,
+      title: 'Disk activity',
+      detail: "Reads and writes on the drives holding NoFlex's folders, and how much of it is NoFlex.",
+      trailing: devices.isEmpty ? null : _Big(throughput(total)),
+      child: devices.isEmpty && own == null
+          ? Text(
+              "Disk activity comes from Linux's block device counters, which this server's operating system doesn't have. Sizes and free space below still work.",
+              style: NfType.caption,
+            )
+          : AdminStack(
+              children: [
+                Sparkline(
+                  values: [for (final h in history) h.diskBytesPerSec],
+                  alt: [for (final h in history) h.serverDiskBytesPerSec],
+                  color: NfColors.focus,
+                  height: 54,
+                  label: "All reads and writes on these drives (solid) and NoFlex's (dashed)",
+                ),
+                Text(
+                  'Solid is everything on these drives; dashed is NoFlex.',
+                  style: NfType.caption,
+                ),
+                if (own != null)
+                  Facts([
+                    Fact('NoFlex reading', throughput(own.readBytesPerSec)),
+                    Fact('NoFlex writing', throughput(own.writeBytesPerSec)),
+                    Fact(
+                      'Share of drive I/O',
+                      total > 0
+                          ? percent(
+                              ratio(
+                                own.readBytesPerSec + own.writeBytesPerSec,
+                                total,
+                              ),
+                            )
+                          : '—',
+                    ),
+                    Fact('Read since start', size(own.readTotalBytes)),
+                    Fact('Written since start', size(own.writeTotalBytes)),
+                  ]),
+                if (devices.isNotEmpty)
+                  AdminTable(
+                    minWidth: 620,
+                    columns: const [
+                      AdminCol('Device'),
+                      AdminCol('Holds', flex: true),
+                      AdminCol('Read', numeric: true),
+                      AdminCol('Write', numeric: true),
+                      AdminCol('Busy'),
+                    ],
+                    rows: [
+                      for (final device in devices)
+                        [
+                          cellMono(device.name),
+                          cellMono(device.mountPoints.join(', ')),
+                          cellText(throughput(device.readBytesPerSec)),
+                          cellText(throughput(device.writeBytesPerSec)),
+                          SizedBox(
+                            width: 130,
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Meter(
+                                    pct: device.busyPercent,
+                                    warn: 70,
+                                    bad: 90,
+                                    thin: true,
+                                    label: '${device.name} busy',
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                cellText(percent(device.busyPercent)),
+                              ],
+                            ),
+                          ),
+                        ],
+                    ],
+                  ),
+                Text(
+                  "NoFlex's figures include the ffmpeg it runs, but not reads the OS answered from memory. Reads from a network share count for NoFlex but appear on no drive, so its share can pass 100%.",
+                  style: NfType.caption,
+                ),
+              ],
+            ),
+    );
+  }
+
+  Widget _folder(GSystemStatusFields_storage location) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      cellText(
+        '${_storageKinds[location.kind.name] ?? location.kind.name}${location.libraryName == null ? '' : ' · ${location.libraryName}'}',
+        strong: true,
+      ),
+      const SizedBox(height: 2),
+      SelectableText(
+        location.path,
+        style: NfType.mono.copyWith(fontSize: 12, color: NfColors.text3),
+      ),
+    ],
+  );
+
+  Widget _size(GSystemStatusFields_storage location) {
+    final bytes = location.contentBytes;
+    if (bytes == null) {
+      return cellText(
+        location.exists && location.error == null ? 'Measuring…' : '—',
+        color: NfColors.text3,
+      );
+    }
+    final count = location.contentFiles ?? 0;
+    final files =
+        '${NumberFormat.decimalPattern().format(count)} ${count == 1 ? 'file' : 'files'}';
+    final value = Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Text(
+          '${location.contentComplete ? '' : '≥ '}${size(bytes)}',
+          style: nfText(14, weight: 650, features: NfType.tabular),
+        ),
+        Text(
+          location.contentComplete ? files : 'stopped at $files',
+          style: NfType.caption,
+        ),
+      ],
+    );
+    final at = location.contentMeasuredAt;
+    return at == null
+        ? value
+        : Tooltip(message: 'Measured ${stamp(at)}', child: value);
+  }
+
+  Widget _drive(GSystemStatusFields_storage location) {
+    final error = location.error;
+    if (error != null) {
+      final library = location.kind == GStorageLocationKind.LIBRARY_ROOT;
+      return Tooltip(
+        message: error,
+        child: StatePill(
+          location.exists
+              ? 'Error'
+              : library
+              ? 'Missing'
+              : 'Not created',
+          tone: location.exists || library ? StateTone.bad : StateTone.none,
+        ),
+      );
+    }
+    if ((location.totalBytes ?? 0) <= 0) {
+      return cellText('—', color: NfColors.text3);
+    }
+    final used = ratio(location.usedBytes, location.totalBytes);
+    final mine = ratio(location.contentBytes, location.totalBytes);
+    return SizedBox(
+      width: 240,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          DriveMeter(
+            used: used,
+            mine: mine,
+            label:
+                '${location.mountPoint ?? location.path}: ${percent(used)} used, this folder ${percent(mine, digits: 1)}',
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '${location.mountPoint ?? '?'} · ${location.fileSystem ?? '?'} · ${size(location.availableBytes)} free of ${size(location.totalBytes)}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: NfType.caption,
+          ),
+        ],
+      ),
+    );
+  }
+
   String _addresses(List<String> addresses) {
     if (addresses.isEmpty) return '—';
     final shown = addresses.take(2).join(', ');
     return addresses.length > 2 ? '$shown +${addresses.length - 2}' : shown;
   }
+}
+
+class _Swatch extends StatelessWidget {
+  const _Swatch(this.color);
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 10,
+    height: 10,
+    decoration: BoxDecoration(
+      color: color,
+      borderRadius: BorderRadius.circular(3),
+    ),
+  );
 }
 
 class _Big extends StatelessWidget {
@@ -399,13 +653,44 @@ class _BarRow extends StatelessWidget {
 }
 
 /// Even rows: up to 16 bars per row, so 32 threads read as two clean rows.
-class _Cores extends StatelessWidget {
+String _coreTip(GSystemStatusFields_cpu_cores core) {
+  final b = core.breakdown;
+  final split = b == null
+      ? ''
+      : ' (user ${percent(b.userPercent)}, system ${percent(b.systemPercent)}, I/O wait ${percent(b.iowaitPercent)})';
+  return 'Thread ${core.index}: ${percent(core.usagePercent)}$split at ${core.frequencyMhz} MHz';
+}
+
+/// One bar per thread, numbered. Hovering shows each one's % in place of its
+/// number, and a tap keeps them shown.
+class _Cores extends StatefulWidget {
   const _Cores({required this.cores});
   final List<GSystemStatusFields_cpu_cores> cores;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
+  State<_Cores> createState() => _CoresState();
+}
+
+class _CoresState extends State<_Cores> {
+  final _hovered = signal(false);
+  final _pinned = signal(false);
+
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+    onEnter: (_) => _hovered.value = true,
+    onExit: (_) => _hovered.value = false,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _pinned.value = !_pinned.value,
+      child: SignalBuilder(
+        builder: (context) => _bars(_hovered.value || _pinned.value),
+      ),
+    ),
+  );
+
+  Widget _bars(bool percents) => LayoutBuilder(
     builder: (context, constraints) {
+      final cores = widget.cores;
       final perRow = cores.length.clamp(1, 16);
       const gap = 3.0;
       final width = (constraints.maxWidth - gap * (perRow - 1)) / perRow;
@@ -415,8 +700,7 @@ class _Cores extends StatelessWidget {
         children: [
           for (final core in cores)
             Tooltip(
-              message:
-                  'Thread ${core.index}: ${percent(core.usagePercent)} at ${core.frequencyMhz} MHz',
+              message: _coreTip(core),
               child: SizedBox(
                 width: width,
                 child: Column(
@@ -428,23 +712,59 @@ class _Cores extends StatelessWidget {
                         color: NfColors.surface2,
                         borderRadius: BorderRadius.circular(4),
                       ),
-                      child: FractionallySizedBox(
-                        heightFactor: core.usagePercent.clamp(2, 100) / 100,
-                        widthFactor: 1,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: core.usagePercent >= 85
-                                ? NfColors.warning
-                                : NfColors.accent,
-                            borderRadius: BorderRadius.circular(3),
-                          ),
-                        ),
-                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: core.breakdown == null
+                          ? FractionallySizedBox(
+                              heightFactor:
+                                  core.usagePercent.clamp(2, 100) / 100,
+                              widthFactor: 1,
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: core.usagePercent >= 85
+                                      ? NfColors.warning
+                                      : NfColors.accent,
+                                  borderRadius: BorderRadius.circular(3),
+                                ),
+                              ),
+                            )
+                          : Column(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                for (final (pct, color) in [
+                                  (
+                                    core.breakdown!.iowaitPercent,
+                                    NfColors.warning,
+                                  ),
+                                  (
+                                    core.breakdown!.systemPercent,
+                                    NfColors.focus,
+                                  ),
+                                  (
+                                    core.breakdown!.userPercent,
+                                    NfColors.accent,
+                                  ),
+                                ])
+                                  Container(
+                                    height: 44 * pct.clamp(0, 100) / 100,
+                                    color: color,
+                                  ),
+                              ],
+                            ),
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      '${core.index}',
-                      style: nfText(9, color: NfColors.text3),
+                      percents
+                          ? '${core.usagePercent.round()}'
+                          : '${core.index}',
+                      style: nfText(
+                        9,
+                        color: !percents
+                            ? NfColors.text3
+                            : core.usagePercent >= 85
+                            ? NfColors.warning
+                            : NfColors.text2,
+                        features: NfType.tabular,
+                      ),
                     ),
                   ],
                 ),

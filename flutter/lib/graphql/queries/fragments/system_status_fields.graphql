@@ -15,12 +15,24 @@ fragment SystemStatusFields on SystemStatus {
     database { backend engineVersion schemaVersion healthy notes path sizeBytes walSizeBytes error }
   }
   host { hostname osName osVersion kernelVersion arch bootedAt uptimeSeconds }
-  cpu { usagePercent brand physicalCores logicalCores loadAverage { one five fifteen } cores { index usagePercent frequencyMhz } }
+  cpu {
+    usagePercent brand physicalCores logicalCores loadAverage { one five fifteen }
+    breakdown { userPercent systemPercent iowaitPercent stealPercent }
+    cores { index usagePercent frequencyMhz breakdown { userPercent systemPercent iowaitPercent stealPercent } }
+  }
   memory { totalBytes usedBytes availableBytes swapTotalBytes swapUsedBytes cgroupLimitBytes }
-  process { pid cpuPercent cpuPercentOfHost rssBytes virtualBytes threads openFiles openFilesLimit }
+  process { pid cpuPercent cpuPercentOfHost rssBytes virtualBytes threads openFiles openFilesLimit childProcesses childrenCpuPercent }
   network { name loopback state macAddress addresses rxBytesPerSec txBytesPerSec rxTotalBytes txTotalBytes rxErrorsTotal txErrorsTotal }
   networkTotal { rxBytesPerSec txBytesPerSec }
-  storage { kind path libraryId libraryName exists mountPoint fileSystem totalBytes availableBytes usedBytes contentBytes error }
+  serverTraffic {
+    clients { rxBytesPerSec txBytesPerSec rxTotalBytes txTotalBytes }
+    plugins { rxBytesPerSec txBytesPerSec rxTotalBytes txTotalBytes }
+  }
+  diskActivity {
+    server { readBytesPerSec writeBytesPerSec readTotalBytes writeTotalBytes }
+    devices { name mountPoints readBytesPerSec writeBytesPerSec busyPercent readTotalBytes writeTotalBytes }
+  }
+  storage { kind path libraryId libraryName exists mountPoint fileSystem totalBytes availableBytes usedBytes contentBytes contentFiles contentComplete contentMeasuredAt error }
   plugins { loaded circuitOpen instanceRestarts loadFailures traps }
   logs { warnings errors lastError { id at level target message } }
 }

@@ -31,7 +31,18 @@ Map<String, dynamic> _location(
   'availableBytes': available,
   'usedBytes': total == null || available == null ? null : total - available,
   'contentBytes': null,
+  'contentFiles': null,
+  'contentComplete': false,
+  'contentMeasuredAt': null,
   'error': error,
+};
+
+const _traffic = {
+  '__typename': 'Traffic',
+  'rxBytesPerSec': 0.0,
+  'txBytesPerSec': 0.0,
+  'rxTotalBytes': 0,
+  'txTotalBytes': 0,
 };
 
 GSystemStatusFieldsData _status({
@@ -85,6 +96,7 @@ GSystemStatusFieldsData _status({
     'physicalCores': 4,
     'logicalCores': 8,
     'loadAverage': null,
+    'breakdown': null,
     'cores': <Object>[],
   },
   'memory': {
@@ -106,12 +118,24 @@ GSystemStatusFieldsData _status({
     'threads': null,
     'openFiles': null,
     'openFilesLimit': null,
+    'childProcesses': null,
+    'childrenCpuPercent': null,
   },
   'network': <Object>[],
   'networkTotal': {
     '__typename': 'NetworkTotals',
     'rxBytesPerSec': 0.0,
     'txBytesPerSec': 0.0,
+  },
+  'serverTraffic': {
+    '__typename': 'ServerTraffic',
+    'clients': _traffic,
+    'plugins': _traffic,
+  },
+  'diskActivity': {
+    '__typename': 'DiskActivity',
+    'server': null,
+    'devices': <Object>[],
   },
   'storage': storage,
   'plugins': {
@@ -135,8 +159,13 @@ StatusPoint _point(int second) => StatusPoint(
   cpuPercent: 0,
   memoryUsedBytes: 0,
   processCpuPercent: 0,
+  serverCpuPercentOfHost: 0,
   rxBytesPerSec: 0,
   txBytesPerSec: 0,
+  serverRxBytesPerSec: 0,
+  serverTxBytesPerSec: 0,
+  diskBytesPerSec: 0,
+  serverDiskBytesPerSec: 0,
 );
 
 void main() {

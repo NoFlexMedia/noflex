@@ -27,6 +27,10 @@ String size(num? value, {int digits = 1}) {
 const _rates = ['b/s', 'Kb/s', 'Mb/s', 'Gb/s'];
 
 /// Bytes per second as bits per second, the way links are rated: "12 Mb/s".
+/// Bytes per second as storage rates them: "48.2 MB/s".
+String throughput(num? bytesPerSec) =>
+    bytesPerSec == null ? '—' : '${size(bytesPerSec)}/s';
+
 String rate(num? bytesPerSec) {
   if (bytesPerSec == null) return '—';
   final bits = bytesPerSec * 8;

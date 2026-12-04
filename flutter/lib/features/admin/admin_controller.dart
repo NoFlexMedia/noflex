@@ -6,6 +6,7 @@
 // they're closed.
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:ferry/ferry.dart';
 import 'package:flutter/widgets.dart';
@@ -65,17 +66,40 @@ class StatusPoint {
     required this.cpuPercent,
     required this.memoryUsedBytes,
     required this.processCpuPercent,
+    required this.serverCpuPercentOfHost,
     required this.rxBytesPerSec,
     required this.txBytesPerSec,
+    required this.serverRxBytesPerSec,
+    required this.serverTxBytesPerSec,
+    required this.diskBytesPerSec,
+    required this.serverDiskBytesPerSec,
   });
 
   final DateTime at;
   final double cpuPercent;
   final int memoryUsedBytes;
   final double processCpuPercent;
+
+  /// NoFlex and its children as a share of the whole machine.
+  final double serverCpuPercentOfHost;
   final double rxBytesPerSec;
   final double txBytesPerSec;
+
+  /// NoFlex's own traffic: clients and plugins together.
+  final double serverRxBytesPerSec;
+  final double serverTxBytesPerSec;
+
+  /// Reads and writes together: on the drives holding NoFlex's folders, and
+  /// NoFlex's own.
+  final double diskBytesPerSec;
+  final double serverDiskBytesPerSec;
 }
+
+/// NoFlex and the processes it runs, as a share of the whole machine.
+double serverCpuOfHost(SystemStatus status) =>
+    status.process.cpuPercentOfHost +
+    (status.process.childrenCpuPercent ?? 0) /
+        math.max(1, status.cpu.logicalCores);
 
 /// [history] with [point] added: in time order, and never longer than the
 /// server's own window. A sample older than the newest is a duplicate delivery.
@@ -140,8 +164,22 @@ class LiveStatus {
           cpuPercent: next.cpu.usagePercent,
           memoryUsedBytes: next.memory.usedBytes,
           processCpuPercent: next.process.cpuPercent,
+          serverCpuPercentOfHost: serverCpuOfHost(next),
           rxBytesPerSec: next.networkTotal.rxBytesPerSec,
           txBytesPerSec: next.networkTotal.txBytesPerSec,
+          serverRxBytesPerSec:
+              next.serverTraffic.clients.rxBytesPerSec +
+              next.serverTraffic.plugins.rxBytesPerSec,
+          serverTxBytesPerSec:
+              next.serverTraffic.clients.txBytesPerSec +
+              next.serverTraffic.plugins.txBytesPerSec,
+          diskBytesPerSec: next.diskActivity.devices.fold(
+            0.0,
+            (sum, d) => sum + d.readBytesPerSec + d.writeBytesPerSec,
+          ),
+          serverDiskBytesPerSec:
+              (next.diskActivity.server?.readBytesPerSec ?? 0) +
+              (next.diskActivity.server?.writeBytesPerSec ?? 0),
         ),
       );
     });
@@ -162,8 +200,16 @@ class LiveStatus {
             cpuPercent: sample.cpuPercent,
             memoryUsedBytes: sample.memoryUsedBytes,
             processCpuPercent: sample.processCpuPercent,
+            serverCpuPercentOfHost: sample.serverCpuPercentOfHost,
             rxBytesPerSec: sample.rxBytesPerSec,
             txBytesPerSec: sample.txBytesPerSec,
+            serverRxBytesPerSec: sample.serverRxBytesPerSec,
+            serverTxBytesPerSec: sample.serverTxBytesPerSec,
+            diskBytesPerSec:
+                sample.diskReadBytesPerSec + sample.diskWriteBytesPerSec,
+            serverDiskBytesPerSec:
+                sample.serverDiskReadBytesPerSec +
+                sample.serverDiskWriteBytesPerSec,
           ),
       ];
       _apply(

@@ -264,12 +264,19 @@ mutation StartLiveChannel($id: ID!) { startLiveTvChannel(channelId: $id) { ...Se
 
 // ---- server status, for administrators --------------------------------------
 
-export const SERVER_ACTIVITY = `
-query ServerActivity {
-  systemStatus { activeScans plugins { circuitOpen } server { database { healthy } } }
-  activeStreams { id transcode { status } }
-  optimizedVersionStats { running }
+const SERVER_ACTIVITY_FIELDS = `
+fragment ServerActivityFields on ServerActivity {
+  databaseHealthy
+  pluginsPaused
+  scans { libraryId }
+  streams { id transcoding }
+  optimizing { running }
 }`;
+
+// The subscription is the source; the query fills in while the socket is down.
+export const SERVER_ACTIVITY = gql(`query ServerActivity { serverActivity { ...ServerActivityFields } }`, SERVER_ACTIVITY_FIELDS);
+
+export const SERVER_ACTIVITY_UPDATES = gql(`subscription ServerActivityUpdates { serverActivity { ...ServerActivityFields } }`, SERVER_ACTIVITY_FIELDS);
 
 // ---- NoFlex Connect -----------------------------------------------------------
 

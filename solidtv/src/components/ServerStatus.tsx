@@ -3,12 +3,16 @@
 // The web's server status dot, for administrators: a dot for health, a ring per
 // kind of work under way. The rings don't spin as they do on the web: anything
 // moving keeps the renderer drawing every frame, which a TV pays for all evening.
-// Polls only while the navigation is showing it, and never under the player.
+// The server pushes activity when it changes, and only a change the dot shows
+// reaches the renderer. While no pushes arrive (a proxy without WebSockets, a
+// reconnect, tvOS) the query is polled instead, so "Can’t reach the server"
+// means that failed, not that the socket blinked. Nothing changes under the player.
 
-import { createEffect, createSignal, For, onCleanup, Show, type Accessor } from "solid-js";
+import { createEffect, createSignal, Index, onCleanup, Show, type Accessor } from "solid-js";
 import type { NodeProps } from "@solidtv/solid";
-import { SERVER_ACTIVITY } from "$lib/graphql/documents.js";
+import { SERVER_ACTIVITY, SERVER_ACTIVITY_UPDATES } from "$lib/graphql/documents.js";
 import { request } from "$lib/graphql.js";
+import { canSubscribe, subscribe } from "$lib/live.js";
 import { player } from "$lib/playback.js";
 import { app } from "$lib/session.js";
 import { poll } from "$lib/ui.js";
@@ -19,31 +23,76 @@ const CLOSED_MS = 30_000;
 const DOT = 16;
 const RING_STEP = 12;
 
-interface Status {
-  systemStatus: { activeScans: number; plugins: { circuitOpen: number }; server: { database: { healthy: boolean } } };
-  activeStreams: { id: string; transcode?: { status: string } | null }[];
-  optimizedVersionStats: { running: number };
+interface Activity {
+  databaseHealthy: boolean;
+  pluginsPaused: number;
+  scans: { libraryId: string }[];
+  streams: { id: string; transcoding: boolean }[];
+  optimizing: { running: number };
 }
 
+interface Summary { databaseHealthy: boolean; pluginsPaused: number; scans: number; transcoding: number; playing: number; optimizing: number }
+
+function summarize(activity: Activity): Summary {
+  const transcoding = activity.streams.filter((stream) => stream.transcoding).length;
+  return {
+    databaseHealthy: activity.databaseHealthy,
+    pluginsPaused: activity.pluginsPaused,
+    scans: activity.scans.length,
+    transcoding,
+    playing: activity.streams.length - transcoding,
+    optimizing: activity.optimizing.running,
+  };
+}
+
+// A push also comes for what the dot doesn't show, such as a scan's counts.
+const same = (a: Summary | null, b: Summary | null) => !!a && !!b && (Object.keys(a) as (keyof Summary)[]).every((key) => a[key] === b[key]);
+
 export default function ServerStatus(props: NodeProps & { open: Accessor<boolean> }) {
-  const [status, setStatus] = createSignal<Status | null>(null);
+  const [status, setStatus] = createSignal<Summary | null>(null, { equals: same });
   const [unreachable, setUnreachable] = createSignal(false);
+  const [live, setLive] = createSignal(false);
   const admin = () => !!app.viewer?.isAdmin;
 
-  const tick = () => {
-    if (player.current) return;
-    request<Status>(SERVER_ACTIVITY).then((data) => { setStatus(data); setUnreachable(false); }, () => setUnreachable(true));
+  // Subscribed under the player too, as pushes are rare and resubscribing on every close
+  // would poll while the socket reconnects; what arrives waits for the player to close.
+  let held: Activity | null = null;
+  const show = (activity: Activity) => {
+    if (player.current) { held = activity; return; }
+    setStatus(summarize(activity));
+    setUnreachable(false);
   };
   createEffect(() => {
-    if (!admin()) return;
+    if (player.current || !held) return;
+    const activity = held;
+    held = null;
+    show(activity);
+  });
+
+  createEffect(() => {
+    if (!admin() || !canSubscribe()) return;
+    const stop = subscribe(SERVER_ACTIVITY_UPDATES, {}, (data) => show(data.serverActivity), setLive);
+    onCleanup(() => { stop(); setLive(false); held = null; });
+  });
+
+  // An answer landing once pushes have resumed may be older than them.
+  const tick = () => {
+    if (player.current) return;
+    request<{ serverActivity: Activity }>(SERVER_ACTIVITY).then(
+      (data) => { if (!live()) show(data.serverActivity); },
+      () => { if (!live() && !player.current) setUnreachable(true); },
+    );
+  };
+  createEffect(() => {
+    if (!admin() || live()) return;
     tick();
     onCleanup(poll(tick, props.open() ? OPEN_MS : CLOSED_MS));
   });
 
-  const transcoding = () => status()?.activeStreams.filter((stream) => stream.transcode?.status === "running").length ?? 0;
-  const playing = () => status()?.activeStreams.filter((stream) => stream.transcode?.status !== "running").length ?? 0;
-  const scans = () => status()?.systemStatus.activeScans ?? 0;
-  const optimizing = () => status()?.optimizedVersionStats.running ?? 0;
+  const transcoding = () => status()?.transcoding ?? 0;
+  const playing = () => status()?.playing ?? 0;
+  const scans = () => status()?.scans ?? 0;
+  const optimizing = () => status()?.optimizing ?? 0;
   const rings = () => {
     const active: { tone: number; label: string }[] = [];
     if (scans() > 0) active.push({ tone: color.focus, label: "Scanning" });
@@ -52,8 +101,8 @@ export default function ServerStatus(props: NodeProps & { open: Accessor<boolean
     if (optimizing() > 0) active.push({ tone: color.text2, label: "Optimizing" });
     return active;
   };
-  const problem = () => unreachable() ? "Can’t reach the server" : status()?.systemStatus.server.database.healthy === false ? "Database unhealthy" : (status()?.systemStatus.plugins.circuitOpen ?? 0) > 0 ? "Plugin trouble" : "";
-  const tone = () => (unreachable() || status()?.systemStatus.server.database.healthy === false ? color.danger : problem() ? color.warning : color.success);
+  const problem = () => unreachable() ? "Can’t reach the server" : status()?.databaseHealthy === false ? "Database unhealthy" : (status()?.pluginsPaused ?? 0) > 0 ? "Plugin trouble" : "";
+  const tone = () => (unreachable() || status()?.databaseHealthy === false ? color.danger : problem() ? color.warning : color.success);
   const summary = () => problem() || rings().map((ring) => ring.label).join(" · ") || `v${app.server?.version ?? ""}`;
   const CENTER = 36;
 
@@ -61,12 +110,12 @@ export default function ServerStatus(props: NodeProps & { open: Accessor<boolean
     <view {...props} width={360} height={72} skipFocus>
       <Show when={admin()}>
         <view x={CENTER - DOT / 2} y={CENTER - DOT / 2} width={DOT} height={DOT} borderRadius={DOT / 2} color={tone()} transition={{ color: motion.out }} />
-        <For each={rings()}>
+        <Index each={rings()}>
           {(ring, index) => {
-            const size = DOT + (index() + 1) * RING_STEP;
-            return <view x={CENTER - size / 2} y={CENTER - size / 2} width={size} height={size} borderRadius={size / 2} color={color.clear} border={{ width: 3, color: ring.tone }} />;
+            const size = DOT + (index + 1) * RING_STEP;
+            return <view x={CENTER - size / 2} y={CENTER - size / 2} width={size} height={size} borderRadius={size / 2} color={color.clear} border={{ width: 3, color: ring().tone }} />;
           }}
-        </For>
+        </Index>
       </Show>
       <Show when={props.open()}>
         <text x={76} y={admin() ? 2 : 18} fontSize={type.caption} fontWeight={600} maxLines={1} contain="width" width={280}>{app.server?.name ?? "NoFlex"}</text>

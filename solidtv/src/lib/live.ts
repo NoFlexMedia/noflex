@@ -12,6 +12,7 @@ import type { Document, Vars } from "$lib/graphql.js";
 const REFUSED = 4403;
 const RETRY_MIN_MS = 500;
 const RETRY_MAX_MS = 30_000;
+const SILENT_MS = 35_000;
 
 export const canSubscribe = () => typeof WebSocket !== "undefined";
 
@@ -21,12 +22,22 @@ function socketUrl(): string {
   return `${absolute.replace(/^http/, "ws")}/ws`;
 }
 
-/** Deliver each event's data to `onData` until the returned function is called, reconnecting when the socket drops. */
-export function subscribe(document: Document, variables: Vars, onData: (data: any) => void): () => void {
+/**
+ * Deliver each event's data to `onData` until the returned function is called, reconnecting when the socket drops.
+ * `onLive` hears whether events are arriving, for a caller that fills the gaps some other way: true from the
+ * first event on a socket, so a subscription the server refuses never counts, false once that socket closes.
+ */
+export function subscribe(document: Document, variables: Vars, onData: (data: any) => void, onLive?: (live: boolean) => void): () => void {
   let socket: WebSocket | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   let failures = 0;
+  let live = false;
+  const setLive = (next: boolean) => {
+    if (next === live) return;
+    live = next;
+    onLive?.(next);
+  };
 
   const retry = () => {
     if (stopped) return;
@@ -39,8 +50,21 @@ export function subscribe(document: Document, variables: Vars, onData: (data: an
     const sent = currentAccessToken();
     const current = new WebSocket(socketUrl(), "graphql-transport-ws");
     socket = current;
-    current.onopen = () => current.send(JSON.stringify({ type: "connection_init", payload: authHeaders() }));
+    // The server pings every 15 s, and pushes may be rare: this long without a word means the socket died
+    // silently (the TV asleep, the network gone), and closing it ourselves is the quick way to reconnect.
+    let silence: ReturnType<typeof setTimeout> | undefined;
+    const heard = () => {
+      clearTimeout(silence);
+      silence = setTimeout(() => {
+        current.onclose = null;
+        current.onmessage = null;
+        current.close();
+        closed(current, 1006);
+      }, SILENT_MS);
+    };
+    current.onopen = () => { heard(); current.send(JSON.stringify({ type: "connection_init", payload: authHeaders() })); };
     current.onmessage = (event) => {
+      heard();
       let message: any;
       try { message = JSON.parse(String(event.data)); } catch { return; }
       switch (message.type) {
@@ -49,6 +73,7 @@ export function subscribe(document: Document, variables: Vars, onData: (data: an
           current.send(JSON.stringify({ id: "1", type: "subscribe", payload: { query: document, variables } }));
           break;
         case "next":
+          setLive(true);
           if (message.payload?.data) onData(message.payload.data);
           break;
         case "ping":
@@ -61,12 +86,18 @@ export function subscribe(document: Document, variables: Vars, onData: (data: an
       }
     };
     current.onclose = (event) => {
-      if (socket === current) socket = null;
-      if (stopped) return;
-      // Usually an expired access token: take a fresh one, then reconnect. A session that is gone ends up signed out.
-      if (event.code === REFUSED) refreshAccessToken(sent).then(retry, () => {});
-      else retry();
+      clearTimeout(silence);
+      closed(current, event.code, sent);
     };
+  }
+
+  function closed(current: WebSocket, code: number, sent?: string | null): void {
+    if (socket === current) socket = null;
+    if (stopped) return;
+    setLive(false);
+    // Usually an expired access token: take a fresh one, then reconnect. A session that is gone ends up signed out.
+    if (code === REFUSED) refreshAccessToken(sent).then(retry, () => {});
+    else retry();
   }
 
   open();

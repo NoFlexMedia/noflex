@@ -345,6 +345,23 @@ mod tests {
             let mut perms = std::fs::metadata(&bin).unwrap().permissions();
             perms.set_mode(0o755);
             std::fs::set_permissions(&bin, perms).unwrap();
+            // A sibling test forking while `fs::write` held the script open
+            // leaves a child holding that write fd until it execs, and exec
+            // of the script fails with ETXTBSY in the meantime. Our fd is
+            // closed, so once one exec gets through, no writer can come back.
+            for attempt in 0.. {
+                match std::process::Command::new(&bin).output() {
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < 100 =>
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    result => {
+                        result.unwrap();
+                        break;
+                    }
+                }
+            }
         }
         (bin, argv_log)
     }

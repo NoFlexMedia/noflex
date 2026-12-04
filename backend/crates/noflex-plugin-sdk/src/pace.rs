@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// Client-side request pacing, shared shape with the TMDb and MusicBrainz
-// plugins. OpenSubtitles answers 429 past 5 requests a second
-// (`X-RateLimit-Limit-Second`), so the guest spaces its own API requests
-// rather than burning calls on rejections.
-// Pure (marks in, marks out) so it is testable off-target.
+// Client-side request pacing. Providers answer 429 (or 503) past their own
+// request rates, so a guest spaces its API requests rather than burning
+// calls on rejections, and holds off for as long as an upstream says to.
+// Pure (marks in, marks out) so it is testable off-target; the guest
+// supplies the clock and does the waiting.
 
 use std::cell::Cell;
 

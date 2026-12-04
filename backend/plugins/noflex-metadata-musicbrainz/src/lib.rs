@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 mod api;
-mod pace;
 
 #[cfg(target_arch = "wasm32")]
 mod guest {
@@ -32,12 +31,9 @@ mod guest {
         host_net,
         types::{ExternalIdKind, MetadataPerson, Rating},
     };
-    use noflex_plugin_sdk::Shared;
+    use noflex_plugin_sdk::{Shared, pace::Pacer};
 
-    use crate::{
-        api::{self, EntityKind, IdKind},
-        pace::Pacer,
-    };
+    use crate::api::{self, EntityKind, IdKind};
 
     const TIMEOUT_MS: u32 = 15_000;
 

@@ -17,7 +17,6 @@
 // `pub` so the host build doesn't see the modules as dead code — on wasm
 // they are consumed by `guest`, on the host only by their unit tests.
 pub mod api;
-pub mod pace;
 
 #[cfg(target_arch = "wasm32")]
 mod guest {
@@ -55,12 +54,9 @@ mod guest {
         host_net, host_secrets,
         types::{ExternalIdKind, PluginError, WorkKind},
     };
-    use noflex_plugin_sdk::Shared;
+    use noflex_plugin_sdk::{Shared, pace::Pacer};
 
-    use crate::{
-        api::{self, IdKind, Search},
-        pace::Pacer,
-    };
+    use crate::api::{self, IdKind, Search};
 
     const TIMEOUT_MS: u32 = 15_000;
 

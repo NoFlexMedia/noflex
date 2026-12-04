@@ -13,6 +13,7 @@
 //      WIT export plumbing generated automatically.
 
 pub mod cache;
+pub mod pace;
 mod shared;
 pub mod singleflight;
 

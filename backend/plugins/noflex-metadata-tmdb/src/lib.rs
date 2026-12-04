@@ -20,7 +20,6 @@
 // fetch saw one, else from the person's photo listing.
 
 mod api;
-mod pace;
 
 #[cfg(target_arch = "wasm32")]
 mod guest {
@@ -58,11 +57,10 @@ mod guest {
             Rating,
         },
     };
-    use noflex_plugin_sdk::{Shared, cache::TtlCache};
+    use noflex_plugin_sdk::{Shared, cache::TtlCache, pace::Pacer};
 
-    use crate::{
-        api::{self, ArtKind, CandidateHandle, FindSource, IdKind, Images, SearchKind, TmdbId},
-        pace::Pacer,
+    use crate::api::{
+        self, ArtKind, CandidateHandle, FindSource, IdKind, Images, SearchKind, TmdbId,
     };
 
     const TIMEOUT_MS: u32 = 15_000;

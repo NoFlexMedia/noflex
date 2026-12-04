@@ -166,7 +166,6 @@ pub fn parse_xmltv(input: &[u8], cap: usize) -> Result<Vec<XmlTvProgram>, LiveTv
         return Err(LiveTvError::ResponseTooLarge(cap));
     }
     let mut reader = Reader::from_reader(input);
-    reader.config_mut().trim_text(true);
     let mut buf = Vec::new();
     let mut current: Option<XmlTvProgram> = None;
     let mut field: Option<String> = None;
@@ -233,9 +232,18 @@ pub fn parse_xmltv(input: &[u8], cap: usize) -> Result<Vec<XmlTvProgram>, LiveTv
                 append_xmltv_field(&mut current, field.as_deref(), &text)?;
             }
             Event::End(e) if e.name().as_ref() == "programme" => {
-                let p = current
+                let mut p = current
                     .take()
                     .ok_or_else(|| LiveTvError::Xml("unexpected programme close".into()))?;
+                // Text arrives split at every reference, so trimming each piece would
+                // drop the spaces around one ("Law &amp; Order").
+                p.title = p.title.trim().to_owned();
+                for text in [&mut p.subtitle, &mut p.description, &mut p.category] {
+                    *text = text
+                        .take()
+                        .map(|t| t.trim().to_owned())
+                        .filter(|t| !t.is_empty());
+                }
                 if p.title.is_empty() {
                     return Err(LiveTvError::Xml("programme missing title".into()));
                 }
@@ -476,6 +484,24 @@ mod tests {
         let rows=parse_xmltv(br#"<tv><programme channel="news" start="20250101120000 +0530" stop="20250101123000 +0530"><title>Lunch</title><sub-title>Headlines</sub-title><category>News</category></programme></tv>"#,4096).unwrap();
         assert_eq!(rows[0].start_at.offset().whole_hours(), 5);
         assert_eq!(rows[0].start_at.offset().minutes_past_hour(), 30);
+    }
+    #[test]
+    fn resolves_xmltv_references_and_cdata() {
+        let rows = parse_xmltv(
+            br#"<tv><programme channel="a&amp;b" start="20250101120000 +0000" stop="20250101123000 +0000"><title>Tom &amp; Jerry &#x2014; &#233;t&#233;</title><desc><![CDATA[<b>raw</b> & more]]></desc></programme></tv>"#,
+            4096,
+        )
+        .unwrap();
+        assert_eq!(rows[0].channel_external_id, "a&b");
+        assert_eq!(rows[0].title, "Tom & Jerry — été");
+        assert_eq!(rows[0].description.as_deref(), Some("<b>raw</b> & more"));
+        assert!(matches!(
+            parse_xmltv(
+                br#"<tv><programme channel="a" start="20250101120000 +0000" stop="20250101123000 +0000"><title>&nbsp;</title></programme></tv>"#,
+                4096,
+            ),
+            Err(LiveTvError::Xml(_))
+        ));
     }
     #[tokio::test]
     async fn fetches_private_host_and_enforces_body_cap() {

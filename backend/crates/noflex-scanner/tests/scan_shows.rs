@@ -190,6 +190,62 @@ async fn specials_folder_treated_as_season_zero() {
     assert_eq!(special[0].index_number, Some(0));
 }
 
+#[tokio::test]
+async fn mixed_library_keeps_season_folders_to_episodes() {
+    let h = common::build(LibraryKind::Mixed).await;
+    common::touch(
+        &h.lib_root,
+        "Heroes Rising (2019) - 1080p AV1.mkv",
+        b"movie",
+    );
+    let season = "Monster (2004)/Season 01 - 480p HEVC";
+    common::touch(
+        &h.lib_root,
+        &format!("{season}/[Anime Time] Monster - S01E01 - Herr Dr. Tenma.mkv"),
+        b"e1",
+    );
+    common::touch(
+        &h.lib_root,
+        &format!("{season}/[Anime Time] Monster Extra 1 - Origin.mkv"),
+        b"sp1",
+    );
+    // A creditless opening is neither, and no movie named "Season 01".
+    common::touch(
+        &h.lib_root,
+        &format!("{season}/[Anime Time] Monster NCOP.mkv"),
+        b"op",
+    );
+
+    let scanner = FilesystemScanner::new(h.storage.clone());
+    let summary = scanner.scan_library(h.library_id).await.expect("scan");
+    assert_eq!((summary.added, summary.errored), (3, 1));
+
+    let lib_uuid = h.library_id.into_uuid();
+    let special = h
+        .storage
+        .works_by_external_id(
+            ExternalIdKind::Custom,
+            &episode_key(lib_uuid, "Monster", 0, 1),
+        )
+        .await
+        .unwrap();
+    assert_eq!(special.len(), 1, "the extra is a special");
+    assert_eq!(special[0].title, "Origin");
+
+    let movies = h
+        .storage
+        .list_works(&ListWorksQuery {
+            library: Some(h.library_id),
+            kinds: vec![WorkKind::Movie],
+            limit: 100,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let titles: Vec<_> = movies.items.iter().map(|w| w.title.as_str()).collect();
+    assert_eq!(titles, ["Heroes Rising"]);
+}
+
 // ---- 3. Torrent-flat layout (combined season folder) -------------------
 
 #[tokio::test]

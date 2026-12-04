@@ -321,6 +321,19 @@ fn bare_episode_re() -> &'static Regex {
     })
 }
 
+/// A special named by its kind and number, as anime releases file OVAs and
+/// extras beside a season's episodes: `[Group] Show OVA 2`,
+/// `Show - SP01 - Title`, `Show Extra 1 - Origin`.
+fn special_episode_re() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| {
+        Regex::new(
+            r"(?i)(?:^|[\s._\[(-])(?:ova|oad|sp|specials?|extras?)[\s._-]*(\d{1,3})(?:$|[\s._\])-])",
+        )
+        .unwrap()
+    })
+}
+
 // ---- Fuzzy filename parser -------------------------------------------------
 
 /// Parse a string (a filename stem or a folder name) for movie-style content:
@@ -599,6 +612,21 @@ fn parse_bare_episode(name: &str, season: u32) -> Option<FilenameEpisode> {
     })
 }
 
+/// A special in a season folder, named by its kind and number alone.
+fn parse_special_episode(name: &str) -> Option<FilenameEpisode> {
+    let stem = file_stem(name);
+    let caps = special_episode_re().captures(stem)?;
+    let (marker, number) = (caps.get(0)?, caps.get(1)?);
+    Some(FilenameEpisode {
+        season: 0,
+        episode: number.as_str().parse().ok()?,
+        episode_end: None,
+        title: episode_title(&stem[number.end()..]),
+        show_prefix: Some(clean_title(&normalise_separators(&stem[..marker.start()])))
+            .filter(|p| !p.is_empty()),
+    })
+}
+
 /// `name` without its extension.
 fn file_stem(name: &str) -> &str {
     match name.rsplit_once('.') {
@@ -660,44 +688,53 @@ pub fn classify_movie(file: &Path, roots: &[PathBuf]) -> Option<MovieClassificat
 
 // ---- Episode classifier ----------------------------------------------------
 
+/// The nearest season-bearing directory above `file`, below `root`.
+fn find_season_folder(file: &Path, root: &Path) -> Option<(PathBuf, SeasonFolderInfo)> {
+    file.ancestors()
+        .skip(1)
+        .take_while(|dir| *dir != root)
+        .find_map(|dir| {
+            let info = parse_season_folder(dir.file_name()?.to_str()?)?;
+            Some((dir.to_path_buf(), info))
+        })
+}
+
+/// Whether `file` sits in a season folder, where whatever isn't an episode
+/// is unclassifiable rather than a movie named after the folder.
+pub fn in_season_folder(file: &Path, roots: &[PathBuf]) -> bool {
+    find_root(file, roots).is_some_and(|root| find_season_folder(file, root).is_some())
+}
+
 /// Classify a file as a TV episode candidate. Returns `None` if the filename
 /// has no SxxExx marker, if no library root is an ancestor, or if a season
 /// folder other than season 0 disagrees with the filename's season.
 pub fn classify_episode(file: &Path, roots: &[PathBuf]) -> Option<EpisodeClassification> {
     let root = find_root(file, roots)?;
     let filename = file.file_name()?.to_str()?;
+    let mut special = false;
     let mut from_file = match parse_episode_filename(filename) {
         Some(parsed) => parsed,
         None => {
             let parent = file.parent().filter(|p| p != &root.as_path())?;
             let folder = parse_season_folder(parent.file_name()?.to_str()?)?;
-            parse_bare_episode(filename, folder.number)?
+            match parse_bare_episode(filename, folder.number) {
+                Some(parsed) => parsed,
+                None => {
+                    special = true;
+                    parse_special_episode(filename)?
+                }
+            }
         }
     };
 
-    // Walk parent dirs from the file's parent up to (but not including) the
-    // root, looking for a season-bearing directory.
-    let mut season_folder: Option<(PathBuf, SeasonFolderInfo)> = None;
-    let mut cursor = file.parent();
-    while let Some(dir) = cursor {
-        if dir == root {
-            break;
-        }
-        let name = dir.file_name().and_then(|s| s.to_str()).unwrap_or("");
-        if let Some(info) = parse_season_folder(name) {
-            season_folder = Some((dir.to_path_buf(), info));
-            break;
-        }
-        cursor = dir.parent();
-    }
-
-    let (season_folder_path, season_info, show_dir) = match season_folder {
+    let (season_folder_path, season_info, show_dir) = match find_season_folder(file, root) {
         Some(sf) => {
             // A season folder must agree with the filename, which guards
             // against misfiled episodes. A specials folder is the exception:
             // what's in it is no regular episode, whatever its name says, and
-            // taking the name's season would make it a version of one.
-            if sf.1.number != from_file.season {
+            // taking the name's season would make it a version of one. So is
+            // a special named as one, wherever it's filed.
+            if sf.1.number != from_file.season && !special {
                 if sf.1.number != 0 {
                     return None;
                 }
@@ -1520,6 +1557,27 @@ mod tests {
             c.parsed.title.as_deref(),
             Some("Six Days to Air The Making of South Park")
         );
+    }
+
+    #[test]
+    fn specials_named_as_such_in_a_season_folder() {
+        for (name, episode, title) in [
+            (
+                "[Anime Time] Monster Extra 1 - Origin.mkv",
+                1,
+                Some("Origin"),
+            ),
+            ("[Group] Monster - OVA 02 [1080p].mkv", 2, None),
+            ("Monster.SP3.1080p.mkv", 3, None),
+        ] {
+            let p = PathBuf::from(format!("/lib/Monster (2004)/Season 01 - 480p HEVC/{name}"));
+            let c = classify_episode(&p, &roots()).expect(name);
+            assert_eq!(c.parsed.show, "Monster", "{name}");
+            assert_eq!((c.parsed.season, c.parsed.episode), (0, episode), "{name}");
+            assert_eq!(c.parsed.title.as_deref(), title, "{name}");
+        }
+        // Only where a season folder says it's an episode at all.
+        assert!(classify_episode(&PathBuf::from("/lib/Special 26 (2013).mkv"), &roots()).is_none());
     }
 
     #[test]

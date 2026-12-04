@@ -39,7 +39,7 @@ use crate::{
     parser::{
         EpisodeClassification, MovieClassification, MovieIdentity, MusicClassification,
         PhotoClassification, classify_episode, classify_movie, classify_music, classify_photo,
-        parse_season_folder, slugify,
+        in_season_folder, parse_season_folder, slugify,
     },
     prefetch::{Prefetch, ProbeResult},
     walker::{MediaFileCandidate, normalize_excluded_folder, walk_media},
@@ -509,7 +509,8 @@ impl<'a> ScanRun<'a> {
                 .map(Classified::Photo)
                 .ok_or_else(|| anyhow::anyhow!("can't classify photo: {path:?}")),
             LibraryKind::Mixed => {
-                if let Some(c) = classify_movie(path, roots)
+                if !in_season_folder(path, roots)
+                    && let Some(c) = classify_movie(path, roots)
                     && (c.parsed.year.is_some() || !c.parsed.title.is_empty())
                     && classify_episode(path, roots).is_none()
                 {
@@ -543,18 +544,23 @@ impl<'a> ScanRun<'a> {
                 }
                 // Without a real season folder the classifier synthesises
                 // one from the file's parent, which is then the show folder.
-                let real_season = c
+                // A special filed among a season's episodes takes none of
+                // that season's artwork.
+                let folder_season = c
                     .season_folder
                     .file_name()
                     .and_then(|n| n.to_str())
                     .and_then(parse_season_folder)
-                    .is_some();
-                let show_dir = if real_season {
-                    self.art
-                        .add(&c.season_folder, ArtRole::SeasonFolder, &keys.season);
-                    c.season_folder.parent()
-                } else {
-                    Some(c.season_folder.as_path())
+                    .map(|f| f.number);
+                let show_dir = match folder_season {
+                    Some(number) => {
+                        if number == c.parsed.season {
+                            self.art
+                                .add(&c.season_folder, ArtRole::SeasonFolder, &keys.season);
+                        }
+                        c.season_folder.parent()
+                    }
+                    None => Some(c.season_folder.as_path()),
                 };
                 if let Some(show_dir) = show_dir.filter(|d| !is_root(d)) {
                     self.art.add(show_dir, ArtRole::ShowFolder, &keys.series);

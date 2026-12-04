@@ -10,6 +10,7 @@ class NfField extends StatelessWidget {
     super.key,
     required this.controller,
     this.label,
+    this.labelTrailing,
     this.hint,
     this.obscure = false,
     this.keyboardType,
@@ -28,6 +29,9 @@ class NfField extends StatelessWidget {
 
   final TextEditingController controller;
   final String? label;
+
+  /// Sits at the end of the label's row, for a control about the field.
+  final Widget? labelTrailing;
   final String? hint;
   final bool obscure;
   final TextInputType? keyboardType;
@@ -54,8 +58,24 @@ class NfField extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (label != null) ...[
-          Text(label!, style: nfText(13, weight: 600, color: NfColors.text2)),
-          const SizedBox(height: 6),
+          if (labelTrailing == null)
+            Text(label!, style: nfText(13, weight: 600, color: NfColors.text2))
+          else
+            SizedBox(
+              height: 28,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      label!,
+                      style: nfText(13, weight: 600, color: NfColors.text2),
+                    ),
+                  ),
+                  labelTrailing!,
+                ],
+              ),
+            ),
+          SizedBox(height: labelTrailing == null ? 6 : 4),
         ],
         TextField(
           controller: controller,

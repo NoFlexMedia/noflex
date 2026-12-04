@@ -7,6 +7,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
@@ -22,6 +23,7 @@ import '../../graphql/queries/__generated__/metadata_search.req.gql.dart';
 import '../../graphql/queries/fragments/__generated__/provider_attribution_fields.data.gql.dart';
 import '../../graphql/queries/__generated__/refresh_metadata.req.gql.dart';
 import '../../graphql/queries/__generated__/update_work_fields.req.gql.dart';
+import '../../graphql/queries/__generated__/work_folder.req.gql.dart';
 import '../../services/graphql.dart';
 import '../../services/nav_service.dart';
 import '../../services/toast_service.dart';
@@ -30,10 +32,23 @@ import '../../utils/format.dart';
 import '../../widgets/nf_button.dart';
 import '../../widgets/nf_field.dart';
 import '../../widgets/nf_overlays.dart';
+import '../../widgets/nf_press.dart';
 import '../../widgets/provider_logo.dart';
 import 'work_detail_controller.dart';
 
 typedef _Match = GMetadataSearchData_searchMetadata;
+
+/// The locks that sit beside their fields, so the chips at the end leave them out.
+const _inlineLocks = {
+  GWorkField.TITLE,
+  GWorkField.SORT_TITLE,
+  GWorkField.ORIGINAL_TITLE,
+  GWorkField.YEAR,
+  GWorkField.RELEASE_DATE,
+  GWorkField.COMMUNITY_RATING,
+  GWorkField.TAGLINE,
+  GWorkField.OVERVIEW,
+};
 
 Future<void> openManageSheet(WorkDetailController controller) =>
     getIt<NavService>().openSheet<void>(
@@ -59,6 +74,7 @@ class _ManageSheetState extends State<_ManageSheet> {
   final _matches = signal<List<_Match>>(const []);
   final _credits = signal<Map<String, GProviderAttributionFields>>(const {});
   final _busy = signal<String?>(null);
+  final _folder = signal<String?>(null);
 
   late final _title = TextEditingController();
   late final _sortTitle = TextEditingController();
@@ -73,6 +89,19 @@ class _ManageSheetState extends State<_ManageSheet> {
   void initState() {
     super.initState();
     _fill();
+    if (_controller.mediaFile.peek() == null) unawaited(_findFolder());
+  }
+
+  /// A series or season has no file of its own; its files share a folder.
+  Future<void> _findFolder() async {
+    try {
+      final data = await _graphql.run(
+        GWorkFolderReq((b) => b.vars.id = _controller.workId),
+      );
+      if (mounted) _folder.value = data.workFolder;
+    } catch (_) {
+      // Only a hint: the sheet works without it.
+    }
   }
 
   /// What's saved now, to fill the form and to compare it against.
@@ -326,6 +355,13 @@ class _ManageSheetState extends State<_ManageSheet> {
     ),
   );
 
+  Widget _lock(GWorkField field, String label, Set<GWorkField> locked) =>
+      _LockToggle(
+        label: label,
+        locked: locked.contains(field),
+        onTap: () => unawaited(_toggleLock(field, locked.contains(field))),
+      );
+
   Widget _pair(Widget first, Widget second) => LayoutBuilder(
     builder: (context, constraints) => constraints.maxWidth < 440
         ? Column(children: [first, const SizedBox(height: 12), second])
@@ -346,6 +382,7 @@ class _ManageSheetState extends State<_ManageSheet> {
       final detail = _controller.query.data.value?.work;
       final edition = _controller.edition.value;
       final version = _controller.version.value;
+      final path = _controller.mediaFile.value?.path ?? _folder.value;
       final locked = detail?.lockedFields.toSet() ?? const <GWorkField>{};
       final busy = _busy.value;
       return SingleChildScrollView(
@@ -363,6 +400,10 @@ class _ManageSheetState extends State<_ManageSheet> {
               style: NfType.small,
             ),
             _heading(PhosphorIconsRegular.magnifyingGlass, 'Identify'),
+            if (path != null) ...[
+              _OnDisk(path: path, file: _controller.mediaFile.value != null),
+              const SizedBox(height: 12),
+            ],
             _pair(
               NfField(
                 controller: _query,
@@ -426,16 +467,42 @@ class _ManageSheetState extends State<_ManageSheet> {
                 ),
               ),
             _heading(PhosphorIconsRegular.pencilSimple, 'Edit details'),
+            Text(
+              'Saving locks what you changed, so refreshes leave it alone.',
+              style: NfType.small,
+            ),
+            const SizedBox(height: 10),
             _pair(
-              NfField(controller: _title, label: 'Title'),
-              NfField(controller: _sortTitle, label: 'Sort title'),
+              NfField(
+                controller: _title,
+                label: 'Title',
+                labelTrailing: _lock(GWorkField.TITLE, 'title', locked),
+              ),
+              NfField(
+                controller: _sortTitle,
+                label: 'Sort title',
+                labelTrailing: _lock(
+                  GWorkField.SORT_TITLE,
+                  'sort title',
+                  locked,
+                ),
+              ),
             ),
             const SizedBox(height: 12),
             _pair(
-              NfField(controller: _originalTitle, label: 'Original title'),
+              NfField(
+                controller: _originalTitle,
+                label: 'Original title',
+                labelTrailing: _lock(
+                  GWorkField.ORIGINAL_TITLE,
+                  'original title',
+                  locked,
+                ),
+              ),
               NfField(
                 controller: _year,
                 label: 'Year',
+                labelTrailing: _lock(GWorkField.YEAR, 'year', locked),
                 keyboardType: TextInputType.number,
               ),
             ),
@@ -444,20 +511,39 @@ class _ManageSheetState extends State<_ManageSheet> {
               NfField(
                 controller: _releaseDate,
                 label: 'Release date',
+                labelTrailing: _lock(
+                  GWorkField.RELEASE_DATE,
+                  'release date',
+                  locked,
+                ),
                 hint: 'YYYY-MM-DD',
               ),
               NfField(
                 controller: _rating,
                 label: 'Community rating',
+                labelTrailing: _lock(
+                  GWorkField.COMMUNITY_RATING,
+                  'community rating',
+                  locked,
+                ),
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
               ),
             ),
             const SizedBox(height: 12),
-            NfField(controller: _tagline, label: 'Tagline'),
+            NfField(
+              controller: _tagline,
+              label: 'Tagline',
+              labelTrailing: _lock(GWorkField.TAGLINE, 'tagline', locked),
+            ),
             const SizedBox(height: 12),
-            NfField(controller: _overview, label: 'Overview', maxLines: 5),
+            NfField(
+              controller: _overview,
+              label: 'Overview',
+              labelTrailing: _lock(GWorkField.OVERVIEW, 'overview', locked),
+              maxLines: 5,
+            ),
             const SizedBox(height: 12),
             Align(
               alignment: Alignment.centerRight,
@@ -469,9 +555,10 @@ class _ManageSheetState extends State<_ManageSheet> {
                 onPressed: () => unawaited(_save()),
               ),
             ),
-            _heading(PhosphorIconsRegular.lock, 'Field locks'),
+            _heading(PhosphorIconsRegular.lock, 'More locks'),
             Text(
-              'Locked fields are never overwritten by provider refreshes.',
+              'For what has no field above. Locked fields are never '
+              'overwritten by provider refreshes.',
               style: NfType.small,
             ),
             const SizedBox(height: 10),
@@ -480,12 +567,13 @@ class _ManageSheetState extends State<_ManageSheet> {
               runSpacing: 6,
               children: [
                 for (final field in GWorkField.values)
-                  NfChoiceChip(
-                    label: titleCase(field.name),
-                    selected: locked.contains(field),
-                    onTap: () =>
-                        unawaited(_toggleLock(field, locked.contains(field))),
-                  ),
+                  if (!_inlineLocks.contains(field))
+                    NfChoiceChip(
+                      label: titleCase(field.name),
+                      selected: locked.contains(field),
+                      onTap: () =>
+                          unawaited(_toggleLock(field, locked.contains(field))),
+                    ),
               ],
             ),
             _heading(PhosphorIconsRegular.trash, 'Remove'),
@@ -553,4 +641,179 @@ class _MatchSource extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Where the title was found: the chosen file, or the folder a series' files
+/// share. The name leads; the folder above it stays quiet.
+class _OnDisk extends StatelessWidget {
+  const _OnDisk({required this.path, required this.file});
+
+  final String path;
+  final bool file;
+
+  @override
+  Widget build(BuildContext context) {
+    final cut = path.lastIndexOf(RegExp(r'[/\\]'));
+    final name = cut + 1 < path.length ? path.substring(cut + 1) : path;
+    final parent = cut > 0
+        ? path.substring(0, cut)
+        : path.substring(0, cut + 1);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(13, 8, 4, 8),
+      decoration: BoxDecoration(
+        color: NfColors.surface,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            file
+                ? PhosphorIconsRegular.fileVideo
+                : PhosphorIconsRegular.folderSimple,
+            size: 18,
+            color: NfColors.text3,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SelectableText(name, style: nfText(14, weight: 600)),
+                if (parent.isNotEmpty)
+                  _StartClipped(
+                    parent,
+                    style: nfText(12.5, color: NfColors.text3),
+                  ),
+              ],
+            ),
+          ),
+          NfIconButton(
+            icon: PhosphorIconsRegular.copy,
+            label: 'Copy path',
+            size: 40,
+            iconSize: 17,
+            color: NfColors.text2,
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: path));
+              getIt<ToastService>().show(
+                'Path copied',
+                kind: ToastKind.success,
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A field's lock beside its label: a faint open lock until it's set, then a
+/// labelled pill in the accent.
+class _LockToggle extends StatelessWidget {
+  const _LockToggle({
+    required this.label,
+    required this.locked,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool locked;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: locked
+        ? 'Refreshes leave this alone. Unlock to let them update it.'
+        : 'Lock to keep refreshes from changing this',
+    child: Semantics(
+      button: true,
+      toggled: locked,
+      label: 'Lock $label',
+      excludeSemantics: true,
+      child: NfPressable(
+        scale: 0.94,
+        builder: (context, onPress) => Material(
+          color: locked ? NfColors.accentSoft : Colors.transparent,
+          shape: const StadiumBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            onHighlightChanged: onPress,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 36, minHeight: 28),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      locked
+                          ? PhosphorIconsFill.lock
+                          : PhosphorIconsRegular.lockOpen,
+                      size: locked ? 13 : 15,
+                      color: locked ? NfColors.accent : NfColors.text3,
+                    ),
+                    if (locked) ...[
+                      const SizedBox(width: 5),
+                      Text(
+                        'Locked',
+                        style: nfText(12, weight: 600, color: NfColors.accent),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// One line that loses its start rather than its end when it's too long, so a
+/// folder keeps the names nearest the file.
+class _StartClipped extends StatelessWidget {
+  const _StartClipped(this.text, {required this.style});
+
+  final String text;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final scaler = MediaQuery.textScalerOf(context);
+      bool fits(String line) {
+        final painter = TextPainter(
+          text: TextSpan(text: line, style: style),
+          textDirection: TextDirection.ltr,
+          textScaler: scaler,
+          maxLines: 1,
+        )..layout();
+        final width = painter.width;
+        painter.dispose();
+        return width <= constraints.maxWidth;
+      }
+
+      var shown = text;
+      if (!fits(text)) {
+        // The fewest characters to drop from the start.
+        var low = 1, high = text.length;
+        while (low < high) {
+          final mid = (low + high) ~/ 2;
+          if (fits('…${text.substring(mid)}')) {
+            high = mid;
+          } else {
+            low = mid + 1;
+          }
+        }
+        shown = '…${text.substring(low)}';
+      }
+      return Tooltip(
+        message: text,
+        child: Text(shown, maxLines: 1, softWrap: false, style: style),
+      );
+    },
+  );
 }

@@ -97,7 +97,7 @@ jobs:
       # root; persist it across runs.
       - name: Restore sccache cache
         if: needs.changes.outputs.cargo == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ github.workspace }}/.cache/sccache
           key: sccache-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock') }}-${{ hashFiles('backend/Cargo.lock') }}

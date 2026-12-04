@@ -25,7 +25,7 @@ jobs:
         with:
           node-version: 24
       - name: Restore ffmpeg
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: dist/ffmpeg-macos
           key: ffmpeg-aarch64-apple-darwin-${{ hashFiles('packaging/ffmpeg/ffmpeg.toml', 'packaging/ffmpeg/build-macos.sh', 'packaging/ffmpeg/pipeline/scripts.d/**') }}

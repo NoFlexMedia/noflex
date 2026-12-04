@@ -59,7 +59,7 @@
   });
 
   function shortcuts(event) {
-    if (app.phase !== "app" || player.current) return;
+    if (app.phase !== "app" || (player.current && !player.mini)) return;
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? "") || document.activeElement?.isContentEditable;
     if ((event.key === "k" && (event.metaKey || event.ctrlKey)) || (event.key === "/" && !typing)) {
       event.preventDefault();

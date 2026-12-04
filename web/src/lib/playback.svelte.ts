@@ -8,7 +8,8 @@ import { connect } from "$lib/connect.svelte.js";
 import { app } from "$lib/session.svelte.js";
 import { syncWatchState } from "$lib/sync.js";
 import { isImageSubtitle, preferredAudio, preferredSubtitle } from "$lib/tracks.js";
-import { mediaUrl } from "$lib/tokens.js";
+import { mediaUrl, usingLinkedServer } from "$lib/tokens.js";
+import { transport } from "$lib/transport.svelte.js";
 import { request } from "$lib/graphql.js";
 import { toast } from "$lib/ui.svelte.js";
 
@@ -70,7 +71,40 @@ export interface Playback extends Session {
   leftOriginal?: boolean;
 }
 
-export const player = $state<{ current: Playback | null; preparing: string | null }>({ current: null, preparing: null });
+/** `mini`: shrunk to a corner (or a bar above the phone navigation) while the viewer browses. */
+export const player = $state<{ current: Playback | null; preparing: string | null; mini: boolean }>({ current: null, preparing: null, mini: false });
+
+const MINI_KEY = "noflex.miniPlayer";
+
+/** Whether leaving the player keeps it playing small, kept per browser; on unless turned off. */
+export const miniPlayer = $state({ enabled: readMiniPlayer() });
+
+function readMiniPlayer(): boolean {
+  try { return localStorage.getItem(MINI_KEY) !== "0"; } catch { return true; }
+}
+
+export function setMiniPlayer(enabled: boolean): void {
+  miniPlayer.enabled = enabled;
+  try { localStorage.setItem(MINI_KEY, enabled ? "1" : "0"); } catch { /* storage unavailable */ }
+}
+
+/**
+ * Whether leaving the player now shrinks it rather than closing it. A linked
+ * server's title doesn't: the pages under it would be asking that server.
+ */
+export function canMinimize(): boolean {
+  return miniPlayer.enabled && !usingLinkedServer();
+}
+
+/**
+ * Put `next` in the player, full size. What was playing ends first, as moving
+ * to the next episode does, so its progress and session are wrapped up.
+ */
+export async function showPlayback(next: Playback, keepSize = false): Promise<void> {
+  if (player.current) await transport.current?.finish();
+  if (!keepSize) player.mini = false;
+  player.current = next;
+}
 
 const QUALITY_KEY = "noflex.quality";
 
@@ -109,7 +143,8 @@ export function stopSession(sessionId: string | null | undefined): Promise<void>
 }
 
 /** `audioStream` and `subtitleIndex` default to the viewer's preferences; null subtitles means off. */
-export interface PlayOptions { editionId?: string; mediaFileId?: string; audioStream?: number; subtitleIndex?: number | null; fromStart?: boolean; positionMs?: number; room?: Playback["room"] }
+/** `keepSize`: a mini player stays small, as when it moves on to the next episode. */
+export interface PlayOptions { editionId?: string; mediaFileId?: string; audioStream?: number; subtitleIndex?: number | null; fromStart?: boolean; positionMs?: number; room?: Playback["room"]; keepSize?: boolean }
 
 /** A work resolved down to the one file to play and how to start it. */
 export interface Playable {
@@ -160,7 +195,7 @@ export async function playWork(work: any, options: PlayOptions = {}): Promise<bo
     const { detail, edition, mediaFileId, audioStream, subtitleIndex, burnedSubtitle, resume } = await resolvePlayable(work, options);
     const quality = qualityChoice();
     const session = await startSession(mediaFileId, burnedSubtitle, resume, audioStream, undefined, sessionQuality(quality, null));
-    player.current = {
+    await showPlayback({
       ...session,
       workId: work.id,
       title: detail.work?.title ?? work.title,
@@ -174,7 +209,7 @@ export async function playWork(work: any, options: PlayOptions = {}): Promise<bo
       subtitleIndex,
       burnedSubtitle,
       quality,
-    };
+    }, options.keepSize);
     return true;
   } catch (cause) {
     toast(cause instanceof Error ? cause.message : String(cause), "error");
@@ -186,6 +221,7 @@ export async function playWork(work: any, options: PlayOptions = {}): Promise<bo
 
 export function closePlayer(): void {
   player.current = null;
+  player.mini = false;
   // Give the final progress report a moment to land.
   setTimeout(() => { void syncWatchState(); }, 2000);
 }
@@ -259,7 +295,7 @@ export async function playRoom(room: any, isHost: boolean): Promise<void> {
     const session = await startSession(room.mediaFileId, null, room.positionMs ?? 0);
     const work = room.work;
     const detail = work ? await request(new WorkDetailStore(), { id: work.id }, { policy: CachePolicy.CacheOrNetwork }).catch(() => null) : null;
-    player.current = {
+    await showPlayback({
       ...session,
       workId: work?.id ?? null,
       title: work?.title ?? "Watch room",
@@ -269,7 +305,7 @@ export async function playRoom(room: any, isHost: boolean): Promise<void> {
       edition: detail?.editions?.[0],
       mediaFileId: room.mediaFileId,
       room: { id: room.id, isHost },
-    };
+    });
   } catch (cause) {
     toast(cause instanceof Error ? cause.message : String(cause), "error");
   } finally {

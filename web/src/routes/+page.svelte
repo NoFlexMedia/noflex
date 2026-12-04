@@ -30,10 +30,10 @@
     }
   `);
   $effect(() => { if (app.viewer.isAdmin) fetchQuery(activity); });
-  // The player closes over this page without a navigation, so `load` won't run again.
+  // The player closes (or shrinks) over this page without a navigation, so `load` won't run again.
   let wasPlaying = false;
   $effect(() => {
-    const playing = !!player.current;
+    const playing = !!player.current && !player.mini;
     if (wasPlaying && !playing) untrack(() => { refetch(home); if (connectedServers().length) askAllShelves(); });
     wasPlaying = playing;
   });

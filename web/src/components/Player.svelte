@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
-  import { onMount, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
+  import { MediaQuery } from "svelte/reactivity";
   import { pushState } from "$app/navigation";
   import { page } from "$app/state";
   import Check from "phosphor-svelte/lib/Check";
@@ -11,6 +12,7 @@
   import ArrowClockwise from "phosphor-svelte/lib/ArrowClockwise";
   import ArrowCounterClockwise from "phosphor-svelte/lib/ArrowCounterClockwise";
   import ArrowLeft from "phosphor-svelte/lib/ArrowLeft";
+  import ArrowsInSimple from "phosphor-svelte/lib/ArrowsInSimple";
   import CornersIn from "phosphor-svelte/lib/CornersIn";
   import CornersOut from "phosphor-svelte/lib/CornersOut";
   import Gear from "phosphor-svelte/lib/Gear";
@@ -34,12 +36,12 @@
   import { mediaUrl } from "$lib/tokens.js";
   import { request, writeUserData } from "$lib/graphql.js";
   import { onReconnect } from "$lib/live.js";
-  import { closePlayer, measured, nextSibling, player, playWork, rememberQuality, restartSession, stopSession } from "$lib/playback.svelte.js";
+  import { canMinimize, closePlayer, measured, miniPlayer, nextSibling, player, playWork, rememberQuality, restartSession, setMiniPlayer, stopSession } from "$lib/playback.svelte.js";
   import { AutoQuality, frameLabel, megabits, sameChoice } from "$quality";
   import { autoSkips, offerAt } from "$segments";
   import { reportSoon } from "$lib/receiver.svelte.js";
   import { transport } from "$lib/transport.svelte.js";
-  import { poll, toast } from "$lib/ui.svelte.js";
+  import { poll, prefersReducedMotion, toast } from "$lib/ui.svelte.js";
   import Artwork from "$components/Artwork.svelte";
   import SubtitleSearch from "$components/SubtitleSearch.svelte";
   import Menu from "$components/ui/Menu.svelte";
@@ -88,6 +90,11 @@
   /** The ladder step hls.js is playing, when there's a ladder. */
   let level = $state(null);
   let switching = false;
+
+  let mini = $derived(player.mini);
+  // Below the sidebar's breakpoint the mini player is a bar above the navigation.
+  const narrow = new MediaQuery("max-width: 759px");
+  let docked = $derived(mini && narrow.current);
 
   let edition = $derived(playback.edition);
   let trick = $derived(edition?.trickplay);
@@ -287,18 +294,98 @@
     cancelCountdown();
     if (!target) return close();
     await finish();
-    await playWork(target, { fromStart: true });
+    await playWork(target, { fromStart: true, keepSize: mini });
   }
 
-  // The player owns a history entry so browser back closes it instead of moving
-  // the page underneath. The id tells this entry from one an earlier player left
-  // behind, which forward can land on and a new entry can sit on top of.
-  const entry = Date.now();
-  onMount(() => {
-    pushState("", { player: entry });
-    return () => { if (page.state.player === entry) history.back(); };
+  // At full size the player owns a history entry, so browser back leaves it
+  // instead of moving the page underneath. The id tells this entry from one an
+  // earlier player left behind, which forward can land on and a new entry can
+  // sit on top of. Small, it owns none: back is the pages' own again.
+  let entry = $state(0);
+  $effect(() => {
+    if (mini) return;
+    untrack(() => { entry = Date.now(); pushState("", { player: entry }); });
   });
-  $effect(() => { if (page.state.player !== entry) untrack(close); });
+  onMount(() => () => { if (entry && page.state.player === entry) history.back(); });
+  $effect(() => { if (!mini && entry && page.state.player !== entry) untrack(() => (canMinimize() ? resize(true) : close())); });
+
+  /** Back, Escape and the back arrow: keep playing small when that's on, otherwise close. */
+  async function leave() {
+    if (!canMinimize()) return close();
+    const owned = page.state.player === entry;
+    await resize(true);
+    if (owned) history.back();
+  }
+
+  async function resize(small) {
+    if (small === player.mini) return;
+    if (small) {
+      if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
+      cancelCountdown();
+      infoOpen = false;
+      stripOpen = false;
+      searchingSubtitles = false;
+    }
+    const apply = async () => { player.mini = small; await tick(); };
+    if (document.startViewTransition && !prefersReducedMotion()) await document.startViewTransition(apply).updateCallbackDone.catch(() => {});
+    else await apply();
+    if (small) root?.blur();
+    else root?.focus();
+  }
+
+  // ---- mini player: drag to a corner, resize from the inner one, swipe the bar away
+  const PLACE_KEY = "noflex.miniPlayer.place";
+  let place = $state(readPlace());
+  let shift = $state(null);
+  let gesture = null;
+  function readPlace() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(PLACE_KEY) ?? "null");
+      if (/^[tb][lr]$/.test(saved?.corner) && Number.isFinite(saved?.width)) return saved;
+    } catch { /* unreadable: the default */ }
+    return { corner: "br", width: 400 };
+  }
+  $effect(() => { try { localStorage.setItem(PLACE_KEY, JSON.stringify(place)); } catch { /* storage unavailable */ } });
+  const clampWidth = (width) => Math.round(Math.max(240, Math.min(width, 720, innerWidth * 0.6)));
+
+  function miniDown(event) {
+    if (event.button !== 0 || event.target.closest(".mini-btn")) return;
+    const kind = event.target.closest(".grip") ? "resize" : docked ? "swipe" : "move";
+    gesture = { kind, x: event.clientX, y: event.clientY, width: root.offsetWidth, moved: false };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+  function miniMove(event) {
+    if (!gesture) return;
+    const dx = event.clientX - gesture.x;
+    const dy = event.clientY - gesture.y;
+    if (!gesture.moved && Math.hypot(dx, dy) < 6) return;
+    gesture.moved = true;
+    if (gesture.kind === "resize") place.width = clampWidth(gesture.width + (place.corner[1] === "r" ? -dx : dx));
+    else if (gesture.kind === "swipe") shift = { x: 0, y: Math.max(0, dy) };
+    else shift = { x: dx, y: dy };
+  }
+  function miniUp() {
+    const done = gesture;
+    gesture = null;
+    if (!done) return;
+    if (!done.moved) { if (done.kind !== "resize") resize(false); return; }
+    if (done.kind === "swipe") { if ((shift?.y ?? 0) > 40) close(); else shift = null; }
+    else if (done.kind === "move") snap();
+  }
+  function miniCancel() { gesture = null; shift = null; }
+  // Let go anywhere, and it settles into the nearest corner.
+  async function snap() {
+    const before = root.getBoundingClientRect();
+    const vertical = before.top + before.height / 2 < innerHeight / 2 ? "t" : "b";
+    const horizontal = before.left + before.width / 2 < innerWidth / 2 ? "l" : "r";
+    place.corner = vertical + horizontal;
+    shift = null;
+    await tick();
+    if (prefersReducedMotion()) return;
+    const after = root.getBoundingClientRect();
+    const easing = getComputedStyle(root).getPropertyValue("--ease-spring").trim() || "ease-out";
+    root.animate([{ translate: `${before.left - after.left}px ${before.top - after.top}px` }, { translate: "0 0" }], { duration: 520, easing });
+  }
 
   function pageExit(event) {
     if (event.persisted || finalized) return;
@@ -317,7 +404,7 @@
     if (restarting != null) return;
     if (!scrubbing) current = mediaTime();
     if (video.buffered.length) buffered = offset + video.buffered.end(video.buffered.length - 1);
-    if (offer?.kind === "next" && countdown == null && !countdownTimer && !video.paused) startCountdown();
+    if (offer?.kind === "next" && countdown == null && !countdownTimer && !video.paused && !mini) startCountdown();
     if (autoSkip && !isGuest && offer?.kind === "skip" && autoSkips(offer.segment.kind) && !autoSkipped.has(offer.segment.startMs)) {
       autoSkipped.add(offer.segment.startMs);
       skipSegment();
@@ -526,7 +613,7 @@
   function key(event) {
     // The subtitle search sits inside the player so it shows in fullscreen;
     // its keys are its own.
-    if (event.target instanceof HTMLInputElement || searchingSubtitles) return;
+    if (event.target instanceof HTMLInputElement || searchingSubtitles || mini) return;
     const handled = {
       " ": toggle, k: toggle,
       ArrowLeft: () => skip(-10), j: () => skip(-10),
@@ -540,7 +627,7 @@
       s: () => !isGuest && skipSegment(),
       i: () => (infoOpen = !infoOpen),
       c: () => { if (stops.length) stripOpen = !stripOpen; },
-      Escape: () => { if (!document.fullscreenElement) close(); },
+      Escape: () => { if (!document.fullscreenElement) leave(); },
       Home: () => seekTo(0),
     }[event.key];
     if (!handled) return;
@@ -724,12 +811,17 @@
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <div
   class="player"
-  class:idle={!chromeVisible}
+  class:idle={!chromeVisible && !mini}
+  class:mini
+  class:docked
   bind:this={root}
-  role="dialog"
-  aria-modal="true"
-  aria-label="Playing {playback.title}"
-  tabindex="0"
+  data-corner={mini && !docked ? place.corner : undefined}
+  style:--mini-w="{place.width}px"
+  style:translate={shift ? `${shift.x}px ${shift.y}px` : undefined}
+  role={mini ? "region" : "dialog"}
+  aria-modal={mini ? undefined : "true"}
+  aria-label={mini ? `Mini player: ${playback.title}` : `Playing ${playback.title}`}
+  tabindex={mini ? -1 : 0}
   onkeydown={key}
   onpointermove={showChrome}
 >
@@ -766,13 +858,29 @@
     </div>
   {/if}
 
+  {#if mini}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="mini-ui" onpointerdown={miniDown} onpointermove={miniMove} onpointerup={miniUp} onpointercancel={miniCancel}>
+      {#if !live}<span class="mini-progress" style:width="{duration ? (current / duration) * 100 : 0}%"></span>{/if}
+      {#if docked}
+        <button class="mini-text" aria-label="Expand player" onclick={() => resize(false)}><strong>{playback.title}</strong>{#if playback.subtitle}<small>{playback.subtitle}</small>{/if}</button>
+      {:else}
+        <span class="grip" aria-hidden="true"></span>
+        <button class="mini-btn expand" aria-label="Expand player" onclick={() => resize(false)}><CornersOut size={18} /></button>
+        <div class="mini-text"><strong>{playback.title}</strong>{#if playback.subtitle}<small>{playback.subtitle}</small>{/if}</div>
+      {/if}
+      {#if !isGuest}<button class="mini-btn play" aria-label={paused ? "Play" : "Pause"} onclick={toggle}>{#if paused}<Play size={docked ? 20 : 24} weight="fill" />{:else}<Pause size={docked ? 20 : 24} weight="fill" />{/if}</button>{/if}
+      <button class="mini-btn close" aria-label="Close player" onclick={close}><X size={18} /></button>
+    </div>
+  {:else}
   <header class="top chrome">
-    <button class="icon-btn glass" aria-label="Close player" onclick={close}><ArrowLeft size={20} /></button>
+    <button class="icon-btn glass" aria-label={canMinimize() ? "Back to browsing" : "Close player"} onclick={leave}><ArrowLeft size={20} /></button>
     <div class="title">
       <strong>{playback.title}</strong>
       {#if playback.subtitle || playback.room}<small>{#if playback.room}<span class="dot live"></span>Watch room · {playback.room.isHost ? "you’re hosting" : "synced to host"}{#if playback.subtitle}{" · "}{/if}{/if}{playback.subtitle ?? ""}</small>{/if}
     </div>
     <button class="route" aria-pressed={infoOpen} aria-label="Playback info" onclick={() => (infoOpen = !infoOpen)}>{routeLabel}</button>
+    {#if canMinimize()}<button class="icon-btn glass" aria-label="Close player" onclick={close}><X size={20} /></button>{/if}
   </header>
 
   {#if infoOpen}
@@ -894,6 +1002,7 @@
         <MenuItem icon={infoOpen ? Check : Info} hint="i" onSelect={() => (infoOpen = !infoOpen)}>Playback info</MenuItem>
         {#if !live}<MenuItem icon={autoSkip ? Check : SkipForward} onSelect={() => (autoSkip = !autoSkip)}>Skip intros and recaps</MenuItem>{/if}
         <MenuItem icon={backdrop ? Check : ImageSquare} onSelect={() => (backdrop = !backdrop)}>Blurred background</MenuItem>
+        <MenuItem icon={miniPlayer.enabled ? Check : ArrowsInSimple} onSelect={() => setMiniPlayer(!miniPlayer.enabled)}>Keep playing when I go back</MenuItem>
         {#if !live && !isGuest && playback.qualities?.length}
           <div class="nf-menu-sep"></div>
           <div class="nf-menu-label">Quality</div>
@@ -909,6 +1018,7 @@
       <Tip portal={root} text={fullscreen ? "Exit fullscreen" : "Fullscreen"} hint="f">{#snippet children(props)}<button {...props} class="ctl" aria-label="Fullscreen" onclick={toggleFullscreen}>{#if fullscreen}<CornersIn size={20} />{:else}<CornersOut size={20} />{/if}</button>{/snippet}</Tip>
     </div>
   </footer>
+  {/if}
   {#if playback.mediaFileId && !live}
     <SubtitleSearch bind:open={searchingSubtitles} mediaFileId={playback.mediaFileId} portal={root} onpick={useDownloadedSubtitle} />
   {/if}
@@ -917,7 +1027,9 @@
 <style>
   .quality { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; width: 100%; }
   .quality small { color: var(--text-3); font-size: 0.78rem; font-variant-numeric: tabular-nums; }
-  .player { position: fixed; inset: 0; z-index: 70; background: #000; color: #fff; outline: none; animation: player-in 420ms var(--ease-out); overflow: hidden; }
+  .player { position: fixed; inset: 0; z-index: 70; background: #000; color: #fff; outline: none; animation: player-in 420ms var(--ease-out); overflow: hidden; view-transition-name: nf-player; }
+  :global(::view-transition-group(nf-player)) { animation-duration: 340ms; animation-timing-function: var(--ease-out); }
+  :global(::view-transition-old(nf-player)), :global(::view-transition-new(nf-player)) { height: 100%; object-fit: cover; }
   @keyframes player-in { from { opacity: 0; transform: scale(1.02); } }
   .player.idle { cursor: none; }
   .poster-bg { position: absolute; inset: 0; opacity: 0.25; filter: blur(30px) saturate(1.2); transform: scale(1.1); }
@@ -1001,4 +1113,48 @@
   .up-next small { color: rgb(255 255 255 / 0.6); font-size: 0.8rem; }
   .up-next .row { grid-column: 1 / -1; }
   @media (max-width: 600px) { .volume, .time span { display: none; } .up-next { grid-template-columns: 100px 1fr; } }
+
+  /* Mini player: a card in a corner of the window, or a bar above the phone navigation. */
+  .player.mini { inset: auto; z-index: 60; border-radius: var(--r); box-shadow: var(--shadow-3), 0 0 0 1px var(--line-strong); animation: none; touch-action: none; }
+  .player.mini:not(.docked) { width: clamp(240px, var(--mini-w), min(720px, 60vw)); aspect-ratio: 16 / 9; }
+  .player[data-corner^="t"] { top: calc(var(--topbar-h) + 12px); }
+  .player[data-corner^="b"] { bottom: 20px; }
+  .player[data-corner$="l"] { left: calc(var(--nav-w) + 20px); }
+  .player[data-corner$="r"] { right: 20px; }
+  .mini .poster-bg { display: none; }
+  .mini-ui { position: absolute; inset: 0; z-index: 3; cursor: grab; }
+  .mini-ui::before { content: ""; position: absolute; inset: 0; background: linear-gradient(rgb(0 0 0 / 0.55), transparent 38%, transparent 52%, rgb(0 0 0 / 0.75)); }
+  .mini-ui::before, .mini-btn, .mini-ui .mini-text, .grip { opacity: 0; transition: opacity var(--t) var(--ease-out); }
+  .player.mini:hover :is(.mini-ui::before, .mini-btn, .mini-text, .grip), .mini-ui:focus-within :is(.mini-btn, .mini-text) { opacity: 1; }
+  .player.mini:hover .mini-ui::before, .mini-ui:focus-within::before { opacity: 1; }
+  .mini-btn { position: absolute; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: #fff; background: rgb(0 0 0 / 0.35); cursor: pointer; transition: opacity var(--t) var(--ease-out), background var(--t), transform var(--t-fast) var(--ease-out); }
+  .mini-btn:hover { background: rgb(255 255 255 / 0.2); }
+  .mini-btn:active { transform: scale(0.9); }
+  .mini-btn.expand { top: 14px; left: 14px; }
+  .mini-btn.close { top: 14px; right: 14px; }
+  .mini-btn.play { top: 50%; left: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; }
+  .mini-ui .mini-text { position: absolute; left: 14px; right: 14px; bottom: 12px; display: grid; pointer-events: none; }
+  .mini-text strong { font-size: 0.86rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mini-text small { color: rgb(255 255 255 / 0.65); font-size: 0.74rem; }
+  .mini-progress { position: absolute; z-index: 1; left: 0; bottom: 0; height: 3px; background: var(--accent); pointer-events: none; }
+  /* The corner that points into the window resizes. */
+  .grip { position: absolute; z-index: 2; width: 14px; height: 14px; border: 0 solid rgb(255 255 255 / 0.85); }
+  [data-corner="br"] .grip { top: 4px; left: 4px; border-width: 2px 0 0 2px; border-top-left-radius: 6px; cursor: nwse-resize; }
+  [data-corner="bl"] .grip { top: 4px; right: 4px; border-width: 2px 2px 0 0; border-top-right-radius: 6px; cursor: nesw-resize; }
+  [data-corner="tr"] .grip { bottom: 4px; left: 4px; border-width: 0 0 2px 2px; border-bottom-left-radius: 6px; cursor: nesw-resize; }
+  [data-corner="tl"] .grip { bottom: 4px; right: 4px; border-width: 0 2px 2px 0; border-bottom-right-radius: 6px; cursor: nwse-resize; }
+  @media (hover: none) { .mini-ui::before, .mini-btn, .mini-ui .mini-text, .grip { opacity: 1; } }
+
+  .player.docked { left: 8px; right: 8px; bottom: calc(68px + env(safe-area-inset-bottom)); height: 60px; background: var(--bg-overlay); backdrop-filter: blur(22px) saturate(1.4); }
+  .docked video, .docked .center { right: auto; width: 107px; background: #000; }
+  .docked .loader { width: 24px; height: 24px; border-width: 2px; }
+  .docked .flash span { width: 40px; height: 40px; }
+  .docked .flash :global(svg) { width: 20px; height: 20px; }
+  .docked .mini-ui { display: grid; grid-template-columns: 107px minmax(0, 1fr) auto auto; align-items: center; padding-right: 4px; cursor: auto; }
+  .docked .mini-ui::before { display: none; }
+  .docked :is(.mini-btn, .mini-text) { position: static; opacity: 1; margin: 0; background: none; }
+  .docked .mini-btn { width: 44px; height: 44px; }
+  .docked .mini-text { grid-column: 2; display: grid; min-width: 0; height: 100%; align-content: center; padding: 0 10px; text-align: left; color: var(--text); }
+  .docked .mini-progress { top: 0; bottom: auto; height: 2px; }
+  :global(body:has(.player.docked) #main) { padding-bottom: 148px; }
 </style>

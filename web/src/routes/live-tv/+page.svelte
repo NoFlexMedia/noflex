@@ -6,7 +6,7 @@
   import { Tabs as BitsTabs } from "bits-ui";
   import { LiveTvGuideStore, ScheduleRecordingStore, StartLiveChannelStore } from "$houdini";
   import { failure, fetchQuery, nextPage, refetch } from "$lib/graphql.js";
-  import { player } from "$lib/playback.svelte.js";
+  import { showPlayback } from "$lib/playback.svelte.js";
   import { app } from "$lib/session.svelte.js";
   import { attempt, poll } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
@@ -95,7 +95,7 @@
     starting = channel.id;
     const result = await attempt(() => startChannel.mutate({ id: channel.id }));
     starting = "";
-    if (result) player.current = { ...result.data.startLiveTvChannel, title: channel.name, subtitle: onNow.get(channel.id)?.title, workId: null, live: true };
+    if (result) await showPlayback({ ...result.data.startLiveTvChannel, title: channel.name, subtitle: onNow.get(channel.id)?.title, workId: null, live: true });
   }
 
   async function record(program) {

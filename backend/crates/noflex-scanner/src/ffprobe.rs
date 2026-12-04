@@ -11,10 +11,11 @@ const ENV_BINARY: &str = "FFPROBE_BIN";
 const ENV_TIMEOUT: &str = "PROBE_TIMEOUT_SECS";
 /// What ffprobe says as it gives up on a whole file for one stream whose
 /// decoder won't open, such as a VobSub track whose header says its
-/// pictures are 0x0.
+/// pictures are 0x0. It's a warning, so [`ffprobe_command`] logs at
+/// `warning`: at `error` the only trace is the decoder's own complaint.
 const DECODER_REFUSED: &str = "Could not open codec for input stream";
 
-/// Run `ffprobe -v error -show_streams -show_format -show_chapters -of json <path>`
+/// Run `ffprobe -v warning -show_streams -show_format -show_chapters -of json <path>`
 /// and return a typed [`ProbeReport`].
 ///
 /// `binary` overrides the default `ffprobe` lookup:
@@ -73,7 +74,7 @@ fn ffprobe_command(binary: &str) -> Command {
     let mut cmd = Command::new(binary);
     cmd.args([
         "-v",
-        "error",
+        "warning",
         "-show_streams",
         "-show_format",
         "-show_chapters",
@@ -97,12 +98,16 @@ async fn output_within(cmd: &mut Command) -> Result<std::process::Output, ProbeE
     }
 }
 
-/// `path` probed through a stream copy of its headers alone (`-t 0`) that
-/// leaves out its subtitle and data streams, so ffprobe opens no decoder
-/// for them. ffprobe can't be told to skip one, and ffmpeg's copy opens
-/// none. The streams keep their indices in `path` and the container and
-/// overall bitrate are `path`'s ([`restore_source`]); its chapters are
-/// lost to `-t 0`.
+/// `path` probed through a stream copy of its headers and first
+/// millisecond that leaves out its subtitle and data streams, so ffprobe
+/// opens no decoder for them. ffprobe can't be told to skip one, and
+/// ffmpeg's copy opens none. The streams keep their indices in `path` and
+/// the container, duration and overall bitrate are `path`'s
+/// ([`restore_source`]); its chapters are lost to the cut.
+///
+/// The copy carries a packet because Matroska written to a pipe holds
+/// back its tracks until one arrives: with `-t 0`, a file of AV1 video
+/// alone copies as a header ffprobe can't read.
 async fn probe_without_subtitles(path: &Path, ffprobe: &str) -> Result<ProbeReport, ProbeError> {
     let size = tokio::fs::metadata(path).await?.len();
     let mut remux = Command::new(noflex_core::bundle::ffmpeg_tool("ffmpeg", "FFMPEG_BIN"));
@@ -111,7 +116,7 @@ async fn probe_without_subtitles(path: &Path, ffprobe: &str) -> Result<ProbeRepo
         .args(["-protocol_whitelist", "file", "-i"])
         .arg(format!("file:{}", path.display()))
         .args(["-map", "0", "-map", "-0:s", "-map", "-0:d", "-c", "copy"])
-        .args(["-t", "0", "-f", "matroska", "pipe:1"])
+        .args(["-t", "0.001", "-f", "matroska", "pipe:1"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -148,10 +153,11 @@ async fn probe_without_subtitles(path: &Path, ffprobe: &str) -> Result<ProbeRepo
 }
 
 /// Make ffprobe's `json` of a copy say what it would of the source, from
-/// the copying ffmpeg's `log` (`Input #0, <format>, from` and its
-/// `Stream #0:<source> -> #0:<copy>` mapping) and the source's `size`:
-/// each stream's index in the source, the source's container, and the
-/// bitrate libavformat derives for one without its own.
+/// the copying ffmpeg's `log` (`Input #0, <format>, from`, its
+/// `Duration:` and its `Stream #0:<source> -> #0:<copy>` mapping) and the
+/// source's `size`: each stream's index in the source, the source's
+/// container and duration, and the bitrate libavformat derives for one
+/// without its own.
 fn restore_source(json: &mut Value, log: &str, size: u64) {
     let mapping: HashMap<u64, u64> = log
         .lines()
@@ -185,12 +191,19 @@ fn restore_source(json: &mut Value, log: &str, size: u64) {
     if let Some(container) = container {
         format.insert("format_name".into(), container.into());
     }
-    let seconds = format
-        .get("duration")
-        .and_then(Value::as_str)
-        .and_then(|d| d.parse::<f64>().ok())
-        .filter(|d| d.is_finite() && *d > 0.0);
+    let seconds = log.lines().find_map(|line| {
+        let (clock, _) = line.trim().strip_prefix("Duration: ")?.split_once(',')?;
+        let mut parts = clock.splitn(3, ':').map(str::parse::<f64>);
+        let (h, m, s) = (
+            parts.next()?.ok()?,
+            parts.next()?.ok()?,
+            parts.next()?.ok()?,
+        );
+        Some(h * 3600.0 + m * 60.0 + s).filter(|d| d.is_finite() && *d > 0.0)
+    });
+    format.remove("duration");
     if let Some(seconds) = seconds {
+        format.insert("duration".into(), format!("{seconds:.6}").into());
         let bit_rate = (size as f64 * 8.0 / seconds).round() as u64;
         format.insert("bit_rate".into(), bit_rate.to_string().into());
     }
@@ -293,7 +306,7 @@ mod tests {
                 {"index": 1, "codec_type": "audio"},
                 {"index": 2, "codec_type": "video"},
             ],
-            "format": {"format_name": "matroska,webm", "duration": "7728.300000"},
+            "format": {"format_name": "matroska,webm", "duration": "0.001000"},
         });
 
         super::restore_source(&mut json, log, 3_392_000_000);
@@ -306,6 +319,7 @@ mod tests {
             .collect();
         assert_eq!(indices, [0, 1, 3]);
         assert_eq!(json["format"]["format_name"], "mov,mp4,m4a,3gp,3g2,mj2");
+        assert_eq!(json["format"]["duration"], "7728.300000");
         assert_eq!(json["format"]["bit_rate"], "3511251");
     }
 
@@ -388,7 +402,7 @@ mod tests {
             .map(String::from)
             .collect();
         assert_eq!(args[0], "-v");
-        assert_eq!(args[1], "error");
+        assert_eq!(args[1], "warning");
         assert_eq!(args[2], "-show_streams");
         assert_eq!(args[3], "-show_format");
         assert_eq!(args[4], "-show_chapters");

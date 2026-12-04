@@ -266,20 +266,21 @@ export async function nextSibling(work: any): Promise<any | null> {
 
 /**
  * Replace the current session with one starting at `positionMs` — to burn
- * in a different subtitle, seek a transcode far from its offset, or play at
- * another quality. Resolves false (after a toast) when no new session could
- * be opened.
+ * in a different subtitle, play another audio stream, seek a transcode far
+ * from its offset, or play at another quality. Resolves false (after a
+ * toast) when no new session could be opened.
  */
-export async function restartSession(subtitle: number | null, positionMs: number, change: { quality?: QualityChoice; leftOriginal?: boolean } = {}): Promise<boolean> {
+export async function restartSession(subtitle: number | null, positionMs: number, change: { audioStream?: number; quality?: QualityChoice; leftOriginal?: boolean } = {}): Promise<boolean> {
   const current = player.current;
   if (!current?.mediaFileId) return false;
   const quality = change.quality ?? current.quality ?? qualityChoice();
   const leftOriginal = change.leftOriginal ?? (change.quality ? false : current.leftOriginal ?? false);
+  const audioStream = change.audioStream ?? current.audioStream ?? null;
   try {
     await stopSession(current.sessionId);
-    const session = await startSession(current.mediaFileId, subtitle, positionMs, current.audioStream ?? null, undefined, sessionQuality(quality, current.decision?.source ?? null, leftOriginal));
+    const session = await startSession(current.mediaFileId, subtitle, positionMs, audioStream, undefined, sessionQuality(quality, current.decision?.source ?? null, leftOriginal));
     // The ladder a session offers depends on the limit it was asked with; the first one's is the whole of it.
-    player.current = { ...current, ...session, qualities: current.qualities?.length ? current.qualities : session.qualities, resumeMs: positionMs, quality, leftOriginal };
+    player.current = { ...current, ...session, qualities: current.qualities?.length ? current.qualities : session.qualities, resumeMs: positionMs, audioStream, quality, leftOriginal };
     return true;
   } catch (cause) {
     toast(cause instanceof Error ? cause.message : String(cause), "error");

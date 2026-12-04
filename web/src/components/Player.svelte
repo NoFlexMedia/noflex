@@ -33,6 +33,7 @@
   import { reportOnExit } from "$lib/api.js";
   import { chapterStops } from "$lib/chapters.js";
   import { codecName, languageName, levelName, profileName, timecode } from "$lib/format.js";
+  import { audioChoices } from "$lib/tracks.js";
   import { mediaUrl } from "$lib/tokens.js";
   import { request, writeUserData } from "$lib/graphql.js";
   import { onReconnect } from "$lib/live.js";
@@ -57,6 +58,8 @@
   // Only prepared versions offer these: a live transcode carries one track.
   let audioTracks = $state([]);
   let audioTrack = $state(-1);
+  /** The file's own audio streams; any other than what's playing comes in a new session. */
+  let audioStreams = $state([]);
   let current = $state(0);
   let duration = $state(0);
   let buffered = $state(0);
@@ -264,7 +267,9 @@
     const id = playback.mediaFileId;
     if (!id || !edition) return;
     request(new MediaFilesStore(), { edition: edition.id }, { policy: CachePolicy.CacheOrNetwork }).then((data) => {
-      subtitleTracks = (data.mediaFiles.find((file) => file.id === id)?.subtitleTracks ?? []).map((track, index) => ({ ...track, index }));
+      const file = data.mediaFiles.find((item) => item.id === id);
+      subtitleTracks = (file?.subtitleTracks ?? []).map((track, index) => ({ ...track, index }));
+      audioStreams = file?.probe?.audio ?? [];
     }).catch(() => {});
   });
 
@@ -526,6 +531,20 @@
     await restartSession(null, positionMs());
   }
 
+  // A session carries one of the file's audio streams unless it's a prepared
+  // version listing them all, which hls.js switches in place.
+  let audioOptions = $derived(
+    audioTracks.length > 1
+      ? audioTracks.map((track) => ({ value: track.id, label: track.label, hint: undefined }))
+      : !live && !isGuest ? audioChoices(audioStreams).map((choice) => ({ ...choice, value: Number(choice.value) })) : [],
+  );
+  let audioPlaying = $derived(audioTracks.length > 1 ? audioTrack : playback.audioStream ?? Math.max(0, audioStreams.findIndex((stream) => stream.default)));
+
+  function chooseAudio(value) {
+    if (audioTracks.length > 1) { if (hls) hls.audioTrack = value; return; }
+    if (value !== audioPlaying) changeStream({ audioStream: value });
+  }
+
   async function chooseSubtitle(index, burn = false) {
     subtitleIndex = index;
     // Native tracks switch in place; entering or leaving burn-in needs a
@@ -554,7 +573,8 @@
   });
 
   // ---- quality -------------------------------------------------------------
-  async function changeQuality(change, message) {
+  /** Reopen the session where it is, at another quality or on another audio stream. */
+  async function changeStream(change, message) {
     if (switching) return;
     switching = true;
     const at = positionMs();
@@ -565,7 +585,7 @@
   }
   function setQuality(next) {
     rememberQuality(next);
-    if (!sameChoice(next, choice)) changeQuality({ quality: next });
+    if (!sameChoice(next, choice)) changeStream({ quality: next });
   }
   // Auto moves between the original and the ladder; along the ladder, hls.js adapts.
   $effect(() => {
@@ -575,9 +595,9 @@
       // Once the original has been left, a session that still isn't a ladder had none to give.
       if (!playback.adaptive && !playback.leftOriginal && auto.struggling()) {
         auto.leftOriginal();
-        changeQuality({ leftOriginal: true }, "Lowered the quality to keep up with your connection");
+        changeStream({ leftOriginal: true }, "Lowered the quality to keep up with your connection");
       } else if (playback.adaptive && playback.leftOriginal && auto.recovered(hls?.bandwidthEstimate, playback.decision?.source?.bitrateBps)) {
-        changeQuality({ leftOriginal: false }, "Back to the original quality");
+        changeStream({ leftOriginal: false }, "Back to the original quality");
       }
     }, 1000);
   });
@@ -984,11 +1004,11 @@
       {#if stops.length}
         <Tip portal={root} text={chapters.length ? "Chapters" : "Scenes"} hint="c">{#snippet children(props)}<button {...props} class="ctl" class:on={stripOpen} aria-label={chapters.length ? "Chapters" : "Scenes"} aria-expanded={stripOpen} onclick={() => (stripOpen = !stripOpen)}><Stack size={20} /></button>{/snippet}</Tip>
       {/if}
-      {#if audioTracks.length > 1}
-        <Menu portal={root} side="top" width={220}>
+      {#if audioOptions.length > 1}
+        <Menu portal={root} side="top" width={260}>
           {#snippet trigger(props)}<button {...props} class="ctl" aria-label="Audio language"><Translate size={20} /></button>{/snippet}
           <div class="nf-menu-label">Audio</div>
-          {#each audioTracks as track (track.id)}<MenuItem icon={audioTrack === track.id ? Check : null} onSelect={() => { if (hls) hls.audioTrack = track.id; }}>{track.label}</MenuItem>{/each}
+          {#each audioOptions as option (option.value)}<MenuItem icon={audioPlaying === option.value ? Check : null} hint={option.hint || undefined} onSelect={() => chooseAudio(option.value)}>{option.label}</MenuItem>{/each}
         </Menu>
       {/if}
       {#if !live && !isGuest}

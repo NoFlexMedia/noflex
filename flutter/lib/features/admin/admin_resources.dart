@@ -108,7 +108,7 @@ class _ResourcesSectionState extends State<ResourcesSection> {
                         Fact('5 min', load.five.toStringAsFixed(2)),
                         Fact('15 min', load.fifteen.toStringAsFixed(2)),
                       ], minWidth: 80),
-                    _Cores(cores: status.cpu.cores.toList()),
+                    _Cores(cores: _coresOf(status)),
                     if (status.cpu.breakdown != null)
                       Wrap(
                         spacing: 8,
@@ -372,7 +372,7 @@ class _ResourcesSectionState extends State<ResourcesSection> {
   );
 
   Widget _cpuStats(SystemStatus status) {
-    final cores = status.cpu.cores.toList();
+    final cores = _coresOf(status);
     final busiest = cores.isEmpty
         ? null
         : cores.reduce((a, b) => b.usagePercent > a.usagePercent ? b : a);
@@ -660,6 +660,12 @@ String _coreTip(GSystemStatusFields_cpu_cores core) {
       : ' (user ${percent(b.userPercent)}, system ${percent(b.systemPercent)}, I/O wait ${percent(b.iowaitPercent)})';
   return 'Thread ${core.index}: ${percent(core.usagePercent)}$split at ${core.frequencyMhz} MHz';
 }
+
+/// A list typed as the fragment's, not as the operation's that filled it. Pushed
+/// status reifies a subscription's subclass, whose `reduce` refuses a callback
+/// typed for the fragment, and Resources drew only that error.
+List<GSystemStatusFields_cpu_cores> _coresOf(SystemStatus status) =>
+    List.of(status.cpu.cores);
 
 /// One bar per thread, numbered. Hovering shows each one's % in place of its
 /// number, and a tap keeps them shown.

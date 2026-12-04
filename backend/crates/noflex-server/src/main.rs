@@ -406,50 +406,6 @@ async fn run(
         ffmpeg_path.clone(),
         transcode_dir.clone(),
     ));
-    let image_cache_dir = cfg.image_dir();
-    std::fs::create_dir_all(&image_cache_dir).ok();
-    let trickplay_worker = Arc::new(noflex_server::trickplay::TrickplayWorker::new(
-        storage.clone(),
-        ffmpeg_path.clone(),
-        image_cache_dir.clone(),
-    ));
-    let _trickplay_worker = trickplay_worker.spawn(&event_bus);
-    let segment_wake = Arc::new(tokio::sync::Notify::new());
-    let _segment_worker = Arc::new(noflex_server::segments::SegmentWorker::new(
-        storage.clone(),
-        ffmpeg_path.clone(),
-    ))
-    .spawn(&event_bus, segment_wake.clone());
-    let _episode_thumb_worker = Arc::new(noflex_server::episode_thumbs::EpisodeThumbWorker::new(
-        storage.clone(),
-        ffmpeg_path.clone(),
-        image_cache_dir.clone(),
-    ))
-    .spawn(&event_bus);
-    let _movie_art_worker = Arc::new(noflex_server::movie_art::MovieArtWorker::new(
-        storage.clone(),
-        ffmpeg_path.clone(),
-        image_cache_dir.clone(),
-    ))
-    .spawn(&event_bus);
-    // Provider metadata + artwork: refresh/identify through GraphQL, and
-    // a worker that auto-identifies new works after scans and backfills
-    // provider art for identified ones.
-    let metadata_service = Arc::new(
-        noflex_plugin_host::MetadataService::new(plugin_registry.clone(), storage.clone())
-            .with_priority_table(priority_table.clone())
-            .with_image_dir(image_cache_dir.clone()),
-    );
-    let _metadata_worker =
-        noflex_plugin_host::spawn_metadata_worker(metadata_service.clone(), &event_bus);
-    // Downloaded subtitles live in the server's cache, never beside the media.
-    let subtitles = Arc::new(noflex_plugin_host::SubtitleService::new(
-        plugin_registry.clone(),
-        storage.clone(),
-        cfg.subtitle_dir(),
-    ));
-    let _subtitle_sweeper =
-        noflex_plugin_host::spawn_subtitle_sweeper(subtitles.clone(), cfg.subtitle_unused_for());
     // Probe the local ffmpeg once at startup and resolve a single
     // hardware backend. Detection never fails startup; a missing or
     // limited ffmpeg just means we transcode in software.
@@ -476,6 +432,67 @@ async fn run(
         resolved = ?resolved_hwaccel,
         "transcoder hardware acceleration resolved"
     );
+    let decoder = noflex_transcoder::hwdecode::probe(
+        &ffmpeg_path,
+        &hw_detect.encoders,
+        resolved_hwaccel,
+        hw_detect.vaapi_device.as_deref(),
+    )
+    .await;
+    tracing::info!(targets = ?decoder.targets(), "hardware decoding verified");
+    let image_cache_dir = cfg.image_dir();
+    std::fs::create_dir_all(&image_cache_dir).ok();
+    let trickplay_worker = Arc::new(
+        noflex_server::trickplay::TrickplayWorker::new(
+            storage.clone(),
+            ffmpeg_path.clone(),
+            image_cache_dir.clone(),
+        )
+        .with_decoder(decoder.clone()),
+    );
+    let _trickplay_worker = trickplay_worker.spawn(&event_bus);
+    let segment_wake = Arc::new(tokio::sync::Notify::new());
+    let _segment_worker = Arc::new(
+        noflex_server::segments::SegmentWorker::new(storage.clone(), ffmpeg_path.clone())
+            .with_decoder(decoder.clone()),
+    )
+    .spawn(&event_bus, segment_wake.clone());
+    let _episode_thumb_worker = Arc::new(
+        noflex_server::episode_thumbs::EpisodeThumbWorker::new(
+            storage.clone(),
+            ffmpeg_path.clone(),
+            image_cache_dir.clone(),
+        )
+        .with_decoder(decoder.clone()),
+    )
+    .spawn(&event_bus);
+    let _movie_art_worker = Arc::new(
+        noflex_server::movie_art::MovieArtWorker::new(
+            storage.clone(),
+            ffmpeg_path.clone(),
+            image_cache_dir.clone(),
+        )
+        .with_decoder(decoder.clone()),
+    )
+    .spawn(&event_bus);
+    // Provider metadata + artwork: refresh/identify through GraphQL, and
+    // a worker that auto-identifies new works after scans and backfills
+    // provider art for identified ones.
+    let metadata_service = Arc::new(
+        noflex_plugin_host::MetadataService::new(plugin_registry.clone(), storage.clone())
+            .with_priority_table(priority_table.clone())
+            .with_image_dir(image_cache_dir.clone()),
+    );
+    let _metadata_worker =
+        noflex_plugin_host::spawn_metadata_worker(metadata_service.clone(), &event_bus);
+    // Downloaded subtitles live in the server's cache, never beside the media.
+    let subtitles = Arc::new(noflex_plugin_host::SubtitleService::new(
+        plugin_registry.clone(),
+        storage.clone(),
+        cfg.subtitle_dir(),
+    ));
+    let _subtitle_sweeper =
+        noflex_plugin_host::spawn_subtitle_sweeper(subtitles.clone(), cfg.subtitle_unused_for());
     // The session control plane lives behind GraphQL; it mints the
     // scoped media tokens the byte routes accept.
     // In ladder order, then anything smart transcoding wants on top.

@@ -19,7 +19,7 @@ use noflex_storage::{
     Storage,
     domain::{Image, ImageSource, ImageTarget, MediaFile, Work},
 };
-use noflex_transcoder::ffmpeg_argv::cpu_tonemap_filter;
+use noflex_transcoder::{ffmpeg_argv::cpu_tonemap_filter, hwdecode::HwDecoder};
 use time::OffsetDateTime;
 use tokio::{
     sync::{broadcast::error::RecvError, mpsc},
@@ -27,7 +27,7 @@ use tokio::{
     time::{Duration, Instant, interval_at, sleep_until},
 };
 
-use crate::subprocess::{CommandError, command_output};
+use crate::subprocess::{CommandError, decode_args, decode_output};
 
 const SWEEP_PAGE: u32 = 32;
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
@@ -89,6 +89,8 @@ pub struct MovieArtWorker {
     storage: Arc<dyn Storage>,
     ffmpeg_path: PathBuf,
     cache_root: PathBuf,
+    /// Decodes on the GPU what it proved it can.
+    decoder: HwDecoder,
     backoff: Arc<std::sync::Mutex<HashMap<WorkId, Instant>>>,
 }
 
@@ -99,8 +101,15 @@ impl MovieArtWorker {
             storage,
             ffmpeg_path,
             cache_root,
+            decoder: HwDecoder::default(),
             backoff: Arc::default(),
         }
+    }
+
+    /// Decode sources on the GPU where `decoder` proved it can.
+    pub fn with_decoder(mut self, decoder: HwDecoder) -> Self {
+        self.decoder = decoder;
+        self
     }
 
     /// Sweep once now, then [`METADATA_GRACE`] after a `ScanCompleted`, and hourly.
@@ -253,10 +262,11 @@ impl MovieArtWorker {
         out: &Path,
     ) -> Result<Arc<RgbImage>, MovieArtError> {
         let filter = frame_filter(&media.probe.0);
+        let decode = decode_args(&self.decoder, media);
         let mut last = None;
         for percent in LOOK_AT_PERCENT {
             let at_ms = seek_ms(duration_ms, percent);
-            self.grab(&media.path, at_ms, &filter, out).await?;
+            self.grab(&media.path, &decode, at_ms, &filter, out).await?;
             // ffmpeg exits 0 without writing when no keyframe falls in the window.
             if tokio::fs::metadata(out).await.is_err() {
                 continue;
@@ -348,17 +358,19 @@ impl MovieArtWorker {
     async fn grab(
         &self,
         source: &str,
+        decode: &[String],
         at_ms: u64,
         filter: &str,
         out: &Path,
     ) -> Result<(), MovieArtError> {
-        // `-discard nokey` drops the rest before decoding, in any codec, which is
-        // what makes a few minutes of 4K AV1 take under a second.
+        // The decoder skips all but keyframes, which makes three minutes of 4K
+        // AV1 about 4 s of CPU. `-discard nokey` doesn't: the demuxer passes
+        // every packet on regardless, and the window costs 23 s.
         let args = vec![
             "-hide_banner".to_string(),
             "-loglevel".to_string(),
             "error".to_string(),
-            "-discard".to_string(),
+            "-skip_frame".to_string(),
             "nokey".to_string(),
             "-ss".to_string(),
             format!("{}.{:03}", at_ms / 1000, at_ms % 1000),
@@ -378,7 +390,7 @@ impl MovieArtWorker {
             "-y".to_string(),
             out.to_string_lossy().into_owned(),
         ];
-        command_output(&self.ffmpeg_path, &args, GRAB_TIMEOUT).await?;
+        decode_output(&self.ffmpeg_path, decode, &args, GRAB_TIMEOUT).await?;
         Ok(())
     }
 }

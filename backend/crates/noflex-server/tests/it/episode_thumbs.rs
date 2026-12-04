@@ -194,8 +194,11 @@ async fn sweep_grabs_one_frame_for_episodes_without_a_thumb() {
     );
 
     let argv = std::fs::read_to_string(temp.path().join("argv")).expect("argv");
-    // 20% of the 10-minute runtime, input-side seek, one scaled frame.
-    assert!(argv.starts_with("-hide_banner\n-loglevel\nerror\n-ss\n120.000\n-i\n"));
+    // The first keyframe from 20% of the 10-minute runtime, input-side seek,
+    // one scaled frame.
+    assert!(
+        argv.starts_with("-hide_banner\n-loglevel\nerror\n-skip_frame\nnokey\n-ss\n120.000\n-i\n")
+    );
     assert!(argv.contains("\nscale=640:-2\n-frames:v\n1\n"));
 
     let local = f

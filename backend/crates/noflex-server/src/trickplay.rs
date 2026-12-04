@@ -10,6 +10,7 @@ use noflex_storage::{
     Storage,
     domain::{Edition, MediaFile, TrickplayAsset, TrickplayChapterCue, TrickplaySheet},
 };
+use noflex_transcoder::hwdecode::HwDecoder;
 use time::OffsetDateTime;
 use tokio::{
     sync::{broadcast::error::RecvError, mpsc},
@@ -17,7 +18,7 @@ use tokio::{
     time::{Duration, Instant, interval_at},
 };
 
-use crate::subprocess::{CommandError, command_output};
+use crate::subprocess::{CommandError, command_output, decode_args, decode_output};
 
 const INTERVAL_MS: u64 = 10_000;
 const THUMB_WIDTH: u32 = 160;
@@ -25,9 +26,9 @@ const TILE_COLUMNS: u32 = 10;
 const TILE_ROWS: u32 = 10;
 const SWEEP_PAGE: u32 = 32;
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
-/// One sheet decodes at most `TILE_COLUMNS * TILE_ROWS * INTERVAL_MS`
-/// (~17 min) of source, so a fixed bound is generous even for slow
-/// software decodes of 4K HEVC; past it the decode is hung.
+/// One sheet reads at most `TILE_COLUMNS * TILE_ROWS * INTERVAL_MS` (~17 min)
+/// of source and decodes only its keyframes, so a fixed bound is generous
+/// even for 4K on the CPU; past it the decode is hung.
 const SHEET_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 /// The storage listing has no failure state, so the sweep remembers
@@ -58,6 +59,8 @@ pub struct TrickplayWorker {
     ffmpeg_path: PathBuf,
     ffprobe_path: PathBuf,
     cache_root: PathBuf,
+    /// Decodes on the GPU what it proved it can.
+    decoder: HwDecoder,
     /// Edition → earliest next sweep attempt. Non-video editions are
     /// parked for the process lifetime.
     backoff: Arc<std::sync::Mutex<std::collections::HashMap<EditionId, Option<Instant>>>>,
@@ -75,8 +78,15 @@ impl TrickplayWorker {
             ffmpeg_path,
             ffprobe_path,
             cache_root,
+            decoder: HwDecoder::default(),
             backoff: Arc::default(),
         }
+    }
+
+    /// Decode sources on the GPU where `decoder` proved it can.
+    pub fn with_decoder(mut self, decoder: HwDecoder) -> Self {
+        self.decoder = decoder;
+        self
     }
 
     pub fn with_ffprobe_path(mut self, path: PathBuf) -> Self {
@@ -304,6 +314,7 @@ impl TrickplayWorker {
         sheet_count: u64,
         tiles_per_sheet: u64,
     ) -> Result<(), TrickplayError> {
+        let decode = decode_args(&self.decoder, media);
         for index in 0..sheet_count {
             let tile_count = (frame_count - index * tiles_per_sheet).min(tiles_per_sheet);
             let start_ms = index * tiles_per_sheet * INTERVAL_MS;
@@ -316,10 +327,15 @@ impl TrickplayWorker {
                 TILE_ROWS,
                 tile_count
             );
+            // A tile only has to show about where it is: keyframes alone are
+            // a fraction of the decoding, and every tile still lands within
+            // a GOP of its time.
             let args = vec![
                 "-hide_banner".to_string(),
                 "-loglevel".to_string(),
                 "error".to_string(),
+                "-skip_frame".to_string(),
+                "nokey".to_string(),
                 "-ss".to_string(),
                 format_seconds(start_ms),
                 "-i".to_string(),
@@ -335,7 +351,7 @@ impl TrickplayWorker {
                 "-y".to_string(),
                 output.to_string_lossy().into_owned(),
             ];
-            run_command(&self.ffmpeg_path, &args, SHEET_TIMEOUT)
+            decode_output(&self.ffmpeg_path, &decode, &args, SHEET_TIMEOUT)
                 .await
                 .inspect_err(|_| {
                     tracing::debug!(%edition, sheet = index, "ffmpeg trickplay sheet failed");
@@ -442,15 +458,6 @@ async fn forward_events(bus: DomainEventBus, tx: mpsc::Sender<()>) {
             Err(RecvError::Closed) => break,
         }
     }
-}
-
-async fn run_command(
-    program: &Path,
-    args: &[String],
-    timeout: Duration,
-) -> Result<(), TrickplayError> {
-    command_output(program, args, timeout).await?;
-    Ok(())
 }
 
 fn stored_probe_info(media: &MediaFile) -> ProbeInfo {

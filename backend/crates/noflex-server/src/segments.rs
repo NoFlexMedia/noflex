@@ -27,16 +27,16 @@ use noflex_storage::{
     Storage, StorageError,
     domain::{AudioPrints, Edition, EpisodeAudioPrints, MediaFile, VideoScan},
 };
+use noflex_transcoder::hwdecode::HwDecoder;
 use time::OffsetDateTime;
 use tokio::{
     io::{AsyncReadExt, BufReader},
-    process::Command,
     sync::{Notify, broadcast::error::RecvError, mpsc},
     task::JoinHandle,
     time::{Duration, Instant, interval_at},
 };
 
-use crate::subprocess::{CommandError, command_output};
+use crate::subprocess::{CommandError, background_command, command_output, decode_args};
 
 /// The most of each end of an episode printed. Intros start within it after
 /// the longest cold opens; credits and what follows them end within it.
@@ -90,6 +90,8 @@ enum Pass {
 pub struct SegmentWorker {
     storage: Arc<dyn Storage>,
     ffmpeg_path: PathBuf,
+    /// Decodes on the GPU what it proved it can.
+    decoder: HwDecoder,
     /// Editions that failed a pass, and when to try them again. In memory, as
     /// the listings have no failure state; a restart tries them all once
     /// more.
@@ -101,8 +103,15 @@ impl SegmentWorker {
         Self {
             storage,
             ffmpeg_path,
+            decoder: HwDecoder::default(),
             backoff: Mutex::default(),
         }
+    }
+
+    /// Decode pictures on the GPU where `decoder` proved it can.
+    pub fn with_decoder(mut self, decoder: HwDecoder) -> Self {
+        self.decoder = decoder;
+        self
     }
 
     /// Sweeps now, after every scan, whenever `wake` is notified, and hourly.
@@ -330,6 +339,9 @@ impl SegmentWorker {
     /// into `raster` as it's read, with when it shows: every keyframe to the
     /// end, or for `len_ms` [`CreditSearch::DENSE_FPS`] a second.
     ///
+    /// Decoded on the GPU where the decoder proved it can, and on the CPU
+    /// if that fails.
+    ///
     /// # Errors
     /// [`SegmentError`] when ffmpeg fails, as it does for a file without a
     /// video track, or outlives [`FRAMES_TIMEOUT`].
@@ -340,10 +352,37 @@ impl SegmentWorker {
         len_ms: Option<i64>,
         raster: &mut Raster,
     ) -> Result<Vec<(i64, FrameStats)>, SegmentError> {
+        let decode = decode_args(&self.decoder, media);
+        if !decode.is_empty() {
+            let before = raster.clone();
+            match self
+                .frames_with(&decode, media, from_ms, len_ms, raster)
+                .await
+            {
+                Err(SegmentError::Command(CommandError::Process { stderr, .. })) => {
+                    tracing::debug!(%stderr, "decoding on the GPU failed; retrying on the CPU");
+                    *raster = before;
+                }
+                done => return done,
+            }
+        }
+        self.frames_with(&[], media, from_ms, len_ms, raster).await
+    }
+
+    /// [`Self::frames`], with `decode` in front of the input.
+    async fn frames_with(
+        &self,
+        decode: &[String],
+        media: &MediaFile,
+        from_ms: i64,
+        len_ms: Option<i64>,
+        raster: &mut Raster,
+    ) -> Result<Vec<(i64, FrameStats)>, SegmentError> {
         let secs = |ms: i64| format!("{}.{:03}", ms / 1000, ms % 1000);
         let mut args: Vec<String> = ["-hide_banner", "-nostdin", "-nostats", "-loglevel", "info"]
             .map(String::from)
             .to_vec();
+        args.extend_from_slice(decode);
         let mut filter = format!("scale={FRAME_WIDTH}:{FRAME_HEIGHT},format=gray,showinfo");
         match len_ms {
             None => args.extend(["-skip_frame".into(), "nokey".into()]),
@@ -371,7 +410,7 @@ impl SegmentWorker {
             .map(String::from),
         );
         let program = self.ffmpeg_path.display().to_string();
-        let mut child = Command::new(&self.ffmpeg_path)
+        let mut child = background_command(&self.ffmpeg_path)
             .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

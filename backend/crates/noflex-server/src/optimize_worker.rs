@@ -34,7 +34,7 @@ use noflex_transcoder::{
 use time::OffsetDateTime;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, BufReader},
-    process::{Child, Command},
+    process::Child,
     task::JoinHandle,
 };
 
@@ -640,7 +640,7 @@ impl OptimizeWorker {
             },
             &raw,
         );
-        let mut child = Command::new(&self.ffmpeg_path)
+        let mut child = crate::subprocess::background_command(&self.ffmpeg_path)
             .args(&argv[1..])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

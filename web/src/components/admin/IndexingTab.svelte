@@ -11,7 +11,7 @@
   import StopCircle from "phosphor-svelte/lib/StopCircle";
   import Television from "phosphor-svelte/lib/Television";
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
-  import { AdminIndexingStore, AdminScannerStatusUpdatesStore, AdminSearchIndexUpdatesStore, cache, CancelLibraryScanStore, graphql, TriggerLibraryScanStore } from "$houdini";
+  import { AdminIndexingStore, AdminScannerStatusUpdatesStore, AdminSearchIndexUpdatesStore, cache, CancelLibraryScanStore, graphql, StartScanStore } from "$houdini";
   import { timecode, titleCase } from "$lib/format.js";
   import { refetch } from "$lib/graphql.js";
   import { LiveQuery } from "$lib/liveQuery.svelte.js";
@@ -21,7 +21,7 @@
   import { stamp } from "./status/fmt.js";
 
   const indexing = new LiveQuery(new AdminIndexingStore(), [new AdminScannerStatusUpdatesStore(), new AdminSearchIndexUpdatesStore()], 15000);
-  const triggerScan = new TriggerLibraryScanStore();
+  const triggerScan = new StartScanStore();
   const cancelScan = new CancelLibraryScanStore();
 
   let entries = $derived(indexing.data?.scannerStatus ?? []);

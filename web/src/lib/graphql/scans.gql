@@ -1,7 +1,20 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
+fragment LibraryScanFields on LibraryIndexStatus {
+  library { id }
+  scan { ...ScanStatusFields }
+}
+
 query ScanProgress($id: ID!) @cache(policy: NetworkOnly) {
   libraryScanStatus(id: $id) { ...ScanStatusFields }
+}
+
+query LibraryScans @cache(policy: NetworkOnly) {
+  scannerStatus { ...LibraryScanFields }
+}
+
+subscription LibraryScansUpdates {
+  scannerStatus { ...LibraryScanFields }
 }
 
 mutation StartScan($id: ID!) {

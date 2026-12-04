@@ -18,10 +18,10 @@
   import Trash from "phosphor-svelte/lib/Trash";
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
   import { untrack } from "svelte";
-  import { cache, CancelLibraryScanStore, graphql, UpdateLibraryConfigStore } from "$houdini";
+  import { cache, graphql, UpdateLibraryConfigStore } from "$houdini";
   import { timecode, titleCase } from "$lib/format.js";
-  import { request } from "$lib/graphql.js";
-  import { ask, attempt, poll, toast } from "$lib/ui.svelte.js";
+  import { ScanWatch } from "$lib/scans.svelte.js";
+  import { ask, attempt, toast } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
   import Menu from "$components/ui/Menu.svelte";
   import MenuItem from "$components/ui/MenuItem.svelte";
@@ -32,17 +32,10 @@
   /** `admin` is the page's Admin store. */
   let { admin, creating = $bindable(false) } = $props();
 
-  const scanStatus = graphql(`
-    query LibraryScanStatus($id: ID!) @cache(policy: NetworkOnly) { libraryScanStatus(id: $id) { ...ScanStatusFields } }
-  `);
-  const triggerScan = graphql(`
-    mutation TriggerLibraryScan($id: ID!) { triggerLibraryScan(id: $id) { ...ScanStatusFields } }
-  `);
   const deleteLibrary = graphql(`
     mutation DeleteLibrary($id: ID!) { deleteLibrary(id: $id) { id @Library_delete } }
   `);
   const updateConfig = new UpdateLibraryConfigStore();
-  const cancelScan = new CancelLibraryScanStore();
 
   const KIND_ICON = { MOVIES: FilmStrip, SHOWS: Television, MUSIC: MusicNotes, AUDIOBOOKS: BookOpen, PHOTOS: ImageIcon, MIXED: Stack };
   const SCHEDULE = { DISABLED: "Manual only", HOURLY: "Hourly", DAILY: "Daily", WEEKLY: "Weekly" };
@@ -50,24 +43,16 @@
   let libraries = $derived($admin.data?.libraries ?? []);
   let providers = $derived(($admin.data?.plugins ?? []).filter((plugin) => plugin.hooks.includes("METADATA")).map((plugin) => plugin.id));
   let credits = $derived(new Map(($admin.data?.providerAttributions ?? []).map((credit) => [credit.provider, credit])));
-  let scans = $state({});
+  const scans = new ScanWatch((libraryId, scan) => {
+    const library = libraries.find((item) => item.id === libraryId);
+    if (library) finished(library, scan);
+  });
   let starting = $state("");
   let stopping = $state("");
   let editing = $state({ open: false, library: null });
   let now = $state(Date.now());
 
-  async function status(library) {
-    try {
-      const next = (await request(scanStatus, { id: library.id })).libraryScanStatus;
-      const previous = scans[library.id];
-      scans[library.id] = next;
-      if (previous?.state === "RUNNING" && next.state !== "RUNNING") finished(library, next);
-    } catch { /* status is decorative; the card still works without it */ }
-  }
-
   function finished(library, scan) {
-    // A scan changes what every work list holds.
-    cache.markStale();
     if (scan.state === "FAILED") { toast(`Scan of ${library.name} failed: ${scan.error ?? "unknown error"}`, "error"); return; }
     const added = scan.summary?.added ?? 0;
     if (scan.state === "CANCELLED") { toast(`Scan of ${library.name} cancelled${added ? ` — ${added} new ${added === 1 ? "item" : "items"} kept` : ""}`); return; }
@@ -77,37 +62,29 @@
   let ids = $derived(libraries.map((library) => library.id).join());
   $effect(() => {
     ids;
-    untrack(() => { for (const library of libraries) if (!(library.id in scans)) status(library); });
+    untrack(() => { for (const library of libraries) if (!(library.id in scans.byLibrary)) scans.read(library.id); });
   });
 
-  let running = $derived(libraries.filter((library) => scans[library.id]?.state === "RUNNING").map((library) => library.id).join());
+  let anyRunning = $derived(scans.running.length > 0);
   $effect(() => {
-    if (!running) return;
-    const active = running.split(",");
-    const stop = poll(() => { for (const library of untrack(() => libraries)) if (active.includes(library.id)) status(library); }, 2500);
+    if (!anyRunning) return;
+    const stop = scans.follow();
     const tick = setInterval(() => (now = Date.now()), 1000);
     return () => { stop(); clearInterval(tick); };
   });
 
   async function scan(library) {
     starting = library.id;
-    const result = (await attempt(() => triggerScan.mutate({ id: library.id })))?.data;
+    await scans.start(library.id);
     starting = "";
-    if (!result) return;
-    scans[library.id] = result.triggerLibraryScan;
     now = Date.now();
-    if (result.triggerLibraryScan.state !== "RUNNING") finished(library, result.triggerLibraryScan);
   }
 
-  // Waits for the scan to finish the file in hand; a poll can see it end first.
+  // Waits for the scan to finish the file in hand; a push can show it end first.
   async function cancel(library) {
     stopping = library.id;
-    const result = (await attempt(() => cancelScan.mutate({ id: library.id })))?.data;
+    await scans.cancel(library.id);
     stopping = "";
-    if (!result) return;
-    const wasRunning = scans[library.id]?.state === "RUNNING";
-    scans[library.id] = result.cancelLibraryScan;
-    if (wasRunning && result.cancelLibraryScan.state !== "RUNNING") finished(library, result.cancelLibraryScan);
   }
 
   async function toggleWatch(library, input) {
@@ -146,7 +123,7 @@
   <div class="libs stagger">
     {#each libraries as library, index (library.id)}
       {@const Glyph = KIND_ICON[library.kind] ?? Books}
-      {@const scanState = scans[library.id]}
+      {@const scanState = scans.byLibrary[library.id]}
       {@const isRunning = scanState?.state === "RUNNING"}
       <article class="panel lib" class:running={isRunning} style:--i={index}>
         {#if isRunning}<div class="scanbar" aria-hidden="true"><span></span></div>{/if}

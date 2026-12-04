@@ -89,6 +89,7 @@ where
     tag_assign_unassign(store).await;
     tag_assignments_carry_source_and_weight(store).await;
     tag_metadata_roundtrip(store).await;
+    provider_tags_replace_their_own_and_share_new_tags(store).await;
     tag_parent_self_reference(store).await;
     get_tag_round_trip(store).await;
     list_tags_filters_counts_and_paginates(store).await;
@@ -4824,6 +4825,129 @@ async fn tag_assign_unassign<S: Storage + ?Sized>(store: &S) {
         .expect("idempotent unassign");
 
     store.delete_work(work.id).await.ok();
+    store.delete_library(lib.id).await.ok();
+}
+
+/// `replace_provider_tags` swaps what providers credited a work with in the
+/// namespaces it names and nothing else, and works credited with the same
+/// new tag at once end up sharing one.
+async fn provider_tags_replace_their_own_and_share_new_tags<S: Storage + ?Sized>(store: &S) {
+    use crate::domain::ProviderTag;
+
+    fn merge(
+        stored: &serde_json::Value,
+        incoming: &serde_json::Value,
+    ) -> Option<serde_json::Value> {
+        let mut merged = stored.as_object().cloned().unwrap_or_default();
+        merged.extend(incoming.as_object().cloned().unwrap_or_default());
+        let merged = serde_json::Value::Object(merged);
+        (&merged != stored).then_some(merged)
+    }
+    let credit = |namespace: &str, display: &str, metadata: serde_json::Value| ProviderTag {
+        namespace: namespace.to_string(),
+        slug: noflex_core::text::slugify(display),
+        display: display.to_string(),
+        metadata,
+        assignment: serde_json::json!({ "order": 0 }),
+    };
+
+    let lib = test_library("Provider Tags Lib");
+    store.upsert_library(&lib).await.expect("library");
+    let now = OffsetDateTime::now_utc();
+    let mut works = Vec::new();
+    for n in 0..8 {
+        let work = make_work(lib.id, &format!("Episode {n}"), now);
+        store.upsert_work(&work).await.expect("work");
+        works.push(work);
+    }
+
+    let guest = |n: usize| {
+        vec![
+            credit(
+                "person",
+                "Guest Star",
+                serde_json::json!({ format!("from{n}"): n }),
+            ),
+            credit("genre", "Provider Tags Drama", serde_json::json!({})),
+        ]
+    };
+    let calls = works.iter().enumerate().map(|(n, work)| {
+        let tags = guest(n);
+        async move {
+            store
+                .replace_provider_tags(TagTarget::Work(work.id), "provider:a", &tags, merge)
+                .await
+        }
+    });
+    let answers = futures::future::join_all(calls).await;
+    let mut ids = Vec::new();
+    for answer in answers {
+        ids.push(answer.expect("replaced")[0]);
+    }
+    assert!(
+        ids.iter().all(|id| *id == ids[0]),
+        "one tag shared: {ids:?}"
+    );
+    let person = store
+        .tag_by_slug("person", "guest-star")
+        .await
+        .expect("by slug")
+        .expect("created");
+    assert_eq!(person.id, ids[0]);
+    for n in 0..works.len() {
+        assert_eq!(
+            person.metadata.0[format!("from{n}")],
+            n,
+            "every call's metadata merged"
+        );
+    }
+
+    // Another provider's refresh replaces the person but leaves the genre
+    // (a namespace it didn't name) and what a user assigned.
+    let target = TagTarget::Work(works[0].id);
+    let mine = make_tag("person", "provider-tags-user-pick", "User Pick");
+    store.upsert_tag(&mine).await.expect("user tag");
+    store
+        .assign_tag(mine.id, target, 1.0, "user")
+        .await
+        .expect("user assign");
+    let replaced = store
+        .replace_provider_tags(
+            target,
+            "provider:b",
+            &[credit("person", "Series Regular", serde_json::json!({}))],
+            merge,
+        )
+        .await
+        .expect("replaced");
+    let mut held: Vec<(String, String)> = store
+        .tag_assignments_for_target(target)
+        .await
+        .expect("assignments")
+        .into_iter()
+        .map(|a| (a.tag.slug, a.source))
+        .collect();
+    held.sort();
+    assert_eq!(
+        held,
+        [
+            ("provider-tags-drama".into(), "provider:a".into()),
+            ("provider-tags-user-pick".into(), "user".into()),
+            ("series-regular".into(), "provider:b".into()),
+        ]
+    );
+    let regular = store
+        .tag_assignments_for_target(target)
+        .await
+        .expect("assignments")
+        .into_iter()
+        .find(|a| a.tag.id == replaced[0])
+        .expect("assigned");
+    assert_eq!(regular.metadata.0, serde_json::json!({ "order": 0 }));
+
+    for work in &works {
+        store.delete_work(work.id).await.ok();
+    }
     store.delete_library(lib.id).await.ok();
 }
 

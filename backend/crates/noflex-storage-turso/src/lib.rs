@@ -19,11 +19,11 @@ use noflex_storage::{
         EpgProgram, EpisodeAudioPrints, ExportJob, ExportJobStatus, ExternalIdentity, Image,
         ImageSource, ImageTarget, Library, LiveTvChannel, LiveTvSource, MediaFile, MediaRemoval,
         Playlist, PluginCollectionSync, PluginDataRemoval, PluginOverrideRow, PluginSettingWrite,
-        PluginTaskPayload, PluginTaskState, Recording, RecordingSchedule, RecordingStatus,
-        RefreshTokenLookup, ScanEvent, ServerReset, Session, SourceTag, Tag, TagAssignment,
-        TagSummary, TrickplayAsset, User, UserData, UserPluginSecret, UserPreference,
-        UserRestrictions, UserStateEntry, UserStateImport, VideoScan, WatchRoom, WatchRoomMember,
-        WatchRoomState, Work,
+        PluginTaskPayload, PluginTaskState, ProviderTag, Recording, RecordingSchedule,
+        RecordingStatus, RefreshTokenLookup, ScanEvent, ServerReset, Session, SourceTag, Tag,
+        TagAssignment, TagMetadataMerge, TagSummary, TrickplayAsset, User, UserData,
+        UserPluginSecret, UserPreference, UserRestrictions, UserStateEntry, UserStateImport,
+        VideoScan, WatchRoom, WatchRoomMember, WatchRoomState, Work,
     },
     error::{StorageError, StorageResult},
     query::{
@@ -474,6 +474,17 @@ impl Storage for TursoStore {
         transact!(self, Lane::Concurrent, |conn| repo::tags::unassign(
             conn, tag, target
         ))
+    }
+    async fn replace_provider_tags(
+        &self,
+        target: TagTarget,
+        source: &str,
+        tags: &[ProviderTag],
+        merge: TagMetadataMerge,
+    ) -> StorageResult<Vec<TagId>> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::tags::replace_provider_tags(conn, target, source, tags, merge)
+        })
     }
     async fn tags_for_target(&self, target: TagTarget) -> StorageResult<Vec<Tag>> {
         let (_schema, conn) = self.reader().await?;

@@ -22,12 +22,12 @@ use crate::{
         LinkedServer, LiveTvChannel, LiveTvSource, MediaFile, OptimizedVersion,
         OptimizedVersionStats, OptimizedVersionStatus, PlaySession, Playlist, PluginCollectionSync,
         PluginDataRemoval, PluginOverrideRow, PluginSettingWrite, PluginTaskPayload,
-        PluginTaskState, Recording, RecordingSchedule, RecordingStatus, RefreshTokenLookup,
-        ScanEvent, ServerReset, Session, SmartTranscodeMark, SmartTranscodeOutcome,
-        SmartTranscodingSettings, SourceTag, Tag, TagAssignment, TagSummary, TrickplayAsset, User,
-        UserData, UserPluginSecret, UserPreference, UserRestrictions, UserStateEntry,
-        UserStateImport, VideoScan, WatchRoom, WatchRoomMember, WatchRoomState, WatchedWork, Work,
-        WorkFeatures,
+        PluginTaskState, ProviderTag, Recording, RecordingSchedule, RecordingStatus,
+        RefreshTokenLookup, ScanEvent, ServerReset, Session, SmartTranscodeMark,
+        SmartTranscodeOutcome, SmartTranscodingSettings, SourceTag, Tag, TagAssignment,
+        TagMetadataMerge, TagSummary, TrickplayAsset, User, UserData, UserPluginSecret,
+        UserPreference, UserRestrictions, UserStateEntry, UserStateImport, VideoScan, WatchRoom,
+        WatchRoomMember, WatchRoomState, WatchedWork, Work, WorkFeatures,
     },
     error::StorageResult,
     query::{
@@ -263,6 +263,23 @@ pub trait Storage: Send + Sync + 'static {
         metadata: &serde_json::Value,
     ) -> StorageResult<()>;
     async fn unassign_tag(&self, tag: TagId, target: TagTarget) -> StorageResult<()>;
+    /// In one transaction, replace what providers credited `target` with in
+    /// each namespace `tags` names: remove every `provider:*`-sourced
+    /// assignment there, then assign each of `tags` as `source` at weight 1,
+    /// finding it by namespace and slug or creating it. An existing tag takes
+    /// in the tag's metadata through `merge`. Namespaces `tags` doesn't name,
+    /// and assignments from any other source, are left alone. Returns each
+    /// tag's id, in `tags` order.
+    ///
+    /// Calls naming the same new tag at once create it once, and every call
+    /// assigns that one.
+    async fn replace_provider_tags(
+        &self,
+        target: TagTarget,
+        source: &str,
+        tags: &[ProviderTag],
+        merge: TagMetadataMerge,
+    ) -> StorageResult<Vec<TagId>>;
     async fn tags_for_target(&self, target: TagTarget) -> StorageResult<Vec<Tag>>;
     /// Assignments for a target with their weight and provenance source.
     async fn tag_assignments_for_target(

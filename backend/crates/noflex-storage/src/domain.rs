@@ -1663,6 +1663,25 @@ impl TagSummary {
     }
 }
 
+/// A tag a provider credits a target with, for
+/// [`Storage::replace_provider_tags`](crate::store::Storage::replace_provider_tags):
+/// found by `namespace` and `slug`, or created from the rest.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProviderTag {
+    pub namespace: String,
+    pub slug: String,
+    /// The display name of a tag this creates; an existing tag keeps its own.
+    pub display: String,
+    /// A new tag's metadata, or what's merged into an existing one's.
+    pub metadata: serde_json::Value,
+    /// The assignment's metadata, as for [`TagAssignment::metadata`].
+    pub assignment: serde_json::Value,
+}
+
+/// Lays a [`ProviderTag::metadata`] over a stored tag's: `None` when that
+/// changes nothing. Called again whenever the transaction reruns.
+pub type TagMetadataMerge = fn(&serde_json::Value, &serde_json::Value) -> Option<serde_json::Value>;
+
 /// One tag assignment row for a target: the tag plus the weight and
 /// provenance source recorded when it was attached. Internal read type
 /// — provider refresh replaces only `"provider:*"`-sourced assignments,

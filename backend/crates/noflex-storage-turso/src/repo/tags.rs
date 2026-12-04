@@ -2,7 +2,7 @@
 
 use noflex_core::{TagId, TagTarget, WorkId};
 use noflex_storage::{
-    domain::{SourceTag, Tag, TagAssignment, TagSummary},
+    domain::{ProviderTag, SourceTag, Tag, TagAssignment, TagMetadataMerge, TagSummary},
     error::{StorageError, StorageResult},
     query::{ItemPage, ListTagsQuery, Page, PageCursor},
 };
@@ -151,6 +151,59 @@ pub(crate) async fn unassign(
     ];
     conn.execute(UNASSIGN, params).await.map_err(map_turso)?;
     Ok(())
+}
+
+/// [`Storage::replace_provider_tags`](noflex_storage::Storage::replace_provider_tags)
+/// on an open transaction. Losing the race to create a tag fails with
+/// [`StorageError::Transient`], so the transaction reruns and finds it.
+pub(crate) async fn replace_provider_tags(
+    conn: &Connection,
+    target: TagTarget,
+    source: &str,
+    tags: &[ProviderTag],
+    merge: TagMetadataMerge,
+) -> StorageResult<Vec<TagId>> {
+    let mut namespaces: Vec<&str> = tags.iter().map(|t| t.namespace.as_str()).collect();
+    namespaces.sort_unstable();
+    namespaces.dedup();
+    for assignment in assignments_for_target(conn, target).await? {
+        if assignment.source.starts_with("provider:")
+            && namespaces.contains(&assignment.tag.namespace.as_str())
+        {
+            unassign(conn, assignment.tag.id, target).await?;
+        }
+    }
+    let mut ids = Vec::with_capacity(tags.len());
+    for wanted in tags {
+        let id = match get_by_slug(conn, &wanted.namespace, &wanted.slug).await? {
+            Some(mut tag) => {
+                if let Some(merged) = merge(&tag.metadata.0, &wanted.metadata) {
+                    tag.metadata.0 = merged;
+                    upsert(conn, &tag).await?;
+                }
+                tag.id
+            }
+            None => {
+                let tag = Tag {
+                    id: TagId::new(),
+                    namespace: wanted.namespace.clone(),
+                    parent_id: None,
+                    slug: wanted.slug.clone(),
+                    display: wanted.display.clone(),
+                    metadata: wanted.metadata.clone().into(),
+                };
+                // The id is new, so the one constraint it can break is
+                // (namespace, slug): another writer created the tag first.
+                upsert(conn, &tag).await.map_err(|error| match error {
+                    StorageError::Constraint(reason) => StorageError::Transient(reason),
+                    other => other,
+                })?
+            }
+        };
+        assign(conn, id, target, 1.0, source, &wanted.assignment).await?;
+        ids.push(id);
+    }
+    Ok(ids)
 }
 
 pub(crate) async fn tags_for_target(

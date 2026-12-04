@@ -122,7 +122,7 @@
 
   function taskState(task) {
     if (!working(task)) return { tone: "", label: "Idle" };
-    if (task.run.waitingSince) return { tone: "warn", label: "Waiting for the server" };
+    if (task.run.waitingSince) return { tone: "warn", label: "Held back" };
     return { tone: "accent", label: "Running" };
   }
 
@@ -185,7 +185,7 @@
                 {#if run.stepTotal}<Meter pct={ratio(run.stepDone, run.stepTotal)} warn={101} bad={101} thin label="{STEP_LABEL[run.step]} progress" />{/if}
                 {#if run.work}<p class="now">Now on <a href="/works/{run.work.id}">{workLabel(run.work)}</a></p>{/if}
                 {#if run.waitingSince}
-                  <p class="held"><WarningCircle size={14} />Held back for <span class="tabular">{timecode(Math.max(0, now - Date.parse(run.waitingSince)))}</span> while the host is busy{pressure && pressure !== "NORMAL" ? ` (${pressure.toLowerCase()} pressure)` : ""}. If it stays busy, one item at a time still goes through.</p>
+                  <p class="held"><WarningCircle size={14} /><span>Held back for <span class="tabular">{timecode(Math.max(0, now - Date.parse(run.waitingSince)))}</span> while the host is busy{pressure && pressure !== "NORMAL" ? ` (${pressure.toLowerCase()} pressure)` : ""}. If it stays busy, one item at a time still goes through.</span></p>
                 {/if}
                 <p class="small faint tabular">Started {ago(run.startedAt, now)} · {run.done.toLocaleString()} done{#if run.failed} · <span class="warn-text">{run.failed.toLocaleString()} failed</span>{/if}</p>
               {:else if task.lastRun}
@@ -347,7 +347,7 @@
   .tasks { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
   .task { display: grid; gap: 6px; align-content: start; padding: 12px 14px; border-radius: var(--r); background: rgb(255 255 255 / 0.025); border: 1px solid var(--line); min-width: 0; }
   .task.running { border-color: rgb(212 255 90 / 0.25); }
-  .task-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .task-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; }
   .task-head strong { font-weight: 600; }
   .step { font-size: 0.88rem; color: var(--text-2); }
   .now { font-size: 0.84rem; color: var(--text-2); overflow-wrap: anywhere; }

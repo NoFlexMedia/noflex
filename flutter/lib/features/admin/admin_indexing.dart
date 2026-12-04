@@ -785,7 +785,7 @@ class _TaskCard extends StatelessWidget {
     final (state, tone) = run == null
         ? ('Idle', StateTone.none)
         : waitingSince != null
-        ? ('Waiting for the server', StateTone.warn)
+        ? ('Held back', StateTone.warn)
         : ('Running', StateTone.accent);
     final progress = summary == null
         ? ''
@@ -805,9 +805,13 @@ class _TaskCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 6,
         children: [
-          Row(
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 6,
             children: [
-              Expanded(child: Text(label, style: nfText(14, weight: 600))),
+              Text(label, style: nfText(14, weight: 600)),
               StatePill(state, tone: tone),
             ],
           ),

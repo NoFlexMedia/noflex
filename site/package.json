@@ -18,7 +18,7 @@
     "phosphor-svelte": "3.1.1",
     "simple-icons": "16.39.0",
     "svelte": "5.57.3",
-    "svelte-check": "4.7.7",
+    "svelte-check": "4.7.9",
     "typescript": "6.0.3",
     "vite": "8.3.5",
     "wrangler": "4.160.1"

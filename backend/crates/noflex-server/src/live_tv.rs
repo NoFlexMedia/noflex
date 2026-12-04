@@ -5,7 +5,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use futures::StreamExt;
 use noflex_core::{ChannelId, EpgProgramId, LiveTvSourceId};
 use noflex_storage::{EpgProgram, LiveTvChannel, Storage, StorageError};
-use quick_xml::{Reader, events::Event};
+use quick_xml::{Reader, XmlVersion, escape::resolve_xml_entity, events::Event};
 use time::{OffsetDateTime, format_description::FormatItem, macros::format_description};
 use tokio::sync::Mutex;
 use url::Url;
@@ -169,27 +169,27 @@ pub fn parse_xmltv(input: &[u8], cap: usize) -> Result<Vec<XmlTvProgram>, LiveTv
     reader.config_mut().trim_text(true);
     let mut buf = Vec::new();
     let mut current: Option<XmlTvProgram> = None;
-    let mut field: Option<Vec<u8>> = None;
+    let mut field: Option<String> = None;
     let mut out = Vec::new();
     loop {
         match reader
             .read_event_into(&mut buf)
             .map_err(|e| LiveTvError::Xml(e.to_string()))?
         {
-            Event::Start(e) if e.name().as_ref() == b"programme" => {
+            Event::Start(e) if e.name().as_ref() == "programme" => {
                 let mut channel = None;
                 let mut start = None;
                 let mut stop = None;
                 for attr in e.attributes() {
                     let attr = attr.map_err(|e| LiveTvError::Xml(e.to_string()))?;
                     let value = attr
-                        .unescape_value()
+                        .normalized_value(XmlVersion::Implicit1_0)
                         .map_err(|e| LiveTvError::Xml(e.to_string()))?
                         .into_owned();
                     match attr.key.as_ref() {
-                        b"channel" => channel = Some(value),
-                        b"start" => start = Some(parse_xmltv_time(&value)?),
-                        b"stop" => stop = Some(parse_xmltv_time(&value)?),
+                        "channel" => channel = Some(value),
+                        "start" => start = Some(parse_xmltv_time(&value)?),
+                        "stop" => stop = Some(parse_xmltv_time(&value)?),
                         _ => {}
                     }
                 }
@@ -211,42 +211,28 @@ pub fn parse_xmltv(input: &[u8], cap: usize) -> Result<Vec<XmlTvProgram>, LiveTv
                 if current.is_some()
                     && matches!(
                         e.name().as_ref(),
-                        b"title" | b"sub-title" | b"desc" | b"category"
+                        "title" | "sub-title" | "desc" | "category"
                     ) =>
             {
-                field = Some(e.name().as_ref().to_vec())
+                field = Some(e.name().as_ref().to_owned())
             }
             Event::Text(e) if current.is_some() && field.is_some() => {
-                let text = e.decode().map_err(|e| LiveTvError::Xml(e.to_string()))?;
-                append_xmltv_field(&mut current, field.as_deref(), &text)?;
+                append_xmltv_field(&mut current, field.as_deref(), &e)?;
             }
             Event::CData(e) if current.is_some() && field.is_some() => {
-                let text = e.decode().map_err(|e| LiveTvError::Xml(e.to_string()))?;
-                append_xmltv_field(&mut current, field.as_deref(), &text)?;
+                append_xmltv_field(&mut current, field.as_deref(), &e)?;
             }
             Event::GeneralRef(e) if current.is_some() && field.is_some() => {
                 let text = match e.resolve_char_ref() {
                     Ok(Some(character)) => character.to_string(),
-                    Ok(None) => {
-                        let entity: &[u8] = &e;
-                        match entity {
-                            b"amp" => "&".to_string(),
-                            b"apos" => "'".to_string(),
-                            b"gt" => ">".to_string(),
-                            b"lt" => "<".to_string(),
-                            b"quot" => "\"".to_string(),
-                            _ => {
-                                return Err(LiveTvError::Xml(
-                                    "unknown XML entity reference".into(),
-                                ));
-                            }
-                        }
-                    }
+                    Ok(None) => resolve_xml_entity(&e)
+                        .ok_or_else(|| LiveTvError::Xml("unknown XML entity reference".into()))?
+                        .to_string(),
                     Err(error) => return Err(LiveTvError::Xml(error.to_string())),
                 };
                 append_xmltv_field(&mut current, field.as_deref(), &text)?;
             }
-            Event::End(e) if e.name().as_ref() == b"programme" => {
+            Event::End(e) if e.name().as_ref() == "programme" => {
                 let p = current
                     .take()
                     .ok_or_else(|| LiveTvError::Xml("unexpected programme close".into()))?;
@@ -273,17 +259,17 @@ pub fn parse_xmltv(input: &[u8], cap: usize) -> Result<Vec<XmlTvProgram>, LiveTv
 
 fn append_xmltv_field(
     current: &mut Option<XmlTvProgram>,
-    field: Option<&[u8]>,
+    field: Option<&str>,
     text: &str,
 ) -> Result<(), LiveTvError> {
     let program = current
         .as_mut()
         .ok_or_else(|| LiveTvError::Xml("text outside programme".into()))?;
     match field {
-        Some(b"title") => program.title.push_str(text),
-        Some(b"sub-title") => program.subtitle.get_or_insert_default().push_str(text),
-        Some(b"desc") => program.description.get_or_insert_default().push_str(text),
-        Some(b"category") => program.category.get_or_insert_default().push_str(text),
+        Some("title") => program.title.push_str(text),
+        Some("sub-title") => program.subtitle.get_or_insert_default().push_str(text),
+        Some("desc") => program.description.get_or_insert_default().push_str(text),
+        Some("category") => program.category.get_or_insert_default().push_str(text),
         _ => {}
     }
     Ok(())

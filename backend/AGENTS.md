@@ -91,6 +91,7 @@ Don't break these without an architecture discussion in the PR description.
 
 - **Probes run ahead; writes stay in walk order.** `noflex-scanner/src/prefetch.rs` probes new and changed files on background tasks, adding slots while a typical probe stays within 1.5× the quickest and shedding them once probes slow (cores, disk or share saturated, by us or a transcode), never more than one per core. The scan loop plans and writes each file serially.
 - **A cold scan is bound by the serial writes and ffprobe's start-up, not the walk.** Measured on 32 cores: ~5 ms a file to write (about a quarter of it the works FTS indexes) and ~0.1 s of CPU a probe, nearly all of it loading `ffmpeg-full`'s ~300 libraries.
+- **ffprobe gives up on a whole file when any stream's decoder won't open** (a VobSub header saying `size: 0x0`), and no option skips one. `probe_without_subtitles` then probes a header-only stream copy without subtitle and data streams, mapping indices, container and bitrate back to the source.
 
 ### GraphQL
 

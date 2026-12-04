@@ -219,6 +219,143 @@ class LiveQuery<T extends Object> {
   }
 }
 
+/// [request]'s answers, each a batch of entries; a failure is an error.
+Stream<List<T>> batches<T, TData, TVars>(
+  GraphqlService graphql,
+  OperationRequest<TData, TVars> request,
+  List<T> Function(TData data) entries,
+) => graphql.client.request(request).expand((response) {
+  final failure = failureOf(response);
+  if (failure != null) throw failure;
+  final data = response.data;
+  return data == null ? const [] : [entries(data)];
+});
+
+/// The newest end of a server ring (logs, plugin events) as it grows. A list's
+/// own query reads a page; [subscribe] asks for what arrives after the newest
+/// entry the view has, newest first, so following costs nothing while the ring
+/// is quiet. While the socket is down, or the subscription fails, [fallBack] (a
+/// refetch of the view's first page) runs every [every] instead.
+class Tail<T> {
+  Tail(
+    this._graphql, {
+    required this.subscribe,
+    required this.id,
+    required this.fallBack,
+    required this.every,
+  });
+
+  /// Pushed entries kept ahead of the page; a view open all day drops the
+  /// oldest.
+  static const keep = 1000;
+
+  final GraphqlService _graphql;
+
+  /// Batches from after the entry with this id, or from now on without one.
+  final Stream<List<T>> Function(String? after) subscribe;
+  final String Function(T entry) id;
+  final void Function() fallBack;
+  final Duration every;
+
+  /// Pushed since the view started following, newest first.
+  final fresh = signal<List<T>>(const []);
+
+  StreamSubscription<void>? _subscription;
+  String? Function()? _newest;
+  void Function()? _stopSocket;
+  Timer? _timer;
+  var _failed = false;
+
+  /// Follow from after the entry [newest] names when asked. Stops any earlier
+  /// following first.
+  void follow(String? Function() newest) {
+    stop();
+    _newest = newest;
+    _subscribe();
+    var wasOpen = _graphql.socketOpen.peek();
+    _stopSocket = effect(() {
+      final open = _graphql.socketOpen.value;
+      untracked(() {
+        // The link resubscribes by itself, but the server may have restarted
+        // with a new ring, so the page is read again.
+        if (open && !wasOpen) {
+          clear();
+          fallBack();
+        }
+        wasOpen = open;
+        _schedule();
+      });
+    });
+  }
+
+  void _subscribe() {
+    unawaited(_subscription?.cancel());
+    _failed = false;
+    final after = fresh.peek().firstOrNull;
+    _subscription = subscribe(after == null ? _newest?.call() : id(after))
+        .listen(_add, onError: (Object _) => _fail(), onDone: _fail);
+  }
+
+  void _fail() {
+    if (_newest == null || _failed) return;
+    _failed = true;
+    _schedule();
+  }
+
+  void _schedule() {
+    final polling = !_graphql.socketOpen.peek() || _failed;
+    if (!polling) {
+      _timer?.cancel();
+      _timer = null;
+      return;
+    }
+    _timer ??= Timer.periodic(every, (_) {
+      fallBack();
+      if (_failed && _graphql.socketOpen.peek()) {
+        // Taken up again, it's trusted until it fails again.
+        _subscribe();
+        _schedule();
+      }
+    });
+  }
+
+  void _add(List<T> batch) {
+    final known = {for (final entry in fresh.peek()) id(entry)};
+    final added = [
+      for (final entry in batch)
+        if (!known.contains(id(entry))) entry,
+    ];
+    if (added.isEmpty) return;
+    fresh.value = [...added, ...fresh.peek()].take(keep).toList();
+  }
+
+  /// The pushed entries ahead of [page], without repeats.
+  List<T> merged(List<T> page) {
+    final pushed = fresh.value;
+    if (pushed.isEmpty) return page;
+    final read = {for (final entry in page) id(entry)};
+    return [
+      for (final entry in pushed)
+        if (!read.contains(id(entry))) entry,
+      ...page,
+    ];
+  }
+
+  /// Forget what was pushed, as when the view's filters change.
+  void clear() => fresh.value = const [];
+
+  /// Stop following; what was pushed stays.
+  void stop() {
+    _newest = null;
+    _stopSocket?.call();
+    _stopSocket = null;
+    _timer?.cancel();
+    _timer = null;
+    unawaited(_subscription?.cancel());
+    _subscription = null;
+  }
+}
+
 /// A cursor-paged list. Pages arrive through [fetch], which returns the items
 /// and the next cursor (null at the end).
 class Pager<T> {

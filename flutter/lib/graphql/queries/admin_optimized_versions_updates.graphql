@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/optimized_version_page.graphql'
+
+subscription AdminOptimizedVersionsUpdates($after: String) {
+  optimizedVersions(first: 25, after: $after) { ...OptimizedVersionPage }
+}

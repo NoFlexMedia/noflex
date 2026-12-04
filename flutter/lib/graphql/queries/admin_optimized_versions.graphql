@@ -1,19 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/optimized_version_page.graphql'
+#import 'fragments/optimized_version_stats_fields.graphql'
+
 query AdminOptimizedVersions($after: String) {
-  optimizedVersionStats { ready queued running failed readyBytes }
-  optimizedVersions(first: 25, after: $after) {
-    nodes {
-      id
-      variantKey
-      status
-      progress
-      sizeBytes
-      error
-      description
-      lastUsedAt
-      finishedAt
-      work { id title }
-    }
-    pageInfo { hasNextPage endCursor }
-  }
+  optimizedVersionStats { ...OptimizedVersionStatsFields }
+  optimizedVersions(first: 25, after: $after) { ...OptimizedVersionPage }
 }

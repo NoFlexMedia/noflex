@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/log_entry_fields.graphql'
+
+subscription AdminLogsAdded($after: ID, $minLevel: LogLevel, $target: String, $contains: String) {
+  recentLogsAdded(after: $after, minLevel: $minLevel, target: $target, contains: $contains) { ...LogEntryFields }
+}

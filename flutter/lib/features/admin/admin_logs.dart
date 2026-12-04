@@ -9,8 +9,9 @@ import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
-import '../../graphql/queries/__generated__/admin_logs.data.gql.dart';
 import '../../graphql/queries/__generated__/admin_logs.req.gql.dart';
+import '../../graphql/queries/__generated__/admin_logs_added.req.gql.dart';
+import '../../graphql/queries/fragments/__generated__/log_entry_fields.data.gql.dart';
 import '../../graphql/query.dart';
 import '../../services/graphql.dart';
 import '../../theme.dart';
@@ -21,7 +22,7 @@ import '../../widgets/nf_state.dart';
 import 'admin_format.dart';
 import 'admin_widgets.dart';
 
-typedef _Log = GAdminLogsData_recentLogs_nodes;
+typedef _Log = GLogEntryFields;
 
 const _firstPage = 200;
 
@@ -55,11 +56,12 @@ class _LogsSectionState extends State<LogsSection> {
   final _follow = signal(true);
   final _open = signal<Set<String>>(const {});
   Timer? _settle;
-  late final Poller _poll;
+  late final Tail<_Log> _tail;
   late final void Function() _stopLevel;
+  late final void Function() _stopFollow;
 
-  /// Following refetches the first page, which would drop older pages the admin
-  /// has loaded.
+  /// Without the socket, following refetches the first page instead, which
+  /// would drop older pages the admin has loaded.
   bool get _paged => _pager.items.value.length > _firstPage;
 
   @override
@@ -80,23 +82,58 @@ class _LogsSectionState extends State<LogsSection> {
       );
       final info = data.recentLogs.pageInfo;
       return (
-        data.recentLogs.nodes.toList(),
+        List<_Log>.of(data.recentLogs.nodes),
         info.hasNextPage ? info.endCursor : null,
       );
     });
+    final graphql = getIt<GraphqlService>();
+    _tail = Tail(
+      graphql,
+      subscribe: (after) {
+        final target = _target.text.trim();
+        final contains = _contains.text.trim();
+        return batches(
+          graphql,
+          GAdminLogsAddedReq(
+            (b) => b
+              ..fetchPolicy = FetchPolicy.NoCache
+              ..vars.after = after
+              ..vars.minLevel = _level.peek().minLevel
+              ..vars.target = target.isEmpty ? null : target
+              ..vars.contains = contains.isEmpty ? null : contains,
+          ),
+          (data) => List<_Log>.of(data.recentLogsAdded),
+        );
+      },
+      id: (entry) => entry.id,
+      fallBack: () {
+        if (!_paged) unawaited(_pager.refresh());
+      },
+      every: const Duration(seconds: 5),
+    );
     _stopLevel = effect(() {
       _level.value;
-      untracked(() => unawaited(_pager.refresh()));
+      untracked(() {
+        _tail.clear();
+        unawaited(_pager.refresh());
+      });
     });
-    _poll = Poller(() {
-      if (_follow.value && !_paged) unawaited(_pager.refresh());
-    }, const Duration(seconds: 5));
+    // New entries arrive pushed; following again catches up on what came
+    // meanwhile.
+    _stopFollow = effect(() {
+      _level.value;
+      final follow = _follow.value;
+      untracked(() => follow ? _tail.follow(_newest) : _tail.stop());
+    });
   }
+
+  String? _newest() => _pager.items.peek().firstOrNull?.id;
 
   @override
   void dispose() {
     _stopLevel();
-    _poll.cancel();
+    _stopFollow();
+    _tail.stop();
     _settle?.cancel();
     _target.dispose();
     _contains.dispose();
@@ -106,10 +143,11 @@ class _LogsSectionState extends State<LogsSection> {
   /// Text filters settle before they refetch, so typing doesn't spam the server.
   void _filterChanged() {
     _settle?.cancel();
-    _settle = Timer(
-      const Duration(milliseconds: 300),
-      () => unawaited(_pager.refresh()),
-    );
+    _settle = Timer(const Duration(milliseconds: 300), () {
+      _tail.clear();
+      unawaited(_pager.refresh());
+      if (_follow.peek()) _tail.follow(_newest);
+    });
   }
 
   @override
@@ -117,7 +155,7 @@ class _LogsSectionState extends State<LogsSection> {
     builder: (context) {
       final level = _level.value;
       final rows = foldRepeats<_Log>(
-        _pager.items.value,
+        _tail.merged(_pager.items.value),
         (a, b) =>
             a.level == b.level &&
             a.target == b.target &&
@@ -156,13 +194,11 @@ class _LogsSectionState extends State<LogsSection> {
               SizedBox(
                 width: 130,
                 child: Tooltip(
-                  message: _paged
-                      ? 'Paused while older entries are loaded'
-                      : 'Refresh the newest entries every 5 s',
+                  message: 'Show new entries as the server logs them',
                   child: AdminCheck(
                     label: 'Follow',
                     value: _follow.value,
-                    onChanged: _paged ? null : (value) => _follow.value = value,
+                    onChanged: (value) => _follow.value = value,
                   ),
                 ),
               ),

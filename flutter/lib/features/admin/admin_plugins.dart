@@ -11,8 +11,9 @@ import 'package:signals_flutter/signals_flutter.dart';
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/admin.data.gql.dart';
-import '../../graphql/queries/__generated__/admin_plugin_events.data.gql.dart';
 import '../../graphql/queries/__generated__/admin_plugin_events.req.gql.dart';
+import '../../graphql/queries/__generated__/admin_plugin_events_added.req.gql.dart';
+import '../../graphql/queries/fragments/__generated__/plugin_event_fields.data.gql.dart';
 import '../../graphql/queries/__generated__/clear_plugin_override.req.gql.dart';
 import '../../graphql/queries/__generated__/enqueue_plugin_task.req.gql.dart';
 import '../../graphql/queries/__generated__/set_plugin_override.req.gql.dart';
@@ -35,7 +36,7 @@ import 'admin_widgets.dart';
 
 typedef _Plugin = GAdminData_plugins;
 typedef _Override = GAdminData_pluginOverrides;
-typedef _Event = GAdminPluginEventsData_pluginEvents_nodes;
+typedef _Event = GPluginEventFields;
 
 final _allHooks = GHookKind.values.toList();
 const _workKinds = [
@@ -104,7 +105,8 @@ class PluginsSection extends StatefulWidget {
 
 class _PluginsSectionState extends State<PluginsSection> {
   late final Pager<_Event> _events;
-  Poller? _eventsPoll;
+  late final Tail<_Event> _eventTail;
+  var _olderLoaded = false;
   final _plugin = signal<String?>(null);
   final _hook = signal<GHookKind?>(null);
   final _kind = signal(GWorkKindFilter.MOVIE);
@@ -125,29 +127,44 @@ class _PluginsSectionState extends State<PluginsSection> {
       );
       final info = data.pluginEvents.pageInfo;
       return (
-        data.pluginEvents.nodes.toList(),
+        List<_Event>.of(data.pluginEvents.nodes),
         info.hasNextPage ? info.endCursor : null,
       );
     });
     unawaited(_events.refresh());
-    _eventsPoll = Poller(
-      () => unawaited(_events.refresh()),
-      const Duration(seconds: 10),
-    );
+    // New events arrive pushed. Without the socket the first page is
+    // refetched instead, unless that would drop older pages loaded since.
+    final graphql = getIt<GraphqlService>();
+    _eventTail = Tail(
+      graphql,
+      subscribe: (after) => batches(
+        graphql,
+        GAdminPluginEventsAddedReq(
+          (b) => b
+            ..fetchPolicy = FetchPolicy.NoCache
+            ..vars.after = after,
+        ),
+        (data) => List<_Event>.of(data.pluginEventsAdded),
+      ),
+      id: (event) => event.id,
+      fallBack: () {
+        if (!_olderLoaded) unawaited(_events.refresh());
+      },
+      every: const Duration(seconds: 10),
+    )..follow(() => _events.items.peek().firstOrNull?.id);
   }
 
   @override
   void dispose() {
-    _eventsPoll?.cancel();
+    _eventTail.stop();
     _delayedRefetch?.cancel();
     _priority.dispose();
     super.dispose();
   }
 
   Future<void> _olderEvents() async {
-    // Polling refetches the first page, which would drop the older ones.
-    _eventsPoll?.cancel();
-    _eventsPoll = null;
+    // The fallback's refetch of the first page would drop the older ones.
+    _olderLoaded = true;
     await _events.loadMore();
   }
 
@@ -433,7 +450,7 @@ class _PluginsSectionState extends State<PluginsSection> {
   }
 
   Widget _eventList(Map<String, String> names) {
-    final events = _events.items.value;
+    final events = _eventTail.merged(_events.items.value);
     if (events.isEmpty) {
       return Text(
         _events.loading.value

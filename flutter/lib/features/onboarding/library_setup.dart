@@ -33,18 +33,11 @@ class AddedLibrary {
 
 class LibrarySetup {
   LibrarySetup() {
+    // Home refills as the scan says it's added works.
     _stopRefreshing = effect(() {
-      final busy = scanning.value.isNotEmpty;
+      final found = _scans.found.value;
       untracked(() {
-        if (!busy) {
-          _refresh?.cancel();
-          _refresh = null;
-          return;
-        }
-        _refresh ??= Timer.periodic(
-          _refreshEvery,
-          (_) => getIt<HomeService>().refresh(),
-        );
+        if (found > 0) _fill();
       });
     });
   }
@@ -72,11 +65,21 @@ class LibrarySetup {
   /// would.
   final onScreen = signal(false);
 
-  /// So a long scan shows what it's found.
-  static const _refreshEvery = Duration(seconds: 15);
+  /// So a long scan shows what it's found, without reading home on every push.
+  static const _fillGap = Duration(seconds: 4);
 
   late final void Function() _stopRefreshing;
   Timer? _refresh;
+  var _filled = DateTime.fromMillisecondsSinceEpoch(0);
+
+  void _fill() {
+    _refresh?.cancel();
+    final wait = _filled.add(_fillGap).difference(DateTime.now());
+    _refresh = Timer(wait.isNegative ? Duration.zero : wait, () {
+      _filled = DateTime.now();
+      getIt<HomeService>().refresh();
+    });
+  }
 
   /// Creates a library, configures it and starts its first scan. Null when
   /// creating it failed, which has been toasted.

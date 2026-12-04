@@ -9,8 +9,11 @@ import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
-import '../../graphql/queries/__generated__/admin_optimized_versions.data.gql.dart';
+import '../../graphql/queries/__generated__/admin_optimized_version_stats_updates.req.gql.dart';
 import '../../graphql/queries/__generated__/admin_optimized_versions.req.gql.dart';
+import '../../graphql/queries/__generated__/admin_optimized_versions_updates.req.gql.dart';
+import '../../graphql/queries/fragments/__generated__/optimized_version_page.data.gql.dart';
+import '../../graphql/queries/fragments/__generated__/optimized_version_stats_fields.data.gql.dart';
 import '../../graphql/queries/__generated__/optimized_version_detail.data.gql.dart';
 import '../../graphql/queries/__generated__/optimized_version_detail.req.gql.dart';
 import '../../graphql/queries/__generated__/remove_optimized_version.req.gql.dart';
@@ -48,6 +51,50 @@ import 'admin_widgets.dart';
 
 typedef _Info = GAdminTranscoderData_transcoderInfo;
 typedef _Settings = GAdminSmartTranscodingData_smartTranscoding;
+
+/// A page of optimized versions and the counts of every kind.
+typedef _Versions = ({
+  GOptimizedVersionStatsFields? stats,
+  GOptimizedVersionPage? page,
+});
+
+/// The page after [cursor] and the counts, pushed as they change.
+LiveQuery<_Versions> _versionsFrom(GraphqlService graphql, String? cursor) =>
+    LiveQuery(
+      graphql,
+      feeds: [
+        LiveFeed.of(
+          GAdminOptimizedVersionStatsUpdatesReq(
+            (b) => b..fetchPolicy = FetchPolicy.NoCache,
+          ),
+          (_Versions? value, data) =>
+              (stats: data.optimizedVersionStats, page: value?.page),
+        ),
+        LiveFeed.of(
+          GAdminOptimizedVersionsUpdatesReq(
+            (b) => b
+              ..fetchPolicy = FetchPolicy.NoCache
+              ..vars.after = cursor,
+          ),
+          (_Versions? value, data) =>
+              (stats: value?.stats, page: data.optimizedVersions),
+        ),
+      ],
+      fetch: () async {
+        final data = await graphql.run(
+          GAdminOptimizedVersionsReq(
+            (b) => b
+              ..fetchPolicy = FetchPolicy.NetworkOnly
+              ..vars.after = cursor,
+          ),
+        );
+        return (
+          stats: data.optimizedVersionStats,
+          page: data.optimizedVersions,
+        );
+      },
+      every: (_) => const Duration(seconds: 5),
+    );
 
 final _curves = <(GTonemapCurve, String, String, bool)>[
   (GTonemapCurve.HABLE, 'Hable', 'Filmic, soft highlights', false),
@@ -90,14 +137,14 @@ class _TranscodingSectionState extends State<TranscodingSection> {
 
   // The cursor each page walked through starts after.
   final _cursors = signal<List<String?>>(const [null]);
-  final _page = signal<GAdminOptimizedVersionsData?>(null);
+  late final _versions = signal(_versionsFrom(getIt<GraphqlService>(), null));
   final _opened = signal<String?>(null);
   final _detail = signal<GOptimizedVersionDetailData_optimizedVersion?>(null);
   late final Query<GAdminSmartTranscodingData, GAdminSmartTranscodingVars>
   _smart;
   late final Query<GAdminTonemapCurveData, GAdminTonemapCurveVars> _curve;
-  late final Poller _versionsPoll;
   late final void Function() _stopSeed;
+  late final void Function() _stopEmptyPage;
   final _directory = TextEditingController();
   final _storage = TextEditingController();
   final _version = TextEditingController();
@@ -119,11 +166,15 @@ class _TranscodingSectionState extends State<TranscodingSection> {
       client,
       GAdminTonemapCurveReq((b) => b..fetchPolicy = FetchPolicy.NoCache),
     );
-    unawaited(_loadVersions());
-    _versionsPoll = Poller(
-      () => unawaited(_loadVersions()),
-      const Duration(seconds: 5),
-    );
+    // Removing the last row of the last page leaves nothing to stand on.
+    _stopEmptyPage = effect(() {
+      final page = _versions.value.data.value?.page;
+      if (page == null || page.nodes.isNotEmpty) return;
+      final cursors = _cursors.peek();
+      if (cursors.length > 1) {
+        untracked(() => _goTo(cursors.sublist(0, cursors.length - 1)));
+      }
+    });
     _stopSeed = effect(() {
       final settings = _smart.data.value?.smartTranscoding;
       if (settings != null) untracked(() => _seed(settings));
@@ -148,7 +199,8 @@ class _TranscodingSectionState extends State<TranscodingSection> {
 
   @override
   void dispose() {
-    _versionsPoll.cancel();
+    _stopEmptyPage();
+    _versions.peek().dispose();
     _stopSeed();
     _transcoder.dispose();
     _smart.dispose();
@@ -334,32 +386,14 @@ class _TranscodingSectionState extends State<TranscodingSection> {
     );
   }
 
-  Future<void> _loadVersions() async {
-    final cursor = _cursors.value.last;
-    try {
-      final data = await getIt<GraphqlService>().run(
-        GAdminOptimizedVersionsReq(
-          (b) => b
-            ..fetchPolicy = FetchPolicy.NetworkOnly
-            ..vars.after = cursor,
-        ),
-      );
-      if (!mounted || cursor != _cursors.value.last) return;
-      // Removing the last row of the last page leaves nothing to stand on.
-      if (data.optimizedVersions.nodes.isEmpty && _cursors.value.length > 1) {
-        _goTo(_cursors.value.sublist(0, _cursors.value.length - 1));
-        return;
-      }
-      _page.value = data;
-    } on Exception {
-      // The next tick asks again.
-    }
-  }
-
   void _goTo(List<String?> cursors) {
-    _cursors.value = cursors;
-    _opened.value = null;
-    unawaited(_loadVersions());
+    final previous = _versions.peek();
+    batch(() {
+      _cursors.value = cursors;
+      _opened.value = null;
+      _versions.value = _versionsFrom(getIt<GraphqlService>(), cursors.last);
+    });
+    previous.dispose();
   }
 
   Future<void> _loadDetail(String id) async {
@@ -405,9 +439,7 @@ class _TranscodingSectionState extends State<TranscodingSection> {
     if (done != null) await _loadDetail(version);
   }
 
-  Future<void> _remove(
-    GAdminOptimizedVersionsData_optimizedVersions_nodes version,
-  ) async {
+  Future<void> _remove(GOptimizedVersionPage_nodes version) async {
     _opened.value = null;
     _detail.value = null;
     unawaited(_loadDetail(version.id));
@@ -487,7 +519,7 @@ class _TranscodingSectionState extends State<TranscodingSection> {
       ),
       success: 'Removed',
     );
-    await _loadVersions();
+    _versions.peek().refetch();
   }
 
   Future<void> _turnOff(String version, String device, String name) async {
@@ -635,9 +667,7 @@ class _TranscodingSectionState extends State<TranscodingSection> {
     ],
   );
 
-  Widget _versionRow(
-    GAdminOptimizedVersionsData_optimizedVersions_nodes version,
-  ) {
+  Widget _versionRow(GOptimizedVersionPage_nodes version) {
     final detail = _detail.value;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -721,16 +751,17 @@ class _TranscodingSectionState extends State<TranscodingSection> {
 
   Widget _smartPanel() {
     final settings = _smart.data.value?.smartTranscoding;
-    final page = _page.value;
-    final stats = page?.optimizedVersionStats;
-    final versions = page?.optimizedVersions.nodes.toList() ?? const [];
+    final current = _versions.value.data.value;
+    final stats = current?.stats;
+    final page = current?.page;
+    final versions = page?.nodes.toList() ?? const [];
     final preparedGb = (stats?.readyBytes ?? 0) / (1024 * 1024 * 1024);
     final total = stats == null
         ? 0
         : stats.ready + stats.queued + stats.running + stats.failed;
     final cursors = _cursors.value;
     final pageStart = (cursors.length - 1) * _pageSize;
-    final hasNext = page?.optimizedVersions.pageInfo.hasNextPage ?? false;
+    final hasNext = page?.pageInfo.hasNextPage ?? false;
     return AccountPanel(
       icon: PhosphorIconsRegular.stack,
       title: 'Smart transcoding',
@@ -832,10 +863,7 @@ class _TranscodingSectionState extends State<TranscodingSection> {
                   style: NfButtonStyle.ghost,
                   size: NfButtonSize.small,
                   onPressed: hasNext
-                      ? () => _goTo([
-                          ...cursors,
-                          page!.optimizedVersions.pageInfo.endCursor,
-                        ])
+                      ? () => _goTo([...cursors, page!.pageInfo.endCursor])
                       : null,
                 ),
               ],

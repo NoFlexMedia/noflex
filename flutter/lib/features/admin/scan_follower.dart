@@ -38,6 +38,10 @@ class ScanFollower {
 
   final byLibrary = signal<Map<String, GScanStatusFields>>(const {});
 
+  /// Works the running scans of the libraries recorded here have added so
+  /// far, while followed.
+  final found = signal(0);
+
   late final running = computed(
     () =>
         byLibrary.value.values.any((scan) => scan.state == GScanState.RUNNING),
@@ -97,12 +101,15 @@ class ScanFollower {
       final rows = live.data.value;
       if (rows == null) return;
       untracked(() {
+        var added = 0;
         for (final row in rows) {
           // Pushes carry every library; only those recorded here are followed.
           if (byLibrary.peek().containsKey(row.library.id)) {
             record(row.library.id, row.scan);
+            added += row.activeScan?.added ?? 0;
           }
         }
+        found.value = added;
       });
     });
   }

@@ -5,4 +5,5 @@
 fragment LibraryScanFields on LibraryIndexStatus {
   library { id }
   scan { ...ScanStatusFields }
+  activeScan { added }
 }

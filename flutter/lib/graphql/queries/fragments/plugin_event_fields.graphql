@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# A plugin event as the plugins screen shows it: the page and the pushed tail share it.
+
+fragment PluginEventFields on PluginEventEntry { id at event { kind pluginId path sha256 hooks reason trap } }

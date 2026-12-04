@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# A log entry as the logs screen shows it: the page and the pushed tail share it.
+
+fragment LogEntryFields on LogEntry { id at level target message fields { name value } spans }

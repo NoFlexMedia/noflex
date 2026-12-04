@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# A page of optimized versions: the query and the subscription share it.
+
+fragment OptimizedVersionPage on OptimizedVersionConnection {
+  nodes {
+    id
+    variantKey
+    status
+    progress
+    sizeBytes
+    error
+    description
+    lastUsedAt
+    finishedAt
+    work { id title }
+  }
+  pageInfo { hasNextPage endCursor }
+}

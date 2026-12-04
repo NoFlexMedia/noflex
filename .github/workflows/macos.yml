@@ -30,7 +30,7 @@ jobs:
           path: dist/ffmpeg-macos
           key: ffmpeg-aarch64-apple-darwin-${{ hashFiles('packaging/ffmpeg/ffmpeg.toml', 'packaging/ffmpeg/build-macos.sh', 'packaging/ffmpeg/pipeline/scripts.d/**') }}
       - run: packaging/macos/build-and-test.sh ${{ inputs.profile || 'dev' }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
           name: noflex-aarch64-apple-darwin

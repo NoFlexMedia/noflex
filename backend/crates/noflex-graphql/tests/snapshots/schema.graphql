@@ -1847,11 +1847,14 @@ type Mutation {
 	"""
 	reportPlaybackProgress(token: String!, positionMs: Int!, state: PlaybackState!): UserData!
 	"""
-	Flag a work or edition as fully played.
+	Flag a work or edition as fully played. A series or season flags
+	every episode in it too, each as if watched to the end; episodes
+	already watched keep when they were.
 	"""
 	markPlayed(target: PlayTargetInput!): UserData!
 	"""
-	Clear the played flag on a work or edition.
+	Clear the played flag on a work or edition, and on every episode of
+	a series or season. Resume positions stay.
 	"""
 	markUnplayed(target: PlayTargetInput!): UserData!
 	"""

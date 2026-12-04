@@ -297,3 +297,67 @@ async fn unresolved_target_returns_not_found_without_event() {
     let silent = tokio::time::timeout(Duration::from_millis(200), rx.recv()).await;
     assert!(silent.is_err(), "unresolved target must not emit");
 }
+
+#[tokio::test]
+async fn marking_a_season_marks_its_episodes() {
+    let (schema, store, bus) = authed_schema().await;
+    let principal = setup_admin(&schema).await;
+
+    let lib = seed_library();
+    store.upsert_library(&lib).await.expect("library");
+    let child = |kind, parent: WorkId, title: &str| Work {
+        kind,
+        parent_id: Some(parent),
+        ..seed_work(lib.id, title)
+    };
+    let series = Work {
+        kind: WorkKind::Series,
+        ..seed_work(lib.id, "Andor")
+    };
+    let season = child(WorkKind::Season, series.id, "Season 1");
+    let pilot = child(WorkKind::Episode, season.id, "Kassa");
+    let second = child(WorkKind::Episode, season.id, "That Would Be Me");
+    for work in [&series, &season, &pilot, &second] {
+        store.upsert_work(work).await.expect("work");
+    }
+    let run = async |query: String| {
+        let resp = schema
+            .execute(authed_request(query.as_str(), principal))
+            .await;
+        assert!(resp.errors.is_empty(), "{query}: {:?}", resp.errors);
+    };
+    let played = async |work: WorkId| {
+        store
+            .user_data(principal.user_id, noflex_core::PlayTarget::Work(work))
+            .await
+            .expect("user data")
+            .played
+    };
+    run(format!(
+        r#"mutation {{ markPlayed(target: {{ kind: WORK, id: "{}" }}) {{ played }} }}"#,
+        pilot.id
+    ))
+    .await;
+
+    let mut rx = bus.subscribe();
+    run(format!(
+        r#"mutation {{ markPlayed(target: {{ kind: WORK, id: "{}" }}) {{ played }} }}"#,
+        season.id
+    ))
+    .await;
+    assert!(played(pilot.id).await && played(second.id).await && played(season.id).await);
+    // Only the episode that wasn't watched yet is announced, and not the season.
+    match rx.recv().await.expect("event") {
+        DomainEvent::WorkPlayed { work, .. } => assert_eq!(work, second.id),
+        other => panic!("expected WorkPlayed, got {other:?}"),
+    }
+    let silent = tokio::time::timeout(Duration::from_millis(200), rx.recv()).await;
+    assert!(silent.is_err(), "one event per newly watched episode");
+
+    run(format!(
+        r#"mutation {{ markUnplayed(target: {{ kind: WORK, id: "{}" }}) {{ played }} }}"#,
+        series.id
+    ))
+    .await;
+    assert!(!played(pilot.id).await && !played(second.id).await);
+}

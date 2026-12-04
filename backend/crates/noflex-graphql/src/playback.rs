@@ -14,10 +14,10 @@ use std::{
 use async_graphql::{Context, Enum, ID, InputObject, Object};
 use noflex_core::{
     DomainEvent, DomainEventBus, EditionId, MediaFileId, PlayTarget, PlayTargetKind, SegmentKind,
-    UserId, WorkId,
+    UserId, WorkId, WorkKind,
 };
 use noflex_storage::{
-    Storage,
+    ListWorksQuery, Storage,
     domain::{ActivityKind, UserData},
 };
 use noflex_transcoder::ClientCapabilities;
@@ -166,6 +166,58 @@ async fn complete_play(
         bus.emit(DomainEvent::WorkPlayed { user, work, title });
     }
     Ok(())
+}
+
+/// The works under `work` that play: a season's episodes, or a series'
+/// across its seasons. Empty for a work that holds none. `access_user`
+/// hides what the caller can't see, as browsing does.
+async fn playable_descendants(
+    storage: &Arc<dyn Storage>,
+    access_user: Option<UserId>,
+    work: WorkId,
+) -> async_graphql::Result<Vec<WorkId>> {
+    let mut out = Vec::new();
+    let mut pending = vec![work];
+    while let Some(parent) = pending.pop() {
+        let mut cursor = None;
+        loop {
+            let page = storage
+                .list_works(&ListWorksQuery {
+                    access_user_id: access_user,
+                    parent: Some(parent),
+                    limit: 200,
+                    cursor,
+                    ..Default::default()
+                })
+                .await
+                .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+            for child in page.items {
+                match child.kind {
+                    WorkKind::Series | WorkKind::Season | WorkKind::Artist | WorkKind::Album => {
+                        pending.push(child.id);
+                    }
+                    _ => out.push(child.id),
+                }
+            }
+            if !page.has_next {
+                break;
+            }
+            cursor = page.end_cursor;
+        }
+    }
+    Ok(out)
+}
+
+async fn is_played(
+    storage: &Arc<dyn Storage>,
+    user: UserId,
+    target: PlayTarget,
+) -> async_graphql::Result<bool> {
+    storage
+        .user_data(user, target)
+        .await
+        .map(|data| data.played)
+        .map_err(|e| async_graphql::Error::new(e.to_string()))
 }
 
 /// Whether `position_ms` counts as having finished `target`. A work with
@@ -358,7 +410,9 @@ impl PlaybackMutation {
         record_progress(ctx, storage, progress, position_ms, state).await
     }
 
-    /// Flag a work or edition as fully played.
+    /// Flag a work or edition as fully played. A series or season flags
+    /// every episode in it too, each as if watched to the end; episodes
+    /// already watched keep when they were.
     async fn mark_played(
         &self,
         ctx: &Context<'_>,
@@ -370,14 +424,37 @@ impl PlaybackMutation {
             .map_err(|_| async_graphql::Error::new("storage not configured"))?;
         let target = target.to_play_target()?;
         authorize_target(ctx, storage, target).await?;
-        complete_play(ctx, storage, user, target).await?;
+        let episodes = match target {
+            PlayTarget::Work(work) => {
+                let access = crate::access::request_user(ctx)?.access_user_id();
+                playable_descendants(storage, access, work).await?
+            }
+            PlayTarget::Edition(_) => Vec::new(),
+        };
+        if episodes.is_empty() {
+            complete_play(ctx, storage, user, target).await?;
+        } else {
+            // Each episode finishes as if watched, so scrobblers hear about
+            // episodes rather than a season; ones already watched keep their date.
+            for episode in episodes {
+                let episode = PlayTarget::Work(episode);
+                if !is_played(storage, user, episode).await? {
+                    complete_play(ctx, storage, user, episode).await?;
+                }
+            }
+            storage
+                .mark_played(user, target, true)
+                .await
+                .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        }
         storage
             .user_data(user, target)
             .await
             .map_err(|e| async_graphql::Error::new(e.to_string()))
     }
 
-    /// Clear the played flag on a work or edition.
+    /// Clear the played flag on a work or edition, and on every episode of
+    /// a series or season. Resume positions stay.
     async fn mark_unplayed(
         &self,
         ctx: &Context<'_>,
@@ -389,6 +466,20 @@ impl PlaybackMutation {
             .map_err(|_| async_graphql::Error::new("storage not configured"))?;
         let target = target.to_play_target()?;
         authorize_target(ctx, storage, target).await?;
+        if let PlayTarget::Work(work) = target {
+            let access = crate::access::request_user(ctx)?.access_user_id();
+            // Only what's watched: unmarking touches `last_played`, which
+            // would bring untouched episodes into recent activity.
+            for episode in playable_descendants(storage, access, work).await? {
+                let episode = PlayTarget::Work(episode);
+                if is_played(storage, user, episode).await? {
+                    storage
+                        .mark_played(user, episode, false)
+                        .await
+                        .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+                }
+            }
+        }
         storage
             .mark_played(user, target, false)
             .await

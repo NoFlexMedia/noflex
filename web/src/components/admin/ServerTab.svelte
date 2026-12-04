@@ -3,6 +3,7 @@
   import Check from "phosphor-svelte/lib/Check";
   import Copy from "phosphor-svelte/lib/Copy";
   import Devices from "phosphor-svelte/lib/Devices";
+  import FolderOpen from "phosphor-svelte/lib/FolderOpen";
   import Gear from "phosphor-svelte/lib/Gear";
   import HardDrives from "phosphor-svelte/lib/HardDrives";
   import Lock from "phosphor-svelte/lib/Lock";
@@ -15,6 +16,7 @@
   import { ago } from "$components/account/relative.js";
   import { size, stamp, uptime } from "./status/fmt.js";
   import { liveStatus, useLiveStatus } from "./status/live.svelte.js";
+  import StorageFolders from "./StorageFolders.svelte";
 
   $effect(() => useLiveStatus());
 
@@ -56,6 +58,14 @@
         <div class="grow"><h2>Downloads</h2><p>Whether people signed in here, or linked from another server, can keep copies on their devices. Streaming isn’t affected, and copies already on a device stay there.</p></div>
         <label class="toggle"><input type="checkbox" class="switch" aria-label="Allow downloads" checked={app.server?.downloadsAllowed ?? true} onchange={changeDownloads} /><span><strong>Allow downloads</strong></span></label>
       </header>
+    </section>
+
+    <section class="panel dense">
+      <header class="panel-head">
+        <span class="panel-icon"><FolderOpen size={18} /></span>
+        <div class="grow"><h2>Storage</h2><p>Where NoFlex keeps its data and caches. A folder set by the server’s environment or a read-only config file, as on NixOS, is changed where the server is deployed.</p></div>
+      </header>
+      <StorageFolders />
     </section>
 
     <div class="diag-cols">

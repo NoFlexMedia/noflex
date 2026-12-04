@@ -92,6 +92,8 @@
     {@render children()}
   {:else if app.phase === "auth" || app.phase === "setup"}
     <AuthScreen />
+  {:else if app.viewer && page.url.pathname === "/welcome"}
+    {@render children()}
   {:else if app.viewer}
     <div class="ambient" style:--ambient={ambient.color ?? undefined} aria-hidden="true"></div>
     <a class="skip" href="#main">Skip to content</a>

@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+fragment StorageSettingsFields on StorageSettings {
+  configFile
+  configWritable
+  restartRequired
+  lastError
+  locations { key path pending defaultPath source editable lockedReason }
+}
+
+query StorageSettings @cache(policy: NetworkOnly) {
+  storageSettings { ...StorageSettingsFields }
+}
+
+mutation SetStorageFolder($key: StorageFolderKey!, $path: String) {
+  setStorageFolder(key: $key, path: $path) { ...StorageSettingsFields }
+}
+
+mutation RestartServer {
+  restartServer
+}

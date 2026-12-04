@@ -705,6 +705,10 @@ pub trait Storage: Send + Sync + 'static {
     /// an administrator says otherwise.
     async fn downloads_allowed(&self) -> StorageResult<bool>;
     async fn set_downloads_allowed(&self, allowed: bool) -> StorageResult<()>;
+    /// Where clients on the server's own network reach it, as an administrator
+    /// listed them; `None` until they do, leaving it to the configuration.
+    async fn local_urls(&self) -> StorageResult<Option<Vec<String>>>;
+    async fn set_local_urls(&self, urls: Option<Vec<String>>) -> StorageResult<()>;
 
     /// The categories with at least one top-level work, in
     /// [`ContentCategory::ALL`][crate::domain::ContentCategory::ALL] order.

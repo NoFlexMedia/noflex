@@ -7,12 +7,14 @@
   import Gear from "phosphor-svelte/lib/Gear";
   import HardDrives from "phosphor-svelte/lib/HardDrives";
   import Lock from "phosphor-svelte/lib/Lock";
+  import ShareNetwork from "phosphor-svelte/lib/ShareNetwork";
   import Stack from "phosphor-svelte/lib/Stack";
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
   import DownloadSimple from "phosphor-svelte/lib/DownloadSimple";
   import { graphql } from "$houdini";
   import { app } from "$lib/session.svelte.js";
   import { attempt } from "$lib/ui.svelte.js";
+  import { fetchQuery, refetch } from "$lib/graphql.js";
   import { ago } from "$components/account/relative.js";
   import { size, stamp, uptime } from "./status/fmt.js";
   import { liveStatus, useLiveStatus } from "./status/live.svelte.js";
@@ -29,6 +31,26 @@
     // A failure leaves the switch showing what the server still says.
     if (result) app.server = { ...app.server, downloadsAllowed: allowed };
     else event.target.checked = !allowed;
+  }
+
+  const localUrls = graphql(`
+    query AdminLocalUrls { localUrlSettings { urls overridden defaultUrls } }
+  `);
+  const saveLocal = graphql(`
+    mutation SetLocalUrls($urls: [String!]) { setLocalUrls(urls: $urls) { urls overridden defaultUrls } }
+  `);
+  $effect(() => { fetchQuery(localUrls); });
+  let local = $derived($localUrls.data?.localUrlSettings);
+  // One URL a line; blank falls back to the server's configuration.
+  let localDraft = $state("");
+  let savingLocal = $state(false);
+  $effect(() => { if (local) localDraft = local.overridden ? local.urls.join("\n") : ""; });
+  async function saveLocalUrls(event, urls) {
+    event.preventDefault();
+    savingLocal = true;
+    urls ??= localDraft.split(/[\s,]+/).filter(Boolean);
+    if (await attempt(() => saveLocal.mutate({ urls: urls.length ? urls : null }), urls.length ? "Local URLs saved" : "Local URLs left to the configuration")) refetch(localUrls);
+    savingLocal = false;
   }
 
   let s = $derived(liveStatus.status);
@@ -60,6 +82,24 @@
         <label class="toggle"><input type="checkbox" class="switch" aria-label="Allow downloads" checked={app.server?.downloadsAllowed ?? true} onchange={changeDownloads} /><span><strong>Allow downloads</strong></span></label>
       </header>
     </section>
+
+    {#if local}
+      <section class="panel dense">
+        <header class="panel-head">
+          <span class="panel-icon"><ShareNetwork size={18} /></span>
+          <div class="grow"><h2>Local network</h2><p>Where apps on the server’s own network play from, rather than going out through the router to the public address and back. Each is tried in order, and used only if it answers as this server.</p></div>
+        </header>
+        <form class="local-form" onsubmit={saveLocalUrls}>
+          <label class="field">Local URLs<textarea class="mono" bind:value={localDraft} rows="3" placeholder={local.defaultUrls.join("\n") || "http://192.168.1.10:28793"} spellcheck="false" autocomplete="off"></textarea>
+            <small>One a line: a scheme, host and port alone. Left blank, {local.defaultUrls.length ? "apps use the configuration’s, shown faded" : "apps get none: the configuration lists none, and the server listens where they can’t reach it, as behind a reverse proxy"}. Saved here, they replace the configuration’s <code>local_urls</code> at once.</small>
+          </label>
+          <div class="local-actions">
+            <button class="btn sm primary" disabled={savingLocal}>{#if savingLocal}<span class="spinner sm"></span>{/if}Save</button>
+            {#if local.overridden}<button type="button" class="btn sm ghost" disabled={savingLocal} onclick={(event) => saveLocalUrls(event, [])}>Use the configuration’s</button>{/if}
+          </div>
+        </form>
+      </section>
+    {/if}
 
     <section class="panel dense">
       <header class="panel-head">
@@ -146,6 +186,8 @@
   .tall { height: 220px; }
   .grow { flex: 1; min-width: 0; }
   .error { display: flex; align-items: center; gap: 8px; color: var(--danger); font-size: 0.86rem; margin-bottom: 12px; }
+  .local-form { display: grid; gap: 12px; }
+  .local-actions { display: flex; gap: 8px; }
   .config .key { color: var(--text); white-space: nowrap; width: 1%; padding-right: 24px; }
   .config td { padding-block: 6px; }
   @media (max-width: 560px) {

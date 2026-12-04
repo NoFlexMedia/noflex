@@ -20,6 +20,7 @@ import '../account/account_widgets.dart';
 import 'admin_controller.dart';
 import 'admin_format.dart';
 import 'admin_widgets.dart';
+import 'local_urls.dart';
 import 'storage_folders.dart';
 
 class ServerSection extends StatefulWidget {
@@ -100,6 +101,7 @@ class _ServerSectionState extends State<ServerSection> {
                 onChanged: (value) => unawaited(_setDownloads(value)),
               ),
             ),
+          const LocalUrlsPanel(),
           const AccountPanel(
             icon: PhosphorIconsRegular.folders,
             title: 'Storage',

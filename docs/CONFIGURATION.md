@@ -77,6 +77,18 @@ loopback behind a reverse proxy has none until they're set: point them at the
 proxy, or at a port the server listens on and the router doesn't forward. In a
 container, set them to the host's address. Only signed-in clients are told.
 
+```toml
+local_urls = ["http://192.168.1.10:28793", "https://nas.lan"]
+```
+
+```sh
+NOFLEX_LOCAL_URLS="http://192.168.1.10:28793,https://nas.lan"
+```
+
+On NixOS, set `services.noflex.localUrls`. An administrator can also list them
+under Administration → Server → Local network, which takes effect at once and
+overrides this key until the list is cleared.
+
 ### `external_auth.auto_provision`
 - **Type:** boolean
 - **Default:** `false`

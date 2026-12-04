@@ -48,6 +48,7 @@ mod external_auth;
 mod filesystem;
 mod live;
 mod live_tv;
+mod local_urls;
 mod paging;
 mod playback;
 mod playback_session;
@@ -74,6 +75,7 @@ pub use devices::SmartTranscodingDefaults;
 pub use erasure::Erasure;
 pub use external_auth::{ExternalAuthChallenge, ExternalAuthError, ExternalAuthService};
 pub use live_tv::{LiveTvService, LiveTvServiceError};
+pub use local_urls::{LocalUrlSettings, local_url_error};
 pub use playback_session::{
     ActiveStream, ActiveStreamRecord, PlaybackProgress, PlaybackRouteKind, PlaybackSession,
     PlaybackSessionService, PlaybackStart, PlaybackState, SmartDownloadFile, StreamQuality,
@@ -125,6 +127,7 @@ pub struct Query(
     subtitles::SubtitlesQuery,
     filesystem::FilesystemQuery,
     storage_locations::StorageLocationsQuery,
+    local_urls::LocalUrlsQuery,
 );
 
 #[derive(MergedObject, Default)]
@@ -154,6 +157,7 @@ pub struct Mutation(
     subtitles::SubtitlesMutation,
     segments::SegmentsMutation,
     storage_locations::StorageLocationsMutation,
+    local_urls::LocalUrlsMutation,
 );
 
 pub struct Subscription;
@@ -171,9 +175,10 @@ struct ServerInfo {
     /// no secret. Empty without a [`ServerIdentity`].
     id: async_graphql::ID,
     /// Base URLs clients on the server's own network can reach it at, for
-    /// media bytes to skip the way out through a router and back. A client
-    /// confirms `id` at one before using it. Empty unless signed in, as they
-    /// map the server's network.
+    /// media bytes to skip the way out through a router and back: an
+    /// administrator's list (`setLocalUrls`), else the configuration's. A
+    /// client confirms `id` at one before using it. Empty unless signed in, as
+    /// they map the server's network.
     local_urls: Vec<String>,
     name: String,
     version: String,
@@ -245,9 +250,10 @@ impl CoreQuery {
             .list_users()
             .await
             .map_err(|e| async_graphql::Error::new(e.to_string()))?;
-        let local_urls = match identity {
-            Some(identity) if access::request_user(ctx).is_ok() => identity.local.local_urls(),
-            _ => Vec::new(),
+        let local_urls = if access::request_user(ctx).is_ok() {
+            local_urls::effective(storage.as_ref(), ctx).await?
+        } else {
+            Vec::new()
         };
         Ok(ServerInfo {
             id: async_graphql::ID::from(identity.map(|i| i.id.clone()).unwrap_or_default()),
@@ -810,7 +816,8 @@ pub struct SchemaContext {
     pub connect_hub: Option<Arc<ConnectHub>>,
     /// Defaults to off.
     pub cast_sdk: Option<CastSdk>,
-    /// Absent → `serverInfo` gives an empty `id` and no `localUrls`.
+    /// Absent → `serverInfo` gives an empty `id`, and no `localUrls` but an
+    /// administrator's.
     pub server_identity: Option<ServerIdentity>,
     /// Admin diagnostics (host, transcoder, indexing, logs). Absent →
     /// the admin status queries error with "admin status not configured".

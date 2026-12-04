@@ -1235,6 +1235,15 @@ impl Storage for TursoStore {
             repo::server_settings::set_downloads_allowed(conn, allowed)
         })
     }
+    async fn local_urls(&self) -> StorageResult<Option<Vec<String>>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::server_settings::local_urls(&conn).await
+    }
+    async fn set_local_urls(&self, urls: Option<Vec<String>>) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::server_settings::set_local_urls(conn, urls.as_deref())
+        })
+    }
     async fn content_category_counts(
         &self,
         access_user_id: Option<UserId>,

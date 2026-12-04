@@ -81,6 +81,7 @@ where
     optimized_versions_queue_by_priority(store).await;
     smart_transcoding_settings_round_trip(store).await;
     downloads_allowed_round_trip(store).await;
+    local_urls_round_trip(store).await;
     invites_can_only_be_spent_while_valid(store).await;
     linked_servers_belong_to_their_user(store).await;
     applied_watch_state_keeps_its_original_time(store).await;
@@ -4127,6 +4128,23 @@ async fn downloads_allowed_round_trip<S: Storage + ?Sized>(store: &S) {
     assert!(!store.downloads_allowed().await.expect("refused"));
     store.set_downloads_allowed(true).await.expect("allow");
     assert!(store.downloads_allowed().await.expect("allowed"));
+}
+
+async fn local_urls_round_trip<S: Storage + ?Sized>(store: &S) {
+    assert_eq!(store.local_urls().await.expect("default"), None);
+    let urls = vec![
+        "http://192.168.1.5:28793".to_string(),
+        "https://nas.lan".to_string(),
+    ];
+    store.set_local_urls(Some(urls.clone())).await.expect("set");
+    assert_eq!(store.local_urls().await.expect("set"), Some(urls));
+    // Each setting keeps to its own column.
+    store.set_downloads_allowed(false).await.expect("refuse");
+    assert!(store.local_urls().await.expect("kept").is_some());
+    store.set_downloads_allowed(true).await.expect("allow");
+    store.set_local_urls(None).await.expect("clear");
+    assert_eq!(store.local_urls().await.expect("cleared"), None);
+    assert!(store.downloads_allowed().await.expect("kept"));
 }
 
 async fn smart_transcoding_settings_round_trip<S: Storage + ?Sized>(store: &S) {

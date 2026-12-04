@@ -48,6 +48,17 @@ in
       description = "Address and port the server binds to.";
     };
 
+    localUrls = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [ "http://192.168.1.10:28793" ];
+      description = ''
+        Base URLs clients on the server's own network reach it at, best first,
+        for media to skip the round trip through the router. Empty derives them
+        from `bind`; an administrator's list in the web UI overrides either.
+      '';
+    };
+
     dataDir = lib.mkOption {
       type = lib.types.path;
       default = "/var/lib/noflex";
@@ -183,6 +194,8 @@ in
         NOFLEX_TRANSCODER_HWACCEL = cfg.hwaccel;
         NOFLEX_CONFIG_FILE = toString cfg.configFile;
         NOFLEX_LOG_LEVEL = cfg.logLevel;
+      } // lib.optionalAttrs (cfg.localUrls != [ ]) {
+        NOFLEX_LOCAL_URLS = lib.concatStringsSep "," cfg.localUrls;
       } // lib.optionalAttrs (searchPath != [ ]) {
         NOFLEX_PLUGIN_SEARCH_PATH = lib.concatStringsSep ":" (map toString searchPath);
       } // lib.optionalAttrs (cfg.pluginAssetsDir != null) {

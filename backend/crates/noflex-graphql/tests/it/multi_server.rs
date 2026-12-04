@@ -654,3 +654,77 @@ async fn only_a_signed_in_client_learns_where_the_server_is_on_its_network() {
         json!(["http://192.168.1.5:28793"])
     );
 }
+
+#[tokio::test]
+async fn an_administrators_local_urls_replace_the_configured_ones_until_cleared() {
+    let store = Arc::new(TursoStore::open_temp().await.expect("temp store"));
+    store.migrate().await.expect("migrate");
+    let schema = build_schema(SchemaContext {
+        storage: Some(store.clone()),
+        server_identity: Some(noflex_graphql::ServerIdentity {
+            id: "0193f5b2-2f4e-7c3a-9d1e-5b6a7c8d9e0f".to_string(),
+            local: Arc::new(Lan),
+        }),
+        ..SchemaContext::default()
+    });
+    let admin = RequestUser {
+        user_id: UserId::new(),
+        is_admin: true,
+    };
+    let run = |query: &'static str, variables: serde_json::Value, who: RequestUser| {
+        let schema = schema.clone();
+        async move {
+            schema
+                .execute(
+                    Request::new(query)
+                        .variables(Variables::from_json(variables))
+                        .data(who),
+                )
+                .await
+        }
+    };
+    let set =
+        "mutation($urls: [String!]) { setLocalUrls(urls: $urls) { urls overridden defaultUrls } }";
+
+    let viewer = RequestUser {
+        user_id: UserId::new(),
+        is_admin: false,
+    };
+    let refused = run(set, json!({ "urls": ["http://nas.lan"] }), viewer).await;
+    assert!(!refused.errors.is_empty(), "a viewer can't set them");
+
+    let bad = run(set, json!({ "urls": ["http://nas.lan/noflex"] }), admin).await;
+    assert!(!bad.errors.is_empty(), "a path is refused");
+
+    let saved = run(
+        set,
+        json!({ "urls": [" https://nas.lan/ ", "", "http://10.0.0.2:28793", "https://nas.lan"] }),
+        admin,
+    )
+    .await;
+    assert!(saved.errors.is_empty(), "{:?}", saved.errors);
+    assert_eq!(
+        saved.data.into_json().expect("json")["setLocalUrls"],
+        json!({
+            "urls": ["https://nas.lan", "http://10.0.0.2:28793"],
+            "overridden": true,
+            "defaultUrls": ["http://192.168.1.5:28793"],
+        })
+    );
+    let info = run("{ serverInfo { localUrls } }", json!({}), viewer).await;
+    assert_eq!(
+        info.data.into_json().expect("json")["serverInfo"]["localUrls"],
+        json!(["https://nas.lan", "http://10.0.0.2:28793"])
+    );
+
+    let cleared = run(set, json!({ "urls": [] }), admin).await;
+    assert_eq!(
+        cleared.data.into_json().expect("json")["setLocalUrls"]["overridden"],
+        json!(false)
+    );
+    let info = run("{ serverInfo { localUrls } }", json!({}), viewer).await;
+    assert_eq!(
+        info.data.into_json().expect("json")["serverInfo"]["localUrls"],
+        json!(["http://192.168.1.5:28793"])
+    );
+}

@@ -473,21 +473,11 @@ impl Config {
     fn validate(&self) -> Result<(), ConfigError> {
         use noflex_core::{VideoCodec, VideoProfile};
         for configured in &self.local_urls {
-            let invalid = |reason: &str| ConfigError::Invalid {
-                field: "local_urls",
-                reason: format!("{configured:?}: {reason}"),
-            };
-            let url = url::Url::parse(configured).map_err(|e| invalid(&e.to_string()))?;
-            if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
-                return Err(invalid("expected an absolute HTTP(S) URL"));
-            }
-            if !url.username().is_empty()
-                || url.password().is_some()
-                || url.path() != "/"
-                || url.query().is_some()
-                || url.fragment().is_some()
-            {
-                return Err(invalid("expected a scheme, host and port alone"));
+            if let Some(reason) = noflex_graphql::local_url_error(configured) {
+                return Err(ConfigError::Invalid {
+                    field: "local_urls",
+                    reason: format!("{configured:?}: {reason}"),
+                });
             }
         }
         if let Some(source) = self

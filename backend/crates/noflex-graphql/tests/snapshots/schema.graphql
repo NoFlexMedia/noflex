@@ -1610,6 +1610,25 @@ type LoadAverage {
 }
 
 """
+What clients are given, and where it comes from.
+"""
+type LocalUrlSettings {
+	"""
+	What signed-in clients are given now, best first.
+	"""
+	urls: [String!]!
+	"""
+	Whether an administrator listed them, rather than the configuration.
+	"""
+	overridden: Boolean!
+	"""
+	What clearing the list falls back to: the configuration's `local_urls`,
+	else what the server makes of the address it listens on.
+	"""
+	defaultUrls: [String!]!
+}
+
+"""
 One captured tracing event.
 """
 type LogEntry {
@@ -2425,6 +2444,13 @@ type Mutation {
 	folder moves: ask `serverInfo` until it answers. Administrator only.
 	"""
 	restartServer: Boolean!
+	"""
+	List where clients on the server's own network reach it, best first,
+	each a scheme, host and port alone; a trailing slash is dropped. Null
+	or an empty list leaves it to the server's configuration. Clients pick
+	it up on their next connection check. Administrator only.
+	"""
+	setLocalUrls(urls: [String!]): LocalUrlSettings!
 }
 
 type NetworkInterface {
@@ -3767,6 +3793,11 @@ type Query {
 	Where the server keeps its data and caches. Administrator only.
 	"""
 	storageSettings: StorageSettings!
+	"""
+	Where clients on the server's own network are sent for media.
+	Administrator only.
+	"""
+	localUrlSettings: LocalUrlSettings!
 }
 
 """
@@ -4186,9 +4217,10 @@ type ServerInfo {
 	id: ID!
 	"""
 	Base URLs clients on the server's own network can reach it at, for
-	media bytes to skip the way out through a router and back. A client
-	confirms `id` at one before using it. Empty unless signed in, as they
-	map the server's network.
+	media bytes to skip the way out through a router and back: an
+	administrator's list (`setLocalUrls`), else the configuration's. A
+	client confirms `id` at one before using it. Empty unless signed in, as
+	they map the server's network.
 	"""
 	localUrls: [String!]!
 	name: String!

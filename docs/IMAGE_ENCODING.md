@@ -8,7 +8,7 @@ Measured 2026-12-04 on an AMD Threadripper PRO 5955WX (16 cores, AVX2), one enco
 
 ## What ships
 
-- **Every JPEG the server writes is jpegli's encoder**, through zenjpeg (`noflex_core::jpeg`), progressive 4:4:4. That covers resized artwork (`?w=`/`?h=` renders of a JPEG, quality 80), generated movie art and profile pictures (quality 85), episode thumbnails (85) and trickplay sheets (90). At quality 80 it scores SSIMULACRA2 78–80, against 78 for the `image` crate at its default 75, in 82–90% of the bytes.
+- **Every JPEG the server writes is jpegli's encoder**, through zenjpeg (`noflex_core::jpeg`), progressive 4:4:4. That covers resized artwork (`?w=`/`?h=` renders of a JPEG, quality 80), generated movie art and profile pictures (quality 85), episode thumbnails and trickplay sheets (85). At quality 80 it scores SSIMULACRA2 78–80, against 78 for the `image` crate at its default 75, in 82–90% of the bytes.
 - **ffmpeg hands frames over as RGB**, not as JPEG: a PPM on stdout, converted from the matrix the frame is tagged with, chroma interpolated at full resolution (`TO_RGB` in `noflex-server/src/subprocess.rs`). See [Frames from video](#frames-from-video).
 - **zenjpeg, not C++ jpegli:** it scored within a point of C++ jpegli on every set, at the same speed. It's pure Rust, so it builds under `cargo zigbuild` (the Linux bundles), MSVC and macOS as it is. The `jpegli` crate's C++ build broke the zig link, and needs CMake everywhere. It's AGPL-3.0-only, like the server.
 - **No AVIF artwork:** TVs can't count on decoding it.
@@ -119,9 +119,9 @@ Episode thumbnails (640 px, one frame) and trickplay sheets (10×10 tiles of 160
 | | ffmpeg `-q:v 3` | zenjpeg, same score | zenjpeg as shipped |
 | --- | --- | --- | --- |
 | thumbnails | 83.1, 23 KiB | q83, 87% of the bytes | q85: 84.1, 21 KiB |
-| trickplay sheets | 83.9, 350 KiB | q89, 95% of the bytes | q90: 84.8, 349 KiB |
+| trickplay sheets | 83.9, 350 KiB | q89, 95% of the bytes | q85: 80.9, 281 KiB |
 
-A sheet is all tile edges, where jpegli's encoder saves little. q85 would cut sheets to 80% for 3 points (80.9, 281 KiB). zenjpeg takes 4 ms for a thumbnail and 30 ms for a sheet, against seconds of decoding.
+A sheet is all tile edges, where jpegli's encoder saves little at equal quality, so sheets take 3 points less for 80% of the bytes: tiles are 160 px glimpses while scrubbing. zenjpeg takes 4 ms for a thumbnail and 30 ms for a sheet, against seconds of decoding.
 
 Two more things changed the path itself, both measured on stills re-encoded as BT.709-tagged 10-bit:
 

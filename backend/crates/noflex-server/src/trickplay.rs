@@ -30,10 +30,11 @@ const INTERVAL_MS: u64 = 10_000;
 const THUMB_WIDTH: u32 = 160;
 const TILE_COLUMNS: u32 = 10;
 const TILE_ROWS: u32 = 10;
-/// zenjpeg's quality: SSIMULACRA2 about 85 on sheets of episode stills, what
-/// ffmpeg's `-q:v 3` reached before, in the same bytes. A grid of small tiles
-/// is all edges, where jpegli's encoder saves little.
-const JPEG_QUALITY: u8 = 90;
+/// zenjpeg's quality: SSIMULACRA2 about 81 on sheets of episode stills, 3
+/// points under ffmpeg's `-q:v 3` before, in 80% of its bytes. Tiles are
+/// 160 px glimpses while scrubbing; matching the old score (q90) saved
+/// nothing, as a grid of small tiles is all edges.
+const JPEG_QUALITY: u8 = 85;
 const SWEEP_PAGE: u32 = 32;
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 /// One sheet reads at most `TILE_COLUMNS * TILE_ROWS * INTERVAL_MS` (~17 min)

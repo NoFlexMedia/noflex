@@ -69,7 +69,8 @@ pub struct PlaybackSession {
 /// One step of the transcode ladder a session offers.
 #[derive(SimpleObject, Debug, Clone, PartialEq, Eq)]
 pub struct StreamQuality {
-    /// `4K`, `1440p`, `1080p`, `720p`, `480p` or `360p`: the 16:9 frame it fits.
+    /// `8K`, `4K`, `1440p`, `1080p`, `720p`, `576p`, `480p` or `360p`: the
+    /// 16:9 frame it fits, so 3840×1600 scope is `4K`.
     pub label: String,
     pub width: u32,
     pub height: u32,

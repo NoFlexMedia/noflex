@@ -115,15 +115,29 @@ String audioFormatName(String codec, int? channels) {
   ].where((part) => part.isNotEmpty).join(' ');
 }
 
-String resolutionTier(int height) => height >= 2000
-    ? '4K'
-    : height >= 1400
-    ? '1440p'
-    : height >= 1000
-    ? '1080p'
-    : height >= 700
-    ? '720p'
-    : '${height}p';
+const _frames = [
+  ('360p', 640, 360),
+  ('480p', 854, 480),
+  ('576p', 1024, 576),
+  ('720p', 1280, 720),
+  ('1080p', 1920, 1080),
+  ('1440p', 2560, 1440),
+  ('4K', 3840, 2160),
+  ('8K', 7680, 4320),
+];
+
+/// The 16:9 frame a picture fits, as the server names its steps and as a
+/// picture cropped from that frame is called: 3840×1600 scope is 4K, 1280×544
+/// is 720p, not 1440p and 544p by height.
+String? frameLabel(int? width, int? height) {
+  if (width == null || height == null || width == 0 || height == 0) {
+    return null;
+  }
+  for (final (label, w, h) in _frames) {
+    if (width * 20 <= w * 21 && height * 20 <= h * 21) return label;
+  }
+  return '8K';
+}
 
 /// A level in the server's (ffprobe's) units: H.264 ×10, HEVC ×30, AV1 `seq_level_idx`.
 String? levelName(String? codec, num? level) {

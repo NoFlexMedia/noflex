@@ -2036,7 +2036,7 @@ struct LadderStep {
     label: &'static str,
 }
 
-/// The 16:9 frames steps are named after and fitted to, largest first.
+/// The 16:9 frames steps are fitted to, largest first.
 const FRAMES: [(&str, u32, u32); 6] = [
     ("4K", 3840, 2160),
     ("1440p", 2560, 1440),
@@ -2065,14 +2065,28 @@ impl LadderStep {
     }
 }
 
-/// The smallest frame `width`×`height` fits, a little over allowed so a
-/// 1920×1088 encode is still 1080p.
+/// The 16:9 frames pictures are named after, smallest first: [`FRAMES`]
+/// and the PAL and 8K sizes a source can come in.
+const FRAME_NAMES: [(&str, u32, u32); 8] = [
+    ("360p", 640, 360),
+    ("480p", 854, 480),
+    ("576p", 1024, 576),
+    ("720p", 1280, 720),
+    ("1080p", 1920, 1080),
+    ("1440p", 2560, 1440),
+    ("4K", 3840, 2160),
+    ("8K", 7680, 4320),
+];
+
+/// The smallest frame `width`×`height` fits, as a picture cropped from it
+/// is called: 3840×1600 scope is 4K and 1920×800 is 1080p, not 1440p and
+/// 720p by height. A little over is allowed so a 1920×1088 encode is still
+/// 1080p. Mirrored by the clients' `frameLabel`.
 fn frame_label(width: u32, height: u32) -> &'static str {
-    FRAMES
+    FRAME_NAMES
         .iter()
-        .rev()
         .find(|(_, w, h)| width * 20 <= w * 21 && height * 20 <= h * 21)
-        .map_or("4K", |(label, ..)| label)
+        .map_or("8K", |(label, ..)| label)
 }
 
 /// What `codec` at `width`×`height` steps down through on `ladder`: the
@@ -2353,6 +2367,23 @@ fn playlist_response(body: String) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pictures_are_named_after_the_frame_they_were_cropped_from() {
+        for (width, height, label) in [
+            (3840, 1600, "4K"),
+            (3840, 2076, "4K"),
+            (1920, 800, "1080p"),
+            (1920, 1088, "1080p"),
+            (1440, 1080, "1080p"),
+            (1280, 536, "720p"),
+            (720, 576, "576p"),
+            (720, 480, "480p"),
+            (7680, 3200, "8K"),
+        ] {
+            assert_eq!(frame_label(width, height), label, "{width}x{height}");
+        }
+    }
 
     #[test]
     fn token_reaches_init_segment_and_segments() {

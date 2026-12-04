@@ -66,11 +66,12 @@ const length = () => (loaded && loaded.durationMs ? loaded.durationMs / 1000 : p
 const CODEC = { H264: "H.264", H265: "HEVC", AV1: "AV1", VP9: "VP9", AAC: "AAC", AC3: "AC-3", EAC3: "E-AC-3", OPUS: "Opus", FLAC: "FLAC", TRUEHD: "TrueHD", DTS: "DTS" };
 const RANGE = { HDR10: "HDR10", HDR10_PLUS: "HDR10+", HLG: "HLG", DOVI: "Dolby Vision", DOVI_WITH_HDR10: "Dolby Vision", DOVI_WITH_SDR: "Dolby Vision", DOVI_WITH_HLG: "Dolby Vision" };
 
+/** The 16:9 frame a picture fits, as lib/ts/quality.ts frameLabel names it: 3840×1600 scope is 4K. */
 function frame(width, height) {
   if (!width || !height) return null;
-  const frames = [["360p", 640, 360], ["480p", 854, 480], ["720p", 1280, 720], ["1080p", 1920, 1080], ["1440p", 2560, 1440], ["4K", 3840, 2160]];
+  const frames = [["360p", 640, 360], ["480p", 854, 480], ["576p", 1024, 576], ["720p", 1280, 720], ["1080p", 1920, 1080], ["1440p", 2560, 1440], ["4K", 3840, 2160], ["8K", 7680, 4320]];
   const found = frames.find(([, w, h]) => width * 20 <= w * 21 && height * 20 <= h * 21);
-  return found ? found[0] : "4K";
+  return found ? found[0] : "8K";
 }
 
 /** The chips under the title: how it's reaching the screen, and what it looks like. */

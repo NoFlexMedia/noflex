@@ -4,6 +4,8 @@
 // Auto leaves the original for the transcode ladder and comes back. A port of
 // lib/ts/quality.ts, which is canonical: a threshold changes in both.
 
+export '../../utils/format.dart' show frameLabel;
+
 /// One step of a session's `qualities`.
 class StreamQuality {
   const StreamQuality({
@@ -68,26 +70,6 @@ SessionQuality sessionQuality(
         : null,
   ),
 };
-
-const _frames = [
-  ('360p', 640, 360),
-  ('480p', 854, 480),
-  ('720p', 1280, 720),
-  ('1080p', 1920, 1080),
-  ('1440p', 2560, 1440),
-  ('4K', 3840, 2160),
-];
-
-/// The 16:9 frame a picture fits, as the server names its steps: 1280×544 is 720p.
-String? frameLabel(int? width, int? height) {
-  if (width == null || height == null || width == 0 || height == 0) {
-    return null;
-  }
-  for (final (label, w, h) in _frames) {
-    if (width * 20 <= w * 21 && height * 20 <= h * 21) return label;
-  }
-  return '4K';
-}
 
 String megabits(int? bps) {
   if (bps == null || bps == 0) return '';

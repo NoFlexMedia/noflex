@@ -2,6 +2,8 @@
 //
 // Display formatting, ported from web/src/lib/format.ts. What the TV doesn't draw stays there.
 
+import { frameLabel } from "$quality";
+
 export function titleCase(value = ""): string {
   return value.toLowerCase().split("_").join(" ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
@@ -48,8 +50,7 @@ export function audioFormat(track: any): string {
 /** What a file's picture and chosen sound are, in a few badges: resolution, codec, HDR, audio. */
 export function techBadges(probe: any, audio: any): string[] {
   const video = probe?.video;
-  const height = video?.height;
-  const tier = !height ? "" : height >= 2000 ? "4K" : height >= 1400 ? "1440p" : height >= 1000 ? "1080p" : height >= 700 ? "720p" : `${height}p`;
+  const tier = frameLabel(video?.width, video?.height) ?? "";
   return [tier, video ? codecName(probedCodec(video)) : "", video ? dynamicRange(video) : "", audio ? audioFormat(audio) : ""].filter(Boolean);
 }
 
@@ -82,9 +83,8 @@ export function profileName(profile?: string | null): string {
 /** A media file's version as viewers name it: "4K · HEVC · HDR10". Null when the probe has no video. */
 export function versionLabel(probe: any): string | null {
   const video = probe?.video;
-  const height = video?.height;
-  if (!height) return null;
-  const tier = height >= 2000 ? "4K" : height >= 1400 ? "1440p" : height >= 1000 ? "1080p" : height >= 700 ? "720p" : `${height}p`;
+  const tier = frameLabel(video?.width, video?.height);
+  if (!tier) return null;
   const codec = codecName(probedCodec(video));
   return [tier, codec, dynamicRange(video)].filter(Boolean).join(" · ");
 }

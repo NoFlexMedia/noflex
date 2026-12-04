@@ -26,11 +26,15 @@ export function sessionQuality(choice: QualityChoice, original: { bitrateBps?: n
 export const sameChoice = (a: QualityChoice, b: QualityChoice) =>
   a.kind === b.kind && (a.kind !== "pinned" || a.bitrateBps === (b as { bitrateBps: number }).bitrateBps);
 
-/** The 16:9 frame a picture fits, as the server names its steps: 1280×544 is 720p. */
+/**
+ * The 16:9 frame a picture fits, as the server names its steps and as a picture
+ * cropped from that frame is called: 3840×1600 scope is 4K, 1280×544 is 720p,
+ * not 1440p and 544p by height.
+ */
 export function frameLabel(width: number | null | undefined, height: number | null | undefined): string | null {
   if (!width || !height) return null;
-  const frames: [string, number, number][] = [["360p", 640, 360], ["480p", 854, 480], ["720p", 1280, 720], ["1080p", 1920, 1080], ["1440p", 2560, 1440], ["4K", 3840, 2160]];
-  return frames.find(([, w, h]) => width * 20 <= w * 21 && height * 20 <= h * 21)?.[0] ?? "4K";
+  const frames: [string, number, number][] = [["360p", 640, 360], ["480p", 854, 480], ["576p", 1024, 576], ["720p", 1280, 720], ["1080p", 1920, 1080], ["1440p", 2560, 1440], ["4K", 3840, 2160], ["8K", 7680, 4320]];
+  return frames.find(([, w, h]) => width * 20 <= w * 21 && height * 20 <= h * 21)?.[0] ?? "8K";
 }
 
 export function megabits(bps: number | null | undefined): string {

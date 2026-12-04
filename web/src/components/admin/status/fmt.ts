@@ -4,6 +4,7 @@
 // is a real reading here ("0 B", "0%"), and only null means unknown.
 
 import { codecName } from "$lib/format.js";
+import { frameLabel } from "$quality";
 
 const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];
 
@@ -85,6 +86,5 @@ export function channels(count?: number | null): string {
 
 export function resolution(width?: number | null, height?: number | null): string {
   if (!width || !height) return "—";
-  const label = height >= 2000 ? "4K" : height >= 1400 ? "1440p" : height >= 1000 ? "1080p" : height >= 700 ? "720p" : height >= 560 ? "576p" : height >= 460 ? "480p" : `${height}p`;
-  return `${label} · ${width}×${height}`;
+  return `${frameLabel(width, height)} · ${width}×${height}`;
 }

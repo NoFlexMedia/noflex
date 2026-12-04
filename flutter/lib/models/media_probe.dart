@@ -131,9 +131,10 @@ class MediaProbe {
   /// "4K · HEVC · HDR10"; null without video.
   String? get versionLabel {
     final v = video;
-    if (v == null || v.height == 0) return null;
+    final tier = frameLabel(v?.width, v?.height);
+    if (v == null || tier == null) return null;
     return [
-      resolutionTier(v.height),
+      tier,
       codecName(v.codec),
       v.dynamicRange,
     ].where((part) => part.isNotEmpty).join(' · ');
@@ -142,7 +143,7 @@ class MediaProbe {
   List<String> techBadges(AudioProbe? chosenAudio) {
     final v = video;
     return [
-      if (v != null && v.height > 0) resolutionTier(v.height),
+      ?frameLabel(v?.width, v?.height),
       if (v != null) codecName(v.codec),
       if (v != null) v.dynamicRange,
       if (chosenAudio != null) chosenAudio.format,

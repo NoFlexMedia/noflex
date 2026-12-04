@@ -69,7 +69,7 @@ describe("sessionQuality", () => {
 });
 
 describe("frameLabel", () => {
-  it.each([[1280, 544, "720p"], [1920, 1080, "1080p"], [1920, 1088, "1080p"], [3840, 1600, "4K"], [1440, 1080, "1080p"], [720, 576, "720p"]])("names %ix%i %s", (width, height, label) => {
+  it.each([[1280, 544, "720p"], [1920, 1080, "1080p"], [1920, 1088, "1080p"], [3840, 1600, "4K"], [1440, 1080, "1080p"], [1920, 800, "1080p"], [720, 576, "576p"], [720, 480, "480p"], [7680, 3200, "8K"]])("names %ix%i %s", (width, height, label) => {
     expect(frameLabel(width, height)).toBe(label);
   });
 });

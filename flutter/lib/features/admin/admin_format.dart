@@ -113,21 +113,8 @@ String channelsLabel(int? count) => switch (count) {
 };
 
 String resolutionLabel(int? width, int? height) {
-  if (width == null || height == null || width == 0 || height == 0) return '—';
-  final tier = height >= 2000
-      ? '4K'
-      : height >= 1400
-      ? '1440p'
-      : height >= 1000
-      ? '1080p'
-      : height >= 700
-      ? '720p'
-      : height >= 560
-      ? '576p'
-      : height >= 460
-      ? '480p'
-      : '${height}p';
-  return '$tier · $width×$height';
+  final tier = frameLabel(width, height);
+  return tier == null ? '—' : '$tier · $width×$height';
 }
 
 const _pixelTiers = [

@@ -219,7 +219,7 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=sha
       - id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: dist/image
           file: packaging/container/Containerfile

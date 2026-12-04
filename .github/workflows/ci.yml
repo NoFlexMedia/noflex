@@ -4,6 +4,10 @@
 # backend/, so cargo commands run there; the flake
 # stays at the repo root and `nix develop` resolves
 # it from the invocation directory.
+#
+# Every job reads from the noflex Cachix cache, and on main pushes whatever it
+# built or fetched that cache.nixos.org doesn't have: the Rust toolchain, the
+# dev shells, and the package `nix flake check` builds.
 
 name: ci
 
@@ -21,6 +25,11 @@ jobs:
       - uses: cachix/install-nix-action@v24
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: cachix/cachix-action@v18
+        with:
+          name: noflex
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          skipPush: ${{ github.ref != 'refs/heads/main' }}
       # The dev shell points sccache at `.cache/sccache` under the project
       # root; persist it across runs.
       - name: Restore sccache cache
@@ -46,6 +55,11 @@ jobs:
       - uses: cachix/install-nix-action@v24
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: cachix/cachix-action@v18
+        with:
+          name: noflex
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          skipPush: ${{ github.ref != 'refs/heads/main' }}
       - run: nix develop .#no-flutter --command sh -c 'cd solidtv && npm ci && npm run check && for target in browser tizen webos android firebolt; do npx vite build --mode "$target" || exit 1; done'
 
   site:
@@ -55,6 +69,11 @@ jobs:
       - uses: cachix/install-nix-action@v24
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: cachix/cachix-action@v18
+        with:
+          name: noflex
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          skipPush: ${{ github.ref != 'refs/heads/main' }}
       - run: nix develop .#no-flutter --command sh -c 'cd site && npm ci && npm run check && npm run build'
 
   flutter:
@@ -64,4 +83,9 @@ jobs:
       - uses: cachix/install-nix-action@v24
         with:
           github_access_token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: cachix/cachix-action@v18
+        with:
+          name: noflex
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          skipPush: ${{ github.ref != 'refs/heads/main' }}
       - run: nix develop .#flutter-check --command sh -c 'cd flutter && flutter pub get && dart run build_runner build && flutter analyze --no-pub && flutter test --no-pub'

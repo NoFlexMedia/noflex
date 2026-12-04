@@ -274,6 +274,7 @@ fn probe() -> ProbeReport {
         container: Some("mp4".into()),
         video: Some(VideoStreamProbe {
             codec: VideoCodec::H264,
+            codec_name: String::new(),
             profile: Some(noflex_core::VideoProfile::H264High),
             level: Some(4.0),
             width: 1920,

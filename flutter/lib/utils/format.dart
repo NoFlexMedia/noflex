@@ -67,9 +67,22 @@ const _codecNames = {
   'av1': 'AV1',
   'vp9': 'VP9',
   'vp8': 'VP8',
+  'mpeg1': 'MPEG-1',
+  'mpeg1video': 'MPEG-1',
   'mpeg2': 'MPEG-2',
   'mpeg2video': 'MPEG-2',
+  'mpeg4': 'MPEG-4',
+  'msmpeg4': 'MS MPEG-4',
+  'wmv': 'WMV',
   'vc1': 'VC-1',
+  'h263': 'H.263',
+  'vvc': 'VVC',
+  'prores': 'ProRes',
+  'dnxhd': 'DNxHD',
+  'mjpeg': 'Motion JPEG',
+  'real_video': 'RealVideo',
+  'theora': 'Theora',
+  'other': 'Other',
 };
 
 /// A codec enum or ffprobe name as viewers know it: `H265` → "HEVC".

@@ -361,6 +361,7 @@ mod tests {
             container: Some("matroska".into()),
             video: Some(VideoStreamProbe {
                 codec,
+                codec_name: String::new(),
                 profile: Some(profile),
                 level: Some(level),
                 width: 3840,

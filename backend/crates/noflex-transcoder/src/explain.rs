@@ -253,6 +253,7 @@ mod tests {
             container: Some("matroska".into()),
             video: Some(VideoStreamProbe {
                 codec: VideoCodec::H265,
+                codec_name: String::new(),
                 profile: Some(VideoProfile::HevcMain10),
                 level: Some(153.0),
                 width: 3840,

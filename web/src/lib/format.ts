@@ -53,7 +53,16 @@ export function parseTimecode(value: string): number | null {
   return Math.round(seconds * 1000);
 }
 
-const CODEC_NAMES: Record<string, string> = { h264: "H.264", h265: "HEVC", hevc: "HEVC", av1: "AV1", vp9: "VP9", mpeg2video: "MPEG-2", vc1: "VC-1" };
+const CODEC_NAMES: Record<string, string> = {
+  h264: "H.264", h265: "HEVC", hevc: "HEVC", av1: "AV1", vp9: "VP9", vp8: "VP8", mpeg1: "MPEG-1", mpeg1video: "MPEG-1", mpeg2: "MPEG-2", mpeg2video: "MPEG-2",
+  mpeg4: "MPEG-4", msmpeg4: "MS MPEG-4", wmv: "WMV", vc1: "VC-1", h263: "H.263", vvc: "VVC", prores: "ProRes", dnxhd: "DNxHD", mjpeg: "Motion JPEG",
+  real_video: "RealVideo", theora: "Theora", other: "Other",
+};
+
+/** A probed video stream's codec: ffprobe's own name when the server's set doesn't name it. */
+export function probedCodec(video: any): string {
+  return video?.codec === "other" && video?.codec_name ? video.codec_name : String(video?.codec ?? "");
+}
 
 /** What HDR a probed video stream carries, as viewers name it; "" for SDR. */
 export function dynamicRange(video: any): string {
@@ -75,8 +84,7 @@ export function techBadges(probe: any, audio: any): string[] {
   const video = probe?.video;
   const height = video?.height;
   const tier = !height ? "" : height >= 2000 ? "4K" : height >= 1400 ? "1440p" : height >= 1000 ? "1080p" : height >= 700 ? "720p" : `${height}p`;
-  const name = String(video?.codec ?? "").toLowerCase();
-  return [tier, CODEC_NAMES[name] ?? name.toUpperCase(), video ? dynamicRange(video) : "", audio ? audioFormat(audio) : ""].filter(Boolean);
+  return [tier, video ? codecName(probedCodec(video)) : "", video ? dynamicRange(video) : "", audio ? audioFormat(audio) : ""].filter(Boolean);
 }
 
 /**
@@ -88,7 +96,7 @@ export function versionLabel(probe: any): string | null {
   const height = video?.height;
   if (!height) return null;
   const tier = height >= 2000 ? "4K" : height >= 1400 ? "1440p" : height >= 1000 ? "1080p" : height >= 700 ? "720p" : `${height}p`;
-  const codec = CODEC_NAMES[String(video.codec ?? "").toLowerCase()] ?? String(video.codec ?? "").toUpperCase();
+  const codec = codecName(probedCodec(video));
   const range = dynamicRange(video);
   return [tier, codec, range].filter(Boolean).join(" · ");
 }

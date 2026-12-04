@@ -67,8 +67,13 @@ GClientCapabilities buildCapabilities(
   final video = [
     ..._videoCodecs.values,
     GVideoCodec.VP8,
+    GVideoCodec.MPEG1,
     GVideoCodec.MPEG2,
     GVideoCodec.MPEG4,
+    GVideoCodec.MSMPEG4,
+    GVideoCodec.WMV,
+    GVideoCodec.VC1,
+    GVideoCodec.H263,
     GVideoCodec.THEORA,
   ];
 

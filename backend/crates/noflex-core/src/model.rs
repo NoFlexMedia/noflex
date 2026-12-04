@@ -255,7 +255,9 @@ pub enum EmbeddingTarget {
 
 /// Video codec carried by a `MediaFile`. Closed set; the
 /// transcoder's `decide()` function in `noflex-transcoder` reads these
-/// directly to pick a direct-play vs. transcode route.
+/// directly to pick a direct-play vs. transcode route. A codec outside
+/// the set is `Other`, which no client declares, so it is always
+/// transcoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum VideoCodec {
@@ -267,13 +269,33 @@ pub enum VideoCodec {
     Vp9,
     #[graphql(name = "VP8")]
     Vp8,
+    #[graphql(name = "MPEG1")]
+    Mpeg1,
     #[graphql(name = "MPEG2")]
     Mpeg2,
     /// MPEG-4 Part 2: DivX and Xvid.
     #[graphql(name = "MPEG4")]
     Mpeg4,
+    /// Microsoft's pre-standard MPEG-4 Part 2, versions 1 to 3: DivX 3.
+    #[graphql(name = "MSMPEG4")]
+    Msmpeg4,
+    /// Windows Media Video 7, 8 and 9.
+    Wmv,
+    #[graphql(name = "VC1")]
+    Vc1,
+    H263,
+    /// H.266.
+    Vvc,
     Prores,
+    #[graphql(name = "DNXHD")]
+    Dnxhd,
+    #[graphql(name = "MJPEG")]
+    Mjpeg,
+    /// RealVideo 3 and 4.
+    RealVideo,
     Theora,
+    /// Any codec not listed here.
+    Other,
 }
 
 impl VideoCodec {
@@ -284,10 +306,20 @@ impl VideoCodec {
             VideoCodec::Av1 => "av1",
             VideoCodec::Vp9 => "vp9",
             VideoCodec::Vp8 => "vp8",
+            VideoCodec::Mpeg1 => "mpeg1",
             VideoCodec::Mpeg2 => "mpeg2",
             VideoCodec::Mpeg4 => "mpeg4",
+            VideoCodec::Msmpeg4 => "msmpeg4",
+            VideoCodec::Wmv => "wmv",
+            VideoCodec::Vc1 => "vc1",
+            VideoCodec::H263 => "h263",
+            VideoCodec::Vvc => "vvc",
             VideoCodec::Prores => "prores",
+            VideoCodec::Dnxhd => "dnxhd",
+            VideoCodec::Mjpeg => "mjpeg",
+            VideoCodec::RealVideo => "real_video",
             VideoCodec::Theora => "theora",
+            VideoCodec::Other => "other",
         }
     }
 }
@@ -302,10 +334,20 @@ impl FromStr for VideoCodec {
             "av1" => VideoCodec::Av1,
             "vp9" => VideoCodec::Vp9,
             "vp8" => VideoCodec::Vp8,
+            "mpeg1" => VideoCodec::Mpeg1,
             "mpeg2" => VideoCodec::Mpeg2,
             "mpeg4" => VideoCodec::Mpeg4,
+            "msmpeg4" => VideoCodec::Msmpeg4,
+            "wmv" => VideoCodec::Wmv,
+            "vc1" => VideoCodec::Vc1,
+            "h263" => VideoCodec::H263,
+            "vvc" => VideoCodec::Vvc,
             "prores" => VideoCodec::Prores,
+            "dnxhd" => VideoCodec::Dnxhd,
+            "mjpeg" => VideoCodec::Mjpeg,
+            "real_video" => VideoCodec::RealVideo,
             "theora" => VideoCodec::Theora,
+            "other" => VideoCodec::Other,
             other => return Err(format!("unknown video codec {other}")),
         })
     }

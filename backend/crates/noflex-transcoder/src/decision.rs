@@ -838,6 +838,7 @@ mod tests {
     fn h264_1080p() -> VideoStreamProbe {
         VideoStreamProbe {
             codec: VideoCodec::H264,
+            codec_name: String::new(),
             profile: Some(VideoProfile::H264High),
             level: Some(40.0),
             width: 1920,

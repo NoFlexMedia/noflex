@@ -5304,7 +5304,9 @@ enum UserRole {
 """
 Video codec carried by a `MediaFile`. Closed set; the
 transcoder's `decide()` function in `noflex-transcoder` reads these
-directly to pick a direct-play vs. transcode route.
+directly to pick a direct-play vs. transcode route. A codec outside
+the set is `Other`, which no client declares, so it is always
+transcoded.
 """
 enum VideoCodec {
 	H264
@@ -5312,13 +5314,38 @@ enum VideoCodec {
 	AV1
 	VP9
 	VP8
+	MPEG1
 	MPEG2
 	"""
 	MPEG-4 Part 2: DivX and Xvid.
 	"""
 	MPEG4
+	"""
+	Microsoft's pre-standard MPEG-4 Part 2, versions 1 to 3: DivX 3.
+	"""
+	MSMPEG4
+	"""
+	Windows Media Video 7, 8 and 9.
+	"""
+	WMV
+	VC1
+	H263
+	"""
+	H.266.
+	"""
+	VVC
 	PRORES
+	DNXHD
+	MJPEG
+	"""
+	RealVideo 3 and 4.
+	"""
+	REAL_VIDEO
 	THEORA
+	"""
+	Any codec not listed here.
+	"""
+	OTHER
 }
 
 """

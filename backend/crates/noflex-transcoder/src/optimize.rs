@@ -520,6 +520,7 @@ mod tests {
             container: Some(container.into()),
             video: Some(VideoStreamProbe {
                 codec,
+                codec_name: String::new(),
                 profile: Some(profile),
                 level: Some(120.0),
                 width: height * 16 / 9,

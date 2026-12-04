@@ -19,10 +19,20 @@ fn arb_video_codec() -> impl Strategy<Value = VideoCodec> {
         Just(VideoCodec::Av1),
         Just(VideoCodec::Vp9),
         Just(VideoCodec::Vp8),
+        Just(VideoCodec::Mpeg1),
         Just(VideoCodec::Mpeg2),
         Just(VideoCodec::Mpeg4),
+        Just(VideoCodec::Msmpeg4),
+        Just(VideoCodec::Wmv),
+        Just(VideoCodec::Vc1),
+        Just(VideoCodec::H263),
+        Just(VideoCodec::Vvc),
         Just(VideoCodec::Prores),
+        Just(VideoCodec::Dnxhd),
+        Just(VideoCodec::Mjpeg),
+        Just(VideoCodec::RealVideo),
         Just(VideoCodec::Theora),
+        Just(VideoCodec::Other),
     ]
 }
 
@@ -170,6 +180,7 @@ fn arb_video_stream() -> impl Strategy<Value = VideoStreamProbe> {
             |(codec, profile, level, height, bit_depth, pixel_format, transfer, dovi)| {
                 VideoStreamProbe {
                     codec,
+                    codec_name: String::new(),
                     profile,
                     level,
                     width: height * 16 / 9,

@@ -7,7 +7,7 @@ import { useNavigate, useParams } from "@solidjs/router";
 import { Column, Row } from "@solidtv/solid/primitives";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from "solid-js";
 import type { ElementNode, NodeProps } from "@solidtv/solid";
-import { audioFormat, bytes, codecName, dynamicRange, levelName, profileName, runtime, techBadges, timecode, titleCase, versionLabel } from "$lib/format.js";
+import { audioFormat, bytes, codecName, dynamicRange, levelName, probedCodec, profileName, runtime, techBadges, timecode, titleCase, versionLabel } from "$lib/format.js";
 import { MARK_FOR_SMART_TRANSCODING, MARK_PLAYED, MARK_UNPLAYED, MEDIA_FILES, SET_FAVORITE, SMART_MARKS_FOR_WORK, UNMARK_FOR_SMART_TRANSCODING, WORK_CRUMB, WORK_DETAIL } from "$lib/graphql/documents.js";
 import { createQuery, request } from "$lib/graphql.js";
 import { latest } from "$lib/indexing.js";
@@ -214,7 +214,7 @@ export default function Title() {
     if (!video) return [];
     const fps = video.frame_rate ? ` @ ${Number(video.frame_rate).toFixed(3).replace(/\.?0+$/, "")} fps` : "";
     const rows: [string, string | null | undefined][] = [
-      ["Video", [codecName(video.codec), profileName(video.profile), levelName(video.codec, video.level)].filter(Boolean).join(" · ")],
+      ["Video", [codecName(probedCodec(video)), profileName(video.profile), levelName(video.codec, video.level)].filter(Boolean).join(" · ")],
       ["Resolution", video.width && video.height ? `${video.width} × ${video.height}${fps}` : null],
       ["Dynamic range", dynamicRange(video) || "SDR"],
       ["Bit depth", video.bit_depth ? `${video.bit_depth}-bit${video.pixel_format ? ` · ${String(video.pixel_format).toUpperCase()}` : ""}` : null],

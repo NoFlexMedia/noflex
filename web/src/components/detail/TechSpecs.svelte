@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import { Tabs as BitsTabs } from "bits-ui";
-  import { audioFormat, bytes, codecName, dynamicRange, levelName, profileName, timecode } from "$lib/format.js";
+  import { audioFormat, bytes, codecName, dynamicRange, levelName, probedCodec, profileName, timecode } from "$lib/format.js";
   import Tabs from "$components/ui/Tabs.svelte";
 
   /** `file` is the chosen version and `audio` the chosen track. */
@@ -18,7 +18,7 @@
 
   const THUMB_W = 224;
   let probed = $derived(file?.probe?.video);
-  let stream = $derived(probed ? { codec: probed.codec, profile: probed.profile, level: probed.level, width: probed.width, height: probed.height, frameRate: probed.frame_rate, bitDepth: probed.bit_depth, pixelFormat: probed.pixel_format?.toUpperCase(), range: dynamicRange(probed) || (probed.transfer && probed.transfer !== "sdr" ? probed.transfer.toUpperCase() : "SDR") } : {});
+  let stream = $derived(probed ? { codec: probedCodec(probed), profile: probed.profile, level: probed.level, width: probed.width, height: probed.height, frameRate: probed.frame_rate, bitDepth: probed.bit_depth, pixelFormat: probed.pixel_format?.toUpperCase(), range: dynamicRange(probed) || (probed.transfer && probed.transfer !== "sdr" ? probed.transfer.toUpperCase() : "SDR") } : {});
   let video = $derived([
     ["Video", [codecName(stream.codec), profileName(stream.profile), levelName(stream.codec, stream.level)].filter(Boolean).join(" · ")],
     ["Resolution", stream.width && stream.height ? `${stream.width} × ${stream.height}${stream.frameRate ? ` @ ${stream.frameRate.toFixed(3).replace(/\.?0+$/, "")} fps` : ""}` : null],

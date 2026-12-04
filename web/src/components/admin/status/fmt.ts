@@ -3,6 +3,8 @@
 // Number formatting for the diagnostics tabs. Unlike `$lib/format`, zero
 // is a real reading here ("0 B", "0%"), and only null means unknown.
 
+import { codecName } from "$lib/format.js";
+
 const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];
 
 /** 1536 → "1.5 KB"; null → "—". Binary multiples, as `df` and the OS report them. */
@@ -71,8 +73,7 @@ export function stamp(value?: string | null): string {
   return Number.isNaN(at.valueOf()) ? value : at.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
-const CODEC: Record<string, string> = { H264: "H.264", H265: "HEVC", AV1: "AV1", VP9: "VP9", VP8: "VP8", MPEG2: "MPEG-2", MPEG4: "MPEG-4", PRORES: "ProRes", THEORA: "Theora" };
-export const codec = (value?: string | null) => (value ? CODEC[value] ?? value : "—");
+export const codec = (value?: string | null) => (value ? codecName(value) : "—");
 
 const RANGE: Record<string, string> = { SDR: "SDR", HDR10: "HDR10", HDR10_PLUS: "HDR10+", HLG: "HLG", DOVI: "Dolby Vision", DOVI_WITH_SDR: "DV · SDR", DOVI_WITH_HDR10: "DV · HDR10", DOVI_WITH_HLG: "DV · HLG" };
 export const range = (value?: string | null) => (value ? RANGE[value] ?? value : "—");

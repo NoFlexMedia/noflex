@@ -29,7 +29,7 @@
   import { CachePolicy, ControlWatchRoomStore, MarkPlayedStore, MediaFilesStore, ReportProgressStore, StopPlaybackStore, WatchRoomEventsStore, WatchRoomStore } from "$houdini";
   import { reportOnExit } from "$lib/api.js";
   import { chapterStops } from "$lib/chapters.js";
-  import { languageName, levelName, profileName, timecode } from "$lib/format.js";
+  import { codecName, languageName, levelName, profileName, timecode } from "$lib/format.js";
   import { mediaUrl } from "$lib/tokens.js";
   import { request, writeUserData } from "$lib/graphql.js";
   import { onReconnect } from "$lib/live.js";
@@ -488,10 +488,9 @@
 
   // ---- playback info ------------------------------------------------------
   const PLAN = { DIRECT_PLAY: "Direct play", REMUX: "Direct stream (remux)", TRANSCODE_AUDIO: "Transcoding audio", TRANSCODE_VIDEO: "Transcoding video", TRANSCODE: "Transcoding" };
-  const CODEC = { H264: "H.264", H265: "HEVC", AV1: "AV1", VP9: "VP9", VP8: "VP8", MPEG2: "MPEG-2", MPEG4: "MPEG-4", AC3: "AC-3", EAC3: "E-AC-3", MP3: "MP3" };
   function videoText(s) {
     if (!s?.videoCodec) return "none";
-    return [CODEC[s.videoCodec] ?? s.videoCodec, profileName(s.videoProfile), levelName(s.videoCodec, s.videoLevel), s.width && `${s.width}×${s.height}`, s.bitDepth && `${s.bitDepth}-bit`, s.videoRange && s.videoRange !== "SDR" && s.videoRange.replace(/_/g, " ")].filter(Boolean).join(" · ");
+    return [codecName(s.videoCodec), profileName(s.videoProfile), levelName(s.videoCodec, s.videoLevel), s.width && `${s.width}×${s.height}`, s.bitDepth && `${s.bitDepth}-bit`, s.videoRange && s.videoRange !== "SDR" && s.videoRange.replace(/_/g, " ")].filter(Boolean).join(" · ");
   }
   const audioText = (s) => s?.audioCodec ? [s.audioCodec.toUpperCase(), s.audioChannels && `${s.audioChannels} ch`].filter(Boolean).join(" · ") : "none";
   const rate = (bps) => bps ? `${(bps / 1e6).toFixed(1)} Mb/s` : null;

@@ -19,7 +19,12 @@ class VideoProbe {
   });
 
   factory VideoProbe.fromJson(Map<String, dynamic> json) => VideoProbe(
-    codec: (json['codec'] as String? ?? '').toLowerCase(),
+    // ffprobe's own name says what a codec outside the server's set is.
+    codec:
+        (json['codec'] == 'other' && json['codec_name'] is String
+                ? json['codec_name'] as String
+                : json['codec'] as String? ?? '')
+            .toLowerCase(),
     width: (json['width'] as num? ?? 0).toInt(),
     height: (json['height'] as num? ?? 0).toInt(),
     profile: json['profile'] as String?,

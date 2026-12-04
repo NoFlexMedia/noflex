@@ -40,6 +40,10 @@ pub struct ChapterProbe {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VideoStreamProbe {
     pub codec: VideoCodec,
+    /// ffprobe's own name for the codec, which says what an
+    /// [`VideoCodec::Other`] is.
+    #[serde(default)]
+    pub codec_name: String,
     pub profile: Option<VideoProfile>,
     pub level: Option<f32>,
     pub width: u32,
@@ -114,8 +118,6 @@ pub struct SubtitleStreamProbe {
 pub enum ProbeError {
     #[error("ffprobe parse: {0}")]
     Parse(String),
-    #[error("unsupported codec: {0}")]
-    UnsupportedCodec(String),
     #[error("missing video stream")]
     MissingStream,
     #[error("io: {0}")]
@@ -129,16 +131,16 @@ impl ProbeReport {
     /// `ffprobe -v error -show_streams -show_format -show_chapters -of json`.
     ///
     /// The single source of truth for ffprobe's free-form
-    /// string codec names ("h264", "hevc", "av1", "vp9", "vp8",
-    /// "mpeg2video", "mpeg4", "prores", "theora", plus audio "aac",
+    /// string codec names (video in [`map_video_codec`], audio "aac",
     /// "ac-3", "eac3", "truehd", "flac", "opus", "mp3", "vorbis",
     /// "pcm_*" and subtitle "subrip", "hdmv_pgs_subtitle",
     /// "dvd_subtitle", "mov_text", "ass", "webvtt", ...) →
     /// typed enums in `noflex-core`.
     ///
-    /// A subtitle stream whose codec isn't one of [`SubtitleCodec`] is
-    /// left out with a warning, rather than failing the file over one
-    /// track.
+    /// A video codec [`VideoCodec`] doesn't name is
+    /// [`VideoCodec::Other`]. A subtitle stream whose codec isn't one of
+    /// [`SubtitleCodec`] is left out with a warning, rather than failing
+    /// the file over one track.
     pub fn from_ffprobe_json(json: serde_json::Value) -> Result<Self, ProbeError> {
         let streams = json
             .get("streams")
@@ -154,7 +156,8 @@ impl ProbeReport {
             let codec_type = raw.get("codec_type").and_then(|v| v.as_str()).unwrap_or("");
             match codec_type {
                 // Only the first video stream is retained; multi-angle drops.
-                "video" if video.is_none() => {
+                // Cover art is a video stream too, and may come first.
+                "video" if video.is_none() && !is_attached_picture(raw) => {
                     video = Some(parse_video_stream(raw)?);
                 }
                 "audio" => audio.push(parse_audio_stream(raw)?),
@@ -224,8 +227,7 @@ fn parse_video_stream(raw: &serde_json::Value) -> Result<VideoStreamProbe, Probe
         .get("codec_name")
         .and_then(|v| v.as_str())
         .ok_or_else(|| ProbeError::Parse("video stream missing `codec_name`".to_string()))?;
-    let codec = map_video_codec(codec_name)
-        .ok_or_else(|| ProbeError::UnsupportedCodec(codec_name.to_string()))?;
+    let codec = map_video_codec(codec_name);
 
     let profile = raw
         .get("profile")
@@ -314,6 +316,7 @@ fn parse_video_stream(raw: &serde_json::Value) -> Result<VideoStreamProbe, Probe
 
     Ok(VideoStreamProbe {
         codec,
+        codec_name: codec_name.to_string(),
         profile,
         level,
         width,
@@ -572,19 +575,39 @@ fn bit_depth_from_pix_fmt(pix_fmt: &str) -> Option<u8> {
     Some(8)
 }
 
-pub fn map_video_codec(name: &str) -> Option<VideoCodec> {
-    Some(match name {
+/// ffprobe's video codec name onto [`VideoCodec`], [`VideoCodec::Other`]
+/// for any it doesn't name.
+pub fn map_video_codec(name: &str) -> VideoCodec {
+    match name {
         "h264" => VideoCodec::H264,
         "hevc" | "h265" => VideoCodec::H265,
         "av1" => VideoCodec::Av1,
         "vp9" => VideoCodec::Vp9,
         "vp8" => VideoCodec::Vp8,
+        "mpeg1video" => VideoCodec::Mpeg1,
         "mpeg2video" => VideoCodec::Mpeg2,
         "mpeg4" => VideoCodec::Mpeg4,
+        "msmpeg4v1" | "msmpeg4v2" | "msmpeg4v3" => VideoCodec::Msmpeg4,
+        "wmv1" | "wmv2" | "wmv3" => VideoCodec::Wmv,
+        "vc1" => VideoCodec::Vc1,
+        "h263" | "h263p" => VideoCodec::H263,
+        "vvc" => VideoCodec::Vvc,
         "prores" => VideoCodec::Prores,
+        "dnxhd" => VideoCodec::Dnxhd,
+        "mjpeg" => VideoCodec::Mjpeg,
+        "rv30" | "rv40" => VideoCodec::RealVideo,
         "theora" => VideoCodec::Theora,
-        _ => return None,
-    })
+        _ => VideoCodec::Other,
+    }
+}
+
+/// Whether ffprobe marks `raw` as a picture attached to the file, such as
+/// cover art, rather than video.
+fn is_attached_picture(raw: &serde_json::Value) -> bool {
+    raw.get("disposition")
+        .and_then(|d| d.get("attached_pic"))
+        .and_then(serde_json::Value::as_i64)
+        == Some(1)
 }
 
 fn map_video_profile(name: &str) -> Option<VideoProfile> {
@@ -743,14 +766,30 @@ mod tests {
     }
 
     #[test]
-    fn unknown_video_codec_is_unsupported() {
+    fn unknown_video_codec_is_other_and_keeps_its_name() {
         let v = serde_json::json!({
             "streams": [
                 {"codec_type": "video", "codec_name": "xxyzz", "width": 1280, "height": 720, "index": 0}
             ]
         });
-        let err = parse(v).expect_err("parse should fail");
-        assert!(matches!(err, ProbeError::UnsupportedCodec(s) if s == "xxyzz"));
+        let video = parse(v).expect("parse").video.expect("video");
+        assert_eq!(video.codec, VideoCodec::Other);
+        assert_eq!(video.codec_name, "xxyzz");
+    }
+
+    #[test]
+    fn cover_art_ahead_of_the_video_is_skipped() {
+        let v = serde_json::json!({
+            "streams": [
+                {"codec_type": "video", "codec_name": "mjpeg", "width": 600, "height": 600, "index": 0,
+                 "disposition": {"attached_pic": 1}},
+                {"codec_type": "video", "codec_name": "vc1", "width": 1920, "height": 1080, "index": 1,
+                 "disposition": {"attached_pic": 0}}
+            ]
+        });
+        let video = parse(v).expect("parse").video.expect("video");
+        assert_eq!(video.codec, VideoCodec::Vc1);
+        assert_eq!(video.width, 1920);
     }
 
     #[test]

@@ -107,6 +107,7 @@ fn web_matching_probe() -> ProbeReport {
         container: Some("mp4".to_string()),
         video: Some(VideoStreamProbe {
             codec: VideoCodec::H264,
+            codec_name: String::new(),
             profile: Some(VideoProfile::H264High),
             level: Some(40.0),
             width: 1920,

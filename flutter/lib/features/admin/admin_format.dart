@@ -87,20 +87,7 @@ String clock(DateTime? value) =>
 
 String stamp(DateTime? value) => formatDate(value, time: true);
 
-const _codecs = {
-  'H264': 'H.264',
-  'H265': 'HEVC',
-  'AV1': 'AV1',
-  'VP9': 'VP9',
-  'VP8': 'VP8',
-  'MPEG2': 'MPEG-2',
-  'MPEG4': 'MPEG-4',
-  'PRORES': 'ProRes',
-  'THEORA': 'Theora',
-};
-
-String codecLabel(String? value) =>
-    value == null ? '—' : _codecs[value] ?? value;
+String codecLabel(String? value) => value == null ? '—' : codecName(value);
 
 const _ranges = {
   'SDR': 'SDR',

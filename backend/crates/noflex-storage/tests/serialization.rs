@@ -18,10 +18,20 @@ fn enums_serialize_to_snake_case_and_parse_back() {
         VideoCodec::Av1,
         VideoCodec::Vp9,
         VideoCodec::Vp8,
+        VideoCodec::Mpeg1,
         VideoCodec::Mpeg2,
         VideoCodec::Mpeg4,
+        VideoCodec::Msmpeg4,
+        VideoCodec::Wmv,
+        VideoCodec::Vc1,
+        VideoCodec::H263,
+        VideoCodec::Vvc,
         VideoCodec::Prores,
+        VideoCodec::Dnxhd,
+        VideoCodec::Mjpeg,
+        VideoCodec::RealVideo,
         VideoCodec::Theora,
+        VideoCodec::Other,
     ] {
         let s = serde_json::to_string(&v).expect("video codec serialize");
         assert!(s.starts_with('"') && s.ends_with('"'), "got {s}");

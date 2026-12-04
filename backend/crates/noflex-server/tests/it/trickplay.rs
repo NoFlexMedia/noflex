@@ -150,7 +150,7 @@ async fn an_hdr_source_is_tone_mapped_to_the_tile_size() {
     );
     let (storage, edition, mut media) = seed(temp.path()).await;
     media.probe = serde_json::json!({
-        "video": { "width": 3840, "height": 1608, "transfer": "smpte2084" }
+        "video": { "width": 3840, "height": 1608, "transfer": "pq" }
     })
     .into();
     storage.upsert_media_file(&media).await.expect("media");

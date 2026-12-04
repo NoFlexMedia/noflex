@@ -297,7 +297,7 @@ async fn an_hdr_source_is_tone_mapped() {
         .expect("media")[0]
         .clone();
     media.probe = serde_json::json!({
-        "video": { "width": 3840, "height": 2160, "transfer": "arib-std-b67" }
+        "video": { "width": 3840, "height": 2160, "transfer": "hlg" }
     })
     .into();
     f.storage.upsert_media_file(&media).await.expect("media");

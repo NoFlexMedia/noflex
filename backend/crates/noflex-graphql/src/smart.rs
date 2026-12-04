@@ -13,6 +13,7 @@ use noflex_storage::{
     error::StorageResult,
 };
 use noflex_transcoder::probe::ProbeReport;
+use serde::Deserialize;
 use time::{Duration, OffsetDateTime};
 
 use crate::recommend;
@@ -200,7 +201,7 @@ pub async fn playable_sources(storage: &dyn Storage, work: &Work) -> StorageResu
         return Ok(Vec::new());
     };
     let height = |media: &MediaFile| {
-        serde_json::from_value::<ProbeReport>(media.probe.0.clone())
+        ProbeReport::deserialize(&media.probe.0)
             .ok()
             .and_then(|probe| probe.video.map(|video| video.height))
             .unwrap_or(0)

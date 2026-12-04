@@ -655,7 +655,7 @@ mod tests {
     #[test]
     fn hdr_sources_are_tone_mapped_at_the_frame_size() {
         let filter = frame_filter(&serde_json::json!({
-            "video": { "transfer": "smpte2084", "width": 3840, "height": 1608 },
+            "video": { "transfer": "pq", "width": 3840, "height": 1608 },
         }));
         assert!(filter.contains("tonemap=tonemap=hable"), "{filter}");
         assert!(filter.contains("w=1920:h=804"), "{filter}");

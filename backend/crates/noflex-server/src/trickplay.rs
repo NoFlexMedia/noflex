@@ -513,9 +513,8 @@ fn stored_probe_info(media: &MediaFile) -> ProbeInfo {
         duration_ms: media
             .probe
             .0
-            .pointer("/format/duration")
-            .and_then(json_number)
-            .map(|seconds| (seconds * 1000.0).ceil() as u64),
+            .pointer("/duration_ms")
+            .and_then(|value| value.as_u64()),
         width: media
             .probe
             .0

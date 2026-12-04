@@ -29,6 +29,7 @@ use noflex_storage::{
     store::atomic,
 };
 use noflex_transcoder::probe::ProbeReport;
+use serde::Deserialize;
 use time::OffsetDateTime;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -428,7 +429,7 @@ impl<'a> ScanRun<'a> {
             Some(prev) if prev.edition_id == edition_id && prev.part_index == part_index => {
                 return Ok(None);
             }
-            Some(prev) => serde_json::from_value::<ProbeReport>(prev.probe.0.clone()).ok(),
+            Some(prev) => ProbeReport::deserialize(&prev.probe.0).ok(),
             // Best-effort probe. Failure to run ffprobe (binary missing,
             // timeout, parse error) is logged and the scan continues
             // without the codec/HDR fields.

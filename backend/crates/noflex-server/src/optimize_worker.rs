@@ -31,6 +31,7 @@ use noflex_transcoder::{
     package::finalize,
     probe::ProbeReport,
 };
+use serde::Deserialize;
 use time::OffsetDateTime;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, BufReader},
@@ -240,8 +241,7 @@ impl OptimizeWorker {
         let mut keep: Keep = HashSet::new();
         let mut prepared: HashSet<MediaFileId> = HashSet::new();
         for want in wanted.values() {
-            let Ok(probe) = serde_json::from_value::<ProbeReport>(want.media.probe.0.clone())
-            else {
+            let Ok(probe) = ProbeReport::deserialize(&want.media.probe.0) else {
                 continue;
             };
             for target in plan_versions(&probe, &want.targets, &opts, &self.ladder) {
@@ -396,10 +396,9 @@ impl OptimizeWorker {
                     let id = media.id;
                     // Alone, because another viewer's device could need a version
                     // of a file that plays as it is on the ones this mark is for.
-                    let needs_one = serde_json::from_value::<ProbeReport>(media.probe.0.clone())
-                        .is_ok_and(|probe| {
-                            !plan_versions(&probe, &targets, opts, &self.ladder).is_empty()
-                        });
+                    let needs_one = ProbeReport::deserialize(&media.probe.0).is_ok_and(|probe| {
+                        !plan_versions(&probe, &targets, opts, &self.ladder).is_empty()
+                    });
                     if needs_one {
                         needed.push(id);
                     }
@@ -618,7 +617,7 @@ impl OptimizeWorker {
             .await?
             .ok_or_else(|| anyhow::anyhow!("source file is gone"))?;
         let target = serde_json::from_value::<OptimizeTarget>(version.plan.clone())?;
-        let probe = serde_json::from_value::<ProbeReport>(media.probe.0.clone())?;
+        let probe = ProbeReport::deserialize(&media.probe.0)?;
         tokio::fs::create_dir_all(dir).await?;
 
         let raw = raw_path(dir, version.id);

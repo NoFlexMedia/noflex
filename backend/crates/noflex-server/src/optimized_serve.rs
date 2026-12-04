@@ -23,6 +23,7 @@ use noflex_transcoder::{
     package::{PackageIndex, TrackIndex, media_playlist, single_track_init},
     probe::ProbeReport,
 };
+use serde::Deserialize;
 use time::OffsetDateTime;
 
 use crate::{
@@ -79,8 +80,8 @@ pub async fn serve_master(
     };
     let Some(probe) = version
         .probe
-        .clone()
-        .and_then(|probe| serde_json::from_value::<ProbeReport>(probe).ok())
+        .as_ref()
+        .and_then(|probe| ProbeReport::deserialize(probe).ok())
     else {
         tracing::error!(version = %version.id, "optimized version has no readable probe");
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();

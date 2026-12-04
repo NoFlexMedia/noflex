@@ -50,6 +50,7 @@ use noflex_transcoder::{
     segmented::{audio_for_runs, variant_playlist},
     subtitles,
 };
+use serde::Deserialize;
 use time::OffsetDateTime;
 use tokio::io::AsyncReadExt;
 
@@ -68,7 +69,7 @@ const DOWNLOAD_TOKEN_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// `?token=` on byte routes: a scoped media token standing in for a
 /// session credential on players that can't set headers.
-#[derive(Debug, Clone, serde::Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct TokenQuery {
     pub token: Option<String>,
 }
@@ -670,8 +671,8 @@ impl ServerPlaybackSessions {
                     && version.source_mtime == media.mtime
                     && version
                         .probe
-                        .clone()
-                        .and_then(|probe| serde_json::from_value::<ProbeReport>(probe).ok())
+                        .as_ref()
+                        .and_then(|probe| ProbeReport::deserialize(probe).ok())
                         .is_some_and(|probe| version_plays(&probe, capabilities))
             })
             .collect::<Vec<_>>();
@@ -1370,7 +1371,7 @@ impl PlaybackSessionService for ServerPlaybackSessions {
         // The scanner persists the probe on the media row; rows
         // written before that (a legacy `{}`) fall back to a lazy
         // re-probe here.
-        let probe = match serde_json::from_value::<ProbeReport>(media.probe.0.clone()) {
+        let probe = match ProbeReport::deserialize(&media.probe.0) {
             Ok(p) => p,
             Err(_) => noflex_scanner::ffprobe::probe_media_file(Path::new(&media.path), None)
                 .await
@@ -1912,7 +1913,7 @@ impl PlaybackSessionService for ServerPlaybackSessions {
         media: &MediaFile,
         capabilities: &ClientCapabilities,
     ) -> anyhow::Result<Option<SmartDownloadFile>> {
-        let Ok(probe) = serde_json::from_value::<ProbeReport>(media.probe.0.clone()) else {
+        let Ok(probe) = ProbeReport::deserialize(&media.probe.0) else {
             return Ok(None);
         };
         let decision = decide(&probe, capabilities, &self.decide_options(false));

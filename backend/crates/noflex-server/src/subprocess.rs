@@ -5,9 +5,10 @@
 
 use std::{path::Path, process::Stdio};
 
-use noflex_core::TonemapCurve;
+use noflex_core::{HdrTransfer, TonemapCurve};
 use noflex_storage::domain::MediaFile;
 use noflex_transcoder::{ProbeReport, ffmpeg_argv::cpu_tonemap_filter, hwdecode::HwDecoder};
+use serde::Deserialize;
 use tokio::{process::Command, time::Duration};
 
 #[derive(Debug, thiserror::Error)]
@@ -60,7 +61,7 @@ pub fn background_command(program: &Path) -> Command {
 /// Input options decoding `media`'s video on the GPU where `decoder` proved
 /// it can ([`HwDecoder::input_args`]); empty otherwise.
 pub fn decode_args(decoder: &HwDecoder, media: &MediaFile) -> Vec<String> {
-    serde_json::from_value::<ProbeReport>(media.probe.0.clone())
+    ProbeReport::deserialize(&media.probe.0)
         .ok()
         .and_then(|probe| probe.video)
         .map(|video| decoder.input_args(&video))
@@ -152,12 +153,13 @@ async fn frames_output(
 }
 
 /// Whether the video a stored probe ([`ProbeReport`]) describes is HDR: PQ
-/// (HDR10, and Dolby Vision on an HDR10 base) or HLG.
+/// (HDR10, and Dolby Vision on an HDR10 base) or HLG. The transfer is stored
+/// as [`HdrTransfer`]'s name, not ffprobe's (`smpte2084`, `arib-std-b67`).
 pub fn is_hdr(probe: &serde_json::Value) -> bool {
-    matches!(
-        probe.pointer("/video/transfer").and_then(|v| v.as_str()),
-        Some("smpte2084" | "arib-std-b67")
-    )
+    let transfer = probe.pointer("/video/transfer").and_then(|v| v.as_str());
+    [HdrTransfer::Pq, HdrTransfer::Hlg]
+        .iter()
+        .any(|hdr| transfer == Some(hdr.as_str()))
 }
 
 /// The width and height of the video a stored probe describes, if known.

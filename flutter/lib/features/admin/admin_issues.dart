@@ -7,9 +7,9 @@ import 'package:flutter/widgets.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../../graphql/__generated__/schema.schema.gql.dart';
-import '../../graphql/queries/__generated__/admin_active_streams.data.gql.dart';
-import '../../graphql/queries/__generated__/admin_indexing.data.gql.dart';
 import '../../graphql/queries/__generated__/admin_transcoder.data.gql.dart';
+import '../../graphql/queries/fragments/__generated__/admin_stream_fields.data.gql.dart';
+import '../../graphql/queries/fragments/__generated__/library_index_fields.data.gql.dart';
 import '../../graphql/queries/fragments/__generated__/system_status_fields.data.gql.dart';
 import 'admin_controller.dart';
 import 'admin_format.dart';
@@ -62,8 +62,8 @@ double memoryPercent(SystemStatus status) => ratio(
 List<AdminIssue> adminIssues({
   required SystemStatus status,
   GAdminTranscoderData_transcoderInfo? transcoder,
-  Iterable<GAdminIndexingData_scannerStatus> libraries = const [],
-  Iterable<GAdminActiveStreamsData_activeStreams> streams = const [],
+  Iterable<GLibraryIndexFields> libraries = const [],
+  Iterable<GAdminStreamFields> streams = const [],
   DateTime? now,
 }) {
   final out = <AdminIssue>[];

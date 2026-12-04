@@ -7,13 +7,11 @@ import 'package:noflex/features/shell/server_activity.dart';
 void main() {
   test('streams divide by the job, and live TV has no title to name', () {
     final rings = activityRings(
-      scanCount: 0,
       scanning: const [],
       streams: const [
         (viewer: 'ada', title: 'Heat', transcoding: true),
         (viewer: 'bo', title: null, transcoding: false),
       ],
-      versions: const [],
     );
     expect(rings.map((ring) => ring.kind), [
       ActivityKind.transcode,
@@ -24,48 +22,47 @@ void main() {
     expect(rings.first.section, AdminSection.playback);
   });
 
-  test('optimizing averages what runs and counts what waits', () {
+  test('optimizing counts what runs and what waits', () {
     final ring = activityRings(
-      scanCount: 0,
       scanning: const [],
       streams: const [],
-      versions: const [
-        (running: true, progress: 0.2),
-        (running: true, progress: 0.6),
-        (running: false, progress: 1),
-      ],
-      queuedVersions: 1,
+      optimizing: (running: 2, queued: 1, progress: 0.4),
     ).single;
-    expect(ring.progress, closeTo(0.4, 1e-9));
+    expect(ring.title, 'Optimizing 2 versions');
+    expect(ring.progress, 0.4);
     expect(ring.detail, '1 more queued');
+    expect(
+      activityRings(
+        scanning: const [],
+        streams: const [],
+        optimizing: (running: 0, queued: 3, progress: 0),
+      ),
+      isEmpty,
+    );
   });
 
   test('a scan names its library only when it’s one, tally included', () {
-    ActivityEntry scan(List<ScanRow> rows, int count) => activityRings(
-      scanCount: count,
-      scanning: rows,
-      streams: const [],
-      versions: const [],
-    ).single;
+    ActivityEntry scan(List<ScanRow> rows) =>
+        activityRings(scanning: rows, streams: const []).single;
 
     final one = scan(const [
       (library: 'Films', run: (added: 3, updated: 1, removed: 0)),
-    ], 1);
+    ]);
     expect(one.title, 'Scanning Films');
     expect(one.detail, '3 added · 1 updated · 0 removed');
 
-    // The count can arrive before the rows that name them.
-    final unnamed = scan(const [], 2);
-    expect(unnamed.title, 'Scanning 2 libraries');
-    expect(unnamed.detail, 'Looking for changes');
+    final two = scan(const [
+      (library: 'Films', run: (added: 3, updated: 1, removed: 0)),
+      (library: 'Shows', run: null),
+    ]);
+    expect(two.title, 'Scanning 2 libraries');
+    expect(two.detail, 'Looking for changes');
   });
 
   test('the row says trouble over activity, and the version when idle', () {
     final busy = activityRings(
-      scanCount: 1,
-      scanning: const [],
+      scanning: const [(library: 'Films', run: null)],
       streams: const [(viewer: 'ada', title: 'Heat', transcoding: true)],
-      versions: const [],
     );
     final trouble = activityProblems(
       unreachable: false,

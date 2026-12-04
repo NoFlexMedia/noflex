@@ -7,9 +7,9 @@ import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
-import '../../graphql/queries/__generated__/admin_active_streams.data.gql.dart';
 import '../../graphql/queries/__generated__/admin_active_streams.req.gql.dart';
-import '../../graphql/queries/__generated__/admin_active_streams.var.gql.dart';
+import '../../graphql/queries/__generated__/admin_active_streams_updates.req.gql.dart';
+import '../../graphql/queries/fragments/__generated__/admin_stream_fields.data.gql.dart';
 import '../../graphql/queries/fragments/__generated__/stream_summary_fields.data.gql.dart';
 import '../../graphql/query.dart';
 import '../../services/graphql.dart';
@@ -22,7 +22,27 @@ import '../detail/work_detail_screen.dart';
 import 'admin_format.dart';
 import 'admin_widgets.dart';
 
-typedef _Stream = GAdminActiveStreamsData_activeStreams;
+typedef _Stream = GAdminStreamFields;
+
+/// Every playback in progress, as it changes.
+LiveQuery<List<GAdminStreamFields>> activeStreams(
+  GraphqlService graphql, {
+  required Duration every,
+}) => LiveQuery(
+  graphql,
+  feeds: [
+    LiveFeed.of(
+      GAdminActiveStreamsUpdatesReq(
+        (b) => b..fetchPolicy = FetchPolicy.NoCache,
+      ),
+      (_, data) => data.activeStreams.toList(),
+    ),
+  ],
+  fetch: () async => (await graphql.run(
+    GAdminActiveStreamsReq((b) => b..fetchPolicy = FetchPolicy.NoCache),
+  )).activeStreams.toList(),
+  every: (_) => every,
+);
 
 const _plans = {
   'DIRECT_PLAY': 'Direct play',
@@ -70,22 +90,19 @@ class PlaybackSection extends StatefulWidget {
 }
 
 class _PlaybackSectionState extends State<PlaybackSection> {
-  late final Query<GAdminActiveStreamsData, GAdminActiveStreamsVars> _streams;
-  late final Poller _poll;
+  late final LiveQuery<List<_Stream>> _streams;
 
   @override
   void initState() {
     super.initState();
-    _streams = Query(
-      getIt<GraphqlService>().client,
-      GAdminActiveStreamsReq((b) => b..fetchPolicy = FetchPolicy.NoCache),
+    _streams = activeStreams(
+      getIt<GraphqlService>(),
+      every: const Duration(seconds: 3),
     );
-    _poll = Poller(_streams.refetch, const Duration(seconds: 3));
   }
 
   @override
   void dispose() {
-    _poll.cancel();
     _streams.dispose();
     super.dispose();
   }
@@ -94,7 +111,7 @@ class _PlaybackSectionState extends State<PlaybackSection> {
   Widget build(BuildContext context) => SignalBuilder(
     builder: (context) {
       final data = _streams.data.value;
-      final list = data?.activeStreams.toList() ?? const <_Stream>[];
+      final list = data ?? const <_Stream>[];
       final direct = list
           .where((s) => s.decision.route == GPlaybackRouteKind.DIRECT)
           .length;
@@ -113,7 +130,10 @@ class _PlaybackSectionState extends State<PlaybackSection> {
               StatePill('$direct direct', tone: StateTone.ok),
               StatePill('$transcoding transcoding', tone: StateTone.accent),
               StatePill('$hardware on hardware', tone: StateTone.info),
-              Text('Refreshes every 3 s', style: NfType.caption),
+              Text(
+                _streams.polling.value ? 'Refreshes every 3 s' : 'Live',
+                style: NfType.caption,
+              ),
             ],
           ),
           if (_streams.waiting.value)
@@ -318,7 +338,7 @@ class _StreamCard extends StatelessWidget {
 
 class _Comparison extends StatelessWidget {
   const _Comparison({required this.decision});
-  final GAdminActiveStreamsData_activeStreams_decision decision;
+  final GAdminStreamFields_decision decision;
 
   @override
   Widget build(BuildContext context) {

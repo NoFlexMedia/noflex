@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# One library's indexing health: the query and the subscription share it.
+#import 'admin_library_fields.graphql'
+#import 'scan_status_fields.graphql'
+#import 'index_run_fields.graphql'
+
+fragment LibraryIndexFields on LibraryIndexStatus {
+  library { ...AdminLibraryFields }
+  scan { ...ScanStatusFields }
+  activeScan { ...IndexRunFields }
+  lastScan { ...IndexRunFields }
+  watcher { state since error }
+  roots { path exists isDir readable error }
+  recentFailures { at path stage error }
+  failureCount
+}

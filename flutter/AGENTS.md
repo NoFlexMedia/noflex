@@ -100,6 +100,7 @@ Decide from available width through `layout/window.dart`, never from device chec
 - Each section asks for what it needs and stops when it's closed. Only the libraries, users and plugins (`AdminController.admin`) and the live host sample (`LiveStatus`) are shared.
 - The entry shows only for `viewer.isAdmin`: in the sidebar, and on the You screen for widths without one.
 - Polled queries use `FetchPolicy.NoCache`, or the normalized cache would keep every log line and stream forever.
+- Status the server pushes on change (`serverActivity`, `activeStreams`, `scannerStatus`, `searchIndexStatus`) is followed with `LiveQuery` (`graphql/query.dart`). It polls the matching query only while `GraphqlService.socketOpen` is false or a subscription failed, since a proxy without WebSocket upgrades or a reconnect delivers nothing. The status row's "Can’t reach the server" means that fallback failed too.
 - A plugin's homepage is shown to copy. Only provider credits open a browser (`url_launcher`), since TheTVDB's terms ask for a direct link.
 
 ## GraphQL

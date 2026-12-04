@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The navigation's status row: the query and the subscription share it.
+fragment ServerActivityFields on ServerActivity {
+  databaseHealthy
+  pluginsPaused
+  scans { libraryId libraryName run { added updated removed } }
+  streams { id viewer title transcoding }
+  optimizing { running queued progress }
+}

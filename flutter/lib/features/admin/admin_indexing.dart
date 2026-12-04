@@ -9,9 +9,9 @@ import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
-import '../../graphql/queries/__generated__/admin_indexing.data.gql.dart';
 import '../../graphql/queries/__generated__/admin_indexing.req.gql.dart';
-import '../../graphql/queries/__generated__/admin_indexing.var.gql.dart';
+import '../../graphql/queries/__generated__/admin_scanner_status_updates.req.gql.dart';
+import '../../graphql/queries/__generated__/admin_search_index_updates.req.gql.dart';
 import '../../graphql/queries/__generated__/cancel_library_scan.req.gql.dart';
 import '../../graphql/queries/__generated__/clear_embedding_endpoint.req.gql.dart';
 import '../../graphql/queries/__generated__/embedding_endpoint_settings.data.gql.dart';
@@ -19,6 +19,8 @@ import '../../graphql/queries/__generated__/embedding_endpoint_settings.req.gql.
 import '../../graphql/queries/__generated__/embedding_endpoint_settings.var.gql.dart';
 import '../../graphql/queries/__generated__/save_embedding_endpoint.req.gql.dart';
 import '../../graphql/queries/__generated__/trigger_library_scan.req.gql.dart';
+import '../../graphql/queries/fragments/__generated__/library_index_fields.data.gql.dart';
+import '../../graphql/queries/fragments/__generated__/search_index_fields.data.gql.dart';
 import '../../graphql/query.dart';
 import '../../services/graphql.dart';
 import '../../services/toast_service.dart';
@@ -34,7 +36,10 @@ import 'admin_format.dart';
 import 'admin_libraries.dart';
 import 'admin_widgets.dart';
 
-typedef _Entry = GAdminIndexingData_scannerStatus;
+typedef _Entry = GLibraryIndexFields;
+
+/// Each half has its own subscription, so either can arrive first.
+typedef _Indexing = ({List<_Entry>? libraries, GSearchIndexFields? search});
 
 DateTime? _lastAt(_Entry entry) =>
     entry.lastScan?.finishedAt ??
@@ -53,15 +58,15 @@ class IndexingSection extends StatefulWidget {
 }
 
 class _IndexingSectionState extends State<IndexingSection> {
-  late final Query<GAdminIndexingData, GAdminIndexingVars> _indexing;
+  late final LiveQuery<_Indexing> _indexing;
   late final Query<
     GEmbeddingEndpointSettingsData,
     GEmbeddingEndpointSettingsVars
   >
   _endpoint;
   late final void Function() _stopCadence;
-  Poller? _poll;
-  bool? _pollingBusy;
+  Poller? _clock;
+  bool? _clockBusy;
   final _now = signal(DateTime.now());
   final _starting = signal<String?>(null);
   final _stopping = signal<String?>(null);
@@ -79,39 +84,67 @@ class _IndexingSectionState extends State<IndexingSection> {
   @override
   void initState() {
     super.initState();
-    final client = getIt<GraphqlService>().client;
-    _indexing = Query(
-      client,
-      GAdminIndexingReq((b) => b..fetchPolicy = FetchPolicy.NoCache),
+    final graphql = getIt<GraphqlService>();
+    _indexing = LiveQuery(
+      graphql,
+      feeds: [
+        LiveFeed.of(
+          GAdminScannerStatusUpdatesReq(
+            (b) => b..fetchPolicy = FetchPolicy.NoCache,
+          ),
+          (value, data) =>
+              (libraries: data.scannerStatus.toList(), search: value?.search),
+        ),
+        LiveFeed.of(
+          GAdminSearchIndexUpdatesReq(
+            (b) => b..fetchPolicy = FetchPolicy.NoCache,
+          ),
+          (value, data) =>
+              (libraries: value?.libraries, search: data.searchIndexStatus),
+        ),
+      ],
+      fetch: () async {
+        final data = await graphql.run(
+          GAdminIndexingReq((b) => b..fetchPolicy = FetchPolicy.NoCache),
+        );
+        return (
+          libraries: data.scannerStatus.toList(),
+          search: data.searchIndexStatus,
+        );
+      },
+      // Quick while a scan runs, so its counts move; idly otherwise.
+      every: (value) => _cadence(_busy(value)),
     );
     _endpoint = Query(
-      client,
+      graphql.client,
       GEmbeddingEndpointSettingsReq(
         (b) => b..fetchPolicy = FetchPolicy.NoCache,
       ),
     );
     _stopCadence = effect(() {
-      final entries = _indexing.data.value?.scannerStatus;
-      final busy = entries?.any(_running) ?? false;
-      untracked(() => _setCadence(busy));
+      final busy = _busy(_indexing.data.value);
+      untracked(() => _setClock(busy));
     });
   }
 
-  /// Quick while a scan runs, so its counts move; idly otherwise.
-  void _setCadence(bool busy) {
-    if (_pollingBusy == busy) return;
-    _pollingBusy = busy;
-    _poll?.cancel();
-    _poll = Poller(() {
-      _now.value = DateTime.now();
-      _indexing.refetch();
-    }, Duration(milliseconds: busy ? 2500 : 15000));
+  static bool _busy(_Indexing? value) =>
+      value?.libraries?.any(_running) ?? false;
+
+  static Duration _cadence(bool busy) =>
+      Duration(milliseconds: busy ? 2500 : 15000);
+
+  /// Moves the elapsed and next-scan times, at the pace the fallback polls.
+  void _setClock(bool busy) {
+    if (_clockBusy == busy) return;
+    _clockBusy = busy;
+    _clock?.cancel();
+    _clock = Poller(() => _now.value = DateTime.now(), _cadence(busy));
   }
 
   @override
   void dispose() {
     _stopCadence();
-    _poll?.cancel();
+    _clock?.cancel();
     _indexing.dispose();
     _endpoint.dispose();
     _url.dispose();
@@ -210,18 +243,18 @@ class _IndexingSectionState extends State<IndexingSection> {
   @override
   Widget build(BuildContext context) => SignalBuilder(
     builder: (context) {
-      if (_indexing.waiting.value) {
-        return const NfSkeletonRows();
-      }
       final data = _indexing.data.value;
-      if (data == null) {
+      final entries = data?.libraries;
+      final error = _indexing.error.value;
+      if (entries == null) {
+        if (error == null) return const NfSkeletonRows();
         return NfState.error(
           title: 'Couldn’t read indexing state',
-          message: _indexing.error.value?.toString(),
+          message: error.toString(),
           retry: _indexing.refetch,
         );
       }
-      final entries = data.scannerStatus.toList();
+      final search = data?.search;
       return AdminStack(
         children: [
           if (entries.isEmpty)
@@ -231,7 +264,7 @@ class _IndexingSectionState extends State<IndexingSection> {
               message: 'Create a library on the Libraries tab; its scans, watcher and schedule show up here.',
             ),
           for (final entry in entries) _entryPanel(entry),
-          _searchPanel(data.searchIndexStatus),
+          if (search != null) _searchPanel(search),
         ],
       );
     },
@@ -469,7 +502,7 @@ class _IndexingSectionState extends State<IndexingSection> {
     );
   }
 
-  Widget _searchPanel(GAdminIndexingData_searchIndexStatus search) {
+  Widget _searchPanel(GSearchIndexFields search) {
     final remote = search.remoteHost;
     final current = _endpoint.data.value?.embeddingEndpoint;
     final namespace = search.namespace;

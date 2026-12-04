@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# A playback in progress: the query and the subscription share it.
+#import 'stream_summary_fields.graphql'
+
+fragment AdminStreamFields on ActiveStream {
+  id
+  user { id name avatarUrl }
+  work { id title kind year runtimeMs parentId }
+  mediaFileId
+  channelId
+  device
+  startedAt
+  lastActiveAt
+  positionMs
+  decision {
+    route
+    plan
+    reasons { code description }
+    source { ...StreamSummaryFields }
+    target { ...StreamSummaryFields }
+    encoder
+    audioEncoder
+    hardware
+    tonemap
+  }
+  transcode { jobId status encoder hardware fps speed outTimeMs error }
+}

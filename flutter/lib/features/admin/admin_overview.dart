@@ -7,15 +7,13 @@ import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
-import '../../graphql/queries/__generated__/admin_active_streams.data.gql.dart';
-import '../../graphql/queries/__generated__/admin_active_streams.req.gql.dart';
-import '../../graphql/queries/__generated__/admin_active_streams.var.gql.dart';
-import '../../graphql/queries/__generated__/admin_indexing.data.gql.dart';
 import '../../graphql/queries/__generated__/admin_indexing.req.gql.dart';
-import '../../graphql/queries/__generated__/admin_indexing.var.gql.dart';
+import '../../graphql/queries/__generated__/admin_scanner_status_updates.req.gql.dart';
 import '../../graphql/queries/__generated__/admin_transcoder.data.gql.dart';
 import '../../graphql/queries/__generated__/admin_transcoder.req.gql.dart';
 import '../../graphql/queries/__generated__/admin_transcoder.var.gql.dart';
+import '../../graphql/queries/fragments/__generated__/admin_stream_fields.data.gql.dart';
+import '../../graphql/queries/fragments/__generated__/library_index_fields.data.gql.dart';
 import '../../graphql/query.dart';
 import '../../services/graphql.dart';
 import '../../theme.dart';
@@ -25,6 +23,7 @@ import '../account/account_widgets.dart';
 import 'admin_controller.dart';
 import 'admin_format.dart';
 import 'admin_issues.dart';
+import 'admin_playback.dart';
 import 'admin_widgets.dart';
 
 /// The live sample's state: how fresh these numbers are.
@@ -88,33 +87,35 @@ class OverviewSection extends StatefulWidget {
 }
 
 class _OverviewSectionState extends State<OverviewSection> {
-  late final Query<GAdminActiveStreamsData, GAdminActiveStreamsVars> _streams;
-  late final Query<GAdminIndexingData, GAdminIndexingVars> _indexing;
+  late final LiveQuery<List<GAdminStreamFields>> _streams;
+  late final LiveQuery<List<GLibraryIndexFields>> _indexing;
   late final Query<GAdminTranscoderData, GAdminTranscoderVars> _transcoder;
-  late final Poller _streamsPoll;
-  late final Poller _indexingPoll;
 
   @override
   void initState() {
     super.initState();
-    final client = getIt<GraphqlService>().client;
-    _streams = Query(
-      client,
-      GAdminActiveStreamsReq((b) => b..fetchPolicy = FetchPolicy.NoCache),
+    final graphql = getIt<GraphqlService>();
+    _streams = activeStreams(graphql, every: const Duration(seconds: 5));
+    _indexing = LiveQuery(
+      graphql,
+      feeds: [
+        LiveFeed.of(
+          GAdminScannerStatusUpdatesReq(
+            (b) => b..fetchPolicy = FetchPolicy.NoCache,
+          ),
+          (_, data) => data.scannerStatus.toList(),
+        ),
+      ],
+      fetch: () async => (await graphql.run(
+        GAdminIndexingReq((b) => b..fetchPolicy = FetchPolicy.NoCache),
+      )).scannerStatus.toList(),
+      every: (_) => const Duration(seconds: 20),
     );
-    _indexing = Query(
-      client,
-      GAdminIndexingReq((b) => b..fetchPolicy = FetchPolicy.NoCache),
-    );
-    _transcoder = Query(client, GAdminTranscoderReq());
-    _streamsPoll = Poller(_streams.refetch, const Duration(seconds: 5));
-    _indexingPoll = Poller(_indexing.refetch, const Duration(seconds: 20));
+    _transcoder = Query(graphql.client, GAdminTranscoderReq());
   }
 
   @override
   void dispose() {
-    _streamsPoll.cancel();
-    _indexingPoll.cancel();
     _streams.dispose();
     _indexing.dispose();
     _transcoder.dispose();
@@ -129,13 +130,12 @@ class _OverviewSectionState extends State<OverviewSection> {
       final status = live.status.value;
       final history = live.history.value;
       final admin = controller.admin.data.value;
-      final streams = _streams.data.value?.activeStreams.toList() ?? const [];
+      final streams = _streams.data.value ?? const [];
       final transcoding = streams
           .where((s) => s.decision.route == GPlaybackRouteKind.TRANSCODE)
           .length;
       final info = _transcoder.data.value?.transcoderInfo;
-      final libraries =
-          _indexing.data.value?.scannerStatus.toList() ?? const [];
+      final libraries = _indexing.data.value ?? const [];
       void go(AdminSection section) => controller.open(section);
 
       final issues = status == null
@@ -403,7 +403,7 @@ class _OverviewSectionState extends State<OverviewSection> {
     },
   );
 
-  Widget _streamState(GAdminActiveStreamsData_activeStreams stream) {
+  Widget _streamState(GAdminStreamFields stream) {
     final decision = stream.decision;
     if (decision.route == GPlaybackRouteKind.DIRECT) {
       return const StatePill('Direct', tone: StateTone.ok);

@@ -1,22 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // What the sidebar's status row says about the server, a port of the web's
-// ServerStatus: polled while the row is on screen, and only for administrators,
-// since nobody else may ask.
-
-import 'dart:async';
+// ServerStatus: followed while the row is on screen, and only for
+// administrators, since nobody else may ask.
 
 import 'package:ferry/ferry.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
-import '../../graphql/__generated__/schema.schema.gql.dart';
-import '../../graphql/queries/__generated__/server_activity.data.gql.dart';
 import '../../graphql/queries/__generated__/server_activity.req.gql.dart';
-import '../../graphql/queries/__generated__/server_activity_scans.data.gql.dart';
-import '../../graphql/queries/__generated__/server_activity_scans.req.gql.dart';
-import '../../graphql/queries/__generated__/server_activity_versions.data.gql.dart';
-import '../../graphql/queries/__generated__/server_activity_versions.req.gql.dart';
+import '../../graphql/queries/__generated__/server_activity_updates.req.gql.dart';
+import '../../graphql/queries/fragments/__generated__/server_activity_fields.data.gql.dart';
+import '../../graphql/query.dart';
 import '../../services/graphql.dart';
 import '../../services/session.dart';
 import '../admin/admin_controller.dart';
@@ -54,15 +49,15 @@ typedef ScanRow = ({
   ({int added, int updated, int removed})? run,
 });
 typedef StreamRow = ({String viewer, String? title, bool transcoding});
-typedef VersionRow = ({bool running, double progress});
+
+/// Versions being made, and the mean progress of those running.
+typedef OptimizingRow = ({int running, int queued, double progress});
 
 /// What's going on, innermost ring first.
 List<ActivityEntry> activityRings({
-  required int scanCount,
   required List<ScanRow> scanning,
   required List<StreamRow> streams,
-  required List<VersionRow> versions,
-  int queuedVersions = 0,
+  OptimizingRow optimizing = (running: 0, queued: 0, progress: 0),
 }) {
   String watchers(Iterable<StreamRow> rows) =>
       rows.map((row) => '${row.viewer} · ${row.title ?? 'Live TV'}').join(', ');
@@ -70,17 +65,15 @@ List<ActivityEntry> activityRings({
   // finished.
   final transcoding = streams.where((row) => row.transcoding);
   final playing = streams.where((row) => !row.transcoding);
-  final optimizing = versions.where((row) => row.running);
-  final queued = queuedVersions;
   final run = scanning.length == 1 ? scanning.first.run : null;
   return [
-    if (scanCount > 0)
+    if (scanning.isNotEmpty)
       ActivityEntry(
         kind: ActivityKind.scan,
         short: 'Scanning',
         title: scanning.length == 1
             ? 'Scanning ${scanning.first.library}'
-            : 'Scanning ${_count(scanCount, 'library', 'libraries')}',
+            : 'Scanning ${_count(scanning.length, 'library', 'libraries')}',
         detail: run == null
             ? 'Looking for changes'
             : '${run.added} added · ${run.updated} updated · ${run.removed} removed',
@@ -102,15 +95,15 @@ List<ActivityEntry> activityRings({
         detail: watchers(playing),
         section: AdminSection.playback,
       ),
-    if (optimizing.isNotEmpty)
+    if (optimizing.running > 0)
       ActivityEntry(
         kind: ActivityKind.optimize,
         short: 'Optimizing',
-        title: 'Optimizing ${_count(optimizing.length, 'version')}',
-        detail: queued > 0 ? '$queued more queued' : 'Nothing else queued',
-        progress:
-            optimizing.fold(0.0, (total, row) => total + row.progress) /
-            optimizing.length,
+        title: 'Optimizing ${_count(optimizing.running, 'version')}',
+        detail: optimizing.queued > 0
+            ? '${optimizing.queued} more queued'
+            : 'Nothing else queued',
+        progress: optimizing.progress,
         section: AdminSection.transcoding,
       ),
   ];
@@ -160,80 +153,73 @@ String activitySummary({
 
 class ServerActivity {
   ServerActivity() {
-    unawaited(_pollActivity());
-    unawaited(_pollVersions());
-    _activityTimer = Timer.periodic(_every, (_) => unawaited(_pollActivity()));
-    // The whole table, every row, so it runs at a gentler pace.
-    _versionsTimer = Timer.periodic(
-      _every * 3,
-      (_) => unawaited(_pollVersions()),
+    final graphql = getIt<GraphqlService>();
+    _activity = LiveQuery(
+      graphql,
+      feeds: [
+        LiveFeed.of(
+          GServerActivityUpdatesReq(
+            (b) => b..fetchPolicy = FetchPolicy.NoCache,
+          ),
+          (_, data) => data.serverActivity,
+        ),
+      ],
+      fetch: () async => (await graphql.run(
+        GServerActivityReq((b) => b..fetchPolicy = FetchPolicy.NoCache),
+      )).serverActivity,
+      every: (_) => const Duration(seconds: 5),
     );
   }
 
-  static const _every = Duration(seconds: 5);
+  late final LiveQuery<GServerActivityFields> _activity;
 
-  final _graphql = getIt<GraphqlService>();
-  late final Timer _activityTimer;
-  late final Timer _versionsTimer;
-  var _closed = false;
-
-  final _activity = signal<GServerActivityData?>(null);
-  final _scans = signal<GServerActivityScansData?>(null);
-  final _versions = signal<GServerActivityVersionsData?>(null);
-  final _unreachable = signal(false);
+  /// Not a dropped socket alone: the server didn't answer the fallback either.
+  late final _unreachable = computed(
+    () => _activity.polling.value && _activity.error.value != null,
+  );
 
   late final problems = computed(() {
-    final status = _activity.value?.systemStatus;
+    final unreachable = _unreachable.value;
+    final activity = _activity.data.value;
     return activityProblems(
-      unreachable: _unreachable.value,
-      databaseHealthy: _unreachable.value
-          ? null
-          : status?.server.database.healthy,
-      pluginsPaused: _unreachable.value ? 0 : status?.plugins.circuitOpen ?? 0,
+      unreachable: unreachable,
+      databaseHealthy: unreachable ? null : activity?.databaseHealthy,
+      pluginsPaused: unreachable ? 0 : activity?.pluginsPaused ?? 0,
     );
   });
 
   late final rings = computed(() {
-    if (_unreachable.value) return const <ActivityEntry>[];
-    final data = _activity.value;
-    final scanCount = data?.systemStatus.activeScans ?? 0;
-    final scans = _scans.value;
-    final versions = _versions.value;
+    final activity = _activity.data.value;
+    if (_unreachable.value || activity == null) return const <ActivityEntry>[];
+    final optimizing = activity.optimizing;
     return activityRings(
-      scanCount: scanCount,
       scanning: [
-        if (scanCount > 0 && scans != null)
-          for (final row in scans.scannerStatus)
-            if (row.activeScan != null || row.scan.state == GScanState.RUNNING)
-              (
-                library: row.library.name,
-                run: row.activeScan == null
-                    ? null
-                    : (
-                        added: row.activeScan!.added,
-                        updated: row.activeScan!.updated,
-                        removed: row.activeScan!.removed,
-                      ),
+        for (final scan in activity.scans)
+          (
+            library: scan.libraryName,
+            run: switch (scan.run) {
+              null => null,
+              final run => (
+                added: run.added,
+                updated: run.updated,
+                removed: run.removed,
               ),
+            },
+          ),
       ],
       streams: [
-        if (data != null)
-          for (final stream in data.activeStreams)
-            (
-              viewer: stream.user.name,
-              title: stream.work?.title,
-              transcoding: stream.transcode?.status == 'running',
-            ),
+        for (final stream in activity.streams)
+          (
+            viewer: stream.viewer,
+            title: stream.title,
+            transcoding: stream.transcoding,
+          ),
       ],
-      versions: [
-        if (versions != null)
-          // Running ones lead the list, so the first few hold them all.
-          for (final version in versions.optimizedVersions.nodes)
-            (
-              running: version.status == GOptimizedVersionStatus.RUNNING,
-              progress: version.progress,
-            ),
-      ],
+      optimizing: (
+        running: optimizing.running,
+        queued: optimizing.queued,
+        progress: optimizing.progress,
+      ),
     );
   });
 
@@ -246,44 +232,5 @@ class ServerActivity {
     );
   });
 
-  Future<void> _pollActivity() async {
-    try {
-      final data = await _graphql.run(
-        GServerActivityReq((b) => b..fetchPolicy = FetchPolicy.NoCache),
-      );
-      if (_closed) return;
-      batch(() {
-        _activity.value = data;
-        _unreachable.value = false;
-      });
-      // Stats every library root, so only ask while there's a scan to name.
-      if (data.systemStatus.activeScans > 0) await _pollScans();
-    } on Exception {
-      if (!_closed) _unreachable.value = true;
-    }
-  }
-
-  Future<void> _pollScans() async {
-    final data = await _graphql.run(
-      GServerActivityScansReq((b) => b..fetchPolicy = FetchPolicy.NoCache),
-    );
-    if (!_closed) _scans.value = data;
-  }
-
-  Future<void> _pollVersions() async {
-    try {
-      final data = await _graphql.run(
-        GServerActivityVersionsReq((b) => b..fetchPolicy = FetchPolicy.NoCache),
-      );
-      if (!_closed) _versions.value = data;
-    } on Exception {
-      // The activity poll says when the server's away; this keeps its last answer.
-    }
-  }
-
-  void dispose() {
-    _closed = true;
-    _activityTimer.cancel();
-    _versionsTimer.cancel();
-  }
+  void dispose() => _activity.dispose();
 }

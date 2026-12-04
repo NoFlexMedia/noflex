@@ -23,8 +23,10 @@
     return [0, 1, 2, 3, 4].map((n) => n * clean);
   });
   let top = $derived(ticks.at(-1) || 1);
-  // Thin x labels so they never collide: at most ~8 across.
-  let every = $derived(Math.max(1, Math.ceil(points.length / 8)));
+  // Thin x labels so they never collide: at most ~8 across, and one per
+  // 56px or so, as "Nov 29" needs on a phone.
+  let axisWidth = $state(0);
+  let every = $derived(Math.max(1, Math.ceil(points.length / Math.min(8, Math.max(2, Math.floor(axisWidth / 56) || 8)))));
   let hovered = $state(null);
   let unit = $derived(metric === "plays" ? "plays" : "hours");
 </script>
@@ -57,7 +59,7 @@
       {/each}
     </div>
   </div>
-  <div class="axis" style:--n={points.length} aria-hidden="true">
+  <div class="axis" style:--n={points.length} aria-hidden="true" bind:clientWidth={axisWidth}>
     {#each points as point, index (point.start)}
       <span>{index % every === 0 ? bucketLabel(point.start, bucket) : ""}</span>
     {/each}

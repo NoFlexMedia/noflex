@@ -55,7 +55,8 @@
     <section class="panel dense">
       <header class="panel-head">
         <span class="panel-icon"><DownloadSimple size={18} /></span>
-        <div class="grow"><h2>Downloads</h2><p>Whether people signed in here, or linked from another server, can keep copies on their devices. Streaming isn’t affected, and copies already on a device stay there.</p></div>
+        <div><h2>Downloads</h2><p>Whether people signed in here, or linked from another server, can keep copies on their devices. Streaming isn’t affected, and copies already on a device stay there.</p></div>
+        <span class="spacer"></span>
         <label class="toggle"><input type="checkbox" class="switch" aria-label="Allow downloads" checked={app.server?.downloadsAllowed ?? true} onchange={changeDownloads} /><span><strong>Allow downloads</strong></span></label>
       </header>
     </section>
@@ -117,21 +118,22 @@
     <section class="panel dense">
       <header class="panel-head">
         <span class="panel-icon"><Gear size={18} /></span>
-        <div class="grow"><h2>Configuration</h2><p>The resolved config — files plus <code>NOFLEX_*</code> overrides. {redacted ? `${redacted} secret-looking ${redacted === 1 ? "value is" : "values are"} hidden.` : "Secret-looking values are hidden."}</p></div>
+        <div><h2>Configuration</h2><p>The resolved config — files plus <code>NOFLEX_*</code> overrides. {redacted ? `${redacted} secret-looking ${redacted === 1 ? "value is" : "values are"} hidden.` : "Secret-looking values are hidden."}</p></div>
+        <span class="spacer"></span>
         <input class="input search-input" type="search" placeholder="Filter keys or values" bind:value={filter} aria-label="Filter configuration" />
         <button class="btn ghost sm" onclick={copyConfig}>{#if copied}<Check size={14} />{:else}<Copy size={14} />{/if}{copied ? "Copied" : "Copy"}</button>
       </header>
       <div class="dtable-wrap">
-        <table class="dtable config">
+        <table class="dtable config cards">
           <thead><tr><th scope="col">Key</th><th scope="col">Value</th></tr></thead>
           <tbody>
             {#each config as row (row.key)}
               <tr>
-                <td class="mono key">{row.key}</td>
-                <td class="mono wrap">{#if row.redacted}<span class="state warn"><Lock size={11} />hidden</span>{:else if row.value == null}<span class="faint">unset</span>{:else if row.value === ""}<span class="faint">empty</span>{:else}{row.value}{/if}</td>
+                <td class="mono key span-all">{row.key}</td>
+                <td class="mono wrap span-all">{#if row.redacted}<span class="state warn"><Lock size={11} />hidden</span>{:else if row.value == null}<span class="faint">unset</span>{:else if row.value === ""}<span class="faint">empty</span>{:else}{row.value}{/if}</td>
               </tr>
             {:else}
-              <tr><td colspan="2" class="faint">No keys match.</td></tr>
+              <tr><td colspan="2" class="faint span-all">No keys match.</td></tr>
             {/each}
           </tbody>
         </table>
@@ -143,8 +145,12 @@
 <style>
   .tall { height: 220px; }
   .grow { flex: 1; min-width: 0; }
-  .panel-head { flex-wrap: wrap; }
   .error { display: flex; align-items: center; gap: 8px; color: var(--danger); font-size: 0.86rem; margin-bottom: 12px; }
   .config .key { color: var(--text); white-space: nowrap; width: 1%; padding-right: 24px; }
   .config td { padding-block: 6px; }
+  @media (max-width: 560px) {
+    .config.cards tr { gap: 2px; padding-block: 8px; }
+    .config .key { width: auto; padding-right: 0; white-space: normal; }
+    .panel-head .search-input { flex: 1 1 0; width: auto !important; min-width: 0; }
+  }
 </style>

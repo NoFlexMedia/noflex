@@ -332,6 +332,8 @@
   .what strong { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .what .chip { height: 21px; font-size: 0.7rem; }
   .what small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* A switch's note is a sentence to read, not a label to clip. */
+  .toggle .what small { white-space: normal; }
   .seen { display: grid; justify-items: end; gap: 2px; text-align: right; }
   .seen code { color: var(--text-3); font-size: 0.78rem; }
   .seen time { color: var(--text-3); font-size: 0.83rem; }
@@ -354,5 +356,6 @@
     .smart-devices li { grid-template-columns: minmax(0, 1fr) auto; }
     .smart-devices .toggle { grid-column: 1 / -1; }
     .seen { justify-items: start; text-align: left; order: 3; flex-basis: 100%; padding-left: 52px; }
+    .list .what small { white-space: normal; }
   }
 </style>

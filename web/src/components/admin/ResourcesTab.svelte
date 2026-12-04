@@ -90,7 +90,7 @@
             </span>
           {/each}
         </button>
-        <p class="legend cpu-legend">{#if s.cpu.breakdown}<span class="swatch user"></span>user <span class="swatch system"></span>system <span class="swatch iowait"></span>I/O wait <span class="key own"></span>NoFlex{/if}<span class="hint">{pinCorePercents ? "showing % · tap to show threads" : "hover or tap for each thread's %"}</span></p>
+        <p class="legend cpu-legend">{#if s.cpu.breakdown}<span class="pair"><span class="swatch user"></span>user</span> <span class="pair"><span class="swatch system"></span>system</span> <span class="pair"><span class="swatch iowait"></span>I/O wait</span> <span class="pair"><span class="key own"></span>NoFlex</span>{/if}<span class="hint">{pinCorePercents ? "showing % · tap to show threads" : "hover or tap for each thread's %"}</span></p>
         <dl class="kv cpu-stats">
           <div><dt>NoFlex</dt><dd><Num value={ownCpu} format={(n) => percent(n, 1)} />{#if s.process.childProcesses}<small> · {s.process.childProcesses} {s.process.childProcesses === 1 ? "child" : "children"}</small>{/if}</dd></div>
           {#if busiest}<div><dt>Busiest thread</dt><dd>#{busiest.index} · {percent(busiest.usagePercent)}</dd></div>{/if}
@@ -136,11 +136,12 @@
       <section class="panel dense">
         <header class="panel-head">
           <span class="panel-icon"><Broadcast size={18} /></span>
-          <div class="grow"><h2>Network</h2><p>Non-loopback interfaces combined.</p></div>
-          <span class="big tabular small-big">↓ <Num value={s.networkTotal.rxBytesPerSec} format={rate} /><br />↑ <Num value={s.networkTotal.txBytesPerSec} format={rate} /></span>
+          <div><h2>Network</h2><p>Non-loopback interfaces combined.</p></div>
+          <span class="spacer"></span>
+          <span class="big tabular small-big rates"><span>↓ <Num value={s.networkTotal.rxBytesPerSec} format={rate} /></span><span>↑ <Num value={s.networkTotal.txBytesPerSec} format={rate} /></span></span>
         </header>
         <div class="spark-lg"><Spark values={history.map((h) => h.rxBytesPerSec)} alt={history.map((h) => h.txBytesPerSec)} tone="green" label="Network receive (solid) and transmit (dashed)" /></div>
-        <p class="legend"><span class="key rx"></span>receive <span class="key tx"></span>transmit</p>
+        <p class="legend"><span class="pair"><span class="key rx"></span>receive</span> <span class="pair"><span class="key tx"></span>transmit</span></p>
         <div class="sub-head own-head">
           <h3>NoFlex</h3>
           <span class="tabular own-rate">↓ <Num value={traffic.clients.rxBytesPerSec + traffic.plugins.rxBytesPerSec} format={rate} /> · ↑ <Num value={traffic.clients.txBytesPerSec + traffic.plugins.txBytesPerSec} format={rate} /></span>
@@ -161,7 +162,8 @@
     <section class="panel dense">
       <header class="panel-head">
         <span class="panel-icon"><Broadcast size={18} /></span>
-        <div class="grow"><h2>Interfaces</h2><p>Rates over the last sample interval; totals since the interface came up.</p></div>
+        <div><h2>Interfaces</h2><p>Rates over the last sample interval; totals since the interface came up.</p></div>
+        <span class="spacer"></span>
         <label class="check"><input type="checkbox" bind:checked={showAllNics} />Show all{hiddenNics && !showAllNics ? ` (+${hiddenNics})` : ""}</label>
       </header>
       <div class="dtable-wrap">
@@ -189,14 +191,15 @@
     <section class="panel dense">
       <header class="panel-head">
         <span class="panel-icon"><HardDrive size={18} /></span>
-        <div class="grow"><h2>Disk activity</h2><p>Reads and writes on the drives holding NoFlex's folders, and how much of it is NoFlex.</p></div>
+        <div><h2>Disk activity</h2><p>Reads and writes on the drives holding NoFlex's folders, and how much of it is NoFlex.</p></div>
+        <span class="spacer"></span>
         {#if disks.devices.length}<span class="big tabular small-big"><Num value={diskTotal} format={throughput} /></span>{/if}
       </header>
       {#if !disks.devices.length && !disks.server}
         <p class="faint">Disk activity comes from Linux's block device counters, which this server's operating system doesn't have. Sizes and free space below still work.</p>
       {:else}
         <div class="spark-lg"><Spark values={history.map((h) => h.diskReadBytesPerSec + h.diskWriteBytesPerSec)} alt={history.map((h) => h.serverDiskReadBytesPerSec + h.serverDiskWriteBytesPerSec)} tone="blue" label="All reads and writes on these drives (solid) and NoFlex's (dashed)" /></div>
-        <p class="legend"><span class="key all"></span>everything on these drives <span class="key own"></span>NoFlex</p>
+        <p class="legend"><span class="pair"><span class="key all"></span>everything on these drives</span> <span class="pair"><span class="key own"></span>NoFlex</span></p>
         {#if disks.server}
           <dl class="kv own disk-own">
             <div><dt>NoFlex reading</dt><dd><Num value={disks.server.readBytesPerSec} format={throughput} /></dd></div>
@@ -272,7 +275,7 @@
           </tbody>
         </table>
       </div>
-      <p class="legend drive-legend"><span class="swatch mine"></span>this folder <span class="swatch other"></span>everything else on the drive</p>
+      <p class="legend drive-legend"><span class="pair"><span class="swatch mine"></span>this folder</span> <span class="pair"><span class="swatch other"></span>everything else on the drive</span></p>
     </section>
   {/if}
 </div>
@@ -309,7 +312,9 @@
   .bars { display: grid; gap: 12px; margin-bottom: 16px; }
   .bar-row { display: grid; grid-template-columns: 44px 1fr auto; align-items: center; gap: 12px; font-size: 0.84rem; color: var(--text-2); }
   .bar-row > span:last-child { min-width: 15ch; text-align: right; color: var(--text-3); }
-  .legend { display: flex; align-items: center; gap: 8px; font-size: 0.78rem; color: var(--text-3); }
+  .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 0.78rem; color: var(--text-3); }
+  .pair { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .rates { display: grid; }
   .key { width: 16px; height: 0; border-top: 2px solid var(--success); }
   .key.tx { border-top: 2px dashed var(--focus); margin-left: 8px; }
   .addr { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -342,5 +347,5 @@
   .swatch { width: 10px; height: 10px; border-radius: 3px; }
   .swatch.other { margin-left: 8px; }
   .warn-text { color: var(--warning) !important; }
-  @media (max-width: 560px) { .bar-row { grid-template-columns: 40px 1fr; } .bar-row > span:last-child { grid-column: 2; text-align: left; } .own, .cpu-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .folder, .size, .drive-col, .usage-col { min-width: 0; width: auto; } .dtable.cards.folders tr { grid-template-columns: minmax(0, 1fr) auto; } .dtable.cards.folders td.size { text-align: right; overflow-wrap: normal; } .dtable.cards.folders td.folder { display: grid; } .nics .addr { max-width: none; } }
+  @media (max-width: 560px) { .bar-row { grid-template-columns: 40px 1fr; } .bar-row > span:last-child { grid-column: 2; text-align: left; } .own, .cpu-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .folder, .size, .drive-col, .usage-col { min-width: 0; width: auto; } .dtable.cards.folders tr { grid-template-columns: minmax(0, 1fr) auto; } .dtable.cards.folders td.size { text-align: right; overflow-wrap: normal; } .dtable.cards.folders td.folder { display: grid; } .nics .addr { max-width: none; } .rates { display: flex; gap: 14px; } .spacer + .big { text-align: left; } }
 </style>

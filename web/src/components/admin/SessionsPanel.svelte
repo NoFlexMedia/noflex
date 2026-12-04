@@ -81,11 +81,10 @@
 <section class="panel">
   <header class="panel-head">
     <span class="panel-icon"><Devices size={19} /></span>
-    <div>
+    <div class="grow">
       <h2>Active sessions</h2>
       <p>{#if sessions.length}{sessions.length} signed in · {activeCount} active now · {peopleCount} {peopleCount === 1 ? "person" : "people"}{:else}Every signed-in device on this server{/if}</p>
     </div>
-    <span class="spacer"></span>
     <button class="icon-btn sm" aria-label="Refresh sessions" onclick={onrefresh}><ArrowsClockwise size={16} /></button>
   </header>
   {#if sessions.length}
@@ -149,6 +148,7 @@
   .search:focus-within { border-color: var(--line-strong); }
   .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font: inherit; font-size: 0.88rem; }
   .person + .person { margin-top: 18px; }
+  .grow { flex: 1; min-width: 0; }
   .person header { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 32px; }
   .person h3 { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 0.94rem; font-weight: 650; }
   .person h3 small { flex: none; font-size: 0.78rem; font-weight: 450; color: var(--text-3); }

@@ -198,18 +198,18 @@
 
         <div class="sub-head"><h3>Folders</h3></div>
         <div class="dtable-wrap">
-          <table class="dtable">
+          <table class="dtable cards">
             <tbody>
               {#each entry.roots as root (root.path)}
                 <tr>
-                  <td class="mono wrap">{root.path}</td>
-                  <td class="num">
+                  <td class="mono wrap span-all">{root.path}</td>
+                  <td class="num span-all">
                     {#if root.readable}<span class="state ok">Readable</span>
                     {:else if root.exists}<span class="state bad" title={root.error ?? undefined}>{root.isDir ? "Unreadable" : "Not a folder"}</span>
                     {:else}<span class="state bad" title={root.error ?? undefined}>Missing</span>{/if}
                   </td>
                 </tr>
-                {#if root.error && !root.readable}<tr class="note"><td colspan="2" class="error-cell">{root.error}</td></tr>{/if}
+                {#if root.error && !root.readable}<tr class="note"><td colspan="2" class="error-cell span-all">{root.error}</td></tr>{/if}
               {/each}
             </tbody>
           </table>
@@ -311,6 +311,7 @@
   .small { font-size: 0.78rem; margin-top: 2px; }
   .warn-text { color: var(--warning) !important; }
   .note td { border-top: 0; padding-top: 0; }
+  @media (max-width: 560px) { .dtable.cards tr { gap: 6px; padding-block: 10px; } .dtable.cards tr.note { border-top: 0; padding-top: 0; } }
   .error-cell { color: var(--danger); font-size: 0.8rem; }
   .failures { display: grid; gap: 8px; max-height: 320px; overflow-y: auto; }
   .failures li { display: grid; gap: 2px; padding: 8px 10px; border-radius: var(--r-s); background: rgb(255 255 255 / 0.025); }

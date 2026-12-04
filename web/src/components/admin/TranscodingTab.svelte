@@ -357,19 +357,19 @@
           <div><h2>This browser</h2><p>What it reported it can decode. Sizes are each profile’s largest picture, bounded by its level.</p></div>
         </header>
         <div class="dtable-wrap">
-          <table class="dtable">
+          <table class="dtable cards">
             <thead><tr><th scope="col">Video</th><th scope="col">Best profile</th><th scope="col">Max picture</th><th scope="col">Bit depth</th><th scope="col">Dynamic range</th></tr></thead>
             <tbody>
               {#each browser.videoCodecs as support (support.codec)}
                 <tr>
-                  <td class="strong">{codec(support.codec)}</td>
-                  <td>{profileName(support.profiles[0]) || "—"}</td>
-                  <td class="nowrap" title={support.maxPixels ? megapixels(support.maxPixels) : null}>{support.maxPixels ? pixelTier(support.maxPixels) : "—"}</td>
-                  <td>{support.maxBitDepth ? `${support.maxBitDepth}-bit` : "—"}</td>
-                  <td>{support.videoRanges.join(", ").replaceAll("_", " ")}</td>
+                  <td class="strong span-all">{codec(support.codec)}</td>
+                  <td data-label="Best profile">{profileName(support.profiles[0]) || "—"}</td>
+                  <td class="nowrap" data-label="Max picture" title={support.maxPixels ? megapixels(support.maxPixels) : null}>{support.maxPixels ? pixelTier(support.maxPixels) : "—"}</td>
+                  <td data-label="Bit depth">{support.maxBitDepth ? `${support.maxBitDepth}-bit` : "—"}</td>
+                  <td class="span-all" data-label="Dynamic range">{support.videoRanges.join(", ").replaceAll("_", " ")}</td>
                 </tr>
               {:else}
-                <tr><td colspan="5" class="faint">No video codecs reported.</td></tr>
+                <tr><td colspan="5" class="faint span-all">No video codecs reported.</td></tr>
               {/each}
             </tbody>
           </table>
@@ -383,18 +383,18 @@
         <div><h2>Transcode ladder</h2><p>A re-encode uses the smallest rung of its codec that holds the picture. Live playback prefers what the hardware encoder can do, then H.264.</p></div>
       </header>
       <div class="dtable-wrap">
-        <table class="dtable">
+        <table class="dtable cards">
           <thead><tr><th scope="col">Max picture</th><th scope="col">Video profile</th><th scope="col">Audio</th><th scope="col">Container</th><th scope="col" class="num">Bitrate</th><th scope="col">Encoder</th><th scope="col">This browser</th></tr></thead>
           <tbody>
             {#each info.ladder as rung (rung.maxPixels + rung.videoCodec)}
               <tr>
                 <td class="strong nowrap" title={megapixels(rung.maxPixels)}>{pixelTier(rung.maxPixels)}</td>
-                <td class="nowrap">{codec(rung.videoCodec)} {profileName(rung.videoProfile)}</td>
-                <td>{rung.audioCodec}</td>
-                <td class="mono">{rung.container}</td>
-                <td class="num">{(rung.bitrateKbps / 1000).toFixed(1)} Mb/s</td>
-                <td class="nowrap"><code>{rung.encoder}</code> {#if rung.encoderAvailable}<span class="state ok">available</span>{:else}<span class="state bad">missing</span>{/if}</td>
-                <td>{#if browserPlays(rung) === null}<span class="faint">—</span>{:else if browserPlays(rung)}<span class="state ok">plays</span>{:else}<span class="faint">can’t decode</span>{/if}</td>
+                <td class="nowrap span-2">{codec(rung.videoCodec)} {profileName(rung.videoProfile)}</td>
+                <td data-label="Audio">{rung.audioCodec}</td>
+                <td class="mono" data-label="Container">{rung.container}</td>
+                <td class="num" data-label="Bitrate">{(rung.bitrateKbps / 1000).toFixed(1)} Mb/s</td>
+                <td class="nowrap span-2" data-label="Encoder"><code>{rung.encoder}</code> {#if rung.encoderAvailable}<span class="state ok">available</span>{:else}<span class="state bad">missing</span>{/if}</td>
+                <td data-label="This browser">{#if browserPlays(rung) === null}<span class="faint">—</span>{:else if browserPlays(rung)}<span class="state ok">plays</span>{:else}<span class="faint">can’t decode</span>{/if}</td>
               </tr>
             {/each}
           </tbody>
@@ -448,6 +448,7 @@
 
 <style>
   .curve { min-width: 200px; }
+  @media (max-width: 560px) { .curve { grid-column: 1 / -1; min-width: 0; } }
   .smart-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 14px 20px; align-items: start; margin-bottom: 14px; }
   .smart-form .wide { grid-column: 1 / -1; }
   .smart-actions { grid-column: 1 / -1; }

@@ -232,5 +232,13 @@
   .summary { display: flex; align-items: center; gap: 7px; margin-top: 16px; color: var(--text-3); font-size: 0.82rem; }
   .summary :global(svg) { color: var(--success); }
   footer { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+  @media (max-width: 560px) {
+    /* The menu stays beside the name; the scan's state goes under it. */
+    .panel-head > .spacer, .status > :global(*) { order: 1; }
+    .status > :global(*) { margin: 12px 0 0 52px; }
+    .panel-head > .icon-btn { margin-top: 0; }
+    .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .watch { flex-basis: 100%; }
+  }
   .watch { display: inline-flex; align-items: center; gap: 10px; font-size: 0.88rem; color: var(--text-2); cursor: pointer; }
 </style>

@@ -130,7 +130,7 @@ class _WatchRoomsScreenState extends State<WatchRoomsScreen> {
 
   bool _isVisible() {
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return false;
-    if (getIt<PlaybackService>().current.peek() != null) return false;
+    if (getIt<PlaybackService>().covering.peek()) return false;
     final state = WidgetsBinding.instance.lifecycleState;
     return state != AppLifecycleState.paused &&
         state != AppLifecycleState.hidden;

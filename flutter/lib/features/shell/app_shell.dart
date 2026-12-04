@@ -19,6 +19,7 @@ import '../connect/remote_bar.dart';
 import '../browse/browse_screen.dart';
 import '../downloads/downloads_screen.dart';
 import '../home/home_screen.dart';
+import '../player/mini_player.dart';
 import '../search/search_screen.dart';
 import 'sidebar.dart';
 
@@ -70,9 +71,10 @@ class AppShell extends SignalWidget {
     return Scaffold(
       resizeToAvoidBottomInset: false,
       bottomNavigationBar: compact
+          // In the bar's column, the content above keeps clear of them.
           ? const Column(
               mainAxisSize: MainAxisSize.min,
-              children: [RemoteBar(), _BottomNav()],
+              children: [RemoteBar(), MiniPlayer(docked: true), _BottomNav()],
             )
           : null,
       body: Stack(
@@ -89,13 +91,23 @@ class AppShell extends SignalWidget {
               ),
             ],
           ),
-          // Over the content, beside the navigation; on a phone it sits above the bar instead.
+          // Over the content, beside the navigation; on a phone they sit above
+          // the bar instead. The mini player keeps above the remote's bar.
           if (!compact)
             Positioned(
-              left: navigationWidth + 8,
-              right: 8,
+              left: navigationWidth,
+              top: 0,
+              right: 0,
               bottom: 0,
-              child: const RemoteBar(),
+              child: const Column(
+                children: [
+                  Expanded(child: MiniPlayer(docked: false)),
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 8),
+                    child: RemoteBar(),
+                  ),
+                ],
+              ),
             ),
         ],
       ),

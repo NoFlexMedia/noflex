@@ -33,7 +33,6 @@ import '../../graphql/queries/__generated__/watch_room.req.gql.dart';
 import '../../graphql/queries/__generated__/watch_room_events.req.gql.dart';
 import '../../models/work.dart';
 import '../../services/graphql.dart';
-import '../../services/nav_service.dart';
 import '../../services/pip_service.dart';
 import '../../services/toast_service.dart';
 import '../../services/watch_state.dart';
@@ -524,8 +523,11 @@ class PlayerController {
     _reached = at;
     position.value = at;
     final offered = offer.value;
+    // The mini player has no room for the countdown; the next episode still
+    // follows once this one ends.
     if (offered != null &&
         offered.next &&
+        !_service.minimized.value &&
         countdown.value == null &&
         _countdownTimer == null &&
         _player.state.playing) {
@@ -638,16 +640,40 @@ class PlayerController {
     );
   }
 
+  /// Ends playback, from the full player or the mini one.
   Future<void> close() async {
     if (_closing) return;
     _closing = true;
-    await _leaveFullscreen();
+    await leaveFullscreen();
     await _finish();
     _service.closed();
-    getIt<NavService>().close<void>();
   }
 
   bool _closing = false;
+
+  /// Ends what's playing so another title can take its place.
+  Future<void> handOver() async {
+    cancelCountdown();
+    _restartTimer?.cancel();
+    _roomResync?.cancel();
+    unawaited(_roomEvents?.cancel());
+    _roomEvents = null;
+    await _finish();
+    if (_player.state.playing) await _player.pause();
+    batch(() {
+      nextUp.value = null;
+      restarting.value = null;
+    });
+    // The same title again still has to open.
+    _openedUrl = null;
+  }
+
+  /// Off to the mini player, which has room for none of the full one's extras.
+  void onMinimize() {
+    cancelCountdown();
+    if (infoOpen.value) toggleInfo();
+    unawaited(leaveFullscreen());
+  }
 
   Future<void> _onEnded() async {
     final current = _current;
@@ -901,7 +927,7 @@ class PlayerController {
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   }
 
-  Future<void> _leaveFullscreen() async {
+  Future<void> leaveFullscreen() async {
     if (_isDesktop) {
       if (fullscreen.value) await windowManager.setFullScreen(false);
     } else {
@@ -1316,7 +1342,7 @@ class PlayerController {
         if (fullscreen.value && _isDesktop) {
           unawaited(toggleFullscreen());
         } else {
-          unawaited(close());
+          unawaited(_service.leave());
         }
       };
     } else if (key == LogicalKeyboardKey.home) {

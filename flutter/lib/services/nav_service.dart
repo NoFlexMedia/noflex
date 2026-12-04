@@ -132,16 +132,23 @@ class NavService {
 
   /// Above the shell, for the player and other full-window surfaces.
   Future<T?> pushFullWindow<T>(Widget page) =>
-      rootNavigatorKey.currentState!.push(
-        PageRouteBuilder<T>(
-          opaque: true,
-          transitionDuration: NfMotion.base,
-          reverseTransitionDuration: NfMotion.fast,
-          pageBuilder: (_, _, _) => page,
-          transitionsBuilder: (_, animation, _, child) =>
-              FadeTransition(opacity: animation, child: child),
-        ),
-      );
+      rootNavigatorKey.currentState!.push(fullWindowRoute<T>(page));
+
+  PageRoute<T> fullWindowRoute<T>(Widget page) {
+    final still = WidgetsBinding
+        .instance
+        .platformDispatcher
+        .accessibilityFeatures
+        .disableAnimations;
+    return PageRouteBuilder<T>(
+      opaque: true,
+      transitionDuration: still ? Duration.zero : NfMotion.base,
+      reverseTransitionDuration: still ? Duration.zero : NfMotion.fast,
+      pageBuilder: (_, _, _) => page,
+      transitionsBuilder: (_, animation, _, child) =>
+          FadeTransition(opacity: animation, child: child),
+    );
+  }
 
   /// A bottom sheet on a phone, a centered dialog once there's room.
   Future<T?> openSheet<T>(WidgetBuilder builder, {bool wide = false}) {
@@ -180,8 +187,6 @@ class NavService {
       ),
     );
   }
-
-  void close<T>([T? result]) => rootNavigatorKey.currentState?.pop(result);
 }
 
 class _PlaceObserver extends NavigatorObserver {

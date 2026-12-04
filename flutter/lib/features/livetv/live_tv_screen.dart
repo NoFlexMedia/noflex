@@ -43,7 +43,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
 
   bool _isVisible() {
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return false;
-    if (getIt<PlaybackService>().current.value != null) return false;
+    if (getIt<PlaybackService>().covering.value) return false;
     final state = WidgetsBinding.instance.lifecycleState;
     return state != AppLifecycleState.paused &&
         state != AppLifecycleState.hidden;

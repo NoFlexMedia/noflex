@@ -8,6 +8,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:ferry/ferry.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:signals_flutter/signals_flutter.dart';
@@ -39,6 +40,8 @@ import '../home/home_service.dart';
 import 'capabilities.dart';
 import 'decoder_probe.dart';
 import 'decoders.dart';
+import 'mini_geometry.dart';
+import 'player_controller.dart';
 import 'player_screen.dart';
 import 'quality.dart';
 
@@ -253,6 +256,9 @@ int displayPixels() {
 const _qualityKey = 'noflex.quality';
 const _autoSkipKey = 'noflex.autoSkip';
 const _backdropKey = 'noflex.playerBackdrop';
+const _keepMiniKey = 'noflex.miniPlayer';
+const _miniCornerKey = 'noflex.miniCorner';
+const _miniWidthKey = 'noflex.miniWidth';
 
 class PlaybackService {
   PlaybackService() {
@@ -264,6 +270,30 @@ class PlaybackService {
   ToastService get _toasts => getIt<ToastService>();
 
   final current = signal<ActivePlayback?>(null);
+
+  /// The player for whatever's playing, from the first title until playback
+  /// ends: it outlives the full player's route, so minimizing and expanding
+  /// keep the stream and the picture as they are.
+  final player = signal<PlayerController?>(null);
+
+  /// Playing in the mini player while the viewer browses.
+  final minimized = signal(false);
+
+  /// The full player is on screen, over everything else.
+  late final covering = computed(
+    () => player.value != null && !minimized.value,
+  );
+
+  /// Whether leaving the full player keeps playing in the mini player.
+  final keepMini = signal(true);
+
+  /// Where the floating mini player sits, and how wide it is. Per device:
+  /// they're about this screen.
+  final miniCorner = signal(MiniCorner.bottomRight);
+  final miniWidth = signal(miniDefaultWidth);
+
+  PageRoute<void>? _fullRoute;
+  void Function()? _stopWatchingShell;
 
   /// The id of the work a session is being opened for.
   final preparing = signal<String?>(null);
@@ -287,6 +317,25 @@ class PlaybackService {
     quality.value = decodeChoice(prefs.getString(_qualityKey));
     autoSkip.value = prefs.getBool(_autoSkipKey) ?? false;
     backdrop.value = prefs.getBool(_backdropKey) ?? true;
+    keepMini.value = prefs.getBool(_keepMiniKey) ?? true;
+    miniCorner.value = MiniCorner.parse(prefs.getString(_miniCornerKey));
+    miniWidth.value = prefs.getDouble(_miniWidthKey) ?? miniDefaultWidth;
+  }
+
+  Future<void> rememberKeepMini(bool value) async {
+    keepMini.value = value;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_keepMiniKey, value);
+  }
+
+  Future<void> rememberMiniPlace({MiniCorner? corner, double? width}) async {
+    batch(() {
+      if (corner != null) miniCorner.value = corner;
+      if (width != null) miniWidth.value = width;
+    });
+    final prefs = await SharedPreferences.getInstance();
+    if (corner != null) await prefs.setString(_miniCornerKey, corner.name);
+    if (width != null) await prefs.setDouble(_miniWidthKey, width);
   }
 
   Future<void> rememberAutoSkip(bool value) async {
@@ -439,7 +488,7 @@ class PlaybackService {
         positionMs: positionMs,
         room: room,
       );
-      _show(next);
+      await _show(next);
       return true;
     } on SessionExpired {
       return false;
@@ -651,7 +700,7 @@ class PlaybackService {
     }
     final resume =
         positionMs ?? (fromStart || item.played ? 0 : item.positionMs);
-    _show(
+    await _show(
       ActivePlayback(
         work: item.work,
         title: item.work.title,
@@ -688,7 +737,7 @@ class PlaybackService {
         GStartLiveChannelReq((b) => b.vars.id = channelId),
       );
       final started = data.startLiveTvChannel;
-      _show(
+      await _show(
         ActivePlayback(
           title: name,
           subtitle: 'Live',
@@ -727,7 +776,7 @@ class PlaybackService {
     }
     try {
       final session = await startSession(mediaFileId, startMs: positionMs);
-      _show(
+      await _show(
         ActivePlayback(
           title: 'Watch room',
           subtitle: '',
@@ -743,11 +792,100 @@ class PlaybackService {
     }
   }
 
-  void _show(ActivePlayback next) {
-    final showing = current.value != null;
+  Future<void> _show(ActivePlayback next) async {
+    final playing = player.value;
+    if (playing == null) {
+      current.value = next;
+      player.value = PlayerController();
+      _watchShell();
+      _pushFull();
+      return;
+    }
+    // Another title in place of one still playing ends that one first, as moving
+    // on to the next episode does.
+    await playing.handOver();
     current.value = next;
-    if (!showing) {
-      unawaited(getIt<NavService>().pushFullWindow(const PlayerScreen()));
+    expand();
+  }
+
+  /// The mini player lives in the shell, so playback can't outlast it there.
+  void _watchShell() {
+    _stopWatchingShell?.call();
+    _stopWatchingShell = effect(() {
+      final session = getIt<SessionService>();
+      final shell =
+          session.phase.value == AppPhase.app && !session.welcome.value;
+      if (!shell && minimized.value) {
+        untracked(() => unawaited(player.value?.close()));
+      }
+    });
+  }
+
+  bool get _inShell {
+    final session = getIt<SessionService>();
+    return session.phase.peek() == AppPhase.app && !session.welcome.peek();
+  }
+
+  /// Leaving the full player: to the mini player, unless the viewer would
+  /// rather it closed, or there's no shell to keep it in.
+  Future<void> leave() async {
+    final playing = player.value;
+    if (playing == null || minimized.value) return;
+    if (keepMini.value && _inShell) {
+      minimize();
+    } else {
+      await playing.close();
+    }
+  }
+
+  void minimize() {
+    final playing = player.value;
+    if (playing == null || minimized.value) return;
+    minimized.value = true;
+    playing.onMinimize();
+    final route = _fullRoute;
+    _fullRoute = null;
+    if (route != null) _dismiss(route);
+  }
+
+  void expand() {
+    if (player.value == null || !minimized.value || _fullRoute != null) return;
+    _pushFull();
+  }
+
+  void _pushFull() {
+    final route = getIt<NavService>().fullWindowRoute<void>(
+      const PlayerScreen(),
+    );
+    _fullRoute = route;
+    unawaited(rootNavigatorKey.currentState!.push(route));
+    // The mini player stays under the full one until it's covered, so the
+    // picture has somewhere to fly from. A route reads as complete while the
+    // hero controller holds it offstage to measure it.
+    final animation = route.animation!;
+    bool covered() => animation.isCompleted && !route.offstage;
+    void settle() {
+      if (_fullRoute == route) minimized.value = false;
+    }
+
+    if (covered()) return settle();
+    void onStatus(AnimationStatus _) {
+      if (!covered()) return;
+      animation.removeStatusListener(onStatus);
+      settle();
+    }
+
+    animation.addStatusListener(onStatus);
+  }
+
+  /// A sheet can be over the player when playback ends under it.
+  void _dismiss(PageRoute<void> route) {
+    if (!route.isActive) return;
+    final navigator = route.navigator!;
+    if (route.isCurrent) {
+      navigator.pop();
+    } else {
+      navigator.removeRoute(route);
     }
   }
 
@@ -847,11 +985,33 @@ class PlaybackService {
   }
 
   void closed() {
-    current.value = null;
+    final playing = player.value;
+    final route = _fullRoute;
+    _fullRoute = null;
+    _stopWatchingShell?.call();
+    _stopWatchingShell = null;
+    batch(() {
+      current.value = null;
+      player.value = null;
+      minimized.value = false;
+    });
+    if (route != null) _dismiss(route);
+    if (playing != null) unawaited(_disposeAfterFrame(playing));
     if (getIt<SessionService>().phase.value == AppPhase.app) {
       getIt<HomeService>().refresh();
       unawaited(getIt<DownloadsService>().reconcile());
     }
+  }
+
+  /// The pictures showing [playing] go with the next frame, and disposing it
+  /// first would pull its texture out from under them. A backgrounded app may
+  /// draw no frame for a while.
+  Future<void> _disposeAfterFrame(PlayerController playing) async {
+    await SchedulerBinding.instance.endOfFrame.timeout(
+      const Duration(seconds: 1),
+      onTimeout: () {},
+    );
+    playing.dispose();
   }
 
   /// Every direct child of [parentId], in index order. Pages through the cursor

@@ -10,12 +10,12 @@ import 'dart:io';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:media_kit_video/media_kit_video.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
 import '../../layout/window.dart';
+import '../../services/nav_service.dart';
 import '../../services/pip_service.dart';
 import '../../services/tokens.dart';
 import '../../theme.dart';
@@ -23,8 +23,10 @@ import '../../utils/format.dart';
 import '../../utils/images.dart';
 import '../../widgets/nf_button.dart';
 import '../../widgets/nf_overlays.dart';
+import '../account/account_widgets.dart';
 import 'decoder_probe.dart';
 import 'decoders.dart';
+import 'mini_player.dart';
 import 'playback_service.dart';
 import 'player_controller.dart';
 import 'quality.dart';
@@ -32,6 +34,9 @@ import 'quality.dart';
 bool get _isDesktop =>
     Platform.isLinux || Platform.isMacOS || Platform.isWindows;
 
+/// The full player, a route above everything. The controller isn't its own:
+/// it's [PlaybackService.player], which outlives this route while the mini
+/// player shows the picture instead.
 class PlayerScreen extends StatefulWidget {
   const PlayerScreen({super.key});
 
@@ -40,14 +45,15 @@ class PlayerScreen extends StatefulWidget {
 }
 
 class _PlayerScreenState extends State<PlayerScreen> {
-  late final PlayerController _player = PlayerController();
   final _focus = FocusNode();
+
+  PlaybackService get _service => getIt<PlaybackService>();
 
   @override
   void initState() {
     super.initState();
     if (!_isDesktop) {
-      unawaited(_player.enterMobileFullscreen());
+      unawaited(_service.player.peek()?.enterMobileFullscreen());
       unawaited(_lockOrientation());
     }
   }
@@ -68,7 +74,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void dispose() {
     _focus.dispose();
-    _player.dispose();
     super.dispose();
   }
 
@@ -79,31 +84,38 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) unawaited(_player.close());
+        if (!didPop) unawaited(_service.leave());
       },
-      child: Focus(
-        focusNode: _focus,
-        autofocus: true,
-        onKeyEvent: (_, event) => _player.onKey(event),
-        child: Scaffold(
-          backgroundColor: Colors.black,
-          body: tabletop
-              ? Column(
-                  children: [
-                    SizedBox(
-                      height: fold.bounds.top,
-                      child: _Picture(player: _player, chrome: false),
-                    ),
-                    SizedBox(height: fold.bounds.height),
-                    Expanded(
-                      child: ColoredBox(
-                        color: NfColors.bg,
-                        child: _Chrome(player: _player, docked: true),
-                      ),
-                    ),
-                  ],
-                )
-              : _Picture(player: _player, chrome: true),
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: SignalBuilder(
+          builder: (context) {
+            // Gone while this route fades out after playback ends.
+            final player = _service.player.value;
+            if (player == null) return const SizedBox.expand();
+            return Focus(
+              focusNode: _focus,
+              autofocus: true,
+              onKeyEvent: (_, event) => player.onKey(event),
+              child: tabletop
+                  ? Column(
+                      children: [
+                        SizedBox(
+                          height: fold.bounds.top,
+                          child: _Picture(player: player, chrome: false),
+                        ),
+                        SizedBox(height: fold.bounds.height),
+                        Expanded(
+                          child: ColoredBox(
+                            color: NfColors.bg,
+                            child: _Chrome(player: player, docked: true),
+                          ),
+                        ),
+                      ],
+                    )
+                  : _Picture(player: player, chrome: true),
+            );
+          },
         ),
       ),
     );
@@ -123,15 +135,7 @@ class _Picture extends StatelessWidget {
       fit: StackFit.expand,
       children: [
         const _Backdrop(),
-        Video(
-          controller: player.video,
-          controls: NoVideoControls,
-          fill: Colors.transparent,
-          // libmpv draws subtitles into the picture through libass.
-          subtitleViewConfiguration: const SubtitleViewConfiguration(
-            visible: false,
-          ),
-        ),
+        PlayerPicture(player: player, fill: Colors.transparent),
         _Gestures(player: player),
         _Status(player: player),
         _Flash(player: player),
@@ -356,10 +360,15 @@ class _TopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Row(
     children: [
-      NfIconButton(
-        icon: PhosphorIconsRegular.arrowLeft,
-        label: 'Close player',
-        onPressed: player.close,
+      SignalBuilder(
+        builder: (context) {
+          final service = getIt<PlaybackService>();
+          return NfIconButton(
+            icon: PhosphorIconsRegular.arrowLeft,
+            label: service.keepMini.value ? 'Minimize player' : 'Close player',
+            onPressed: () => unawaited(service.leave()),
+          );
+        },
       ),
       const SizedBox(width: 4),
       Expanded(
@@ -782,14 +791,11 @@ class _BottomBar extends SignalWidget {
             label: 'Audio track',
             onPressed: () => _chooseAudio(player, audio),
           ),
-        if (!current.live &&
-            !player.isGuest.value &&
-            current.qualities.isNotEmpty)
-          NfIconButton(
-            icon: PhosphorIconsRegular.gear,
-            label: 'Quality',
-            onPressed: () => _chooseQuality(player, current),
-          ),
+        NfIconButton(
+          icon: PhosphorIconsRegular.gear,
+          label: 'Settings',
+          onPressed: () => _openSettings(player),
+        ),
         if (hasSubtitles)
           NfIconButton(
             icon: player.subtitleIndex.value != null
@@ -854,6 +860,88 @@ Future<void> _chooseAudio(
   );
   if (choice != null) await player.chooseAudio(choice);
 }
+
+/// This device's choices for the player, as on the web's settings menu.
+Future<void> _openSettings(PlayerController player) =>
+    getIt<NavService>().openSheet<void>(
+      (context) => SignalBuilder(
+        builder: (context) {
+          final service = getIt<PlaybackService>();
+          final current = service.current.value;
+          final qualities =
+              current != null &&
+              !current.live &&
+              !player.isGuest.value &&
+              current.qualities.isNotEmpty;
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(22, 20, 22, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Settings', style: NfType.sectionTitle),
+                const SizedBox(height: 10),
+                AccountToggle(
+                  title: 'Keep playing in a mini player',
+                  detail: 'Leaving the player shrinks it while you browse',
+                  value: service.keepMini.value,
+                  onChanged: (value) =>
+                      unawaited(service.rememberKeepMini(value)),
+                ),
+                if (current != null && !current.live)
+                  AccountToggle(
+                    title: 'Skip intros and recaps',
+                    detail:
+                        'Where the server has found them. Credits always ask.',
+                    value: service.autoSkip.value,
+                    onChanged: (value) =>
+                        unawaited(service.rememberAutoSkip(value)),
+                  ),
+                if (qualities)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(NfRadii.s),
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      unawaited(_chooseQuality(player, current));
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Quality',
+                              style: nfText(14.5, weight: 550),
+                            ),
+                          ),
+                          Text(_qualityName(current), style: NfType.small),
+                          const SizedBox(width: 6),
+                          const Icon(
+                            PhosphorIconsRegular.caretRight,
+                            size: 16,
+                            color: NfColors.text3,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+
+String _qualityName(ActivePlayback current) => switch (current.quality.kind) {
+  QualityKind.original => 'Original',
+  QualityKind.auto => 'Auto',
+  QualityKind.pinned =>
+    current.qualities
+            .where((step) => step.bitrateBps == current.quality.bitrateBps)
+            .firstOrNull
+            ?.label ??
+        megabits(current.quality.bitrateBps),
+};
 
 Future<void> _chooseQuality(
   PlayerController player,

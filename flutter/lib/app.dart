@@ -12,6 +12,7 @@ import 'features/auth/profiles_screen.dart';
 import 'features/downloads/downloads_screen.dart';
 import 'features/downloads/leave_account.dart';
 import 'features/onboarding/onboarding_screen.dart';
+import 'features/player/mini_player.dart';
 import 'features/shell/app_shell.dart';
 import 'services/nav_service.dart';
 import 'services/session.dart';
@@ -29,7 +30,8 @@ class NoFlexApp extends StatelessWidget {
     debugShowCheckedModeBanner: false,
     theme: buildNoFlexTheme(),
     navigatorKey: rootNavigatorKey,
-    builder: (context, child) => Stack(children: [?child, const NfToastHost()]),
+    builder: (context, child) =>
+        Stack(children: [?child, const PipPicture(), const NfToastHost()]),
     home: const _AppFrame(),
   );
 }

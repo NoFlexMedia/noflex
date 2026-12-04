@@ -55,7 +55,7 @@ No router, no named routes.
 - `_AppFrame` in `app.dart` switches on `SessionService.phase`; flipping the phase is all sign-in, sign-out and switching profile do.
 - `AppShell` keeps tab roots alive in an `IndexedStack`.
 - Pages push onto the content navigator with `NavService.push`, beside the navigation rather than over it.
-- The player (`pushFullWindow`), sheets and dialogs (`openSheet`) go on the root navigator.
+- The full player (`fullWindowRoute`, pushed by `PlaybackService`), sheets and dialogs (`openSheet`) go on the root navigator.
 - Destinations beyond the tabs are places (`NavPlace`). The sidebar goes to one with `NavService.open`, which replaces the current place and fades; a Browse tile pushes one with `push(place:)`.
 - An observer on the content navigator keeps `NavService.place` current through every way of leaving. Everything opened from a place stays in it, so Movies stays lit under a film.
 
@@ -121,6 +121,15 @@ Ferry, against `lib/graphql/schema.graphql`, a symlink to `backend/crates/noflex
 
 - **media_kit** (libmpv), not fvp: fvp's MDK is a closed-source binary, which can't meet AGPL's corresponding-source requirement.
 - **media_kit has declared limited maintenance**, and its last release predates a year of fixes. `pubspec.yaml` overrides every media_kit package to a commit on `main`; move back to a release when one catches up.
+
+### Mini player
+
+- **`PlaybackService.player` owns the `PlayerController`**, created with the first title and disposed in `closed()`, after the frame that drops its last `Video`: disposing first pulls the texture out from under it. `PlayerScreen` and `MiniPlayer` only draw it, so minimizing and expanding never reopen the stream.
+- Leaving the full player (back, its arrow, Escape) goes through `leave()`: `minimize()` while "Keep playing in a mini player" is on (`keepMini`, per device, in the player's Settings sheet), `close()` otherwise. Minimizing pops the route; expanding pushes a new one.
+- `minimized` turns false only once the expanding route has finished covering the shell, so the `PlayerPicture` `Hero` has both ends. Read `covering` for "the full player is over everything", not `current != null`.
+- The mini player lives in `AppShell`: a bar in the bottom navigation's column on a phone, so content above stays reachable, and a card in the content's layer beside the navigation, above the remote's bar. Its corner and width are per device (`mini_geometry.dart`). Elsewhere (offline, onboarding) leaving closes, and playback ends if the shell goes away under it.
+- While minimized nothing has focus or keys, the countdown to the next episode doesn't run (the next one still follows the end), and Android's picture-in-picture shows `PipPicture`, laid over the whole app from `MaterialApp.builder`.
+- A new title while one plays ends that one first (`PlayerController.handOver`), then shows full.
 
 ### Decoders and version choice
 

@@ -84,7 +84,7 @@ query Bootstrap {
   libraries { id name kind }
   contentCategories { category workCount }
   preferences { key value }
-  serverInfo { name version backend isConfigured }
+  serverInfo { id localUrls name version backend isConfigured }
 }`;
 
 // Who a session is for comes back with it, so it can be kept under their name

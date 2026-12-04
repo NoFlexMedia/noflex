@@ -10,11 +10,12 @@ import { request, resetCache } from "$lib/graphql.js";
 import { resetLive } from "$lib/live.js";
 import { host } from "$lib/host.js";
 import { reactive } from "$lib/state.js";
-import { activate, activeAccount, adoptSession, ApiError, clearAccounts, listAccounts, normalizeOrigin, onSessionExpired, refreshSettled, removeAccount, restore, serverOrigin, SessionExpiredError, updateAccount, useServer, type Account, type SessionResult } from "$lib/tokens.js";
+import { activate, activeAccount, adoptSession, ApiError, clearAccounts, listAccounts, normalizeOrigin, onSessionExpired, refreshSettled, removeAccount, restore, serverOrigin, SessionExpiredError, updateAccount, useLocalRoute, useServer, type Account, type SessionResult } from "$lib/tokens.js";
 import { noPrefs, readPlaybackPrefs } from "$lib/tracks.js";
 import type { Library, Profile, ServerInfo, Viewer } from "$lib/types.js";
 import { resetIndexing } from "$lib/indexing.js";
 import { resetWatch } from "$lib/watch.js";
+import { findLocalRoute } from "$lib/localRoute.js";
 
 /** Preference key: list libraries in the navigation alongside content types. */
 const SHOW_LIBRARIES_KEY = "browse.showLibraries";
@@ -139,6 +140,8 @@ async function bootstrap(): Promise<void> {
     app.rejoining = null;
     app.phase = "app";
     void registerThisDevice();
+    const origin = serverOrigin();
+    void findLocalRoute(data.serverInfo.id, data.serverInfo.localUrls ?? []).then((base) => { if (serverOrigin() === origin) useLocalRoute(base); });
   } catch (cause) {
     // The expiry handler has already moved on. An unreachable server is not a sign-out; the caller says so.
     if (cause instanceof SessionExpiredError) return;

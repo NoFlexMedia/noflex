@@ -70,7 +70,7 @@ export interface Profile {
   /** The server no longer knows their session here: choosing them means signing in again. */
   signedOut: boolean;
 }
-export interface ServerInfo { name: string; version: string; backend: string; isConfigured: boolean }
+export interface ServerInfo { id?: string; localUrls?: string[]; name: string; version: string; backend: string; isConfigured: boolean }
 export interface Connection<T> { nodes: T[]; pageInfo?: { hasNextPage: boolean; endCursor?: string | null } }
 export interface SubtitleDelivery { index: number; language?: string | null; title?: string | null; forced: boolean; default: boolean; url: string }
 export interface PlaybackSession {

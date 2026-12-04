@@ -49,6 +49,7 @@ const ACTIVE_KEY = "noflex.active";
 const REFRESH_MUTATION = `mutation Refresh($token: String!) { refreshSession(refreshToken: $token) { token refreshToken } }`;
 
 let origin: string | null = null;
+let local: string | null = null;
 let accounts: Account[] = [];
 let active: Account | null = null;
 let refreshPromise: Promise<void> | null = null;
@@ -92,6 +93,7 @@ export function normalizeOrigin(input: string): string {
 
 export function serverOrigin(): string | null { return origin; }
 export function useServer(next: string | null): void {
+  if (next !== origin) local = null;
   origin = next;
   if (next) host.storage.set(SERVER_KEY, next); else host.storage.remove(SERVER_KEY);
 }
@@ -99,6 +101,11 @@ export function useServer(next: string | null): void {
 export function graphqlUrl(): string { return `${origin ?? ""}/graphql`; }
 /** A URL from an API response as this client must request it: responses use paths relative to the server. */
 export function mediaUrl<Url extends string | null | undefined>(url: Url): Url | string { return url?.charAt(0) === "/" ? `${origin ?? ""}${url}` : url; }
+
+/** Where streams come from instead of the origin, while this TV is on the server's own network (`findLocalRoute`). */
+export function useLocalRoute(base: string | null): void { local = base; }
+/** A stream's URL from a response: the local route's when there is one. Only streams go there, each URL carrying a token for itself alone. */
+export function playbackUrl<Url extends string | null | undefined>(url: Url): Url | string { return url?.charAt(0) === "/" ? `${local ?? origin ?? ""}${url}` : url; }
 
 export function onSessionExpired(handler: (error: SessionExpiredError, account: Account) => void): void { expiredHandler = handler; }
 export function hasSession(): boolean { return active !== null; }

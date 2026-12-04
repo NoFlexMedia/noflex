@@ -10,7 +10,7 @@ import { host } from "$lib/host.js";
 import { app } from "$lib/session.js";
 import { changeSetting, QUALITY_HEIGHTS, settings } from "$lib/settings.js";
 import { reactive } from "$lib/state.js";
-import { mediaUrl } from "$lib/tokens.js";
+import { playbackUrl } from "$lib/tokens.js";
 import { isImageSubtitle, preferredAudio, preferredSubtitle } from "$lib/tracks.js";
 import type { Connection, Edition, MediaFile, PlaybackSession, SubtitleTrack, Work } from "$lib/types.js";
 import { toast } from "$lib/ui.js";
@@ -54,7 +54,7 @@ export const isPlayable = (work: Pick<Work, "kind"> | null | undefined) => !!wor
 export const isAudioOnly = (work: Pick<Work, "kind"> | null | undefined) => ["TRACK", "AUDIO_BOOK"].indexOf(work?.kind ?? "") >= 0;
 
 function absolute(session: PlaybackSession): PlaybackSession {
-  return { ...session, url: mediaUrl(session.url), subtitles: session.subtitles?.map((track) => ({ ...track, url: mediaUrl(track.url) })) };
+  return { ...session, url: playbackUrl(session.url), subtitles: session.subtitles?.map((track) => ({ ...track, url: playbackUrl(track.url) })) };
 }
 
 /** What this TV can play, less what the viewer has asked it not to. */

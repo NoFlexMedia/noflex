@@ -17,6 +17,7 @@ use std::{
 use async_graphql::{Context, ID, SimpleObject, connection::Connection};
 use futures::{Stream, StreamExt, future::BoxFuture};
 use noflex_core::{DomainEvent, DomainEventBus, LibraryId, OptimizedVersionId};
+use noflex_plugin_host::{BackgroundTask, BackgroundTasks};
 use noflex_scanner::ScanRegistry;
 use noflex_storage::{
     ItemPage, Storage,
@@ -214,11 +215,16 @@ pub struct ServerActivity {
     pub optimizing: OptimizingActivity,
     /// The host's overall pressure: background work waits above normal.
     pub pressure: noflex_plugin_host::pressure::Level,
+    /// The server's background sweeps, running or not, in a fixed order.
+    pub tasks: Vec<BackgroundTask>,
 }
 
 impl ServerActivity {
     fn busy(&self) -> bool {
-        !self.scans.is_empty() || !self.streams.is_empty() || self.optimizing.running > 0
+        !self.scans.is_empty()
+            || !self.streams.is_empty()
+            || self.optimizing.running > 0
+            || self.tasks.iter().any(|task| task.run.is_some())
     }
 }
 
@@ -263,6 +269,7 @@ struct Sources {
     playback: Option<Arc<dyn PlaybackSessionService>>,
     registry: Option<Arc<ScanRegistry>>,
     events: Option<Arc<DomainEventBus>>,
+    tasks: Option<Arc<BackgroundTasks>>,
 }
 
 impl Sources {
@@ -279,6 +286,7 @@ impl Sources {
             playback: ctx.data_opt::<Arc<dyn PlaybackSessionService>>().cloned(),
             registry: ctx.data_opt::<Arc<ScanRegistry>>().cloned(),
             events: ctx.data_opt::<Arc<DomainEventBus>>().cloned(),
+            tasks: ctx.data_opt::<Arc<BackgroundTasks>>().cloned(),
         })
     }
 
@@ -354,6 +362,11 @@ impl Sources {
                 progress,
             },
             pressure: status.pressure.overall,
+            tasks: self
+                .tasks
+                .as_deref()
+                .map(BackgroundTasks::snapshot)
+                .unwrap_or_default(),
         })
     }
 }

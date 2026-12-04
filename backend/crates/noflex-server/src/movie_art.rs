@@ -15,7 +15,9 @@ use std::{
 
 use image::{RgbImage, codecs::jpeg::JpegEncoder, imageops};
 use noflex_core::{DomainEvent, DomainEventBus, ImageKind, TonemapCurve, WorkId, WorkKind};
-use noflex_plugin_host::PressureHandle;
+use noflex_plugin_host::{
+    BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, PressureHandle,
+};
 use noflex_storage::{
     Storage,
     domain::{Image, ImageSource, ImageTarget, MediaFile, Work},
@@ -95,6 +97,7 @@ pub struct MovieArtWorker {
     /// Each sweep waits between items while the host is under pressure.
     pressure: PressureHandle,
     backoff: Arc<std::sync::Mutex<HashMap<WorkId, Instant>>>,
+    task: BackgroundTaskHandle,
 }
 
 impl MovieArtWorker {
@@ -107,6 +110,7 @@ impl MovieArtWorker {
             decoder: HwDecoder::default(),
             pressure: PressureHandle::unmonitored(),
             backoff: Arc::default(),
+            task: BackgroundTaskHandle::unlisted(BackgroundTaskKind::MovieArt),
         }
     }
 
@@ -119,6 +123,12 @@ impl MovieArtWorker {
     /// Hold sweeps back while the host is under pressure.
     pub fn with_pressure(mut self, pressure: PressureHandle) -> Self {
         self.pressure = pressure;
+        self
+    }
+
+    /// Report each sweep's progress through `task`.
+    pub fn with_task(mut self, task: BackgroundTaskHandle) -> Self {
+        self.task = task;
         self
     }
 
@@ -156,6 +166,8 @@ impl MovieArtWorker {
     /// failed within the last day are skipped.
     pub async fn run_sweep(&self) {
         let mut gate = self.pressure.gate();
+        let run = self.task.start();
+        run.step(BackgroundStep::MovieArt, None);
         for kind in [ImageKind::Primary, ImageKind::Backdrop] {
             let mut cursor = None;
             loop {
@@ -180,8 +192,12 @@ impl MovieArtWorker {
                     if self.backed_off(work.id) || within_grace(work) {
                         continue;
                     }
-                    gate.admit().await;
-                    if let Err(error) = self.generate(work).await {
+                    run.admit(&mut gate).await;
+                    run.working_on(Some(work));
+                    let generated = self.generate(work).await;
+                    run.working_on(None);
+                    run.finished(generated.is_ok());
+                    if let Err(error) = generated {
                         tracing::warn!(work = %work.id, %error, "movie art generation failed");
                         self.park(work.id);
                     }

@@ -455,6 +455,8 @@ async fn run(
     tracing::info!(targets = ?decoder.targets(), "hardware decoding verified");
     let image_cache_dir = cfg.image_dir();
     std::fs::create_dir_all(&image_cache_dir).ok();
+    let background_tasks = Arc::new(noflex_plugin_host::BackgroundTasks::default());
+    let task = |kind| background_tasks.register(kind);
     let trickplay_worker = Arc::new(
         noflex_server::trickplay::TrickplayWorker::new(
             storage.clone(),
@@ -462,14 +464,16 @@ async fn run(
             image_cache_dir.clone(),
         )
         .with_decoder(decoder.clone())
-        .with_pressure(pressure.clone()),
+        .with_pressure(pressure.clone())
+        .with_task(task(noflex_plugin_host::BackgroundTaskKind::Trickplay)),
     );
     let _trickplay_worker = trickplay_worker.spawn(&event_bus);
     let segment_wake = Arc::new(tokio::sync::Notify::new());
     let _segment_worker = Arc::new(
         noflex_server::segments::SegmentWorker::new(storage.clone(), ffmpeg_path.clone())
             .with_decoder(decoder.clone())
-            .with_pressure(pressure.clone()),
+            .with_pressure(pressure.clone())
+            .with_task(task(noflex_plugin_host::BackgroundTaskKind::Segments)),
     )
     .spawn(&event_bus, segment_wake.clone());
     let _episode_thumb_worker = Arc::new(
@@ -479,7 +483,10 @@ async fn run(
             image_cache_dir.clone(),
         )
         .with_decoder(decoder.clone())
-        .with_pressure(pressure.clone()),
+        .with_pressure(pressure.clone())
+        .with_task(task(
+            noflex_plugin_host::BackgroundTaskKind::EpisodeThumbnails,
+        )),
     )
     .spawn(&event_bus);
     let _movie_art_worker = Arc::new(
@@ -489,7 +496,8 @@ async fn run(
             image_cache_dir.clone(),
         )
         .with_decoder(decoder.clone())
-        .with_pressure(pressure.clone()),
+        .with_pressure(pressure.clone())
+        .with_task(task(noflex_plugin_host::BackgroundTaskKind::MovieArt)),
     )
     .spawn(&event_bus);
     // Provider metadata + artwork: refresh/identify through GraphQL, and
@@ -500,8 +508,11 @@ async fn run(
             .with_priority_table(priority_table.clone())
             .with_image_dir(image_cache_dir.clone()),
     );
-    let _metadata_worker =
-        noflex_plugin_host::spawn_metadata_worker(metadata_service.clone(), &event_bus);
+    let _metadata_worker = noflex_plugin_host::spawn_metadata_worker(
+        metadata_service.clone(),
+        &event_bus,
+        task(noflex_plugin_host::BackgroundTaskKind::Metadata),
+    );
     // Downloaded subtitles live in the server's cache, never beside the media.
     let subtitles = Arc::new(noflex_plugin_host::SubtitleService::new(
         plugin_registry.clone(),
@@ -641,6 +652,7 @@ async fn run(
         }),
         smart_transcode_wake: Some(smart_transcode_wake.clone()),
         segment_detection: Some(noflex_graphql::SegmentDetection(segment_wake)),
+        background_tasks: Some(background_tasks.clone()),
         erasure: Some(erasure.clone()),
         storage_locations: Some(Arc::new(ServerStorageLocations::new(
             cfg.clone(),

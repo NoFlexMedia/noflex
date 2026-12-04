@@ -838,6 +838,8 @@ pub struct SchemaContext {
     pub smart_transcode_wake: Option<Arc<tokio::sync::Notify>>,
     /// Wakes segment detection when an administrator asks for it again.
     pub segment_detection: Option<SegmentDetection>,
+    /// The background sweeps `serverActivity.tasks` lists. Absent → none.
+    pub background_tasks: Option<Arc<noflex_plugin_host::BackgroundTasks>>,
     /// The configured tone-mapping curve, until an administrator picks one.
     pub tonemap_curve: Option<noflex_core::TonemapCurve>,
     /// Told when a deleted account leaves something to purge, or the last
@@ -900,6 +902,9 @@ pub fn build_schema(ctx: SchemaContext) -> NoflexSchema {
     }
     if let Some(detection) = ctx.segment_detection {
         builder = builder.data(detection);
+    }
+    if let Some(tasks) = ctx.background_tasks {
+        builder = builder.data(tasks);
     }
     if let Some(plugins) = ctx.plugins {
         builder = builder.data(plugins);

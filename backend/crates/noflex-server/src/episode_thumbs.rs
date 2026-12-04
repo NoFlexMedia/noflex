@@ -14,7 +14,9 @@ use std::{
 };
 
 use noflex_core::{DomainEvent, DomainEventBus, ImageKind, WorkId, WorkKind};
-use noflex_plugin_host::PressureHandle;
+use noflex_plugin_host::{
+    BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, PressureHandle,
+};
 use noflex_storage::{
     Storage,
     domain::{Image, ImageSource, ImageTarget, MediaFile, Work},
@@ -65,6 +67,7 @@ pub struct EpisodeThumbWorker {
     /// Each sweep waits between items while the host is under pressure.
     pressure: PressureHandle,
     backoff: Arc<std::sync::Mutex<HashMap<WorkId, Instant>>>,
+    task: BackgroundTaskHandle,
 }
 
 impl EpisodeThumbWorker {
@@ -77,6 +80,7 @@ impl EpisodeThumbWorker {
             decoder: HwDecoder::default(),
             pressure: PressureHandle::unmonitored(),
             backoff: Arc::default(),
+            task: BackgroundTaskHandle::unlisted(BackgroundTaskKind::EpisodeThumbnails),
         }
     }
 
@@ -89,6 +93,12 @@ impl EpisodeThumbWorker {
     /// Hold sweeps back while the host is under pressure.
     pub fn with_pressure(mut self, pressure: PressureHandle) -> Self {
         self.pressure = pressure;
+        self
+    }
+
+    /// Report each sweep's progress through `task`.
+    pub fn with_task(mut self, task: BackgroundTaskHandle) -> Self {
+        self.task = task;
         self
     }
 
@@ -117,6 +127,8 @@ impl EpisodeThumbWorker {
     /// that failed within the last day are skipped.
     pub async fn run_sweep(&self) {
         let mut gate = self.pressure.gate();
+        let run = self.task.start();
+        run.step(BackgroundStep::EpisodeThumbnails, None);
         let mut cursor = None;
         loop {
             let page = match self
@@ -140,8 +152,12 @@ impl EpisodeThumbWorker {
                 if self.backed_off(work.id) {
                     continue;
                 }
-                gate.admit().await;
-                if let Err(error) = self.generate(work).await {
+                run.admit(&mut gate).await;
+                run.working_on(Some(work));
+                let generated = self.generate(work).await;
+                run.working_on(None);
+                run.finished(generated.is_ok());
+                if let Err(error) = generated {
                     tracing::warn!(work = %work.id, %error, "episode thumb generation failed");
                     self.park(work.id);
                 }

@@ -6,7 +6,9 @@ use std::{
 };
 
 use noflex_core::{DomainEvent, DomainEventBus, EditionId, WorkKind};
-use noflex_plugin_host::PressureHandle;
+use noflex_plugin_host::{
+    BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, PressureHandle,
+};
 use noflex_storage::{
     Storage,
     domain::{Edition, MediaFile, TrickplayAsset, TrickplayChapterCue, TrickplaySheet},
@@ -69,6 +71,7 @@ pub struct TrickplayWorker {
     /// Edition → earliest next sweep attempt. Non-video editions are
     /// parked for the process lifetime.
     backoff: Arc<std::sync::Mutex<std::collections::HashMap<EditionId, Option<Instant>>>>,
+    task: BackgroundTaskHandle,
 }
 
 impl TrickplayWorker {
@@ -86,6 +89,7 @@ impl TrickplayWorker {
             decoder: HwDecoder::default(),
             pressure: PressureHandle::unmonitored(),
             backoff: Arc::default(),
+            task: BackgroundTaskHandle::unlisted(BackgroundTaskKind::Trickplay),
         }
     }
 
@@ -98,6 +102,12 @@ impl TrickplayWorker {
     /// Hold sweeps back while the host is under pressure.
     pub fn with_pressure(mut self, pressure: PressureHandle) -> Self {
         self.pressure = pressure;
+        self
+    }
+
+    /// Report each sweep's progress through `task`.
+    pub fn with_task(mut self, task: BackgroundTaskHandle) -> Self {
+        self.task = task;
         self
     }
 
@@ -128,6 +138,8 @@ impl TrickplayWorker {
 
     pub async fn run_sweep(&self) {
         let mut gate = self.pressure.gate();
+        let run = self.task.start();
+        run.step(BackgroundStep::Trickplay, None);
         let mut cursor = None;
         loop {
             let page = match self
@@ -149,15 +161,19 @@ impl TrickplayWorker {
                 if self.backed_off(edition.id) {
                     continue;
                 }
-                gate.admit().await;
+                run.admit(&mut gate).await;
+                let work = self.storage.get_work(edition.work_id).await.ok().flatten();
+                run.working_on(work.as_ref());
                 match self.generate(&edition).await {
-                    Ok(_) => {}
+                    Ok(_) => run.finished(true),
                     Err(TrickplayError::NotVideo) => self.park(edition.id, None),
                     Err(error) => {
                         tracing::warn!(edition = %edition.id, %error, "trickplay generation failed");
                         self.park(edition.id, Some(Instant::now() + FAILURE_BACKOFF));
+                        run.finished(false);
                     }
                 }
+                run.working_on(None);
             }
             match next {
                 Some(next) => cursor = Some(next),

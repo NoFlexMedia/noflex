@@ -6,6 +6,7 @@
 
 mod attribution;
 pub mod audit;
+pub mod background;
 mod bindings;
 pub mod discovery;
 mod dispatch;
@@ -34,6 +35,10 @@ mod settings;
 pub mod subtitles;
 pub mod watcher;
 
+pub use background::{
+    BackgroundRun, BackgroundRunSummary, BackgroundStep, BackgroundTask, BackgroundTaskHandle,
+    BackgroundTaskKind, BackgroundTasks, RunGuard,
+};
 pub use bindings::{
     embedder,
     embedder::exports::noflex::plugin::embedder::{EmbedDocument, EmbedInput},

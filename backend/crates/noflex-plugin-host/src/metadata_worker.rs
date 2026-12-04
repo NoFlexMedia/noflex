@@ -31,6 +31,7 @@ use tokio::{
 
 use crate::{
     BackgroundGate, HookKind, PluginId,
+    background::{BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, RunGuard},
     metadata_service::{AutoIdentify, MetadataError, MetadataService, RatingsFetch},
 };
 
@@ -45,16 +46,19 @@ const RATE_LIMIT_WAITS: u32 = 3;
 
 /// Identification order: a season or episode matches through its
 /// series, so parents go first.
-const TIERS: [&[WorkKind]; 3] = [
-    &[
-        WorkKind::Movie,
-        WorkKind::Series,
-        WorkKind::Artist,
-        WorkKind::Album,
-        WorkKind::AudioBook,
-    ],
-    &[WorkKind::Season],
-    &[WorkKind::Episode],
+const TIERS: [(&[WorkKind], BackgroundStep); 3] = [
+    (
+        &[
+            WorkKind::Movie,
+            WorkKind::Series,
+            WorkKind::Artist,
+            WorkKind::Album,
+            WorkKind::AudioBook,
+        ],
+        BackgroundStep::MatchingTitles,
+    ),
+    (&[WorkKind::Season], BackgroundStep::MatchingSeasons),
+    (&[WorkKind::Episode], BackgroundStep::MatchingEpisodes),
 ];
 
 /// Spawn the worker and its bus forwarder. Both live until aborted; a
@@ -64,10 +68,11 @@ const TIERS: [&[WorkKind]; 3] = [
 pub fn spawn_metadata_worker(
     service: Arc<MetadataService>,
     events: &DomainEventBus,
+    task: BackgroundTaskHandle,
 ) -> JoinHandle<()> {
     let (tx, rx) = mpsc::channel::<()>(8);
     tokio::spawn(forward_events(events.clone(), service.clone(), tx.clone()));
-    tokio::spawn(worker(MetadataWorker::new(service), rx, tx))
+    tokio::spawn(worker(MetadataWorker::new(service).with_task(task), rx, tx))
 }
 
 async fn forward_events(bus: DomainEventBus, service: Arc<MetadataService>, tx: mpsc::Sender<()>) {
@@ -111,8 +116,7 @@ async fn worker(
         tokio::select! {
             message = rx.recv() => match message {
                 Some(()) => {
-                    worker.run_sweep().await;
-                    worker.service.indexing().sweep_ended();
+                    worker.sweep(true).await;
                 }
                 None => break,
             },
@@ -145,6 +149,7 @@ pub struct MetadataWorker {
     /// Each work waits here while the host is under pressure; a sweep is
     /// background work, however soon after a scan it runs.
     gate: tokio::sync::Mutex<BackgroundGate>,
+    task: BackgroundTaskHandle,
 }
 
 impl MetadataWorker {
@@ -156,24 +161,42 @@ impl MetadataWorker {
             identify_backoff: Default::default(),
             art_backoff: Default::default(),
             rating_backoff: Default::default(),
+            task: BackgroundTaskHandle::unlisted(BackgroundTaskKind::Metadata),
         }
+    }
+
+    /// Report each sweep's progress through `task`.
+    pub fn with_task(mut self, task: BackgroundTaskHandle) -> Self {
+        self.task = task;
+        self
     }
 
     /// Identify what can be identified, then backfill missing provider art,
     /// then ratings. Storage errors end the affected pass early and are
     /// logged.
     pub async fn run_sweep(&self) -> SweepReport {
+        self.sweep(false).await
+    }
+
+    /// [`Self::run_sweep`]. `queued` when a scan's end queued it, which
+    /// claimed its works were being matched until the identify pass is over.
+    async fn sweep(&self, queued: bool) -> SweepReport {
         let mut report = SweepReport::default();
+        let run = self.task.start();
         if self.service.has_exporters(HookKind::Metadata) {
             self.service.indexing().sweep_begun();
-            self.identify_pass(&mut report).await;
+            self.identify_pass(&run, &mut report).await;
+            self.service.indexing().sweep_ended();
+        }
+        // Artwork and ratings don't hold up a title's details.
+        if queued {
             self.service.indexing().sweep_ended();
         }
         if self.service.has_exporters(HookKind::Image) {
-            self.artwork_pass(&mut report).await;
+            self.artwork_pass(&run, &mut report).await;
         }
         if self.service.has_exporters(HookKind::Ratings) {
-            self.ratings_pass(&mut report).await;
+            self.ratings_pass(&run, &mut report).await;
         }
         if report != SweepReport::default() {
             tracing::info!(
@@ -187,7 +210,7 @@ impl MetadataWorker {
         report
     }
 
-    async fn identify_pass(&self, report: &mut SweepReport) {
+    async fn identify_pass(&self, run: &RunGuard<'_>, report: &mut SweepReport) {
         let storage = self.service.storage().clone();
         let libraries = match storage.list_libraries().await {
             Ok(libraries) => libraries,
@@ -196,8 +219,11 @@ impl MetadataWorker {
                 return;
             }
         };
-        for library in libraries {
-            for kinds in TIERS {
+        for (kinds, step) in TIERS {
+            // Gathered up front so the step knows its size. A work a user
+            // identifies meanwhile is skipped when its turn comes.
+            let mut works = Vec::new();
+            for library in &libraries {
                 let mut cursor = None;
                 loop {
                     let page = match storage
@@ -218,26 +244,35 @@ impl MetadataWorker {
                             break;
                         }
                     };
-                    for work in page.items.iter().filter(|w| w.awaits_identification()) {
-                        if self.identify_one(work, report).await.is_break() {
-                            return;
-                        }
-                    }
                     cursor = page.next_cursor();
+                    works.extend(page.items.into_iter().filter(|w| {
+                        w.awaits_identification() && !backed_off(&self.identify_backoff, &w.id)
+                    }));
                     if cursor.is_none() {
                         break;
                     }
+                }
+            }
+            run.step(step, u32::try_from(works.len()).ok());
+            for work in &works {
+                run.working_on(Some(work));
+                let flow = self.identify_one(work, run, report).await;
+                run.working_on(None);
+                if flow.is_break() {
+                    return;
                 }
             }
         }
     }
 
     /// `Break` when a provider can't answer for longer than the pass waits.
-    async fn identify_one(&self, work: &Work, report: &mut SweepReport) -> ControlFlow<()> {
-        if backed_off(&self.identify_backoff, &work.id) {
-            return ControlFlow::Continue(());
-        }
-        self.yield_to_host().await;
+    async fn identify_one(
+        &self,
+        work: &Work,
+        run: &RunGuard<'_>,
+        report: &mut SweepReport,
+    ) -> ControlFlow<()> {
+        self.yield_to_host(run).await;
         let mut waits = 0;
         let answer = loop {
             match self.service.auto_identify(work.id).await {
@@ -270,11 +305,13 @@ impl MetadataWorker {
         if !matches!(answer, Ok(AutoIdentify::Matched { .. })) {
             self.service.indexing().asked(work.id);
         }
+        run.finished(answer.is_ok());
         ControlFlow::Continue(())
     }
 
-    async fn artwork_pass(&self, report: &mut SweepReport) {
+    async fn artwork_pass(&self, run: &RunGuard<'_>, report: &mut SweepReport) {
         let storage = self.service.storage().clone();
+        run.step(BackgroundStep::FetchingArtwork, None);
         let mut cursor = None;
         loop {
             let page = match storage
@@ -291,7 +328,8 @@ impl MetadataWorker {
                 if backed_off(&self.art_backoff, &work.id) {
                     continue;
                 }
-                self.yield_to_host().await;
+                self.yield_to_host(run).await;
+                run.working_on(Some(work));
                 let mut waits = 0;
                 let answer = loop {
                     match self.service.backfill_artwork(work).await {
@@ -310,6 +348,8 @@ impl MetadataWorker {
                         answer => break answer,
                     }
                 };
+                run.working_on(None);
+                run.finished(answer.is_ok());
                 match answer {
                     Ok(0) => park(&self.art_backoff, work.id),
                     Ok(written) => report.artwork_written += written,
@@ -326,19 +366,25 @@ impl MetadataWorker {
         }
     }
 
-    async fn yield_to_host(&self) {
-        self.gate.lock().await.admit().await;
+    async fn yield_to_host(&self, run: &RunGuard<'_>) {
+        run.admit(&mut *self.gate.lock().await).await;
     }
 
-    async fn ratings_pass(&self, report: &mut SweepReport) {
+    async fn ratings_pass(&self, run: &RunGuard<'_>, report: &mut SweepReport) {
+        run.step(BackgroundStep::FetchingRatings, None);
         for plugin in self.service.ratings_plugins() {
-            self.rate_unrated(&plugin, report).await;
+            self.rate_unrated(&plugin, run, report).await;
         }
     }
 
     /// Ask `plugin` about every identified work it hasn't rated, until it
     /// can't answer for now.
-    async fn rate_unrated(&self, plugin: &crate::LoadedPlugin, report: &mut SweepReport) {
+    async fn rate_unrated(
+        &self,
+        plugin: &crate::LoadedPlugin,
+        run: &RunGuard<'_>,
+        report: &mut SweepReport,
+    ) {
         let storage = self.service.storage().clone();
         let mut cursor = None;
         loop {
@@ -357,10 +403,19 @@ impl MetadataWorker {
                 if backed_off(&self.rating_backoff, &key) {
                     continue;
                 }
-                self.yield_to_host().await;
-                match self.service.rate(plugin, work).await {
-                    RatingsFetch::Stored => report.rated += 1,
-                    RatingsFetch::Failed => park(&self.rating_backoff, key),
+                self.yield_to_host(run).await;
+                run.working_on(Some(work));
+                let answer = self.service.rate(plugin, work).await;
+                run.working_on(None);
+                match answer {
+                    RatingsFetch::Stored => {
+                        report.rated += 1;
+                        run.finished(true);
+                    }
+                    RatingsFetch::Failed => {
+                        park(&self.rating_backoff, key);
+                        run.finished(false);
+                    }
                     RatingsFetch::Unavailable => {
                         tracing::info!(plugin = %plugin.id.0,
                             "ratings sweep: plugin can't answer for now; the rest waits for the next sweep");

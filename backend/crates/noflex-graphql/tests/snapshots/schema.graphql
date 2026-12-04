@@ -213,6 +213,126 @@ input AudioCodecSupport {
 	maxChannels: Int
 }
 
+"""
+A sweep's run in progress.
+"""
+type BackgroundRun {
+	startedAt: DateTime!
+	"""
+	Null until the run has found what to do first.
+	"""
+	step: BackgroundStep
+	"""
+	Items the step has finished with, failures included.
+	"""
+	stepDone: Int!
+	"""
+	Items the step set out to do; null when it finds them as it goes.
+	"""
+	stepTotal: Int
+	"""
+	Items the run has finished with, over every step.
+	"""
+	done: Int!
+	"""
+	Of `done`, those that failed. They're retried after a day.
+	"""
+	failed: Int!
+	"""
+	When the run began waiting for the host to quiet down. It runs one
+	item anyway after `pressure.max_defer_secs` (six times that while
+	critical).
+	"""
+	waitingSince: DateTime
+	"""
+	The title in hand, as it was when the run took it up; null between
+	items.
+	"""
+	work: Work
+}
+
+"""
+A sweep's finished run.
+"""
+type BackgroundRunSummary {
+	startedAt: DateTime!
+	finishedAt: DateTime!
+	done: Int!
+	failed: Int!
+}
+
+"""
+What a run is doing now.
+"""
+enum BackgroundStep {
+	"""
+	Films, series, artists, albums and audiobooks.
+	"""
+	MATCHING_TITLES
+	MATCHING_SEASONS
+	MATCHING_EPISODES
+	FETCHING_ARTWORK
+	FETCHING_RATINGS
+	EPISODE_THUMBNAILS
+	MOVIE_ART
+	TRICKPLAY
+	"""
+	Fingerprinting episodes' audio.
+	"""
+	AUDIO_PRINTS
+	"""
+	Comparing a series' episodes for intros, recaps and credits.
+	"""
+	DETECTING_SEGMENTS
+	"""
+	Reading the picture for end credits.
+	"""
+	READING_CREDITS
+}
+
+"""
+A sweep and how it's going.
+"""
+type BackgroundTask {
+	kind: BackgroundTaskKind!
+	"""
+	The run under way; null while the sweep is idle.
+	"""
+	run: BackgroundRun
+	"""
+	The last finished run that handled anything. A run with nothing to
+	do leaves it as it was.
+	"""
+	lastRun: BackgroundRunSummary
+}
+
+"""
+One of the server's background sweeps.
+"""
+enum BackgroundTaskKind {
+	"""
+	Matching new titles with metadata providers, then filling in
+	provider artwork and ratings.
+	"""
+	METADATA
+	"""
+	Generating episode thumbnails where the files bring none.
+	"""
+	EPISODE_THUMBNAILS
+	"""
+	Generating posters and backdrops for films nothing else has art for.
+	"""
+	MOVIE_ART
+	"""
+	Rendering the seek-bar previews.
+	"""
+	TRICKPLAY
+	"""
+	Finding intros, recaps and credits.
+	"""
+	SEGMENTS
+}
+
 type BinaryInfo {
 	"""
 	What NoFlex invokes: the configured override or the bare name.
@@ -4288,6 +4408,10 @@ type ServerActivity {
 	The host's overall pressure: background work waits above normal.
 	"""
 	pressure: PressureLevel!
+	"""
+	The server's background sweeps, running or not, in a fixed order.
+	"""
+	tasks: [BackgroundTask!]!
 }
 
 type ServerInfo {

@@ -18,8 +18,9 @@ use noflex_core::{
     events::{DomainEvent, DomainEventBus},
 };
 use noflex_plugin_host::{
-    AutoIdentify, EngineConfig, HookKind, MetadataError, MetadataService, MetadataWorker,
-    Overrides, PluginId, PluginRegistry, PriorityTable, build_engine, spawn_metadata_worker,
+    AutoIdentify, BackgroundTaskKind, BackgroundTasks, EngineConfig, HookKind, MetadataError,
+    MetadataService, MetadataWorker, Overrides, PluginId, PluginRegistry, PriorityTable,
+    build_engine, spawn_metadata_worker,
 };
 use noflex_storage::{
     IndexingStage, Storage,
@@ -735,7 +736,8 @@ async fn indexing_follows_a_scan_into_the_sweep_and_ends_with_its_answer() {
     let service = Arc::new(h.service());
     let indexing = service.indexing().clone();
     let bus = DomainEventBus::new(8);
-    let worker = spawn_metadata_worker(service, &bus);
+    let tasks = BackgroundTasks::default();
+    let worker = spawn_metadata_worker(service, &bus, tasks.register(BackgroundTaskKind::Metadata));
     // The sweep at startup has nothing to do yet, and has to be out of the way.
     tokio::time::sleep(Duration::from_millis(50)).await;
 
@@ -776,6 +778,22 @@ async fn indexing_follows_a_scan_into_the_sweep_and_ends_with_its_answer() {
         .await
         .expect("indexing ends");
     assert_eq!(fresh.metadata_status, MetadataStatus::Confirmed);
+    let reported = async {
+        loop {
+            if let [task] = tasks.snapshot().as_slice()
+                && task.run.is_none()
+                && let Some(last) = &task.last_run
+            {
+                break last.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let last = tokio::time::timeout(Duration::from_secs(10), reported)
+        .await
+        .expect("the run is reported");
+    assert!(last.done >= 2, "both works were asked about: {last:?}");
+    assert_eq!(last.failed, 0);
     worker.abort();
 }
 

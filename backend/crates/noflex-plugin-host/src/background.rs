@@ -1,0 +1,255 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// What the server's own background sweeps are doing, so an administrator can
+// see why a title still says it's finding details: which sweep is running,
+// how far it is through what it found to do, the title in hand, and whether
+// it's held back while the host is busy. In memory; a restart starts every
+// sweep again anyway.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use async_graphql::{Enum, SimpleObject};
+use noflex_storage::domain::Work;
+use time::OffsetDateTime;
+
+use crate::BackgroundGate;
+
+/// One of the server's background sweeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Enum)]
+pub enum BackgroundTaskKind {
+    /// Matching new titles with metadata providers, then filling in
+    /// provider artwork and ratings.
+    Metadata,
+    /// Generating episode thumbnails where the files bring none.
+    EpisodeThumbnails,
+    /// Generating posters and backdrops for films nothing else has art for.
+    MovieArt,
+    /// Rendering the seek-bar previews.
+    Trickplay,
+    /// Finding intros, recaps and credits.
+    Segments,
+}
+
+/// What a run is doing now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+pub enum BackgroundStep {
+    /// Films, series, artists, albums and audiobooks.
+    MatchingTitles,
+    MatchingSeasons,
+    MatchingEpisodes,
+    FetchingArtwork,
+    FetchingRatings,
+    EpisodeThumbnails,
+    MovieArt,
+    Trickplay,
+    /// Fingerprinting episodes' audio.
+    AudioPrints,
+    /// Comparing a series' episodes for intros, recaps and credits.
+    DetectingSegments,
+    /// Reading the picture for end credits.
+    ReadingCredits,
+}
+
+/// A sweep and how it's going.
+#[derive(SimpleObject, Debug, Clone, PartialEq)]
+pub struct BackgroundTask {
+    pub kind: BackgroundTaskKind,
+    /// The run under way; null while the sweep is idle.
+    pub run: Option<BackgroundRun>,
+    /// The last finished run that handled anything. A run with nothing to
+    /// do leaves it as it was.
+    pub last_run: Option<BackgroundRunSummary>,
+}
+
+/// A sweep's run in progress.
+#[derive(SimpleObject, Debug, Clone, PartialEq)]
+pub struct BackgroundRun {
+    pub started_at: OffsetDateTime,
+    /// Null until the run has found what to do first.
+    pub step: Option<BackgroundStep>,
+    /// Items the step has finished with, failures included.
+    pub step_done: u32,
+    /// Items the step set out to do; null when it finds them as it goes.
+    pub step_total: Option<u32>,
+    /// Items the run has finished with, over every step.
+    pub done: u32,
+    /// Of `done`, those that failed. They're retried after a day.
+    pub failed: u32,
+    /// When the run began waiting for the host to quiet down. It runs one
+    /// item anyway after `pressure.max_defer_secs` (six times that while
+    /// critical).
+    pub waiting_since: Option<OffsetDateTime>,
+    /// The title in hand, as it was when the run took it up; null between
+    /// items.
+    pub work: Option<Work>,
+}
+
+/// A sweep's finished run.
+#[derive(SimpleObject, Debug, Clone, PartialEq)]
+pub struct BackgroundRunSummary {
+    pub started_at: OffsetDateTime,
+    pub finished_at: OffsetDateTime,
+    pub done: u32,
+    pub failed: u32,
+}
+
+/// Every sweep's [`BackgroundTaskHandle`], read for `serverActivity`.
+#[derive(Default)]
+pub struct BackgroundTasks {
+    tasks: Mutex<Vec<Arc<Mutex<BackgroundTask>>>>,
+}
+
+impl BackgroundTasks {
+    /// A handle for one sweep to report through. Registering a kind twice
+    /// lists it twice.
+    pub fn register(&self, kind: BackgroundTaskKind) -> BackgroundTaskHandle {
+        let handle = BackgroundTaskHandle::unlisted(kind);
+        lock(&self.tasks).push(handle.task.clone());
+        handle
+    }
+
+    /// Every registered sweep, in [`BackgroundTaskKind`] order.
+    pub fn snapshot(&self) -> Vec<BackgroundTask> {
+        let mut tasks: Vec<BackgroundTask> = lock(&self.tasks)
+            .iter()
+            .map(|task| lock(task).clone())
+            .collect();
+        tasks.sort_by_key(|task| task.kind);
+        tasks
+    }
+}
+
+/// One sweep's side of [`BackgroundTasks`]. Cheap to clone.
+#[derive(Clone)]
+pub struct BackgroundTaskHandle {
+    task: Arc<Mutex<BackgroundTask>>,
+}
+
+impl BackgroundTaskHandle {
+    /// A handle nothing reads, for a sweep run outside the server.
+    pub fn unlisted(kind: BackgroundTaskKind) -> Self {
+        Self {
+            task: Arc::new(Mutex::new(BackgroundTask {
+                kind,
+                run: None,
+                last_run: None,
+            })),
+        }
+    }
+
+    /// Start a run, which ends when the returned guard drops. A run already
+    /// under way is replaced.
+    pub fn start(&self) -> RunGuard<'_> {
+        lock(&self.task).run = Some(BackgroundRun {
+            started_at: OffsetDateTime::now_utc(),
+            step: None,
+            step_done: 0,
+            step_total: None,
+            done: 0,
+            failed: 0,
+            waiting_since: None,
+            work: None,
+        });
+        RunGuard { task: self }
+    }
+
+    fn with_run(&self, change: impl FnOnce(&mut BackgroundRun)) {
+        if let Some(run) = lock(&self.task).run.as_mut() {
+            change(run);
+        }
+    }
+}
+
+/// A run in progress; dropping it records the run as finished.
+pub struct RunGuard<'a> {
+    task: &'a BackgroundTaskHandle,
+}
+
+impl RunGuard<'_> {
+    /// Move on to `step`, which sets out to do `total` items when that's
+    /// known.
+    pub fn step(&self, step: BackgroundStep, total: Option<u32>) {
+        self.task.with_run(|run| {
+            run.step = Some(step);
+            run.step_done = 0;
+            run.step_total = total;
+            run.work = None;
+        });
+    }
+
+    /// The title the run has taken up, or `None` between items.
+    pub fn working_on(&self, work: Option<&Work>) {
+        let work = work.cloned();
+        self.task.with_run(|run| run.work = work);
+    }
+
+    /// One item done with, successfully or not.
+    pub fn finished(&self, ok: bool) {
+        self.task.with_run(|run| {
+            run.step_done += 1;
+            run.done += 1;
+            if !ok {
+                run.failed += 1;
+            }
+        });
+    }
+
+    /// [`BackgroundGate::admit`], showing the wait while there is one.
+    pub async fn admit(&self, gate: &mut BackgroundGate) {
+        if gate.try_admit() {
+            return;
+        }
+        let since = OffsetDateTime::now_utc();
+        self.task.with_run(|run| run.waiting_since = Some(since));
+        gate.admit().await;
+        self.task.with_run(|run| run.waiting_since = None);
+    }
+}
+
+impl Drop for RunGuard<'_> {
+    fn drop(&mut self) {
+        let mut task = lock(&self.task.task);
+        let Some(run) = task.run.take() else {
+            return;
+        };
+        if run.done > 0 {
+            task.last_run = Some(BackgroundRunSummary {
+                started_at: run.started_at,
+                finished_at: OffsetDateTime::now_utc(),
+                done: run.done,
+                failed: run.failed,
+            });
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_with_nothing_to_do_keeps_the_last_one_that_did() {
+        let tasks = BackgroundTasks::default();
+        let handle = tasks.register(BackgroundTaskKind::Trickplay);
+        {
+            let run = handle.start();
+            run.step(BackgroundStep::Trickplay, Some(2));
+            run.finished(true);
+            run.finished(false);
+            let live = &tasks.snapshot()[0];
+            let progress = live.run.as_ref().expect("running");
+            assert_eq!((progress.step_done, progress.step_total), (2, Some(2)));
+        }
+        let finished = tasks.snapshot()[0].clone();
+        assert_eq!(finished.run, None);
+        let last = finished.last_run.expect("recorded");
+        assert_eq!((last.done, last.failed), (2, 1));
+
+        drop(handle.start());
+        assert_eq!(tasks.snapshot()[0].last_run, Some(last));
+    }
+}

@@ -18,7 +18,10 @@ use std::{
 use noflex_core::{
     DomainEvent, DomainEventBus, EditionId, Segment, SegmentKind, SegmentSource, WorkId,
 };
-use noflex_plugin_host::{BackgroundGate, PressureHandle};
+use noflex_plugin_host::{
+    BackgroundGate, BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, PressureHandle,
+    RunGuard,
+};
 use noflex_segments::{
     audio::AudioPrint,
     detect,
@@ -99,6 +102,7 @@ pub struct SegmentWorker {
     /// the listings have no failure state; a restart tries them all once
     /// more.
     backoff: Mutex<HashMap<(Pass, EditionId), Instant>>,
+    task: BackgroundTaskHandle,
 }
 
 impl SegmentWorker {
@@ -109,6 +113,7 @@ impl SegmentWorker {
             decoder: HwDecoder::default(),
             pressure: PressureHandle::unmonitored(),
             backoff: Mutex::default(),
+            task: BackgroundTaskHandle::unlisted(BackgroundTaskKind::Segments),
         }
     }
 
@@ -121,6 +126,12 @@ impl SegmentWorker {
     /// Hold sweeps back while the host is under pressure.
     pub fn with_pressure(mut self, pressure: PressureHandle) -> Self {
         self.pressure = pressure;
+        self
+    }
+
+    /// Report each sweep's progress through `task`.
+    pub fn with_task(mut self, task: BackgroundTaskHandle) -> Self {
+        self.task = task;
         self
     }
 
@@ -151,6 +162,8 @@ impl SegmentWorker {
     /// scan. Failures are logged and backed off.
     pub async fn sweep(&self) {
         let mut gate = self.pressure.gate();
+        let run = self.task.start();
+        run.step(BackgroundStep::AudioPrints, None);
         let mut printed: HashSet<WorkId> = HashSet::new();
         let mut cursor = None;
         loop {
@@ -169,8 +182,12 @@ impl SegmentWorker {
                 if self.backed_off(Pass::Audio, edition.id) {
                     continue;
                 }
-                gate.admit().await;
-                match self.print(edition).await {
+                run.admit(&mut gate).await;
+                self.working_on(&run, edition.work_id).await;
+                let printing = self.print(edition).await;
+                run.working_on(None);
+                run.finished(printing.is_ok());
+                match printing {
                     Ok(series) => {
                         printed.insert(series);
                     }
@@ -185,16 +202,31 @@ impl SegmentWorker {
                 None => break,
             }
         }
+        run.step(
+            BackgroundStep::DetectingSegments,
+            u32::try_from(printed.len()).ok(),
+        );
         for series in printed {
-            gate.admit().await;
-            if let Err(error) = self.detect_series(series).await {
+            run.admit(&mut gate).await;
+            self.working_on(&run, series).await;
+            let detected = self.detect_series(series).await;
+            run.working_on(None);
+            run.finished(detected.is_ok());
+            if let Err(error) = detected {
                 tracing::warn!(%series, %error, "segments: detecting a series failed");
             }
         }
-        self.scan_missing(&mut gate).await;
+        self.scan_missing(&run, &mut gate).await;
     }
 
-    async fn scan_missing(&self, gate: &mut BackgroundGate) {
+    /// Shows `work` as the one in hand, when it can be read.
+    async fn working_on(&self, run: &RunGuard<'_>, work: WorkId) {
+        let work = self.storage.get_work(work).await.ok().flatten();
+        run.working_on(work.as_ref());
+    }
+
+    async fn scan_missing(&self, run: &RunGuard<'_>, gate: &mut BackgroundGate) {
+        run.step(BackgroundStep::ReadingCredits, None);
         let mut cursor = None;
         loop {
             let page = match self
@@ -212,8 +244,12 @@ impl SegmentWorker {
                 if self.backed_off(Pass::Video, edition.id) {
                     continue;
                 }
-                gate.admit().await;
-                if let Err(error) = self.scan(edition).await {
+                run.admit(gate).await;
+                self.working_on(run, edition.work_id).await;
+                let scanned = self.scan(edition).await;
+                run.working_on(None);
+                run.finished(scanned.is_ok());
+                if let Err(error) = scanned {
                     tracing::warn!(edition = %edition.id, %error, "segments: searching the picture failed");
                     self.back_off(Pass::Video, edition.id);
                 }

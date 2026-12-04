@@ -9,6 +9,13 @@ http_egress_hosts = ["api4.thetvdb.com", "artworks.thetvdb.com"]
 secrets_read = ["api_key", "pin"]
 license = "AGPL-3.0-only"
 
+[deadlines_secs]
+# A 60 s image download (`IMAGE_TIMEOUT_MS`) after a sign-in, an id
+# lookup and a listing, each paced and bounded, so a slow CDN fails its
+# own call: one past the deadline recycles the instance and fails every
+# call in flight.
+image = 120
+
 [priority]
 metadata = 90
 image    = 90

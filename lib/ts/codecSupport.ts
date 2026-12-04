@@ -396,7 +396,7 @@ async function codecSupport(env: ProbeEnv, codec: VideoCodec, supports: Probe, t
   const codecs = codecString(codec, top, level, bitDepth);
   const [resolution, ranges] = await Promise.all([
     maxResolution(env, mime, codecs, type),
-    videoRanges(env, codec, top, level ?? levelTable(codec).at(-1) ?? 0, ok, type),
+    videoRanges(env, codec, top, level ?? levelTable(codec).at(-1) ?? 0, supports, type),
   ]);
   return {
     codec,

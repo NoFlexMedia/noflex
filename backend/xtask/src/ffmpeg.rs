@@ -146,8 +146,9 @@ pub fn fetch(root: &Path, pin: &Pin, target: &str, cache: &Path, out: &Path) -> 
     std::fs::create_dir_all(&unpacked)?;
     let mut tar = Command::new("tar");
     if name.ends_with(".zst") {
-        // Not `--zstd`, which macOS's tar may lack.
-        tar.arg("--use-compress-program=zstd");
+        // Not `--zstd`, which macOS's tar may lack. `-d` is ours, as bsdtar
+        // runs the command as written where GNU tar adds it.
+        tar.arg("--use-compress-program=zstd -d");
     }
     // A zip is for Windows, whose own tar reads it.
     let status = tar

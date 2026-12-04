@@ -1,7 +1,23 @@
+# The flake passes itself, for the packages it builds.
+self:
 { config, lib, pkgs, ... }:
 
 let
   cfg = config.services.noflex;
+  packages = self.packages.${pkgs.stdenv.hostPlatform.system};
+  firstPartyPlugins = import ./plugins.nix;
+  # Once loaded, each offers viewers something or acts on every event, which
+  # only works after the operator has set it up.
+  offByDefault = [ "oidc" "trakt" "webhook" ];
+  enabledPlugins = lib.filterAttrs (_: plugin: plugin.enable) cfg.plugins;
+  pluginDir = pkgs.linkFarm "noflex-plugins" (lib.mapAttrsToList
+    (id: plugin: {
+      name = "${id}.wasm";
+      path = "${plugin.package}/${id}.wasm";
+    })
+    enabledPlugins);
+  # First, so a plugin in pluginPath shadows the first-party copy.
+  searchPath = lib.optional (enabledPlugins != { }) pluginDir ++ cfg.pluginPath;
 in
 {
   options.services.noflex = {
@@ -9,8 +25,8 @@ in
 
     package = lib.mkOption {
       type = lib.types.package;
-      default = pkgs.noflex;
-      defaultText = lib.literalExpression "pkgs.noflex";
+      default = packages.noflex;
+      defaultText = lib.literalExpression "noflex.packages.\${system}.noflex";
       description = "The noflex package to use.";
     };
 
@@ -76,11 +92,37 @@ in
       description = "Hardware-accelerated transcode backend.";
     };
 
+    plugins = lib.mapAttrs
+      (id: plugin: {
+        enable = lib.mkOption {
+          type = lib.types.bool;
+          default = !(lib.elem id offByDefault);
+          description = "Whether to load the first-party ${plugin.display_name} plugin.";
+        };
+        package = lib.mkOption {
+          type = lib.types.package;
+          default = packages."plugin-${id}";
+          defaultText = lib.literalExpression "noflex.packages.\${system}.plugin-${id}";
+          description = "The package holding `${id}.wasm`.";
+        };
+      })
+      firstPartyPlugins;
+
     pluginPath = lib.mkOption {
       type = lib.types.listOf lib.types.path;
-      default = [ ];
-      example = [ "/etc/noflex/plugins" "/var/lib/noflex/plugins" ];
-      description = "Directories the plugin host scans on startup.";
+      default = [ "/etc/noflex/plugins" "/var/lib/noflex/plugins" ];
+      description = ''
+        Directories the plugin host scans for plugins beyond the enabled
+        first-party ones. A plugin here shadows a first-party one of the same id.
+      '';
+    };
+
+    pluginAssetsDir = lib.mkOption {
+      type = lib.types.nullOr lib.types.path;
+      default = if cfg.plugins.embeddings.enable then packages.embeddings-model else null;
+      defaultText = lib.literalExpression
+        "if plugins.embeddings.enable then noflex.packages.\${system}.embeddings-model else null";
+      description = "Directory of files plugins read, such as the embedding model.";
     };
 
     backupDir = lib.mkOption {
@@ -133,8 +175,10 @@ in
         NOFLEX_CACHE_DIR = toString cfg.cacheDir;
         NOFLEX_TRANSCODER_HWACCEL = cfg.hwaccel;
         NOFLEX_CONFIG_FILE = toString cfg.configFile;
-      } // lib.optionalAttrs (cfg.pluginPath != [ ]) {
-        NOFLEX_PLUGIN_SEARCH_PATH = lib.concatStringsSep ":" (map toString cfg.pluginPath);
+      } // lib.optionalAttrs (searchPath != [ ]) {
+        NOFLEX_PLUGIN_SEARCH_PATH = lib.concatStringsSep ":" (map toString searchPath);
+      } // lib.optionalAttrs (cfg.pluginAssetsDir != null) {
+        NOFLEX_PLUGIN_ASSETS_DIR = toString cfg.pluginAssetsDir;
       } // lib.optionalAttrs (cfg.logFile != null) {
         NOFLEX_LOG_FILE = toString cfg.logFile;
       } // lib.optionalAttrs (cfg.backupDir != null) {

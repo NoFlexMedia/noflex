@@ -132,8 +132,23 @@ The systemd unit is hardened: `ProtectSystem=strict`, `PrivateTmp`,
 `cacheDir`, and `ReadOnlyPaths` covering `mediaPaths` (so the
 process can read but not modify your media library).
 
-The Nix package doesn't carry the first-party plugins the other installs do;
-add them as below.
+The module loads the first-party plugins from the flake, and the embedding
+model with them. All but OpenID Connect, Trakt and the webhook notifier are on
+by default, since those three only work once you've set them up:
+
+```nix
+{
+  services.noflex.plugins = {
+    oidc.enable = true;
+    embeddings.enable = false; # also drops the model, about 300 MB
+  };
+}
+```
+
+A plugin in `pluginPath` (`/etc/noflex/plugins` and `/var/lib/noflex/plugins`
+by default) shadows a first-party one with the same id. Outside NixOS, the
+flake's `plugins` package is every first-party plugin in one directory, and
+`embeddings-model` is an assets directory holding the model.
 
 ## Adding a plugin
 
@@ -147,8 +162,8 @@ loads as soon as it appears. Later tiers shadow earlier ones:
 | State | `/var/lib/noflex/plugins` | | |
 | User | `$XDG_CONFIG_HOME/noflex/plugins` | | `/config/noflex/plugins` |
 
-`NOFLEX_PLUGIN_SEARCH_PATH`, or the NixOS module's `pluginPath`, replaces the
-list. Plugin API keys go in `<plugin-id>.toml` in a `secrets/` folder beside the
+`NOFLEX_PLUGIN_SEARCH_PATH` replaces the list; the NixOS module sets it to its
+first-party plugins followed by `pluginPath`. Plugin API keys go in `<plugin-id>.toml` in a `secrets/` folder beside the
 system, state or user tier's `plugins/`. To build a first-party plugin from source:
 
 ```sh

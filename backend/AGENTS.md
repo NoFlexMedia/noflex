@@ -204,5 +204,6 @@ Don't break these without an architecture discussion in the PR description.
 3. Implement the WIT `Guest` traits; stub `background::run_task` if you register no tasks.
 4. Test parsing against recorded fixtures — no network in tests.
 5. `cargo xtask plugin-build <name>`, then `cargo xtask plugin-dev <name>` to hot-reload it into a running server.
+6. The flake (`nix/plugins.nix`) finds it too: `nix build .#plugin-<id>` builds it, and the NixOS module loads it by default. Add its id to `offByDefault` in `nix/module.nix` if it does nothing useful until an operator sets it up.
 
 See [`docs/PLUGINS.md`](../docs/PLUGINS.md) for hooks, host imports, and manifest fields.

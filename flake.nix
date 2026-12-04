@@ -160,6 +160,54 @@
             };
           });
 
+        # First-party plugins, each a `<plugin_id>.wasm`. Each builds alone
+        # against its own lockfile, as `cargo xtask plugin-build` does.
+        firstPartyPlugins = import ./nix/plugins.nix;
+        buildPlugin = id: plugin: let
+          dir = ./backend/plugins + "/${plugin.dir}";
+        in
+          craneLib.buildPackage {
+            src = pkgs.lib.fileset.toSource {
+              root = ./backend;
+              fileset = pkgs.lib.fileset.unions [
+                ./backend/Cargo.toml
+                ./backend/crates/noflex-plugin-sdk
+                ./backend/crates/noflex-plugin-wit
+                (pkgs.lib.fileset.difference dir (pkgs.lib.fileset.maybeMissing (dir + "/target")))
+              ];
+            };
+            cargoToml = dir + "/Cargo.toml";
+            cargoLock = dir + "/Cargo.lock";
+            # From the plugin's own directory, so its `.cargo/config.toml` applies.
+            postUnpack = ''
+              cd $sourceRoot/plugins/${plugin.dir}
+              sourceRoot=.
+            '';
+            cargoArtifacts = null;
+            strictDeps = true;
+            # Its tests run natively, through cargo.
+            doCheck = false;
+            CARGO_BUILD_TARGET = "wasm32-wasip3";
+            installPhaseCommand = ''
+              install -Dm644 ''${CARGO_TARGET_DIR:-target}/wasm32-wasip3/release/${builtins.replaceStrings ["-"] ["_"] plugin.crate}.wasm $out/${id}.wasm
+            '';
+          };
+        plugins = builtins.mapAttrs buildPlugin firstPartyPlugins;
+
+        # The embeddings plugin's model, laid out as `cargo xtask model-fetch`
+        # does. Copied rather than linked: the host refuses an asset whose real
+        # path leaves the assets directory.
+        embeddingsModel = let
+          pin = builtins.fromTOML (builtins.readFile ./packaging/model.toml);
+        in
+          pkgs.runCommand "noflex-embeddings-model" {} (pkgs.lib.concatMapStrings (file: ''
+              install -Dm444 ${pkgs.fetchurl {
+                url = "${pin.base_url}/${file.source}";
+                inherit (file) sha256;
+              }} $out/${pin.dir}/${baseNameOf file.source}
+            '')
+            pin.file);
+
         # ---------------------------------------------------------------
         # Dev shells, composed from these groups
         # ---------------------------------------------------------------
@@ -362,10 +410,18 @@
           echo ""
         '';
       in {
-        packages.default = noflex;
-        packages.noflex = noflex;
-        packages.web = web;
-        packages.site = site;
+        packages =
+          {
+            default = noflex;
+            inherit noflex web site;
+            embeddings-model = embeddingsModel;
+            # Every first-party plugin in one directory, for a plugin search path.
+            plugins = pkgs.symlinkJoin {
+              name = "noflex-plugins";
+              paths = builtins.attrValues plugins;
+            };
+          }
+          // pkgs.lib.mapAttrs' (id: pkgs.lib.nameValuePair "plugin-${id}") plugins;
 
         apps.default = flake-utils.lib.mkApp {
           drv = noflex;
@@ -425,6 +481,7 @@
         checks =
           {
             inherit noflex site;
+            inherit (self.packages.${system}) plugins;
             fmt = craneLib.cargoFmt {inherit src;};
           }
           // pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
@@ -443,7 +500,12 @@
                       package = pkgs.writeShellScriptBin "noflex-server" "";
                       openFirewall = true;
                       mediaPaths = ["/media"];
-                      pluginPath = ["/etc/noflex/plugins" "/var/lib/noflex/plugins"];
+                      plugins = builtins.mapAttrs (id: _: {
+                        enable = true;
+                        package = pkgs.writeTextDir "${id}.wasm" "";
+                      }) firstPartyPlugins;
+                      pluginPath = ["/srv/noflex/plugins"];
+                      pluginAssetsDir = "/srv/noflex/assets";
                       logFile = "/var/log/noflex/noflex.log";
                       backupDir = "/var/backups/noflex";
                     };
@@ -462,7 +524,7 @@
     )
     // {
       # NixOS module: services.noflex.{enable, dataDir, ...}
-      nixosModules.default = import ./nix/module.nix;
+      nixosModules.default = import ./nix/module.nix self;
       nixosModules.noflex = self.nixosModules.default;
     };
 }

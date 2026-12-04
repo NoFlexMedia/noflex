@@ -7,7 +7,7 @@
 #
 # Every job reads from the noflex Cachix cache, and on main pushes whatever it
 # built or fetched that cache.nixos.org doesn't have: the Rust toolchain, the
-# dev shells, and the package `nix flake check` builds.
+# dev shells, and the server and first-party plugins `nix flake check` builds.
 
 name: ci
 

@@ -42,9 +42,27 @@
         # import style. Invoked via `cargo +nightly fmt`.
         rustfmtNightly = pkgs.rust-bin.nightly.latest.rustfmt;
 
+        # SVT-AV1 ahead of nixpkgs, matching the release ffmpeg's pin
+        # (packaging/ffmpeg/pipeline/scripts.d/50-svtav1.sh). Upstream puts
+        # 4.3.1 at 14-15% less CPU than 4.3.0 for VOD at preset 5, and it took
+        # 14-24% less than nixpkgs' 4.1.0 for stills here
+        # (docs/IMAGE_ENCODING.md). Only ffmpeg takes it, so nothing else in
+        # the shell rebuilds.
+        ffmpeg = pkgs.ffmpeg-full.override {
+          svt-av1 = pkgs.svt-av1.overrideAttrs (finalAttrs: _: {
+            version = "4.3.1";
+            src = pkgs.fetchFromGitHub {
+              owner = "AOMediaCodec";
+              repo = "SVT-AV1";
+              rev = "v${finalAttrs.version}";
+              hash = "sha256-3Z23LtZNgyimaYGgXQVDrNVNPNSWgZ8fWEsBZuoCSgs=";
+            };
+          });
+        };
+
         # Runtime dependencies we need at both build and run time.
         runtimeDeps = with pkgs; [
-          ffmpeg-full
+          ffmpeg
           onnxruntime
           sqlite
         ];

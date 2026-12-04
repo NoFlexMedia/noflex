@@ -2,18 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // Mpv.xcframework: libmpv, FFmpeg and their libraries in one dynamic
-// framework, built LGPL by packaging/darwin. A local build next to this file
-// (`just release libmpv-ios` puts one here) takes the place of the release.
+// framework, built LGPL by packaging/darwin. It isn't committed:
+// packaging/darwin/fetch-mpv-framework.sh puts this tree's build here, the
+// libmpv-ios release CI publishes for it or a local build.
 
-import Foundation
 import PackageDescription
-
-let release = "https://github.com/NoFlexMedia/noflex/releases/download/libmpv-ios-77703aa89847/Mpv.xcframework.zip"
-let checksum = "4de4ceb5911877a547564f38d8f251ec7cfc42b59ed04a2cb7844e5f33678486"
-
-let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-let local = FileManager.default.fileExists(
-  atPath: here.appendingPathComponent("Mpv.xcframework").path)
 
 let package = Package(
   name: "media_kit_libs_ios_video",
@@ -23,9 +16,7 @@ let package = Package(
     .library(name: "Mpv", targets: ["Mpv"]),
   ],
   targets: [
-    local
-      ? .binaryTarget(name: "Mpv", path: "Mpv.xcframework")
-      : .binaryTarget(name: "Mpv", url: release, checksum: checksum),
+    .binaryTarget(name: "Mpv", path: "Mpv.xcframework"),
     .target(
       name: "media_kit_libs_ios_video",
       dependencies: ["Mpv"],

@@ -315,8 +315,6 @@ jobs:
           - { target: linux, os: ubuntu-24.04 }
           - { target: windows, os: windows-latest }
           - { target: macos, os: macos-15 }
-          # The Xcode that builds its libmpv (packaging/darwin), or newer.
-          - { target: ios, os: macos-26 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -336,6 +334,53 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}
+          path: dist/noflex-*
+          retention-days: 14
+          if-no-files-found: error
+
+  # iOS's libmpv: the libmpv-ios release for this tree, built and published
+  # first if it isn't yet.
+  libmpv-ios:
+    needs: check
+    uses: ./.github/workflows/ios.yml
+    with:
+      release: true
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+
+  ios:
+    needs: [check, libmpv-ios]
+    # The Xcode that builds its libmpv, or newer.
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      # Run by hand off main, nothing is published: use this run's build.
+      - uses: actions/download-artifact@v8
+        if: needs.libmpv-ios.outputs.published != 'true'
+        with:
+          name: libmpv-ios
+          path: dist/libmpv-ios
+      - name: Install the framework
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -f dist/libmpv-ios/Mpv.xcframework.zip ]; then
+            packaging/darwin/fetch-mpv-framework.sh dist/libmpv-ios/Mpv.xcframework.zip
+          else
+            packaging/darwin/fetch-mpv-framework.sh
+          fi
+      - run: packaging/flutter/build.sh ios
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ios
           path: dist/noflex-*
           retention-days: 14
           if-no-files-found: error
@@ -372,7 +417,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [check, android, native, third-party, server, image]
+    needs: [check, android, native, ios, third-party, server, image]
     if: ${{ !cancelled() && needs.check.result == 'success' && github.ref_type == 'tag' }}
     runs-on: ubuntu-latest
     permissions:

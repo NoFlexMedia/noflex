@@ -10,6 +10,11 @@ setup:
     flutter pub get
     dart run build_runner build
 
+# Fetch the iOS app's libmpv for this tree (packaging/darwin), which an iOS build needs first.
+[working-directory('..')]
+libmpv-ios:
+    packaging/darwin/fetch-mpv-framework.sh
+
 # Regenerate GraphQL types, after any *.graphql or schema change.
 [working-directory('../flutter')]
 gen:

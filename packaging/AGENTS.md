@@ -34,11 +34,12 @@ iOS doesn't use media_kit's frameworks. It needs mpv's AVFoundation video output
 | Script | What it does |
 | --- | --- |
 | `build-libmpv.sh` | Fetches the pin into `dist/mpv-build/<commit>`, applies our patches and runs its `make build platform=ios,isimulator`. Needs Xcode with the iOS SDK, Homebrew and rustup (`brew install rustup`); it brews the rest. About an hour from cold. |
-| `package-mpv-framework.sh` | Links each slice's static libraries into one dylib that exports only `mpv_*`, wraps it as `Mpv.xcframework` with mpv-build's license folder, minus the GPL texts and LuaJIT's, and writes a zip and its sha256. Rebuilds don't reproduce the bytes, so a checksum only ever names the zip that was published. |
+| `package-mpv-framework.sh` | Links each slice's static libraries into one dylib that exports only `mpv_*`, wraps it as `Mpv.xcframework` with mpv-build's license folder, minus the GPL texts and LuaJIT's, and writes a zip and its sha256. Rebuilds don't reproduce the bytes, so only a published zip is ever fetched. |
 | `check-mpv-framework.sh` | Checks the exports and that only system libraries are linked, then runs `mpv-smoke.c` in an iPhone Simulator. That confirms the AVFoundation outputs, `-Dgpl=false` and the decoders, and plays `flutter/assets/decoder-probes/`. |
-| `libmpv-key.sh` | Twelve hex digits over everything in `darwin/` that decides the build. The release carrying a build is `libmpv-ios-<key>`. |
+| `libmpv-key.sh` | Twelve hex digits over what decides the build: the pin, `patches/`, and the build and package scripts. The release carrying a build is `libmpv-ios-<key>`. |
+| `fetch-mpv-framework.sh` | Puts this tree's framework next to the plugin's `Package.swift`: the `libmpv-ios-<key>` release, checked against its checksum and attested provenance, or a zip it's given. It does nothing if that build is already there. |
 
-`just release libmpv-ios` runs all three and drops the framework next to `Package.swift`, which then uses it instead of the release. CI's `ios` workflow does the same on `macos-26`, cached by key, and builds the app against it.
+Nothing about a build is committed except its inputs: `Package.swift` takes whatever framework is next to it. `just app libmpv-ios` fetches this tree's, and `packaging/flutter/build.sh ios` does too. `just release libmpv-ios` builds, checks and installs one here instead.
 
 - **Never `make build use-prebuilt`**, and never use mpv-build's published binaries: they're built GPL. mpv-build compiles mpv, FFmpeg, libass and SpatialAudioBridge itself and fetches everything else as prebuilt zips from `mpvkit/*-build` releases, all LGPL or permissive.
 - **GPL off** is `patches/0001-build-lgpl.patch`: mpv `-Dgpl=false`, and FFmpeg without `--enable-gpl` or `--enable-version3`. No library we link needs version3, so FFmpeg stays LGPL-2.1-or-later. On iOS this costs FFmpeg's `delogo` filter and nothing in mpv: its GPL-only features are cdda, dvbin, dvdnav, jack, oss, caca, direct3d and x11. The deinterlacers the ivtc patch uses (`fieldmatch`, `decimate`, `bwdif`, `yadif`) are LGPL.
@@ -47,11 +48,9 @@ iOS doesn't use media_kit's frameworks. It needs mpv's AVFoundation video output
 
 ### Publishing a build
 
-`Package.swift` names the release's URL and checksum. After changing anything in `darwin/`:
+Automatic. The `ios` workflow names the build for every change to `darwin/`. If no `libmpv-ios-<key>` release has it yet, the workflow builds it on `macos-26` (cached by key), checks it in the Simulator and builds the app against it. From `main` it then attaches the zip and its sha256 to that prerelease, with attested build provenance. A pull request builds and checks but doesn't publish. A release tag runs the same workflow before its iOS job, so a tag whose build isn't published yet publishes it first.
 
-1. Run the `ios` workflow by hand with `publish` on. It attaches the zip to a `libmpv-ios-<key>` prerelease, and prints the URL and checksum. A zip built locally can go up the same way: `gh release create libmpv-ios-$(packaging/darwin/libmpv-key.sh) --prerelease dist/libmpv-ios/Mpv.xcframework.zip`, with its checksum from `Mpv.xcframework.zip.sha256`.
-2. Put both in `flutter/packages/noflex_video_ios/ios/media_kit_libs_ios_video/Package.swift`.
-3. Update `[build.ios]` in `third-party/apps.toml` if what's linked changed.
+Between merging a change to `darwin/` and that run finishing (an hour or two), an iOS build of `main` has nothing to fetch. Build it locally meanwhile, or wait. If what's linked changed, update `[build.ios]` in `third-party/apps.toml` in the same change.
 
 ### When mpv-build moves
 

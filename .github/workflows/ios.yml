@@ -1,16 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # The iOS app's own libmpv and the native picture around it, which only a Mac
-# can build or run. `libmpv` builds Mpv.xcframework from packaging/darwin (once
-# per content key; the cache keeps it), checks its exports and linkage, and
-# plays the decoder probes through it in the Simulator. `app` builds the app
-# for the Simulator and the device against that framework, which compiles
-# packages/noflex_video_ios.
+# can build or run.
 #
-# Run by hand with `publish` to attach the framework to a prerelease named
-# libmpv-ios-<key> (packaging/darwin/libmpv-key.sh), then point
-# flutter/packages/noflex_video_ios/ios/media_kit_libs_ios_video/Package.swift
-# at it with the checksum the run prints. packaging/AGENTS.md has the steps.
+# `libmpv` names the build packaging/darwin would make (libmpv-key.sh). If a
+# libmpv-ios-<key> release already carries it, that's all. Otherwise it builds
+# Mpv.xcframework (the cache keeps it per key), checks its exports and linkage,
+# and plays the decoder probes through it in the Simulator. `publish` then
+# attaches it to that release, with attested build provenance: from main, or a
+# release tag through release.yml, never from a pull request. `app` builds the
+# app for the Simulator and the device against it, which compiles
+# packages/noflex_video_ios.
 
 name: ios
 
@@ -31,11 +31,17 @@ on:
       - flutter/pubspec.*
       - .github/workflows/ios.yml
   workflow_dispatch:
+  # release.yml, before it builds the iOS app.
+  workflow_call:
     inputs:
-      publish:
-        description: Attach the framework to a libmpv-ios-<key> prerelease
+      release:
+        description: Called by release.yml, which builds the app itself
         type: boolean
         default: false
+    outputs:
+      published:
+        description: Whether libmpv-ios-<key> was already published before this run
+        value: ${{ jobs.libmpv.outputs.published }}
 
 permissions:
   contents: read
@@ -50,25 +56,39 @@ jobs:
     timeout-minutes: 240
     outputs:
       key: ${{ steps.key.outputs.key }}
+      published: ${{ steps.key.outputs.published }}
     steps:
       - uses: actions/checkout@v7
-      - name: Name the build
+      - name: Name the build, and look for its release
         id: key
-        run: echo "key=$(packaging/darwin/libmpv-key.sh)" >>"$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          key=$(packaging/darwin/libmpv-key.sh)
+          echo "key=$key" >>"$GITHUB_OUTPUT"
+          if gh release view "libmpv-ios-$key" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "published=true" >>"$GITHUB_OUTPUT"
+            echo "libmpv-ios-$key is published; nothing to build"
+          else
+            echo "published=false" >>"$GITHUB_OUTPUT"
+          fi
       - name: Restore the framework
+        if: steps.key.outputs.published != 'true'
         id: cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: dist/libmpv-ios
           key: libmpv-ios-${{ steps.key.outputs.key }}
       - name: Build
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.key.outputs.published != 'true' && steps.cache.outputs.cache-hit != 'true'
         run: |
           packaging/darwin/build-libmpv.sh
           packaging/darwin/package-mpv-framework.sh
       - name: Check, and play the probes in the Simulator
+        if: steps.key.outputs.published != 'true'
         run: packaging/darwin/check-mpv-framework.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
+        if: steps.key.outputs.published != 'true'
         with:
           name: libmpv-ios
           path: |
@@ -78,32 +98,41 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: inputs.publish
     needs: libmpv
+    if: >-
+      needs.libmpv.outputs.published != 'true' && github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
     runs-on: ubuntu-latest
+    # Two runs of one key can race here; the second finds the first's release.
+    concurrency: libmpv-ios-${{ needs.libmpv.outputs.key }}
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: libmpv-ios
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: Mpv.xcframework.zip
       - name: Attach to libmpv-ios-${{ needs.libmpv.outputs.key }}
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: libmpv-ios-${{ needs.libmpv.outputs.key }}
         run: |
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "$TAG is already published; a key never changes its build" >&2
-            exit 1
+            echo "$TAG was published meanwhile; a key never changes its build"
+            exit 0
           fi
           gh release create "$TAG" -R "$GITHUB_REPOSITORY" --prerelease --target "$GITHUB_SHA" \
-            --title "$TAG" --notes "Mpv.xcframework for the iOS app, built by packaging/darwin at $GITHUB_SHA." \
-            Mpv.xcframework.zip
-          echo "url: https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/Mpv.xcframework.zip"
-          echo "checksum: $(cat Mpv.xcframework.zip.sha256)"
+            --title "$TAG" \
+            --notes "Mpv.xcframework for the iOS app, built by packaging/darwin at $GITHUB_SHA. packaging/darwin/fetch-mpv-framework.sh installs it." \
+            Mpv.xcframework.zip Mpv.xcframework.zip.sha256
 
   app:
     needs: libmpv
+    if: ${{ !inputs.release }}
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -113,15 +142,21 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
+        if: needs.libmpv.outputs.published != 'true'
         with:
           name: libmpv-ios
           path: dist/libmpv-ios
-      # This tree's framework, rather than the release Package.swift names.
-      - name: Use the framework just built
+      - name: Install the framework
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISHED: ${{ needs.libmpv.outputs.published }}
         run: |
-          cd flutter/packages/noflex_video_ios/ios/media_kit_libs_ios_video
-          unzip -q "$GITHUB_WORKSPACE/dist/libmpv-ios/Mpv.xcframework.zip"
+          if [ "$PUBLISHED" = true ]; then
+            packaging/darwin/fetch-mpv-framework.sh
+          else
+            packaging/darwin/fetch-mpv-framework.sh dist/libmpv-ios/Mpv.xcframework.zip
+          fi
       - name: Build for the Simulator and the device
         working-directory: flutter
         run: |

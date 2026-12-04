@@ -17,6 +17,8 @@ dart format .                      # 2-space, unlike the rest of the repo
 
 `__generated__/` is gitignored, so a fresh checkout must run `build_runner` before anything resolves.
 
+An iOS build also needs this tree's libmpv first: `just app libmpv-ios` (`packaging/darwin/fetch-mpv-framework.sh`). See `packaging/AGENTS.md`.
+
 ## Layout
 
 ```

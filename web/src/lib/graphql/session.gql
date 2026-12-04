@@ -90,3 +90,16 @@ mutation CompleteExternalLogin($code: String!, $nonce: String!, $device: String!
 mutation CompleteIdentityLink($code: String!, $nonce: String!) {
   completeExternalIdentityLink(code: $code, clientNonce: $nonce) { pluginId displayName }
 }
+
+# A new tab's own session, approved by an open one (lib/tabs.ts).
+mutation CreateTabCode($device: String!) {
+  createDeviceCode(client: "NoFlex Web", device: $device) { code }
+}
+
+mutation ApproveTabCode($code: String!) {
+  authorizeDeviceCode(code: $code)
+}
+
+mutation RedeemTabCode($code: String!) {
+  pollDeviceCode(code: $code) { token refreshToken }
+}

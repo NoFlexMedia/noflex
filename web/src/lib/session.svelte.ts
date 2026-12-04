@@ -2,12 +2,15 @@
 
 import { invalidateAll } from "$app/navigation";
 import {
+  ApproveTabCodeStore,
   BootstrapStore,
   cache,
   CompleteExternalLoginStore,
   CompleteIdentityLinkStore,
+  CreateTabCodeStore,
   LibrariesStore,
   LogoutStore,
+  RedeemTabCodeStore,
   ServerInfoStore,
 } from "$houdini";
 import { deviceName, takeExternalCallback } from "$lib/api.js";
@@ -16,7 +19,8 @@ import { deactivateServer, setLinkedServers, type LinkedServer } from "$lib/serv
 import { syncWatchState } from "$lib/sync.js";
 import { request } from "$lib/graphql.js";
 import { onLiveRefused } from "$lib/live.js";
-import { ApiError, clearSession, hasSession, onSessionExpired, saveSession, SessionExpiredError, type SessionResult } from "$lib/tokens.js";
+import { answerTabs, askApproval, findSignedInTab } from "$lib/tabs.js";
+import { ApiError, clearSession, hasSession, onSessionExpired, saveSession, SessionExpiredError, tabReady, type SessionResult } from "$lib/tokens.js";
 import { noPrefs, readPlaybackPrefs } from "$lib/tracks.js";
 import { toast } from "$lib/ui.svelte.js";
 
@@ -85,6 +89,27 @@ onLiveRefused(() => {
   signedOut("Your session expired. Sign in again to continue.");
   void followReset();
 });
+
+answerTabs(
+  () => app.phase === "app" && hasSession(),
+  async (code) => (await request(new ApproveTabCodeStore(), { code }, { metadata: { ownServer: true } })).authorizeDeviceCode,
+);
+
+/** Sign in as the person in `tab`, with a session of this tab's own. */
+async function adoptTab(tab: string | null): Promise<boolean> {
+  if (!tab) return false;
+  try {
+    const options = { metadata: { noRefresh: true, ownServer: true } };
+    const { code } = (await request(new CreateTabCodeStore(), { device: deviceName() }, options)).createDeviceCode;
+    if (!(await askApproval(tab, code))) return false;
+    const session = (await request(new RedeemTabCodeStore(), { code }, options)).pollDeviceCode;
+    if (!session) return false;
+    saveSession(session);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const RESET_POLL_MS = 2000;
 let awaitingReset = false;
@@ -174,6 +199,9 @@ export async function start(): Promise<void> {
   app.phase = "boot";
   app.error = "";
   try {
+    await tabReady();
+    // Asked alongside the server, so a tab with nobody to ask doesn't wait longer.
+    const signedInTab = hasSession() ? null : findSignedInTab();
     app.server = await serverInfo();
     if (app.server.resetting) { await awaitReset(); return; }
     if (!app.server.isConfigured) { app.phase = "setup"; return; }
@@ -188,8 +216,11 @@ export async function start(): Promise<void> {
       }
       return;
     }
+    const adopted = !hasSession() && await adoptTab(await signedInTab);
     if (!hasSession()) { app.phase = "auth"; return; }
     await bootstrap();
+    // Route loads ran before there was a session, and left their queries idle.
+    if (adopted && (app.phase as Phase) === "app") await invalidateAll();
     if (callback?.kind === "link" && (app.phase as Phase) === "app") {
       try {
         const linked = (await request(new CompleteIdentityLinkStore(), { code: callback.code, nonce: callback.nonce }, { metadata: { ownServer: true } })).completeExternalIdentityLink;

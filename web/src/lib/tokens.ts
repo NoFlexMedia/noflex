@@ -39,8 +39,11 @@ let expiredHandler: (error: SessionExpiredError) => void = () => {};
 // "Duplicate tab" clones sessionStorage, so two tabs would spend one refresh
 // token and the server's reuse detection would revoke the session for both.
 // Each tab holds a lock named after its id while it lives; a tab that cannot
-// take the lock for an inherited id is the copy and drops the refresh token.
+// take the lock for an inherited id is the copy and drops the session, to get
+// one of its own from the tab it copied (`$lib/tabs`).
 const tabClaim: Promise<void> = browser ? claimTab() : Promise.resolve();
+/** Settles once this tab knows whether the session in its storage is its own. */
+export const tabReady = (): Promise<void> => tabClaim;
 
 function holdTabLock(id: string, waitMs: number): Promise<boolean> {
   return new Promise((resolve) => {
@@ -53,11 +56,12 @@ function holdTabLock(id: string, waitMs: number): Promise<boolean> {
 async function claimTab(): Promise<void> {
   if (!("locks" in navigator)) return;
   const inherited = sessionStorage.getItem(TAB_KEY);
-  if (inherited && await holdTabLock(inherited, TAB_CLAIM_WAIT_MS)) return;
-  if (inherited) {
-    refreshToken = null;
-    sessionStorage.removeItem(REFRESH_KEY);
-  }
+  // Only a reload waits for its previous document to let go; a lock held by
+  // anything else is the original tab's.
+  const reload = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "reload";
+  const held = inherited && !reload && (await navigator.locks.query()).held?.some((lock) => lock.name === `noflex.tab:${inherited}`);
+  if (inherited && !held && await holdTabLock(inherited, TAB_CLAIM_WAIT_MS)) return;
+  if (inherited) clearSession();
   const id = crypto.randomUUID();
   sessionStorage.setItem(TAB_KEY, id);
   await holdTabLock(id, TAB_CLAIM_WAIT_MS);

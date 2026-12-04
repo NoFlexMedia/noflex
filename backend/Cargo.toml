@@ -119,7 +119,7 @@ directories = "5"
 windows-service = "0.8.1"
 
 # Crypto / auth
-argon2 = "0.5"
+argon2 = "0.6"
 jsonwebtoken = "9"
 sha1 = "0.10"
 hex = "0.4"

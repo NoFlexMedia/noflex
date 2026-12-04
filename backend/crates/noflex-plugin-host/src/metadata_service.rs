@@ -14,13 +14,12 @@
 // payload image URLs only tell it which kinds a provider has.
 
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError, Weak},
     time::{Duration, Instant},
 };
 
-use async_graphql::Json;
 use noflex_core::{
     ExternalId, ExternalIdKind, ImageKind, MetadataStatus, TagId, TagTarget, WorkField, WorkId,
     WorkKind,
@@ -30,10 +29,10 @@ use noflex_core::{
 use noflex_metadata::{TagDraft, apply_payload, merge_external_id, merge_tag_metadata, person_ids};
 use noflex_storage::{
     IndexingProgress, Storage, StorageError,
-    domain::{Image, ImageSource, ImageTarget, Library, Tag, Work},
+    domain::{Image, ImageSource, ImageTarget, Library, ProviderTag, Work},
 };
 use time::OffsetDateTime;
-use tokio::sync::RwLock;
+use tokio::sync::{OwnedMutexGuard, RwLock};
 
 use crate::{
     HookKind, HostError, LoadedPlugin, PluginId, PluginRegistry, PriorityTable, WorkKindFilter,
@@ -205,7 +204,10 @@ pub enum AutoIdentify {
 }
 
 /// Applies provider metadata and artwork to works. Cheap to share behind
-/// an `Arc`; holds no per-work state.
+/// an `Arc`. Whatever writes a work's metadata or artwork holds that work's
+/// lock from the read it decides on until it has written, so a sweep
+/// matching the work can't undo what an administrator just did to it, or
+/// the reverse.
 pub struct MetadataService {
     registry: Arc<PluginRegistry>,
     storage: Arc<dyn Storage>,
@@ -217,6 +219,7 @@ pub struct MetadataService {
     /// One payload's people at a time fetch their photos, so identifying a
     /// whole library doesn't queue thousands of image calls at once.
     photos: Arc<tokio::sync::Semaphore>,
+    writing: WorkLocks,
 }
 
 impl MetadataService {
@@ -231,6 +234,7 @@ impl MetadataService {
             indexing: Arc::default(),
             offers: Mutex::default(),
             photos: Arc::new(tokio::sync::Semaphore::new(1)),
+            writing: WorkLocks::default(),
         }
     }
 
@@ -338,6 +342,7 @@ impl MetadataService {
     /// `force`; [`MetadataError::NoExternalIds`] when it has none;
     /// [`MetadataError::NoProvider`] when every candidate failed.
     pub async fn refresh(&self, id: WorkId, force: bool) -> Result<Work, MetadataError> {
+        let _writing = self.writing.lock(id).await;
         let (work, library) = self.load(id).await?;
         if work.metadata_status == MetadataStatus::UserEdited && !force {
             return Err(MetadataError::UserEdited);
@@ -370,6 +375,7 @@ impl MetadataService {
         provider: &str,
         external_id: ExternalId,
     ) -> Result<Work, MetadataError> {
+        let _writing = self.writing.lock(id).await;
         let (mut work, library) = self.load(id).await?;
         let plugin_id = PluginId(provider.to_string());
         let plugin = self
@@ -714,13 +720,15 @@ impl MetadataService {
     /// [`MetadataError::RateLimited`] when a provider couldn't answer for
     /// now and nothing was written.
     pub async fn backfill_artwork(&self, work: &Work) -> Result<u32, MetadataError> {
-        let library = self.storage.get_library(work.library_id).await?;
+        let _writing = self.writing.lock(work.id).await;
+        // Read again under the lock: an administrator may have picked art.
+        let (work, library) = self.load(work.id).await?;
         let kinds: Vec<(ImageKind, Option<String>)> = default_art_kinds(work.kind)
             .iter()
             .map(|k| (*k, None))
             .collect();
         match self
-            .fetch_artwork(work, None, &kinds, library.as_ref())
+            .fetch_artwork(&work, None, &kinds, library.as_ref())
             .await
         {
             ArtworkFetch {
@@ -853,6 +861,7 @@ impl MetadataService {
             .ok_or(MetadataError::UnknownCandidate)?;
         let root = self.image_dir.as_ref().ok_or(MetadataError::NoImageDir)?;
         let art = self.fetch_offer(&offer, false).await?;
+        let _writing = self.writing.lock(work).await;
         store_art(
             self.storage.as_ref(),
             root,
@@ -1029,6 +1038,7 @@ impl MetadataService {
                 }
             };
             // A user may have edited or identified the work meanwhile.
+            let _writing = self.writing.lock(id).await;
             let (mut fresh, library) = self.load(id).await?;
             if !fresh.awaits_identification() {
                 return Ok(AutoIdentify::Skipped);
@@ -1382,69 +1392,71 @@ async fn store_art(
 }
 
 /// Replace the provider-sourced assignments in each namespace the
-/// payload produced drafts for, leaving user-sourced ones untouched.
-/// Namespaces with no drafts are not read as "clear" — a provider that
-/// omits genres doesn't strip the ones already there. A tag that exists
-/// takes in the draft's metadata ([`merge_tag_metadata`]). Returns the
-/// people `provider` gave ids for, in billing order.
+/// payload produced drafts for, leaving user-sourced ones untouched, in one
+/// transaction ([`Storage::replace_provider_tags`]). Namespaces with no
+/// drafts are not read as "clear" — a provider that omits genres doesn't
+/// strip the ones already there. A tag that exists takes in the draft's
+/// metadata ([`merge_tag_metadata`]). Returns the people `provider` gave ids
+/// for, in billing order.
 async fn persist_tags(
     storage: &dyn Storage,
     work: WorkId,
     provider: &str,
     drafts: &[TagDraft],
 ) -> Result<Vec<Credited>, StorageError> {
-    let target = TagTarget::Work(work);
-    let namespaces: BTreeSet<&str> = drafts.iter().map(|d| d.namespace).collect();
-    let mut people = Vec::new();
-    if namespaces.is_empty() {
-        return Ok(people);
+    if drafts.is_empty() {
+        return Ok(Vec::new());
     }
-    let assignments = storage.tag_assignments_for_target(target).await?;
-    for namespace in namespaces {
-        for assignment in &assignments {
-            if assignment.tag.namespace == namespace && assignment.source.starts_with("provider:") {
-                storage.unassign_tag(assignment.tag.id, target).await?;
-            }
-        }
-        for draft in drafts.iter().filter(|d| d.namespace == namespace) {
-            let slug = slugify(&draft.display);
-            let tag = match storage.tag_by_slug(namespace, &slug).await? {
-                Some(mut tag) => {
-                    if let Some(merged) = merge_tag_metadata(&tag.metadata.0, &draft.metadata) {
-                        tag.metadata = Json(merged);
-                        storage.upsert_tag(&tag).await?;
-                    }
-                    tag
-                }
-                None => {
-                    let tag = Tag {
-                        id: TagId::new(),
-                        namespace: namespace.to_string(),
-                        parent_id: None,
-                        slug,
-                        display: draft.display.clone(),
-                        metadata: Json(draft.metadata.clone()),
-                    };
-                    storage.upsert_tag(&tag).await?;
-                    tag
-                }
-            };
-            storage
-                .assign_tag_with_metadata(
-                    tag.id,
-                    target,
-                    1.0,
-                    &format!("provider:{provider}"),
-                    &draft.assignment,
-                )
-                .await?;
+    let tags: Vec<ProviderTag> = drafts
+        .iter()
+        .map(|draft| ProviderTag {
+            namespace: draft.namespace.to_string(),
+            slug: slugify(&draft.display),
+            display: draft.display.clone(),
+            metadata: draft.metadata.clone(),
+            assignment: draft.assignment.clone(),
+        })
+        .collect();
+    let ids = storage
+        .replace_provider_tags(
+            TagTarget::Work(work),
+            &format!("provider:{provider}"),
+            &tags,
+            merge_tag_metadata,
+        )
+        .await?;
+    Ok(drafts
+        .iter()
+        .zip(ids)
+        .filter(|(draft, _)| draft.namespace == "person")
+        .filter_map(|(draft, tag)| {
             let ids = person_ids(&draft.metadata);
-            if namespace == "person" && !ids.is_empty() {
-                people.push(Credited { tag: tag.id, ids });
+            (!ids.is_empty()).then_some(Credited { tag, ids })
+        })
+        .collect())
+}
+
+/// A lock per work, held while it's in use and dropped after.
+#[derive(Default)]
+struct WorkLocks(Mutex<HashMap<WorkId, Weak<tokio::sync::Mutex<()>>>>);
+
+impl WorkLocks {
+    /// Wait for `id`'s lock and hold it until the guard drops.
+    async fn lock(&self, id: WorkId) -> OwnedMutexGuard<()> {
+        let lock = {
+            let mut locks = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            locks.retain(|_, lock| lock.strong_count() > 0);
+            match locks.get(&id).and_then(Weak::upgrade) {
+                Some(lock) => lock,
+                None => {
+                    let lock = Arc::default();
+                    locks.insert(id, Arc::downgrade(&lock));
+                    lock
+                }
             }
-        }
+        };
+        lock.lock_owned().await
     }
-    Ok(people)
 }
 
 /// A person a payload credited, with the ids its provider knows them by.

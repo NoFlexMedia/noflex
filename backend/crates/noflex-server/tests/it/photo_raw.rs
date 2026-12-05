@@ -7,8 +7,8 @@ use axum::{
     http::{StatusCode, header},
 };
 use noflex_core::{MediaFileId, WorkId};
-use noflex_server::photos::{Deriver, Ingest, PhotoKeys};
-use noflex_storage::{PhotoUpload, UploadStart};
+use noflex_server::photos::{Deriver, Ingest, Optimizer, PhotoKeys};
+use noflex_storage::{PhotoFileOrigin, PhotoUpload, UploadStart};
 use sha2::{Digest as _, Sha256};
 use time::OffsetDateTime;
 
@@ -132,7 +132,9 @@ async fn a_lone_raw_is_shown_by_the_picture_it_carries() {
     );
 
     assert_eq!(
-        Deriver::new(ingest, "/bin/false".into()).run_once().await,
+        Deriver::new(ingest.clone(), "/bin/false".into())
+            .run_once()
+            .await,
         1
     );
     let asset = f
@@ -142,6 +144,19 @@ async fn a_lone_raw_is_shown_by_the_picture_it_carries() {
         .expect("asset")
         .expect("there");
     assert!(asset.thumbhash.is_some(), "it has a ThumbHash");
+    assert_eq!(
+        (asset.width, asset.height, asset.orientation),
+        (Some(1200), Some(800), 6),
+        "the shape of what it carries, not of its thumbnail"
+    );
+
+    // The library keeps photos optimized, but a RAW stays as it was sent.
+    Optimizer::new(ingest).optimize_once().await;
+    let files = f.store.photo_files(work).await.expect("files");
+    assert!(
+        files.iter().all(|f| f.origin == PhotoFileOrigin::Upload),
+        "{files:?}"
+    );
     for (kind, size) in [("thumb", (427, 640)), ("preview", (800, 1200))] {
         let served = send(
             &f,

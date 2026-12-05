@@ -232,7 +232,11 @@ impl Optimizer {
         {
             let video = upload.mime.starts_with("video/");
             let copy = match (upload.role, asset.media) {
-                (PhotoFileRole::Primary, PhotoMedia::Still) if optimized => {
+                // A RAW's sensor data has no copy ffmpeg could make: it reads
+                // only the thumbnail in front of it.
+                (PhotoFileRole::Primary, PhotoMedia::Still)
+                    if optimized && !noflex_photos::formats::is_raw(&upload.mime) =>
+                {
                     self.still(asset, key, upload).await
                 }
                 (PhotoFileRole::Primary, PhotoMedia::Video) => self.video(asset, key, upload).await,

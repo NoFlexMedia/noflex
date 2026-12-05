@@ -155,6 +155,15 @@ pub fn read_still(bytes: &[u8]) -> StillMetadata {
         meta.width = u32::try_from(size.width).ok();
         meta.height = u32::try_from(size.height).ok();
     }
+    // A RAW's first image is a thumbnail, when it isn't the sensor's data;
+    // the picture it carries for showing has the shape it's shown in.
+    if let Some((width, height)) = raw::raw_preview_size(bytes)
+        && u64::from(width) * u64::from(height)
+            > u64::from(meta.width.unwrap_or(0)) * u64::from(meta.height.unwrap_or(0))
+    {
+        meta.width = Some(width);
+        meta.height = Some(height);
+    }
     exif::read_into(bytes, &mut meta);
     if bytes.get(4..8) == Some(b"ftyp") {
         // A HEIF turns itself with `irot`, which the size above already

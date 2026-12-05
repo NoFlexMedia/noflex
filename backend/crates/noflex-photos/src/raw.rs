@@ -59,31 +59,41 @@ pub fn raw_preview(bytes: &[u8]) -> Option<Range<u64>> {
 /// Whether `range` holds a JPEG of pixels: baseline, extended or
 /// progressive, not lossless.
 fn is_picture(bytes: &[u8], range: &Range<u64>) -> bool {
-    let (Ok(start), Ok(end)) = (usize::try_from(range.start), usize::try_from(range.end)) else {
-        return false;
-    };
-    let Some(jpeg) = bytes.get(start..end) else {
-        return false;
-    };
+    picture_size(bytes, range).is_some()
+}
+
+/// The width and height of the JPEG of pixels `range` holds, as stored.
+fn picture_size(bytes: &[u8], range: &Range<u64>) -> Option<(u32, u32)> {
+    let start = usize::try_from(range.start).ok()?;
+    let end = usize::try_from(range.end).ok()?;
+    let jpeg = bytes.get(start..end)?;
     if !jpeg.starts_with(&[0xFF, 0xD8]) {
-        return false;
+        return None;
     }
     let mut at = 2;
     while let (Some(&0xFF), Some(&marker)) = (jpeg.get(at), jpeg.get(at + 1)) {
         match marker {
             // Fill bytes before a marker.
             0xFF => at += 1,
-            0xC0..=0xC2 => return true,
-            0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF | 0xDA | 0xD9 => return false,
+            0xC0..=0xC2 => {
+                let shape = jpeg.get(at + 5..at + 9)?;
+                let height = u16::from_be_bytes([shape[0], shape[1]]);
+                let width = u16::from_be_bytes([shape[2], shape[3]]);
+                return Some((u32::from(width), u32::from(height)));
+            }
+            0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF | 0xDA | 0xD9 => return None,
             _ => {
-                let Some(length) = jpeg.get(at + 2..at + 4) else {
-                    return false;
-                };
+                let length = jpeg.get(at + 2..at + 4)?;
                 at += 2 + usize::from(u16::from_be_bytes([length[0], length[1]]));
             }
         }
     }
-    false
+    None
+}
+
+/// The size of [`raw_preview`]'s picture, as stored.
+pub(crate) fn raw_preview_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    picture_size(bytes, &raw_preview(bytes)?)
 }
 
 /// A TIFF's byte order.
@@ -384,6 +394,20 @@ pub(crate) mod tests {
         let file = dng(&preview, 1);
         let found = raw_preview(&file).expect("a preview");
         assert_eq!(slice(&file, found), preview.as_slice());
+    }
+
+    #[test]
+    fn a_raw_is_the_size_of_the_picture_it_carries() {
+        // A 1600 by 1200 baseline JPEG's frame header.
+        let mut preview = vec![0xFF, 0xD8, 0xFF, 0xC0, 0, 17, 8];
+        preview.extend_from_slice(&1200u16.to_be_bytes());
+        preview.extend_from_slice(&1600u16.to_be_bytes());
+        preview.extend_from_slice(&[3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xFF, 0xD9]);
+        let file = dng(&preview, 6);
+        assert_eq!(raw_preview_size(&file), Some((1600, 1200)));
+        let meta = crate::read_still(&file);
+        assert_eq!((meta.width, meta.height), (Some(1600), Some(1200)));
+        assert_eq!(meta.display_size(), Some((1200, 1600)));
     }
 
     #[test]

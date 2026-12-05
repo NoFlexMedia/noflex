@@ -56,6 +56,8 @@ pub enum AuthError {
     InsecureSigningKeyPermissions { path: std::path::PathBuf, mode: u32 },
     #[error("missing or malformed authorization header")]
     MissingAuth,
+    #[error("OS randomness unavailable: {0}")]
+    Randomness(#[source] rand::rngs::SysError),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -373,7 +375,7 @@ fn write_new_key(
         use std::os::unix::fs::OpenOptionsExt as _;
         options.mode(0o600);
     }
-    let bytes = rand_bytes();
+    let bytes = rand_bytes()?;
     let written = options
         .open(&temp_path)
         .and_then(|mut file| {
@@ -437,20 +439,20 @@ fn restrict_key_permissions(_key_path: &std::path::Path) -> Result<(), AuthError
     Ok(())
 }
 
-fn rand_bytes() -> [u8; 32] {
+fn rand_bytes() -> Result<[u8; 32], AuthError> {
     use rand::TryRng;
     let mut buf = [0u8; 32];
     rand::rngs::SysRng
         .try_fill_bytes(&mut buf)
-        .expect("the OS random source failed");
-    buf
+        .map_err(AuthError::Randomness)?;
+    Ok(buf)
 }
 
 /// Mint a fresh refresh token: 256 bits of OS randomness, hex-encoded.
 /// The plaintext goes to the client exactly once; only its SHA-256 is
 /// ever stored.
-pub fn generate_refresh_token() -> String {
-    hex::encode(rand_bytes())
+pub fn generate_refresh_token() -> Result<String, AuthError> {
+    rand_bytes().map(hex::encode)
 }
 
 /// SHA-256 hex of a refresh token — the lookup key stored on the
@@ -473,8 +475,8 @@ pub const API_KEY_PREFIX: &str = "nfk_";
 /// Mint a fresh API key: `nfk_` + 256 bits of OS randomness,
 /// hex-encoded. The plaintext goes to the client exactly once; only
 /// its SHA-256 is ever stored.
-pub fn generate_api_key() -> String {
-    format!("{API_KEY_PREFIX}{}", hex::encode(rand_bytes()))
+pub fn generate_api_key() -> Result<String, AuthError> {
+    Ok(format!("{API_KEY_PREFIX}{}", hex::encode(rand_bytes()?)))
 }
 
 /// SHA-256 hex of an API key — the lookup key stored on the key row.
@@ -886,7 +888,7 @@ mod tests {
     }
 
     async fn make_api_key(store: &TursoStore, user_id: UserId) -> (String, ApiKey) {
-        let key = generate_api_key();
+        let key = generate_api_key().unwrap();
         let row = store
             .create_api_key(user_id, "test", &hash_api_key(&key))
             .await
@@ -1158,8 +1160,8 @@ mod tests {
 
     #[test]
     fn refresh_token_hash_is_deterministic_and_unique() {
-        let a = generate_refresh_token();
-        let b = generate_refresh_token();
+        let a = generate_refresh_token().unwrap();
+        let b = generate_refresh_token().unwrap();
         assert_ne!(a, b, "fresh tokens must differ");
         assert_eq!(a.len(), 64, "32 bytes hex-encoded");
         assert_eq!(hash_refresh_token(&a), hash_refresh_token(&a));
@@ -1311,8 +1313,8 @@ mod tests {
 
     #[test]
     fn api_key_format() {
-        let a = generate_api_key();
-        let b = generate_api_key();
+        let a = generate_api_key().unwrap();
+        let b = generate_api_key().unwrap();
         assert_ne!(a, b);
         assert!(a.starts_with(API_KEY_PREFIX));
         assert_eq!(a.len(), API_KEY_PREFIX.len() + 64, "32 bytes hex-encoded");
@@ -1366,7 +1368,7 @@ mod tests {
         let store = temp_storage().await;
         let cfg = JwtConfig::dev(TEST_SECRET).expect("JWT config");
         let mut headers = HeaderMap::new();
-        headers.insert("X-Api-Key", generate_api_key().parse().unwrap());
+        headers.insert("X-Api-Key", generate_api_key().unwrap().parse().unwrap());
         let p = principal_from_headers(&headers, &cfg, &store).await;
         assert!(!p.is_authenticated());
     }

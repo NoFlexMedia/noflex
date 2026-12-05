@@ -261,7 +261,7 @@ impl MultiServerMutation {
             revoked_at: None,
             created_at: now,
         };
-        let token = noflex_auth::generate_api_key();
+        let token = noflex_auth::generate_api_key().map_err(gql_err)?;
         storage(ctx)?
             .create_invite(&invite, &noflex_auth::hash_api_key(&token))
             .await

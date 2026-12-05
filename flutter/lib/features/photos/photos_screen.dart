@@ -20,19 +20,20 @@ import '../../theme.dart';
 import '../../utils/format.dart';
 import '../../widgets/nf_button.dart';
 import '../../widgets/nf_field.dart';
+import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
 import 'backup/backup_screen.dart';
 import 'backup/backup_service.dart';
 import 'backup/device_library.dart';
 import 'backup/upload_queue.dart';
 import 'library_settings_sheet.dart';
-import 'photo_models.dart';
-import 'photo_viewer.dart';
+import 'scope_view.dart';
+import 'takeout.dart';
+import 'photos_places.dart';
 import 'photos_service.dart';
-import 'timeline_view.dart';
 import 'upload_tray.dart';
 
-const _headerExtent = 104.0;
+const _headerExtent = 92.0;
 
 class PhotosScreen extends StatefulWidget {
   const PhotosScreen({super.key});
@@ -118,38 +119,68 @@ class _Body extends SignalWidget {
                   'this server. Ask them to turn it on for your account.',
             );
     }
-    final header = Padding(
-      padding: EdgeInsets.fromLTRB(gutter, 20, gutter, 12),
-      child: const _Header(),
-    );
-    if (photos.timeline.value.isEmpty) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SizedBox(height: _headerExtent, child: header),
-          Expanded(
-            child: NfState(
-              icon: PhosphorIconsRegular.images,
-              title: 'Nothing here yet',
-              message: hasCameraRoll
-                  ? 'Back up this phone’s photos and videos, or upload them '
-                        'from the web.'
-                  : 'Upload photos and videos from this computer. Your phone '
-                        'can back up here too, from the NoFlex app.',
-              actionLabel: hasCameraRoll ? 'Set up backup' : 'Upload',
-              onAction: hasCameraRoll ? _openBackup : _pickFiles,
-            ),
-          ),
-        ],
-      );
-    }
-    return PhotoTimeline(
-      header: header,
-      headerExtent: _headerExtent,
-      gutter: gutter,
-      onOpen: (item) => openPhotoViewer(photos.items.value, item),
-    );
+    return const PhotosHome(timeline: _TimelinePlace());
   }
+}
+
+/// The viewer's own timeline, with its heading.
+class _TimelinePlace extends StatefulWidget {
+  const _TimelinePlace();
+
+  @override
+  State<_TimelinePlace> createState() => _TimelinePlaceState();
+}
+
+class _TimelinePlaceState extends State<_TimelinePlace> {
+  late final _controller = ScopeController(
+    source: getIt<PhotosService>().main,
+    kind: ScopeKind.timeline,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SignalBuilder(
+    builder: (context) {
+      final photos = getIt<PhotosService>();
+      final gutter = context.gutter;
+      final header = Padding(
+        padding: EdgeInsets.fromLTRB(gutter, 12, gutter, 12),
+        child: const _Header(),
+      );
+      if (photos.timeline.value.isEmpty) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(height: _headerExtent, child: header),
+            Expanded(
+              child: NfState(
+                icon: PhosphorIconsRegular.images,
+                title: 'Nothing here yet',
+                message: hasCameraRoll
+                    ? 'Back up this phone’s photos and videos, or upload them '
+                          'from the web.'
+                    : 'Upload photos and videos from this computer. Your phone '
+                          'can back up here too, from the NoFlex app.',
+                actionLabel: hasCameraRoll ? 'Set up backup' : 'Upload',
+                onAction: hasCameraRoll ? _openBackup : _pickFiles,
+              ),
+            ),
+          ],
+        );
+      }
+      return ScopeView(
+        controller: _controller,
+        header: header,
+        headerExtent: _headerExtent,
+        ownerName: photos.ownerName,
+      );
+    },
+  );
 }
 
 void _openBackup() => unawaited(getIt<NavService>().push(const BackupScreen()));
@@ -179,6 +210,28 @@ Future<void> _pickFiles() async {
       '${ignored == 1 ? 'isn’t a photo or video' : 'aren’t photos or videos'}.',
     );
   }
+}
+
+/// Photos and videos, or a Google Takeout.
+Future<void> _upload() async {
+  final choice = await pickOption<String>(
+    title: 'Upload',
+    options: const [
+      NfOption(
+        'files',
+        'Photos and videos…',
+        leading: Icon(PhosphorIconsRegular.cloudArrowUp, size: 20),
+      ),
+      NfOption(
+        'takeout',
+        'From Google Takeout…',
+        detail: 'Your Google Photos library, with its albums',
+        leading: Icon(PhosphorIconsRegular.fileZip, size: 20),
+      ),
+    ],
+  );
+  if (choice == 'files') await _pickFiles();
+  if (choice == 'takeout') await openTakeoutImport();
 }
 
 class _Header extends SignalWidget {
@@ -218,13 +271,13 @@ class _Header extends SignalWidget {
               ? NfIconButton(
                   icon: PhosphorIconsRegular.uploadSimple,
                   label: 'Upload',
-                  onPressed: () => unawaited(_pickFiles()),
+                  onPressed: () => unawaited(_upload()),
                 )
               : NfButton(
                   label: 'Upload',
                   style: NfButtonStyle.primary,
                   icon: const Icon(PhosphorIconsRegular.uploadSimple),
-                  onPressed: () => unawaited(_pickFiles()),
+                  onPressed: () => unawaited(_upload()),
                 ),
         const SizedBox(width: 4),
         NfIconButton(
@@ -350,13 +403,3 @@ class _WelcomeState extends State<_Welcome> {
 /// "1 photo", "3 photos".
 String countOf(int count, String one, [String? many]) =>
     '$count ${count == 1 ? one : many ?? '${one}s'}';
-
-/// The viewer over everything, starting at [item].
-void openPhotoViewer(List<PhotoItem> items, PhotoItem item) {
-  final index = items.indexWhere((candidate) => candidate.key == item.key);
-  unawaited(
-    getIt<NavService>().pushFullWindow<void>(
-      PhotoViewer(items: items, initial: index < 0 ? 0 : index),
-    ),
-  );
-}

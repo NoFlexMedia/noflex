@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #import 'fragments/photo_tile.graphql'
 
-query PhotoMonth($month: String!) {
-  photoMonth(month: $month) { ...PhotoTile }
+query PhotoMonth($month: String!, $scope: PhotoScopeInput) {
+  photoMonth(month: $month, scope: $scope) { ...PhotoTile }
 }

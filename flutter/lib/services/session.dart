@@ -16,6 +16,7 @@ import '../di.dart';
 import '../features/downloads/downloads_service.dart';
 import '../features/home/home_service.dart';
 import '../features/onboarding/library_setup.dart';
+import '../features/photos/locked/locked_folder.dart';
 import '../features/photos/photos_service.dart';
 import '../features/player/capabilities.dart';
 import '../features/player/decoder_probe.dart';
@@ -689,6 +690,7 @@ class SessionService {
     getIt.resetLazySingleton<IndexingService>();
     getIt.resetLazySingleton<LibrarySetup>();
     getIt.resetLazySingleton<PhotosService>();
+    getIt.resetLazySingleton<LockedFolderService>();
   }
 
   void _signedOut(String message, {AppPhase to = AppPhase.auth}) {

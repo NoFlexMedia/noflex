@@ -18,5 +18,6 @@ query PhotoAssetDetail($id: ID!) {
     previewUrl
     originalUrl
     fileName
+    owner { id name }
   }
 }

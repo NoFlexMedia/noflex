@@ -15,11 +15,14 @@ import 'photos_service.dart';
 /// How files picked here or shared from another app are going: sent of all,
 /// what failed, and the quota when it stopped them.
 class UploadTray extends SignalWidget {
-  const UploadTray({super.key});
+  const UploadTray({super.key, this.queue});
+
+  /// The library's own uploads unless given another (the Locked Folder's).
+  final UploadQueue? queue;
 
   @override
   Widget build(BuildContext context) {
-    final queue = getIt<PhotosService>().uploads;
+    final queue = this.queue ?? getIt<PhotosService>().uploads;
     final items = queue.items.value;
     if (items.isEmpty) return const SizedBox.shrink();
     final summary = UploadSummary.of(items);

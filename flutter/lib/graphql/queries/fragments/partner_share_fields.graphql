@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+fragment PartnerShareFields on PartnerShare {
+  ownerId
+  partnerId
+  since
+  inTimeline
+  createdAt
+  owner { id name }
+  partner { id name }
+}

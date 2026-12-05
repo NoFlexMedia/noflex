@@ -23,6 +23,7 @@ import '../../graphql/queries/__generated__/photo_asset_detail.req.gql.dart';
 import '../../services/graphql.dart';
 import '../../services/nav_service.dart';
 import '../../services/tokens.dart';
+import '../../layout/window.dart';
 import '../../theme.dart';
 import '../../widgets/nf_button.dart';
 import '../../widgets/nf_state.dart';
@@ -30,6 +31,7 @@ import '../player/playback_service.dart';
 import 'backup/device_library.dart';
 import 'photo_models.dart';
 import 'photo_tile.dart';
+import 'selection_bar.dart';
 import 'thumbhash.dart';
 
 typedef PhotoDetail = GPhotoAssetDetailData_photoAsset;
@@ -52,21 +54,49 @@ Future<PhotoDetail?> _detailOf(String workId) =>
           return null;
         });
 
-class PhotoViewer extends StatefulWidget {
-  const PhotoViewer({super.key, required this.items, required this.initial});
+/// What can be done to the photo shown, given its details once read.
+typedef ViewerActions = List<PhotoAction> Function(
+  PhotoItem item,
+  PhotoDetail? detail,
+);
 
-  final List<PhotoItem> items;
-  final int initial;
+/// The viewer over [items], starting at [item]. [items] follows the view
+/// under it: a photo that leaves it (archived, trashed, moved) steps to the
+/// next, and the viewer closes when none are left.
+void openPhotoViewer(
+  ReadonlySignal<List<PhotoItem>> items,
+  PhotoItem item, {
+  ViewerActions? actions,
+}) => unawaited(
+  getIt<NavService>().pushFullWindow<void>(
+    PhotoViewer(items: items, initialKey: item.key, actions: actions),
+  ),
+);
+
+class PhotoViewer extends StatefulWidget {
+  const PhotoViewer({
+    super.key,
+    required this.items,
+    required this.initialKey,
+    this.actions,
+  });
+
+  final ReadonlySignal<List<PhotoItem>> items;
+  final String initialKey;
+  final ViewerActions? actions;
 
   @override
   State<PhotoViewer> createState() => _PhotoViewerState();
 }
 
 class _PhotoViewerState extends State<PhotoViewer> {
-  late final _pages = PageController(initialPage: widget.initial);
-  late final _index = signal(widget.initial);
+  late final PageController _pages;
+  late final ReadonlySignal<int> _index;
+  late final Signal<String> _key;
   final _zoomed = signal(false);
   final _chrome = signal(true);
+  late final void Function() _stopFollowing;
+  var _closing = false;
 
   /// How far a drag down has pulled the photo, toward closing.
   final _pull = signal(0.0);
@@ -76,15 +106,55 @@ class _PhotoViewerState extends State<PhotoViewer> {
     super.initState();
     // Signed URLs live a while; details from an earlier visit may not.
     _details.clear();
+    _key = signal(widget.initialKey);
+    final start = widget.items.value.indexWhere(
+      (item) => item.key == widget.initialKey,
+    );
+    _pages = PageController(initialPage: start < 0 ? 0 : start);
+    var last = start < 0 ? 0 : start;
+    // Where the one shown is now; when it's gone, the one that took its
+    // place.
+    _index = computed(() {
+      final items = widget.items.value;
+      final at = items.indexWhere((item) => item.key == _key.value);
+      if (at >= 0) return last = at;
+      return last = last.clamp(0, items.isEmpty ? 0 : items.length - 1);
+    });
+    _stopFollowing = effect(() {
+      final items = widget.items.value;
+      final index = _index.value;
+      untracked(() {
+        if (items.isEmpty) {
+          _close();
+          return;
+        }
+        if (items[index].key != _key.value) _key.value = items[index].key;
+        if (_pages.hasClients && _pages.page?.round() != index) {
+          _pages.jumpToPage(index);
+        }
+      });
+    });
   }
 
   @override
   void dispose() {
+    _stopFollowing();
     _pages.dispose();
     super.dispose();
   }
 
-  PhotoItem get _current => widget.items[_index.value];
+  void _close() {
+    if (_closing) return;
+    _closing = true;
+    scheduleMicrotask(() {
+      if (mounted) Navigator.of(context).pop();
+    });
+  }
+
+  PhotoItem? get _current {
+    final items = widget.items.value;
+    return items.isEmpty ? null : items[_index.value];
+  }
 
   final _pointers = <int>{};
   Offset _pressedAt = Offset.zero;
@@ -124,7 +194,7 @@ class _PhotoViewerState extends State<PhotoViewer> {
 
   void _step(int by) {
     final next = _index.value + by;
-    if (next < 0 || next >= widget.items.length) return;
+    if (next < 0 || next >= widget.items.value.length) return;
     unawaited(
       _pages.animateToPage(
         next,
@@ -151,9 +221,13 @@ class _PhotoViewerState extends State<PhotoViewer> {
     return KeyEventResult.handled;
   }
 
-  Future<void> _showInfo() => getIt<NavService>().openSheet<void>(
-    (context) => _InfoSheet(item: _current),
-  );
+  Future<void> _showInfo() async {
+    final item = _current;
+    if (item == null) return;
+    await getIt<NavService>().openSheet<void>(
+      (context) => _InfoSheet(item: item),
+    );
+  }
 
   @override
   Widget build(BuildContext context) => Focus(
@@ -161,6 +235,9 @@ class _PhotoViewerState extends State<PhotoViewer> {
     onKeyEvent: _onKey,
     child: SignalBuilder(
       builder: (context) {
+        final items = widget.items.value;
+        final current = _current;
+        if (current == null) return const ColoredBox(color: Colors.black);
         final pull = _pull.value;
         final fade = (1 - pull.abs() / 400).clamp(0.0, 1.0);
         return Material(
@@ -185,13 +262,16 @@ class _PhotoViewerState extends State<PhotoViewer> {
                         physics: _zoomed.value
                             ? const NeverScrollableScrollPhysics()
                             : const PageScrollPhysics(),
-                        itemCount: widget.items.length,
+                        itemCount: items.length,
                         onPageChanged: (index) => batch(() {
-                          _index.value = index;
+                          if (index < widget.items.value.length) {
+                            _key.value = widget.items.value[index].key;
+                          }
                           _zoomed.value = false;
                         }),
                         itemBuilder: (context, index) => _Page(
-                          item: widget.items[index],
+                          key: ValueKey(items[index].key),
+                          item: items[index],
                           onZoom: (zoomed) => _zoomed.value = zoomed,
                         ),
                       ),
@@ -205,11 +285,12 @@ class _PhotoViewerState extends State<PhotoViewer> {
                 child: IgnorePointer(
                   ignoring: !_chrome.value,
                   child: _Bar(
-                    item: _current,
+                    item: current,
                     onInfo: () => unawaited(_showInfo()),
                     onStep: _step,
                     index: _index.value,
-                    count: widget.items.length,
+                    count: items.length,
+                    actions: widget.actions,
                   ),
                 ),
               ),
@@ -221,13 +302,14 @@ class _PhotoViewerState extends State<PhotoViewer> {
   );
 }
 
-class _Bar extends StatelessWidget {
+class _Bar extends StatefulWidget {
   const _Bar({
     required this.item,
     required this.onInfo,
     required this.onStep,
     required this.index,
     required this.count,
+    this.actions,
   });
 
   final PhotoItem item;
@@ -235,9 +317,73 @@ class _Bar extends StatelessWidget {
   final void Function(int by) onStep;
   final int index;
   final int count;
+  final ViewerActions? actions;
 
   @override
-  Widget build(BuildContext context) => Stack(
+  State<_Bar> createState() => _BarState();
+}
+
+class _BarState extends State<_Bar> {
+  /// The shown photo's details, which some actions need (its place).
+  final _detail = signal<PhotoDetail?>(null);
+
+  @override
+  void initState() {
+    super.initState();
+    _read();
+  }
+
+  @override
+  void didUpdateWidget(_Bar old) {
+    super.didUpdateWidget(old);
+    if (old.item.key != widget.item.key) _read();
+  }
+
+  void _read() {
+    _detail.value = null;
+    final item = widget.item;
+    if (widget.actions == null || item is! RemotePhoto) return;
+    unawaited(
+      _detailOf(item.workId).then((detail) {
+        if (mounted && widget.item.key == item.key) _detail.value = detail;
+      }),
+    );
+  }
+
+  /// How many actions sit in the bar before More, by width.
+  static int _inline(WindowClass size) => switch (size) {
+    WindowClass.compact => 2,
+    WindowClass.medium => 4,
+    _ => 7,
+  };
+
+  @override
+  Widget build(BuildContext context) => SignalBuilder(
+    builder: (context) {
+      final item = widget.item;
+      final index = widget.index;
+      final count = widget.count;
+      final onStep = widget.onStep;
+      final actions =
+          widget.actions?.call(item, _detail.value) ?? const <PhotoAction>[];
+      final limit = _inline(context.windowClass);
+      final inline = actions.length > limit + 1
+          ? actions.take(limit).toList()
+          : actions;
+      final rest = actions.skip(inline.length).toList();
+      return _layout(context, item, index, count, onStep, inline, rest);
+    },
+  );
+
+  Widget _layout(
+    BuildContext context,
+    PhotoItem item,
+    int index,
+    int count,
+    void Function(int by) onStep,
+    List<PhotoAction> inline,
+    List<PhotoAction> rest,
+  ) => Stack(
     children: [
       Container(
         height: 96 + MediaQuery.paddingOf(context).top,
@@ -273,12 +419,26 @@ class _Bar extends StatelessWidget {
                   padding: const EdgeInsets.only(right: 6),
                   child: NfBadge('Not backed up'),
                 ),
+              for (final action in inline)
+                NfIconButton(
+                  icon: action.icon,
+                  label: action.label,
+                  color: action.lit ? NfColors.heart : Colors.white,
+                  onPressed: () => unawaited(action.run()),
+                ),
               NfIconButton(
                 icon: PhosphorIconsRegular.info,
                 label: 'Details',
                 color: Colors.white,
-                onPressed: onInfo,
+                onPressed: widget.onInfo,
               ),
+              if (rest.isNotEmpty)
+                NfIconButton(
+                  icon: PhosphorIconsRegular.dotsThreeVertical,
+                  label: 'More',
+                  color: Colors.white,
+                  onPressed: () => unawaited(runFromMenu('This photo', rest)),
+                ),
             ],
           ),
         ),
@@ -313,7 +473,7 @@ class _Bar extends StatelessWidget {
 }
 
 class _Page extends StatefulWidget {
-  const _Page({required this.item, required this.onZoom});
+  const _Page({super.key, required this.item, required this.onZoom});
 
   final PhotoItem item;
   final void Function(bool zoomed) onZoom;
@@ -457,41 +617,42 @@ class _PageState extends State<_Page> with SingleTickerProviderStateMixin {
   }
 
   Widget _picture(PhotoItem item) => switch (item) {
-    RemotePhoto(:final thumbhash, :final thumbUrl) => SignalBuilder(
-      builder: (context) {
-        final preview = _detail.value?.previewUrl;
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            if (thumbhash != null)
-              Image(image: ThumbHashImage(thumbhash), fit: BoxFit.contain),
-            if (thumbUrl != null)
-              Image(
-                image: photoImage(thumbUrl),
-                fit: BoxFit.contain,
-                gaplessPlayback: true,
-                errorBuilder: (_, _, _) => const SizedBox.shrink(),
-              ),
-            if (preview != null)
-              AnimatedOpacity(
-                opacity: _previewShown.value ? 1 : 0,
-                duration: NfMotion.base,
-                child: Image(
-                  image: photoImage(preview),
+    RemotePhoto(:final thumbhash, :final thumbUrl, :final locked) =>
+      SignalBuilder(
+        builder: (context) {
+          final preview = _detail.value?.previewUrl;
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              if (thumbhash != null)
+                Image(image: ThumbHashImage(thumbhash), fit: BoxFit.contain),
+              if (thumbUrl != null)
+                Image(
+                  image: photoImage(thumbUrl, sealed: locked),
                   fit: BoxFit.contain,
-                  frameBuilder: (context, child, frame, synchronous) {
-                    if (frame != null && !_previewShown.value) {
-                      scheduleMicrotask(() => _previewShown.value = true);
-                    }
-                    return child;
-                  },
+                  gaplessPlayback: true,
                   errorBuilder: (_, _, _) => const SizedBox.shrink(),
                 ),
-              ),
-          ],
-        );
-      },
-    ),
+              if (preview != null)
+                AnimatedOpacity(
+                  opacity: _previewShown.value ? 1 : 0,
+                  duration: NfMotion.base,
+                  child: Image(
+                    image: photoImage(preview, sealed: locked),
+                    fit: BoxFit.contain,
+                    frameBuilder: (context, child, frame, synchronous) {
+                      if (frame != null && !_previewShown.value) {
+                        scheduleMicrotask(() => _previewShown.value = true);
+                      }
+                      return child;
+                    },
+                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
     LocalPhoto() => Image(
       image: AssetEntityImageProvider(
         assetOf(item),

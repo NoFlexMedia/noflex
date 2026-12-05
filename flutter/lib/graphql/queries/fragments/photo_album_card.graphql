@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+fragment PhotoAlbumCard on PhotoAlbum {
+  id
+  title
+  description
+  itemCount
+  memberCount
+  updatedAt
+  access
+  owner { id name }
+  cover { workId thumbUrl thumbhash }
+}

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+mutation DeletePhotoAlbum($id: ID!) {
+  deletePhotoAlbum(id: $id) { id }
+}

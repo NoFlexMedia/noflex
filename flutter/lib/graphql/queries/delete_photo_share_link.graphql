@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+mutation DeletePhotoShareLink($id: ID!) {
+  deletePhotoShareLink(id: $id) { id }
+}

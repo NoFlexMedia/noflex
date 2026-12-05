@@ -12,6 +12,7 @@ import 'package:http/testing.dart';
 import 'package:noflex/di.dart';
 import 'package:noflex/features/home/home_service.dart';
 import 'package:noflex/features/onboarding/library_setup.dart';
+import 'package:noflex/features/photos/locked/locked_folder.dart';
 import 'package:noflex/features/photos/photos_service.dart';
 import 'package:noflex/features/player/decoder_probe.dart';
 import 'package:noflex/services/device_identity.dart';
@@ -65,7 +66,8 @@ void main() {
       ..registerLazySingleton(HomeService.new)
       ..registerLazySingleton(IndexingService.new)
       ..registerLazySingleton(LibrarySetup.new)
-      ..registerLazySingleton(PhotosService.new);
+      ..registerLazySingleton(PhotosService.new)
+      ..registerLazySingleton(LockedFolderService.new);
   });
   tearDown(getIt.reset);
 

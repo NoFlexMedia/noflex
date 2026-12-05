@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+mutation SetPhotoAlbumMemberRole($id: ID!, $userId: ID!, $role: AlbumRole!) {
+  setPhotoAlbumMemberRole(id: $id, userId: $userId, role: $role) { albumId userId name role addedAt }
+}

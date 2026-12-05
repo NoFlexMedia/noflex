@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+fragment PhotoImportFields on PhotoImport {
+  id
+  source
+  state
+  total
+  imported
+  skipped
+  failed
+  error
+  createdAt
+  finishedAt
+}

@@ -1,13 +1,18 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 fragment PhotoTile on PhotoAsset {
   workId
+  ownerId
   media
   takenAt
+  takenOffsetMinutes
   takenMonth
   aspectRatio
   thumbhash
   thumbUrl
   hasMotion
   favorite
+  archived
+  trashedAt
+  locked
   deviceAssetId
 }

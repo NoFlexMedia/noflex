@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+mutation ChangeLockedFolderPassphrase($current: String!, $next: String!) {
+  changeLockedFolderPassphrase(current: $current, new: $next) { setUp unlockedUntil }
+}

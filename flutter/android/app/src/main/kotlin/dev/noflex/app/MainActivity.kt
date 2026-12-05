@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.util.Rational
+import android.view.WindowManager
 import androidx.annotation.RequiresApi
 import androidx.lifecycle.Lifecycle
 import io.flutter.embedding.android.FlutterActivity
@@ -146,6 +147,20 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.noflex.app/power").setMethodCallHandler { call, result ->
             if (call.method == "isCharging") {
                 result.success((getSystemService(Context.BATTERY_SERVICE) as BatteryManager).isCharging)
+            } else {
+                result.notImplemented()
+            }
+        }
+        // The Locked Folder keeps itself out of screenshots, recordings and
+        // the recent-apps preview while it's open.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.noflex.app/secure").setMethodCallHandler { call, result ->
+            if (call.method == "setSecure") {
+                if (call.arguments == true) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+                result.success(null)
             } else {
                 result.notImplemented()
             }

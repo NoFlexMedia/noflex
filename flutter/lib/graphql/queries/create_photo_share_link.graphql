@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/photo_share_link_fields.graphql'
+
+mutation CreatePhotoShareLink($input: CreatePhotoShareLinkInput!) {
+  createPhotoShareLink(input: $input) { ...PhotoShareLinkFields }
+}

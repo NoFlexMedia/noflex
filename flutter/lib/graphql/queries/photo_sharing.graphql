@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/partner_share_fields.graphql'
+#import 'fragments/photo_album_card.graphql'
+#import 'fragments/photo_share_link_fields.graphql'
+
+query PhotoSharing {
+  photoPartners { outgoing { ...PartnerShareFields } incoming { ...PartnerShareFields } }
+  photoAlbums { ...PhotoAlbumCard }
+  photoShareLinks { ...PhotoShareLinkFields album { id title } }
+}

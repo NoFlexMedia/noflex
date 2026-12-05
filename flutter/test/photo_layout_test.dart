@@ -73,11 +73,71 @@ void main() {
       final pending = layout.entries.whereType<PendingRow>().length;
       expect(pending, estimateRows(30, width: 400, target: 112, gap: 4));
       expect(layout.starts['2026-07'], 0);
+      // Five days' headings are guessed for thirty photos, spread across
+      // the stand-in rows.
       expect(
         layout.starts['2026-06'],
-        timelineHeading + pending * (112 + timelineGap),
+        closeTo(
+          timelineHeading +
+              pending * (112 + timelineGap) +
+              5 * (dayHeading + daySpacing),
+          0.001,
+        ),
       );
       expect(monthAt(layout, layout.starts['2026-06']! + 1), '2026-06');
+    });
+
+    test('a month read is grouped by day, each day picking its own', () {
+      final items = [
+        photo('a', 1, at: DateTime(2026, 7, 9, 20)),
+        photo('b', 1, at: DateTime(2026, 7, 9, 8)),
+        photo('c', 1, at: DateTime(2026, 7, 4, 12)),
+      ];
+      final layout = layoutTimeline([
+        TimelineMonth(month: '2026-07', count: 3, items: items),
+      ], 400);
+      final days = layout.entries.whereType<DayHeading>().toList();
+      expect([for (final day in days) day.day], ['2026-07-09', '2026-07-04']);
+      expect(days.first.ids, ['a', 'b']);
+      expect(days.last.ids, ['c']);
+      // The second day's heading leaves room above it; the first doesn't.
+      expect(days.first.extent, dayHeading);
+      expect(days.last.extent, dayHeading + daySpacing);
+      expect(layout.tops.length, layout.entries.length);
+      expect(
+        layout.height,
+        layout.entries.fold<double>(0, (sum, entry) => sum + entry.extent),
+      );
+    });
+
+    test('a day is the one where it was taken, when the camera said', () {
+      // 23:30 in UTC+9 is still the 5th there, whatever the device's zone.
+      final late = RemotePhoto(
+        workId: 'x',
+        takenAt: DateTime.utc(2026, 7, 5, 14, 30),
+        takenOffsetMinutes: 9 * 60,
+        isVideo: false,
+      );
+      expect(dayKeyOf(late), '2026-07-05');
+    });
+
+    test('a point in the list finds the photo under it, or the nearest', () {
+      final items = [photo('a', 1), photo('b', 1), photo('c', 1)];
+      final layout = layoutTimeline([
+        TimelineMonth(month: '2026-07', count: 3, items: items),
+      ], 400);
+      final index = layout.entries.indexWhere((entry) => entry is PhotoRow);
+      final row = layout.entries[index] as PhotoRow;
+      final y = layout.tops[index] + 10;
+      final second = row.row.tiles[1];
+      expect(
+        (itemAt(layout, Offset(second.x + 5, y)) as RemotePhoto?)?.workId,
+        'b',
+      );
+      // Past the last tile in the row: the last one.
+      expect((itemAt(layout, Offset(399, y)) as RemotePhoto?)?.workId, 'c');
+      // Over a heading: nothing.
+      expect(itemAt(layout, const Offset(5, 5)), isNull);
     });
 
     test('device photos merge in, once each', () {

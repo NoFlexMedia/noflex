@@ -13,13 +13,21 @@ import '../../../services/tokens.dart';
 import 'upload_queue.dart';
 
 class GraphqlPhotoUploadApi implements PhotoUploadApi {
-  GraphqlPhotoUploadApi(this._graphql, this._tokens, {this.fidelity});
+  GraphqlPhotoUploadApi(
+    this._graphql,
+    this._tokens, {
+    this.fidelity,
+    this.locked = false,
+  });
 
   final GraphqlService _graphql;
   final TokenStore _tokens;
 
   /// How what this sends is kept; null is the library's default.
   final GPhotoFidelity? fidelity;
+
+  /// Straight into the Locked Folder, which must be unlocked meanwhile.
+  final bool locked;
 
   @override
   Future<Set<String>> checksumsPresent(List<String> checksums) async {
@@ -45,7 +53,8 @@ class GraphqlPhotoUploadApi implements PhotoUploadApi {
             ..sha256 = item.sha256
             ..deviceAssetId = source.deviceAssetId
             ..takenAt = source.takenAt?.toUtc()
-            ..fidelity = fidelity,
+            ..fidelity = fidelity
+            ..locked = locked,
         ),
       );
       final start = data.beginPhotoUpload;

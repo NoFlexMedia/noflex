@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/photo_album_card.graphql'
+#import 'fragments/photo_share_link_fields.graphql'
+
+query PhotoAlbumPage($id: ID!) {
+  photoAlbum(id: $id) {
+    ...PhotoAlbumCard
+    createdAt
+    coverWorkId
+    members { albumId userId name role addedAt }
+    links { ...PhotoShareLinkFields }
+  }
+}

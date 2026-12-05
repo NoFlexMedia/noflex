@@ -329,6 +329,21 @@ class PhotoBackupService {
     return gone.length;
   }
 
+  /// Remove device copies the library has, of [deviceIds]; anything it
+  /// doesn't have stays. The system asks the viewer to confirm; returns how
+  /// many went.
+  Future<int> deleteFromDevice(List<String> deviceIds) async {
+    final have = backedUp.value.ids.toSet();
+    final ids = [
+      for (final id in deviceIds)
+        if (have.contains(id)) id,
+    ];
+    if (ids.isEmpty) return 0;
+    final gone = await PhotoManager.editor.deleteWithIds(ids);
+    await scan();
+    return gone.length;
+  }
+
   void dispose() {
     _stop();
     _stopFollowing?.call();

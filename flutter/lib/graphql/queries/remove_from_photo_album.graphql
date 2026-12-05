@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/photo_album_card.graphql'
+
+mutation RemoveFromPhotoAlbum($id: ID!, $workIds: [ID!]!) {
+  removeFromPhotoAlbum(id: $id, workIds: $workIds) { ...PhotoAlbumCard }
+}

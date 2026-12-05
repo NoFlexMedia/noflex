@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/photo_import_fields.graphql'
+
+mutation BeginTakeoutImport($archives: [TakeoutArchiveInput!]!) {
+  beginTakeoutImport(archives: $archives) {
+    import { ...PhotoImportFields }
+    uploadUrls
+  }
+}

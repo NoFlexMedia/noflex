@@ -25,29 +25,50 @@ class RemotePhoto extends PhotoItem {
     required this.workId,
     required this.takenAt,
     required this.isVideo,
+    this.ownerId = '',
+    this.takenOffsetMinutes,
+    this.takenMonth,
     this.aspectRatio,
     this.thumbhash,
     this.thumbUrl,
     this.hasMotion = false,
     this.favorite = false,
+    this.archived = false,
+    this.trashedAt,
+    this.locked = false,
     this.deviceAssetId,
   });
 
   factory RemotePhoto.fromTile(GPhotoTile tile) => RemotePhoto(
     workId: tile.workId,
+    ownerId: tile.ownerId,
     takenAt: tile.takenAt,
+    takenOffsetMinutes: tile.takenOffsetMinutes,
+    takenMonth: tile.takenMonth,
     isVideo: tile.media.name == 'VIDEO',
     aspectRatio: tile.aspectRatio,
     thumbhash: tile.thumbhash,
     thumbUrl: tile.thumbUrl,
     hasMotion: tile.hasMotion,
     favorite: tile.favorite,
+    archived: tile.archived,
+    trashedAt: tile.trashedAt,
+    locked: tile.locked,
     deviceAssetId: tile.deviceAssetId,
   );
 
   final String workId;
+
+  /// Whose library it's in: the viewer's, or a partner's or album member's.
+  final String ownerId;
   @override
   final DateTime takenAt;
+
+  /// The offset the camera recorded, which its day is counted in.
+  final int? takenOffsetMinutes;
+
+  /// `YYYY-MM` as the server groups it; null where it wasn't read.
+  final String? takenMonth;
   @override
   final bool isVideo;
   @override
@@ -56,6 +77,11 @@ class RemotePhoto extends PhotoItem {
   final String? thumbUrl;
   final bool hasMotion;
   final bool favorite;
+  final bool archived;
+  final DateTime? trashedAt;
+
+  /// In the Locked Folder: its pictures are never written to disk here.
+  final bool locked;
   final String? deviceAssetId;
 
   @override
@@ -93,6 +119,18 @@ String monthKeyOf(DateTime moment) {
   final local = moment.toLocal();
   return '${local.year.toString().padLeft(4, '0')}-'
       '${local.month.toString().padLeft(2, '0')}';
+}
+
+/// `YYYY-MM-DD` of the day [item] was taken: where it was taken when the
+/// camera said, else in this device's zone.
+String dayKeyOf(PhotoItem item) {
+  final offset = item is RemotePhoto ? item.takenOffsetMinutes : null;
+  final at = offset == null
+      ? item.takenAt.toLocal()
+      : item.takenAt.toUtc().add(Duration(minutes: offset));
+  return '${at.year.toString().padLeft(4, '0')}-'
+      '${at.month.toString().padLeft(2, '0')}-'
+      '${at.day.toString().padLeft(2, '0')}';
 }
 
 /// One month of the timeline as drawn: what the library has, with what's

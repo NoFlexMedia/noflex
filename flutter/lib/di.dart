@@ -7,7 +7,9 @@ import 'features/connect/connect_service.dart';
 import 'features/downloads/downloads_service.dart';
 import 'features/home/home_service.dart';
 import 'features/photos/backup/backup_service.dart';
+import 'features/photos/locked/locked_folder.dart';
 import 'features/photos/photos_service.dart';
+import 'features/photos/scoped_timeline.dart';
 import 'features/onboarding/library_setup.dart';
 import 'services/indexing_service.dart';
 import 'features/player/decoder_probe.dart';
@@ -56,6 +58,11 @@ void configureDependencies() {
     ..registerLazySingleton(HomeService.new)
     ..registerLazySingleton(
       PhotosService.new,
+      dispose: (service) => service.dispose(),
+    )
+    ..registerLazySingleton<TimelineApi>(GraphqlTimelineApi.new)
+    ..registerLazySingleton(
+      () => LockedFolderService()..start(),
       dispose: (service) => service.dispose(),
     )
     ..registerSingleton(PhotoBackupService())

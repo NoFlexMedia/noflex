@@ -13,7 +13,7 @@ import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/create_photo_library.req.gql.dart';
 import '../../graphql/queries/__generated__/photo_home.data.gql.dart';
 import '../../graphql/queries/__generated__/photo_home.req.gql.dart';
-import '../../graphql/queries/__generated__/photo_month.req.gql.dart';
+import '../../graphql/queries/__generated__/photo_partner_names.req.gql.dart';
 import '../../graphql/queries/__generated__/save_photo_library.req.gql.dart';
 import '../../graphql/queries/fragments/__generated__/photo_library_fields.data.gql.dart';
 import '../../services/graphql.dart';
@@ -25,12 +25,11 @@ import 'backup/photo_api.dart';
 import 'backup/transports.dart';
 import 'backup/upload_queue.dart';
 import 'photo_models.dart';
+import 'photos_places.dart';
+import 'scoped_timeline.dart';
+import 'takeout.dart';
 
 typedef PhotoPolicy = GPhotoHomeData_photoPolicy;
-
-/// How long until pictures still being made are asked after again.
-const _pendingRetry = Duration(milliseconds: 2500);
-const _pendingRetries = 12;
 
 class PhotosService {
   PhotosService({GraphqlService? graphql})
@@ -40,7 +39,6 @@ class PhotosService {
 
   final library = signal<GPhotoLibraryFields?>(null);
   final policy = signal<PhotoPolicy?>(null);
-  final months = signal<List<RemoteMonth>>(const []);
 
   /// Whether the first answer is in; [error] says why not, when it isn't.
   final loaded = signal(false);
@@ -53,18 +51,30 @@ class PhotosService {
         : const <LocalPhoto>[],
   );
 
-  late final timeline = computed(
-    () => mergeTimeline(months.value, local.value),
-  );
+  /// The viewer's own timeline, which `PhotoHome` lays out.
+  late final main = ScopedTimeline(PhotoScope.timeline, local: local);
 
-  /// Every photo read so far, newest first, for stepping through.
-  late final items = computed(
-    () => [for (final month in timeline.value) ...?month.items],
-  );
+  ReadonlySignal<List<TimelineMonth>> get timeline => main.timeline;
+  ReadonlySignal<List<PhotoItem>> get items => main.items;
+  ReadonlySignal<int> get total => main.total;
+  Future<void> loadMonth(String key, {bool again = false}) =>
+      main.loadMonth(key, again: again);
 
-  late final total = computed(
-    () => months.value.fold<int>(0, (sum, month) => sum + month.count),
-  );
+  /// A Google Takeout being sent, which outlives its sheet.
+  late final takeout = TakeoutSender();
+
+  /// Which of Photos' places is open.
+  final place = signal(PhotosPlace.timeline);
+
+  /// Partners who share with the viewer, by id, to mark their photos by.
+  final partnerNames = signal<Map<String, String>>(const {});
+
+  /// Whose a photo is, when it isn't the viewer's own.
+  String? ownerName(String ownerId) {
+    final me = getIt<SessionService>().viewer.value?.id;
+    if (ownerId.isEmpty || ownerId == me) return null;
+    return partnerNames.value[ownerId] ?? 'Partner';
+  }
 
   UploadQueue? _uploads;
 
@@ -98,8 +108,6 @@ class PhotosService {
     return paths.length - readable.length;
   }
 
-  final _retries = <String, int>{};
-  final _timers = <Timer>{};
   Timer? _landed;
   Future<void>? _loading;
 
@@ -114,7 +122,7 @@ class PhotosService {
       batch(() {
         library.value = data.photoLibrary;
         policy.value = data.photoPolicy;
-        _setMonths([
+        main.setMonths([
           for (final row in data.photoTimeline) (row.month, row.count),
         ]);
         error.value = null;
@@ -122,95 +130,24 @@ class PhotosService {
       });
       getIt<SessionService>().photoLibraryId.value =
           data.photoLibrary?.libraryId;
+      unawaited(_loadPartners());
     } on Exception catch (cause) {
       error.value = cause.toString();
     }
   }
 
-  /// Lay the months out; ones already read keep their photos unless their
-  /// count moved, in which case they're read again.
-  void _setMonths(List<(String, int)> rows) {
-    final known = {for (final month in months.value) month.month: month};
-    final stale = <String>[];
-    months.value = [
-      for (final (key, count) in rows)
-        () {
-          final before = known[key];
-          if (before != null && before.count == count) return before;
-          if (before?.assets != null) stale.add(key);
-          return RemoteMonth(month: key, count: count, assets: before?.assets);
-        }(),
-    ];
-    for (final key in stale) {
-      unawaited(loadMonth(key, again: true));
-    }
-  }
-
-  RemoteMonth? _find(String key) {
-    for (final month in months.value) {
-      if (month.month == key) return month;
-    }
-    return null;
-  }
-
-  void _put(String key, RemoteMonth Function(RemoteMonth month) change) {
-    months.value = [
-      for (final month in months.value)
-        month.month == key ? change(month) : month,
-    ];
-  }
-
-  /// Read a month's photos, once unless [again].
-  Future<void> loadMonth(String key, {bool again = false}) async {
-    final month = _find(key);
-    if (month == null || month.loading || (month.assets != null && !again)) {
-      return;
-    }
-    _put(key, (month) => month.copyWith(loading: true));
+  Future<void> _loadPartners() async {
     try {
       final data = await _graphql.run(
-        GPhotoMonthReq(
-          (b) => b
-            ..fetchPolicy = FetchPolicy.NoCache
-            ..vars.month = key,
-        ),
+        GPhotoPartnerNamesReq((b) => b..fetchPolicy = FetchPolicy.NetworkOnly),
       );
-      final assets = [
-        for (final tile in data.photoMonth) RemotePhoto.fromTile(tile),
-      ];
-      _put(
-        key,
-        (month) =>
-            month.copyWith(assets: assets, loading: false, clearError: true),
-      );
-      _followPending(key, assets);
-    } on Exception catch (cause) {
-      _put(
-        key,
-        (month) => month.copyWith(loading: false, error: cause.toString()),
-      );
+      partnerNames.value = {
+        for (final share in data.photoPartners.incoming)
+          share.ownerId: share.owner?.name ?? 'Partner',
+      };
+    } on Exception {
+      // Their photos show as a partner's, unnamed.
     }
-  }
-
-  /// Pictures are made just after an upload lands and nothing announces them
-  /// yet, so a month showing photos without them asks again shortly.
-  void _followPending(String key, List<RemotePhoto> assets) {
-    final pending = assets.any(
-      (asset) => !asset.isVideo && asset.thumbUrl == null,
-    );
-    if (!pending) {
-      _retries.remove(key);
-      return;
-    }
-    final tries = _retries[key] ?? 0;
-    if (tries >= _pendingRetries) return;
-    _retries[key] = tries + 1;
-    late final Timer timer;
-    timer = Timer(_pendingRetry, () {
-      _timers.remove(timer);
-      unawaited(loadMonth(key, again: true));
-    });
-    _timers.add(timer);
   }
 
   /// Uploads that land redraw the timeline and the usage, a moment after the
@@ -250,12 +187,10 @@ class PhotosService {
   }
 
   void dispose() {
+    takeout.stop();
     _uploads?.cancel();
     _uploads?.dispose();
     _landed?.cancel();
-    for (final timer in _timers) {
-      timer.cancel();
-    }
-    _timers.clear();
+    main.dispose();
   }
 }

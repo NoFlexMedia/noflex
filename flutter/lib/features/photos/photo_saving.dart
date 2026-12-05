@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// Saving photos out of the library: into the phone's gallery one original
+// at a time, or on a computer into Downloads, several together as one zip
+// the server streams (`preparePhotoDownload`), as the web's `download.ts`.
+
+import 'dart:async';
+import 'dart:io';
+
+import 'package:ferry/ferry.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:photo_manager/photo_manager.dart';
+
+import '../../di.dart';
+import '../../graphql/queries/__generated__/photo_asset_detail.req.gql.dart';
+import '../../graphql/queries/__generated__/prepare_photo_download.req.gql.dart';
+import '../../services/graphql.dart';
+import '../../services/toast_service.dart';
+import '../../services/tokens.dart';
+import 'backup/device_library.dart';
+import 'photo_models.dart';
+
+/// Save [photos]: to the gallery on a phone, to Downloads on a computer,
+/// where more than one go as a zip.
+Future<void> savePhotos(List<RemotePhoto> photos) async {
+  if (photos.isEmpty) return;
+  final toasts = getIt<ToastService>();
+  if (hasCameraRoll) {
+    await toasts.attempt(() => _saveToGallery(photos));
+    return;
+  }
+  if (photos.length == 1) {
+    await toasts.attempt(() async {
+      final (url, name) = await _originalOf(photos.single.workId);
+      final path = await _download(url, name);
+      toasts.show('Saved to Downloads: ${p.basename(path)}');
+    });
+    return;
+  }
+  await saveZip(workIds: [for (final photo in photos) photo.workId]);
+}
+
+/// A zip of [workIds], or of a month (`YYYY-MM`) of the viewer's own
+/// timeline, saved to Downloads.
+Future<void> saveZip({List<String>? workIds, String? month}) async {
+  final toasts = getIt<ToastService>();
+  await toasts.attempt(() async {
+    final data = await getIt<GraphqlService>().run(
+      GPreparePhotoDownloadReq((b) {
+        if (workIds != null) b.vars.workIds.replace(workIds);
+        b.vars.month = month;
+      }),
+    );
+    final zip = data.preparePhotoDownload;
+    toasts.show(
+      'Saving ${zip.count} ${zip.count == 1 ? 'item' : 'items'} as a zip…',
+    );
+    final path = await _download(zip.url, zip.fileName);
+    toasts.show('Saved to Downloads: ${p.basename(path)}');
+  });
+}
+
+Future<(String, String)> _originalOf(String workId) async {
+  final data = await getIt<GraphqlService>().run(
+    GPhotoAssetDetailReq(
+      (b) => b
+        ..fetchPolicy = FetchPolicy.NetworkOnly
+        ..vars.id = workId,
+    ),
+  );
+  final detail = data.photoAsset;
+  if (detail == null) throw const _Gone();
+  return (
+    detail.originalUrl,
+    detail.fileName.isEmpty ? 'photo' : detail.fileName,
+  );
+}
+
+Future<void> _saveToGallery(List<RemotePhoto> photos) async {
+  // Adding to the gallery is all that's needed; iOS can be asked for no more.
+  final state = await PhotoManager.requestPermissionExtend(
+    requestOption: const PermissionRequestOption(
+      iosAccessLevel: IosAccessLevel.addOnly,
+    ),
+  );
+  if (Platform.isIOS && !state.hasAccess) throw const _NoAccess();
+  final toasts = getIt<ToastService>();
+  if (photos.length > 1) toasts.show('Saving ${photos.length} to your phone…');
+  final temp = await getTemporaryDirectory();
+  final folder = await Directory(p.join(temp.path, 'photo-saves'))
+      .create(recursive: true);
+  var saved = 0;
+  for (final photo in photos) {
+    final (url, name) = await _originalOf(photo.workId);
+    final path = await _download(url, name, into: folder);
+    try {
+      if (photo.isVideo) {
+        await PhotoManager.editor.saveVideo(File(path), title: name);
+      } else {
+        await PhotoManager.editor.saveImageWithPath(path, title: name);
+      }
+      saved++;
+    } finally {
+      await File(path).delete().catchError((Object _) => File(path));
+    }
+  }
+  toasts.show(
+    saved == 1 ? 'Saved to your phone' : 'Saved $saved to your phone',
+    kind: ToastKind.success,
+  );
+}
+
+/// Stream [url] into [into] (Downloads by default) as [name], numbering it
+/// when that's taken. Returns where it went.
+Future<String> _download(String url, String name, {Directory? into}) async {
+  final folder =
+      into ??
+      await getDownloadsDirectory() ??
+      await getApplicationDocumentsDirectory();
+  final path = _free(p.join(folder.path, p.basename(name)));
+  final client = HttpClient();
+  try {
+    final request = await client.getUrl(
+      Uri.parse(getIt<TokenStore>().absolute(url)),
+    );
+    final response = await request.close();
+    if (response.statusCode != HttpStatus.ok) {
+      throw HttpException(
+        'The server refused the download (${response.statusCode}).',
+      );
+    }
+    final partial = File('$path.part');
+    final sink = partial.openWrite();
+    try {
+      await response.pipe(sink);
+    } catch (_) {
+      await partial.delete().catchError((Object _) => partial);
+      rethrow;
+    }
+    await partial.rename(path);
+    return path;
+  } finally {
+    client.close();
+  }
+}
+
+/// [path], or "name (2).ext" and on until one isn't taken.
+String _free(String path) {
+  if (!File(path).existsSync()) return path;
+  final stem = p.withoutExtension(path);
+  final ext = p.extension(path);
+  for (var n = 2; ; n++) {
+    final next = '$stem ($n)$ext';
+    if (!File(next).existsSync()) return next;
+  }
+}
+
+class _Gone implements Exception {
+  const _Gone();
+  @override
+  String toString() => 'This photo isn’t here any more.';
+}
+
+class _NoAccess implements Exception {
+  const _NoAccess();
+  @override
+  String toString() =>
+      'NoFlex can’t add to your photos. Allow it in Settings, then try again.';
+}

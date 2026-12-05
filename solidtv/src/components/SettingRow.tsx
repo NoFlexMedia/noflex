@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { createSignal, Show } from "solid-js";
-import type { NodeProps } from "@solidtv/solid";
+import { createEffect, createSignal, on, Show } from "solid-js";
+import type { ElementNode, NodeProps } from "@solidtv/solid";
+import { offer } from "$lib/focus.js";
 import { color, motion, radius, type, weight } from "../theme.js";
 import Icon from "$components/Icon.js";
 
@@ -15,6 +16,8 @@ interface SettingRowProps extends NodeProps {
   value?: string;
   /** On or off, for a row Enter flips. */
   checked?: boolean;
+  /** Where Back finds this row again, for rows whose labels repeat: its label, otherwise. */
+  place?: string;
 }
 
 export const SETTING_ROW = 100;
@@ -25,9 +28,14 @@ export default function SettingRow(props: SettingRowProps) {
   const dim = () => (focused() ? 0x0b0c0fb3 : color.text3);
   const switched = () => props.checked !== undefined;
   const textWidth = () => props.width - (switched() ? 170 : 460);
+  let node: ElementNode | undefined;
+  const place = () => props.place ?? `setting:${props.label}`;
+  createEffect(on(place, () => { if (node) offer(node); }));
   return (
     <view
       {...props}
+      ref={(element: ElementNode) => { node = element; }}
+      place={place()}
       width={props.width}
       height={SETTING_ROW}
       borderRadius={radius.m}

@@ -11,6 +11,7 @@ import { Column, Row } from "@solidtv/solid/primitives";
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show, untrack } from "solid-js";
 import type { ElementNode, NodeProps } from "@solidtv/solid";
 import { languageName } from "$format";
+import { returning } from "$lib/focus.js";
 import { bytes } from "$lib/format.js";
 import { MY_DEVICES, MY_SMART_MARKS, PREPARED_VERSIONS, UNMARK_FOR_SMART_TRANSCODING, UPDATE_DEVICE } from "$lib/graphql/documents.js";
 import { request } from "$lib/graphql.js";
@@ -127,8 +128,12 @@ const Heading = (props: { text: string }) => (
   <text skipFocus height={44} lineHeight={44} fontSize={type.caption} fontWeight={weight.semibold} color={color.text2}>{props.text}</text>
 );
 
+// Back from a title opened here returns to the section it was opened from.
+let lastSection: Section = "playback";
+
 export default function Account() {
-  const [section, setSection] = createSignal<Section>("playback");
+  const [section, setSection] = createSignal<Section>(returning() ? lastSection : "playback");
+  createEffect(() => { lastSection = section(); });
   const [picker, setPicker] = createSignal<Picker | null>(null);
   const [devices, setDevices] = createSignal<Device[] | null>(null);
   const [marks, setMarks] = createSignal<SmartMark[]>([]);
@@ -183,6 +188,12 @@ export default function Account() {
     setPicker({ title, choices, value, pick });
     return true;
   };
+  // It signs everyone out, with no way back but signing in again, so it asks first, and
+  // a stray OK keeps the server.
+  const confirmChangeServer = () => choose(`Leave ${app.server?.name ?? "this server"}?`, [
+    { value: "stay", label: "Stay" },
+    { value: "change", label: "Change server", hint: app.profiles.length > 1 ? `Signs all ${app.profiles.length} people out of this TV` : "Signs you out of this TV" },
+  ], "", (value) => { if (value === "change") changeServer(); });
   const device = <K extends keyof DeviceSettings>(key: K, value: DeviceSettings[K]) => changeSetting(key, value);
 
   const panels: Record<Section, () => any> = {
@@ -236,6 +247,7 @@ export default function Account() {
             {(mark) => (
               <SettingRow
                 width={PANEL_WIDTH}
+                place={`mark:${mark().work.id}:${mark().device?.id ?? ""}`}
                 label={mark().work.title}
                 detail={mark().device ? `For ${mark().device!.name} only` : "For your devices with smart transcoding on"}
                 value={mark().state === "PREPARING" ? `Preparing ${Math.round(mark().progress * 100)}%` : MARK_STATES[mark().state]}
@@ -251,6 +263,7 @@ export default function Account() {
             {(version) => (
               <SettingRow
                 width={PANEL_WIDTH}
+                place={`prepared:${version().id}`}
                 label={version().work?.title ?? "A removed title"}
                 detail={version().description}
                 value={bytes(version().sizeBytes)}
@@ -275,7 +288,7 @@ export default function Account() {
         <Row width={PANEL_WIDTH} height={84} gap={20} scroll="none">
           <Button size="lg" icon="user-switch" label="Switch profile" onEnter={() => { void switchProfile(); return true; }} />
           <Button size="lg" icon="sign-out" label="Sign out" onEnter={() => { void attempt(logout); return true; }} />
-          <Button size="lg" icon="globe" label="Change server" onEnter={() => { changeServer(); return true; }} />
+          <Button size="lg" icon="globe" label="Change server" onEnter={confirmChangeServer} />
         </Row>
         <Note text={app.viewer?.hasPin
           ? "Switching profile locks yours behind your PIN. Signing out takes only you off this TV; changing server signs everyone out."
@@ -289,7 +302,7 @@ export default function Account() {
     <>
       <Page title="Settings">
         <Row autofocus width={PAGE_WIDTH} height={BODY_HEIGHT} gap={GAP} scroll="none">
-          <Column width={SECTIONS_WIDTH} height={SECTIONS.length * 80} gap={8} scroll="none">
+          <Column width={SECTIONS_WIDTH} height={SECTIONS.length * 80} gap={8} scroll="none" selected={untrack(() => SECTIONS.findIndex((item) => item.id === section()))}>
             <For each={SECTIONS}>{(item) => <SectionItem section={item} chosen={section() === item.id} onChosen={() => setSection(item.id)} />}</For>
           </Column>
           <view width={PANEL_WIDTH} height={BODY_HEIGHT} forwardFocus={0}>

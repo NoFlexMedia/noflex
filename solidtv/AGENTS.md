@@ -41,7 +41,7 @@ Deliberately `web/`'s shape: the same aliases, and `pages/` for its `routes/`.
 src/
 ├── index.tsx        # renderer setup, routes
 ├── theme.ts         # tokens ported from web/src/app.css, as 0xRRGGBBAA
-├── lib/             # session, settings, playback, tokens, graphql, watch, ui, host, viewport, rows
+├── lib/             # session, settings, playback, tokens, graphql, watch, ui, host, viewport, rows, focus
 │   ├── graphql/documents.ts  # every operation; graphql.test.ts validates them
 │   └── player/      # VideoPlayer, the <video> engine, capability probe, WebVTT, trickplay
 ├── components/
@@ -100,7 +100,10 @@ Signals only, no stores: Solid's stores are Proxies, and webOS 3's Chrome 38 has
 - `Keyboard` owns the caret and types at it; a page hands `onCaret` to its `TextField`. Given `shortcuts`, it keeps a row above the keys for whole strings, empty or not, so the keys never move as it changes (`addressShortcuts`).
 - A keyboard beside fields takes `onLeft` back to them (`Login`), and a field chosen before it's typed into draws its focus.
 - `KeepAliveRoute` keeps Home and Browse with their focus and scroll; `props.isAlive` says whether they're showing. **A hidden kept page still reacts:** `useParams` goes blank (`Browse` holds its last value) and late data still autofocuses, so `Shell` moves focus off any hidden page.
+- **Every other page is rebuilt on Back, and finds its place again** (`lib/focus.ts`). What focus should return to carries a `place` prop: `WorkCard` (`work:<id>`, or `grid:<index>` in a `WorkGrid`), `SettingRow`. Shell keeps the last one per page, and one that mounts or changes into the place sought calls `offer` and takes focus, selecting and scrolling each row and column above it. A grid claims its index and opens there; `createPagedWorks` keeps every page it fetched for it. A key press ends the search, so late data never moves the viewer. Focus inside something `aside` (a `Sheet`) leaves the page's place as it was. Add `KEPT_ALIVE` in `Shell` with any new `KeepAliveRoute`.
 - **Don't hold focus in `<For>` over refetched data.** New objects rebuild every row, destroying the focused one with no event. Use `<Index>`.
+- **Something that can be removed while it holds focus hands it on** with `onDestroy={handFocusOn}` (`WorkCard`, `Rail`): a rail losing the card, or a shelf emptying. `onDestroy` runs only on the node removed itself, not on what's inside it.
+- **A page with nothing to focus gives focus to the nav** (`focusNavigation`): an empty state with no action does, rather than hold it where nothing's drawn.
 - A numbered `forwardFocus` counts children as they stand. Put what takes focus first and use `0` (`Search`, `Login`).
 - The nav's rows shrink (`itemSize`) before the list runs under the status dot.
 
@@ -120,7 +123,7 @@ A TV keeps a session for everyone who has signed in on it (`lib/tokens.ts`), and
 - **An account whose session ended keeps its tile**, marked "Sign in again", so the row doesn't reshuffle. Only Sign out and Remove take anyone off the TV. `rememberedProfiles` finds these and refreshes names, pictures and PINs; a tile's picture comes from it, as `viewer.avatarUrl` stops loading once its session locks.
 - **Each account has its own device id** (`Account.deviceId`, `thisDeviceId`): the server refuses an id that's another user's. So the TV is in the Connect list of whoever is watching only.
 - **Switching viewer calls `resetCache` and `resetLive`.** The cache starts a new epoch and drops answers from the last one; the shared socket reconnects as the new viewer. `App` clears kept pages, closes the player and returns to `/`.
-- Sign out removes only the active account. Change server forgets everyone, since sessions belong to the server that issued them.
+- Sign out removes only the active account. Change server forgets everyone, since sessions belong to the server that issued them, so Settings asks first, with Stay chosen.
 
 ## NoFlex Connect
 

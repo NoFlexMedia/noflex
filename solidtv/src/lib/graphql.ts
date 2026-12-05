@@ -76,6 +76,12 @@ function remember(key: string, data: unknown): void {
 }
 
 export function resetCache(): void { cache.clear(); viewerEpoch++; }
+/** Changes with the viewer: something put together from answers asked for before then belongs to the last one. */
+export const cacheEpoch = (): number => viewerEpoch;
+/** Keep what was put together from several answers, under its own variables, for `cached` to give back. */
+export function store(document: Document, variables: Vars, data: unknown, epoch: number): void {
+  if (epoch === viewerEpoch) remember(cacheKey(document, variables), data);
+}
 export function cached<Data = any>(document: Document, variables: Vars = {}): Data | undefined { return cache.get(cacheKey(document, variables)) as Data | undefined; }
 
 /** Fetch into the cache ahead of need, on intent: a card holding focus, say. Failures are the page's to report. */

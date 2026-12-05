@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { VirtualGrid } from "@solidtv/solid/primitives";
+import { chainRefs, VirtualGrid } from "@solidtv/solid/primitives";
 import { activeElement, type ElementNode, type NodeProps } from "@solidtv/solid";
+import { onMount } from "solid-js";
+import { claim, reveal } from "$lib/focus.js";
 import type { Work } from "$lib/types.js";
 import WorkCard, { POSTER } from "$components/WorkCard.js";
 
@@ -28,9 +30,17 @@ export default function WorkGrid(props: NodeProps & { items: Work[]; columns?: n
   const columns = () => props.columns ?? 6;
   const onLeft = edge("onLeft", (column) => column === 0);
   const onRight = edge("onRight", (column) => column === columns() - 1);
+  // Only what's near the viewport is built, so Back finds its card by position: the grid
+  // opens there, and pages in what it needs to (`createPagedWorks` keeps what it had).
+  const back = Number(claim("grid:")?.slice("grid:".length));
+  const selected = back >= 0 ? back : undefined;
+  let grid: ElementNode | undefined;
+  onMount(() => { if (selected !== undefined && grid) reveal(grid); });
   return (
     <VirtualGrid
       {...props}
+      ref={chainRefs((node: ElementNode) => { grid = node; }, props.ref)}
+      selected={selected}
       width={columns() * (POSTER.width + GAP)}
       columns={columns()}
       rows={2}
@@ -43,7 +53,7 @@ export default function WorkGrid(props: NodeProps & { items: Work[]; columns?: n
       onLeft={onLeft}
       onRight={onRight}
     >
-      {(work) => <WorkCard work={work()} />}
+      {(work) => <WorkCard work={work()} place={`grid:${props.items.indexOf(work())}`} />}
     </VirtualGrid>
   );
 }

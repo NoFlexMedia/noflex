@@ -6,11 +6,16 @@
 // other way in, for whatever a page doesn't take itself.
 
 import { useLocation, useNavigate } from "@solidjs/router";
+import { makeEventListener } from "@solid-primitives/event-listener";
 import { activeElement, type ElementNode } from "@solidtv/solid";
 import { createComputed, createEffect, on, type ParentProps } from "solid-js";
+import { arrive, leaveBack, noteFocus, setNavigation, settle } from "$lib/focus.js";
 import { ui } from "$lib/ui.js";
 import { SCREEN } from "../theme.js";
 import Nav from "$components/Nav.js";
+
+// The routes `index.tsx` keeps alive, which come back with their own focus.
+const KEPT_ALIVE = /^\/(browse\/[^/]+)?$/;
 
 export default function Shell(props: ParentProps) {
   const navigate = useNavigate();
@@ -18,6 +23,7 @@ export default function Shell(props: ParentProps) {
   let nav: ElementNode | undefined;
   let page: ElementNode | undefined;
   let lastFocused: ElementNode | undefined;
+  let backing = false;
 
   // A kept-alive page leaves `page.children` while hidden but keeps its `parent`.
   function within(element: ElementNode): "showing" | "hidden" | "outside" {
@@ -38,9 +44,23 @@ export default function Shell(props: ParentProps) {
   createEffect(on(activeElement, (element) => {
     if (!element || element.destroyed) return;
     const place = within(element as ElementNode);
-    if (place === "showing") lastFocused = element as ElementNode;
+    if (place === "showing") { lastFocused = element as ElementNode; noteFocus(lastFocused); }
     else if (place === "hidden") focusPage();
   }));
+
+  // Back finds the page's place again; anything else starts it at the top.
+  createComputed(on(() => location.pathname + location.search, (path) => { arrive(path, backing); backing = false; }));
+  // Ahead of focus handling any key, Back included: once the viewer presses one, nothing
+  // arriving late moves them.
+  makeEventListener(document as unknown as EventTarget, "keydown", settle, { capture: true });
+
+  // A page with nothing to focus hands it here. One that's hidden takes nothing.
+  setNavigation((from) => {
+    const place = within(from);
+    if (place === "outside") return false;
+    if (place === "showing") nav?.setFocus();
+    return true;
+  });
 
   // Each page brings its own art, if it has any. Ahead of effects, or this would
   // clear what a page with its data already cached has just set.
@@ -69,6 +89,8 @@ export default function Shell(props: ParentProps) {
       return true;
     }
     if (atDestination()) return openNav();
+    backing = true;
+    leaveBack((path) => KEPT_ALIVE.test(path));
     navigate(-1);
     return true;
   }

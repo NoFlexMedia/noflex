@@ -4,9 +4,10 @@
 // card lifts on a spring, so the answer to a key press is immediate.
 
 import { useNavigate } from "@solidjs/router";
-import { createMemo, createSignal, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
 import type { ElementNode, NodeProps } from "@solidtv/solid";
 import { titleCase } from "$format";
+import { handFocusOn, offer } from "$lib/focus.js";
 import { WORK_DETAIL } from "$lib/graphql/documents.js";
 import { preload } from "$lib/graphql.js";
 import { subtitleFor } from "$lib/playback.js";
@@ -27,7 +28,8 @@ export const WIDE = { width: 448, height: 252, total: 252 } as const;
 const INTENT_MS = 500;
 const RING = 6;
 
-export default function WorkCard(props: NodeProps & { work: Work; wide?: boolean; onChosen?: (work: Work) => void }) {
+/** `place` is where Back finds this card again: its work, unless a grid says by position. */
+export default function WorkCard(props: NodeProps & { work: Work; wide?: boolean; onChosen?: (work: Work) => void; place?: string }) {
   const navigate = useNavigate();
   const [focused, setFocused] = createSignal(false);
   const size = () => (props.wide ? WIDE : POSTER);
@@ -51,6 +53,9 @@ export default function WorkCard(props: NodeProps & { work: Work; wide?: boolean
   let intent: ReturnType<typeof setTimeout> | undefined;
   let revealing: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => { clearTimeout(intent); clearTimeout(revealing); });
+  const place = () => props.place ?? `work:${props.work.id}`;
+  // On a change too: a rail reuses its cards for whatever it shows next, like another season.
+  createEffect(on(place, () => { if (node) offer(node); }));
   function onFocusChanged(has: boolean) {
     setFocused(has);
     clearTimeout(intent);
@@ -67,6 +72,8 @@ export default function WorkCard(props: NodeProps & { work: Work; wide?: boolean
     <view
       {...props}
       ref={(element: ElementNode) => { node = element; }}
+      place={place()}
+      onDestroy={handFocusOn}
       width={size().width}
       height={size().total}
       scale={focused() ? 1.07 : 1}

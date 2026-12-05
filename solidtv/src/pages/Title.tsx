@@ -8,6 +8,7 @@ import { Column, Row } from "@solidtv/solid/primitives";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from "solid-js";
 import { hasFocus, type ElementNode, type NodeProps } from "@solidtv/solid";
 import { audioFormat, codecName, dynamicRange, levelName, probedCodec, profileName, runtime, techBadges, timecode, titleCase, versionLabel } from "$format";
+import { sought } from "$lib/focus.js";
 import { bytes } from "$lib/format.js";
 import { MARK_FOR_SMART_TRANSCODING, MARK_PLAYED, MARK_UNPLAYED, MEDIA_FILES, SET_FAVORITE, SMART_MARKS_FOR_WORK, UNMARK_FOR_SMART_TRANSCODING, WORK_CRUMB, WORK_DETAIL } from "$lib/graphql/documents.js";
 import { createQuery, request } from "$lib/graphql.js";
@@ -124,6 +125,10 @@ function Children(props: {
       if (stale) return;
       const all = groups.reduce((sum, group) => sum.concat(group), [] as Work[]);
       reread(all);
+      // Back from an episode returns to it, in its own season.
+      const back = sought();
+      const from = seasons.length && back ? groups.findIndex((group) => group.some((item) => `work:${item.id}` === back)) : -1;
+      if (from > 0) setSeasonId(seasons[from]!.id);
       const started = all.find((item) => !item.userData?.played && (item.userData?.positionMs ?? 0) > 0);
       const next = started ?? all.find((item) => !item.userData?.played);
       props.onUpNext(next ? { work: next, resume: !!started } : all[0] ? { work: all[0], rewatch: true } : null);

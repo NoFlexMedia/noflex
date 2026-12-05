@@ -213,6 +213,8 @@ export default function Player(props: { playback: Playback }) {
   function startCountdown(): void {
     setCountdown(settings.upNextSeconds);
     showChrome();
+    // The card says OK plays it, which a focused button would otherwise take.
+    if (controlsFocused() && !sheet()) root?.setFocus();
     countdownTimer = setInterval(() => {
       const left = (countdown() ?? 1) - 1;
       setCountdown(left);

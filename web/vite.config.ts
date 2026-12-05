@@ -20,6 +20,9 @@ export default defineConfig({
         "/plugins",
         // Logo proxy only; `/live-tv` itself is an app route.
         "/live-tv/channels",
+        // Photos' bytes; `/photos` itself is an app route.
+        "/photos/uploads",
+        "/photos/assets",
       ].map((path) => [path, { target: "http://127.0.0.1:28793", ws: path === "/graphql" }]),
     ),
   },

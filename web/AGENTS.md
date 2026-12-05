@@ -57,6 +57,15 @@ npm run build   # writes build/, which the next noflex-server build embeds
 - First run is `/welcome`. The TV links to it by QR code, so keep the path.
 - Server paths are picked by browsing (`FolderBrowser`, `FolderPicker`), never only typed: the browser can't see the server's disk.
 
+## Photos
+
+- **`/photos` is the viewer's own library** (`photoLibrary`), not one of `libraries`, which leaves it out; Photos shows in the navigation when `app.photos` says they have one or may create one, and takes Live's place in the phone bar.
+- **The timeline is laid out whole and drawn near the screen** (`components/photos/Timeline.svelte`): `photoTimeline` gives every month's count up front, so the page is its full height at once; a month's photos (`photoMonth`) are read when it comes within a screen or two, rows are justified (`lib/photos/layout.ts`), and only rows near the window are in the DOM. As months above the screen settle from estimated to real heights, the month at the top of the screen is held in place.
+- ThumbHashes paint onto a canvas (`lib/photos/thumbhash.ts`): the CSP has no `data:` images.
+- **Uploads** (`lib/photos/upload.svelte.ts`) hash in a worker (WebCrypto whole up to 256 MB, a streaming SHA-256 past that), skip what `photoChecksumsPresent` says the library has, and go up three at a time as one `PUT` each to the signed URL, carrying on from `HEAD`'s `Upload-Offset` after a drop. Over quota stops the queue until it's retried. The web sends no `takenAt`: a file's modified time isn't when it was taken, and the server would trust it over a camera with no zone.
+- Pictures are made just after a photo lands and nothing announces them yet, so a month showing photos without thumbnails reads itself again a few times (`Timeline.#followPending`).
+- The viewer is a shallow-routed history entry (`page.state.photo`), so Back closes it.
+
 ## Playback
 
 The player's design (theater dim, mini player, touch, the upright page, subtitles) is in [`DESIGN.md`](../DESIGN.md#the-player).

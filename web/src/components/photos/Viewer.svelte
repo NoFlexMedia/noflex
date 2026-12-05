@@ -1,0 +1,209 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<script>
+  import ArrowLeft from "phosphor-svelte/lib/ArrowLeft";
+  import CaretLeft from "phosphor-svelte/lib/CaretLeft";
+  import CaretRight from "phosphor-svelte/lib/CaretRight";
+  import DownloadSimple from "phosphor-svelte/lib/DownloadSimple";
+  import Info from "phosphor-svelte/lib/Info";
+  import { PhotoAssetDetailStore } from "$houdini";
+  import { request } from "$lib/graphql.js";
+  import { thumbhash } from "$lib/photos/thumbhash.js";
+  import { mediaUrl } from "$lib/tokens.js";
+
+  /**
+   * One photo or video at a time over everything: `assets` (the timeline's
+   * loaded tiles, newest first) to step through, `id` the one shown.
+   */
+  let { assets, id, onclose, onstep } = $props();
+
+  let index = $derived(assets.findIndex((asset) => asset.workId === id));
+  let tile = $derived(assets[index] ?? null);
+  let detail = $state(null);
+  let error = $state("");
+  let showInfo = $state(false);
+  let previewLoaded = $state(false);
+  let zoom = $state({ scale: 1, x: 0, y: 0 });
+
+  $effect(() => {
+    const current = id;
+    detail = null;
+    error = "";
+    previewLoaded = false;
+    zoom = { scale: 1, x: 0, y: 0 };
+    request(new PhotoAssetDetailStore(), { id: current }, { policy: "CacheOrNetwork" })
+      .then((data) => {
+        if (id !== current) return;
+        if (data.photoAsset) detail = data.photoAsset;
+        else error = "This photo isn’t here any more.";
+      })
+      .catch((cause) => { if (id === current) error = cause.message; });
+  });
+
+  // The next one's preview, so stepping is instant.
+  $effect(() => {
+    const next = assets[index + 1] ?? assets[index - 1];
+    if (!next) return;
+    request(new PhotoAssetDetailStore(), { id: next.workId }, { policy: "CacheOrNetwork" })
+      .then((data) => { if (data.photoAsset?.previewUrl) new Image().src = mediaUrl(data.photoAsset.previewUrl); })
+      .catch(() => {});
+  });
+
+  // The timeline under it stays where it was.
+  $effect(() => {
+    document.documentElement.classList.add("photo-viewing");
+    return () => document.documentElement.classList.remove("photo-viewing");
+  });
+
+  const step = (by) => { const next = assets[index + by]; if (next) onstep(next.workId); };
+  let shown = $derived(detail ?? tile);
+  let isVideo = $derived(shown?.media === "VIDEO");
+  // The picture fits the stage whole, its shape kept.
+  let stageWidth = $state(0);
+  let stageHeight = $state(0);
+  let fit = $derived.by(() => {
+    const aspect = shown?.aspectRatio || 1.5;
+    const width = Math.min(stageWidth, stageHeight * aspect);
+    return { width: Math.round(width), height: Math.round(width / aspect) };
+  });
+
+  function keydown(event) {
+    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key === "Escape") { if (zoom.scale > 1) zoom = { scale: 1, x: 0, y: 0 }; else onclose(); }
+    else if (event.key === "ArrowRight") step(1);
+    else if (event.key === "ArrowLeft") step(-1);
+    else if (event.key === "i") showInfo = !showInfo;
+    else return;
+    event.preventDefault();
+  }
+
+  // Double-click zooms in on where it was clicked; dragging pans while zoomed; a swipe steps.
+  let stage = $state();
+  let drag = null;
+  function toggleZoom(event) {
+    if (isVideo) return;
+    if (zoom.scale > 1) { zoom = { scale: 1, x: 0, y: 0 }; return; }
+    const rect = stage.getBoundingClientRect();
+    const scale = 2.5;
+    zoom = { scale, x: (rect.width / 2 - (event.clientX - rect.left)) * (scale - 1), y: (rect.height / 2 - (event.clientY - rect.top)) * (scale - 1) };
+  }
+  function pointerdown(event) {
+    if (isVideo || event.button !== 0) return;
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, start: { ...zoom }, moved: false };
+  }
+  function pointermove(event) {
+    if (!drag || drag.id !== event.pointerId) return;
+    const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 6) drag.moved = true;
+    if (zoom.scale > 1) zoom = { ...zoom, x: drag.start.x + dx, y: drag.start.y + dy };
+  }
+  function pointerup(event) {
+    if (!drag || drag.id !== event.pointerId) return;
+    const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+    if (zoom.scale === 1 && drag.moved && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) step(dx < 0 ? 1 : -1);
+    drag = null;
+  }
+
+  const fullDate = (value, offsetMinutes) => {
+    const date = new Date(value);
+    // Shown in the zone it was taken in, when the camera said.
+    if (offsetMinutes == null) return date.toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" });
+    const local = new Date(date.getTime() + offsetMinutes * 60_000);
+    const sign = offsetMinutes < 0 ? "−" : "+";
+    const abs = Math.abs(offsetMinutes);
+    const zone = `UTC${sign}${Math.floor(abs / 60)}${abs % 60 ? `:${String(abs % 60).padStart(2, "0")}` : ""}`;
+    return `${local.toLocaleString(undefined, { dateStyle: "full", timeStyle: "short", timeZone: "UTC" })} · ${zone}`;
+  };
+  const megapixels = (w, h) => (w && h ? `${((w * h) / 1e6).toFixed(1)} MP · ${w} × ${h}` : null);
+  const coordinates = (location) => `${location.latitude.toFixed(5)}, ${location.longitude.toFixed(5)}`;
+</script>
+
+<svelte:window onkeydown={keydown} />
+
+<div class="viewer" role="dialog" aria-modal="true" aria-label="Photo viewer">
+  <div class="bar">
+    <button class="icon-btn" type="button" aria-label="Back to the timeline" onclick={onclose}><ArrowLeft /></button>
+    <span class="spacer"></span>
+    {#if detail?.originalUrl}
+      <a class="icon-btn" href={mediaUrl(detail.originalUrl)} download={detail.fileName || "photo"} aria-label="Download the original"><DownloadSimple /></a>
+    {/if}
+    <button class="icon-btn" type="button" aria-label="Details" aria-pressed={showInfo} class:on={showInfo} onclick={() => (showInfo = !showInfo)}><Info /></button>
+  </div>
+
+  <div class="layout" class:info={showInfo}>
+    <div class="stage" bind:this={stage} bind:clientWidth={stageWidth} bind:clientHeight={stageHeight} role="presentation" ondblclick={toggleZoom} onpointerdown={pointerdown} onpointermove={pointermove} onpointerup={pointerup} onpointercancel={() => (drag = null)}>
+      {#if error}
+        <p class="error" role="alert">{error}</p>
+      {:else if shown}
+        {#if isVideo && detail}
+          <!-- svelte-ignore a11y_media_has_caption -->
+          <video src={mediaUrl(detail.originalUrl)} controls autoplay playsinline></video>
+        {:else}
+          <div class="frame" style:width="{fit.width}px" style:height="{fit.height}px" style:transform="translate({zoom.x}px, {zoom.y}px) scale({zoom.scale})" class:zoomed={zoom.scale > 1}>
+            {#if shown.thumbhash}<canvas use:thumbhash={shown.thumbhash} aria-hidden="true"></canvas>{/if}
+            {#if shown.thumbUrl}<img src={mediaUrl(shown.thumbUrl)} alt="" draggable="false" />{/if}
+            {#if detail?.previewUrl}<img src={mediaUrl(detail.previewUrl)} alt="" draggable="false" class="preview" class:loaded={previewLoaded} onload={() => (previewLoaded = true)} />{/if}
+          </div>
+        {/if}
+      {/if}
+      {#if index > 0}<button class="nav prev icon-btn" type="button" aria-label="Newer" onclick={() => step(-1)}><CaretLeft size={22} /></button>{/if}
+      {#if index >= 0 && index < assets.length - 1}<button class="nav next icon-btn" type="button" aria-label="Older" onclick={() => step(1)}><CaretRight size={22} /></button>{/if}
+    </div>
+
+    {#if showInfo}
+      <aside class="details" aria-label="Details">
+        {#if detail}
+          <dl>
+            {#if detail.fileName}<div><dt>File</dt><dd class="name">{detail.fileName}</dd></div>{/if}
+            <div><dt>Taken</dt><dd>{fullDate(detail.takenAt, detail.takenOffsetMinutes)}</dd></div>
+            {#if detail.cameraMake || detail.cameraModel}<div><dt>Camera</dt><dd>{[detail.cameraMake, detail.cameraModel].filter(Boolean).join(" ")}</dd></div>{/if}
+            {#if detail.lens}<div><dt>Lens</dt><dd>{detail.lens}</dd></div>{/if}
+            {#if megapixels(detail.width, detail.height)}<div><dt>Size</dt><dd>{megapixels(detail.width, detail.height)}</dd></div>{/if}
+            {#if detail.location}<div><dt>Location</dt><dd class="mono">{coordinates(detail.location)}{#if detail.location.altitude != null} · {Math.round(detail.location.altitude)} m{/if}</dd></div>{/if}
+            {#if detail.hasMotion || detail.hasGainMap || detail.isPanorama}
+              <div><dt>Kind</dt><dd>{[detail.hasMotion && "Motion photo", detail.hasGainMap && "HDR", detail.isPanorama && "Panorama"].filter(Boolean).join(" · ")}</dd></div>
+            {/if}
+            <div><dt>Kept as</dt><dd>{detail.fidelity === "ORIGINAL" ? "Original" : "Storage saver"}{#if detail.originalDiscardAt} · original until {new Date(detail.originalDiscardAt).toLocaleDateString(undefined, { dateStyle: "medium" })}{/if}</dd></div>
+          </dl>
+        {:else}
+          <div class="stack" aria-busy="true">{#each Array(4) as _}<div class="skeleton line"></div>{/each}</div>
+        {/if}
+      </aside>
+    {/if}
+  </div>
+</div>
+
+<style>
+  :global(html.photo-viewing) { overflow: hidden; }
+  .viewer { position: fixed; inset: 0; z-index: 90; display: grid; grid-template-rows: auto 1fr; background: #000; color: var(--text); animation: viewer-in 220ms var(--ease-out); }
+  @keyframes viewer-in { from { opacity: 0; } }
+  .bar { position: absolute; z-index: 2; inset: 0 0 auto 0; display: flex; align-items: center; gap: 6px; padding: 10px 12px; background: linear-gradient(rgb(0 0 0 / 0.55), transparent); }
+  .bar .spacer { flex: 1; }
+  .bar .icon-btn { color: #fff; }
+  .bar .icon-btn.on { background: var(--surface-3); }
+  .layout { grid-row: 1 / -1; display: grid; grid-template-columns: 1fr; min-height: 0; }
+  .layout.info { grid-template-columns: 1fr 340px; }
+  .stage { position: relative; display: grid; place-items: center; min-width: 0; min-height: 0; overflow: hidden; touch-action: none; user-select: none; }
+  .frame { position: relative; transition: transform 260ms var(--ease-out); cursor: zoom-in; }
+  .frame.zoomed { cursor: grab; transition: none; }
+  .frame canvas, .frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .preview { opacity: 0; transition: opacity 200ms var(--ease-out); }
+  .preview.loaded { opacity: 1; }
+  video { max-width: 100%; max-height: 100%; }
+  .nav { position: absolute; top: 50%; translate: 0 -50%; width: 46px; height: 46px; background: rgb(0 0 0 / 0.35); color: #fff; opacity: 0; transition: opacity var(--t); }
+  .stage:hover .nav, .nav:focus-visible { opacity: 1; }
+  .prev { left: 12px; }
+  .next { right: 12px; }
+  .error { color: var(--text-2); }
+  .details { padding: 64px 22px 22px; background: var(--bg-raised); border-left: 1px solid var(--line); overflow-y: auto; }
+  dl { display: grid; gap: 18px; }
+  dt { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-3); margin-bottom: 4px; }
+  dd { margin: 0; font-size: 0.92rem; color: var(--text); }
+  .mono { font-variant-numeric: tabular-nums; }
+  .name { overflow-wrap: anywhere; }
+  .skeleton.line { height: 38px; border-radius: 8px; }
+  @media (hover: none) { .nav { opacity: 0.8; } }
+  @media (max-width: 759px) {
+    .layout.info { grid-template-columns: 1fr; grid-template-rows: 1fr auto; }
+    .details { max-height: 45vh; border-left: 0; border-top: 1px solid var(--line); padding-top: 18px; }
+  }
+</style>

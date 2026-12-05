@@ -16,6 +16,8 @@ declare global {
     interface PageState {
       /** Marks the history entry owned by the open player. */
       player?: number;
+      /** The photo open in the Photos viewer, by work id. */
+      photo?: string;
     }
   }
   interface Window {

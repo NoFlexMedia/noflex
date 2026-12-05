@@ -7,6 +7,7 @@
   import FilmStrip from "phosphor-svelte/lib/FilmStrip";
   import House from "phosphor-svelte/lib/House";
   import ImageIcon from "phosphor-svelte/lib/ImageIcon";
+  import Images from "phosphor-svelte/lib/Images";
   import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
   import MusicNotes from "phosphor-svelte/lib/MusicNotes";
   import ShieldCheck from "phosphor-svelte/lib/ShieldCheck";
@@ -32,6 +33,8 @@
     { href: "/watch-rooms", label: "Watch together", icon: Broadcast },
   ];
   let categories = $derived(availableCategories(app.categories).map((category) => ({ href: `/browse/${category.slug}`, label: category.label, icon: category.icon })));
+  // The viewer's own photos, apart from the server's media; a server's photo folders stay under Browse.
+  let photos = $derived(app.photos.libraryId || app.photos.canCreate ? [{ href: "/photos", label: "Photos", icon: Images }] : []);
 
   const LINKED_LIBRARIES_MS = 5 * 60_000;
   // Not only for the list below: the palette and the libraries page read these too.
@@ -77,7 +80,7 @@
     <span class="wordmark">NoFlex</span>
   </a>
   <nav>
-    {#each [...primary, ...categories, ...secondary] as entry (entry.href)}{@render item(entry)}{/each}
+    {#each [...primary, ...photos, ...categories, ...secondary] as entry (entry.href)}{@render item(entry)}{/each}
     {#if app.showLibraries}
       {#each libraryGroups as group (group.key)}
         <p class="heading"><span class="label" title={group.heading}>{group.heading}</span></p>

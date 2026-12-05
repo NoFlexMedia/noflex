@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+fragment PhotoLibraryFields on PhotoLibrary {
+  libraryId
+  defaultFidelity
+  originalGraceDays
+  pregeneratePreviews
+  quotaBytes
+  usage { storedBytes reservedBytes }
+  library { id name }
+}
+
+fragment PhotoTile on PhotoAsset {
+  workId
+  media
+  takenAt
+  takenMonth
+  aspectRatio
+  thumbhash
+  thumbUrl
+  hasMotion
+  favorite
+}
+
+query PhotoHome @cache(policy: NetworkOnly) {
+  photoLibrary { ...PhotoLibraryFields }
+  photoPolicy { userId canCreateLibrary quotaBytes allowOriginal allowPregeneratedPreviews }
+  photoTimeline { month count }
+}
+
+query PhotoTimeline @cache(policy: NetworkOnly) {
+  photoTimeline { month count }
+}
+
+query PhotoMonth($month: String!) @cache(policy: NetworkOnly) {
+  photoMonth(month: $month) { ...PhotoTile }
+}
+
+query PhotoAssetDetail($id: ID!) @cache(policy: CacheAndNetwork) {
+  photoAsset(workId: $id) {
+    ...PhotoTile
+    takenOffsetMinutes
+    location { latitude longitude altitude }
+    width
+    height
+    cameraMake
+    cameraModel
+    lens
+    hasGainMap
+    isPanorama
+    fidelity
+    originalDiscardAt
+    previewUrl
+    originalUrl
+    fileName
+  }
+}
+
+query PhotoChecksumsPresent($checksums: [String!]!) @cache(policy: NetworkOnly) {
+  photoChecksumsPresent(checksums: $checksums)
+}
+
+mutation BeginPhotoUpload($input: BeginPhotoUploadInput!) {
+  beginPhotoUpload(input: $input) { status uploadId url existing { workId takenMonth } }
+}
+
+mutation CreatePhotoLibrary($name: String!) {
+  createPhotoLibrary(name: $name) { ...PhotoLibraryFields }
+}
+
+mutation UpdatePhotoLibrary($input: PhotoLibrarySettingsInput!) {
+  updatePhotoLibrary(input: $input) { ...PhotoLibraryFields }
+}
+
+mutation RenamePhotoLibrary($name: String!) {
+  renamePhotoLibrary(name: $name) { ...PhotoLibraryFields }
+}

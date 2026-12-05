@@ -28,6 +28,9 @@ export default {
     ExternalIdentity: { keys: ["pluginId", "subject"] },
     PluginLink: { keys: ["pluginId"] },
     PluginOverrideEntry: { keys: ["pluginId", "hook", "workKind"] },
+    PhotoAsset: { keys: ["workId"] },
+    PhotoLibrary: { keys: ["libraryId"] },
+    PhotoPolicy: { keys: ["userId"] },
   },
   plugins: {
     "houdini-svelte": { static: true, forceRunesMode: true },

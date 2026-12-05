@@ -2,18 +2,21 @@
 <script>
   import Books from "phosphor-svelte/lib/Books";
   import House from "phosphor-svelte/lib/House";
+  import Images from "phosphor-svelte/lib/Images";
   import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
   import Television from "phosphor-svelte/lib/Television";
   import User from "phosphor-svelte/lib/User";
   import { page } from "$app/state";
+  import { app } from "$lib/session.svelte.js";
 
-  const items = [
+  // Photos takes Live's place for whoever has it; Live TV stays in the sidebar and the palette.
+  let items = $derived([
     { href: "/", label: "Home", icon: House },
     { href: "/browse", label: "Browse", icon: Books },
+    app.photos.libraryId || app.photos.canCreate ? { href: "/photos", label: "Photos", icon: Images } : { href: "/live-tv", label: "Live", icon: Television },
     { href: "/search", label: "Search", icon: MagnifyingGlass },
-    { href: "/live-tv", label: "Live", icon: Television },
     { href: "/account", label: "You", icon: User },
-  ];
+  ]);
   const isActive = (href) => (href === "/" ? page.url.pathname === "/" : page.url.pathname.startsWith(href));
 </script>
 

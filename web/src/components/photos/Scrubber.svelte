@@ -76,5 +76,7 @@
   .cursor { position: absolute; right: 0; width: 6px; height: 2px; border-radius: 2px; background: var(--accent); translate: 0 -50%; transition: top 80ms linear; }
   .hover { position: absolute; right: 0; left: -2px; height: 2px; background: var(--accent); translate: 0 -50%; pointer-events: none; }
   .label { position: absolute; right: calc(100% + 8px); top: 50%; translate: 0 -50%; padding: 6px 10px; border-radius: 99px; background: var(--bg-raised); border: 1px solid var(--line-strong); box-shadow: var(--shadow-2); font-size: 0.8rem; font-weight: 600; white-space: nowrap; color: var(--text); }
+  /* Below 1100px PhotosNav is two rows (search, then the strip), so the years start below both. */
+  @media (max-width: 1100px) { .scrubber { top: calc(var(--topbar-h) + 124px); } }
   @media (max-width: 759px) { .scrubber { width: 36px; bottom: 80px; } .year { font-size: 0.62rem; right: 4px; } .dot { right: 14px; } }
 </style>

@@ -256,6 +256,10 @@ int displayPixels() {
 
 const _qualityKey = 'noflex.quality';
 const _autoSkipKey = 'noflex.autoSkip';
+const _skipStepKey = 'noflex.skipStep';
+
+/// The steps, in seconds, the viewer can skip by.
+const skipSteps = [5, 10, 15, 30];
 const _backdropKey = 'noflex.playerBackdrop';
 const _keepMiniKey = 'noflex.miniPlayer';
 const _miniCornerKey = 'noflex.miniCorner';
@@ -378,6 +382,10 @@ class PlaybackService {
   /// Whether recaps and intros skip themselves on this device.
   final autoSkip = signal(false);
 
+  /// Seconds the skip buttons, double taps and arrow keys move by on this
+  /// device. Picture-in-picture's buttons stay at 10: their icons say so.
+  final skipStep = signal(10);
+
   /// Whether the title's art, blurred, fills the bars around the picture on
   /// this device, rather than black.
   final backdrop = signal(true);
@@ -390,6 +398,8 @@ class PlaybackService {
     final prefs = await SharedPreferences.getInstance();
     _pickedQuality.value = prefs.getString(_qualityKey);
     autoSkip.value = prefs.getBool(_autoSkipKey) ?? false;
+    final step = prefs.getInt(_skipStepKey);
+    skipStep.value = skipSteps.contains(step) ? step! : 10;
     backdrop.value = prefs.getBool(_backdropKey) ?? true;
     keepMini.value = prefs.getBool(_keepMiniKey) ?? true;
     miniCorner.value = MiniCorner.parse(prefs.getString(_miniCornerKey));
@@ -427,6 +437,12 @@ class PlaybackService {
     autoSkip.value = value;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_autoSkipKey, value);
+  }
+
+  Future<void> rememberSkipStep(int seconds) async {
+    skipStep.value = seconds;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_skipStepKey, seconds);
   }
 
   Future<void> rememberBackdrop(bool value) async {

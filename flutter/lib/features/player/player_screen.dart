@@ -192,7 +192,8 @@ class _Gestures extends StatelessWidget {
           return;
         }
         final back = details.localPosition.dx < constraints.maxWidth / 2;
-        player.skip(back ? -10000 : 10000);
+        final step = getIt<PlaybackService>().skipStep.value * 1000;
+        player.skip(back ? -step : step);
         player.pulse(
           back
               ? PhosphorIconsRegular.arrowCounterClockwise
@@ -419,16 +420,17 @@ class _Transport extends SignalWidget {
   Widget build(BuildContext context) {
     if (player.isGuest.value) return const SizedBox.shrink();
     final live = getIt<PlaybackService>().current.value?.live ?? false;
+    final step = getIt<PlaybackService>().skipStep.value;
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         if (!live)
           NfIconButton(
             icon: PhosphorIconsRegular.arrowCounterClockwise,
-            label: 'Back 10 seconds',
+            label: 'Back $step seconds',
             size: 56,
             iconSize: 26,
-            onPressed: () => player.skip(-10000),
+            onPressed: () => player.skip(-step * 1000),
           ),
         const SizedBox(width: 18),
         NfIconButton(
@@ -445,10 +447,10 @@ class _Transport extends SignalWidget {
         if (!live)
           NfIconButton(
             icon: PhosphorIconsRegular.arrowClockwise,
-            label: 'Forward 10 seconds',
+            label: 'Forward $step seconds',
             size: 56,
             iconSize: 26,
-            onPressed: () => player.skip(10000),
+            onPressed: () => player.skip(step * 1000),
           ),
       ],
     );
@@ -899,6 +901,8 @@ Future<void> _openSettings(PlayerController player) =>
                     onChanged: (value) =>
                         unawaited(service.rememberAutoSkip(value)),
                   ),
+                if (current != null && !current.live && !player.isGuest.value)
+                  const _SkipSteps(),
                 if (qualities)
                   InkWell(
                     borderRadius: BorderRadius.circular(NfRadii.s),
@@ -933,6 +937,33 @@ Future<void> _openSettings(PlayerController player) =>
         },
       ),
     );
+
+/// How far skips go, in one row as on the web.
+class _SkipSteps extends SignalWidget {
+  const _SkipSteps();
+
+  @override
+  Widget build(BuildContext context) {
+    final service = getIt<PlaybackService>();
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        children: [
+          Expanded(child: Text('Skip by', style: nfText(14.5, weight: 550))),
+          for (final seconds in skipSteps)
+            Padding(
+              padding: const EdgeInsets.only(left: 6),
+              child: NfChoiceChip(
+                label: '$seconds s',
+                selected: service.skipStep.value == seconds,
+                onTap: () => unawaited(service.rememberSkipStep(seconds)),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
 
 String _qualityName(ActivePlayback current) => switch (current.quality.kind) {
   QualityKind.original => 'Original',

@@ -313,7 +313,7 @@ html[data-morph="out"]::view-transition-old(poster) { animation: vt-poster-out 2
 .nf-menu {
   z-index: 90;
   min-width: var(--menu-w, 200px);
-  max-height: min(var(--bits-select-content-available-height, 420px), 420px);
+  max-height: min(var(--bits-dropdown-menu-content-available-height, var(--bits-select-content-available-height, 420px)), 420px);
   overflow-y: auto;
   padding: 6px;
   border-radius: var(--r);

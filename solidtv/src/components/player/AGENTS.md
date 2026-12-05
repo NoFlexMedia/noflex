@@ -7,6 +7,7 @@
 - **Up and Down walk a stack:** the rail (focus on the player itself; Left and Right scrub), the buttons, the chapters. Up off the rail dismisses the overlay. Hiding it moves focus back to the player, or a key would act on buttons nobody can see.
 - **Chapters are `chapterStops`:** the file's, or evenly spaced scenes where it has none but trickplay can show them. It comes from `$player`, as on the web.
 - Skip intro and the up-next card float outside the overlay, and OK on the player takes them. The countdown starting takes focus off the controls, as its card says OK plays next.
+- **Settings groups what isn't reached for mid-film**, as on the web: Quality and Speed (each its own `Sheet`, whose Back returns to Settings), the blurred background and Playback info. Sheets opened from one another pass `returnTo`, so focus ends on the Settings button rather than a row that's gone.
 - **The blurred background is art drawn only in the bars** the picture leaves (`bars()`, from the engine's `stats()` size), and over the whole screen until the first frame: anything on the canvas covers the video. The blur is a 32×18 image stretched, as Lightning has no blur.
 - Subtitles draw on the canvas (`lib/player/vtt.ts`) on every host: tvOS has no `<track>`, and AVPlayer takes no sidecar without a manifest rewrite. The server burns in image formats.
 - Where they sit is `subtitleBottom` (`$player`) for this TV's `captionPlace`, measured from the picture's size (`frame()`), above the controls while they show and inside the action-safe area otherwise.

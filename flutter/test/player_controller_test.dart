@@ -145,6 +145,8 @@ class _Service extends Fake implements PlaybackService {
   @override
   final autoSkip = signal(false);
   @override
+  final skipStep = signal(10);
+  @override
   int? measuredBps;
 
   final restarts = <int>[];

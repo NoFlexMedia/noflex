@@ -1285,10 +1285,10 @@ class PlayerController {
       action = toggle;
     } else if (key == LogicalKeyboardKey.arrowLeft ||
         key == LogicalKeyboardKey.keyJ) {
-      action = () => skip(-10000);
+      action = () => skip(-_service.skipStep.value * 1000);
     } else if (key == LogicalKeyboardKey.arrowRight ||
         key == LogicalKeyboardKey.keyL) {
-      action = () => skip(10000);
+      action = () => skip(_service.skipStep.value * 1000);
     } else if (key == LogicalKeyboardKey.arrowUp) {
       action = () => unawaited(setVolume(volume.value + 5));
     } else if (key == LogicalKeyboardKey.arrowDown) {

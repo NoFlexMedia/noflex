@@ -12,6 +12,8 @@
   import ArrowCounterClockwise from "phosphor-svelte/lib/ArrowCounterClockwise";
   import ArrowLeft from "phosphor-svelte/lib/ArrowLeft";
   import ArrowsInSimple from "phosphor-svelte/lib/ArrowsInSimple";
+  import CaretLeft from "phosphor-svelte/lib/CaretLeft";
+  import CaretRight from "phosphor-svelte/lib/CaretRight";
   import CornersIn from "phosphor-svelte/lib/CornersIn";
   import CornersOut from "phosphor-svelte/lib/CornersOut";
   import Gear from "phosphor-svelte/lib/Gear";
@@ -20,6 +22,7 @@
   import PictureInPicture from "phosphor-svelte/lib/PictureInPicture";
   import Play from "phosphor-svelte/lib/Play";
   import SkipForward from "phosphor-svelte/lib/SkipForward";
+  import SlidersHorizontal from "phosphor-svelte/lib/SlidersHorizontal";
   import Stack from "phosphor-svelte/lib/Stack";
   import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
   import Subtitles from "phosphor-svelte/lib/Subtitles";
@@ -95,6 +98,28 @@
   let subtitleTracks = $state([]);
   let searchingSubtitles = $state(false);
   let infoOpen = $state(false);
+  // Quality is a page within Settings, opened in place: a submenu beside it has
+  // nowhere to go on a phone.
+  let settingsOpen = $state(false);
+  let settingsPage = $state("main");
+  let settingsMoved = $state(false);
+  let settingsBody = $state();
+  $effect(() => { if (!settingsOpen) { settingsPage = "main"; settingsMoved = false; } });
+  async function showSettings(page) {
+    settingsPage = page;
+    settingsMoved = true;
+    await tick();
+    // The focused item left with its page, so keys carry on from the row that leads back or the current choice.
+    const into = page === "main" ? settingsBody?.querySelector("[data-opens]") : settingsBody?.querySelector("[data-current]") ?? settingsBody?.querySelector("[role=menuitem]");
+    into?.focus();
+  }
+  // Right opens Quality and Left comes back, as they would a submenu beside it.
+  function settingsKeys(event) {
+    if (settingsPage === "quality" && event.key === "ArrowLeft") showSettings("main");
+    else if (settingsPage === "main" && event.key === "ArrowRight" && event.target.closest?.("[data-opens]")) showSettings("quality");
+    else return;
+    event.preventDefault();
+  }
   let stats = $state(null);
   let idleTimer, heartbeat, countdownTimer, restartTimer;
   let finalized = false;
@@ -684,6 +709,7 @@
       }
     }, 1000);
   });
+  let qualityName = $derived(choice.kind === "auto" ? "Auto" : choice.kind === "original" ? "Original" : playback.qualities?.find((q) => q.bitrateBps === choice.bitrateBps)?.label ?? megabits(choice.bitrateBps));
   const sourceText = (s) => [frameLabel(s?.width, s?.height), megabits(s?.bitrateBps)].filter(Boolean).join(" · ");
 
   const trackLabel = (track) => subtitleLabel(track, track.index);
@@ -1126,29 +1152,39 @@
           <MenuItem icon={MagnifyingGlass} onSelect={() => (searchingSubtitles = true)}>Search online…</MenuItem>
         </Menu>
       {/if}
-      <Menu portal={root} side="top" width={240}>
+      <Menu portal={root} side="top" width={260} bind:open={settingsOpen} onkeydown={settingsKeys}>
         {#snippet trigger(props)}<button {...props} class="ctl" aria-label="Settings"><Gear size={20} /></button>{/snippet}
-        <MenuItem icon={infoOpen ? Check : Info} hint="i" onSelect={() => (infoOpen = !infoOpen)}>Playback info</MenuItem>
-        {#if !live}<MenuItem icon={autoSkip ? Check : SkipForward} onSelect={() => (autoSkip = !autoSkip)}>Skip intros and recaps</MenuItem>{/if}
-        <MenuItem icon={backdrop ? Check : ImageSquare} onSelect={() => (backdrop = !backdrop)}>Blurred background</MenuItem>
-        <MenuItem icon={miniPlayer.enabled ? Check : ArrowsInSimple} onSelect={() => setMiniPlayer(!miniPlayer.enabled)}>Keep playing when I go back</MenuItem>
-        {#if !live && !isGuest}
-          <div class="nf-menu-sep"></div>
-          <div class="nf-menu-label">Skip by</div>
-          <!-- One row: a submenu beside this one has nowhere to go on a phone. -->
-          <DropdownMenu.RadioGroup class="skip-steps" value={String(skipStep)} onValueChange={(value) => (skipStep = Number(value))}>
-            {#each SKIP_STEPS as step (step)}<DropdownMenu.RadioItem class="nf-menu-item" value={String(step)} closeOnSelect={false} aria-label="{step} seconds">{step} s</DropdownMenu.RadioItem>{/each}
-          </DropdownMenu.RadioGroup>
-        {/if}
-        {#if !live && !isGuest && playback.qualities?.length}
-          <div class="nf-menu-sep"></div>
-          <div class="nf-menu-label">Quality</div>
-          <MenuItem icon={choice.kind === "original" ? Check : null} onSelect={() => setQuality({ kind: "original" })}><span class="quality">Original<small>{sourceText(playback.decision?.source)}</small></span></MenuItem>
-          <MenuItem icon={choice.kind === "auto" ? Check : null} onSelect={() => setQuality({ kind: "auto" })}><span class="quality">Auto<small>adapts to your connection</small></span></MenuItem>
-          {#each playback.qualities as quality (quality.bitrateBps)}
-            <MenuItem icon={choice.kind === "pinned" && choice.bitrateBps === quality.bitrateBps ? Check : null} onSelect={() => setQuality({ kind: "pinned", bitrateBps: quality.bitrateBps })}><span class="quality">{quality.label}<small>{megabits(quality.bitrateBps)}</small></span></MenuItem>
-          {/each}
-        {/if}
+        <div class="settings" class:moved={settingsMoved} class:back={settingsPage === "main"} bind:this={settingsBody}>
+          {#if settingsPage === "quality"}
+            <DropdownMenu.Item class="nf-menu-item settings-back" closeOnSelect={false} onSelect={() => showSettings("main")}><CaretLeft size={17} /><span>Quality</span></DropdownMenu.Item>
+            <div class="nf-menu-sep"></div>
+            <DropdownMenu.Item class="nf-menu-item" data-current={choice.kind === "original" || undefined} onSelect={() => setQuality({ kind: "original" })}><span class="quality">Original<small>{sourceText(playback.decision?.source)}</small></span><Check size={17} class="tick {choice.kind === 'original' ? 'on' : ''}" /></DropdownMenu.Item>
+            <DropdownMenu.Item class="nf-menu-item" data-current={choice.kind === "auto" || undefined} onSelect={() => setQuality({ kind: "auto" })}><span class="quality">Auto<small>adapts to your connection</small></span><Check size={17} class="tick {choice.kind === 'auto' ? 'on' : ''}" /></DropdownMenu.Item>
+            {#each playback.qualities ?? [] as quality (quality.bitrateBps)}
+              {@const on = choice.kind === "pinned" && choice.bitrateBps === quality.bitrateBps}
+              <DropdownMenu.Item class="nf-menu-item" data-current={on || undefined} onSelect={() => setQuality({ kind: "pinned", bitrateBps: quality.bitrateBps })}><span class="quality">{quality.label}<small>{megabits(quality.bitrateBps)}</small></span><Check size={17} class="tick {on ? 'on' : ''}" /></DropdownMenu.Item>
+            {/each}
+          {:else}
+            {#if !live && !isGuest && playback.qualities?.length}
+              <DropdownMenu.Item class="nf-menu-item" data-opens="quality" closeOnSelect={false} onSelect={() => showSettings("quality")}>
+                <SlidersHorizontal size={17} /><span>Quality</span><small>{qualityName}</small><CaretRight size={15} class="caret" />
+              </DropdownMenu.Item>
+              <div class="nf-menu-sep"></div>
+            {/if}
+            <MenuItem icon={infoOpen ? Check : Info} hint="i" onSelect={() => (infoOpen = !infoOpen)}>Playback info</MenuItem>
+            {#if !live}<MenuItem icon={autoSkip ? Check : SkipForward} onSelect={() => (autoSkip = !autoSkip)}>Skip intros and recaps</MenuItem>{/if}
+            <MenuItem icon={backdrop ? Check : ImageSquare} onSelect={() => (backdrop = !backdrop)}>Blurred background</MenuItem>
+            <MenuItem icon={miniPlayer.enabled ? Check : ArrowsInSimple} onSelect={() => setMiniPlayer(!miniPlayer.enabled)}>Keep playing when I go back</MenuItem>
+            {#if !live && !isGuest}
+              <div class="nf-menu-sep"></div>
+              <div class="nf-menu-label">Skip by</div>
+              <!-- One row, for the same reason Quality opens in place. -->
+              <DropdownMenu.RadioGroup class="skip-steps" value={String(skipStep)} onValueChange={(value) => (skipStep = Number(value))}>
+                {#each SKIP_STEPS as step (step)}<DropdownMenu.RadioItem class="nf-menu-item" value={String(step)} closeOnSelect={false} aria-label="{step} seconds">{step} s</DropdownMenu.RadioItem>{/each}
+              </DropdownMenu.RadioGroup>
+            {/if}
+          {/if}
+        </div>
       </Menu>
       {#if airplay.available}<Tip portal={root} text={airplay.active ? "Playing with AirPlay" : "AirPlay"}>{#snippet children(props)}<button {...props} class="ctl" class:on={airplay.active} aria-label="AirPlay" aria-pressed={airplay.active} onclick={() => video.webkitShowPlaybackTargetPicker()}><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d={siAirplayvideo.path} /></svg></button>{/snippet}</Tip>{/if}
       {#if document.pictureInPictureEnabled}<Tip portal={root} text="Picture in picture" hint="p">{#snippet children(props)}<button {...props} class="ctl" aria-label="Picture in picture" onclick={togglePip}><PictureInPicture size={20} /></button>{/snippet}</Tip>{/if}
@@ -1163,6 +1199,13 @@
 
 <style>
   .quality { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; width: 100%; }
+  .settings.moved { animation: settings-in 200ms var(--ease-out); }
+  .settings.moved.back { animation-name: settings-back; }
+  @keyframes settings-in { from { opacity: 0; transform: translateX(16px); } }
+  @keyframes settings-back { from { opacity: 0; transform: translateX(-16px); } }
+  .settings :global([data-opens] small) { font-variant-numeric: tabular-nums; }
+  .settings :global([data-opens] .caret) { margin-left: -5px; color: var(--text-3); }
+  .settings :global(.settings-back) { color: var(--text); font-weight: 600; }
   .quality small { color: var(--text-3); font-size: 0.78rem; font-variant-numeric: tabular-nums; }
   .player :global(.skip-steps) { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; }
   .player :global(.skip-steps .nf-menu-item) { justify-content: center; font-variant-numeric: tabular-nums; }

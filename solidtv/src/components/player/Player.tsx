@@ -33,7 +33,7 @@ import Icon from "$components/Icon.js";
 import ChapterRail, { CHAPTER_HEIGHT } from "$components/player/ChapterRail.js";
 import PlaybackInfo from "$components/player/PlaybackInfo.js";
 import Timeline from "$components/player/Timeline.js";
-import Sheet from "$components/Sheet.js";
+import Sheet, { type SheetChoice } from "$components/Sheet.js";
 import Spinner from "$components/Spinner.js";
 
 const CHROME_MS = 4000;
@@ -82,7 +82,10 @@ export default function Player(props: { playback: Playback }) {
   const [countdown, setCountdown] = createSignal<number | null>(null);
   const [tracks, setTracks] = createSignal<AudioTrack[]>([]);
   const [audioTrack, setAudioTrack] = createSignal(-1);
-  const [sheet, setSheet] = createSignal<"audio" | "subtitle" | "speed" | "quality" | null>(null);
+  const [sheet, setSheet] = createSignal<"audio" | "subtitle" | "settings" | "speed" | "quality" | null>(null);
+  // The settings row last opened, so Back from Quality or Speed lands on it.
+  const [settingsRow, setSettingsRow] = createSignal("quality");
+  let settingsButton: ElementNode | undefined;
   const [info, setInfo] = createSignal(false);
   const [rate, setRate] = createSignal(1);
   const [buffered, setBuffered] = createSignal(0);
@@ -561,6 +564,24 @@ export default function Player(props: { playback: Playback }) {
     { value: "auto", label: "Auto", hint: "Adapts to your connection" },
     ...(playback().qualities ?? []).map((quality) => ({ value: encodeChoice({ kind: "pinned", bitrateBps: quality.bitrateBps }), label: quality.label, hint: megabits(quality.bitrateBps) })),
   ];
+  const qualityName = () => qualityOptions().find((option) => option.value === encodeChoice(choice()))?.label ?? "Original";
+
+  // ---- settings -------------------------------------------------------------
+  // Grouped behind one button, as on the web, so the transport keeps to what's reached for mid-film.
+  const settingsChoices = (): SheetChoice[] => [
+    ...(canPickQuality() ? [{ value: "quality", label: "Quality", hint: qualityName(), more: true, on: false }] : []),
+    ...(!live() ? [{ value: "speed", label: "Speed", hint: rate() === 1 ? "Normal" : `${rate()}×`, more: true, on: false }] : []),
+    ...(backdropArt() ? [{ value: "backdrop", label: "Blurred background", hint: "The title's art where the picture leaves bars", on: settings.playerBackdrop }] : []),
+    { value: "info", label: "Playback info", on: info() },
+  ];
+  const pickSetting = (value: string) => {
+    setSettingsRow(value);
+    if (value === "quality" || value === "speed") { setSheet(value); return; }
+    if (value === "backdrop") changeSetting("playerBackdrop", !settings.playerBackdrop);
+    else if (value === "info") setInfo(!info());
+    setSheet(null);
+    showChrome();
+  };
   const qualityInfo = () => {
     const chosen = choice();
     const name = chosen.kind === "auto" ? "Auto" : chosen.kind === "original" ? "Original" : "Pinned";
@@ -722,16 +743,7 @@ export default function Player(props: { playback: Playback }) {
             <Show when={canPickSubtitles()}>
               <Button icon="subtitles" size="lg" label="Subtitles" onEnter={() => { setSheet("subtitle"); return true; }} />
             </Show>
-            <Show when={canPickQuality()}>
-              <Button icon="sliders-horizontal" size="lg" label="Quality" onEnter={() => { setSheet("quality"); return true; }} />
-            </Show>
-            <Show when={!live()}>
-              <Button icon="gauge" size="lg" label={rate() === 1 ? "Speed" : `${rate()}×`} onEnter={() => { setSheet("speed"); return true; }} />
-            </Show>
-            <Show when={backdropArt()}>
-              <Button icon="image" size="lg" label={settings.playerBackdrop ? "Blur on" : "Blur off"} onEnter={() => { changeSetting("playerBackdrop", !settings.playerBackdrop); showChrome(); return true; }} />
-            </Show>
-            <Button icon="info" size="lg" label="Info" onEnter={() => { setInfo(!info()); showChrome(); return true; }} />
+            <Button ref={(node: ElementNode) => { settingsButton = node; }} icon="gear" size="lg" label="Settings" onEnter={() => { setSheet("settings"); return true; }} />
           </Row>
           <Show when={!live() && stops().length}>
             <view x={GUTTER} y={SCREEN.height - 48} width={400} height={36} skipFocus>
@@ -789,11 +801,14 @@ export default function Player(props: { playback: Playback }) {
       <Show when={sheet() === "subtitle"}>
         <Sheet title="Subtitles" choices={subtitleChoices(playback().subtitleTracks)} value={subtitleIndex() == null ? "off" : String(subtitleIndex())} onPick={(value) => { pickSubtitle(value); setSheet(null); showChrome(); }} onClose={() => setSheet(null)} />
       </Show>
+      <Show when={sheet() === "settings"}>
+        <Sheet title="Settings" choices={settingsChoices()} value={settingsRow()} returnTo={settingsButton} onPick={pickSetting} onClose={() => setSheet(null)} />
+      </Show>
       <Show when={sheet() === "quality"}>
-        <Sheet title="Quality" choices={qualityOptions()} value={encodeChoice(choice())} onPick={(value) => { pickQuality(value); setSheet(null); showChrome(); }} onClose={() => setSheet(null)} />
+        <Sheet title="Quality" choices={qualityOptions()} value={encodeChoice(choice())} returnTo={settingsButton} onPick={(value) => { pickQuality(value); setSheet(null); showChrome(); }} onClose={() => setSheet("settings")} />
       </Show>
       <Show when={sheet() === "speed"}>
-        <Sheet title="Speed" choices={SPEEDS.map((value) => ({ value: String(value), label: value === 1 ? "Normal" : `${value}×` }))} value={String(rate())} onPick={(value) => { pickSpeed(value); setSheet(null); showChrome(); }} onClose={() => setSheet(null)} />
+        <Sheet title="Speed" choices={SPEEDS.map((value) => ({ value: String(value), label: value === 1 ? "Normal" : `${value}×` }))} value={String(rate())} returnTo={settingsButton} onPick={(value) => { pickSpeed(value); setSheet(null); showChrome(); }} onClose={() => setSheet("settings")} />
       </Show>
     </view>
   );

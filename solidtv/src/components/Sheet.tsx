@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// A panel of choices from the right: versions, audio, subtitles. Takes focus while
-// it's open and gives it back to whatever opened it, which stays the page's place.
+// A panel of choices from the right: versions, audio, subtitles, the player's
+// settings. Takes focus while it's open and gives it back to whatever opened it,
+// which stays the page's place.
 
 import { Column } from "@solidtv/solid/primitives";
 import { activeElement, type ElementNode } from "@solidtv/solid";
@@ -13,7 +14,10 @@ import Icon from "$components/Icon.js";
 const WIDTH = 720;
 const ROW = 92;
 
-function Option(props: { choice: Choice; selected: boolean; onEnter: () => boolean }) {
+/** `more` opens another sheet, drawn with a caret; `on` ticks a choice regardless of `value`. */
+export type SheetChoice = Choice & { more?: boolean; on?: boolean };
+
+function Option(props: { choice: SheetChoice; selected: boolean; onEnter: () => boolean }) {
   const [focused, setFocused] = createSignal(false);
   const hint = () => props.choice.hint ?? "";
   return (
@@ -33,13 +37,17 @@ function Option(props: { choice: Choice; selected: boolean; onEnter: () => boole
       <Show when={props.selected}>
         <Icon name="check" size={32} x={WIDTH - 80 - 56} y={30} color={focused() ? color.lightInk : color.accent} />
       </Show>
+      <Show when={props.choice.more}>
+        <Icon name="caret-right" size={30} x={WIDTH - 80 - 54} y={31} color={focused() ? color.lightInk : color.text3} />
+      </Show>
     </view>
   );
 }
 
-export default function Sheet(props: { title: string; choices: Choice[]; value: string; onPick: (value: string) => void; onClose: () => void }) {
+/** `returnTo` takes focus back when the sheet closes, for sheets that open from one another. */
+export default function Sheet(props: { title: string; choices: SheetChoice[]; value: string; onPick: (value: string) => void; onClose: () => void; returnTo?: ElementNode }) {
   let list: ElementNode | undefined;
-  const previous = untrack(activeElement) as ElementNode | undefined;
+  const previous = untrack(() => props.returnTo ?? (activeElement() as ElementNode | undefined));
   const selected = Math.max(0, props.choices.findIndex((choice) => choice.value === props.value));
   onMount(() => list?.setFocus());
   onCleanup(() => { if (previous && !previous.destroyed) previous.setFocus(); });
@@ -52,7 +60,7 @@ export default function Sheet(props: { title: string; choices: Choice[]; value: 
       </view>
       <Column ref={(node: ElementNode) => { list = node; }} x={SCREEN.width - WIDTH + 40} y={128} width={WIDTH - 80} height={SCREEN.height - 184} zIndex={151} selected={selected} gap={4} scroll="auto" clipping>
         <For each={props.choices}>
-          {(choice) => <Option choice={choice} selected={choice.value === props.value} onEnter={() => { props.onPick(choice.value); return true; }} />}
+          {(choice) => <Option choice={choice} selected={choice.on ?? choice.value === props.value} onEnter={() => { props.onPick(choice.value); return true; }} />}
         </For>
       </Column>
     </view>

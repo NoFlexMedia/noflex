@@ -42,6 +42,8 @@ class UploadTray extends SignalWidget {
           if (summary.bytes > 0)
             '${summary.sentBytes > 0 ? bytes(summary.sentBytes) : '0 B'} of ${bytes(summary.bytes)}',
           if (summary.skipped > 0) '${summary.skipped} already there',
+          if (summary.restored > 0)
+            '${summary.restored} ${summary.restored == 1 ? 'original' : 'originals'} restored',
           if (!busy && summary.failed > 0)
             items
                     .firstWhere((item) => item.status == UploadStatus.failed)

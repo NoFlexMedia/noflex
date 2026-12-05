@@ -120,6 +120,19 @@ void main() {
     expect(item.size, 5);
   });
 
+  test('an original brought back is sent whole, and counted', () async {
+    api.answer = (item) => item.source.key == 'kept'
+        ? const UploadSend('https://server/up', restores: true)
+        : const UploadSend('https://server/up');
+    queue.add([source('kept', 'sum-kept'), source('new', 'sum-new')]);
+    await settle();
+    expect(statusOf('kept'), UploadStatus.done);
+    expect(transport.sends, contains(('kept', 0)));
+    final summary = UploadSummary.of(queue.items.value);
+    expect(summary.done, 2);
+    expect(summary.restored, 1);
+  });
+
   test('the same file twice in one go goes up once', () async {
     queue.add([source('a', 'same'), source('b', 'same')]);
     await settle();

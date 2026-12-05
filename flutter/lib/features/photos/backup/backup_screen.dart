@@ -238,7 +238,8 @@ class _Status extends SignalWidget {
             const SizedBox(height: 6),
             Text(
               '${summary.sentBytes > 0 ? bytes(summary.sentBytes) : '0 B'} of ${bytes(summary.bytes)} sent'
-              '${summary.skipped > 0 ? ' · ${summary.skipped} already there' : ''}',
+              '${summary.skipped > 0 ? ' · ${summary.skipped} already there' : ''}'
+              '${summary.restored > 0 ? ' · ${summary.restored} ${summary.restored == 1 ? 'original' : 'originals'} restored' : ''}',
               style: NfType.caption,
             ),
           ],

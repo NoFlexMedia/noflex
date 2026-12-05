@@ -78,6 +78,7 @@ class UploadItem {
     this.sha256,
     this.sent = 0,
     this.error,
+    this.restores = false,
     String? fileName,
     int? size,
   }) : fileName = fileName ?? source.fileName,
@@ -94,6 +95,9 @@ class UploadItem {
   final int sent;
   final String? error;
 
+  /// It brings back an original the library had let go of.
+  final bool restores;
+
   bool get active =>
       status == UploadStatus.hashing ||
       status == UploadStatus.checking ||
@@ -106,6 +110,7 @@ class UploadItem {
     int? sent,
     String? error,
     bool clearError = false,
+    bool? restores,
     String? fileName,
     int? size,
   }) => UploadItem(
@@ -115,6 +120,7 @@ class UploadItem {
     sha256: sha256 ?? this.sha256,
     sent: sent ?? this.sent,
     error: clearError ? null : error ?? this.error,
+    restores: restores ?? this.restores,
     fileName: fileName ?? this.fileName,
     size: size ?? this.size,
   );
@@ -131,10 +137,12 @@ class UploadExisting extends UploadStart {
 }
 
 /// Send it to [url], carrying on from where the server stopped if [resume].
+/// One that [restores] brings back a discarded original, sent whole.
 class UploadSend extends UploadStart {
-  const UploadSend(this.url, {this.resume = false});
+  const UploadSend(this.url, {this.resume = false, this.restores = false});
   final String url;
   final bool resume;
+  final bool restores;
 }
 
 /// The library is full: nothing more goes up until there's room.
@@ -506,7 +514,8 @@ class UploadQueue {
     switch (start) {
       case UploadExisting():
         _finish(id, UploadStatus.skipped);
-      case UploadSend(:final url, :final resume):
+      case UploadSend(:final url, :final resume, :final restores):
+        if (restores) _set(id, (item) => item.copyWith(restores: true));
         await _carry(id, url, resume: resume);
     }
   }
@@ -584,11 +593,13 @@ class UploadSummary {
     this.total = 0,
     this.bytes = 0,
     this.sentBytes = 0,
+    this.restored = 0,
   });
 
   factory UploadSummary.of(List<UploadItem> items) {
-    var done = 0, skipped = 0, failed = 0, bytes = 0, sent = 0;
+    var done = 0, skipped = 0, failed = 0, bytes = 0, sent = 0, restored = 0;
     for (final item in items) {
+      if (item.restores && item.status == UploadStatus.done) restored++;
       switch (item.status) {
         case UploadStatus.done:
           done++;
@@ -612,6 +623,7 @@ class UploadSummary {
       total: items.length,
       bytes: bytes,
       sentBytes: sent,
+      restored: restored,
     );
   }
 
@@ -621,6 +633,9 @@ class UploadSummary {
   final int total;
   final int bytes;
   final int sentBytes;
+
+  /// Of those done, originals brought back.
+  final int restored;
 
   int get left => total - done - skipped - failed;
 }

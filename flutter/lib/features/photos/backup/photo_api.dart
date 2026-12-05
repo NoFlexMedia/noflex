@@ -65,6 +65,7 @@ class GraphqlPhotoUploadApi implements PhotoUploadApi {
       return UploadSend(
         _tokens.absolute(url),
         resume: start.status == GPhotoUploadStatus.RESUME,
+        restores: start.status == GPhotoUploadStatus.RESTORE,
       );
     } on ApiError catch (cause) {
       if (cause.codes.contains(quotaExceededCode)) {

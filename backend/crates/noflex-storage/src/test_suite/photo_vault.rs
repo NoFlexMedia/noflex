@@ -2,7 +2,7 @@
 //
 // Conformance for the Locked Folder and imports into Photos libraries.
 
-use noflex_core::{LibraryId, PhotoFolderId, PhotoImportId, WorkId};
+use noflex_core::{AlbumId, LibraryId, PhotoFolderId, PhotoImportId, ShareLinkId, WorkId};
 use time::OffsetDateTime;
 
 use super::{asset_from, make_photo_library, make_upload, make_user, owner_of};
@@ -13,7 +13,9 @@ use crate::{
         PhotoImportSource, PhotoImportState,
     },
     photo_locked::ResealedFile,
-    photo_sharing::PhotoScope,
+    photo_sharing::{
+        AlbumMember, AlbumRole, PartnerShare, PhotoAlbum, PhotoChange, PhotoScope, ShareLink,
+    },
     photos::{Derivation, NewPhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoLocation},
     query::ListWorksQuery,
     store::Storage,
@@ -60,7 +62,9 @@ async fn move_in<S: Storage + ?Sized>(store: &S, work: WorkId, locked: bool) -> 
 pub(super) async fn locked_photos_are_hidden_everywhere<S: Storage + ?Sized>(store: &S) {
     let owner = make_user("locked-owner", false);
     let admin = make_user("locked-admin", true);
-    for user in [&owner, &admin] {
+    let member = make_user("locked-member", false);
+    let partner = make_user("locked-partner", false);
+    for user in [&owner, &admin, &member, &partner] {
         store.upsert_user(user).await.expect("user");
     }
     let (library, photos) = make_photo_library(owner.id, "Locked Photos");
@@ -87,6 +91,86 @@ pub(super) async fn locked_photos_are_hidden_everywhere<S: Storage + ?Sized>(sto
         )
         .await
         .expect("derived");
+
+    // Shared every way before it's locked: an album, a partner, links, and
+    // the owner's favorites.
+    let now = OffsetDateTime::now_utc();
+    let album = PhotoAlbum {
+        id: AlbumId::new(),
+        owner_id: owner.id,
+        title: "Before locking".into(),
+        description: None,
+        cover_work_id: None,
+        fidelity: None,
+        created_at: now,
+        updated_at: now,
+        item_count: 0,
+        member_count: 0,
+    };
+    store.create_photo_album(&album).await.expect("album");
+    store
+        .add_photo_album_items(album.id, owner.id, &[kept.work.id, hidden.work.id], now)
+        .await
+        .expect("add");
+    store
+        .set_photo_album_member(&AlbumMember {
+            album_id: album.id,
+            user_id: member.id,
+            role: AlbumRole::Viewer,
+            added_at: now,
+        })
+        .await
+        .expect("member");
+    store
+        .set_partner_share(&PartnerShare {
+            owner_id: owner.id,
+            partner_id: partner.id,
+            since: None,
+            in_timeline: true,
+            created_at: now,
+        })
+        .await
+        .expect("partner");
+    store
+        .set_partner_share_in_timeline(owner.id, partner.id, true)
+        .await
+        .expect("merge");
+    let link = ShareLink {
+        id: ShareLinkId::new(),
+        owner_id: owner.id,
+        album_id: None,
+        title: None,
+        created_at: now,
+        expires_at: None,
+        password_hash: None,
+        allow_download: false,
+        item_count: 0,
+    };
+    store
+        .create_share_link(&link, &[kept.work.id, hidden.work.id])
+        .await
+        .expect("link");
+    let album_link = ShareLink {
+        id: ShareLinkId::new(),
+        album_id: Some(album.id),
+        ..link.clone()
+    };
+    store
+        .create_share_link(&album_link, &[])
+        .await
+        .expect("album link");
+    store
+        .change_photo_assets(owner.id, &[hidden.work.id], &PhotoChange::Favorite(true))
+        .await
+        .expect("favorite");
+    for user in [member.id, partner.id] {
+        assert!(
+            store
+                .user_can_access_work(user, hidden.work.id)
+                .await
+                .expect("shared")
+        );
+    }
 
     let moves = move_in(store, hidden.work.id, true).await;
     assert_eq!(moves.len(), 2, "the original and its thumbnail");
@@ -177,18 +261,88 @@ pub(super) async fn locked_photos_are_hidden_everywhere<S: Storage + ?Sized>(sto
                 .all(|hit| hit.work != hidden.work.id)
         );
     }
+    // Nor through anything it was shared by.
+    let ids = |assets: Vec<crate::photos::PhotoAsset>| -> Vec<WorkId> {
+        assets.into_iter().map(|a| a.work_id).collect()
+    };
+    for (viewer, scope) in [
+        (member.id, PhotoScope::Album(album.id)),
+        (owner.id, PhotoScope::Album(album.id)),
+        (partner.id, PhotoScope::Partner(owner.id)),
+        (partner.id, PhotoScope::Timeline),
+        (owner.id, PhotoScope::Favorites),
+    ] {
+        assert!(
+            !ids(store
+                .photo_month_assets(viewer, scope, month)
+                .await
+                .expect("scope"))
+            .contains(&hidden.work.id),
+            "{scope:?} leaves the locked photo out"
+        );
+    }
+    assert_eq!(
+        ids(store
+            .photo_month_assets(member.id, PhotoScope::Album(album.id), month)
+            .await
+            .expect("album")),
+        vec![kept.work.id]
+    );
+    for user in [member.id, partner.id] {
+        assert!(
+            !store
+                .user_can_access_work(user, hidden.work.id)
+                .await
+                .expect("locked from them")
+        );
+    }
+    assert_eq!(
+        store
+            .get_photo_album(album.id)
+            .await
+            .expect("album")
+            .expect("there")
+            .item_count,
+        1
+    );
+    assert_ne!(
+        store
+            .photo_album_cover(album.id, member.id)
+            .await
+            .expect("cover")
+            .map(|c| c.work_id),
+        Some(hidden.work.id)
+    );
+    for shared in [link.id, album_link.id] {
+        assert_eq!(
+            ids(store.share_link_assets(shared).await.expect("link")),
+            vec![kept.work.id],
+            "a link doesn't show it"
+        );
+        assert!(
+            store
+                .share_link_asset(shared, hidden.work.id)
+                .await
+                .expect("link asset")
+                .is_none()
+        );
+    }
+
     let in_folder = store.locked_photo_assets(library.id).await.expect("locked");
     assert_eq!(in_folder.len(), 1);
     assert_eq!(in_folder[0].work_id, hidden.work.id);
     assert!(in_folder[0].locked);
 
     move_in(store, hidden.work.id, false).await;
-    assert!(
-        store
-            .user_can_access_work(owner.id, hidden.work.id)
-            .await
-            .expect("access")
-    );
+    for user in [owner.id, member.id, partner.id] {
+        assert!(
+            store
+                .user_can_access_work(user, hidden.work.id)
+                .await
+                .expect("access"),
+            "out of the Locked Folder, it's shared as before"
+        );
+    }
     assert!(
         !store
             .user_can_access_work(admin.id, hidden.work.id)
@@ -202,8 +356,9 @@ pub(super) async fn locked_photos_are_hidden_everywhere<S: Storage + ?Sized>(sto
             .expect("locked")
             .is_empty()
     );
-    store.delete_user(owner.id).await.expect("delete owner");
-    store.delete_user(admin.id).await.expect("delete admin");
+    for user in [&owner, &admin, &member, &partner] {
+        store.delete_user(user.id).await.expect("delete");
+    }
 }
 
 pub(super) async fn locked_folder_keys_and_reset<S: Storage + ?Sized>(store: &S) {

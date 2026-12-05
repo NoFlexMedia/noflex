@@ -304,7 +304,8 @@ pub(crate) async fn month_assets(
 
 // ---- Changing an owner's photos ----------------------------------------
 
-/// Those of `works` in `library`, as they are.
+/// Those of `works` in `library`, as they are, leaving out the Locked
+/// Folder's: nothing an owner does outside it reaches in.
 async fn assets_in(
     conn: &Connection,
     library: LibraryId,
@@ -318,7 +319,7 @@ async fn assets_in(
             assets_where(
                 conn,
                 &format!(
-                    "library_id = ?1 AND work_id IN ({})",
+                    "library_id = ?1 AND locked = 0 AND work_id IN ({})",
                     placeholders(2, chunk.len())
                 ),
                 params,
@@ -370,7 +371,7 @@ pub(crate) async fn change_assets(
                 conn.execute(
                     &format!(
                         "UPDATE photo_assets SET {set} WHERE library_id = ?1 AND {only} \
-                         AND work_id IN ({})",
+                         AND locked = 0 AND work_id IN ({})",
                         placeholders(3, chunk.len())
                     ),
                     params,
@@ -474,7 +475,7 @@ pub(crate) async fn purge_trashed(
                         work_ids(
                             conn,
                             "SELECT work_id FROM photo_assets \
-                         WHERE library_id = ?1 AND trashed_at IS NOT NULL",
+                         WHERE library_id = ?1 AND trashed_at IS NOT NULL AND locked = 0",
                             vec![id(library.into_uuid())],
                         )
                         .await?
@@ -1428,7 +1429,7 @@ pub(crate) async fn create_link(
                     "INSERT INTO share_link_assets (link_id, work_id) \
                      SELECT ?1, pa.work_id FROM photo_assets pa \
                      JOIN photo_libraries pl ON pl.library_id = pa.library_id \
-                     WHERE pl.owner_id = ?2 AND pa.work_id IN ({}) \
+                     WHERE pl.owner_id = ?2 AND pa.locked = 0 AND pa.work_id IN ({}) \
                      ON CONFLICT(link_id, work_id) DO NOTHING",
                     placeholders(3, chunk.len())
                 ),

@@ -498,6 +498,105 @@ pub(super) async fn locked_photos_are_hidden_everywhere<S: Storage + ?Sized>(sto
     }
 }
 
+/// Organizing an owner's photos never reaches into their Locked Folder:
+/// what's in it changes, or goes, only from inside it.
+pub(super) async fn owner_changes_leave_locked_photos_alone<S: Storage + ?Sized>(store: &S) {
+    let owner = make_user("locked-organizer", false);
+    store.upsert_user(&owner).await.expect("user");
+    let (library, photos) = make_photo_library(owner.id, "Organized Photos");
+    store
+        .create_photo_library(&library, &photos)
+        .await
+        .expect("create");
+    let now = OffsetDateTime::now_utc();
+    let locked = land(store, library.id, 50).await.work.id;
+    let trashed = land(store, library.id, 51).await.work.id;
+    store
+        .change_photo_assets(owner.id, &[trashed], &PhotoChange::Trash(now))
+        .await
+        .expect("trash");
+    for work in [locked, trashed] {
+        move_in(store, work, true).await;
+    }
+    let before = store
+        .get_photo_asset(locked)
+        .await
+        .expect("asset")
+        .expect("there");
+    for change in [
+        PhotoChange::Favorite(true),
+        PhotoChange::Archived(true),
+        PhotoChange::Trash(now),
+        PhotoChange::Edit {
+            taken: Some(crate::photo_sharing::TakenEdit::Shift(time::Duration::days(3))),
+            location: Some(Some(PhotoLocation {
+                latitude: 1.0,
+                longitude: 2.0,
+                altitude: None,
+            })),
+        },
+    ] {
+        assert!(
+            store
+                .change_photo_assets(owner.id, &[locked], &change)
+                .await
+                .expect("change")
+                .is_empty(),
+            "{change:?} finds nothing to change"
+        );
+    }
+    assert_eq!(
+        store.get_photo_asset(locked).await.expect("asset"),
+        Some(before)
+    );
+    assert!(
+        store
+            .change_photo_assets(owner.id, &[trashed], &PhotoChange::Restore)
+            .await
+            .expect("restore")
+            .is_empty()
+    );
+    let album = PhotoAlbum {
+        id: AlbumId::new(),
+        owner_id: owner.id,
+        title: "Not the locked one".into(),
+        description: None,
+        cover_work_id: None,
+        fidelity: None,
+        created_at: now,
+        updated_at: now,
+        item_count: 0,
+        member_count: 0,
+    };
+    store.create_photo_album(&album).await.expect("album");
+    assert!(
+        store
+            .add_photo_album_items(album.id, owner.id, &[locked], now)
+            .await
+            .expect("add")
+            .is_empty()
+    );
+    for works in [None, Some(vec![trashed])] {
+        assert!(
+            store
+                .purge_trashed_photos(&crate::photo_sharing::TrashPurge::Owner {
+                    owner: owner.id,
+                    works,
+                })
+                .await
+                .expect("purge")
+                .is_empty()
+        );
+    }
+    let trashed_still = store
+        .get_photo_asset(trashed)
+        .await
+        .expect("asset")
+        .expect("still there");
+    assert!(trashed_still.locked && trashed_still.trashed_at.is_some());
+    store.delete_user(owner.id).await.expect("delete");
+}
+
 pub(super) async fn locked_folder_keys_and_reset<S: Storage + ?Sized>(store: &S) {
     let owner = make_user("locked-reset-owner", false);
     store.upsert_user(&owner).await.expect("user");

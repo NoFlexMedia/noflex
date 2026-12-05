@@ -203,6 +203,7 @@ where
     photo_device_assets_present_are_the_librarys_own(store).await;
     photo_timeline_and_derivations(store).await;
     photo_vault::locked_photos_are_hidden_everywhere(store).await;
+    photo_vault::owner_changes_leave_locked_photos_alone(store).await;
     photo_vault::locked_folder_keys_and_reset(store).await;
     photo_vault::photo_imports_round_trip(store).await;
     photo_sharing::run(store).await;

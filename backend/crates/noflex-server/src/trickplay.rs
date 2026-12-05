@@ -121,6 +121,7 @@ impl TrickplayWorker {
         self
     }
 
+    /// Probe with `path` rather than the ffprobe beside `ffmpeg_path`.
     pub fn with_ffprobe_path(mut self, path: PathBuf) -> Self {
         self.ffprobe_path = path;
         self

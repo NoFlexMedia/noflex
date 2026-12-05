@@ -452,6 +452,7 @@ async fn run(
             ffmpeg_path.clone(),
             image_cache_dir.clone(),
         )
+        .with_ffprobe_path(noflex_core::bundle::ffmpeg_tool("ffprobe", "FFPROBE_BIN"))
         .with_decoder(decoder.clone())
         .with_pressure(pressure.clone())
         .with_task(task(noflex_plugin_host::BackgroundTaskKind::Trickplay)),

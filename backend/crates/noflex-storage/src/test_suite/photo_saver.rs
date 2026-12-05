@@ -11,7 +11,7 @@ use super::{asset_from, checksum, make_photo_library, make_upload, make_user};
 use crate::{
     photo_saver::{Optimization, PhotoCommit, PhotoFile, PhotoFileOrigin, PhotoFileRole},
     photo_sharing::PhotoScope,
-    photos::{NewPhotoAsset, PhotoFidelity, PhotoMedia, PhotoPolicy, UploadStart},
+    photos::{Derivation, NewPhotoAsset, PhotoFidelity, PhotoMedia, PhotoPolicy, UploadStart},
     store::Storage,
 };
 
@@ -19,6 +19,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     fidelity_resolves_from_the_asset_up(store).await;
     originals_go_after_their_grace_and_come_back_on_upload(store).await;
     captures_that_arrive_apart_are_put_together(store).await;
+    cut_out_clips_get_a_copy_to_play(store).await;
 }
 
 async fn library_for(store: &(impl Storage + ?Sized), name: &str) -> (UserId, LibraryId) {
@@ -254,6 +255,93 @@ fn copy_of(original: &PhotoFile, size_bytes: u64) -> PhotoFile {
         checksum: None,
         verified: false,
     }
+}
+
+/// A motion photo kept as its original still has its clip copied, since
+/// browsers can't play the HEVC phones cut, even when the clip is cut out
+/// after the asset's copies were made.
+async fn cut_out_clips_get_a_copy_to_play<S: Storage + ?Sized>(store: &S) {
+    let (owner, library) = library_for(store, "photo-clip-owner").await;
+    let new = new_asset(owner, library, 70, Some(PhotoFidelity::Original));
+    let work = new.work.id;
+    land(store, &new).await;
+    let listed = |assets: Vec<crate::photos::PhotoAsset>| assets.iter().any(|a| a.work_id == work);
+    assert!(
+        !listed(
+            store
+                .photo_assets_to_optimize(500, &[])
+                .await
+                .expect("list")
+        ),
+        "a still kept as its original has no copy to make"
+    );
+    store
+        .record_photo_optimization(work, &Optimization::Made(Vec::new()))
+        .await
+        .expect("record");
+
+    let original = store.photo_files(work).await.expect("files")[0].clone();
+    let clip_id = MediaFileId::new();
+    let clip = PhotoFile {
+        media_file_id: clip_id,
+        role: PhotoFileRole::Motion,
+        origin: PhotoFileOrigin::Extracted,
+        source_id: Some(original.media_file_id),
+        mime: "video/mp4".into(),
+        width: None,
+        height: None,
+        size_bytes: 200,
+        path: format!("/photos/derived/{clip_id}"),
+        checksum: None,
+        ..original.clone()
+    };
+    store
+        .record_photo_derivation(
+            work,
+            &Derivation::Made {
+                thumbhash: vec![1, 2, 3],
+                derivatives: Vec::new(),
+                extracted: vec![clip.clone()],
+                size: None,
+            },
+        )
+        .await
+        .expect("derive");
+    assert!(
+        listed(
+            store
+                .photo_assets_to_optimize(500, &[])
+                .await
+                .expect("list")
+        ),
+        "its clip wants a copy"
+    );
+    let copy = PhotoFile {
+        mime: "video/mp4".into(),
+        ..copy_of(&clip, 150)
+    };
+    store
+        .record_photo_optimization(work, &Optimization::Made(vec![copy]))
+        .await
+        .expect("record");
+    assert!(!listed(
+        store
+            .photo_assets_to_optimize(500, &[])
+            .await
+            .expect("list")
+    ));
+    assert!(
+        store
+            .photo_originals_due(OffsetDateTime::now_utc() + Duration::days(400), 500, &[])
+            .await
+            .expect("due")
+            .iter()
+            .all(|a| a.work_id != work),
+        "a clip's copy discards nothing"
+    );
+    let files = store.photo_files(work).await.expect("files");
+    assert_eq!(files.len(), 3, "the still, its clip and the clip's copy");
+    store.delete_user(owner).await.expect("delete");
 }
 
 async fn originals_go_after_their_grace_and_come_back_on_upload<S: Storage + ?Sized>(store: &S) {

@@ -549,6 +549,8 @@ pub trait Storage: crate::PhotoIntelligenceStorage + Send + Sync + 'static {
     /// newest first.
     async fn photo_assets_to_derive(&self, limit: u32) -> StorageResult<Vec<PhotoAsset>>;
     /// Record what making `work`'s pictures came to, replacing any it had.
+    /// A motion clip among the parts cut out queues `work` for its copies
+    /// again, as a browser needs the clip's.
     async fn record_photo_derivation(
         &self,
         work: WorkId,
@@ -940,8 +942,8 @@ pub trait Storage: crate::PhotoIntelligenceStorage + Send + Sync + 'static {
         discard_at: OffsetDateTime,
     ) -> StorageResult<()>;
     /// Up to `limit` assets whose optimized copies are wanted and not yet
-    /// made, newest first: every video, for playing, and stills kept
-    /// optimized. A locked asset only from `open_locked`, the libraries
+    /// made, newest first: every video and motion clip, uploaded or cut
+    /// out of its still, for playing, and stills kept optimized. A locked asset only from `open_locked`, the libraries
     /// whose Locked Folder is open, as its files' key is out of reach
     /// otherwise.
     async fn photo_assets_to_optimize(

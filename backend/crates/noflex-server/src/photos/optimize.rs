@@ -5,8 +5,10 @@
 //!
 //! - A still kept optimized gets a 10-bit AVIF ([`encode::still_avif`]),
 //!   upright, carrying the original's EXIF, XMP and colour profile.
-//! - Every video gets an AV1 copy, which is also what browsers play; a Live
-//!   Photo's clip gets one when its still is kept optimized.
+//! - Every video gets an AV1 copy, which is also what browsers play, and so
+//!   does every motion clip, a Live Photo's or one cut out of a motion
+//!   photo, whose HEVC browsers mostly can't. A clip cut out of its still
+//!   keeps its copy whatever its size, as that replaces nothing.
 //! - Once an asset's `original_discard_at` passes, each copy is decoded
 //!   whole and its size checked before the upload it stands for goes.
 //!
@@ -221,9 +223,12 @@ impl Optimizer {
         let optimized = asset.fidelity == PhotoFidelity::Optimized;
         let mut made = Vec::new();
         let mut failed = false;
+        let cut_clip = |f: &PhotoFile| {
+            f.origin == PhotoFileOrigin::Extracted && f.role == PhotoFileRole::Motion
+        };
         for upload in files
             .iter()
-            .filter(|f| f.origin == PhotoFileOrigin::Upload && !copied(f))
+            .filter(|f| (f.origin == PhotoFileOrigin::Upload || cut_clip(f)) && !copied(f))
         {
             let video = upload.mime.starts_with("video/");
             let copy = match (upload.role, asset.media) {
@@ -231,14 +236,12 @@ impl Optimizer {
                     self.still(asset, key, upload).await
                 }
                 (PhotoFileRole::Primary, PhotoMedia::Video) => self.video(asset, key, upload).await,
-                (PhotoFileRole::Motion, _) if optimized && video => {
-                    self.video(asset, key, upload).await
-                }
+                (PhotoFileRole::Motion, _) if video => self.video(asset, key, upload).await,
                 _ => continue,
             };
             match copy {
                 // A copy no smaller saves nothing; the upload stays as it is.
-                Ok(copy) if copy.size_bytes >= upload.size_bytes => {
+                Ok(copy) if copy.size_bytes >= upload.size_bytes && !cut_clip(upload) => {
                     tracing::info!(work = %asset.work_id, file = %upload.media_file_id, "photos: an optimized copy came out larger, so the original is kept");
                     let _ = tokio::fs::remove_file(&copy.path).await;
                 }

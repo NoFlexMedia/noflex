@@ -728,9 +728,11 @@ pub(crate) async fn assets_to_optimize(
     assets_where(
         conn,
         &format!(
-            "optimized = 0 AND (fidelity = 'optimized' OR media = 'video') AND {reachable} \
+            "optimized = 0 AND {reachable} \
              AND EXISTS (SELECT 1 FROM photo_files f WHERE f.work_id = photo_assets.work_id \
-                 AND f.origin = 'upload' AND f.role IN ('primary', 'motion')) \
+                 AND ((f.role = 'primary' AND f.origin = 'upload' \
+                         AND (fidelity = 'optimized' OR media = 'video')) \
+                     OR (f.role = 'motion' AND f.origin IN ('upload', 'extracted')))) \
              ORDER BY work_id DESC LIMIT ?1"
         ),
         params,

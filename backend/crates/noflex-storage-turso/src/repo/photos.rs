@@ -4,7 +4,7 @@ use noflex_core::{LibraryId, MediaFileId, UserId, WorkId};
 use noflex_storage::{
     domain::{Library, MediaFile},
     error::{StorageError, StorageResult},
-    photo_saver::{PhotoCommit, PhotoImageFormat},
+    photo_saver::{PhotoCommit, PhotoFileRole, PhotoImageFormat},
     photos::{
         Derivation, NewPhotoAsset, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoFidelity,
         PhotoLibrary, PhotoLocation, PhotoMedia, PhotoPolicy, PhotoUpload, PhotoUsage, UploadStart,
@@ -983,6 +983,16 @@ pub(crate) async fn record_derivation(
         }
         for file in extracted {
             crate::repo::photo_saver::add_file(conn, file).await?;
+        }
+        // A clip cut out after the asset's copies were made still needs one
+        // a browser plays.
+        if extracted.iter().any(|f| f.role == PhotoFileRole::Motion) {
+            conn.execute(
+                "UPDATE photo_assets SET optimized = 0 WHERE work_id = ?1",
+                vec![id(work.into_uuid())],
+            )
+            .await
+            .map_err(map_turso)?;
         }
     }
     Ok(())

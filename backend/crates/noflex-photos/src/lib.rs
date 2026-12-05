@@ -10,12 +10,14 @@
 //! bytes are read (and decrypted).
 //!
 //! [`names`] pairs files the way cameras name them: a Live Photo's still
-//! and clip, and the frames of a burst.
+//! and clip, and the frames of a burst. [`takeout`] reads Google Takeout's
+//! JSON sidecars and finds the photo each belongs to.
 
 mod container;
 mod exif;
 pub mod formats;
 pub mod names;
+pub mod takeout;
 mod xmp;
 
 pub use container::{Component, ComponentKind};

@@ -11,4 +11,6 @@ description = "What a photo says about itself: capture time, place, camera, and 
 imagesize = { workspace = true }
 kamadak-exif = { workspace = true }
 quick-xml = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 time = { workspace = true }

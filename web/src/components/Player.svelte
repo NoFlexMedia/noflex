@@ -27,7 +27,7 @@
   import Translate from "phosphor-svelte/lib/Translate";
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
   import X from "phosphor-svelte/lib/X";
-  import { Slider } from "bits-ui";
+  import { DropdownMenu, Slider } from "bits-ui";
   import { siAirplayvideo } from "simple-icons";
   import { CachePolicy, ControlWatchRoomStore, MarkPlayedStore, MediaFilesStore, ReportProgressStore, StopPlaybackStore, WatchRoomEventsStore, WatchRoomStore } from "$houdini";
   import { reportOnExit } from "$lib/api.js";
@@ -115,6 +115,9 @@
   // Recaps and intros skip themselves where a viewer asks, each once a playback.
   let autoSkip = $state(readAutoSkip());
   let autoSkipped = new Set();
+  // Skip buttons, Left and Right, and double taps all move by this much.
+  const SKIP_STEPS = [5, 10, 15, 30];
+  let skipStep = $state(readSkipStep());
   // The title's art, blurred, where the picture leaves bars; off for pure black.
   let backdrop = $state(readBackdrop());
   // Live sessions started elsewhere may only carry the job id, which is
@@ -144,6 +147,10 @@
     try { return localStorage.getItem("noflex.autoSkip") === "1"; } catch { return false; }
   }
   $effect(() => { try { localStorage.setItem("noflex.autoSkip", autoSkip ? "1" : "0"); } catch { /* storage unavailable */ } });
+  function readSkipStep() {
+    try { const value = Number(localStorage.getItem("noflex.skipStep")); return SKIP_STEPS.includes(value) ? value : 10; } catch { return 10; }
+  }
+  $effect(() => { try { localStorage.setItem("noflex.skipStep", String(skipStep)); } catch { /* storage unavailable */ } });
   function readBackdrop() {
     try { return localStorage.getItem("noflex.playerBackdrop") !== "0"; } catch { return true; }
   }
@@ -449,10 +456,11 @@
   }
 
   // ---- controls -----------------------------------------------------------
-  function toggle() {
+  /** `feedback` is false where the control pressed already shows the change. */
+  function toggle(feedback = true) {
     if (!video || isGuest) return;
     if (video.paused) video.play().catch(() => {}); else video.pause();
-    pulse(video.paused ? Pause : Play);
+    if (feedback) pulse(video.paused ? Pause : Play);
   }
   function seekTo(seconds) {
     if (!video || isGuest || live) return;
@@ -485,8 +493,12 @@
       if (!(await restartSession(burned, Math.round(target * 1000)))) { restarting = null; waiting = false; }
     }, 350);
   }
-  function skip(seconds) { seekTo(mediaTime() + seconds); pulse(seconds > 0 ? ArrowClockwise : ArrowCounterClockwise); }
-  function pulse(icon) { flash = { icon, key: Date.now() }; }
+  function skip(seconds, feedback = true) {
+    seekTo(mediaTime() + seconds);
+    if (feedback) pulse(seconds > 0 ? ArrowClockwise : ArrowCounterClockwise);
+  }
+  /** `side` puts it over the half that was tapped (-1 left, 1 right); `text` goes under the icon. */
+  function pulse(icon, side = 0, text = null) { flash = { icon, key: Date.now(), side, text }; }
   function skipSegment() {
     if (offer?.kind !== "skip") return;
     seekTo(offer.segment.endMs / 1000);
@@ -510,6 +522,42 @@
     chromeVisible = true;
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => { if (!video?.paused && !scrubbing && !stripOpen) chromeVisible = false; }, 2600);
+  }
+  function hideChrome() {
+    clearTimeout(idleTimer);
+    chromeVisible = false;
+  }
+
+  // ---- the picture: click, tap, double tap ----------------------------------
+  // A mouse click plays or pauses, as on every desktop player. A tap shows or
+  // hides the controls instead, and a second tap on the same half soon after
+  // skips; each further tap there adds another step, as long as they keep coming.
+  const TAP_GAP = 300;
+  let pointerKind = "mouse";
+  let taps = null;
+  function surfaceClick(event) {
+    if (pointerKind !== "touch") return toggle();
+    const rect = root.getBoundingClientRect();
+    const side = event.clientX - rect.left < rect.width / 2 ? -1 : 1;
+    const streak = taps && taps.side === side && event.timeStamp - taps.at < (taps.total ? 2 * TAP_GAP : TAP_GAP);
+    if (!streak || live || isGuest) {
+      taps = { side, at: event.timeStamp, total: 0, chrome: chromeVisible };
+      if (chromeVisible) hideChrome(); else showChrome();
+      return;
+    }
+    // The streak's first tap was for skipping, not for the controls.
+    if (!taps.total) { if (taps.chrome) showChrome(); else hideChrome(); }
+    taps.at = event.timeStamp;
+    taps.total += skipStep;
+    skip(side * skipStep, false);
+    pulse(side < 0 ? ArrowCounterClockwise : ArrowClockwise, side, `${taps.total} s`);
+  }
+  function rootPointerMove(event) {
+    if (event.pointerType !== "touch") showChrome();
+  }
+  // Touching a control keeps the controls up for as long again.
+  function rootPointerUp(event) {
+    if (event.pointerType === "touch" && event.target !== video && chromeVisible) showChrome();
   }
 
   function startCountdown() {
@@ -641,8 +689,8 @@
     if (event.target instanceof HTMLInputElement || searchingSubtitles || mini) return;
     const handled = {
       " ": toggle, k: toggle,
-      ArrowLeft: () => skip(-10), j: () => skip(-10),
-      ArrowRight: () => skip(10), l: () => skip(10),
+      ArrowLeft: () => skip(-skipStep), j: () => skip(-skipStep),
+      ArrowRight: () => skip(skipStep), l: () => skip(skipStep),
       ArrowUp: () => { volume = Math.min(1, volume + 0.05); muted = false; pulse(SpeakerHigh); },
       ArrowDown: () => { volume = Math.max(0, volume - 0.05); pulse(volume ? SpeakerLow : SpeakerSlash); },
       m: () => { muted = !muted; pulse(muted ? SpeakerSlash : SpeakerHigh); },
@@ -848,7 +896,8 @@
   aria-label={mini ? `Mini player: ${playback.title}` : `Playing ${playback.title}`}
   tabindex={mini ? -1 : 0}
   onkeydown={key}
-  onpointermove={showChrome}
+  onpointermove={rootPointerMove}
+  onpointerup={rootPointerUp}
 >
   {#if playback.work && backdrop}<div class="poster-bg" aria-hidden="true"><Artwork work={playback.work} kind="backdrop" width={1280} rounded={false} /></div>{/if}
 
@@ -857,8 +906,9 @@
     bind:this={video}
     playsinline
     preload="auto"
-    onclick={toggle}
-    ondblclick={toggleFullscreen}
+    onpointerdown={(event) => (pointerKind = event.pointerType)}
+    onclick={surfaceClick}
+    ondblclick={() => { if (pointerKind !== "touch") toggleFullscreen(); }}
     onloadedmetadata={onLoaded}
     ondurationchange={() => (duration = timeline() || duration)}
     ontimeupdate={onTime}
@@ -872,8 +922,8 @@
     onerror={() => { if (video?.error) error = "Your browser couldn’t decode this stream."; }}
   >{#each delivered as track (track.url)}<track kind="subtitles" src={track.url} srclang={track.language ?? ""} label={trackLabel(track)} data-index={track.index} />{/each}</video>
 
-  {#if waiting && !error}<div class="center"><span class="loader"></span></div>{/if}
-  {#if flash}{#key flash.key}<div class="center flash" aria-hidden="true"><span><flash.icon size={34} weight={flash.icon === Play || flash.icon === Pause ? "fill" : undefined} /></span></div>{/key}{/if}
+  {#if waiting && !error}<div class="center waiting"><span class="loader"></span></div>{/if}
+  {#if flash}{#key flash.key}<div class="center flash" class:back={flash.side < 0} class:ahead={flash.side > 0} aria-hidden="true"><span><flash.icon size={34} weight={flash.icon === Play || flash.icon === Pause ? "fill" : undefined} />{#if flash.text}<small class="tabular">{flash.text}</small>{/if}</span></div>{/key}{/if}
 
   {#if error}
     <div class="center error" role="alert">
@@ -933,6 +983,15 @@
     </aside>
   {/if}
 
+  {#if !isGuest}
+    <!-- Touch screens play, pause and skip from the middle, where thumbs are. -->
+    <div class="middle chrome">
+      {#if !live}<button class="ctl" aria-label="Back {skipStep} seconds" onclick={() => skip(-skipStep, false)}><ArrowCounterClockwise size={30} /></button>{/if}
+      <button class="ctl play" aria-label={paused ? "Play" : "Pause"} onclick={() => toggle(false)}>{#if waiting && !error}<span class="loader"></span>{:else if paused}<Play size={34} weight="fill" />{:else}<Pause size={34} weight="fill" />{/if}</button>
+      {#if !live}<button class="ctl" aria-label="Forward {skipStep} seconds" onclick={() => skip(skipStep, false)}><ArrowClockwise size={30} /></button>{/if}
+    </div>
+  {/if}
+
   {#if offer?.kind === "skip" && !isGuest}
     {#key offer.segment.startMs}<button class="pill skip" onclick={skipSegment}><SkipForward size={16} />{offer.label}</button>{/key}
   {/if}
@@ -985,10 +1044,10 @@
 
     <div class="controls">
       {#if !isGuest}
-        <Tip portal={root} text={paused ? "Play" : "Pause"} hint="k">{#snippet children(props)}<button {...props} class="ctl big" aria-label={paused ? "Play" : "Pause"} onclick={toggle}>{#if paused}<Play size={24} weight="fill" />{:else}<Pause size={24} weight="fill" />{/if}</button>{/snippet}</Tip>
+        <Tip portal={root} text={paused ? "Play" : "Pause"} hint="k">{#snippet children(props)}<button {...props} class="ctl big pointer" aria-label={paused ? "Play" : "Pause"} onclick={toggle}>{#if paused}<Play size={24} weight="fill" />{:else}<Pause size={24} weight="fill" />{/if}</button>{/snippet}</Tip>
         {#if !live}
-          <Tip portal={root} text="Back 10s" hint="j">{#snippet children(props)}<button {...props} class="ctl" aria-label="Back 10 seconds" onclick={() => skip(-10)}><ArrowCounterClockwise size={22} /></button>{/snippet}</Tip>
-          <Tip portal={root} text="Forward 10s" hint="l">{#snippet children(props)}<button {...props} class="ctl" aria-label="Forward 10 seconds" onclick={() => skip(10)}><ArrowClockwise size={22} /></button>{/snippet}</Tip>
+          <Tip portal={root} text="Back {skipStep}s" hint="j">{#snippet children(props)}<button {...props} class="ctl pointer" aria-label="Back {skipStep} seconds" onclick={() => skip(-skipStep)}><ArrowCounterClockwise size={22} /></button>{/snippet}</Tip>
+          <Tip portal={root} text="Forward {skipStep}s" hint="l">{#snippet children(props)}<button {...props} class="ctl pointer" aria-label="Forward {skipStep} seconds" onclick={() => skip(skipStep)}><ArrowClockwise size={22} /></button>{/snippet}</Tip>
         {/if}
         {#if next}<Tip portal={root} text="Next: {next.title}" hint="n">{#snippet children(props)}<button {...props} class="ctl" aria-label="Next" onclick={playNext}><SkipForward size={20} /></button>{/snippet}</Tip>{/if}
       {/if}
@@ -1028,6 +1087,14 @@
         {#if !live}<MenuItem icon={autoSkip ? Check : SkipForward} onSelect={() => (autoSkip = !autoSkip)}>Skip intros and recaps</MenuItem>{/if}
         <MenuItem icon={backdrop ? Check : ImageSquare} onSelect={() => (backdrop = !backdrop)}>Blurred background</MenuItem>
         <MenuItem icon={miniPlayer.enabled ? Check : ArrowsInSimple} onSelect={() => setMiniPlayer(!miniPlayer.enabled)}>Keep playing when I go back</MenuItem>
+        {#if !live && !isGuest}
+          <div class="nf-menu-sep"></div>
+          <div class="nf-menu-label">Skip by</div>
+          <!-- One row: a submenu beside this one has nowhere to go on a phone. -->
+          <DropdownMenu.RadioGroup class="skip-steps" value={String(skipStep)} onValueChange={(value) => (skipStep = Number(value))}>
+            {#each SKIP_STEPS as step (step)}<DropdownMenu.RadioItem class="nf-menu-item" value={String(step)} closeOnSelect={false} aria-label="{step} seconds">{step} s</DropdownMenu.RadioItem>{/each}
+          </DropdownMenu.RadioGroup>
+        {/if}
         {#if !live && !isGuest && playback.qualities?.length}
           <div class="nf-menu-sep"></div>
           <div class="nf-menu-label">Quality</div>
@@ -1052,16 +1119,25 @@
 <style>
   .quality { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; width: 100%; }
   .quality small { color: var(--text-3); font-size: 0.78rem; font-variant-numeric: tabular-nums; }
-  .player { position: fixed; inset: 0; z-index: 70; background: #000; color: #fff; outline: none; animation: player-in 420ms var(--ease-out); overflow: hidden; view-transition-name: nf-player; }
+  .player :global(.skip-steps) { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; }
+  .player :global(.skip-steps .nf-menu-item) { justify-content: center; font-variant-numeric: tabular-nums; }
+  .player :global(.skip-steps .nf-menu-item[data-state="checked"]) { color: var(--accent); background: var(--surface-2); }
+  .player { position: fixed; inset: 0; z-index: 70; background: #000; color: #fff; outline: none; animation: player-in 420ms var(--ease-out); overflow: hidden; overscroll-behavior: contain; view-transition-name: nf-player; }
+  /* Full size, the page beneath holds still: a drag on the player would otherwise
+     scroll it, and on a phone move the browser's toolbar and the player with it. */
+  :global(html:has(.player:not(.mini))) { overflow: hidden; }
   :global(::view-transition-group(nf-player)) { animation-duration: 340ms; animation-timing-function: var(--ease-out); }
   :global(::view-transition-old(nf-player)), :global(::view-transition-new(nf-player)) { height: 100%; object-fit: cover; }
   @keyframes player-in { from { opacity: 0; transform: scale(1.02); } }
   .player.idle { cursor: none; }
   .poster-bg { position: absolute; inset: 0; opacity: 0.25; filter: blur(30px) saturate(1.2); transform: scale(1.1); }
   .poster-bg :global(.art) { position: absolute; inset: 0; aspect-ratio: auto; height: 100%; }
-  video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: transparent; }
+  video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: transparent; touch-action: none; }
   .chrome { position: absolute; left: 0; right: 0; z-index: 2; transition: opacity 400ms var(--ease-out), transform 400ms var(--ease-out); }
   .idle .chrome { opacity: 0; pointer-events: none; }
+  /* Taps on the shade around the controls reach the picture beneath. */
+  .top, .bottom { pointer-events: none; }
+  .player:not(.idle) :is(.top, .bottom) > * { pointer-events: auto; }
   .idle .top { transform: translateY(-8px); }
   .idle .bottom { transform: translateY(8px); }
   .top { top: 0; display: flex; align-items: center; gap: 16px; padding: 18px clamp(16px, 3vw, 36px) 60px; background: linear-gradient(rgb(0 0 0 / 0.7), transparent); }
@@ -1080,7 +1156,10 @@
   .bottom { bottom: 0; padding: 70px clamp(16px, 3vw, 36px) max(18px, env(safe-area-inset-bottom)); background: linear-gradient(transparent, rgb(0 0 0 / 0.82)); }
   .center { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; pointer-events: none; }
   .loader { width: 54px; height: 54px; border-radius: 50%; border: 3px solid rgb(255 255 255 / 0.15); border-top-color: #fff; animation: spin 0.9s linear infinite; }
-  .flash span { display: grid; place-items: center; width: 84px; height: 84px; border-radius: 50%; background: rgb(0 0 0 / 0.45); backdrop-filter: blur(8px); animation: flash 600ms var(--ease-out) forwards; }
+  .flash span { display: grid; place-content: center; justify-items: center; gap: 2px; width: 84px; height: 84px; border-radius: 50%; background: rgb(0 0 0 / 0.45); backdrop-filter: blur(8px); animation: flash 600ms var(--ease-out) forwards; }
+  .flash small { font-size: 0.76rem; font-weight: 650; }
+  .flash.back { justify-items: start; padding-left: 12%; }
+  .flash.ahead { justify-items: end; padding-right: 12%; }
   @keyframes flash { 0% { opacity: 0; transform: scale(0.7); } 25% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(1.25); } }
   .error { pointer-events: auto; align-content: center; gap: 14px; text-align: center; background: rgb(0 0 0 / 0.6); }
   .error .row { justify-content: center; }
@@ -1137,7 +1216,22 @@
   .up-next .text { display: grid; gap: 2px; }
   .up-next small { color: rgb(255 255 255 / 0.6); font-size: 0.8rem; }
   .up-next .row { grid-column: 1 / -1; }
-  @media (max-width: 600px) { .volume, .time span { display: none; } .up-next { grid-template-columns: 100px 1fr; } }
+  @media (max-width: 600px) {
+    .volume, .time span { display: none; }
+    .up-next { grid-template-columns: 100px 1fr; }
+    .controls { gap: 0; }
+    .ctl { width: 40px; height: 40px; }
+  }
+  .middle { inset: 0; display: none; place-content: center; grid-auto-flow: column; align-items: center; gap: clamp(28px, 10vw, 64px); pointer-events: none; }
+  .player:not(.idle) .middle .ctl { pointer-events: auto; }
+  .middle .ctl { width: 56px; height: 56px; background: rgb(0 0 0 / 0.3); }
+  .middle .play { width: 76px; height: 76px; background: rgb(0 0 0 / 0.45); backdrop-filter: blur(8px); }
+  .middle .loader { width: 34px; height: 34px; border-width: 3px; }
+  @media (hover: none) {
+    .middle { display: grid; }
+    .pointer { display: none; }
+    .player:not(.idle, .mini) .waiting { display: none; }
+  }
 
   /* Mini player: a card in a corner of the window, or a bar above the phone navigation. */
   .player.mini { inset: auto; z-index: 60; border-radius: var(--r); box-shadow: var(--shadow-3), 0 0 0 1px var(--line-strong); animation: none; touch-action: none; }

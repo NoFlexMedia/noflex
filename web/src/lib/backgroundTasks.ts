@@ -12,7 +12,13 @@ export const TASK_LABEL: Record<string, string> = {
   TRICKPLAY: "Seek previews",
   SEGMENTS: "Intros and credits",
   PHOTO_IMPORTS: "Photo imports",
+  PHOTO_PICTURES: "Photo thumbnails",
+  PHOTO_OPTIMIZE: "Storage saver",
+  PHOTO_EDITS: "Photo edits",
   PHOTO_ANALYSIS: "Photos",
+  PHOTO_UPLOADS: "Unfinished uploads",
+  PHOTO_TRASH: "Photos trash",
+  ACCOUNT_PURGE: "Deleted accounts",
 };
 
 export const TASK_ABOUT: Record<string, string> = {
@@ -22,7 +28,13 @@ export const TASK_ABOUT: Record<string, string> = {
   TRICKPLAY: "Renders the previews shown while seeking.",
   SEGMENTS: "Finds intros, recaps and credits so they can be skipped.",
   PHOTO_IMPORTS: "Brings Google Takeouts and attached server folders into people’s Photos libraries.",
+  PHOTO_PICTURES: "Makes thumbnails and previews of new photos and videos, and cuts out motion clips.",
+  PHOTO_OPTIMIZE: "Makes smaller copies of photos and videos that browsers play, and removes originals once their copies check out.",
+  PHOTO_EDITS: "Renders photos as they were edited.",
   PHOTO_ANALYSIS: "Reads people’s photos for search, faces, pets, text and places.",
+  PHOTO_UPLOADS: "Clears photo uploads left unfinished for too long, freeing what they reserved.",
+  PHOTO_TRASH: "Deletes photos that have been in the trash for 30 days.",
+  ACCOUNT_PURGE: "Removes the activity and files deleted accounts left behind.",
 };
 
 export const STEP_LABEL: Record<string, string> = {
@@ -39,8 +51,15 @@ export const STEP_LABEL: Record<string, string> = {
   READING_CREDITS: "Reading credits from the picture",
   LISTING_PHOTOS: "Reading what an import holds",
   IMPORTING_PHOTOS: "Importing photos",
+  PHOTO_PICTURES: "Making thumbnails and previews",
+  PHOTO_OPTIMIZING: "Making smaller copies",
+  PHOTO_DISCARDING: "Checking copies and removing originals",
+  PHOTO_EDITING: "Rendering edits",
   ANALYSING_PHOTOS: "Reading new photos",
   GROUPING_FACES: "Grouping faces and pets",
+  CLEARING_UPLOADS: "Clearing unfinished uploads",
+  EMPTYING_TRASH: "Emptying the trash",
+  PURGING_ACCOUNTS: "Removing what deleted accounts left",
 };
 
 /** "Andor · S2 · E1, One Year Later" for an episode; a film or series is its title. */

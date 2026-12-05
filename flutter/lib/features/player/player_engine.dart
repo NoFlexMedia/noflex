@@ -11,6 +11,7 @@ import 'package:media_kit/media_kit.dart' as mk show SubtitleTrack;
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import 'trusted_roots.dart';
 import 'video_surface.dart';
 
 /// libmpv's GL output can't get a context under the Android emulator's EGL
@@ -104,6 +105,14 @@ class MediaKitEngine implements PlayerEngine {
 
   @override
   Future<void> open(Media media) async {
+    // Before anything opens: mpv checks HTTPS certificates against these.
+    final roots = await trustedRoots();
+    if (roots != null) await _native.setProperty('tls-ca-file', roots);
+    // media_kit asks Android for OpenSL ES, which our libmpv doesn't have: it
+    // has AudioTrack (passthrough, and mpv-build's timing work) and AAudio.
+    if (Platform.isAndroid) {
+      await _native.setProperty('ao', 'audiotrack,aaudio');
+    }
     await _player.open(media);
     await WakelockPlus.enable();
   }

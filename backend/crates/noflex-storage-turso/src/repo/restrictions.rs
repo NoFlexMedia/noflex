@@ -142,7 +142,9 @@ pub(crate) fn outside_photo_libraries(work_alias: &str) -> String {
 }
 
 /// The single SQL definition of work visibility for user `?{user_param}`.
-/// A work in a Photos library is its owner's alone, whoever else asks.
+/// A work in a Photos library is its owner's alone, whoever else asks, and
+/// one in its Locked Folder is no one's: only the Locked Folder's own reads,
+/// while it's unlocked, reach it.
 /// Otherwise administrators see everything, and everyone else needs a
 /// library grant and, when a restriction row exists, must pass the parental
 /// policy documented on `UserRestrictions`. Callers bind the user id blob at
@@ -177,7 +179,8 @@ pub(crate) fn accessible_work_predicate(work_alias: &str, user_param: usize) -> 
         .concat();
     format!(
         "(CASE WHEN EXISTS (SELECT 1 FROM photo_libraries pl WHERE pl.library_id = {work_alias}.library_id) \
-         THEN EXISTS (SELECT 1 FROM photo_libraries pl WHERE pl.library_id = {work_alias}.library_id AND pl.owner_id = ?{u}) \
+         THEN NOT EXISTS (SELECT 1 FROM photo_assets pa WHERE pa.work_id = {work_alias}.id AND pa.locked = 1) \
+         AND EXISTS (SELECT 1 FROM photo_libraries pl WHERE pl.library_id = {work_alias}.library_id AND pl.owner_id = ?{u}) \
          ELSE (EXISTS (SELECT 1 FROM users u WHERE u.id = ?{u} AND u.is_admin = 1) OR (\
          EXISTS (SELECT 1 FROM user_library_access ula WHERE ula.user_id = ?{u} AND ula.library_id = {work_alias}.library_id) AND (\
          NOT EXISTS (SELECT 1 FROM user_restrictions ur WHERE ur.user_id = ?{u}) OR \

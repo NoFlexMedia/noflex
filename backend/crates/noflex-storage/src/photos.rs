@@ -251,6 +251,8 @@ pub struct PhotoAsset {
     pub favorite: bool,
     pub archived: bool,
     pub trashed_at: Option<OffsetDateTime>,
+    /// In the Locked Folder: sealed under its key, and shown nowhere else.
+    pub locked: bool,
     /// `YYYY-MM` where it was taken, which the timeline groups by.
     pub taken_month: String,
     /// A ThumbHash of the picture, once it's been made.
@@ -313,6 +315,8 @@ pub struct PhotoUpload {
     /// doesn't say itself.
     pub taken_at_hint: Option<OffsetDateTime>,
     pub created_at: OffsetDateTime,
+    /// Bound for the Locked Folder, and sealed under its key as it arrives.
+    pub locked: bool,
 }
 
 /// How [`Storage::begin_photo_upload`](crate::Storage::begin_photo_upload)

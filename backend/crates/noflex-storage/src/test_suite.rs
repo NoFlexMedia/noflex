@@ -27,6 +27,8 @@ use crate::{
     store::{Storage, atomic},
 };
 
+mod photo_vault;
+
 /// Run every conformance check against `store`. Panics on the first failure.
 pub async fn run_all<S>(store: &S)
 where
@@ -191,6 +193,9 @@ where
     photo_library_key_is_set_once(store).await;
     photo_uploads_dedupe_reserve_and_commit(store).await;
     photo_timeline_and_derivations(store).await;
+    photo_vault::locked_photos_are_hidden_everywhere(store).await;
+    photo_vault::locked_folder_keys_and_reset(store).await;
+    photo_vault::photo_imports_round_trip(store).await;
     episodes_are_rated_as_their_series(store).await;
     batch_work_reads_preserve_order_and_access(store).await;
     watch_room_lifecycle(store).await;
@@ -12998,6 +13003,7 @@ fn make_upload(library: LibraryId, seed: u8, size_bytes: u64) -> PhotoUpload {
         created_at: OffsetDateTime::now_utc()
             .replace_nanosecond(0)
             .expect("whole second"),
+        locked: false,
     }
 }
 
@@ -13039,6 +13045,7 @@ fn asset_from(upload: &PhotoUpload, size_bytes: u64) -> NewPhotoAsset {
         trashed_at: None,
         taken_month: format!("{}-{:02}", now.year(), u8::from(now.month())),
         thumbhash: None,
+        locked: false,
     };
     NewPhotoAsset {
         work,

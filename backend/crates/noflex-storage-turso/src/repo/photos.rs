@@ -24,7 +24,7 @@ use crate::{
 const LIBRARY_COLUMNS: &str =
     "library_id, owner_id, default_fidelity, original_grace_days, pregenerate_previews, created_at";
 
-fn id(uuid: uuid::Uuid) -> Value {
+pub(crate) fn id(uuid: uuid::Uuid) -> Value {
     Value::Blob(uuid_to_blob(uuid))
 }
 
@@ -35,7 +35,7 @@ fn fidelity_to_text(fidelity: PhotoFidelity) -> &'static str {
     }
 }
 
-fn text_to_fidelity(text: &str) -> StorageResult<PhotoFidelity> {
+pub(crate) fn text_to_fidelity(text: &str) -> StorageResult<PhotoFidelity> {
     match text {
         "optimized" => Ok(PhotoFidelity::Optimized),
         "original" => Ok(PhotoFidelity::Original),
@@ -341,14 +341,14 @@ fn opt_text(value: Option<String>) -> Value {
     value.map_or(Value::Null, Value::Text)
 }
 
-fn opt_time(value: Option<OffsetDateTime>) -> StorageResult<Value> {
+pub(crate) fn opt_time(value: Option<OffsetDateTime>) -> StorageResult<Value> {
     Ok(match value {
         Some(at) => Value::Text(dt_to_text(at)?),
         None => Value::Null,
     })
 }
 
-fn time_opt(value: &Value) -> StorageResult<Option<OffsetDateTime>> {
+pub(crate) fn time_opt(value: &Value) -> StorageResult<Option<OffsetDateTime>> {
     col_text_opt(value)?.map(|t| text_to_dt(&t)).transpose()
 }
 
@@ -381,7 +381,7 @@ pub(crate) async fn usage(conn: &Connection, library: LibraryId) -> StorageResul
 }
 
 const UPLOAD_COLUMNS: &str = "id, library_id, file_name, size_bytes, checksum, device_asset_id, \
-     fidelity, taken_at_hint, created_at";
+     fidelity, taken_at_hint, created_at, locked";
 
 fn upload_from_row(row: &Row) -> StorageResult<PhotoUpload> {
     let get = |index| row.get_value(index).map_err(map_turso);
@@ -398,6 +398,7 @@ fn upload_from_row(row: &Row) -> StorageResult<PhotoUpload> {
             .transpose()?,
         taken_at_hint: time_opt(&get(7)?)?,
         created_at: text_to_dt(col_text(&get(8)?)?)?,
+        locked: col_int(&get(9)?)? != 0,
     })
 }
 
@@ -512,7 +513,7 @@ pub(crate) async fn begin_upload(
         .map_err(|_| StorageError::InvalidInput("upload too large".into()))?;
     conn.execute(
         &format!(
-            "INSERT INTO photo_uploads ({UPLOAD_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
+            "INSERT INTO photo_uploads ({UPLOAD_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
         ),
         vec![
             id(upload.id.into_uuid()),
@@ -524,6 +525,7 @@ pub(crate) async fn begin_upload(
             opt_text(upload.fidelity.map(|f| fidelity_to_text(f).to_string())),
             opt_time(upload.taken_at_hint)?,
             Value::Text(dt_to_text(upload.created_at)?),
+            Value::Integer(i64::from(upload.locked)),
         ],
     )
     .await
@@ -534,7 +536,7 @@ pub(crate) async fn begin_upload(
 const ASSET_COLUMNS: &str = "work_id, library_id, media, taken_at, taken_offset_min, latitude, \
      longitude, altitude, width, height, orientation, camera_make, camera_model, lens, has_motion, \
      has_gain_map, is_panorama, fidelity, original_discard_at, checksum, device_asset_id, \
-     favorite, archived, trashed_at, taken_month, thumbhash";
+     favorite, archived, trashed_at, taken_month, thumbhash, locked";
 
 fn media_to_text(media: PhotoMedia) -> &'static str {
     match media {
@@ -614,6 +616,7 @@ fn asset_from_row(row: &Row) -> StorageResult<PhotoAsset> {
         trashed_at: time_opt(&get(23)?)?,
         taken_month: col_text(&get(24)?)?.to_string(),
         thumbhash: col_blob_opt(&get(25)?)?,
+        locked: col_int(&get(26)?)? != 0,
     })
 }
 
@@ -623,7 +626,7 @@ async fn insert_asset(conn: &Connection, asset: &PhotoAsset) -> StorageResult<()
         &format!(
             "INSERT INTO photo_assets ({ASSET_COLUMNS}) VALUES \
              (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, \
-              ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)"
+              ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)"
         ),
         vec![
             id(asset.work_id.into_uuid()),
@@ -654,6 +657,7 @@ async fn insert_asset(conn: &Connection, asset: &PhotoAsset) -> StorageResult<()
             opt_time(asset.trashed_at)?,
             Value::Text(asset.taken_month.clone()),
             asset.thumbhash.clone().map_or(Value::Null, Value::Blob),
+            Value::Integer(i64::from(asset.locked)),
         ],
     )
     .await
@@ -737,7 +741,7 @@ pub(crate) async fn checksums_present(
         let mut rows = conn
             .query(
                 &format!(
-                    "SELECT checksum FROM photo_assets WHERE library_id = ?1 \
+                    "SELECT checksum FROM photo_assets WHERE library_id = ?1 AND locked = 0 \
                      AND checksum IN ({placeholders})"
                 ),
                 params,
@@ -751,7 +755,7 @@ pub(crate) async fn checksums_present(
     Ok(present)
 }
 
-fn derivative_kind_to_text(kind: PhotoDerivativeKind) -> &'static str {
+pub(crate) fn derivative_kind_to_text(kind: PhotoDerivativeKind) -> &'static str {
     match kind {
         PhotoDerivativeKind::Thumb => "thumb",
         PhotoDerivativeKind::Preview => "preview",
@@ -780,7 +784,7 @@ pub(crate) async fn original_file(
     crate::repo::media_files::by_id(conn, media).await
 }
 
-async fn assets_where(
+pub(crate) async fn assets_where(
     conn: &Connection,
     clause: &str,
     params: Vec<Value>,
@@ -805,7 +809,7 @@ pub(crate) async fn assets_to_derive(
 ) -> StorageResult<Vec<PhotoAsset>> {
     assets_where(
         conn,
-        "derived = 0 AND media = 'still' ORDER BY taken_at DESC LIMIT ?1",
+        "derived = 0 AND media = 'still' AND locked = 0 ORDER BY taken_at DESC LIMIT ?1",
         vec![Value::Integer(i64::from(limit.max(1)))],
     )
     .await
@@ -888,8 +892,8 @@ pub(crate) async fn derivative(
     }))
 }
 
-/// On the timeline: neither archived nor trashed.
-const ON_TIMELINE: &str = "library_id = ?1 AND archived = 0 AND trashed_at IS NULL";
+/// On the timeline: neither archived, trashed nor locked.
+const ON_TIMELINE: &str = "library_id = ?1 AND archived = 0 AND trashed_at IS NULL AND locked = 0";
 
 pub(crate) async fn months(
     conn: &Connection,

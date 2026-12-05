@@ -123,3 +123,11 @@ typed_id!(
     "Identifier for a DVR recording schedule."
 );
 typed_id!(RecordingId, "Identifier for a DVR recording.");
+typed_id!(
+    PhotoImportId,
+    "Identifier for an import into a Photos library: a Google Takeout or a server folder."
+);
+typed_id!(
+    PhotoFolderId,
+    "Identifier for a server folder an administrator attached to a user's Photos library."
+);

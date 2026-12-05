@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Storage-shape types for bringing photos into a Photos library from
+//! elsewhere: Google Takeout archives its owner sends, and folders on the
+//! server an administrator attaches.
+
+use async_graphql::{Enum, SimpleObject};
+use noflex_core::{LibraryId, PhotoFolderId, PhotoImportId};
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+
+use crate::photos::PhotoLocation;
+
+/// Where an import's photos come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
+pub enum PhotoImportSource {
+    /// Google Takeout archives the library's owner sent.
+    Takeout,
+    /// A folder on the server an administrator attached.
+    Folder,
+}
+
+/// How far an import has got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
+pub enum PhotoImportState {
+    /// Its archives are still arriving.
+    Receiving,
+    /// Waiting its turn.
+    Queued,
+    Running,
+    Done,
+    /// It stopped partway; `error` says why. What landed stays.
+    Failed,
+    Cancelled,
+}
+
+impl PhotoImportState {
+    /// Whether it's over, one way or another.
+    pub fn is_finished(self) -> bool {
+        matches!(self, Self::Done | Self::Failed | Self::Cancelled)
+    }
+}
+
+/// An import into a Photos library, and how it's going.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, SimpleObject)]
+pub struct PhotoImport {
+    pub id: PhotoImportId,
+    pub library_id: LibraryId,
+    pub source: PhotoImportSource,
+    /// The attached folder it reads, for a folder import while the folder is
+    /// still attached.
+    pub folder_id: Option<PhotoFolderId>,
+    pub state: PhotoImportState,
+    /// Photos and videos found; null until they've been counted.
+    pub total: Option<u32>,
+    /// Of those, the ones that landed in the library.
+    pub imported: u32,
+    /// Of those, the ones the library already had.
+    pub skipped: u32,
+    /// Of those, the ones that couldn't be read.
+    pub failed: u32,
+    /// Why it failed, for one that did.
+    pub error: Option<String>,
+    pub created_at: OffsetDateTime,
+    pub finished_at: Option<OffsetDateTime>,
+}
+
+/// A Takeout archive an import reads, sealed on disk as it arrives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhotoImportArchive {
+    pub import_id: PhotoImportId,
+    /// Its place among the import's archives, from 0.
+    pub position: u32,
+    pub file_name: String,
+    pub size_bytes: u64,
+    pub path: String,
+}
+
+/// A folder on the server attached to a user's Photos library, for
+/// importing from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, SimpleObject)]
+pub struct AttachedPhotoFolder {
+    pub id: PhotoFolderId,
+    pub library_id: LibraryId,
+    pub path: String,
+    pub attached_at: OffsetDateTime,
+}
+
+/// What an import knows about a photo that the photo's own bytes may not
+/// say: Takeout keeps it beside the file.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ImportedPhotoDetails {
+    /// Kept only where the photo has no place of its own.
+    pub location: Option<PhotoLocation>,
+    /// Kept only where the photo has no description yet.
+    pub description: Option<String>,
+    /// Marks it a favorite; never unmarks one.
+    pub favorite: bool,
+    /// Albums it was in, by name.
+    pub albums: Vec<String>,
+}

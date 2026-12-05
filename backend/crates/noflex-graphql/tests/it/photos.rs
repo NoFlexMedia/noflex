@@ -331,6 +331,7 @@ async fn land(
         fidelity: None,
         taken_at_hint: None,
         created_at: taken,
+        locked: false,
     };
     store
         .begin_photo_upload(&upload, None)
@@ -402,6 +403,7 @@ async fn land(
         trashed_at: None,
         taken_month: format!("{}-{:02}", taken.year(), u8::from(taken.month())),
         thumbhash: None,
+        locked: false,
     };
     let id = work.id;
     store

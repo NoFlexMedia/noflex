@@ -464,6 +464,7 @@ fn build_asset(
         trashed_at: None,
         taken_month: format!("{:04}-{:02}", local.year(), u8::from(local.month())),
         thumbhash: None,
+        locked: upload.locked,
     };
     NewPhotoAsset {
         work,

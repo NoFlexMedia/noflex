@@ -377,6 +377,7 @@ impl PhotosMutation {
             fidelity: input.fidelity,
             taken_at_hint: input.taken_at,
             created_at: OffsetDateTime::now_utc(),
+            locked: false,
         };
         let started = storage
             .begin_photo_upload(&upload, quota)

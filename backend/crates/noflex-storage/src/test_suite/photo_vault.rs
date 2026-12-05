@@ -1,0 +1,574 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// Conformance for the Locked Folder and imports into Photos libraries.
+
+use noflex_core::{LibraryId, PhotoFolderId, PhotoImportId, WorkId};
+use time::OffsetDateTime;
+
+use super::{asset_from, make_photo_library, make_upload, make_user};
+use crate::{
+    error::StorageError,
+    photo_imports::{
+        AttachedPhotoFolder, ImportedPhotoDetails, PhotoImport, PhotoImportArchive,
+        PhotoImportSource, PhotoImportState,
+    },
+    photo_locked::ResealedFile,
+    photos::{Derivation, NewPhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoLocation},
+    query::ListWorksQuery,
+    store::Storage,
+};
+
+async fn land<S: Storage + ?Sized>(store: &S, library: LibraryId, seed: u8) -> NewPhotoAsset {
+    let upload = make_upload(library, seed, 100);
+    store
+        .begin_photo_upload(&upload, None)
+        .await
+        .expect("begin");
+    let new = asset_from(&upload, 100);
+    store
+        .commit_photo_upload(upload.id, &new)
+        .await
+        .expect("commit");
+    new
+}
+
+/// Seal `work`'s files "again" at `{path}.locked`, as the server would.
+async fn move_in<S: Storage + ?Sized>(store: &S, work: WorkId, locked: bool) -> Vec<ResealedFile> {
+    let files = store.photo_asset_files(work).await.expect("files");
+    let moves: Vec<ResealedFile> = files
+        .paths()
+        .map(|from| ResealedFile {
+            from: from.to_string(),
+            to: if locked {
+                format!("{from}.locked")
+            } else {
+                from.trim_end_matches(".locked").to_string()
+            },
+        })
+        .collect();
+    store
+        .move_photo_asset(work, locked, &moves)
+        .await
+        .expect("move");
+    moves
+}
+
+/// Every read that lists or reaches photos leaves a locked one out. A new
+/// read of photos (albums, sharing, search, people, places, memories) adds
+/// its own check here.
+pub(super) async fn locked_photos_are_hidden_everywhere<S: Storage + ?Sized>(store: &S) {
+    let owner = make_user("locked-owner", false);
+    let admin = make_user("locked-admin", true);
+    for user in [&owner, &admin] {
+        store.upsert_user(user).await.expect("user");
+    }
+    let (library, photos) = make_photo_library(owner.id, "Locked Photos");
+    store
+        .create_photo_library(&library, &photos)
+        .await
+        .expect("create");
+    let kept = land(store, library.id, 40).await;
+    let hidden = land(store, library.id, 41).await;
+    store
+        .record_photo_derivation(
+            hidden.work.id,
+            &Derivation::Made {
+                thumbhash: vec![9],
+                derivatives: vec![PhotoDerivative {
+                    media_file_id: hidden.media_file.id,
+                    kind: PhotoDerivativeKind::Thumb,
+                    path: format!("/photos/{}-thumb", hidden.media_file.id),
+                    width: 640,
+                    height: 480,
+                    size_bytes: 10,
+                }],
+            },
+        )
+        .await
+        .expect("derived");
+
+    let moves = move_in(store, hidden.work.id, true).await;
+    assert_eq!(moves.len(), 2, "the original and its thumbnail");
+    let files = store
+        .photo_asset_files(hidden.work.id)
+        .await
+        .expect("files");
+    assert!(files.paths().all(|path| path.ends_with(".locked")));
+    let queued = store.photo_file_removals(100).await.expect("removals");
+    for file in &moves {
+        assert!(queued.contains(&file.from), "the old copy goes");
+    }
+    store
+        .forget_photo_file_removals(&queued)
+        .await
+        .expect("forget");
+    assert!(matches!(
+        store.move_photo_asset(hidden.work.id, true, &moves).await,
+        Err(StorageError::Conflict(_))
+    ));
+
+    let months = store.photo_months(library.id).await.expect("months");
+    assert_eq!(months.iter().map(|m| m.count).sum::<u32>(), 1);
+    let month = &kept.asset.taken_month;
+    let listed = store
+        .photo_month_assets(library.id, month)
+        .await
+        .expect("month");
+    assert_eq!(
+        listed.iter().map(|a| a.work_id).collect::<Vec<_>>(),
+        vec![kept.work.id]
+    );
+    assert_eq!(
+        store
+            .photo_checksums_present(
+                library.id,
+                &[kept.asset.checksum.clone(), hidden.asset.checksum.clone()]
+            )
+            .await
+            .expect("checksums"),
+        vec![kept.asset.checksum.clone()]
+    );
+    assert!(
+        store
+            .photo_assets_to_derive(500)
+            .await
+            .expect("to derive")
+            .iter()
+            .all(|a| a.work_id != hidden.work.id)
+    );
+    for user in [owner.id, admin.id] {
+        assert!(
+            !store
+                .user_can_access_work(user, hidden.work.id)
+                .await
+                .expect("access")
+        );
+        assert!(
+            store
+                .accessible_work_ids(user, &[hidden.work.id, kept.work.id])
+                .await
+                .expect("accessible")
+                .iter()
+                .all(|w| *w != hidden.work.id)
+        );
+        for library in [Some(library.id), None] {
+            let works = store
+                .list_works(&ListWorksQuery {
+                    access_user_id: Some(user),
+                    library,
+                    limit: 200,
+                    ..Default::default()
+                })
+                .await
+                .expect("list")
+                .items;
+            assert!(works.iter().all(|w| w.id != hidden.work.id));
+        }
+        assert!(
+            store
+                .search_lexical(&hidden.work.title, &[], Some(user), 20)
+                .await
+                .expect("search")
+                .iter()
+                .all(|hit| hit.work != hidden.work.id)
+        );
+    }
+    let in_folder = store.locked_photo_assets(library.id).await.expect("locked");
+    assert_eq!(in_folder.len(), 1);
+    assert_eq!(in_folder[0].work_id, hidden.work.id);
+    assert!(in_folder[0].locked);
+
+    move_in(store, hidden.work.id, false).await;
+    assert!(
+        store
+            .user_can_access_work(owner.id, hidden.work.id)
+            .await
+            .expect("access")
+    );
+    assert!(
+        !store
+            .user_can_access_work(admin.id, hidden.work.id)
+            .await
+            .expect("admin access")
+    );
+    assert!(
+        store
+            .locked_photo_assets(library.id)
+            .await
+            .expect("locked")
+            .is_empty()
+    );
+    store.delete_user(owner.id).await.expect("delete owner");
+    store.delete_user(admin.id).await.expect("delete admin");
+}
+
+pub(super) async fn locked_folder_keys_and_reset<S: Storage + ?Sized>(store: &S) {
+    let owner = make_user("locked-reset-owner", false);
+    store.upsert_user(&owner).await.expect("user");
+    let (library, photos) = make_photo_library(owner.id, "Reset Photos");
+    store
+        .create_photo_library(&library, &photos)
+        .await
+        .expect("create");
+    let now = OffsetDateTime::now_utc();
+    assert_eq!(store.photo_locked_key(library.id).await.expect("key"), None);
+    assert!(matches!(
+        store.replace_photo_locked_key(library.id, b"k", now).await,
+        Err(StorageError::NotFound)
+    ));
+    assert!(matches!(
+        store
+            .create_photo_locked_folder(LibraryId::new(), b"k", now)
+            .await,
+        Err(StorageError::NotFound)
+    ));
+    store
+        .create_photo_locked_folder(library.id, b"first", now)
+        .await
+        .expect("set up");
+    assert!(matches!(
+        store
+            .create_photo_locked_folder(library.id, b"again", now)
+            .await,
+        Err(StorageError::Conflict(_))
+    ));
+    store
+        .replace_photo_locked_key(library.id, b"second", now)
+        .await
+        .expect("change");
+    assert_eq!(
+        store.photo_locked_key(library.id).await.expect("key"),
+        Some(b"second".to_vec())
+    );
+
+    let kept = land(store, library.id, 50).await;
+    let locked = land(store, library.id, 51).await;
+    let moves = move_in(store, locked.work.id, true).await;
+    let mut bound = make_upload(library.id, 52, 100);
+    bound.locked = true;
+    store
+        .begin_photo_upload(&bound, None)
+        .await
+        .expect("locked upload");
+    assert!(
+        store
+            .get_photo_upload(bound.id)
+            .await
+            .expect("upload")
+            .expect("kept")
+            .locked
+    );
+
+    assert_eq!(
+        store
+            .reset_photo_locked_folder(library.id)
+            .await
+            .expect("reset"),
+        1
+    );
+    assert_eq!(store.photo_locked_key(library.id).await.expect("key"), None);
+    assert_eq!(
+        store.get_photo_asset(locked.work.id).await.expect("gone"),
+        None
+    );
+    assert!(
+        store
+            .get_photo_asset(kept.work.id)
+            .await
+            .expect("kept")
+            .is_some()
+    );
+    assert_eq!(
+        store.get_photo_upload(bound.id).await.expect("upload"),
+        None,
+        "an upload bound for the folder can't land under a key that's gone"
+    );
+    let queued = store.photo_file_removals(100).await.expect("removals");
+    for file in &moves {
+        assert!(queued.contains(&file.to));
+    }
+    store
+        .forget_photo_file_removals(&queued)
+        .await
+        .expect("forget");
+    store.delete_user(owner.id).await.expect("delete");
+}
+
+fn import(library: LibraryId, source: PhotoImportSource) -> PhotoImport {
+    PhotoImport {
+        id: PhotoImportId::new(),
+        library_id: library,
+        source,
+        folder_id: None,
+        state: PhotoImportState::Receiving,
+        total: None,
+        imported: 0,
+        skipped: 0,
+        failed: 0,
+        error: None,
+        created_at: OffsetDateTime::now_utc()
+            .replace_nanosecond(0)
+            .expect("whole second"),
+        finished_at: None,
+    }
+}
+
+pub(super) async fn photo_imports_round_trip<S: Storage + ?Sized>(store: &S) {
+    let owner = make_user("import-owner", false);
+    store.upsert_user(&owner).await.expect("user");
+    let (library, photos) = make_photo_library(owner.id, "Imported Photos");
+    store
+        .create_photo_library(&library, &photos)
+        .await
+        .expect("create");
+
+    let folder = AttachedPhotoFolder {
+        id: PhotoFolderId::new(),
+        library_id: library.id,
+        path: "/srv/photos/old".into(),
+        attached_at: OffsetDateTime::now_utc()
+            .replace_nanosecond(0)
+            .expect("whole second"),
+    };
+    store.attach_photo_folder(&folder).await.expect("attach");
+    assert!(matches!(
+        store
+            .attach_photo_folder(&AttachedPhotoFolder {
+                id: PhotoFolderId::new(),
+                ..folder.clone()
+            })
+            .await,
+        Err(StorageError::Conflict(_))
+    ));
+    assert!(matches!(
+        store
+            .attach_photo_folder(&AttachedPhotoFolder {
+                id: PhotoFolderId::new(),
+                library_id: LibraryId::new(),
+                ..folder.clone()
+            })
+            .await,
+        Err(StorageError::NotFound)
+    ));
+    assert_eq!(
+        store
+            .attached_photo_folders(Some(library.id))
+            .await
+            .expect("folders"),
+        vec![folder.clone()]
+    );
+
+    let takeout = import(library.id, PhotoImportSource::Takeout);
+    let archives: Vec<PhotoImportArchive> = (0..2)
+        .map(|position| PhotoImportArchive {
+            import_id: takeout.id,
+            position,
+            file_name: format!("takeout-00{position}.zip"),
+            size_bytes: 1_000,
+            path: format!("/photos/.imports/{}-{position}", takeout.id),
+        })
+        .collect();
+    store
+        .create_photo_import(&takeout, &archives)
+        .await
+        .expect("create import");
+    assert_eq!(
+        store
+            .photo_import_archives(takeout.id)
+            .await
+            .expect("archives"),
+        archives
+    );
+    let mut from_folder = import(library.id, PhotoImportSource::Folder);
+    from_folder.folder_id = Some(folder.id);
+    from_folder.state = PhotoImportState::Queued;
+    from_folder.created_at += time::Duration::seconds(1);
+    store
+        .create_photo_import(&from_folder, &[])
+        .await
+        .expect("folder import");
+    assert_eq!(
+        store.next_queued_photo_import().await.expect("next"),
+        Some(from_folder.clone()),
+        "one still receiving isn't queued"
+    );
+    let mut running = from_folder.clone();
+    running.state = PhotoImportState::Running;
+    running.total = Some(10);
+    running.imported = 3;
+    assert_eq!(
+        store.update_photo_import(&running).await.expect("update"),
+        PhotoImportState::Running
+    );
+    assert_eq!(store.next_queued_photo_import().await.expect("next"), None);
+    assert_eq!(
+        store
+            .requeue_running_photo_imports()
+            .await
+            .expect("requeue"),
+        1
+    );
+    let mut cancelled = running.clone();
+    cancelled.state = PhotoImportState::Cancelled;
+    store.update_photo_import(&cancelled).await.expect("cancel");
+    running.imported = 4;
+    assert_eq!(
+        store.update_photo_import(&running).await.expect("late"),
+        PhotoImportState::Cancelled,
+        "a cancel isn't undone by the worker's last report"
+    );
+    let stored = store
+        .get_photo_import(running.id)
+        .await
+        .expect("get")
+        .expect("there");
+    assert_eq!(
+        (stored.state, stored.imported),
+        (PhotoImportState::Cancelled, 4)
+    );
+    assert_eq!(
+        store
+            .photo_imports(library.id, 10)
+            .await
+            .expect("list")
+            .iter()
+            .map(|i| i.id)
+            .collect::<Vec<_>>(),
+        vec![from_folder.id, takeout.id],
+        "newest first"
+    );
+
+    let landed = land(store, library.id, 60).await;
+    let elsewhere = PhotoLocation {
+        latitude: 1.5,
+        longitude: 2.5,
+        altitude: None,
+    };
+    let details = ImportedPhotoDetails {
+        location: Some(elsewhere),
+        description: Some("Lighthouse at dusk".into()),
+        favorite: true,
+        albums: vec!["Trip".into(), "Best of".into()],
+    };
+    store
+        .record_imported_photo_details(landed.work.id, &details)
+        .await
+        .expect("details");
+    store
+        .record_imported_photo_details(
+            landed.work.id,
+            &ImportedPhotoDetails {
+                description: Some("later".into()),
+                albums: vec!["Trip".into()],
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("again");
+    let asset = store
+        .get_photo_asset(landed.work.id)
+        .await
+        .expect("asset")
+        .expect("there");
+    assert!(asset.favorite);
+    assert_eq!(
+        asset.location, landed.asset.location,
+        "the photo's own place wins"
+    );
+    assert_eq!(
+        store
+            .get_work(landed.work.id)
+            .await
+            .expect("work")
+            .expect("there")
+            .overview
+            .as_deref(),
+        Some("Lighthouse at dusk")
+    );
+    assert_eq!(
+        store
+            .imported_photo_albums(landed.work.id)
+            .await
+            .expect("albums"),
+        vec!["Best of".to_string(), "Trip".to_string()]
+    );
+    let upload = make_upload(library.id, 61, 100);
+    store
+        .begin_photo_upload(&upload, None)
+        .await
+        .expect("begin");
+    let mut placeless = asset_from(&upload, 100);
+    placeless.asset.location = None;
+    store
+        .commit_photo_upload(upload.id, &placeless)
+        .await
+        .expect("commit");
+    store
+        .record_imported_photo_details(
+            placeless.work.id,
+            &ImportedPhotoDetails {
+                location: Some(elsewhere),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("place");
+    assert_eq!(
+        store
+            .get_photo_asset(placeless.work.id)
+            .await
+            .expect("asset")
+            .expect("there")
+            .location,
+        Some(elsewhere),
+        "a photo without a place takes Takeout's"
+    );
+
+    assert_eq!(
+        store
+            .photo_download_file(landed.work.id)
+            .await
+            .expect("download")
+            .map(|m| m.id),
+        Some(landed.media_file.id)
+    );
+    assert_eq!(
+        store.detach_photo_folder(folder.id).await.expect("detach"),
+        Some(folder.clone())
+    );
+    assert_eq!(
+        store
+            .get_photo_import(from_folder.id)
+            .await
+            .expect("import")
+            .expect("stays")
+            .folder_id,
+        None,
+        "an import outlives the folder it read"
+    );
+
+    let purge = store
+        .delete_account(owner.id, OffsetDateTime::now_utc())
+        .await
+        .expect("delete")
+        .expect("purge");
+    for archive in &archives {
+        assert!(purge.files.contains(&archive.path), "archives go too");
+    }
+    assert!(purge.files.contains(&landed.media_file.path));
+    assert_eq!(
+        store.get_photo_import(takeout.id).await.expect("gone"),
+        None
+    );
+    assert!(
+        store
+            .attached_photo_folders(None)
+            .await
+            .expect("folders")
+            .is_empty()
+    );
+    store
+        .finish_account_purge(owner.id)
+        .await
+        .expect("finish purge");
+}

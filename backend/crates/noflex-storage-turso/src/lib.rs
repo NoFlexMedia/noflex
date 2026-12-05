@@ -9,9 +9,9 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use async_trait::async_trait;
 use noflex_core::{
     ApiKeyId, ChannelId, CollectionId, DeviceCodeId, EditionId, EmbeddingTarget, EpgProgramId,
-    ExportJobId, ExternalIdKind, ImageKind, LibraryId, LiveTvSourceId, MediaFileId, PlayTarget,
-    PlaylistId, RecordingId, RecordingScheduleId, Segment, SegmentSource, SessionId, TagId,
-    TagTarget, UserId, WatchRoomId, WorkId, WorkKind,
+    ExportJobId, ExternalIdKind, ImageKind, LibraryId, LiveTvSourceId, MediaFileId, PhotoFolderId,
+    PhotoImportId, PlayTarget, PlaylistId, RecordingId, RecordingScheduleId, Segment,
+    SegmentSource, SessionId, TagId, TagTarget, UserId, WatchRoomId, WorkId, WorkKind,
 };
 use noflex_storage::{
     domain::{
@@ -26,6 +26,11 @@ use noflex_storage::{
         VideoScan, WatchRoom, WatchRoomMember, WatchRoomState, Work,
     },
     error::{StorageError, StorageResult},
+    photo_imports::{
+        AttachedPhotoFolder, ImportedPhotoDetails, PhotoImport, PhotoImportArchive,
+        PhotoImportState,
+    },
+    photo_locked::{PhotoAssetFiles, ResealedFile},
     photos::{
         Derivation, NewPhotoAsset, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoLibrary,
         PhotoMonth, PhotoPolicy, PhotoUpload, PhotoUsage, UploadStart,
@@ -894,6 +899,162 @@ impl Storage for TursoStore {
     ) -> StorageResult<Vec<String>> {
         let (_schema, conn) = self.reader().await?;
         repo::photos::checksums_present(&conn, library, checksums).await
+    }
+
+    async fn photo_locked_key(&self, library: LibraryId) -> StorageResult<Option<Vec<u8>>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_locked::locked_key(&conn, library).await
+    }
+    async fn create_photo_locked_folder(
+        &self,
+        library: LibraryId,
+        wrapped: &[u8],
+        at: OffsetDateTime,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_locked::create_folder(conn, library, wrapped, at)
+        })
+    }
+    async fn replace_photo_locked_key(
+        &self,
+        library: LibraryId,
+        wrapped: &[u8],
+        at: OffsetDateTime,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::photo_locked::replace_key(conn, library, wrapped, at)
+        })
+    }
+    async fn reset_photo_locked_folder(&self, library: LibraryId) -> StorageResult<u32> {
+        transact!(self, Lane::Serial, |conn| repo::photo_locked::reset_folder(
+            conn, library
+        ))
+    }
+    async fn locked_photo_assets(&self, library: LibraryId) -> StorageResult<Vec<PhotoAsset>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_locked::locked_assets(&conn, library).await
+    }
+    async fn locked_photo_assets_to_derive(
+        &self,
+        library: LibraryId,
+        limit: u32,
+    ) -> StorageResult<Vec<PhotoAsset>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_locked::locked_assets_to_derive(&conn, library, limit).await
+    }
+    async fn photo_asset_files(&self, work: WorkId) -> StorageResult<PhotoAssetFiles> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_locked::asset_files(&conn, work).await
+    }
+    async fn move_photo_asset(
+        &self,
+        work: WorkId,
+        locked: bool,
+        files: &[ResealedFile],
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Serial, |conn| repo::photo_locked::move_asset(
+            conn, work, locked, files
+        ))
+    }
+    async fn queue_photo_file_removals(&self, paths: &[String]) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::photo_locked::queue_file_removals(conn, paths)
+        })
+    }
+    async fn photo_file_removals(&self, limit: u32) -> StorageResult<Vec<String>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_locked::file_removals(&conn, limit).await
+    }
+    async fn forget_photo_file_removals(&self, paths: &[String]) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::photo_locked::forget_file_removals(conn, paths)
+        })
+    }
+    async fn photo_download_file(&self, work: WorkId) -> StorageResult<Option<MediaFile>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_locked::download_file(&conn, work).await
+    }
+    async fn create_photo_import(
+        &self,
+        import: &PhotoImport,
+        archives: &[PhotoImportArchive],
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::photo_imports::create_import(conn, import, archives)
+        })
+    }
+    async fn get_photo_import(&self, import: PhotoImportId) -> StorageResult<Option<PhotoImport>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_imports::get_import(&conn, import).await
+    }
+    async fn photo_imports(
+        &self,
+        library: LibraryId,
+        limit: u32,
+    ) -> StorageResult<Vec<PhotoImport>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_imports::imports(&conn, library, limit).await
+    }
+    async fn update_photo_import(&self, import: &PhotoImport) -> StorageResult<PhotoImportState> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::photo_imports::update_import(conn, import)
+        })
+    }
+    async fn next_queued_photo_import(&self) -> StorageResult<Option<PhotoImport>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_imports::next_queued(&conn).await
+    }
+    async fn requeue_running_photo_imports(&self) -> StorageResult<u32> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::photo_imports::requeue_running(conn)
+        })
+    }
+    async fn photo_import_archives(
+        &self,
+        import: PhotoImportId,
+    ) -> StorageResult<Vec<PhotoImportArchive>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_imports::archives(&conn, import).await
+    }
+    async fn record_imported_photo_details(
+        &self,
+        work: WorkId,
+        details: &ImportedPhotoDetails,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::photo_imports::record_details(conn, work, details)
+        })
+    }
+    async fn imported_photo_albums(&self, work: WorkId) -> StorageResult<Vec<String>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_imports::albums(&conn, work).await
+    }
+    async fn attach_photo_folder(&self, folder: &AttachedPhotoFolder) -> StorageResult<()> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_imports::attach_folder(conn, folder)
+        })
+    }
+    async fn detach_photo_folder(
+        &self,
+        folder: PhotoFolderId,
+    ) -> StorageResult<Option<AttachedPhotoFolder>> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_imports::detach_folder(conn, folder)
+        })
+    }
+    async fn get_attached_photo_folder(
+        &self,
+        folder: PhotoFolderId,
+    ) -> StorageResult<Option<AttachedPhotoFolder>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_imports::get_folder(&conn, folder).await
+    }
+    async fn attached_photo_folders(
+        &self,
+        library: Option<LibraryId>,
+    ) -> StorageResult<Vec<AttachedPhotoFolder>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_imports::folders(&conn, library).await
     }
 
     async fn get_user_restrictions(&self, user: UserId) -> StorageResult<Option<UserRestrictions>> {

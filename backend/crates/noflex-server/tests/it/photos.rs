@@ -164,6 +164,7 @@ async fn begin(f: &Fixture, bytes: &[u8], checksum: Option<String>) -> PhotoUplo
         fidelity: None,
         taken_at_hint: Some(time::macros::datetime!(2026-08-01 12:00 UTC)),
         created_at: OffsetDateTime::now_utc(),
+        locked: false,
     };
     match f
         .store
@@ -502,6 +503,7 @@ async fn landed_photos_get_a_thumbnail_a_preview_and_a_hash() {
         fidelity: None,
         taken_at_hint: None,
         created_at: OffsetDateTime::now_utc(),
+        locked: false,
     };
     f.store
         .begin_photo_upload(&upload, None)
@@ -551,6 +553,7 @@ async fn pictures_only_ffmpeg_reads_are_decoded_from_memory() {
         fidelity: None,
         taken_at_hint: None,
         created_at: OffsetDateTime::now_utc(),
+        locked: false,
     };
     f.store
         .begin_photo_upload(&upload, None)

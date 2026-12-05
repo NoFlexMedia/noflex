@@ -6,9 +6,9 @@ use async_trait::async_trait;
 use noflex_core::{
     ApiKeyId, ChannelId, CollectionId, DeviceCodeId, DeviceId, DownloadedSubtitleId, EditionId,
     EmbeddingTarget, EpgProgramId, ExportJobId, ExternalIdKind, ImageKind, InviteId, LibraryId,
-    LinkedServerId, LiveTvSourceId, MediaFileId, OptimizedVersionId, PlaySessionId, PlayTarget,
-    PlaylistId, RecordingId, RecordingScheduleId, Segment, SegmentSource, SessionId, TagId,
-    TagTarget, UserId, WatchRoomId, WorkId, WorkKind,
+    LinkedServerId, LiveTvSourceId, MediaFileId, OptimizedVersionId, PhotoFolderId, PhotoImportId,
+    PlaySessionId, PlayTarget, PlaylistId, RecordingId, RecordingScheduleId, Segment,
+    SegmentSource, SessionId, TagId, TagTarget, UserId, WatchRoomId, WorkId, WorkKind,
 };
 use time::OffsetDateTime;
 use tokio::io::AsyncWrite;
@@ -30,6 +30,11 @@ use crate::{
         WatchRoomMember, WatchRoomState, WatchedWork, Work, WorkFeatures,
     },
     error::StorageResult,
+    photo_imports::{
+        AttachedPhotoFolder, ImportedPhotoDetails, PhotoImport, PhotoImportArchive,
+        PhotoImportState,
+    },
+    photo_locked::{PhotoAssetFiles, ResealedFile},
     photos::{
         Derivation, NewPhotoAsset, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoLibrary,
         PhotoMonth, PhotoPolicy, PhotoUpload, PhotoUsage, UploadStart,
@@ -538,6 +543,118 @@ pub trait Storage: Send + Sync + 'static {
         library: LibraryId,
         checksums: &[String],
     ) -> StorageResult<Vec<String>>;
+
+    // ---- Photos: locked folder and imports -------------------------------
+    /// `library`'s Locked Folder key as its owner's passphrase wraps it,
+    /// if they've set one up.
+    async fn photo_locked_key(&self, library: LibraryId) -> StorageResult<Option<Vec<u8>>>;
+    /// Set up `library`'s Locked Folder with `wrapped` as its key. One that's
+    /// set up already is [`StorageError::Conflict`](crate::StorageError::Conflict),
+    /// an unknown library [`StorageError::NotFound`](crate::StorageError::NotFound).
+    async fn create_photo_locked_folder(
+        &self,
+        library: LibraryId,
+        wrapped: &[u8],
+        at: OffsetDateTime,
+    ) -> StorageResult<()>;
+    /// Replace the wrapped key of `library`'s Locked Folder, for a new
+    /// passphrase over the same key. Without one it's
+    /// [`StorageError::NotFound`](crate::StorageError::NotFound).
+    async fn replace_photo_locked_key(
+        &self,
+        library: LibraryId,
+        wrapped: &[u8],
+        at: OffsetDateTime,
+    ) -> StorageResult<()>;
+    /// Delete `library`'s Locked Folder and every asset in it, queueing their
+    /// files for [`photo_file_removals`](Self::photo_file_removals). Returns
+    /// how many assets went.
+    async fn reset_photo_locked_folder(&self, library: LibraryId) -> StorageResult<u32>;
+    /// The assets in `library`'s Locked Folder, newest first.
+    async fn locked_photo_assets(&self, library: LibraryId) -> StorageResult<Vec<PhotoAsset>>;
+    /// Up to `limit` locked stills in `library` whose pictures aren't made,
+    /// newest first. [`photo_assets_to_derive`](Self::photo_assets_to_derive)
+    /// leaves them out, as only an unlocked folder's key can make them.
+    async fn locked_photo_assets_to_derive(
+        &self,
+        library: LibraryId,
+        limit: u32,
+    ) -> StorageResult<Vec<PhotoAsset>>;
+    /// Every sealed file `work` keeps.
+    async fn photo_asset_files(&self, work: WorkId) -> StorageResult<PhotoAssetFiles>;
+    /// Move `work` into its library's Locked Folder or out of it, with its
+    /// files sealed again at new paths: `files` maps each of its paths to the
+    /// new one, and every old path is queued for removal. A `work` already
+    /// where it's going is [`StorageError::Conflict`](crate::StorageError::Conflict),
+    /// as are `files` that aren't exactly its own.
+    async fn move_photo_asset(
+        &self,
+        work: WorkId,
+        locked: bool,
+        files: &[ResealedFile],
+    ) -> StorageResult<()>;
+    /// Queue `paths` for removal from disk, for files never recorded anywhere
+    /// else.
+    async fn queue_photo_file_removals(&self, paths: &[String]) -> StorageResult<()>;
+    /// Up to `limit` sealed files waiting to be removed, oldest first.
+    async fn photo_file_removals(&self, limit: u32) -> StorageResult<Vec<String>>;
+    /// Forget files that have been removed.
+    async fn forget_photo_file_removals(&self, paths: &[String]) -> StorageResult<()>;
+    /// The file to download `work` as: its original while it's kept, else
+    /// the first file of any other edition.
+    async fn photo_download_file(&self, work: WorkId) -> StorageResult<Option<MediaFile>>;
+    /// Create `import` with the Takeout `archives` it reads.
+    async fn create_photo_import(
+        &self,
+        import: &PhotoImport,
+        archives: &[PhotoImportArchive],
+    ) -> StorageResult<()>;
+    async fn get_photo_import(&self, import: PhotoImportId) -> StorageResult<Option<PhotoImport>>;
+    /// Up to `limit` of `library`'s imports, newest first.
+    async fn photo_imports(
+        &self,
+        library: LibraryId,
+        limit: u32,
+    ) -> StorageResult<Vec<PhotoImport>>;
+    /// Record how `import` is going: its state, counts, error and finish.
+    /// A cancelled import stays cancelled, and the state returned is the one
+    /// stored. An unknown import is
+    /// [`StorageError::NotFound`](crate::StorageError::NotFound).
+    async fn update_photo_import(&self, import: &PhotoImport) -> StorageResult<PhotoImportState>;
+    /// The oldest queued import, if any.
+    async fn next_queued_photo_import(&self) -> StorageResult<Option<PhotoImport>>;
+    /// Queue again every import a stop cut short while running.
+    async fn requeue_running_photo_imports(&self) -> StorageResult<u32>;
+    async fn photo_import_archives(
+        &self,
+        import: PhotoImportId,
+    ) -> StorageResult<Vec<PhotoImportArchive>>;
+    /// Record what an import knows of `work` beyond its bytes; see
+    /// [`ImportedPhotoDetails`].
+    async fn record_imported_photo_details(
+        &self,
+        work: WorkId,
+        details: &ImportedPhotoDetails,
+    ) -> StorageResult<()>;
+    /// The album names an import recorded for `work`, sorted.
+    async fn imported_photo_albums(&self, work: WorkId) -> StorageResult<Vec<String>>;
+    /// Attach `folder`. The same path twice to one library is
+    /// [`StorageError::Conflict`](crate::StorageError::Conflict).
+    async fn attach_photo_folder(&self, folder: &AttachedPhotoFolder) -> StorageResult<()>;
+    /// Detach a folder, returning it; what it imported stays.
+    async fn detach_photo_folder(
+        &self,
+        folder: PhotoFolderId,
+    ) -> StorageResult<Option<AttachedPhotoFolder>>;
+    async fn get_attached_photo_folder(
+        &self,
+        folder: PhotoFolderId,
+    ) -> StorageResult<Option<AttachedPhotoFolder>>;
+    /// The folders attached to `library`, or to every library, by path.
+    async fn attached_photo_folders(
+        &self,
+        library: Option<LibraryId>,
+    ) -> StorageResult<Vec<AttachedPhotoFolder>>;
 
     // ---- Restrictions / target access ----------------------------------
     async fn get_user_restrictions(&self, user: UserId) -> StorageResult<Option<UserRestrictions>>;

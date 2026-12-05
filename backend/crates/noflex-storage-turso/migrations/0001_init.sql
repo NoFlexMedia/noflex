@@ -675,6 +675,9 @@ CREATE TABLE IF NOT EXISTS photo_assets (
     favorite            INTEGER NOT NULL DEFAULT 0,
     archived            INTEGER NOT NULL DEFAULT 0,
     trashed_at          TEXT,
+    -- In its library's Locked Folder: its files are sealed under the folder's
+    -- key, and only the Locked Folder shows it, while unlocked.
+    locked              INTEGER NOT NULL DEFAULT 0,
     -- `YYYY-MM` where it was taken, which the timeline groups by.
     taken_month         TEXT NOT NULL,
     -- A ~25-byte sketch of the picture, shown while its thumbnail loads.
@@ -717,6 +720,8 @@ CREATE TABLE IF NOT EXISTS photo_uploads (
     fidelity        TEXT,
     taken_at_hint   TEXT,
     created_at      TEXT NOT NULL,
+    -- Bound for the Locked Folder: sealed under its key as it arrives.
+    locked          INTEGER NOT NULL DEFAULT 0,
     UNIQUE (library_id, checksum)
 );
 
@@ -1183,4 +1188,79 @@ CREATE TABLE IF NOT EXISTS server_reset (
     -- Folders the configuration doesn't name that hold optimized versions.
     folders_json TEXT NOT NULL,
     requested_at TEXT NOT NULL
+);
+
+-- Photos: locked folder and imports
+
+-- A Photos library's Locked Folder: a second data key, wrapped under its
+-- owner's passphrase (Argon2id, peppered with the server's photos.key). The
+-- server holds it open only in memory, for a session its owner unlocked, so
+-- neither the database nor the disk can show what `photo_assets.locked`
+-- items hold.
+CREATE TABLE IF NOT EXISTS photo_locked_folders (
+    library_id  BLOB PRIMARY KEY REFERENCES libraries(id) ON DELETE CASCADE,
+    wrapped_key BLOB NOT NULL,
+    created_at  TEXT NOT NULL,
+    changed_at  TEXT NOT NULL
+);
+
+-- Sealed files nothing refers to any more, waiting to be removed from disk:
+-- a moved asset's files under the key it left, a reset Locked Folder's. The
+-- row is written with the change that orphans the file, so a crash between
+-- the database and the disk leaves nothing behind.
+CREATE TABLE IF NOT EXISTS photo_file_removals (
+    path      TEXT PRIMARY KEY,
+    queued_at TEXT NOT NULL
+);
+
+-- A folder on the server an administrator attached to a user's Photos
+-- library. It's read, never written: importing copies what it holds into the
+-- library, sealed, and a later import takes only what's new.
+CREATE TABLE IF NOT EXISTS photo_attached_folders (
+    id          BLOB PRIMARY KEY,
+    library_id  BLOB NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    path        TEXT NOT NULL,
+    attached_at TEXT NOT NULL,
+    UNIQUE (library_id, path)
+);
+
+-- An import into a Photos library, from Google Takeout archives the owner
+-- sent, or from an attached folder. `state` is receiving (archives still
+-- arriving), queued, running, done, failed or cancelled; the counts are of
+-- photos and videos found, landed, already in the library, and unreadable.
+CREATE TABLE IF NOT EXISTS photo_imports (
+    id          BLOB PRIMARY KEY,
+    library_id  BLOB NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    source      TEXT NOT NULL,
+    folder_id   BLOB REFERENCES photo_attached_folders(id) ON DELETE SET NULL,
+    state       TEXT NOT NULL,
+    total       INTEGER,
+    imported    INTEGER NOT NULL DEFAULT 0,
+    skipped     INTEGER NOT NULL DEFAULT 0,
+    failed      INTEGER NOT NULL DEFAULT 0,
+    error       TEXT,
+    created_at  TEXT NOT NULL,
+    finished_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS photo_imports_library
+    ON photo_imports(library_id, created_at);
+
+-- A Takeout archive of an import, sealed at `path` as it arrives, and
+-- removed once the import is over.
+CREATE TABLE IF NOT EXISTS photo_import_archives (
+    import_id  BLOB NOT NULL REFERENCES photo_imports(id) ON DELETE CASCADE,
+    position   INTEGER NOT NULL,
+    file_name  TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    path       TEXT NOT NULL,
+    PRIMARY KEY (import_id, position)
+);
+
+-- The albums Takeout says an imported photo was in, by name, kept until
+-- albums are made from them.
+CREATE TABLE IF NOT EXISTS photo_import_albums (
+    work_id BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+    album   TEXT NOT NULL,
+    PRIMARY KEY (work_id, album)
 );

@@ -14,6 +14,8 @@ pub mod connection;
 pub mod domain;
 pub mod error;
 pub mod indexing;
+pub mod photo_imports;
+pub mod photo_locked;
 pub mod photos;
 pub mod query;
 pub mod search;
@@ -32,6 +34,11 @@ pub use domain::{
 };
 pub use error::{StorageError, StorageResult};
 pub use indexing::{IndexingProgress, IndexingStage};
+pub use photo_imports::{
+    AttachedPhotoFolder, ImportedPhotoDetails, PhotoImport, PhotoImportArchive, PhotoImportSource,
+    PhotoImportState,
+};
+pub use photo_locked::{PhotoAssetFiles, ResealedFile};
 pub use photos::{
     Derivation, NewPhotoAsset, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoFidelity,
     PhotoLibrary, PhotoLocation, PhotoMedia, PhotoMonth, PhotoPolicy, PhotoUpload, PhotoUsage,

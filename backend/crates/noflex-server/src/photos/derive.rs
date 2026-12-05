@@ -545,7 +545,20 @@ async fn decode_with_ffmpeg(
     ffmpeg: &std::path::Path,
     bytes: &[u8],
 ) -> Result<DynamicImage, DeriveError> {
-    let unreadable = |why: &str| DeriveError::Unreadable(why.to_string());
+    match decode_once(ffmpeg, bytes, false).await {
+        Err((_, true)) => decode_once(ffmpeg, bytes, true).await.map_err(|(e, _)| e),
+        decoded => decoded.map_err(|(e, _)| e),
+    }
+}
+
+/// [`decode_with_ffmpeg`], from a tile grid if `grid`; a failure says
+/// whether the picture turned out to be one.
+async fn decode_once(
+    ffmpeg: &std::path::Path,
+    bytes: &[u8],
+    grid: bool,
+) -> Result<DynamicImage, (DeriveError, bool)> {
+    let unreadable = |why: &str| (DeriveError::Unreadable(why.to_string()), false);
     // Shrinks to a preview's size, never grows.
     let filter = format!(
         "scale=w='min(iw,{PREVIEW_EDGE})':h='min(ih,{PREVIEW_EDGE})':force_original_aspect_ratio=decrease:flags=lanczos+accurate_rnd+full_chroma_int,format=rgb24"
@@ -579,7 +592,8 @@ async fn decode_with_ffmpeg(
         .args(["-protocol_whitelist", "pipe", "-i", "pipe:0"])
         .stdin(Stdio::piped());
     command
-        .args(["-frames:v", "1", "-vf", &filter])
+        .args(["-frames:v", "1"])
+        .args(encode::filter_args(&filter, grid))
         .args(crate::subprocess::FRAME_TO_STDOUT)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -603,8 +617,12 @@ async fn decode_with_ffmpeg(
     #[cfg(target_os = "linux")]
     drop(memory);
     if !output.status.success() || output.stdout.is_empty() {
-        tracing::debug!(stderr = %String::from_utf8_lossy(&output.stderr), "photos: ffmpeg couldn't read a picture");
-        return Err(unreadable("not a picture ffmpeg reads"));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        tracing::debug!(%stderr, "photos: ffmpeg couldn't read a picture");
+        return Err((
+            DeriveError::Unreadable("not a picture ffmpeg reads".into()),
+            encode::wants_grid(&stderr),
+        ));
     }
     image::load_from_memory_with_format(&output.stdout, image::ImageFormat::Pnm)
         .map_err(|_| unreadable("ffmpeg's frame didn't read"))

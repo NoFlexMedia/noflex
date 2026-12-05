@@ -54,6 +54,27 @@ const TO_AVIF_YUV: &str = "format=rgb48le,scale=out_color_matrix=bt709:out_range
      flags=accurate_rnd+full_chroma_int,format=yuv420p10le,\
      setparams=color_primaries=bt709:color_trc=iec61966-2-1:colorspace=bt709:range=pc";
 
+/// Options running `filter` on the picture: on its one video stream, or on
+/// a HEIF tile grid (an iPhone's HEIC), which ffmpeg joins in a filtergraph
+/// of its own that only a complex filtergraph can follow.
+pub(crate) fn filter_args(filter: &str, grid: bool) -> Vec<String> {
+    if grid {
+        vec![
+            "-filter_complex".into(),
+            format!("[0:g:0]{filter}[picture]"),
+            "-map".into(),
+            "[picture]".into(),
+        ]
+    } else {
+        vec!["-vf".into(), filter.into()]
+    }
+}
+
+/// Whether ffmpeg refused a simple filter because the picture is a tile grid.
+pub(crate) fn wants_grid(stderr: &str) -> bool {
+    stderr.contains("fed from a complex filtergraph")
+}
+
 fn av1_still_args(crf: u8, preset: u8) -> Vec<String> {
     [
         "-c:v",
@@ -152,14 +173,22 @@ pub async fn still_avif(ffmpeg: &Path, bytes: &[u8]) -> Result<Vec<u8>, EncodeEr
              h='trunc(ih*min(1\\,sqrt({STILL_MAX_PIXELS}/(iw*ih)))/2)*2':\
              flags=lanczos+accurate_rnd+full_chroma_int"
         );
-        let mut args: Vec<String> = ["-protocol_whitelist", "file", "-i", &input_path]
-            .iter()
-            .map(|s| (*s).to_string())
-            .collect();
-        args.extend(["-vf".into(), format!("{cap},{TO_AVIF_YUV}")]);
-        args.extend(av1_still_args(STILL_CRF, STILL_PRESET));
-        args.extend(["-y".into(), output_path]);
-        run(ffmpeg, &args, None, STILL_TIMEOUT).await?;
+        for grid in [false, true] {
+            let mut args: Vec<String> = ["-protocol_whitelist", "file", "-i", &input_path]
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect();
+            args.extend(filter_args(&format!("{cap},{TO_AVIF_YUV}"), grid));
+            args.extend(av1_still_args(STILL_CRF, STILL_PRESET));
+            args.extend(["-y".into(), output_path.clone()]);
+            match run(ffmpeg, &args, None, STILL_TIMEOUT).await {
+                Err(EncodeError::Failed(why)) if !grid && wants_grid(&why) => continue,
+                result => {
+                    result?;
+                    break;
+                }
+            }
+        }
         drop(input);
         read_back(&output)
     }

@@ -12734,11 +12734,31 @@ async fn photo_libraries_are_private_to_their_owner<S: Storage + ?Sized>(store: 
             .expect("list")
             .items;
         assert_eq!(listed.iter().any(|w| w.id == photo.id), sees_photo);
+        // The media server's own views leave Photos to Photos, even for
+        // its owner.
         let found = store
             .search_lexical("Private Beach", &[], Some(user), 10)
             .await
             .expect("search");
-        assert_eq!(found.iter().any(|hit| hit.work == photo.id), sees_photo);
+        assert!(found.iter().all(|hit| hit.work != photo.id));
+        let everywhere = store
+            .list_works(&crate::query::ListWorksQuery {
+                access_user_id: Some(user),
+                limit: 200,
+                ..Default::default()
+            })
+            .await
+            .expect("list everywhere")
+            .items;
+        assert!(everywhere.iter().all(|w| w.id != photo.id));
+        assert!(
+            store
+                .category_work_ids(crate::domain::ContentCategory::Photos, Some(user))
+                .await
+                .expect("category")
+                .iter()
+                .all(|id| *id != photo.id)
+        );
         assert_eq!(
             store
                 .visible_library_ids(user)

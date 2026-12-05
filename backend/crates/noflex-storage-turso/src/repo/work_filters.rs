@@ -504,9 +504,12 @@ fn scope(q: &WorkFacetsQuery) -> (String, Vec<Value>) {
     if let Some(user) = q.access_user_id {
         push_access_filter(&mut clauses, &mut params, user);
     }
-    if let Some(library) = q.library {
-        clauses.push(format!("library_id = ?{}", params.len() + 1));
-        params.push(Value::Blob(uuid_to_blob(library.into_uuid())));
+    match q.library {
+        Some(library) => {
+            clauses.push(format!("library_id = ?{}", params.len() + 1));
+            params.push(Value::Blob(uuid_to_blob(library.into_uuid())));
+        }
+        None => clauses.push(crate::repo::restrictions::outside_photo_libraries("works")),
     }
     match q.category {
         Some(category) => push_category_filter(&mut clauses, &mut params, category),

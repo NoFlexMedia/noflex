@@ -132,6 +132,15 @@ pub(crate) async fn work_for_media(
     crate::repo::works::get(conn, WorkId::from_uuid(blob_to_uuid(col_blob(&value)?)?)).await
 }
 
+/// Keeps a listing that spans libraries to the media server's own: a
+/// Photos library's works show only in Photos, never among films, shows or
+/// a server's photo folders. `work_alias` must name a `works` row.
+pub(crate) fn outside_photo_libraries(work_alias: &str) -> String {
+    format!(
+        "NOT EXISTS (SELECT 1 FROM photo_libraries pl WHERE pl.library_id = {work_alias}.library_id)"
+    )
+}
+
 /// The single SQL definition of work visibility for user `?{user_param}`.
 /// A work in a Photos library is its owner's alone, whoever else asks.
 /// Otherwise administrators see everything, and everyone else needs a

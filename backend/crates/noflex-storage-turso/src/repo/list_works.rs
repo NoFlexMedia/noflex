@@ -16,7 +16,7 @@ use crate::{
         text_to_dt, text_to_work_kind, uuid_to_blob,
     },
     error::map_turso,
-    repo::{work_filters, works::row_to_work},
+    repo::{restrictions::outside_photo_libraries, work_filters, works::row_to_work},
 };
 
 const SELECT_BASE: &str = "SELECT id, kind, parent_id, library_id, title, sort_title, \
@@ -58,9 +58,12 @@ pub(crate) async fn list(conn: &Connection, q: &ListWorksQuery) -> StorageResult
     if let Some(user) = q.access_user_id {
         push_access_filter(&mut where_clauses, &mut params, user);
     }
-    if let Some(lib) = q.library {
-        where_clauses.push(format!("library_id = ?{}", params.len() + 1));
-        params.push(Value::Blob(uuid_to_blob(lib.into_uuid())));
+    match q.library {
+        Some(lib) => {
+            where_clauses.push(format!("library_id = ?{}", params.len() + 1));
+            params.push(Value::Blob(uuid_to_blob(lib.into_uuid())));
+        }
+        None => where_clauses.push(outside_photo_libraries("works")),
     }
     if let Some(category) = q.category {
         push_category_filter(&mut where_clauses, &mut params, category);
@@ -220,6 +223,7 @@ pub(crate) fn push_category_filter(
     category: ContentCategory,
 ) {
     clauses.push("parent_id IS NULL".to_string());
+    clauses.push(outside_photo_libraries("works"));
     push_kind_filter(clauses, params, category.kinds());
     match category {
         ContentCategory::Anime => clauses.push(IS_ANIME.to_string()),
@@ -286,7 +290,10 @@ pub(crate) async fn work_features(
     tag_namespaces: &[&str],
     access_user_id: Option<UserId>,
 ) -> StorageResult<Vec<WorkFeatures>> {
-    let mut clauses = vec!["parent_id IS NULL".to_string()];
+    let mut clauses = vec![
+        "parent_id IS NULL".to_string(),
+        outside_photo_libraries("works"),
+    ];
     let mut params = Vec::new();
     if let Some(user) = access_user_id {
         push_access_filter(&mut clauses, &mut params, user);

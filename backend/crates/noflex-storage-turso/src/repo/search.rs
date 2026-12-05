@@ -676,6 +676,8 @@ fn push_access_filter(
     sql.push_str(&crate::repo::restrictions::accessible_work_predicate(
         works, p,
     ));
+    sql.push_str(" AND ");
+    sql.push_str(&crate::repo::restrictions::outside_photo_libraries(works));
     params.push(Value::Blob(uuid_to_blob(user.into_uuid())));
 }
 

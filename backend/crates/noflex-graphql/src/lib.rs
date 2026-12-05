@@ -301,7 +301,14 @@ impl CoreQuery {
             .visible_library_ids(user.user_id)
             .await
             .map_err(|e| async_graphql::Error::new(e.to_string()))?;
-        libs.retain(|library| visible.contains(&library.id));
+        // The caller's own Photos library is Photos' (`photoLibrary`), not
+        // one of the media server's.
+        let photos = storage
+            .photo_library_of(user.user_id)
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+            .map(|photos| photos.library_id);
+        libs.retain(|library| visible.contains(&library.id) && Some(library.id) != photos);
         Ok(libs)
     }
 

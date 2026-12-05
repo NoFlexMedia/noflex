@@ -16,5 +16,6 @@ The Turso implementation of `Storage`, with its migrations in `migrations/`. The
 
 - **`works.community_rating` is the store's to derive** from `work_ratings` in `rating_sources` order (`repo/ratings.rs`). `upsert_work` writes the caller's value only while `WorkField::CommunityRating` is locked. Never compute it in a service.
 - **A Photos library is its owner's alone.** `photo_libraries` is the `libraries` subtype that makes it so: `accessible_work_predicate` and `visible_library_ids` let an administrator's pass stop there, and a grant to it does nothing. Deleting a user deletes their library first; the owner FK restricts so nothing can leave it behind as a server library.
+- **Photos stay in Photos.** A listing that spans libraries (`list_works` without a library, categories, recommendations' features, media search, facets) adds `outside_photo_libraries`, so an owner's photos never show among films or a server's photo folders; only asking for the library itself, or the photo queries, reaches them.
 - **`accessible_work_predicate` (`repo/restrictions.rs`) is the one place a parental rating is checked**; every visibility read goes through it.
 - **`erase_all_data` empties every table but `KEPT`** (`repo/erasure.rs`), so a new table needs nothing unless it must survive an erasure.

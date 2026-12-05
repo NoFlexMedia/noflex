@@ -143,10 +143,19 @@ async fn a_photo_library_is_hidden_from_administrators() {
             .map(|library| library["id"].as_str().unwrap().to_string())
             .collect()
     };
-    let mine = run(&schema, &member, "{ libraries { id } }")
-        .await
-        .expect("mine");
-    assert_eq!(ids(&mine), vec![id.clone()]);
+    // Its owner reaches it through Photos, not among the server's libraries.
+    let mine = run(
+        &schema,
+        &member,
+        format!(
+            r#"{{ libraries {{ id }} photoLibrary {{ libraryId }} library(id: "{id}") {{ id }} }}"#
+        ),
+    )
+    .await
+    .expect("mine");
+    assert!(ids(&mine).is_empty());
+    assert_eq!(mine["photoLibrary"]["libraryId"], id.as_str());
+    assert_eq!(mine["library"]["id"], id.as_str());
     let admins = run(&schema, &admin, "{ libraries { id } }")
         .await
         .expect("admin's");

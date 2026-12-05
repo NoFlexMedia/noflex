@@ -8,11 +8,11 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use noflex_core::{
-    AlbumId, ApiKeyId, ChannelId, CollectionId, DeviceCodeId, EditionId, EmbeddingTarget,
-    EpgProgramId, ExportJobId, ExternalIdKind, ImageKind, LibraryId, LiveTvSourceId, MediaFileId,
-    PhotoFolderId, PhotoImportId, PlayTarget, PlaylistId, RecordingId, RecordingScheduleId,
-    Segment, SegmentSource, SessionId, ShareLinkId, TagId, TagTarget, UserId, WatchRoomId, WorkId,
-    WorkKind,
+    AlbumCommentId, AlbumId, ApiKeyId, ChannelId, CollectionId, DeviceCodeId, EditionId,
+    EmbeddingTarget, EpgProgramId, ExportJobId, ExternalIdKind, ImageKind, LibraryId,
+    LiveTvSourceId, MediaFileId, PhotoFolderId, PhotoImportId, PlayTarget, PlaylistId, RecordingId,
+    RecordingScheduleId, Segment, SegmentSource, SessionId, ShareLinkId, TagId, TagTarget, UserId,
+    WatchRoomId, WorkId, WorkKind,
 };
 use noflex_storage::{
     domain::{
@@ -37,6 +37,7 @@ use noflex_storage::{
         AlbumAccess, AlbumActivity, AlbumMember, PartnerShare, PhotoAlbum, PhotoChange, PhotoScope,
         ShareLink, TrashPurge,
     },
+    photo_social::{AlbumComment, AlbumLike, AlbumUnread},
     photos::{
         Derivation, NewPhotoAsset, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoFidelity,
         PhotoLibrary, PhotoMonth, PhotoPolicy, PhotoUpload, PhotoUsage, UploadStart,
@@ -1019,7 +1020,70 @@ impl Storage for TursoStore {
         limit: u32,
     ) -> StorageResult<Vec<AlbumActivity>> {
         let (_schema, conn) = self.reader().await?;
-        repo::photo_sharing::album_activity(&conn, album, limit).await
+        repo::photo_social::feed(&conn, album, limit).await
+    }
+    async fn set_photo_album_like(
+        &self,
+        album: AlbumId,
+        work: Option<WorkId>,
+        user: UserId,
+        liked: bool,
+        at: OffsetDateTime,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_social::set_like(conn, album, work, user, liked, at)
+        })
+    }
+    async fn photo_album_likes(
+        &self,
+        album: AlbumId,
+        work: Option<WorkId>,
+        viewer: UserId,
+    ) -> StorageResult<Vec<AlbumLike>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_social::likes(&conn, album, work, viewer).await
+    }
+    async fn add_photo_album_comment(&self, comment: &AlbumComment) -> StorageResult<AlbumComment> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_social::add_comment(conn, comment)
+        })
+    }
+    async fn photo_album_comments(
+        &self,
+        album: AlbumId,
+        work: Option<WorkId>,
+        viewer: UserId,
+        limit: u32,
+    ) -> StorageResult<Vec<AlbumComment>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_social::comments(&conn, album, work, viewer, limit).await
+    }
+    async fn delete_photo_album_comment(
+        &self,
+        comment: AlbumCommentId,
+        by: UserId,
+    ) -> StorageResult<Option<AlbumComment>> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_social::delete_comment(conn, comment, by)
+        })
+    }
+    async fn mark_photo_album_seen(
+        &self,
+        album: AlbumId,
+        user: UserId,
+        at: OffsetDateTime,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::photo_social::mark_seen(conn, album, user, at)
+        })
+    }
+    async fn photo_album_unread(
+        &self,
+        album: AlbumId,
+        user: UserId,
+    ) -> StorageResult<Option<AlbumUnread>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_social::unread(&conn, album, user).await
     }
     async fn set_partner_share(&self, share: &PartnerShare) -> StorageResult<PartnerShare> {
         transact!(self, Lane::Serial, |conn| {

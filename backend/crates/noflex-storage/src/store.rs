@@ -4,12 +4,12 @@ use std::future::Future;
 
 use async_trait::async_trait;
 use noflex_core::{
-    AlbumId, ApiKeyId, ChannelId, CollectionId, DeviceCodeId, DeviceId, DownloadedSubtitleId,
-    EditionId, EmbeddingTarget, EpgProgramId, ExportJobId, ExternalIdKind, ImageKind, InviteId,
-    LibraryId, LinkedServerId, LiveTvSourceId, MediaFileId, OptimizedVersionId, PhotoFolderId,
-    PhotoImportId, PlaySessionId, PlayTarget, PlaylistId, RecordingId, RecordingScheduleId,
-    Segment, SegmentSource, SessionId, ShareLinkId, TagId, TagTarget, UserId, WatchRoomId, WorkId,
-    WorkKind,
+    AlbumCommentId, AlbumId, ApiKeyId, ChannelId, CollectionId, DeviceCodeId, DeviceId,
+    DownloadedSubtitleId, EditionId, EmbeddingTarget, EpgProgramId, ExportJobId, ExternalIdKind,
+    ImageKind, InviteId, LibraryId, LinkedServerId, LiveTvSourceId, MediaFileId,
+    OptimizedVersionId, PhotoFolderId, PhotoImportId, PlaySessionId, PlayTarget, PlaylistId,
+    RecordingId, RecordingScheduleId, Segment, SegmentSource, SessionId, ShareLinkId, TagId,
+    TagTarget, UserId, WatchRoomId, WorkId, WorkKind,
 };
 use time::OffsetDateTime;
 use tokio::io::AsyncWrite;
@@ -41,6 +41,7 @@ use crate::{
         AlbumAccess, AlbumActivity, AlbumMember, PartnerShare, PhotoAlbum, PhotoChange, PhotoScope,
         ShareLink, TrashPurge,
     },
+    photo_social::{AlbumComment, AlbumLike, AlbumUnread},
     photos::{
         Derivation, NewPhotoAsset, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoFidelity,
         PhotoLibrary, PhotoMonth, PhotoPolicy, PhotoUpload, PhotoUsage, UploadStart,
@@ -776,12 +777,76 @@ pub trait Storage: Send + Sync + 'static {
         user: UserId,
         at: OffsetDateTime,
     ) -> StorageResult<Option<AlbumMember>>;
-    /// Up to `limit` of what happened in `album`, newest first.
+    /// Up to `limit` of what happened in `album`, newest first: photos
+    /// added, people coming and going, and the likes and comments
+    /// [`photo_album_comments`](Self::photo_album_comments) and
+    /// [`photo_album_likes`](Self::photo_album_likes) would show.
     async fn photo_album_activity(
         &self,
         album: AlbumId,
         limit: u32,
     ) -> StorageResult<Vec<AlbumActivity>>;
+
+    // ---- Album likes and comments --------------------------------------
+    /// Like `album` as a whole (`work` `None`) or a photo in it as `user`, or
+    /// take the like back. Only its owner and members like, and only a photo
+    /// it shows now: anything else is
+    /// [`StorageError::NotFound`](crate::StorageError::NotFound). Liking twice
+    /// changes nothing.
+    async fn set_photo_album_like(
+        &self,
+        album: AlbumId,
+        work: Option<WorkId>,
+        user: UserId,
+        liked: bool,
+        at: OffsetDateTime,
+    ) -> StorageResult<()>;
+    /// Who likes `album` or `work` in it, longest-standing first, as `viewer`
+    /// may see: nobody for anyone but its owner and members, or for a photo
+    /// it doesn't show now. A like counts only while its author is in it.
+    async fn photo_album_likes(
+        &self,
+        album: AlbumId,
+        work: Option<WorkId>,
+        viewer: UserId,
+    ) -> StorageResult<Vec<AlbumLike>>;
+    /// Add `comment` by its author, under the same rule as a like. Its
+    /// derived fields are ignored; returns it as read back.
+    async fn add_photo_album_comment(&self, comment: &AlbumComment) -> StorageResult<AlbumComment>;
+    /// The newest `limit` comments on `album` or `work` in it, oldest first,
+    /// as `viewer` may see, under the rule for likes; a comment by someone
+    /// who has left stays, marked `former_member`.
+    async fn photo_album_comments(
+        &self,
+        album: AlbumId,
+        work: Option<WorkId>,
+        viewer: UserId,
+        limit: u32,
+    ) -> StorageResult<Vec<AlbumComment>>;
+    /// Delete a comment as `by`, returning it: its author and the album's
+    /// owner may, anyone else gets
+    /// [`StorageError::Conflict`](crate::StorageError::Conflict). `None` for a
+    /// comment `by` can't see.
+    async fn delete_photo_album_comment(
+        &self,
+        comment: AlbumCommentId,
+        by: UserId,
+    ) -> StorageResult<Option<AlbumComment>>;
+    /// Note that `user` looked at `album` at `at`; for anyone not its owner or
+    /// a member, nothing.
+    async fn mark_photo_album_seen(
+        &self,
+        album: AlbumId,
+        user: UserId,
+        at: OffsetDateTime,
+    ) -> StorageResult<()>;
+    /// What's new in `album` for `user` since they last looked; `None` when it
+    /// isn't theirs to see.
+    async fn photo_album_unread(
+        &self,
+        album: AlbumId,
+        user: UserId,
+    ) -> StorageResult<Option<AlbumUnread>>;
 
     /// Share `share.owner_id`'s library with `share.partner_id`, replacing
     /// whatever the owner shared before; a new partner starts without it in

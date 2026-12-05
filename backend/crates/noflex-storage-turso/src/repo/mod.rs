@@ -24,6 +24,7 @@ pub(crate) mod photo_imports;
 pub(crate) mod photo_locked;
 pub(crate) mod photo_saver;
 pub(crate) mod photo_sharing;
+pub(crate) mod photo_social;
 pub(crate) mod photos;
 pub(crate) mod play_sessions;
 pub(crate) mod playlists;

@@ -18,6 +18,7 @@ pub mod photo_imports;
 pub mod photo_locked;
 pub mod photo_saver;
 pub mod photo_sharing;
+pub mod photo_social;
 pub mod photos;
 pub mod query;
 pub mod search;
@@ -49,6 +50,7 @@ pub use photo_sharing::{
     PartnerShare, PhotoAlbum, PhotoChange, PhotoPerson, PhotoScope, ShareLink, TakenEdit,
     TrashPurge,
 };
+pub use photo_social::{AlbumComment, AlbumLike, AlbumLikes, AlbumUnread, MAX_COMMENT_CHARS};
 pub use photos::{
     Derivation, NewPhotoAsset, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoFidelity,
     PhotoLibrary, PhotoLocation, PhotoMedia, PhotoMonth, PhotoPolicy, PhotoServerSettings,

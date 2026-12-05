@@ -775,6 +775,12 @@ async fn record_activity(
         AlbumActivityKind::Added => "added",
         AlbumActivityKind::Joined => "joined",
         AlbumActivityKind::Left => "left",
+        // Read from the likes and comments themselves.
+        AlbumActivityKind::Liked | AlbumActivityKind::Commented => {
+            return Err(StorageError::InvalidInput(
+                "likes and comments aren't recorded as activity".into(),
+            ));
+        }
     };
     let sample: Vec<String> = works
         .iter()
@@ -1075,6 +1081,7 @@ pub(crate) async fn album_activity(
             work_ids: sample.into_iter().map(WorkId::from_uuid).collect(),
             item_count: count(&get(5)?)?,
             at: text_to_dt(col_text(&get(6)?)?)?,
+            comment: None,
         });
     }
     Ok(out)

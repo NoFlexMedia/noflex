@@ -19,10 +19,11 @@ pub mod text;
 pub use error::{PluginError, PluginResult};
 pub use events::{DomainEvent, DomainEventBus};
 pub use ids::{
-    AlbumId, ApiKeyId, ChannelId, CollectionId, DeviceCodeId, DeviceId, DownloadedSubtitleId,
-    EditionId, EpgProgramId, ExportJobId, InviteId, LibraryId, LinkedServerId, LiveTvSourceId,
-    MediaFileId, OptimizedVersionId, PhotoFolderId, PhotoImportId, PlaySessionId, PlaylistId,
-    RecordingId, RecordingScheduleId, SessionId, ShareLinkId, TagId, UserId, WatchRoomId, WorkId,
+    AlbumCommentId, AlbumId, ApiKeyId, ChannelId, CollectionId, DeviceCodeId, DeviceId,
+    DownloadedSubtitleId, EditionId, EpgProgramId, ExportJobId, InviteId, LibraryId,
+    LinkedServerId, LiveTvSourceId, MediaFileId, OptimizedVersionId, PhotoFolderId, PhotoImportId,
+    PlaySessionId, PlaylistId, RecordingId, RecordingScheduleId, SessionId, ShareLinkId, TagId,
+    UserId, WatchRoomId, WorkId,
 };
 pub use model::{
     AudioCodec, AudioObjectType, ChannelLayout, ColorPrimaries, DolbyVisionProfile,

@@ -31,6 +31,7 @@ use crate::{
 
 mod photo_saver;
 mod photo_sharing;
+mod photo_social;
 mod photo_vault;
 
 /// Run every conformance check against `store`. Panics on the first failure.
@@ -203,6 +204,7 @@ where
     photo_vault::photo_imports_round_trip(store).await;
     photo_sharing::run(store).await;
     photo_saver::run(store).await;
+    photo_social::run(store).await;
     episodes_are_rated_as_their_series(store).await;
     batch_work_reads_preserve_order_and_access(store).await;
     watch_room_lifecycle(store).await;

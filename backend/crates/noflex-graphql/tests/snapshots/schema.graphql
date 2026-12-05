@@ -238,6 +238,10 @@ type AlbumActivity {
 	"""
 	itemCount: Int!
 	at: DateTime!
+	"""
+	What was said, for a comment.
+	"""
+	comment: AlbumComment
 	id: ID!
 	"""
 	Who did it.
@@ -250,7 +254,8 @@ type AlbumActivity {
 }
 
 """
-What happened in a shared album.
+What happened in a shared album. Likes and comments are read from
+themselves, so one taken back or deleted leaves the feed with it.
 """
 enum AlbumActivityKind {
 	"""
@@ -265,6 +270,68 @@ enum AlbumActivityKind {
 	Someone left it or was taken off it.
 	"""
 	LEFT
+	"""
+	Someone liked it, or a photo in it.
+	"""
+	LIKED
+	"""
+	Someone commented on it, or on a photo in it.
+	"""
+	COMMENTED
+}
+
+"""
+A comment on a shared album, or on one photo in it.
+"""
+type AlbumComment {
+	id: ID!
+	albumId: ID!
+	"""
+	The photo it's about; null is the album as a whole.
+	"""
+	workId: ID
+	"""
+	Plain text, at most [`MAX_COMMENT_CHARS`] characters.
+	"""
+	body: String!
+	at: DateTime!
+	"""
+	Whether its author has left the album or been taken off it since.
+	Derived on read.
+	"""
+	formerMember: Boolean!
+	"""
+	Who wrote it, by the name they show.
+	"""
+	author: PhotoPerson
+	"""
+	Whether the reader wrote it.
+	"""
+	mine: Boolean!
+	"""
+	Whether the reader may delete it: its author, and the album's owner.
+	"""
+	canDelete: Boolean!
+}
+
+"""
+Who likes an album, or one photo in it, as its people see.
+"""
+type AlbumLikes {
+	albumId: ID!
+	"""
+	The photo; null is the album as a whole.
+	"""
+	workId: ID
+	count: Int!
+	"""
+	Whether the reader is one of them.
+	"""
+	liked: Boolean!
+	"""
+	Who they are, longest-standing like first.
+	"""
+	people: [PhotoPerson!]!
 }
 
 """
@@ -293,6 +360,21 @@ enum AlbumRole {
 	Sees it, and adds photos of their own.
 	"""
 	CONTRIBUTOR
+}
+
+"""
+What's new in an album for one of its people.
+"""
+type AlbumUnread {
+	"""
+	When they last looked; null is never.
+	"""
+	lastSeenAt: DateTime
+	"""
+	Photos added, people coming and going, likes and comments by anyone
+	else since then, or since they joined when they've never looked.
+	"""
+	count: Int!
 }
 
 """
@@ -3845,6 +3927,22 @@ type PhotoAlbum {
 	What happened in it, newest first.
 	"""
 	activity(first: Int! = 50): [AlbumActivity!]!
+	"""
+	Who likes it as a whole, or one of its photos (`workId`), for its
+	owner and members; nobody for anyone else, or for a photo it doesn't
+	show now.
+	"""
+	likes(workId: ID): AlbumLikes!
+	"""
+	The newest `first` comments on it as a whole, or on one of its photos
+	(`workId`), oldest first, for its owner and members.
+	"""
+	comments(workId: ID, first: Int! = 200): [AlbumComment!]!
+	"""
+	What's new in it since the reader last looked; null for anyone not its
+	owner or a member.
+	"""
+	unread: AlbumUnread
 	"""
 	Its public links, for its owner.
 	"""

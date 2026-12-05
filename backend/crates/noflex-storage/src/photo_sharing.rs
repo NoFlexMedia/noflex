@@ -17,6 +17,7 @@ use time::{OffsetDateTime, UtcOffset};
 use crate::{
     access::request_user,
     domain::complex_storage,
+    photo_social::{AlbumComment, AlbumLikes, AlbumUnread},
     photos::{PhotoAsset, PhotoFidelity, PhotoLocation},
 };
 
@@ -222,6 +223,34 @@ impl PhotoAlbum {
             .await?)
     }
 
+    /// Who likes it as a whole, or one of its photos (`workId`), for its
+    /// owner and members; nobody for anyone else, or for a photo it doesn't
+    /// show now.
+    async fn likes(
+        &self,
+        ctx: &Context<'_>,
+        work_id: Option<WorkId>,
+    ) -> async_graphql::Result<AlbumLikes> {
+        crate::photo_social::likes_for(ctx, self.id, work_id).await
+    }
+
+    /// The newest `first` comments on it as a whole, or on one of its photos
+    /// (`workId`), oldest first, for its owner and members.
+    async fn comments(
+        &self,
+        ctx: &Context<'_>,
+        work_id: Option<WorkId>,
+        #[graphql(default = 200)] first: u32,
+    ) -> async_graphql::Result<Vec<AlbumComment>> {
+        crate::photo_social::comments_for(ctx, self.id, work_id, first).await
+    }
+
+    /// What's new in it since the reader last looked; null for anyone not its
+    /// owner or a member.
+    async fn unread(&self, ctx: &Context<'_>) -> async_graphql::Result<Option<AlbumUnread>> {
+        crate::photo_social::unread_for(ctx, self.id).await
+    }
+
     /// Its public links, for its owner.
     async fn links(&self, ctx: &Context<'_>) -> async_graphql::Result<Vec<ShareLink>> {
         let user = request_user(ctx)?;
@@ -255,7 +284,8 @@ impl AlbumMember {
     }
 }
 
-/// What happened in a shared album.
+/// What happened in a shared album. Likes and comments are read from
+/// themselves, so one taken back or deleted leaves the feed with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
 pub enum AlbumActivityKind {
     /// Photos were added.
@@ -264,6 +294,10 @@ pub enum AlbumActivityKind {
     Joined,
     /// Someone left it or was taken off it.
     Left,
+    /// Someone liked it, or a photo in it.
+    Liked,
+    /// Someone commented on it, or on a photo in it.
+    Commented,
 }
 
 /// One thing that happened in an album.
@@ -281,6 +315,8 @@ pub struct AlbumActivity {
     /// How many photos it was about, all told.
     pub item_count: u32,
     pub at: OffsetDateTime,
+    /// What was said, for a comment.
+    pub comment: Option<AlbumComment>,
 }
 
 #[ComplexObject]

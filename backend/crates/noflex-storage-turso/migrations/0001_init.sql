@@ -1427,3 +1427,43 @@ CREATE TABLE IF NOT EXISTS share_link_assets (
 
 -- The trash sweep finds what has been there longest.
 CREATE INDEX IF NOT EXISTS photo_assets_trashed ON photo_assets(trashed_at);
+
+-- Photos: likes and comments
+
+-- A like of a shared album as a whole (`work_id` NULL) or of one photo in it.
+-- `target` is the photo, or the album itself, so one person likes each once.
+-- A photo's likes are the album's: the same photo in two albums is liked in
+-- each apart. They're read only while it's in the album and neither trashed
+-- nor locked, and only while whoever liked it is still in the album, so they
+-- come back with the photo or the person.
+CREATE TABLE IF NOT EXISTS album_likes (
+    album_id BLOB NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
+    target   BLOB NOT NULL,
+    work_id  BLOB REFERENCES works(id) ON DELETE CASCADE,
+    user_id  BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id       BLOB NOT NULL UNIQUE,
+    at       TEXT NOT NULL,
+    PRIMARY KEY (album_id, target, user_id)
+);
+
+-- A comment on a shared album, or on one photo in it (`work_id`), read under
+-- the same rule as a like's photo. It outlives its author's membership, as
+-- part of the conversation, and goes with their account.
+CREATE TABLE IF NOT EXISTS album_comments (
+    id        BLOB PRIMARY KEY,
+    album_id  BLOB NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
+    work_id   BLOB REFERENCES works(id) ON DELETE CASCADE,
+    author_id BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    body      TEXT NOT NULL,
+    at        TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS album_comments_album ON album_comments(album_id, at);
+
+-- When each of an album's people last looked at it, for what's new since.
+CREATE TABLE IF NOT EXISTS album_reads (
+    album_id BLOB NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
+    user_id  BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    seen_at  TEXT NOT NULL,
+    PRIMARY KEY (album_id, user_id)
+);

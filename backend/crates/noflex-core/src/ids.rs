@@ -133,6 +133,10 @@ typed_id!(
 );
 typed_id!(AlbumId, "Identifier for a photo album.");
 typed_id!(
+    AlbumCommentId,
+    "Identifier for a comment on a shared album or a photo in it."
+);
+typed_id!(
     ShareLinkId,
     "Identifier for a public link to photos, which anyone holding it can open."
 );

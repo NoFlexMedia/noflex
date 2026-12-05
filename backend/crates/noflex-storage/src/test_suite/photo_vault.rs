@@ -14,7 +14,8 @@ use crate::{
     },
     photo_locked::ResealedFile,
     photo_sharing::{
-        AlbumMember, AlbumRole, PartnerShare, PhotoAlbum, PhotoChange, PhotoScope, ShareLink,
+        AlbumActivityKind, AlbumMember, AlbumRole, PartnerShare, PhotoAlbum, PhotoChange,
+        PhotoScope, ShareLink,
     },
     photos::{Derivation, NewPhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoLocation},
     query::ListWorksQuery,
@@ -174,6 +175,62 @@ pub(super) async fn locked_photos_are_hidden_everywhere<S: Storage + ?Sized>(sto
                 .expect("shared")
         );
     }
+
+    // Liked and commented on in the album too.
+    store
+        .set_photo_album_like(
+            album.id,
+            Some(hidden.work.id),
+            member.id,
+            true,
+            now + time::Duration::seconds(1),
+        )
+        .await
+        .expect("like");
+    store
+        .add_photo_album_comment(&super::photo_social::comment(
+            album.id,
+            Some(hidden.work.id),
+            member.id,
+            "Before",
+            now + time::Duration::seconds(1),
+        ))
+        .await
+        .expect("comment");
+    let (owner_id, member_id, album_id, hidden_id) =
+        (owner.id, member.id, album.id, hidden.work.id);
+    let social = || async move {
+        let mut seen = 0;
+        for viewer in [owner_id, member_id] {
+            seen += store
+                .photo_album_comments(album_id, Some(hidden_id), viewer, 100)
+                .await
+                .expect("comments")
+                .len();
+            seen += store
+                .photo_album_likes(album_id, Some(hidden_id), viewer)
+                .await
+                .expect("likes")
+                .len();
+        }
+        let feed = store
+            .photo_album_activity(album_id, 100)
+            .await
+            .expect("activity");
+        seen += feed
+            .iter()
+            .filter(|a| a.comment.is_some() || a.kind == AlbumActivityKind::Liked)
+            .count();
+        let unread = store
+            .photo_album_unread(album_id, owner_id)
+            .await
+            .expect("unread")
+            .expect("theirs");
+        // The member joined as the album was made, so it's the like and comment.
+        seen += unread.count as usize;
+        seen
+    };
+    assert_eq!(social().await, 8);
 
     let moves = move_in(store, hidden.work.id, true).await;
     assert_eq!(moves.len(), 2, "the original and its thumbnail");
@@ -351,12 +408,27 @@ pub(super) async fn locked_photos_are_hidden_everywhere<S: Storage + ?Sized>(sto
         );
     }
 
+    assert_eq!(social().await, 0, "its likes and comments are hidden");
+    assert!(matches!(
+        store
+            .add_photo_album_comment(&super::photo_social::comment(
+                album.id,
+                Some(hidden.work.id),
+                owner.id,
+                "Locked",
+                now,
+            ))
+            .await,
+        Err(StorageError::NotFound)
+    ));
+
     let in_folder = store.locked_photo_assets(library.id).await.expect("locked");
     assert_eq!(in_folder.len(), 1);
     assert_eq!(in_folder[0].work_id, hidden.work.id);
     assert!(in_folder[0].locked);
 
     move_in(store, hidden.work.id, false).await;
+    assert_eq!(social().await, 8, "out again, they come back");
     for user in [owner.id, member.id, partner.id] {
         assert!(
             store

@@ -14,7 +14,7 @@ use noflex_storage_turso::TursoStore;
 use serde_json::{Value, json};
 use time::macros::datetime;
 
-use crate::photos::{land, run, user};
+use crate::photos::{land, land_in_burst, run, user};
 
 struct World {
     schema: NoflexSchema,
@@ -753,4 +753,67 @@ async fn a_public_link_opens_only_its_photos_and_only_with_its_password() {
     )
     .await;
     assert_eq!(not_theirs.unwrap_err(), "link not found");
+}
+
+#[tokio::test]
+async fn a_burst_shows_only_the_frames_its_viewer_may_see() {
+    let w = world().await;
+    let frames = [
+        datetime!(2026-05-01 10:00:00 UTC),
+        datetime!(2026-05-01 10:00:01 UTC),
+        datetime!(2026-05-01 10:00:02 UTC),
+    ];
+    let mut burst = Vec::new();
+    for (seed, taken) in (70..).zip(frames) {
+        burst.push(land_in_burst(w.store.as_ref(), w.library, seed, taken, Some("b1")).await);
+    }
+    let cover = burst[0];
+    let trashed = burst[2];
+    run(
+        &w.schema,
+        &w.owner,
+        format!(r#"mutation {{ trashPhotos(workIds: ["{trashed}"]) {{ workId }} }}"#),
+    )
+    .await
+    .expect("trash");
+    // The cover alone is shared, in an album the friend is in.
+    let album = run(
+        &w.schema,
+        &w.owner,
+        format!(
+            r#"mutation {{ createPhotoAlbum(input: {{ title: "Burst", workIds: ["{cover}"] }}) {{ id }} }}"#
+        ),
+    )
+    .await
+    .expect("album");
+    let album = album["createPhotoAlbum"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    run(
+        &w.schema,
+        &w.owner,
+        format!(
+            r#"mutation {{ addPhotoAlbumMember(id: "{album}", username: "friend", role: VIEWER) {{ userId }} }}"#
+        ),
+    )
+    .await
+    .expect("member");
+    let frames_of = |who: &User| {
+        let query =
+            format!(r#"{{ photoAsset(workId: "{cover}") {{ burstFrames {{ workId }} }} }}"#);
+        let schema = &w.schema;
+        let who = who.clone();
+        async move { ids(&run(schema, &who, query).await.expect("frames")["photoAsset"]["burstFrames"]) }
+    };
+    assert_eq!(
+        frames_of(&w.owner).await,
+        vec![cover.to_string(), burst[1].to_string()],
+        "its owner sees every frame but the trashed one"
+    );
+    assert_eq!(
+        frames_of(&w.friend).await,
+        vec![cover.to_string()],
+        "the album shares the cover, not the frames"
+    );
 }

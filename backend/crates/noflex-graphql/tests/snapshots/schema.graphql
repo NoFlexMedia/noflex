@@ -4333,7 +4333,9 @@ type PhotoAsset {
 	files: [PhotoFile!]!
 	"""
 	The frames of the burst it's the cover of, cover first then in the
-	order they were taken; empty when it isn't a burst's cover.
+	order they were taken; empty when it isn't a burst's cover. Only
+	frames the caller may see come, and trashed ones only with a
+	trashed cover.
 	"""
 	burstFrames: [PhotoAsset!]!
 	"""

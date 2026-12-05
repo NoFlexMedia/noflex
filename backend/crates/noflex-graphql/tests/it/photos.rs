@@ -317,6 +317,17 @@ pub(crate) async fn land(
     seed: u8,
     taken: OffsetDateTime,
 ) -> noflex_core::WorkId {
+    land_in_burst(store, library, seed, taken, None).await
+}
+
+/// [`land`], as a frame of `burst` if it's given.
+pub(crate) async fn land_in_burst(
+    store: &dyn Storage,
+    library: noflex_core::LibraryId,
+    seed: u8,
+    taken: OffsetDateTime,
+    burst: Option<&str>,
+) -> noflex_core::WorkId {
     use noflex_storage::{
         Edition, MediaFile, NewPhotoAsset, PhotoAsset, PhotoFidelity, PhotoMedia, PhotoUpload, Work,
     };
@@ -416,7 +427,7 @@ pub(crate) async fn land(
         thumbhash: None,
         locked: false,
         content_id: None,
-        burst_id: None,
+        burst_id: burst.map(str::to_string),
         burst_pick: false,
         file_stem: None,
         burst_count: 0,

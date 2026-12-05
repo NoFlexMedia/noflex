@@ -184,7 +184,9 @@ impl PhotoAsset {
     }
 
     /// The frames of the burst it's the cover of, cover first then in the
-    /// order they were taken; empty when it isn't a burst's cover.
+    /// order they were taken; empty when it isn't a burst's cover. Only
+    /// frames the caller may see come, and trashed ones only with a
+    /// trashed cover.
     async fn burst_frames(
         &self,
         ctx: &async_graphql::Context<'_>,
@@ -192,10 +194,35 @@ impl PhotoAsset {
         if self.burst_count == 0 {
             return Ok(Vec::new());
         }
-        crate::domain::complex_storage(ctx)?
+        let storage = crate::domain::complex_storage(ctx)?;
+        let viewer = crate::access::request_user(ctx)?;
+        let internal = |e: crate::StorageError| async_graphql::Error::new(e.to_string());
+        let frames: Vec<PhotoAsset> = storage
             .photo_burst(self.work_id)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))
+            .map_err(internal)?
+            .into_iter()
+            .filter(|frame| frame.trashed_at.is_none() || self.trashed_at.is_some())
+            .collect();
+        // A locked cover reaches only its owner with the folder open, and
+        // its frames are locked with it; anything else is checked frame by
+        // frame, as sharing can show some and not others.
+        if self.locked {
+            return Ok(if viewer.user_id == self.owner_id {
+                frames.into_iter().filter(|f| f.locked).collect()
+            } else {
+                Vec::new()
+            });
+        }
+        let ids: Vec<noflex_core::WorkId> = frames.iter().map(|f| f.work_id).collect();
+        let visible = storage
+            .accessible_work_ids(viewer.user_id, &ids)
+            .await
+            .map_err(internal)?;
+        Ok(frames
+            .into_iter()
+            .filter(|f| !f.locked && visible.contains(&f.work_id))
+            .collect())
     }
 
     /// The name it was uploaded under, for saving it as.

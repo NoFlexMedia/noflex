@@ -10,6 +10,7 @@ import { SCREEN } from "../theme.js";
 import { host } from "$lib/host.js";
 import { closePlayer, player } from "$lib/playback.js";
 import { startRemote } from "$lib/remote.js";
+import { startSetUpReceiver } from "$lib/setUp.js";
 import { app, changeServer, checkSetup, start } from "$lib/session.js";
 import { serverOrigin } from "$lib/tokens.js";
 import { poll, ui } from "$lib/ui.js";
@@ -78,6 +79,8 @@ export default function App(props: ParentProps) {
   createEffect(() => {
     if (app.phase === "app") onCleanup(startRemote());
   });
+  // And a phone can set it up, until someone's signed in.
+  startSetUpReceiver();
   return (
     // Whatever nothing else took: Home's navigation, or a screen with none, like signing in.
     // Returning false too, so tvOS's system takes the press where there's no `exit`.

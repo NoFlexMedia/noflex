@@ -8,6 +8,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
+import '../../services/nav_service.dart';
 import '../../services/session.dart';
 import '../../services/toast_service.dart';
 import '../../services/tokens.dart';
@@ -21,6 +22,7 @@ import '../downloads/leave_account.dart';
 import 'account_controller.dart';
 import '../../utils/device_icon.dart';
 import 'account_widgets.dart';
+import 'tv_setup.dart';
 
 /// Other clients may send a blank device name rather than none.
 String? _deviceName(AccountSession session) =>
@@ -43,6 +45,7 @@ class DevicesSection extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
+      _NearbyTvsPanel(controller: controller),
       LayoutBuilder(
         builder: (context, constraints) {
           final keys = _ApiKeysPanel(controller: controller);
@@ -68,6 +71,108 @@ class DevicesSection extends StatelessWidget {
       const SizedBox(height: 14),
       _SessionsPanel(controller: controller),
     ],
+  );
+}
+
+/// TVs on this network waiting on "Find your server" or "Sign in", to sign in
+/// as the viewer from here. Looks only while it's on screen.
+class _NearbyTvsPanel extends StatefulWidget {
+  const _NearbyTvsPanel({required this.controller});
+  final AccountController controller;
+
+  @override
+  State<_NearbyTvsPanel> createState() => _NearbyTvsPanelState();
+}
+
+class _NearbyTvsPanelState extends State<_NearbyTvsPanel> {
+  late final _setup = TvSetup(onSignedIn: widget.controller.query.refetch);
+  final _foreground = signal(true);
+  late final AppLifecycleListener _lifecycle;
+  late final void Function() _stopFollowing;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(
+      onStateChange: (state) =>
+          _foreground.value = state == AppLifecycleState.resumed,
+    );
+    // Tab roots stay built behind the others, so being built isn't being seen.
+    _stopFollowing = effect(() {
+      final nav = getIt<NavService>();
+      final shown =
+          _foreground.value &&
+          nav.tab.value == ShellTab.account &&
+          nav.place.value == null;
+      untracked(() => unawaited(shown ? _setup.start() : _setup.stop()));
+    });
+  }
+
+  @override
+  void dispose() {
+    _stopFollowing();
+    _lifecycle.dispose();
+    _setup.dispose();
+    super.dispose();
+  }
+
+  Widget _row(NearbyTv tv) {
+    final state = _setup.stateOf(tv);
+    final phase = state?.phase;
+    return AccountRow(
+      icon: deviceIconFor(tv.name, tv.client),
+      title: tv.name,
+      detail: switch (phase) {
+        null => tv.client,
+        TvSetupPhase.working => 'Signing in…',
+        TvSetupPhase.done => 'Signed in as you',
+        TvSetupPhase.failed => state?.message,
+      },
+      trailing: phase == TvSetupPhase.done
+          ? const NfBadge(
+              'Signed in',
+              icon: PhosphorIconsBold.check,
+              color: NfColors.success,
+              background: NfColors.successSoft,
+            )
+          : NfButton(
+              label: phase == TvSetupPhase.failed ? 'Try again' : 'Set up',
+              semanticLabel: 'Set up ${tv.name}',
+              style: NfButtonStyle.primary,
+              size: NfButtonSize.small,
+              busy: phase == TvSetupPhase.working,
+              onPressed: () => unawaited(_setup.setUp(tv)),
+            ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => SignalBuilder(
+    builder: (context) {
+      // Nothing to look with here: TVs are set up from another device.
+      if (!_setup.available.value) return const SizedBox.shrink();
+      final tvs = _setup.tvs.value;
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: AccountPanel(
+          icon: PhosphorIconsRegular.televisionSimple,
+          title: 'TVs nearby',
+          detail: 'Sign a TV on this network in as you, with nothing to type',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (tvs.isEmpty)
+                Text(
+                  'None waiting. Open NoFlex on the TV, on the same network as this device, and it shows up here.',
+                  style: NfType.small,
+                )
+              else
+                for (final tv in tvs) _row(tv),
+            ],
+          ),
+        ),
+      );
+    },
   );
 }
 

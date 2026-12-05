@@ -26,9 +26,14 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.window.OnBackInvokedDispatcher;
 import androidx.webkit.WebViewAssetLoader;
+import org.json.JSONObject;
 
 public class MainActivity extends Activity {
     private WebView webView;
+    private SetUpListener setUp;
+    // The page asks to be found while it waits to be set up; the TV is only found while in front.
+    private String setUpClient;
+    private boolean resumed;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
@@ -55,6 +60,8 @@ public class MainActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
         webView.addJavascriptInterface(new Host(), "NoFlexHost");
+        setUp = new SetUpListener(this, (id, body) -> runOnUiThread(() ->
+                webView.evaluateJavascript("window.noflexSetUp&&window.noflexSetUp(" + id + "," + JSONObject.quote(body) + ")", null)));
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -129,6 +136,8 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         webView.onPause();
+        resumed = false;
+        updateSetUp();
     }
 
     @Override
@@ -136,31 +145,62 @@ public class MainActivity extends Activity {
         super.onResume();
         webView.onResume();
         hideSystemBars();
+        resumed = true;
+        updateSetUp();
+    }
+
+    @Override
+    protected void onDestroy() {
+        setUp.stop();
+        super.onDestroy();
+    }
+
+    private void updateSetUp() {
+        if (setUpClient != null && resumed) setUp.start(setUpClient, deviceName());
+        else setUp.stop();
+    }
+
+    /** One APK runs on all of these, and a WebView's user agent can't tell them apart. */
+    private String deviceName() {
+        PackageManager packages = getPackageManager();
+        String family = "Android TV";
+        if (packages.hasSystemFeature("amazon.hardware.fire_tv")) {
+            family = "Fire TV";
+        } else {
+            try {
+                packages.getPackageInfo("com.google.android.apps.tv.launcherx", 0);
+                family = "Google TV";
+            } catch (PackageManager.NameNotFoundException notGoogleTv) {
+                // Android TV's own launcher, or a vendor's.
+            }
+        }
+        return family + " (" + Build.MODEL + ")";
     }
 
     /** What the page reaches as `window.NoFlexHost`; see src/lib/host.ts. */
     private final class Host {
-        /** One APK runs on all of these, and a WebView's user agent can't tell them apart. */
         @JavascriptInterface
         public String deviceName() {
-            PackageManager packages = getPackageManager();
-            String family = "Android TV";
-            if (packages.hasSystemFeature("amazon.hardware.fire_tv")) {
-                family = "Fire TV";
-            } else {
-                try {
-                    packages.getPackageInfo("com.google.android.apps.tv.launcherx", 0);
-                    family = "Google TV";
-                } catch (PackageManager.NameNotFoundException notGoogleTv) {
-                    // Android TV's own launcher, or a vendor's.
-                }
-            }
-            return family + " (" + Build.MODEL + ")";
+            return MainActivity.this.deviceName();
         }
 
         @JavascriptInterface
         public void exit() {
             runOnUiThread(MainActivity.this::finish);
+        }
+
+        /** Be found by the viewer's phone, as `client`, until called with null. */
+        @JavascriptInterface
+        public void awaitSetUp(String client) {
+            runOnUiThread(() -> {
+                setUpClient = client;
+                updateSetUp();
+            });
+        }
+
+        @JavascriptInterface
+        public void setUpReply(int id, String json) {
+            setUp.answer(id, json);
         }
 
         @JavascriptInterface

@@ -15,6 +15,17 @@ export interface HostStorage {
   remove(key: string): void;
 }
 
+/** What a phone on the network sends to set this TV up: its server, and a code it has already approved. */
+export interface SetUpRequest {
+  server: string;
+  code: string;
+  /** The phone's name, for saying who did it. */
+  from?: string;
+}
+
+/** Null once the TV is signed in, or a sentence for the phone saying why not. */
+export type SetUpHandler = (request: SetUpRequest) => Promise<string | null>;
+
 export interface Host {
   /** Shown in the viewer's device list, with `deviceName`. */
   clientName: string;
@@ -28,6 +39,11 @@ export interface Host {
   ready?(): void;
   /** Hold off the screensaver during playback, where the system won't do it for a <video> or layer. */
   keepAwake?(on: boolean): void;
+  /**
+   * Be findable on the network by the viewer's phone, which then sets this TV up, while
+   * there's a handler; null stops. Hosts that can't take a connection have none.
+   */
+  awaitSetUp?(handler: SetUpHandler | null): void;
 }
 
 // Private windows and blocked site data throw on access.
@@ -66,6 +82,25 @@ function readyTarget(): void {
   if (__TARGET__ === "firebolt") void import("@firebolt-js/sdk").then(({ Lifecycle }) => Lifecycle.ready());
 }
 
+// The Android host serves a request on its own thread and blocks it on the answer, which
+// the page gives through `setUpReply`. See hosts/android/AGENTS.md.
+function awaitSetUpAndroid(handler: SetUpHandler | null): void {
+  const native = declaredGlobal("NoFlexHost");
+  (globalThis as any).noflexSetUp = handler && ((id: number, body: string) => {
+    const reply = (error: string | null) => native.setUpReply(id, JSON.stringify(error ? { error } : { ok: true }));
+    let request: SetUpRequest;
+    try {
+      request = JSON.parse(body);
+      if (typeof request?.server !== "string" || typeof request.code !== "string") throw new Error();
+    } catch {
+      reply("The TV didn’t understand that request.");
+      return;
+    }
+    handler(request).then(reply, (cause) => reply(cause instanceof Error ? cause.message : String(cause)));
+  });
+  native.awaitSetUp(handler ? host.clientName : null);
+}
+
 export const host: Host = {
   clientName: "NoFlex TV",
   deviceName: targetDeviceName,
@@ -75,6 +110,7 @@ export const host: Host = {
   exit: exitTarget(),
   ready: readyTarget,
   keepAwake: __TARGET__ === "android" ? (on) => declaredGlobal("NoFlexHost")?.keepAwake(on) : undefined,
+  awaitSetUp: __TARGET__ === "android" ? awaitSetUpAndroid : undefined,
 };
 
 export function configureHost(overrides: Partial<Host>): void { Object.assign(host, overrides); }

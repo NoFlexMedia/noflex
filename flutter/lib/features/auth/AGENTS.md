@@ -18,6 +18,9 @@
 These live in `features/account/`.
 
 - You → Devices → Link a device approves a code as the viewer. An administrator can choose anyone instead (`approveCode(user:)`), for an account with nothing signed in to approve from; the server records it.
+- **You → Devices → TVs nearby sets up a TV with nothing typed on it** (`account/tv_setup.dart`). The TV app announces `_noflex-tv._tcp` (TXT `v=1`, `client`, `device`) only while it waits to be set up; choosing one runs `createDeviceCode` with the TV's `client` and `device`, approves it as the viewer, then `POST http://<tv>/setup` with `{server, code, from}` and waits up to 30 s for `{"ok": true}` or `{"error"}`, shown as the TV words it.
+- The `server` handed over is `TokenStore.origin`, the address other devices use; only a loopback origin falls back to `LocalRoute.base`.
+- It browses only while the panel is on screen: the Account tab, nothing pushed over it, and the app in front. iOS and macOS list the type under `NSBonjourServices`, as for Cast.
 - The PIN is set under You → Profile, with the password (`setPin`, `removePin`). `_pinChanged` updates this device's own tile.
 - **Deleting an account is You → Profile → Delete account** (`delete_account.dart`), as app stores require of an app that creates accounts. `accountDeletion` says whether it takes the password or the typed username, and whether it erases the server; a `LAST_ADMINISTRATOR` refusal mid-way turns the sheet into the erasing one.
 - **The last administrator is asked twice**: first what's erased and what's kept (media files, the server's configuration), then `delete everything` typed with their password, sent as `eraseServer`.

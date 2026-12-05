@@ -40,9 +40,10 @@
 		<key>NSBonjourServices</key>
 		<array>
 			<string>_googlecast._tcp</string>
+			<string>_noflex-tv._tcp</string>
 		</array>
 		<key>NSLocalNetworkUsageDescription</key>
-		<string>NoFlex connects to your media server on your local network, and finds Cast devices to play on.</string>
+		<string>NoFlex connects to your media server on your local network, finds Cast devices to play on, and finds TVs to set up.</string>
 		<key>UIApplicationSceneManifest</key>
 		<dict>
 			<key>UIApplicationSupportsMultipleScenes</key>

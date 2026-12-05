@@ -9,6 +9,7 @@ import { Column, Row } from "@solidtv/solid/primitives";
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import type { ElementNode, NodeProps } from "@solidtv/solid";
 import { app, changeServer, checkDeviceCode, leaveSignIn, removeProfile, requestDeviceCode, signIn } from "$lib/session.js";
+import { host } from "$lib/host.js";
 import { serverOrigin } from "$lib/tokens.js";
 import { attempt } from "$lib/ui.js";
 import { color, radius, SCREEN, type, weight } from "../theme.js";
@@ -120,7 +121,7 @@ function CodeSignIn(props: { onPassword: () => void }) {
       <text x={LEFT} y={572} fontSize={type.caption} fontWeight={weight.semibold} color={problem() ? color.danger : color.text2}>{problem() || (code() ? "Waiting for you to approve it" : "Getting a code…")}</text>
       <view x={GUIDE_X} y={400} width={GUIDE_WIDTH} height={420} skipFocus>
         <text fontSize={type.lead} fontWeight={weight.semibold}>On a phone or computer</text>
-        <text y={64} width={GUIDE_WIDTH - QR_SIZE - 48} contain="width" lineHeight={42} fontSize={type.caption} color={color.text2}>Open NoFlex where you’re already signed in, go to Devices in your account, and enter this code under Link a device.</text>
+        <text y={64} width={GUIDE_WIDTH - QR_SIZE - 48} contain="width" lineHeight={42} fontSize={type.caption} color={color.text2}>{host.awaitSetUp ? "Open NoFlex where you’re already signed in and go to Devices in your account. Choose this TV under TVs nearby, or enter this code under Link a device." : "Open NoFlex where you’re already signed in, go to Devices in your account, and enter this code under Link a device."}</text>
         <text y={314} fontSize={type.caption} color={color.text3}>Or in a browser, go to</text>
         <text y={354} width={GUIDE_WIDTH} contain="width" maxLines={2} lineHeight={36} fontSize={type.caption} fontWeight={weight.semibold}>{approveUrl()}</text>
         <Show when={code()}>

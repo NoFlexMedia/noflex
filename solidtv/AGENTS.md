@@ -58,7 +58,7 @@ public/              # committed: Inter atlases, icon sprite, brand mark, their 
 
 ## Host seam
 
-Everything that differs goes through `host` (`lib/host.ts`): storage, capabilities, `createPlayer`, `exit`, `keepAwake`, `deviceName`. Vite targets branch on `__TARGET__` inside it, so another target's code is dropped.
+Everything that differs goes through `host` (`lib/host.ts`): storage, capabilities, `createPlayer`, `exit`, `keepAwake`, `deviceName`, `awaitSetUp`. Vite targets branch on `__TARGET__` inside it, so another target's code is dropped.
 
 - **Nothing in `src/` may touch `document` or `window` at import.** NativeScript has no DOM: `hosts/nativescript/app/app.ts` calls `configureHost` before importing the app.
 - Sessions are stored durably under `noflex.accounts`, one per person signed in: a TV is an appliance. Two tabs of the `browser` target share a refresh token and trip reuse detection, as the web's tab locks aren't ported.
@@ -107,6 +107,7 @@ Signals only, no stores: Solid's stores are Proxies, and webOS 3's Chrome 38 has
 ## Signing in
 
 - A code comes first (`createDeviceCode`, then `pollDeviceCode` every 3 s); the password is the fallback. `QrCode` draws the approval URL with `&code=`, which the web's Devices tab fills in, as quads, so no host draws anything.
+- **A phone sets the TV up** (`lib/setUp.ts`). On Find your server and Sign in, a host with `awaitSetUp` announces the TV as `_noflex-tv._tcp`; the viewer's phone approves a device code made out to it and sends `{server, code, from}`. The TV hands out nothing, and never leaves a server someone is signed in to here. Only Android listens: webOS and Tizen apps can't accept a connection.
 - A code lives 10 minutes and renews three times. A TV's clock can be wrong, so a nonsensical `expiresAt` counts as 10 minutes.
 - **What a remote is no good at goes to a browser** through `HandOff`: the address and a QR code of it, except for a loopback address. An unconfigured server polls `serverInfo` every 5 s (`checkSetup`); an admin's empty Home points at the web's `/welcome` and refetches as `serverActivity` reports a scan adding things.
 

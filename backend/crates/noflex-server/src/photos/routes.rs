@@ -36,6 +36,7 @@ use futures::StreamExt as _;
 use noflex_auth::{JwtConfig, Principal, auth_middleware};
 use noflex_core::{MediaFileId, WorkId};
 use noflex_crypto::{EncryptingWriter, HEADER_LEN, SecretKey};
+use noflex_plugin_host::{BackgroundStep, BackgroundTaskHandle};
 use noflex_storage::{
     PhotoDerivativeKind, PhotoFile, PhotoFileOrigin, PhotoFileRole, PhotoImageFormat, PhotoMedia,
     PhotoUpload, Storage,
@@ -103,29 +104,48 @@ pub fn routes(state: PhotoRouteState) -> Router {
 
 /// Abandon uploads untouched for `after`, hourly and at once, freeing what
 /// they reserved.
-pub fn spawn_upload_sweeper(ingest: Arc<Ingest>, after: Duration) {
+pub fn spawn_upload_sweeper(ingest: Arc<Ingest>, after: Duration, task: BackgroundTaskHandle) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(60 * 60));
         loop {
             tick.tick().await;
-            let before = OffsetDateTime::now_utc() - after;
-            let stale = match ingest.storage().stale_photo_uploads(before).await {
-                Ok(stale) => stale,
-                Err(error) => {
-                    tracing::warn!(%error, "photos: listing abandoned uploads failed");
-                    continue;
-                }
-            };
-            for upload in stale {
-                if let Err(error) = ingest.abandon(upload.id).await {
-                    tracing::warn!(upload = %upload.id, %error, "photos: abandoning an upload failed");
-                }
-            }
-            if let Err(error) = ingest.remove_orphaned_uploads().await {
-                tracing::warn!(%error, "photos: clearing orphaned uploads failed");
-            }
+            sweep_abandoned_uploads(&ingest, OffsetDateTime::now_utc() - after, &task).await;
         }
     });
+}
+
+/// Abandon uploads untouched since `before`, as a run of `task`, returning
+/// how many went.
+pub async fn sweep_abandoned_uploads(
+    ingest: &Ingest,
+    before: OffsetDateTime,
+    task: &BackgroundTaskHandle,
+) -> usize {
+    let run = task.start();
+    let stale = match ingest.storage().stale_photo_uploads(before).await {
+        Ok(stale) => stale,
+        Err(error) => {
+            tracing::warn!(%error, "photos: listing abandoned uploads failed");
+            return 0;
+        }
+    };
+    run.step(
+        BackgroundStep::ClearingUploads,
+        u32::try_from(stale.len()).ok(),
+    );
+    let mut abandoned = 0;
+    for upload in stale {
+        let gone = ingest.abandon(upload.id).await;
+        if let Err(error) = &gone {
+            tracing::warn!(upload = %upload.id, %error, "photos: abandoning an upload failed");
+        }
+        abandoned += usize::from(gone.is_ok());
+        run.finished(gone.is_ok());
+    }
+    if let Err(error) = ingest.remove_orphaned_uploads().await {
+        tracing::warn!(%error, "photos: clearing orphaned uploads failed");
+    }
+    abandoned
 }
 
 /// The caller, if they may send `upload_id`: its library must be theirs.

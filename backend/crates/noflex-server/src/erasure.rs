@@ -16,6 +16,7 @@ use std::{
 
 use anyhow::Context;
 use noflex_graphql::Erasure;
+use noflex_plugin_host::{BackgroundStep, BackgroundTaskHandle};
 use noflex_storage::{Storage, domain::AccountPurge};
 use tokio::task::JoinHandle;
 
@@ -29,6 +30,8 @@ const RETRY_EVERY: Duration = Duration::from_secs(60 * 60);
 pub struct PurgeWorker {
     pub storage: Arc<dyn Storage>,
     pub erasure: Arc<Erasure>,
+    /// What each purge reports through.
+    pub task: BackgroundTaskHandle,
 }
 
 impl PurgeWorker {
@@ -54,9 +57,18 @@ impl PurgeWorker {
     ///
     /// Storage's, which leave that purge and the ones after it pending.
     pub async fn run_pending(&self) -> anyhow::Result<usize> {
+        let run = self.task.start();
         let pending = self.storage.pending_account_purges().await?;
+        if !pending.is_empty() {
+            run.step(
+                BackgroundStep::PurgingAccounts,
+                u32::try_from(pending.len()).ok(),
+            );
+        }
         for purge in &pending {
-            self.purge(purge).await?;
+            let purged = self.purge(purge).await;
+            run.finished(purged.is_ok());
+            purged?;
         }
         Ok(pending.len())
     }

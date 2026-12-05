@@ -36,7 +36,7 @@ pub use keys::{KEY_FILE, PhotoKeyError, PhotoKeys};
 pub use map::map_routes;
 pub use optimize::Optimizer;
 pub use people::People;
-pub use routes::{PhotoRouteState, routes, spawn_upload_sweeper};
+pub use routes::{PhotoRouteState, routes, spawn_upload_sweeper, sweep_abandoned_uploads};
 pub use shared::shared_routes;
 pub use trash::TrashSweeper;
 pub use unlocks::{UNLOCK_TTL, Unlocks};

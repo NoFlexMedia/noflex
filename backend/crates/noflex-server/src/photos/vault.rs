@@ -19,7 +19,7 @@ use noflex_core::{LibraryId, PhotoImportId, WorkId};
 use noflex_graphql::photos::{
     PhotoCaller, PhotoVaultError, PhotoVaultService, ServerKeyExport, ServerKeyFile,
 };
-use noflex_plugin_host::BackgroundTaskHandle;
+use noflex_plugin_host::{BackgroundTaskHandle, PressureHandle};
 use noflex_storage::{
     AttachedPhotoFolder, PhotoImport, PhotoImportSource, PhotoImportState, Storage, StorageError,
     domain::percent_encode,
@@ -88,12 +88,12 @@ impl PhotoVault {
             .layer(axum::Extension(self.storage.clone()))
     }
 
-    /// Run imports as they're queued, those a restart cut short first;
-    /// lock folders whose unlock ran out; and remove sealed files nothing
-    /// refers to any more.
-    pub fn spawn(self: &Arc<Self>) {
+    /// Run imports as they're queued, those a restart cut short first,
+    /// holding back between files under `pressure`; lock folders whose
+    /// unlock ran out; and remove sealed files nothing refers to any more.
+    pub fn spawn(self: &Arc<Self>, pressure: PressureHandle) {
         let vault = self.clone();
-        tokio::spawn(async move { vault.run_imports().await });
+        tokio::spawn(async move { vault.run_imports(pressure).await });
         let vault = self.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_secs(60));

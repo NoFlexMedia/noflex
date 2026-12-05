@@ -205,11 +205,15 @@ async fn a_purge_cut_short_by_a_restart_finishes_at_the_next_start() {
 
     let store = open(&db).await;
     assert!(store.get_user(viewer.user_id).await.expect("get").is_none());
+    let tasks = noflex_plugin_host::BackgroundTasks::default();
     let worker = PurgeWorker {
         storage: store.clone(),
         erasure: Arc::default(),
+        task: tasks.register(noflex_plugin_host::BackgroundTaskKind::AccountPurge),
     };
     assert_eq!(worker.run_pending().await.expect("purge"), 1);
+    let reported = tasks.snapshot()[0].last_run.clone().expect("reported");
+    assert_eq!((reported.done, reported.failed), (1, 0));
     assert!(!own.exists(), "their own copy goes");
     assert!(shared.exists(), "a copy someone else's job shares stays");
     let actors = store

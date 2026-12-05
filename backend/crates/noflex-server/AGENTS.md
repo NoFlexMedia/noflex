@@ -52,7 +52,7 @@ The `noflex` binary: config, wiring, HTTP routes, and the background workers. Se
 - Derivative paths are the stored `photo_derivatives.path`; never recompute one from `Ingest::derived` to read it.
 - **Zips stream** (`src/photos/zip.rs`): stored entries with data descriptors, ZIP64 only where a field overflows. Never collect a zip in memory; test changes against the `zip` crate with `always_zip64`.
 - **Imports land through `Ingest::land`**, as uploads do: sealed to `.uploads` while hashed, then `begin_photo_upload` for dedupe and quota. A Takeout's archives are all opened before pairing, as Takeout splits folders across them. An attached folder is walked without following links and opened through `RootCapability`, and never written.
-- Every import reports through the `PhotoImports` background task with counts only: never `working_on` a photo, as administrators see the task.
+- Every import reports through the `PhotoImports` background task with counts only: never `working_on` a photo, as administrators see the task. It waits at the pressure gate before each file.
 
 ### Photo analysis
 

@@ -41,6 +41,13 @@ pub enum BackgroundTaskKind {
     /// Reading people's photos for search, faces, pets, text, labels and
     /// places. Never names a photo: they're their owners' alone.
     PhotoAnalysis,
+    /// Clearing photo uploads abandoned part way.
+    PhotoUploads,
+    /// Deleting photos trashed long enough ago.
+    PhotoTrash,
+    /// Removing what deleted accounts left behind: their activity and
+    /// files on disk.
+    AccountPurge,
 }
 
 /// What a run is doing now.
@@ -77,6 +84,12 @@ pub enum BackgroundStep {
     AnalysingPhotos,
     /// Grouping faces and pets into people and pets.
     GroupingFaces,
+    /// Removing photo uploads nobody finished.
+    ClearingUploads,
+    /// Deleting expired photos from the trash.
+    EmptyingTrash,
+    /// Removing a deleted account's activity and files.
+    PurgingAccounts,
 }
 
 /// A sweep and how it's going.

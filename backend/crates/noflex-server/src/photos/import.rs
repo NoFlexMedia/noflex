@@ -31,7 +31,7 @@ use noflex_core::{MediaFileId, PhotoImportId, WorkId};
 use noflex_crypto::{DecryptingReader, EncryptingWriter, SecretKey};
 use noflex_graphql::photos::{PhotoCaller, PhotoVaultError};
 use noflex_photos::takeout::{Sidecar, TakeoutJson, pair_sidecars, parse_json};
-use noflex_plugin_host::BackgroundStep;
+use noflex_plugin_host::{BackgroundGate, BackgroundStep, PressureHandle};
 use noflex_storage::{
     ImportedPhotoDetails, PhotoImport, PhotoImportArchive, PhotoImportSource, PhotoImportState,
     PhotoLocation, PhotoUpload, UploadStart,
@@ -575,6 +575,8 @@ struct Run<'a> {
     key: SecretKey,
     quota: Option<u64>,
     last_report: Instant,
+    /// Held back between files while the host is under pressure.
+    gate: Option<BackgroundGate>,
 }
 
 impl Run<'_> {
@@ -799,7 +801,7 @@ impl PhotoVault {
         self.remove_orphaned_files().await;
     }
 
-    pub(super) async fn run_imports(self: Arc<Self>) {
+    pub(super) async fn run_imports(self: Arc<Self>, pressure: PressureHandle) {
         match self.storage.requeue_running_photo_imports().await {
             Ok(0) => {}
             Ok(requeued) => {
@@ -809,7 +811,7 @@ impl PhotoVault {
         }
         loop {
             match self.storage.next_queued_photo_import().await {
-                Ok(Some(import)) => self.run_import(import).await,
+                Ok(Some(import)) => self.run_import_with(import, Some(pressure.gate())).await,
                 Ok(None) => {
                     let _ = tokio::time::timeout(
                         Duration::from_secs(600),
@@ -826,7 +828,12 @@ impl PhotoVault {
     }
 
     /// Run `import` to the end, or until it's cancelled or fails.
-    pub async fn run_import(&self, mut import: PhotoImport) {
+    pub async fn run_import(&self, import: PhotoImport) {
+        self.run_import_with(import, None).await;
+    }
+
+    /// [`run_import`](Self::run_import), admitting each file through `gate`.
+    async fn run_import_with(&self, mut import: PhotoImport, gate: Option<BackgroundGate>) {
         let guard = self.imports_task.start();
         guard.step(BackgroundStep::ListingPhotos, None);
         import.state = PhotoImportState::Running;
@@ -868,6 +875,7 @@ impl PhotoVault {
             key,
             quota,
             last_report: Instant::now(),
+            gate,
         };
         if !run.report(true).await {
             return self.finish_import(run.import, None).await;
@@ -919,6 +927,9 @@ impl PhotoVault {
             return None;
         }
         for item in items {
+            if let Some(gate) = run.gate.as_mut() {
+                guard.admit(gate).await;
+            }
             let id = MediaFileId::new();
             let path = self.ingest.upload_path(id);
             let key = run.key.clone();

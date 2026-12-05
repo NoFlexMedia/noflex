@@ -599,6 +599,18 @@ enum BackgroundStep {
 	Grouping faces and pets into people and pets.
 	"""
 	GROUPING_FACES
+	"""
+	Removing photo uploads nobody finished.
+	"""
+	CLEARING_UPLOADS
+	"""
+	Deleting expired photos from the trash.
+	"""
+	EMPTYING_TRASH
+	"""
+	Removing a deleted account's activity and files.
+	"""
+	PURGING_ACCOUNTS
 }
 
 """
@@ -664,6 +676,19 @@ enum BackgroundTaskKind {
 	places. Never names a photo: they're their owners' alone.
 	"""
 	PHOTO_ANALYSIS
+	"""
+	Clearing photo uploads abandoned part way.
+	"""
+	PHOTO_UPLOADS
+	"""
+	Deleting photos trashed long enough ago.
+	"""
+	PHOTO_TRASH
+	"""
+	Removing what deleted accounts left behind: their activity and
+	files on disk.
+	"""
+	ACCOUNT_PURGE
 }
 
 input BeginPhotoUploadInput {

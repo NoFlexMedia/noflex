@@ -932,6 +932,9 @@ async fn deleting_an_account_purges_its_photos_locked_and_all() {
     let worker = PurgeWorker {
         storage: f.store.clone(),
         erasure: Arc::default(),
+        task: noflex_plugin_host::BackgroundTaskHandle::unlisted(
+            noflex_plugin_host::BackgroundTaskKind::AccountPurge,
+        ),
     };
     assert_eq!(worker.run_pending().await.expect("purge"), 1);
     for file in &files {

@@ -642,6 +642,7 @@ async fn run(
     let _purge_worker = Arc::new(noflex_server::erasure::PurgeWorker {
         storage: storage.clone(),
         erasure: erasure.clone(),
+        task: task(noflex_plugin_host::BackgroundTaskKind::AccountPurge),
     })
     .spawn();
     let photo_ingest = Arc::new(
@@ -658,7 +659,7 @@ async fn run(
         photo_ingest.clone(),
         task(noflex_plugin_host::BackgroundTaskKind::PhotoImports),
     );
-    photo_vault.spawn();
+    photo_vault.spawn(pressure.clone());
     let schema = build_schema(SchemaContext {
         storage: Some(storage.clone()),
         scanner: Some(scan_registry.clone()),
@@ -784,8 +785,11 @@ async fn run(
     noflex_server::photos::spawn_upload_sweeper(
         photo_ingest.clone(),
         std::time::Duration::from_secs(u64::from(cfg.photos.abandon_upload_hours) * 60 * 60),
+        task(noflex_plugin_host::BackgroundTaskKind::PhotoUploads),
     );
-    noflex_server::photos::TrashSweeper::new(storage.clone()).spawn();
+    noflex_server::photos::TrashSweeper::new(storage.clone())
+        .with_task(task(noflex_plugin_host::BackgroundTaskKind::PhotoTrash))
+        .spawn();
     let photo_state =
         noflex_server::photos::PhotoRouteState::new(storage.clone(), jwt.clone(), photo_ingest);
     let photo_routes = noflex_server::photos::routes(photo_state.clone())

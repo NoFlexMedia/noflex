@@ -26,6 +26,7 @@ mod photo_motion;
 mod photo_raw;
 mod photo_saver;
 mod photo_sharing;
+mod photo_tasks;
 mod photo_vault;
 mod photos;
 mod plugin_lifecycle;

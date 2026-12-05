@@ -338,8 +338,12 @@ async fn the_trash_sweep_deletes_expired_photos_and_their_files() {
         .expect("trash lately");
     let before = f.store.photo_usage(f.library).await.expect("usage");
 
-    let sweeper = TrashSweeper::new(f.store.clone());
-    assert_eq!(sweeper.purge_expired(now).await.expect("purge"), 1);
+    let tasks = noflex_plugin_host::BackgroundTasks::default();
+    let sweeper = TrashSweeper::new(f.store.clone())
+        .with_task(tasks.register(noflex_plugin_host::BackgroundTaskKind::PhotoTrash));
+    assert_eq!(sweeper.sweep(now).await, 1);
+    let reported = tasks.snapshot()[0].last_run.clone().expect("reported");
+    assert_eq!((reported.done, reported.failed), (1, 0));
     assert!(
         f.store
             .get_photo_asset(expired)

@@ -440,6 +440,7 @@ class _Dock extends StatelessWidget {
   Widget build(BuildContext context) {
     if (state.video) return const SizedBox.shrink();
     return Container(
+      width: double.infinity,
       constraints: BoxConstraints(
         maxHeight: MediaQuery.sizeOf(context).height * 0.42,
       ),
@@ -539,7 +540,7 @@ class _ToolTab extends StatelessWidget {
   );
 }
 
-class _CropTools extends StatelessWidget {
+class _CropTools extends SignalWidget {
   const _CropTools({required this.state});
   final EditorState state;
 
@@ -615,7 +616,7 @@ class _CropTools extends StatelessWidget {
   }
 }
 
-class _AdjustTools extends StatelessWidget {
+class _AdjustTools extends SignalWidget {
   const _AdjustTools({required this.state});
   final EditorState state;
 
@@ -648,7 +649,7 @@ class _AdjustTools extends StatelessWidget {
 }
 
 /// Each filter's swatch is the photo drawn with it, small.
-class _FilterTools extends StatelessWidget {
+class _FilterTools extends SignalWidget {
   const _FilterTools({required this.state, required this.image});
   final EditorState state;
   final ui.Image? image;

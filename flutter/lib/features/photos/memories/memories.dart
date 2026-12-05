@@ -293,9 +293,11 @@ class _MemoryStoryState extends State<MemoryStory>
     _stopPreloading = effect(() {
       final next = _following;
       final url = next == null ? null : _stillOf(next);
-      if (url != null) {
-        untracked(() => unawaited(precacheImage(photoImage(url), context)));
-      }
+      if (url == null) return;
+      // After the frame: the context can't be read while this sets up.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(precacheImage(photoImage(url), context));
+      });
     });
   }
 
@@ -506,62 +508,64 @@ class _MemoryStoryState extends State<MemoryStory>
                   ),
                   Expanded(
                     child: LayoutBuilder(
-                      builder: (context, constraints) => Listener(
-                        behavior: HitTestBehavior.opaque,
-                        onPointerDown: _down,
-                        onPointerMove: _move,
-                        onPointerUp: (event) =>
-                            _up(event, constraints.maxWidth),
-                        onPointerCancel: _cancel,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            if (photo.thumbhash case final hash?)
-                              Opacity(
-                                opacity: 0.5,
-                                child: ImageFiltered(
-                                  imageFilter: ImageFilter.blur(
-                                    sigmaX: 24,
-                                    sigmaY: 24,
+                      builder: (context, constraints) => ClipRect(
+                        child: Listener(
+                          behavior: HitTestBehavior.opaque,
+                          onPointerDown: _down,
+                          onPointerMove: _move,
+                          onPointerUp: (event) =>
+                              _up(event, constraints.maxWidth),
+                          onPointerCancel: _cancel,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              if (photo.thumbhash case final hash?)
+                                Opacity(
+                                  opacity: 0.5,
+                                  child: ImageFiltered(
+                                    imageFilter: ImageFilter.blur(
+                                      sigmaX: 24,
+                                      sigmaY: 24,
+                                    ),
+                                    child: Image(
+                                      image: ThumbHashImage(hash),
+                                      fit: BoxFit.cover,
+                                    ),
                                   ),
-                                  child: Image(
-                                    image: ThumbHashImage(hash),
-                                    fit: BoxFit.cover,
+                                ),
+                              // A slow push in, as a slideshow does.
+                              Transform.scale(
+                                scale: still ? 1 : 1 + 0.06 * progress,
+                                child: _Still(
+                                  key: ValueKey(photo.workId),
+                                  url: _stillOf(photo),
+                                  onShown: () => _clock.loaded.value = true,
+                                ),
+                              ),
+                              Positioned(
+                                left: 16,
+                                bottom: 16,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0x73000000),
+                                    borderRadius: BorderRadius.circular(
+                                      NfRadii.pill,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    DateFormat.yMMMMd().format(
+                                      photo.takenAt.toLocal(),
+                                    ),
+                                    style: nfText(13, color: Colors.white),
                                   ),
                                 ),
                               ),
-                            // A slow push in, as a slideshow does.
-                            Transform.scale(
-                              scale: still ? 1 : 1 + 0.06 * progress,
-                              child: _Still(
-                                key: ValueKey(photo.workId),
-                                url: _stillOf(photo),
-                                onShown: () => _clock.loaded.value = true,
-                              ),
-                            ),
-                            Positioned(
-                              left: 16,
-                              bottom: 16,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: const Color(0x73000000),
-                                  borderRadius: BorderRadius.circular(
-                                    NfRadii.pill,
-                                  ),
-                                ),
-                                child: Text(
-                                  DateFormat.yMMMMd().format(
-                                    photo.takenAt.toLocal(),
-                                  ),
-                                  style: nfText(13, color: Colors.white),
-                                ),
-                              ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),

@@ -43,6 +43,10 @@ class _ClipViewState extends State<ClipView> {
 
   /// The first frame is up, so the clip can fade in over the still.
   final _showing = signal(false);
+
+  /// The clip's shape, once it's known: the picture goes on black of
+  /// exactly that shape, since the texture's alpha isn't to be trusted.
+  final _aspect = signal<double?>(null);
   final _subscriptions = <StreamSubscription<Object?>>[];
 
   @override
@@ -68,14 +72,21 @@ class _ClipViewState extends State<ClipView> {
       ..add(
         _player.stream.width.listen((width) {
           if ((width ?? 0) > 0) _showing.value = true;
+          _measure();
         }),
       )
+      ..add(_player.stream.height.listen((_) => _measure()))
       ..add(
         _player.stream.completed.listen((done) {
           if (done && !widget.loop) widget.onEnded?.call();
         }),
       );
     unawaited(_open());
+  }
+
+  void _measure() {
+    final width = _player.state.width ?? 0, height = _player.state.height ?? 0;
+    if (width > 0 && height > 0) _aspect.value = width / height;
   }
 
   Future<void> _open() async {
@@ -116,16 +127,26 @@ class _ClipViewState extends State<ClipView> {
     builder: (context) {
       final video = _video;
       final handle = _handle.value;
-      final Widget picture = video != null
+      final aspect = _aspect.value;
+      final Widget surface = video != null
           ? Video(
               controller: video,
               controls: NoVideoControls,
-              fit: widget.fit,
-              fill: Colors.transparent,
+              fit: BoxFit.fill,
             )
           : handle != null
           ? NativePicture(handle: handle)
           : const SizedBox.shrink();
+      final Widget picture = aspect == null
+          ? const SizedBox.shrink()
+          : FittedBox(
+              fit: widget.fit,
+              child: SizedBox(
+                width: aspect * 1000,
+                height: 1000,
+                child: ColoredBox(color: Colors.black, child: surface),
+              ),
+            );
       return AnimatedOpacity(
         opacity: _showing.value ? 1 : 0,
         duration: MediaQuery.disableAnimationsOf(context)

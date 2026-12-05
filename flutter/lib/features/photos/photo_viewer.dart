@@ -266,16 +266,13 @@ class _PhotoViewerState extends State<PhotoViewer> {
     final saved = await openPhotoEditor(detail!);
     if (saved == null || !mounted) return;
     widget.onChanged?.call([RemotePhoto.fromTile(saved)]);
-    final workId = item.workId;
-    await photoDetails.read(workId);
-    if (photoDetails.of(workId).peek()?.edit?.state ==
-        GPhotoEditState.PENDING) {
-      photoDetails.follow(
-        workId,
-        done: (detail) =>
-            widget.onChanged?.call([RemotePhoto.fromTile(detail)]),
-      );
-    }
+    // Its pictures are made just after: read it until they are, and the
+    // view under the viewer then shows them too.
+    await photoDetails.read(item.workId);
+    photoDetails.follow(
+      item.workId,
+      done: (detail) => widget.onChanged?.call([RemotePhoto.fromTile(detail)]),
+    );
   }
 
   KeyEventResult _onKey(FocusNode _, KeyEvent event) {

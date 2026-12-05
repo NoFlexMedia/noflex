@@ -59,7 +59,11 @@ class PhotoDetails {
                 _shown[workId]?.peek() == null;
             return _shown[workId]?.peek();
           })
-          .whenComplete(() => _reading.remove(workId));
+          // A block, not an arrow: whenComplete waits on a future its
+          // callback returns, and remove returns this very one.
+          .whenComplete(() {
+            _reading.remove(workId);
+          });
 
   void put(PhotoDetail detail) =>
       (_shown[detail.workId] ??= signal(null)).value = detail;

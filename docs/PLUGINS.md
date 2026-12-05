@@ -191,7 +191,7 @@ The manifest is TOML in a `.wasm` custom section named `noflex:manifest`. Keep i
 | `tag_namespaces`                           | optional   | Namespaces `host-tags` writes: lowercase letters, digits, `-`; see [Tags](#tags)                                |
 | `settings`                                 | optional   | `[[settings]]`; see [Settings](#settings)                                                                       |
 | `tasks`                                    | optional   | `[[tasks]]`: `name`, `interval_ms`, optional `payload` or `per_user`; see [Background tasks](#background-tasks) |
-| `embedding`                                | `embedder` | `[embedding]`: `namespace` vectors are stored under, `model_id`, `dimensions` every vector must have, and `custom_models`; see [Custom embedding models](#custom-embedding-models) |
+| `embedding`                                | `embedder` | `[embedding]`: `namespace` vectors are stored under, `model_id`, `dimensions` every vector must have, `custom_models` (see [Custom embedding models](#custom-embedding-models)), and `purpose`: `works` (default) or `photos` (photo-search queries, compared with the image model named by `namespace`) |
 | `events`                                   | optional   | `notifier` only: event names to receive (`work-added`, `playback-started`, ...); unset is all                   |
 | `priority.<hook>`                          | optional   | Per-hook default priority; server config can override                                                           |
 | `deadlines_secs.<hook>`                    | optional   | Per-hook call deadline in seconds, default 30                                                                   |

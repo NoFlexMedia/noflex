@@ -53,6 +53,15 @@ The `noflex` binary: config, wiring, HTTP routes, and the background workers. Se
 - **Imports land through `Ingest::land`**, as uploads do: sealed to `.uploads` while hashed, then `begin_photo_upload` for dedupe and quota. A Takeout's archives are all opened before pairing, as Takeout splits folders across them. An attached folder is walked without following links and opened through `RootCapability`, and never written.
 - Every import reports through the `PhotoImports` background task with counts only: never `working_on` a photo, as administrators see the task.
 
+### Photo analysis
+
+- **Every model fills a slot and names the model in it** (`src/photos/analysis.rs`): `semantic`, `faces`, `pets`, `ocr`, `labels`, `places`, `hash`. A slot's model is its pinned dirs' names (`yunet+kprpe-vitb-dfa`), and a photo is analysed in a slot until `photo_analysis` names that model, so a new pin reanalyses that slot alone. Bump `LABEL_RULES` when label heuristics change; the gazetteer's model is its contents' hash.
+- **Models are read from `plugin.assets_dir`**, laid out as `cargo xtask model-fetch` does; a slot whose files are missing waits until they're there. Nothing is downloaded at run time.
+- **The worker reads the sealed preview through `Ingest`**, as the byte routes do, and decodes it in memory: upright, 2048 px, and never on disk in the clear. Places need no pixels.
+- Newest uploads first, one photo at a time at the background gate. On a desktop CPU (8 threads) a photo takes 0.5–1.7 s with every model: about a day per 100,000 photos, which is why it yields.
+- **`serverActivity` never names a photo**: the sweep reports counts only.
+- `People` (`src/photos/people.rs`) puts new faces and pets with their nearest cluster after each batch and reruns DBSCAN when the queue drains and hourly. Its thresholds were measured on a test set (KP-RPE: 0.37–0.84 within a person, under 0.2 between people); retune them with the `analyse` example when a face or pet pin changes.
+
 ## Erasure
 
 - **Deleting an account is one serial transaction** (`Storage::delete_account`): the user row, sessions and API keys go before the mutation answers. What can't cascade (the activity log, files on disk) waits in `account_purges` for `PurgeWorker` (`src/erasure.rs`).

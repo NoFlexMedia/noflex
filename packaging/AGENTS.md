@@ -15,6 +15,7 @@ macos/           # the Apple Silicon server bundle's build and linkage check
 smoke/           # what every bundle must pass on its own platform
 third-party/     # apps.toml and notices/: third-party code the apps ship — see third-party/AGENTS.md
 model.toml, onnxruntime.toml  # what a server bundle downloads, by hash
+photo-models.toml # Photos' models and GeoNames, by hash; geonames/derive.awk makes places.tsv
 ```
 
 ## Rules
@@ -23,6 +24,8 @@ model.toml, onnxruntime.toml  # what a server bundle downloads, by hash
 - **Every `NOFLEX_*` name in `nix/`, `linux/`, `container/` and `windows/`, comments included, must be one the server reads**; `packaging_sets_only_variables_the_server_reads` in `noflex-server/src/config.rs` enforces it.
 - Linux bundles install to `/opt/noflex`; the unit, the packages and the docs all assume it.
 - Port 28793 is in the installer, the container and each config: change them together with the server's default.
+- **Photos' models are pinned one `[[model]]` per dir in `photo-models.toml`**, each with its license. The dir name is the model's name in the analysis worker, so a new export gets a new dir. `redistribute = false` (KP-RPE, whose weights follow WebFace12M's research-only terms) keeps a model out of release bundles and the flake's `assets`; `model-fetch` still fetches it for an operator.
+- **GeoNames republishes at fixed URLs, so its pin is an Internet Archive snapshot.** `geonames/derive.awk` turns it into `places.tsv` for both `model-fetch` and the flake, under `LC_ALL=C`; a change to the script changes `places_sha256`, which is also the flake's fixed-output hash.
 - Windows has no Nix: its release build uses rustup and MSVC. `docs/PACKAGING.md` says how to check a change with zig and Wine.
 
 ## ffmpeg

@@ -3,9 +3,9 @@
 // Where the viewer's photos were taken, on the map the server proxies, as
 // the web's `PlacesMap.svelte` shows it with MapLibre. Everything comes from
 // this server's `/photos/map/` route, signed in, so the map's host never sees
-// the viewer: the style, its shaded-relief raster for the world as a whole,
-// and the vector tiles closer in, which this draws itself (water, land,
-// boundaries, roads and place names, in the style's colours) rather than
+// the viewer: the style, its shaded-relief raster, and the vector tiles over
+// it at every zoom, which this draws itself (water, land, boundaries, roads
+// and place names, in the style's colours) rather than
 // bringing a map library in for one page. Photos are dots, gathered into
 // counted clusters where they crowd; a cluster zooms in, a dot opens its
 // photos.
@@ -513,7 +513,8 @@ class _PlacesMapState extends State<PlacesMap> {
           if (image != null) rasterTiles.add((_tileRect(tz, x, y), image));
         }
       }
-      if (sources.vector != null && zoom >= 2) {
+      // From the world view in: the relief alone reads as a blank page.
+      if (sources.vector != null) {
         final z = zoom.floor().clamp(0, sources.vectorMax);
         for (final (tz, x, y) in _cover(z)) {
           final count = 1 << tz;

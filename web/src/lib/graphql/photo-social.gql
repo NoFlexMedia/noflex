@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+fragment AlbumCommentFields on AlbumComment {
+  id
+  albumId
+  workId
+  body
+  at
+  formerMember
+  canDelete
+  mine
+  author { id name }
+}
+
+fragment AlbumLikesFields on AlbumLikes {
+  albumId
+  workId
+  count
+  liked
+  people { id name }
+}
+
+fragment AlbumActivityFields on AlbumActivity {
+  id
+  kind
+  at
+  itemCount
+  actor { id name }
+  items { workId thumbUrl thumbhash }
+  comment { ...AlbumCommentFields }
+}
+
+query PhotoAlbumFeed($id: ID!) @cache(policy: NetworkOnly) {
+  photoAlbumActivity(id: $id, first: 100) { ...AlbumActivityFields }
+}
+
+subscription PhotoAlbumFeedUpdates($id: ID!) {
+  photoAlbumActivity(id: $id, first: 100) { ...AlbumActivityFields }
+}
+
+query PhotoAlbumThread($id: ID!, $workId: ID) @cache(policy: NetworkOnly) {
+  photoAlbum(id: $id) {
+    id
+    likes(workId: $workId) { ...AlbumLikesFields }
+    comments(workId: $workId) { ...AlbumCommentFields }
+  }
+}
+
+mutation SetPhotoAlbumLike($id: ID!, $workId: ID, $liked: Boolean!) {
+  setPhotoAlbumLike(id: $id, workId: $workId, liked: $liked) { ...AlbumLikesFields }
+}
+
+mutation CommentOnPhotoAlbum($id: ID!, $workId: ID, $body: String!) {
+  commentOnPhotoAlbum(id: $id, workId: $workId, body: $body) { ...AlbumCommentFields }
+}
+
+mutation DeletePhotoAlbumComment($id: ID!) {
+  deletePhotoAlbumComment(id: $id) { id }
+}
+
+mutation MarkPhotoAlbumSeen($id: ID!) {
+  markPhotoAlbumSeen(id: $id) { id unread { count lastSeenAt since } }
+}

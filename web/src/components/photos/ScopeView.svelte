@@ -38,8 +38,10 @@
    * `onchanged()` follows anything that changes counts. With `addTo` (an
    * album's `{ id, title }`), picking is for adding to it, and `onadded()`
    * follows.
+   * `social` (`{ albumId, changed }`) gives an album's viewer its likes and
+   * comments, read again whenever `changed` does.
    */
-  let { timeline, kind = "timeline", album = null, ownerName = null, onchanged = null, addTo = null, onadded = null } = $props();
+  let { timeline, kind = "timeline", album = null, ownerName = null, onchanged = null, addTo = null, onadded = null, social = null } = $props();
 
   const selection = new Selection();
   let busy = $state(false);
@@ -245,7 +247,7 @@
 {/if}
 
 {#if viewing}
-  <Viewer assets={timeline.assets} id={viewing} onclose={closePhoto} onstep={stepTo} actions={viewerActions} onaction={viewerAct} onmove={viewingOwn ? moveToLocked : null} bind:element={viewerElement} />
+  <Viewer assets={timeline.assets} id={viewing} onclose={closePhoto} onstep={stepTo} actions={viewerActions} onaction={viewerAct} onmove={viewingOwn ? moveToLocked : null} {social} bind:element={viewerElement} />
 {/if}
 
 <AlbumPicker bind:open={picking} ids={picked ?? mine.map((tile) => tile.workId)} ondone={() => { if (!picked) selection.clear(); onchanged?.(); }} />

@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
-  import ClockCounterClockwise from "phosphor-svelte/lib/ClockCounterClockwise";
+  import ChatsCircle from "phosphor-svelte/lib/ChatsCircle";
   import DotsThree from "phosphor-svelte/lib/DotsThree";
   import HardDrives from "phosphor-svelte/lib/HardDrives";
   import ImagesSquare from "phosphor-svelte/lib/ImagesSquare";
@@ -11,16 +11,17 @@
   import Trash from "phosphor-svelte/lib/Trash";
   import UploadSimple from "phosphor-svelte/lib/UploadSimple";
   import UsersThree from "phosphor-svelte/lib/UsersThree";
-  import { onDestroy } from "svelte";
-  import { goto } from "$app/navigation";
-  import { DeletePhotoAlbumStore, PhotoAlbumActivityStore, RemovePhotoAlbumMemberStore, UpdatePhotoAlbumStore } from "$houdini";
+  import { onDestroy, untrack } from "svelte";
+  import { MediaQuery } from "svelte/reactivity";
+  import { goto, pushState } from "$app/navigation";
+  import { DeletePhotoAlbumStore, MarkPhotoAlbumSeenStore, PhotoAlbumFeedStore, PhotoAlbumFeedUpdatesStore, RemovePhotoAlbumMemberStore, UpdatePhotoAlbumStore } from "$houdini";
   import { failure, refetch, request } from "$lib/graphql.js";
+  import { LiveQuery } from "$lib/liveQuery.svelte.js";
   import { addToAlbum } from "$lib/photos/actions.js";
-  import { thumbhash } from "$lib/photos/thumbhash.js";
+  import { Thread } from "$lib/photos/social.svelte.js";
   import { Timeline } from "$lib/photos/timeline.svelte.js";
   import { ACCEPT, uploads } from "$lib/photos/upload.svelte.js";
   import { app } from "$lib/session.svelte.js";
-  import { mediaUrl } from "$lib/tokens.js";
   import { attempt, confirmAction, toast } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
   import AlbumFidelity from "$components/photos/AlbumFidelity.svelte";
@@ -28,6 +29,8 @@
   import MembersSheet from "$components/photos/MembersSheet.svelte";
   import ScopeView from "$components/photos/ScopeView.svelte";
   import UploadTray from "$components/photos/UploadTray.svelte";
+  import AlbumPanel from "$components/photos/social/AlbumPanel.svelte";
+  import LikeButton from "$components/photos/social/LikeButton.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
   import Menu from "$components/ui/Menu.svelte";
   import MenuItem from "$components/ui/MenuItem.svelte";
@@ -78,15 +81,57 @@
   let membersOpen = $state(false);
   let fidelityOpen = $state(false);
   let linksOpen = $state(false);
-  let activityOpen = $state(false);
-  let activity = $state(null);
+
+  // ---- Likes, comments and activity: pushed as they happen ----
+  let feed = $state(null);
   $effect(() => {
-    if (!activityOpen) return;
-    activity = null;
-    request(new PhotoAlbumActivityStore(), { id: data.id })
-      .then((value) => { activity = value.photoAlbum?.activity ?? []; })
-      .catch((cause) => { activity = []; toast(cause.message, "error"); });
+    const next = new LiveQuery(new PhotoAlbumFeedStore(), [new PhotoAlbumFeedUpdatesStore()], 20000);
+    feed = next;
+    return next.start({ id: data.id });
   });
+  let entries = $derived(feed?.data?.photoAlbumActivity ?? null);
+  let albumThread = $derived(new Thread(data.id));
+  // The album's likes, read again with each change to its activity.
+  $effect(() => {
+    void entries;
+    const thread = albumThread;
+    untrack(() => thread.load());
+  });
+
+  // What was new when the album was opened, then what came while the panel was shut.
+  const wide = new MediaQuery("min-width: 1100px");
+  let panelOpen = $state(false);
+  let since = $state(null);
+  let unreadAtOpen = $state(0);
+  let countedFrom = $state(Date.now());
+  let firstLook = $state(null);
+  $effect(() => {
+    if (!album || firstLook === album.id) return;
+    firstLook = album.id;
+    since = album.unread?.since ?? null;
+    unreadAtOpen = album.unread?.count ?? 0;
+    countedFrom = Date.now();
+    panelOpen = wide.current && (album.memberCount > 0 || album.access !== "OWNER");
+  });
+  const byOthersAfter = (at) => (entries ?? []).filter((entry) => entry.actor?.id !== app.viewer?.id && Date.parse(entry.at) > at).length;
+  let unseen = $derived(panelOpen ? 0 : unreadAtOpen + byOthersAfter(countedFrom));
+  $effect(() => {
+    if (panelOpen) untrack(() => { unreadAtOpen = 0; countedFrom = Date.now(); });
+  });
+  // Looking at the album is seeing what's new in it, for the Albums list.
+  let seenTimer;
+  let albumId = $derived(album?.id ?? null);
+  $effect(() => {
+    if (!albumId || !entries) return;
+    const id = albumId;
+    clearTimeout(seenTimer);
+    seenTimer = setTimeout(() => { if (!document.hidden) request(new MarkPhotoAlbumSeenStore(), { id }).catch(() => {}); }, 1200);
+  });
+  let social = $derived({ albumId: data.id, changed: entries });
+  function openPhoto(workId) {
+    if (!wide.current) panelOpen = false;
+    pushState("", { photo: workId });
+  }
 
   let editing = $state(false);
   let form = $state({ title: "", description: "" });
@@ -108,21 +153,15 @@
     if (ok && (await attempt(() => request(new RemovePhotoAlbumMemberStore(), { id: album.id, userId: app.viewer.id }), "You left the album"))) goto("/photos/albums");
   }
 
-  const ago = (value) => new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-  const said = (entry) => {
-    const who = entry.actor?.name ?? "Someone";
-    if (entry.kind === "ADDED") return `${who} added ${entry.itemCount} ${entry.itemCount === 1 ? "photo" : "photos"}`;
-    if (entry.kind === "JOINED") return `${who} joined`;
-    return `${who} left`;
-  };
-  onDestroy(() => clearTimeout(landedTimer));
+  onDestroy(() => { clearTimeout(landedTimer); clearTimeout(seenTimer); });
 </script>
 
 <svelte:head><title>{album?.title ?? "Album"} · Photos · NoFlex</title></svelte:head>
 
 <input class="picker" type="file" multiple accept={ACCEPT} bind:this={picker} onchange={picked} tabindex="-1" aria-hidden="true" />
 
-<div class="page">
+<div class="page" class:paneled={wide.current && panelOpen && album}>
+  <div class="main">
   {#if error && !album}
     <State kind="error" title="This album couldn’t load" message={error} action={() => refetch(store)} />
   {:else if result.data && !album}
@@ -145,7 +184,11 @@
         {/if}
         <button class="icon-btn solid" type="button" aria-label="Shared with" title="Shared with" onclick={() => (membersOpen = true)}><UsersThree /></button>
         {#if owner}<button class="icon-btn solid" type="button" aria-label="Share by link" title="Share by link" onclick={() => (linksOpen = true)}><LinkSimple /></button>{/if}
-        <button class="icon-btn solid" type="button" aria-label="Activity" title="Activity" onclick={() => (activityOpen = true)}><ClockCounterClockwise /></button>
+        <LikeButton thread={albumThread} solid />
+        <button class="icon-btn solid panel-toggle" type="button" aria-label={unseen ? `Activity and comments, ${unseen} new` : "Activity and comments"} title="Activity and comments" aria-pressed={panelOpen} onclick={() => (panelOpen = !panelOpen)}>
+          <ChatsCircle />
+          {#if unseen}<span class="unseen">{unseen > 99 ? "99+" : unseen}</span>{/if}
+        </button>
         <Menu width={220}>
           {#snippet trigger(props)}<button {...props} class="icon-btn solid" aria-label="More"><DotsThree weight="bold" /></button>{/snippet}
           {#if owner}
@@ -163,8 +206,14 @@
         {#if canAdd}<a class="btn sm" href={`/photos?addTo=${album.id}`}><Plus size={16} />Add photos</a>{/if}
       </State>
     {:else if timeline}
-      {#key timeline}<ScopeView {timeline} kind="album" {album} {ownerName} onchanged={() => refetch(store)} />{/key}
+      {#key timeline}<ScopeView {timeline} kind="album" {album} {ownerName} {social} onchanged={() => refetch(store)} />{/key}
     {/if}
+  {/if}
+  </div>
+  {#if wide.current && panelOpen && album}
+    <aside class="side">
+      <AlbumPanel feed={entries} error={feed?.error} likes={albumThread} {since} onopen={openPhoto} onretry={() => feed?.refresh()} />
+    </aside>
   {/if}
 </div>
 
@@ -174,32 +223,11 @@
   <LinkSheet bind:open={linksOpen} albumId={album.id} links={album.links} onchanged={() => refetch(store)} />
 {/if}
 
-<Dialog bind:open={activityOpen} title="Activity" description="Who added what, and who came and went." variant="sheet" width={420}>
-  {#if activity === null}
-    <div class="stack" aria-busy="true">{#each Array(4) as _}<div class="skeleton line"></div>{/each}</div>
-  {:else if !activity.length}
-    <p class="quiet">Nothing yet.</p>
-  {:else}
-    <ol class="activity">
-      {#each activity as entry (entry.id)}
-        <li>
-          <span class="avatar" aria-hidden="true">{(entry.actor?.name ?? "?").slice(0, 1).toUpperCase()}</span>
-          <div>
-            <p>{said(entry)}</p>
-            <small>{ago(entry.at)}</small>
-            {#if entry.items.length}
-              <span class="thumbs">
-                {#each entry.items as item (item.workId)}
-                  <span class="thumb">{#if item.thumbhash}<canvas use:thumbhash={item.thumbhash} aria-hidden="true"></canvas>{/if}{#if item.thumbUrl}<img src={mediaUrl(item.thumbUrl)} alt="" loading="lazy" />{/if}</span>
-                {/each}
-              </span>
-            {/if}
-          </div>
-        </li>
-      {/each}
-    </ol>
-  {/if}
-</Dialog>
+{#if album && !wide.current}
+  <Dialog bind:open={panelOpen} title="Activity" description="Likes, comments, and who added what." variant="sheet" width={440}>
+    <div class="sheet-panel"><AlbumPanel feed={entries} error={feed?.error} likes={albumThread} {since} onopen={openPhoto} onretry={() => feed?.refresh()} heading={false} /></div>
+  </Dialog>
+{/if}
 
 <Dialog bind:open={editing} title="Album" width={460}>
   <form id="album-edit" class="form" onsubmit={save}>
@@ -219,14 +247,13 @@
   .description { white-space: pre-line; max-width: 70ch; }
   .skeleton.head { height: 64px; width: 280px; border-radius: 12px; }
   .skeleton.grid { height: 60vh; border-radius: 12px; }
-  .skeleton.line { height: 52px; border-radius: 10px; }
   .form { display: grid; gap: 16px; }
-  .quiet { color: var(--text-3); }
-  .activity { list-style: none; margin: 0; padding: 0; display: grid; gap: 18px; }
-  .activity li { display: flex; gap: 12px; }
-  .activity p { font-weight: 550; }
-  .activity small { color: var(--text-3); font-size: 0.8rem; }
-  .thumbs { display: flex; gap: 4px; margin-top: 8px; flex-wrap: wrap; }
-  .thumb { position: relative; width: 52px; height: 52px; border-radius: 6px; overflow: hidden; background: var(--surface-2); }
-  .thumb canvas, .thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .page.paneled { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 28px; align-items: start; }
+  .main { min-width: 0; }
+  .side { position: sticky; top: calc(var(--topbar-h) + 12px); height: min(calc(100dvh - 170px), 900px); padding: 18px 16px 16px; border-radius: var(--r-l); background: var(--surface); border: 1px solid var(--line); animation: side-in var(--t) var(--ease-out); }
+  @keyframes side-in { from { opacity: 0; translate: 16px 0; } }
+  .sheet-panel { height: calc(100dvh - 150px); }
+  .panel-toggle { position: relative; }
+  .unseen { position: absolute; top: -3px; right: -3px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 0.68rem; font-weight: 700; line-height: 18px; text-align: center; }
+  @media (prefers-reduced-motion: reduce) { .side { animation: none; } }
 </style>

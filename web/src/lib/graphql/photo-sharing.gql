@@ -10,6 +10,7 @@ fragment PhotoAlbumCard on PhotoAlbum {
   access
   owner { id name }
   cover { workId thumbUrl thumbhash }
+  unread { count lastSeenAt since }
 }
 
 fragment PhotoShareLinkFields on ShareLink {
@@ -46,13 +47,6 @@ query PhotoAlbumPage($id: ID!) @cache(policy: CacheAndNetwork) {
     fidelity
     members { albumId userId name role addedAt }
     links { ...PhotoShareLinkFields }
-  }
-}
-
-query PhotoAlbumActivity($id: ID!) @cache(policy: NetworkOnly) {
-  photoAlbum(id: $id) {
-    id
-    activity(first: 40) { id kind at itemCount actor { id name } items { workId thumbUrl thumbhash } }
   }
 }
 

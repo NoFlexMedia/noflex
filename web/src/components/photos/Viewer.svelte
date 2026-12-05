@@ -8,6 +8,7 @@
   import PlusSquare from "phosphor-svelte/lib/PlusSquare";
   import Trash from "phosphor-svelte/lib/Trash";
   import CaretLeft from "phosphor-svelte/lib/CaretLeft";
+  import ChatCircle from "phosphor-svelte/lib/ChatCircle";
   import CaretRight from "phosphor-svelte/lib/CaretRight";
   import DownloadSimple from "phosphor-svelte/lib/DownloadSimple";
   import DotsThreeVertical from "phosphor-svelte/lib/DotsThreeVertical";
@@ -17,16 +18,20 @@
   import LockSimpleOpen from "phosphor-svelte/lib/LockSimpleOpen";
   import PauseCircle from "phosphor-svelte/lib/PauseCircle";
   import PlayCircle from "phosphor-svelte/lib/PlayCircle";
+  import { untrack } from "svelte";
   import { PhotoAssetDetailStore, SetPhotoFidelityStore } from "$houdini";
   import { request } from "$lib/graphql.js";
   import { bytes } from "$lib/format.js";
   import { app } from "$lib/session.svelte.js";
+  import { Thread } from "$lib/photos/social.svelte.js";
   import { thumbhash } from "$lib/photos/thumbhash.js";
   import { mediaUrl } from "$lib/tokens.js";
   import { attempt } from "$lib/ui.svelte.js";
   import Menu from "$components/ui/Menu.svelte";
   import MenuItem from "$components/ui/MenuItem.svelte";
   import { downloadPhotos } from "./download.js";
+  import LikeButton from "./social/LikeButton.svelte";
+  import PhotoThread from "./social/PhotoThread.svelte";
 
   /**
    * One photo or video at a time over everything: `assets` (the timeline's
@@ -35,15 +40,17 @@
    * into the Locked Folder, or out of it there. `element` is the viewer's
    * own, for a dialog to show over it. `actions(tile)` names what else can be
    * done to it ("favorite", "album", "edit", "archive", "trash", "restore"),
-   * and `onaction(action, tile, detail)` does it.
+   * and `onaction(action, tile, detail)` does it. `social` (`{ albumId,
+   * changed }`), when opened from an album, adds its likes and comments.
    */
-  let { assets, id, onclose, onstep, locked = false, onmove = null, element = $bindable(null), actions = () => [], onaction = null } = $props();
+  let { assets, id, onclose, onstep, locked = false, onmove = null, element = $bindable(null), actions = () => [], onaction = null, social = null } = $props();
 
   let index = $derived(assets.findIndex((asset) => asset.workId === id));
   let tile = $derived(assets[index] ?? null);
   let detail = $state(null);
   let error = $state("");
   let showInfo = $state(false);
+  let showComments = $state(false);
   let previewLoaded = $state(false);
   let zoom = $state({ scale: 1, x: 0, y: 0 });
   // A motion photo's clip plays while it's toggled on, or while the picture is held.
@@ -69,6 +76,15 @@
         else error = "This photo isn’t here any more.";
       })
       .catch((cause) => { if (id === current) error = cause.message; });
+  });
+
+  // An album's likes and comments on the one shown, read again as the album's activity changes.
+  let socialAlbum = $derived(social?.albumId ?? null);
+  let thread = $derived(socialAlbum ? new Thread(socialAlbum, id) : null);
+  $effect(() => {
+    void social?.changed;
+    const current = thread;
+    if (current) untrack(() => current.load());
   });
 
   // The next one's preview, so stepping is instant.
@@ -114,10 +130,11 @@
 
   function keydown(event) {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.target instanceof Element && event.target.closest("input, textarea, [contenteditable]")) return;
     if (event.key === "Escape") { if (zoom.scale > 1) zoom = { scale: 1, x: 0, y: 0 }; else onclose(); }
     else if (event.key === "ArrowRight") step(1);
     else if (event.key === "ArrowLeft") step(-1);
-    else if (event.key === "i") showInfo = !showInfo;
+    else if (event.key === "i") { showInfo = !showInfo; showComments = false; }
     else if (event.key === "m" && detail?.motionUrl) motionOn = !motionOn;
     else return;
     event.preventDefault();
@@ -185,7 +202,13 @@
     {/if}
     {#if tile}
       {@const can = actions(tile)}
-      {#if can.includes("favorite")}<button class="icon-btn" type="button" aria-label={tile.favorite ? "Unfavorite" : "Favorite"} aria-pressed={tile.favorite} class:fav={tile.favorite} onclick={() => onaction?.("favorite", tile, detail)}><Heart weight={tile.favorite ? "fill" : "regular"} /></button>{/if}
+      {#if thread}
+        <LikeButton {thread} />
+        <button class="icon-btn comments" type="button" aria-label="Comments" title="Comments" aria-pressed={showComments} class:on={showComments} onclick={() => { showComments = !showComments; showInfo = false; }}>
+          <ChatCircle />{#if thread.comments?.length}<span class="tally">{thread.comments.length}</span>{/if}
+        </button>
+      {/if}
+      {#if can.includes("favorite") && !thread}<button class="icon-btn" type="button" aria-label={tile.favorite ? "Unfavorite" : "Favorite"} aria-pressed={tile.favorite} class:fav={tile.favorite} onclick={() => onaction?.("favorite", tile, detail)}><Heart weight={tile.favorite ? "fill" : "regular"} /></button>{/if}
       {#if can.includes("album")}<button class="icon-btn" type="button" aria-label="Add to album" title="Add to album" onclick={() => onaction?.("album", tile, detail)}><PlusSquare /></button>{/if}
       {#if can.includes("edit")}<button class="icon-btn" type="button" aria-label="Edit date and place" title="Edit date and place" onclick={() => onaction?.("edit", tile, detail)}><CalendarDots /></button>{/if}
       {#if can.includes("archive")}<button class="icon-btn" type="button" aria-label={tile.archived ? "Unarchive" : "Archive"} title={tile.archived ? "Unarchive" : "Archive"} onclick={() => onaction?.("archive", tile, detail)}><Archive /></button>{/if}
@@ -195,9 +218,12 @@
     {#if detail?.originalUrl}
       <a class="icon-btn" href={mediaUrl(detail.originalUrl)} download={detail.fileName || "photo"} aria-label="Download the original"><DownloadSimple /></a>
     {/if}
-    <button class="icon-btn" type="button" aria-label="Details" aria-pressed={showInfo} class:on={showInfo} onclick={() => (showInfo = !showInfo)}><Info /></button>
+    <button class="icon-btn" type="button" aria-label="Details" aria-pressed={showInfo} class:on={showInfo} onclick={() => { showInfo = !showInfo; showComments = false; }}><Info /></button>
     <Menu width={250} portal={element}>
       {#snippet trigger(props)}<button {...props} class="icon-btn" type="button" aria-label="More"><DotsThreeVertical /></button>{/snippet}
+      {#if thread && tile && actions(tile).includes("favorite")}
+        <MenuItem icon={Heart} onSelect={() => onaction?.("favorite", tile, detail)}>{tile.favorite ? "Remove from favorites" : "Add to favorites"}</MenuItem>
+      {/if}
       <MenuItem icon={FileZip} onSelect={() => attempt(() => downloadPhotos({ workIds: [id] }))}>Download as zip</MenuItem>
       {#if onmove}
         <MenuItem icon={locked ? LockSimpleOpen : LockSimple} onSelect={() => onmove(id)}>{locked ? "Move out of Locked Folder" : "Move to Locked Folder"}</MenuItem>
@@ -205,7 +231,7 @@
     </Menu>
   </div>
 
-  <div class="layout" class:info={showInfo}>
+  <div class="layout" class:info={showInfo || (showComments && thread)}>
     <div class="stage" bind:this={stage} bind:clientWidth={stageWidth} bind:clientHeight={stageHeight} role="presentation" ondblclick={toggleZoom} onpointerdown={pointerdown} onpointermove={pointermove} onpointerup={pointerup} onpointercancel={() => { drag = null; release(); }} oncontextmenu={(event) => { if (detail?.motionUrl) event.preventDefault(); }}>
       {#if error}
         <p class="error" role="alert">{error}</p>
@@ -243,7 +269,9 @@
       {/if}
     </div>
 
-    {#if showInfo}
+    {#if showComments && thread}
+      <PhotoThread {thread} />
+    {:else if showInfo}
       <aside class="details" aria-label="Details">
         {#if detail}
           <dl>
@@ -290,6 +318,10 @@
   .bar .icon-btn { color: #fff; }
   .bar .icon-btn.on { background: var(--surface-3); }
   .bar .icon-btn.fav { color: var(--danger); }
+  .bar .comments { flex: none; display: inline-flex; align-items: center; width: auto; min-width: 40px; padding: 0 10px; gap: 6px; border-radius: 999px; }
+  .bar .tally { font-size: 0.88rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .bar :global(.like) { color: #fff; }
+  .bar :global(.like.on) { color: var(--danger); }
   .layout { grid-row: 1 / -1; display: grid; grid-template-columns: 1fr; min-height: 0; }
   .layout.info { grid-template-columns: 1fr 340px; }
   .stage { position: relative; display: grid; place-items: center; min-width: 0; min-height: 0; overflow: hidden; touch-action: none; user-select: none; }

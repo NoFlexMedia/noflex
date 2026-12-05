@@ -159,6 +159,41 @@ opt-level = 3
 [profile.dev.package.tantivy]
 opt-level = 3
 
+# Photos' decoding, resizing, encoding and sealing: unoptimized, a phone
+# photo takes many seconds to get its thumbnail.
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.fdeflate]
+opt-level = 3
+
+[profile.dev.package.image-webp]
+opt-level = 3
+
+[profile.dev.package.zenjpeg]
+opt-level = 3
+
+[profile.dev.package.thumbhash]
+opt-level = 3
+
+[profile.dev.package.aes]
+opt-level = 3
+
+[profile.dev.package.aes-gcm]
+opt-level = 3
+
+[profile.dev.package.ghash]
+opt-level = 3
+
+[profile.dev.package.polyval]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

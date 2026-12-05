@@ -5,6 +5,9 @@
   import { failure, fetchQuery, refetch } from "$lib/graphql.js";
   import Avatar from "$components/Avatar.svelte";
   import State from "$components/State.svelte";
+  import Dialog from "$components/ui/Dialog.svelte";
+  import PhotoFolderAttach from "./PhotoFolderAttach.svelte";
+  import PhotoKeyBackup from "./PhotoKeyBackup.svelte";
   import RestrictionsSheet from "./RestrictionsSheet.svelte";
   import Meter from "./status/Meter.svelte";
   import { ratio, size } from "./status/fmt.js";
@@ -22,6 +25,7 @@
   let allowed = $derived(rows.filter((row) => row.canCreateLibrary).length);
 
   let editing = $state({ open: false, user: null });
+  let folders = $state({ open: false, user: null });
   let wasOpen = false;
   $effect(() => {
     // Policy edits change the quota column.
@@ -67,7 +71,10 @@
                   {:else}<span class="faint">No limit</span>{/if}
                 </td>
                 <td>{row.allowOriginal ? "Allowed" : "Storage saver only"}</td>
-                <td class="num"><button class="btn ghost sm" onclick={() => (editing = { open: true, user: row.user })}>Policy…</button></td>
+                <td class="num actions">
+                  {#if row.hasLibrary}<button class="btn ghost sm" onclick={() => (folders = { open: true, user: row.user })}>Folders…</button>{/if}
+                  <button class="btn ghost sm" onclick={() => (editing = { open: true, user: row.user })}>Policy…</button>
+                </td>
               </tr>
             {/each}
           </tbody>
@@ -77,10 +84,17 @@
   {/if}
 </div>
 
+<div class="keys"><PhotoKeyBackup /></div>
+
 <RestrictionsSheet bind:open={editing.open} user={editing.user} />
+<Dialog bind:open={folders.open} title="Server folders for {folders.user?.name ?? ''}" description="Photos and videos already on the server, copied into this person’s library." variant="sheet" width={560}>
+  {#if folders.user}<PhotoFolderAttach user={folders.user} />{/if}
+</Dialog>
 
 <style>
   .usage-skel { height: 220px; }
+  .keys { margin-top: 24px; }
+  .actions { white-space: nowrap; }
   .who { display: inline-flex; align-items: center; gap: 10px; }
   .who small { display: block; font-size: 0.78rem; }
   .bar { display: inline-flex; align-items: center; gap: 10px; min-width: 180px; }

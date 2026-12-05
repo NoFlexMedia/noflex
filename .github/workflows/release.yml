@@ -332,21 +332,8 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  # iOS's libmpv: the libmpv-ios release for this tree, built and published
-  # first if it isn't yet.
-  libmpv-ios:
-    needs: check
-    uses: ./.github/workflows/ios.yml
-    with:
-      release: true
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
-
   ios:
-    needs: [check, libmpv-ios]
-    # The Xcode that builds its libmpv, or newer.
+    needs: check
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -356,21 +343,10 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
-      # Run by hand off main, nothing is published: use this run's build.
-      - uses: actions/download-artifact@v8
-        if: needs.libmpv-ios.outputs.published != 'true'
-        with:
-          name: libmpv-ios
-          path: dist/libmpv-ios
       - name: Install the framework
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ -f dist/libmpv-ios/Mpv.xcframework.zip ]; then
-            packaging/darwin/fetch-mpv-framework.sh dist/libmpv-ios/Mpv.xcframework.zip
-          else
-            packaging/darwin/fetch-mpv-framework.sh
-          fi
+        run: packaging/libmpv/fetch.sh ios
       - run: packaging/flutter/build.sh ios
       - uses: actions/upload-artifact@v7
         with:

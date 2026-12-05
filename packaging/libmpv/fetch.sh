@@ -7,7 +7,7 @@
 # first (packaging/flutter/build.sh does). Given a zip, a local build or a
 # libmpv-builds CI artifact, it installs that instead.
 #
-#   fetch.sh macos [libmpv-macos.zip]
+#   fetch.sh macos|ios [libmpv-<platform>.zip]
 #
 # A download must match the lock's checksum and, where `gh` can check it, the
 # provenance libmpv-builds attested. In CI it must. Android, Windows and Linux
@@ -20,10 +20,11 @@ root=$(cd "$here/../.." && pwd)
 lock=$here/prebuilt.lock
 repo=GodTamIt/libmpv-builds
 
-platform=${1:?usage: fetch.sh macos [zip]}
+platform=${1:?usage: fetch.sh macos|ios [zip]}
 zip=${2:-}
 case $platform in
   macos) dest=$root/flutter/packages/noflex_libmpv_macos/macos/media_kit_libs_macos_video ;;
+  ios) dest=$root/flutter/packages/noflex_video_ios/ios/media_kit_libs_ios_video ;;
   *)
     echo "fetch.sh: no framework for $platform" >&2
     exit 2

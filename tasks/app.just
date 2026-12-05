@@ -10,10 +10,10 @@ setup:
     flutter pub get
     dart run build_runner build
 
-# Fetch the iOS app's libmpv for this tree (packaging/darwin), which an iOS build needs first.
+# Fetch the iOS app's libmpv (packaging/libmpv), which an iOS build needs first; or install a given libmpv-ios.zip.
 [working-directory('..')]
-libmpv-ios:
-    packaging/darwin/fetch-mpv-framework.sh
+libmpv-ios *zip:
+    packaging/libmpv/fetch.sh ios {{ zip }}
 
 # Fetch the macOS app's libmpv (packaging/libmpv), which a macOS build needs first; or install a given libmpv-macos.zip.
 [working-directory('..')]

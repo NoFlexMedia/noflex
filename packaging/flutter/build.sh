@@ -67,7 +67,7 @@ case $target in
     ;;
   ios)
     # This tree's libmpv, unless it's there already.
-    "$root/packaging/darwin/fetch-mpv-framework.sh"
+    "$root/packaging/libmpv/fetch.sh" ios
     flutter build ipa --no-codesign "${args[@]}"
     payload=build/ios/unsigned/Payload
     rm -rf "$payload"

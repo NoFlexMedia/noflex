@@ -32,6 +32,8 @@ fragment PartnerShareFields on PartnerShare {
   since
   inTimeline
   createdAt
+  peopleOnly
+  people { id name kind cover { id box { x y width height } asset { workId thumbUrl thumbhash aspectRatio } } }
   owner { id name }
   partner { id name }
 }
@@ -133,8 +135,12 @@ mutation RemovePhotoAlbumMember($id: ID!, $userId: ID!) {
   removePhotoAlbumMember(id: $id, userId: $userId) { albumId userId }
 }
 
-mutation SharePhotoLibrary($username: String!, $since: DateTime) {
-  sharePhotoLibrary(username: $username, since: $since) { ...PartnerShareFields }
+mutation SharePhotoLibrary($username: String!, $since: DateTime, $people: [ID!]!) {
+  sharePhotoLibrary(username: $username, since: $since, people: $people) { ...PartnerShareFields }
+}
+
+mutation SetPartnerSharePeople($people: [ID!]!) {
+  setPartnerSharePeople(people: $people) { ...PartnerShareFields }
 }
 
 mutation StopSharingPhotoLibrary {

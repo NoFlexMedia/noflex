@@ -5,12 +5,13 @@
   import LinkSimple from "phosphor-svelte/lib/LinkSimple";
   import LockSimple from "phosphor-svelte/lib/LockSimple";
   import Trash from "phosphor-svelte/lib/Trash";
-  import { DeletePhotoShareLinkStore, LeavePartnerShareStore, SetPartnerShareInTimelineStore, SharePhotoLibraryStore, StopSharingPhotoLibraryStore } from "$houdini";
+  import { DeletePhotoShareLinkStore, LeavePartnerShareStore, SetPartnerSharePeopleStore, SetPartnerShareInTimelineStore, SharePhotoLibraryStore, StopSharingPhotoLibraryStore } from "$houdini";
   import { failure, refetch, request } from "$lib/graphql.js";
   import { app } from "$lib/session.svelte.js";
   import { attempt, confirmAction, toast } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
   import AlbumCard from "$components/photos/AlbumCard.svelte";
+  import PeoplePicker from "$components/photos/PeoplePicker.svelte";
 
   let { data } = $props();
   let store = $derived(data.sharing);
@@ -27,15 +28,28 @@
   // ---- Partner sharing, outgoing ----
   let partner = $state("");
   let fromDate = $state("");
+  let onlyPeople = $state(false);
+  let people = $state([]);
   let busy = $state(false);
   async function share(event) {
     event.preventDefault();
     busy = true;
     const since = fromDate ? new Date(`${fromDate}T00:00:00`).toISOString() : null;
-    const done = await attempt(() => request(new SharePhotoLibraryStore(), { username: partner.trim(), since }), "Your library is shared");
+    const done = await attempt(() => request(new SharePhotoLibraryStore(), { username: partner.trim(), since, people: onlyPeople ? people : [] }), "Your library is shared");
     busy = false;
-    if (done) { partner = ""; fromDate = ""; reload(); }
+    if (done) { partner = ""; fromDate = ""; onlyPeople = false; people = []; reload(); }
   }
+  // Who an existing share is limited to, changed in place.
+  let editingPeople = $state(false);
+  let editPeople = $state([]);
+  function startEditing() { editPeople = outgoing.people.map((p) => p.id); editingPeople = true; }
+  async function savePeople() {
+    busy = true;
+    const done = await attempt(() => request(new SetPartnerSharePeopleStore(), { people: editPeople }), editPeople.length ? "They’ll see photos of those people" : "They’ll see your whole library");
+    busy = false;
+    if (done) { editingPeople = false; reload(); }
+  }
+  const namesOf = (share) => share.people.map((p) => p.name ?? (p.kind === "PET" ? "a pet" : "someone unnamed")).join(", ");
   async function stop() {
     const ok = await confirmAction({ title: `Stop sharing with ${outgoing.partner?.name ?? "your partner"}?`, message: "They stop seeing your photos at once, in their timeline too.", confirmLabel: "Stop sharing", danger: true });
     if (ok && (await attempt(() => request(new StopSharingPhotoLibraryStore()), "Sharing stopped"))) reload();
@@ -77,14 +91,24 @@
       {#if outgoing}
         <div class="row-line">
           <span class="avatar" aria-hidden="true">{(outgoing.partner?.name ?? "?").slice(0, 1).toUpperCase()}</span>
-          <div class="grow"><strong>{outgoing.partner?.name ?? "Someone"}</strong><small>{outgoing.since ? `Sees what you took from ${date(outgoing.since)}` : "Sees all of it"}{outgoing.inTimeline ? " · in their timeline" : ""}</small></div>
+          <div class="grow"><strong>{outgoing.partner?.name ?? "Someone"}</strong><small>{outgoing.peopleOnly ? `Sees photos of ${namesOf(outgoing)}` : "Sees your photos"}{outgoing.since ? ` you took from ${date(outgoing.since)}` : ""}{outgoing.inTimeline ? " · in their timeline" : ""}</small></div>
+          <button class="btn sm" type="button" onclick={startEditing} aria-expanded={editingPeople}>Choose people</button>
           <button class="btn sm danger" type="button" onclick={stop}>Stop sharing</button>
         </div>
+        {#if editingPeople}
+          <div class="people-edit">
+            <p class="quiet">Only photos with someone you pick in are shared. Pick nobody to share all of it.</p>
+            <PeoplePicker bind:selected={editPeople} />
+            <div class="row"><button class="btn sm" type="button" onclick={() => (editingPeople = false)}>Cancel</button><button class="btn sm primary" type="button" disabled={busy} onclick={savePeople}>Save</button></div>
+          </div>
+        {/if}
       {:else if app.photos.libraryId}
         <form class="share" onsubmit={share}>
           <label class="field grow">Their username<input bind:value={partner} autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="On this server" /></label>
           <label class="field">From<input type="date" bind:value={fromDate} /><small>Empty shares all of it</small></label>
-          <button class="btn primary" disabled={busy || !partner.trim()}>Share</button>
+          <button class="btn primary" disabled={busy || !partner.trim() || (onlyPeople && !people.length)}>Share</button>
+          <label class="check only"><input type="checkbox" class="switch" bind:checked={onlyPeople} />Only photos of certain people</label>
+          {#if onlyPeople}<div class="people-edit"><PeoplePicker bind:selected={people} /></div>{/if}
         </form>
       {:else}
         <p class="quiet">You need a Photos library of your own to share it.</p>
@@ -151,4 +175,7 @@
   .links li { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); }
   .links small { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
   @media (max-width: 759px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .only { flex-basis: 100%; }
+  .people-edit { display: grid; gap: 10px; flex-basis: 100%; padding: 12px 0 4px; }
+  .people-edit .row { display: flex; gap: 8px; justify-content: flex-end; }
 </style>

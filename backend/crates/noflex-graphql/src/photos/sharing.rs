@@ -342,6 +342,32 @@ impl PhotoSharingMutation {
             .map_err(gql_err)
     }
 
+    /// Change who the caller's partner share is limited to: their own people
+    /// or pets, or with none, the whole library again. Their partner's choice
+    /// of timeline stays.
+    async fn set_partner_share_people(
+        &self,
+        ctx: &Context<'_>,
+        people: Vec<PhotoClusterId>,
+    ) -> async_graphql::Result<PartnerShare> {
+        if people.len() > MAX_SHARED_PEOPLE {
+            return Err(async_graphql::Error::new(format!(
+                "a share names at most {MAX_SHARED_PEOPLE} people"
+            )));
+        }
+        let user = access::user(ctx)?;
+        let storage = storage(ctx)?;
+        let Some(share) = storage.partner_share_of(user).await.map_err(gql_err)? else {
+            return Err(async_graphql::Error::new(
+                "you aren't sharing your library with anyone",
+            ));
+        };
+        storage
+            .set_partner_share(&PartnerShare { people, ..share })
+            .await
+            .map_err(gql_err)
+    }
+
     /// Stop sharing the caller's library, returning what they shared.
     async fn stop_sharing_photo_library(
         &self,

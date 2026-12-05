@@ -3637,6 +3637,12 @@ type Mutation {
 	"""
 	sharePhotoLibrary(username: String!, since: DateTime): PartnerShare!
 	"""
+	Change who the caller's partner share is limited to: their own people
+	or pets, or with none, the whole library again. Their partner's choice
+	of timeline stays.
+	"""
+	setPartnerSharePeople(people: [ID!]!): PartnerShare!
+	"""
 	Stop sharing the caller's library, returning what they shared.
 	"""
 	stopSharingPhotoLibrary: PartnerShare

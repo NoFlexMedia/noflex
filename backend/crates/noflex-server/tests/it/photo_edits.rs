@@ -311,3 +311,122 @@ async fn an_edit_renders_from_the_optimized_copy_once_the_original_is_gone() {
     .await;
     assert_eq!((status, mime.as_str()), (StatusCode::OK, "image/avif"));
 }
+
+/// EXIF as a camera writes it, big-endian: make, a quarter turn clockwise,
+/// when, and 37°N 122°W.
+fn camera_exif() -> Vec<u8> {
+    let entry = |tag: u16, kind: u16, count: u32, value: u32| {
+        let mut out = tag.to_be_bytes().to_vec();
+        out.extend_from_slice(&kind.to_be_bytes());
+        out.extend_from_slice(&count.to_be_bytes());
+        out.extend_from_slice(&value.to_be_bytes());
+        out
+    };
+    let (gps_at, data_at) = (62u32, 116u32);
+    let mut tiff = b"MM\0\x2A\0\0\0\x08".to_vec();
+    tiff.extend_from_slice(&4u16.to_be_bytes());
+    tiff.extend(entry(0x010F, 2, 7, data_at));
+    tiff.extend(entry(0x0112, 3, 1, 6 << 16));
+    tiff.extend(entry(0x0132, 2, 20, data_at + 8));
+    tiff.extend(entry(0x8825, 4, 1, gps_at));
+    tiff.extend_from_slice(&[0; 4]);
+    tiff.extend_from_slice(&4u16.to_be_bytes());
+    tiff.extend(entry(1, 2, 2, u32::from_be_bytes(*b"N\0\0\0")));
+    tiff.extend(entry(2, 5, 3, data_at + 28));
+    tiff.extend(entry(3, 2, 2, u32::from_be_bytes(*b"W\0\0\0")));
+    tiff.extend(entry(4, 5, 3, data_at + 52));
+    tiff.extend_from_slice(&[0; 4]);
+    tiff.extend_from_slice(b"Google\0\0");
+    tiff.extend_from_slice(b"2026:07:04 21:15:30\0");
+    for degrees in [37u32, 122] {
+        for (num, den) in [(degrees, 1u32), (0, 1), (0, 1)] {
+            tiff.extend_from_slice(&num.to_be_bytes());
+            tiff.extend_from_slice(&den.to_be_bytes());
+        }
+    }
+    tiff
+}
+
+/// An edit keeps when, where and with what the photo was taken, upright,
+/// in its full picture alone: its thumbnails go to public links.
+#[tokio::test]
+async fn an_edit_carries_the_photos_exif_upright() {
+    let f = fixture().await;
+    let ingest = ingest(&f).await;
+    let mut picture = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_fn(120, 80, |x, _| image::Rgb([(x * 2) as u8, 90, 160]))
+        .write_to(&mut picture, image::ImageFormat::Jpeg)
+        .expect("jpeg");
+    let picture = picture.into_inner();
+    let tiff = camera_exif();
+    let mut jpeg = picture[..2].to_vec();
+    jpeg.extend_from_slice(&[0xFF, 0xE1]);
+    jpeg.extend_from_slice(&u16::try_from(tiff.len() + 8).expect("small").to_be_bytes());
+    jpeg.extend_from_slice(b"Exif\0\0");
+    jpeg.extend_from_slice(&tiff);
+    jpeg.extend_from_slice(&picture[2..]);
+    let was = noflex_photos::read_still(&jpeg);
+    assert_eq!(was.orientation.value(), 6);
+    assert!(was.location.is_some() && was.taken_at.is_some());
+
+    let upload = begin(&f, &jpeg, None).await;
+    let landed = send(
+        &f,
+        &f.owner,
+        "PUT",
+        &format!("/photos/uploads/{}", upload.id),
+        None,
+        jpeg,
+    )
+    .await;
+    assert_eq!(landed.status(), StatusCode::CREATED);
+    let body: serde_json::Value = serde_json::from_slice(
+        &to_bytes(landed.into_body(), usize::MAX)
+            .await
+            .expect("body"),
+    )
+    .expect("json");
+    let work = WorkId::from_uuid(
+        uuid::Uuid::parse_str(body["workId"].as_str().expect("id")).expect("uuid"),
+    );
+    let mut recipe = PhotoEditRecipe::default();
+    recipe.adjustments.saturation = -1.0;
+    f.store
+        .save_photo_edit(work, &recipe, OffsetDateTime::now_utc())
+        .await
+        .expect("save");
+    let (_wake, woken) = noflex_graphql::PhotoEditWake::channel();
+    assert_eq!(EditRenderer::new(ingest, woken).run_once().await, 1);
+    let rendition = f
+        .store
+        .get_photo_asset(work)
+        .await
+        .expect("asset")
+        .and_then(|a| a.edit)
+        .and_then(|e| e.rendition)
+        .expect("made");
+
+    let fetch = |name: &str| {
+        let uri = format!(
+            "/photos/assets/{work}/{}",
+            rendition_file(rendition.media_file_id, name)
+        );
+        let f = &f;
+        async move {
+            let response = send(f, &f.owner, "GET", &uri, None, Vec::new()).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            to_bytes(response.into_body(), usize::MAX)
+                .await
+                .expect("body")
+        }
+    };
+    let full = fetch("full").await;
+    let now = noflex_photos::read_still(&full);
+    assert_eq!((now.width, now.height), (Some(80), Some(120)), "upright");
+    assert_eq!(now.orientation.value(), 1, "and said to be");
+    assert_eq!(now.taken_at, was.taken_at);
+    assert_eq!(now.location, was.location);
+    assert_eq!(now.camera_make.as_deref(), Some("Google"));
+    let thumb = noflex_photos::read_still(&fetch("thumb").await);
+    assert_eq!(thumb.location, None, "a thumbnail carries no place");
+}

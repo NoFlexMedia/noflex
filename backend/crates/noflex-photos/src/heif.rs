@@ -75,6 +75,42 @@ impl Embedded {
         }
     }
 
+    /// `jpeg`, whose encoder wrote no EXIF, carrying this EXIF upright and
+    /// without its thumbnail, for a picture made from the one it was read
+    /// from: an edit keeps when, where and with what it was taken, but its
+    /// pixels are turned already and the thumbnail would show it unedited.
+    /// XMP and the colour profile aren't carried: an XMP's container
+    /// directory describes parts the new picture doesn't have. Without EXIF,
+    /// or with more than one APP1 segment holds, `jpeg` is returned as it is.
+    pub fn exif_into_jpeg(&self, jpeg: &[u8]) -> Vec<u8> {
+        const EXIF: &[u8] = b"Exif\0\0";
+        let Some(mut tiff) = self.exif.clone() else {
+            return jpeg.to_vec();
+        };
+        let Some(length) = u16::try_from(2 + EXIF.len() + tiff.len())
+            .ok()
+            .filter(|_| jpeg.starts_with(&[0xFF, 0xD8]))
+        else {
+            return jpeg.to_vec();
+        };
+        set_orientation(&mut tiff, 1);
+        drop_thumbnail(&mut tiff);
+        // After JFIF's APP0, which must come first, if there is one.
+        let mut at = 2;
+        if let Some(&[0xFF, 0xE0, high, low]) = jpeg.get(2..6) {
+            at += 2 + usize::from(u16::from_be_bytes([high, low]));
+        }
+        let at = at.min(jpeg.len());
+        let mut out = Vec::with_capacity(jpeg.len() + usize::from(length) + 2);
+        out.extend_from_slice(&jpeg[..at]);
+        out.extend_from_slice(&[0xFF, 0xE1]);
+        out.extend_from_slice(&length.to_be_bytes());
+        out.extend_from_slice(EXIF);
+        out.extend_from_slice(&tiff);
+        out.extend_from_slice(&jpeg[at..]);
+        out
+    }
+
     /// `avif` with this metadata added to its primary image.
     ///
     /// # Errors
@@ -128,6 +164,32 @@ fn jpeg(bytes: &[u8]) -> Embedded {
         );
     }
     out
+}
+
+/// Unlink IFD1, the EXIF thumbnail, by ending the chain at IFD0. Its bytes
+/// stay, unread.
+fn drop_thumbnail(tiff: &mut [u8]) {
+    let big = match tiff.get(..2) {
+        Some(b"MM") => true,
+        Some(b"II") => false,
+        _ => return,
+    };
+    let read = |at: usize, n: usize| -> Option<usize> {
+        let b = tiff.get(at..at + n)?;
+        Some(b.iter().enumerate().fold(0usize, |v, (i, &byte)| {
+            let shift = if big { (n - 1 - i) * 8 } else { i * 8 };
+            v | (usize::from(byte) << shift)
+        }))
+    };
+    let Some(ifd) = read(4, 4) else {
+        return;
+    };
+    let Some(count) = read(ifd, 2) else {
+        return;
+    };
+    if let Some(next) = tiff.get_mut(ifd + 2 + count * 12..ifd + 6 + count * 12) {
+        next.fill(0);
+    }
 }
 
 /// Set EXIF orientation (IFD0's tag 0x0112) to `value`, where it's there.
@@ -934,5 +996,67 @@ mod tests {
         assert_eq!(read.icc.as_deref(), Some(b"first second".as_slice()));
         assert_eq!(read.xmp.as_deref(), Some(b"<x/>".as_slice()));
         assert_eq!(Embedded::read(b"\x89PNG"), Embedded::default());
+    }
+
+    #[test]
+    fn carries_exif_into_an_edited_jpeg_upright_and_without_its_thumbnail() {
+        use ::exif::{Field, In, Rational, Tag, Value};
+        let ascii = |tag, text: &str| Field {
+            tag,
+            ifd_num: In::PRIMARY,
+            value: Value::Ascii(vec![text.as_bytes().to_vec()]),
+        };
+        let degrees = |tag, d: u32| Field {
+            tag,
+            ifd_num: In::PRIMARY,
+            value: Value::Rational(vec![
+                Rational { num: d, denom: 1 },
+                Rational { num: 0, denom: 1 },
+                Rational { num: 0, denom: 1 },
+            ]),
+        };
+        let original = crate::exif::tests::jpeg_with_exif(&[
+            ascii(Tag::Make, "Google"),
+            ascii(Tag::Model, "Pixel 9"),
+            ascii(Tag::DateTimeOriginal, "2026:07:04 21:15:30"),
+            ascii(Tag::GPSLatitudeRef, "N"),
+            degrees(Tag::GPSLatitude, 37),
+            ascii(Tag::GPSLongitudeRef, "W"),
+            degrees(Tag::GPSLongitude, 122),
+            Field {
+                tag: Tag::Orientation,
+                ifd_num: In::PRIMARY,
+                value: Value::Short(vec![6]),
+            },
+        ]);
+        let was = crate::read_still(&original);
+        assert_eq!(was.orientation.value(), 6);
+
+        // As an encoder writes one: JFIF first, then the picture.
+        let mut edited = vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 16];
+        edited.extend_from_slice(b"JFIF\0\x01\x01\0\0\x01\0\x01\0\0");
+        edited.extend_from_slice(&[0xFF, 0xDA, 0, 2, 0xFF, 0xD9]);
+        let carried = Embedded::read(&original).exif_into_jpeg(&edited);
+        assert_eq!(&carried[2..4], &[0xFF, 0xE0], "JFIF stays first");
+        let now = crate::read_still(&carried);
+        assert_eq!(now.taken_at, was.taken_at);
+        assert_eq!(now.location, was.location);
+        assert!(now.location.is_some());
+        assert_eq!(
+            (now.camera_make.as_deref(), now.camera_model.as_deref()),
+            (Some("Google"), Some("Pixel 9"))
+        );
+        assert_eq!(now.orientation.value(), 1, "its pixels are turned already");
+        assert_eq!(
+            Embedded::default().exif_into_jpeg(&edited),
+            edited,
+            "nothing to carry"
+        );
+
+        let mut with_thumbnail = tiff_with_orientation(1);
+        let next = with_thumbnail.len() - 4;
+        with_thumbnail[next..].copy_from_slice(&26u32.to_be_bytes());
+        drop_thumbnail(&mut with_thumbnail);
+        assert_eq!(&with_thumbnail[next..], &[0, 0, 0, 0]);
     }
 }

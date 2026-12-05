@@ -264,6 +264,8 @@ impl EditRenderer {
             .or_else(|| primary(PhotoFileOrigin::Optimized))
             .ok_or_else(|| DeriveError::Unreadable("no file to edit".into()))?;
         let bytes = self.ingest.read_file(key, source).await?;
+        // The copy kept in the original's place carries its EXIF too.
+        let embedded = noflex_photos::Embedded::read(&bytes);
         let picture = derive::decode(self.ingest.ffmpeg(), bytes, MAX_EDGE).await?;
         let recipe = edit.recipe.clone();
         let (full, made, width, height) = tokio::task::spawn_blocking(move || {
@@ -272,6 +274,10 @@ impl EditRenderer {
             let (width, height) = edited.dimensions();
             let full = noflex_core::jpeg::encode_rgb(edited.as_raw(), width, height, FULL_QUALITY)
                 .map_err(|e| DeriveError::Unreadable(format!("encoding: {e}")))?;
+            // When, where and with what it was taken, upright as its pixels
+            // now are. Only the full picture: its thumbnails go to public
+            // links, which never show a place.
+            let full = embedded.exif_into_jpeg(&full);
             let made = derive::render(DynamicImage::ImageRgb8(edited));
             Ok::<_, DeriveError>((full, made, width, height))
         })

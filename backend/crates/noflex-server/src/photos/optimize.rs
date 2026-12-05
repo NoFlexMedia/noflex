@@ -34,8 +34,6 @@ use super::{
 
 /// Assets taken from the queue at a time.
 const BATCH: u32 = 4;
-/// How often originals past their grace period are looked for.
-const DISCARD_EVERY: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Debug, thiserror::Error)]
 pub enum OptimizeError {
@@ -98,15 +96,12 @@ impl Optimizer {
         tokio::spawn(async move {
             let landed = self.ingest.landed();
             let mut gate = self.pressure.gate();
-            let mut discarded_at: Option<tokio::time::Instant> = None;
             loop {
                 let run = self.task.start();
                 let made = self.optimize_with(Some((&run, &mut gate))).await;
-                if discarded_at.is_none_or(|at| at.elapsed() >= DISCARD_EVERY) {
-                    self.discard_with(OffsetDateTime::now_utc(), Some((&run, &mut gate)))
-                        .await;
-                    discarded_at = Some(tokio::time::Instant::now());
-                }
+                // An indexed look at what's due; only due assets cost more.
+                self.discard_with(OffsetDateTime::now_utc(), Some((&run, &mut gate)))
+                    .await;
                 drop(run);
                 if made == 0 {
                     let _ = tokio::time::timeout(Duration::from_secs(600), landed.notified()).await;
@@ -188,6 +183,16 @@ impl Optimizer {
                 .await
             {
                 Ok(()) => settled += 1,
+                // Taken into another asset while its copies were made.
+                Err(noflex_storage::StorageError::NotFound) => {
+                    if let Err(error) = self
+                        .ingest
+                        .remove_made(asset.library_id, asset.work_id)
+                        .await
+                    {
+                        tracing::warn!(work = %asset.work_id, %error, "photos: clearing a gone asset's copies failed");
+                    }
+                }
                 Err(error) => {
                     tracing::warn!(work = %asset.work_id, %error, "photos: recording a copy failed");
                 }
@@ -232,6 +237,11 @@ impl Optimizer {
                 _ => continue,
             };
             match copy {
+                // A copy no smaller saves nothing; the upload stays as it is.
+                Ok(copy) if copy.size_bytes >= upload.size_bytes => {
+                    tracing::info!(work = %asset.work_id, file = %upload.media_file_id, "photos: an optimized copy came out larger, so the original is kept");
+                    let _ = tokio::fs::remove_file(&copy.path).await;
+                }
                 Ok(copy) => made.push(copy),
                 Err(error) => {
                     tracing::warn!(work = %asset.work_id, file = %upload.media_file_id, %error, "photos: making an optimized copy failed");

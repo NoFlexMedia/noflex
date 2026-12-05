@@ -1,0 +1,106 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<script>
+  import ArrowsMerge from "phosphor-svelte/lib/ArrowsMerge";
+  import UsersThree from "phosphor-svelte/lib/UsersThree";
+  import { graphql } from "$houdini";
+  import { failure, refetch } from "$lib/graphql.js";
+  import { attempt } from "$lib/ui.svelte.js";
+  import State from "$components/State.svelte";
+  import ClusterCard from "$components/photos/ClusterCard.svelte";
+
+  let { data } = $props();
+  let store = $derived(data.people);
+  let result = $derived($store);
+  let error = $derived(failure(result));
+  let people = $derived(result.data?.people ?? []);
+  let pets = $derived(result.data?.pets ?? []);
+  let showHidden = $state(false);
+
+  // Merging: pick two or more of one kind; they become the first named one.
+  let selecting = $state(false);
+  let picked = $state([]);
+  let pickedKind = $derived(picked[0]?.kind ?? null);
+  function toggle(cluster) {
+    if (picked.some((c) => c.id === cluster.id)) picked = picked.filter((c) => c.id !== cluster.id);
+    else if (!pickedKind || cluster.kind === pickedKind) picked = [...picked, cluster];
+  }
+  const merge = graphql(`
+    mutation MergePeople($into: ID!, $ids: [ID!]!) {
+      mergePhotoClusters(into: $into, ids: $ids) { cluster { ...PhotoClusterCard } removedIds }
+    }
+  `);
+  let merging = $state(false);
+  async function mergePicked() {
+    const into = picked.find((c) => c.name) ?? picked[0];
+    merging = true;
+    const done = await attempt(
+      () => merge.mutate({ into: into.id, ids: picked.filter((c) => c.id !== into.id).map((c) => c.id) }),
+      `Merged into ${into.name ?? (into.kind === "PET" ? "one pet" : "one person")}`,
+    );
+    merging = false;
+    if (!done) return;
+    picked = [];
+    selecting = false;
+    await refetch(store);
+  }
+  function cancel() { selecting = false; picked = []; }
+</script>
+
+<svelte:head><title>People & pets · Photos · NoFlex</title></svelte:head>
+
+<div class="page">
+  {#if error && !result.data}
+    <State kind="error" title="People couldn’t load" message={error} action={() => refetch(store)} />
+  {:else if !result.data}
+    <div class="skeleton faces" aria-busy="true"></div>
+  {:else if !people.length && !pets.length}
+    <State icon={UsersThree} title="No one yet" message="Faces and pets appear here once the server has read your photos, grouped by who they are. Name someone to find them by name in search." />
+  {:else}
+    <div class="bar">
+      {#if selecting}
+        <span class="hint">{picked.length < 2 ? "Pick everyone who’s the same person or pet" : `${picked.length} picked`}</span>
+        <button class="btn sm" type="button" onclick={cancel}>Cancel</button>
+        <button class="btn sm primary" type="button" disabled={picked.length < 2 || merging} onclick={mergePicked}><ArrowsMerge size={16} />Merge</button>
+      {:else}
+        <button class="btn sm" type="button" onclick={() => (selecting = true)}><ArrowsMerge size={16} />Merge</button>
+      {/if}
+    </div>
+    {#each [["People", people], ["Pets", pets]] as [heading, clusters] (heading)}
+      {@const shown = clusters.filter((c) => !c.hidden)}
+      {#if shown.length}
+        <section>
+          <h2>{heading}</h2>
+          <div class="cards">
+            {#each shown as cluster (cluster.id)}
+              <ClusterCard {cluster} {selecting} selected={picked.some((c) => c.id === cluster.id)} ontoggle={toggle} />
+            {/each}
+          </div>
+        </section>
+      {/if}
+    {/each}
+    {@const hidden = [...people, ...pets].filter((c) => c.hidden)}
+    {#if hidden.length}
+      <section>
+        <button class="btn sm ghost" type="button" aria-expanded={showHidden} onclick={() => (showHidden = !showHidden)}>
+          {showHidden ? "Hide" : "Show"} {hidden.length} hidden
+        </button>
+        {#if showHidden}
+          <div class="cards hidden">
+            {#each hidden as cluster (cluster.id)}<ClusterCard {cluster} />{/each}
+          </div>
+        {/if}
+      </section>
+    {/if}
+  {/if}
+</div>
+
+<style>
+  .bar { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin: -6px 0 6px; flex-wrap: wrap; }
+  .hint { color: var(--text-2); font-size: 0.9rem; margin-right: auto; }
+  section { margin-bottom: 28px; }
+  h2 { font-size: 1.15rem; margin-bottom: 10px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 6px; }
+  .cards.hidden { margin-top: 12px; opacity: 0.75; }
+  .skeleton.faces { height: 40vh; border-radius: 12px; }
+  @media (max-width: 640px) { .cards { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); } }
+</style>

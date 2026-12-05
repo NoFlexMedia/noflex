@@ -33,6 +33,7 @@ export default {
     PhotoPolicy: { keys: ["userId"] },
     AlbumMember: { keys: ["albumId", "userId"] },
     PartnerShare: { keys: ["ownerId", "partnerId"] },
+    PhotoPlace: { keys: ["tagId"] },
   },
   plugins: {
     "houdini-svelte": { static: true, forceRunesMode: true },

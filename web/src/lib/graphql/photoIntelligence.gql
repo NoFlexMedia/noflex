@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+fragment PhotoClusterCard on PhotoCluster {
+  id
+  kind
+  name
+  hidden
+  confirmed
+  assetCount
+  cover { id box { x y width height } asset { workId thumbUrl thumbhash aspectRatio } }
+}
+
+query PhotoSearch($query: String!) @cache(policy: NetworkOnly) {
+  photoSearch(query: $query, first: 120) {
+    similarity
+    matchedFields
+    asset { ...PhotoTile }
+  }
+}
+
+query PhotoPeople @cache(policy: CacheAndNetwork) {
+  people: photoPeople(kind: FACE, includeHidden: true) { ...PhotoClusterCard }
+  pets: photoPeople(kind: PET, includeHidden: true) { ...PhotoClusterCard }
+}
+
+query PhotoClusterPage($id: ID!) @cache(policy: CacheAndNetwork) {
+  photoCluster(id: $id) { ...PhotoClusterCard }
+  photoClusterAssets(id: $id) { ...PhotoTile }
+}
+
+query PhotoDetectionsOf($workId: ID!) @cache(policy: NetworkOnly) {
+  photoDetections(workId: $workId) { id kind clusterId }
+}
+
+query PhotoPlaces @cache(policy: CacheAndNetwork) {
+  photoPlaces {
+    tagId
+    name
+    parentId
+    level
+    assetCount
+    cover { workId thumbUrl thumbhash aspectRatio }
+  }
+}
+
+query PhotoPlaceAssets($id: ID!) @cache(policy: CacheAndNetwork) {
+  photoPlaceAssets(id: $id) { ...PhotoTile }
+}
+
+query PhotoDuplicates @cache(policy: NetworkOnly) {
+  photoDuplicates {
+    exact
+    assets { ...PhotoTile fileName width height }
+  }
+}
+
+mutation RenamePhotoCluster($id: ID!, $name: String) {
+  renamePhotoCluster(id: $id, name: $name) { ...PhotoClusterCard }
+}
+
+mutation SetPhotoClusterHidden($id: ID!, $hidden: Boolean!) {
+  setPhotoClusterHidden(id: $id, hidden: $hidden) { ...PhotoClusterCard }
+}
+
+mutation MergePhotoClusters($into: ID!, $ids: [ID!]!) {
+  mergePhotoClusters(into: $into, ids: $ids) {
+    cluster { ...PhotoClusterCard }
+    removedIds
+  }
+}
+
+mutation RejectPhotoDetection($id: ID!) {
+  rejectPhotoDetection(id: $id) { id clusterId }
+}
+
+mutation ResolvePhotoDuplicates($keep: [ID!]!, $trash: [ID!]!) {
+  resolvePhotoDuplicates(keep: $keep, trash: $trash) { workId trashedAt }
+}

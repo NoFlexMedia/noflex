@@ -164,8 +164,14 @@ fn is_photos_route(path: &str) -> bool {
             | "/photos/favorites"
             | "/photos/archive"
             | "/photos/trash"
+            | "/photos/search"
+            | "/photos/people"
+            | "/photos/places"
+            | "/photos/duplicates"
     ) || has_single_parameter(path, "/photos/albums/")
         || has_single_parameter(path, "/photos/partners/")
+        || has_single_parameter(path, "/photos/people/")
+        || has_single_parameter(path, "/photos/places/")
 }
 
 fn has_single_parameter(path: &str, prefix: &str) -> bool {

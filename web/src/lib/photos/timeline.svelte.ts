@@ -21,6 +21,9 @@ export interface PhotoTile {
   favorite: boolean;
   archived: boolean;
   trashedAt: string | null;
+  isAnimated: boolean;
+  isPanorama: boolean;
+  edit: { state: "PENDING" | "READY" | "FAILED" } | null;
 }
 
 /** What `photoTimeline` and `photoMonth` take as `scope`; null is the timeline. */
@@ -95,7 +98,7 @@ export class Timeline {
    * them yet, so a month showing photos without them asks again shortly.
    */
   #followPending(key: string, assets: readonly PhotoTile[]): void {
-    const pending = assets.some((asset) => asset.media === "STILL" && !asset.thumbUrl);
+    const pending = assets.some((asset) => asset.media === "STILL" && (!asset.thumbUrl || asset.edit?.state === "PENDING"));
     if (!pending) {
       this.#retries.delete(key);
       return;
@@ -141,6 +144,12 @@ export class Timeline {
     }
     this.months = this.months.filter((month) => month.count > 0);
     this.#byMonth = new Map(this.months.map((month) => [month.month, month]));
+  }
+
+  /** Read a month's photos again, following any edit being made in it. */
+  reload(key: string): void {
+    this.#retries.delete(key);
+    void this.load(key, true);
   }
 
   #find(key: string): Month | undefined {

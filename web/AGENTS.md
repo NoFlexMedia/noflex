@@ -76,6 +76,11 @@ npm run build   # writes build/, which the next noflex-server build embeds
 - **`/s/[token]` is a public link, drawn without the shell for anyone, signed in or not** (`+layout.svelte`). It reads `publicPhotoShare` and nothing else, and its picture URLs come signed for the link, so they don't go through `mediaUrl`.
 - **A motion photo's or Live Photo's clip (`motionUrl`) plays muted over its still** while the picture is held (280 ms in) or the play toggle is on (`m`). A burst is one tile, its cover with a count; the viewer shows its frames as a strip (`burstFrames`). A video plays `previewUrl`, its AV1 copy once made.
 - Pictures are fetched as plain `<img>`s: the browser's own `Accept` gets AVIF where it decodes it.
+- **The editor draws the server's recipe on the GPU** (`lib/photos/edit/render.ts`, `components/photos/editor/`). The formulas are written once in `noflex-server/src/photos/edit.rs`; change both together and check the shader against that crate's golden picture. It edits the original's preview (`originalPreviewUrl`), never the edited one.
+- A crop is in shares of the straightened frame. `lib/photos/edit/recipe.ts` keeps it on the picture (`fit`) and carries it through a turn or a flip, which also swap the flips and turn the straighten the other way.
+- An edit's picture is made after the save answers, so the viewer and the timeline ask again until `edit.state` leaves `PENDING`.
+- A panorama opens in `PanoramaView` (WebGL, from the original when the browser reads its format), an animation shows its original while it's kept since its preview is one frame, and a video's trim plays as a media fragment on `previewUrl`.
+- **Downloading saves what's kept**: the original, or once it's discarded the optimized copy (`files`' `PRIMARY`/`OPTIMIZED`); an edited photo or trimmed video offers that beside it. The editor opens only for the viewer's own photos outside the Locked Folder.
 
 ## Playback
 

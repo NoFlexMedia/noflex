@@ -247,7 +247,7 @@
 {/if}
 
 {#if viewing}
-  <Viewer assets={timeline.assets} id={viewing} onclose={closePhoto} onstep={stepTo} actions={viewerActions} onaction={viewerAct} onmove={viewingOwn ? moveToLocked : null} {social} bind:element={viewerElement} />
+  <Viewer assets={timeline.assets} id={viewing} onclose={closePhoto} onstep={stepTo} actions={viewerActions} onaction={viewerAct} onmove={viewingOwn ? moveToLocked : null} {social} bind:element={viewerElement} onedited={(asset) => timeline.reload(asset.takenMonth)} />
 {/if}
 
 <AlbumPicker bind:open={picking} ids={picked ?? mine.map((tile) => tile.workId)} ondone={() => { if (!picked) selection.clear(); onchanged?.(); }} />

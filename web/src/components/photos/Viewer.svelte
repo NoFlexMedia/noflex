@@ -13,11 +13,13 @@
   import DownloadSimple from "phosphor-svelte/lib/DownloadSimple";
   import DotsThreeVertical from "phosphor-svelte/lib/DotsThreeVertical";
   import FileZip from "phosphor-svelte/lib/FileZip";
+  import Globe from "phosphor-svelte/lib/Globe";
   import Info from "phosphor-svelte/lib/Info";
   import LockSimple from "phosphor-svelte/lib/LockSimple";
   import LockSimpleOpen from "phosphor-svelte/lib/LockSimpleOpen";
   import PauseCircle from "phosphor-svelte/lib/PauseCircle";
   import PlayCircle from "phosphor-svelte/lib/PlayCircle";
+  import SlidersHorizontal from "phosphor-svelte/lib/SlidersHorizontal";
   import { untrack } from "svelte";
   import { PhotoAssetDetailStore, SetPhotoFidelityStore } from "$houdini";
   import { request } from "$lib/graphql.js";
@@ -30,6 +32,8 @@
   import Menu from "$components/ui/Menu.svelte";
   import MenuItem from "$components/ui/MenuItem.svelte";
   import { downloadPhotos } from "./download.js";
+  import Editor from "./editor/Editor.svelte";
+  import PanoramaView from "./PanoramaView.svelte";
   import LikeButton from "./social/LikeButton.svelte";
   import PhotoThread from "./social/PhotoThread.svelte";
 
@@ -42,8 +46,9 @@
    * done to it ("favorite", "album", "edit", "archive", "trash", "restore"),
    * and `onaction(action, tile, detail)` does it. `social` (`{ albumId,
    * changed }`), when opened from an album, adds its likes and comments.
+   * `onedited(asset)` hears of an edit saved or reverted here.
    */
-  let { assets, id, onclose, onstep, locked = false, onmove = null, element = $bindable(null), actions = () => [], onaction = null, social = null } = $props();
+  let { assets, id, onclose, onstep, locked = false, onmove = null, element = $bindable(null), actions = () => [], onaction = null, social = null, onedited = () => {} } = $props();
 
   let index = $derived(assets.findIndex((asset) => asset.workId === id));
   let tile = $derived(assets[index] ?? null);
@@ -59,6 +64,8 @@
   let holdTimer = null;
   // The burst frame shown in place of the cover; null is the cover.
   let burstPick = $state(null);
+  let editing = $state(false);
+  let sphere = $state(true);
 
   $effect(() => {
     const current = id;
@@ -110,6 +117,66 @@
   let burst = $derived(detail?.burstFrames?.length > 1 ? detail.burstFrames : []);
   let picked = $derived(burstPick ? burst.find((frame) => frame.workId === burstPick) ?? null : null);
   let playing = $derived(Boolean(detail?.motionUrl) && (motionOn || holding) && !picked);
+  let panorama = $derived(Boolean(detail?.isPanorama && sphere && !isVideo));
+  // Only its owner edits a photo, and not in the Locked Folder.
+  let editable = $derived(Boolean(detail && !locked && detail.ownerId === app.viewer?.id && (isVideo || detail.originalPreviewUrl)));
+  let trim = $derived(isVideo ? detail?.edit?.recipe?.trim ?? null : null);
+  // The kept span as a media fragment, which the browser starts and stops at.
+  let videoSrc = $derived(detail ? mediaUrl(detail.previewUrl) + (trim ? `#t=${trim.startMs / 1000}${trim.endMs != null ? `,${trim.endMs / 1000}` : ""}` : "") : null);
+  function keepInTrim(event) {
+    if (!trim) return;
+    const player = event.currentTarget;
+    if (player.currentTime < trim.startMs / 1000 - 0.1) player.currentTime = trim.startMs / 1000;
+    if (trim.endMs != null && player.currentTime >= trim.endMs / 1000) {
+      player.pause();
+      player.currentTime = trim.startMs / 1000;
+    }
+  }
+  // Full size where the browser reads the file itself; a sphere needs every pixel it has.
+  const sphereSource = (asset) =>
+    asset.edit?.editedUrl ?? (asset.originalUrl && /\.(jpe?g|png|webp|avif)$/i.test(asset.fileName ?? "") ? asset.originalUrl : asset.previewUrl);
+
+  // What "download" saves: the original while it's kept, else the copy kept in its place.
+  let kept = $derived.by(() => {
+    if (!detail) return null;
+    if (detail.originalUrl) return { url: detail.originalUrl, name: detail.fileName || "photo", label: "Download original" };
+    const copy = detail.files?.find((file) => file.role === "PRIMARY" && file.origin === "OPTIMIZED");
+    if (!copy?.url) return null;
+    const extension = copy.mime.split("/")[1]?.replace("jpeg", "jpg") ?? "bin";
+    return { url: copy.url, name: `${stem(detail.fileName)}.${extension}`, label: "Download kept copy" };
+  });
+  const stem = (name) => (name || "photo").replace(/\.[^.]+$/, "");
+  function save(url, name) {
+    const link = document.createElement("a");
+    link.href = mediaUrl(url);
+    link.download = name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+  }
+
+  // An edit's picture is made just after it's saved; ask again until it is.
+  let following = 0;
+  function follow(current, tries = 0) {
+    clearTimeout(following);
+    if (tries > 30) return;
+    following = setTimeout(() => {
+      request(new PhotoAssetDetailStore(), { id: current }, { policy: "NetworkOnly" })
+        .then((data) => {
+          if (id !== current || !data.photoAsset) return;
+          detail = data.photoAsset;
+          if (data.photoAsset.edit?.state === "PENDING") follow(current, tries + 1);
+          else onedited(data.photoAsset);
+        })
+        .catch(() => follow(current, tries + 1));
+    }, 900);
+  }
+  $effect(() => () => clearTimeout(following));
+  function edited(next) {
+    detail = { ...detail, ...next };
+    onedited(next);
+    if (next.edit?.state === "PENDING") follow(next.workId);
+  }
 
   async function keep(fidelity) {
     const result = await attempt(
@@ -129,13 +196,14 @@
   });
 
   function keydown(event) {
-    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (editing || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.target instanceof Element && event.target.closest("input, textarea, [contenteditable]")) return;
     if (event.key === "Escape") { if (zoom.scale > 1) zoom = { scale: 1, x: 0, y: 0 }; else onclose(); }
     else if (event.key === "ArrowRight") step(1);
     else if (event.key === "ArrowLeft") step(-1);
     else if (event.key === "i") { showInfo = !showInfo; showComments = false; }
     else if (event.key === "m" && detail?.motionUrl) motionOn = !motionOn;
+    else if (event.key === "e" && editable) editing = true;
     else return;
     event.preventDefault();
   }
@@ -144,7 +212,7 @@
   let stage = $state();
   let drag = null;
   function toggleZoom(event) {
-    if (isVideo) return;
+    if (isVideo || panorama) return;
     if (zoom.scale > 1) { zoom = { scale: 1, x: 0, y: 0 }; return; }
     const rect = stage.getBoundingClientRect();
     const scale = 2.5;
@@ -155,7 +223,7 @@
     holding = false;
   }
   function pointerdown(event) {
-    if (isVideo || event.button !== 0) return;
+    if (isVideo || panorama || event.button !== 0) return;
     drag = { id: event.pointerId, x: event.clientX, y: event.clientY, start: { ...zoom }, moved: false };
     // Holding a motion photo still plays its clip, as on a phone.
     if (detail?.motionUrl && zoom.scale === 1) holdTimer = setTimeout(() => (holding = true), 280);
@@ -195,6 +263,12 @@
     <button class="icon-btn" type="button" aria-label="Back to the timeline" onclick={onclose}><ArrowLeft /></button>
     <span class="spacer"></span>
     {#if raw}<span class="tag" title="Shot with a RAW file beside it">RAW</span>{/if}
+    {#if detail?.isPanorama && !isVideo}
+      <button class="icon-btn" type="button" aria-label={sphere ? "Show it flat" : "Look around in 360°"} title={sphere ? "Show it flat" : "Look around in 360°"} aria-pressed={sphere} class:on={sphere} onclick={() => (sphere = !sphere)}><Globe /></button>
+    {/if}
+    {#if editable}
+      <button class="icon-btn" type="button" aria-label={isVideo ? "Trim" : "Edit"} title={isVideo ? "Trim" : "Edit"} onclick={() => (editing = true)}><SlidersHorizontal /></button>
+    {/if}
     {#if detail?.motionUrl}
       <button class="icon-btn" type="button" aria-label={motionOn ? "Stop the motion" : "Play the motion"} aria-pressed={motionOn} class:on={motionOn} onclick={() => (motionOn = !motionOn)}>
         {#if motionOn}<PauseCircle />{:else}<PlayCircle />{/if}
@@ -215,8 +289,19 @@
       {#if can.includes("restore")}<button class="icon-btn" type="button" aria-label="Restore" title="Restore" onclick={() => onaction?.("restore", tile, detail)}><ArrowCounterClockwise /></button>{/if}
       {#if can.includes("trash")}<button class="icon-btn" type="button" aria-label="Move to trash" title="Move to trash" onclick={() => onaction?.("trash", tile, detail)}><Trash /></button>{/if}
     {/if}
-    {#if detail?.originalUrl}
-      <a class="icon-btn" href={mediaUrl(detail.originalUrl)} download={detail.fileName || "photo"} aria-label="Download the original"><DownloadSimple /></a>
+    {#if detail?.edit?.editedUrl || detail?.edit?.trimmedUrl}
+      <Menu width={240} portal={element}>
+        {#snippet trigger(props)}<button {...props} class="icon-btn" type="button" aria-label="Download"><DownloadSimple /></button>{/snippet}
+        {#if detail.edit.editedUrl}
+          <MenuItem icon={DownloadSimple} onSelect={() => save(detail.edit.editedUrl, `${stem(detail.fileName)}-edited.jpg`)}>Download edited</MenuItem>
+        {/if}
+        {#if detail.edit.trimmedUrl}
+          <MenuItem icon={DownloadSimple} onSelect={() => save(detail.edit.trimmedUrl, `${stem(detail.fileName)}-trimmed.mp4`)}>Download trimmed</MenuItem>
+        {/if}
+        {#if kept}<MenuItem icon={DownloadSimple} onSelect={() => save(kept.url, kept.name)}>{kept.label}</MenuItem>{/if}
+      </Menu>
+    {:else if kept}
+      <a class="icon-btn" href={mediaUrl(kept.url)} download={kept.name} aria-label={kept.label} title={kept.label}><DownloadSimple /></a>
     {/if}
     <button class="icon-btn" type="button" aria-label="Details" aria-pressed={showInfo} class:on={showInfo} onclick={() => { showInfo = !showInfo; showComments = false; }}><Info /></button>
     <Menu width={250} portal={element}>
@@ -238,12 +323,17 @@
       {:else if shown}
         {#if isVideo && detail}
           <!-- svelte-ignore a11y_media_has_caption -->
-          <video src={mediaUrl(detail.previewUrl)} poster={shown.thumbUrl ? mediaUrl(shown.thumbUrl) : undefined} controls autoplay playsinline></video>
+          <video src={videoSrc} poster={shown.thumbUrl ? mediaUrl(shown.thumbUrl) : undefined} controls autoplay playsinline ontimeupdate={keepInTrim} onplay={keepInTrim}></video>
+        {:else if panorama}
+          <PanoramaView src={mediaUrl(sphereSource(detail))} label={detail.fileName || "Panorama"} />
         {:else}
           <div class="frame" style:width="{fit.width}px" style:height="{fit.height}px" style:transform="translate({zoom.x}px, {zoom.y}px) scale({zoom.scale})" class:zoomed={zoom.scale > 1}>
             {#if shown.thumbhash}<canvas use:thumbhash={shown.thumbhash} aria-hidden="true"></canvas>{/if}
             {#if shown.thumbUrl}<img src={mediaUrl(shown.thumbUrl)} alt="" draggable="false" />{/if}
-            {#if detail?.previewUrl}<img src={mediaUrl(detail.previewUrl)} alt="" draggable="false" class="preview" class:loaded={previewLoaded} onload={() => (previewLoaded = true)} />{/if}
+            {#if detail?.isAnimated && !detail.edit && detail.originalUrl}
+              <!-- Animations play from their original; a preview is one still frame. -->
+              <img src={mediaUrl(detail.originalUrl)} alt="" draggable="false" class="preview" class:loaded={previewLoaded} onload={() => (previewLoaded = true)} />
+            {:else if detail?.previewUrl}<img src={mediaUrl(detail.previewUrl)} alt="" draggable="false" class="preview" class:loaded={previewLoaded} onload={() => (previewLoaded = true)} />{/if}
             {#if picked}
               {#if picked.thumbhash}<canvas use:thumbhash={picked.thumbhash} aria-hidden="true"></canvas>{/if}
               {#if picked.previewUrl}<img src={mediaUrl(picked.previewUrl)} alt="" draggable="false" />{/if}
@@ -282,8 +372,11 @@
             {#if detail.lens}<div><dt>Lens</dt><dd>{detail.lens}</dd></div>{/if}
             {#if megapixels(detail.width, detail.height)}<div><dt>Size</dt><dd>{megapixels(detail.width, detail.height)}</dd></div>{/if}
             {#if detail.location}<div><dt>Location</dt><dd class="mono">{coordinates(detail.location)}{#if detail.location.altitude != null} · {Math.round(detail.location.altitude)} m{/if}</dd></div>{/if}
-            {#if detail.hasMotion || detail.hasGainMap || detail.isPanorama || burst.length}
-              <div><dt>Kind</dt><dd>{[detail.hasMotion && "Motion photo", burst.length && `Burst of ${burst.length}`, detail.hasGainMap && "HDR", detail.isPanorama && "Panorama"].filter(Boolean).join(" · ")}</dd></div>
+            {#if detail.hasMotion || detail.hasGainMap || detail.isPanorama || detail.isAnimated || burst.length}
+              <div><dt>Kind</dt><dd>{[detail.hasMotion && "Motion photo", burst.length && `Burst of ${burst.length}`, detail.hasGainMap && "HDR", detail.isPanorama && "Panorama", detail.isAnimated && "Animation"].filter(Boolean).join(" · ")}</dd></div>
+            {/if}
+            {#if detail.edit}
+              <div><dt>Edited</dt><dd>{new Date(detail.edit.savedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}{#if detail.edit.state === "PENDING"} · saving…{:else if detail.edit.state === "FAILED"} · couldn’t be made{/if}</dd></div>
             {/if}
             {#if raw}<div><dt>RAW</dt><dd><a href={mediaUrl(raw.url)} download>{bytes(raw.sizeBytes)} · download</a></dd></div>{/if}
             {#if frames.length}<div><dt>Frames</dt><dd>{frames.length} more {frames.length === 1 ? "shot" : "shots"} of the moment</dd></div>{/if}
@@ -308,6 +401,10 @@
     {/if}
   </div>
 </div>
+
+{#if editing && detail}
+  <Editor asset={detail} onclose={() => (editing = false)} onsaved={edited} />
+{/if}
 
 <style>
   :global(html.photo-viewing) { overflow: hidden; }

@@ -4,7 +4,9 @@
   import Aperture from "phosphor-svelte/lib/Aperture";
   import CheckCircle from "phosphor-svelte/lib/CheckCircle";
   import Circle from "phosphor-svelte/lib/Circle";
+  import Gif from "phosphor-svelte/lib/Gif";
   import Heart from "phosphor-svelte/lib/Heart";
+  import Panorama from "phosphor-svelte/lib/Panorama";
   import Stack from "phosphor-svelte/lib/Stack";
   import { thumbhash } from "$lib/photos/thumbhash.js";
   import { mediaUrl } from "$lib/tokens.js";
@@ -49,7 +51,9 @@
     {/if}
     {#if asset.media === "VIDEO"}<span class="badge" aria-hidden="true"><Play size={14} weight="fill" /></span>
     {:else if asset.burstCount > 1}<span class="badge count" aria-hidden="true"><Stack size={13} weight="bold" />{asset.burstCount}</span>
-    {:else if asset.hasMotion}<span class="badge" aria-hidden="true"><Aperture size={14} weight="bold" /></span>{/if}
+    {:else if asset.hasMotion}<span class="badge" aria-hidden="true"><Aperture size={14} weight="bold" /></span>
+    {:else if asset.isAnimated}<span class="badge" aria-hidden="true"><Gif size={16} weight="bold" /></span>
+    {:else if asset.isPanorama}<span class="badge" aria-hidden="true"><Panorama size={14} weight="bold" /></span>{/if}
     {#if asset.favorite && !owner}<span class="fav" aria-hidden="true"><Heart size={14} weight="fill" /></span>{/if}
     {#if owner}<span class="owner" title={`Shared by ${owner}`}>{owner.slice(0, 1).toUpperCase()}</span>{/if}
   </button>

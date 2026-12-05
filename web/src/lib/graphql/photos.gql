@@ -26,6 +26,26 @@ fragment PhotoTile on PhotoAsset {
   archived
   trashedAt
   burstCount
+  isAnimated
+  isPanorama
+  edit { state }
+}
+
+fragment PhotoEditFields on PhotoEdit {
+  state
+  savedAt
+  editedUrl
+  trimmedUrl
+  recipe {
+    rotate
+    flipHorizontal
+    flipVertical
+    straighten
+    crop { x y width height }
+    adjustments { exposure contrast highlights shadows saturation warmth tint vignette }
+    filter
+    trim { startMs endMs }
+  }
 }
 
 query PhotoHome @cache(policy: NetworkOnly) {
@@ -59,17 +79,27 @@ query PhotoAssetDetail($id: ID!) @cache(policy: CacheAndNetwork) {
     originalDiscardAt
     hasOriginal
     previewUrl
+    originalPreviewUrl
     originalUrl
     motionUrl
     fileName
     owner { id name }
     files { id role origin mime width height sizeBytes url }
     burstFrames { workId thumbUrl thumbhash aspectRatio previewUrl }
+    edit { ...PhotoEditFields }
   }
 }
 
 mutation SetPhotoFidelity($workIds: [ID!]!, $fidelity: PhotoFidelity) {
   setPhotoFidelity(workIds: $workIds, fidelity: $fidelity) { workId fidelity fidelityOverride originalDiscardAt hasOriginal }
+}
+
+mutation SavePhotoEdit($id: ID!, $recipe: PhotoEditRecipeInput!) {
+  savePhotoEdit(workId: $id, recipe: $recipe) { ...PhotoTile previewUrl edit { ...PhotoEditFields } }
+}
+
+mutation RevertPhotoEdit($id: ID!) {
+  revertPhotoEdit(workId: $id) { ...PhotoTile previewUrl edit { ...PhotoEditFields } }
 }
 
 query PhotoChecksumsPresent($checksums: [String!]!) @cache(policy: NetworkOnly) {

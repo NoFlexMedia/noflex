@@ -220,6 +220,29 @@ pub fn fuse_hybrid(
     out
 }
 
+/// Reciprocal rank fusion of any number of ranked lists, each best first:
+/// every item's summed `1 / (RRF_K + rank + 1)`, best first, ties in the
+/// order items first appeared.
+pub fn fuse_ranked<K: Copy + Eq + std::hash::Hash>(lists: &[Vec<K>]) -> Vec<(K, f32)> {
+    let mut scores: HashMap<K, (f32, usize)> = HashMap::new();
+    let mut seen = 0;
+    for list in lists {
+        for (rank, key) in list.iter().enumerate() {
+            let entry = scores.entry(*key).or_insert_with(|| {
+                seen += 1;
+                (0.0, seen)
+            });
+            entry.0 += 1.0 / (RRF_K + rank as f32 + 1.0);
+        }
+    }
+    let mut fused: Vec<(K, (f32, usize))> = scores.into_iter().collect();
+    fused.sort_by(|a, b| b.1.0.total_cmp(&a.1.0).then(a.1.1.cmp(&b.1.1)));
+    fused
+        .into_iter()
+        .map(|(key, (score, _))| (key, score))
+        .collect()
+}
+
 /// Default hybrid-search impl. Backends with a native hybrid query plan
 /// override `Storage::search_hybrid` and skip this.
 pub async fn default_hybrid<S>(
@@ -269,4 +292,18 @@ where
         query.access_user_id.is_some(),
         query.limit,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ranked_lists_fuse_by_reciprocal_rank() {
+        let fused = fuse_ranked(&[vec!['a', 'b', 'c'], vec!['c', 'b'], vec!['d']]);
+        let order: Vec<char> = fused.iter().map(|(key, _)| *key).collect();
+        // b and c each appear twice; c's first place beats b's two seconds.
+        assert_eq!(order, ['c', 'b', 'a', 'd']);
+        assert!((fused[2].1 - 1.0 / 61.0).abs() < 1e-6);
+    }
 }

@@ -14,6 +14,7 @@ use async_trait::async_trait;
 pub use noflex_core::tensor::{Tensor, TensorData};
 
 pub mod cluster;
+pub mod duplicates;
 pub mod faces;
 pub mod labels;
 pub mod objects;

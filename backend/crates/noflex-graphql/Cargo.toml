@@ -15,6 +15,7 @@ noflex-plugin-host = { workspace = true }
 noflex-scanner = { workspace = true }
 noflex-transcoder = { workspace = true }
 noflex-photos = { workspace = true }
+noflex-vision = { workspace = true }
 anyhow = { workspace = true }
 url = { workspace = true }
 async-graphql = { workspace = true }

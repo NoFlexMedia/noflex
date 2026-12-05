@@ -3088,6 +3088,7 @@ dependencies = [
  "noflex-storage",
  "noflex-storage-turso",
  "noflex-transcoder",
+ "noflex-vision",
  "serde",
  "serde_json",
  "tempfile",

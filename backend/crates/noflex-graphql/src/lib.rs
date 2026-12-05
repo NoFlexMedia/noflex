@@ -36,6 +36,7 @@ mod metadata;
 mod multi_server;
 mod photo_admin;
 mod photo_devices;
+mod photo_intelligence;
 mod photo_saver;
 pub mod photos;
 pub use metadata::MetadataSearch;
@@ -150,6 +151,7 @@ pub struct Query(
     photos::PhotoSharingQuery,
     photos::PhotoSocialQuery,
     photos::memories::PhotoMemoriesQuery,
+    photo_intelligence::PhotoIntelligenceQuery,
 );
 
 #[derive(MergedObject, Default)]
@@ -192,6 +194,7 @@ pub struct Mutation(
     photos::PhotoSocialMutation,
     photos::edits::PhotoEditsMutation,
     photos::memories::PhotoMemoriesMutation,
+    photo_intelligence::PhotoIntelligenceMutation,
 );
 
 pub struct Subscription;

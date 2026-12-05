@@ -5,6 +5,8 @@ fragment PartnerShareFields on PartnerShare {
   since
   inTimeline
   createdAt
+  peopleOnly
+  people { id name kind cover { id box { x y width height } asset { workId thumbUrl thumbhash aspectRatio } } }
   owner { id name }
   partner { id name }
 }

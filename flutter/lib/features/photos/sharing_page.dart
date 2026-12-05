@@ -14,10 +14,12 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
+import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/leave_partner_share.req.gql.dart';
 import '../../graphql/queries/__generated__/photo_sharing.data.gql.dart';
 import '../../graphql/queries/__generated__/photo_sharing.req.gql.dart';
 import '../../graphql/queries/__generated__/set_partner_share_in_timeline.req.gql.dart';
+import '../../graphql/queries/__generated__/set_partner_share_people.req.gql.dart';
 import '../../graphql/queries/__generated__/share_photo_library.req.gql.dart';
 import '../../graphql/queries/__generated__/stop_sharing_photo_library.req.gql.dart';
 import '../../graphql/queries/fragments/__generated__/partner_share_fields.data.gql.dart';
@@ -33,6 +35,7 @@ import '../../widgets/nf_state.dart';
 import '../account/account_widgets.dart';
 import '../browse/work_browser.dart';
 import 'albums_page.dart';
+import 'intelligence/people_picker.dart';
 import 'link_sheet.dart';
 import 'photo_actions.dart' as act;
 import 'photos_places.dart';
@@ -56,6 +59,13 @@ class _SharingPageState extends State<SharingPage> {
   final _username = TextEditingController();
   final _since = signal<DateTime?>(null);
   final _busy = signal(false);
+
+  /// Sharing only photos of these people, when [_onlyPeople].
+  final _onlyPeople = signal(false);
+  final _people = signal<Set<String>>(const {});
+
+  /// Changing who an existing share is limited to.
+  final _editingPeople = signal(false);
 
   @override
   void initState() {
@@ -95,7 +105,8 @@ class _SharingPageState extends State<SharingPage> {
         GSharePhotoLibraryReq(
           (b) => b.vars
             ..username = username
-            ..since = since?.toUtc(),
+            ..since = since?.toUtc()
+            ..people.replace(_onlyPeople.value ? _people.value : const []),
         ),
       ),
       success: 'Your library is shared',
@@ -104,9 +115,44 @@ class _SharingPageState extends State<SharingPage> {
     _busy.value = false;
     if (done == null) return;
     _username.clear();
-    _since.value = null;
+    batch(() {
+      _since.value = null;
+      _onlyPeople.value = false;
+      _people.value = const {};
+    });
     unawaited(_load());
   }
+
+  void _startEditingPeople(GPartnerShareFields share) => batch(() {
+    _people.value = {for (final person in share.people) person.id};
+    _editingPeople.value = true;
+  });
+
+  Future<void> _savePeople() async {
+    _busy.value = true;
+    final people = _people.value;
+    final done = await getIt<ToastService>().attempt(
+      () => getIt<GraphqlService>().run(
+        GSetPartnerSharePeopleReq((b) => b.vars.people.replace(people)),
+      ),
+      success: people.isEmpty
+          ? 'They’ll see your whole library'
+          : 'They’ll see photos of those people',
+    );
+    if (!mounted) return;
+    _busy.value = false;
+    if (done == null) return;
+    _editingPeople.value = false;
+    unawaited(_load());
+  }
+
+  static String _namesOf(GPartnerShareFields share) => share.people
+      .map(
+        (person) =>
+            person.name ??
+            (person.kind == GDetectionKind.PET ? 'a pet' : 'someone unnamed'),
+      )
+      .join(', ');
 
   Future<void> _pickSince() async {
     final picked = await showDatePicker(
@@ -242,8 +288,8 @@ class _SharingPageState extends State<SharingPage> {
                               Text('Partner sharing', style: NfType.label),
                               const SizedBox(height: 4),
                               Text(
-                                'Share your whole library with one person on '
-                                'this server. It stays yours, on your '
+                                'Share your library, or only photos of people '
+                                'you choose, with one person on this server. It stays yours, on your '
                                 'storage; they choose whether it joins their '
                                 'timeline.',
                                 style: NfType.small,
@@ -254,17 +300,21 @@ class _SharingPageState extends State<SharingPage> {
                       ],
                     ),
                     const SizedBox(height: 14),
-                    if (outgoing != null)
+                    if (outgoing != null) ...[
                       _PersonRow(
                         name: outgoing.partner?.name ?? 'Someone',
                         detail: [
-                          if (outgoing.since case final since?)
-                            'Sees what you took from ${_date(since)}'
-                          else
-                            'Sees all of it',
+                          '${outgoing.peopleOnly ? 'Sees photos of ${_namesOf(outgoing)}' : 'Sees your photos'}'
+                              '${outgoing.since != null ? ' you took from ${_date(outgoing.since!)}' : ''}',
                           if (outgoing.inTimeline) 'in their timeline',
                         ].join(' · '),
                         trailing: [
+                          NfButton(
+                            label: 'Choose people',
+                            size: NfButtonSize.small,
+                            onPressed: () => _startEditingPeople(outgoing),
+                          ),
+                          const SizedBox(width: 6),
                           NfButton(
                             label: 'Stop sharing',
                             size: NfButtonSize.small,
@@ -272,17 +322,56 @@ class _SharingPageState extends State<SharingPage> {
                             onPressed: () => unawaited(_stop(outgoing)),
                           ),
                         ],
-                      )
-                    else if (hasLibrary)
+                      ),
+                      if (_editingPeople.value) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          'Only photos with someone you pick in are shared. '
+                          'Pick nobody to share all of it.',
+                          style: NfType.caption,
+                        ),
+                        const SizedBox(height: 8),
+                        PeoplePicker(selected: _people),
+                        const SizedBox(height: 10),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            NfButton(
+                              label: 'Cancel',
+                              size: NfButtonSize.small,
+                              style: NfButtonStyle.ghost,
+                              onPressed: () => _editingPeople.value = false,
+                            ),
+                            const SizedBox(width: 8),
+                            NfButton(
+                              label: 'Save',
+                              size: NfButtonSize.small,
+                              style: NfButtonStyle.primary,
+                              busy: _busy.value,
+                              onPressed: () => unawaited(_savePeople()),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ] else if (hasLibrary) ...[
                       _ShareForm(
                         username: _username,
                         since: _since.value,
                         busy: _busy.value,
                         onPickSince: () => unawaited(_pickSince()),
                         onClearSince: () => _since.value = null,
-                        onShare: () => unawaited(_share()),
-                      )
-                    else
+                        onShare: _onlyPeople.value && _people.value.isEmpty
+                            ? null
+                            : () => unawaited(_share()),
+                      ),
+                      AccountToggle(
+                        title: 'Only photos of certain people',
+                        detail: 'Pick them by face.',
+                        value: _onlyPeople.value,
+                        onChanged: (value) => _onlyPeople.value = value,
+                      ),
+                      if (_onlyPeople.value) PeoplePicker(selected: _people),
+                    ] else
                       Text(
                         'You need a Photos library of your own to share it.',
                         style: NfType.caption,
@@ -321,12 +410,6 @@ class _SharingPageState extends State<SharingPage> {
                           onChanged: (value) => unawaited(_merge(share, value)),
                         ),
                     ],
-                    const SizedBox(height: 10),
-                    Text(
-                      'Sharing only photos of chosen people comes with face '
-                      'recognition.',
-                      style: NfType.caption,
-                    ),
                   ],
                 ),
               ),
@@ -427,7 +510,7 @@ class _ShareForm extends StatelessWidget {
   final bool busy;
   final VoidCallback onPickSince;
   final VoidCallback onClearSince;
-  final VoidCallback onShare;
+  final VoidCallback? onShare;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -438,7 +521,7 @@ class _ShareForm extends StatelessWidget {
         label: 'Their username',
         hint: 'On this server',
         autocorrect: false,
-        onSubmitted: (_) => onShare(),
+        onSubmitted: (_) => onShare?.call(),
       ),
       const SizedBox(height: 10),
       Wrap(

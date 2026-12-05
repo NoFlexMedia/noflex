@@ -6,8 +6,79 @@
 
 schema = 1
 tag = "0.42.0-r1"
-commit = "0000000000000000000000000000000000000000"
+commit = "38004d2e2790af01e67d806ec55b3ac6eb5d4486"
+inputs = "3189162b7e3413879a0988c768ffa60647747c1014c81dc687e161f0d1035a9e"
+
+[components.mpv]
+version = "0.42.0"
+tag = "v0.42.0"
+commit = "b0841e8c4d156b8403dc1876c4cbd9011eb583f3"
+repo = "https://github.com/mpv-player/mpv.git"
+
+[components.libplacebo]
+version = "7.387.0"
+tag = "v7.387.0"
+commit = "275f7dea27924cdd34ab2e6c20e448b6bc4fab65"
+repo = "https://github.com/haasn/libplacebo.git"
+
+[components.libass]
+version = "0.17.5"
+tag = "0.17.5"
+commit = "4a05d8127f525943ebf45fdc6497c9e665947f0d"
+repo = "https://github.com/libass/libass.git"
+
+[components.freetype]
+version = "2.14.3"
+tag = "VER-2-14-3"
+commit = "0a0221a1347e2f1e07c395263540026e9a0aa7c7"
+repo = "https://github.com/freetype/freetype.git"
+
+[components.harfbuzz]
+version = "15.2.0"
+tag = "15.2.0"
+commit = "ed51d202cfd0c29372d3ee056eb0dc715688a410"
+repo = "https://github.com/harfbuzz/harfbuzz.git"
+
+[components.fribidi]
+version = "1.0.18"
+tag = "v1.0.18"
+commit = "15393e4937aa95bcf865d92143735746aeb654fa"
+repo = "https://github.com/fribidi/fribidi.git"
+
+[components.ffmpeg-sdk]
+version = "9.0.3"
+tag = "sdk-9.0.3-r1"
+commit = "76c070aa057b590b75343e848f8b98b03c496572"
+repo = "https://github.com/GodTamIt/ffmpeg-builds.git"
 
 [assets."libmpv-android.aar"]
-sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
-size = 0
+sha256 = "3a6d2b4c9f38d583e801113542c08e9c815e75f490a9f861f7be8a8f7a9e3f50"
+size = 61464380
+
+[assets."libmpv-corresponding-source.tar.gz"]
+sha256 = "7e5f7d11cbf7c538de1f2dafa0fe6c00a128d94e25d960c76b7d62c0d10856fb"
+size = 153099300
+
+[assets."libmpv-ios.zip"]
+sha256 = "f38548857a84a1f8c7d057387b57ce7951a85381bd72e7150270961fa42fc2ff"
+size = 39282692
+
+[assets."libmpv-linux-arm64.tar.gz"]
+sha256 = "d21305acd5fcd90d4565486ff66c3769a03c50bb69fff7c6b719ccd022477aba"
+size = 17623616
+
+[assets."libmpv-linux-x86_64.tar.gz"]
+sha256 = "bcf19a6f78a9977bf5198b8bd3507838b562f9b39af38f665f92efd78d2a896b"
+size = 18889804
+
+[assets."libmpv-macos.zip"]
+sha256 = "3e7c2db4e754636ebedb62000825f4cf4016157892d89588ddb4808ab0a08b20"
+size = 29762059
+
+[assets."libmpv-windows-arm64.zip"]
+sha256 = "6730b0e37f10806aed717c7c1e67e42b37a73e286fc1029e39e10b5a9d0cfc55"
+size = 13449593
+
+[assets."libmpv-windows-x86_64.zip"]
+sha256 = "443a8813c5b07884a80e2e8e4229c0b007fa12abad1e156073396b57ce893ef2"
+size = 17187733

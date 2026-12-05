@@ -23,7 +23,7 @@
     "@solid-primitives/mouse": "2.1.9",
     "@solid-primitives/scheduled": "1.5.4",
     "@solidjs/router": "0.16.3",
-    "@solidtv/renderer": "2.0.10",
+    "@solidtv/renderer": "2.0.11",
     "@solidtv/solid": "1.7.4",
     "graphql-ws": "6.4.3",
     "hls.js": "1.7.4",

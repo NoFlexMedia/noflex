@@ -185,6 +185,13 @@ opt-level = 3
 [profile.dev.package.aes]
 opt-level = 3
 
+# A Locked Folder's passphrase costs seconds unoptimized.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
 [profile.dev.package.aes-gcm]
 opt-level = 3
 

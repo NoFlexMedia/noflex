@@ -10,11 +10,16 @@
 //! ([`DecryptingReader`]), so seeking into a video costs no more than
 //! reading the bytes it needs, and a truncated, reordered or altered file
 //! fails to open rather than reading short.
+//!
+//! A key can also be wrapped under a passphrase
+//! ([`wrap_key_with_passphrase`]), for what only its owner may open.
 
 mod key;
+mod passphrase;
 mod stream;
 
 pub use key::{SecretKey, unwrap_key, wrap_key};
+pub use passphrase::{PassphraseCost, unwrap_key_with_passphrase, wrap_key_with_passphrase};
 pub use stream::{
     DecryptingReader, EncryptingWriter, HEADER_LEN, SEGMENT_LEN, TAG_LEN, plaintext_len,
     resume_point,

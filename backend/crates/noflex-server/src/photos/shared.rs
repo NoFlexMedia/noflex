@@ -118,6 +118,12 @@ async fn open(
         .await
         .map_err(failed)?
         .ok_or(())?;
+    // An edited photo is shown, and downloaded, as edited.
+    let kind = if asset.edit.as_ref().is_some_and(|e| e.rendition.is_some()) {
+        kind.edited()
+    } else {
+        kind
+    };
 
     // A link never shows a locked photo, so this is always the library's key.
     let key = state

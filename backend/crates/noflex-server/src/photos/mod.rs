@@ -9,6 +9,7 @@
 //! as they're read, so nothing a user uploads is ever on disk in the clear.
 
 mod derive;
+mod edit;
 mod encode;
 mod import;
 mod ingest;
@@ -19,11 +20,13 @@ mod optimize;
 mod routes;
 mod shared;
 mod trash;
+mod trim;
 mod unlocks;
 mod vault;
 mod zip;
 
 pub use derive::{Deriver, PREVIEW_EDGE, Pictures, THUMB_EDGE};
+pub use edit::{EditRenderer, apply as apply_edit};
 pub use ingest::{DEFAULT_GRACE_DAYS, Ingest, IngestError};
 pub use keys::{KEY_FILE, PhotoKeyError, PhotoKeys};
 pub use optimize::Optimizer;

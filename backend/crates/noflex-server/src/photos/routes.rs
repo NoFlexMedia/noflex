@@ -87,6 +87,14 @@ pub fn routes(state: PhotoRouteState) -> Router {
         )
         .route("/photos/assets/{work_id}/{file}", get(asset_file))
         .route("/photos/assets/{work_id}/files/{file_id}", get(listed_file))
+        .route(
+            "/photos/assets/{work_id}/edited/{rendition}/{picture}",
+            get(edited_file),
+        )
+        .route(
+            "/photos/assets/{work_id}/trimmed/{revision}",
+            get(super::trim::trimmed),
+        )
         .with_state(state)
         .layer(middleware::from_fn(auth_middleware))
         .layer(axum::Extension(jwt.as_ref().clone()))
@@ -456,6 +464,9 @@ enum AssetFile {
     Motion,
     Made(PhotoDerivativeKind),
     Listed(MediaFileId),
+    /// The picture an edit made, while it's the one shown: `None` is the
+    /// full-size picture, else a thumbnail or preview of it.
+    Edited(MediaFileId, Option<PhotoDerivativeKind>),
 }
 
 impl AssetFile {
@@ -520,6 +531,26 @@ async fn listed_file(
     serve_asset_file(state, principal, &work_id, file, query, headers).await
 }
 
+async fn edited_file(
+    State(state): State<PhotoRouteState>,
+    axum::Extension(principal): axum::Extension<Principal>,
+    Path((work_id, rendition, picture)): Path<(String, String, String)>,
+    Query(query): Query<TokenQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let kind = match picture.as_str() {
+        "full" => Some(None),
+        "thumb" => Some(Some(PhotoDerivativeKind::EditedThumb)),
+        "preview" => Some(Some(PhotoDerivativeKind::EditedPreview)),
+        _ => None,
+    };
+    let file = uuid::Uuid::parse_str(&rendition)
+        .ok()
+        .zip(kind)
+        .map(|(id, kind)| AssetFile::Edited(MediaFileId::from_uuid(id), kind));
+    serve_asset_file(state, principal, &work_id, file, query, headers).await
+}
+
 async fn serve_asset_file(
     state: PhotoRouteState,
     principal: Principal,
@@ -548,7 +579,7 @@ async fn serve_asset_file(
     match open_asset_file(&state, principal, work, file, avif).await {
         Ok((reader, mime, cache)) => {
             let mut response = serve_sealed(reader, &mime, cache, headers.get(header::RANGE));
-            if matches!(file, AssetFile::Made(_)) {
+            if matches!(file, AssetFile::Made(_) | AssetFile::Edited(_, Some(_))) {
                 response
                     .headers_mut()
                     .insert(header::VARY, HeaderValue::from_static("Accept"));
@@ -622,6 +653,11 @@ async fn open_asset_file(
         let (reader, format) = open_picture(state, &asset, &key, kind, avif).await?;
         return Ok((reader, format.mime().to_string(), "private, max-age=604800"));
     }
+    if let AssetFile::Edited(rendition, kind) = file {
+        let (reader, mime) =
+            super::edit::open_edited(state, &asset, &key, rendition, kind, avif).await?;
+        return Ok((reader, mime.to_string(), "private, max-age=604800"));
+    }
     let files = state.storage.photo_files(work).await.map_err(internal)?;
     let pick = |role: PhotoFileRole, origins: &[PhotoFileOrigin]| -> Option<&PhotoFile> {
         origins
@@ -643,7 +679,7 @@ async fn open_asset_file(
             ],
         ),
         AssetFile::Listed(id) => files.iter().find(|f| f.media_file_id == id),
-        AssetFile::Video | AssetFile::Made(_) => None,
+        AssetFile::Video | AssetFile::Made(_) | AssetFile::Edited(..) => None,
     }
     .ok_or(StatusCode::NOT_FOUND)?;
     let reader = state

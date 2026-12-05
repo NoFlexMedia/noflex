@@ -587,6 +587,10 @@ enum BackgroundStep {
 	Checking optimized copies and discarding the originals they replace.
 	"""
 	PHOTO_DISCARDING
+	"""
+	Rendering photos as they were edited.
+	"""
+	PHOTO_EDITING
 }
 
 """
@@ -643,6 +647,10 @@ enum BackgroundTaskKind {
 	discarding originals once they're due.
 	"""
 	PHOTO_OPTIMIZE
+	"""
+	Rendering photos' edits.
+	"""
+	PHOTO_EDITS
 }
 
 input BeginPhotoUploadInput {

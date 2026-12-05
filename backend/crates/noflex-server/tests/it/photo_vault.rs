@@ -1076,3 +1076,85 @@ async fn an_optimized_copy_follows_its_photo_through_the_vault() {
     f.vault.remove_orphaned_files().await;
     assert!(!Path::new(&kept.path).exists());
 }
+
+/// An edit's files go into the Locked Folder and out with its photo, and
+/// a locked photo's edit is rendered only while its folder is open.
+#[tokio::test]
+async fn an_edit_follows_its_photo_through_the_vault() {
+    let f = fixture().await;
+    let work = f.upload("edited.jpg", &jpeg(90), false).await;
+    let (_wake, woken) = noflex_graphql::PhotoEditWake::channel();
+    let renderer = noflex_server::photos::EditRenderer::new(f.ingest.clone(), woken);
+    let save = |rotate: u8| {
+        format!(
+            r#"mutation {{ savePhotoEdit(workId: "{work}", recipe: {{ rotate: {rotate} }}) {{ edit {{ state }} }} }}"#
+        )
+    };
+    f.data(f.owner, &save(1)).await;
+    assert_eq!(renderer.run_once().await, 1);
+    let edited = |files: &[String]| files.iter().filter(|p| p.contains("edited")).count();
+    assert!(
+        edited(&f.files_of(work).await) >= 3,
+        "the picture, a thumbnail and a preview"
+    );
+
+    f.data(
+        f.owner,
+        r#"mutation { setUpLockedFolder(passphrase: "correct horse") { setUp } }"#,
+    )
+    .await;
+    // A save waiting to be rendered goes in with its photo.
+    f.data(f.owner, &save(2)).await;
+    f.data(
+        f.owner,
+        &format!(r#"mutation {{ movePhotosToLockedFolder(workIds: ["{work}"]) }}"#),
+    )
+    .await;
+    let files = f.files_of(work).await;
+    assert!(edited(&files) >= 3);
+    assert!(files.iter().all(|p| p.ends_with(".locked")));
+    assert!(
+        f.code(f.owner, &save(3)).await.contains("Locked Folder"),
+        "a locked photo isn't edited"
+    );
+
+    f.data(f.owner, "mutation { lockLockedFolder { setUp } }")
+        .await;
+    assert_eq!(renderer.run_once().await, 0, "its key is out of reach");
+    f.data(
+        f.owner,
+        r#"mutation { unlockLockedFolder(passphrase: "correct horse") { setUp } }"#,
+    )
+    .await;
+    assert_eq!(renderer.run_once().await, 1);
+    let edit = f
+        .store
+        .get_photo_edit(work)
+        .await
+        .expect("edit")
+        .expect("kept");
+    assert_eq!(edit.state, noflex_storage::PhotoEditState::Ready);
+    let files = f.files_of(work).await;
+    assert!(files.iter().all(|p| p.ends_with(".locked")));
+    let rendition = edit.rendition.expect("made").media_file_id;
+    let thumb = format!(
+        "/photos/assets/{work}/{}",
+        noflex_storage::rendition_file(rendition, "thumb")
+    );
+    assert_eq!(f.get(f.owner, &thumb).await.0, StatusCode::OK);
+    assert_ne!(
+        f.get(f.elsewhere, &thumb).await.0,
+        StatusCode::OK,
+        "only where it's open"
+    );
+
+    f.data(
+        f.owner,
+        &format!(r#"mutation {{ movePhotosOutOfLockedFolder(workIds: ["{work}"]) }}"#),
+    )
+    .await;
+    let files = f.files_of(work).await;
+    assert!(edited(&files) >= 3);
+    assert!(files.iter().all(|p| !p.ends_with(".locked")));
+    assert_eq!(f.get(f.elsewhere, &thumb).await.0, StatusCode::OK);
+}

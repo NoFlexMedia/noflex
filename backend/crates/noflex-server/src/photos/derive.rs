@@ -121,14 +121,14 @@ impl Pictures {
         let bytes = self.ingest.read_file(key, &source).await?;
         let picture = match decode_in_process(bytes.clone()).await {
             Some(picture) => picture,
-            None => decode_with_ffmpeg(&self.ffmpeg, &bytes).await?,
+            None => decode_with_ffmpeg(&self.ffmpeg, &bytes, PREVIEW_EDGE).await?,
         };
         let original = (source.origin == PhotoFileOrigin::Upload).then_some((source, bytes));
         Ok((picture, original))
     }
 
     /// Encode `picture` as `format` for `kind`.
-    async fn encode(
+    pub(super) async fn encode(
         &self,
         picture: Arc<RgbImage>,
         kind: PhotoDerivativeKind,
@@ -518,6 +518,19 @@ impl Deriver {
     }
 }
 
+/// A picture upright: read in process when it can be, else by ffmpeg no
+/// larger than `edge` a side.
+pub(super) async fn decode(
+    ffmpeg: &std::path::Path,
+    bytes: Vec<u8>,
+    edge: u32,
+) -> Result<DynamicImage, DeriveError> {
+    match decode_in_process(bytes.clone()).await {
+        Some(picture) => Ok(picture),
+        None => decode_with_ffmpeg(ffmpeg, &bytes, edge).await,
+    }
+}
+
 /// JPEG, PNG and WebP, upright; `None` for anything else.
 async fn decode_in_process(bytes: Vec<u8>) -> Option<DynamicImage> {
     tokio::task::spawn_blocking(move || {
@@ -540,13 +553,17 @@ async fn decode_in_process(bytes: Vec<u8>) -> Option<DynamicImage> {
     .flatten()
 }
 
-/// Whatever ffmpeg can read, upright and no larger than a preview, as RGB.
+/// Whatever ffmpeg can read, upright and no larger than `edge` a side, as
+/// RGB.
 async fn decode_with_ffmpeg(
     ffmpeg: &std::path::Path,
     bytes: &[u8],
+    edge: u32,
 ) -> Result<DynamicImage, DeriveError> {
-    match decode_once(ffmpeg, bytes, false).await {
-        Err((_, true)) => decode_once(ffmpeg, bytes, true).await.map_err(|(e, _)| e),
+    match decode_once(ffmpeg, bytes, edge, false).await {
+        Err((_, true)) => decode_once(ffmpeg, bytes, edge, true)
+            .await
+            .map_err(|(e, _)| e),
         decoded => decoded.map_err(|(e, _)| e),
     }
 }
@@ -556,12 +573,13 @@ async fn decode_with_ffmpeg(
 async fn decode_once(
     ffmpeg: &std::path::Path,
     bytes: &[u8],
+    edge: u32,
     grid: bool,
 ) -> Result<DynamicImage, (DeriveError, bool)> {
     let unreadable = |why: &str| (DeriveError::Unreadable(why.to_string()), false);
-    // Shrinks to a preview's size, never grows.
+    // Shrinks to `edge`, never grows.
     let filter = format!(
-        "scale=w='min(iw,{PREVIEW_EDGE})':h='min(ih,{PREVIEW_EDGE})':force_original_aspect_ratio=decrease:flags=lanczos+accurate_rnd+full_chroma_int,format=rgb24"
+        "scale=w='min(iw,{edge})':h='min(ih,{edge})':force_original_aspect_ratio=decrease:flags=lanczos+accurate_rnd+full_chroma_int,format=rgb24"
     );
     let mut command = crate::subprocess::background_command(ffmpeg);
     command.args(["-nostdin", "-hide_banner", "-loglevel", "error"]);
@@ -628,14 +646,14 @@ async fn decode_once(
         .map_err(|_| unreadable("ffmpeg's frame didn't read"))
 }
 
-struct Rendered {
-    thumbhash: Vec<u8>,
-    thumb: RgbImage,
-    preview: RgbImage,
+pub(super) struct Rendered {
+    pub(super) thumbhash: Vec<u8>,
+    pub(super) thumb: RgbImage,
+    pub(super) preview: RgbImage,
 }
 
 /// The preview, the thumbnail made from it, and the ThumbHash from that.
-fn render(picture: DynamicImage) -> Rendered {
+pub(super) fn render(picture: DynamicImage) -> Rendered {
     let fit = |picture: &DynamicImage, edge: u32| {
         if picture.width().max(picture.height()) > edge {
             picture.resize(edge, edge, FilterType::Lanczos3)

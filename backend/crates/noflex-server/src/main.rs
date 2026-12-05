@@ -637,6 +637,7 @@ async fn run(
     std::fs::create_dir_all(&optimized_dir)
         .with_context(|| format!("create optimized dir {}", optimized_dir.display()))?;
     let smart_transcode_wake = Arc::new(tokio::sync::Notify::new());
+    let (photo_edit_wake, photo_edits_woken) = noflex_graphql::PhotoEditWake::channel();
     let erasure = Arc::new(Erasure::default());
     let _purge_worker = Arc::new(noflex_server::erasure::PurgeWorker {
         storage: storage.clone(),
@@ -703,6 +704,7 @@ async fn run(
         segment_detection: Some(noflex_graphql::SegmentDetection(segment_wake)),
         background_tasks: Some(background_tasks.clone()),
         erasure: Some(erasure.clone()),
+        photo_edit_wake: Some(photo_edit_wake),
         storage_locations: Some(Arc::new(ServerStorageLocations::new(
             cfg.clone(),
             reload.clone(),
@@ -758,6 +760,10 @@ async fn run(
     )
     .spawn();
     photo_deriver.spawn();
+    noflex_server::photos::EditRenderer::new(photo_ingest.clone(), photo_edits_woken)
+        .with_pressure(pressure.clone())
+        .with_task(task(noflex_plugin_host::BackgroundTaskKind::PhotoEdits))
+        .spawn();
     noflex_server::photos::spawn_upload_sweeper(
         photo_ingest.clone(),
         std::time::Duration::from_secs(u64::from(cfg.photos.abandon_upload_hours) * 60 * 60),

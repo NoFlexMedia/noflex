@@ -36,6 +36,8 @@ pub enum BackgroundTaskKind {
     /// Making the storage saver's copies of photos and videos, and
     /// discarding originals once they're due.
     PhotoOptimize,
+    /// Rendering photos' edits.
+    PhotoEdits,
 }
 
 /// What a run is doing now.
@@ -66,6 +68,8 @@ pub enum BackgroundStep {
     PhotoOptimizing,
     /// Checking optimized copies and discarding the originals they replace.
     PhotoDiscarding,
+    /// Rendering photos as they were edited.
+    PhotoEditing,
 }
 
 /// A sweep and how it's going.

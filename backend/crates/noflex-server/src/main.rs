@@ -179,9 +179,18 @@ async fn run(
         .with_context(|| format!("create data dir {}", cfg.data_dir.display()))?;
     let db_path = cfg.data_dir.join("noflex.db");
 
-    let store = TursoStore::open(&db_path)
-        .await
-        .context("open turso store")?;
+    let encryption_key = noflex_server::database_key::database_key(&cfg.data_dir, &db_path)
+        .context("open the database key")?
+        .map(|key| *key.as_bytes());
+    let store = TursoStore::open_with_options(
+        &db_path,
+        noflex_storage_turso::TursoOptions {
+            encryption_key,
+            ..noflex_storage_turso::TursoOptions::default()
+        },
+    )
+    .await
+    .context("open turso store")?;
     store.migrate().await.context("run migrations")?;
     let storage: Arc<dyn Storage> = Arc::new(store);
     // Ahead of everything that reads what it erases, the signing key included.

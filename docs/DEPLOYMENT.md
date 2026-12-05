@@ -147,9 +147,9 @@ Writing one is covered in [`PLUGINS.md`](PLUGINS.md).
 
 Set `backup.dir` to a folder on another volume ([keys](CONFIGURATION.md#backups); `backupDir`, `backupIntervalHours` and `backupKeep` on NixOS). A backup runs at startup and every `backup.interval_hours`.
 
-- Each `backup-<RFC3339>.sql` is a complete copy of the database made with `VACUUM INTO`: an SQLite database file, despite the extension.
+- Each `backup-<RFC3339>.sql` is a complete copy of the database, despite the extension, encrypted as the database is.
 - To restore, stop the server, move `noflex.db` and any `noflex.db-*` files out of `data_dir`, copy the backup in as `noflex.db`, and start the server.
-- Backups hold each user's keys to the servers they've linked, unencrypted, so store them as you would passwords.
+- **`database.key` in `data_dir` encrypts the database and its backups.** Back it up apart from them: without it neither opens, and the server refuses to start rather than make a new one. A database made before NoFlex encrypted its database stays unencrypted, and so do its backups, which hold each user's keys to the servers they've linked: store those as you would passwords.
 - `jwt.key` in `data_dir` signs sessions; without it, everyone signs in again. `optimized/` can be left out, as the server prepares versions again as needed.
 - **`photos.key` in `data_dir` is the only way into every Photos library.** Back it up with the photos folder (`photos.dir`), but keep the copies apart: either alone is useless, together they're everyone's pictures. Lose the key and the photos are gone for good; the server refuses to start rather than make a new one.
 

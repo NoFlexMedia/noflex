@@ -72,6 +72,8 @@ npm run build   # writes build/, which the next noflex-server build embeds
 - **Picking**: a tile's check, shift-click for a range of what's loaded, a day's check for the day, a long press on touch, where checks show only once picking has started. Actions take only the viewer's own photos (`ownerId`), saying how many were left; a partner's or another member's can only be saved.
 - Adding to an album from its page is the timeline in picking mode (`/photos?addTo={album}`), not a second picker; uploading into an album lands in the uploader's library first.
 - **`/s/[token]` is a public link, drawn without the shell for anyone, signed in or not** (`+layout.svelte`). It reads `publicPhotoShare` and nothing else, and its picture URLs come signed for the link, so they don't go through `mediaUrl`.
+- **A motion photo's or Live Photo's clip (`motionUrl`) plays muted over its still** while the picture is held (280 ms in) or the play toggle is on (`m`). A burst is one tile, its cover with a count; the viewer shows its frames as a strip (`burstFrames`). A video plays `previewUrl`, its AV1 copy once made.
+- Pictures are fetched as plain `<img>`s: the browser's own `Accept` gets AVIF where it decodes it.
 
 ## Playback
 

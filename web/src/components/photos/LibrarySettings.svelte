@@ -61,6 +61,7 @@
         <p class="usage">
           <span><strong>{used ? bytes(used) : "0 B"}</strong>{library.quotaBytes != null ? ` of ${bytes(library.quotaBytes)} used` : " used"}</span>
           {#if library.quotaBytes}<span class="meter"><span style:width="{Math.min(100, (used / library.quotaBytes) * 100)}%"></span></span>{/if}
+          {#if library.usage.optimizedBytes}<small>{bytes(library.usage.originalBytes)} of originals, {bytes(library.usage.optimizedBytes)} kept with the storage saver</small>{/if}
         </p>
         <div class="field">
           New photos are kept as
@@ -68,7 +69,7 @@
           <small>{form.fidelity === "ORIGINAL" ? "Exactly as uploaded, at full size." : "As a smaller AVIF or AV1 copy that looks the same; the original goes after the grace period."}{#if !policy?.allowOriginal} Your administrator keeps originals off.{/if}</small>
         </div>
         {#if form.fidelity === "OPTIMIZED"}
-          <label class="field">Keep originals for<span class="suffix"><input type="number" min="0" max="365" step="1" inputmode="numeric" bind:value={form.grace} placeholder="Server default" /><span>days</span></span><small>Time to change your mind and keep one at full size.</small></label>
+          <label class="field">Keep originals for<span class="suffix"><input type="number" min="0" max={library.maxOriginalGraceDays} step="1" inputmode="numeric" bind:value={form.grace} placeholder={String(library.maxOriginalGraceDays)} /><span>days</span></span><small>Time to change your mind and keep one at full size, up to {library.maxOriginalGraceDays} days.</small></label>
         {/if}
         <label class="toggle">
           <input type="checkbox" class="switch" bind:checked={form.pregenerate} disabled={!policy?.allowPregeneratedPreviews} />

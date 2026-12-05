@@ -4,9 +4,10 @@ fragment PhotoLibraryFields on PhotoLibrary {
   libraryId
   defaultFidelity
   originalGraceDays
+  maxOriginalGraceDays
   pregeneratePreviews
   quotaBytes
-  usage { storedBytes reservedBytes }
+  usage { storedBytes reservedBytes originalBytes optimizedBytes }
   library { id name }
 }
 
@@ -24,6 +25,7 @@ fragment PhotoTile on PhotoAsset {
   favorite
   archived
   trashedAt
+  burstCount
 }
 
 query PhotoHome @cache(policy: NetworkOnly) {
@@ -53,12 +55,21 @@ query PhotoAssetDetail($id: ID!) @cache(policy: CacheAndNetwork) {
     hasGainMap
     isPanorama
     fidelity
+    fidelityOverride
     originalDiscardAt
+    hasOriginal
     previewUrl
     originalUrl
+    motionUrl
     fileName
     owner { id name }
+    files { id role origin mime width height sizeBytes url }
+    burstFrames { workId thumbUrl thumbhash aspectRatio previewUrl }
   }
+}
+
+mutation SetPhotoFidelity($workIds: [ID!]!, $fidelity: PhotoFidelity) {
+  setPhotoFidelity(workIds: $workIds, fidelity: $fidelity) { workId fidelity fidelityOverride originalDiscardAt hasOriginal }
 }
 
 query PhotoChecksumsPresent($checksums: [String!]!) @cache(policy: NetworkOnly) {

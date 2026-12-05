@@ -5,6 +5,7 @@
   import CheckCircle from "phosphor-svelte/lib/CheckCircle";
   import Circle from "phosphor-svelte/lib/Circle";
   import Heart from "phosphor-svelte/lib/Heart";
+  import Stack from "phosphor-svelte/lib/Stack";
   import { thumbhash } from "$lib/photos/thumbhash.js";
   import { mediaUrl } from "$lib/tokens.js";
 
@@ -47,6 +48,7 @@
       <span class="pending" aria-hidden="true"></span>
     {/if}
     {#if asset.media === "VIDEO"}<span class="badge" aria-hidden="true"><Play size={14} weight="fill" /></span>
+    {:else if asset.burstCount > 1}<span class="badge count" aria-hidden="true"><Stack size={13} weight="bold" />{asset.burstCount}</span>
     {:else if asset.hasMotion}<span class="badge" aria-hidden="true"><Aperture size={14} weight="bold" /></span>{/if}
     {#if asset.favorite && !owner}<span class="fav" aria-hidden="true"><Heart size={14} weight="fill" /></span>{/if}
     {#if owner}<span class="owner" title={`Shared by ${owner}`}>{owner.slice(0, 1).toUpperCase()}</span>{/if}
@@ -72,6 +74,7 @@
   @keyframes sheen { to { background-position: -200% 0; } }
   .badge, .fav, .owner { position: absolute; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: rgb(0 0 0 / 0.45); color: #fff; backdrop-filter: blur(6px); }
   .badge { top: 6px; right: 6px; }
+  .badge.count { width: auto; gap: 3px; padding: 0 7px; border-radius: 11px; font-size: 0.72rem; font-weight: 600; }
   .fav { bottom: 6px; left: 6px; color: var(--danger); }
   .owner { bottom: 6px; right: 6px; font-size: 0.7rem; font-weight: 700; color: var(--accent-ink); background: linear-gradient(135deg, var(--accent), #8de2c5); }
   .pick { position: absolute; top: 4px; left: 4px; z-index: 2; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; color: #fff; filter: drop-shadow(0 1px 3px rgb(0 0 0 / 0.6)); opacity: 0; transition: opacity var(--t) var(--ease-out), transform var(--t-fast) var(--ease-spring); }

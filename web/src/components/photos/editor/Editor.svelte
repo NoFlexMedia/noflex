@@ -294,7 +294,7 @@
     {#if failure}
       <p class="error" role="alert">{failure}</p>
     {:else if video}
-      <TrimBar src={mediaUrl(asset.previewUrl)} poster={asset.thumbUrl ? mediaUrl(asset.thumbUrl) : null} trim={recipe.trim} onchange={(trim) => live({ ...recipe, trim })} oncommit={land} />
+      <TrimBar src={mediaUrl(asset.previewUrl)} poster={asset.posterUrl ?? asset.thumbUrl ? mediaUrl(asset.posterUrl ?? asset.thumbUrl) : null} trim={recipe.trim} onchange={(trim) => live({ ...recipe, trim })} oncommit={land} />
     {:else}
       <div class="canvas" style:width="{fit.width}px" style:height="{fit.height}px">
         <canvas bind:this={canvas} class:ready={source} aria-label="The photo as edited"></canvas>

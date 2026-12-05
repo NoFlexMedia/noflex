@@ -79,6 +79,7 @@ query PhotoAssetDetail($id: ID!) @cache(policy: CacheAndNetwork) {
     originalDiscardAt
     hasOriginal
     previewUrl
+    posterUrl
     originalPreviewUrl
     originalUrl
     motionUrl
@@ -110,8 +111,8 @@ query PhotoMemories($today: String!) @cache(policy: NetworkOnly) {
     yearsAgo
     from
     to
-    cover { ...PhotoTile previewUrl }
-    assets { ...PhotoTile previewUrl }
+    cover { ...PhotoTile posterUrl }
+    assets { ...PhotoTile posterUrl }
   }
 }
 

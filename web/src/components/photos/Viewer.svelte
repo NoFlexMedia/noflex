@@ -323,7 +323,7 @@
       {:else if shown}
         {#if isVideo && detail}
           <!-- svelte-ignore a11y_media_has_caption -->
-          <video src={videoSrc} poster={shown.thumbUrl ? mediaUrl(shown.thumbUrl) : undefined} controls autoplay playsinline ontimeupdate={keepInTrim} onplay={keepInTrim}></video>
+          <video src={videoSrc} poster={detail.posterUrl ?? shown.thumbUrl ? mediaUrl(detail.posterUrl ?? shown.thumbUrl) : undefined} controls autoplay playsinline ontimeupdate={keepInTrim} onplay={keepInTrim}></video>
         {:else if panorama}
           <PanoramaView src={mediaUrl(sphereSource(detail))} label={detail.fileName || "Panorama"} />
         {:else}

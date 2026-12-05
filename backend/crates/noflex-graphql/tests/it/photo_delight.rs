@@ -121,7 +121,7 @@ async fn an_edit_shows_in_place_of_the_original_until_reverted() {
         .await
         .expect("pictures");
 
-    const ASSET: &str = "thumbUrl previewUrl originalPreviewUrl thumbhash aspectRatio \
+    const ASSET: &str = "thumbUrl previewUrl posterUrl originalPreviewUrl thumbhash aspectRatio \
         edit { state savedAt editedUrl trimmedUrl recipe { rotate straighten crop { x y width height } adjustments { exposure warmth } filter } }";
     let save = |recipe: &str| {
         format!(r#"mutation {{ savePhotoEdit(workId: "{work}", recipe: {recipe}) {{ {ASSET} }} }}"#)
@@ -225,6 +225,10 @@ async fn an_edit_shows_in_place_of_the_original_until_reverted() {
     assert_eq!(
         asset["previewUrl"],
         format!("/photos/assets/{work}/edited/{rendition}/preview")
+    );
+    assert_eq!(
+        asset["posterUrl"], asset["previewUrl"],
+        "a still's poster is its preview"
     );
     assert_eq!(
         asset["originalPreviewUrl"],

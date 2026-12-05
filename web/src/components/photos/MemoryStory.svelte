@@ -28,8 +28,8 @@
 
   let memory = $derived(memories[Math.min(which, memories.length - 1)]);
   let asset = $derived(memory?.assets[step] ?? null);
-  // A video's preview is its stream; its poster frame stands in.
-  const stillOf = (item) => (item.media === "VIDEO" ? item.thumbUrl : (item.previewUrl ?? item.thumbUrl));
+  // A video shows as its poster frame.
+  const stillOf = (item) => item.posterUrl ?? item.thumbUrl;
   let picture = $derived(asset ? stillOf(asset) : null);
 
   // Start each photo over, once it's shown.

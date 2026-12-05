@@ -133,6 +133,20 @@ impl PhotoAsset {
         }
     }
 
+    /// A still picture of it at preview size, AVIF when the request accepts
+    /// it and JPEG otherwise: a video's frame, or a photo's preview as
+    /// shown. Null until it's made.
+    async fn poster_url(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<String>> {
+        match self.media {
+            PhotoMedia::Video if self.thumbhash.is_none() => Ok(None),
+            PhotoMedia::Video => self.signed(ctx, "preview").map(Some),
+            PhotoMedia::Still => self.shown(ctx, "preview"),
+        }
+    }
+
     /// A still's preview as it was before any edit, which an editor starts
     /// from; null until it can be shown, and for a video.
     async fn original_preview_url(

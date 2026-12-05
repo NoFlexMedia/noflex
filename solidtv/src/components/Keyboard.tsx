@@ -5,12 +5,13 @@
 // the TV has one.
 
 import { makeEventListener } from "@solid-primitives/event-listener";
-import { Column, Row } from "@solidtv/solid/primitives";
+import { Column } from "@solidtv/solid/primitives";
 import { createSignal, For, Show } from "solid-js";
 import type { NodeProps } from "@solidtv/solid";
 import type { IconName } from "$lib/icons.generated.js";
 import { color, motion, radius, type, weight } from "../theme.js";
 import Icon from "$components/Icon.js";
+import KeyRow from "$components/KeyRow.js";
 
 type Layer = "lower" | "upper" | "symbols";
 
@@ -102,12 +103,12 @@ export default function Keyboard(props: KeyboardProps) {
     >
       <For each={LAYERS[layer()]}>
         {(row) => (
-          <Row width={KEYBOARD_WIDTH} height={KEY} gap={GAP} scroll="none">
+          <KeyRow width={KEYBOARD_WIDTH} height={KEY} gap={GAP}>
             <For each={row.split("")}>{(letter) => <Key label={letter} onEnter={() => { type_(letter); return true; }} />}</For>
-          </Row>
+          </KeyRow>
         )}
       </For>
-      <Row width={KEYBOARD_WIDTH} height={KEY} gap={GAP} scroll="none">
+      <KeyRow width={KEYBOARD_WIDTH} height={KEY} gap={GAP}>
         <Key icon="arrow-up" active={layer() === "upper"} onEnter={() => { setLayer(layer() === "upper" ? "lower" : "upper"); return true; }} />
         <Key label={layer() === "symbols" ? "abc" : "#+="} span={2} onEnter={() => { setLayer(layer() === "symbols" ? "lower" : "symbols"); return true; }} />
         <Key label="Space" span={3} onEnter={() => { type_(" "); return true; }} />
@@ -115,7 +116,7 @@ export default function Keyboard(props: KeyboardProps) {
         <Show when={props.onSubmit} fallback={<Key label="Clear" span={3} onEnter={() => { props.onChange(""); return true; }} />}>
           <Key label={props.submitLabel ?? "Done"} span={3} active onEnter={() => { props.onSubmit?.(); return true; }} />
         </Show>
-      </Row>
+      </KeyRow>
     </Column>
   );
 }

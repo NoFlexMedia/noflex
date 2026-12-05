@@ -4,12 +4,13 @@
 // keys can type it without the pad, as a keyboard can.
 
 import { makeEventListener } from "@solid-primitives/event-listener";
-import { Column, Row } from "@solidtv/solid/primitives";
+import { Column } from "@solidtv/solid/primitives";
 import { createSignal, For, Show } from "solid-js";
 import type { NodeProps } from "@solidtv/solid";
 import type { IconName } from "$lib/icons.generated.js";
 import { color, motion, radius, type, weight } from "../theme.js";
 import Icon from "$components/Icon.js";
+import KeyRow from "$components/KeyRow.js";
 
 /** The server's bounds: a PIN is 4 to 6 digits. */
 export const PIN_MIN = 4;
@@ -86,16 +87,16 @@ export default function PinPad(props: PinPadProps) {
     <Column {...props} width={PIN_PAD_WIDTH} height={PIN_PAD_HEIGHT} gap={GAP} scroll="none">
       <For each={ROWS}>
         {(row) => (
-          <Row width={PIN_PAD_WIDTH} height={KEY.height} gap={GAP} scroll="none">
+          <KeyRow width={PIN_PAD_WIDTH} height={KEY.height} gap={GAP}>
             <For each={row.split("")}>{(digit) => <Key label={digit} onEnter={() => { type_(digit); return true; }} />}</For>
-          </Row>
+          </KeyRow>
         )}
       </For>
-      <Row width={PIN_PAD_WIDTH} height={KEY.height} gap={GAP} scroll="none">
+      <KeyRow width={PIN_PAD_WIDTH} height={KEY.height} gap={GAP}>
         <Key icon="backspace" onEnter={() => { erase(); return true; }} />
         <Key label="0" onEnter={() => { type_("0"); return true; }} />
         <Key icon="check" primary={ready()} onEnter={() => { submit(); return true; }} />
-      </Row>
+      </KeyRow>
     </Column>
   );
 }

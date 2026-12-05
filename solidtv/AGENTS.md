@@ -96,6 +96,7 @@ Signals only, no stores: Solid's stores are Proxies, and webOS 3's Chrome 38 has
 - Anything that takes focus gives it back (`Sheet`, `Player` restore `activeElement`). The page stays mounted under the player at `alpha={0}`, so Back lands on the same card.
 - Don't let focus jump when data arrives: `Title` shows Play for a series from the start.
 - A `Row`'s or `Column`'s children need sizes; rails state `height`.
+- **Rows of keys stacked in a `Column` are `KeyRow`s, not `Row`s.** A `Row` refocuses the key it last held, so Up and Down wander; `KeyRow` takes the key under the one focused (`Keyboard`, `PinPad`).
 - `KeepAliveRoute` keeps Home and Browse with their focus and scroll; `props.isAlive` says whether they're showing. **A hidden kept page still reacts:** `useParams` goes blank (`Browse` holds its last value) and late data still autofocuses, so `Shell` moves focus off any hidden page.
 - **Don't hold focus in `<For>` over refetched data.** New objects rebuild every row, destroying the focused one with no event. Use `<Index>`.
 - A numbered `forwardFocus` counts children as they stand. Put what takes focus first and use `0` (`Search`, `Login`).

@@ -13,6 +13,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../../di.dart';
+import '../../graphql/__generated__/schema.schema.gql.dart';
+import '../../graphql/queries/__generated__/photo_asset_detail.data.gql.dart';
 import '../../graphql/queries/__generated__/photo_asset_detail.req.gql.dart';
 import '../../graphql/queries/__generated__/prepare_photo_download.req.gql.dart';
 import '../../services/graphql.dart';
@@ -77,10 +79,30 @@ Future<(String, String)> _originalOf(String workId) async {
   );
   final detail = data.photoAsset;
   if (detail == null) throw const _Gone();
-  return (
-    detail.originalUrl,
-    detail.fileName.isEmpty ? 'photo' : detail.fileName,
-  );
+  final name = detail.fileName.isEmpty ? 'photo' : detail.fileName;
+  final original = detail.originalUrl;
+  if (original != null) return (original, name);
+  // After the grace period only the optimized copy is left, under its own
+  // extension.
+  final copy = optimizedCopyOf(detail);
+  if (copy == null) throw const _Gone();
+  return (copy.url, p.setExtension(name, copy.extension));
+}
+
+/// The AVIF or AV1 copy a photo keeps once its original is discarded.
+({String url, String extension})? optimizedCopyOf(
+  GPhotoAssetDetailData_photoAsset detail,
+) {
+  for (final file in detail.files) {
+    if (file.role == GPhotoFileRole.PRIMARY &&
+        file.origin == GPhotoFileOrigin.OPTIMIZED) {
+      return (
+        url: file.url,
+        extension: file.mime.startsWith('video/') ? '.mp4' : '.avif',
+      );
+    }
+  }
+  return null;
 }
 
 Future<void> _saveToGallery(List<RemotePhoto> photos) async {

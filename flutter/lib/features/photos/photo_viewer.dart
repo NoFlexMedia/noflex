@@ -31,6 +31,7 @@ import '../../widgets/nf_state.dart';
 import '../player/playback_service.dart';
 import 'backup/device_library.dart';
 import 'photo_models.dart';
+import 'photo_saving.dart';
 import 'photo_tile.dart';
 import 'selection_bar.dart';
 import 'thumbhash.dart';
@@ -559,9 +560,10 @@ class _PageState extends State<_Page> with SingleTickerProviderStateMixin {
     switch (item) {
       case RemotePhoto(:final workId):
         final detail = _detail.value ?? await _detailOf(workId);
-        url = detail == null
+        final source = detail == null
             ? null
-            : getIt<TokenStore>().absolute(detail.originalUrl);
+            : detail.originalUrl ?? optimizedCopyOf(detail)?.url;
+        url = source == null ? null : getIt<TokenStore>().absolute(source);
       case LocalPhoto():
         url = await originalPathOf(assetOf(item));
     }

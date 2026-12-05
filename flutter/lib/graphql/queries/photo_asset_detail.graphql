@@ -17,6 +17,7 @@ query PhotoAssetDetail($id: ID!) {
     originalDiscardAt
     previewUrl
     originalUrl
+    files { role origin mime url }
     fileName
     owner { id name }
   }

@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+fragment PhotoImportFields on PhotoImport {
+  id
+  source
+  state
+  total
+  imported
+  skipped
+  failed
+  error
+  createdAt
+  finishedAt
+}
+
+query PhotoLockedFolder @cache(policy: NetworkOnly) {
+  photoLockedFolder { setUp unlockedUntil }
+}
+
+query LockedPhotos @cache(policy: NetworkOnly) {
+  lockedPhotos { ...PhotoTile }
+}
+
+mutation SetUpLockedFolder($passphrase: String!) {
+  setUpLockedFolder(passphrase: $passphrase) { setUp unlockedUntil }
+}
+
+mutation UnlockLockedFolder($passphrase: String!) {
+  unlockLockedFolder(passphrase: $passphrase) { setUp unlockedUntil }
+}
+
+mutation LockLockedFolder {
+  lockLockedFolder { setUp unlockedUntil }
+}
+
+mutation ChangeLockedFolderPassphrase($current: String!, $new: String!) {
+  changeLockedFolderPassphrase(current: $current, new: $new) { setUp unlockedUntil }
+}
+
+mutation ResetLockedFolder($confirmation: String!) {
+  resetLockedFolder(confirmation: $confirmation) { setUp unlockedUntil }
+}
+
+mutation MovePhotosToLockedFolder($workIds: [ID!]!) {
+  movePhotosToLockedFolder(workIds: $workIds)
+}
+
+mutation MovePhotosOutOfLockedFolder($workIds: [ID!]!) {
+  movePhotosOutOfLockedFolder(workIds: $workIds)
+}
+
+mutation PreparePhotoDownload($workIds: [ID!], $month: String) {
+  preparePhotoDownload(workIds: $workIds, month: $month) { url fileName count }
+}
+
+query PhotoImports @cache(policy: NetworkOnly) {
+  photoImports { ...PhotoImportFields }
+}
+
+mutation BeginTakeoutImport($archives: [TakeoutArchiveInput!]!) {
+  beginTakeoutImport(archives: $archives) {
+    import { ...PhotoImportFields }
+    uploadUrls
+  }
+}
+
+mutation CancelPhotoImport($importId: ID!) {
+  cancelPhotoImport(importId: $importId) { ...PhotoImportFields }
+}
+
+query AttachedPhotoFolders($userId: ID) @cache(policy: NetworkOnly) {
+  attachedPhotoFolders(userId: $userId) {
+    id
+    path
+    attachedAt
+    lastImport { ...PhotoImportFields }
+  }
+}
+
+mutation AttachPhotoFolder($userId: ID!, $path: String!) {
+  attachPhotoFolder(userId: $userId, path: $path) { id path attachedAt }
+}
+
+mutation ImportPhotoFolder($folderId: ID!) {
+  importPhotoFolder(folderId: $folderId) { ...PhotoImportFields }
+}
+
+mutation DetachPhotoFolder($folderId: ID!) {
+  detachPhotoFolder(folderId: $folderId) { id }
+}
+
+query ServerKeyFiles @cache(policy: NetworkOnly) {
+  serverKeyFiles { name path protects exists }
+}
+
+mutation ExportServerKeys($password: String!) {
+  exportServerKeys(password: $password) { name base64 }
+}

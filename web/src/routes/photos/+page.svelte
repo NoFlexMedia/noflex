@@ -1,23 +1,27 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import CloudArrowUp from "phosphor-svelte/lib/CloudArrowUp";
+  import FileZip from "phosphor-svelte/lib/FileZip";
   import FolderSimplePlus from "phosphor-svelte/lib/FolderSimplePlus";
   import GearSix from "phosphor-svelte/lib/GearSix";
   import Images from "phosphor-svelte/lib/Images";
   import LockSimple from "phosphor-svelte/lib/LockSimple";
   import UploadSimple from "phosphor-svelte/lib/UploadSimple";
   import { onDestroy, untrack } from "svelte";
-  import { pushState, replaceState } from "$app/navigation";
+  import { goto, pushState, replaceState } from "$app/navigation";
   import { page } from "$app/state";
-  import { graphql } from "$houdini";
+  import { MovePhotosToLockedFolderStore, PhotoLockedFolderStore, graphql } from "$houdini";
   import { bytes } from "$lib/format.js";
-  import { failure, refetch } from "$lib/graphql.js";
+  import { failure, refetch, request } from "$lib/graphql.js";
   import { Timeline } from "$lib/photos/timeline.svelte.js";
   import { ACCEPT, filesFromDrop, uploads } from "$lib/photos/upload.svelte.js";
   import { app } from "$lib/session.svelte.js";
   import { attempt, toast } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
   import LibrarySettings from "$components/photos/LibrarySettings.svelte";
+  import TakeoutImport from "$components/photos/TakeoutImport.svelte";
+  import UnlockDialog from "$components/photos/UnlockDialog.svelte";
+  import { downloadPhotos } from "$components/photos/download.js";
   import TimelineView from "$components/photos/Timeline.svelte";
   import UploadTray from "$components/photos/UploadTray.svelte";
   import Viewer from "$components/photos/Viewer.svelte";
@@ -96,7 +100,41 @@
   const stepTo = (id) => replaceState("", { photo: id });
   const closePhoto = () => history.back();
 
+  // ---- Moving one into the Locked Folder, unlocking it first if need be ----
+  let viewerElement = $state(null);
+  let unlockOpen = $state(false);
+  let pendingMove = null;
+  async function moveToLocked(id) {
+    const folder = await attempt(() => request(new PhotoLockedFolderStore()));
+    if (!folder) return;
+    const state = folder.photoLockedFolder;
+    if (!state.setUp) {
+      toast("Set up your Locked Folder first.", "info", { label: "Set up", run: () => goto("/photos/locked") });
+      return;
+    }
+    if (!state.unlockedUntil) {
+      pendingMove = id;
+      unlockOpen = true;
+      return;
+    }
+    await finishMove(id);
+  }
+  async function finishMove(id) {
+    const assets = timeline.assets;
+    const index = assets.findIndex((asset) => asset.workId === id);
+    const moved = await attempt(() => request(new MovePhotosToLockedFolderStore(), { workIds: [id] }), "Moved to your Locked Folder");
+    if (!moved) return;
+    const month = assets[index]?.takenMonth;
+    const next = assets[index + 1] ?? assets[index - 1];
+    if (next) stepTo(next.workId);
+    else closePhoto();
+    await timeline.refresh();
+    if (month) await timeline.load(month, true);
+    void refetch(home);
+  }
+
   let settingsOpen = $state(false);
+  let takeoutOpen = $state(false);
   let used = $derived(library ? library.usage.storedBytes + library.usage.reservedBytes : 0);
 </script>
 
@@ -136,7 +174,9 @@
           {#snippet trigger(props)}<button {...props} class="btn primary"><UploadSimple size={18} />Upload</button>{/snippet}
           <MenuItem icon={CloudArrowUp} onSelect={() => filePicker.click()}>Photos and videos…</MenuItem>
           <MenuItem icon={FolderSimplePlus} onSelect={() => folderPicker.click()}>A whole folder…</MenuItem>
+          <MenuItem icon={FileZip} onSelect={() => (takeoutOpen = true)}>From Google Takeout…</MenuItem>
         </Menu>
+        <a class="icon-btn" href="/photos/locked" aria-label="Locked Folder"><LockSimple /></a>
         <button class="icon-btn" type="button" aria-label="Photos settings" onclick={() => (settingsOpen = true)}><GearSix /></button>
       </div>
     </header>
@@ -146,7 +186,7 @@
         <button class="btn sm" type="button" onclick={() => filePicker.click()}><UploadSimple size={16} />Upload</button>
       </State>
     {:else}
-      <TimelineView {timeline} onopen={openPhoto} />
+      <TimelineView {timeline} onopen={openPhoto} ondownload={(month) => attempt(() => downloadPhotos({ month }))} />
     {/if}
   {/if}
 </div>
@@ -156,11 +196,13 @@
 {/if}
 
 {#if viewing}
-  <Viewer assets={timeline.assets} id={viewing} onclose={closePhoto} onstep={stepTo} />
+  <Viewer assets={timeline.assets} id={viewing} onclose={closePhoto} onstep={stepTo} onmove={moveToLocked} bind:element={viewerElement} />
 {/if}
 
 <UploadTray />
 <LibrarySettings bind:open={settingsOpen} {library} {policy} onsaved={() => refetch(home)} />
+<TakeoutImport bind:open={takeoutOpen} onimported={() => refetch(home)} />
+<UnlockDialog bind:open={unlockOpen} portal={viewerElement} reason="Unlock it to move this photo there." onunlocked={() => { const id = pendingMove; pendingMove = null; if (id) void finishMove(id); }} />
 
 <style>
   .picker { display: none; }

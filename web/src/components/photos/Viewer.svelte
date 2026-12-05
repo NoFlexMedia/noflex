@@ -4,17 +4,28 @@
   import CaretLeft from "phosphor-svelte/lib/CaretLeft";
   import CaretRight from "phosphor-svelte/lib/CaretRight";
   import DownloadSimple from "phosphor-svelte/lib/DownloadSimple";
+  import DotsThreeVertical from "phosphor-svelte/lib/DotsThreeVertical";
+  import FileZip from "phosphor-svelte/lib/FileZip";
   import Info from "phosphor-svelte/lib/Info";
+  import LockSimple from "phosphor-svelte/lib/LockSimple";
+  import LockSimpleOpen from "phosphor-svelte/lib/LockSimpleOpen";
   import { PhotoAssetDetailStore } from "$houdini";
   import { request } from "$lib/graphql.js";
   import { thumbhash } from "$lib/photos/thumbhash.js";
   import { mediaUrl } from "$lib/tokens.js";
+  import { attempt } from "$lib/ui.svelte.js";
+  import Menu from "$components/ui/Menu.svelte";
+  import MenuItem from "$components/ui/MenuItem.svelte";
+  import { downloadPhotos } from "./download.js";
 
   /**
    * One photo or video at a time over everything: `assets` (the timeline's
    * loaded tiles, newest first) to step through, `id` the one shown.
+   * `locked` is the Locked Folder's viewer; `onmove(id)` moves the one shown
+   * into the Locked Folder, or out of it there. `element` is the viewer's
+   * own, for a dialog to show over it.
    */
-  let { assets, id, onclose, onstep } = $props();
+  let { assets, id, onclose, onstep, locked = false, onmove = null, element = $bindable(null) } = $props();
 
   let index = $derived(assets.findIndex((asset) => asset.workId === id));
   let tile = $derived(assets[index] ?? null);
@@ -119,7 +130,7 @@
 
 <svelte:window onkeydown={keydown} />
 
-<div class="viewer" role="dialog" aria-modal="true" aria-label="Photo viewer">
+<div class="viewer" role="dialog" aria-modal="true" aria-label="Photo viewer" bind:this={element}>
   <div class="bar">
     <button class="icon-btn" type="button" aria-label="Back to the timeline" onclick={onclose}><ArrowLeft /></button>
     <span class="spacer"></span>
@@ -127,6 +138,13 @@
       <a class="icon-btn" href={mediaUrl(detail.originalUrl)} download={detail.fileName || "photo"} aria-label="Download the original"><DownloadSimple /></a>
     {/if}
     <button class="icon-btn" type="button" aria-label="Details" aria-pressed={showInfo} class:on={showInfo} onclick={() => (showInfo = !showInfo)}><Info /></button>
+    <Menu width={250} portal={element}>
+      {#snippet trigger(props)}<button {...props} class="icon-btn" type="button" aria-label="More"><DotsThreeVertical /></button>{/snippet}
+      <MenuItem icon={FileZip} onSelect={() => attempt(() => downloadPhotos({ workIds: [id] }))}>Download as zip</MenuItem>
+      {#if onmove}
+        <MenuItem icon={locked ? LockSimpleOpen : LockSimple} onSelect={() => onmove(id)}>{locked ? "Move out of Locked Folder" : "Move to Locked Folder"}</MenuItem>
+      {/if}
+    </Menu>
   </div>
 
   <div class="layout" class:info={showInfo}>

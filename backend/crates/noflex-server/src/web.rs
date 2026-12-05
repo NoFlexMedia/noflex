@@ -138,6 +138,7 @@ fn is_client_route(path: &str) -> bool {
             | "/collections"
             | "/live-tv"
             | "/photos"
+            | "/photos/locked"
             | "/watch-rooms"
             | "/account"
             | "/admin"

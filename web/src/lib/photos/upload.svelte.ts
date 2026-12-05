@@ -22,6 +22,8 @@ export interface UploadItem {
   sent: number;
   error: string;
   sha256: string;
+  /** Bound for the Locked Folder. */
+  locked: boolean;
 }
 
 /** What the server reads, by extension (`noflex-photos`' `formats`). */
@@ -75,8 +77,12 @@ class Uploads {
     return { done, skipped, failed, total, bytes, sentBytes };
   }
 
-  /** Queue `files`, returning how many of them aren't photos or videos and were left out. */
-  add(files: Iterable<File>): number {
+  /**
+   * Queue `files`, returning how many of them aren't photos or videos and
+   * were left out. `locked` sends them to the Locked Folder, which must be
+   * unlocked until they've gone.
+   */
+  add(files: Iterable<File>, { locked = false } = {}): number {
     let ignored = 0;
     const added: UploadItem[] = [];
     for (const file of files) {
@@ -84,7 +90,7 @@ class Uploads {
         ignored++;
         continue;
       }
-      added.push({ id: this.#nextId++, file, status: "hashing", sent: 0, error: "", sha256: "" });
+      added.push({ id: this.#nextId++, file, status: "hashing", sent: 0, error: "", sha256: "", locked });
     }
     if (!added.length) return ignored;
     this.halted = "";
@@ -209,7 +215,7 @@ class Uploads {
     let start;
     try {
       const data = await request(new BeginPhotoUploadStore(), {
-        input: { fileName: item.file.name, sizeBytes: item.file.size, sha256: item.sha256 },
+        input: { fileName: item.file.name, sizeBytes: item.file.size, sha256: item.sha256, locked: item.locked },
       });
       start = data.beginPhotoUpload;
     } catch (cause) {

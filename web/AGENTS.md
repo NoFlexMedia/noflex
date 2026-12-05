@@ -65,6 +65,9 @@ npm run build   # writes build/, which the next noflex-server build embeds
 - **Uploads** (`lib/photos/upload.svelte.ts`) hash in a worker (WebCrypto whole up to 256 MB, a streaming SHA-256 past that), skip what `photoChecksumsPresent` says the library has, and go up three at a time as one `PUT` each to the signed URL, carrying on from `HEAD`'s `Upload-Offset` after a drop. Over quota stops the queue until it's retried. The web sends no `takenAt`: a file's modified time isn't when it was taken, and the server would trust it over a camera with no zone.
 - Pictures are made just after a photo lands and nothing announces them yet, so a month showing photos without thumbnails reads itself again a few times (`Timeline.#followPending`).
 - The viewer is a shallow-routed history entry (`page.state.photo`), so Back closes it.
+- **The Locked Folder is `/photos/locked`**, and it locks when the page is left as well as when its ten minutes run out: nothing locked stays on screen behind another page. Its photos come from `lockedPhotos`, never the timeline, and moving one in from the timeline's viewer asks for the passphrase in a dialog portalled into the viewer (`UnlockDialog`, the viewer's `element`), which sits above dialogs.
+- **Zips download from a signed link** (`components/photos/download.ts`): `preparePhotoDownload` gives a URL the browser fetches as an `<a download>`, so a month streams to disk and is never held in memory.
+- **A Takeout's archives go up outside any component** (`components/photos/takeout.svelte.ts`), resumable as photo uploads are, so closing the sheet doesn't stop them; the import's own progress is `photoImports`, polled only while one is under way.
 
 ## Playback
 

@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
+  import FileZip from "phosphor-svelte/lib/FileZip";
   import { untrack } from "svelte";
   import { estimateHeight, justify } from "$lib/photos/layout.js";
   import Scrubber from "./Scrubber.svelte";
@@ -9,9 +10,10 @@
    * Every month of `timeline` (a `Timeline`) laid out at its full height,
    * with only what's near the screen drawn: a month's photos are read when
    * it comes within a screen or two, and only rows on or near the screen
-   * are in the page. `onopen(asset)` opens one.
+   * are in the page. `onopen(asset)` opens one; `ondownload(month)`, when
+   * given, saves a month as a zip.
    */
-  let { timeline, onopen } = $props();
+  let { timeline, onopen, ondownload = null } = $props();
 
   const HEADER = 52;
   const SPACING = 28;
@@ -100,6 +102,9 @@
       <header style:height="{HEADER}px">
         <h2>{monthTitle(block.month.month)}</h2>
         <span>{block.month.count} {block.month.count === 1 ? "item" : "items"}</span>
+        {#if ondownload}
+          <button class="icon-btn download" type="button" aria-label={`Download ${monthTitle(block.month.month)} as a zip`} onclick={() => ondownload(block.month.month)}><FileZip size={18} /></button>
+        {/if}
       </header>
       <div class="body" style:height="{block.body}px">
         {#if block.layout}
@@ -133,6 +138,9 @@
   header { display: flex; align-items: baseline; gap: 12px; padding-top: 10px; }
   h2 { font-size: 1.15rem; font-weight: 650; }
   header span { color: var(--text-3); font-size: 0.82rem; }
+  header .download { width: 32px; height: 32px; margin-left: auto; color: var(--text-3); opacity: 0; transition: opacity var(--t); }
+  .month:hover .download, .download:focus-visible { opacity: 1; }
+  @media (hover: none) { header .download { opacity: 1; } }
   .body { position: relative; }
   .cell { position: absolute; }
   .placeholder { position: absolute; inset: 0; border-radius: 4px; background: repeating-linear-gradient(90deg, var(--surface) 0 23%, transparent 23% 24%), var(--surface); opacity: 0.8; }

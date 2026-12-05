@@ -11,6 +11,7 @@ export const TASK_LABEL: Record<string, string> = {
   MOVIE_ART: "Film artwork",
   TRICKPLAY: "Seek previews",
   SEGMENTS: "Intros and credits",
+  PHOTO_IMPORTS: "Photo imports",
 };
 
 export const TASK_ABOUT: Record<string, string> = {
@@ -19,6 +20,7 @@ export const TASK_ABOUT: Record<string, string> = {
   MOVIE_ART: "Makes a poster and backdrop for films nothing else has art for.",
   TRICKPLAY: "Renders the previews shown while seeking.",
   SEGMENTS: "Finds intros, recaps and credits so they can be skipped.",
+  PHOTO_IMPORTS: "Brings Google Takeouts and attached server folders into people’s Photos libraries.",
 };
 
 export const STEP_LABEL: Record<string, string> = {
@@ -33,6 +35,8 @@ export const STEP_LABEL: Record<string, string> = {
   AUDIO_PRINTS: "Fingerprinting episode audio",
   DETECTING_SEGMENTS: "Comparing episodes",
   READING_CREDITS: "Reading credits from the picture",
+  LISTING_PHOTOS: "Reading what an import holds",
+  IMPORTING_PHOTOS: "Importing photos",
 };
 
 /** "Andor · S2 · E1, One Year Later" for an episode; a film or series is its title. */

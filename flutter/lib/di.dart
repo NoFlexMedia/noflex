@@ -6,6 +6,7 @@ import 'features/cast/cast_service.dart';
 import 'features/connect/connect_service.dart';
 import 'features/downloads/downloads_service.dart';
 import 'features/home/home_service.dart';
+import 'features/photos/photos_service.dart';
 import 'features/onboarding/library_setup.dart';
 import 'services/indexing_service.dart';
 import 'features/player/decoder_probe.dart';
@@ -52,6 +53,10 @@ void configureDependencies() {
     )
     ..registerSingleton(DownloadsService())
     ..registerLazySingleton(HomeService.new)
+    ..registerLazySingleton(
+      PhotosService.new,
+      dispose: (service) => service.dispose(),
+    )
     ..registerLazySingleton(
       LibrarySetup.new,
       dispose: (service) => service.dispose(),

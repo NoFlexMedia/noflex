@@ -42,6 +42,7 @@ tool/make_decoder_probes.sh # regenerates assets/decoder-probes/
 - [`lib/features/downloads/AGENTS.md`](lib/features/downloads/AGENTS.md): transfers, accounts, offline copies, iOS background rules.
 - [`lib/features/cast/AGENTS.md`](lib/features/cast/AGENTS.md): Google Cast sender.
 - [`lib/features/admin/AGENTS.md`](lib/features/admin/AGENTS.md): Administration.
+- [`lib/features/photos/AGENTS.md`](lib/features/photos/AGENTS.md): the viewer's Photos library, its timeline and viewer, uploads and camera-roll backup.
 
 ## Reactivity: signals only
 

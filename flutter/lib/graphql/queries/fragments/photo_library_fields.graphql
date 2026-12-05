@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+fragment PhotoLibraryFields on PhotoLibrary {
+  libraryId
+  defaultFidelity
+  originalGraceDays
+  pregeneratePreviews
+  quotaBytes
+  usage { storedBytes reservedBytes }
+  library { id name }
+}

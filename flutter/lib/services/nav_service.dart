@@ -17,7 +17,7 @@ import '../theme.dart';
 final rootNavigatorKey = GlobalKey<NavigatorState>();
 final contentNavigatorKey = GlobalKey<NavigatorState>();
 
-enum ShellTab { home, browse, search, downloads, account }
+enum ShellTab { home, browse, photos, search, downloads, account }
 
 /// Destinations the navigation lists beyond its tabs. Everything opened from one
 /// is still in it, so the navigation goes on showing it.
@@ -43,6 +43,7 @@ String? _placeOf(Route<dynamic> route) => switch (route.settings.arguments) {
 };
 
 const _sidebarCollapsedKey = 'nav.sidebarCollapsed';
+const _photosSideKey = 'nav.photosSide';
 
 class NavService {
   final tab = signal(ShellTab.home);
@@ -66,9 +67,30 @@ class NavService {
   /// Per device, like the web's per browser: it's about this screen.
   final sidebarCollapsed = signal(false);
 
+  /// Whether the viewer was last in Photos rather than the media server, so
+  /// the app opens on that side again.
+  bool lastOnPhotos = false;
+
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
     sidebarCollapsed.value = prefs.getBool(_sidebarCollapsedKey) ?? false;
+    lastOnPhotos = prefs.getBool(_photosSideKey) ?? false;
+  }
+
+  void _rememberSide(ShellTab next) {
+    // Search, Downloads and You belong to neither side.
+    final photos = switch (next) {
+      ShellTab.photos => true,
+      ShellTab.home || ShellTab.browse => false,
+      _ => lastOnPhotos,
+    };
+    if (photos == lastOnPhotos) return;
+    lastOnPhotos = photos;
+    unawaited(
+      SharedPreferences.getInstance().then(
+        (prefs) => prefs.setBool(_photosSideKey, photos),
+      ),
+    );
   }
 
   void toggleSidebar() {
@@ -92,6 +114,7 @@ class NavService {
     }
     contentNavigatorKey.currentState?.popUntil((route) => route.isFirst);
     tab.value = next;
+    _rememberSide(next);
   }
 
   NavigatorState get _content =>

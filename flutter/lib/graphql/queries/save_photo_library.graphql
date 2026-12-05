@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/photo_library_fields.graphql'
+
+mutation SavePhotoLibrary($name: String!, $input: PhotoLibrarySettingsInput!) {
+  renamePhotoLibrary(name: $name) { libraryId }
+  updatePhotoLibrary(input: $input) { ...PhotoLibraryFields }
+}

@@ -12,6 +12,7 @@ import 'package:signals_flutter/signals_flutter.dart';
 import '../../di.dart';
 import '../../layout/window.dart';
 import '../../services/nav_service.dart';
+import '../../services/session.dart';
 import '../../theme.dart';
 import '../../widgets/brand_mark.dart';
 import '../account/account_screen.dart';
@@ -19,11 +20,19 @@ import '../connect/remote_bar.dart';
 import '../browse/browse_screen.dart';
 import '../downloads/downloads_screen.dart';
 import '../home/home_screen.dart';
+import '../photos/photos_screen.dart';
 import '../player/mini_player.dart';
 import '../search/search_screen.dart';
 import 'sidebar.dart';
 
-const _destinations = [
+typedef _Destination = ({
+  ShellTab tab,
+  String label,
+  IconData icon,
+  IconData active,
+});
+
+const List<_Destination> _destinations = [
   (
     tab: ShellTab.home,
     label: 'Home',
@@ -35,6 +44,12 @@ const _destinations = [
     label: 'Browse',
     icon: PhosphorIconsRegular.books,
     active: PhosphorIconsFill.books,
+  ),
+  (
+    tab: ShellTab.photos,
+    label: 'Photos',
+    icon: PhosphorIconsRegular.images,
+    active: PhosphorIconsFill.images,
   ),
   (
     tab: ShellTab.search,
@@ -55,6 +70,25 @@ const _destinations = [
     active: PhosphorIconsFill.user,
   ),
 ];
+
+/// Every destination the viewer has, for the rail: Photos only for whoever
+/// has a library or may start one.
+List<_Destination> _available() {
+  final photos = getIt<SessionService>().photosAvailable.value;
+  return [
+    for (final destination in _destinations)
+      if (destination.tab != ShellTab.photos || photos) destination,
+  ];
+}
+
+/// A phone's five: Photos takes Downloads' place, which moves under You.
+List<_Destination> _inBar() {
+  final photos = getIt<SessionService>().photosAvailable.value;
+  return [
+    for (final destination in _available())
+      if (!photos || destination.tab != ShellTab.downloads) destination,
+  ];
+}
 
 class AppShell extends SignalWidget {
   const AppShell({super.key});
@@ -170,6 +204,7 @@ class _TabStack extends SignalWidget {
       children: const [
         HomeScreen(),
         BrowseScreen(),
+        PhotosScreen(),
         SearchScreen(),
         DownloadsScreen(),
         AccountScreen(),
@@ -184,7 +219,12 @@ class _BottomNav extends SignalWidget {
   @override
   Widget build(BuildContext context) {
     final nav = getIt<NavService>();
-    final current = nav.shownTab.value;
+    final destinations = _inBar();
+    var current = nav.shownTab.value;
+    // Downloads is under You here.
+    if (!destinations.any((destination) => destination.tab == current)) {
+      current = ShellTab.account;
+    }
     return Container(
       decoration: const BoxDecoration(
         color: Color(0xF0080A0C),
@@ -195,7 +235,7 @@ class _BottomNav extends SignalWidget {
         height: NfSpacing.bottomNavHeight,
         child: Row(
           children: [
-            for (final destination in _destinations)
+            for (final destination in destinations)
               Expanded(
                 child: Semantics(
                   selected: destination.tab == current,
@@ -260,7 +300,7 @@ class _Rail extends SignalWidget {
             const SizedBox(height: 16),
             const BrandMark(size: 32),
             const SizedBox(height: 18),
-            for (final destination in _destinations)
+            for (final destination in _available())
               _RailItem(
                 label: destination.label,
                 icon: destination.tab == current

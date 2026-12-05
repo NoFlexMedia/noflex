@@ -7,6 +7,8 @@
 query Bootstrap {
   viewer { ...UserFields }
   libraries { ...LibraryFields }
+  photoLibrary { libraryId }
+  photoPolicy { userId canCreateLibrary }
   contentCategories { category workCount }
   preferences { key value }
   playbackPreferences { ...PlaybackPreferencesFields }

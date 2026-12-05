@@ -16,6 +16,7 @@ import '../di.dart';
 import '../features/downloads/downloads_service.dart';
 import '../features/home/home_service.dart';
 import '../features/onboarding/library_setup.dart';
+import '../features/photos/photos_service.dart';
 import '../features/player/capabilities.dart';
 import '../features/player/decoder_probe.dart';
 import '../graphql/__generated__/schema.schema.gql.dart';
@@ -109,6 +110,14 @@ class SessionService {
   final linkedServers = signal<List<GLinkedServerFields>>(const []);
   final playbackPrefs = signal(const PlaybackPrefs());
   final showLibraries = signal(false);
+
+  /// The viewer's own Photos library, and whether they may start one: Photos
+  /// is a destination for whoever has either.
+  final photoLibraryId = signal<String?>(null);
+  final canCreatePhotos = signal(false);
+  late final photosAvailable = computed(
+    () => photoLibraryId.value != null || canCreatePhotos.value,
+  );
   final device = signal<GDeviceFields?>(null);
   final error = signal('');
 
@@ -227,11 +236,17 @@ class SessionService {
           for (final row in data.contentCategories) row.category: row.workCount,
         };
         linkedServers.value = data.linkedServers.toList();
+        photoLibraryId.value = data.photoLibrary?.libraryId;
+        canCreatePhotos.value =
+            data.viewer.isAdmin || data.photoPolicy.canCreateLibrary;
         showLibraries.value = _preference(data, showLibrariesKey) == true;
         playbackPrefs.value = PlaybackPrefs.fromFields(
           data.playbackPreferences,
         );
         authError.value = '';
+        if (photosAvailable.value && getIt<NavService>().lastOnPhotos) {
+          getIt<NavService>().tab.value = ShellTab.photos;
+        }
         phase.value = AppPhase.app;
       });
       unawaited(registerThisDevice());
@@ -673,6 +688,7 @@ class SessionService {
     getIt.resetLazySingleton<HomeService>();
     getIt.resetLazySingleton<IndexingService>();
     getIt.resetLazySingleton<LibrarySetup>();
+    getIt.resetLazySingleton<PhotosService>();
   }
 
   void _signedOut(String message, {AppPhase to = AppPhase.auth}) {
@@ -682,6 +698,8 @@ class SessionService {
       libraries.value = const [];
       categories.value = const {};
       linkedServers.value = const [];
+      photoLibraryId.value = null;
+      canCreatePhotos.value = false;
       device.value = null;
       authError.value = message;
       signingInFor.value = null;

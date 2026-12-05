@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// Carrying a file to its signed URL: in process, where `Content-Range` can
+// carry on from an offset, or as a system background transfer on a phone,
+// which keeps going with the app suspended but always sends the whole file.
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:background_downloader/background_downloader.dart';
+
+import 'upload_queue.dart';
+
+/// The downloader's group for photo uploads, apart from media downloads.
+const photoUploadGroup = 'photoUploads';
+
+SendResult _fromStatus(int status, String body) {
+  if (status == HttpStatus.created || status == HttpStatus.ok) {
+    return const SendResult(SendOutcome.landed);
+  }
+  if (status == HttpStatus.conflict && body.contains('already has')) {
+    return const SendResult(SendOutcome.alreadyHas);
+  }
+  if (status == HttpStatus.accepted || status == HttpStatus.conflict) {
+    return const SendResult(SendOutcome.stoppedShort);
+  }
+  if (status == HttpStatus.unsupportedMediaType) {
+    return const SendResult(SendOutcome.unreadable);
+  }
+  return SendResult(
+    SendOutcome.refused,
+    message: body.isNotEmpty ? body : 'The server refused it ($status).',
+  );
+}
+
+/// One `PUT` from the app itself.
+class HttpTransport implements UploadTransport {
+  HttpTransport({HttpClient? client}) : _client = client ?? HttpClient();
+
+  final HttpClient _client;
+
+  @override
+  int get concurrency => 3;
+
+  @override
+  Future<SendResult> send({
+    required String key,
+    required String url,
+    required String path,
+    required int size,
+    required int offset,
+    required void Function(int sent) onProgress,
+  }) async {
+    try {
+      final request = await _client.openUrl('PUT', Uri.parse(url));
+      request.headers
+        ..contentType = ContentType('application', 'octet-stream')
+        ..contentLength = size - offset;
+      if (offset > 0) {
+        request.headers.set(
+          HttpHeaders.contentRangeHeader,
+          'bytes $offset-*/$size',
+        );
+      }
+      var sent = offset;
+      await request.addStream(
+        File(path).openRead(offset).map((chunk) {
+          sent += chunk.length;
+          onProgress(sent);
+          return chunk;
+        }),
+      );
+      final response = await request.close();
+      final body = await response.transform(utf8.decoder).join();
+      return _fromStatus(response.statusCode, body.trim());
+    } on IOException catch (cause) {
+      return SendResult(
+        SendOutcome.stoppedShort,
+        message: 'The connection dropped: $cause',
+      );
+    }
+  }
+}
+
+/// A system background transfer for a fresh upload, which the system
+/// finishes with the app suspended; carrying on from an offset goes in
+/// process, since a background upload can only send a whole file.
+class BackgroundTransport implements UploadTransport {
+  BackgroundTransport({required this.wifiOnly, HttpTransport? fallback})
+    : _fallback = fallback ?? HttpTransport();
+
+  final bool Function() wifiOnly;
+  final HttpTransport _fallback;
+  final _waiting = <String, Completer<SendResult>>{};
+  final _progress = <String, void Function(int sent)>{};
+  final _sizes = <String, int>{};
+
+  @override
+  int get concurrency => 4;
+
+  static String taskIdOf(String key) => 'photo:$key';
+
+  /// Status from the downloader, for the group this owns.
+  void onStatus(TaskStatusUpdate update) {
+    final waiting = _waiting[update.task.taskId];
+    if (waiting == null) return;
+    final result = resultOf(
+      update.status,
+      update.exception,
+      update.responseStatusCode,
+      update.responseBody,
+    );
+    if (result == null) return;
+    _waiting.remove(update.task.taskId);
+    _progress.remove(update.task.taskId);
+    _sizes.remove(update.task.taskId);
+    waiting.complete(result);
+  }
+
+  void onProgress(TaskProgressUpdate update) {
+    final size = _sizes[update.task.taskId];
+    if (size == null || update.progress < 0) return;
+    _progress[update.task.taskId]?.call((update.progress * size).round());
+  }
+
+  /// What a finished transfer means; null while it's still going.
+  static SendResult? resultOf(
+    TaskStatus status,
+    TaskException? exception,
+    int? code,
+    String? body,
+  ) {
+    switch (status) {
+      case TaskStatus.complete:
+        return code == null
+            ? const SendResult(SendOutcome.landed)
+            : _fromStatus(code, body ?? '');
+      case TaskStatus.failed:
+      case TaskStatus.notFound:
+        final httpCode =
+            code ??
+            (exception is TaskHttpException
+                ? exception.httpResponseCode
+                : null);
+        if (httpCode != null && httpCode > 0) {
+          return _fromStatus(httpCode, body ?? exception?.description ?? '');
+        }
+        return SendResult(
+          SendOutcome.stoppedShort,
+          message: exception?.description ?? 'The upload stopped.',
+        );
+      case TaskStatus.canceled:
+        return const SendResult(SendOutcome.refused, message: 'Cancelled');
+      case TaskStatus.enqueued:
+      case TaskStatus.running:
+      case TaskStatus.waitingToRetry:
+      case TaskStatus.paused:
+        return null;
+    }
+  }
+
+  @override
+  Future<SendResult> send({
+    required String key,
+    required String url,
+    required String path,
+    required int size,
+    required int offset,
+    required void Function(int sent) onProgress,
+  }) async {
+    if (offset > 0) {
+      return _fallback.send(
+        key: key,
+        url: url,
+        path: path,
+        size: size,
+        offset: offset,
+        onProgress: onProgress,
+      );
+    }
+    final id = taskIdOf(key);
+    final done = Completer<SendResult>();
+    _waiting[id] = done;
+    _progress[id] = onProgress;
+    _sizes[id] = size;
+    final enqueued = await FileDownloader().enqueue(
+      photoUploadTask(id: id, url: url, path: path, wifiOnly: wifiOnly()),
+    );
+    if (!enqueued) {
+      _waiting.remove(id);
+      return const SendResult(
+        SendOutcome.stoppedShort,
+        message: 'Couldn’t start the upload.',
+      );
+    }
+    return done.future;
+  }
+}
+
+UploadTask photoUploadTask({
+  required String id,
+  required String url,
+  required String path,
+  required bool wifiOnly,
+}) => UploadTask.fromFile(
+  file: File(path),
+  taskId: id,
+  url: url,
+  httpRequestMethod: 'PUT',
+  post: 'binary',
+  mimeType: 'application/octet-stream',
+  group: photoUploadGroup,
+  updates: Updates.statusAndProgress,
+  requiresWiFi: wifiOnly,
+  retries: 2,
+);

@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:noflex/features/photos/backup/backup_index.dart';
+import 'package:noflex/features/photos/backup/upload_queue.dart';
+
+class FakeApi implements PhotoUploadApi {
+  Set<String> present = {};
+  final began = <String>[];
+  final checked = <List<String>>[];
+  UploadStart Function(UploadItem item) answer = (_) =>
+      const UploadSend('https://server/up');
+  int serverOffset = 0;
+  bool full = false;
+
+  @override
+  Future<Set<String>> checksumsPresent(List<String> checksums) async {
+    checked.add(checksums);
+    return {
+      for (final sum in checksums)
+        if (present.contains(sum)) sum,
+    };
+  }
+
+  @override
+  Future<UploadStart> begin(UploadItem item) async {
+    if (full) throw const QuotaExceeded('Over quota.');
+    began.add(item.source.key);
+    return answer(item);
+  }
+
+  @override
+  Future<int> offset(String url) async => serverOffset;
+}
+
+class FakeTransport implements UploadTransport {
+  final sends = <(String key, int offset)>[];
+  List<SendOutcome> outcomes = [];
+
+  @override
+  int get concurrency => 2;
+
+  @override
+  Future<SendResult> send({
+    required String key,
+    required String url,
+    required String path,
+    required int size,
+    required int offset,
+    required void Function(int sent) onProgress,
+  }) async {
+    sends.add((key, offset));
+    onProgress(size);
+    final outcome = outcomes.isEmpty
+        ? SendOutcome.landed
+        : outcomes.removeAt(0);
+    return SendResult(outcome);
+  }
+}
+
+void main() {
+  late Directory dir;
+  late FakeApi api;
+  late FakeTransport transport;
+  late UploadQueue queue;
+  final finished = <String, UploadStatus>{};
+
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync('noflex-upload-test');
+    api = FakeApi();
+    transport = FakeTransport();
+    finished.clear();
+    queue = UploadQueue(
+      api: api,
+      transport: transport,
+      // The file's contents stand for its checksum.
+      hasher: (path) async => File(path).readAsStringSync(),
+      onFinished: (source, status) => finished[source.key] = status,
+    );
+  });
+
+  tearDown(() {
+    queue.dispose();
+    dir.deleteSync(recursive: true);
+  });
+
+  UploadSource source(String key, String contents) {
+    final file = File('${dir.path}/$key.jpg')..writeAsStringSync(contents);
+    return UploadSource(
+      key: key,
+      fileName: '',
+      size: 0,
+      resolve: () async => file.path,
+    );
+  }
+
+  Future<void> settle() async {
+    for (var i = 0; i < 20 && queue.busy.value; i++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    await pumpEventQueue();
+  }
+
+  UploadStatus statusOf(String key) =>
+      queue.items.value.firstWhere((item) => item.source.key == key).status;
+
+  test('sends what the library lacks, and skips what it has', () async {
+    api.present = {'sum-b'};
+    queue.add([source('a', 'sum-a'), source('b', 'sum-b')]);
+    await settle();
+    expect(statusOf('a'), UploadStatus.done);
+    expect(statusOf('b'), UploadStatus.skipped);
+    expect(api.began, ['a']);
+    expect(finished, {'a': UploadStatus.done, 'b': UploadStatus.skipped});
+    // Named and sized from the file, once read.
+    final item = queue.items.value.firstWhere((item) => item.source.key == 'a');
+    expect(item.fileName, 'a.jpg');
+    expect(item.size, 5);
+  });
+
+  test('the same file twice in one go goes up once', () async {
+    queue.add([source('a', 'same'), source('b', 'same')]);
+    await settle();
+    expect(api.began, ['a']);
+    expect(statusOf('b'), UploadStatus.skipped);
+  });
+
+  test('a checksum already known skips hashing', () async {
+    api.present = {'known'};
+    queue.add([
+      UploadSource(
+        key: 'k',
+        fileName: 'k.jpg',
+        size: 9,
+        sha256: 'known',
+        resolve: () async => null,
+      ),
+    ]);
+    await settle();
+    expect(statusOf('k'), UploadStatus.skipped);
+    expect(api.checked.single, ['known']);
+  });
+
+  test('over quota halts everything until retried', () async {
+    api.full = true;
+    queue.add([source('a', '1'), source('b', '2')]);
+    await settle();
+    expect(queue.halted.value, 'Over quota.');
+    expect(statusOf('a'), UploadStatus.waiting);
+    expect(transport.sends, isEmpty);
+    api.full = false;
+    queue.retry();
+    await settle();
+    expect(queue.halted.value, isNull);
+    expect(statusOf('a'), UploadStatus.done);
+    expect(statusOf('b'), UploadStatus.done);
+  });
+
+  test(
+    'a resumed upload starts where the server stopped, and again after a drop',
+    () async {
+      api.answer = (_) => const UploadSend('https://server/up', resume: true);
+      api.serverOffset = 3;
+      transport.outcomes = [SendOutcome.stoppedShort, SendOutcome.landed];
+      queue.add([source('a', 'abcdefgh')]);
+      await settle();
+      expect(transport.sends, [('a', 3), ('a', 3)]);
+      expect(statusOf('a'), UploadStatus.done);
+    },
+  );
+
+  test('what the server can’t read fails, and the rest go on', () async {
+    transport.outcomes = [SendOutcome.unreadable];
+    queue.add([source('a', '1'), source('b', '2')]);
+    await settle();
+    final statuses = {statusOf('a'), statusOf('b')};
+    expect(statuses, {UploadStatus.failed, UploadStatus.done});
+    expect(
+      queue.items.value
+          .firstWhere((item) => item.status == UploadStatus.failed)
+          .error,
+      'Not a photo or video NoFlex reads.',
+    );
+  });
+
+  test('nothing starts while paused', () async {
+    queue.paused.value = true;
+    queue.add([source('a', '1')]);
+    await settle();
+    await pumpEventQueue();
+    expect(statusOf('a'), UploadStatus.waiting);
+    expect(transport.sends, isEmpty);
+    queue.paused.value = false;
+    await settle();
+    expect(statusOf('a'), UploadStatus.done);
+  });
+
+  group('backup index', () {
+    test('what a device asset needs', () {
+      expect(backupNeedOf(null, modifiedMs: 1), BackupNeed.hash);
+      const hashed = BackupEntry(modifiedMs: 1, sha256: 's', size: 3);
+      expect(backupNeedOf(hashed, modifiedMs: 1), BackupNeed.send);
+      // Edited since: a new file.
+      expect(backupNeedOf(hashed, modifiedMs: 2), BackupNeed.hash);
+      expect(
+        backupNeedOf(hashed.copyWith(backedUp: true), modifiedMs: 1),
+        BackupNeed.none,
+      );
+      // Found by its device id, never hashed here.
+      const found = BackupEntry(modifiedMs: 1, backedUp: true);
+      expect(backupNeedOf(found, modifiedMs: 1), BackupNeed.none);
+    });
+
+    test('survives a restart', () async {
+      final index = BackupIndex(File('${dir.path}/index/backup.json'));
+      index.hashed('a', modifiedMs: 7, sha256: 's', size: 9, fileName: 'a.jpg');
+      index.markBackedUp('b', modifiedMs: 8);
+      await index.save();
+      final again = BackupIndex(index.file);
+      await again.load();
+      expect(backupNeedOf(again.entries['a'], modifiedMs: 7), BackupNeed.send);
+      expect(again.entries['a']!.fileName, 'a.jpg');
+      expect(backupNeedOf(again.entries['b'], modifiedMs: 8), BackupNeed.none);
+    });
+  });
+}

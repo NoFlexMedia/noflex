@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/photo_tile.graphql'
+
+query PhotoAssetDetail($id: ID!) {
+  photoAsset(workId: $id) {
+    ...PhotoTile
+    takenOffsetMinutes
+    location { latitude longitude altitude }
+    width
+    height
+    cameraMake
+    cameraModel
+    lens
+    hasGainMap
+    isPanorama
+    fidelity
+    originalDiscardAt
+    previewUrl
+    originalUrl
+    fileName
+  }
+}

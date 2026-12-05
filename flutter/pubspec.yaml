@@ -72,6 +72,11 @@ dependencies:
   url_launcher: ^6.3.3
   bonsoir: ^7.1.6
 
+  # Photos: the camera roll, and hashing what's sent.
+  photo_manager: ^3.12.0
+  photo_manager_image_provider: ^2.2.0
+  crypto: ^3.0.8
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

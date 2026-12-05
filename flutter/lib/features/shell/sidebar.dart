@@ -214,6 +214,13 @@ class _SidebarState extends State<Sidebar> {
                       'Search',
                       PhosphorIconsRegular.magnifyingGlass,
                     ),
+                    // The viewer's own photos, apart from the server's media.
+                    if (session.photosAvailable.value)
+                      tabItem(
+                        ShellTab.photos,
+                        'Photos',
+                        PhosphorIconsRegular.images,
+                      ),
                     for (final category in categories)
                       if (session.categories.value[category.value]
                           case final count?)

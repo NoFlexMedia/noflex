@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/photo_library_fields.graphql'
+
+query PhotoHome {
+  photoLibrary { ...PhotoLibraryFields }
+  photoPolicy { userId canCreateLibrary quotaBytes allowOriginal allowPregeneratedPreviews }
+  photoTimeline { month count }
+}

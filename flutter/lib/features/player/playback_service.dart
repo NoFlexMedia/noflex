@@ -844,6 +844,11 @@ class PlaybackService {
     return true;
   }
 
+  /// Play a file served whole at [url], with no session or progress to
+  /// keep: a video in the viewer's Photos library.
+  Future<void> playFile({required String url, required String title}) =>
+      _show(ActivePlayback(title: title, subtitle: '', localPath: url));
+
   /// Play a recording-free live channel.
   Future<void> playLive({
     required String channelId,

@@ -103,6 +103,10 @@ class _Stacked extends StatelessWidget {
         ),
         SliverPadding(
           padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 6),
+          sliver: const SliverToBoxAdapter(child: _DownloadsEntry()),
+        ),
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 6),
           sliver: const SliverToBoxAdapter(child: _AdminEntry()),
         ),
         SliverToBoxAdapter(child: _SectionChips(controller: controller)),
@@ -111,6 +115,25 @@ class _Stacked extends StatelessWidget {
           sliver: _SectionSliver(controller: controller),
         ),
       ],
+    );
+  }
+}
+
+/// Downloads, where Photos has taken its place in a phone's bottom bar.
+class _DownloadsEntry extends SignalWidget {
+  const _DownloadsEntry();
+
+  @override
+  Widget build(BuildContext context) {
+    if (!getIt<SessionService>().photosAvailable.value ||
+        !context.windowClass.isCompact) {
+      return const SizedBox.shrink();
+    }
+    return NfButton(
+      label: 'Downloads',
+      icon: const Icon(PhosphorIconsRegular.downloadSimple),
+      expand: true,
+      onPressed: () => getIt<NavService>().selectTab(ShellTab.downloads),
     );
   }
 }

@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// The queue's server, over GraphQL and the signed byte route.
+
+import 'package:ferry/ferry.dart';
+import 'package:http/http.dart' as http;
+
+import '../../../graphql/__generated__/schema.schema.gql.dart';
+import '../../../graphql/queries/__generated__/begin_photo_upload.req.gql.dart';
+import '../../../graphql/queries/__generated__/photo_checksums_present.req.gql.dart';
+import '../../../services/graphql.dart';
+import '../../../services/tokens.dart';
+import 'upload_queue.dart';
+
+class GraphqlPhotoUploadApi implements PhotoUploadApi {
+  GraphqlPhotoUploadApi(this._graphql, this._tokens, {this.fidelity});
+
+  final GraphqlService _graphql;
+  final TokenStore _tokens;
+
+  /// How what this sends is kept; null is the library's default.
+  final GPhotoFidelity? fidelity;
+
+  @override
+  Future<Set<String>> checksumsPresent(List<String> checksums) async {
+    final data = await _graphql.run(
+      GPhotoChecksumsPresentReq(
+        (b) => b
+          ..fetchPolicy = FetchPolicy.NoCache
+          ..vars.checksums.replace(checksums),
+      ),
+    );
+    return data.photoChecksumsPresent.toSet();
+  }
+
+  @override
+  Future<UploadStart> begin(UploadItem item) async {
+    final source = item.source;
+    try {
+      final data = await _graphql.run(
+        GBeginPhotoUploadReq(
+          (b) => b.vars.input
+            ..fileName = item.fileName
+            ..sizeBytes = item.size
+            ..sha256 = item.sha256
+            ..deviceAssetId = source.deviceAssetId
+            ..takenAt = source.takenAt?.toUtc()
+            ..fidelity = fidelity,
+        ),
+      );
+      final start = data.beginPhotoUpload;
+      final url = start.url;
+      if (start.status == GPhotoUploadStatus.EXISTING || url == null) {
+        return const UploadExisting();
+      }
+      return UploadSend(
+        _tokens.absolute(url),
+        resume: start.status == GPhotoUploadStatus.RESUME,
+      );
+    } on ApiError catch (cause) {
+      if (cause.codes.contains(quotaExceededCode)) {
+        throw QuotaExceeded(cause.message);
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<int> offset(String url) => uploadOffset(url);
+}
+
+/// How much of the upload at [url] the server has sealed.
+Future<int> uploadOffset(String url) async {
+  final response = await http.head(Uri.parse(url));
+  if (response.statusCode >= 300) {
+    throw Exception('The server lost this upload (${response.statusCode}).');
+  }
+  return int.tryParse(response.headers['upload-offset'] ?? '') ?? 0;
+}

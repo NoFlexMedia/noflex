@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// The device's own photos through photo_manager: permission, albums, assets
+// and their files, iCloud's included.
+
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:photo_manager/photo_manager.dart';
+
+import '../photo_models.dart';
+import 'backup_index.dart';
+import 'upload_queue.dart';
+
+/// Android's media location permission too: without it the system strips GPS
+/// from every file the app reads.
+const _permission = PermissionRequestOption(
+  androidPermission: AndroidPermission(
+    type: RequestType.common,
+    mediaLocation: true,
+  ),
+);
+
+enum DeviceAccess {
+  none,
+
+  /// iOS's "Selected Photos" or Android 14's partial access: only what the
+  /// person picked.
+  limited,
+  full,
+}
+
+/// Whether there's a camera roll to back up: phones only.
+bool get hasCameraRoll => Platform.isAndroid || Platform.isIOS;
+
+Future<DeviceAccess> deviceAccess({bool ask = false}) async {
+  if (!hasCameraRoll) return DeviceAccess.none;
+  final state = ask
+      ? await PhotoManager.requestPermissionExtend(requestOption: _permission)
+      : await PhotoManager.getPermissionState(requestOption: _permission);
+  return switch (state) {
+    PermissionState.authorized => DeviceAccess.full,
+    PermissionState.limited => DeviceAccess.limited,
+    _ => DeviceAccess.none,
+  };
+}
+
+class DeviceAlbum {
+  const DeviceAlbum({
+    required this.id,
+    required this.name,
+    required this.count,
+    required this.isAll,
+  });
+  final String id;
+  final String name;
+  final int count;
+
+  /// The album of everything ("Recents", "Recent").
+  final bool isAll;
+}
+
+Future<List<DeviceAlbum>> deviceAlbums() async {
+  final paths = await PhotoManager.getAssetPathList(type: RequestType.common);
+  return [
+    for (final path in paths)
+      DeviceAlbum(
+        id: path.id,
+        name: path.isAll
+            ? 'Everything on this device'
+            : path.name.isEmpty
+            ? 'Unnamed album'
+            : path.name,
+        count: await path.assetCountAsync,
+        isAll: path.isAll,
+      ),
+  ];
+}
+
+/// Every photo and video in [albumIds], or on the device with none, once
+/// each however many albums it's in.
+Future<List<AssetEntity>> deviceAssets(Set<String> albumIds) async {
+  final paths = await PhotoManager.getAssetPathList(
+    type: RequestType.common,
+    hasAll: true,
+  );
+  final wanted = albumIds.isEmpty
+      ? paths.where((path) => path.isAll)
+      : paths.where((path) => albumIds.contains(path.id));
+  final seen = <String>{};
+  final assets = <AssetEntity>[];
+  const page = 500;
+  for (final path in wanted) {
+    final count = await path.assetCountAsync;
+    for (var start = 0; start < count; start += page) {
+      final batch = await path.getAssetListRange(
+        start: start,
+        end: start + page < count ? start + page : count,
+      );
+      for (final asset in batch) {
+        if (asset.type != AssetType.image && asset.type != AssetType.video) {
+          continue;
+        }
+        if (seen.add(asset.id)) assets.add(asset);
+      }
+    }
+  }
+  return assets;
+}
+
+/// Android's photos with no capture time of their own. MediaStore leaves
+/// `datetaken` empty for a camera that recorded no offset, and photo_manager
+/// then reports when the file was added as when it was taken: sent as
+/// `takenAt`, that would outweigh the camera's own clock on the server.
+Future<Set<String>> addedNotTaken() async {
+  if (!Platform.isAndroid) return const {};
+  final filter = CustomFilter.sql(
+    where: '${CustomColumns.android.dateTaken} IS NULL',
+  );
+  final count = await PhotoManager.getAssetCount(filterOption: filter);
+  final ids = <String>{};
+  const page = 500;
+  for (var start = 0; start < count; start += page) {
+    final batch = await PhotoManager.getAssetListRange(
+      start: start,
+      end: start + page < count ? start + page : count,
+      filterOption: filter,
+    );
+    ids.addAll(batch.map((asset) => asset.id));
+  }
+  return ids;
+}
+
+int modifiedMsOf(AssetEntity asset) => asset.modifiedDateSecond != null
+    ? asset.modifiedDateSecond! * 1000
+    : asset.createDateTime.millisecondsSinceEpoch;
+
+LocalPhoto localPhotoOf(AssetEntity asset) {
+  final size = asset.orientatedSize;
+  return LocalPhoto(
+    assetId: asset.id,
+    takenAt: asset.createDateTime,
+    isVideo: asset.type == AssetType.video,
+    aspectRatio: size.height > 0 ? size.width / size.height : null,
+    width: size.width.round(),
+    height: size.height.round(),
+  );
+}
+
+/// The original, as the camera wrote it, with its metadata: fetched from
+/// iCloud first when only a thumbnail is on the phone.
+Future<String?> originalPathOf(AssetEntity asset) async {
+  try {
+    final file = await asset.loadFile(isOrigin: true);
+    return file?.path;
+  } on PlatformException {
+    return null;
+  }
+}
+
+UploadSource uploadSourceOf(
+  AssetEntity asset,
+  BackupEntry? entry, {
+  bool knowsWhenTaken = true,
+}) {
+  final known = entry != null && entry.modifiedMs == modifiedMsOf(asset)
+      ? entry
+      : null;
+  return UploadSource(
+    key: asset.id,
+    fileName: known?.fileName ?? asset.title ?? '',
+    size: known?.size ?? 0,
+    sha256: known?.sha256,
+    deviceAssetId: asset.id,
+    // The device knows when it was taken better than a file's modified
+    // time does, and the server prefers what the camera wrote.
+    takenAt: knowsWhenTaken ? asset.createDateTime : null,
+    resolve: () => originalPathOf(asset),
+  );
+}

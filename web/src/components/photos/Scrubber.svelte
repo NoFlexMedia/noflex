@@ -69,7 +69,7 @@
 </div>
 
 <style>
-  .scrubber { position: fixed; z-index: 30; right: 0; top: calc(var(--topbar-h) + 16px); bottom: 16px; width: 56px; touch-action: none; cursor: ns-resize; user-select: none; }
+  .scrubber { position: fixed; z-index: 30; right: 0; top: calc(var(--topbar-h) + 72px); bottom: 16px; width: 56px; touch-action: none; cursor: ns-resize; user-select: none; }
   .year { position: absolute; right: 10px; translate: 0 -50%; font-size: 0.7rem; font-weight: 650; color: var(--text-3); font-variant-numeric: tabular-nums; transition: color var(--t-fast); }
   .active .year { color: var(--text-2); }
   .dot { position: absolute; right: 22px; width: 4px; height: 4px; border-radius: 50%; background: var(--text-3); translate: 0 -50%; opacity: 0.6; }

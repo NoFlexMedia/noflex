@@ -8,9 +8,9 @@
   import LockSimple from "phosphor-svelte/lib/LockSimple";
   import UploadSimple from "phosphor-svelte/lib/UploadSimple";
   import { onDestroy, untrack } from "svelte";
-  import { goto, pushState, replaceState } from "$app/navigation";
+  import { goto } from "$app/navigation";
   import { page } from "$app/state";
-  import { MovePhotosToLockedFolderStore, PhotoLockedFolderStore, graphql } from "$houdini";
+  import { graphql, PhotoAlbumPageStore, PhotoPartnerNameStore } from "$houdini";
   import { bytes } from "$lib/format.js";
   import { failure, refetch, request } from "$lib/graphql.js";
   import { Timeline } from "$lib/photos/timeline.svelte.js";
@@ -19,12 +19,9 @@
   import { attempt, toast } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
   import LibrarySettings from "$components/photos/LibrarySettings.svelte";
+  import ScopeView from "$components/photos/ScopeView.svelte";
   import TakeoutImport from "$components/photos/TakeoutImport.svelte";
-  import UnlockDialog from "$components/photos/UnlockDialog.svelte";
-  import { downloadPhotos } from "$components/photos/download.js";
-  import TimelineView from "$components/photos/Timeline.svelte";
   import UploadTray from "$components/photos/UploadTray.svelte";
-  import Viewer from "$components/photos/Viewer.svelte";
   import Menu from "$components/ui/Menu.svelte";
   import MenuItem from "$components/ui/MenuItem.svelte";
 
@@ -40,7 +37,6 @@
     const rows = result.data?.photoTimeline;
     if (rows) untrack(() => timeline.setMonths(rows));
   });
-  onDestroy(() => timeline.dispose());
   let total = $derived(timeline.months.reduce((sum, month) => sum + month.count, 0));
 
   // Uploads that land redraw the timeline and the usage, a moment after the last of a burst.
@@ -94,44 +90,25 @@
     queue(await filesFromDrop(event.dataTransfer));
   }
 
-  // ---- Viewing: a history entry of its own, so Back closes it ----
-  let viewing = $derived(page.state.photo ?? null);
-  const openPhoto = (asset) => pushState("", { photo: asset.workId });
-  const stepTo = (id) => replaceState("", { photo: id });
-  const closePhoto = () => history.back();
+  // Partners whose photos join the timeline, to mark theirs by.
+  let partners = $state(new Map());
+  $effect(() => {
+    if (!library) return;
+    request(new PhotoPartnerNameStore(), {}, { policy: "CacheAndNetwork" })
+      .then((data) => { partners = new Map(data.photoPartners.incoming.map((share) => [share.ownerId, share.owner?.name ?? "Partner"])); })
+      .catch(() => {});
+  });
+  const ownerName = (id) => (id === app.viewer?.id ? null : partners.get(id) ?? "Partner");
 
-  // ---- Moving one into the Locked Folder, unlocking it first if need be ----
-  let viewerElement = $state(null);
-  let unlockOpen = $state(false);
-  let pendingMove = null;
-  async function moveToLocked(id) {
-    const folder = await attempt(() => request(new PhotoLockedFolderStore()));
-    if (!folder) return;
-    const state = folder.photoLockedFolder;
-    if (!state.setUp) {
-      toast("Set up your Locked Folder first.", "info", { label: "Set up", run: () => goto("/photos/locked") });
-      return;
-    }
-    if (!state.unlockedUntil) {
-      pendingMove = id;
-      unlockOpen = true;
-      return;
-    }
-    await finishMove(id);
-  }
-  async function finishMove(id) {
-    const assets = timeline.assets;
-    const index = assets.findIndex((asset) => asset.workId === id);
-    const moved = await attempt(() => request(new MovePhotosToLockedFolderStore(), { workIds: [id] }), "Moved to your Locked Folder");
-    if (!moved) return;
-    const month = assets[index]?.takenMonth;
-    const next = assets[index + 1] ?? assets[index - 1];
-    if (next) stepTo(next.workId);
-    else closePhoto();
-    await timeline.refresh();
-    if (month) await timeline.load(month, true);
-    void refetch(home);
-  }
+  // `?addTo={album}`: picking photos for an album, from its page.
+  let addTo = $state(null);
+  $effect(() => {
+    const id = page.url.searchParams.get("addTo");
+    if (!id) { addTo = null; return; }
+    request(new PhotoAlbumPageStore(), { id }, { policy: "CacheOrNetwork" })
+      .then((data) => { addTo = data.photoAlbum ? { id, title: data.photoAlbum.title } : null; })
+      .catch(() => { addTo = null; });
+  });
 
   let settingsOpen = $state(false);
   let takeoutOpen = $state(false);
@@ -161,7 +138,9 @@
         </form>
       </section>
     {:else}
-      <State icon={LockSimple} title="Photos isn’t on for you yet" message="An administrator chooses who can keep a Photos library on this server. Ask them to turn it on for your account." />
+      <State icon={LockSimple} title="Photos isn’t on for you yet" message={app.photos.shared ? "An administrator chooses who can keep a Photos library on this server. What others share with you is under Sharing." : "An administrator chooses who can keep a Photos library on this server. Ask them to turn it on for your account."}>
+        {#if app.photos.shared}<a class="btn sm" href="/photos/sharing">Open Sharing</a>{/if}
+      </State>
     {/if}
   {:else}
     <header class="page-head">
@@ -186,7 +165,7 @@
         <button class="btn sm" type="button" onclick={() => filePicker.click()}><UploadSimple size={16} />Upload</button>
       </State>
     {:else}
-      <TimelineView {timeline} onopen={openPhoto} ondownload={(month) => attempt(() => downloadPhotos({ month }))} />
+      <ScopeView {timeline} {ownerName} {addTo} onchanged={() => refetch(home)} onadded={() => goto(`/photos/albums/${addTo.id}`)} />
     {/if}
   {/if}
 </div>
@@ -195,14 +174,9 @@
   <div class="drop" aria-hidden="true"><div><CloudArrowUp size={40} /><strong>Drop to upload</strong><span>Photos, videos and whole folders</span></div></div>
 {/if}
 
-{#if viewing}
-  <Viewer assets={timeline.assets} id={viewing} onclose={closePhoto} onstep={stepTo} onmove={moveToLocked} bind:element={viewerElement} />
-{/if}
-
 <UploadTray />
 <LibrarySettings bind:open={settingsOpen} {library} {policy} onsaved={() => refetch(home)} />
 <TakeoutImport bind:open={takeoutOpen} onimported={() => refetch(home)} />
-<UnlockDialog bind:open={unlockOpen} portal={viewerElement} reason="Unlock it to move this photo there." onunlocked={() => { const id = pendingMove; pendingMove = null; if (id) void finishMove(id); }} />
 
 <style>
   .picker { display: none; }

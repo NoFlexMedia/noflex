@@ -31,6 +31,8 @@ export default {
     PhotoAsset: { keys: ["workId"] },
     PhotoLibrary: { keys: ["libraryId"] },
     PhotoPolicy: { keys: ["userId"] },
+    AlbumMember: { keys: ["albumId", "userId"] },
+    PartnerShare: { keys: ["ownerId", "partnerId"] },
   },
   plugins: {
     "houdini-svelte": { static: true, forceRunesMode: true },

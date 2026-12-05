@@ -51,9 +51,10 @@ export const app = $state({
   savedFilters: [] as SavedFilter[],
   /**
    * The viewer's own Photos library, or null with whether they may create
-   * one; Photos shows in the navigation when either holds.
+   * one, and whether anyone shares photos with them; Photos shows in the
+   * navigation when any holds.
    */
-  photos: { libraryId: null as string | null, canCreate: false },
+  photos: { libraryId: null as string | null, canCreate: false, shared: false },
   error: "",
   authError: "",
 });
@@ -75,7 +76,7 @@ function signedOut(authError: string): void {
   useDeviceOf(null);
   app.libraries = [];
   app.categories = [];
-  app.photos = { libraryId: null, canCreate: false };
+  app.photos = { libraryId: null, canCreate: false, shared: false };
   app.showLibraries = false;
   app.savedFilters = [];
   deactivateServer();
@@ -171,7 +172,11 @@ export async function bootstrap(): Promise<void> {
     useDeviceOf(data.viewer.id);
     app.server = data.serverInfo;
     app.categories = [...data.contentCategories];
-    app.photos = { libraryId: data.photoLibrary?.libraryId ?? null, canCreate: data.viewer.isAdmin || data.photoPolicy.canCreateLibrary };
+    app.photos = {
+      libraryId: data.photoLibrary?.libraryId ?? null,
+      canCreate: data.viewer.isAdmin || data.photoPolicy.canCreateLibrary,
+      shared: data.sharedPhotoAlbums.some((album: { access: string }) => album.access !== "OWNER") || data.photoPartners.incoming.length > 0,
+    };
     setLinkedServers(data.linkedServers as LinkedServer[]);
     app.showLibraries = data.preferences.some((item: { key: string; value: unknown }) => item.key === SHOW_LIBRARIES_KEY && item.value === true);
     const saved = data.preferences.find((item: { key: string; value: unknown }) => item.key === SAVED_FILTERS_KEY)?.value;

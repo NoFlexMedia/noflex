@@ -34,7 +34,7 @@
   ];
   let categories = $derived(availableCategories(app.categories).map((category) => ({ href: `/browse/${category.slug}`, label: category.label, icon: category.icon })));
   // The viewer's own photos, apart from the server's media; a server's photo folders stay under Browse.
-  let photos = $derived(app.photos.libraryId || app.photos.canCreate ? [{ href: "/photos", label: "Photos", icon: Images }] : []);
+  let photos = $derived(app.photos.libraryId || app.photos.canCreate || app.photos.shared ? [{ href: "/photos", label: "Photos", icon: Images }] : []);
 
   const LINKED_LIBRARIES_MS = 5 * 60_000;
   // Not only for the list below: the palette and the libraries page read these too.

@@ -1,0 +1,177 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<script>
+  import ArrowLeft from "phosphor-svelte/lib/ArrowLeft";
+  import CaretLeft from "phosphor-svelte/lib/CaretLeft";
+  import CaretRight from "phosphor-svelte/lib/CaretRight";
+  import DownloadSimple from "phosphor-svelte/lib/DownloadSimple";
+  import LinkBreak from "phosphor-svelte/lib/LinkBreak";
+  import LockSimple from "phosphor-svelte/lib/LockSimple";
+  import Play from "phosphor-svelte/lib/Play";
+  import { page } from "$app/state";
+  import { PublicPhotoShareStore } from "$houdini";
+  import { request } from "$lib/graphql.js";
+  import { justify } from "$lib/photos/layout.js";
+  import { thumbhash } from "$lib/photos/thumbhash.js";
+  import BrandMark from "$components/BrandMark.svelte";
+  import State from "$components/State.svelte";
+
+  // What a public link shows, to anyone holding it: no account, no app
+  // around it. The URLs it gets are signed for this link alone.
+  let token = $derived(page.params.token);
+  let share = $state(null);
+  let phase = $state("loading");
+  let message = $state("");
+  let password = $state("");
+  let checking = $state(false);
+
+  async function open(withPassword = null) {
+    try {
+      const data = await request(new PublicPhotoShareStore(), { token, password: withPassword });
+      share = data.publicPhotoShare;
+      phase = share ? "shown" : "gone";
+    } catch (cause) {
+      const codes = cause?.codes ?? [];
+      if (codes.includes("SHARE_PASSWORD_REQUIRED")) { phase = "password"; message = ""; }
+      else if (codes.includes("SHARE_PASSWORD_WRONG")) { phase = "password"; message = "That isn’t the password."; }
+      else if (phase === "password") message = cause.message;
+      else { phase = "error"; message = cause.message; }
+    }
+  }
+  $effect(() => { token; phase = "loading"; void open(); });
+
+  async function unlock(event) {
+    event.preventDefault();
+    checking = true;
+    await open(password);
+    checking = false;
+  }
+
+  // ---- The grid: justified rows, every picture its own shape ----
+  let width = $state(0);
+  let target = $derived(width >= 1100 ? 240 : width >= 640 ? 180 : 120);
+  let layout = $derived(share && width ? justify(share.items, (item) => item.aspectRatio, width, target, 4) : null);
+
+  // ---- One at a time ----
+  let viewing = $state(-1);
+  let item = $derived(share?.items[viewing] ?? null);
+  let previewLoaded = $state(false);
+  $effect(() => { viewing; previewLoaded = false; });
+  function keydown(event) {
+    if (viewing < 0) return;
+    if (event.key === "Escape") viewing = -1;
+    else if (event.key === "ArrowRight") viewing = Math.min(share.items.length - 1, viewing + 1);
+    else if (event.key === "ArrowLeft") viewing = Math.max(0, viewing - 1);
+  }
+  const when = (value) => new Date(value).toLocaleDateString(undefined, { dateStyle: "long" });
+</script>
+
+<svelte:window onkeydown={keydown} />
+<svelte:head>
+  <title>{share?.title ?? "Shared photos"} · NoFlex</title>
+  <meta name="robots" content="noindex" />
+</svelte:head>
+
+<div class="shell">
+  <header class="top">
+    <BrandMark size={28} />
+    <span>Shared with NoFlex</span>
+  </header>
+
+  {#if phase === "loading"}
+    <main class="content" aria-busy="true"><div class="skeleton title"></div><div class="skeleton grid"></div></main>
+  {:else if phase === "password"}
+    <main class="content narrow">
+      <form class="lock fade-up" onsubmit={unlock}>
+        <span class="glyph"><LockSimple size={26} /></span>
+        <h1>This link has a password</h1>
+        <p>Ask whoever sent it for the password.</p>
+        <label class="field">Password<input type="password" bind:value={password} autocomplete="off" required aria-invalid={!!message} /></label>
+        {#if message}<p class="error" role="alert">{message}</p>{/if}
+        <button class="btn primary" disabled={checking || !password}>{#if checking}<span class="spinner sm"></span>{/if}Open</button>
+      </form>
+    </main>
+  {:else if phase === "gone"}
+    <main class="content"><State icon={LinkBreak} title="This link doesn’t open" message="It may have expired, or its owner stopped sharing it." /></main>
+  {:else if phase === "error"}
+    <main class="content"><State kind="error" title="This couldn’t load" message={message} action={() => open(password || null)} /></main>
+  {:else if share}
+    <main class="content">
+      <div class="head">
+        <h1>{share.title}</h1>
+        <p>{share.ownerName} · {share.items.length} {share.items.length === 1 ? "item" : "items"}{share.expiresAt ? ` · until ${when(share.expiresAt)}` : ""}</p>
+        {#if share.description}<p class="description">{share.description}</p>{/if}
+      </div>
+      {#if !share.items.length}
+        <State title="Nothing here yet" message="There’s nothing in it to show right now." />
+      {:else}
+        <div class="grid" bind:clientWidth={width} style:height="{layout?.height ?? 0}px">
+          {#each layout?.rows ?? [] as row, r (r)}
+            {#each row.tiles as tile (tile.item.id)}
+              {@const index = share.items.indexOf(tile.item)}
+              <button class="tile" type="button" style:top="{row.y}px" style:left="{tile.x}px" style:width="{tile.width}px" style:height="{row.height}px" aria-label={`${tile.item.media === "VIDEO" ? "Video" : "Photo"}, ${when(tile.item.takenAt)}`} onclick={() => (viewing = index)} disabled={!tile.item.previewUrl}>
+                {#if tile.item.thumbhash}<canvas use:thumbhash={tile.item.thumbhash} aria-hidden="true"></canvas>{/if}
+                {#if tile.item.thumbUrl}<img src={tile.item.thumbUrl} alt="" loading="lazy" decoding="async" draggable="false" />{/if}
+                {#if tile.item.media === "VIDEO"}<span class="badge" aria-hidden="true"><Play size={14} weight="fill" /></span>{/if}
+              </button>
+            {/each}
+          {/each}
+        </div>
+      {/if}
+    </main>
+  {/if}
+</div>
+
+{#if item}
+  <div class="viewer" role="dialog" aria-modal="true" aria-label="Photo">
+    <div class="bar">
+      <button class="icon-btn" type="button" aria-label="Back" onclick={() => (viewing = -1)}><ArrowLeft /></button>
+      <span class="spacer"></span>
+      {#if item.downloadUrl}<a class="icon-btn" href={item.downloadUrl} download aria-label="Save"><DownloadSimple /></a>{/if}
+    </div>
+    <div class="stage">
+      {#if item.thumbhash}<canvas use:thumbhash={item.thumbhash} aria-hidden="true"></canvas>{/if}
+      {#if item.thumbUrl}<img src={item.thumbUrl} alt="" draggable="false" />{/if}
+      {#if item.previewUrl}<img class="preview" class:loaded={previewLoaded} src={item.previewUrl} alt="" draggable="false" onload={() => (previewLoaded = true)} />{/if}
+    </div>
+    {#if viewing > 0}<button class="nav prev icon-btn" type="button" aria-label="Previous" onclick={() => viewing--}><CaretLeft size={22} /></button>{/if}
+    {#if viewing < share.items.length - 1}<button class="nav next icon-btn" type="button" aria-label="Next" onclick={() => viewing++}><CaretRight size={22} /></button>{/if}
+  </div>
+{/if}
+
+<style>
+  .shell { min-height: 100dvh; }
+  .top { display: flex; align-items: center; gap: 10px; padding: 16px var(--gutter); color: var(--text-2); font-weight: 600; font-size: 0.9rem; }
+  .content { padding: 12px var(--gutter) 64px; max-width: 1680px; margin: 0 auto; }
+  .content.narrow { max-width: 420px; padding-top: clamp(24px, 12vh, 120px); }
+  .head { margin-bottom: 24px; }
+  h1 { font-size: clamp(1.8rem, 3vw, 2.5rem); }
+  .head p { color: var(--text-2); margin-top: 6px; }
+  .description { white-space: pre-line; max-width: 70ch; }
+  .skeleton.title { height: 52px; width: 300px; border-radius: 12px; margin-bottom: 24px; }
+  .skeleton.grid { height: 60vh; border-radius: 12px; }
+  .lock { display: grid; gap: 14px; justify-items: start; }
+  .lock .glyph { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 18px; background: var(--surface-2); color: var(--text-2); }
+  .lock h1 { font-size: 1.6rem; }
+  .lock p { color: var(--text-2); }
+  .lock .field { width: 100%; }
+  .error { color: var(--danger); }
+  .grid { position: relative; }
+  .tile { position: absolute; padding: 0; border: 0; overflow: hidden; border-radius: 2px; background: var(--surface-2); cursor: zoom-in; }
+  .tile:disabled { cursor: default; }
+  .tile canvas, .tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .tile img { transition: transform var(--t) var(--ease-out); }
+  .tile:hover:not(:disabled) img { transform: scale(1.025); }
+  .badge { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: rgb(0 0 0 / 0.45); color: #fff; }
+  .viewer { position: fixed; inset: 0; z-index: 70; background: #000; animation: viewer-in 200ms var(--ease-out); }
+  @keyframes viewer-in { from { opacity: 0; } }
+  .bar { position: absolute; z-index: 2; inset: 0 0 auto 0; display: flex; align-items: center; padding: 10px 12px; background: linear-gradient(rgb(0 0 0 / 0.55), transparent); }
+  .bar .spacer { flex: 1; }
+  .bar .icon-btn { color: #fff; }
+  .stage { position: absolute; inset: 0; }
+  .stage canvas, .stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .preview { opacity: 0; transition: opacity 200ms var(--ease-out); }
+  .preview.loaded { opacity: 1; }
+  .nav { position: absolute; z-index: 2; top: 50%; translate: 0 -50%; width: 46px; height: 46px; background: rgb(0 0 0 / 0.35); color: #fff; }
+  .prev { left: 12px; }
+  .next { right: 12px; }
+</style>

@@ -1,6 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
+  import Archive from "phosphor-svelte/lib/Archive";
+  import ArrowCounterClockwise from "phosphor-svelte/lib/ArrowCounterClockwise";
   import ArrowLeft from "phosphor-svelte/lib/ArrowLeft";
+  import CalendarDots from "phosphor-svelte/lib/CalendarDots";
+  import Heart from "phosphor-svelte/lib/Heart";
+  import PlusSquare from "phosphor-svelte/lib/PlusSquare";
+  import Trash from "phosphor-svelte/lib/Trash";
   import CaretLeft from "phosphor-svelte/lib/CaretLeft";
   import CaretRight from "phosphor-svelte/lib/CaretRight";
   import DownloadSimple from "phosphor-svelte/lib/DownloadSimple";
@@ -11,6 +17,7 @@
   import LockSimpleOpen from "phosphor-svelte/lib/LockSimpleOpen";
   import { PhotoAssetDetailStore } from "$houdini";
   import { request } from "$lib/graphql.js";
+  import { app } from "$lib/session.svelte.js";
   import { thumbhash } from "$lib/photos/thumbhash.js";
   import { mediaUrl } from "$lib/tokens.js";
   import { attempt } from "$lib/ui.svelte.js";
@@ -23,9 +30,11 @@
    * loaded tiles, newest first) to step through, `id` the one shown.
    * `locked` is the Locked Folder's viewer; `onmove(id)` moves the one shown
    * into the Locked Folder, or out of it there. `element` is the viewer's
-   * own, for a dialog to show over it.
+   * own, for a dialog to show over it. `actions(tile)` names what else can be
+   * done to it ("favorite", "album", "edit", "archive", "trash", "restore"),
+   * and `onaction(action, tile, detail)` does it.
    */
-  let { assets, id, onclose, onstep, locked = false, onmove = null, element = $bindable(null) } = $props();
+  let { assets, id, onclose, onstep, locked = false, onmove = null, element = $bindable(null), actions = () => [], onaction = null } = $props();
 
   let index = $derived(assets.findIndex((asset) => asset.workId === id));
   let tile = $derived(assets[index] ?? null);
@@ -134,6 +143,15 @@
   <div class="bar">
     <button class="icon-btn" type="button" aria-label="Back to the timeline" onclick={onclose}><ArrowLeft /></button>
     <span class="spacer"></span>
+    {#if tile}
+      {@const can = actions(tile)}
+      {#if can.includes("favorite")}<button class="icon-btn" type="button" aria-label={tile.favorite ? "Unfavorite" : "Favorite"} aria-pressed={tile.favorite} class:fav={tile.favorite} onclick={() => onaction?.("favorite", tile, detail)}><Heart weight={tile.favorite ? "fill" : "regular"} /></button>{/if}
+      {#if can.includes("album")}<button class="icon-btn" type="button" aria-label="Add to album" title="Add to album" onclick={() => onaction?.("album", tile, detail)}><PlusSquare /></button>{/if}
+      {#if can.includes("edit")}<button class="icon-btn" type="button" aria-label="Edit date and place" title="Edit date and place" onclick={() => onaction?.("edit", tile, detail)}><CalendarDots /></button>{/if}
+      {#if can.includes("archive")}<button class="icon-btn" type="button" aria-label={tile.archived ? "Unarchive" : "Archive"} title={tile.archived ? "Unarchive" : "Archive"} onclick={() => onaction?.("archive", tile, detail)}><Archive /></button>{/if}
+      {#if can.includes("restore")}<button class="icon-btn" type="button" aria-label="Restore" title="Restore" onclick={() => onaction?.("restore", tile, detail)}><ArrowCounterClockwise /></button>{/if}
+      {#if can.includes("trash")}<button class="icon-btn" type="button" aria-label="Move to trash" title="Move to trash" onclick={() => onaction?.("trash", tile, detail)}><Trash /></button>{/if}
+    {/if}
     {#if detail?.originalUrl}
       <a class="icon-btn" href={mediaUrl(detail.originalUrl)} download={detail.fileName || "photo"} aria-label="Download the original"><DownloadSimple /></a>
     {/if}
@@ -171,6 +189,7 @@
       <aside class="details" aria-label="Details">
         {#if detail}
           <dl>
+            {#if detail.owner && detail.ownerId !== app.viewer?.id}<div><dt>Shared by</dt><dd>{detail.owner.name}</dd></div>{/if}
             {#if detail.fileName}<div><dt>File</dt><dd class="name">{detail.fileName}</dd></div>{/if}
             <div><dt>Taken</dt><dd>{fullDate(detail.takenAt, detail.takenOffsetMinutes)}</dd></div>
             {#if detail.cameraMake || detail.cameraModel}<div><dt>Camera</dt><dd>{[detail.cameraMake, detail.cameraModel].filter(Boolean).join(" ")}</dd></div>{/if}
@@ -192,12 +211,13 @@
 
 <style>
   :global(html.photo-viewing) { overflow: hidden; }
-  .viewer { position: fixed; inset: 0; z-index: 90; display: grid; grid-template-rows: auto 1fr; background: #000; color: var(--text); animation: viewer-in 220ms var(--ease-out); }
+  .viewer { position: fixed; inset: 0; z-index: 70; display: grid; grid-template-rows: auto 1fr; background: #000; color: var(--text); animation: viewer-in 220ms var(--ease-out); }
   @keyframes viewer-in { from { opacity: 0; } }
   .bar { position: absolute; z-index: 2; inset: 0 0 auto 0; display: flex; align-items: center; gap: 6px; padding: 10px 12px; background: linear-gradient(rgb(0 0 0 / 0.55), transparent); }
   .bar .spacer { flex: 1; }
   .bar .icon-btn { color: #fff; }
   .bar .icon-btn.on { background: var(--surface-3); }
+  .bar .icon-btn.fav { color: var(--danger); }
   .layout { grid-row: 1 / -1; display: grid; grid-template-columns: 1fr; min-height: 0; }
   .layout.info { grid-template-columns: 1fr 340px; }
   .stage { position: relative; display: grid; place-items: center; min-width: 0; min-height: 0; overflow: hidden; touch-action: none; user-select: none; }

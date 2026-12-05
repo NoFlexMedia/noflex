@@ -110,6 +110,9 @@
     <main class="boot" id="main"><State icon={UserMinus} title="Your account is deleted" message="Everything that was yours on this server is gone, and every device you were signed in on is signed out. The server and everyone else on it carry on as before." action={() => (app.phase = "auth")} actionLabel="Back to sign in" /></main>
   {:else if app.phase === "auth" && page.url.pathname === "/invite"}
     {@render children()}
+  {:else if page.url.pathname.startsWith("/s/") && (app.phase === "auth" || app.phase === "setup" || app.viewer)}
+    <!-- A public link opens the same for anyone, signed in or not, without the app around it. -->
+    {@render children()}
   {:else if app.phase === "auth" || app.phase === "setup"}
     <AuthScreen />
   {:else if app.viewer && page.url.pathname === "/welcome"}

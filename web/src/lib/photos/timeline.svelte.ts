@@ -1,22 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// The viewer's photo timeline: every month with its count up front, each
-// month's photos read when it nears the screen.
+// A timeline of photos: every month with its count up front, each month's
+// photos read when it nears the screen. The viewer's own by default, or any
+// scope `photoTimeline` takes (a view of their library, an album, a partner).
 
 import { PhotoMonthStore, PhotoTimelineStore } from "$houdini";
 import { request } from "$lib/graphql.js";
 
 export interface PhotoTile {
   workId: string;
+  ownerId: string;
   media: "STILL" | "VIDEO";
   takenAt: string;
+  takenOffsetMinutes: number | null;
   takenMonth: string;
   aspectRatio: number | null;
   thumbhash: string | null;
   thumbUrl: string | null;
   hasMotion: boolean;
   favorite: boolean;
+  archived: boolean;
+  trashedAt: string | null;
 }
+
+/** What `photoTimeline` and `photoMonth` take as `scope`; null is the timeline. */
+export type PhotoScope = { view: "TIMELINE" | "FAVORITES" | "ARCHIVE" | "TRASH" } | { album: string } | { partner: string } | null;
 
 export interface Month { month: string; count: number; assets: PhotoTile[] | null; loading: boolean; error: string }
 
@@ -25,11 +33,16 @@ const PENDING_RETRY_MS = 2500;
 const PENDING_RETRIES = 12;
 
 export class Timeline {
+  readonly scope: PhotoScope;
   months = $state<Month[]>([]);
   loaded = $state(false);
   #byMonth = new Map<string, Month>();
   #retries = new Map<string, number>();
   #timers = new Set<ReturnType<typeof setTimeout>>();
+
+  constructor(scope: PhotoScope = null) {
+    this.scope = scope;
+  }
 
   /** Every loaded photo, newest first, for stepping through in the viewer. */
   get assets(): PhotoTile[] {
@@ -52,7 +65,7 @@ export class Timeline {
   }
 
   async refresh(): Promise<void> {
-    const data = await request(new PhotoTimelineStore());
+    const data = await request(new PhotoTimelineStore(), { scope: this.scope });
     this.setMonths(data.photoTimeline);
   }
 
@@ -62,7 +75,7 @@ export class Timeline {
     if (!month || month.loading || (month.assets && !again)) return;
     month.loading = true;
     try {
-      const data = await request(new PhotoMonthStore(), { month: key });
+      const data = await request(new PhotoMonthStore(), { month: key, scope: this.scope });
       const fresh = this.#find(key);
       if (!fresh) return;
       fresh.assets = data.photoMonth;
@@ -95,6 +108,39 @@ export class Timeline {
       void this.load(key, true);
     }, PENDING_RETRY_MS);
     this.#timers.add(timer);
+  }
+
+  /**
+   * Show what a change left of `changed`: each one that `keep` says still
+   * belongs here takes its new state, the rest leave, and the months follow.
+   */
+  apply(changed: readonly PhotoTile[], keep: (tile: PhotoTile) => boolean): void {
+    const byId = new Map(changed.map((tile) => [tile.workId, tile]));
+    for (const month of this.months) {
+      if (!month.assets?.some((asset) => byId.has(asset.workId))) continue;
+      const before = month.assets.length;
+      month.assets = month.assets.flatMap((asset) => {
+        const next = byId.get(asset.workId);
+        if (!next) return [asset];
+        return keep(next) && next.takenMonth === month.month ? [next] : [];
+      });
+      month.count -= before - month.assets.length;
+    }
+    this.months = this.months.filter((month) => month.count > 0);
+    this.#byMonth = new Map(this.months.map((month) => [month.month, month]));
+  }
+
+  /** Take photos out by id, as when they've been deleted or left a scope. */
+  drop(ids: Iterable<string>): void {
+    const gone = new Set(ids);
+    for (const month of this.months) {
+      if (!month.assets) continue;
+      const before = month.assets.length;
+      month.assets = month.assets.filter((asset) => !gone.has(asset.workId));
+      month.count -= before - month.assets.length;
+    }
+    this.months = this.months.filter((month) => month.count > 0);
+    this.#byMonth = new Map(this.months.map((month) => [month.month, month]));
   }
 
   #find(key: string): Month | undefined {

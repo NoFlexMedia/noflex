@@ -13,7 +13,7 @@
   let items = $derived([
     { href: "/", label: "Home", icon: House },
     { href: "/browse", label: "Browse", icon: Books },
-    app.photos.libraryId || app.photos.canCreate ? { href: "/photos", label: "Photos", icon: Images } : { href: "/live-tv", label: "Live", icon: Television },
+    app.photos.libraryId || app.photos.canCreate || app.photos.shared ? { href: "/photos", label: "Photos", icon: Images } : { href: "/live-tv", label: "Live", icon: Television },
     { href: "/search", label: "Search", icon: MagnifyingGlass },
     { href: "/account", label: "You", icon: User },
   ]);

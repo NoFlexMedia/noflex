@@ -12,14 +12,18 @@ fragment PhotoLibraryFields on PhotoLibrary {
 
 fragment PhotoTile on PhotoAsset {
   workId
+  ownerId
   media
   takenAt
+  takenOffsetMinutes
   takenMonth
   aspectRatio
   thumbhash
   thumbUrl
   hasMotion
   favorite
+  archived
+  trashedAt
 }
 
 query PhotoHome @cache(policy: NetworkOnly) {
@@ -28,12 +32,12 @@ query PhotoHome @cache(policy: NetworkOnly) {
   photoTimeline { month count }
 }
 
-query PhotoTimeline @cache(policy: NetworkOnly) {
-  photoTimeline { month count }
+query PhotoTimeline($scope: PhotoScopeInput) @cache(policy: NetworkOnly) {
+  photoTimeline(scope: $scope) { month count }
 }
 
-query PhotoMonth($month: String!) @cache(policy: NetworkOnly) {
-  photoMonth(month: $month) { ...PhotoTile }
+query PhotoMonth($month: String!, $scope: PhotoScopeInput) @cache(policy: NetworkOnly) {
+  photoMonth(month: $month, scope: $scope) { ...PhotoTile }
 }
 
 query PhotoAssetDetail($id: ID!) @cache(policy: CacheAndNetwork) {
@@ -53,6 +57,7 @@ query PhotoAssetDetail($id: ID!) @cache(policy: CacheAndNetwork) {
     previewUrl
     originalUrl
     fileName
+    owner { id name }
   }
 }
 

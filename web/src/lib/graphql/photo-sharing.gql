@@ -1,0 +1,165 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+fragment PhotoAlbumCard on PhotoAlbum {
+  id
+  title
+  description
+  itemCount
+  memberCount
+  updatedAt
+  access
+  owner { id name }
+  cover { workId thumbUrl thumbhash }
+}
+
+fragment PhotoShareLinkFields on ShareLink {
+  id
+  albumId
+  title
+  createdAt
+  expiresAt
+  hasPassword
+  allowDownload
+  itemCount
+  token
+}
+
+fragment PartnerShareFields on PartnerShare {
+  ownerId
+  partnerId
+  since
+  inTimeline
+  createdAt
+  owner { id name }
+  partner { id name }
+}
+
+query PhotoAlbums @cache(policy: CacheAndNetwork) {
+  photoAlbums { ...PhotoAlbumCard }
+}
+
+query PhotoAlbumPage($id: ID!) @cache(policy: CacheAndNetwork) {
+  photoAlbum(id: $id) {
+    ...PhotoAlbumCard
+    createdAt
+    coverWorkId
+    members { albumId userId name role addedAt }
+    links { ...PhotoShareLinkFields }
+  }
+}
+
+query PhotoAlbumActivity($id: ID!) @cache(policy: NetworkOnly) {
+  photoAlbum(id: $id) {
+    id
+    activity(first: 40) { id kind at itemCount actor { id name } items { workId thumbUrl thumbhash } }
+  }
+}
+
+query PhotoSharing @cache(policy: CacheAndNetwork) {
+  photoPartners { outgoing { ...PartnerShareFields } incoming { ...PartnerShareFields } }
+  photoAlbums { ...PhotoAlbumCard }
+  photoShareLinks { ...PhotoShareLinkFields album { id title } }
+}
+
+query PhotoPartnerName @cache(policy: CacheAndNetwork) {
+  photoPartners { incoming { ...PartnerShareFields } }
+}
+
+query PublicPhotoShare($token: String!, $password: String) @cache(policy: NetworkOnly) {
+  publicPhotoShare(token: $token, password: $password) {
+    title
+    description
+    ownerName
+    expiresAt
+    allowDownload
+    items { id media takenAt aspectRatio thumbhash thumbUrl previewUrl downloadUrl }
+  }
+}
+
+mutation SetPhotosFavorite($workIds: [ID!]!, $favorite: Boolean!) {
+  setPhotosFavorite(workIds: $workIds, favorite: $favorite) { ...PhotoTile }
+}
+
+mutation SetPhotosArchived($workIds: [ID!]!, $archived: Boolean!) {
+  setPhotosArchived(workIds: $workIds, archived: $archived) { ...PhotoTile }
+}
+
+mutation TrashPhotos($workIds: [ID!]!) {
+  trashPhotos(workIds: $workIds) { ...PhotoTile }
+}
+
+mutation RestorePhotos($workIds: [ID!]!) {
+  restorePhotos(workIds: $workIds) { ...PhotoTile }
+}
+
+mutation DeletePhotos($workIds: [ID!]!) {
+  deletePhotos(workIds: $workIds)
+}
+
+mutation EmptyPhotoTrash {
+  emptyPhotoTrash
+}
+
+mutation EditPhotos($workIds: [ID!]!, $input: EditPhotosInput!) {
+  editPhotos(workIds: $workIds, input: $input) { ...PhotoTile location { latitude longitude altitude } }
+}
+
+mutation CreatePhotoAlbum($input: CreatePhotoAlbumInput!) {
+  createPhotoAlbum(input: $input) { ...PhotoAlbumCard }
+}
+
+mutation UpdatePhotoAlbum($id: ID!, $input: UpdatePhotoAlbumInput!) {
+  updatePhotoAlbum(id: $id, input: $input) { ...PhotoAlbumCard description coverWorkId }
+}
+
+mutation DeletePhotoAlbum($id: ID!) {
+  deletePhotoAlbum(id: $id) { id }
+}
+
+mutation AddToPhotoAlbum($id: ID!, $workIds: [ID!]!) {
+  addToPhotoAlbum(id: $id, workIds: $workIds) { ...PhotoAlbumCard }
+}
+
+mutation RemoveFromPhotoAlbum($id: ID!, $workIds: [ID!]!) {
+  removeFromPhotoAlbum(id: $id, workIds: $workIds) { ...PhotoAlbumCard }
+}
+
+mutation AddPhotoAlbumMember($id: ID!, $username: String!, $role: AlbumRole!) {
+  addPhotoAlbumMember(id: $id, username: $username, role: $role) { albumId userId name role addedAt }
+}
+
+mutation SetPhotoAlbumMemberRole($id: ID!, $userId: ID!, $role: AlbumRole!) {
+  setPhotoAlbumMemberRole(id: $id, userId: $userId, role: $role) { albumId userId name role addedAt }
+}
+
+mutation RemovePhotoAlbumMember($id: ID!, $userId: ID!) {
+  removePhotoAlbumMember(id: $id, userId: $userId) { albumId userId }
+}
+
+mutation SharePhotoLibrary($username: String!, $since: DateTime) {
+  sharePhotoLibrary(username: $username, since: $since) { ...PartnerShareFields }
+}
+
+mutation StopSharingPhotoLibrary {
+  stopSharingPhotoLibrary { ownerId partnerId }
+}
+
+mutation LeavePartnerShare($ownerId: ID!) {
+  leavePartnerShare(ownerId: $ownerId) { ownerId partnerId }
+}
+
+mutation SetPartnerShareInTimeline($ownerId: ID!, $inTimeline: Boolean!) {
+  setPartnerShareInTimeline(ownerId: $ownerId, inTimeline: $inTimeline) { ...PartnerShareFields }
+}
+
+mutation CreatePhotoShareLink($input: CreatePhotoShareLinkInput!) {
+  createPhotoShareLink(input: $input) { ...PhotoShareLinkFields }
+}
+
+mutation UpdatePhotoShareLink($id: ID!, $input: UpdatePhotoShareLinkInput!) {
+  updatePhotoShareLink(id: $id, input: $input) { ...PhotoShareLinkFields }
+}
+
+mutation DeletePhotoShareLink($id: ID!) {
+  deletePhotoShareLink(id: $id) { id }
+}

@@ -9,6 +9,8 @@ query Bootstrap @cache(policy: NetworkOnly) {
   libraries { ...LibraryFields }
   photoLibrary { libraryId }
   photoPolicy { userId canCreateLibrary }
+  sharedPhotoAlbums: photoAlbums { id access }
+  photoPartners { incoming { ownerId partnerId } }
   contentCategories { category workCount }
   preferences { userId key value }
   playbackPreferences { ...PlaybackPreferencesFields }

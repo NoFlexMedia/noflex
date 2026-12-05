@@ -9,3 +9,4 @@
 - Performance is the system WebView's. GeckoView is the documented fallback for boxes whose WebView can't cope.
 - The debug APK enables WebView debugging: `adb forward tcp:9222 localabstract:webview_devtools_remote_<pid>`, then `chrome://inspect`. On a phone AVD, set `immersive_mode_confirmations` to `confirmed`, or a dialog eats the first keys.
 - `just tv package android` builds with the flake's `gradle` in the `flutter-android` shell (`nix develop .#flutter-android`), not a wrapper: keep the AGP version in `settings.gradle.kts` one that Gradle supports.
+- The launcher icon is adaptive (`mipmap-anydpi-v26`): the glyph over the mark's lime, as Google TV crops icons to a circle and fills around a plain PNG in white. `scripts/build-icons.mjs` draws the foreground.

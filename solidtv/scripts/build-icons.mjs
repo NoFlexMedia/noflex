@@ -65,6 +65,12 @@ const placed = (x, y, size) => `<svg x="${x}" y="${y}" width="${size}" height="$
 const canvas = (width, height, fill, body) => new Resvg(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="${fill}"/>${body}</svg>`).render().asPng();
 write("hosts/nativescript/App_Resources/iOS/Assets.xcassets/AppIcon.appiconset/icon.png", canvas(1024, 1024, "#d4ff5a", placed(0, 0, 1024)));
 write("hosts/android/app/src/main/res/drawable-xhdpi/banner.png", canvas(320, 180, "#07080b", placed(110, 40, 100)));
+// Android 8 on crops the launcher icon to its own shape, a circle on Google TV, and fills
+// around a plain PNG in white. As layers, the shape is the mark's lime all the way out
+// (colors.xml), with only the glyph on top, inside the mask's 72dp of the 108dp layer, at
+// 432px for xxxhdpi.
+const glyph = inner(brand).replace(/<path fill="#d4ff5a"[^>]*\/>\s*/, "");
+write("hosts/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png", new Resvg(`<svg xmlns="http://www.w3.org/2000/svg" width="432" height="432"><svg x="96" y="96" width="240" height="240" viewBox="0 0 64 64">${glyph}</svg></svg>`).render().asPng());
 
 const table = cells.map((cell) => `  "${cell.name}": [${cell.x}, ${cell.y}],`).join("\n");
 writeFileSync("src/lib/icons.generated.ts", `// SPDX-License-Identifier: AGPL-3.0-only

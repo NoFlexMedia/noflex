@@ -143,9 +143,31 @@ What the measurements mean for a library of photographs:
 - **Avoid per-picture ffmpeg start-up** (10–120 ms each): link libSVT-AV1 in process or keep one ffmpeg running.
 - **Flutter has no AVIF decoder of its own.** The platform decoder needs iOS 16, macOS 13, Android 12, or an optional extension on Windows; Linux has none. `avif_native` (libavif and dav1d) covers every platform, but its Android build isn't 16 KB-page aligned, which Play requires. Browsers decode it in `<img>` and ask for it in `Accept`.
 
+## Optimized photos
+
+The storage saver keeps a photo as an AVIF copy in place of its original (`noflex-server/src/photos/encode.rs`). Measured 2026-12-05 on the same machine, under load from other builds, against 8 photos from Wikimedia Commons' quality images (CC0 and CC BY-SA, 10–16 MP; an aircraft, a concert, food, a portrait, plants, stonework, an orchard, a snake), each capped at 4608 px and scored against its decoded JPEG.
+
+- **Setting: SVT-AV1 4.3.1 through the pinned ffmpeg, preset 6, CRF 14, `tune=3` (IQ, which needs `avif=1`'s all-intra coding), 10-bit 4:2:0, capped at 16 MP.** The picture is turned upright first, and the original's EXIF (orientation reset to 1), XMP and ICC profile are added back to the container (`noflex_photos::Embedded`), since ffmpeg's AVIF muxer writes none of them.
+- **Gain maps are dropped**: ffmpeg writes no AVIF gain map, so an Ultra HDR or Apple HDR photo's copy is SDR.
+
+| Preset | CRF | Mean SSIMULACRA2 | Lowest | Mean size | Size of the JPEG | CPU per photo, one thread |
+| ------ | --- | ---------------- | ------ | --------- | ---------------- | ------------------------- |
+| 6      | 6   | 88.1             | 82.6   | 3.50 MB   | 60%              | 3.1 s                     |
+| 6      | 10  | 86.8             | 81.8   | 2.55 MB   | 45%              | 3.0 s                     |
+| 6      | 14  | 85.2             | 80.6   | 1.94 MB   | 35%              | 2.8 s                     |
+| 6      | 18  | 83.1             | 79.4   | 1.56 MB   | 27%              | 2.7 s                     |
+| 6      | 22  | 81.0             | 78.2   | 1.29 MB   | 22%              | 2.4 s                     |
+| 8      | 12  | 85.8             | 81.0   | 2.22 MB   | 40%              | 1.2 s                     |
+| 8      | 14  | 84.9             | 80.3   | 1.99 MB   | 35%              | 1.1 s                     |
+
+- CRF 14 is where the mean reaches 85. The lowest scorer (a Canon frame of fine foliage) gains little from lower CRFs, which only grow everything else.
+- A whole 12 MP run, decode and conversion included, takes about 1 s of wall time and 3.2 s of CPU with ffmpeg's default threads. ffmpeg's own start-up is 10 ms of that, which is why the copy is made by the pinned ffmpeg rather than libavif in process.
+- Preset 8 is 3% larger at the same CRF for 40% of the CPU; it's the setting to weigh for bulk imports.
+- Thumbnails (CRF 30) and previews (CRF 24) use preset 8: they're remade freely and seen small.
+
 ## Rerunning
 
-Rerun before changing a `JPEG_QUALITY` or `PICTURE_QUALITY`, the JPEG encoder, or the AVIF settings for photos, and when SVT-AV1 moves a minor version. There is no committed harness; script these steps around the tools above:
+Rerun before changing a `JPEG_QUALITY` or `PICTURE_QUALITY`, the JPEG encoder, or the AVIF settings for photos (`STILL_CRF` and its neighbours in `noflex-server/src/photos/encode.rs`), and when SVT-AV1 moves a minor version. There is no committed harness; script these steps around the tools above:
 
 1. Render each source as the server does, and write PNG and PPM references.
 2. Encode each reference with every setting: rgb24 into ffmpeg, PPM into `cjpegli`, and the in-process encoders directly.

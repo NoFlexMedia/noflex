@@ -29,8 +29,9 @@ filters = ["scale_qsv", "libplacebo"]
 build = "macos-arm64"
 encoders = ["h264_videotoolbox", "hevc_videotoolbox"]
 
-# What the transcoder, trickplay and thumbnails ask for on every target.
+# What the transcoder, trickplay, thumbnails and Photos' optimized copies ask
+# for on every target.
 [required]
 encoders = ["libx264", "libx265", "libsvtav1", "libvpx-vp9", "aac", "flac", "libopus", "libmp3lame", "mov_text", "webvtt", "ass", "srt", "png"]
 filters = ["format", "fps", "hwupload", "hwdownload", "hwmap", "scale", "setparams", "setpts", "subtitles", "tile", "tonemap", "zscale"]
-muxers = ["hls", "mp4", "matroska", "mpegts", "webvtt", "image2", "null"]
+muxers = ["hls", "mp4", "matroska", "mpegts", "webvtt", "image2", "null", "avif"]

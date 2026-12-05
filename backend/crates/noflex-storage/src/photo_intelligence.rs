@@ -192,6 +192,7 @@ pub struct PhotoCluster {
 
 /// A face or a pet in one photo.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, SimpleObject)]
+#[graphql(complex)]
 pub struct PhotoDetection {
     pub id: PhotoDetectionId,
     pub work_id: WorkId,
@@ -201,6 +202,22 @@ pub struct PhotoDetection {
     pub quality: f32,
     pub label: Option<String>,
     pub cluster_id: Option<PhotoClusterId>,
+}
+
+#[async_graphql::ComplexObject]
+impl PhotoDetection {
+    /// The photo it's in, for drawing it cut from the photo's thumbnail. A
+    /// detection only ever reaches its photo's owner.
+    async fn asset(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<PhotoAsset>> {
+        let storage = ctx.data::<std::sync::Arc<dyn crate::Storage>>()?;
+        storage.get_photo_asset(self.work_id).await.map_err(|e| {
+            tracing::error!(error = %e, "reading a detection's photo failed");
+            async_graphql::Error::new("internal server error")
+        })
+    }
 }
 
 /// What a clustering pass decided for one kind in one library.
@@ -214,6 +231,7 @@ pub struct ClusterPlan {
 
 /// A place photos were taken, with how many.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, SimpleObject)]
+#[graphql(complex)]
 pub struct PhotoPlace {
     pub tag_id: TagId,
     pub name: String,
@@ -224,6 +242,22 @@ pub struct PhotoPlace {
     pub asset_count: u32,
     /// Its most recent photo.
     pub cover_id: WorkId,
+}
+
+#[async_graphql::ComplexObject]
+impl PhotoPlace {
+    /// Its most recent photo, as a cover. A place only ever reaches the
+    /// owner of the photos taken there.
+    async fn cover(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<PhotoAsset>> {
+        let storage = ctx.data::<std::sync::Arc<dyn crate::Storage>>()?;
+        storage.get_photo_asset(self.cover_id).await.map_err(|e| {
+            tracing::error!(error = %e, "reading a place's cover failed");
+            async_graphql::Error::new("internal server error")
+        })
+    }
 }
 
 /// A photo's position, for a map.

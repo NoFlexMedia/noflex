@@ -9,4 +9,5 @@ fragment PhotoAlbumCard on PhotoAlbum {
   access
   owner { id name }
   cover { workId thumbUrl thumbhash }
+  unread { count lastSeenAt since }
 }

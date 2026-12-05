@@ -1,7 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-query PhotoAlbumActivity($id: ID!) {
-  photoAlbum(id: $id) {
-    id
-    activity(first: 40) { id kind at itemCount actor { id name } items { workId thumbUrl thumbhash } }
-  }
-}

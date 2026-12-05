@@ -37,6 +37,8 @@ class AlbumSummary {
     this.ownerName,
     this.coverThumbUrl,
     this.coverThumbhash,
+    this.unread = 0,
+    this.neverSeen = false,
   });
 
   factory AlbumSummary.fromCard(GPhotoAlbumCard card) => AlbumSummary(
@@ -49,6 +51,8 @@ class AlbumSummary {
     ownerName: card.owner?.name,
     coverThumbUrl: card.cover?.thumbUrl,
     coverThumbhash: card.cover?.thumbhash,
+    unread: card.unread?.count ?? 0,
+    neverSeen: card.unread != null && card.unread!.lastSeenAt == null,
   );
 
   final String id;
@@ -60,6 +64,12 @@ class AlbumSummary {
   final String? ownerName;
   final String? coverThumbUrl;
   final String? coverThumbhash;
+
+  /// What's new in it since the viewer last looked.
+  final int unread;
+
+  /// Whether the viewer has never opened it.
+  final bool neverSeen;
 
   bool get owned => access == GAlbumAccess.OWNER;
   bool get canAdd => access != GAlbumAccess.VIEWER;

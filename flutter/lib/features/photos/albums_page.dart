@@ -35,6 +35,9 @@ import 'photo_actions.dart' as act;
 import 'photo_tile.dart';
 import 'scope_view.dart';
 import 'scoped_timeline.dart';
+import 'social/album_panel.dart';
+import 'social/album_social.dart';
+import 'social/photo_thread.dart';
 import 'thumbhash.dart';
 
 /// A square picture: its ThumbHash, the thumbnail over it.
@@ -123,6 +126,31 @@ class AlbumCard extends StatelessWidget {
                   fit: StackFit.expand,
                   children: [
                     AlbumCover(album: album),
+                    if (_fresh(album) case final fresh?)
+                      Positioned(
+                        left: 8,
+                        top: 8,
+                        child: Tooltip(
+                          message: 'New since you last looked',
+                          child: Container(
+                            height: 22,
+                            padding: const EdgeInsets.symmetric(horizontal: 9),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: NfColors.accent,
+                              borderRadius: BorderRadius.circular(NfRadii.pill),
+                            ),
+                            child: Text(
+                              fresh,
+                              style: nfText(
+                                11.5,
+                                weight: 700,
+                                color: NfColors.accentInk,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     if (shared)
                       Positioned(
                         right: 8,
@@ -164,6 +192,15 @@ class AlbumCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// New since the viewer last looked: a count, or "New" for one shared with
+/// them they've never opened.
+String? _fresh(act.AlbumSummary album) {
+  if (album.unread > 0) {
+    return '${album.unread > 99 ? '99+' : album.unread} new';
+  }
+  return !album.owned && album.neverSeen ? 'New' : null;
 }
 
 /// A grid of album cards, more columns as there's more room.
@@ -419,23 +456,92 @@ class AlbumPage extends StatefulWidget {
 
 class _AlbumPageState extends State<AlbumPage> {
   late final _timeline = ScopedTimeline(PhotoScope.album(widget.id));
+  late final _social = AlbumSocial(widget.id);
   final _album = signal<AlbumPageData?>(null);
   final _loaded = signal(false);
   final _error = signal<String?>(null);
   ScopeController? _controller;
+
+  /// The activity panel, beside the album with room.
+  final _panel = signal(false);
+
+  /// What was new when the album was opened, then what came while the
+  /// panel was shut.
+  DateTime? _since;
+  final _unreadAtOpen = signal(0);
+  final _countedFrom = signal(DateTime.now());
+  late final _unseen = computed(() {
+    if (_panel.value) return 0;
+    final feed = _social.feed.data.value ?? const [];
+    final me = getIt<SessionService>().viewer.value?.id;
+    return _unreadAtOpen.value + newSince(feed, _countedFrom.value, me);
+  });
+  late final void Function() _stopSeeing;
+  Timer? _seen;
 
   @override
   void initState() {
     super.initState();
     unawaited(_load());
     unawaited(_timeline.refresh().catchError((Object _) {}));
+    // Looking at the album is seeing what's new in it, for the Albums list.
+    _stopSeeing = effect(() {
+      if (_social.feed.data.value == null) return;
+      _seen?.cancel();
+      _seen = Timer(const Duration(milliseconds: 1200), () {
+        if (WidgetsBinding.instance.lifecycleState ==
+            AppLifecycleState.resumed) {
+          unawaited(_social.markSeen());
+        }
+      });
+    });
   }
 
   @override
   void dispose() {
+    _stopSeeing();
+    _seen?.cancel();
     _controller?.dispose();
+    _social.dispose();
     _timeline.dispose();
     super.dispose();
+  }
+
+  static bool _wide(BuildContext context) =>
+      MediaQuery.sizeOf(context).width >= 1100;
+
+  void _togglePanel() {
+    batch(() {
+      _unreadAtOpen.value = 0;
+      _countedFrom.value = DateTime.now();
+    });
+    if (_wide(context)) {
+      _panel.value = !_panel.value;
+      return;
+    }
+    unawaited(
+      getIt<NavService>().openSheet<void>(
+        (context) => SizedBox(
+          height: MediaQuery.sizeOf(context).height * 0.8,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              18,
+              18,
+              18,
+              18 + MediaQuery.viewInsetsOf(context).bottom,
+            ),
+            child: AlbumPanel(
+              social: _social,
+              since: _since,
+              onOpen: (workId) {
+                Navigator.of(context).pop();
+                _controller?.openById(workId);
+              },
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _load() async {
@@ -447,10 +553,21 @@ class _AlbumPageState extends State<AlbumPage> {
             ..vars.id = widget.id,
         ),
       );
+      final album = data.photoAlbum;
+      final first = _album.peek() == null && album != null;
       batch(() {
-        _album.value = data.photoAlbum;
+        _album.value = album;
         _loaded.value = true;
         _error.value = null;
+        if (first) {
+          _since = album.unread?.since;
+          _unreadAtOpen.value = album.unread?.count ?? 0;
+          _countedFrom.value = DateTime.now();
+          if (mounted && _wide(context)) {
+            _panel.value =
+                album.memberCount > 0 || album.access != GAlbumAccess.OWNER;
+          }
+        }
       });
     } on Exception catch (cause) {
       _error.value = cause.toString();
@@ -472,6 +589,7 @@ class _AlbumPageState extends State<AlbumPage> {
       source: _timeline,
       kind: ScopeKind.album,
       album: summary,
+      social: _social,
       onChanged: () => unawaited(_load()),
     );
   }
@@ -499,16 +617,17 @@ class _AlbumPageState extends State<AlbumPage> {
     final choice = await pickOption<String>(
       title: album.title,
       options: [
-        const NfOption(
-          'activity',
-          'Activity',
-          leading: Icon(PhosphorIconsRegular.clockCounterClockwise, size: 20),
-        ),
         if (owner) ...const [
           NfOption(
             'edit',
             'Rename or describe…',
             leading: Icon(PhosphorIconsRegular.pencilSimple, size: 20),
+          ),
+          NfOption(
+            'fidelity',
+            'Keep photos as…',
+            detail: 'Original, or with the storage saver',
+            leading: Icon(PhosphorIconsRegular.hardDrives, size: 20),
           ),
           NfOption(
             'delete',
@@ -532,8 +651,8 @@ class _AlbumPageState extends State<AlbumPage> {
       ],
     );
     switch (choice) {
-      case 'activity':
-        await openActivitySheet(album.id);
+      case 'fidelity':
+        if (await openAlbumFidelity(album) ?? false) unawaited(_load());
       case 'edit':
         if (await openAlbumEdit(album) ?? false) unawaited(_load());
       case 'delete':
@@ -629,6 +748,12 @@ class _AlbumPageState extends State<AlbumPage> {
                         ),
                       ),
                     ),
+                  LikeButton(thread: _social.album),
+                  _ActivityButton(
+                    unseen: _unseen.value,
+                    on: _panel.value,
+                    onPressed: _togglePanel,
+                  ),
                   NfIconButton(
                     icon: PhosphorIconsRegular.dotsThreeVertical,
                     label: 'More',
@@ -637,7 +762,29 @@ class _AlbumPageState extends State<AlbumPage> {
                   const SizedBox(width: 4),
                 ],
         ),
-        body: _body(context, album),
+        body: album != null && _panel.value && _wide(context)
+            ? Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: _body(context, album)),
+                  Container(
+                    width: 380,
+                    margin: const EdgeInsets.fromLTRB(0, 8, 16, 16),
+                    padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
+                    decoration: BoxDecoration(
+                      color: NfColors.surface,
+                      borderRadius: BorderRadius.circular(NfRadii.l),
+                      border: Border.all(color: NfColors.line),
+                    ),
+                    child: AlbumPanel(
+                      social: _social,
+                      since: _since,
+                      onOpen: (workId) => _controller?.openById(workId),
+                    ),
+                  ),
+                ],
+              )
+            : _body(context, album),
       );
     },
   );
@@ -715,4 +862,53 @@ class _AlbumPageState extends State<AlbumPage> {
       ownerName: (id) => _ownerName(album, id),
     );
   }
+}
+
+/// The activity panel's button, with how much is new.
+class _ActivityButton extends StatelessWidget {
+  const _ActivityButton({
+    required this.unseen,
+    required this.on,
+    required this.onPressed,
+  });
+
+  final int unseen;
+  final bool on;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    clipBehavior: Clip.none,
+    children: [
+      NfIconButton(
+        icon: PhosphorIconsRegular.chatsCircle,
+        label: unseen > 0
+            ? 'Activity and comments, $unseen new'
+            : 'Activity and comments',
+        background: on ? NfColors.surface3 : Colors.transparent,
+        onPressed: onPressed,
+      ),
+      if (unseen > 0)
+        Positioned(
+          top: 2,
+          right: 2,
+          child: IgnorePointer(
+            child: Container(
+              constraints: const BoxConstraints(minWidth: 18),
+              height: 18,
+              padding: const EdgeInsets.symmetric(horizontal: 5),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: NfColors.accent,
+                borderRadius: BorderRadius.circular(NfRadii.pill),
+              ),
+              child: Text(
+                unseen > 99 ? '99+' : '$unseen',
+                style: nfText(10.5, weight: 700, color: NfColors.accentInk),
+              ),
+            ),
+          ),
+        ),
+    ],
+  );
 }

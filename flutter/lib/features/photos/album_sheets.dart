@@ -8,15 +8,13 @@ import 'dart:async';
 
 import 'package:ferry/ferry.dart';
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/add_photo_album_member.req.gql.dart';
-import '../../graphql/queries/__generated__/photo_album_activity.data.gql.dart';
-import '../../graphql/queries/__generated__/photo_album_activity.req.gql.dart';
+import '../../graphql/queries/__generated__/set_photo_album_fidelity.req.gql.dart';
 import '../../graphql/queries/__generated__/photo_album_page.data.gql.dart';
 import '../../graphql/queries/__generated__/photo_albums.req.gql.dart';
 import '../../graphql/queries/__generated__/remove_photo_album_member.req.gql.dart';
@@ -504,126 +502,107 @@ class _MemberRow extends StatelessWidget {
   );
 }
 
-/// Who added what to [albumId], and who came and went.
-Future<void> openActivitySheet(String albumId) => getIt<NavService>()
-    .openSheet<void>((context) => _ActivitySheet(albumId: albumId));
+/// How the owner's photos in [album] are kept; whether it was saved.
+Future<bool?> openAlbumFidelity(AlbumPageData album) => getIt<NavService>()
+    .openSheet<bool>((context) => _AlbumFidelity(album: album));
 
-class _ActivitySheet extends StatefulWidget {
-  const _ActivitySheet({required this.albumId});
-  final String albumId;
+class _AlbumFidelity extends StatefulWidget {
+  const _AlbumFidelity({required this.album});
+  final AlbumPageData album;
 
   @override
-  State<_ActivitySheet> createState() => _ActivitySheetState();
+  State<_AlbumFidelity> createState() => _AlbumFidelityState();
 }
 
-class _ActivitySheetState extends State<_ActivitySheet> {
-  final _entries = signal<List<GPhotoAlbumActivityData_photoAlbum_activity>?>(
-    null,
-  );
-  final _error = signal<String?>(null);
+class _AlbumFidelityState extends State<_AlbumFidelity> {
+  /// Null follows the photos' other rules.
+  late final _choice = signal<GPhotoFidelity?>(widget.album.fidelity);
+  final _busy = signal(false);
 
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_load());
-  }
-
-  Future<void> _load() async {
-    try {
-      final data = await getIt<GraphqlService>().run(
-        GPhotoAlbumActivityReq(
-          (b) => b
-            ..fetchPolicy = FetchPolicy.NetworkOnly
-            ..vars.id = widget.albumId,
+  Future<void> _save() async {
+    _busy.value = true;
+    final saved = await getIt<ToastService>().attempt(
+      () => getIt<GraphqlService>().run(
+        GSetPhotoAlbumFidelityReq(
+          (b) => b.vars
+            ..id = widget.album.id
+            ..fidelity = _choice.value,
         ),
-      );
-      _entries.value = data.photoAlbum?.activity.toList() ?? const [];
-    } on Exception catch (cause) {
-      _error.value = cause.toString();
-    }
-  }
-
-  static String _said(GPhotoAlbumActivityData_photoAlbum_activity entry) {
-    final who = entry.actor?.name ?? 'Someone';
-    return switch (entry.kind) {
-      GAlbumActivityKind.ADDED =>
-        '$who added ${entry.itemCount} '
-            '${entry.itemCount == 1 ? 'photo' : 'photos'}',
-      GAlbumActivityKind.JOINED => '$who joined',
-      _ => '$who left',
-    };
+      ),
+      success: 'Album saved',
+    );
+    if (!mounted) return;
+    _busy.value = false;
+    if (saved != null) Navigator.of(context).pop(true);
   }
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(22, 20, 22, 16),
+    padding: const EdgeInsets.fromLTRB(22, 20, 22, 22),
     child: SignalBuilder(
       builder: (context) {
-        final entries = _entries.value;
+        final choice = _choice.value;
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Activity', style: NfType.sectionTitle),
+            Text('Keep photos as', style: NfType.sectionTitle),
             const SizedBox(height: 4),
-            Text('Who added what, and who came and went.', style: NfType.small),
+            Text(
+              'For your photos in this album. Others’ photos follow their own '
+              'settings.',
+              style: NfType.small,
+            ),
             const SizedBox(height: 16),
-            if (_error.value case final error?)
-              Text(error, style: nfText(13, color: NfColors.danger))
-            else if (entries == null)
-              const NfSkeletonRows(count: 4, height: 52)
-            else if (entries.isEmpty)
-              Text('Nothing yet.', style: NfType.caption)
-            else
-              Flexible(
-                child: ListView.separated(
-                  shrinkWrap: true,
-                  itemCount: entries.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 16),
-                  itemBuilder: (context, index) {
-                    final entry = entries[index];
-                    return Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _avatar(entry.actor?.name),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(_said(entry), style: NfType.label),
-                              Text(
-                                DateFormat.yMMMd().add_jm().format(
-                                  entry.at.toLocal(),
-                                ),
-                                style: NfType.caption,
-                              ),
-                              if (entry.items.isNotEmpty) ...[
-                                const SizedBox(height: 8),
-                                Wrap(
-                                  spacing: 4,
-                                  runSpacing: 4,
-                                  children: [
-                                    for (final item in entry.items)
-                                      SizedBox.square(
-                                        dimension: 52,
-                                        child: ThumbSquare(
-                                          thumbUrl: item.thumbUrl,
-                                          thumbhash: item.thumbhash,
-                                          radius: NfRadii.xs,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ],
-                    );
-                  },
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final (value, label) in const [
+                  (null, 'As usual'),
+                  (GPhotoFidelity.OPTIMIZED, 'Storage saver'),
+                  (GPhotoFidelity.ORIGINAL, 'Original'),
+                ])
+                  NfChoiceChip(
+                    label: label,
+                    selected: choice == value,
+                    onTap: () => _choice.value = value,
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(switch (choice) {
+              GPhotoFidelity.ORIGINAL =>
+                'Your photos here keep their originals, whatever your library '
+                    'does, unless one says otherwise itself. Without your '
+                    'administrator’s leave to keep originals, they’re '
+                    'optimized anyway.',
+              GPhotoFidelity.OPTIMIZED =>
+                'Your photos here are kept as smaller AVIF and AV1 copies, '
+                    'their originals going after the grace period, unless one '
+                    'says otherwise itself.',
+              _ =>
+                'Your photos here follow the device they came from and your '
+                    'library’s setting.',
+            }, style: NfType.caption),
+            const SizedBox(height: 18),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                NfButton(
+                  label: 'Cancel',
+                  style: NfButtonStyle.ghost,
+                  onPressed: () => Navigator.of(context).pop(),
                 ),
-              ),
+                const SizedBox(width: 10),
+                NfButton(
+                  label: 'Save',
+                  style: NfButtonStyle.primary,
+                  busy: _busy.value,
+                  onPressed: () => unawaited(_save()),
+                ),
+              ],
+            ),
           ],
         );
       },

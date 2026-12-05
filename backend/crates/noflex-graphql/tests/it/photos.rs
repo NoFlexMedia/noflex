@@ -513,3 +513,39 @@ async fn the_timeline_lays_out_months_then_fills_them() {
         .is_err()
     );
 }
+
+#[tokio::test]
+async fn administrators_see_what_each_library_takes_up_and_nothing_more() {
+    const USAGE: &str = "{ photoUsageByUser { user { username } hasLibrary usage { storedBytes reservedBytes } quotaBytes canCreateLibrary } }";
+    let (schema, admin, member) = schema().await;
+    let refused = run(&schema, &member, USAGE)
+        .await
+        .expect_err("members can't");
+    assert!(refused.contains("admin"), "{refused}");
+
+    run(
+        &schema,
+        &admin,
+        format!(
+            r#"mutation {{ setPhotoPolicy(userId: "{}", input: {{ canCreateLibrary: true, quotaBytes: 5000, allowOriginal: false, allowPregeneratedPreviews: true }}) {{ userId }} }}"#,
+            member.id.into_uuid()
+        ),
+    )
+    .await
+    .expect("policy");
+    run(&schema, &member, CREATE).await.expect("library");
+    run(&schema, &member, begin(&"d".repeat(64), 700, "IMG_1.jpg"))
+        .await
+        .expect("begin");
+
+    let rows = run(&schema, &admin, USAGE).await.expect("usage");
+    let rows = rows["photoUsageByUser"].as_array().expect("rows");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["user"]["username"], "member");
+    assert_eq!(rows[0]["hasLibrary"], true);
+    assert_eq!(rows[0]["usage"]["reservedBytes"], 700);
+    assert_eq!(rows[0]["quotaBytes"], 5000);
+    assert_eq!(rows[1]["user"]["username"], "admin");
+    assert_eq!(rows[1]["hasLibrary"], false);
+    assert_eq!(rows[1]["canCreateLibrary"], true);
+}

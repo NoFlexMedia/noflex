@@ -34,6 +34,7 @@ use crate::error::gql_err;
 
 mod metadata;
 mod multi_server;
+mod photo_admin;
 mod photos;
 pub use metadata::MetadataSearch;
 mod access;
@@ -137,6 +138,7 @@ pub struct Query(
     storage_locations::StorageLocationsQuery,
     local_urls::LocalUrlsQuery,
     photos::PhotosQuery,
+    photo_admin::PhotoAdminQuery,
 );
 
 #[derive(MergedObject, Default)]
@@ -293,10 +295,7 @@ impl CoreQuery {
             .data::<Arc<dyn Storage>>()
             .map_err(|_| async_graphql::Error::new("storage not configured"))?;
         let user = access::request_user(ctx)?;
-        let mut libs = storage
-            .list_libraries()
-            .await
-            .map_err(gql_err)?;
+        let mut libs = storage.list_libraries().await.map_err(gql_err)?;
         let visible = storage
             .visible_library_ids(user.user_id)
             .await

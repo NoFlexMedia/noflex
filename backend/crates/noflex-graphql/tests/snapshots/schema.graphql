@@ -4941,6 +4941,11 @@ type Query {
 	own; anyone else's is for administrators.
 	"""
 	photoPolicy(userId: ID): PhotoPolicy!
+	"""
+	Every user's Photos usage and policy, largest first. Administrator
+	only.
+	"""
+	photoUsageByUser: [UserPhotoUsage!]!
 }
 
 """
@@ -6459,6 +6464,30 @@ type UserData {
 	When it was last played to the end, here or as an import says.
 	"""
 	playedAt: DateTime
+}
+
+"""
+One user's standing with Photos.
+"""
+type UserPhotoUsage {
+	user: User!
+	"""
+	Whether they've created a Photos library.
+	"""
+	hasLibrary: Boolean!
+	"""
+	What their library takes up; zero without one.
+	"""
+	usage: PhotoUsage!
+	"""
+	The most it may take up; null is no limit.
+	"""
+	quotaBytes: Int
+	"""
+	Whether they may create a library, or already could.
+	"""
+	canCreateLibrary: Boolean!
+	allowOriginal: Boolean!
 }
 
 """

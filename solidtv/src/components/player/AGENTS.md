@@ -9,6 +9,7 @@
 - Skip intro and the up-next card float outside the overlay, and OK on the player takes them.
 - **The blurred background is art drawn only in the bars** the picture leaves (`bars()`, from the engine's `stats()` size), and over the whole screen until the first frame: anything on the canvas covers the video. The blur is a 32×18 image stretched, as Lightning has no blur.
 - Subtitles draw on the canvas (`lib/player/vtt.ts`) on every host: tvOS has no `<track>`, and AVPlayer takes no sidecar without a manifest rewrite. The server burns in image formats.
+- Where they sit is `subtitleBottom` (`$player`) for this TV's `captionPlace`, measured from the picture's size (`frame()`), above the controls while they show and inside the action-safe area otherwise.
 
 ## Quality and sessions
 

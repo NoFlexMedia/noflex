@@ -4,6 +4,7 @@
 // and how its remote behaves. What follows the viewer between devices is their
 // `playbackPreferences` on the server (`savePlaybackPrefs`).
 
+import type { SubtitlePlace } from "$player";
 import { host } from "$lib/host.js";
 import { reactive } from "$lib/state.js";
 
@@ -12,6 +13,7 @@ const KEY = "noflex.settings";
 const DEFAULTS = {
   captionSize: "medium" as "small" | "medium" | "large",
   captionBackground: "dim" as "none" | "dim" | "solid",
+  captionPlace: "below" as SubtitlePlace,
   /** Seconds the skip buttons and a press of Left or Right move. */
   skipStep: 10,
   /** Whether recaps and intros skip themselves. Credits always ask. */

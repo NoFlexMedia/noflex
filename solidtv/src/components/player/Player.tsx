@@ -14,7 +14,7 @@ import { host } from "$lib/host.js";
 import { pickImage, sized } from "$lib/images.js";
 import { closePlayer, isAudioOnly, measured, nextSibling, type Playback, playWork, rememberQuality, restartSession, type SessionChange, stopSession } from "$lib/playback.js";
 import { clearTransport, reportNow, setTransport, type Transport } from "$lib/remote.js";
-import { chapterStops, PLAN_LABELS, TRANSCODE_REACH, type Stop } from "$player";
+import { chapterStops, PLAN_LABELS, subtitleBottom, subtitlePlace, TRANSCODE_REACH, type Stop } from "$player";
 import { thumbAt } from "$lib/player/trickplay.js";
 import type { AudioTrack, PlayerStats, VideoPlayer } from "$lib/player/types.js";
 import { cueAt, parseVtt, type Cue } from "$lib/player/vtt.js";
@@ -149,6 +149,18 @@ export default function Player(props: { playback: Playback }) {
     const lines = caption().split("\n");
     const longest = lines.reduce((most, line) => Math.max(most, line.length), 0);
     return { width: Math.min(SCREEN.width - GUTTER * 2, longest * captionSize() * 0.52 + 48), height: lines.length * captionLine() + CAPTION_PAD * 2 };
+  };
+  // Clear of the controls while they show; otherwise inside the action-safe area.
+  const captionY = () => {
+    const picture = frame();
+    const height = captionBox().height;
+    const bottom = subtitleBottom(subtitlePlace(settings.captionPlace), {
+      screen: SCREEN.height,
+      picture: picture ? Math.min(SCREEN.height, (SCREEN.width * picture.height) / picture.width) : SCREEN.height,
+      text: height,
+      floor: chrome() ? 300 : 54,
+    });
+    return SCREEN.height - bottom - height;
   };
 
   function showChrome(): void {
@@ -626,7 +638,7 @@ export default function Player(props: { playback: Playback }) {
       </Show>
 
       <Show when={caption() && !chaptersOpen()}>
-        <view x={(SCREEN.width - captionBox().width) / 2} y={(chrome() ? 780 : 1000) - captionBox().height} width={captionBox().width} height={captionBox().height} borderRadius={radius.s} color={CAPTION_BACKGROUNDS[settings.captionBackground]} transition={{ y: motion.out }} skipFocus>
+        <view x={(SCREEN.width - captionBox().width) / 2} y={captionY()} width={captionBox().width} height={captionBox().height} borderRadius={radius.s} color={CAPTION_BACKGROUNDS[settings.captionBackground]} transition={{ y: motion.out }} skipFocus>
           <text y={CAPTION_PAD} width={captionBox().width} contain="width" textAlign="center" lineHeight={captionLine()} fontSize={captionSize()} fontWeight={weight.semibold}>{caption()}</text>
         </view>
       </Show>

@@ -20,7 +20,7 @@ import { app, changeServer, logout, savePlaybackPrefs, setShowLibraries, switchP
 import { changeSetting, settings, type DeviceSettings } from "$lib/settings.js";
 import { serverOrigin } from "$lib/tokens.js";
 import type { Choice } from "$tracks";
-import type { PlaybackPreferences } from "$player";
+import { SUBTITLE_PLACES, subtitlePlace, type PlaybackPreferences } from "$player";
 import type { StreamingQuality } from "$quality";
 import type { Device, PreparedVersion, SmartMark, SmartMarkState } from "$lib/types.js";
 import { attempt } from "$lib/ui.js";
@@ -80,6 +80,7 @@ const COUNTDOWNS: Choice[] = [5, 10, 20, 30].map((seconds) => ({ value: String(s
 const CAPTION_SIZES: Choice[] = [{ value: "small", label: "Small" }, { value: "medium", label: "Medium" }, { value: "large", label: "Large" }];
 const CAPTION_BACKS: Choice[] = [{ value: "none", label: "None" }, { value: "dim", label: "Dimmed" }, { value: "solid", label: "Solid" }];
 
+const CAPTION_PLACES: Choice[] = Object.entries(SUBTITLE_PLACES).map(([value, label]) => ({ value, label }));
 const labelOf = (choices: Choice[], value: string) => choices.find((choice) => choice.value === value)?.label ?? value;
 // A language picked here goes first; any others set from a browser stay behind it.
 const putFirst = (list: readonly string[], first: string) => (first ? [first, ...list.filter((item) => item !== first)] : []);
@@ -204,6 +205,7 @@ export default function Account() {
         <SettingRow width={PANEL_WIDTH} label="Wait before the next episode" value={labelOf(COUNTDOWNS, String(settings.upNextSeconds))} onEnter={() => choose("Wait before the next episode", COUNTDOWNS, String(settings.upNextSeconds), (value) => device("upNextSeconds", Number(value)))} />
         <SettingRow width={PANEL_WIDTH} label="Subtitle size" value={labelOf(CAPTION_SIZES, settings.captionSize)} onEnter={() => choose("Subtitle size", CAPTION_SIZES, settings.captionSize, (value) => device("captionSize", value as DeviceSettings["captionSize"]))} />
         <SettingRow width={PANEL_WIDTH} label="Subtitle background" value={labelOf(CAPTION_BACKS, settings.captionBackground)} onEnter={() => choose("Subtitle background", CAPTION_BACKS, settings.captionBackground, (value) => device("captionBackground", value as DeviceSettings["captionBackground"]))} />
+        <SettingRow width={PANEL_WIDTH} label="Subtitle position" value={labelOf(CAPTION_PLACES, settings.captionPlace)} onEnter={() => choose("Subtitle position", CAPTION_PLACES, settings.captionPlace, (value) => device("captionPlace", subtitlePlace(value)))} />
       </>
     ),
     tv: () => (

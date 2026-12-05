@@ -39,3 +39,37 @@ export function chapterStops(chapters: Stop[] | null | undefined, hasTrickplay: 
   for (let at = 0; at < runtimeMs - spacing / 2; at += spacing) stops.push({ positionMs: Math.round(at), title: null });
   return stops.length > 1 ? stops : [];
 }
+
+/** Where a player draws text subtitles. Each device keeps its own. */
+export type SubtitlePlace = "below" | "picture" | "screen";
+
+export const SUBTITLE_PLACES: Record<SubtitlePlace, string> = { below: "Below the picture", picture: "On the picture", screen: "Bottom of the screen" };
+
+export function subtitlePlace(value: unknown): SubtitlePlace {
+  return value === "picture" || value === "screen" ? value : "below";
+}
+
+/** Heights a player measures for `subtitleBottom`, all in its own units. */
+export interface SubtitleRoom {
+  /** The player's height. */
+  screen: number;
+  /** The picture's height, centered in it. */
+  picture: number;
+  /** The subtitle block's height. */
+  text: number;
+  /** The least the block may sit above the screen's bottom edge. */
+  floor: number;
+}
+
+/**
+ * How far above the screen's bottom edge a subtitle's bottom sits. Below the
+ * picture hangs it from the picture's lower edge, in the bar a wide film leaves,
+ * and where the bar is too short it sits as low as `floor` allows, covering as
+ * little picture as it can.
+ */
+export function subtitleBottom(place: SubtitlePlace, { screen, picture, text, floor }: SubtitleRoom): number {
+  const bar = Math.max(0, (screen - picture) / 2);
+  if (place === "screen") return floor;
+  if (place === "picture") return Math.max(floor, bar + picture * 0.05);
+  return Math.max(floor, bar - picture * 0.02 - text);
+}

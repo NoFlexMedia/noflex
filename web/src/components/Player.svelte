@@ -31,7 +31,7 @@
   import { siAirplayvideo } from "simple-icons";
   import { CachePolicy, ControlWatchRoomStore, MarkPlayedStore, MediaFilesStore, ReportProgressStore, StopPlaybackStore, WatchRoomEventsStore, WatchRoomStore } from "$houdini";
   import { reportOnExit } from "$lib/api.js";
-  import { chapterStops, PLAN_LABELS, TRANSCODE_REACH } from "$player";
+  import { chapterStops, PLAN_LABELS, SUBTITLE_PLACES, subtitleBottom, subtitlePlace, TRANSCODE_REACH } from "$player";
   import { codecName, languageName, levelName, profileName, timecode } from "$format";
   import { audioChoices, subtitleLabel } from "$tracks";
   import { mediaUrl } from "$lib/tokens.js";
@@ -80,8 +80,19 @@
   let next = $state(null);
   let countdown = $state(null);
   let subtitleIndex = $state(null);
-  /** Index burned into the picture; text tracks otherwise render natively. */
+  /** Index burned into the picture; text tracks otherwise draw in `.cues`. */
   let burned = $state(null);
+  /** The showing track's active cues. The browser's own box sits at the bottom of the whole element, bars and all. */
+  let cues = $state([]);
+  let subtitleAt = $state(readSubtitleAt());
+  /** The system's window draws the track itself. */
+  let pip = $state(false);
+  let frame = $state(null);
+  let boxWidth = $state(0);
+  let boxHeight = $state(0);
+  let cueHeight = $state(0);
+  let footer = $state();
+  let footerHeight = $state(0);
   let subtitleTracks = $state([]);
   let searchingSubtitles = $state(false);
   let infoOpen = $state(false);
@@ -156,6 +167,10 @@
     try { return localStorage.getItem("noflex.playerBackdrop") !== "0"; } catch { return true; }
   }
   $effect(() => { try { localStorage.setItem("noflex.playerBackdrop", backdrop ? "1" : "0"); } catch { /* storage unavailable */ } });
+  function readSubtitleAt() {
+    try { return subtitlePlace(localStorage.getItem("noflex.subtitlePlace")); } catch { return subtitlePlace(null); }
+  }
+  $effect(() => { try { localStorage.setItem("noflex.subtitlePlace", subtitleAt); } catch { /* storage unavailable */ } });
   $effect(() => { if (edition?.id) untrack(() => autoSkipped.clear()); });
   $effect(() => { if (video) { video.volume = volume; video.muted = muted; } });
 
@@ -605,20 +620,43 @@
 
   $effect(() => {
     const showing = burned == null ? subtitleIndex : null;
+    const native = pip;
     if (!video || !delivered) return;
+    let chosen = null;
+    const active = () => { cues = chosen && !native ? [...(chosen.activeCues ?? [])] : []; };
     const apply = () => {
       for (const element of video.querySelectorAll("track")) {
-        const mode = Number(element.dataset.index) === showing ? "showing" : "disabled";
+        const on = Number(element.dataset.index) === showing;
+        // Hidden still loads the track and reports its cues.
+        const mode = on ? (native ? "showing" : "hidden") : "disabled";
         if (element.track.mode !== mode) element.track.mode = mode;
+        if (on && element.track !== chosen) {
+          chosen?.removeEventListener("cuechange", active);
+          chosen = element.track;
+          chosen.addEventListener("cuechange", active);
+        }
       }
+      active();
     };
     apply();
     // Attaching a stream runs the browser's own track selection, which can
     // turn on tracks nobody asked for.
     const tracks = video.textTracks;
     tracks.addEventListener("change", apply);
-    return () => tracks.removeEventListener("change", apply);
+    return () => {
+      tracks.removeEventListener("change", apply);
+      chosen?.removeEventListener("cuechange", active);
+      cues = [];
+    };
   });
+
+  // Sized to the screen rather than the picture, so a wide film's subtitles read as large as any other's.
+  let cueSize = $derived(Math.min(60, Math.max(14, Math.min(boxHeight, (boxWidth * 9) / 16) * 0.045)));
+  let pictureHeight = $derived(frame ? Math.min(boxHeight, (boxWidth * frame.height) / frame.width) : boxHeight);
+  let cueBottom = $derived(subtitleBottom(subtitleAt, { screen: boxHeight, picture: pictureHeight, text: cueHeight, floor: Math.max(8, boxHeight * 0.025) }));
+  // Showing, the controls push subtitles up clear of them, and let them back down as they fade.
+  let controlsTop = $derived(footer && footerHeight ? footerHeight - parseFloat(getComputedStyle(footer).paddingTop) + 8 : 0);
+  let cueLift = $derived(chromeVisible && !mini ? Math.max(0, controlsTop - cueBottom) : 0);
 
   // ---- quality -------------------------------------------------------------
   /** Reopen the session where it is, at another quality or on another audio stream. */
@@ -887,6 +925,8 @@
   class:mini
   class:docked
   bind:this={root}
+  bind:clientWidth={boxWidth}
+  bind:clientHeight={boxHeight}
   data-corner={mini && !docked ? place.corner : undefined}
   style:--mini-w="{place.width}px"
   style:translate={shift ? `${shift.x}px ${shift.y}px` : undefined}
@@ -909,6 +949,9 @@
     onclick={surfaceClick}
     ondblclick={() => { if (pointerKind !== "touch") toggleFullscreen(); }}
     onloadedmetadata={onLoaded}
+    onresize={() => (frame = video.videoWidth ? { width: video.videoWidth, height: video.videoHeight } : null)}
+    onenterpictureinpicture={() => (pip = true)}
+    onleavepictureinpicture={() => (pip = false)}
     ondurationchange={() => (duration = timeline() || duration)}
     ontimeupdate={onTime}
     onplaying={onPlaying}
@@ -920,6 +963,12 @@
     onended={onEnded}
     onerror={() => { if (video?.error) error = "Your browser couldn’t decode this stream."; }}
   >{#each delivered as track (track.url)}<track kind="subtitles" src={track.url} srclang={track.language ?? ""} label={trackLabel(track)} data-index={track.index} />{/each}</video>
+
+  {#if cues.length && !docked}
+    <div class="cues" bind:clientHeight={cueHeight} style:bottom="{cueBottom}px" style:translate="0 {-cueLift}px" style:font-size="{cueSize}px">
+      {#each cues as cue (cue)}<p><span {@attach (node) => node.replaceChildren(cue.getCueAsHTML())}></span></p>{/each}
+    </div>
+  {/if}
 
   {#if waiting && !error}<div class="center waiting"><span class="loader"></span></div>{/if}
   {#if flash}{#key flash.key}<div class="center flash" class:back={flash.side < 0} class:ahead={flash.side > 0} aria-hidden="true"><span><flash.icon size={34} weight={flash.icon === Play || flash.icon === Pause ? "fill" : undefined} />{#if flash.text}<small class="tabular">{flash.text}</small>{/if}</span></div>{/key}{/if}
@@ -1003,7 +1052,7 @@
     </div>
   {/if}
 
-  <footer class="bottom chrome">
+  <footer class="bottom chrome" bind:this={footer} bind:clientHeight={footerHeight}>
     {#if stripOpen && stops.length}
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <ol class="strip" bind:this={strip} aria-label={chapters.length ? "Chapters" : "Scenes"} onkeydown={stripKey}>
@@ -1076,6 +1125,11 @@
           <MenuItem icon={subtitleIndex == null ? Check : null} onSelect={() => chooseSubtitle(null)}>Off</MenuItem>
           {#each delivered as track (track.index)}<MenuItem icon={subtitleIndex === track.index && burned == null ? Check : null} onSelect={() => chooseSubtitle(track.index)}>{trackLabel(track)}</MenuItem>{/each}
           {#each burnable as track (track.index)}<MenuItem icon={burned === track.index ? Check : null} hint={delivered.some((item) => item.index === track.index) ? "styled" : "burn in"} onSelect={() => chooseSubtitle(track.index, true)}>{trackLabel(track)}</MenuItem>{/each}
+          {#if delivered.length}
+            <div class="nf-menu-sep"></div>
+            <div class="nf-menu-label">Position</div>
+            {#each Object.entries(SUBTITLE_PLACES) as [value, label] (value)}<MenuItem icon={subtitleAt === value ? Check : null} onSelect={() => (subtitleAt = value)}>{label}</MenuItem>{/each}
+          {/if}
           <div class="nf-menu-sep"></div>
           <MenuItem icon={MagnifyingGlass} onSelect={() => (searchingSubtitles = true)}>Search online…</MenuItem>
         </Menu>
@@ -1132,6 +1186,9 @@
   .poster-bg { position: absolute; inset: 0; opacity: 0.25; filter: blur(30px) saturate(1.2); transform: scale(1.1); }
   .poster-bg :global(.art) { position: absolute; inset: 0; aspect-ratio: auto; height: 100%; }
   video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: transparent; touch-action: none; }
+  .cues { position: absolute; z-index: 1; left: 5%; right: 5%; display: grid; justify-items: center; gap: 0.2em; text-align: center; line-height: 1.35; font-weight: 550; white-space: pre-line; pointer-events: none; transition: translate 400ms var(--ease-out); }
+  .cues p { margin: 0; }
+  .cues span { padding: 0.06em 0.3em; border-radius: 0.18em; background: rgb(0 0 0 / 0.72); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
   .chrome { position: absolute; left: 0; right: 0; z-index: 2; transition: opacity 400ms var(--ease-out), transform 400ms var(--ease-out); }
   .idle .chrome { opacity: 0; pointer-events: none; }
   /* Taps on the shade around the controls reach the picture beneath. */

@@ -8,6 +8,7 @@
 //! server's `photos.key` wraps. Bytes are sealed as they arrive and opened
 //! as they're read, so nothing a user uploads is ever on disk in the clear.
 
+mod analysis;
 mod derive;
 mod edit;
 mod encode;
@@ -17,6 +18,7 @@ mod keys;
 mod locked;
 mod loopback;
 mod optimize;
+mod people;
 mod routes;
 mod shared;
 mod trash;
@@ -25,11 +27,13 @@ mod unlocks;
 mod vault;
 mod zip;
 
+pub use analysis::{InferenceRunner, PhotoAnalysisWorker, face_model, pet_model};
 pub use derive::{Deriver, PREVIEW_EDGE, Pictures, THUMB_EDGE};
 pub use edit::{EditRenderer, apply as apply_edit};
 pub use ingest::{DEFAULT_GRACE_DAYS, Ingest, IngestError};
 pub use keys::{KEY_FILE, PhotoKeyError, PhotoKeys};
 pub use optimize::Optimizer;
+pub use people::People;
 pub use routes::{PhotoRouteState, routes, spawn_upload_sweeper};
 pub use shared::shared_routes;
 pub use trash::TrashSweeper;

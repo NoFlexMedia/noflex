@@ -12,6 +12,7 @@ export const TASK_LABEL: Record<string, string> = {
   TRICKPLAY: "Seek previews",
   SEGMENTS: "Intros and credits",
   PHOTO_IMPORTS: "Photo imports",
+  PHOTO_ANALYSIS: "Photos",
 };
 
 export const TASK_ABOUT: Record<string, string> = {
@@ -21,6 +22,7 @@ export const TASK_ABOUT: Record<string, string> = {
   TRICKPLAY: "Renders the previews shown while seeking.",
   SEGMENTS: "Finds intros, recaps and credits so they can be skipped.",
   PHOTO_IMPORTS: "Brings Google Takeouts and attached server folders into people’s Photos libraries.",
+  PHOTO_ANALYSIS: "Reads people’s photos for search, faces, pets, text and places.",
 };
 
 export const STEP_LABEL: Record<string, string> = {
@@ -37,6 +39,8 @@ export const STEP_LABEL: Record<string, string> = {
   READING_CREDITS: "Reading credits from the picture",
   LISTING_PHOTOS: "Reading what an import holds",
   IMPORTING_PHOTOS: "Importing photos",
+  ANALYSING_PHOTOS: "Reading new photos",
+  GROUPING_FACES: "Grouping faces and pets",
 };
 
 /** "Andor · S2 · E1, One Year Later" for an episode; a film or series is its title. */

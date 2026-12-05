@@ -764,6 +764,22 @@ async fn run(
         .with_pressure(pressure.clone())
         .with_task(task(noflex_plugin_host::BackgroundTaskKind::PhotoEdits))
         .spawn();
+    let photo_people = Arc::new(noflex_server::photos::People::new(
+        storage.clone(),
+        noflex_server::photos::face_model(),
+        noflex_server::photos::pet_model(),
+    ));
+    Arc::new(
+        noflex_server::photos::PhotoAnalysisWorker::new(
+            photo_ingest.clone(),
+            plugin_engine_cfg.inference.clone(),
+            cfg.plugin.assets_dir.clone(),
+            photo_people,
+        )
+        .with_pressure(pressure.clone())
+        .with_task(task(noflex_plugin_host::BackgroundTaskKind::PhotoAnalysis)),
+    )
+    .spawn();
     noflex_server::photos::spawn_upload_sweeper(
         photo_ingest.clone(),
         std::time::Duration::from_secs(u64::from(cfg.photos.abandon_upload_hours) * 60 * 60),

@@ -17,6 +17,7 @@ members = [
     "crates/noflex-segments",
     "crates/noflex-crypto",
     "crates/noflex-photos",
+    "crates/noflex-vision",
     "xtask",
 ]
 exclude = [
@@ -43,6 +44,7 @@ name = "noflex"
 noflex-core = { path = "crates/noflex-core" }
 noflex-crypto = { path = "crates/noflex-crypto" }
 noflex-photos = { path = "crates/noflex-photos" }
+noflex-vision = { path = "crates/noflex-vision" }
 noflex-storage = { path = "crates/noflex-storage" }
 noflex-storage-turso = { path = "crates/noflex-storage-turso" }
 noflex-graphql = { path = "crates/noflex-graphql" }
@@ -182,6 +184,10 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.thumbhash]
+opt-level = 3
+
+# What prepares pictures for Photos' models and reads their answers.
+[profile.dev.package.noflex-vision]
 opt-level = 3
 
 [profile.dev.package.aes]

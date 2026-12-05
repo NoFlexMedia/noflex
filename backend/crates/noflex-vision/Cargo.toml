@@ -1,0 +1,18 @@
+[package]
+name = "noflex-vision"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "What Photos' models see: preparing pictures for them, reading their answers, and grouping faces"
+
+[dependencies]
+noflex-core = { workspace = true }
+async-trait = { workspace = true }
+image = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+noflex-plugin-host = { workspace = true }
+tokio = { workspace = true }

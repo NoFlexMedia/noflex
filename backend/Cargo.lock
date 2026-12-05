@@ -3259,6 +3259,7 @@ dependencies = [
  "noflex-storage",
  "noflex-storage-turso",
  "noflex-transcoder",
+ "noflex-vision",
  "quick-xml",
  "reqwest",
  "serde",
@@ -3341,6 +3342,18 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "noflex-vision"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "image",
+ "noflex-core",
+ "noflex-plugin-host",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]

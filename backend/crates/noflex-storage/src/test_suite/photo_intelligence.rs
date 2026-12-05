@@ -13,7 +13,7 @@ use crate::{
         PHOTO_TAG_NAMESPACES, PhotoSearchQuery, PlaceTag, SlotOutcome,
     },
     photo_sharing::{PartnerShare, PhotoChange, PhotoScope},
-    photos::{Derivation, PhotoDerivative, PhotoDerivativeKind},
+    photos::{Derivation, NewPhotoAsset, PhotoDerivative, PhotoDerivativeKind},
     query::ListTagsQuery,
     store::Storage,
 };
@@ -58,6 +58,17 @@ async fn library_with_photos<S: Storage + ?Sized>(
     name: &str,
     seeds: &[u8],
 ) -> (LibraryId, Vec<WorkId>) {
+    library_with(store, name, seeds, |_, _| {}).await
+}
+
+/// [`library_with_photos`], with each photo shaped by `shape` before it
+/// lands.
+async fn library_with<S: Storage + ?Sized>(
+    store: &S,
+    name: &str,
+    seeds: &[u8],
+    shape: impl Fn(u8, &mut NewPhotoAsset),
+) -> (LibraryId, Vec<WorkId>) {
     let owner = make_user(name, false);
     store.upsert_user(&owner).await.expect("owner");
     let (library, photos) = make_photo_library(owner.id, name);
@@ -72,7 +83,8 @@ async fn library_with_photos<S: Storage + ?Sized>(
             .begin_photo_upload(&upload, None)
             .await
             .expect("begin");
-        let new = asset_from(owner.id, &upload, 100);
+        let mut new = asset_from(owner.id, &upload, 100);
+        shape(*seed, &mut new);
         store
             .commit_photo_upload(upload.id, &new)
             .await
@@ -572,6 +584,73 @@ pub(super) async fn analyse_alike<S: Storage + ?Sized>(
         .await
         .expect("plan");
     Analysed { person }
+}
+
+/// A burst's frames are analysed, but what's listed is its cover alone, as
+/// on the timeline: a person, a place or the duplicates show a burst once.
+pub(super) async fn burst_frames_stand_behind_their_cover<S: Storage + ?Sized>(store: &S) {
+    let (library, works) = library_with(store, "burst-lister", &[141, 142, 143], |seed, new| {
+        new.asset.burst_id = Some("BURST20260301101500000".into());
+        new.asset.burst_pick = seed == 142;
+        new.asset.taken_at += time::Duration::milliseconds(i64::from(seed) * 100);
+    })
+    .await;
+    let analysed = analyse_alike(store, library, &works).await;
+    let cover = works[1];
+    let person = store
+        .photo_cluster(library, analysed.person)
+        .await
+        .expect("person")
+        .expect("there");
+    assert_eq!(person.asset_count, 1);
+    assert_eq!(person.cover.map(|c| c.work_id), Some(cover));
+    let listed = |assets: Vec<crate::photos::PhotoAsset>| {
+        assets.iter().map(|a| a.work_id).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        listed(
+            store
+                .photo_cluster_assets(library, analysed.person, 10)
+                .await
+                .expect("assets")
+        ),
+        vec![cover]
+    );
+    for place in store.photo_places(library).await.expect("places") {
+        assert_eq!(place.asset_count, 1);
+        assert_eq!(
+            listed(
+                store
+                    .photo_place_assets(library, place.tag_id, 10)
+                    .await
+                    .expect("place")
+            ),
+            vec![cover]
+        );
+    }
+    let hashes = store.photo_hashes(library).await.expect("hashes");
+    assert_eq!(
+        hashes.iter().map(|(w, _)| *w).collect::<Vec<_>>(),
+        vec![cover],
+        "frames aren't duplicates of their cover"
+    );
+    let nearest = store
+        .photo_nearest(library, SEMANTIC, &unit(0, 8), 10)
+        .await
+        .expect("nearest");
+    assert_eq!(
+        nearest.iter().map(|(w, _)| *w).collect::<Vec<_>>(),
+        vec![cover]
+    );
+    let vectors = store
+        .photo_detection_vectors(library, DetectionKind::Face, FACES)
+        .await
+        .expect("vectors");
+    assert_eq!(vectors.len(), 3, "every frame is still clustered");
+    store
+        .delete_user(super::owner_of(store, library).await)
+        .await
+        .expect("delete");
 }
 
 /// Every read of what the models found leaves `hidden` out, now it's locked.

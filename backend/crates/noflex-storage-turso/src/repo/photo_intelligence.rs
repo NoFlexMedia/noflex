@@ -34,6 +34,12 @@ use crate::{
 /// ones, which only their Locked Folder shows.
 const ANALYSABLE: &str = "a.trashed_at IS NULL AND a.locked = 0";
 
+/// What search, people, places and duplicates list: [`ANALYSABLE`] photos
+/// other than a burst's frames behind its cover, which stand for the burst
+/// as the timeline shows it. The frames are still analysed and clustered.
+const LISTED: &str = "a.trashed_at IS NULL AND a.locked = 0 AND NOT EXISTS \
+     (SELECT 1 FROM works w WHERE w.id = a.work_id AND w.parent_id IS NOT NULL)";
+
 const LABEL_SOURCE: &str = "photos:labels";
 const PLACE_SOURCE: &str = "photos:places";
 
@@ -573,7 +579,7 @@ pub(crate) async fn nearest(
                 "SELECT e.target_id, vector_distance_cos(e.vector_blob, ?2) AS distance \
                  FROM embeddings e JOIN photo_assets a ON a.work_id = e.target_id \
                  WHERE e.target_kind = 'photo' AND e.namespace = ?1 AND e.dimensions = ?3 \
-                 AND a.library_id = ?4 AND {ANALYSABLE} ORDER BY distance ASC LIMIT ?5"
+                 AND a.library_id = ?4 AND {LISTED} ORDER BY distance ASC LIMIT ?5"
             ),
             vec![
                 Value::Text(namespace.to_string()),
@@ -633,7 +639,7 @@ pub(crate) async fn search_lists(
                 "SELECT a.work_id FROM photo_assets a \
                  JOIN (SELECT t.work_id, fts_score(t.text, ?1) AS score FROM photo_text t \
                        WHERE fts_match(t.text, ?1)) m ON m.work_id = a.work_id \
-                 WHERE a.library_id = ?2 AND {ANALYSABLE} ORDER BY m.score DESC LIMIT ?3"
+                 WHERE a.library_id = ?2 AND {LISTED} ORDER BY m.score DESC LIMIT ?3"
             ),
             vec![
                 Value::Text(query.words.clone()),
@@ -659,7 +665,7 @@ pub(crate) async fn search_lists(
                      JOIN tags t ON t.id = ta.tag_id \
                      WHERE t.namespace = ?1 AND (LOWER(t.display) = ?2 OR LOWER(t.slug) = ?2 \
                          OR (LENGTH(?2) > 2 AND LOWER(t.display) LIKE ?3 ESCAPE '\\')) \
-                     AND a.library_id = ?4 AND {ANALYSABLE} \
+                     AND a.library_id = ?4 AND {LISTED} \
                      GROUP BY a.work_id ORDER BY MAX(a.taken_at) DESC LIMIT ?5"
                 ),
                 vec![
@@ -686,7 +692,7 @@ pub(crate) async fn search_lists(
                      JOIN photo_clusters c ON c.id = d.cluster_id \
                      WHERE c.library_id = ?1 AND c.kind = ?2 AND c.name IS NOT NULL \
                      AND (LOWER(c.name) = ?3 OR LOWER(c.name) LIKE ?4 ESCAPE '\\') \
-                     AND a.library_id = ?1 AND {ANALYSABLE} \
+                     AND a.library_id = ?1 AND {LISTED} \
                      GROUP BY a.work_id ORDER BY MAX(a.taken_at) DESC LIMIT ?5"
                 ),
                 vec![
@@ -707,7 +713,7 @@ pub(crate) async fn search_lists(
         let cameras = work_ids(
             conn,
             &format!(
-                "SELECT a.work_id FROM photo_assets a WHERE a.library_id = ?1 AND {ANALYSABLE} \
+                "SELECT a.work_id FROM photo_assets a WHERE a.library_id = ?1 AND {LISTED} \
                  AND LENGTH(?2) > 2 AND (LOWER(COALESCE(a.camera_make, '') || ' ' || \
                      COALESCE(a.camera_model, '')) LIKE ?2 ESCAPE '\\' \
                      OR LOWER(COALESCE(a.lens, '')) LIKE ?2 ESCAPE '\\') \
@@ -727,7 +733,7 @@ pub(crate) async fn search_lists(
         lists.dated = work_ids(
             conn,
             &format!(
-                "SELECT a.work_id FROM photo_assets a WHERE a.library_id = ?1 AND {ANALYSABLE} \
+                "SELECT a.work_id FROM photo_assets a WHERE a.library_id = ?1 AND {LISTED} \
                  AND a.taken_at >= ?2 AND a.taken_at < ?3 ORDER BY a.taken_at DESC LIMIT ?4"
             ),
             vec![
@@ -761,7 +767,7 @@ pub(crate) async fn assets_in(
         .join(", ");
     let found = assets(
         conn,
-        &format!("a.library_id = ?1 AND {ANALYSABLE} AND a.work_id IN ({placeholders})"),
+        &format!("a.library_id = ?1 AND {LISTED} AND a.work_id IN ({placeholders})"),
         params,
     )
     .await?;
@@ -1031,11 +1037,11 @@ pub(crate) async fn clusters(
                 "SELECT c.id, c.kind, c.name, c.hidden, c.confirmed, \
                  (SELECT COUNT(DISTINCT d.work_id) FROM photo_detections d \
                      JOIN photo_assets a ON a.work_id = d.work_id \
-                     WHERE d.cluster_id = c.id AND {ANALYSABLE}) AS photos, \
+                     WHERE d.cluster_id = c.id AND {LISTED}) AS photos, \
                  COALESCE((SELECT d.id FROM photo_detections d JOIN photo_assets a ON a.work_id = d.work_id \
-                     WHERE d.id = c.cover_id AND d.cluster_id = c.id AND {ANALYSABLE}), \
+                     WHERE d.id = c.cover_id AND d.cluster_id = c.id AND {LISTED}), \
                      (SELECT d.id FROM photo_detections d JOIN photo_assets a ON a.work_id = d.work_id \
-                     WHERE d.cluster_id = c.id AND {ANALYSABLE} \
+                     WHERE d.cluster_id = c.id AND {LISTED} \
                      ORDER BY d.quality DESC, d.id LIMIT 1)) AS cover \
                  FROM photo_clusters c WHERE {clause} \
                  ORDER BY (c.name IS NULL), photos DESC, c.id"
@@ -1105,7 +1111,7 @@ pub(crate) async fn cluster_assets(
     assets(
         conn,
         &format!(
-            "a.library_id = ?1 AND {ANALYSABLE} AND a.work_id IN \
+            "a.library_id = ?1 AND {LISTED} AND a.work_id IN \
              (SELECT d.work_id FROM photo_detections d WHERE d.cluster_id = ?2 AND d.library_id = ?1) \
              ORDER BY a.taken_at DESC, a.work_id DESC LIMIT ?3"
         ),
@@ -1385,7 +1391,7 @@ pub(crate) async fn places(
                  FROM tags t \
                  JOIN tag_assignments ta ON ta.tag_id = t.id AND ta.target_kind = 'work' \
                  JOIN photo_assets a ON a.work_id = ta.target_id \
-                 WHERE t.namespace = ?2 AND a.library_id = ?1 AND {ANALYSABLE} \
+                 WHERE t.namespace = ?2 AND a.library_id = ?1 AND {LISTED} \
                  GROUP BY t.id ORDER BY photos DESC, t.display"
             ),
             vec![
@@ -1420,7 +1426,7 @@ pub(crate) async fn place_assets(
     assets(
         conn,
         &format!(
-            "a.library_id = ?1 AND {ANALYSABLE} AND a.work_id IN \
+            "a.library_id = ?1 AND {LISTED} AND a.work_id IN \
              (SELECT ta.target_id FROM tag_assignments ta JOIN tags t ON t.id = ta.tag_id \
               WHERE ta.target_kind = 'work' AND ta.tag_id = ?2 AND t.namespace = ?3) \
              ORDER BY a.taken_at DESC, a.work_id DESC LIMIT ?4"
@@ -1444,7 +1450,7 @@ pub(crate) async fn map_points(
         .query(
             &format!(
                 "SELECT a.work_id, a.latitude, a.longitude FROM photo_assets a \
-                 WHERE a.library_id = ?1 AND {ANALYSABLE} AND a.latitude IS NOT NULL \
+                 WHERE a.library_id = ?1 AND {LISTED} AND a.latitude IS NOT NULL \
                  AND a.longitude IS NOT NULL ORDER BY a.taken_at DESC LIMIT ?2"
             ),
             vec![
@@ -1483,7 +1489,7 @@ pub(crate) async fn hashes(
             &format!(
                 "SELECT h.work_id, h.phash FROM photo_hashes h \
                  JOIN photo_assets a ON a.work_id = h.work_id \
-                 WHERE h.library_id = ?1 AND {ANALYSABLE} ORDER BY a.taken_at"
+                 WHERE h.library_id = ?1 AND {LISTED} ORDER BY a.taken_at"
             ),
             vec![library_value(library)],
         )
@@ -1509,7 +1515,7 @@ pub(crate) async fn vectors_by_time(
             &format!(
                 "SELECT a.work_id, a.taken_at, e.vector_blob FROM photo_assets a \
                  JOIN embeddings e ON e.target_kind = 'photo' AND e.target_id = a.work_id \
-                 WHERE a.library_id = ?1 AND e.namespace = ?2 AND {ANALYSABLE} \
+                 WHERE a.library_id = ?1 AND e.namespace = ?2 AND {LISTED} \
                  ORDER BY a.taken_at, a.work_id"
             ),
             vec![library_value(library), Value::Text(namespace.to_string())],

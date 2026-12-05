@@ -17,6 +17,16 @@
 - While minimized nothing has focus or keys, and the next-episode countdown doesn't run; the next episode still follows the end.
 - A new title while one plays ends that one first (`PlayerController.handOver`), then shows full.
 
+## Controller
+
+`PlayerController` is one state machine around one libmpv player. The pieces below keep it testable and keep its state from leaking between streams.
+
+- **It reaches libmpv only through `PlayerEngine`** (`player_engine.dart`): media_kit's player, mpv properties, the picture and the wakelock. `test/player_controller_test.dart` stands a fake in, with fakes of `PlaybackService` and friends in `getIt`. Anything new the controller asks of media_kit goes on the interface.
+- **Every new `ActivePlayback` opens, even at the same address.** `PlaybackService` replaces `current` whole for a new title, session or form of a file, and nothing else writes it.
+- **What belongs to one stream lives on its `_Opened`** (whole-title playlist, ready file's HLS form, ladder, tracks applied, finished), so a new stream starts clean by construction. An `_open` that's been overtaken sees it isn't `_opened` any more and stops.
+- **Nothing replaces a finished stream or a closing player** (`_replaceable`): a debounced restart or a quality tick landing after a hand-over or close would start a session nobody stops. Quality moves go one at a time through `_switch` (`_Phase.switching`).
+- **Watch rooms are `WatchRoomSync`** (`watch_room_sync.dart`): the host sends its play, pause and seeks; a guest follows the room's events, resyncs every 30 s, and seeks once it's drifted 2 s. One per room, kept across restarts, so its sequence numbers carry over.
+
 ## Decoders and version choice
 
 - libmpv tries the platform's hardware decoder first and falls back to software by itself.
@@ -32,7 +42,7 @@
 - **The home server's media takes its local route when there is one** (`LocalRoute`, `services/local_route.dart`): the first of `serverInfo.localUrls` that answers `serverInfo { id }` with the home server's id, found after bootstrap and on every `NetworkService.changes`. Only `PlaybackService` resolves through it. GraphQL, credentials and downloads stay on the origin, as `background_downloader` keeps a task's URL after leaving home.
 - Server-encoded streams wait for their playlist before `open` (`_awaitPlaylist`). libmpv gives up on the first failed fetch, media_kit's network timeout is 5 s, and the server holds a playlist request up to 10 s before answering 404, so a live channel or slow encoder would otherwise never start.
 - Non-live transcodes set `network-timeout` to 50 s (`_segmentPatience`), as the server holds a segment request up to 45 s while it encodes it. Everything else keeps 5 s.
-- **A video transcode is on demand** (whole-title playlist, see [`noflex-transcoder`](../../../../backend/crates/noflex-transcoder/AGENTS.md#on-demand-transcoding)): `startPositionMs` is `0`, the player opens at the resume point, and every seek is native (`_wholeTitle`, from the `#EXT-X-ENDLIST` that `_awaitPlaylist` reads). A copied-video stream (remux, or audio alone) is linear from its offset, and a seek past the buffer opens a new session.
+- **A video transcode is on demand** (whole-title playlist, see [`noflex-transcoder`](../../../../backend/crates/noflex-transcoder/AGENTS.md#on-demand-transcoding)): `startPositionMs` is `0`, the player opens at the resume point, and every seek is native (`_Opened.wholeTitle`, from the `#EXT-X-ENDLIST` that `_awaitPlaylist` reads). A copied-video stream (remux, or audio alone) is linear from its offset, and a seek past the buffer opens a new session.
 - A ready version has two forms: HLS (`url`) and the file (`fileUrl`). Android starts on HLS and moves to the file for a resume or any seek except one ahead into the buffer, because libmpv's HLS seek there reads to the end without landing. Every other platform stays on HLS.
 - Don't make the file the default: it has no index, so opening it walks every fragment (21 s to start a 30-minute film at 50 ms round trip, against 1 s on HLS). A global `sidx` doesn't help, and `use_mfra_for` ends playback a couple of seconds after a seek.
 - libmpv reports a lost stream as it does a finished film, and may jump to the last frame on the way. `playback_position.dart` tells them apart, so a server going away mid-film shows an error with Try again rather than marking the title watched.

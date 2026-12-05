@@ -1,0 +1,361 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import 'dart:async';
+
+import 'package:ferry/ferry.dart' show OperationRequest;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:media_kit/media_kit.dart' hide SubtitleTrack;
+import 'package:media_kit/media_kit.dart' as mk show SubtitleTrack;
+import 'package:media_kit_video/media_kit_video.dart';
+import 'package:noflex/di.dart';
+import 'package:noflex/features/downloads/downloads_service.dart';
+import 'package:noflex/features/player/playback_service.dart';
+import 'package:noflex/features/player/player_controller.dart';
+import 'package:noflex/features/player/player_engine.dart';
+import 'package:noflex/features/player/quality.dart';
+import 'package:noflex/features/player/video_surface.dart';
+import 'package:noflex/graphql/__generated__/schema.schema.gql.dart';
+import 'package:noflex/graphql/queries/__generated__/mark_played.req.gql.dart';
+import 'package:noflex/models/work.dart';
+import 'package:noflex/services/graphql.dart';
+import 'package:noflex/services/watch_state.dart';
+import 'package:signals_flutter/signals_flutter.dart';
+
+const _minute = 60000;
+
+/// libmpv as the controller sees it: what it was asked to do, and events a
+/// test plays back.
+class _Engine implements PlayerEngine {
+  final opened = <Media>[];
+  final seeks = <Duration>[];
+  final _playing = StreamController<bool>.broadcast(sync: true);
+  final _completed = StreamController<bool>.broadcast(sync: true);
+  final _position = StreamController<Duration>.broadcast(sync: true);
+  final _duration = StreamController<Duration>.broadcast(sync: true);
+
+  @override
+  PlayerState state = const PlayerState();
+
+  @override
+  late final PlayerStream stream = PlayerStream(
+    const Stream.empty(),
+    _playing.stream,
+    _completed.stream,
+    _position.stream,
+    _duration.stream,
+    const Stream.empty(),
+    const Stream.empty(),
+    const Stream.empty(),
+    const Stream.empty(),
+    const Stream.empty(),
+    const Stream.empty(),
+    const Stream.empty(),
+    const Stream.empty(),
+    const Stream.empty(),
+    const Stream.empty(),
+    const Stream.empty(),
+    const Stream.empty(),
+    const Stream.empty(),
+    const Stream.empty(),
+    const Stream.empty(),
+    const Stream.empty(),
+    const Stream.empty(),
+    const Stream.empty(),
+    const Stream.empty(),
+    const Stream.empty(),
+  );
+
+  void lasts(int ms) {
+    state = state.copyWith(duration: Duration(milliseconds: ms));
+    _duration.add(state.duration);
+  }
+
+  void reaches(int ms) {
+    state = state.copyWith(position: Duration(milliseconds: ms));
+    _position.add(state.position);
+  }
+
+  void buffers(int ms) =>
+      state = state.copyWith(buffer: Duration(milliseconds: ms));
+
+  void ends() {
+    state = state.copyWith(playing: false, completed: true);
+    _playing.add(false);
+    _completed.add(true);
+  }
+
+  @override
+  Future<void> open(Media media) async {
+    opened.add(media);
+    state = state.copyWith(playing: true, completed: false);
+    _playing.add(true);
+  }
+
+  @override
+  Future<void> play() async {
+    state = state.copyWith(playing: true);
+    _playing.add(true);
+  }
+
+  @override
+  Future<void> pause() async {
+    state = state.copyWith(playing: false);
+    _playing.add(false);
+  }
+
+  @override
+  Future<void> playOrPause() => state.playing ? pause() : play();
+
+  @override
+  Future<void> seek(Duration to) async => seeks.add(to);
+
+  @override
+  Future<void> setVolume(double volume) async {}
+
+  @override
+  Future<void> setAudioTrack(AudioTrack track) async {}
+
+  @override
+  Future<void> setSubtitleTrack(mk.SubtitleTrack track) async {}
+
+  @override
+  Future<void> setProperty(String name, String value) async {}
+
+  /// Nothing measured, as before anything has arrived.
+  @override
+  Future<String> getProperty(String name) async => '';
+
+  @override
+  VideoController? get video => null;
+
+  @override
+  Future<VideoSurface>? get surface => null;
+
+  @override
+  Future<void> dispose() async {}
+}
+
+class _Service extends Fake implements PlaybackService {
+  @override
+  final current = signal<ActivePlayback?>(null);
+  @override
+  final minimized = signal(false);
+  @override
+  final autoSkip = signal(false);
+  @override
+  int? measuredBps;
+
+  final restarts = <int>[];
+  final stopped = <String?>[];
+  var closings = 0;
+
+  @override
+  Future<bool> restart({
+    required int positionMs,
+    int? burn,
+    bool clearBurn = false,
+    int? audio,
+    QualityChoice? quality,
+    bool? leftOriginal,
+  }) async {
+    restarts.add(positionMs);
+    return true;
+  }
+
+  @override
+  Future<void> stopSession(String? sessionId, {ServerRef? server}) async =>
+      stopped.add(sessionId);
+
+  @override
+  void closed() => closings++;
+
+  @override
+  Future<void> rememberQuality(QualityChoice value) async {}
+
+  @override
+  Future<WorkSummary?> nextSibling(WorkSummary work) async => null;
+}
+
+class _Graphql extends Fake implements GraphqlService {
+  final sent = <Object>[];
+
+  @override
+  Future<TData> run<TData, TVars>(
+    OperationRequest<TData, TVars> request, {
+    ServerRef? server,
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    sent.add(request);
+    // Offline: reports wait for the server instead.
+    throw Exception('unreachable');
+  }
+}
+
+class _Downloads extends Fake implements DownloadsService {
+  @override
+  void recordProgress(
+    String workId, {
+    required int positionMs,
+    bool played = false,
+  }) {}
+
+  @override
+  void queueProgress(
+    String workId, {
+    required int positionMs,
+    bool played = false,
+    ServerRef? server,
+  }) {}
+}
+
+const _work = WorkSummary(id: 'w', kind: 'MOVIE', libraryId: 'l', title: 'F');
+
+ActivePlayback _direct({int resumeMs = 0}) => ActivePlayback(
+  title: 'F',
+  subtitle: '',
+  work: _work,
+  resumeMs: resumeMs,
+  session: const SessionInfo(
+    sessionId: 's1',
+    route: GPlaybackRouteKind.DIRECT,
+    url: 'http://server/s1/master.m3u8',
+  ),
+);
+
+/// A copied-video stream: linear from its offset, never the whole title.
+ActivePlayback _linear() => ActivePlayback(
+  title: 'F',
+  subtitle: '',
+  work: _work,
+  session: const SessionInfo(
+    sessionId: 's1',
+    route: GPlaybackRouteKind.TRANSCODE,
+    url: 'http://server/s1/master.m3u8',
+  ),
+);
+
+final _playlists = MockClient(
+  (request) async => http.Response(
+    request.url.path.endsWith('master.m3u8')
+        ? '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=8000000\nv.m3u8\n'
+        : '#EXTM3U\n#EXTINF:4,\ns0.ts\n',
+    200,
+  ),
+);
+
+void main() {
+  late _Engine engine;
+  late _Service service;
+  late _Graphql graphql;
+
+  setUp(() {
+    engine = _Engine();
+    service = _Service();
+    graphql = _Graphql();
+    getIt
+      ..registerSingleton<PlaybackService>(service)
+      ..registerSingleton<GraphqlService>(graphql)
+      ..registerSingleton<DownloadsService>(_Downloads())
+      ..registerSingleton(WatchStateService());
+  });
+  tearDown(getIt.reset);
+
+  /// Plays [playback] in a new controller, through [_playlists].
+  Future<PlayerController> play(
+    WidgetTester tester,
+    ActivePlayback playback,
+  ) async {
+    late PlayerController controller;
+    http.runWithClient(() {
+      service.current.value = playback;
+      controller = PlayerController(engine: engine);
+    }, () => _playlists);
+    await tester.pump();
+    return controller;
+  }
+
+  testWidgets('a new session at the same address opens again', (tester) async {
+    final controller = await play(tester, _direct());
+    expect(engine.opened, hasLength(1));
+
+    service.current.value = _direct(resumeMs: 5 * _minute);
+    await tester.pump();
+    expect(engine.opened, hasLength(2));
+    expect(engine.opened.last.start, const Duration(minutes: 5));
+    controller.dispose();
+  });
+
+  testWidgets(
+    'a stream lost mid-film says so, and leaves the title unwatched',
+    (tester) async {
+      final controller = await play(tester, _direct());
+      engine
+        ..lasts(100 * _minute)
+        ..reaches(1000)
+        ..reaches(10 * _minute)
+        ..ends();
+      await tester.pump();
+
+      expect(controller.error.value, 'The stream stopped before the end.');
+      expect(graphql.sent.whereType<GMarkPlayedReq>(), isEmpty);
+      expect(service.closings, 0);
+      controller.dispose();
+    },
+  );
+
+  testWidgets('a film that ends is marked played and the player closes', (
+    tester,
+  ) async {
+    final controller = await play(tester, _direct());
+    engine
+      ..lasts(100 * _minute)
+      ..reaches(1000)
+      // Into the credits: a jump straight to the last frame would be libmpv's.
+      ..reaches(99 * _minute + 40000)
+      ..ends();
+    await tester.pump();
+
+    expect(graphql.sent.whereType<GMarkPlayedReq>(), hasLength(1));
+    expect(getIt<WatchStateService>().overrideFor('w')?.played, isTrue);
+    expect(service.stopped, ['s1']);
+    expect(service.closings, 1);
+    controller.dispose();
+  });
+
+  testWidgets('seeks past a linear stream open one session, at the last', (
+    tester,
+  ) async {
+    final controller = await play(tester, _linear());
+    expect(engine.opened, hasLength(1));
+    engine
+      ..buffers(30000)
+      ..reaches(1000);
+
+    controller.seekTo(10000);
+    expect(engine.seeks, [const Duration(seconds: 10)]);
+
+    controller
+      ..seekTo(20 * _minute)
+      ..seekTo(30 * _minute);
+    expect(controller.restarting.value, 30 * _minute);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(service.restarts, [30 * _minute]);
+    controller.dispose();
+  });
+
+  testWidgets('nothing replaces a stream once it has been handed over', (
+    tester,
+  ) async {
+    final controller = await play(tester, _direct());
+    await controller.handOver();
+    expect(service.stopped, ['s1']);
+
+    await controller.setQuality(QualityChoice.auto);
+    controller.retry();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(service.restarts, isEmpty);
+    controller.dispose();
+  });
+}

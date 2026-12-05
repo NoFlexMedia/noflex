@@ -12,7 +12,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:ferry/ferry.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show IconData, KeyEventResult, Size;
@@ -21,16 +20,12 @@ import 'package:media_kit/media_kit.dart' hide SubtitleTrack;
 import 'package:media_kit/media_kit.dart' as mk show SubtitleTrack;
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:signals_flutter/signals_flutter.dart';
-import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
-import '../../graphql/queries/__generated__/control_watch_room.req.gql.dart';
 import '../../graphql/queries/__generated__/mark_played.req.gql.dart';
 import '../../graphql/queries/__generated__/report_progress.req.gql.dart';
-import '../../graphql/queries/__generated__/watch_room.req.gql.dart';
-import '../../graphql/queries/__generated__/watch_room_events.req.gql.dart';
 import '../../models/work.dart';
 import '../../services/graphql.dart';
 import '../../services/session.dart';
@@ -43,13 +38,10 @@ import 'segments.dart';
 import 'ladder.dart';
 import 'playback_position.dart';
 import 'playback_service.dart';
+import 'player_engine.dart';
 import 'quality.dart';
 import 'video_surface.dart';
-
-/// libmpv's GL output can't get a context under the Android emulator's EGL
-/// translation, so test devices build with `mediacodec_embed`; see "Test
-/// devices" in `flutter/AGENTS.md`.
-const _androidVo = String.fromEnvironment('NOFLEX_ANDROID_VO');
+import 'watch_room_sync.dart';
 
 /// How long a stream may take to produce its first playlist.
 const _playlistPatience = Duration(minutes: 1);
@@ -61,13 +53,8 @@ const _streamLost = 'The stream stopped before the end.';
 
 const _landingPatience = Duration(seconds: 30);
 
-const _bufferBytes = 64 * 1024 * 1024;
-
 /// The server holds a segment request for up to 45 s while it encodes it.
 const _segmentPatience = '50';
-
-bool get _isDesktop =>
-    Platform.isLinux || Platform.isMacOS || Platform.isWindows;
 
 class PlaybackStats {
   const PlaybackStats({
@@ -87,58 +74,82 @@ class PlaybackStats {
   final double bufferSeconds;
 }
 
+/// One [ActivePlayback] as the controller opened it. Each new one (a title, a
+/// restarted session, the other form of a ready file) gets its own, so nothing
+/// about the last stream carries over, and an [PlayerController._open] that's
+/// been overtaken sees it's no longer the one open.
+class _Opened {
+  _Opened(this.playback);
+
+  final ActivePlayback playback;
+
+  /// The stream's playlist covers the whole title, so every seek is native.
+  bool wholeTitle = false;
+
+  /// Playing the HLS form of a ready file, where [PlayerController._open] has
+  /// the rule on seeks.
+  bool readyHls = false;
+
+  /// Where on an adaptive session's ladder libmpv is playing; see ladder.dart.
+  LadderSteps? ladder;
+
+  /// The viewer's audio and subtitle are set, once libmpv has listed tracks.
+  /// Opening another of the ladder's variants lists them again.
+  bool tracksApplied = false;
+
+  /// Its end is reported and its session stopped: nothing more is said of it,
+  /// and nothing replaces it.
+  bool finished = false;
+}
+
+/// The controller's life, apart from which stream is open.
+enum _Phase {
+  /// Playing, or opening, whatever [PlaybackService.current] holds.
+  active,
+
+  /// Moving to another quality: a new session, or another of the ladder's
+  /// variants. One move at a time.
+  switching,
+
+  /// Ending playback for good.
+  closing,
+
+  /// Released. Late callbacks find nothing to do.
+  disposed,
+}
+
 class PlayerController {
-  PlayerController() {
-    final decoderApi = _hwdecFor();
-    _player = Player(
-      configuration: const PlayerConfiguration(
-        title: 'NoFlex',
-        bufferSize: _bufferBytes,
-        libass: true,
-        libassAndroidFont: 'assets/fonts/Inter-Variable.ttf',
-        libassAndroidFontName: 'Inter',
-      ),
+  /// [engine] is media_kit's unless a test stands one in.
+  PlayerController({PlayerEngine? engine})
+    : _engine = engine ?? MediaKitEngine() {
+    _engine.surface?.then(
+      (surface) {
+        if (!_disposed) surfaceHandle.value = surface.handle;
+      },
+      onError: (Object failure) {
+        if (!_disposed) error.value = '$failure';
+      },
     );
-    _native = _player.platform as NativePlayer;
-    if (nativeVideo) {
-      _surface = VideoSurface.attach(_native)
-        ..then(
-          (surface) {
-            if (!_disposed) surfaceHandle.value = surface.handle;
-          },
-          onError: (Object failure) {
-            if (!_disposed) error.value = '$failure';
-          },
-        );
-    } else {
-      video = VideoController(
-        _player,
-        configuration: VideoControllerConfiguration(
-          vo: Platform.isAndroid && _androidVo.isNotEmpty ? _androidVo : null,
-          hwdec: decoderApi,
-        ),
-      );
-    }
     _subscriptions.addAll([
-      _player.stream.position.listen(_onPosition),
-      _player.stream.duration.listen((_) => _updateDuration()),
-      _player.stream.buffer.listen(_onBuffer),
-      _player.stream.playing.listen(_onPlaying),
-      _player.stream.buffering.listen((value) {
+      _engine.stream.position.listen(_onPosition),
+      _engine.stream.duration.listen((_) => _updateDuration()),
+      _engine.stream.buffer.listen(_onBuffer),
+      _engine.stream.playing.listen(_onPlaying),
+      _engine.stream.buffering.listen((value) {
         waiting.value = value || restarting.value != null;
         if (!value) {
           _auto.resumed();
-          _ladder?.resumed();
-        } else if (restarting.value == null && _player.state.playing) {
+          _opened?.ladder?.resumed();
+        } else if (restarting.value == null && _engine.state.playing) {
           _auto.stalled();
-          _ladder?.stalled();
+          _opened?.ladder?.stalled();
         }
       }),
-      _player.stream.completed.listen((done) {
+      _engine.stream.completed.listen((done) {
         // A stream on its way out running dry isn't the title ending.
         if (done && restarting.value == null) unawaited(_onEnded());
       }),
-      _player.stream.tracks.listen((tracks) {
+      _engine.stream.tracks.listen((tracks) {
         audioTracks.value = tracks.audio
             .where((t) => t.id != 'auto' && t.id != 'no')
             .toList();
@@ -147,16 +158,15 @@ class PlayerController {
             .toList();
         _applyTracks();
       }),
-      _player.stream.error.listen(_onError),
-      _player.stream.width.listen((_) => _onSize()),
-      _player.stream.height.listen((_) => _onSize()),
+      _engine.stream.error.listen(_onError),
+      _engine.stream.width.listen((_) => _onSize()),
+      _engine.stream.height.listen((_) => _onSize()),
     ]);
+    // Every new playback opens, even at the same address: the service replaces
+    // it whole for a new title, session or form.
     _stopWatchingCurrent = effect(() {
       final playing = _service.current.value;
-      if (playing == null) return;
-      final url = playing.url;
-      if (url == _openedUrl) return;
-      _openedUrl = url;
+      if (playing == null || identical(playing, _opened?.playback)) return;
       untracked(() => unawaited(_open(playing)));
     });
     _qualityTimer = Timer.periodic(
@@ -169,18 +179,28 @@ class PlayerController {
   PlaybackService get _service => getIt<PlaybackService>();
   GraphqlService get _graphql => getIt<GraphqlService>();
 
-  late final Player _player;
-  late final NativePlayer _native;
+  final PlayerEngine _engine;
 
   /// media_kit's texture, where the picture is one (see video_surface.dart).
-  VideoController? video;
+  VideoController? get video => _engine.video;
 
-  /// The native picture's surface on iOS, and its handle once it's ready.
-  Future<VideoSurface>? _surface;
+  /// The native picture's surface handle on iOS, once it's ready.
   final surfaceHandle = signal<int?>(null);
   final _subscriptions = <StreamSubscription<dynamic>>[];
   late final void Function() _stopWatchingCurrent;
-  String? _openedUrl;
+
+  /// What's open, or opening.
+  _Opened? _opened;
+  _Phase _phase = _Phase.active;
+  bool get _disposed => _phase == _Phase.disposed;
+  bool get _ending => _phase == _Phase.closing || _disposed;
+
+  /// The open stream may still be replaced: it isn't finished and the player
+  /// isn't closing.
+  bool get _replaceable => !_ending && _opened?.finished == false;
+
+  /// The watch room playing here, if any.
+  WatchRoomSync? _room;
   Timer? _idle;
   Timer? _heartbeatTimer;
   Timer? _countdownTimer;
@@ -189,19 +209,11 @@ class PlayerController {
   Timer? _statsTimer;
   Timer? _hwCheck;
   Timer? _qualityTimer;
-  bool _finalized = false;
-
-  /// The stream's playlist covers the whole title, so every seek is native.
-  bool _wholeTitle = false;
 
   /// Auto's moves between the original and the ladder, one per file so that
   /// leaving the original holds across the sessions it opens.
   AutoQuality _auto = AutoQuality();
   String? _autoFor;
-
-  /// Where on an adaptive session's ladder libmpv is playing; see ladder.dart.
-  LadderSteps? _ladder;
-  bool _switching = false;
 
   /// Where playback has really got to, in source time.
   int _reached = 0;
@@ -209,11 +221,6 @@ class PlayerController {
   /// The last place asked for, where a jump is expected.
   int _requested = 0;
   DateTime? _landingUntil;
-
-  /// Playing the HLS form of a ready file, where [_open] has the rule on seeks.
-  bool _onReadyHls = false;
-  bool _disposed = false;
-  bool _appliedResume = false;
 
   final position = signal(0);
   final duration = signal(0);
@@ -322,21 +329,13 @@ class PlayerController {
 
   ActivePlayback? get _current => _service.current.value;
 
-  String? _hwdecFor() {
-    if (Platform.isAndroid && _androidVo == 'mediacodec_embed') {
-      return 'mediacodec';
-    }
-    // Everywhere else auto settles on the best the platform offers and falls
-    // back to software by itself, dav1d for AV1.
-    return _isDesktop ? 'auto' : 'auto-safe';
-  }
-
   /// Hold until the encoder has written a playlist. libmpv gives up on the first
   /// failed fetch, with a timeout shorter than the server will hold the request
   /// for, and a live channel can't have one until its first segment has aired.
   /// Whatever's still wrong at the deadline is left for libmpv to report.
   /// Answers the master's variants, and whether the playlist is the whole title.
-  Future<(List<Variant>, bool)> _awaitPlaylist(String master) async {
+  Future<(List<Variant>, bool)> _awaitPlaylist(_Opened opening) async {
+    final master = opening.playback.url;
     final Uri media;
     final List<Variant> variants;
     try {
@@ -354,9 +353,7 @@ class PlayerController {
       return (const <Variant>[], false);
     }
     final deadline = DateTime.now().add(_playlistPatience);
-    while (!_disposed &&
-        _openedUrl == master &&
-        DateTime.now().isBefore(deadline)) {
+    while (!_stale(opening) && DateTime.now().isBefore(deadline)) {
       try {
         final response = await http
             .get(media)
@@ -372,7 +369,18 @@ class PlayerController {
     return (variants, false);
   }
 
+  /// [opened] has been overtaken by another playback, or the player is gone.
+  bool _stale(_Opened opened) => _disposed || !identical(_opened, opened);
+
   Future<void> _open(ActivePlayback next) async {
+    final opened = _opened = _Opened(next);
+    if (next.room?.id != _room?.room.id) {
+      _room?.dispose();
+      _room = switch (next.room) {
+        final room? => WatchRoomSync(room, _RoomSide(this)),
+        null => null,
+      };
+    }
     if (next.edition?.id != _autoSkippedIn) {
       _autoSkipped.clear();
       _autoSkippedIn = next.edition?.id;
@@ -380,8 +388,6 @@ class PlayerController {
     batch(() {
       error.value = '';
       waiting.value = true;
-      _finalized = false;
-      _appliedResume = false;
       _reached = next.resumeMs;
       _requested = next.resumeMs;
       _landingUntil = DateTime.now().add(_landingPatience);
@@ -391,8 +397,6 @@ class PlayerController {
       audioIndex.value = next.audioStream;
       variant.value = null;
     });
-    _wholeTitle = false;
-    _ladder = null;
     final title = next.version?.id ?? next.url;
     if (title != _autoFor) {
       _autoFor = title;
@@ -402,32 +406,32 @@ class PlayerController {
     if (next.transcoding || next.live) {
       // A transcode's playlist grows as it encodes, which ffmpeg would take for
       // a live stream and join at the edge; its time zero is where to start.
-      await _native.setProperty(
+      await _engine.setProperty(
         'demuxer-lavf-o',
         next.live ? '' : 'live_start_index=0',
       );
       // Live can't seek, and has to say so: libmpv seeks to attach its video
       // output once playing, and a stream claiming it can never recovers.
-      await _native.setProperty('force-seekable', next.live ? 'no' : 'yes');
+      await _engine.setProperty('force-seekable', next.live ? 'no' : 'yes');
     } else {
-      await _native.setProperty('demuxer-lavf-o', '');
-      await _native.setProperty('force-seekable', 'no');
+      await _engine.setProperty('demuxer-lavf-o', '');
+      await _engine.setProperty('force-seekable', 'no');
     }
-    await _native.setProperty(
+    await _engine.setProperty(
       'network-timeout',
       next.transcoding && !next.live ? _segmentPatience : '5',
     );
     // SurfaceTexture's conversion knows nothing of PQ or HLG: HDR has to come
     // back to libmpv as frames for its tone-mapping.
-    if (Platform.isAndroid && _androidVo.isEmpty) {
+    if (Platform.isAndroid && androidVo.isEmpty) {
       final hdr = next.version?.probe.video?.isHdr ?? false;
-      await _native.setProperty('hwdec', hdr ? 'mediacodec-copy' : 'auto-safe');
+      await _engine.setProperty('hwdec', hdr ? 'mediacodec-copy' : 'auto-safe');
     }
-    if (_surface case final pending?) {
+    if (_engine.surface case final pending?) {
       final surface = await pending;
       await surface.hdr(next.version?.probe.video?.isHdr ?? false);
       await VideoSurface.activateAudio();
-      if (_disposed || _openedUrl != next.url) return;
+      if (_stale(opened)) return;
     }
     if (next.transcoding || next.live) {
       // The server has dropped whatever's playing by now, and an encoder can
@@ -437,16 +441,16 @@ class PlayerController {
         restarting.value ??= next.resumeMs;
         buffered.value = 0;
       });
-      if (_player.state.playing) await _player.pause();
-      final (variants, whole) = await _awaitPlaylist(next.url);
-      if (_disposed || _openedUrl != next.url) return;
-      _wholeTitle = whole;
+      if (_engine.state.playing) await _engine.pause();
+      final (variants, whole) = await _awaitPlaylist(opened);
+      if (_stale(opened)) return;
+      opened.wholeTitle = whole;
       if (next.session!.adaptive && variants.length > 1) {
         final ladder = LadderSteps(
           variants,
           LadderSteps.pick(variants, _service.measuredBps),
         );
-        _ladder = ladder;
+        opened.ladder = ladder;
         variant.value = variants[ladder.at];
       }
     }
@@ -459,8 +463,8 @@ class PlayerController {
     // longer than HLS does. So it's only worth it for what HLS can't do.
     final file = Platform.isAndroid ? next.session?.fileUrl : null;
     final openFile = file != null && local > 1000;
-    _onReadyHls = file != null && !openFile;
-    await _player.open(
+    opened.readyHls = file != null && !openFile;
+    await _engine.open(
       Media(
         openFile ? file : variant.value?.uri.toString() ?? next.url,
         start: !next.live && local > 1000
@@ -472,7 +476,6 @@ class PlayerController {
     // again from here.
     if (restarting.value != null) restarting.value = null;
     _auto.settle();
-    await WakelockPlus.enable();
     _updateDuration();
     if (next.work != null && !next.live) {
       unawaited(
@@ -481,7 +484,7 @@ class PlayerController {
         }),
       );
     }
-    if (next.room != null && !next.room!.isHost) _followRoom(next.room!);
+    _room?.follow();
     _hwCheck?.cancel();
     _hwCheck = Timer(const Duration(seconds: 4), _checkDecoder);
   }
@@ -494,7 +497,7 @@ class PlayerController {
     final profile = probe.profile.value;
     if (video == null || profile == null || _disposed) return;
     if (profile.tierOf(video) != DecodeTier.hardware) return;
-    final used = await _native.getProperty('hwdec-current');
+    final used = await _engine.getProperty('hwdec-current');
     if (used == 'no') {
       debugPrint(
         'hardware decode fell back to software for ${video.codec} ${video.height}p',
@@ -508,7 +511,7 @@ class PlayerController {
     if (current == null) return;
     // A transcode's growing duration would make the timeline creep; the
     // runtime is the real length.
-    final own = _player.state.duration.inMilliseconds;
+    final own = _engine.state.duration.inMilliseconds;
     if (!current.transcoding) {
       // Reopening reads as no length at all until the new stream has one, and
       // the timeline shouldn't collapse under whoever just seeked on it.
@@ -545,7 +548,7 @@ class PlayerController {
     final at = (_current?.offsetMs ?? 0) + value.inMilliseconds;
     final falseEnd = isFalseEnd(
       streamMs: value.inMilliseconds,
-      streamLengthMs: _player.state.duration.inMilliseconds,
+      streamLengthMs: _engine.state.duration.inMilliseconds,
       atMs: at,
       reachedMs: _reached,
       requestedMs: _requested,
@@ -562,7 +565,7 @@ class PlayerController {
         !_service.minimized.value &&
         countdown.value == null &&
         _countdownTimer == null &&
-        _player.state.playing) {
+        _engine.state.playing) {
       _startCountdown();
     }
     if (offered != null &&
@@ -589,18 +592,18 @@ class PlayerController {
         _heartbeat,
         (_) => unawaited(_report(GPlaybackState.PLAYING)),
       );
-      _roomSend(GWatchRoomAction.PLAY);
+      _room?.send(GWatchRoomAction.PLAY);
       showChrome();
-    } else if (!_finalized && restarting.value == null) {
+    } else if (_opened?.finished == false && restarting.value == null) {
       unawaited(_report(GPlaybackState.PAUSED));
-      _roomSend(GWatchRoomAction.PAUSE);
+      _room?.send(GWatchRoomAction.PAUSE);
       showChrome();
     }
   }
 
   void _onSize() {
-    final width = _player.state.width;
-    final height = _player.state.height;
+    final width = _engine.state.width;
+    final height = _engine.state.height;
     videoSize.value = width != null && height != null && width > 0 && height > 0
         ? Size(width.toDouble(), height.toDouble())
         : null;
@@ -611,7 +614,7 @@ class PlayerController {
     // libmpv reports recoverable things here too, like a hardware decoder it
     // then falls back from. It also still calls itself playing when a stream
     // has failed to open, so that has to be picked out by name.
-    final state = _player.state;
+    final state = _engine.state;
     if (state.duration > Duration.zero || state.position > Duration.zero) {
       return;
     }
@@ -664,43 +667,39 @@ class PlayerController {
   }
 
   Future<void> _finish() async {
-    if (_finalized) return;
-    _finalized = true;
+    final opened = _opened;
+    if (opened == null || opened.finished) return;
+    opened.finished = true;
     _heartbeatTimer?.cancel();
     await _report(GPlaybackState.STOPPED);
-    final current = _current;
     await _service.stopSession(
-      current?.session?.sessionId,
-      server: current?.server,
+      opened.playback.session?.sessionId,
+      server: opened.playback.server,
     );
   }
 
   /// Ends playback, from the full player or the mini one.
   Future<void> close() async {
-    if (_closing) return;
-    _closing = true;
+    if (_ending) return;
+    _phase = _Phase.closing;
+    _restartTimer?.cancel();
     await leaveFullscreen();
     await _finish();
     _service.closed();
   }
 
-  bool _closing = false;
-
   /// Ends what's playing so another title can take its place.
   Future<void> handOver() async {
     cancelCountdown();
     _restartTimer?.cancel();
-    _roomResync?.cancel();
-    unawaited(_roomEvents?.cancel());
-    _roomEvents = null;
+    _room?.dispose();
+    _room = null;
     await _finish();
-    if (_player.state.playing) await _player.pause();
+    if (_engine.state.playing) await _engine.pause();
     batch(() {
       nextUp.value = null;
       restarting.value = null;
     });
-    // The same title again still has to open.
-    _openedUrl = null;
   }
 
   /// Off to the mini player, which has room for none of the full one's extras.
@@ -712,7 +711,7 @@ class PlayerController {
 
   Future<void> _onEnded() async {
     final current = _current;
-    if (current == null || _finalized) return;
+    if (current == null || _opened?.finished != false) return;
     // libmpv reports a stream it lost the same way, so a server or network going
     // away mid-film would otherwise mark it watched and close the player.
     if (!current.live &&
@@ -725,7 +724,6 @@ class PlayerController {
     }
     if (current.nextParts.isNotEmpty) {
       await _finish();
-      _openedUrl = null;
       if (await _service.playNextPart()) return;
     }
     final work = current.work;
@@ -793,7 +791,7 @@ class PlayerController {
 
   void toggle() {
     if (isGuest.value || restarting.value != null) return;
-    unawaited(_player.playOrPause());
+    unawaited(_engine.playOrPause());
     showChrome();
   }
 
@@ -801,7 +799,7 @@ class PlayerController {
   /// the host, so it has nothing to pause.
   void pause() {
     if (isGuest.value) return;
-    unawaited(_player.pause());
+    unawaited(_engine.pause());
   }
 
   void seekTo(int ms) {
@@ -818,6 +816,7 @@ class PlayerController {
   /// ffmpeg to get there.
   void _seekMedia(int ms) {
     final current = _current!;
+    final opened = _opened!;
     final limit = duration.value > 0 ? duration.value : ms;
     final target = ms.clamp(0, limit);
     final from = _reached;
@@ -826,19 +825,19 @@ class PlayerController {
     _reached = target;
     _landingUntil = null;
     final local = target - current.offsetMs;
-    final buffered = local >= 0 && local <= _player.state.buffer.inMilliseconds;
+    final buffered = local >= 0 && local <= _engine.state.buffer.inMilliseconds;
     final reachable = current.transcoding
-        ? buffered || (local >= 0 && _wholeTitle)
+        ? buffered || (local >= 0 && opened.wholeTitle)
         // Ahead into what's already here is the only seek its HLS form can do.
-        : !_onReadyHls || (buffered && target >= from);
+        : !opened.readyHls || (buffered && target >= from);
     if (reachable) {
       _restartTimer?.cancel();
       if (restarting.value == null) {
         _auto.settle();
-        _ladder?.settle();
-        unawaited(_player.seek(Duration(milliseconds: local)));
-        _roomSend(
-          _player.state.playing
+        opened.ladder?.settle();
+        unawaited(_engine.seek(Duration(milliseconds: local)));
+        _room?.send(
+          _engine.state.playing
               ? GWatchRoomAction.SEEK
               : GWatchRoomAction.PAUSE,
         );
@@ -850,19 +849,20 @@ class PlayerController {
     _restartAt(target);
   }
 
-  // Debounced so a run of skips or a drag opens one session, not several.
-  void _restartAt(int target) {
+  /// Debounced so a run of skips or a drag opens one session, not several.
+  /// A ready file on Android reopens in its other form, unless [newSession].
+  void _restartAt(int target, {bool newSession = false}) {
     batch(() {
       restarting.value = target;
       waiting.value = true;
     });
     _restartTimer?.cancel();
     _restartTimer = Timer(const Duration(milliseconds: 350), () async {
+      if (!_replaceable) return;
       _heartbeatTimer?.cancel();
-      if (_onReadyHls) {
+      if (!newSession && _opened!.readyHls) {
         // The session's fine; this file just has to be opened the other way.
-        await _player.pause();
-        _openedUrl = null;
+        await _engine.pause();
         _service.current.value = _current?.copyWith(resumeMs: target);
         return;
       }
@@ -872,7 +872,7 @@ class PlayerController {
           restarting.value = null;
           waiting.value = false;
           // Nothing's left playing to report this when it runs out.
-          if (_player.state.completed) error.value = _streamLost;
+          if (_engine.state.completed) error.value = _streamLost;
         });
       }
     });
@@ -891,10 +891,8 @@ class PlayerController {
   void retry() {
     final at = _sourceTime;
     error.value = '';
-    // A new session's address can match the old one, and it still has to open.
-    _openedUrl = null;
-    _onReadyHls = false;
-    _restartAt(at);
+    // What was lost is the session, so the other form of its file won't do.
+    _restartAt(at, newSession: true);
   }
 
   void startScrub(int ms) {
@@ -919,7 +917,7 @@ class PlayerController {
     chromeVisible.value = true;
     _idle?.cancel();
     _idle = Timer(_chromeIdle, () {
-      if (_player.state.playing && !scrubbing.value && !infoOpen.value) {
+      if (_engine.state.playing && !scrubbing.value && !infoOpen.value) {
         chromeVisible.value = false;
       }
     });
@@ -946,17 +944,17 @@ class PlayerController {
   Future<void> setVolume(double value) async {
     volume.value = value.clamp(0, 100).toDouble();
     muted.value = false;
-    await _player.setVolume(volume.value);
+    await _engine.setVolume(volume.value);
   }
 
   Future<void> toggleMute() async {
     muted.value = !muted.value;
-    await _player.setVolume(muted.value ? 0 : volume.value);
+    await _engine.setVolume(muted.value ? 0 : volume.value);
   }
 
   Future<void> toggleFullscreen() async {
     fullscreen.value = !fullscreen.value;
-    if (_isDesktop) {
+    if (isDesktop) {
       await windowManager.setFullScreen(fullscreen.value);
     } else {
       await SystemChrome.setEnabledSystemUIMode(
@@ -968,13 +966,13 @@ class PlayerController {
   }
 
   Future<void> enterMobileFullscreen() async {
-    if (_isDesktop) return;
+    if (isDesktop) return;
     fullscreen.value = true;
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   }
 
   Future<void> leaveFullscreen() async {
-    if (_isDesktop) {
+    if (isDesktop) {
       if (fullscreen.value) await windowManager.setFullScreen(false);
     } else {
       await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -986,13 +984,11 @@ class PlayerController {
   // ---- tracks -----------------------------------------------------------
 
   void _applyTracks() {
-    if (_appliedResume) return;
-    final current = _current;
-    if (current == null ||
-        audioTracks.value.isEmpty && embeddedSubtitles.value.isEmpty) {
-      return;
-    }
-    _appliedResume = true;
+    final opened = _opened;
+    if (opened == null || opened.tracksApplied) return;
+    final current = opened.playback;
+    if (audioTracks.value.isEmpty && embeddedSubtitles.value.isEmpty) return;
+    opened.tracksApplied = true;
     if (!current.transcoding) {
       final audio = current.audioStream;
       if (audio != null) unawaited(_selectEmbeddedAudio(audio));
@@ -1004,7 +1000,7 @@ class PlayerController {
     for (final track in audioTracks.value) {
       // libmpv numbers each type's tracks from 1, in container order.
       if (track.id == '${index + 1}') {
-        await _player.setAudioTrack(track);
+        await _engine.setAudioTrack(track);
         return;
       }
     }
@@ -1014,7 +1010,7 @@ class PlayerController {
     final current = _current;
     if (current == null) return;
     if (index == null || burned.value == index) {
-      await _player.setSubtitleTrack(mk.SubtitleTrack.no());
+      await _engine.setSubtitleTrack(mk.SubtitleTrack.no());
       return;
     }
     if (current.offline != null) {
@@ -1028,7 +1024,7 @@ class PlayerController {
               subtitle,
             );
       if (path != null) {
-        await _player.setSubtitleTrack(
+        await _engine.setSubtitleTrack(
           mk.SubtitleTrack.uri(
             path,
             title: subtitle!.title,
@@ -1046,7 +1042,7 @@ class PlayerController {
     if (!current.transcoding && choice?.streamIndex != null) {
       for (final track in embeddedSubtitles.value) {
         if (track.id == '${choice!.streamIndex! + 1}') {
-          await _player.setSubtitleTrack(track);
+          await _engine.setSubtitleTrack(track);
           return;
         }
       }
@@ -1055,7 +1051,7 @@ class PlayerController {
         .where((s) => s.index == index)
         .firstOrNull;
     if (delivered != null) {
-      await _player.setSubtitleTrack(
+      await _engine.setSubtitleTrack(
         mk.SubtitleTrack.uri(
           delivered.url,
           title: delivered.title,
@@ -1109,10 +1105,10 @@ class PlayerController {
     QualityChoice? quality,
     bool? leftOriginal,
   }) async {
+    if (!_replaceable) return false;
     final at = _sourceTime;
     restarting.value = at;
     _heartbeatTimer?.cancel();
-    _openedUrl = null;
     final ok = await _service.restart(
       positionMs: at,
       burn: burn,
@@ -1130,10 +1126,20 @@ class PlayerController {
   /// Kept for this device, and played from here on.
   Future<void> setQuality(QualityChoice next) async {
     unawaited(_service.rememberQuality(next));
-    if (_switching || next == _current?.quality) return;
-    _switching = true;
-    await _replaceStream(quality: next);
-    _switching = false;
+    if (next == _current?.quality) return;
+    await _switch(() => _replaceStream(quality: next));
+  }
+
+  /// One quality move at a time, and none once the stream is finished or the
+  /// player is closing.
+  Future<void> _switch(Future<void> Function() move) async {
+    if (_phase != _Phase.active || !_replaceable) return;
+    _phase = _Phase.switching;
+    try {
+      await move();
+    } finally {
+      if (_phase == _Phase.switching) _phase = _Phase.active;
+    }
   }
 
   /// Auto's moves, once a second. Between the original and the ladder is a new
@@ -1144,7 +1150,10 @@ class PlayerController {
     if (current.live) return;
     await _sampleBandwidth();
     if (current.quality != QualityChoice.auto || current.room != null) return;
-    if (_switching || restarting.value != null || !_player.state.playing) {
+    if (_phase != _Phase.active ||
+        !_replaceable ||
+        restarting.value != null ||
+        !_engine.state.playing) {
       return;
     }
     final session = current.session!;
@@ -1166,21 +1175,19 @@ class PlayerController {
         leftOriginal: false,
         message: 'Back to the original quality',
       );
-    } else if (_ladder?.next(estimateBps.value) case final to?) {
-      await _stepTo(to);
+    } else if (_opened?.ladder?.next(estimateBps.value) case final to?) {
+      await _switch(() => _stepTo(to));
     }
   }
 
   Future<void> _changeQuality({
     required bool leftOriginal,
     required String message,
-  }) async {
-    _switching = true;
+  }) => _switch(() async {
     if (await _replaceStream(leftOriginal: leftOriginal)) {
       getIt<ToastService>().show(message);
     }
-    _switching = false;
-  }
+  });
 
   /// libmpv's input rate, taken only while the buffer is filling: once it's
   /// full the stream is read as fast as it plays, which says nothing of the
@@ -1188,7 +1195,7 @@ class PlayerController {
   Future<void> _sampleBandwidth() async {
     final Object? state;
     try {
-      state = jsonDecode(await _native.getProperty('demuxer-cache-state'));
+      state = jsonDecode(await _engine.getProperty('demuxer-cache-state'));
     } on FormatException {
       return;
     }
@@ -1196,7 +1203,7 @@ class PlayerController {
     final rate = state['raw-input-rate'];
     final forward = state['fw-bytes'];
     if (rate is! num || forward is! num || state['idle'] == true) return;
-    if (forward <= 0 || forward >= _bufferBytes * 0.9) return;
+    if (forward <= 0 || forward >= bufferBytes * 0.9) return;
     final sample = (rate * 8).round();
     final previous = estimateBps.value;
     final next = previous == null
@@ -1208,9 +1215,9 @@ class PlayerController {
 
   /// Reopen at another of the ladder's variants, at the same place.
   Future<void> _stepTo(int index) async {
-    final ladder = _ladder;
-    if (ladder == null) return;
-    _switching = true;
+    final opened = _opened;
+    final ladder = opened?.ladder;
+    if (opened == null || ladder == null) return;
     final at = _sourceTime;
     final next = ladder.variants[index];
     batch(() {
@@ -1221,8 +1228,8 @@ class PlayerController {
     _requested = at;
     _reached = at;
     _landingUntil = DateTime.now().add(_landingPatience);
-    _appliedResume = false;
-    await _player.open(
+    opened.tracksApplied = false;
+    await _engine.open(
       Media(next.uri.toString(), start: Duration(milliseconds: at)),
     );
     if (!_disposed) {
@@ -1230,89 +1237,6 @@ class PlayerController {
       _auto.settle();
       ladder.settle();
     }
-    _switching = false;
-  }
-
-  // ---- watch rooms ------------------------------------------------------
-
-  void _roomSend(GWatchRoomAction action) {
-    final room = _current?.room;
-    if (room == null || !room.isHost || _suppressRoomEcho) return;
-    final at = _sourceTime;
-    unawaited(
-      _graphql
-          .run(
-            GControlWatchRoomReq(
-              (b) => b.vars
-                ..id = room.id
-                ..action = action
-                ..position = at,
-            ),
-          )
-          .then((_) {}, onError: (Object _) {}),
-    );
-  }
-
-  bool _suppressRoomEcho = false;
-  StreamSubscription<dynamic>? _roomEvents;
-  Timer? _roomResync;
-  int _roomSequence = -1;
-
-  void _followRoom(RoomRef room) {
-    unawaited(_roomEvents?.cancel());
-    _roomEvents = _graphql.client
-        .request(GWatchRoomEventsReq((b) => b.vars.room = room.id))
-        .listen((response) {
-          final event = response.data?.watchRoomEvents;
-          if (event == null) return;
-          final state = event.room;
-          if (state.sequence < _roomSequence) return;
-          _roomSequence = state.sequence;
-          unawaited(
-            _applyRoom(state.state.name, state.positionMs, state.updatedAt),
-          );
-        });
-    // Events that fired while the socket was down are lost.
-    _roomResync?.cancel();
-    _roomResync = Timer.periodic(const Duration(seconds: 30), (_) async {
-      try {
-        final data = await _graphql.run(
-          GWatchRoomReq(
-            (b) => b
-              ..fetchPolicy = FetchPolicy.NetworkOnly
-              ..vars.id = room.id,
-          ),
-        );
-        final state = data.watchRoom;
-        if (state != null && state.sequence >= _roomSequence) {
-          _roomSequence = state.sequence;
-          await _applyRoom(state.state.name, state.positionMs, state.updatedAt);
-        }
-      } on Exception {
-        // Next tick.
-      }
-    });
-  }
-
-  Future<void> _applyRoom(
-    String state,
-    int roomPositionMs,
-    DateTime updatedAt,
-  ) async {
-    if (state == 'ENDED' || state == 'STOPPED') {
-      getIt<ToastService>().show('The host ended the watch room');
-      await close();
-      return;
-    }
-    final elapsed = state == 'PLAYING'
-        ? DateTime.now().difference(updatedAt).inMilliseconds
-        : 0;
-    final target = roomPositionMs + (elapsed > 0 ? elapsed : 0);
-    _suppressRoomEcho = true;
-    if ((target - _sourceTime).abs() > 2000) _seekMedia(target);
-    if (state == 'PLAYING' && !_player.state.playing) await _player.play();
-    if (state != 'PLAYING' && _player.state.playing) await _player.pause();
-    _suppressRoomEcho = false;
   }
 
   // ---- playback info ----------------------------------------------------
@@ -1333,12 +1257,12 @@ class PlayerController {
 
   Future<void> _tickStats() async {
     if (_disposed) return;
-    final decoder = await _native.getProperty('hwdec-current');
-    final fps = await _native.getProperty('estimated-vf-fps');
-    final vo = await _native.getProperty('frame-drop-count');
-    final dec = await _native.getProperty('decoder-frame-drop-count');
-    final width = _player.state.width;
-    final height = _player.state.height;
+    final decoder = await _engine.getProperty('hwdec-current');
+    final fps = await _engine.getProperty('estimated-vf-fps');
+    final vo = await _engine.getProperty('frame-drop-count');
+    final dec = await _engine.getProperty('decoder-frame-drop-count');
+    final width = _engine.state.width;
+    final height = _engine.state.height;
     final ahead = (buffered.value - position.value) / 1000;
     stats.value = PlaybackStats(
       decoder: decoder.isEmpty || decoder == 'no' ? 'Software' : decoder,
@@ -1385,7 +1309,7 @@ class PlayerController {
       action = toggleInfo;
     } else if (key == LogicalKeyboardKey.escape) {
       action = () {
-        if (fullscreen.value && _isDesktop) {
+        if (fullscreen.value && isDesktop) {
           unawaited(toggleFullscreen());
         } else {
           unawaited(_service.leave());
@@ -1401,7 +1325,7 @@ class PlayerController {
   }
 
   void dispose() {
-    _disposed = true;
+    _phase = _Phase.disposed;
     _stopWatchingCurrent();
     for (final timer in [
       _idle,
@@ -1411,7 +1335,6 @@ class PlayerController {
       _flashTimer,
       _statsTimer,
       _hwCheck,
-      _roomResync,
       _qualityTimer,
     ]) {
       timer?.cancel();
@@ -1419,19 +1342,36 @@ class PlayerController {
     for (final subscription in _subscriptions) {
       unawaited(subscription.cancel());
     }
-    unawaited(_roomEvents?.cancel());
-    unawaited(WakelockPlus.disable());
-    unawaited(_release());
+    _room?.dispose();
+    unawaited(_engine.dispose());
   }
+}
 
-  /// The native surface goes before the player, taking picture-in-picture
-  /// with it.
-  Future<void> _release() async {
-    try {
-      await (await _surface)?.detach();
-    } on Exception {
-      // It never attached; there's nothing to let go of.
-    }
-    await _player.dispose();
+/// What a watch room moves on this player: a guest's seeks and pauses come
+/// from the room rather than the viewer.
+class _RoomSide implements RoomPlayer {
+  _RoomSide(this._controller);
+
+  final PlayerController _controller;
+
+  @override
+  int get positionMs => _controller._sourceTime;
+
+  @override
+  bool get playing => _controller._engine.state.playing;
+
+  @override
+  void seek(int ms) => _controller._seekMedia(ms);
+
+  @override
+  Future<void> play() => _controller._engine.play();
+
+  @override
+  Future<void> pause() => _controller._engine.pause();
+
+  @override
+  Future<void> ended() async {
+    getIt<ToastService>().show('The host ended the watch room');
+    await _controller.close();
   }
 }

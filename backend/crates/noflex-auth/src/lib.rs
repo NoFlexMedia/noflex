@@ -438,9 +438,11 @@ fn restrict_key_permissions(_key_path: &std::path::Path) -> Result<(), AuthError
 }
 
 fn rand_bytes() -> [u8; 32] {
-    use rand::RngCore;
+    use rand::TryRng;
     let mut buf = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut buf);
+    rand::rngs::SysRng
+        .try_fill_bytes(&mut buf)
+        .expect("the OS random source failed");
     buf
 }
 

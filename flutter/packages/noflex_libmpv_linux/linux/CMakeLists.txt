@@ -9,9 +9,10 @@
 #
 # Flutter adds plugins in name order, so this runs before media_kit_video, and
 # what it sets in the parent scope reaches it: pkg-config finds this libmpv's
-# relocatable mpv.pc first, and every plugin after this one looks for its
+# relocatable mpv.pc first, and every plugin after this one also looks for its
 # libraries beside itself ($ORIGIN, the bundle's lib/), where libmpv.so.2 is.
-# Flutter's own $ORIGIN/lib is right only for the executable.
+# Flutter copies plugins into the bundle as they were built, so it's their build
+# runpath that ships, which otherwise names only directories on the build machine.
 
 cmake_minimum_required(VERSION 3.21)
 
@@ -68,7 +69,7 @@ function(noflex_bundle_libmpv)
   endif()
 
   set(ENV{PKG_CONFIG_PATH} "${libmpv}/lib/pkgconfig:$ENV{PKG_CONFIG_PATH}")
-  set(CMAKE_INSTALL_RPATH "$ORIGIN" PARENT_SCOPE)
+  set(CMAKE_BUILD_RPATH "$ORIGIN" PARENT_SCOPE)
   set(media_kit_libs_linux_bundled_libraries "${libmpv}/bundle/libmpv.so.2" PARENT_SCOPE)
 endfunction()
 
@@ -76,7 +77,7 @@ set(media_kit_libs_linux_bundled_libraries "")
 if(NOT "$ENV{NOFLEX_LIBMPV}" STREQUAL "system")
   noflex_bundle_libmpv()
 endif()
-set(CMAKE_INSTALL_RPATH "${CMAKE_INSTALL_RPATH}" PARENT_SCOPE)
+set(CMAKE_BUILD_RPATH "${CMAKE_BUILD_RPATH}" PARENT_SCOPE)
 set(media_kit_libs_linux_bundled_libraries "${media_kit_libs_linux_bundled_libraries}" PARENT_SCOPE)
 
 set(PLUGIN_NAME "media_kit_libs_linux_plugin")

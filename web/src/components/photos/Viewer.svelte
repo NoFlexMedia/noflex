@@ -64,6 +64,8 @@
   let holdTimer = null;
   // The burst frame shown in place of the cover; null is the cover.
   let burstPick = $state(null);
+  // The Top Shot frame (a `FRAME` file's id) shown in place of the photo; null is the photo.
+  let framePick = $state(null);
   let editing = $state(false);
   let sphere = $state(true);
 
@@ -76,6 +78,7 @@
     motionOn = false;
     holding = false;
     burstPick = null;
+    framePick = null;
     request(new PhotoAssetDetailStore(), { id: current }, { policy: "CacheOrNetwork" })
       .then((data) => {
         if (id !== current) return;
@@ -116,7 +119,10 @@
   let frames = $derived(detail?.files?.filter((file) => file.role === "FRAME") ?? []);
   let burst = $derived(detail?.burstFrames?.length > 1 ? detail.burstFrames : []);
   let picked = $derived(burstPick ? burst.find((frame) => frame.workId === burstPick) ?? null : null);
-  let playing = $derived(Boolean(detail?.motionUrl) && (motionOn || holding) && !picked);
+  // Top Shot's other frames are files of the photo itself, not photos of their own.
+  let topShot = $derived(!burst.length && !isVideo && frames.length ? frames.filter((file) => file.url) : []);
+  let pickedFrame = $derived(framePick ? topShot.find((file) => file.id === framePick) ?? null : null);
+  let playing = $derived(Boolean(detail?.motionUrl) && (motionOn || holding) && !picked && !pickedFrame);
   let panorama = $derived(Boolean(detail?.isPanorama && sphere && !isVideo));
   // Only its owner edits a photo, and not in the Locked Folder.
   let editable = $derived(Boolean(detail && !locked && detail.ownerId === app.viewer?.id && (isVideo || detail.originalPreviewUrl)));
@@ -309,6 +315,9 @@
       {#if thread && tile && actions(tile).includes("favorite")}
         <MenuItem icon={Heart} onSelect={() => onaction?.("favorite", tile, detail)}>{tile.favorite ? "Remove from favorites" : "Add to favorites"}</MenuItem>
       {/if}
+      {#if pickedFrame}
+        <MenuItem icon={DownloadSimple} onSelect={() => save(pickedFrame.url, `${stem(detail.fileName)}-frame-${topShot.indexOf(pickedFrame) + 1}.jpg`)}>Download this frame</MenuItem>
+      {/if}
       <MenuItem icon={FileZip} onSelect={() => attempt(() => downloadPhotos({ workIds: [id] }))}>Download as zip</MenuItem>
       {#if onmove}
         <MenuItem icon={locked ? LockSimpleOpen : LockSimple} onSelect={() => onmove(id)}>{locked ? "Move out of Locked Folder" : "Move to Locked Folder"}</MenuItem>
@@ -337,6 +346,8 @@
             {#if picked}
               {#if picked.thumbhash}<canvas use:thumbhash={picked.thumbhash} aria-hidden="true"></canvas>{/if}
               {#if picked.previewUrl}<img src={mediaUrl(picked.previewUrl)} alt="" draggable="false" />{/if}
+            {:else if pickedFrame}
+              <img class="other-frame" src={mediaUrl(pickedFrame.url)} alt="" draggable="false" />
             {/if}
             {#if playing}
               <!-- svelte-ignore a11y_media_has_caption -->
@@ -353,6 +364,18 @@
             <button type="button" class:current={(burstPick ?? detail.workId) === frame.workId} aria-label="Frame {i + 1} of {burst.length}" aria-pressed={(burstPick ?? detail.workId) === frame.workId} onclick={() => (burstPick = i === 0 ? null : frame.workId)}>
               {#if frame.thumbhash}<canvas use:thumbhash={frame.thumbhash} aria-hidden="true"></canvas>{/if}
               {#if frame.thumbUrl}<img src={mediaUrl(frame.thumbUrl)} alt="" draggable="false" />{/if}
+            </button>
+          {/each}
+        </div>
+      {:else if topShot.length}
+        <div class="burst" role="group" aria-label="Top Shot, {topShot.length + 1} frames">
+          <button type="button" class:current={!framePick} aria-label="The photo" aria-pressed={!framePick} onclick={() => (framePick = null)}>
+            {#if shown.thumbhash}<canvas use:thumbhash={shown.thumbhash} aria-hidden="true"></canvas>{/if}
+            {#if shown.thumbUrl}<img src={mediaUrl(shown.thumbUrl)} alt="" draggable="false" />{/if}
+          </button>
+          {#each topShot as file, i (file.id)}
+            <button type="button" class:current={framePick === file.id} aria-label="Other frame {i + 1} of {topShot.length}" aria-pressed={framePick === file.id} onclick={() => (framePick = file.id)}>
+              <img src={mediaUrl(file.url)} alt="" draggable="false" loading="lazy" decoding="async" />
             </button>
           {/each}
         </div>
@@ -437,6 +460,7 @@
   .burst button:active { transform: scale(0.96); }
   .burst button.current { border-color: var(--accent); }
   .burst canvas, .burst img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .frame img.other-frame { background: #000; animation: motion-in 160ms var(--ease-out); }
   .keep { margin-top: 8px; }
   .nav { position: absolute; top: 50%; translate: 0 -50%; width: 46px; height: 46px; background: rgb(0 0 0 / 0.35); color: #fff; opacity: 0; transition: opacity var(--t); }
   .stage:hover .nav, .nav:focus-visible { opacity: 1; }

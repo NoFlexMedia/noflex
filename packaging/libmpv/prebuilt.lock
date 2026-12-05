@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# The libmpv the apps play through on Android, macOS, Windows and Linux: a
-# release's manifest.toml from https://github.com/GodTamIt/libmpv-builds, as
-# published. Don't edit it; see packaging/libmpv/AGENTS.md.
+# The libmpv the apps play through: a release's manifest.toml from
+# https://github.com/GodTamIt/libmpv-builds, as published. Don't edit it; see
+# packaging/libmpv/AGENTS.md.
 
 schema = 1
-tag = "0.42.0-r2"
-commit = "1abeddd6c5d8cf10b0f6927849bd92569f65b5e2"
-inputs = "6217abd5885e7f92f3a244cd26d229ac6b1e3aa6dd5acdf9762bd6535f76c0e4"
+tag = "0.42.0-r3"
+commit = "8adedae597d5829a701a4fb26838648ffc2a89ef"
+inputs = "01885f11f28b8e1b62e3190e8b2ed3ae706de0a4d0d4f924529a646dae217ab2"
 
 [components.mpv]
 version = "0.42.0"
@@ -45,40 +45,46 @@ tag = "v1.0.18"
 commit = "15393e4937aa95bcf865d92143735746aeb654fa"
 repo = "https://github.com/fribidi/fribidi.git"
 
+[components.spatialaudiobridge]
+version = "2.0.0"
+tag = "2.0.0"
+commit = "61ed9b602b0736954d34288aa635731a67217a59"
+repo = "https://github.com/kristofferR/SpatialAudioBridge.git"
+
 [components.ffmpeg-sdk]
 version = "9.0.3"
-tag = "sdk-9.0.3-r1"
+tag = "sdk-9.0.3-r2"
 commit = "76c070aa057b590b75343e848f8b98b03c496572"
 repo = "https://github.com/GodTamIt/ffmpeg-builds.git"
 
 [assets."libmpv-android.aar"]
-sha256 = "334746ed03f908ae1c17fe20f28c1dc8f66d68a1003fa3f3dfe478de9fda3174"
-size = 61464380
+sha256 = "ab28f75d238b8bdf6782c0c6614d4292a23039628cc6604ad40522be721a7972"
+size = 64836923
 
 [assets."libmpv-corresponding-source.tar.gz"]
-sha256 = "c639872e443f7b60ee9e0507dbb8d82793b67c042cd0fc2c736ee1f48cff0452"
-size = 153099205
+sha256 = "cd77f2acf89b97dce636ab954c4fffc22eb74de45682e44e8f276a4935d4f8f3"
+size = 154637660
 
 [assets."libmpv-ios.zip"]
-sha256 = "63d70f1a981a0014b8f56cb08ffc66985f73a2e9a10317a0162c4485a4663a7e"
-size = 39282701
+sha256 = "6db32a97c931cef9efcea96bb12e2deb2a4dab1f37393b097ad4a782aacdec44"
+size = 44469789
 
 [assets."libmpv-linux-arm64.tar.gz"]
-sha256 = "412f4b1d4328a2132ed7791ce9512683e5b09bb686fef3d55566565323afdbd5"
-size = 17623397
+sha256 = "38f51310348dcc2fcfef02b19bdcafefc579b31893bf9cd25112563c59f4caf2"
+size = 17719884
 
 [assets."libmpv-linux-x86_64.tar.gz"]
-sha256 = "e5fbc86b9a96d39e7c32f347d4bb9c0a8947e04d409a12f638bff129dddf6811"
-size = 18889581
+sha256 = "185f182f6f1c5ffbe2c5ea05ff184bd92e6691a503d68e53a9626c8c1c3118e2"
+size = 18987840
 
 [assets."libmpv-macos.zip"]
-sha256 = "43a8cda2b33998b79af7355fb24a9196880b493827786418b99c315d1fdaeace"
-size = 29762137
+sha256 = "8a3264f33adfeb3a0f04b8cb71556f7359e15d39a6a728a1dbb07552e9922e60"
+size = 31824029
 
 [assets."libmpv-windows-arm64.zip"]
-sha256 = "bfb0d456ee87640f085ada3d7487b59dfa9b64bca49852a2de349a1c56fc1200"
-size = 13449594
+sha256 = "07bee4a016178c200f580e835f5dbb250dad6ec645bd445199d6609c8e574cb5"
+size = 13545129
 
 [assets."libmpv-windows-x86_64.zip"]
-sha256 = "8b5327654e885f0d342e98f19c6fb9771f8da9003c19728126cdd549ac318d98"
-size = 17187733
+sha256 = "43c8e7aba5d4bb6d89b3b2c4a44a0cfb0156656fbecd49c26b64c9d7d066d30d"
+size = 17291473

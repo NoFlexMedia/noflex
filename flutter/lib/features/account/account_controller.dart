@@ -145,7 +145,13 @@ String? sessionIdOfToken(String? token) {
   }
 }
 
-String _pictureTier(int pixels) => pixels >= pixels2160p ? '4K' : '1080p';
+String _pictureTier(int pixels) => pixels >= pixels4320p
+    ? '8K'
+    : pixels >= pixels2160p
+    ? '4K'
+    : pixels >= pixels1080p
+    ? '1080p'
+    : '720p';
 
 /// What the probe found for a codec, in words.
 ({bool hardware, String detail}) decoderSummary(

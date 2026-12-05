@@ -177,6 +177,11 @@ class ActivePlayback {
   final List<StreamQuality> qualities;
 
   String get url => localPath ?? session!.url;
+
+  /// The picture arrives in HDR: an HDR master, unless the server tone-maps it.
+  bool get hdrPicture =>
+      (version?.probe.video?.isHdr ?? false) &&
+      session?.decision?.tonemap != true;
   bool get transcoding => session?.transcoding ?? false;
   int get offsetMs => transcoding ? session!.startPositionMs : 0;
 

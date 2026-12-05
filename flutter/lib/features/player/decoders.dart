@@ -30,8 +30,27 @@ class DecodeCeiling {
   List<int> toJson() => [pixels, bitDepth];
 }
 
+const pixels720p = 1280 * 720;
 const pixels1080p = 1920 * 1080;
 const pixels2160p = 3840 * 2160;
+const pixels4320p = 7680 * 4320;
+
+/// Frames a second software has to decode a size at to be trusted with it: a
+/// 24 fps film with half again in hand, for the rest of the player and for a
+/// phone that warms up.
+const softwareFps = 36.0;
+
+/// The largest picture software keeps up with, from how many frames a second
+/// it decoded of the 4K speed clip. dav1d's work grows with the picture (8K
+/// takes 3.7 times as long as 4K), so one measurement places every size.
+DecodeCeiling softwareCeilingFrom(double fps2160p) {
+  for (final pixels in const [pixels4320p, pixels2160p, pixels1080p]) {
+    if (fps2160p * pixels2160p / pixels >= softwareFps) {
+      return DecodeCeiling(pixels, 10);
+    }
+  }
+  return const DecodeCeiling(pixels720p, 10);
+}
 
 /// The server's video codec names, in the spelling the probe report uses.
 const measuredCodecs = ['h264', 'h265', 'av1', 'vp9'];
@@ -58,9 +77,9 @@ class DecoderProfile {
   /// Per codec, every size and depth that decoded in hardware.
   final Map<String, List<DecodeCeiling>> hardware;
 
-  /// The most software can do in real time here. Unlike hardware this isn't
-  /// measured per codec: dav1d and friends scale with the CPU, and a clip of
-  /// black frames says nothing about a film.
+  /// The most software can do in real time here, measured on AV1, the costliest
+  /// codec it decodes, with a clip that has a film's detail and grain: black
+  /// frames would say nothing about a film. The other codecs cost less.
   final DecodeCeiling softwareCeiling;
 
   /// libmpv's audio decoders by codec name. The bundles differ: Windows has no

@@ -2,8 +2,9 @@
 //
 // Measures what this device decodes in hardware by asking the real decoder:
 // libmpv plays a few black frames of each codec with no video output and says
-// what it used. One code path on every platform, and the same stack playback
-// will use, so a driver or OS claim can't disagree with what actually happens.
+// what it used. Then it times software on a 4K AV1 clip with real detail. One
+// code path on every platform, and the same stack playback will use, so a
+// driver or OS claim can't disagree with what actually happens.
 
 import 'dart:async';
 import 'dart:convert';
@@ -28,25 +29,18 @@ const _ladder = [
   (height: 2160, depth: 10, pixels: pixels2160p),
 ];
 
-/// What software can sustain. Phones throttle long before their benchmark
-/// numbers suggest, so they get 1080p; desktops get 4K.
-DecodeCeiling softwareCeilingFor({
-  required bool mobile,
-  required int processors,
-}) => mobile
-    ? const DecodeCeiling(pixels1080p, 10)
-    : processors >= 6
-    ? const DecodeCeiling(pixels2160p, 10)
-    : const DecodeCeiling(pixels1080p, 10);
+/// 4K 10-bit AV1 with a film's detail and grain, for timing software: its
+/// frames, played this many times over so threads have time to fill.
+const _speedClip = 'av1-speed-2160-10';
+const _speedFrames = 12;
+const _speedPlays = 4;
+
+/// What software is assumed to manage when it couldn't be timed.
+const _unmeasuredSoftware = DecodeCeiling(pixels1080p, 10);
 
 class DecoderProbeService {
   final profile = signal<DecoderProfile?>(null);
   Future<DecoderProfile>? _measuring;
-
-  DecodeCeiling get _software => softwareCeilingFor(
-    mobile: Platform.isAndroid || Platform.isIOS,
-    processors: Platform.numberOfProcessors,
-  );
 
   /// The measured profile, from cache when this build on this OS has one.
   Future<DecoderProfile> ready() => _measuring ??= _load();
@@ -102,6 +96,8 @@ class DecoderProbeService {
     final watch = Stopwatch()..start();
     final hardware = <String, List<DecodeCeiling>>{};
     var audio = const <String>{};
+    var software = _unmeasuredSoftware;
+    double? fps;
     String? api;
     final player = Player(
       configuration: const PlayerConfiguration(
@@ -135,17 +131,20 @@ class DecoderProbeService {
           (hardware[codec] ??= []).add(DecodeCeiling(step.pixels, step.depth));
         }
       }
+      fps = await _softwareSpeed(native, player);
+      if (fps != null) software = softwareCeilingFrom(fps);
     } catch (error) {
       debugPrint('decoder probe failed: $error');
     } finally {
       unawaited(player.dispose());
     }
     debugPrint(
-      'decoder probe: $hardware via $api in ${watch.elapsedMilliseconds}ms',
+      'decoder probe: $hardware via $api, software 4K AV1 at '
+      '${fps?.toStringAsFixed(1)} fps, in ${watch.elapsedMilliseconds}ms',
     );
     return DecoderProfile(
       hardware: hardware,
-      softwareCeiling: _software,
+      softwareCeiling: software,
       audioDecoders: audio,
       hwdecApi: api,
     );
@@ -174,6 +173,42 @@ class DecoderProbeService {
       }
     }
     return null;
+  }
+
+  /// Frames a second software decodes the speed clip at, as fast as it goes:
+  /// timed from its first frame out to its end, so opening isn't counted.
+  /// Zero when it's too slow for even 1080p, which isn't waited out; null if
+  /// it never got going.
+  Future<double?> _softwareSpeed(NativePlayer native, Player player) async {
+    const frames = _speedFrames * _speedPlays - 1;
+    final slowest = softwareFps * pixels1080p / pixels2160p;
+    final budget = Duration(milliseconds: (frames / slowest * 1000).ceil());
+    await native.setProperty('hwdec', 'no');
+    await native.setProperty('untimed', 'yes');
+    await native.setProperty('loop-file', '${_speedPlays - 1}');
+    try {
+      await player.open(Media('$_clipDir/$_speedClip.mkv'));
+      final started = DateTime.now();
+      Stopwatch? clock;
+      while (true) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        if (clock == null) {
+          final format = await native.getProperty('video-params/pixelformat');
+          if (format.isNotEmpty) {
+            clock = Stopwatch()..start();
+          } else if (DateTime.now().difference(started) > budget) {
+            return null;
+          }
+        } else if (await native.getProperty('eof-reached') == 'yes') {
+          return frames * 1e6 / clock.elapsedMicroseconds;
+        } else if (clock.elapsed > budget) {
+          return 0;
+        }
+      }
+    } finally {
+      await native.setProperty('untimed', 'no');
+      await native.setProperty('loop-file', 'no');
+    }
   }
 
   static Set<String> _audioDecoders(String list) {

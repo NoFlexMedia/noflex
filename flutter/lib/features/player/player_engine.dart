@@ -18,6 +18,13 @@ import 'video_surface.dart';
 /// devices" in `flutter/AGENTS.md`.
 const androidVo = String.fromEnvironment('NOFLEX_ANDROID_VO');
 
+/// libmpv can seek an HLS stream of fragmented MP4. Android's bundles FFmpeg
+/// 6.0, whose HLS demuxer re-reads the init section on a seek: the mp4 demuxer
+/// under it then keeps the fragments it had parsed, and either reuses the wrong
+/// one's headers or carries on from where it had read to, so a seek reads to
+/// the end or lands seconds late. MPEG-TS segments seek.
+bool get seeksFragmentedHls => !Platform.isAndroid;
+
 /// libmpv's demuxer cache, which also bounds when its input rate says anything
 /// of the connection.
 const bufferBytes = 64 * 1024 * 1024;

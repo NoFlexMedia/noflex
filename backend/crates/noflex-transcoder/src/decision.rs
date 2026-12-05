@@ -507,7 +507,7 @@ pub fn decide(
         let Some(video_plan) = plan_video(video, v_issues, &video_ok, caps, opts) else {
             continue;
         };
-        let Some(audio_plan) = plan_audio(audio, a_issues, &audio_ok, caps, opts) else {
+        let Some(audio_plan) = plan_audio(audio, a_issues, &audio_ok, container, caps, opts) else {
             continue;
         };
         let plan = TranscodePlan {
@@ -664,6 +664,7 @@ fn plan_audio(
     audio: Option<&AudioStreamProbe>,
     issues: TranscodeReasons,
     allowed: &[AudioCodec],
+    container: HlsSegmentContainer,
     caps: &ClientCapabilities,
     opts: &DecideOptions,
 ) -> Option<AudioPlan> {
@@ -687,8 +688,23 @@ fn plan_audio(
         .unwrap_or(6);
     Some(AudioPlan::Encode {
         codec,
-        channels: a.channels.min(ceiling).max(1),
+        channels: a
+            .channels
+            .min(ceiling)
+            .min(encode_channels(codec, container))
+            .max(1),
     })
+}
+
+/// The most channels ffmpeg encodes `codec` with into `container`. Its AC-3
+/// and E-AC-3 encoders stop at 5.1 and MP3 at stereo, and AAC in TS is ADTS,
+/// which has no channel configuration for the 7.1 its encoder writes.
+fn encode_channels(codec: AudioCodec, container: HlsSegmentContainer) -> u8 {
+    match (codec, container) {
+        (AudioCodec::Ac3 | AudioCodec::Eac3, _) | (AudioCodec::Aac, HlsSegmentContainer::Ts) => 6,
+        (AudioCodec::Mp3, _) => 2,
+        _ => 8,
+    }
 }
 
 /// The profile to encode `codec` in: the most capable 8-bit profile the
@@ -1340,6 +1356,36 @@ mod tests {
                 codec: AudioCodec::Aac,
                 channels: 6
             }
+        );
+    }
+
+    #[test]
+    fn audio_encodes_fit_the_encoder_and_segments() {
+        let mut caps = ClientCapabilities::web();
+        caps.hls = vec![HlsProfile {
+            segment_container: HlsSegmentContainer::Ts,
+            video_codecs: vec![VideoCodec::H264],
+            audio_codecs: vec![AudioCodec::Aac],
+        }];
+        // The client could take 7.1; ADTS can't carry it.
+        caps.audio_codecs[0].max_channels = Some(8);
+        let mut p = probe("matroska", h264_1080p(), audio("opus", 8));
+        p.format_bit_rate = None;
+        let (plan, _) = transcoding(&decide_default(&p, &caps));
+        assert_eq!(
+            plan.audio,
+            AudioPlan::Encode {
+                codec: AudioCodec::Aac,
+                channels: 6
+            }
+        );
+        assert_eq!(
+            encode_channels(AudioCodec::Aac, HlsSegmentContainer::Fmp4),
+            8
+        );
+        assert_eq!(
+            encode_channels(AudioCodec::Eac3, HlsSegmentContainer::Fmp4),
+            6
         );
     }
 

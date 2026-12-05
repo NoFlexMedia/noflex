@@ -8,6 +8,7 @@ import 'package:built_collection/built_collection.dart';
 
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import 'decoders.dart';
+import 'player_engine.dart';
 
 const _videoCodecs = {
   'h264': GVideoCodec.H264,
@@ -54,10 +55,18 @@ List<GVideoCodec> transcodeCodecs(DecoderProfile profile) => [
   GVideoCodec.H264,
 ];
 
+/// [tsFirst] asks for MPEG-TS segments ahead of fragmented MP4 for what the
+/// server encodes, where libmpv can't seek fMP4 ([seeksFragmentedHls]). The
+/// server takes the first of equally good profiles, and fMP4 stays listed for
+/// what TS can't carry and for optimized versions. That libmpv's FFmpeg has no
+/// Opus parser, which Opus in TS needs; and the server would rather copy audio
+/// into fMP4 than encode it into TS, so its streams leave Opus out altogether.
 GClientCapabilities buildCapabilities(
   DecoderProfile profile, {
   int? maxBitrateBps,
+  bool? tsFirst,
 }) {
+  final ts = tsFirst ?? !seeksFragmentedHls;
   final audio = [
     for (final entry in _audioCodecs.entries)
       if (profile.audioDecoders.isEmpty ||
@@ -76,6 +85,26 @@ GClientCapabilities buildCapabilities(
     GVideoCodec.H263,
     GVideoCodec.THEORA,
   ];
+
+  final hlsAudio = [
+    for (final codec in audio)
+      if (codec != GAudioCodec.TRUEHD &&
+          codec != GAudioCodec.DTS &&
+          codec != GAudioCodec.PCM &&
+          !(ts && codec == GAudioCodec.OPUS))
+        codec,
+  ];
+  GHlsProfile hls(
+    GHlsSegmentContainer container,
+    List<GVideoCodec> v,
+    List<GAudioCodec> a,
+  ) => GHlsProfile(
+    (h) => h
+      ..segmentContainer = container
+      ..videoCodecs.replace(v)
+      ..audioCodecs.replace(a),
+  );
+  final encoded = transcodeCodecs(profile);
 
   GDirectPlayProfile direct(
     String container,
@@ -105,27 +134,16 @@ GClientCapabilities buildCapabilities(
         direct('wav', const [], [GAudioCodec.PCM]),
       ])
       ..hls.replace([
-        GHlsProfile(
-          (h) => h
-            ..segmentContainer = GHlsSegmentContainer.FMP4
-            ..videoCodecs.replace(transcodeCodecs(profile))
-            ..audioCodecs.replace([
-              for (final codec in audio)
-                if (codec != GAudioCodec.TRUEHD &&
-                    codec != GAudioCodec.DTS &&
-                    codec != GAudioCodec.PCM)
-                  codec,
-            ]),
-        ),
-        GHlsProfile(
-          (h) => h
-            ..segmentContainer = GHlsSegmentContainer.TS
-            ..videoCodecs.replace([GVideoCodec.H264])
-            ..audioCodecs.replace([
-              GAudioCodec.AAC,
-              GAudioCodec.MP3,
-              GAudioCodec.AC3,
-            ]),
+        if (ts)
+          hls(GHlsSegmentContainer.TS, [
+            for (final codec in encoded)
+              if (codec == GVideoCodec.H264 || codec == GVideoCodec.H265) codec,
+          ], hlsAudio),
+        hls(GHlsSegmentContainer.FMP4, encoded, hlsAudio),
+        hls(
+          GHlsSegmentContainer.TS,
+          const [GVideoCodec.H264],
+          const [GAudioCodec.AAC, GAudioCodec.MP3, GAudioCodec.AC3],
         ),
       ])
       ..videoCodecs.replace([

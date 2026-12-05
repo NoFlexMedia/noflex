@@ -236,6 +236,33 @@ void main() {
       },
     );
 
+    test('asks for TS segments first where libmpv can\'t seek fMP4', () {
+      final first = buildCapabilities(desktop, tsFirst: true).hls.first;
+      expect(first.segmentContainer, GHlsSegmentContainer.TS);
+      // TS carries what's encoded but AV1; fMP4 stays for the rest.
+      expect(first.videoCodecs, [GVideoCodec.H265, GVideoCodec.H264]);
+      expect(first.audioCodecs, contains(GAudioCodec.EAC3));
+      // Not in TS there, so not in fMP4 either, or fMP4 would win by copying it.
+      for (final profile in buildCapabilities(desktop, tsFirst: true).hls) {
+        expect(profile.audioCodecs, isNot(contains(GAudioCodec.OPUS)));
+      }
+      expect(
+        buildCapabilities(desktop, tsFirst: false).hls.first.audioCodecs,
+        contains(GAudioCodec.OPUS),
+      );
+      expect(
+        buildCapabilities(
+          desktop,
+          tsFirst: true,
+        ).hls.map((p) => p.segmentContainer),
+        contains(GHlsSegmentContainer.FMP4),
+      );
+      expect(
+        buildCapabilities(desktop, tsFirst: false).hls.first.segmentContainer,
+        GHlsSegmentContainer.FMP4,
+      );
+    });
+
     test('only claims audio this build of libmpv can decode', () {
       const windows = DecoderProfile(
         softwareCeiling: DecodeCeiling(pixels1080p, 10),
@@ -245,6 +272,19 @@ void main() {
       final direct = caps.directPlay.firstWhere((p) => p.container == 'mkv');
       expect(direct.audioCodecs, contains(GAudioCodec.DTS));
       expect(direct.audioCodecs, isNot(contains(GAudioCodec.TRUEHD)));
+    });
+  });
+
+  group('softwareCeilingFrom', () {
+    test('places every size from the 4K rate, with room to spare', () {
+      // 8K is four times the picture, so it needs four times the rate.
+      expect(softwareCeilingFrom(150).pixels, pixels4320p);
+      expect(softwareCeilingFrom(140).pixels, pixels2160p);
+      expect(softwareCeilingFrom(36).pixels, pixels2160p);
+      expect(softwareCeilingFrom(30).pixels, pixels1080p);
+      expect(softwareCeilingFrom(8).pixels, pixels720p);
+      expect(softwareCeilingFrom(0).pixels, pixels720p);
+      expect(softwareCeilingFrom(60).bitDepth, 10);
     });
   });
 }

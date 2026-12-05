@@ -424,12 +424,14 @@ class PlayerController {
     // SurfaceTexture's conversion knows nothing of PQ or HLG: HDR has to come
     // back to libmpv as frames for its tone-mapping.
     if (Platform.isAndroid && androidVo.isEmpty) {
-      final hdr = next.version?.probe.video?.isHdr ?? false;
-      await _engine.setProperty('hwdec', hdr ? 'mediacodec-copy' : 'auto-safe');
+      await _engine.setProperty(
+        'hwdec',
+        next.hdrPicture ? 'mediacodec-copy' : 'auto-safe',
+      );
     }
     if (_engine.surface case final pending?) {
       final surface = await pending;
-      await surface.hdr(next.version?.probe.video?.isHdr ?? false);
+      await surface.hdr(next.hdrPicture);
       await VideoSurface.activateAudio();
       if (_stale(opened)) return;
     }
@@ -457,11 +459,11 @@ class PlayerController {
     // A linear transcode already starts at the resume point; everything else
     // seeks to it.
     final local = next.resumeMs - next.offsetMs;
-    // Android's libmpv can't seek in the HLS form of a ready file: it reads on
-    // to the end without ever landing. The file itself seeks, but having no index
+    // Android's libmpv can't seek in the HLS form of a ready file
+    // ([seeksFragmentedHls]). The file itself seeks, but having no index
     // it opens by walking every fragment, which over a real connection takes far
     // longer than HLS does. So it's only worth it for what HLS can't do.
-    final file = Platform.isAndroid ? next.session?.fileUrl : null;
+    final file = seeksFragmentedHls ? null : next.session?.fileUrl;
     final openFile = file != null && local > 1000;
     opened.readyHls = file != null && !openFile;
     await _engine.open(

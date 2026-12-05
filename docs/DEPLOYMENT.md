@@ -151,7 +151,29 @@ Set `backup.dir` to a folder on another volume ([keys](CONFIGURATION.md#backups)
 - To restore, stop the server, move `noflex.db` and any `noflex.db-*` files out of `data_dir`, copy the backup in as `noflex.db`, and start the server.
 - **`database.key` in `data_dir` encrypts the database and its backups.** Back it up apart from them: without it neither opens, and the server refuses to start rather than make a new one. A database made before NoFlex encrypted its database stays unencrypted, and so do its backups, which hold each user's keys to the servers they've linked: store those as you would passwords.
 - `jwt.key` in `data_dir` signs sessions; without it, everyone signs in again. `optimized/` can be left out, as the server prepares versions again as needed.
-- **`photos.key` in `data_dir` is the only way into every Photos library.** Back it up with the photos folder (`photos.dir`), but keep the copies apart: either alone is useless, together they're everyone's pictures. Lose the key and the photos are gone for good; the server refuses to start rather than make a new one.
+- **`photos.key` in `data_dir` is the only way into every Photos library.** Back it up with the photos folder (`photos.dir`), but keep the copies apart: either alone is useless, together they're everyone's pictures. Lose the key and the photos are gone for good; the server refuses to start rather than make a new one. See [Photos](#photos) for saving a copy from the web client.
+
+## Photos
+
+Each user's Photos library is encrypted on disk under keys the server holds, so the server can make thumbnails, search and share; a user's Locked Folder is the part it can't open on its own.
+
+### Backing up the keys
+
+- **Administration → Photos → Encryption keys** lists the key files the server can't run without and downloads each after you give your password again. Keep the copies offline or in a password manager, never beside the server's own backups, as a key plus a copy of the disks is everyone's photos.
+- To restore one, stop the server, copy it into `data_dir` under the same name, owned by the server's user with mode `0600`, and start the server. It tightens a key readable by others to `0600` itself, and refuses one that isn't its own to fix.
+- The server refuses to start when photos were encrypted under a key that's gone, rather than make a new one and strand them.
+
+### What the Locked Folder protects
+
+- A Locked Folder's photos are sealed under a second key, wrapped by its owner's passphrase with Argon2id and peppered with `photos.key`. The server holds the unwrapped key in memory only, for the session that unlocked it, for ten minutes at most; a restart locks every folder. Neither the unwrapped key nor the passphrase reaches the database, the disk or the client.
+- That protects them from someone holding the server's disks or its backups, and from an administrator browsing the server or its database: locked photos are left out of the timeline, search, every listing and every administrator's view, and their files won't open without the owner's passphrase.
+- It doesn't protect them from whoever runs the server. Someone who can change the server's code or read its memory can record the key while its owner has the folder open. A user who needs that has to keep those photos off a server they don't run.
+- Nobody can recover a forgotten passphrase. Its owner can only delete the folder, and everything in it, and start again.
+
+### Imports
+
+- A Google Takeout's archives are kept sealed in `photos.dir/.imports` until the import finishes, so the photos folder needs room for the archives and the photos at once.
+- A server folder attached to someone's library is only read: the server's user needs read access to it, and nothing in it is changed or moved. The library keeps encrypted copies, which count towards what it takes up but aren't held to the user's storage limit, since an administrator chose them. Importing again takes only what's new.
 
 ## Deleted accounts
 

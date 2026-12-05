@@ -32,6 +32,15 @@ The `noflex` binary: config, wiring, HTTP routes, and the background workers. Se
 - **A photo's pictures are made in the background** (`src/photos/derive.rs`, woken by each landing): a 2048 px preview, a 640 px thumbnail from it, and a ThumbHash, all sealed, as zenjpeg JPEGs until the AVIF pipeline lands. JPEG, PNG and WebP decode in process; everything else goes to ffmpeg through a memfd on Linux (stdin elsewhere), so the plaintext never touches disk. A still nothing can read is marked and not tried again. ffmpeg's scale only ever shrinks.
 - Erasing the server removes `photos.key`, and from `photos.dir` only `.uploads` and folders named by a library id.
 
+### Locked Folder, zips and imports
+
+- **A Locked Folder key lives only in `Unlocks`** (`src/photos/unlocks.rs`), per session, for `UNLOCK_TTL`; it's never written anywhere. Anything reading a locked asset's bytes takes its key from `Ingest::asset_key` with the request's own user and session, never `any_key`, which is for the deriver alone.
+- **A file is never sealed again in place.** Moving an asset in or out of the Locked Folder writes each of its files under the other key at a `.locked` path (`sealed_path`), and `move_photo_asset` swaps the paths and queues the old ones in `photo_file_removals` in one transaction; `PhotoVault::remove_orphaned_files` deletes them. Removing a sealed file goes through that queue too, so a crash never strands one under a key nobody should hold.
+- Derivative paths are the stored `photo_derivatives.path`; never recompute one from `Ingest::derived` to read it.
+- **Zips stream** (`src/photos/zip.rs`): stored entries with data descriptors, ZIP64 only where a field overflows. Never collect a zip in memory; test changes against the `zip` crate with `always_zip64`.
+- **Imports land through `Ingest::land`**, as uploads do: sealed to `.uploads` while hashed, then `begin_photo_upload` for dedupe and quota. A Takeout's archives are all opened before pairing, as Takeout splits folders across them. An attached folder is walked without following links and opened through `RootCapability`, and never written.
+- Every import reports through the `PhotoImports` background task with counts only: never `working_on` a photo, as administrators see the task.
+
 ## Erasure
 
 - **Deleting an account is one serial transaction** (`Storage::delete_account`): the user row, sessions and API keys go before the mutation answers. What can't cascade (the activity log, files on disk) waits in `account_purges` for `PurgeWorker` (`src/erasure.rs`).

@@ -25,6 +25,11 @@ The canonical GraphQL schema and its resolvers, the only API clients use.
 - **`rememberedProfiles` is the one read a refresh token authenticates**, for a sign-in screen's tiles; it rotates nothing.
 - Account deletion and server reset span this crate, storage and the server; see [`../noflex-server/AGENTS.md`](../noflex-server/AGENTS.md#erasure).
 
+## Photos
+
+- **The Locked Folder is per session.** `PhotoCaller` carries the request's session, and a locked photo shows (`photoAsset`, `lockedPhotos`, `preparePhotoDownload`) only while `PhotoVaultService::locked_folder_unlocked_until` says that session holds it open. A caller without a session (an API key) can't unlock.
+- Resolvers decide who may act; `PhotoVaultService` (`src/photos/service.rs`) holds keys, files and signed byte URLs. Administrators reach import paths and counts and the server's key files, never a library's contents.
+
 ## NoFlex Connect
 
 - **Connect is in memory** (`src/connect.rs`): a command is for a device listening now, never queued, and nothing survives a restart.

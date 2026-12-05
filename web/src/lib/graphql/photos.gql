@@ -102,6 +102,23 @@ mutation RevertPhotoEdit($id: ID!) {
   revertPhotoEdit(workId: $id) { ...PhotoTile previewUrl edit { ...PhotoEditFields } }
 }
 
+query PhotoMemories($today: String!) @cache(policy: NetworkOnly) {
+  photoMemories(today: $today) {
+    id
+    kind
+    title
+    yearsAgo
+    from
+    to
+    cover { ...PhotoTile previewUrl }
+    assets { ...PhotoTile previewUrl }
+  }
+}
+
+mutation DismissPhotoMemory($id: String!) {
+  dismissPhotoMemory(id: $id)
+}
+
 query PhotoChecksumsPresent($checksums: [String!]!) @cache(policy: NetworkOnly) {
   photoChecksumsPresent(checksums: $checksums)
 }

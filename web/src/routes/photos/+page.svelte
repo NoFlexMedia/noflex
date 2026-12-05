@@ -19,6 +19,7 @@
   import { attempt, toast } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
   import LibrarySettings from "$components/photos/LibrarySettings.svelte";
+  import Memories from "$components/photos/Memories.svelte";
   import ScopeView from "$components/photos/ScopeView.svelte";
   import TakeoutImport from "$components/photos/TakeoutImport.svelte";
   import UploadTray from "$components/photos/UploadTray.svelte";
@@ -165,6 +166,7 @@
         <button class="btn sm" type="button" onclick={() => filePicker.click()}><UploadSimple size={16} />Upload</button>
       </State>
     {:else}
+      {#if !addTo}<Memories />{/if}
       <ScopeView {timeline} {ownerName} {addTo} onchanged={() => refetch(home)} onadded={() => goto(`/photos/albums/${addTo.id}`)} />
     {/if}
   {/if}

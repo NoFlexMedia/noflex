@@ -22,6 +22,7 @@ mod exif;
 pub mod formats;
 mod heif;
 pub mod names;
+pub mod places;
 mod quicktime;
 pub mod takeout;
 mod xmp;

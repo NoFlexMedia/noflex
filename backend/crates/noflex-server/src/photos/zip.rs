@@ -7,6 +7,9 @@
 //! followed by a data descriptor (as `zip -` writes to a pipe), and the
 //! archive turns ZIP64 only where a size, an offset or the count needs it.
 //! Nothing is held but the central directory, a few dozen bytes an entry.
+//! As the sizes and names settle every byte's place, the archive's length
+//! is known before it's written ([`zip_len`]), and sent as `Content-Length`
+//! so a browser shows how far a download has got.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -93,7 +96,8 @@ impl<W: Write> ZipWriter<W> {
         self.force_zip64 || value >= u64::from(u32::MAX)
     }
 
-    /// Store `reader`'s bytes as `name`, modified at `modified`.
+    /// Store `reader`'s bytes as `name`, modified at `modified`, returning
+    /// how many there were.
     ///
     /// # Errors
     /// Reading or writing failed; the archive is unusable after.
@@ -102,7 +106,7 @@ impl<W: Write> ZipWriter<W> {
         name: &str,
         modified: OffsetDateTime,
         reader: &mut impl Read,
-    ) -> io::Result<()> {
+    ) -> io::Result<u64> {
         let (time, date) = dos_time(modified);
         let offset = self.written;
         let name = name.as_bytes().to_vec();
@@ -152,7 +156,7 @@ impl<W: Write> ZipWriter<W> {
             time,
             date,
         });
-        Ok(())
+        Ok(size)
     }
 
     /// Write the central directory and the end records, returning `W`.
@@ -250,6 +254,32 @@ impl<W: Write> ZipWriter<W> {
         self.out.flush()?;
         Ok(self.out)
     }
+}
+
+/// The length of the archive [`ZipWriter`] writes of entries with these
+/// names' lengths in bytes and these sizes, in order.
+pub fn zip_len(entries: impl IntoIterator<Item = (usize, u64)>) -> u64 {
+    layout_len(entries, false)
+}
+
+/// [`zip_len`], every ZIP64 field written if `force_zip64`.
+fn layout_len(entries: impl IntoIterator<Item = (usize, u64)>, force_zip64: bool) -> u64 {
+    let wide = |value: u64| force_zip64 || value >= u64::from(u32::MAX);
+    let mut written = 0u64;
+    let mut directory = 0u64;
+    let mut count = 0u64;
+    for (name, size) in entries {
+        let (name, offset) = (name as u64, written);
+        written += 30 + name + size + if wide(size) { 24 } else { 16 };
+        let extra = match (wide(size), wide(offset)) {
+            (false, false) => 0,
+            (size, offset) => 4 + if size { 16 } else { 0 } + if offset { 8 } else { 0 },
+        };
+        directory += 46 + name + extra;
+        count += 1;
+    }
+    let zip64 = force_zip64 || count >= u64::from(u16::MAX) || wide(written) || wide(directory);
+    written + directory + if zip64 { 56 + 20 } else { 0 } + 22
 }
 
 /// MS-DOS time and date, which zips keep in local time to two seconds.
@@ -362,6 +392,12 @@ struct Item {
     reader: DecryptingReader<std::fs::File>,
 }
 
+impl Item {
+    fn size(&self) -> u64 {
+        self.reader.len()
+    }
+}
+
 /// `GET /photos/downloads/{ticket}`: the zip, streamed. Each photo is
 /// checked as its own URL would be: the caller's to see, or in their Locked
 /// Folder while their session has it unlocked. Any that aren't are left out.
@@ -403,6 +439,12 @@ pub(super) async fn download(
         HeaderValue::from_static("application/zip"),
     );
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(
+        header::CONTENT_LENGTH,
+        HeaderValue::from(zip_len(
+            items.iter().map(|item| (item.name.len(), item.size())),
+        )),
+    );
     let ascii: String = name
         .chars()
         .map(|c| {
@@ -424,7 +466,18 @@ pub(super) async fn download(
     tokio::task::spawn_blocking(move || {
         let mut zip = ZipWriter::new(ChannelWriter::new(tx.clone()));
         for mut item in items {
-            if let Err(error) = zip.add(&item.name, item.modified, &mut item.reader) {
+            let size = item.size();
+            // The length sent counts on each file being the size it said.
+            let added = zip
+                .add(&item.name, item.modified, &mut item.reader)
+                .and_then(|stored| match stored == size {
+                    true => Ok(()),
+                    false => Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("{} read {stored} bytes of {size}", item.name),
+                    )),
+                });
+            if let Err(error) = added {
                 if error.kind() != io::ErrorKind::BrokenPipe {
                     tracing::error!(%error, "photos: writing a download failed");
                     let _ = tx.blocking_send(Err(error));
@@ -504,11 +557,28 @@ async fn open_items(
             .taken_offset_minutes
             .and_then(|m| UtcOffset::from_whole_seconds(m * 60).ok())
             .unwrap_or(UtcOffset::UTC);
+        let modified = asset.taken_at.to_offset(offset);
+        // An edited photo comes as edited too, beside what's kept.
+        let edited = match asset.edit.as_ref().and_then(|e| e.rendition.as_ref()) {
+            Some(rendition) => storage.media_file_by_id(rendition.media_file_id).await?,
+            None => None,
+        };
+        let stem = name
+            .rsplit_once('.')
+            .map_or(name.as_str(), |(stem, _)| stem)
+            .to_string();
         items.push(Item {
             name: unique_name(&mut taken, &name),
-            modified: asset.taken_at.to_offset(offset),
+            modified,
             reader: vault.ingest.open(&key, &media).await?,
         });
+        if let Some(edited) = edited {
+            items.push(Item {
+                name: unique_name(&mut taken, &format!("{stem} (edited).jpg")),
+                modified,
+                reader: vault.ingest.open(&key, &edited).await?,
+            });
+        }
     }
     Ok(items)
 }
@@ -613,6 +683,38 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_length_is_known_before_writing() {
+        let big: Vec<u8> = (0..70_000u32).map(|i| (i % 253) as u8).collect();
+        let files = [
+            ("IMG_1.jpg", b"first".to_vec()),
+            ("Ünïcode café.heic", big),
+            ("empty.png", Vec::new()),
+        ];
+        for force_zip64 in [false, true] {
+            let sizes = files
+                .iter()
+                .map(|(name, bytes)| (name.len(), bytes.len() as u64));
+            assert_eq!(
+                layout_len(sizes, force_zip64),
+                archive(force_zip64, &files).len() as u64,
+                "zip64 {force_zip64}"
+            );
+        }
+        assert_eq!(zip_len([]), archive(false, &[]).len() as u64);
+        // Past 4 GiB a size and every later offset turn ZIP64.
+        let huge = layout_len([(5, 5 << 30), (5, 10)], false);
+        assert_eq!(
+            huge,
+            (30 + 5 + (5 << 30) + 24)
+                + (30 + 5 + 10 + 16)
+                + (46 + 5 + 20)
+                + (46 + 5 + 12)
+                + 76
+                + 22
+        );
     }
 
     #[test]

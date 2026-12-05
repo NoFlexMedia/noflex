@@ -558,8 +558,22 @@ async fn an_attached_folder_is_copied_in_and_left_as_it_was() {
 async fn a_month_downloads_as_a_zip_of_originals() {
     let f = fixture().await;
     let (a, b) = (jpeg(10), jpeg(11));
-    f.upload("IMG_1.jpg", &a, false).await;
+    let edited = f.upload("IMG_1.jpg", &a, false).await;
     f.upload("img_1.JPG", &b, false).await;
+    f.data(
+        f.owner,
+        &format!(
+            r#"mutation {{ savePhotoEdit(workId: "{edited}", recipe: {{ rotate: 1 }}) {{ edit {{ state }} }} }}"#
+        ),
+    )
+    .await;
+    let (_wake, woken) = noflex_graphql::PhotoEditWake::channel();
+    assert_eq!(
+        noflex_server::photos::EditRenderer::new(f.ingest.clone(), woken)
+            .run_once()
+            .await,
+        1
+    );
     let month = f.data(f.owner, "{ photoTimeline { month } }").await["photoTimeline"][0]["month"]
         .as_str()
         .expect("month")
@@ -580,9 +594,15 @@ async fn a_month_downloads_as_a_zip_of_originals() {
     let response = f.send(f.owner, "GET", url, Vec::new()).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[header::CONTENT_TYPE], "application/zip");
+    let length: usize = response.headers()[header::CONTENT_LENGTH]
+        .to_str()
+        .expect("length")
+        .parse()
+        .expect("a number");
     let bytes = to_bytes(response.into_body(), usize::MAX)
         .await
         .expect("zip");
+    assert_eq!(length, bytes.len(), "its length is said up front");
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes.to_vec())).expect("a zip");
     let mut found = std::collections::BTreeMap::new();
     for index in 0..zip.len() {
@@ -592,8 +612,16 @@ async fn a_month_downloads_as_a_zip_of_originals() {
         found.insert(entry.name().expect("name").to_string(), read);
     }
     let names: Vec<&String> = found.keys().collect();
-    assert_eq!(names.len(), 2, "{names:?}");
+    assert_eq!(names.len(), 3, "{names:?}");
     assert!(found.values().any(|v| *v == a) && found.values().any(|v| *v == b));
+    let picture = found.get("IMG_1 (edited).jpg").expect("the edit beside it");
+    let picture = image::load_from_memory(picture).expect("a JPEG");
+    let original = image::load_from_memory(&a).expect("a JPEG");
+    assert_eq!(
+        (picture.width(), picture.height()),
+        (original.height(), original.width()),
+        "as edited: turned"
+    );
     assert!(
         names
             .iter()

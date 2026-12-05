@@ -182,8 +182,8 @@ async fn empty(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Remove the folders the server keeps Photos libraries and uploads in:
-/// `.uploads`, and those named by a library's id.
+/// Remove the folders the server keeps Photos libraries, uploads and
+/// imports in: `.uploads`, `.imports`, and those named by a library's id.
 async fn remove_photo_libraries(dir: &Path) -> std::io::Result<()> {
     let mut entries = match tokio::fs::read_dir(dir).await {
         Ok(entries) => entries,
@@ -193,7 +193,7 @@ async fn remove_photo_libraries(dir: &Path) -> std::io::Result<()> {
     while let Some(entry) = entries.next_entry().await? {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        let ours = name == ".uploads" || uuid::Uuid::parse_str(&name).is_ok();
+        let ours = name == ".uploads" || name == ".imports" || uuid::Uuid::parse_str(&name).is_ok();
         if ours && entry.file_type().await?.is_dir() {
             tokio::fs::remove_dir_all(entry.path()).await?;
         }

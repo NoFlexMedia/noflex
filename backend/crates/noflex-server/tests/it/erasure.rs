@@ -255,6 +255,9 @@ async fn erasing_the_server_lands_at_first_run_setup_and_keeps_the_media() {
         cfg.photos_dir()
             .join(".uploads")
             .join(uuid::Uuid::now_v7().to_string()),
+        cfg.photos_dir()
+            .join(".imports")
+            .join(format!("{}-0", uuid::Uuid::now_v7())),
     ];
     let kept = [
         media.clone(),

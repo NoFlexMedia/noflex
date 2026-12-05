@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Android's libmpv: libmpv-builds' AAR at packaging/libmpv/prebuilt.lock, in
+# place of media_kit's (FFmpeg 6.0). Named media_kit_libs_android_video so the
+# app's dependency_overrides swap it in unchanged; see AGENTS.md.
+name: media_kit_libs_android_video
+description: "NoFlex's libmpv for Android, from libmpv-builds, with media_kit's Android helper."
+version: 1.3.8
+publish_to: 'none'
+
+environment:
+  sdk: ^3.13.0
+  flutter: ^3.47.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: com.alexmercerind.media_kit_libs_android_video
+        pluginClass: MediaKitLibsAndroidVideoPlugin

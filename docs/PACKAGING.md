@@ -118,7 +118,7 @@ Neither NPU path has run on real hardware. The Indexing tab shows where the mode
 
 The Windows, macOS, and iOS builds have never run. Only Android builds in the Nix shell (the `flutter-android` one), since its output doesn't link against the host. The others use the same Flutter version installed directly, for the reason under [Linking the server](#linking-the-server), and the workflow fails if that version drifts from the flake's.
 
-**Linux** needs from the host: GTK 3, `libmpv.so.2`, `libsecret`, `libepoxy`, EGL and GLES (Mesa or a GPU driver), `xdg-user-dirs`, and a Secret Service such as GNOME Keyring to stay signed in. A desktop install usually has all but libmpv. It's built on Ubuntu 24.04 because the video plugin links whichever libmpv it finds, and older releases have only `libmpv.so.1`, which current distributions don't ship. That sets a glibc floor of 2.38, so Debian 12 is too old.
+**Linux** needs from the host: GTK 3, `libsecret`, `libepoxy`, EGL and GLES (Mesa or a GPU driver), VA-API (`libva` 2.14 or newer with `libva-drm`), `libdrm`, `libdisplay-info`, Fontconfig, ALSA and PulseAudio libraries, `xdg-user-dirs`, and a Secret Service such as GNOME Keyring to stay signed in. A desktop install usually has them all. The bundle carries its own `libmpv.so.2` (libmpv-builds', see [`packaging/libmpv/AGENTS.md`](../packaging/libmpv/AGENTS.md)). It's built on Ubuntu 24.04, as that libmpv is, which sets a glibc floor of 2.38, so Debian 12 is too old.
 
 **Android** signs with the debug key unless the repository has the secrets below, and debug-signed builds can't update an install from another build. Create the key once and keep a copy, since Android refuses updates signed by any other:
 

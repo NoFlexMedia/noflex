@@ -15,6 +15,11 @@ setup:
 libmpv-ios:
     packaging/darwin/fetch-mpv-framework.sh
 
+# Fetch the macOS app's libmpv (packaging/libmpv), which a macOS build needs first; or install a given libmpv-macos.zip.
+[working-directory('..')]
+libmpv-macos *zip:
+    packaging/libmpv/fetch.sh macos {{ zip }}
+
 # Regenerate GraphQL types, after any *.graphql or schema change.
 [working-directory('../flutter')]
 gen:

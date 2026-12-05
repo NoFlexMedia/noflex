@@ -58,6 +58,8 @@ case $target in
         "Compress-Archive -Force -Path * -DestinationPath '$(cygpath -w "$dist/$name-windows-x64.zip")'")
     ;;
   macos)
+    # This tree's libmpv, unless it's there already.
+    "$root/packaging/libmpv/fetch.sh" macos
     flutter build macos "${args[@]}"
     # Plain zip would break the framework symlinks inside the app.
     ditto -c -k --sequesterRsrc --keepParent build/macos/Build/Products/Release/*.app \

@@ -88,10 +88,6 @@ class _Opened {
   /// The stream's playlist covers the whole title, so every seek is native.
   bool wholeTitle = false;
 
-  /// Playing the HLS form of a ready file, where [PlayerController._open] has
-  /// the rule on seeks.
-  bool readyHls = false;
-
   /// Where on an adaptive session's ladder libmpv is playing; see ladder.dart.
   LadderSteps? ladder;
 
@@ -461,16 +457,9 @@ class PlayerController {
     // A linear transcode already starts at the resume point; everything else
     // seeks to it.
     final local = next.resumeMs - next.offsetMs;
-    // Android's libmpv can't seek in the HLS form of a ready file
-    // ([seeksFragmentedHls]). The file itself seeks, but having no index
-    // it opens by walking every fragment, which over a real connection takes far
-    // longer than HLS does. So it's only worth it for what HLS can't do.
-    final file = seeksFragmentedHls ? null : next.session?.fileUrl;
-    final openFile = file != null && local > 1000;
-    opened.readyHls = file != null && !openFile;
     await _engine.open(
       Media(
-        openFile ? file : variant.value?.uri.toString() ?? next.url,
+        variant.value?.uri.toString() ?? next.url,
         start: !next.live && local > 1000
             ? Duration(milliseconds: local)
             : null,
@@ -823,17 +812,14 @@ class PlayerController {
     final opened = _opened!;
     final limit = duration.value > 0 ? duration.value : ms;
     final target = ms.clamp(0, limit);
-    final from = _reached;
     position.value = target;
     _requested = target;
     _reached = target;
     _landingUntil = null;
     final local = target - current.offsetMs;
     final buffered = local >= 0 && local <= _engine.state.buffer.inMilliseconds;
-    final reachable = current.transcoding
-        ? buffered || (local >= 0 && opened.wholeTitle)
-        // Ahead into what's already here is the only seek its HLS form can do.
-        : !opened.readyHls || (buffered && target >= from);
+    final reachable =
+        !current.transcoding || buffered || (local >= 0 && opened.wholeTitle);
     if (reachable) {
       _restartTimer?.cancel();
       if (restarting.value == null) {
@@ -854,8 +840,7 @@ class PlayerController {
   }
 
   /// Debounced so a run of skips or a drag opens one session, not several.
-  /// A ready file on Android reopens in its other form, unless [newSession].
-  void _restartAt(int target, {bool newSession = false}) {
+  void _restartAt(int target) {
     batch(() {
       restarting.value = target;
       waiting.value = true;
@@ -864,12 +849,6 @@ class PlayerController {
     _restartTimer = Timer(const Duration(milliseconds: 350), () async {
       if (!_replaceable) return;
       _heartbeatTimer?.cancel();
-      if (!newSession && _opened!.readyHls) {
-        // The session's fine; this file just has to be opened the other way.
-        await _engine.pause();
-        _service.current.value = _current?.copyWith(resumeMs: target);
-        return;
-      }
       final ok = await _service.restart(positionMs: target);
       if (!ok) {
         batch(() {
@@ -895,8 +874,7 @@ class PlayerController {
   void retry() {
     final at = _sourceTime;
     error.value = '';
-    // What was lost is the session, so the other form of its file won't do.
-    _restartAt(at, newSession: true);
+    _restartAt(at);
   }
 
   void startScrub(int ms) {

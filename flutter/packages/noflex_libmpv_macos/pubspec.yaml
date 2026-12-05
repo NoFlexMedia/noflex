@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# macOS's libmpv: libmpv-builds' universal Mpv.xcframework at
+# packaging/libmpv/prebuilt.lock, in place of media_kit's (FFmpeg 6.1). Named
+# media_kit_libs_macos_video so the app's dependency_overrides swap it in and
+# media_kit_video, which links that package's Mpv product by name, links this
+# one unchanged. packaging/libmpv/fetch.sh puts the framework here.
+name: media_kit_libs_macos_video
+description: "NoFlex's libmpv for macOS, from libmpv-builds."
+version: 1.1.5
+publish_to: 'none'
+
+environment:
+  sdk: ^3.13.0
+  flutter: ^3.47.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      macos:
+        pluginClass: MediaKitLibsMacosVideoPlugin

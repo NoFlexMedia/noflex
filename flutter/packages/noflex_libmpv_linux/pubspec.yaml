@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Linux's libmpv: libmpv-builds' libmpv.so.2 at packaging/libmpv/prebuilt.lock,
+# bundled with the app in place of the system's. Named media_kit_libs_linux so
+# the app's dependency_overrides swap it in; media_kit_video then builds against
+# it and finds it in the bundle. See packaging/libmpv/AGENTS.md.
+name: media_kit_libs_linux
+description: "NoFlex's libmpv for Linux, from libmpv-builds."
+version: 1.2.1
+publish_to: 'none'
+
+environment:
+  sdk: ^3.13.0
+  flutter: ^3.47.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      linux:
+        pluginClass: MediaKitLibsLinuxPlugin

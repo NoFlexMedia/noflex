@@ -298,8 +298,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Older than this and the app links libmpv.so.1, which current
-          # distributions no longer ship.
+          # The release libmpv-builds' Linux libmpv is built on, so the app
+          # asks no newer glibc than it does.
           - { target: linux, os: ubuntu-24.04 }
           - { target: windows, os: windows-latest }
           - { target: macos, os: macos-15 }
@@ -316,7 +316,7 @@ jobs:
         if: matrix.target == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev libsecret-1-dev libepoxy-dev
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev libepoxy-dev
       - run: packaging/flutter/build.sh ${{ matrix.target }}
         shell: bash
       - uses: actions/upload-artifact@v7

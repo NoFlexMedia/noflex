@@ -7,6 +7,7 @@
 ```
 darwin/          # the iOS app's libmpv, built LGPL as Mpv.xcframework — see darwin/AGENTS.md
 ffmpeg/          # prebuilt.lock (the pinned ffmpeg build) and ffmpeg.toml (what NoFlex needs from it)
+libmpv/          # prebuilt.lock (the pinned libmpv-builds release the other apps play through) — see libmpv/AGENTS.md
 flutter/build.sh # one Flutter target into dist/, as the release workflow runs it
 linux/           # systemd unit, sysusers account and config every Linux bundle carries; nfpm.yaml for .deb and .rpm
 container/       # the image around the Linux bundles, and compose.yaml for the docs

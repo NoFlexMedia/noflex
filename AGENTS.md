@@ -13,7 +13,7 @@ Each project directory has an `AGENTS.md` for its stack, commands, and conventio
 - [`cast/AGENTS.md`](cast/AGENTS.md) — the Google Cast receiver and how senders drive it.
 - [`lib/AGENTS.md`](lib/AGENTS.md) — source shared between clients.
 - [`site/AGENTS.md`](site/AGENTS.md) — noflex.dev: marketing, legal and support pages, and the Cast receiver's host.
-- [`packaging/AGENTS.md`](packaging/AGENTS.md) — release packaging and the pinned ffmpeg build; `darwin/` (iOS libmpv) and `third-party/` (what the apps ship) have their own.
+- [`packaging/AGENTS.md`](packaging/AGENTS.md) — release packaging and the pinned ffmpeg build; `libmpv/` (the apps' libmpv), `darwin/` (iOS libmpv) and `third-party/` (what the apps ship) have their own.
 
 ### Writing an `AGENTS.md`
 

@@ -464,6 +464,9 @@
           # The wrapper only sets this when unset, and a stale value makes it
           # write a broken `flutter.sdk` into android/local.properties.
           FLUTTER_ROOT = "${flutter}";
+          # Linux builds here play through nixpkgs' libmpv: the one a release
+          # bundles is built for Ubuntu (packages/noflex_libmpv_linux).
+          NOFLEX_LIBMPV = "system";
         };
 
         androidEnvFor = sdk: let

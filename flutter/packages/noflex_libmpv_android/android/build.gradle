@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// libmpv.so for each ABI from the libmpv-builds AAR packaging/libmpv/prebuilt.lock
+// pins, checked against its sha256, beside media_kit's helper library built from
+// source (src/main/cpp). NOFLEX_LIBMPV_AAR, a path, takes a local AAR instead: a
+// libmpv-builds CI artifact, or one built by hand.
+
+import java.security.MessageDigest
+
+group 'com.alexmercerind.media_kit_libs_android_video'
+version '1.0'
+
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.13.0'
+    }
+}
+
+rootProject.allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+apply plugin: 'com.android.library'
+
+def lockFile = file("$projectDir/../../../../packaging/libmpv/prebuilt.lock")
+def lock = lockFile.text
+def tag = (lock =~ /(?m)^tag = "([^"]+)"$/)[0][1]
+def pinned = (lock =~ /\[assets\."libmpv-android\.aar"\]\s+sha256 = "([0-9a-f]{64})"/)[0][1]
+def localAar = System.getenv('NOFLEX_LIBMPV_AAR')
+
+static String sha256(File file) {
+    MessageDigest.getInstance('SHA-256').digest(file.bytes).encodeHex().toString()
+}
+
+def aar
+if (localAar) {
+    aar = file(localAar)
+} else {
+    aar = file("${rootProject.buildDir}/libmpv/$tag/libmpv-android.aar")
+    if (!aar.exists() || sha256(aar) != pinned) {
+        aar.parentFile.mkdirs()
+        def url = "https://github.com/GodTamIt/libmpv-builds/releases/download/$tag/libmpv-android.aar"
+        println "Downloading $url"
+        def part = file("${aar}.part")
+        part.withOutputStream { it << new URL(url).openStream() }
+        if (sha256(part) != pinned) {
+            part.delete()
+            throw new GradleException("$url doesn't match packaging/libmpv/prebuilt.lock")
+        }
+        part.renameTo(aar)
+    }
+}
+def jni = file("$buildDir/libmpv/${sha256(aar)}")
+if (!jni.exists()) {
+    def unpacked = file("${jni}.part")
+    delete unpacked
+    copy {
+        from zipTree(aar)
+        include 'jni/**'
+        into unpacked
+    }
+    unpacked.renameTo(jni)
+}
+
+android {
+    namespace 'com.alexmercerind.media_kit_libs_android_video'
+    compileSdk 36
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    defaultConfig {
+        minSdk 23
+    }
+
+    sourceSets {
+        main.jniLibs.srcDirs += ["$jni/jni"]
+    }
+
+    externalNativeBuild {
+        cmake {
+            path 'src/main/cpp/CMakeLists.txt'
+            version '3.22.1'
+        }
+    }
+}

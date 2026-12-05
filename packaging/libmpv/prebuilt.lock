@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# The libmpv the apps play through on Android, macOS, Windows and Linux: a
+# release's manifest.toml from https://github.com/GodTamIt/libmpv-builds, as
+# published. Don't edit it; see packaging/libmpv/AGENTS.md.
+
+schema = 1
+tag = "0.42.0-r1"
+commit = "0000000000000000000000000000000000000000"
+
+[assets."libmpv-android.aar"]
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+size = 0

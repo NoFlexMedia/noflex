@@ -95,8 +95,8 @@ flutter:
         - asset: assets/fonts/Inter-Variable.ttf
 
 # media_kit has declared limited maintenance and its last release predates a
-# year of fixes on main: memory leaks, the raster thread blocking on Linux, a
-# newer libmpv on Apple platforms. Move to a release when one catches up.
+# year of fixes on main: memory leaks, the raster thread blocking on Linux.
+# Move to a release when one catches up. Its libmpv packages are ours.
 dependency_overrides:
   media_kit:
     git:
@@ -113,27 +113,17 @@ dependency_overrides:
       url: https://github.com/media-kit/media-kit.git
       ref: c533e446755f
       path: libs/universal/media_kit_libs_video
+  # Android, macOS, Windows and Linux play through libmpv-builds' libmpv, with
+  # FFmpeg 9; see packaging/libmpv/AGENTS.md.
   media_kit_libs_android_video:
-    git:
-      url: https://github.com/media-kit/media-kit.git
-      ref: c533e446755f
-      path: libs/android/media_kit_libs_android_video
+    path: packages/noflex_libmpv_android
+  media_kit_libs_macos_video:
+    path: packages/noflex_libmpv_macos
+  media_kit_libs_windows_video:
+    path: packages/noflex_libmpv_windows
+  media_kit_libs_linux:
+    path: packages/noflex_libmpv_linux
   # iOS plays through our own LGPL libmpv, with mpv's AVFoundation video
   # output for picture-in-picture and HDR; see packages/noflex_video_ios.
   media_kit_libs_ios_video:
     path: packages/noflex_video_ios
-  media_kit_libs_macos_video:
-    git:
-      url: https://github.com/media-kit/media-kit.git
-      ref: c533e446755f
-      path: libs/macos/media_kit_libs_macos_video
-  media_kit_libs_windows_video:
-    git:
-      url: https://github.com/media-kit/media-kit.git
-      ref: c533e446755f
-      path: libs/windows/media_kit_libs_windows_video
-  media_kit_libs_linux:
-    git:
-      url: https://github.com/media-kit/media-kit.git
-      ref: c533e446755f
-      path: libs/linux/media_kit_libs_linux

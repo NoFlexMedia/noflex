@@ -3,10 +3,11 @@
 // Photos' own places, as the web's `PhotosNav.svelte`: a strip of them over
 // the page once there's room, and on a phone Photos and Library, as Google
 // Photos has, with Library leading to the rest. Places other tracks add
-// (search, people, places, duplicates, memories) join the same list.
+// (search, people, places, duplicates) join the same list.
 
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
@@ -20,6 +21,10 @@ import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
 import '../browse/work_browser.dart';
 import 'albums_page.dart';
+import 'intelligence/duplicates_page.dart';
+import 'intelligence/people_page.dart';
+import 'intelligence/places_page.dart';
+import 'intelligence/search_page.dart';
 import 'locked/locked_page.dart';
 import 'photo_actions.dart' as act;
 import 'photos_service.dart';
@@ -30,12 +35,18 @@ import 'takeout.dart';
 
 enum PhotosPlace {
   timeline('Photos', PhosphorIconsRegular.images),
+  people('People & pets', PhosphorIconsRegular.userCircle),
+  places('Places', PhosphorIconsRegular.mapPin),
   albums('Albums', PhosphorIconsRegular.squaresFour),
   sharing('Sharing', PhosphorIconsRegular.usersThree),
   favorites('Favorites', PhosphorIconsRegular.heart),
   archive('Archive', PhosphorIconsRegular.archive),
   trash('Trash', PhosphorIconsRegular.trash),
-  locked('Locked Folder', PhosphorIconsRegular.lockSimple);
+  duplicates('Duplicates', PhosphorIconsRegular.copy),
+  locked('Locked Folder', PhosphorIconsRegular.lockSimple),
+
+  /// Reached from the search box, not the strip.
+  search('Search', PhosphorIconsRegular.magnifyingGlass);
 
   const PhotosPlace(this.label, this.icon);
   final String label;
@@ -49,6 +60,13 @@ enum PhotosPlace {
 /// The page for [place]; [pushed] gives it a bar with a way back.
 Widget pageFor(PhotosPlace place, {bool pushed = false}) => switch (place) {
   PhotosPlace.timeline => const SizedBox.shrink(),
+  PhotosPlace.search => PhotoSearchPage(
+    initial: getIt<PhotosService>().searchQuery.value,
+    pushed: pushed,
+  ),
+  PhotosPlace.people => PeoplePage(pushed: pushed),
+  PhotosPlace.places => PlacesPage(pushed: pushed),
+  PhotosPlace.duplicates => DuplicatesPage(pushed: pushed),
   PhotosPlace.albums => AlbumsPage(pushed: pushed),
   PhotosPlace.sharing => SharingPage(pushed: pushed),
   PhotosPlace.favorites => ScopePage(
@@ -107,6 +125,8 @@ class PhotosHome extends SignalWidget {
     final gutter = context.gutter;
     final onTimeline = place == PhotosPlace.timeline;
     final strip = SingleChildScrollView(
+      // A mouse drags it along too, to reach what's past the search box.
+      primary: false,
       scrollDirection: Axis.horizontal,
       padding: EdgeInsets.fromLTRB(gutter, 12, gutter, 4),
       child: Row(
@@ -124,15 +144,62 @@ class PhotosHome extends SignalWidget {
             ),
           ] else
             for (final each in PhotosPlace.values)
-              _Place(
-                label: each.label,
-                selected: each == place,
-                onTap: () =>
-                    each.pushes ? openPlace(each) : photos.place.value = each,
-              ),
+              if (each != PhotosPlace.search)
+                _Place(
+                  label: each.label,
+                  selected: each == place,
+                  onTap: () =>
+                      each.pushes ? openPlace(each) : photos.place.value = each,
+                ),
         ],
       ),
     );
+    // With room, the search box sits beside the places, as on the web.
+    final search = PhotoSearchField(
+      key: ValueKey(
+        place == PhotosPlace.search ? photos.searchQuery.value : '',
+      ),
+      initial: place == PhotosPlace.search ? photos.searchQuery.value : '',
+      onSubmitted: (text) {
+        if (text.trim().isEmpty) return;
+        batch(() {
+          photos.searchQuery.value = text.trim();
+          photos.place.value = PhotosPlace.search;
+        });
+      },
+    );
+    final draggable = ScrollConfiguration(
+      // A mouse drags it along too.
+      behavior: ScrollConfiguration.of(context)
+          .copyWith(dragDevices: PointerDeviceKind.values.toSet()),
+      child: strip,
+    );
+    // With room, the search box sits beside the places, as on the web;
+    // narrower, above them, so every place stays in reach.
+    final Widget bar = compact
+        ? strip
+        : LayoutBuilder(
+            builder: (context, constraints) => constraints.maxWidth >= 1180
+                ? Row(
+                    children: [
+                      Expanded(child: draggable),
+                      Padding(
+                        padding: EdgeInsets.fromLTRB(0, 12, gutter, 4),
+                        child: SizedBox(width: 300, child: search),
+                      ),
+                    ],
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Padding(
+                        padding: EdgeInsets.fromLTRB(gutter, 12, gutter, 0),
+                        child: search,
+                      ),
+                      draggable,
+                    ],
+                  ),
+          );
     final Widget body;
     if (onTimeline) {
       body = timeline;
@@ -144,7 +211,7 @@ class PhotosHome extends SignalWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        strip,
+        bar,
         Expanded(
           child: AnimatedSwitcher(
             duration: MediaQuery.disableAnimationsOf(context)
@@ -202,11 +269,25 @@ class LibraryPage extends StatelessWidget {
     return ListView(
       padding: EdgeInsets.fromLTRB(gutter, 12, gutter, 120),
       children: [
+        PhotoSearchField(
+          onSubmitted: (text) {
+            if (text.trim().isEmpty) return;
+            unawaited(
+              pushPhotosPage(
+                PhotoSearchPage(initial: text.trim(), pushed: true),
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 14),
+        entry(PhotosPlace.people, 'Everyone recognized, by face'),
+        entry(PhotosPlace.places, 'Where your photos were taken'),
         entry(PhotosPlace.albums, 'Yours, and ones shared with you'),
         entry(PhotosPlace.sharing, 'Your partner, and your links'),
         entry(PhotosPlace.favorites, 'Photos you’ve hearted'),
         entry(PhotosPlace.archive, 'Kept out of your timeline'),
         entry(PhotosPlace.trash, 'Deleted for good after 30 days'),
+        entry(PhotosPlace.duplicates, 'Look-alikes to tidy away'),
         entry(PhotosPlace.locked, 'Behind a passphrase'),
         const SizedBox(height: 18),
         Text('BRING IN', style: NfType.eyebrow),

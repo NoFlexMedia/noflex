@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/photo_cluster_card.graphql'
+
+mutation MergePhotoClusters($into: ID!, $ids: [ID!]!) {
+  mergePhotoClusters(into: $into, ids: $ids) {
+    cluster { ...PhotoClusterCard }
+    removedIds
+  }
+}

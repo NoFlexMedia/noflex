@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+mutation RejectPhotoDetection($id: ID!) {
+  rejectPhotoDetection(id: $id) { id clusterId }
+}

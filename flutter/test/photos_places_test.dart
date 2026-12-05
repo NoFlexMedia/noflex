@@ -72,6 +72,9 @@ void main() {
     await show(tester, const Size(1280, 900));
     expect(find.text('the timeline'), findsOneWidget);
     for (final place in [
+      'People & pets',
+      'Places',
+      'Duplicates',
       'Albums',
       'Sharing',
       'Favorites',
@@ -89,12 +92,15 @@ void main() {
     expect(find.text('No favorites yet'), findsOneWidget);
     expect(find.text('the timeline'), findsNothing);
 
+    // The strip scrolls beside the search box.
+    await tester.ensureVisible(find.text('Trash'));
     await tester.tap(find.text('Trash'));
     await settle(tester);
     expect(api.asked.last, PhotoScope.trash);
     expect(find.text('The trash is empty'), findsOneWidget);
     expect(find.text('No favorites yet'), findsNothing);
 
+    await tester.ensureVisible(find.text('Photos'));
     await tester.tap(find.text('Photos'));
     await settle(tester);
     expect(find.text('the timeline'), findsOneWidget);

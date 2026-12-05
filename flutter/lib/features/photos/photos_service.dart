@@ -66,6 +66,9 @@ class PhotosService {
   /// Which of Photos' places is open.
   final place = signal(PhotosPlace.timeline);
 
+  /// What Search shows, as typed in the box over the places.
+  final searchQuery = signal('');
+
   /// Partners who share with the viewer, by id, to mark their photos by.
   final partnerNames = signal<Map<String, String>>(const {});
 

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/photo_tile.graphql'
+
+query PhotoSearch($query: String!) {
+  photoSearch(query: $query, first: 120) {
+    similarity
+    matchedFields
+    asset { ...PhotoTile }
+  }
+}

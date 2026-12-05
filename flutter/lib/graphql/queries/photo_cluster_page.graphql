@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/photo_cluster_card.graphql'
+#import 'fragments/photo_tile.graphql'
+
+query PhotoClusterPage($id: ID!) {
+  photoCluster(id: $id) { ...PhotoClusterCard }
+  photoClusterAssets(id: $id) { ...PhotoTile }
+}

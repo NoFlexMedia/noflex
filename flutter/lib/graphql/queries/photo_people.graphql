@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/photo_cluster_card.graphql'
+
+query PhotoPeople {
+  people: photoPeople(kind: FACE, includeHidden: true) { ...PhotoClusterCard }
+  pets: photoPeople(kind: PET, includeHidden: true) { ...PhotoClusterCard }
+}

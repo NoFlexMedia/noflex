@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+fragment PhotoClusterCard on PhotoCluster {
+  id
+  kind
+  name
+  hidden
+  confirmed
+  assetCount
+  cover { id box { x y width height } asset { workId thumbUrl thumbhash aspectRatio } }
+}

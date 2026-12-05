@@ -131,3 +131,8 @@ typed_id!(
     PhotoFolderId,
     "Identifier for a server folder an administrator attached to a user's Photos library."
 );
+typed_id!(AlbumId, "Identifier for a photo album.");
+typed_id!(
+    ShareLinkId,
+    "Identifier for a public link to photos, which anyone holding it can open."
+);

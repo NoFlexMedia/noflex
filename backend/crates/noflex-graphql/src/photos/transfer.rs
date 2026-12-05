@@ -183,7 +183,7 @@ impl PhotoTransferMutation {
                     return Err(async_graphql::Error::new("a month is written YYYY-MM"));
                 }
                 let works = storage
-                    .photo_month_assets(caller.library, &month)
+                    .photo_month_assets(caller.user, noflex_storage::PhotoScope::Timeline, &month)
                     .await
                     .map_err(gql_err)?
                     .into_iter()

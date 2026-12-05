@@ -93,6 +93,14 @@ impl PhotoAsset {
         })
     }
 
+    /// Whose library it's in.
+    async fn owner(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<crate::photo_sharing::PhotoPerson>> {
+        crate::photo_sharing::PhotoPerson::of(ctx, self.owner_id).await
+    }
+
     /// A small JPEG for grids, about 640 px on its long edge; null until it's
     /// made.
     async fn thumb_url(
@@ -220,6 +228,9 @@ pub struct PhotoLocation {
 pub struct PhotoAsset {
     pub work_id: noflex_core::WorkId,
     pub library_id: LibraryId,
+    /// Whose library it's in. Derived from the library on read; whoever
+    /// else sees it, through an album or a partner, can't change it.
+    pub owner_id: UserId,
     pub media: PhotoMedia,
     /// When it was taken, in UTC.
     pub taken_at: OffsetDateTime,

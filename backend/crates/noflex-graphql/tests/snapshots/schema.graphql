@@ -3495,6 +3495,11 @@ and filters by.
 type PhotoAsset {
 	workId: ID!
 	libraryId: ID!
+	"""
+	Whose library it's in. Derived from the library on read; whoever
+	else sees it, through an album or a partner, can't change it.
+	"""
+	ownerId: ID!
 	media: PhotoMedia!
 	"""
 	When it was taken, in UTC.
@@ -3561,6 +3566,10 @@ type PhotoAsset {
 	Width over height as shown upright, when known.
 	"""
 	aspectRatio: Float
+	"""
+	Whose library it's in.
+	"""
+	owner: PhotoPerson
 	"""
 	A small JPEG for grids, about 640 px on its long edge; null until it's
 	made.
@@ -3773,6 +3782,15 @@ type PhotoMonth {
 	"""
 	month: String!
 	count: Int!
+}
+
+"""
+A person a photo or album belongs to, or that it's shared with, as other
+users see them: never their username, which signs them in.
+"""
+type PhotoPerson {
+	id: ID!
+	name: String!
 }
 
 """

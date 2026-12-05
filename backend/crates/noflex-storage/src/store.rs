@@ -4,11 +4,12 @@ use std::future::Future;
 
 use async_trait::async_trait;
 use noflex_core::{
-    ApiKeyId, ChannelId, CollectionId, DeviceCodeId, DeviceId, DownloadedSubtitleId, EditionId,
-    EmbeddingTarget, EpgProgramId, ExportJobId, ExternalIdKind, ImageKind, InviteId, LibraryId,
-    LinkedServerId, LiveTvSourceId, MediaFileId, OptimizedVersionId, PhotoFolderId, PhotoImportId,
-    PlaySessionId, PlayTarget, PlaylistId, RecordingId, RecordingScheduleId, Segment,
-    SegmentSource, SessionId, TagId, TagTarget, UserId, WatchRoomId, WorkId, WorkKind,
+    AlbumId, ApiKeyId, ChannelId, CollectionId, DeviceCodeId, DeviceId, DownloadedSubtitleId,
+    EditionId, EmbeddingTarget, EpgProgramId, ExportJobId, ExternalIdKind, ImageKind, InviteId,
+    LibraryId, LinkedServerId, LiveTvSourceId, MediaFileId, OptimizedVersionId, PhotoFolderId,
+    PhotoImportId, PlaySessionId, PlayTarget, PlaylistId, RecordingId, RecordingScheduleId,
+    Segment, SegmentSource, SessionId, ShareLinkId, TagId, TagTarget, UserId, WatchRoomId, WorkId,
+    WorkKind,
 };
 use time::OffsetDateTime;
 use tokio::io::AsyncWrite;
@@ -35,6 +36,10 @@ use crate::{
         PhotoImportState,
     },
     photo_locked::{PhotoAssetFiles, ResealedFile},
+    photo_sharing::{
+        AlbumAccess, AlbumActivity, AlbumMember, PartnerShare, PhotoAlbum, PhotoChange, PhotoScope,
+        ShareLink, TrashPurge,
+    },
     photos::{
         Derivation, NewPhotoAsset, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoLibrary,
         PhotoMonth, PhotoPolicy, PhotoUpload, PhotoUsage, UploadStart,
@@ -527,14 +532,19 @@ pub trait Storage: Send + Sync + 'static {
         media_file: MediaFileId,
         kind: PhotoDerivativeKind,
     ) -> StorageResult<Option<PhotoDerivative>>;
-    /// The months `library`'s timeline has photos in, newest first, with how
-    /// many. Archived and trashed ones aren't on the timeline.
-    async fn photo_months(&self, library: LibraryId) -> StorageResult<Vec<PhotoMonth>>;
-    /// The timeline's photos and videos taken in `month` (`YYYY-MM`), newest
-    /// first.
+    /// The months `scope` has photos in for `viewer`, newest first, with how
+    /// many. A scope `viewer` can't see is empty.
+    async fn photo_months(
+        &self,
+        viewer: UserId,
+        scope: PhotoScope,
+    ) -> StorageResult<Vec<PhotoMonth>>;
+    /// `scope`'s photos and videos taken in `month` (`YYYY-MM`) for
+    /// `viewer`, newest first.
     async fn photo_month_assets(
         &self,
-        library: LibraryId,
+        viewer: UserId,
+        scope: PhotoScope,
         month: &str,
     ) -> StorageResult<Vec<PhotoAsset>>;
     /// Which of `checksums` (SHA-256, hex) `library` already has.
@@ -662,6 +672,133 @@ pub trait Storage: Send + Sync + 'static {
         &self,
         library: Option<LibraryId>,
     ) -> StorageResult<Vec<AttachedPhotoFolder>>;
+
+    // ---- Photos: organizing and sharing -----------------------------------
+    /// Apply `change` to those of `works` in `owner`'s own library, returning
+    /// them as they are now; any other photo is left alone and left out.
+    /// Restoring takes only trashed photos, and nothing but restoring touches
+    /// one in the trash.
+    async fn change_photo_assets(
+        &self,
+        owner: UserId,
+        works: &[WorkId],
+        change: &PhotoChange,
+    ) -> StorageResult<Vec<PhotoAsset>>;
+    /// Delete trashed photos for good: their rows go at once, their sealed
+    /// files are queued for [`photo_file_removals`](Self::photo_file_removals).
+    /// Returns the photos deleted.
+    async fn purge_trashed_photos(&self, purge: &TrashPurge) -> StorageResult<Vec<WorkId>>;
+
+    /// Create `album`, empty; its derived counts are ignored. An unknown
+    /// owner is [`StorageError::NotFound`](crate::StorageError::NotFound).
+    async fn create_photo_album(&self, album: &PhotoAlbum) -> StorageResult<()>;
+    async fn get_photo_album(&self, album: AlbumId) -> StorageResult<Option<PhotoAlbum>>;
+    /// The albums `user` owns or is a member of, most recently changed first.
+    async fn photo_albums_for(&self, user: UserId) -> StorageResult<Vec<PhotoAlbum>>;
+    /// Replace `album`'s title, description, cover and fidelity; the rest
+    /// never changes. An unknown album is
+    /// [`StorageError::NotFound`](crate::StorageError::NotFound).
+    async fn update_photo_album(&self, album: &PhotoAlbum) -> StorageResult<PhotoAlbum>;
+    /// Delete an album, returning it as it was. Its photos stay where they
+    /// are; its members and links go with it.
+    async fn delete_photo_album(&self, album: AlbumId) -> StorageResult<Option<PhotoAlbum>>;
+    /// `user`'s standing in `album`, or `None` when it isn't theirs to see.
+    async fn photo_album_access(
+        &self,
+        album: AlbumId,
+        user: UserId,
+    ) -> StorageResult<Option<AlbumAccess>>;
+    /// The picture that stands for `album`, as `viewer` may see it.
+    async fn photo_album_cover(
+        &self,
+        album: AlbumId,
+        viewer: UserId,
+    ) -> StorageResult<Option<PhotoAsset>>;
+    /// Add those of `works` that are in `by`'s own library and not trashed,
+    /// and record that `by` added them. Returns the ones newly added. The
+    /// caller checks `by` may add to the album.
+    async fn add_photo_album_items(
+        &self,
+        album: AlbumId,
+        by: UserId,
+        works: &[WorkId],
+        at: OffsetDateTime,
+    ) -> StorageResult<Vec<WorkId>>;
+    /// Take `works` out of `album`, only those `added_by` added when it's
+    /// given. Returns the ones taken out.
+    async fn remove_photo_album_items(
+        &self,
+        album: AlbumId,
+        works: &[WorkId],
+        added_by: Option<UserId>,
+    ) -> StorageResult<Vec<WorkId>>;
+    async fn photo_album_members(&self, album: AlbumId) -> StorageResult<Vec<AlbumMember>>;
+    /// Give `member.user_id` the album with `member.role`, or change their
+    /// role; joining is recorded in the album's activity. The owner can't be a
+    /// member ([`StorageError::Conflict`](crate::StorageError::Conflict)); an
+    /// unknown album or user is
+    /// [`StorageError::NotFound`](crate::StorageError::NotFound).
+    async fn set_photo_album_member(&self, member: &AlbumMember) -> StorageResult<AlbumMember>;
+    /// Take `user` off `album`, with the photos they added, returning the
+    /// membership they had. Leaving is recorded in the album's activity.
+    async fn remove_photo_album_member(
+        &self,
+        album: AlbumId,
+        user: UserId,
+        at: OffsetDateTime,
+    ) -> StorageResult<Option<AlbumMember>>;
+    /// Up to `limit` of what happened in `album`, newest first.
+    async fn photo_album_activity(
+        &self,
+        album: AlbumId,
+        limit: u32,
+    ) -> StorageResult<Vec<AlbumActivity>>;
+
+    /// Share `share.owner_id`'s library with `share.partner_id`, replacing
+    /// whatever the owner shared before; a new partner starts without it in
+    /// their timeline. Sharing with oneself is
+    /// [`StorageError::InvalidInput`](crate::StorageError::InvalidInput), an
+    /// unknown user [`StorageError::NotFound`](crate::StorageError::NotFound).
+    async fn set_partner_share(&self, share: &PartnerShare) -> StorageResult<PartnerShare>;
+    /// What `owner` shares, if anything.
+    async fn partner_share_of(&self, owner: UserId) -> StorageResult<Option<PartnerShare>>;
+    /// What partners share with `partner`.
+    async fn partner_shares_to(&self, partner: UserId) -> StorageResult<Vec<PartnerShare>>;
+    /// Stop `owner` sharing with `partner`, returning what they shared.
+    async fn delete_partner_share(
+        &self,
+        owner: UserId,
+        partner: UserId,
+    ) -> StorageResult<Option<PartnerShare>>;
+    /// The partner's choice of whether `owner`'s photos join their timeline.
+    async fn set_partner_share_in_timeline(
+        &self,
+        owner: UserId,
+        partner: UserId,
+        in_timeline: bool,
+    ) -> StorageResult<Option<PartnerShare>>;
+
+    /// Create `link`, showing its album or those of `works` in its owner's
+    /// library. Its derived count is ignored.
+    async fn create_share_link(&self, link: &ShareLink, works: &[WorkId]) -> StorageResult<()>;
+    async fn get_share_link(&self, link: ShareLinkId) -> StorageResult<Option<ShareLink>>;
+    /// `owner`'s links, newest first.
+    async fn share_links_of(&self, owner: UserId) -> StorageResult<Vec<ShareLink>>;
+    /// Replace `link`'s expiry and whether it allows downloads; the rest never
+    /// changes. An unknown link is
+    /// [`StorageError::NotFound`](crate::StorageError::NotFound).
+    async fn update_share_link(&self, link: &ShareLink) -> StorageResult<ShareLink>;
+    /// Delete a link, which stops it opening, returning it as it was.
+    async fn delete_share_link(&self, link: ShareLinkId) -> StorageResult<Option<ShareLink>>;
+    /// What `link` shows now: its owner's photos in it that aren't trashed,
+    /// newest first. Expiry is the caller's to check.
+    async fn share_link_assets(&self, link: ShareLinkId) -> StorageResult<Vec<PhotoAsset>>;
+    /// `work`, if `link` shows it now.
+    async fn share_link_asset(
+        &self,
+        link: ShareLinkId,
+        work: WorkId,
+    ) -> StorageResult<Option<PhotoAsset>>;
 
     // ---- Restrictions / target access ----------------------------------
     async fn get_user_restrictions(&self, user: UserId) -> StorageResult<Option<UserRestrictions>>;

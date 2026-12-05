@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use noflex_core::{EditionId, LibraryId, MediaFileId, MetadataStatus, WorkId, WorkKind};
+use noflex_core::{EditionId, LibraryId, MediaFileId, MetadataStatus, UserId, WorkId, WorkKind};
 use noflex_crypto::{DecryptingReader, SecretKey};
 use noflex_photos::{CaptureTime, formats::MediaKind};
 use noflex_storage::{
@@ -231,7 +231,15 @@ impl Ingest {
         tokio::fs::rename(&temp, &path).await?;
 
         let new = build_asset(
-            upload, &path, &metadata, format, fidelity, taken_at, offset, now,
+            upload,
+            library.owner_id,
+            &path,
+            &metadata,
+            format,
+            fidelity,
+            taken_at,
+            offset,
+            now,
         );
         match self.storage.commit_photo_upload(upload.id, &new).await {
             Ok(()) => {
@@ -501,6 +509,7 @@ fn resolve_taken_at(
 #[allow(clippy::too_many_arguments)] // One record's fields, gathered once.
 fn build_asset(
     upload: &PhotoUpload,
+    owner: UserId,
     path: &Path,
     metadata: &noflex_photos::StillMetadata,
     format: noflex_photos::formats::Format,
@@ -554,6 +563,7 @@ fn build_asset(
     let asset = PhotoAsset {
         work_id: work.id,
         library_id: upload.library_id,
+        owner_id: owner,
         media: match format.kind {
             MediaKind::Still => PhotoMedia::Still,
             MediaKind::Video => PhotoMedia::Video,

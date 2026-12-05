@@ -19,6 +19,7 @@ use crate::{
         UserRestrictions, VideoScan, WatchRoom, WatchRoomMember, WatchRoomState, Work,
     },
     error::{StorageError, StorageResult},
+    photo_sharing::PhotoScope,
     photos::{
         Derivation, NewPhotoAsset, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoFidelity,
         PhotoLibrary, PhotoLocation, PhotoMedia, PhotoMonth, PhotoPolicy, PhotoUpload, UploadStart,
@@ -27,6 +28,7 @@ use crate::{
     store::{Storage, atomic},
 };
 
+mod photo_sharing;
 mod photo_vault;
 
 /// Run every conformance check against `store`. Panics on the first failure.
@@ -197,6 +199,7 @@ where
     photo_vault::locked_photos_are_hidden_everywhere(store).await;
     photo_vault::locked_folder_keys_and_reset(store).await;
     photo_vault::photo_imports_round_trip(store).await;
+    photo_sharing::run(store).await;
     episodes_are_rated_as_their_series(store).await;
     batch_work_reads_preserve_order_and_access(store).await;
     watch_room_lifecycle(store).await;
@@ -13008,7 +13011,17 @@ fn make_upload(library: LibraryId, seed: u8, size_bytes: u64) -> PhotoUpload {
     }
 }
 
-fn asset_from(upload: &PhotoUpload, size_bytes: u64) -> NewPhotoAsset {
+/// The owner of Photos library `library`.
+async fn owner_of<S: Storage + ?Sized>(store: &S, library: LibraryId) -> UserId {
+    store
+        .get_photo_library(library)
+        .await
+        .expect("library")
+        .expect("a Photos library")
+        .owner_id
+}
+
+fn asset_from(owner: UserId, upload: &PhotoUpload, size_bytes: u64) -> NewPhotoAsset {
     let now = OffsetDateTime::now_utc()
         .replace_nanosecond(0)
         .expect("whole second");
@@ -13020,6 +13033,7 @@ fn asset_from(upload: &PhotoUpload, size_bytes: u64) -> NewPhotoAsset {
     let asset = PhotoAsset {
         work_id: work.id,
         library_id: upload.library_id,
+        owner_id: owner,
         media: PhotoMedia::Still,
         taken_at: now,
         taken_offset_minutes: Some(-420),
@@ -13111,7 +13125,7 @@ async fn photo_uploads_dedupe_reserve_and_commit<S: Storage + ?Sized>(store: &S)
         "a refused upload reserves nothing"
     );
 
-    let new = asset_from(&first, 550);
+    let new = asset_from(owner.id, &first, 550);
     store
         .commit_photo_upload(first.id, &new)
         .await
@@ -13154,7 +13168,7 @@ async fn photo_uploads_dedupe_reserve_and_commit<S: Storage + ?Sized>(store: &S)
         .begin_photo_upload(&mismatched, None)
         .await
         .expect("begin");
-    let mut wrong = asset_from(&mismatched, 100);
+    let mut wrong = asset_from(owner.id, &mismatched, 100);
     wrong.asset.checksum = checksum(4);
     assert!(
         matches!(
@@ -13215,7 +13229,7 @@ async fn photo_device_assets_present_are_the_librarys_own<S: Storage + ?Sized>(s
             .begin_photo_upload(&upload, None)
             .await
             .expect("begin");
-        let mut new = asset_from(&upload, 10);
+        let mut new = asset_from(owner_of(store, library).await, &upload, 10);
         if trashed {
             new.asset.trashed_at = Some(new.asset.taken_at);
         }
@@ -13279,7 +13293,7 @@ async fn photo_timeline_and_derivations<S: Storage + ?Sized>(store: &S) {
             .begin_photo_upload(&upload, None)
             .await
             .expect("begin");
-        let mut new = asset_from(&upload, 100);
+        let mut new = asset_from(owner.id, &upload, 100);
         new.asset.taken_month = month.to_string();
         let (year, number) = month.split_once('-').expect("month");
         new.asset.taken_at = time::Date::from_calendar_date(
@@ -13297,7 +13311,10 @@ async fn photo_timeline_and_derivations<S: Storage + ?Sized>(store: &S) {
         landed.push(new);
     }
     assert_eq!(
-        store.photo_months(library.id).await.expect("months"),
+        store
+            .photo_months(owner.id, PhotoScope::Timeline)
+            .await
+            .expect("months"),
         vec![
             PhotoMonth {
                 month: "2026-07".into(),
@@ -13310,7 +13327,7 @@ async fn photo_timeline_and_derivations<S: Storage + ?Sized>(store: &S) {
         ]
     );
     let july = store
-        .photo_month_assets(library.id, "2026-07")
+        .photo_month_assets(owner.id, PhotoScope::Timeline, "2026-07")
         .await
         .expect("july");
     assert_eq!(

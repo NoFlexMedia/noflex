@@ -8,10 +8,11 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use noflex_core::{
-    ApiKeyId, ChannelId, CollectionId, DeviceCodeId, EditionId, EmbeddingTarget, EpgProgramId,
-    ExportJobId, ExternalIdKind, ImageKind, LibraryId, LiveTvSourceId, MediaFileId, PhotoFolderId,
-    PhotoImportId, PlayTarget, PlaylistId, RecordingId, RecordingScheduleId, Segment,
-    SegmentSource, SessionId, TagId, TagTarget, UserId, WatchRoomId, WorkId, WorkKind,
+    AlbumId, ApiKeyId, ChannelId, CollectionId, DeviceCodeId, EditionId, EmbeddingTarget,
+    EpgProgramId, ExportJobId, ExternalIdKind, ImageKind, LibraryId, LiveTvSourceId, MediaFileId,
+    PhotoFolderId, PhotoImportId, PlayTarget, PlaylistId, RecordingId, RecordingScheduleId,
+    Segment, SegmentSource, SessionId, ShareLinkId, TagId, TagTarget, UserId, WatchRoomId, WorkId,
+    WorkKind,
 };
 use noflex_storage::{
     domain::{
@@ -31,6 +32,10 @@ use noflex_storage::{
         PhotoImportState,
     },
     photo_locked::{PhotoAssetFiles, ResealedFile},
+    photo_sharing::{
+        AlbumAccess, AlbumActivity, AlbumMember, PartnerShare, PhotoAlbum, PhotoChange, PhotoScope,
+        ShareLink, TrashPurge,
+    },
     photos::{
         Derivation, NewPhotoAsset, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoLibrary,
         PhotoMonth, PhotoPolicy, PhotoUpload, PhotoUsage, UploadStart,
@@ -880,17 +885,192 @@ impl Storage for TursoStore {
         let (_schema, conn) = self.reader().await?;
         repo::photos::derivative(&conn, media_file, kind).await
     }
-    async fn photo_months(&self, library: LibraryId) -> StorageResult<Vec<PhotoMonth>> {
+    async fn photo_months(
+        &self,
+        viewer: UserId,
+        scope: PhotoScope,
+    ) -> StorageResult<Vec<PhotoMonth>> {
         let (_schema, conn) = self.reader().await?;
-        repo::photos::months(&conn, library).await
+        repo::photo_sharing::months(&conn, viewer, scope).await
     }
     async fn photo_month_assets(
         &self,
-        library: LibraryId,
+        viewer: UserId,
+        scope: PhotoScope,
         month: &str,
     ) -> StorageResult<Vec<PhotoAsset>> {
         let (_schema, conn) = self.reader().await?;
-        repo::photos::month_assets(&conn, library, month).await
+        repo::photo_sharing::month_assets(&conn, viewer, scope, month).await
+    }
+
+    async fn change_photo_assets(
+        &self,
+        owner: UserId,
+        works: &[WorkId],
+        change: &PhotoChange,
+    ) -> StorageResult<Vec<PhotoAsset>> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::photo_sharing::change_assets(conn, owner, works, change)
+        })
+    }
+    async fn purge_trashed_photos(&self, purge: &TrashPurge) -> StorageResult<Vec<WorkId>> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_sharing::purge_trashed(conn, purge)
+        })
+    }
+    async fn create_photo_album(&self, album: &PhotoAlbum) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::photo_sharing::create_album(conn, album)
+        })
+    }
+    async fn get_photo_album(&self, album: AlbumId) -> StorageResult<Option<PhotoAlbum>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_sharing::get_album(&conn, album).await
+    }
+    async fn photo_albums_for(&self, user: UserId) -> StorageResult<Vec<PhotoAlbum>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_sharing::albums_for(&conn, user).await
+    }
+    async fn update_photo_album(&self, album: &PhotoAlbum) -> StorageResult<PhotoAlbum> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_sharing::update_album(conn, album)
+        })
+    }
+    async fn delete_photo_album(&self, album: AlbumId) -> StorageResult<Option<PhotoAlbum>> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_sharing::delete_album(conn, album)
+        })
+    }
+    async fn photo_album_access(
+        &self,
+        album: AlbumId,
+        user: UserId,
+    ) -> StorageResult<Option<AlbumAccess>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_sharing::album_access(&conn, album, user).await
+    }
+    async fn photo_album_cover(
+        &self,
+        album: AlbumId,
+        viewer: UserId,
+    ) -> StorageResult<Option<PhotoAsset>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_sharing::album_cover(&conn, album, viewer).await
+    }
+    async fn add_photo_album_items(
+        &self,
+        album: AlbumId,
+        by: UserId,
+        works: &[WorkId],
+        at: OffsetDateTime,
+    ) -> StorageResult<Vec<WorkId>> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_sharing::add_album_items(conn, album, by, works, at)
+        })
+    }
+    async fn remove_photo_album_items(
+        &self,
+        album: AlbumId,
+        works: &[WorkId],
+        added_by: Option<UserId>,
+    ) -> StorageResult<Vec<WorkId>> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::photo_sharing::remove_album_items(conn, album, works, added_by)
+        })
+    }
+    async fn photo_album_members(&self, album: AlbumId) -> StorageResult<Vec<AlbumMember>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_sharing::album_members(&conn, album).await
+    }
+    async fn set_photo_album_member(&self, member: &AlbumMember) -> StorageResult<AlbumMember> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_sharing::set_album_member(conn, member)
+        })
+    }
+    async fn remove_photo_album_member(
+        &self,
+        album: AlbumId,
+        user: UserId,
+        at: OffsetDateTime,
+    ) -> StorageResult<Option<AlbumMember>> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_sharing::remove_album_member(conn, album, user, at)
+        })
+    }
+    async fn photo_album_activity(
+        &self,
+        album: AlbumId,
+        limit: u32,
+    ) -> StorageResult<Vec<AlbumActivity>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_sharing::album_activity(&conn, album, limit).await
+    }
+    async fn set_partner_share(&self, share: &PartnerShare) -> StorageResult<PartnerShare> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_sharing::set_partner_share(conn, share)
+        })
+    }
+    async fn partner_share_of(&self, owner: UserId) -> StorageResult<Option<PartnerShare>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_sharing::partner_share_of(&conn, owner).await
+    }
+    async fn partner_shares_to(&self, partner: UserId) -> StorageResult<Vec<PartnerShare>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_sharing::partner_shares_to(&conn, partner).await
+    }
+    async fn delete_partner_share(
+        &self,
+        owner: UserId,
+        partner: UserId,
+    ) -> StorageResult<Option<PartnerShare>> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_sharing::delete_partner_share(conn, owner, partner)
+        })
+    }
+    async fn set_partner_share_in_timeline(
+        &self,
+        owner: UserId,
+        partner: UserId,
+        in_timeline: bool,
+    ) -> StorageResult<Option<PartnerShare>> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::photo_sharing::set_partner_in_timeline(conn, owner, partner, in_timeline)
+        })
+    }
+    async fn create_share_link(&self, link: &ShareLink, works: &[WorkId]) -> StorageResult<()> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_sharing::create_link(conn, link, works)
+        })
+    }
+    async fn get_share_link(&self, link: ShareLinkId) -> StorageResult<Option<ShareLink>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_sharing::get_link(&conn, link).await
+    }
+    async fn share_links_of(&self, owner: UserId) -> StorageResult<Vec<ShareLink>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_sharing::links_of(&conn, owner).await
+    }
+    async fn update_share_link(&self, link: &ShareLink) -> StorageResult<ShareLink> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::photo_sharing::update_link(conn, link)
+        })
+    }
+    async fn delete_share_link(&self, link: ShareLinkId) -> StorageResult<Option<ShareLink>> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_sharing::delete_link(conn, link)
+        })
+    }
+    async fn share_link_assets(&self, link: ShareLinkId) -> StorageResult<Vec<PhotoAsset>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_sharing::link_assets(&conn, link).await
+    }
+    async fn share_link_asset(
+        &self,
+        link: ShareLinkId,
+        work: WorkId,
+    ) -> StorageResult<Option<PhotoAsset>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_sharing::link_asset(&conn, link, work).await
     }
     async fn photo_checksums_present(
         &self,

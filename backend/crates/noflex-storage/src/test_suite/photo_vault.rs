@@ -5,7 +5,7 @@
 use noflex_core::{LibraryId, PhotoFolderId, PhotoImportId, WorkId};
 use time::OffsetDateTime;
 
-use super::{asset_from, make_photo_library, make_upload, make_user};
+use super::{asset_from, make_photo_library, make_upload, make_user, owner_of};
 use crate::{
     error::StorageError,
     photo_imports::{
@@ -13,6 +13,7 @@ use crate::{
         PhotoImportSource, PhotoImportState,
     },
     photo_locked::ResealedFile,
+    photo_sharing::PhotoScope,
     photos::{Derivation, NewPhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoLocation},
     query::ListWorksQuery,
     store::Storage,
@@ -24,7 +25,7 @@ async fn land<S: Storage + ?Sized>(store: &S, library: LibraryId, seed: u8) -> N
         .begin_photo_upload(&upload, None)
         .await
         .expect("begin");
-    let new = asset_from(&upload, 100);
+    let new = asset_from(owner_of(store, library).await, &upload, 100);
     store
         .commit_photo_upload(upload.id, &new)
         .await
@@ -107,11 +108,14 @@ pub(super) async fn locked_photos_are_hidden_everywhere<S: Storage + ?Sized>(sto
         Err(StorageError::Conflict(_))
     ));
 
-    let months = store.photo_months(library.id).await.expect("months");
+    let months = store
+        .photo_months(owner.id, PhotoScope::Timeline)
+        .await
+        .expect("months");
     assert_eq!(months.iter().map(|m| m.count).sum::<u32>(), 1);
     let month = &kept.asset.taken_month;
     let listed = store
-        .photo_month_assets(library.id, month)
+        .photo_month_assets(owner.id, PhotoScope::Timeline, month)
         .await
         .expect("month");
     assert_eq!(
@@ -497,7 +501,7 @@ pub(super) async fn photo_imports_round_trip<S: Storage + ?Sized>(store: &S) {
         .begin_photo_upload(&upload, None)
         .await
         .expect("begin");
-    let mut placeless = asset_from(&upload, 100);
+    let mut placeless = asset_from(owner_of(store, library.id).await, &upload, 100);
     placeless.asset.location = None;
     store
         .commit_photo_upload(upload.id, &placeless)

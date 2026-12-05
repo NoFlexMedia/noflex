@@ -1268,3 +1268,116 @@ CREATE TABLE IF NOT EXISTS photo_import_albums (
     album   TEXT NOT NULL,
     PRIMARY KEY (work_id, album)
 );
+
+-- Photos: albums and sharing
+
+-- An album: an owner's selection of photos, shown in the order they were
+-- taken, which other users on the server can be given. `fidelity` is how
+-- photos in it are kept, when it says; NULL leaves it to each photo and its
+-- library.
+CREATE TABLE IF NOT EXISTS albums (
+    id            BLOB PRIMARY KEY,
+    owner_id      BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title         TEXT NOT NULL,
+    description   TEXT,
+    -- NULL is the newest item still in the album.
+    cover_work_id BLOB REFERENCES works(id) ON DELETE SET NULL,
+    fidelity      TEXT,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS albums_owner ON albums(owner_id, updated_at);
+
+-- What an album holds. An item is always from the library of whoever added
+-- it, so a member sees what was put in, never more of anyone's library, and
+-- goes when that photo or its owner does.
+CREATE TABLE IF NOT EXISTS album_items (
+    album_id BLOB NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
+    work_id  BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+    added_by BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    added_at TEXT NOT NULL,
+    PRIMARY KEY (album_id, work_id)
+);
+
+-- The access predicate looks albums up by item.
+CREATE INDEX IF NOT EXISTS album_items_work ON album_items(work_id);
+
+-- Who else an album is shared with: `viewer` sees it, `contributor` also
+-- adds their own photos to it. The owner isn't a member.
+CREATE TABLE IF NOT EXISTS album_members (
+    album_id BLOB NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
+    user_id  BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role     TEXT NOT NULL,
+    added_at TEXT NOT NULL,
+    PRIMARY KEY (album_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS album_members_user ON album_members(user_id);
+
+-- What happened in a shared album, newest last: `added` photos (`work_ids`
+-- names up to a few of them, `item_count` all), and members who `joined` or
+-- `left`.
+CREATE TABLE IF NOT EXISTS album_activity (
+    id         BLOB PRIMARY KEY,
+    album_id   BLOB NOT NULL REFERENCES albums(id) ON DELETE CASCADE,
+    actor_id   BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL,
+    work_ids   TEXT NOT NULL,
+    item_count INTEGER NOT NULL,
+    at         TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS album_activity_album ON album_activity(album_id, at);
+
+-- An owner's whole Photos library shared with one partner, taken from
+-- `since` on (NULL is all of it). Trashed and archived photos aren't
+-- shared. The partner chooses whether it joins their own timeline; it stays
+-- the owner's, on the owner's quota, and only the owner changes it.
+CREATE TABLE IF NOT EXISTS partner_shares (
+    owner_id    BLOB PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    partner_id  BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    since       TEXT,
+    -- Only photos of the people in `partner_share_people`. Recognizing people
+    -- isn't built yet, so a share limited to them grants nothing.
+    people_only INTEGER NOT NULL DEFAULT 0,
+    in_timeline INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS partner_shares_partner ON partner_shares(partner_id);
+
+-- The people a `people_only` partner share is limited to: face clusters,
+-- which have no table yet.
+CREATE TABLE IF NOT EXISTS partner_share_people (
+    owner_id   BLOB NOT NULL REFERENCES partner_shares(owner_id) ON DELETE CASCADE,
+    cluster_id BLOB NOT NULL,
+    PRIMARY KEY (owner_id, cluster_id)
+);
+
+-- A public link to photos, opened at `/s/{token}` by anyone holding it,
+-- signed in or not. Its token is derived from its id under the server's
+-- signing key, so nothing here opens it, and deleting the row revokes it.
+-- It shows an album as the album is now, or the photos in
+-- `share_link_assets`, and only ever its owner's photos.
+CREATE TABLE IF NOT EXISTS share_links (
+    id             BLOB PRIMARY KEY,
+    owner_id       BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    album_id       BLOB REFERENCES albums(id) ON DELETE CASCADE,
+    title          TEXT,
+    created_at     TEXT NOT NULL,
+    expires_at     TEXT,
+    password_hash  TEXT,
+    allow_download INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS share_links_owner ON share_links(owner_id, created_at);
+
+CREATE TABLE IF NOT EXISTS share_link_assets (
+    link_id BLOB NOT NULL REFERENCES share_links(id) ON DELETE CASCADE,
+    work_id BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+    PRIMARY KEY (link_id, work_id)
+);
+
+-- The trash sweep finds what has been there longest.
+CREATE INDEX IF NOT EXISTS photo_assets_trashed ON photo_assets(trashed_at);

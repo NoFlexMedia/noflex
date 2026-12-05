@@ -8,7 +8,7 @@ use std::sync::Arc;
 use async_graphql::{Context, Enum, ErrorExtensions as _, InputObject, Object, SimpleObject};
 use noflex_core::{LibraryId, MediaFileId, UserId, WorkId};
 use noflex_storage::{
-    Library, LibraryConfig, LibraryKind, MediaUrlSigner, Storage, StorageError,
+    Library, LibraryConfig, LibraryKind, MediaUrlSigner, PhotoScope, Storage, StorageError,
     domain::{ScanSchedule, percent_encode},
     photos::{
         PhotoAsset, PhotoFidelity, PhotoLibrary, PhotoMonth, PhotoPolicy, PhotoUpload, UploadStart,
@@ -191,16 +191,8 @@ impl PhotosQuery {
     /// for all of it before loading any. Archived and trashed ones aren't on
     /// the timeline. Empty without a library.
     async fn photo_timeline(&self, ctx: &Context<'_>) -> async_graphql::Result<Vec<PhotoMonth>> {
-        let storage = storage(ctx)?;
-        let Some(library) = storage
-            .photo_library_of(access::user(ctx)?)
-            .await
-            .map_err(gql_err)?
-        else {
-            return Ok(Vec::new());
-        };
-        storage
-            .photo_months(library.library_id)
+        storage(ctx)?
+            .photo_months(access::user(ctx)?, PhotoScope::Timeline)
             .await
             .map_err(gql_err)
     }
@@ -220,10 +212,8 @@ impl PhotosQuery {
         if !valid {
             return Err(async_graphql::Error::new("a month is written YYYY-MM"));
         }
-        let storage = storage(ctx)?;
-        let library = own_library(storage, access::user(ctx)?).await?;
-        storage
-            .photo_month_assets(library.library_id, &month)
+        storage(ctx)?
+            .photo_month_assets(access::user(ctx)?, PhotoScope::Timeline, &month)
             .await
             .map_err(gql_err)
     }

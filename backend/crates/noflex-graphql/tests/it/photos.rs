@@ -378,9 +378,16 @@ async fn land(
         probe: serde_json::json!({}).into(),
         subtitle_tracks: Vec::new(),
     };
+    let owner_id = store
+        .get_photo_library(library)
+        .await
+        .expect("library")
+        .expect("a Photos library")
+        .owner_id;
     let asset = PhotoAsset {
         work_id: work.id,
         library_id: library,
+        owner_id,
         media: PhotoMedia::Still,
         taken_at: taken,
         taken_offset_minutes: None,

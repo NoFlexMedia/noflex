@@ -6,8 +6,7 @@ use noflex_storage::{
     error::{StorageError, StorageResult},
     photos::{
         Derivation, NewPhotoAsset, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoFidelity,
-        PhotoLibrary, PhotoLocation, PhotoMedia, PhotoMonth, PhotoPolicy, PhotoUpload, PhotoUsage,
-        UploadStart,
+        PhotoLibrary, PhotoLocation, PhotoMedia, PhotoPolicy, PhotoUpload, PhotoUsage, UploadStart,
     },
 };
 use time::OffsetDateTime;
@@ -28,7 +27,7 @@ pub(crate) fn id(uuid: uuid::Uuid) -> Value {
     Value::Blob(uuid_to_blob(uuid))
 }
 
-fn fidelity_to_text(fidelity: PhotoFidelity) -> &'static str {
+pub(crate) fn fidelity_to_text(fidelity: PhotoFidelity) -> &'static str {
     match fidelity {
         PhotoFidelity::Optimized => "optimized",
         PhotoFidelity::Original => "original",
@@ -337,7 +336,7 @@ fn checksum_text(value: &Value) -> StorageResult<String> {
     Ok(hex::encode(col_blob(value)?))
 }
 
-fn opt_text(value: Option<String>) -> Value {
+pub(crate) fn opt_text(value: Option<String>) -> Value {
     value.map_or(Value::Null, Value::Text)
 }
 
@@ -538,6 +537,15 @@ const ASSET_COLUMNS: &str = "work_id, library_id, media, taken_at, taken_offset_
      has_gain_map, is_panorama, fidelity, original_discard_at, checksum, device_asset_id, \
      favorite, archived, trashed_at, taken_month, thumbhash, locked";
 
+/// [`ASSET_COLUMNS`] as read, with the owner the library gives it. Read from
+/// `photo_assets` unaliased.
+pub(crate) fn asset_select() -> String {
+    format!(
+        "{ASSET_COLUMNS}, \
+         (SELECT owner_id FROM photo_libraries WHERE library_id = photo_assets.library_id)"
+    )
+}
+
 fn media_to_text(media: PhotoMedia) -> &'static str {
     match media {
         PhotoMedia::Still => "still",
@@ -559,7 +567,7 @@ fn opt_u32(value: Option<u32>) -> Value {
     value.map_or(Value::Null, |v| Value::Integer(i64::from(v)))
 }
 
-fn opt_real(value: Option<f64>) -> Value {
+pub(crate) fn opt_real(value: Option<f64>) -> Value {
     value.map_or(Value::Null, Value::Real)
 }
 
@@ -578,7 +586,7 @@ fn u32_opt(value: &Value) -> StorageResult<Option<u32>> {
         .transpose()
 }
 
-fn asset_from_row(row: &Row) -> StorageResult<PhotoAsset> {
+pub(crate) fn asset_from_row(row: &Row) -> StorageResult<PhotoAsset> {
     let get = |index| row.get_value(index).map_err(map_turso);
     let latitude = real_opt(&get(5)?)?;
     let longitude = real_opt(&get(6)?)?;
@@ -586,6 +594,7 @@ fn asset_from_row(row: &Row) -> StorageResult<PhotoAsset> {
     Ok(PhotoAsset {
         work_id: WorkId::from_uuid(blob_to_uuid(col_blob(&get(0)?)?)?),
         library_id: LibraryId::from_uuid(blob_to_uuid(col_blob(&get(1)?)?)?),
+        owner_id: UserId::from_uuid(blob_to_uuid(col_blob(&get(27)?)?)?),
         media: text_to_media(col_text(&get(2)?)?)?,
         taken_at: text_to_dt(col_text(&get(3)?)?)?,
         taken_offset_minutes: col_int_opt(&get(4)?)?
@@ -711,7 +720,10 @@ pub(crate) async fn get_asset(
 ) -> StorageResult<Option<PhotoAsset>> {
     let mut rows = conn
         .query(
-            &format!("SELECT {ASSET_COLUMNS} FROM photo_assets WHERE work_id = ?1"),
+            &format!(
+                "SELECT {} FROM photo_assets WHERE work_id = ?1",
+                asset_select()
+            ),
             vec![id(work.into_uuid())],
         )
         .await
@@ -791,7 +803,7 @@ pub(crate) async fn assets_where(
 ) -> StorageResult<Vec<PhotoAsset>> {
     let mut rows = conn
         .query(
-            &format!("SELECT {ASSET_COLUMNS} FROM photo_assets WHERE {clause}"),
+            &format!("SELECT {} FROM photo_assets WHERE {clause}", asset_select()),
             params,
         )
         .await
@@ -890,45 +902,4 @@ pub(crate) async fn derivative(
         height: u32::try_from(number(get(2)?)?).unwrap_or_default(),
         size_bytes: u64::try_from(number(get(3)?)?).unwrap_or_default(),
     }))
-}
-
-/// On the timeline: neither archived, trashed nor locked.
-const ON_TIMELINE: &str = "library_id = ?1 AND archived = 0 AND trashed_at IS NULL AND locked = 0";
-
-pub(crate) async fn months(
-    conn: &Connection,
-    library: LibraryId,
-) -> StorageResult<Vec<PhotoMonth>> {
-    let mut rows = conn
-        .query(
-            &format!(
-                "SELECT taken_month, COUNT(*) FROM photo_assets WHERE {ON_TIMELINE} \
-                 GROUP BY taken_month ORDER BY taken_month DESC"
-            ),
-            vec![id(library.into_uuid())],
-        )
-        .await
-        .map_err(map_turso)?;
-    let mut out = Vec::new();
-    while let Some(row) = rows.next().await.map_err(map_turso)? {
-        out.push(PhotoMonth {
-            month: col_text(&row.get_value(0).map_err(map_turso)?)?.to_string(),
-            count: u32::try_from(col_int(&row.get_value(1).map_err(map_turso)?)?)
-                .unwrap_or(u32::MAX),
-        });
-    }
-    Ok(out)
-}
-
-pub(crate) async fn month_assets(
-    conn: &Connection,
-    library: LibraryId,
-    month: &str,
-) -> StorageResult<Vec<PhotoAsset>> {
-    assets_where(
-        conn,
-        &format!("{ON_TIMELINE} AND taken_month = ?2 ORDER BY taken_at DESC, work_id DESC"),
-        vec![id(library.into_uuid()), Value::Text(month.to_string())],
-    )
-    .await
 }

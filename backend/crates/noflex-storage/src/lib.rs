@@ -16,6 +16,7 @@ pub mod error;
 pub mod indexing;
 pub mod photo_imports;
 pub mod photo_locked;
+pub mod photo_sharing;
 pub mod photos;
 pub mod query;
 pub mod search;
@@ -39,6 +40,11 @@ pub use photo_imports::{
     PhotoImportState,
 };
 pub use photo_locked::{PhotoAssetFiles, ResealedFile};
+pub use photo_sharing::{
+    AlbumAccess, AlbumActivity, AlbumActivityKind, AlbumMember, AlbumRole, LinkTokens,
+    PartnerShare, PhotoAlbum, PhotoChange, PhotoPerson, PhotoScope, ShareLink, TakenEdit,
+    TrashPurge,
+};
 pub use photos::{
     Derivation, NewPhotoAsset, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoFidelity,
     PhotoLibrary, PhotoLocation, PhotoMedia, PhotoMonth, PhotoPolicy, PhotoUpload, PhotoUsage,

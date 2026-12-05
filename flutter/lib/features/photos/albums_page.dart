@@ -612,11 +612,41 @@ class _AlbumPageState extends State<AlbumPage> {
     );
   }
 
-  Future<void> _more(AlbumPageData album) async {
+  void _openMembers(AlbumPageData album) => unawaited(
+    openMembersSheet(
+      album,
+      me: getIt<SessionService>().viewer.value?.id,
+      onChanged: () => unawaited(_load()),
+    ),
+  );
+
+  void _openLinks(AlbumPageData album) => unawaited(
+    openLinkSheet(
+      albumId: album.id,
+      links: [for (final link in album.links) ShareLinkInfo.fromFields(link)],
+      onChanged: () => unawaited(_load()),
+    ),
+  );
+
+  Future<void> _more(AlbumPageData album, {bool compact = false}) async {
     final owner = album.access == GAlbumAccess.OWNER;
     final choice = await pickOption<String>(
       title: album.title,
       options: [
+        // On a phone the bar keeps room for the title.
+        if (compact) ...[
+          const NfOption(
+            'members',
+            'Shared with',
+            leading: Icon(PhosphorIconsRegular.usersThree, size: 20),
+          ),
+          if (owner)
+            const NfOption(
+              'links',
+              'Share by link',
+              leading: Icon(PhosphorIconsRegular.linkSimple, size: 20),
+            ),
+        ],
         if (owner) ...const [
           NfOption(
             'edit',
@@ -651,6 +681,10 @@ class _AlbumPageState extends State<AlbumPage> {
       ],
     );
     switch (choice) {
+      case 'members':
+        _openMembers(album);
+      case 'links':
+        _openLinks(album);
       case 'fidelity':
         if (await openAlbumFidelity(album) ?? false) unawaited(_load());
       case 'edit':
@@ -722,42 +756,31 @@ class _AlbumPageState extends State<AlbumPage> {
                       label: 'Add photos',
                       onPressed: () => unawaited(_addPhotos(album)),
                     ),
-                  NfIconButton(
-                    icon: PhosphorIconsRegular.usersThree,
-                    label: 'Shared with',
-                    onPressed: () => unawaited(
-                      openMembersSheet(
-                        album,
-                        me: getIt<SessionService>().viewer.value?.id,
-                        onChanged: () => unawaited(_load()),
-                      ),
-                    ),
-                  ),
-                  if (album.access == GAlbumAccess.OWNER)
+                  if (!context.windowClass.isCompact) ...[
                     NfIconButton(
-                      icon: PhosphorIconsRegular.linkSimple,
-                      label: 'Share by link',
-                      onPressed: () => unawaited(
-                        openLinkSheet(
-                          albumId: album.id,
-                          links: [
-                            for (final link in album.links)
-                              ShareLinkInfo.fromFields(link),
-                          ],
-                          onChanged: () => unawaited(_load()),
-                        ),
-                      ),
+                      icon: PhosphorIconsRegular.usersThree,
+                      label: 'Shared with',
+                      onPressed: () => _openMembers(album),
                     ),
+                    if (album.access == GAlbumAccess.OWNER)
+                      NfIconButton(
+                        icon: PhosphorIconsRegular.linkSimple,
+                        label: 'Share by link',
+                        onPressed: () => _openLinks(album),
+                      ),
+                  ],
                   LikeButton(thread: _social.album),
                   _ActivityButton(
                     unseen: _unseen.value,
-                    on: _panel.value,
+                    on: _panel.value && _wide(context),
                     onPressed: _togglePanel,
                   ),
                   NfIconButton(
                     icon: PhosphorIconsRegular.dotsThreeVertical,
                     label: 'More',
-                    onPressed: () => unawaited(_more(album)),
+                    onPressed: () => unawaited(
+                      _more(album, compact: context.windowClass.isCompact),
+                    ),
                   ),
                   const SizedBox(width: 4),
                 ],

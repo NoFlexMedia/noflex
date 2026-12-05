@@ -3,23 +3,18 @@
 # The ONNX Runtime every release bundle ships: CPU only, because that runs
 # anywhere and the GPU and NPU builds carry over a gigabyte of vendor libraries an
 # operator can add with `search.onnxruntime_library`. Read by `cargo xtask bundle`.
+#
+# Microsoft's NuGet package, a zip holding every platform's build, signed and never
+# replaced once published. Keep it on the release that backend/Cargo.toml's `ort`
+# is built against.
+url = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.31.1/microsoft.ml.onnxruntime.1.31.1.nupkg"
+sha256 = "6871ccbc97f3d5bdb4095a1dcec33aa78d56f6ed8de5980ef5fa1d9f2e7c679a"
 
-base_url = "https://github.com/microsoft/onnxruntime/releases/download/v1.31.1"
-
-[target.x86_64-unknown-linux-gnu]
-asset = "onnxruntime-linux-x64-1.31.1.tgz"
-sha256 = "c849e36a1ef3e22d4ff217b9d1ce4a3cf5b9467b975610913ae959ad5b16bdc9"
-
-[target.aarch64-unknown-linux-gnu]
-asset = "onnxruntime-linux-aarch64-1.31.1.tgz"
-sha256 = "5317505e2da99be65f8e2775ba3c2afd6d2961fd78aba1bd8f56159f48820c78"
-
-[target.x86_64-pc-windows-msvc]
-asset = "onnxruntime-win-x64-1.31.1.zip"
-sha256 = "5869e26bb25314375f2d5ef1877e3ea06b1543d6c710e6e4a1ec2f7177ab4b2c"
-
+# Each Rust target's runtime identifier: the package's `runtimes/<rid>/native/`.
 # Microsoft publishes no Intel build for macOS, which is why bundles are Apple
 # Silicon only.
-[target.aarch64-apple-darwin]
-asset = "onnxruntime-osx-arm64-1.31.1.tgz"
-sha256 = "2e1344a1926ee50eb25b38153cb6992c3567515aef0e677a1a520a1798896d6f"
+[target]
+x86_64-unknown-linux-gnu = "linux-x64"
+aarch64-unknown-linux-gnu = "linux-arm64"
+x86_64-pc-windows-msvc = "win-x64"
+aarch64-apple-darwin = "osx-arm64"

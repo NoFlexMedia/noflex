@@ -31,7 +31,8 @@ case $platform in
 esac
 asset=libmpv-$platform.zip
 
-tag=$(sed -n 's/^tag = "\(.*\)"$/\1/p' "$lock")
+# The release's own tag is the first; its components have tags of their own.
+tag=$(sed -n 's/^tag = "\(.*\)"$/\1/p' "$lock" | head -1)
 sha=$(awk -v asset="[assets.\"$asset\"]" '$0 == asset { found = 1; next } found && /^sha256 = / { gsub(/"/, "", $3); print $3; exit }' "$lock")
 if [ -z "$tag" ] || [ -z "$sha" ]; then
   echo "fetch.sh: $lock pins no $asset" >&2

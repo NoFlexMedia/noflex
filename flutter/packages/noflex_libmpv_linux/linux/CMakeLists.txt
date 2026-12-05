@@ -27,7 +27,9 @@ function(noflex_bundle_libmpv)
     set(asset "libmpv-linux-x86_64.tar.gz")
   endif()
 
-  file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../../../../packaging/libmpv/prebuilt.lock" lock)
+  # Flutter reaches this file through a symlink.
+  get_filename_component(package "${CMAKE_CURRENT_SOURCE_DIR}" REALPATH)
+  file(READ "${package}/../../../../packaging/libmpv/prebuilt.lock" lock)
   string(REGEX MATCH "\ntag = \"([^\"]+)\"" _ "${lock}")
   set(tag "${CMAKE_MATCH_1}")
   string(REGEX MATCH "\\[assets\\.\"${asset}\"\\]\nsha256 = \"([0-9a-f]+)\"" _ "${lock}")
@@ -60,6 +62,7 @@ function(noflex_bundle_libmpv)
     file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${libmpv}")
     # The bundle gets the library under its soname, as a file, not a link to one.
     file(GLOB payload "${libmpv}/lib/libmpv.so.*.*")
+    file(MAKE_DIRECTORY "${libmpv}/bundle")
     file(COPY_FILE "${payload}" "${libmpv}/bundle/libmpv.so.2")
     file(TOUCH "${libmpv}/${sha256}")
   endif()

@@ -23,7 +23,9 @@ else()
   set(LIBMPV_ASSET "libmpv-windows-arm64.zip")
 endif()
 
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../../../../packaging/libmpv/prebuilt.lock" LIBMPV_LOCK)
+# Flutter reaches this file through a symlink, and Windows takes ".." by name.
+get_filename_component(PACKAGE_DIR "${CMAKE_CURRENT_SOURCE_DIR}" REALPATH)
+file(READ "${PACKAGE_DIR}/../../../../packaging/libmpv/prebuilt.lock" LIBMPV_LOCK)
 string(REGEX MATCH "\ntag = \"([^\"]+)\"" _ "${LIBMPV_LOCK}")
 set(LIBMPV_TAG "${CMAKE_MATCH_1}")
 string(REGEX MATCH "\\[assets\\.\"${LIBMPV_ASSET}\"\\]\nsha256 = \"([0-9a-f]+)\"" _ "${LIBMPV_LOCK}")

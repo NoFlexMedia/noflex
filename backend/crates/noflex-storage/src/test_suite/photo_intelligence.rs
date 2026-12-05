@@ -83,13 +83,16 @@ async fn library_with_photos<S: Storage + ?Sized>(
                 &Derivation::Made {
                     thumbhash: vec![1, 2, 3],
                     derivatives: vec![PhotoDerivative {
-                        media_file_id: new.media_file.id,
+                        work_id: new.work.id,
                         kind: PhotoDerivativeKind::Preview,
+                        format: crate::photo_saver::PhotoImageFormat::Jpeg,
                         path: format!("/photos/{seed}-preview"),
                         width: 2048,
                         height: 1536,
                         size_bytes: 1000,
                     }],
+                    extracted: Vec::new(),
+                    size: None,
                 },
             )
             .await

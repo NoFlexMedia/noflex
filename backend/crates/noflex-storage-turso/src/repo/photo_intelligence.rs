@@ -27,7 +27,7 @@ use crate::{
         blob_to_uuid, col_blob, col_int, col_real, col_text, col_text_opt, dt_to_text, uuid_to_blob,
     },
     error::map_turso,
-    repo::photos::{ASSET_COLUMNS, asset_from_row},
+    repo::photos::{asset_from_row, asset_select},
 };
 
 /// What analysis and every read here leave out: trashed photos, and locked
@@ -98,13 +98,8 @@ async fn assets(
     clause: &str,
     params: Vec<Value>,
 ) -> StorageResult<Vec<PhotoAsset>> {
-    // `asset_select` reads `photo_assets` unaliased; these joins need `a`.
-    let columns = ASSET_COLUMNS
-        .split(", ")
-        .map(|column| format!("a.{}", column.trim()))
-        .chain(["(SELECT owner_id FROM photo_libraries WHERE library_id = a.library_id)".into()])
-        .collect::<Vec<_>>()
-        .join(", ");
+    // `asset_select` reads `photo_assets` unaliased; these clauses name it `a`.
+    let columns = asset_select().replace("photo_assets.", "a.");
     let mut rows = conn
         .query(
             &format!("SELECT {columns} FROM photo_assets a WHERE {clause}"),

@@ -591,6 +591,14 @@ enum BackgroundStep {
 	Rendering photos as they were edited.
 	"""
 	PHOTO_EDITING
+	"""
+	Running Photos' models over new photos.
+	"""
+	ANALYSING_PHOTOS
+	"""
+	Grouping faces and pets into people and pets.
+	"""
+	GROUPING_FACES
 }
 
 """
@@ -651,6 +659,11 @@ enum BackgroundTaskKind {
 	Rendering photos' edits.
 	"""
 	PHOTO_EDITS
+	"""
+	Reading people's photos for search, faces, pets, text, labels and
+	places. Never names a photo: they're their owners' alone.
+	"""
+	PHOTO_ANALYSIS
 }
 
 input BeginPhotoUploadInput {
@@ -1092,6 +1105,14 @@ What `deleteUser` removed: the account and the sessions that went with it.
 type DeletedUser {
 	user: User!
 	sessions: [Session!]!
+}
+
+"""
+What a face or a pet is.
+"""
+enum DetectionKind {
+	FACE
+	PET
 }
 
 """
@@ -1781,6 +1802,7 @@ enum HookKind {
 	SCROBBLER
 	EMBEDDER
 	RATINGS
+	MAP_TILES
 	BACKGROUND
 }
 
@@ -3630,12 +3652,14 @@ type Mutation {
 	removePhotoAlbumMember(id: ID!, userId: ID!): AlbumMember
 	"""
 	Share the caller's whole library with one partner on this server, by
-	their username: what was taken from `since` on, or all of it.
-	Replaces any partner they had. Their partner sees it under Sharing and
-	chooses whether it joins their timeline; it stays the caller's, on
-	the caller's quota. Trashed and archived photos aren't shared.
+	their username: what was taken from `since` on, or all of it, or with
+	`people` (the caller's own people or pets, from `photoPeople`) only
+	the photos with one of them in. Replaces any partner they had. Their
+	partner sees it under Sharing and chooses whether it joins their
+	timeline; it stays the caller's, on the caller's quota. Trashed and
+	archived photos aren't shared.
 	"""
-	sharePhotoLibrary(username: String!, since: DateTime): PartnerShare!
+	sharePhotoLibrary(username: String!, since: DateTime, people: [ID!]! = []): PartnerShare!
 	"""
 	Change who the caller's partner share is limited to: their own people
 	or pets, or with none, the whole library again. Their partner's choice
@@ -3711,6 +3735,39 @@ type Mutation {
 	would show. Returns the id hidden.
 	"""
 	dismissPhotoMemory(id: String!): String!
+	"""
+	Name a person or pet, or with null or an empty name unname them.
+	Naming confirms them: regrouping never dissolves them.
+	"""
+	renamePhotoCluster(id: ID!, name: String): PhotoCluster!
+	"""
+	Hide a person or pet from People and Pets, or show them again.
+	"""
+	setPhotoClusterHidden(id: ID!, hidden: Boolean!): PhotoCluster!
+	"""
+	Say that `ids` are the same person or pet as `into`: their faces
+	move to it, and they're removed.
+	"""
+	mergePhotoClusters(into: ID!, ids: [ID!]!): PhotoClusterMerge!
+	"""
+	Say that these faces (or pets) are someone else: they become a new
+	person of their own.
+	"""
+	splitPhotoCluster(detectionIds: [ID!]!): PhotoCluster!
+	"""
+	"Not this person": take a face out of its person for good.
+	"""
+	rejectPhotoDetection(id: ID!): PhotoDetection!
+	"""
+	Say whose face (or which pet) this is.
+	"""
+	assignPhotoDetection(id: ID!, clusterId: ID!): PhotoDetection!
+	"""
+	Settle a group of look-alikes: `trash` goes to the trash, as
+	`trashPhotos` would put it, and what's kept is never offered as
+	duplicates of each other again. Returns what was trashed.
+	"""
+	resolvePhotoDuplicates(keep: [ID!]!, trash: [ID!]!): [PhotoAsset!]!
 }
 
 type NetworkInterface {
@@ -3733,6 +3790,16 @@ type NetworkInterface {
 type NetworkTotals {
 	rxBytesPerSec: Float!
 	txBytesPerSec: Float!
+}
+
+"""
+A box on the upright picture, each edge a fraction of its side.
+"""
+type NormalizedBox {
+	x: Float!
+	y: Float!
+	width: Float!
+	height: Float!
 }
 
 """
@@ -3935,6 +4002,15 @@ type PartnerShare {
 	"""
 	inTimeline: Boolean!
 	createdAt: DateTime!
+	"""
+	Whether only photos of chosen people are shared.
+	"""
+	peopleOnly: Boolean!
+	"""
+	Who the share is limited to, for its owner; empty for the partner,
+	whom the owner's people aren't named to.
+	"""
+	people: [PhotoCluster!]!
 	owner: PhotoPerson
 	partner: PhotoPerson
 }
@@ -4244,6 +4320,40 @@ type PhotoAsset {
 }
 
 """
+A person or a pet: the detections taken to be one.
+"""
+type PhotoCluster {
+	id: ID!
+	kind: DetectionKind!
+	"""
+	What the owner called them; null until they do.
+	"""
+	name: String
+	hidden: Boolean!
+	"""
+	Whether the owner has named, merged, split or hidden it, after which
+	reclustering never dissolves it.
+	"""
+	confirmed: Boolean!
+	"""
+	Photos it's in, trashed ones aside.
+	"""
+	assetCount: Int!
+	"""
+	The detection shown for it.
+	"""
+	cover: PhotoDetection
+}
+
+"""
+A merge's outcome: the person or pet that's left, and those merged away.
+"""
+type PhotoClusterMerge {
+	cluster: PhotoCluster!
+	removedIds: [ID!]!
+}
+
+"""
 The area of the picture an edit keeps, as shares of the straightened
 frame, from its top-left corner.
 """
@@ -4266,6 +4376,24 @@ input PhotoCropInput {
 }
 
 """
+A face or a pet in one photo.
+"""
+type PhotoDetection {
+	id: ID!
+	workId: ID!
+	kind: DetectionKind!
+	box: NormalizedBox!
+	quality: Float!
+	label: String
+	clusterId: ID
+	"""
+	The photo it's in, for drawing it cut from the photo's thumbnail. A
+	detection only ever reaches its photo's owner.
+	"""
+	asset: PhotoAsset
+}
+
+"""
 A zip of photos, ready to fetch.
 """
 type PhotoDownload {
@@ -4279,6 +4407,20 @@ type PhotoDownload {
 	Photos and videos in it.
 	"""
 	count: Int!
+}
+
+"""
+Photos that look alike, for review.
+"""
+type PhotoDuplicateGroup {
+	"""
+	The same picture more than once, rather than one moment shot twice.
+	"""
+	exact: Boolean!
+	"""
+	Oldest first.
+	"""
+	assets: [PhotoAsset!]!
 }
 
 """
@@ -4632,6 +4774,31 @@ type PhotoLockedFolder {
 }
 
 """
+The map behind Places, as clients load it.
+"""
+type PhotoMap {
+	"""
+	The style to load, under the server's map route
+	(`/photos/map/{path}`); the URLs in it use the `noflex-map://`
+	scheme, which a client fetches from that route.
+	"""
+	styleUrl: String!
+	"""
+	Whose map it is, which the map must show.
+	"""
+	attribution: String!
+}
+
+"""
+A photo's position, for a map.
+"""
+type PhotoMapPoint {
+	workId: ID!
+	latitude: Float!
+	longitude: Float!
+}
+
+"""
 Whether an asset is a still or a video.
 """
 enum PhotoMedia {
@@ -4713,6 +4880,32 @@ type PhotoPerson {
 }
 
 """
+A place photos were taken, with how many.
+"""
+type PhotoPlace {
+	tagId: ID!
+	name: String!
+	"""
+	The place it's in; null for a country.
+	"""
+	parentId: ID
+	"""
+	0 a country, 1 a region, 2 a city.
+	"""
+	level: Int!
+	assetCount: Int!
+	"""
+	Its most recent photo.
+	"""
+	coverId: ID!
+	"""
+	Its most recent photo, as a cover. A place only ever reaches the
+	owner of the photos taken there.
+	"""
+	cover: PhotoAsset
+}
+
+"""
 What an administrator lets a user do with Photos.
 
 A user an administrator hasn't set one for can't create a library;
@@ -4766,6 +4959,27 @@ input PhotoScopeInput @oneOf {
 	What a partner shares with the caller.
 	"""
 	partner: ID
+}
+
+"""
+A photo a search found, and why.
+"""
+type PhotoSearchHit {
+	asset: PhotoAsset!
+	"""
+	The fused score; only its order means anything.
+	"""
+	score: Float!
+	"""
+	How close the photo is to the query by meaning, as the image model's
+	cosine; null when it didn't match by meaning.
+	"""
+	similarity: Float
+	"""
+	Why it matched, strongest reason first: `person`, `pet`, `place`,
+	`label`, `text`, `camera`, `date`, `meaning`.
+	"""
+	matchedFields: [String!]!
 }
 
 """
@@ -6278,6 +6492,55 @@ type Query {
 	library.
 	"""
 	photoMemories(today: String): [PhotoMemory!]!
+	"""
+	Search the caller's photos by what they show (in any language), the
+	text in them, where they were taken, who and which pet is in them,
+	labels, the month or year, and the camera. Ranked by reciprocal rank
+	fusion of each; empty without a library.
+	"""
+	photoSearch(query: String!, first: Int): [PhotoSearchHit!]!
+	"""
+	The people (faces) or pets in the caller's photos, named ones first,
+	then the most photographed. Hidden ones only when asked for.
+	"""
+	photoPeople(kind: DetectionKind! = FACE, includeHidden: Boolean! = false): [PhotoCluster!]!
+	"""
+	One person or pet; null if it isn't the caller's.
+	"""
+	photoCluster(id: ID!): PhotoCluster
+	"""
+	The photos a person or pet is in, newest first.
+	"""
+	photoClusterAssets(id: ID!, first: Int): [PhotoAsset!]!
+	"""
+	The faces and pets found in one of the caller's photos.
+	"""
+	photoDetections(workId: ID!): [PhotoDetection!]!
+	"""
+	Where the caller's photos were taken: countries, their regions, and
+	cities, each with its parent, outermost first.
+	"""
+	photoPlaces: [PhotoPlace!]!
+	"""
+	The caller's photos taken in a place, newest first.
+	"""
+	photoPlaceAssets(id: ID!, first: Int): [PhotoAsset!]!
+	"""
+	Where each of the caller's photos with a position was taken, newest
+	first, for a map.
+	"""
+	photoMapPoints(first: Int): [PhotoMapPoint!]!
+	"""
+	The map Places draws, when a map plugin is loaded and an
+	administrator has turned it on; null otherwise.
+	"""
+	photoMap: PhotoMap
+	"""
+	Photos in the caller's library that look alike: the same picture
+	more than once, or one moment shot twice. Pairs dismissed with
+	`resolvePhotoDuplicates` don't come back.
+	"""
+	photoDuplicates: [PhotoDuplicateGroup!]!
 }
 
 """

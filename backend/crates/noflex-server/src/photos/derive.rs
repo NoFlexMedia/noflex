@@ -127,6 +127,17 @@ impl Pictures {
         Ok((picture, original))
     }
 
+    /// `asset` as one upright picture, decoded from its upload or its
+    /// optimized copy as its pictures are made from: for a reader that
+    /// needs pixels where no JPEG preview was kept.
+    pub(crate) async fn upright(
+        &self,
+        asset: &PhotoAsset,
+        key: &SecretKey,
+    ) -> Result<DynamicImage, DeriveError> {
+        Ok(self.source(asset, key).await?.0)
+    }
+
     /// Encode `picture` as `format` for `kind`.
     pub(super) async fn encode(
         &self,

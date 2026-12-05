@@ -35,12 +35,13 @@ use noflex_storage::{
         AnalysisRecord, AnalysisSlot, DetectionKind, NewDetection, NormalizedBox, PlaceTag,
         SlotOutcome,
     },
+    photo_saver::PhotoImageFormat,
 };
 use noflex_vision::{
     Runner, Tensor, VisionError, faces, labels, objects, ocr, pets, phash, siglip,
 };
 
-use super::{Ingest, people::People};
+use super::{Ingest, PREVIEW_EDGE, derive::Pictures, people::People};
 
 /// Photos taken from the queue at a time.
 const BATCH: u32 = 16;
@@ -151,6 +152,7 @@ struct Loaded {
 /// The worker. See the module docs.
 pub struct PhotoAnalysisWorker {
     ingest: Arc<Ingest>,
+    pictures: Pictures,
     runner: Arc<InferenceRunner>,
     assets: Option<PathBuf>,
     pressure: PressureHandle,
@@ -164,13 +166,17 @@ pub struct PhotoAnalysisWorker {
 impl PhotoAnalysisWorker {
     /// `assets` is the directory `cargo xtask model-fetch` fills, the
     /// plugins' assets directory; without one nothing but hashes runs.
+    /// `ffmpeg` decodes what the server can't in process, where no JPEG
+    /// preview was kept.
     pub fn new(
         ingest: Arc<Ingest>,
+        ffmpeg: PathBuf,
         inference: Arc<Inference>,
         assets: Option<PathBuf>,
         people: Arc<People>,
     ) -> Self {
         Self {
+            pictures: Pictures::new(ingest.clone(), ffmpeg),
             ingest,
             runner: Arc::new(InferenceRunner(inference)),
             assets,
@@ -369,53 +375,75 @@ impl PhotoAnalysisWorker {
         (analysed, touched)
     }
 
-    /// The preview, decoded. The pictures every slot reads are previews:
-    /// upright, and no larger than the models need.
+    /// The picture every slot reads, upright and no larger than a preview,
+    /// as taken rather than as edited (an edit can crop a face away, and is
+    /// undone at will): the plain JPEG preview where one was kept, else the
+    /// photo decoded as its pictures are made, AVIF included. Locked photos
+    /// are never read.
     async fn preview(&self, asset: &PhotoAsset) -> Result<Option<RgbImage>, String> {
-        let storage = self.ingest.storage();
-        let Some(media) = storage
-            .photo_original_file(asset.work_id)
+        if asset.locked {
+            return Ok(None);
+        }
+        let Some(key) = self
+            .ingest
+            .work_key(asset)
             .await
             .map_err(|e| e.to_string())?
         else {
             return Ok(None);
         };
-        if storage
-            .photo_derivative(media.id, PhotoDerivativeKind::Preview)
-            .await
-            .map_err(|e| e.to_string())?
-            .is_none()
-        {
-            return Ok(None);
-        }
-        // Locked photos are never analysed, so the library's key opens it.
-        if asset.locked {
-            return Ok(None);
-        }
-        let key = self
+        let kept = self
             .ingest
-            .data_key(asset.library_id)
+            .storage()
+            .photo_derivative(
+                asset.work_id,
+                PhotoDerivativeKind::Preview,
+                PhotoImageFormat::Jpeg,
+            )
             .await
             .map_err(|e| e.to_string())?;
-        let (path, file_id) = self.ingest.derived(
-            asset.library_id,
-            media.id,
-            PhotoDerivativeKind::Preview,
-            false,
-        );
-        let reader = self
-            .ingest
-            .open_sealed(&key, path, file_id)
-            .await
-            .map_err(|e| e.to_string())?;
-        tokio::task::spawn_blocking(move || {
-            let mut reader = reader;
-            let mut bytes = Vec::new();
-            reader.read_to_end(&mut bytes).ok()?;
-            image::load_from_memory(&bytes).ok().map(|p| p.to_rgb8())
-        })
-        .await
-        .map_err(|e| e.to_string())
+        let picture = match kept {
+            Some(_) => {
+                let (path, file_id) = self.ingest.derived(
+                    asset.library_id,
+                    asset.work_id,
+                    PhotoDerivativeKind::Preview,
+                    PhotoImageFormat::Jpeg,
+                    false,
+                );
+                let reader = self
+                    .ingest
+                    .open_sealed(&key, path, file_id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                tokio::task::spawn_blocking(move || {
+                    let mut reader = reader;
+                    let mut bytes = Vec::new();
+                    reader.read_to_end(&mut bytes).ok()?;
+                    image::load_from_memory(&bytes).ok()
+                })
+                .await
+                .map_err(|e| e.to_string())?
+            }
+            None => Some(
+                self.pictures
+                    .upright(asset, &key)
+                    .await
+                    .map_err(|e| e.to_string())?,
+            ),
+        };
+        Ok(picture.map(|picture| {
+            if picture.width().max(picture.height()) > PREVIEW_EDGE {
+                picture.resize(
+                    PREVIEW_EDGE,
+                    PREVIEW_EDGE,
+                    image::imageops::FilterType::Triangle,
+                )
+            } else {
+                picture
+            }
+            .to_rgb8()
+        }))
     }
 
     /// Everything the pending `wanted` slots find in one photo. A model that

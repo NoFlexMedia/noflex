@@ -772,6 +772,7 @@ async fn run(
     Arc::new(
         noflex_server::photos::PhotoAnalysisWorker::new(
             photo_ingest.clone(),
+            ffmpeg_path.clone(),
             plugin_engine_cfg.inference.clone(),
             cfg.plugin.assets_dir.clone(),
             photo_people,

@@ -5192,6 +5192,12 @@ type Query {
 	apart from it. Administrator only.
 	"""
 	serverKeyFiles: [ServerKeyFile!]!
+	"""
+	Which of `deviceAssetIds` the caller's library already has a photo
+	for, so a device skips hashing them again. At most 1000 a call. Empty
+	without a library.
+	"""
+	photoDeviceAssetsPresent(deviceAssetIds: [String!]!): [String!]!
 }
 
 """

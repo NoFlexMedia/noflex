@@ -35,6 +35,7 @@ use crate::error::gql_err;
 mod metadata;
 mod multi_server;
 mod photo_admin;
+mod photo_devices;
 pub mod photos;
 pub use metadata::MetadataSearch;
 mod access;
@@ -141,6 +142,7 @@ pub struct Query(
     photo_admin::PhotoAdminQuery,
     photos::LockedFolderQuery,
     photos::PhotoTransferQuery,
+    photo_devices::PhotoDevicesQuery,
 );
 
 #[derive(MergedObject, Default)]

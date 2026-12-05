@@ -327,7 +327,7 @@ async fn land(
         file_name: format!("{seed}.jpg"),
         size_bytes: 10,
         checksum: checksum.clone(),
-        device_asset_id: None,
+        device_asset_id: Some(format!("device-{seed}")),
         fidelity: None,
         taken_at_hint: None,
         created_at: taken,
@@ -397,7 +397,7 @@ async fn land(
         fidelity: PhotoFidelity::Original,
         original_discard_at: None,
         checksum,
-        device_asset_id: None,
+        device_asset_id: Some(format!("device-{seed}")),
         favorite: false,
         archived: false,
         trashed_at: None,
@@ -550,4 +550,58 @@ async fn administrators_see_what_each_library_takes_up_and_nothing_more() {
     assert_eq!(rows[1]["user"]["username"], "admin");
     assert_eq!(rows[1]["hasLibrary"], false);
     assert_eq!(rows[1]["canCreateLibrary"], true);
+}
+
+#[tokio::test]
+async fn a_device_learns_which_of_its_photos_its_own_library_has() {
+    let store = TursoStore::open_temp().await.expect("temp store");
+    store.migrate().await.expect("migrate");
+    let admin = user("admin", true);
+    let member = user("member", false);
+    store.upsert_user(&admin).await.expect("admin");
+    store.upsert_user(&member).await.expect("member");
+    let store: Arc<dyn Storage> = Arc::new(store);
+    let schema = build_schema(SchemaContext::new(store.clone()));
+    let created = run(&schema, &admin, CREATE).await.expect("library");
+    let library = noflex_core::LibraryId::from_uuid(
+        uuid::Uuid::parse_str(created["createPhotoLibrary"]["libraryId"].as_str().unwrap())
+            .unwrap(),
+    );
+    land(store.as_ref(), library, 1, OffsetDateTime::now_utc()).await;
+
+    let ask = r#"{ photoDeviceAssetsPresent(deviceAssetIds: ["device-1", "device-2"]) }"#;
+    let own = run(&schema, &admin, ask).await.expect("own");
+    assert_eq!(
+        own["photoDeviceAssetsPresent"],
+        serde_json::json!(["device-1"])
+    );
+    let without = run(&schema, &member, ask).await.expect("no library");
+    assert_eq!(
+        without["photoDeviceAssetsPresent"],
+        serde_json::json!([]),
+        "another user's photos are never theirs"
+    );
+
+    let too_many = serde_json::to_string(&vec!["x"; 1001]).expect("ids");
+    assert!(
+        run(
+            &schema,
+            &admin,
+            format!("{{ photoDeviceAssetsPresent(deviceAssetIds: {too_many}) }}"),
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        run(
+            &schema,
+            &admin,
+            format!(
+                r#"{{ photoDeviceAssetsPresent(deviceAssetIds: ["{}"]) }}"#,
+                "x".repeat(513)
+            ),
+        )
+        .await
+        .is_err()
+    );
 }

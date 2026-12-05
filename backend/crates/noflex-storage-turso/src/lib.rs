@@ -900,6 +900,14 @@ impl Storage for TursoStore {
         let (_schema, conn) = self.reader().await?;
         repo::photos::checksums_present(&conn, library, checksums).await
     }
+    async fn photo_device_assets_present(
+        &self,
+        library: LibraryId,
+        device_asset_ids: &[String],
+    ) -> StorageResult<Vec<String>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_devices::present(&conn, library, device_asset_ids).await
+    }
 
     async fn photo_locked_key(&self, library: LibraryId) -> StorageResult<Option<Vec<u8>>> {
         let (_schema, conn) = self.reader().await?;

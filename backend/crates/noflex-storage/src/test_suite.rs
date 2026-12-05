@@ -192,6 +192,7 @@ where
     photo_policy_round_trip(store).await;
     photo_library_key_is_set_once(store).await;
     photo_uploads_dedupe_reserve_and_commit(store).await;
+    photo_device_assets_present_are_the_librarys_own(store).await;
     photo_timeline_and_derivations(store).await;
     photo_vault::locked_photos_are_hidden_everywhere(store).await;
     photo_vault::locked_folder_keys_and_reset(store).await;
@@ -13190,6 +13191,73 @@ async fn photo_uploads_dedupe_reserve_and_commit<S: Storage + ?Sized>(store: &S)
             .expect("gone")
             .is_none()
     );
+}
+
+async fn photo_device_assets_present_are_the_librarys_own<S: Storage + ?Sized>(store: &S) {
+    let owner = make_user("photo-device-owner", false);
+    let other = make_user("photo-device-other", false);
+    store.upsert_user(&owner).await.expect("owner");
+    store.upsert_user(&other).await.expect("other");
+    let (library, photos) = make_photo_library(owner.id, "Device Photos");
+    store
+        .create_photo_library(&library, &photos)
+        .await
+        .expect("create");
+    let (elsewhere, other_photos) = make_photo_library(other.id, "Other Device Photos");
+    store
+        .create_photo_library(&elsewhere, &other_photos)
+        .await
+        .expect("create other");
+
+    let land = async |library: LibraryId, seed: u8, trashed: bool| {
+        let upload = make_upload(library, seed, 10);
+        store
+            .begin_photo_upload(&upload, None)
+            .await
+            .expect("begin");
+        let mut new = asset_from(&upload, 10);
+        if trashed {
+            new.asset.trashed_at = Some(new.asset.taken_at);
+        }
+        store
+            .commit_photo_upload(upload.id, &new)
+            .await
+            .expect("commit");
+    };
+    land(library.id, 1, false).await;
+    land(library.id, 2, true).await;
+    land(elsewhere.id, 4, false).await;
+    store
+        .begin_photo_upload(&make_upload(library.id, 3, 10), None)
+        .await
+        .expect("in flight");
+
+    let ask: Vec<String> = [
+        "device-1", "device-1", "device-2", "device-3", "device-4", "other",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    let mut present = store
+        .photo_device_assets_present(library.id, &ask)
+        .await
+        .expect("present");
+    present.sort();
+    assert_eq!(
+        present,
+        vec!["device-1".to_string(), "device-2".to_string()],
+        "trashed photos count; uploads in flight and other libraries' don't"
+    );
+    assert!(
+        store
+            .photo_device_assets_present(library.id, &[])
+            .await
+            .expect("none")
+            .is_empty()
+    );
+
+    store.delete_user(owner.id).await.expect("delete");
+    store.delete_user(other.id).await.expect("delete other");
 }
 
 async fn photo_timeline_and_derivations<S: Storage + ?Sized>(store: &S) {

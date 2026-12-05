@@ -694,6 +694,10 @@ CREATE INDEX IF NOT EXISTS photo_assets_timeline
 CREATE INDEX IF NOT EXISTS photo_assets_underived
     ON photo_assets(derived);
 
+-- What a device backing up its roll asks after a reinstall.
+CREATE INDEX IF NOT EXISTS photo_assets_device
+    ON photo_assets(library_id, device_asset_id);
+
 -- Sealed pictures made from a media file: a thumbnail for grids, a preview
 -- for viewing. Caches, but sealed like everything in a Photos library.
 CREATE TABLE IF NOT EXISTS photo_derivatives (

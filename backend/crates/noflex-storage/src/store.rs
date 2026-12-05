@@ -543,6 +543,13 @@ pub trait Storage: Send + Sync + 'static {
         library: LibraryId,
         checksums: &[String],
     ) -> StorageResult<Vec<String>>;
+    /// Which of `device_asset_ids` (a device's own ids for its files)
+    /// `library` already has a photo for, trashed ones included, each once.
+    async fn photo_device_assets_present(
+        &self,
+        library: LibraryId,
+        device_asset_ids: &[String],
+    ) -> StorageResult<Vec<String>>;
 
     // ---- Photos: locked folder and imports -------------------------------
     /// `library`'s Locked Folder key as its owner's passphrase wraps it,

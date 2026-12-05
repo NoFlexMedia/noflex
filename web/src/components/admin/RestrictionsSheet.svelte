@@ -14,13 +14,17 @@
   const restrictions = graphql(`
     query UserRestrictions($user: ID!) @cache(policy: NetworkOnly) {
       userRestrictions(userId: $user) { userId allowedParentalRatingIds allowUnrated maxStreamBitrateBps maxConcurrentTranscodes }
+      photoPolicy(userId: $user) { userId canCreateLibrary quotaBytes allowOriginal allowPregeneratedPreviews }
     }
   `);
   const setRestrictions = graphql(`
-    mutation SetUserRestrictions($user: ID!, $input: UserRestrictionsInput!) {
+    mutation SetUserRestrictions($user: ID!, $input: UserRestrictionsInput!, $photos: PhotoPolicyInput!) {
       setUserRestrictions(userId: $user, input: $input) { userId allowUnrated maxStreamBitrateBps maxConcurrentTranscodes allowedParentalRatingIds }
+      setPhotoPolicy(userId: $user, input: $photos) { userId canCreateLibrary quotaBytes allowOriginal allowPregeneratedPreviews }
     }
   `);
+  // As `bytes` shows them.
+  const GB = 1024 ** 3;
 
   let form = $state(null);
   let error = $state("");
@@ -36,7 +40,14 @@
       .then((data) => {
         if (userId !== id) return;
         const r = data.userRestrictions;
+        const photos = data.photoPolicy;
         form = {
+          photos: {
+            canCreateLibrary: photos.canCreateLibrary,
+            quota: photos.quotaBytes != null ? String(Math.round((photos.quotaBytes / GB) * 10) / 10) : "",
+            allowOriginal: photos.allowOriginal,
+            allowPregeneratedPreviews: photos.allowPregeneratedPreviews,
+          },
           ids: [...r.allowedParentalRatingIds],
           extra: "",
           allowUnrated: r.allowUnrated,
@@ -62,8 +73,14 @@
       maxStreamBitrateBps: form.bitrate ? Math.round(Number(form.bitrate) * 1_000_000) : null,
       maxConcurrentTranscodes: form.transcodes ? Number(form.transcodes) : null,
     };
+    const photos = {
+      canCreateLibrary: form.photos.canCreateLibrary,
+      quotaBytes: form.photos.quota ? Math.round(Number(form.photos.quota) * GB) : null,
+      allowOriginal: form.photos.allowOriginal,
+      allowPregeneratedPreviews: form.photos.allowPregeneratedPreviews,
+    };
     saving = true;
-    const result = await attempt(() => setRestrictions.mutate({ user: user.id, input }), `Restrictions saved for ${user.name}`);
+    const result = await attempt(() => setRestrictions.mutate({ user: user.id, input, photos }), `Restrictions saved for ${user.name}`);
     saving = false;
     if (result) open = false;
   }
@@ -105,6 +122,16 @@
           <label class="field">Max bitrate<span class="suffix"><input type="number" min="0.5" step="0.5" inputmode="decimal" bind:value={form.bitrate} placeholder="No cap" /><span>Mbps</span></span></label>
           <label class="field">Simultaneous transcodes<input type="number" min="0" step="1" inputmode="numeric" bind:value={form.transcodes} placeholder="Server default" /></label>
         </div>
+      </fieldset>
+      <fieldset>
+        <legend>Photos</legend>
+        <label class="toggle"><input type="checkbox" class="switch" bind:checked={form.photos.canCreateLibrary} disabled={user?.role === "ADMIN"} /><span><strong>Can keep a Photos library</strong><small>{user?.role === "ADMIN" ? "Administrators always can." : "Their own, private to them: you can’t see into it."}</small></span></label>
+        {#if form.photos.canCreateLibrary || user?.role === "ADMIN"}
+          <label class="field">Storage limit<span class="suffix"><input type="number" min="0.1" step="0.1" inputmode="decimal" bind:value={form.photos.quota} placeholder="No limit" /><span>GB</span></span></label>
+          <label class="toggle"><input type="checkbox" class="switch" bind:checked={form.photos.allowOriginal} /><span><strong>Can keep originals</strong><small>Otherwise photos are kept as smaller AVIF and AV1 copies.</small></span></label>
+          <label class="toggle"><input type="checkbox" class="switch" bind:checked={form.photos.allowPregeneratedPreviews} /><span><strong>Previews made ahead of time</strong><small>Faster to open, for a little more disk.</small></span></label>
+        {/if}
+        <p class="hint">Changes apply to what comes next; nothing they’ve uploaded is removed.</p>
       </fieldset>
     </form>
   {/if}

@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
+# App dependencies (Rust, web, Flutter) move weekly; toolchain and
+# infrastructure inputs (Nix flake, Gradle, Actions, container images)
+# churn constantly but rarely matter, so they come monthly.
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -8,7 +11,7 @@ updates:
       - /backend/plugins/*
       - /backend/crates/noflex-plugin-host/tests/fixtures
     schedule:
-      interval: daily
+      interval: weekly
     open-pull-requests-limit: 15
     groups:
       shared-crates:
@@ -22,13 +25,13 @@ updates:
       - /solidtv
       - /solidtv/hosts/nativescript
     schedule:
-      interval: daily
+      interval: weekly
     open-pull-requests-limit: 15
 
   - package-ecosystem: pub
     directory: /flutter
     schedule:
-      interval: daily
+      interval: weekly
     open-pull-requests-limit: 15
 
   - package-ecosystem: gradle
@@ -36,24 +39,27 @@ updates:
       - /flutter/android
       - /solidtv/hosts/android
     schedule:
-      interval: daily
+      interval: monthly
     open-pull-requests-limit: 10
 
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: daily
+      interval: monthly
     open-pull-requests-limit: 10
 
   - package-ecosystem: nix
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
     open-pull-requests-limit: 5
+    groups:
+      flake-inputs:
+        patterns: ['*']
 
   - package-ecosystem: docker
     directories:
       - /packaging/container
     schedule:
-      interval: weekly
+      interval: monthly
     open-pull-requests-limit: 5

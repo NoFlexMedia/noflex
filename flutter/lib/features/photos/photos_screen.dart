@@ -27,6 +27,7 @@ import 'backup/backup_service.dart';
 import 'backup/device_library.dart';
 import 'backup/upload_queue.dart';
 import 'library_settings_sheet.dart';
+import 'memories/memories.dart';
 import 'scope_view.dart';
 import 'takeout.dart';
 import 'photos_places.dart';
@@ -141,6 +142,13 @@ class _TimelinePlaceState extends State<_TimelinePlace> {
     source: getIt<PhotosService>().main,
     kind: ScopeKind.timeline,
   );
+  final _memories = MemoriesController();
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_memories.load());
+  }
 
   @override
   void dispose() {
@@ -153,10 +161,21 @@ class _TimelinePlaceState extends State<_TimelinePlace> {
     builder: (context) {
       final photos = getIt<PhotosService>();
       final gutter = context.gutter;
+      final remembering = _memories.memories.value.isNotEmpty;
       final header = Padding(
         padding: EdgeInsets.fromLTRB(gutter, 12, gutter, 12),
-        child: const _Header(),
+        child: remembering
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const SizedBox(height: _headerExtent - 24, child: _Header()),
+                  MemoriesRow(controller: _memories),
+                ],
+              )
+            : const _Header(),
       );
+      final extent =
+          _headerExtent + (remembering ? memoriesExtent(context) : 0);
       if (photos.timeline.value.isEmpty) {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -181,7 +200,7 @@ class _TimelinePlaceState extends State<_TimelinePlace> {
       return ScopeView(
         controller: _controller,
         header: header,
-        headerExtent: _headerExtent,
+        headerExtent: extent,
         ownerName: photos.ownerName,
       );
     },

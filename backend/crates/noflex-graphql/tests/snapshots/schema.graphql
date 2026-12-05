@@ -3430,6 +3430,29 @@ type PhotoAsset {
 	archived: Boolean!
 	trashedAt: DateTime
 	"""
+	`YYYY-MM` where it was taken, which the timeline groups by.
+	"""
+	takenMonth: String!
+	"""
+	A ThumbHash of the picture, base64, to show while its thumbnail
+	loads; null until it's made.
+	"""
+	thumbhash: String
+	"""
+	Width over height as shown upright, when known.
+	"""
+	aspectRatio: Float
+	"""
+	A small JPEG for grids, about 640 px on its long edge; null until it's
+	made.
+	"""
+	thumbUrl: String
+	"""
+	A screen-sized JPEG for viewing, about 2048 px on its long edge; null
+	until it's made.
+	"""
+	previewUrl: String
+	"""
 	The original as uploaded, for viewing full size or downloading,
 	while it's kept. Honours byte ranges.
 	"""
@@ -3513,6 +3536,17 @@ Whether an asset is a still or a video.
 enum PhotoMedia {
 	STILL
 	VIDEO
+}
+
+"""
+A month of a timeline: how many photos and videos were taken in it.
+"""
+type PhotoMonth {
+	"""
+	`YYYY-MM`, where they were taken.
+	"""
+	month: String!
+	count: Int!
 }
 
 """
@@ -4883,6 +4917,17 @@ type Query {
 	skips sending them. At most 1000 a call.
 	"""
 	photoChecksumsPresent(checksums: [String!]!): [String!]!
+	"""
+	The months the caller's timeline has photos and videos in, newest
+	first, with how many: enough to lay out a scrubber and placeholders
+	for all of it before loading any. Archived and trashed ones aren't on
+	the timeline. Empty without a library.
+	"""
+	photoTimeline: [PhotoMonth!]!
+	"""
+	The caller's timeline in `month` (`YYYY-MM`), newest first.
+	"""
+	photoMonth(month: String!): [PhotoAsset!]!
 	"""
 	A photo or video the caller can see; null otherwise.
 	"""

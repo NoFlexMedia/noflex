@@ -300,3 +300,202 @@ async fn beginning_an_upload_dedupes_resumes_and_holds_to_the_quota() {
     assert_eq!(usage["photoLibrary"]["quotaBytes"], 1000);
     assert_eq!(usage["photoLibrary"]["usage"]["reservedBytes"], 600);
 }
+
+/// Lands a still in `library` as an upload would, taken at `taken`.
+async fn land(
+    store: &dyn Storage,
+    library: noflex_core::LibraryId,
+    seed: u8,
+    taken: OffsetDateTime,
+) -> noflex_core::WorkId {
+    use noflex_storage::{
+        Edition, MediaFile, NewPhotoAsset, PhotoAsset, PhotoFidelity, PhotoMedia, PhotoUpload, Work,
+    };
+    let checksum = format!("{seed:02x}").repeat(32);
+    let upload = PhotoUpload {
+        id: noflex_core::MediaFileId::new(),
+        library_id: library,
+        file_name: format!("{seed}.jpg"),
+        size_bytes: 10,
+        checksum: checksum.clone(),
+        device_asset_id: None,
+        fidelity: None,
+        taken_at_hint: None,
+        created_at: taken,
+    };
+    store
+        .begin_photo_upload(&upload, None)
+        .await
+        .expect("begin");
+    let work = Work {
+        id: noflex_core::WorkId::new(),
+        kind: noflex_core::WorkKind::Photo,
+        parent_id: None,
+        library_id: library,
+        title: upload.file_name.clone(),
+        sort_title: upload.file_name.clone(),
+        year: None,
+        release_date: None,
+        overview: None,
+        tagline: None,
+        original_title: None,
+        community_rating: None,
+        external_ids: Vec::new(),
+        index_number: None,
+        index_end: None,
+        parent_index: None,
+        metadata_status: noflex_core::MetadataStatus::Confirmed,
+        locked_fields: Vec::new(),
+        metadata_provider: None,
+        added_at: taken,
+        updated_at: taken,
+    };
+    let edition = Edition {
+        id: noflex_core::EditionId::new(),
+        work_id: work.id,
+        name: "Original".into(),
+        runtime_ms: None,
+        chapters: Vec::new(),
+    };
+    let media_file = MediaFile {
+        id: upload.id,
+        edition_id: edition.id,
+        path: format!("/photos/{}", upload.id),
+        part_index: 0,
+        size_bytes: 10,
+        mtime: taken,
+        container: Some("jpg".into()),
+        probe: serde_json::json!({}).into(),
+        subtitle_tracks: Vec::new(),
+    };
+    let asset = PhotoAsset {
+        work_id: work.id,
+        library_id: library,
+        media: PhotoMedia::Still,
+        taken_at: taken,
+        taken_offset_minutes: None,
+        location: None,
+        width: Some(4000),
+        height: Some(3000),
+        orientation: 6,
+        camera_make: None,
+        camera_model: None,
+        lens: None,
+        has_motion: false,
+        has_gain_map: false,
+        is_panorama: false,
+        fidelity: PhotoFidelity::Original,
+        original_discard_at: None,
+        checksum,
+        device_asset_id: None,
+        favorite: false,
+        archived: false,
+        trashed_at: None,
+        taken_month: format!("{}-{:02}", taken.year(), u8::from(taken.month())),
+        thumbhash: None,
+    };
+    let id = work.id;
+    store
+        .commit_photo_upload(
+            upload.id,
+            &NewPhotoAsset {
+                work,
+                edition,
+                media_file,
+                asset,
+            },
+        )
+        .await
+        .expect("commit");
+    id
+}
+
+#[tokio::test]
+async fn the_timeline_lays_out_months_then_fills_them() {
+    let store = TursoStore::open_temp().await.expect("temp store");
+    store.migrate().await.expect("migrate");
+    let admin = user("admin", true);
+    store.upsert_user(&admin).await.expect("admin");
+    let store: Arc<dyn Storage> = Arc::new(store);
+    let schema = build_schema(SchemaContext::new(store.clone()));
+    let empty = run(&schema, &admin, "{ photoTimeline { month } }")
+        .await
+        .expect("none");
+    assert_eq!(empty["photoTimeline"], serde_json::json!([]));
+    let created = run(&schema, &admin, CREATE).await.expect("library");
+    let library = noflex_core::LibraryId::from_uuid(
+        uuid::Uuid::parse_str(created["createPhotoLibrary"]["libraryId"].as_str().unwrap())
+            .unwrap(),
+    );
+    let older = land(
+        store.as_ref(),
+        library,
+        1,
+        time::macros::datetime!(2026-06-30 23:00 UTC),
+    )
+    .await;
+    let newer = land(
+        store.as_ref(),
+        library,
+        2,
+        time::macros::datetime!(2026-07-01 08:00 UTC),
+    )
+    .await;
+    let timeline = run(&schema, &admin, "{ photoTimeline { month count } }")
+        .await
+        .expect("timeline");
+    assert_eq!(
+        timeline["photoTimeline"],
+        serde_json::json!([{ "month": "2026-07", "count": 1 }, { "month": "2026-06", "count": 1 }])
+    );
+    let june = run(
+        &schema,
+        &admin,
+        r#"{ photoMonth(month: "2026-06") { workId aspectRatio thumbhash thumbUrl originalUrl } }"#,
+    )
+    .await
+    .expect("june");
+    let photo = &june["photoMonth"][0];
+    assert_eq!(photo["workId"], older.to_string());
+    assert_eq!(
+        photo["aspectRatio"], 0.75,
+        "turned a quarter, as it's shown"
+    );
+    assert!(photo["thumbUrl"].is_null(), "no thumbnail until it's made");
+    assert_eq!(
+        photo["originalUrl"],
+        format!("/photos/assets/{older}/original")
+    );
+
+    store
+        .record_photo_derivation(
+            newer,
+            &noflex_storage::Derivation::Made {
+                thumbhash: vec![9, 9],
+                derivatives: Vec::new(),
+            },
+        )
+        .await
+        .expect("made");
+    let made = run(
+        &schema,
+        &admin,
+        format!(r#"{{ photoAsset(workId: "{newer}") {{ thumbhash thumbUrl }} }}"#),
+    )
+    .await
+    .expect("asset");
+    assert_eq!(made["photoAsset"]["thumbhash"], "CQk=");
+    assert_eq!(
+        made["photoAsset"]["thumbUrl"],
+        format!("/photos/assets/{newer}/thumb")
+    );
+    assert!(
+        run(
+            &schema,
+            &admin,
+            r#"{ photoMonth(month: "2026-13") { workId } }"#
+        )
+        .await
+        .is_err()
+    );
+}

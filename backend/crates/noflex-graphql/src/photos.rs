@@ -10,7 +10,9 @@ use noflex_core::{LibraryId, MediaFileId, UserId, WorkId};
 use noflex_storage::{
     Library, LibraryConfig, LibraryKind, MediaUrlSigner, Storage, StorageError,
     domain::{ScanSchedule, percent_encode},
-    photos::{PhotoAsset, PhotoFidelity, PhotoLibrary, PhotoPolicy, PhotoUpload, UploadStart},
+    photos::{
+        PhotoAsset, PhotoFidelity, PhotoLibrary, PhotoMonth, PhotoPolicy, PhotoUpload, UploadStart,
+    },
 };
 use time::OffsetDateTime;
 
@@ -166,6 +168,48 @@ impl PhotosQuery {
         let library = own_library(storage, access::user(ctx)?).await?;
         storage
             .photo_checksums_present(library.library_id, &checksums)
+            .await
+            .map_err(gql_err)
+    }
+
+    /// The months the caller's timeline has photos and videos in, newest
+    /// first, with how many: enough to lay out a scrubber and placeholders
+    /// for all of it before loading any. Archived and trashed ones aren't on
+    /// the timeline. Empty without a library.
+    async fn photo_timeline(&self, ctx: &Context<'_>) -> async_graphql::Result<Vec<PhotoMonth>> {
+        let storage = storage(ctx)?;
+        let Some(library) = storage
+            .photo_library_of(access::user(ctx)?)
+            .await
+            .map_err(gql_err)?
+        else {
+            return Ok(Vec::new());
+        };
+        storage
+            .photo_months(library.library_id)
+            .await
+            .map_err(gql_err)
+    }
+
+    /// The caller's timeline in `month` (`YYYY-MM`), newest first.
+    async fn photo_month(
+        &self,
+        ctx: &Context<'_>,
+        month: String,
+    ) -> async_graphql::Result<Vec<PhotoAsset>> {
+        let valid = month.len() == 7
+            && month.as_bytes()[4] == b'-'
+            && month[..4].bytes().all(|b| b.is_ascii_digit())
+            && month[5..]
+                .parse::<u8>()
+                .is_ok_and(|m| (1..=12).contains(&m));
+        if !valid {
+            return Err(async_graphql::Error::new("a month is written YYYY-MM"));
+        }
+        let storage = storage(ctx)?;
+        let library = own_library(storage, access::user(ctx)?).await?;
+        storage
+            .photo_month_assets(library.library_id, &month)
             .await
             .map_err(gql_err)
     }

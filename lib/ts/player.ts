@@ -57,19 +57,27 @@ export interface SubtitleRoom {
   picture: number;
   /** The subtitle block's height. */
   text: number;
+  /** A one-line subtitle's height, and a two-line one's. */
+  line: number;
+  pair: number;
   /** The least the block may sit above the screen's bottom edge. */
   floor: number;
 }
 
 /**
- * How far above the screen's bottom edge a subtitle's bottom sits. Below the
- * picture hangs it from the picture's lower edge, in the bar a wide film leaves,
- * and where the bar is too short it sits as low as `floor` allows, covering as
- * little picture as it can.
+ * How far above the screen's bottom edge a subtitle's bottom sits. One edge
+ * holds still from cue to cue, chosen once for the layout rather than per cue,
+ * so text never hops as lines come and go. Below the picture hangs subtitles
+ * from the picture's lower edge when two lines fit in the bar a wide film
+ * leaves. Where they don't, the bottom line holds where a single line sits
+ * under the picture, and a second line rises over it, as subtitles have
+ * always done.
  */
-export function subtitleBottom(place: SubtitlePlace, { screen, picture, text, floor }: SubtitleRoom): number {
+export function subtitleBottom(place: SubtitlePlace, { screen, picture, text, line, pair, floor }: SubtitleRoom): number {
   const bar = Math.max(0, (screen - picture) / 2);
   if (place === "screen") return floor;
   if (place === "picture") return Math.max(floor, bar + picture * 0.05);
-  return Math.max(floor, bar - picture * 0.02 - text);
+  const under = bar - picture * 0.02;
+  if (under - pair >= floor) return Math.max(floor, under - text);
+  return Math.max(floor, under - line);
 }

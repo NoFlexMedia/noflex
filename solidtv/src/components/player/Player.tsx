@@ -158,6 +158,8 @@ export default function Player(props: { playback: Playback }) {
       screen: SCREEN.height,
       picture: picture ? Math.min(SCREEN.height, (SCREEN.width * picture.height) / picture.width) : SCREEN.height,
       text: height,
+      line: captionLine() + CAPTION_PAD * 2,
+      pair: captionLine() * 2 + CAPTION_PAD * 2,
       floor: chrome() ? 300 : 54,
     });
     return SCREEN.height - bottom - height;

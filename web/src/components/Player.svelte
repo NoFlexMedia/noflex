@@ -653,7 +653,9 @@
   // Sized to the screen rather than the picture, so a wide film's subtitles read as large as any other's.
   let cueSize = $derived(Math.min(60, Math.max(14, Math.min(boxHeight, (boxWidth * 9) / 16) * 0.045)));
   let pictureHeight = $derived(frame ? Math.min(boxHeight, (boxWidth * frame.height) / frame.width) : boxHeight);
-  let cueBottom = $derived(subtitleBottom(subtitleAt, { screen: boxHeight, picture: pictureHeight, text: cueHeight, floor: Math.max(8, boxHeight * 0.025) }));
+  // `.cues` sets this line height.
+  let cueLine = $derived(cueSize * 1.35);
+  let cueBottom = $derived(subtitleBottom(subtitleAt, { screen: boxHeight, picture: pictureHeight, text: cueHeight, line: cueLine, pair: cueLine * 2, floor: Math.max(8, boxHeight * 0.025) }));
   // Showing, the controls push subtitles up clear of them, and let them back down as they fade.
   let controlsTop = $derived(footer && footerHeight ? footerHeight - parseFloat(getComputedStyle(footer).paddingTop) + 8 : 0);
   let cueLift = $derived(chromeVisible && !mini ? Math.max(0, controlsTop - cueBottom) : 0);

@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# The ffmpeg build NoFlex ships: a release's manifest.toml from
+# https://github.com/GodTamIt/ffmpeg-builds, written by `cargo xtask ffmpeg-lock`.
+# Don't edit it; see packaging/AGENTS.md.
+
+# What this release built, for consumers to pin: copy it, and fetch each
+# archive by its url, checking its sha256.
+version = "9.0.3"
+revision = 1
+tag = "9.0.3-r1"
+commit = "76c070aa057b590b75343e848f8b98b03c496572"
+inputs = "d1d5e97bf6c30252fa34c5143215dbcaae4719285eb649c717496842d80034e2"
+source = "https://github.com/GodTamIt/ffmpeg-builds/tree/9.0.3-r1"
+
+[targets.linux-x86_64]
+url = "https://github.com/GodTamIt/ffmpeg-builds/releases/download/9.0.3-r1/ffmpeg-9.0.3-r1-linux-x86_64.tar.zst"
+sha256 = "86b9fe0321bf780d5c32daf25760468d1119962be4a57ea7eba1b767592d5089"
+
+[targets.linux-arm64]
+url = "https://github.com/GodTamIt/ffmpeg-builds/releases/download/9.0.3-r1/ffmpeg-9.0.3-r1-linux-arm64.tar.zst"
+sha256 = "41b70229927a773041fc463431cf974322d403c6f407625412ed200c19fa4f44"
+
+[targets.windows-x86_64]
+url = "https://github.com/GodTamIt/ffmpeg-builds/releases/download/9.0.3-r1/ffmpeg-9.0.3-r1-windows-x86_64.zip"
+sha256 = "8836338b2f9780587abf72cd5d1cd31c9d70d9300a12630a06729614301b2dea"
+
+[targets.macos-arm64]
+url = "https://github.com/GodTamIt/ffmpeg-builds/releases/download/9.0.3-r1/ffmpeg-9.0.3-r1-macos-arm64.tar.zst"
+sha256 = "d27f4eb1fc741ba73464624e5a8345255b5ea8bcb27a95d1d0869b309363f3b9"
+
+[components]
+"mingw-std-threads" = "c931bac289dd431f1dd30fc4a5d1a7be36668073"
+"mingw" = "9b3dd0125792fe94d16cacdc596dbd42fca1b369"
+"xorg-macros" = "ea1e15a4909ac8b03b2c5a08ac3810b385985157"
+"libiconv" = "baaba39736e3b498e1597bf0e5e899b1f753fb01"
+"libiconv/gnulib" = "5df606bbd0ef54a8f150c3303c870b9381a661f0"
+"zlib" = "da607da739fa6047df13e66a2af6b8bec7c2a498"
+"freetype" = "37515cf56ba3349656049edbed89ffc6f6466f2d"
+"fribidi" = "15393e4937aa95bcf865d92143735746aeb654fa"
+"libxml2" = "96498992efa48d52b0e8b83058bd88dbdaf153c1"
+"openssl" = "openssl-3.6.5"
+"xz" = "4ff438ec456af147cd881dc2e168c7d555ef5b51"
+"libpciaccess" = "38e6f15f839fba2c49982e7ad61cde681fd5d4d6"
+"fontconfig" = "fbe1d59967aabb7b05e785c7a86704a1ece8fa6f"
+"libdrm" = "e984d448b8b17aab853369e6c203e53719f46de1"
+"vulkan-headers" = "v1.4.366"
+"harfbuzz" = "ed51d202cfd0c29372d3ee056eb0dc715688a410"
+"lcms2" = "7717fce0d85447ef3b2df0cca2e99207c15eeecd"
+"libunibreak" = "ff24f284a567a006c183b3507b6c650d6ec68b94"
+"opencl" = "6fe718c31a45fe25151362a72ef041c3a1047cbd"
+"opencl/OpenCL-ICD-Loader" = "b7bd2803acc779c03d96588e9ca9e9568a18698a"
+"vulkan-loader" = "65b3936528cd92eb4ea3de485d03f858a3850484"
+"vulkan-loader/Vulkan-Headers" = "v1.4.366"
+"xxhash" = "c87183a77d67f7d37e3d2d1b7eaac5e7c695e4f0"
+"amf" = "57ee0cfb0e1a08d9041f77435653794c1b012be0"
+"dav1d" = "6c7bee685677fd997a431302be4fea8ea4017606"
+"ffnvcodec" = "7c8e7fc751f803c672b42c37d9199c8a4f98b327"
+"libass" = "4a05d8127f525943ebf45fdc6497c9e665947f0d"
+"libmp3lame" = "7113"
+"libopus" = "22244de5a79bd1d6d623c32e72bf1954b56235be"
+"libplacebo" = "275f7dea27924cdd34ab2e6c20e448b6bc4fab65"
+"libva" = "710eb465c6277ee2cac3e6948767b01eebe7e77a"
+"libvpx" = "6df3ec34557879fff673706f4a1d9fbd0f3a6f0e"
+"onevpl" = "d77f9195cf495b937631607333288fd917ae8939"
+"shaderc" = "a990be083b48bd2357fe0c2db553ca92ac125494"
+"svtav1" = "462771f87694e959cc1d3f9addde23d7015662e3"
+"x264" = "0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee"
+"x265" = "e9b88125dc21393b3fd8d68e98083bdfb89778a8"
+"zimg" = "f819b14e8f39d1282400b0d9543e8ef73c1b2bbd"
+"spirv-cross" = "f11ba9f0b21ba8fc15153d50a2a1ae31ab1cf8f7"
+"spirv-headers" = "496543121ce6419f23d6fa5d7194ba66c36212d2"

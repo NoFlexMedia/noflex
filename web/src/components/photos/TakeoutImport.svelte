@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import FileZip from "phosphor-svelte/lib/FileZip";
+  import { onMount, untrack } from "svelte";
   import { CancelPhotoImportStore } from "$houdini";
   import { bytes, date } from "$lib/format.js";
   import { request } from "$lib/graphql.js";
@@ -14,10 +15,14 @@
   let picker = $state();
   let chosen = $state([]);
 
-  // Imports run on the server; while one does, its counts are asked after.
+  // Imports run on the server, for hours on a big library; while one does,
+  // its counts are asked after with the sheet shut too, so the timeline
+  // under it keeps filling. One under way when the page opens is found once.
+  onMount(() => void takeout.refresh().catch(() => {}));
+  let following = $derived(open || takeout.active);
   $effect(() => {
-    if (!open) return;
-    void takeout.refresh().catch(() => {});
+    if (!following) return;
+    if (untrack(() => open)) void takeout.refresh().catch(() => {});
     return poll(() => {
       if (takeout.active) void takeout.refresh().then(() => onimported?.()).catch(() => {});
     }, 2000);

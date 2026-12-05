@@ -18,6 +18,15 @@ query Bootstrap @cache(policy: NetworkOnly) {
   serverInfo { name version backend isConfigured resetting downloadsAllowed castSdk }
 }
 
+# Whether Photos shows, read again as the tab comes back (session.svelte.ts).
+query PhotoAccess @cache(policy: NetworkOnly) {
+  viewer { id isAdmin }
+  photoLibrary { libraryId }
+  photoPolicy { userId canCreateLibrary }
+  sharedPhotoAlbums: photoAlbums { id access }
+  photoPartners { incoming { ownerId partnerId } }
+}
+
 # Watched for the whole session (see session.svelte.ts), so the list stays
 # registered for library mutations to insert into and every reader of the
 # cached libraries field follows along.

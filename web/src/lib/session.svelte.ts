@@ -10,6 +10,7 @@ import {
   CreateTabCodeStore,
   LibrariesStore,
   LogoutStore,
+  PhotoAccessStore,
   RedeemTabCodeStore,
   ServerInfoStore,
 } from "$houdini";
@@ -163,6 +164,43 @@ export function accountDeleted(serverErased: boolean): void {
   else app.phase = "gone";
 }
 
+interface PhotoAccessData {
+  viewer: { isAdmin: boolean };
+  photoLibrary: { libraryId: string } | null;
+  photoPolicy: { canCreateLibrary: boolean };
+  sharedPhotoAlbums: readonly { access: string }[];
+  photoPartners: { incoming: readonly unknown[] };
+}
+
+const photoAccess = (data: PhotoAccessData) => ({
+  libraryId: data.photoLibrary?.libraryId ?? null,
+  canCreate: data.viewer.isAdmin || data.photoPolicy.canCreateLibrary,
+  shared: data.sharedPhotoAlbums.some((album) => album.access !== "OWNER") || data.photoPartners.incoming.length > 0,
+});
+
+const PHOTO_ACCESS_EVERY_MS = 30_000;
+let photoAccessAt = 0;
+
+/**
+ * Nothing announces a first album or library shared with the viewer, a
+ * library they made in another tab, or an administrator letting them keep
+ * one, and Photos shows in the navigation only for those. So it's read again
+ * whenever the tab comes back into view, at most every half a minute.
+ */
+async function refreshPhotoAccess(): Promise<void> {
+  if (app.phase !== "app" || document.hidden || Date.now() - photoAccessAt < PHOTO_ACCESS_EVERY_MS) return;
+  photoAccessAt = Date.now();
+  try {
+    const data = await request(new PhotoAccessStore(), {}, { metadata: { ownServer: true } });
+    if (app.phase === "app") app.photos = photoAccess(data);
+  } catch { /* what showed stands */ }
+}
+
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => void refreshPhotoAccess());
+  window.addEventListener("focus", () => void refreshPhotoAccess());
+}
+
 // A page opened directly on a linked server's title or library has already
 // activated it by now, so everything about the session says which server it means.
 export async function bootstrap(): Promise<void> {
@@ -172,11 +210,8 @@ export async function bootstrap(): Promise<void> {
     useDeviceOf(data.viewer.id);
     app.server = data.serverInfo;
     app.categories = [...data.contentCategories];
-    app.photos = {
-      libraryId: data.photoLibrary?.libraryId ?? null,
-      canCreate: data.viewer.isAdmin || data.photoPolicy.canCreateLibrary,
-      shared: data.sharedPhotoAlbums.some((album: { access: string }) => album.access !== "OWNER") || data.photoPartners.incoming.length > 0,
-    };
+    app.photos = photoAccess(data);
+    photoAccessAt = Date.now();
     setLinkedServers(data.linkedServers as LinkedServer[]);
     app.showLibraries = data.preferences.some((item: { key: string; value: unknown }) => item.key === SHOW_LIBRARIES_KEY && item.value === true);
     const saved = data.preferences.find((item: { key: string; value: unknown }) => item.key === SAVED_FILTERS_KEY)?.value;

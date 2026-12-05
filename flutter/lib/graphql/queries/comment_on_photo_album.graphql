@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/album_comment_fields.graphql'
+
+mutation CommentOnPhotoAlbum($id: ID!, $workId: ID, $body: String!) {
+  commentOnPhotoAlbum(id: $id, workId: $workId, body: $body) { ...AlbumCommentFields }
+}

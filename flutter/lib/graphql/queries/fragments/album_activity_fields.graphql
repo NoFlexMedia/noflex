@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'album_comment_fields.graphql'
+
+fragment AlbumActivityFields on AlbumActivity {
+  id
+  kind
+  at
+  itemCount
+  actor { id name }
+  items { workId thumbUrl thumbhash }
+  comment { ...AlbumCommentFields }
+}

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/album_likes_fields.graphql'
+#import 'fragments/album_comment_fields.graphql'
+
+query PhotoAlbumThread($id: ID!, $workId: ID) {
+  photoAlbum(id: $id) {
+    id
+    likes(workId: $workId) { ...AlbumLikesFields }
+    comments(workId: $workId) { ...AlbumCommentFields }
+  }
+}

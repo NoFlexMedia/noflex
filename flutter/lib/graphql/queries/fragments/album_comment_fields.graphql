@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+fragment AlbumCommentFields on AlbumComment {
+  id
+  albumId
+  workId
+  body
+  at
+  formerMember
+  canDelete
+  mine
+  author { id name }
+}

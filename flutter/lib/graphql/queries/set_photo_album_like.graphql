@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/album_likes_fields.graphql'
+
+mutation SetPhotoAlbumLike($id: ID!, $workId: ID, $liked: Boolean!) {
+  setPhotoAlbumLike(id: $id, workId: $workId, liked: $liked) { ...AlbumLikesFields }
+}

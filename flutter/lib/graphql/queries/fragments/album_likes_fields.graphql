@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+fragment AlbumLikesFields on AlbumLikes {
+  albumId
+  workId
+  count
+  liked
+  people { id name }
+}

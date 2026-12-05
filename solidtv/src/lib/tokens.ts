@@ -8,6 +8,7 @@
 // there's one per person who has signed in here, since a TV is shared: requests go
 // out as whichever is active.
 
+import { ApiError, redeemRefreshToken } from "$refresh";
 import { host } from "$lib/host.js";
 
 export interface SessionResult { token?: string; accessToken?: string; refreshToken: string }
@@ -27,10 +28,6 @@ export interface Account {
 }
 
 /** The server answered and refused the request (GraphQL errors or a 4xx), as opposed to being unreachable. */
-export class ApiError extends Error {
-  constructor(message: string, readonly codes: readonly string[] = [], readonly extensions: Record<string, unknown> = {}) { super(message); this.name = "ApiError"; }
-}
-
 /**
  * Why the active session stopped answering. `reused` means the server saw a
  * replayed refresh token and revoked the session; `locked` that it's waiting for
@@ -46,7 +43,6 @@ export class SessionExpiredError extends Error {
 const SERVER_KEY = "noflex.server";
 const ACCOUNTS_KEY = "noflex.accounts";
 const ACTIVE_KEY = "noflex.active";
-const REFRESH_MUTATION = `mutation Refresh($token: String!) { refreshSession(refreshToken: $token) { token refreshToken } }`;
 
 let origin: string | null = null;
 let local: string | null = null;
@@ -169,29 +165,7 @@ function expire(error: SessionExpiredError, account: Account): never {
   throw error;
 }
 
-async function redeem(token: string): Promise<SessionResult> {
-  let response: Response;
-  try {
-    response = await fetch(graphqlUrl(), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query: REFRESH_MUTATION, variables: { token } }),
-    });
-  } catch {
-    throw new Error("NoFlex could not reach the server. Check your connection and try again.");
-  }
-  if (response.status >= 400 && response.status < 500) throw new ApiError(`The server returned ${response.status}.`);
-  if (!response.ok) throw new Error(`The server returned ${response.status}.`);
-  let payload: { data?: { refreshSession?: SessionResult }; errors?: { message: string; extensions?: { code?: unknown } }[] };
-  try { payload = await response.json(); }
-  catch { throw new Error("The server returned an unreadable response."); }
-  if (payload.errors?.length) {
-    const codes = payload.errors.flatMap((error) => (typeof error.extensions?.code === "string" ? [error.extensions.code] : []));
-    throw new ApiError(payload.errors.map((error) => error.message).join("; "), codes);
-  }
-  if (!payload.data?.refreshSession) throw new Error("The server returned an empty response.");
-  return payload.data.refreshSession;
-}
+const redeem = (token: string): Promise<SessionResult> => redeemRefreshToken(graphqlUrl(), token);
 
 /** Resolves once no refresh is under way, so a refresh token read afterwards is the current one. */
 export function refreshSettled(): Promise<void> {

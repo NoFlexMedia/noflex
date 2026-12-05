@@ -37,8 +37,9 @@ query WorkDetail($id: ID!) {
   editions(workId: $id) { ...EditionFull }
 }
 
-query MediaFiles($edition: ID!) {
-  mediaFiles(editionId: $edition) { ...MediaFileFull }
+# With bestFor, each part's versions come best for that device first.
+query MediaFiles($edition: ID!, $bestFor: ClientCapabilities) {
+  mediaFiles(editionId: $edition, bestFor: $bestFor) { ...MediaFileFull }
 }
 
 # A container's children, every page loaded, for browsing.

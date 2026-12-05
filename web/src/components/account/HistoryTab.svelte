@@ -3,7 +3,8 @@
   import Check from "phosphor-svelte/lib/Check";
   import ClockCounterClockwise from "phosphor-svelte/lib/ClockCounterClockwise";
   import { graphql } from "$houdini";
-  import { date, titleCase } from "$lib/format.js";
+  import { titleCase } from "$format";
+  import { date } from "$lib/format.js";
   import { failure, fetchQuery, nextPage, refetch } from "$lib/graphql.js";
   import { subtitleFor } from "$lib/playback.svelte.js";
   import { attempt } from "$lib/ui.svelte.js";

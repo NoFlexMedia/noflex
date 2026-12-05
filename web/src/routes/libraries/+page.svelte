@@ -2,7 +2,7 @@
 <script>
   import Books from "phosphor-svelte/lib/Books";
   import Plus from "phosphor-svelte/lib/Plus";
-  import { titleCase } from "$lib/format.js";
+  import { titleCase } from "$format";
   import { connectedServers, servers } from "$lib/servers.svelte.js";
   import { app } from "$lib/session.svelte.js";
   import State from "$components/State.svelte";

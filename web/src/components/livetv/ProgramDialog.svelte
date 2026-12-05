@@ -2,7 +2,7 @@
 <script>
   import Play from "phosphor-svelte/lib/Play";
   import Record from "phosphor-svelte/lib/Record";
-  import { runtime } from "$lib/format.js";
+  import { runtime } from "$format";
   import Dialog from "$components/ui/Dialog.svelte";
   import ChannelLogo from "./ChannelLogo.svelte";
 

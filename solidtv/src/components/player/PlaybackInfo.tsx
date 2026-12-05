@@ -5,7 +5,8 @@
 
 import { createSignal, For, onCleanup, onMount } from "solid-js";
 import type { NodeProps } from "@solidtv/solid";
-import { codecName, levelName, profileName } from "$lib/format.js";
+import { codecName, levelName, profileName } from "$format";
+import { PLAN_LABELS } from "$player";
 import type { Playback } from "$lib/playback.js";
 import type { PlayerStats } from "$lib/player/types.js";
 import type { StreamSummary } from "$lib/types.js";
@@ -16,7 +17,6 @@ const LABEL = 170;
 const PAD = 32;
 const LINE = 36;
 const VALUE_CHARS = 54;
-const PLAN: Record<string, string> = { DIRECT_PLAY: "Direct play", REMUX: "Direct stream (remux)", TRANSCODE_AUDIO: "Transcoding audio", TRANSCODE_VIDEO: "Transcoding video", TRANSCODE: "Transcoding" };
 
 const rate = (bps?: number | null) => (bps ? `${(bps / 1e6).toFixed(1)} Mb/s` : "");
 const flow = (from: string, to: string) => (from === to ? from : `${from} → ${to}`);
@@ -38,7 +38,7 @@ export default function PlaybackInfo(props: NodeProps & { playback: Playback; qu
   const rows = () => {
     const decision = props.playback.decision;
     const live = stats();
-    const list: [string, string][] = [["Mode", decision ? PLAN[decision.plan] ?? decision.plan : props.live ? "Live transcode" : "—"]];
+    const list: [string, string][] = [["Mode", decision ? PLAN_LABELS[decision.plan] ?? decision.plan : props.live ? "Live transcode" : "—"]];
     if (decision) {
       if (decision.reasons.length) list.push(["Why", decision.reasons.map((reason) => reason.description).join(" ")]);
       list.push(["Container", flow(decision.source.container ?? "?", decision.target.container ?? "?")]);

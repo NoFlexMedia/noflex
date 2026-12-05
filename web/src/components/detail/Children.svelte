@@ -6,7 +6,7 @@
   import Play from "phosphor-svelte/lib/Play";
   import SquaresFour from "phosphor-svelte/lib/SquaresFour";
   import { SeasonEpisodesStore, WorkChildrenStore } from "$houdini";
-  import { runtime, timecode } from "$lib/format.js";
+  import { runtime, timecode } from "$format";
   import { failure, fetchQuery, nextPage } from "$lib/graphql.js";
   import { byIndex, player, playWork } from "$lib/playback.svelte.js";
   import Artwork from "$components/Artwork.svelte";

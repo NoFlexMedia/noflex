@@ -6,7 +6,7 @@
 // writing, which native HLS won't, and waits as long as an encode takes.
 
 import type { AudioTrack, PlayerEvent, PlayerStats, VideoPlayer, VideoSource } from "$lib/player/types.js";
-import { languageName } from "$lib/format.js";
+import { languageName } from "$format";
 
 export class HtmlVideoPlayer implements VideoPlayer {
   private video: HTMLVideoElement;

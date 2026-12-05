@@ -84,6 +84,7 @@ query Bootstrap {
   libraries { id name kind }
   contentCategories { category workCount }
   preferences { key value }
+  playbackPreferences { quality autoplayNext audioLanguages subtitles subtitleLanguages }
   serverInfo { id localUrls name version backend isConfigured }
 }`;
 
@@ -112,6 +113,8 @@ export const LOCK_SESSION = `mutation LockSession($token: String!) { lockSession
 export const UNLOCK_SESSION = `mutation UnlockSession($token: String!, $pin: String!) { unlockSession(refreshToken: $token, pin: $pin) { ${SIGNED_IN} } }`;
 
 export const SET_PREFERENCE = `mutation SetPreference($key: String!, $value: JSON!) { setPreference(key: $key, value: $value) { key } }`;
+
+export const SET_PLAYBACK_PREFERENCES = `mutation SetPlaybackPreferences($input: PlaybackPreferencesInput!) { setPlaybackPreferences(input: $input) { quality autoplayNext audioLanguages subtitles subtitleLanguages } }`;
 
 const DEVICE = `
 fragment DeviceFields on Device { id name smartTranscode maxBitrateBps }`;
@@ -198,7 +201,8 @@ query WorkDetail($id: ID!) {
 
 export const WORK_CRUMB = gql(`query WorkCrumb($id: ID!) { work(id: $id) { ...WorkCard } }`, WORK_CARD);
 
-export const MEDIA_FILES = gql(`query MediaFiles($edition: ID!) { mediaFiles(editionId: $edition) { ...MediaFileFull } }`, MEDIA_FILE);
+// With bestFor, each part's versions come best for that device first.
+export const MEDIA_FILES = gql(`query MediaFiles($edition: ID!, $bestFor: ClientCapabilities) { mediaFiles(editionId: $edition, bestFor: $bestFor) { ...MediaFileFull } }`, MEDIA_FILE);
 
 export const CHILD_PAGE = gql(`
 query ChildPage($library: ID!, $parent: ID!, $after: String) {

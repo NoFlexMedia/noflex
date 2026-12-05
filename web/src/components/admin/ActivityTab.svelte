@@ -15,7 +15,7 @@
   import Users from "phosphor-svelte/lib/Users";
   import { untrack } from "svelte";
   import { AdminPlayChartStore, AdminTopPlayedStore, AdminTopUsersStore } from "$houdini";
-  import { titleCase } from "$lib/format.js";
+  import { titleCase } from "$format";
   import { failure, fetchQuery, refetch } from "$lib/graphql.js";
   import Artwork from "$components/Artwork.svelte";
   import State from "$components/State.svelte";

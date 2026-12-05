@@ -31,9 +31,9 @@
   import { siAirplayvideo } from "simple-icons";
   import { CachePolicy, ControlWatchRoomStore, MarkPlayedStore, MediaFilesStore, ReportProgressStore, StopPlaybackStore, WatchRoomEventsStore, WatchRoomStore } from "$houdini";
   import { reportOnExit } from "$lib/api.js";
-  import { chapterStops } from "$lib/chapters.js";
-  import { codecName, languageName, levelName, profileName, timecode } from "$lib/format.js";
-  import { audioChoices, subtitleLabel } from "$lib/tracks.js";
+  import { chapterStops, PLAN_LABELS, TRANSCODE_REACH } from "$player";
+  import { codecName, languageName, levelName, profileName, timecode } from "$format";
+  import { audioChoices, subtitleLabel } from "$tracks";
   import { mediaUrl } from "$lib/tokens.js";
   import { request, writeUserData } from "$lib/graphql.js";
   import { onReconnect } from "$lib/live.js";
@@ -41,6 +41,7 @@
   import { AutoQuality, frameLabel, megabits, sameChoice } from "$quality";
   import { autoSkips, offerAt } from "$segments";
   import { reportSoon } from "$lib/receiver.svelte.js";
+  import { app } from "$lib/session.svelte.js";
   import { transport } from "$lib/transport.svelte.js";
   import { poll, prefersReducedMotion, toast } from "$lib/ui.svelte.js";
   import Artwork from "$components/Artwork.svelte";
@@ -421,7 +422,7 @@
     if (restarting != null) return;
     if (!scrubbing) current = mediaTime();
     if (video.buffered.length) buffered = offset + video.buffered.end(video.buffered.length - 1);
-    if (offer?.kind === "next" && countdown == null && !countdownTimer && !video.paused && !mini) startCountdown();
+    if (app.playbackPrefs.autoplayNext && offer?.kind === "next" && countdown == null && !countdownTimer && !video.paused && !mini) startCountdown();
     if (autoSkip && !isGuest && offer?.kind === "skip" && autoSkips(offer.segment.kind) && !autoSkipped.has(offer.segment.startMs)) {
       autoSkipped.add(offer.segment.startMs);
       skipSegment();
@@ -452,7 +453,7 @@
       const workId = playback.workId;
       request(new MarkPlayedStore(), { id: workId }).then((data) => writeUserData(workId, data.markPlayed)).catch(() => {});
     }
-    next ? playNext() : close();
+    next && app.playbackPrefs.autoplayNext ? playNext() : close();
   }
 
   // ---- controls -----------------------------------------------------------
@@ -469,7 +470,6 @@
   // Within what the transcoder has produced (plus a little it will reach
   // soon) a seek is native; before the offset or far beyond, a new session
   // starting at the target beats waiting for ffmpeg to get there.
-  const TRANSCODE_REACH = 30;
   function seekMedia(seconds) {
     const target = Math.max(0, Math.min(duration || seconds, seconds));
     current = target;
@@ -654,7 +654,6 @@
   const trackLabel = (track) => subtitleLabel(track, track.index);
 
   // ---- playback info ------------------------------------------------------
-  const PLAN = { DIRECT_PLAY: "Direct play", REMUX: "Direct stream (remux)", TRANSCODE_AUDIO: "Transcoding audio", TRANSCODE_VIDEO: "Transcoding video", TRANSCODE: "Transcoding" };
   function videoText(s) {
     if (!s?.videoCodec) return "none";
     return [codecName(s.videoCodec), profileName(s.videoProfile), levelName(s.videoCodec, s.videoLevel), s.width && `${s.width}×${s.height}`, s.bitDepth && `${s.bitDepth}-bit`, s.videoRange && s.videoRange !== "SDR" && s.videoRange.replace(/_/g, " ")].filter(Boolean).join(" · ");
@@ -963,7 +962,7 @@
     <aside class="info" aria-label="Playback info">
       <div class="info-head"><strong>Playback info</strong><button class="ctl small" aria-label="Close playback info" onclick={() => (infoOpen = false)}><X size={16} /></button></div>
       <dl>
-        <dt>Mode</dt><dd>{decision ? PLAN[decision.plan] ?? decision.plan : live ? "Live transcode" : "—"}</dd>
+        <dt>Mode</dt><dd>{decision ? PLAN_LABELS[decision.plan] ?? decision.plan : live ? "Live transcode" : "—"}</dd>
         {#if decision?.reasons?.length}<dt>Why</dt><dd><ul>{#each decision.reasons as reason (reason.code)}<li>{reason.description}</li>{/each}</ul></dd>{/if}
         {#if decision}
           <dt>Container</dt><dd>{flow(decision.source.container ?? "?", decision.target.container ?? "?")}</dd>

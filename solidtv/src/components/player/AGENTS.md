@@ -5,16 +5,16 @@
 ## Transport
 
 - **Up and Down walk a stack:** the rail (focus on the player itself; Left and Right scrub), the buttons, the chapters. Up off the rail dismisses the overlay. Hiding it moves focus back to the player, or a key would act on buttons nobody can see.
-- **Chapters are `chapterStops`:** the file's, or evenly spaced scenes where it has none but trickplay can show them. `web/src/lib/chapters.ts` is the same logic.
+- **Chapters are `chapterStops`:** the file's, or evenly spaced scenes where it has none but trickplay can show them. It comes from `$player`, as on the web.
 - Skip intro and the up-next card float outside the overlay, and OK on the player takes them.
 - **The blurred background is art drawn only in the bars** the picture leaves (`bars()`, from the engine's `stats()` size), and over the whole screen until the first frame: anything on the canvas covers the video. The blur is a 32×18 image stretched, as Lightning has no blur.
 - Subtitles draw on the canvas (`lib/player/vtt.ts`) on every host: tvOS has no `<track>`, and AVPlayer takes no sidecar without a manifest rewrite. The server burns in image formats.
 
 ## Quality and sessions
 
-- **Settings split on who they belong to.** The `playback` preference follows the viewer and every client shares it, so save through `savePlaybackPrefs`, which keeps other clients' fields. `lib/settings.ts` is this TV's room and remote.
-- **Streaming quality** in Settings is the viewer's ceiling, from the shared `playback` preference: it lowers `maxHeight` in the capabilities sent to `startPlaybackSession`, and HDR off clears `videoRanges`.
-- **Quality** in the player is this TV's choice, as on the web: Original until the viewer picks, then kept in `settings.quality` (`encodeChoice`). A step is its `bitrateBps` as `maxBitrateBps`.
+- **Settings split on who they belong to.** The viewer's `playbackPreferences` follow them to every client; `savePlaybackPrefs` sends only the fields it changes. `lib/settings.ts` is this TV's room and remote.
+- **Streaming quality** in Settings is the viewer's `playbackPreferences.quality`: where a TV that hasn't picked starts (`startingChoice`), or a ceiling the server holds on `maxHeight`. HDR off is this TV's, and clears `videoRanges` (`playableHere`).
+- **Quality** in the player is this TV's choice, as on the web: where the viewer's preferences start until they pick, then kept in `settings.quality` (`encodeChoice`). A step is its `bitrateBps` as `maxBitrateBps`.
 - **Auto asks for `adaptive` sessions** and feeds `AutoQuality` (`$quality`) the engine's `waiting`, `seeking` and `playing`. Stalls on the original reopen the session at the same place on the ladder, below the original's bitrate, and the engine adapts along it; a connection comfortably above the original long enough goes back. Thresholds are `AUTO` in `lib/ts/quality.ts`.
 - `qualities` is kept from a title's first session: a later one, asked with a lower limit, offers less.
 - **A video encode's playlist is the whole title** (on demand, see [`noflex-transcoder`](../../../../backend/crates/noflex-transcoder/AGENTS.md#on-demand-transcoding)), so its `startPositionMs` is `0`, the engine starts at the resume point itself (`VideoSource.startSeconds`), and every seek is native. Only a linear transcode (copied video) opens a new session for a seek past what it has produced (`TRANSCODE_REACH`).

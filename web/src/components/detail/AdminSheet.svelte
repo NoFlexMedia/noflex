@@ -15,7 +15,8 @@
   import X from "phosphor-svelte/lib/X";
   import { goto } from "$app/navigation";
   import { cache, graphql } from "$houdini";
-  import { parseTimecode, timecode, titleCase } from "$lib/format.js";
+  import { timecode, titleCase } from "$format";
+  import { parseTimecode } from "$lib/format.js";
   import { request } from "$lib/graphql.js";
   import { ask, attempt, toast } from "$lib/ui.svelte.js";
   import ProviderLogo from "$components/ProviderLogo.svelte";

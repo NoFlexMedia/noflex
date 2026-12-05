@@ -3,7 +3,7 @@
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { inview } from "$lib/actions/index.js";
-  import { titleCase } from "$lib/format.js";
+  import { titleCase } from "$format";
   import { attempt } from "$lib/ui.svelte.js";
   import { failure, nextPage, refetch } from "$lib/graphql.js";
   import FilterBar from "$components/filters/FilterBar.svelte";

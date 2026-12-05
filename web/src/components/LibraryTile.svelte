@@ -8,7 +8,7 @@
   import Stack from "phosphor-svelte/lib/Stack";
   import Television from "phosphor-svelte/lib/Television";
   import { graphql } from "$houdini";
-  import { titleCase } from "$lib/format.js";
+  import { titleCase } from "$format";
   import { fetchQuery } from "$lib/graphql.js";
   import { serverRequest, tagged } from "$lib/servers.svelte.js";
   import Artwork from "$components/Artwork.svelte";

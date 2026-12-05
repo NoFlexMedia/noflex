@@ -20,8 +20,9 @@ import { syncWatchState } from "$lib/sync.js";
 import { request } from "$lib/graphql.js";
 import { onLiveRefused } from "$lib/live.js";
 import { answerTabs, askApproval, findSignedInTab } from "$lib/tabs.js";
-import { ApiError, clearSession, hasSession, onSessionExpired, saveSession, SessionExpiredError, tabReady, type SessionResult } from "$lib/tokens.js";
-import { noPrefs, readPlaybackPrefs } from "$lib/tracks.js";
+import { ApiError } from "$refresh";
+import { clearSession, hasSession, onSessionExpired, saveSession, SessionExpiredError, tabReady, type SessionResult } from "$lib/tokens.js";
+import { DEFAULT_PLAYBACK_PREFERENCES, type PlaybackPreferences } from "$player";
 import { toast } from "$lib/ui.svelte.js";
 
 /** Preference key: list libraries in the navigation alongside content types. */
@@ -42,7 +43,7 @@ export const app = $state({
   phase: "boot" as Phase,
   server: null as any,
   viewer: null as any,
-  playbackPrefs: noPrefs,
+  playbackPrefs: DEFAULT_PLAYBACK_PREFERENCES as PlaybackPreferences,
   libraries: [] as any[],
   /** `contentCategories` rows: what the viewer has anything to browse in. */
   categories: [] as { category: string; workCount: number }[],
@@ -168,7 +169,7 @@ export async function bootstrap(): Promise<void> {
     app.showLibraries = data.preferences.some((item: { key: string; value: unknown }) => item.key === SHOW_LIBRARIES_KEY && item.value === true);
     const saved = data.preferences.find((item: { key: string; value: unknown }) => item.key === SAVED_FILTERS_KEY)?.value;
     app.savedFilters = Array.isArray(saved) ? saved : [];
-    app.playbackPrefs = readPlaybackPrefs(data.preferences.find((item: { key: string; value: unknown }) => item.key === "playback")?.value);
+    app.playbackPrefs = data.playbackPreferences;
     await watchLibraries();
     app.authError = "";
     app.phase = "app";

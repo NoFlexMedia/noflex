@@ -11,7 +11,7 @@
   import { untrack } from "svelte";
   import { AdminPluginEventsAddedStore, AdminPluginEventsStore, ClearPluginOverrideStore, graphql } from "$houdini";
   import { webUrl } from "$lib/api.js";
-  import { titleCase } from "$lib/format.js";
+  import { titleCase } from "$format";
   import { nextPage, refetch } from "$lib/graphql.js";
   import { Tail } from "$lib/tail.svelte.js";
   import { attempt, confirmAction, toast } from "$lib/ui.svelte.js";

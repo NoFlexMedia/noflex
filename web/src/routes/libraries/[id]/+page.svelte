@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import Books from "phosphor-svelte/lib/Books";
-  import { titleCase } from "$lib/format.js";
+  import { titleCase } from "$format";
   import { servers } from "$lib/servers.svelte.js";
   import { app } from "$lib/session.svelte.js";
   import State from "$components/State.svelte";

@@ -14,6 +14,16 @@ export type QualityChoice = { kind: "original" } | { kind: "auto" } | { kind: "p
 
 export const ORIGINAL: QualityChoice = { kind: "original" };
 
+/** `playbackPreferences.quality`: how streams start, or the tallest picture the server sends. */
+export type StreamingQuality = "AUTO" | "ORIGINAL" | "UP_TO_2160P" | "UP_TO_1080P" | "UP_TO_720P" | "UP_TO_480P";
+
+/**
+ * Where a device that hasn't picked a quality starts: Original only when the
+ * viewer asked for it. A ceiling is the server's to hold, and Auto adapts under it.
+ */
+export const startingChoice = (quality: StreamingQuality | string | null | undefined): QualityChoice =>
+  quality === "ORIGINAL" ? ORIGINAL : { kind: "auto" };
+
 /** What to ask `startPlaybackSession` for. `leftOriginal` is Auto after the original struggled. */
 export function sessionQuality(choice: QualityChoice, original: { bitrateBps?: number | null } | null, leftOriginal = false): { adaptive: boolean; maxBitrateBps: number | null } {
   if (choice.kind === "pinned") return { adaptive: false, maxBitrateBps: choice.bitrateBps };
@@ -51,10 +61,12 @@ export function encodeChoice(choice: QualityChoice): string {
   return choice.kind === "pinned" ? String(choice.bitrateBps) : choice.kind;
 }
 
-export function decodeChoice(text: string | null | undefined): QualityChoice {
+/** What `encodeChoice` wrote, or `unpicked` when this device never picked one. */
+export function decodeChoice(text: string | null | undefined, unpicked: QualityChoice = ORIGINAL): QualityChoice {
   if (text === "auto") return { kind: "auto" };
+  if (text === "original") return ORIGINAL;
   const bitrateBps = Number(text);
-  return Number.isFinite(bitrateBps) && bitrateBps > 0 ? { kind: "pinned", bitrateBps } : ORIGINAL;
+  return text && Number.isFinite(bitrateBps) && bitrateBps > 0 ? { kind: "pinned", bitrateBps } : unpicked;
 }
 
 /** Thresholds for `AutoQuality`, in milliseconds. */

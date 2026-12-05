@@ -2,7 +2,8 @@
 <script>
   import { untrack } from "svelte";
   import { CreateLibraryStore, UpdateLibraryConfigStore, UpdateLibraryStore } from "$houdini";
-  import { splitList, titleCase } from "$lib/format.js";
+  import { titleCase } from "$format";
+  import { splitList } from "$lib/format.js";
   import { attempt } from "$lib/ui.svelte.js";
   import ArrowDown from "phosphor-svelte/lib/ArrowDown";
   import ArrowUp from "phosphor-svelte/lib/ArrowUp";

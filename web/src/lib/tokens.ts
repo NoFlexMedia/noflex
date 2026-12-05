@@ -4,12 +4,9 @@
 // every transport (the fetch client, the WebSocket client, a future
 // GraphQL-client plugin) shares one copy of the session.
 
-export interface SessionResult { token?: string; accessToken?: string; refreshToken: string }
+import { ApiError, redeemRefreshToken } from "$refresh";
 
-/** The server answered and refused the request (GraphQL errors or a 4xx), as opposed to being unreachable. */
-export class ApiError extends Error {
-  constructor(message: string, readonly codes: readonly string[] = []) { super(message); this.name = "ApiError"; }
-}
+export interface SessionResult { token?: string; accessToken?: string; refreshToken: string }
 
 /** Why the session ended; `reused` means the server saw a replayed refresh token and revoked the session. */
 export class SessionExpiredError extends Error {
@@ -20,7 +17,6 @@ export class SessionExpiredError extends Error {
 }
 
 export const GRAPHQL_URL = "/graphql";
-const REFRESH_MUTATION = `mutation Refresh($token: String!) { refreshSession(refreshToken: $token) { token refreshToken } }`;
 const ACCESS_KEY = "noflex.accessToken";
 const REFRESH_KEY = "noflex.refreshToken";
 const TAB_KEY = "noflex.tabId";
@@ -111,29 +107,7 @@ function expire(error: SessionExpiredError): never {
   throw error;
 }
 
-async function redeem(token: string): Promise<SessionResult> {
-  let response: Response;
-  try {
-    response = await fetch(GRAPHQL_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query: REFRESH_MUTATION, variables: { token } }),
-    });
-  } catch {
-    throw new Error("NoFlex could not reach the server. Check your connection and try again.");
-  }
-  if (response.status >= 400 && response.status < 500) throw new ApiError(`The server returned ${response.status}.`);
-  if (!response.ok) throw new Error(`The server returned ${response.status}.`);
-  let payload: { data?: { refreshSession?: SessionResult }; errors?: { message: string; extensions?: { code?: unknown } }[] };
-  try { payload = await response.json(); }
-  catch { throw new Error("The server returned an unreadable response."); }
-  if (payload.errors?.length) {
-    const codes = payload.errors.flatMap((error) => typeof error.extensions?.code === "string" ? [error.extensions.code] : []);
-    throw new ApiError(payload.errors.map((error) => error.message).join("; "), codes);
-  }
-  if (!payload.data?.refreshSession) throw new Error("The server returned an empty response.");
-  return payload.data.refreshSession;
-}
+const redeem = (token: string): Promise<SessionResult> => redeemRefreshToken(GRAPHQL_URL, token);
 
 /**
  * Rotate the token pair, then let the caller retry with `authHeaders()`.

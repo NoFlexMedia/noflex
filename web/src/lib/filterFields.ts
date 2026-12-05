@@ -4,7 +4,7 @@
 // words, the operators each one makes sense with, and how their inputs become a
 // rule's values.
 
-import { codecName, languageName } from "$lib/format.js";
+import { codecName, languageName } from "$format";
 
 export type MatchMode = "ALL" | "ANY" | "NONE";
 /** What a condition's value input looks like. */

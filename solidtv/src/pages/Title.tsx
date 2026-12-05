@@ -7,18 +7,20 @@ import { useNavigate, useParams } from "@solidjs/router";
 import { Column, Row } from "@solidtv/solid/primitives";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from "solid-js";
 import type { ElementNode, NodeProps } from "@solidtv/solid";
-import { audioFormat, bytes, codecName, dynamicRange, levelName, probedCodec, profileName, runtime, techBadges, timecode, titleCase, versionLabel } from "$lib/format.js";
+import { audioFormat, codecName, dynamicRange, levelName, probedCodec, profileName, runtime, techBadges, timecode, titleCase, versionLabel } from "$format";
+import { bytes } from "$lib/format.js";
 import { MARK_FOR_SMART_TRANSCODING, MARK_PLAYED, MARK_UNPLAYED, MEDIA_FILES, SET_FAVORITE, SMART_MARKS_FOR_WORK, UNMARK_FOR_SMART_TRANSCODING, WORK_CRUMB, WORK_DETAIL } from "$lib/graphql/documents.js";
 import { createQuery, request } from "$lib/graphql.js";
 import { latest } from "$lib/indexing.js";
 import { pickImage } from "$lib/images.js";
-import { fetchChildren, isPlayable, player, playWork, subtitleFor } from "$lib/playback.js";
+import type { ClientCapabilities } from "$codecs";
+import { fetchChildren, isPlayable, playableHere, player, playWork, subtitleFor } from "$lib/playback.js";
 import { revealInRow } from "$lib/rows.js";
 import { app, thisDeviceId } from "$lib/session.js";
-import { audioChoices, preferredAudio, preferredSubtitle, subtitleChoices } from "$lib/tracks.js";
+import { audioChoices, preferredAudio, preferredSubtitle, subtitleChoices } from "$tracks";
 import type { Edition, MediaFile, Work, SmartMarkState } from "$lib/types.js";
 import { attempt, toast, ui } from "$lib/ui.js";
-import { chapterStops } from "$lib/player/trickplay.js";
+import { chapterStops } from "$player";
 import { setUserData, userDataOf } from "$lib/watch.js";
 import { color, motion, PAGE_WIDTH, PAGE_X, radius, SCREEN, type, weight } from "../theme.js";
 import Icon from "$components/Icon.js";
@@ -189,7 +191,11 @@ export default function Title() {
   createEffect(() => { if (!editions().some((edition) => edition.id === editionId())) setEditionId(editions()[0]?.id ?? null); });
   const edition = () => editions().find((item) => item.id === editionId());
 
-  const media = createQuery<{ mediaFiles: MediaFile[] }>(MEDIA_FILES, () => (editionId() ? { edition: editionId() } : null));
+  // Versions come best for this TV first, so the one shown chosen is the one it plays best.
+  // Undefined while this TV is still being asked; null when it couldn't say, and the server's order stands.
+  const [here, setHere] = createSignal<ClientCapabilities | null | undefined>(undefined);
+  void playableHere().then((capabilities) => setHere(capabilities), () => setHere(null));
+  const media = createQuery<{ mediaFiles: MediaFile[] }>(MEDIA_FILES, () => (editionId() && here() !== undefined ? { edition: editionId(), bestFor: here() } : null));
   const files = () => media.data()?.mediaFiles ?? [];
   const [mediaId, setMediaId] = createSignal<string | null>(null);
   createEffect(() => { if (!files().some((file) => file.id === mediaId())) setMediaId(files()[0]?.id ?? null); });
@@ -241,7 +247,7 @@ export default function Title() {
   const stops = () => {
     const current = edition();
     const chapters = current?.trickplay?.chapterCues?.length ? current.trickplay.chapterCues : current?.chapters;
-    return chapters?.length ? chapterStops(chapters, current?.trickplay, current?.runtimeMs) : [];
+    return chapters?.length ? chapterStops(chapters, !!current?.trickplay?.sheets?.length, current?.runtimeMs) : [];
   };
   const facts = () => {
     const video = file()?.probe?.video;

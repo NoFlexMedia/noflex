@@ -11,7 +11,7 @@
   import { inview } from "$lib/actions/index.js";
   import { mergeSearchHits } from "$lib/merge.js";
   import { connectedServers, serverRequest, tagged } from "$lib/servers.svelte.js";
-  import { titleCase } from "$lib/format.js";
+  import { titleCase } from "$format";
   import { failure, fetchQuery, nextPage } from "$lib/graphql.js";
   import { attempt } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";

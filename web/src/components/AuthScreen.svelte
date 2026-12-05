@@ -8,7 +8,7 @@
   import { deviceName, newExternalNonce } from "$lib/api.js";
   import { request } from "$lib/graphql.js";
   import { app, signIn, start } from "$lib/session.svelte.js";
-  import { ApiError } from "$lib/tokens.js";
+  import { ApiError } from "$refresh";
   import BrandMark from "$components/BrandMark.svelte";
   import ArtWall from "$components/onboarding/ArtWall.svelte";
 

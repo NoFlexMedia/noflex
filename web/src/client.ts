@@ -9,7 +9,8 @@ import { fetch as fetchPlugin, HoudiniClient, subscription } from "$houdini";
 import type { RequestHandler } from "$houdini/runtime/plugins/fetch";
 import type { GraphQLError } from "houdini/runtime";
 import { live } from "$lib/live.js";
-import { activeGraphqlUrl, activeHeaders, ApiError, authHeaders, currentAccessToken, GRAPHQL_URL, hasSession, refreshAccessToken, usingLinkedServer } from "$lib/tokens.js";
+import { ApiError } from "$refresh";
+import { activeGraphqlUrl, activeHeaders, authHeaders, currentAccessToken, GRAPHQL_URL, hasSession, refreshAccessToken, usingLinkedServer } from "$lib/tokens.js";
 
 const AUTH_ERROR = /authentication required|invalid token|token expired|unauthenticated/i;
 

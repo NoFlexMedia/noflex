@@ -20,21 +20,3 @@ export function thumbAt(trick: Trickplay | null | undefined, positionMs: number)
     h: trick.thumbHeight,
   });
 }
-
-const SCENES = 12;
-const SHORTEST_SCENE_MS = 30_000;
-
-export interface Stop { positionMs: number; title?: string | null }
-
-/**
- * Where Down in the player can jump: the file's chapters, or where it has none,
- * evenly spaced scenes wherever trickplay can show what's there.
- */
-export function chapterStops(chapters: Stop[] | null | undefined, trick: Trickplay | null | undefined, runtimeMs: number | null | undefined): Stop[] {
-  if (chapters?.length) return chapters;
-  if (!trick?.sheets?.length || !runtimeMs) return [];
-  const spacing = Math.max(SHORTEST_SCENE_MS, runtimeMs / SCENES);
-  const stops: Stop[] = [];
-  for (let at = 0; at < runtimeMs - spacing / 2; at += spacing) stops.push({ positionMs: Math.round(at), title: null });
-  return stops.length > 1 ? stops : [];
-}

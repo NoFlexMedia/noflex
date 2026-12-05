@@ -15,7 +15,7 @@
   import { Tabs as BitsTabs } from "bits-ui";
   import { cache, graphql } from "$houdini";
   import { removeFromCollection, removeFromPlaylist } from "$lib/collections.js";
-  import { titleCase } from "$lib/format.js";
+  import { titleCase } from "$format";
   import { failure, fetchQuery, refetch } from "$lib/graphql.js";
   import { playWork } from "$lib/playback.svelte.js";
   import { app } from "$lib/session.svelte.js";

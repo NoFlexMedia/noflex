@@ -7,7 +7,7 @@ import { HOME, SERVER_ACTIVITY_UPDATES } from "$lib/graphql/documents.js";
 import { createQuery } from "$lib/graphql.js";
 import { pickImage } from "$lib/images.js";
 import { player, playWork } from "$lib/playback.js";
-import { runtime, titleCase } from "$lib/format.js";
+import { runtime, titleCase } from "$format";
 import { canSubscribe, subscribe } from "$lib/live.js";
 import { app, refreshLibraries } from "$lib/session.js";
 import { serverOrigin } from "$lib/tokens.js";

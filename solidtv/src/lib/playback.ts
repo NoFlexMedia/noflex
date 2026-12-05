@@ -5,13 +5,13 @@
 import { CHILD_PAGE, MEDIA_FILES, START_LIVE, START_PLAYBACK, STOP_PLAYBACK, WORK_DETAIL } from "$lib/graphql/documents.js";
 import { cached, request } from "$lib/graphql.js";
 import type { ClientCapabilities } from "$codecs";
-import { decodeChoice, encodeChoice, sessionQuality, type QualityChoice } from "$quality";
+import { decodeChoice, encodeChoice, sessionQuality, startingChoice, type QualityChoice } from "$quality";
 import { host } from "$lib/host.js";
 import { app } from "$lib/session.js";
-import { changeSetting, QUALITY_HEIGHTS, settings } from "$lib/settings.js";
+import { changeSetting, settings } from "$lib/settings.js";
 import { reactive } from "$lib/state.js";
 import { playbackUrl } from "$lib/tokens.js";
-import { isImageSubtitle, preferredAudio, preferredSubtitle } from "$lib/tracks.js";
+import { isImageSubtitle, preferredAudio, preferredSubtitle } from "$tracks";
 import type { Connection, Edition, MediaFile, PlaybackSession, SubtitleTrack, Work } from "$lib/types.js";
 import { toast } from "$lib/ui.js";
 import { userDataOf } from "$lib/watch.js";
@@ -42,8 +42,8 @@ export const player = reactive({ current: null as Playback | null, preparing: nu
 /** The last stream's bandwidth estimate, so the next one starts at a quality it can hold. */
 export const measured: { bandwidthBps: number | null } = { bandwidthBps: null };
 
-/** The quality this TV plays at, Original until the viewer picks another. */
-export const qualityChoice = (): QualityChoice => decodeChoice(settings.quality);
+/** The quality this TV plays at: the viewer's pick here, else where their preferences start. */
+export const qualityChoice = (): QualityChoice => decodeChoice(settings.quality, startingChoice(app.playbackPrefs.quality));
 export const rememberQuality = (choice: QualityChoice) => changeSetting("quality", encodeChoice(choice));
 
 /** What a session asks the server for; see `sessionQuality`. */
@@ -57,14 +57,13 @@ function absolute(session: PlaybackSession): PlaybackSession {
   return { ...session, url: playbackUrl(session.url), subtitles: session.subtitles?.map((track) => ({ ...track, url: playbackUrl(track.url) })) };
 }
 
-/** What this TV can play, less what the viewer has asked it not to. */
-function limited(capabilities: ClientCapabilities): ClientCapabilities {
-  const ceiling = QUALITY_HEIGHTS[app.playbackPrefs.quality];
-  return {
-    ...capabilities,
-    maxHeight: ceiling && capabilities.maxHeight ? Math.min(ceiling, capabilities.maxHeight) : ceiling ?? capabilities.maxHeight,
-    videoCodecs: settings.allowHdr ? capabilities.videoCodecs : capabilities.videoCodecs.map((codec) => ({ ...codec, videoRanges: [] })),
-  };
+/**
+ * What this TV can play, less HDR when it's been turned off here. The viewer's
+ * quality ceiling is the server's to hold.
+ */
+export async function playableHere(): Promise<ClientCapabilities> {
+  const capabilities = await host.capabilities();
+  return settings.allowHdr ? capabilities : { ...capabilities, videoCodecs: capabilities.videoCodecs.map((codec) => ({ ...codec, videoRanges: [] })) };
 }
 
 /**
@@ -72,7 +71,7 @@ function limited(capabilities: ClientCapabilities): ClientCapabilities {
  * comes back as its offset; a video encode covers the whole title and comes back at 0.
  */
 export async function startSession(mediaFileId: string, subtitle: number | null = null, startPositionMs = 0, audioStream: number | null = null, quality: QualityRequest = sessionQuality(qualityChoice(), null)): Promise<PlaybackSession> {
-  const allowed = limited(await host.capabilities());
+  const allowed = await playableHere();
   const capabilities = quality.maxBitrateBps ? { ...allowed, maxBitrateBps: quality.maxBitrateBps } : allowed;
   const data = await request(START_PLAYBACK, { media: mediaFileId, capabilities, subtitle, start: Math.max(0, Math.round(startPositionMs)), audio: audioStream, adaptive: quality.adaptive });
   return absolute(data.startPlaybackSession);
@@ -89,7 +88,11 @@ async function loadOrCached<Data>(document: string, variables: Record<string, un
   return cached<Data>(document, variables) ?? request<Data>(document, variables);
 }
 
-/** Resolve a work down to a media file (first edition, first part unless told otherwise), open a session, hand it to the player. */
+/**
+ * Resolve a work down to a media file, open a session, hand it to the player.
+ * Unless told otherwise that's the first edition, since a cut is the viewer's to
+ * choose, and its first part's version that this TV plays best.
+ */
 export async function playWork(work: Work, options: PlayOptions = {}): Promise<boolean> {
   if (player.preparing) return false;
   player.preparing = work.id;
@@ -98,7 +101,7 @@ export async function playWork(work: Work, options: PlayOptions = {}): Promise<b
     const editions = detail.editions ?? [];
     const edition = editions.find((item) => item.id === options.editionId) ?? editions[0];
     if (!edition) throw new Error(`“${work.title}” has nothing playable attached yet.`);
-    const media = await loadOrCached<{ mediaFiles: MediaFile[] }>(MEDIA_FILES, { edition: edition.id });
+    const media = await loadOrCached<{ mediaFiles: MediaFile[] }>(MEDIA_FILES, { edition: edition.id, bestFor: options.mediaFileId ? null : await playableHere() });
     const file = media.mediaFiles.find((item) => item.id === options.mediaFileId) ?? media.mediaFiles[0];
     if (!file) throw new Error("This edition has no media files on disk.");
     const audioStream = options.audioStream !== undefined ? options.audioStream : preferredAudio(file.probe?.audio, app.playbackPrefs);

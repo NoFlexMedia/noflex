@@ -3,7 +3,7 @@
 // Number formatting for the diagnostics tabs. Unlike `$lib/format`, zero
 // is a real reading here ("0 B", "0%"), and only null means unknown.
 
-import { codecName } from "$lib/format.js";
+import { codecName } from "$format";
 import { frameLabel } from "$quality";
 
 const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];

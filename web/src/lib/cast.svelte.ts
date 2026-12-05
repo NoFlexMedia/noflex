@@ -17,7 +17,8 @@ import { pickImage } from "$lib/images.js";
 import { qualityChoice, rememberQuality, resolvePlayable, startSession, stopSession, subtitleFor, type PlaybackDecision } from "$lib/playback.svelte.js";
 import { app } from "$lib/session.svelte.js";
 import { activeGraphqlUrl, mediaUrl } from "$lib/tokens.js";
-import { subtitleLabel } from "$lib/tracks.js";
+import { subtitleLabel } from "$tracks";
+import { PLAN_LABELS, TRANSCODE_REACH } from "$player";
 import { toast } from "$lib/ui.svelte.js";
 
 const SDK = "https://www.gstatic.com/cast/sdk/libs/sender/1.0/cast_framework.js?loadCastFramework=1";
@@ -30,7 +31,6 @@ const NAMESPACE = "urn:x-cast:dev.noflex.cast";
 const PROTOCOL = 1;
 const REPORT_MS = 15_000;
 // A transcode's seek past what it has produced restarts it at the target, as the player does.
-const TRANSCODE_REACH = 30;
 
 const sdk = () => window as any;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -55,7 +55,6 @@ interface Loaded {
   source: PlaybackDecision["source"] | null;
 }
 
-const PLAN: Record<string, string> = { DIRECT_PLAY: "Direct play", REMUX: "Direct stream (remux)", TRANSCODE_AUDIO: "Transcoding audio", TRANSCODE_VIDEO: "Transcoding video", TRANSCODE: "Transcoding" };
 
 /** A Chromecast can't reach this browser's own loopback address. */
 const loopback = () => /^(localhost|127\.|\[?::1\]?$)/.test(location.hostname);
@@ -316,7 +315,7 @@ class Cast {
     try {
       const detail = await request(new WorkDetailStore(), { id: custom.workId }, { policy: CachePolicy.NetworkOnly });
       if (!detail.work || this.#loaded || this.#preparing || !this.#remote?.isMediaLoaded) return;
-      const quality = decodeChoice(sender.quality);
+      const quality = decodeChoice(sender.quality, qualityChoice());
       this.#progressReportedAt = 0;
       this.#awaitingPosition = false;
       this.#loaded = {
@@ -368,7 +367,8 @@ class Cast {
     }
     const { chrome } = sdk();
     try {
-      const playable = await resolvePlayable(work, options);
+      const profile = await this.#profile(session);
+      const playable = await resolvePlayable(work, options, profile);
       const quality = options.quality ?? qualityChoice();
       const leftOriginal = options.leftOriginal ?? false;
       const same = this.#loaded?.mediaFileId === playable.mediaFileId;
@@ -382,7 +382,6 @@ class Cast {
       // From here the bar shows it loading, through opening the session and the encoder's first segments.
       this.#preparing = { work: playable.detail.work ?? work, positionMs: playable.resume };
       this.#publish();
-      const profile = await this.#profile(session);
       const progressUrl = new URL(activeGraphqlUrl(), location.origin).href;
       const stream = await startSession(playable.mediaFileId, playable.burnedSubtitle, playable.resume, playable.audioStream, profile, sessionQuality(quality, original, leftOriginal));
       const url = absolute(stream.url);
@@ -431,7 +430,7 @@ class Cast {
           adaptive: !!stream.adaptive,
           container: decision.target.container,
           encodes: decision.plan === "TRANSCODE_VIDEO" || decision.plan === "TRANSCODE",
-          mode: PLAN[decision.plan] ?? decision.plan,
+          mode: PLAN_LABELS[decision.plan] ?? decision.plan,
           reasons: decision.reasons.map((reason) => reason.description),
           source: decision.source,
           target: decision.target,

@@ -2,12 +2,12 @@
 
 import { CachePolicy, ChildPageStore, MediaFilesStore, StartPlaybackStore, StopPlaybackStore, WorkDetailStore } from "$houdini";
 import type { CachePolicies } from "houdini/runtime";
-import { clientCapabilities } from "$codecs";
-import { decodeChoice, encodeChoice, sessionQuality, type QualityChoice, type StreamQuality } from "$quality";
+import { clientCapabilities, type ClientCapabilities } from "$codecs";
+import { decodeChoice, encodeChoice, sessionQuality, startingChoice, type QualityChoice, type StreamQuality } from "$quality";
 import { connect } from "$lib/connect.svelte.js";
 import { app } from "$lib/session.svelte.js";
 import { syncWatchState } from "$lib/sync.js";
-import { isImageSubtitle, preferredAudio, preferredSubtitle } from "$lib/tracks.js";
+import { isImageSubtitle, preferredAudio, preferredSubtitle } from "$tracks";
 import { mediaUrl, usingLinkedServer } from "$lib/tokens.js";
 import { transport } from "$lib/transport.svelte.js";
 import { request } from "$lib/graphql.js";
@@ -111,9 +111,10 @@ const QUALITY_KEY = "noflex.quality";
 /** The last stream's bandwidth estimate, so the next one starts at a quality it can hold. */
 export const measured: { bandwidthBps: number | null } = { bandwidthBps: null };
 
-/** The quality this browser plays at, Original until the viewer picks another. */
+/** The quality this browser plays at: the viewer's pick here, else where their preferences start. */
 export function qualityChoice(): QualityChoice {
-  try { return decodeChoice(localStorage.getItem(QUALITY_KEY)); } catch { return { kind: "original" }; }
+  const unpicked = startingChoice(app.playbackPrefs.quality);
+  try { return decodeChoice(localStorage.getItem(QUALITY_KEY), unpicked); } catch { return unpicked; }
 }
 
 export function rememberQuality(choice: QualityChoice): void {
@@ -159,16 +160,19 @@ export interface Playable {
 }
 
 /**
- * Resolve a work to a media file (first edition, first part unless told
- * otherwise) with the viewer's audio and subtitle preferences, and where to
- * resume. Throws what to tell the viewer when there is nothing to play.
+ * Resolve a work to a media file with the viewer's audio and subtitle
+ * preferences, and where to resume. Unless told otherwise that's the first
+ * edition, since a cut is the viewer's to choose, and its first part's version
+ * that best suits `profile`, the device that will play it (this browser when
+ * left out). Throws what to tell the viewer when there is nothing to play.
  */
-export async function resolvePlayable(work: any, options: PlayOptions = {}): Promise<Playable> {
+export async function resolvePlayable(work: any, options: PlayOptions = {}, profile?: ClientCapabilities): Promise<Playable> {
   const detail = await request(new WorkDetailStore(), { id: work.id }, { policy: CachePolicy.CacheOrNetwork });
   const editions = detail.editions ?? [];
   const edition = editions.find((item: any) => item.id === options.editionId) ?? editions[0];
   if (!edition) throw new Error(`“${work.title}” has nothing playable attached yet.`);
-  const media = await request(new MediaFilesStore(), { edition: edition.id }, { policy: CachePolicy.CacheOrNetwork });
+  const bestFor = options.mediaFileId ? null : profile ?? await clientCapabilities();
+  const media = await request(new MediaFilesStore(), { edition: edition.id, bestFor }, { policy: CachePolicy.CacheOrNetwork });
   const file: any = media.mediaFiles.find((item: any) => item.id === options.mediaFileId) ?? media.mediaFiles[0];
   const mediaFileId = options.mediaFileId ?? file?.id;
   if (!mediaFileId) throw new Error("This edition has no media files on disk.");

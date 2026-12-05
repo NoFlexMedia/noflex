@@ -13,7 +13,8 @@
   import { ScanWatch } from "$lib/scans.svelte.js";
   import { app } from "$lib/session.svelte.js";
   import { toast } from "$lib/ui.svelte.js";
-  import { date, titleCase } from "$lib/format.js";
+  import { titleCase } from "$format";
+  import { date } from "$lib/format.js";
   import { pickImage } from "$lib/images.js";
   import Hero from "$components/Hero.svelte";
   import Rail from "$components/Rail.svelte";

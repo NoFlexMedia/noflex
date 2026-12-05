@@ -5,7 +5,8 @@
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { Tabs as BitsTabs } from "bits-ui";
-  import { date, titleCase } from "$lib/format.js";
+  import { titleCase } from "$format";
+  import { date } from "$lib/format.js";
   import { failure, refetch } from "$lib/graphql.js";
   import { app, logout } from "$lib/session.svelte.js";
   import State from "$components/State.svelte";

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { describe, expect, it } from "vitest";
-import { AUTO, AutoQuality, decodeChoice, encodeChoice, frameLabel, sessionQuality } from "$quality";
+import { AUTO, AutoQuality, decodeChoice, encodeChoice, frameLabel, sessionQuality, startingChoice } from "$quality";
 
 function clocked() {
   let now = 0;
@@ -65,6 +65,13 @@ describe("sessionQuality", () => {
       expect(decodeChoice(encodeChoice(choice))).toEqual(choice);
     }
     expect(decodeChoice("nonsense")).toEqual({ kind: "original" });
+  });
+
+  it("starts where the viewer's preferences say until this device picks", () => {
+    expect(decodeChoice("", startingChoice("AUTO"))).toEqual({ kind: "auto" });
+    expect(decodeChoice(null, startingChoice("ORIGINAL"))).toEqual({ kind: "original" });
+    expect(decodeChoice("", startingChoice("UP_TO_720P"))).toEqual({ kind: "auto" });
+    expect(decodeChoice("original", startingChoice("AUTO"))).toEqual({ kind: "original" });
   });
 });
 

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // What belongs to this TV rather than the viewer: how captions read across this room,
-// and how its remote behaves. What follows the viewer between devices is the `playback`
-// preference on the server (`savePlaybackPrefs`), which every client shares.
+// and how its remote behaves. What follows the viewer between devices is their
+// `playbackPreferences` on the server (`savePlaybackPrefs`).
 
 import { host } from "$lib/host.js";
 import { reactive } from "$lib/state.js";
@@ -21,8 +21,8 @@ const DEFAULTS = {
   /** Seconds the next episode waits, from when the credits start. */
   upNextSeconds: 10,
   allowHdr: true,
-  /** The player's quality choice, as `encodeChoice` keeps it: `original`, `auto` or a step's bitrate. */
-  quality: "original",
+  /** The player's quality choice, as `encodeChoice` keeps it: `original`, `auto` or a step's bitrate; "" until one is picked here. */
+  quality: "",
 };
 
 export type DeviceSettings = typeof DEFAULTS;
@@ -45,5 +45,3 @@ export function changeSetting<K extends keyof DeviceSettings>(key: K, value: Dev
 export const CAPTION_SIZES: Record<DeviceSettings["captionSize"], number> = { small: 36, medium: 44, large: 60 };
 export const CAPTION_BACKGROUNDS: Record<DeviceSettings["captionBackground"], number> = { none: 0x00000000, dim: 0x000000b3, solid: 0x000000ff };
 
-/** A `quality` preference's picture ceiling. Other values mean no ceiling. */
-export const QUALITY_HEIGHTS: Record<string, number> = { "2160": 2160, "1080": 1080, "720": 720, "480": 480 };

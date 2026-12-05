@@ -6,7 +6,7 @@
 import { useNavigate } from "@solidjs/router";
 import { createMemo, createSignal, onCleanup, Show } from "solid-js";
 import type { ElementNode, NodeProps } from "@solidtv/solid";
-import { titleCase } from "$lib/format.js";
+import { titleCase } from "$format";
 import { WORK_DETAIL } from "$lib/graphql/documents.js";
 import { preload } from "$lib/graphql.js";
 import { subtitleFor } from "$lib/playback.js";

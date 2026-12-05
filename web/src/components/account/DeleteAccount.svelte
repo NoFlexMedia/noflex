@@ -2,7 +2,7 @@
 <script>
   import Trash from "phosphor-svelte/lib/Trash";
   import { graphql } from "$houdini";
-  import { ApiError } from "$lib/tokens.js";
+  import { ApiError } from "$refresh";
   import { request } from "$lib/graphql.js";
   import { accountDeleted, app } from "$lib/session.svelte.js";
   import { attempt, confirmAction, toast } from "$lib/ui.svelte.js";

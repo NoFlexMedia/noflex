@@ -154,3 +154,7 @@ fragment ScanStatusFields on LibraryScanStatus {
   error
   summary { added updated removed errored }
 }
+
+fragment PlaybackPreferencesFields on PlaybackPreferences {
+  quality autoplayNext audioLanguages subtitles subtitleLanguages
+}

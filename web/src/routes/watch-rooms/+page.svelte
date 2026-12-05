@@ -11,7 +11,8 @@
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { graphql, JoinWatchRoomStore, ControlWatchRoomStore } from "$houdini";
-  import { date, timecode, titleCase } from "$lib/format.js";
+  import { timecode, titleCase } from "$format";
+  import { date } from "$lib/format.js";
   import { failure, refetch } from "$lib/graphql.js";
   import { player, playRoom } from "$lib/playback.svelte.js";
   import { app } from "$lib/session.svelte.js";

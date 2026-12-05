@@ -11,7 +11,7 @@
   import { megabits } from "$quality";
   import { cast } from "$lib/cast.svelte.js";
   import { connect } from "$lib/connect.svelte.js";
-  import { timecode } from "$lib/format.js";
+  import { timecode } from "$format";
   import { subtitleFor } from "$lib/playback.svelte.js";
   import Artwork from "$components/Artwork.svelte";
   import DeviceIcon from "$components/DeviceIcon.svelte";

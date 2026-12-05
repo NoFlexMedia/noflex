@@ -18,7 +18,7 @@
   import { subtitleFor } from "$lib/playback.svelte.js";
   import { connectedServers, servers } from "$lib/servers.svelte.js";
   import { app } from "$lib/session.svelte.js";
-  import { titleCase } from "$lib/format.js";
+  import { titleCase } from "$format";
   import Artwork from "$components/Artwork.svelte";
 
   let { open = $bindable(false) } = $props();

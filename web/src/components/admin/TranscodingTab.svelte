@@ -13,7 +13,8 @@
   import { untrack } from "svelte";
   import { AdminOptimizedVersionStatsUpdatesStore, AdminOptimizedVersionsStore, AdminOptimizedVersionsUpdatesStore, AdminTranscoderStore, graphql } from "$houdini";
   import { clientCapabilities } from "$codecs";
-  import { bytes, pixelTier, profileName } from "$lib/format.js";
+  import { profileName } from "$format";
+  import { bytes, pixelTier } from "$lib/format.js";
   import { failure, fetchQuery, refetch, request } from "$lib/graphql.js";
   import { LiveQuery } from "$lib/liveQuery.svelte.js";
   import { attempt } from "$lib/ui.svelte.js";

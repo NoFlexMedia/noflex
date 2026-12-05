@@ -20,7 +20,11 @@
       "$codecs": ["../lib/ts/codecSupport.ts"],
       "$devices": ["../lib/ts/device.ts"],
       "$quality": ["../lib/ts/quality.ts"],
-      "$segments": ["../lib/ts/segments.ts"]
+      "$segments": ["../lib/ts/segments.ts"],
+      "$format": ["../lib/ts/format.ts"],
+      "$tracks": ["../lib/ts/tracks.ts"],
+      "$player": ["../lib/ts/player.ts"],
+      "$refresh": ["../lib/ts/refresh.ts"]
     }
   },
   "include": ["src", "vite.config.ts"]

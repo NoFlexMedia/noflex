@@ -4,7 +4,7 @@
   import Play from "phosphor-svelte/lib/Play";
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
   import { AdminActiveStreamsStore, AdminActiveStreamsUpdatesStore } from "$houdini";
-  import { titleCase } from "$lib/format.js";
+  import { timecode, titleCase } from "$format";
   import { LiveQuery } from "$lib/liveQuery.svelte.js";
   import State from "$components/State.svelte";
   import Tip from "$components/ui/Tip.svelte";
@@ -12,7 +12,6 @@
   import Meter from "./status/Meter.svelte";
   import Num from "./status/Num.svelte";
   import { bitrate, channels, codec, range, ratio, resolution } from "./status/fmt.js";
-  import { timecode } from "$lib/format.js";
 
   const streams = new LiveQuery(new AdminActiveStreamsStore(), [new AdminActiveStreamsUpdatesStore()], 3000);
   $effect(() => streams.start());

@@ -10,7 +10,7 @@
   import { newExternalNonce, webUrl } from "$lib/api.js";
   import { date } from "$lib/format.js";
   import { refetch } from "$lib/graphql.js";
-  import { ApiError } from "$lib/tokens.js";
+  import { ApiError } from "$refresh";
   import { attempt, confirmAction, poll, toast } from "$lib/ui.svelte.js";
 
   let { account } = $props();

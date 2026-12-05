@@ -19,7 +19,7 @@
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
   import { untrack } from "svelte";
   import { cache, graphql, UpdateLibraryConfigStore } from "$houdini";
-  import { timecode, titleCase } from "$lib/format.js";
+  import { timecode, titleCase } from "$format";
   import { ScanWatch } from "$lib/scans.svelte.js";
   import { ask, attempt, toast } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";

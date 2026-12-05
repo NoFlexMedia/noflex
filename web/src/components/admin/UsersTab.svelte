@@ -10,7 +10,8 @@
   import Users from "phosphor-svelte/lib/Users";
   import { untrack } from "svelte";
   import { graphql } from "$houdini";
-  import { date, titleCase } from "$lib/format.js";
+  import { titleCase } from "$format";
+  import { date } from "$lib/format.js";
   import { refetch } from "$lib/graphql.js";
   import { app } from "$lib/session.svelte.js";
   import { attempt, confirmAction } from "$lib/ui.svelte.js";

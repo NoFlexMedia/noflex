@@ -7,7 +7,8 @@
   import Trash from "phosphor-svelte/lib/Trash";
   import X from "phosphor-svelte/lib/X";
   import { graphql, ScheduleRecordingStore } from "$houdini";
-  import { bytes, date, runtime } from "$lib/format.js";
+  import { runtime } from "$format";
+  import { bytes, date } from "$lib/format.js";
   import { refetch } from "$lib/graphql.js";
   import { app } from "$lib/session.svelte.js";
   import { ask, attempt, confirmAction, toast } from "$lib/ui.svelte.js";

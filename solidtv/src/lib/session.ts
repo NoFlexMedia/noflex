@@ -5,13 +5,14 @@
 // decides whose is in use and what the screen is showing because of it.
 
 import { availableCategories } from "$lib/categories.js";
-import { BOOTSTRAP, LIBRARIES, LOCK_SESSION, LOGIN, LOGOUT, CREATE_DEVICE_CODE, POLL_DEVICE_CODE, REGISTER_DEVICE, REMEMBERED_PROFILES, SET_PREFERENCE, SERVER_INFO, UNLOCK_SESSION } from "$lib/graphql/documents.js";
+import { BOOTSTRAP, LIBRARIES, LOCK_SESSION, LOGIN, LOGOUT, CREATE_DEVICE_CODE, POLL_DEVICE_CODE, REGISTER_DEVICE, REMEMBERED_PROFILES, SET_PLAYBACK_PREFERENCES, SET_PREFERENCE, SERVER_INFO, UNLOCK_SESSION } from "$lib/graphql/documents.js";
 import { request, resetCache } from "$lib/graphql.js";
 import { resetLive } from "$lib/live.js";
 import { host } from "$lib/host.js";
 import { reactive } from "$lib/state.js";
-import { activate, activeAccount, adoptSession, ApiError, clearAccounts, listAccounts, normalizeOrigin, onSessionExpired, refreshSettled, removeAccount, restore, serverOrigin, SessionExpiredError, updateAccount, useLocalRoute, useServer, type Account, type SessionResult } from "$lib/tokens.js";
-import { noPrefs, readPlaybackPrefs } from "$lib/tracks.js";
+import { ApiError } from "$refresh";
+import { activate, activeAccount, adoptSession, clearAccounts, listAccounts, normalizeOrigin, onSessionExpired, refreshSettled, removeAccount, restore, serverOrigin, SessionExpiredError, updateAccount, useLocalRoute, useServer, type Account, type SessionResult } from "$lib/tokens.js";
+import { DEFAULT_PLAYBACK_PREFERENCES, type PlaybackPreferences } from "$player";
 import type { Library, Profile, ServerInfo, Viewer } from "$lib/types.js";
 import { resetIndexing } from "$lib/indexing.js";
 import { resetWatch } from "$lib/watch.js";
@@ -26,7 +27,7 @@ export const app = reactive({
   phase: "boot" as Phase,
   server: null as ServerInfo | null,
   viewer: null as Viewer | null,
-  playbackPrefs: noPrefs,
+  playbackPrefs: DEFAULT_PLAYBACK_PREFERENCES as PlaybackPreferences,
   libraries: [] as Library[],
   categories: [] as { category: string; workCount: number }[],
   showLibraries: false,
@@ -57,18 +58,14 @@ function syncProfiles(): void {
   app.profiles = listAccounts().map((account) => ({ id: account.id, name: account.name, hasPin: account.hasPin, avatarUrl: account.avatarUrl, signedOut: signedOut.indexOf(account.id) >= 0 }));
 }
 
-// Whole, so fields another client wrote survive being saved from here.
-let storedPlayback: any = null;
-
 /** Nothing of the last viewer's stays for the next. */
 function dropViewerState(): void {
   resetCache();
   resetLive();
   resetWatch();
   resetIndexing();
-  storedPlayback = null;
   app.viewer = null;
-  app.playbackPrefs = noPrefs;
+  app.playbackPrefs = DEFAULT_PLAYBACK_PREFERENCES;
   app.libraries = [];
   app.categories = [];
   app.showLibraries = false;
@@ -107,13 +104,10 @@ async function registerThisDevice(): Promise<void> {
   } catch { /* retried on the next launch */ }
 }
 
-/** Change the viewer's playback preference, which follows them to every client. `change` receives what's stored. */
-export async function savePlaybackPrefs(change: (stored: any) => any): Promise<void> {
-  const base = storedPlayback && typeof storedPlayback === "object" && !Array.isArray(storedPlayback) ? storedPlayback : {};
-  const value = change(base);
-  await request(SET_PREFERENCE, { key: "playback", value });
-  storedPlayback = value;
-  app.playbackPrefs = readPlaybackPrefs(value);
+/** Change some of the viewer's playback preferences, which follow them to every client. */
+export async function savePlaybackPrefs(change: Partial<PlaybackPreferences>): Promise<void> {
+  const data = await request(SET_PLAYBACK_PREFERENCES, { input: change });
+  app.playbackPrefs = data.setPlaybackPreferences;
 }
 
 export async function setShowLibraries(show: boolean): Promise<void> {
@@ -132,8 +126,7 @@ async function bootstrap(): Promise<void> {
     app.libraries = data.libraries;
     app.categories = data.contentCategories;
     app.showLibraries = data.preferences.some((item: { key: string; value: unknown }) => item.key === SHOW_LIBRARIES_KEY && item.value === true);
-    storedPlayback = data.preferences.find((item: { key: string; value: unknown }) => item.key === "playback")?.value ?? null;
-    app.playbackPrefs = readPlaybackPrefs(storedPlayback);
+    app.playbackPrefs = data.playbackPreferences;
     updateAccount(data.viewer.id, { name: data.viewer.name, hasPin: data.viewer.hasPin });
     syncProfiles();
     app.authError = "";

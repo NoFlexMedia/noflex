@@ -44,14 +44,16 @@
   } from "$houdini";
   import { addToCollection } from "$lib/collections.js";
   import { tilt } from "$lib/actions/index.js";
-  import { bytes, count, runtime, techBadges, timecode, titleCase, versionLabel } from "$lib/format.js";
+  import { clientCapabilities } from "$codecs";
+  import { runtime, techBadges, timecode, titleCase, versionLabel } from "$format";
+  import { bytes, count } from "$lib/format.js";
   import { failure, fetchQuery, refetch, writeUserData } from "$lib/graphql.js";
   import { ambientColor, pickImage } from "$lib/images.js";
   import { fetchChildren, player, playWork, subtitleFor } from "$lib/playback.svelte.js";
   import { app } from "$lib/session.svelte.js";
   import { deviceId } from "$lib/device.js";
   import { servers } from "$lib/servers.svelte.js";
-  import { audioChoices, preferredAudio, preferredSubtitle, subtitleChoices } from "$lib/tracks.js";
+  import { audioChoices, preferredAudio, preferredSubtitle, subtitleChoices } from "$tracks";
   import { ambient, attempt, toast } from "$lib/ui.svelte.js";
   import Artwork from "$components/Artwork.svelte";
   import State from "$components/State.svelte";
@@ -86,8 +88,11 @@
   let editionId = $state("");
   $effect(() => { if (!editions.some((edition) => edition.id === editionId)) editionId = editions[0]?.id ?? ""; });
   let edition = $derived(editions.find((item) => item.id === editionId));
+  // Versions come best for this browser first, so the one shown chosen is the one it plays best.
   const media = new MediaFilesStore();
-  $effect(() => { if (editionId) fetchQuery(media, { edition: editionId }); });
+  let browser = $state(null);
+  clientCapabilities().then((profile) => { browser = profile; }, () => { browser = undefined; });
+  $effect(() => { if (editionId && browser !== null) fetchQuery(media, { edition: editionId, bestFor: browser }); });
   let mediaFiles = $derived(editionId && $media.variables?.edition === editionId ? $media.data?.mediaFiles ?? [] : []);
   let mediaId = $state("");
   // Files sharing a part index are alternate versions (1080p vs 4K);
@@ -95,6 +100,10 @@
   let multiPart = $derived(new Set(mediaFiles.map((file) => file.partIndex)).size > 1);
   const fileLabel = (file) => [multiPart ? `Part ${file.partIndex + 1}` : "", versionLabel(file.probe) ?? (multiPart ? "" : file.path.split("/").pop())].filter(Boolean).join(" · ");
   $effect(() => { if (!mediaFiles.some((file) => file.id === mediaId)) mediaId = mediaFiles[0]?.id ?? ""; });
+  // Only what the viewer picked here is passed on: whatever plays it, a Cast
+  // device included, otherwise picks the version and tracks that suit it best.
+  let versionPicked = $state(false);
+  $effect(() => { editionId; versionPicked = false; });
   let mediaFile = $derived(mediaFiles.find((file) => file.id === mediaId));
 
   // What to start with, seeded from the viewer's preferences for each file.
@@ -102,12 +111,14 @@
   let subtitleTracks = $derived(mediaFile?.subtitleTracks ?? []);
   let audioChoice = $state("");
   let subtitleChoice = $state("off");
+  let seeded = { audio: "", subtitle: "off" };
   $effect(() => {
     if (!mediaId) return;
     const audio = preferredAudio(audioStreams, app.playbackPrefs);
     const subtitle = preferredSubtitle(subtitleTracks, app.playbackPrefs);
-    audioChoice = audio == null ? "" : String(audio);
-    subtitleChoice = subtitle == null ? "off" : String(subtitle);
+    seeded = { audio: audio == null ? "" : String(audio), subtitle: subtitle == null ? "off" : String(subtitle) };
+    audioChoice = seeded.audio;
+    subtitleChoice = seeded.subtitle;
   });
   let chosenAudio = $derived(audioChoice === "" ? null : audioStreams[Number(audioChoice)]);
 
@@ -252,13 +263,13 @@
   let genres = $derived(tags.filter((tag) => tag.namespace === "genre").map((tag) => tag.display));
 
   function play(fromStart = false, positionMs = undefined) {
+    // Track indexes belong to the file shown, so picking a track pins that file too.
+    const pinned = versionPicked || audioChoice !== seeded.audio || subtitleChoice !== seeded.subtitle;
     return playWork(work, {
       editionId,
-      mediaFileId: mediaId || undefined,
       fromStart,
       positionMs,
-      audioStream: audioChoice === "" ? undefined : Number(audioChoice),
-      subtitleIndex: subtitleChoice === "off" ? null : Number(subtitleChoice),
+      ...(pinned ? { mediaFileId: mediaId, audioStream: audioChoice === "" ? undefined : Number(audioChoice), subtitleIndex: subtitleChoice === "off" ? null : Number(subtitleChoice) } : {}),
     });
   }
 
@@ -471,7 +482,7 @@
               <div class="choice" role="radiogroup" aria-label={multiPart ? "Part" : "Version"}>
                 <span class="eyebrow">{multiPart && mediaFiles.length === new Set(mediaFiles.map((file) => file.partIndex)).size ? "Part" : "Version"}</span>
                 {#each mediaFiles as file (file.id)}
-                  <button role="radio" aria-checked={file.id === mediaId} class:on={file.id === mediaId} onclick={() => (mediaId = file.id)}>{fileLabel(file)}<small>{file.container?.toUpperCase() ?? ""} · {bytes(file.sizeBytes)}</small></button>
+                  <button role="radio" aria-checked={file.id === mediaId} class:on={file.id === mediaId} onclick={() => { mediaId = file.id; versionPicked = true; }}>{fileLabel(file)}<small>{file.container?.toUpperCase() ?? ""} · {bytes(file.sizeBytes)}</small></button>
                 {/each}
               </div>
             {/if}

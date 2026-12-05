@@ -9,6 +9,7 @@ query Bootstrap @cache(policy: NetworkOnly) {
   libraries { ...LibraryFields }
   contentCategories { category workCount }
   preferences { userId key value }
+  playbackPreferences { ...PlaybackPreferencesFields }
   linkedServers { id origin name apiKey syncEnabled syncedUntil }
   serverInfo { name version backend isConfigured resetting downloadsAllowed castSdk }
 }

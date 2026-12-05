@@ -6,7 +6,7 @@
 import { Column } from "@solidtv/solid/primitives";
 import { activeElement, type ElementNode } from "@solidtv/solid";
 import { createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
-import type { Choice } from "$lib/tracks.js";
+import type { Choice } from "$tracks";
 import { color, motion, radius, SCREEN, type, weight } from "../theme.js";
 import Icon from "$components/Icon.js";
 

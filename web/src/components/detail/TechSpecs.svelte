@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import { Tabs as BitsTabs } from "bits-ui";
-  import { audioFormat, bytes, codecName, dynamicRange, levelName, probedCodec, profileName, timecode } from "$lib/format.js";
+  import { audioFormat, codecName, dynamicRange, levelName, probedCodec, profileName, timecode } from "$format";
+  import { bytes } from "$lib/format.js";
   import Tabs from "$components/ui/Tabs.svelte";
 
   /** `file` is the chosen version and `audio` the chosen track. */

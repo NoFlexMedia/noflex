@@ -54,7 +54,7 @@ public/              # committed: Inter atlases, icon sprite, brand mark, their 
 
 - Child files: [`src/components/player/AGENTS.md`](src/components/player/AGENTS.md), [`hosts/AGENTS.md`](hosts/AGENTS.md), [`hosts/android/AGENTS.md`](hosts/android/AGENTS.md), [`hosts/nativescript/AGENTS.md`](hosts/nativescript/AGENTS.md).
 - `$codecs` is `lib/ts/codecSupport.ts`, shared with `web/` rather than ported; the Apple host reuses its codec strings and level walks. `$devices` is `lib/ts/device.ts`. See [`lib/AGENTS.md`](../lib/AGENTS.md).
-- `format.ts`, `tracks.ts`, `tokens.ts` and `playback.ts` are ports of the web's: a fix to timing or track logic in `web/` belongs here too.
+- `tokens.ts` and `playback.ts` are ports of the web's: a fix to timing in `web/` belongs here too. Formatting, track choice, chapter stops and the token refresh are shared from `lib/ts/` (`$format`, `$tracks`, `$player`, `$refresh`).
 
 ## Host seam
 

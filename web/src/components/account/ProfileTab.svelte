@@ -10,7 +10,6 @@
   import ShieldCheck from "phosphor-svelte/lib/ShieldCheck";
   import Trash from "phosphor-svelte/lib/Trash";
   import UserCircle from "phosphor-svelte/lib/UserCircle";
-  import { untrack } from "svelte";
   import { graphql, ParentalTagsStore } from "$houdini";
   import { date, splitList } from "$lib/format.js";
   import { fetchQuery, refetch } from "$lib/graphql.js";
@@ -25,12 +24,12 @@
   let { account } = $props();
 
   const QUALITIES = [
-    { value: "auto", label: "Automatic", hint: "Best for the connection" },
-    { value: "original", label: "Original", hint: "Never transcode" },
-    { value: "2160", label: "4K" },
-    { value: "1080", label: "1080p" },
-    { value: "720", label: "720p" },
-    { value: "480", label: "480p", hint: "Data saver" },
+    { value: "AUTO", label: "Automatic", hint: "Best for the connection" },
+    { value: "ORIGINAL", label: "Original", hint: "Full quality until you pick another" },
+    { value: "UP_TO_2160P", label: "Up to 4K" },
+    { value: "UP_TO_1080P", label: "Up to 1080p" },
+    { value: "UP_TO_720P", label: "Up to 720p" },
+    { value: "UP_TO_480P", label: "Up to 480p", hint: "Data saver" },
   ];
 
   const ratings = new ParentalTagsStore();
@@ -149,39 +148,37 @@
     pinOpen = false;
   }
 
-  // ---- Known preferences ----
-  let stored = $derived(preferences.find((item) => item.key === "playback")?.value);
-  let playback = $state({ quality: "auto", autoplayNext: true, subtitles: false, subtitleLanguages: "", audioLanguages: "" });
-  // Re-seed the form whenever the stored value changes, including via the raw editor.
-  let storedJson = $derived(JSON.stringify(stored ?? null));
-  $effect(() => {
-    storedJson;
-    untrack(() => {
-      const value = stored && typeof stored === "object" ? stored : {};
-      playback = {
-        quality: String(value.quality ?? "auto"),
-        autoplayNext: value.autoplayNext ?? true,
-        subtitles: Boolean(value.subtitles?.enabled),
-        subtitleLanguages: (value.subtitles?.languages ?? []).join(", "),
-        audioLanguages: (value.audio?.languages ?? []).join(", "),
-      };
-    });
+  // ---- Playback ----
+  const setPlaybackPreferences = graphql(`
+    mutation SetPlaybackPreferences($input: PlaybackPreferencesInput!) {
+      setPlaybackPreferences(input: $input) { ...PlaybackPreferencesFields }
+    }
+  `);
+  const formOf = (prefs) => ({
+    quality: prefs.quality,
+    autoplayNext: prefs.autoplayNext,
+    subtitles: prefs.subtitles,
+    subtitleLanguages: prefs.subtitleLanguages.join(", "),
+    audioLanguages: prefs.audioLanguages.join(", "),
   });
+  let playback = $state(formOf(app.playbackPrefs));
   let savingPlayback = $state(false);
 
   async function savePlayback(event) {
     event.preventDefault();
-    const base = stored && typeof stored === "object" && !Array.isArray(stored) ? stored : {};
-    // Merge so fields other clients wrote survive.
-    const value = {
-      ...base,
+    const input = {
       quality: playback.quality,
       autoplayNext: playback.autoplayNext,
-      subtitles: { ...(base.subtitles ?? {}), enabled: playback.subtitles, languages: splitList(playback.subtitleLanguages) },
-      audio: { ...(base.audio ?? {}), languages: splitList(playback.audioLanguages) },
+      subtitles: playback.subtitles,
+      subtitleLanguages: splitList(playback.subtitleLanguages),
+      audioLanguages: splitList(playback.audioLanguages),
     };
     savingPlayback = true;
-    if (await attempt(() => setPreference.mutate({ key: "playback", value }), "Playback preferences saved")) app.playbackPrefs = readPlaybackPrefs(value);
+    const saved = await attempt(() => setPlaybackPreferences.mutate({ input }), "Playback preferences saved");
+    if (saved?.data?.setPlaybackPreferences) {
+      app.playbackPrefs = saved.data.setPlaybackPreferences;
+      playback = formOf(app.playbackPrefs);
+    }
     savingPlayback = false;
   }
 

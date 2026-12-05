@@ -12,7 +12,7 @@
   import User from "phosphor-svelte/lib/User";
   import { app, logout } from "$lib/session.svelte.js";
   import { palette, sidebar, toggleSidebar } from "$lib/ui.svelte.js";
-  import { titleCase } from "$lib/format.js";
+  import { titleCase } from "$format";
   import BrandMark from "$components/BrandMark.svelte";
   import CastButton from "$components/CastButton.svelte";
   import ConnectPicker from "$components/ConnectPicker.svelte";

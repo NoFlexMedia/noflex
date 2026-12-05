@@ -10,7 +10,8 @@ import { deviceBrand, type DeviceBrand } from "$devices";
 import { Column, Row } from "@solidtv/solid/primitives";
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show, untrack } from "solid-js";
 import type { ElementNode, NodeProps } from "@solidtv/solid";
-import { bytes, languageName } from "$lib/format.js";
+import { languageName } from "$format";
+import { bytes } from "$lib/format.js";
 import { MY_DEVICES, MY_SMART_MARKS, PREPARED_VERSIONS, UNMARK_FOR_SMART_TRANSCODING, UPDATE_DEVICE } from "$lib/graphql/documents.js";
 import { request } from "$lib/graphql.js";
 import { host } from "$lib/host.js";
@@ -18,7 +19,9 @@ import type { IconName } from "$lib/icons.generated.js";
 import { app, changeServer, logout, savePlaybackPrefs, setShowLibraries, switchProfile, thisDeviceId } from "$lib/session.js";
 import { changeSetting, settings, type DeviceSettings } from "$lib/settings.js";
 import { serverOrigin } from "$lib/tokens.js";
-import type { Choice } from "$lib/tracks.js";
+import type { Choice } from "$tracks";
+import type { PlaybackPreferences } from "$player";
+import type { StreamingQuality } from "$quality";
 import type { Device, PreparedVersion, SmartMark, SmartMarkState } from "$lib/types.js";
 import { attempt } from "$lib/ui.js";
 import { color, motion, PAGE_WIDTH, radius, SCREEN, type, weight } from "../theme.js";
@@ -46,11 +49,12 @@ const SECTIONS: { id: Section; label: string; icon: IconName }[] = [
 ];
 
 const QUALITIES: Choice[] = [
-  { value: "auto", label: "Best this TV can play" },
-  { value: "2160", label: "Up to 4K" },
-  { value: "1080", label: "Up to 1080p" },
-  { value: "720", label: "Up to 720p" },
-  { value: "480", label: "Up to 480p", hint: "Data saver" },
+  { value: "AUTO", label: "Best this TV can play" },
+  { value: "ORIGINAL", label: "Original", hint: "Full quality until you pick another" },
+  { value: "UP_TO_2160P", label: "Up to 4K" },
+  { value: "UP_TO_1080P", label: "Up to 1080p" },
+  { value: "UP_TO_720P", label: "Up to 720p" },
+  { value: "UP_TO_480P", label: "Up to 480p", hint: "Data saver" },
 ];
 const LANGUAGES = ["en", "es", "fr", "de", "it", "pt", "nl", "sv", "pl", "ru", "ja", "ko", "zh", "hi", "ar", "tr"];
 const languageChoices = (none: string): Choice[] => [{ value: "", label: none }, ...LANGUAGES.map((code) => ({ value: code, label: languageName(code) }))];
@@ -78,7 +82,7 @@ const CAPTION_BACKS: Choice[] = [{ value: "none", label: "None" }, { value: "dim
 
 const labelOf = (choices: Choice[], value: string) => choices.find((choice) => choice.value === value)?.label ?? value;
 // A language picked here goes first; any others set from a browser stay behind it.
-const putFirst = (list: string[], first: string) => (first ? [first, ...list.filter((item) => item !== first)] : []);
+const putFirst = (list: readonly string[], first: string) => (first ? [first, ...list.filter((item) => item !== first)] : []);
 
 interface Picker { title: string; choices: Choice[]; value: string; pick: (value: string) => void }
 
@@ -161,7 +165,7 @@ export default function Account() {
   const prefs = () => app.playbackPrefs;
   const here = () => devices()?.find((device) => device.id === thisDeviceId());
 
-  const savePlayback = (change: (stored: any) => any) => attempt(() => savePlaybackPrefs(change));
+  const savePlayback = (change: Partial<PlaybackPreferences>) => attempt(() => savePlaybackPrefs(change));
   const saveDevice = (device: Device, change: Record<string, unknown>) => attempt(async () => {
     const data = await request<{ updateDevice: Device }>(UPDATE_DEVICE, { id: device.id, ...change });
     setDevices((list) => (list ?? []).map((item) => (item.id === device.id ? { ...item, ...data.updateDevice } : item)));
@@ -184,11 +188,11 @@ export default function Account() {
     playback: () => (
       <>
         <Note text="These follow you to every device you sign in on." />
-        <SettingRow width={PANEL_WIDTH} label="Streaming quality" detail="Lower this if playback stalls" value={labelOf(QUALITIES, QUALITIES.some((choice) => choice.value === prefs().quality) ? prefs().quality : "auto")} onEnter={() => choose("Streaming quality", QUALITIES, prefs().quality, (value) => void savePlayback((stored) => ({ ...stored, quality: value })))} />
-        <SettingRow width={PANEL_WIDTH} label="Play the next episode automatically" detail="When the credits start" checked={prefs().autoplayNext} onEnter={() => { void savePlayback((stored) => ({ ...stored, autoplayNext: !prefs().autoplayNext })); return true; }} />
-        <SettingRow width={PANEL_WIDTH} label="Audio language" detail="When a title has a choice" value={prefs().audioLanguages[0] ? languageName(prefs().audioLanguages[0]) : "This TV’s language"} onEnter={() => choose("Audio language", languageChoices("This TV’s language"), prefs().audioLanguages[0] ?? "", (value) => void savePlayback((stored) => ({ ...stored, audio: { ...stored.audio, languages: putFirst(prefs().audioLanguages, value) } })))} />
-        <SettingRow width={PANEL_WIDTH} label="Start with subtitles on" checked={prefs().subtitlesOn} onEnter={() => { void savePlayback((stored) => ({ ...stored, subtitles: { ...stored.subtitles, enabled: !prefs().subtitlesOn } })); return true; }} />
-        <SettingRow width={PANEL_WIDTH} label="Subtitle language" value={prefs().subtitleLanguages[0] ? languageName(prefs().subtitleLanguages[0]) : "The title’s default"} onEnter={() => choose("Subtitle language", languageChoices("The title’s default"), prefs().subtitleLanguages[0] ?? "", (value) => void savePlayback((stored) => ({ ...stored, subtitles: { ...stored.subtitles, languages: putFirst(prefs().subtitleLanguages, value) } })))} />
+        <SettingRow width={PANEL_WIDTH} label="Streaming quality" detail="Lower this if playback stalls" value={labelOf(QUALITIES, prefs().quality)} onEnter={() => choose("Streaming quality", QUALITIES, prefs().quality, (value) => void savePlayback({ quality: value as StreamingQuality }))} />
+        <SettingRow width={PANEL_WIDTH} label="Play the next episode automatically" detail="When the credits start" checked={prefs().autoplayNext} onEnter={() => { void savePlayback({ autoplayNext: !prefs().autoplayNext }); return true; }} />
+        <SettingRow width={PANEL_WIDTH} label="Audio language" detail="When a title has a choice" value={prefs().audioLanguages[0] ? languageName(prefs().audioLanguages[0]) : "This TV’s language"} onEnter={() => choose("Audio language", languageChoices("This TV’s language"), prefs().audioLanguages[0] ?? "", (value) => void savePlayback({ audioLanguages: putFirst(prefs().audioLanguages, value) }))} />
+        <SettingRow width={PANEL_WIDTH} label="Start with subtitles on" checked={prefs().subtitles} onEnter={() => { void savePlayback({ subtitles: !prefs().subtitles }); return true; }} />
+        <SettingRow width={PANEL_WIDTH} label="Subtitle language" value={prefs().subtitleLanguages[0] ? languageName(prefs().subtitleLanguages[0]) : "The title’s default"} onEnter={() => choose("Subtitle language", languageChoices("The title’s default"), prefs().subtitleLanguages[0] ?? "", (value) => void savePlayback({ subtitleLanguages: putFirst(prefs().subtitleLanguages, value) }))} />
       </>
     ),
     player: () => (

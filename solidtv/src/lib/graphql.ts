@@ -6,7 +6,8 @@
 // network so a page paints from what it last knew.
 
 import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
-import { ApiError, authHeaders, currentAccessToken, graphqlUrl, hasSession, refreshAccessToken } from "$lib/tokens.js";
+import { ApiError } from "$refresh";
+import { authHeaders, currentAccessToken, graphqlUrl, hasSession, refreshAccessToken } from "$lib/tokens.js";
 
 const AUTH_ERROR = /authentication required|invalid token|token expired|unauthenticated/i;
 const UNREACHABLE = "NoFlex could not reach the server. Check your connection and try again.";

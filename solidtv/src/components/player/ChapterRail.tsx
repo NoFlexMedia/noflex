@@ -5,9 +5,10 @@
 import { Row } from "@solidtv/solid/primitives";
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import type { ElementNode, NodeProps } from "@solidtv/solid";
-import { timecode } from "$lib/format.js";
+import { timecode } from "$format";
 import { revealInRow } from "$lib/rows.js";
-import { thumbAt, type Stop } from "$lib/player/trickplay.js";
+import type { Stop } from "$player";
+import { thumbAt } from "$lib/player/trickplay.js";
 import type { Trickplay } from "$lib/types.js";
 import { color, motion, radius, type, weight } from "../../theme.js";
 import Icon from "$components/Icon.js";

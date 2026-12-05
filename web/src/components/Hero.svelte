@@ -5,7 +5,7 @@
   import Star from "phosphor-svelte/lib/Star";
   import { onDestroy } from "svelte";
   import { ambientColor, pickImage } from "$lib/images.js";
-  import { runtime, titleCase } from "$lib/format.js";
+  import { runtime, titleCase } from "$format";
   import { player, playWork } from "$lib/playback.svelte.js";
   import { ambient } from "$lib/ui.svelte.js";
   import Artwork from "$components/Artwork.svelte";

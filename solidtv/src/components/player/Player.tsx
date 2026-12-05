@@ -7,19 +7,20 @@
 import { Row } from "@solidtv/solid/primitives";
 import { activeElement, type ElementNode } from "@solidtv/solid";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from "solid-js";
-import { timecode } from "$lib/format.js";
+import { timecode } from "$format";
 import { MARK_PLAYED, REPORT_PROGRESS } from "$lib/graphql/documents.js";
 import { request } from "$lib/graphql.js";
 import { host } from "$lib/host.js";
 import { pickImage, sized } from "$lib/images.js";
 import { closePlayer, isAudioOnly, measured, nextSibling, type Playback, playWork, rememberQuality, restartSession, type SessionChange, stopSession } from "$lib/playback.js";
 import { clearTransport, reportNow, setTransport, type Transport } from "$lib/remote.js";
-import { chapterStops, thumbAt, type Stop } from "$lib/player/trickplay.js";
+import { chapterStops, PLAN_LABELS, TRANSCODE_REACH, type Stop } from "$player";
+import { thumbAt } from "$lib/player/trickplay.js";
 import type { AudioTrack, PlayerStats, VideoPlayer } from "$lib/player/types.js";
 import { cueAt, parseVtt, type Cue } from "$lib/player/vtt.js";
 import { app } from "$lib/session.js";
 import { CAPTION_BACKGROUNDS, CAPTION_SIZES, changeSetting, settings } from "$lib/settings.js";
-import { audioChoices, type Choice, isImageSubtitle, subtitleChoices } from "$lib/tracks.js";
+import { audioChoices, type Choice, isImageSubtitle, subtitleChoices } from "$tracks";
 import type { StreamSummary, Work } from "$lib/types.js";
 import { poll, toast } from "$lib/ui.js";
 import { AutoQuality, decodeChoice, encodeChoice, frameLabel, megabits, ORIGINAL, sameChoice, type QualityChoice } from "$quality";
@@ -41,7 +42,6 @@ const HELD_STEP = 30;
 // A linear transcode (copied video) only reaches as far as it has produced: within that,
 // plus a little it will reach soon, a seek is native; further, a new session starting at
 // the target beats waiting. An encode's playlist is the whole title, so every seek on it is native.
-const TRANSCODE_REACH = 30;
 const SCRUB_COMMIT_MS = 600;
 const BAR_WIDTH = SCREEN.width - GUTTER * 2;
 const THUMB_WIDTH = 384;
@@ -131,7 +131,7 @@ export default function Player(props: { playback: Playback }) {
     if (!transcoding()) return own;
     return (edition()?.runtimeMs ?? playback().work?.runtimeMs ?? 0) / 1000 || offset() + own;
   };
-  const stops = () => chapterStops(realChapters(), edition()?.trickplay, edition()?.runtimeMs ?? playback().work?.runtimeMs);
+  const stops = () => chapterStops(realChapters(), !!edition()?.trickplay?.sheets?.length, edition()?.runtimeMs ?? playback().work?.runtimeMs);
   const realChapters = () => (edition()?.trickplay?.chapterCues?.length ? edition()!.trickplay!.chapterCues! : edition()?.chapters ?? []);
   const shown = () => scrub() ?? (focusedStop() ? focusedStop()!.positionMs / 1000 : position());
   const fraction = () => (length() > 0 ? Math.min(1, shown() / length()) : 0);

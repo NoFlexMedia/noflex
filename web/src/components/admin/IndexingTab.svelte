@@ -14,7 +14,7 @@
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
   import { AdminBackgroundTasksUpdatesStore, AdminIndexingStore, AdminScannerStatusUpdatesStore, AdminSearchIndexUpdatesStore, cache, CancelLibraryScanStore, graphql, StartScanStore } from "$houdini";
   import { STEP_LABEL, stepProgress, TASK_ABOUT, TASK_LABEL, workLabel, working } from "$lib/backgroundTasks.js";
-  import { timecode, titleCase } from "$lib/format.js";
+  import { timecode, titleCase } from "$format";
   import { refetch } from "$lib/graphql.js";
   import { LiveQuery } from "$lib/liveQuery.svelte.js";
   import { attempt } from "$lib/ui.svelte.js";

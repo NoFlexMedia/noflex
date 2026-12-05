@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
-import { noPrefs, preferredAudio, subtitleLabel } from "$lib/tracks.js";
+import { NO_TRACK_PREFERENCES as noPrefs, preferredAudio, subtitleLabel } from "$tracks";
 
 // A French release with the original English beside it: the dub is flagged default.
 const dubbed = [{ language: "fre", default: true }, { language: "eng", default: false }];

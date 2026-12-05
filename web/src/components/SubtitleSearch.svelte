@@ -5,7 +5,7 @@
   import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
   import { graphql } from "$houdini";
-  import { languageName } from "$lib/format.js";
+  import { languageName } from "$format";
   import { request } from "$lib/graphql.js";
   import { app } from "$lib/session.svelte.js";
   import { attempt } from "$lib/ui.svelte.js";

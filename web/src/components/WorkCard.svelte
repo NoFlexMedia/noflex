@@ -3,7 +3,7 @@
   import Check from "phosphor-svelte/lib/Check";
   import Play from "phosphor-svelte/lib/Play";
   import { tilt } from "$lib/actions/index.js";
-  import { titleCase } from "$lib/format.js";
+  import { titleCase } from "$format";
   import { player, playWork, subtitleFor } from "$lib/playback.svelte.js";
   import { activateServer, deactivateServer } from "$lib/servers.svelte.js";
   import { markMorph } from "$lib/transition.js";

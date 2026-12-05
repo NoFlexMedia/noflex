@@ -119,6 +119,9 @@ void main() {
         isVideo: false,
       );
       expect(dayKeyOf(late), '2026-07-05');
+      // And its time reads as that clock did, for the viewer's title.
+      final at = takenLocal(late);
+      expect((at.day, at.hour, at.minute), (5, 23, 30));
     });
 
     test('a point in the list finds the photo under it, or the nearest', () {

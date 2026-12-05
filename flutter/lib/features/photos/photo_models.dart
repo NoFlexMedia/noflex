@@ -139,13 +139,18 @@ String monthKeyOf(DateTime moment) {
       '${local.month.toString().padLeft(2, '0')}';
 }
 
-/// `YYYY-MM-DD` of the day [item] was taken: where it was taken when the
-/// camera said, else in this device's zone.
-String dayKeyOf(PhotoItem item) {
+/// When [item] was taken, on the clock where it was taken when the camera
+/// said, else in this device's zone: what its day and time read as.
+DateTime takenLocal(PhotoItem item) {
   final offset = item is RemotePhoto ? item.takenOffsetMinutes : null;
-  final at = offset == null
+  return offset == null
       ? item.takenAt.toLocal()
       : item.takenAt.toUtc().add(Duration(minutes: offset));
+}
+
+/// `YYYY-MM-DD` of the day [item] was taken, by [takenLocal].
+String dayKeyOf(PhotoItem item) {
+  final at = takenLocal(item);
   return '${at.year.toString().padLeft(4, '0')}-'
       '${at.month.toString().padLeft(2, '0')}-'
       '${at.day.toString().padLeft(2, '0')}';

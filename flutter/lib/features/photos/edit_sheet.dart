@@ -31,9 +31,7 @@ Future<List<RemotePhoto>?> openEditSheet(
 /// A photo's own wall-clock time: where it was taken when the camera said,
 /// else this device's.
 DateTime wallClockOf(RemotePhoto photo) {
-  final offset = photo.takenOffsetMinutes;
-  if (offset == null) return photo.takenAt.toLocal();
-  final at = photo.takenAt.toUtc().add(Duration(minutes: offset));
+  final at = takenLocal(photo);
   // Read as a plain clock reading, not a moment.
   return DateTime(at.year, at.month, at.day, at.hour, at.minute, at.second);
 }

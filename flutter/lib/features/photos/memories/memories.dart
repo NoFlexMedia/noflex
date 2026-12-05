@@ -29,6 +29,7 @@ import '../../../theme.dart';
 import '../../../widgets/nf_button.dart';
 import '../../../widgets/nf_overlays.dart';
 import '../../../widgets/nf_press.dart';
+import '../photo_models.dart';
 import '../photo_tile.dart';
 import '../thumbhash.dart';
 import 'story_clock.dart';
@@ -558,7 +559,7 @@ class _MemoryStoryState extends State<MemoryStory>
                                   ),
                                   child: Text(
                                     DateFormat.yMMMMd().format(
-                                      photo.takenAt.toLocal(),
+                                      takenLocal(RemotePhoto.fromTile(photo)),
                                     ),
                                     style: nfText(13, color: Colors.white),
                                   ),

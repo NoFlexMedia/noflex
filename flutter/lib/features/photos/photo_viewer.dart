@@ -552,10 +552,8 @@ class _Bar extends StatelessWidget {
                 Expanded(
                   child: Text(
                     compact
-                        ? DateFormat.yMMMd().format(item.takenAt.toLocal())
-                        : DateFormat.yMMMd().add_jm().format(
-                            item.takenAt.toLocal(),
-                          ),
+                        ? DateFormat.yMMMd().format(takenLocal(item))
+                        : DateFormat.yMMMd().add_jm().format(takenLocal(item)),
                     style: nfText(14, weight: 600, color: Colors.white),
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -986,7 +984,7 @@ class _PageState extends State<_Page> with SingleTickerProviderStateMixin {
     if (url == null) return;
     await getIt<PlaybackService>().playFile(
       url: url,
-      title: DateFormat.yMMMd().format(item.takenAt.toLocal()),
+      title: DateFormat.yMMMd().format(takenLocal(item)),
     );
   }
 

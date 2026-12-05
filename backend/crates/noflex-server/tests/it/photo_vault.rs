@@ -529,6 +529,51 @@ async fn a_folder_upload_moves_its_photo_in_and_others_cant_tell() {
     );
 }
 
+/// A zip of many photos opens each as its entry is written, not all of
+/// them before the first byte goes.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_zip_opens_its_photos_one_at_a_time() {
+    let f = fixture().await;
+    let mut works = Vec::new();
+    for seed in 0..40 {
+        works.push(
+            f.upload(&format!("{seed}.jpg"), &jpeg(100 + seed), false)
+                .await,
+        );
+    }
+    let ids = works
+        .iter()
+        .map(|w| format!(r#""{w}""#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let prepared = f
+        .data(
+            f.owner,
+            &format!(r#"mutation {{ preparePhotoDownload(workIds: [{ids}]) {{ url count }} }}"#),
+        )
+        .await;
+    assert_eq!(prepared["preparePhotoDownload"]["count"], 40);
+    let url = prepared["preparePhotoDownload"]["url"]
+        .as_str()
+        .expect("url");
+    let open = || std::fs::read_dir("/proc/self/fd").expect("fds").count();
+    let before = open();
+    let response = f.send(f.owner, "GET", url, Vec::new()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let during = open();
+    assert!(
+        during < before + 10,
+        "{} files open before the body's read",
+        during.saturating_sub(before)
+    );
+    let bytes = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("zip");
+    let zip = zip::ZipArchive::new(std::io::Cursor::new(bytes.to_vec())).expect("a zip");
+    assert_eq!(zip.len(), 40);
+}
+
 #[tokio::test]
 async fn passphrase_guesses_at_once_run_into_the_limit() {
     let f = fixture().await;

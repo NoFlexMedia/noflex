@@ -14,6 +14,7 @@
 use std::{
     collections::{HashMap, HashSet},
     io::{self, Read, Write},
+    path::PathBuf,
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -26,10 +27,14 @@ use axum::{
 };
 use noflex_auth::Principal;
 use noflex_core::{SessionId, UserId, WorkId};
-use noflex_crypto::DecryptingReader;
+use noflex_crypto::{DecryptingReader, SecretKey};
+use noflex_storage::MediaFile;
 use time::{OffsetDateTime, UtcOffset};
 
-use super::{ingest::IngestError, vault::PhotoVault};
+use super::{
+    ingest::{IngestError, media_file_id},
+    vault::PhotoVault,
+};
 use crate::stream::{TokenQuery, byte_route_principal};
 
 /// How long a download's URL works.
@@ -386,15 +391,43 @@ pub fn download_token_target(ticket: &str) -> String {
 }
 
 /// One photo, opened and named for the zip.
+/// A file to put in a zip, opened only as its entry is written, so a zip
+/// of thousands holds one file open at a time.
 struct Item {
     name: String,
     modified: OffsetDateTime,
-    reader: DecryptingReader<std::fs::File>,
+    /// Its plaintext length, as recorded.
+    size: u64,
+    key: SecretKey,
+    path: PathBuf,
+    file_id: Vec<u8>,
 }
 
 impl Item {
-    fn size(&self) -> u64 {
-        self.reader.len()
+    /// `media`, sealed under `key`, which must be under the photos folder.
+    fn sealed(
+        vault: &PhotoVault,
+        name: String,
+        modified: OffsetDateTime,
+        key: &SecretKey,
+        media: &MediaFile,
+    ) -> Result<Self, IngestError> {
+        let path = PathBuf::from(&media.path);
+        if !path.starts_with(vault.ingest.root()) {
+            return Err(IngestError::NotFound);
+        }
+        Ok(Self {
+            name,
+            modified,
+            size: media.size_bytes,
+            key: key.clone(),
+            path,
+            file_id: media_file_id(media.id),
+        })
+    }
+
+    fn open(&self) -> io::Result<DecryptingReader<std::fs::File>> {
+        DecryptingReader::new(&self.key, &self.file_id, std::fs::File::open(&self.path)?)
     }
 }
 
@@ -442,7 +475,7 @@ pub(super) async fn download(
     headers.insert(
         header::CONTENT_LENGTH,
         HeaderValue::from(zip_len(
-            items.iter().map(|item| (item.name.len(), item.size())),
+            items.iter().map(|item| (item.name.len(), item.size)),
         )),
     );
     let ascii: String = name
@@ -465,11 +498,12 @@ pub(super) async fn download(
     let (tx, rx) = tokio::sync::mpsc::channel::<io::Result<Bytes>>(4);
     tokio::task::spawn_blocking(move || {
         let mut zip = ZipWriter::new(ChannelWriter::new(tx.clone()));
-        for mut item in items {
-            let size = item.size();
+        for item in items {
+            let size = item.size;
             // The length sent counts on each file being the size it said.
-            let added = zip
-                .add(&item.name, item.modified, &mut item.reader)
+            let added = item
+                .open()
+                .and_then(|mut reader| zip.add(&item.name, item.modified, &mut reader))
                 .and_then(|stored| match stored == size {
                     true => Ok(()),
                     false => Err(io::Error::new(
@@ -567,17 +601,21 @@ async fn open_items(
             .rsplit_once('.')
             .map_or(name.as_str(), |(stem, _)| stem)
             .to_string();
-        items.push(Item {
-            name: unique_name(&mut taken, &name),
+        items.push(Item::sealed(
+            vault,
+            unique_name(&mut taken, &name),
             modified,
-            reader: vault.ingest.open(&key, &media).await?,
-        });
+            &key,
+            &media,
+        )?);
         if let Some(edited) = edited {
-            items.push(Item {
-                name: unique_name(&mut taken, &format!("{stem} (edited).jpg")),
+            items.push(Item::sealed(
+                vault,
+                unique_name(&mut taken, &format!("{stem} (edited).jpg")),
                 modified,
-                reader: vault.ingest.open(&key, &edited).await?,
-            });
+                &key,
+                &edited,
+            )?);
         }
     }
     Ok(items)

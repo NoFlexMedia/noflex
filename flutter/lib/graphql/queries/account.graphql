@@ -2,10 +2,12 @@
 #import 'fragments/device_fields.graphql'
 #import 'fragments/export_job_fields.graphql'
 #import 'fragments/linked_server_fields.graphql'
+#import 'fragments/playback_preferences_fields.graphql'
 #import 'fragments/work_card.graphql'
 
 query Account {
   preferences { key value updatedAt }
+  playbackPreferences { ...PlaybackPreferencesFields }
   myDevices { ...DeviceFields }
   apiKeys { id name createdAt revokedAt }
   mySessions { id client device deviceId appVersion remoteAddr createdAt lastSeenAt expiresAt }

@@ -621,6 +621,8 @@ class _PlaybackPanel extends StatefulWidget {
 class _PlaybackPanelState extends State<_PlaybackPanel> {
   final _audio = TextEditingController();
   final _subtitleLanguages = TextEditingController();
+  final _quality = signal(StreamingQuality.auto);
+  final _autoplayNext = signal(true);
   final _subtitlesOn = signal(false);
   final _busy = signal(false);
   late final void Function() _stopSeeding;
@@ -629,17 +631,17 @@ class _PlaybackPanelState extends State<_PlaybackPanel> {
   void initState() {
     super.initState();
     _stopSeeding = effect(() {
-      widget.controller.storedPlaybackJson.value;
-      untracked(_seed);
+      final stored = widget.controller.storedPlayback.value;
+      untracked(() => _seed(stored));
     });
   }
 
   /// What's stored, unless it isn't known yet, when the session's copy from
   /// signing in is as good as it gets.
-  void _seed() {
-    final prefs = widget.controller.storedPlaybackJson.value == null
-        ? getIt<SessionService>().playbackPrefs.value
-        : PlaybackPrefs.fromJson(widget.controller.storedPlayback.value);
+  void _seed(PlaybackPrefs? stored) {
+    final prefs = stored ?? getIt<SessionService>().playbackPrefs.value;
+    _quality.value = prefs.quality;
+    _autoplayNext.value = prefs.autoplayNext;
     _audio.text = prefs.audioLanguages.join(', ');
     _subtitleLanguages.text = prefs.subtitleLanguages.join(', ');
     _subtitlesOn.value = prefs.subtitlesOn;
@@ -657,12 +659,26 @@ class _PlaybackPanelState extends State<_PlaybackPanel> {
     _busy.value = true;
     await widget.controller.savePlayback(
       PlaybackPrefs(
+        quality: _quality.value,
+        autoplayNext: _autoplayNext.value,
         audioLanguages: splitLanguages(_audio.text),
         subtitlesOn: _subtitlesOn.value,
         subtitleLanguages: splitLanguages(_subtitleLanguages.text),
       ),
     );
     if (mounted) _busy.value = false;
+  }
+
+  Future<void> _chooseQuality() async {
+    final choice = await pickOption<StreamingQuality>(
+      title: 'Streaming quality',
+      selected: _quality.value,
+      options: [
+        for (final quality in StreamingQuality.values)
+          NfOption(quality, quality.label, detail: quality.detail),
+      ],
+    );
+    if (choice != null) _quality.value = choice;
   }
 
   @override
@@ -673,6 +689,22 @@ class _PlaybackPanelState extends State<_PlaybackPanel> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        SignalBuilder(
+          builder: (context) => _SettingRow(
+            title: 'Streaming quality',
+            value: _quality.value.label,
+            onTap: () => unawaited(_chooseQuality()),
+          ),
+        ),
+        SignalBuilder(
+          builder: (context) => AccountToggle(
+            title: 'Autoplay next episode',
+            detail: 'Roll straight into the next episode or track.',
+            value: _autoplayNext.value,
+            onChanged: (value) => _autoplayNext.value = value,
+          ),
+        ),
+        const SizedBox(height: 8),
         NfField(
           controller: _audio,
           label: 'Preferred audio languages',
@@ -787,40 +819,13 @@ class _ThisDevicePanel extends SignalWidget {
             onChanged: (value) => unawaited(playback.rememberBackdrop(value)),
           ),
           const SizedBox(height: 4),
-          InkWell(
+          _SettingRow(
+            title: 'Streaming quality',
+            value: cap == null
+                ? label
+                : '$label · your server caps streams at '
+                      '${(cap / 1000000).toStringAsFixed(cap % 1000000 == 0 ? 0 : 1)} Mbps',
             onTap: () => unawaited(_chooseQuality(playback)),
-            borderRadius: BorderRadius.circular(NfRadii.s),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Streaming quality',
-                          style: nfText(14.5, weight: 550),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          cap == null
-                              ? label
-                              : '$label · your server caps streams at '
-                                    '${(cap / 1000000).toStringAsFixed(cap % 1000000 == 0 ? 0 : 1)} Mbps',
-                          style: NfType.caption,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const Icon(
-                    PhosphorIconsRegular.caretRight,
-                    size: 16,
-                    color: NfColors.text3,
-                  ),
-                ],
-              ),
-            ),
           ),
           const Divider(height: 20),
           Row(
@@ -889,4 +894,45 @@ class _CodecRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A setting that opens a picker: its name, what it's set to, and a caret.
+class _SettingRow extends StatelessWidget {
+  const _SettingRow({
+    required this.title,
+    required this.value,
+    required this.onTap,
+  });
+
+  final String title;
+  final String value;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+    onTap: onTap,
+    borderRadius: BorderRadius.circular(NfRadii.s),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: nfText(14.5, weight: 550)),
+                const SizedBox(height: 2),
+                Text(value, style: NfType.caption),
+              ],
+            ),
+          ),
+          const Icon(
+            PhosphorIconsRegular.caretRight,
+            size: 16,
+            color: NfColors.text3,
+          ),
+        ],
+      ),
+    ),
+  );
 }

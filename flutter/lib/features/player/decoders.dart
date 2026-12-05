@@ -169,39 +169,33 @@ List<MediaVersion> rankVersions(
   return ranked;
 }
 
-/// The first part's best version for each edition.
+/// The edition to open and its first part's best version.
 class EditionChoice {
-  const EditionChoice(this.editionId, this.best, this.tier);
+  const EditionChoice(this.editionId, this.best);
   final String editionId;
   final MediaVersion? best;
-  final DecodeTier tier;
 }
 
 /// Which edition to open when the viewer hasn't said: the first in the server's
-/// order that can play in hardware, else the first that can play at all. An
-/// edition is a different cut, so order breaks ties rather than picture size.
+/// order with anything on disk, at its first part's best version. An edition is
+/// a different cut, often of a different length, so how well its versions play
+/// never moves the viewer to another one; only versions of one cut are ranked.
 EditionChoice? pickEdition(
   List<(String editionId, List<MediaVersion> versions)> editions,
   DecoderProfile profile, {
   required int displayPixels,
 }) {
-  EditionChoice? best;
   for (final (editionId, versions) in editions) {
     final firstPart = firstPartOf(versions);
     if (firstPart.isEmpty) continue;
-    final top = rankVersions(
+    final ranked = rankVersions(
       firstPart,
       profile,
       displayPixels: displayPixels,
-    ).first;
-    final tier = top.probe.video == null
-        ? DecodeTier.hardware
-        : profile.tierOf(top.probe.video!);
-    if (best == null || tier.index > best.tier.index) {
-      best = EditionChoice(editionId, top, tier);
-    }
+    );
+    return EditionChoice(editionId, ranked.first);
   }
-  return best;
+  return null;
 }
 
 List<MediaVersion> firstPartOf(List<MediaVersion> versions) {

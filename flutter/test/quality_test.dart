@@ -4,6 +4,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noflex/features/player/quality.dart';
+import 'package:noflex/utils/tracks.dart' show StreamingQuality;
 
 void main() {
   late int now;
@@ -100,6 +101,34 @@ void main() {
       }
       expect(decodeChoice('nonsense'), QualityChoice.original);
     });
+
+    test(
+      'starts where the viewer’s preferences say until this device picks',
+      () {
+        expect(
+          decodeChoice(null, unpicked: startingChoice(StreamingQuality.auto)),
+          QualityChoice.auto,
+        );
+        expect(
+          decodeChoice(
+            null,
+            unpicked: startingChoice(StreamingQuality.original),
+          ),
+          QualityChoice.original,
+        );
+        expect(
+          decodeChoice(
+            null,
+            unpicked: startingChoice(StreamingQuality.upTo720p),
+          ),
+          QualityChoice.auto,
+        );
+        expect(
+          decodeChoice('original', unpicked: QualityChoice.auto),
+          QualityChoice.original,
+        );
+      },
+    );
   });
 
   group('frameLabel', () {

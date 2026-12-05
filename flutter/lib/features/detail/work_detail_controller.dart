@@ -438,9 +438,9 @@ class WorkDetailController {
       getIt<PlaybackService>().playWork(
         current,
         editionId: _editionPicked ? edition.value?.id : null,
-        mediaFileId: _versionPicked || _editionPicked
-            ? version.value?.id
-            : null,
+        // A version this screen chose suits this device; a Cast device gets
+        // the one that suits it unless the viewer picked.
+        mediaFileId: _versionPicked ? version.value?.id : null,
         audioStream: audioChoice.value,
         subtitleIndex: subtitleChoice.value,
         subtitleChosen: true,

@@ -103,7 +103,7 @@ void main() {
   });
 
   group('pickEdition', () {
-    test('prefers the first edition with a hardware version, over order', () {
+    test('never leaves the first cut for one that plays better', () {
       final choice = pickEdition(
         [
           ('theatrical', [version('a', codec: 'av1', height: 1080)]),
@@ -112,8 +112,38 @@ void main() {
         phone,
         displayPixels: pixels1080p,
       );
+      expect(choice!.editionId, 'theatrical');
+    });
+
+    test('passes over an edition with nothing on disk', () {
+      final choice = pickEdition(
+        [
+          ('theatrical', const []),
+          ('directors', [version('b', codec: 'h264', height: 1080)]),
+        ],
+        phone,
+        displayPixels: pixels1080p,
+      );
       expect(choice!.editionId, 'directors');
-      expect(choice.tier, DecodeTier.hardware);
+    });
+
+    test('opens the first cut at the version this device plays best', () {
+      final choice = pickEdition(
+        [
+          (
+            'theatrical',
+            [
+              version('av1', codec: 'av1', height: 1080),
+              version('h264', codec: 'h264', height: 1080),
+            ],
+          ),
+          ('directors', [version('b', codec: 'h264', height: 2160)]),
+        ],
+        phone,
+        displayPixels: pixels1080p,
+      );
+      expect(choice!.editionId, 'theatrical');
+      expect(choice.best!.id, 'h264');
     });
 
     test(

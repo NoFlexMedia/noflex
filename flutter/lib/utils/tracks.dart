@@ -6,40 +6,82 @@
 
 import 'dart:ui' show PlatformDispatcher;
 
+import 'package:flutter/foundation.dart' show listEquals;
+
+import '../graphql/queries/fragments/__generated__/playback_preferences_fields.data.gql.dart';
 import '../models/media_probe.dart';
 import 'format.dart';
 
-/// The `playback` preference, as Account → Profile writes it.
+/// The viewer's `playbackPreferences`, which follow them to every client.
 class PlaybackPrefs {
   const PlaybackPrefs({
+    this.quality = StreamingQuality.auto,
+    this.autoplayNext = true,
     this.audioLanguages = const [],
     this.subtitlesOn = false,
     this.subtitleLanguages = const [],
   });
 
-  factory PlaybackPrefs.fromJson(Object? value) {
-    if (value is! Map) return const PlaybackPrefs();
-    final audio = value['audio'];
-    final subtitles = value['subtitles'];
-    return PlaybackPrefs(
-      audioLanguages: audio is Map
-          ? List<String>.from(audio['languages'] as List? ?? const [])
-          : const [],
-      subtitlesOn: subtitles is Map && subtitles['enabled'] == true,
-      subtitleLanguages: subtitles is Map
-          ? List<String>.from(subtitles['languages'] as List? ?? const [])
-          : const [],
-    );
-  }
+  factory PlaybackPrefs.fromFields(GPlaybackPreferencesFields fields) =>
+      PlaybackPrefs(
+        quality: StreamingQuality.of(fields.quality.name),
+        autoplayNext: fields.autoplayNext,
+        audioLanguages: fields.audioLanguages.toList(),
+        subtitlesOn: fields.subtitles,
+        subtitleLanguages: fields.subtitleLanguages.toList(),
+      );
 
+  /// Where a device that hasn't picked a quality starts, or the ceiling the
+  /// server holds.
+  final StreamingQuality quality;
+
+  /// Count down into the next episode or track when one ends.
+  final bool autoplayNext;
   final List<String> audioLanguages;
   final bool subtitlesOn;
   final List<String> subtitleLanguages;
 
-  Map<String, dynamic> toJson() => {
-    'audio': {'languages': audioLanguages},
-    'subtitles': {'enabled': subtitlesOn, 'languages': subtitleLanguages},
-  };
+  // By value, so a refetch that changed nothing doesn't reseed a form.
+  @override
+  bool operator ==(Object other) =>
+      other is PlaybackPrefs &&
+      other.quality == quality &&
+      other.autoplayNext == autoplayNext &&
+      other.subtitlesOn == subtitlesOn &&
+      listEquals(other.audioLanguages, audioLanguages) &&
+      listEquals(other.subtitleLanguages, subtitleLanguages);
+
+  @override
+  int get hashCode => Object.hash(
+    quality,
+    autoplayNext,
+    subtitlesOn,
+    Object.hashAll(audioLanguages),
+    Object.hashAll(subtitleLanguages),
+  );
+}
+
+/// `playbackPreferences.quality`: how streams start, or the tallest picture
+/// the server sends. `startingChoice` reads it.
+enum StreamingQuality {
+  auto('AUTO', 'Automatic', 'Best for the connection'),
+  original('ORIGINAL', 'Original', 'Full quality until you pick another'),
+  upTo2160p('UP_TO_2160P', 'Up to 4K', null),
+  upTo1080p('UP_TO_1080P', 'Up to 1080p', null),
+  upTo720p('UP_TO_720P', 'Up to 720p', null),
+  upTo480p('UP_TO_480P', 'Up to 480p', 'Data saver');
+
+  const StreamingQuality(this.wire, this.label, this.detail);
+
+  /// The schema's name for it.
+  final String wire;
+  final String label;
+  final String? detail;
+
+  static StreamingQuality of(String wire) => values.firstWhere(
+    (quality) => quality.wire == wire,
+    orElse: () => StreamingQuality.auto,
+  );
 }
 
 /// A subtitle track, reduced to what choosing one needs.

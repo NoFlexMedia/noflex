@@ -7,6 +7,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:built_collection/built_collection.dart';
 import 'package:built_value/json_object.dart';
 import 'package:ferry/ferry.dart';
 import 'package:file_picker/file_picker.dart';
@@ -48,6 +49,7 @@ import '../../graphql/queries/__generated__/revoke_session.req.gql.dart';
 import '../../graphql/queries/__generated__/my_smart_marks.req.gql.dart';
 import '../../graphql/queries/__generated__/prepared_versions.data.gql.dart';
 import '../../graphql/queries/__generated__/prepared_versions.req.gql.dart';
+import '../../graphql/queries/__generated__/set_playback_preferences.req.gql.dart';
 import '../../graphql/queries/__generated__/set_preference.req.gql.dart';
 import '../../graphql/queries/__generated__/unmark_for_smart_transcoding.req.gql.dart';
 import '../../graphql/queries/fragments/__generated__/smart_mark_fields.data.gql.dart';
@@ -118,24 +120,6 @@ class ExportEntry {
 
 bool isActiveExport(ExportJob job) => _activeExports.contains(job.status);
 
-/// The `playback` preference with these choices written in. Other clients keep
-/// their own fields in it, the web's `quality` and `autoplayNext` for two, so
-/// it's merged rather than replaced.
-Map<String, dynamic> mergePlaybackPreference(
-  Object? stored,
-  PlaybackPrefs prefs,
-) {
-  Map<String, dynamic> mapOf(Object? value) =>
-      value is Map ? value.cast<String, dynamic>() : const {};
-  final base = mapOf(stored);
-  final chosen = prefs.toJson();
-  return {
-    ...base,
-    'audio': {...mapOf(base['audio']), ...mapOf(chosen['audio'])},
-    'subtitles': {...mapOf(base['subtitles']), ...mapOf(chosen['subtitles'])},
-  };
-}
-
 /// A language field's value: comma or newline separated, in preference order.
 List<String> splitLanguages(String value) => value
     .split(RegExp(r'[\n,]'))
@@ -200,12 +184,9 @@ class AccountController {
   AccountController() {
     _stopFollowingPrefs = effect(() {
       // Another client may have changed these since this app started.
-      if (storedPlaybackJson.value == null) return;
-      untracked(
-        () => _session.playbackPrefs.value = PlaybackPrefs.fromJson(
-          storedPlayback.value,
-        ),
-      );
+      final stored = storedPlayback.value;
+      if (stored == null) return;
+      untracked(() => _session.playbackPrefs.value = stored);
     });
     _stopFollowingMarks = effect(() {
       final polling =
@@ -370,20 +351,14 @@ class AccountController {
     () => _data.value?.myRestrictions.maxStreamBitrateBps,
   );
 
-  /// The stored `playback` preference, whatever shape another client left it in.
-  late final storedPlayback = computed<Object?>(() {
-    for (final preference
-        in _data.value?.preferences ?? const <GAccountData_preferences>[]) {
-      if (preference.key == 'playback') return preference.value.value;
-    }
-    return null;
+  /// The viewer's playback preferences as the server has them; null before
+  /// they're known.
+  late final storedPlayback = computed<PlaybackPrefs?>(() {
+    final data = _data.value;
+    return data == null
+        ? null
+        : PlaybackPrefs.fromFields(data.playbackPreferences);
   });
-
-  /// Changes only when the stored value does, unlike a freshly decoded map, so
-  /// a form seeded from it isn't reset by every refetch. Null before it's known.
-  late final storedPlaybackJson = computed<String?>(
-    () => _data.value == null ? null : jsonEncode(storedPlayback.value),
-  );
 
   void visit() {
     final existing = _query.value;
@@ -583,19 +558,23 @@ class AccountController {
   }
 
   Future<bool> savePlayback(PlaybackPrefs prefs) async {
-    final value = mergePlaybackPreference(storedPlayback.value, prefs);
     final data = await _toasts.attempt(
       () => _graphql.run(
-        GSetPreferenceReq(
-          (b) => b.vars
-            ..key = 'playback'
-            ..value = JsonObject(value),
+        GSetPlaybackPreferencesReq(
+          (b) => b.vars.input
+            ..quality = GStreamingQuality.valueOf(prefs.quality.wire)
+            ..autoplayNext = prefs.autoplayNext
+            ..audioLanguages = ListBuilder(prefs.audioLanguages)
+            ..subtitles = prefs.subtitlesOn
+            ..subtitleLanguages = ListBuilder(prefs.subtitleLanguages),
         ),
       ),
       success: 'Playback preferences saved',
     );
     if (data == null) return false;
-    _session.playbackPrefs.value = prefs;
+    _session.playbackPrefs.value = PlaybackPrefs.fromFields(
+      data.setPlaybackPreferences,
+    );
     query.refetch();
     return true;
   }

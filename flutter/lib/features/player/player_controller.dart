@@ -33,6 +33,7 @@ import '../../graphql/queries/__generated__/watch_room.req.gql.dart';
 import '../../graphql/queries/__generated__/watch_room_events.req.gql.dart';
 import '../../models/work.dart';
 import '../../services/graphql.dart';
+import '../../services/session.dart';
 import '../../services/toast_service.dart';
 import '../../services/watch_state.dart';
 import '../downloads/downloads_service.dart';
@@ -557,6 +558,7 @@ class PlayerController {
     // follows once this one ends.
     if (offered != null &&
         offered.next &&
+        _autoplayNext &&
         !_service.minimized.value &&
         countdown.value == null &&
         _countdownTimer == null &&
@@ -752,12 +754,16 @@ class PlayerController {
         );
       }
     }
-    if (nextUp.value != null) {
+    if (nextUp.value != null && _autoplayNext) {
       await playNext();
     } else {
       await close();
     }
   }
+
+  /// Whether the viewer wants the next episode or track to follow on its own.
+  bool get _autoplayNext =>
+      getIt<SessionService>().playbackPrefs.peek().autoplayNext;
 
   Future<void> playNext() async {
     final target = nextUp.value;

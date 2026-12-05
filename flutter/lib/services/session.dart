@@ -228,8 +228,8 @@ class SessionService {
         };
         linkedServers.value = data.linkedServers.toList();
         showLibraries.value = _preference(data, showLibrariesKey) == true;
-        playbackPrefs.value = PlaybackPrefs.fromJson(
-          _preference(data, 'playback'),
+        playbackPrefs.value = PlaybackPrefs.fromFields(
+          data.playbackPreferences,
         );
         authError.value = '';
         phase.value = AppPhase.app;

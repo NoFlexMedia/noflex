@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #import 'fragments/media_file_full.graphql'
 
-query MediaFiles($edition: ID!) {
-  mediaFiles(editionId: $edition) { ...MediaFileFull }
+# With bestFor, each part's versions come best for that device first.
+query MediaFiles($edition: ID!, $bestFor: ClientCapabilities) {
+  mediaFiles(editionId: $edition, bestFor: $bestFor) { ...MediaFileFull }
 }

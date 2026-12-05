@@ -990,8 +990,12 @@ class CastService implements RemoteRoute {
     _publish();
   }
 
+  /// The work down to the file to cast: the first edition unless one was
+  /// chosen, since a cut is the viewer's to pick, and its first part's version
+  /// that best suits the Cast device (`device`), which the server ranks.
   Future<_Playable> _resolve(
     WorkSummary work, {
+    required GClientCapabilities device,
     String? editionId,
     String? mediaFileId,
     int? positionMs,
@@ -1017,7 +1021,8 @@ class CastService implements RemoteRoute {
       GMediaFilesReq(
         (b) => b
           ..fetchPolicy = FetchPolicy.CacheFirst
-          ..vars.edition = edition.id,
+          ..vars.edition = edition.id
+          ..vars.bestFor = mediaFileId == null ? device.toBuilder() : null,
       ),
       server: server,
     )).mediaFiles.toList();
@@ -1131,8 +1136,10 @@ class CastService implements RemoteRoute {
     SessionInfo? opened;
     try {
       final session = await _connectTo(info);
+      final device = await _profile(session);
       final playable = await _resolve(
         work,
+        device: device,
         editionId: editionId,
         mediaFileId: mediaFileId,
         positionMs: positionMs,
@@ -1156,7 +1163,7 @@ class CastService implements RemoteRoute {
         startMs: playable.resume,
         audio: playable.audio,
         quality: sessionQuality(chosen, original, leftOriginal: leftOriginal),
-        device: await _profile(session),
+        device: device,
       );
       opened = stream;
       if (stream.route != GPlaybackRouteKind.DIRECT) {

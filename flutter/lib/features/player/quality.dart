@@ -4,6 +4,8 @@
 // Auto leaves the original for the transcode ladder and comes back. A port of
 // lib/ts/quality.ts, which is canonical: a threshold changes in both.
 
+import '../../utils/tracks.dart' show StreamingQuality;
+
 export '../../utils/format.dart' show frameLabel;
 
 /// One step of a session's `qualities`.
@@ -86,13 +88,25 @@ String encodeChoice(QualityChoice choice) => choice.kind == QualityKind.pinned
     ? '${choice.bitrateBps}'
     : choice.kind.name;
 
-QualityChoice decodeChoice(String? text) {
+QualityChoice decodeChoice(
+  String? text, {
+  QualityChoice unpicked = QualityChoice.original,
+}) {
   if (text == 'auto') return QualityChoice.auto;
+  if (text == 'original') return QualityChoice.original;
   final bitrateBps = int.tryParse(text ?? '');
   return bitrateBps != null && bitrateBps > 0
       ? QualityChoice.pinned(bitrateBps)
-      : QualityChoice.original;
+      : unpicked;
 }
+
+/// Where a device that hasn't picked a quality starts: Original only when the
+/// viewer asked for it. A ceiling is the server's to hold, and Auto adapts
+/// under it.
+QualityChoice startingChoice(StreamingQuality quality) =>
+    quality == StreamingQuality.original
+    ? QualityChoice.original
+    : QualityChoice.auto;
 
 /// Thresholds for [AutoQuality], in milliseconds.
 abstract final class Auto {

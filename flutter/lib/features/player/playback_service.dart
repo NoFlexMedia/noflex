@@ -360,8 +360,20 @@ class PlaybackService {
   /// The id of the work a session is being opened for.
   final preparing = signal<String?>(null);
 
-  /// The quality this device streams at, Original until the viewer picks.
-  final quality = signal(QualityChoice.original);
+  /// What the viewer picked on this device, as `encodeChoice` keeps it; null
+  /// until they pick.
+  final _pickedQuality = signal<String?>(null);
+
+  /// The quality this device streams at: the viewer's pick here, else where
+  /// their preferences start.
+  late final quality = computed(
+    () => decodeChoice(
+      _pickedQuality.value,
+      unpicked: startingChoice(
+        getIt<SessionService>().playbackPrefs.value.quality,
+      ),
+    ),
+  );
 
   /// Whether recaps and intros skip themselves on this device.
   final autoSkip = signal(false);
@@ -376,7 +388,7 @@ class PlaybackService {
 
   Future<void> _loadPrefs() async {
     final prefs = await SharedPreferences.getInstance();
-    quality.value = decodeChoice(prefs.getString(_qualityKey));
+    _pickedQuality.value = prefs.getString(_qualityKey);
     autoSkip.value = prefs.getBool(_autoSkipKey) ?? false;
     backdrop.value = prefs.getBool(_backdropKey) ?? true;
     keepMini.value = prefs.getBool(_keepMiniKey) ?? true;
@@ -424,7 +436,7 @@ class PlaybackService {
   }
 
   Future<void> rememberQuality(QualityChoice value) async {
-    quality.value = value;
+    _pickedQuality.value = encodeChoice(value);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_qualityKey, encodeChoice(value));
   }

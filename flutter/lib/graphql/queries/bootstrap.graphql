@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #import 'fragments/library_fields.graphql'
 #import 'fragments/linked_server_fields.graphql'
+#import 'fragments/playback_preferences_fields.graphql'
 #import 'fragments/user_fields.graphql'
 
 query Bootstrap {
@@ -8,6 +9,7 @@ query Bootstrap {
   libraries { ...LibraryFields }
   contentCategories { category workCount }
   preferences { key value }
+  playbackPreferences { ...PlaybackPreferencesFields }
   linkedServers { ...LinkedServerFields }
   serverInfo { id localUrls name version backend isConfigured }
 }

@@ -22,7 +22,8 @@
 - libmpv tries the platform's hardware decoder first and falls back to software by itself.
 - **Measure, don't assume.** `DecoderProbeService` plays black-frame clips (`assets/decoder-probes/`, from `tool/make_decoder_probes.sh`) through a hidden libmpv with `vo=null` and `hwdec=auto-copy`, and reads `hwdec-current`: one code path on every platform, no native code. Results are cached per app version and OS version.
 - If real playback lands in software where the probe said hardware, `PlayerController` corrects the profile.
-- `rankVersions` and `pickEdition` (`decoders.dart`) prefer hardware, then the most picture the display can show, then SDR over HDR that must be tone-mapped, then the cheaper file.
+- `rankVersions` (`decoders.dart`) orders one part's versions: hardware, then the most picture the display can show, then SDR over HDR that must be tone-mapped, then the cheaper file.
+- **`pickEdition` never chooses a cut for the viewer.** It opens the first edition in the server's order with anything on disk, at its best version: a Director's Cut can run far longer than the theatrical, so how well it decodes never decides. A Cast device's version is ranked by the server for the receiver's capabilities (`mediaFiles(bestFor:)`).
 - Editions are different cuts, so ties between them keep the server's order. Once the viewer picks an edition or version, the pick stands.
 - `buildCapabilities` (`capabilities.dart`) reports the better of hardware and the software ceiling for each codec, and only audio this libmpv build decodes (`decoder-list`; Windows has no TrueHD). Dolby Vision without a compatible base layer is left out.
 

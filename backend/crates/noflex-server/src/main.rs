@@ -643,6 +643,18 @@ async fn run(
         erasure: erasure.clone(),
     })
     .spawn();
+    let photo_ingest = Arc::new(noflex_server::photos::Ingest::new(
+        storage.clone(),
+        photo_keys,
+        cfg.photos_dir(),
+    ));
+    let photo_vault = noflex_server::photos::PhotoVault::new(
+        storage.clone(),
+        jwt.clone(),
+        photo_ingest.clone(),
+        task(noflex_plugin_host::BackgroundTaskKind::PhotoImports),
+    );
+    photo_vault.spawn();
     let schema = build_schema(SchemaContext {
         storage: Some(storage.clone()),
         scanner: Some(scan_registry.clone()),
@@ -693,6 +705,7 @@ async fn run(
             reload.clone(),
             relocation_error,
         ))),
+        photo_vault: Some(photo_vault.clone()),
     });
     let download_output_dir = cfg.download_dir();
     std::fs::create_dir_all(&download_output_dir)
@@ -726,11 +739,6 @@ async fn run(
         pressure: pressure.clone(),
     })
     .spawn();
-    let photo_ingest = Arc::new(noflex_server::photos::Ingest::new(
-        storage.clone(),
-        photo_keys,
-        cfg.photos_dir(),
-    ));
     noflex_server::photos::Deriver::new(photo_ingest.clone(), ffmpeg_path.clone()).spawn();
     noflex_server::photos::spawn_upload_sweeper(
         photo_ingest.clone(),
@@ -825,6 +833,7 @@ async fn run(
         .layer(axum::Extension(noflex_graphql::CastSdk(cfg.cast_sdk)))
         .merge(restricted_routes)
         .merge(photo_routes)
+        .merge(photo_vault.routes())
         .merge(artwork_candidate_routes);
     let app = if cfg.cross_origin {
         app.layer(noflex_server::web::cross_origin_layer(storage.clone()))

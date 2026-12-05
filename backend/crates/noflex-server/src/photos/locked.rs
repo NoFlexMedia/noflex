@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The Locked Folder: a second data key per library, wrapped under its
+//! owner's passphrase and opened only in memory, for the session that
+//! unlocked it.
+//!
+//! The passphrase is stretched with Argon2id, peppered with the server's
+//! `photos.key`, so neither a copy of the database nor the disk alone is
+//! enough to guess at it. This keeps a locked photo from someone holding
+//! the disks, and from an administrator browsing the server; it doesn't
+//! keep it from an operator who changes the server to record the key while
+//! its owner has the folder open.
+
+use std::path::PathBuf;
+
+use noflex_core::WorkId;
+use noflex_crypto::{
+    PassphraseCost, SecretKey, unwrap_key_with_passphrase, wrap_key_with_passphrase,
+};
+use noflex_graphql::photos::{PhotoCaller, PhotoVaultError};
+use noflex_storage::{PhotoAssetFiles, ResealedFile, StorageError};
+use time::OffsetDateTime;
+
+use super::{
+    ingest::{derivative_file_id, media_file_id, sealed_path},
+    vault::{PhotoVault, storage_error},
+};
+
+/// The shortest passphrase taken.
+pub const MIN_PASSPHRASE_CHARS: usize = 6;
+/// The longest, which bounds the work of hashing one.
+pub const MAX_PASSPHRASE_CHARS: usize = 1024;
+
+fn check_passphrase(passphrase: &str) -> Result<(), PhotoVaultError> {
+    let chars = passphrase.chars().count();
+    if !(MIN_PASSPHRASE_CHARS..=MAX_PASSPHRASE_CHARS).contains(&chars) {
+        return Err(PhotoVaultError::Invalid(format!(
+            "a passphrase is {MIN_PASSPHRASE_CHARS} to {MAX_PASSPHRASE_CHARS} characters"
+        )));
+    }
+    Ok(())
+}
+
+impl PhotoVault {
+    fn pepper(&self) -> Result<SecretKey, PhotoVaultError> {
+        self.ingest
+            .keys()
+            .server_key()
+            .map_err(PhotoVaultError::internal)
+    }
+
+    async fn wrap(
+        &self,
+        caller: PhotoCaller,
+        passphrase: &str,
+        key: SecretKey,
+    ) -> Result<Vec<u8>, PhotoVaultError> {
+        let pepper = self.pepper()?;
+        let passphrase = passphrase.as_bytes().to_vec();
+        let context = caller.library.into_uuid().into_bytes();
+        tokio::task::spawn_blocking(move || {
+            wrap_key_with_passphrase(
+                &passphrase,
+                &pepper,
+                &key,
+                &context,
+                PassphraseCost::DEFAULT,
+            )
+        })
+        .await
+        .map_err(PhotoVaultError::internal)?
+        .map_err(PhotoVaultError::internal)
+    }
+
+    /// The caller's Locked Folder key, opened with `passphrase`.
+    async fn open_key(
+        &self,
+        caller: PhotoCaller,
+        passphrase: &str,
+    ) -> Result<SecretKey, PhotoVaultError> {
+        self.check_attempts(caller.library)?;
+        let wrapped = self
+            .storage
+            .photo_locked_key(caller.library)
+            .await
+            .map_err(storage_error)?
+            .ok_or(PhotoVaultError::NotSetUp)?;
+        let pepper = self.pepper()?;
+        let passphrase = passphrase.as_bytes().to_vec();
+        let context = caller.library.into_uuid().into_bytes();
+        let opened = tokio::task::spawn_blocking(move || {
+            unwrap_key_with_passphrase(&passphrase, &pepper, &wrapped, &context)
+        })
+        .await
+        .map_err(PhotoVaultError::internal)?;
+        self.record_attempt(caller.library, opened.is_ok());
+        opened.map_err(|_| PhotoVaultError::WrongPassphrase)
+    }
+
+    fn hold_open(
+        &self,
+        caller: PhotoCaller,
+        key: SecretKey,
+    ) -> Result<OffsetDateTime, PhotoVaultError> {
+        let session = caller.session.ok_or(PhotoVaultError::NoSession)?;
+        let until = self
+            .ingest
+            .unlocks()
+            .insert(caller.user, session, caller.library, key);
+        // Locked photos waiting for pictures can have them now.
+        self.ingest.landed().notify_one();
+        Ok(until)
+    }
+
+    pub(super) async fn set_up(
+        &self,
+        caller: PhotoCaller,
+        passphrase: &str,
+    ) -> Result<OffsetDateTime, PhotoVaultError> {
+        check_passphrase(passphrase)?;
+        if caller.session.is_none() {
+            return Err(PhotoVaultError::NoSession);
+        }
+        let key = SecretKey::generate().map_err(PhotoVaultError::internal)?;
+        let wrapped = self.wrap(caller, passphrase, key.clone()).await?;
+        match self
+            .storage
+            .create_photo_locked_folder(caller.library, &wrapped, OffsetDateTime::now_utc())
+            .await
+        {
+            Ok(()) => {}
+            Err(StorageError::Conflict(_)) => return Err(PhotoVaultError::AlreadySetUp),
+            Err(error) => return Err(storage_error(error)),
+        }
+        self.hold_open(caller, key)
+    }
+
+    pub(super) async fn change_passphrase(
+        &self,
+        caller: PhotoCaller,
+        current: &str,
+        new: &str,
+    ) -> Result<(), PhotoVaultError> {
+        check_passphrase(new)?;
+        let key = self.open_key(caller, current).await?;
+        let wrapped = self.wrap(caller, new, key).await?;
+        self.storage
+            .replace_photo_locked_key(caller.library, &wrapped, OffsetDateTime::now_utc())
+            .await
+            .map_err(storage_error)
+    }
+
+    pub(super) async fn reset(&self, caller: PhotoCaller) -> Result<u32, PhotoVaultError> {
+        if self
+            .storage
+            .photo_locked_key(caller.library)
+            .await
+            .map_err(storage_error)?
+            .is_none()
+        {
+            return Err(PhotoVaultError::NotSetUp);
+        }
+        self.ingest.unlocks().forget_library(caller.library);
+        let removed = self
+            .storage
+            .reset_photo_locked_folder(caller.library)
+            .await
+            .map_err(storage_error)?;
+        self.remove_orphaned_files().await;
+        tracing::info!(library = %caller.library, removed, "photos: Locked Folder reset");
+        Ok(removed)
+    }
+
+    pub(super) async fn unlock(
+        &self,
+        caller: PhotoCaller,
+        passphrase: &str,
+    ) -> Result<OffsetDateTime, PhotoVaultError> {
+        if caller.session.is_none() {
+            return Err(PhotoVaultError::NoSession);
+        }
+        let key = self.open_key(caller, passphrase).await?;
+        self.hold_open(caller, key)
+    }
+
+    /// Move each of `works` into the Locked Folder or out, sealing its
+    /// files again under the other key at new paths. The database takes the
+    /// new paths and queues the old for removal in one step, so a crash
+    /// leaves either copy, never neither and never both for long.
+    pub(super) async fn move_assets(
+        &self,
+        caller: PhotoCaller,
+        works: &[WorkId],
+        locked: bool,
+    ) -> Result<Vec<WorkId>, PhotoVaultError> {
+        let folder_key = self
+            .ingest
+            .unlocks()
+            .key(caller.user, caller.session, caller.library)
+            .ok_or(PhotoVaultError::Locked)?;
+        let library_key = self
+            .ingest
+            .data_key(caller.library)
+            .await
+            .map_err(PhotoVaultError::internal)?;
+        let (from_key, to_key) = if locked {
+            (&library_key, &folder_key)
+        } else {
+            (&folder_key, &library_key)
+        };
+        let mut moved = Vec::with_capacity(works.len());
+        for &work in works {
+            let Some(asset) = self
+                .storage
+                .get_photo_asset(work)
+                .await
+                .map_err(storage_error)?
+            else {
+                continue;
+            };
+            if asset.library_id != caller.library || asset.locked == locked {
+                continue;
+            }
+            let files = self
+                .storage
+                .photo_asset_files(work)
+                .await
+                .map_err(storage_error)?;
+            let plan = reseal_plan(&files, locked);
+            let mut made = Vec::with_capacity(plan.len());
+            let mut failed = None;
+            for (file, file_id) in &plan {
+                match self
+                    .ingest
+                    .reseal(
+                        from_key,
+                        PathBuf::from(&file.from),
+                        to_key,
+                        PathBuf::from(&file.to),
+                        file_id.clone(),
+                    )
+                    .await
+                {
+                    Ok(()) => made.push(file.to.clone()),
+                    Err(error) => {
+                        failed = Some(error);
+                        break;
+                    }
+                }
+            }
+            let moves: Vec<ResealedFile> = plan.into_iter().map(|(file, _)| file).collect();
+            let recorded = match failed {
+                Some(error) => Err(PhotoVaultError::internal(error)),
+                None => self
+                    .storage
+                    .move_photo_asset(work, locked, &moves)
+                    .await
+                    .map_err(storage_error),
+            };
+            if let Err(error) = recorded {
+                for path in made {
+                    let _ = tokio::fs::remove_file(path).await;
+                }
+                tracing::warn!(%work, %error, "photos: moving a photo to or from the Locked Folder failed");
+                // Another move got there first, or its files changed under
+                // it; the rest can still go.
+                if matches!(error, PhotoVaultError::Internal(_)) {
+                    return Err(error);
+                }
+                continue;
+            }
+            moved.push(work);
+        }
+        self.remove_orphaned_files().await;
+        Ok(moved)
+    }
+}
+
+/// Where each of an asset's files goes on moving, and the id its key is
+/// derived from.
+fn reseal_plan(files: &PhotoAssetFiles, locked: bool) -> Vec<(ResealedFile, Vec<u8>)> {
+    let media = files.media.iter().map(|media| {
+        (
+            ResealedFile {
+                from: media.path.clone(),
+                to: sealed_path(PathBuf::from(&media.path), locked)
+                    .to_string_lossy()
+                    .into_owned(),
+            },
+            media_file_id(media.id),
+        )
+    });
+    let derived = files.derivatives.iter().map(|derivative| {
+        (
+            ResealedFile {
+                from: derivative.path.clone(),
+                to: sealed_path(PathBuf::from(&derivative.path), locked)
+                    .to_string_lossy()
+                    .into_owned(),
+            },
+            derivative_file_id(derivative.media_file_id, derivative.kind),
+        )
+    });
+    media.chain(derived).collect()
+}

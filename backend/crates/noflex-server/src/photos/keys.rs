@@ -70,6 +70,25 @@ impl PhotoKeys {
         })
     }
 
+    /// Where the key file is, or will be once a library needs it.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The server's key as it is now, for backing up; `None` until a
+    /// library has needed one.
+    pub fn current(&self) -> Option<SecretKey> {
+        self.kek.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    /// The server's key, made now if no library has needed one yet.
+    ///
+    /// # Errors
+    /// The key file couldn't be read or written.
+    pub fn server_key(&self) -> Result<SecretKey, PhotoKeyError> {
+        self.kek()
+    }
+
     fn kek(&self) -> Result<SecretKey, PhotoKeyError> {
         let mut kek = self.kek.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(key) = kek.as_ref() {

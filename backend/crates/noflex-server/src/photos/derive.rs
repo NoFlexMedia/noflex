@@ -16,6 +16,7 @@ use std::{
 };
 
 use image::{DynamicImage, ImageReader, Limits, imageops::FilterType};
+use noflex_crypto::SecretKey;
 use noflex_storage::{Derivation, PhotoAsset, PhotoDerivative, PhotoDerivativeKind};
 #[cfg(not(target_os = "linux"))]
 use tokio::io::AsyncWriteExt as _;
@@ -60,19 +61,50 @@ impl Deriver {
         });
     }
 
-    /// Work through one batch, returning how many assets it settled.
+    /// Work through one batch, and one of each Locked Folder open now,
+    /// returning how many assets it settled.
     pub async fn run_once(&self) -> usize {
         let storage = self.ingest.storage().clone();
-        let batch = match storage.photo_assets_to_derive(BATCH).await {
-            Ok(batch) => batch,
+        let mut settled = match storage.photo_assets_to_derive(BATCH).await {
+            Ok(batch) => self.settle(batch, None).await,
             Err(error) => {
                 tracing::warn!(%error, "photos: listing what needs pictures failed");
-                return 0;
+                0
             }
         };
+        // A locked photo's pictures are sealed under its folder's key, which
+        // is only to hand while its owner has the folder open.
+        for library in self.ingest.unlocks().libraries() {
+            let Some(key) = self.ingest.unlocks().any_key(library) else {
+                continue;
+            };
+            match storage.locked_photo_assets_to_derive(library, BATCH).await {
+                Ok(batch) => settled += self.settle(batch, Some(&key)).await,
+                Err(error) => {
+                    tracing::warn!(%error, "photos: listing locked photos to picture failed");
+                }
+            }
+        }
+        settled
+    }
+
+    /// Make pictures for `batch`, sealed under `key`, or each asset's
+    /// library's without one.
+    async fn settle(&self, batch: Vec<PhotoAsset>, key: Option<&SecretKey>) -> usize {
+        let storage = self.ingest.storage().clone();
         let mut settled = 0;
         for asset in batch {
-            let outcome = match self.derive(&asset).await {
+            let key = match key {
+                Some(key) => key.clone(),
+                None => match self.ingest.data_key(asset.library_id).await {
+                    Ok(key) => key,
+                    Err(error) => {
+                        tracing::warn!(work = %asset.work_id, %error, "photos: no key for pictures");
+                        continue;
+                    }
+                },
+            };
+            let outcome = match self.derive(&asset, &key).await {
                 Ok(derivation) => derivation,
                 Err(DeriveError::Unreadable(why)) => {
                     tracing::info!(work = %asset.work_id, %why, "photos: picture couldn't be read");
@@ -83,6 +115,20 @@ impl Deriver {
                     continue;
                 }
             };
+            // Moved into or out of the Locked Folder meanwhile: what was made
+            // is under the key it left, and is made again under the new one.
+            let moved = storage
+                .get_photo_asset(asset.work_id)
+                .await
+                .map_or(true, |now| now.is_none_or(|now| now.locked != asset.locked));
+            if moved {
+                if let Derivation::Made { derivatives, .. } = &outcome {
+                    for derivative in derivatives {
+                        let _ = tokio::fs::remove_file(&derivative.path).await;
+                    }
+                }
+                continue;
+            }
             match storage
                 .record_photo_derivation(asset.work_id, &outcome)
                 .await
@@ -96,14 +142,14 @@ impl Deriver {
         settled
     }
 
-    async fn derive(&self, asset: &PhotoAsset) -> Result<Derivation, DeriveError> {
+    async fn derive(&self, asset: &PhotoAsset, key: &SecretKey) -> Result<Derivation, DeriveError> {
         let storage = self.ingest.storage();
         let media = storage
             .photo_original_file(asset.work_id)
             .await
             .map_err(|e| DeriveError::Ingest(e.into()))?
             .ok_or_else(|| DeriveError::Unreadable("no original".into()))?;
-        let reader = self.ingest.open(asset.library_id, &media).await?;
+        let reader = self.ingest.open(key, &media).await?;
         let bytes = tokio::task::spawn_blocking(move || {
             let mut reader = reader;
             let mut bytes = Vec::with_capacity(reader.len() as usize);
@@ -121,11 +167,11 @@ impl Deriver {
             .map_err(|e| DeriveError::Ingest(std::io::Error::other(e).into()))??;
         let mut derivatives = Vec::with_capacity(made.files.len());
         for (kind, jpeg, width, height) in made.files {
-            let (path, file_id) = self.ingest.derived(asset.library_id, media.id, kind);
+            let (path, file_id) =
+                self.ingest
+                    .derived(asset.library_id, media.id, kind, asset.locked);
             let size_bytes = jpeg.len() as u64;
-            self.ingest
-                .seal(asset.library_id, path.clone(), file_id, jpeg)
-                .await?;
+            self.ingest.seal(key, path.clone(), file_id, jpeg).await?;
             derivatives.push(PhotoDerivative {
                 media_file_id: media.id,
                 kind,

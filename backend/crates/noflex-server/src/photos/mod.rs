@@ -9,11 +9,19 @@
 //! as they're read, so nothing a user uploads is ever on disk in the clear.
 
 mod derive;
+mod import;
 mod ingest;
 mod keys;
+mod locked;
 mod routes;
+mod unlocks;
+mod vault;
+mod zip;
 
 pub use derive::{Deriver, PREVIEW_EDGE, THUMB_EDGE};
 pub use ingest::{Ingest, IngestError};
 pub use keys::{KEY_FILE, PhotoKeyError, PhotoKeys};
 pub use routes::{PhotoRouteState, routes, spawn_upload_sweeper};
+pub use unlocks::{UNLOCK_TTL, Unlocks};
+pub use vault::PhotoVault;
+pub use zip::ZipWriter;

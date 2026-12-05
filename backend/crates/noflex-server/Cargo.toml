@@ -29,6 +29,11 @@ noflex-segments = { workspace = true }
 noflex-crypto = { workspace = true }
 noflex-photos = { workspace = true }
 thumbhash = { workspace = true }
+base64 = { workspace = true }
+crc32fast = { workspace = true }
+getrandom = { workspace = true }
+walkdir = { workspace = true }
+zip = { workspace = true }
 
 axum = { workspace = true }
 async-trait = { workspace = true }

@@ -16,7 +16,10 @@ use noflex_storage::{
 use sha2::{Digest as _, Sha256};
 use time::{OffsetDateTime, UtcOffset};
 
-use super::keys::{PhotoKeyError, PhotoKeys};
+use super::{
+    keys::{PhotoKeyError, PhotoKeys},
+    unlocks::Unlocks,
+};
 
 /// Stills up to this size are read whole for their metadata; past it a
 /// "still" is something no camera makes, and is kept without.
@@ -35,6 +38,9 @@ pub enum IngestError {
     ChecksumMismatch,
     #[error("the library already has this")]
     Duplicate,
+    /// It's in the Locked Folder, which isn't unlocked.
+    #[error("the Locked Folder isn't unlocked")]
+    Locked,
     #[error(transparent)]
     Keys(#[from] PhotoKeyError),
     #[error(transparent)]
@@ -49,6 +55,7 @@ pub struct Ingest {
     keys: Arc<PhotoKeys>,
     root: PathBuf,
     landed: Arc<tokio::sync::Notify>,
+    unlocks: Arc<Unlocks>,
 }
 
 impl std::fmt::Debug for Ingest {
@@ -66,7 +73,38 @@ impl Ingest {
             keys,
             root,
             landed: Arc::new(tokio::sync::Notify::new()),
+            unlocks: Arc::default(),
         }
+    }
+
+    /// The Locked Folders open now.
+    pub fn unlocks(&self) -> &Arc<Unlocks> {
+        &self.unlocks
+    }
+
+    pub fn keys(&self) -> &Arc<PhotoKeys> {
+        &self.keys
+    }
+
+    /// The key `asset`'s files are sealed under, as `user` in `session` may
+    /// open them: its library's, or for a locked asset its Locked Folder's
+    /// while that session has it unlocked.
+    ///
+    /// # Errors
+    /// [`IngestError::Locked`] for a locked asset without an unlock.
+    pub async fn asset_key(
+        &self,
+        asset: &PhotoAsset,
+        user: noflex_core::UserId,
+        session: Option<noflex_core::SessionId>,
+    ) -> Result<SecretKey, IngestError> {
+        if asset.locked {
+            return self
+                .unlocks
+                .key(user, session, asset.library_id)
+                .ok_or(IngestError::Locked);
+        }
+        Ok(self.keys.data_key(asset.library_id).await?)
     }
 
     /// Notified each time an upload lands, for whatever processes new
@@ -81,6 +119,13 @@ impl Ingest {
 
     pub async fn data_key(&self, library: LibraryId) -> Result<SecretKey, PhotoKeyError> {
         self.keys.data_key(library).await
+    }
+
+    /// Where a Takeout archive is sealed while an import reads it.
+    pub fn import_path(&self, import: noflex_core::PhotoImportId, position: u32) -> PathBuf {
+        self.root
+            .join(".imports")
+            .join(format!("{import}-{position}"))
     }
 
     /// Where an upload's sealed bytes gather until it lands. Under the
@@ -140,10 +185,10 @@ impl Ingest {
     /// A file that isn't what was declared is abandoned
     /// ([`IngestError::ChecksumMismatch`]); so is one the library got
     /// meanwhile ([`IngestError::Duplicate`]).
-    pub async fn land(&self, upload: &PhotoUpload) -> Result<WorkId, IngestError> {
+    pub async fn land(&self, upload: &PhotoUpload, key: &SecretKey) -> Result<WorkId, IngestError> {
         let format = noflex_photos::formats::format_of(&upload.file_name)
             .ok_or(IngestError::UnknownFormat)?;
-        let key = self.keys.data_key(upload.library_id).await?;
+        let key = key.clone();
         let temp = self.upload_path(upload.id);
         let still = format.kind == MediaKind::Still;
         let (checksum, metadata) = {
@@ -176,7 +221,10 @@ impl Ingest {
         let (taken_at, offset) =
             resolve_taken_at(metadata.taken_at, upload.taken_at_hint, upload.created_at);
         let local_year = taken_at.to_offset(offset.unwrap_or(UtcOffset::UTC)).year();
-        let path = self.asset_path(upload.library_id, local_year, upload.id);
+        let path = sealed_path(
+            self.asset_path(upload.library_id, local_year, upload.id),
+            upload.locked,
+        );
         if let Some(dir) = path.parent() {
             tokio::fs::create_dir_all(dir).await?;
         }
@@ -201,31 +249,28 @@ impl Ingest {
         }
     }
 
-    /// Open the file of `media` in `library` for reading as its plaintext.
+    /// Open the file of `media`, sealed under `key`, for reading as its
+    /// plaintext.
     pub async fn open(
         &self,
-        library: LibraryId,
+        key: &SecretKey,
         media: &MediaFile,
     ) -> Result<DecryptingReader<std::fs::File>, IngestError> {
-        self.open_sealed(
-            library,
-            PathBuf::from(&media.path),
-            media.id.into_uuid().as_bytes().to_vec(),
-        )
-        .await
+        self.open_sealed(key, PathBuf::from(&media.path), media_file_id(media.id))
+            .await
     }
 
-    /// Open the sealed file at `path`, named `file_id`, in `library`.
+    /// Open the sealed file at `path`, named `file_id`, under `key`.
     pub async fn open_sealed(
         &self,
-        library: LibraryId,
+        key: &SecretKey,
         path: PathBuf,
         file_id: Vec<u8>,
     ) -> Result<DecryptingReader<std::fs::File>, IngestError> {
         if !path.starts_with(&self.root) {
             return Err(IngestError::NotFound);
         }
-        let key = self.keys.data_key(library).await?;
+        let key = key.clone();
         tokio::task::spawn_blocking(move || {
             let file = std::fs::File::open(&path)?;
             Ok(DecryptingReader::new(&key, &file_id, file)?)
@@ -234,36 +279,37 @@ impl Ingest {
         .map_err(std::io::Error::other)?
     }
 
-    /// Where a picture made from `media` is kept, and the id its key is
-    /// derived from, which no original shares.
+    /// Where a picture made from `media` is kept, for a locked asset or
+    /// not, and the id its key is derived from, which no original shares.
     pub fn derived(
         &self,
         library: LibraryId,
         media: MediaFileId,
         kind: PhotoDerivativeKind,
+        locked: bool,
     ) -> (PathBuf, Vec<u8>) {
-        let kind = match kind {
-            PhotoDerivativeKind::Thumb => "thumb",
-            PhotoDerivativeKind::Preview => "preview",
-        };
         (
-            self.root
-                .join(library.to_string())
-                .join("derived")
-                .join(format!("{media}-{kind}")),
-            format!("{media}:{kind}").into_bytes(),
+            sealed_path(
+                self.root
+                    .join(library.to_string())
+                    .join("derived")
+                    .join(format!("{media}-{}", kind_name(kind))),
+                locked,
+            ),
+            derivative_file_id(media, kind),
         )
     }
 
-    /// Seal `bytes` to `path` as `file_id`, replacing what's there all at once.
+    /// Seal `bytes` under `key` to `path` as `file_id`, replacing what's
+    /// there all at once.
     pub async fn seal(
         &self,
-        library: LibraryId,
+        key: &SecretKey,
         path: PathBuf,
         file_id: Vec<u8>,
         bytes: Vec<u8>,
     ) -> Result<(), IngestError> {
-        let key = self.keys.data_key(library).await?;
+        let key = key.clone();
         tokio::task::spawn_blocking(move || {
             let dir = path
                 .parent()
@@ -286,7 +332,80 @@ impl Ingest {
         .await
         .map_err(std::io::Error::other)?
     }
+
+    /// Seal the file at `from`, under `from_key`, again at `to` under
+    /// `to_key`, as the same `file_id`. The plaintext passes through memory a
+    /// segment at a time and never reaches the disk; `to` appears whole or
+    /// not at all, and `from` is left for the caller to remove.
+    pub async fn reseal(
+        &self,
+        from_key: &SecretKey,
+        from: PathBuf,
+        to_key: &SecretKey,
+        to: PathBuf,
+        file_id: Vec<u8>,
+    ) -> Result<(), IngestError> {
+        if !from.starts_with(&self.root) || !to.starts_with(&self.root) {
+            return Err(IngestError::NotFound);
+        }
+        let (from_key, to_key) = (from_key.clone(), to_key.clone());
+        tokio::task::spawn_blocking(move || {
+            let dir = to
+                .parent()
+                .ok_or_else(|| std::io::Error::other("no folder"))?;
+            std::fs::create_dir_all(dir)?;
+            let temp = dir.join(format!(".{}.tmp", uuid::Uuid::now_v7()));
+            let written = std::fs::File::open(&from)
+                .and_then(|source| DecryptingReader::new(&from_key, &file_id, source))
+                .and_then(|mut reader| {
+                    let file = std::fs::File::create(&temp)?;
+                    let mut writer = noflex_crypto::EncryptingWriter::new(&to_key, &file_id, file)?;
+                    std::io::copy(&mut reader, &mut writer)?;
+                    writer.finish()?.sync_all()
+                });
+            match written.and_then(|()| std::fs::rename(&temp, &to)) {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    let _ = std::fs::remove_file(&temp);
+                    Err(error.into())
+                }
+            }
+        })
+        .await
+        .map_err(std::io::Error::other)?
+    }
 }
+
+/// The id a media file's key is derived from.
+pub fn media_file_id(media: MediaFileId) -> Vec<u8> {
+    media.into_uuid().as_bytes().to_vec()
+}
+
+fn kind_name(kind: PhotoDerivativeKind) -> &'static str {
+    match kind {
+        PhotoDerivativeKind::Thumb => "thumb",
+        PhotoDerivativeKind::Preview => "preview",
+    }
+}
+
+/// The id a picture made from `media`'s key is derived from.
+pub fn derivative_file_id(media: MediaFileId, kind: PhotoDerivativeKind) -> Vec<u8> {
+    format!("{media}:{}", kind_name(kind)).into_bytes()
+}
+
+/// Where a sealed file is kept for a locked asset or not: a locked one's
+/// name ends `.locked`, so moving it in or out never writes over the copy
+/// it leaves.
+pub fn sealed_path(path: PathBuf, locked: bool) -> PathBuf {
+    let text = path.to_string_lossy();
+    match (locked, text.strip_suffix(LOCKED_SUFFIX)) {
+        (true, None) => PathBuf::from(format!("{text}{LOCKED_SUFFIX}")),
+        (false, Some(plain)) => PathBuf::from(plain),
+        _ => path,
+    }
+}
+
+const LOCKED_SUFFIX: &str = ".locked";
 
 /// The SHA-256 of an upload's plaintext, as hex, and what a still says
 /// about itself.

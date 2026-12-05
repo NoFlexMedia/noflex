@@ -40,7 +40,7 @@ use crate::{
 };
 
 /// Arrived bytes are sealed in batches this big, off the async threads.
-const BATCH: usize = 4 << 20;
+pub(super) const BATCH: usize = 4 << 20;
 
 #[derive(Clone)]
 pub struct PhotoRouteState {
@@ -110,7 +110,7 @@ async fn owned_upload(
     principal: &Principal,
     upload_id: &str,
     token: Option<&str>,
-) -> Result<PhotoUpload, StatusCode> {
+) -> Result<(PhotoUpload, Principal), StatusCode> {
     let (principal, _) = byte_route_principal(
         state.storage.as_ref(),
         principal,
@@ -138,7 +138,7 @@ async fn owned_upload(
     if library.owner_id != principal.user_id {
         return Err(StatusCode::NOT_FOUND);
     }
-    Ok(upload)
+    Ok((upload, principal))
 }
 
 /// How much of `upload` is sealed on disk, and the length to cut the file
@@ -151,7 +151,7 @@ async fn arrived(ingest: &Ingest, upload: MediaFileId) -> std::io::Result<(u64, 
     }
 }
 
-fn offset_headers(offset: u64, size: u64) -> HeaderMap {
+pub(super) fn offset_headers(offset: u64, size: u64) -> HeaderMap {
     let mut headers = HeaderMap::new();
     headers.insert("upload-offset", HeaderValue::from(offset));
     headers.insert("upload-length", HeaderValue::from(size));
@@ -166,7 +166,7 @@ async fn head_upload(
     Query(query): Query<TokenQuery>,
 ) -> Response {
     let upload = match owned_upload(&state, &principal, &upload_id, query.token.as_deref()).await {
-        Ok(upload) => upload,
+        Ok((upload, _)) => upload,
         Err(status) => return status.into_response(),
     };
     match arrived(&state.ingest, upload.id).await {
@@ -184,7 +184,7 @@ async fn head_upload(
 
 /// `bytes {start}-{end}/{size}` or `bytes {start}-*/{size}`: where this
 /// request's body starts. No header is the whole file from the start.
-fn content_start(headers: &HeaderMap, size: u64) -> Result<u64, StatusCode> {
+pub(super) fn content_start(headers: &HeaderMap, size: u64) -> Result<u64, StatusCode> {
     let Some(range) = headers.get(header::CONTENT_RANGE) else {
         return Ok(0);
     };
@@ -222,10 +222,11 @@ async fn put_upload(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let upload = match owned_upload(&state, &principal, &upload_id, query.token.as_deref()).await {
-        Ok(upload) => upload,
-        Err(status) => return status.into_response(),
-    };
+    let (upload, principal) =
+        match owned_upload(&state, &principal, &upload_id, query.token.as_deref()).await {
+            Ok(found) => found,
+            Err(status) => return status.into_response(),
+        };
     if !state
         .writing
         .lock()
@@ -235,7 +236,7 @@ async fn put_upload(
         return (StatusCode::CONFLICT, "this upload is already being sent").into_response();
     }
     let _writing = Writing(state.writing.clone(), upload.id);
-    match receive(&state, &upload, &headers, body).await {
+    match receive(&state, &upload, &principal, &headers, body).await {
         Ok(response) => response,
         Err(Failure::Status(status, message)) => (status, message).into_response(),
         Err(Failure::Ingest(error)) => ingest_failure(&upload, error),
@@ -265,6 +266,11 @@ fn ingest_failure(upload: &PhotoUpload, error: IngestError) -> Response {
         }
         IngestError::NotFound => StatusCode::NOT_FOUND.into_response(),
         IngestError::UnknownFormat => StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response(),
+        IngestError::Locked => (
+            StatusCode::FORBIDDEN,
+            "unlock the Locked Folder to send to it",
+        )
+            .into_response(),
         error => {
             tracing::error!(upload = %upload.id, %error, "photos: storing an upload failed");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
@@ -273,28 +279,27 @@ fn ingest_failure(upload: &PhotoUpload, error: IngestError) -> Response {
 }
 
 /// An upload's sealed file, open for carrying on.
-struct Sink {
+pub(super) struct Sink {
     writer: EncryptingWriter<std::fs::File>,
 }
 
 impl Sink {
     /// Open the sealed file at `offset` plaintext bytes in: a fresh one at
     /// zero, otherwise cut back to its last whole segment.
-    fn open(
+    pub(super) fn open(
         path: &std::path::Path,
         key: &SecretKey,
-        id: MediaFileId,
+        file_id: &[u8],
         segments: u64,
         keep: u64,
     ) -> std::io::Result<Self> {
-        let file_id = id.into_uuid().into_bytes();
         if segments == 0 {
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;
             }
             let file = std::fs::File::create(path)?;
             return Ok(Self {
-                writer: EncryptingWriter::new(key, &file_id, file)?,
+                writer: EncryptingWriter::new(key, file_id, file)?,
             });
         }
         let mut file = std::fs::OpenOptions::new()
@@ -306,11 +311,11 @@ impl Sink {
         file.set_len(keep)?;
         file.seek(SeekFrom::End(0))?;
         Ok(Self {
-            writer: EncryptingWriter::resume(key, &file_id, &header, segments, file)?,
+            writer: EncryptingWriter::resume(key, file_id, &header, segments, file)?,
         })
     }
 
-    async fn write(mut self, batch: Vec<u8>) -> std::io::Result<Self> {
+    pub(super) async fn write(mut self, batch: Vec<u8>) -> std::io::Result<Self> {
         tokio::task::spawn_blocking(move || {
             self.writer.write_all(&batch)?;
             Ok(self)
@@ -319,14 +324,14 @@ impl Sink {
         .map_err(std::io::Error::other)?
     }
 
-    async fn finish(self) -> std::io::Result<()> {
+    pub(super) async fn finish(self) -> std::io::Result<()> {
         tokio::task::spawn_blocking(move || self.writer.finish()?.sync_all())
             .await
             .map_err(std::io::Error::other)?
     }
 
     /// Make what's sealed so far durable, and say how far that is.
-    async fn pause(self) -> std::io::Result<u64> {
+    pub(super) async fn pause(self) -> std::io::Result<u64> {
         let sealed = self.writer.sealed_len();
         tokio::task::spawn_blocking(move || {
             let mut writer = self.writer;
@@ -343,6 +348,7 @@ impl Sink {
 async fn receive(
     state: &PhotoRouteState,
     upload: &PhotoUpload,
+    principal: &Principal,
     headers: &HeaderMap,
     body: Body,
 ) -> Result<Response, Failure> {
@@ -355,16 +361,27 @@ async fn receive(
     if start > offset {
         return Ok((StatusCode::CONFLICT, offset_headers(offset, size)).into_response());
     }
-    let key = ingest
-        .data_key(upload.library_id)
-        .await
-        .map_err(|e| Failure::Ingest(e.into()))?;
+    // An upload bound for the Locked Folder is sealed under its key, which
+    // only a session that has it unlocked holds.
+    let key = if upload.locked {
+        ingest
+            .unlocks()
+            .key(principal.user_id, principal.session_id, upload.library_id)
+            .ok_or(Failure::Ingest(IngestError::Locked))?
+    } else {
+        ingest
+            .data_key(upload.library_id)
+            .await
+            .map_err(|e| Failure::Ingest(e.into()))?
+    };
     let path = ingest.upload_path(upload.id);
     let mut sink = {
         let (path, key, id) = (path.clone(), key.clone(), upload.id);
-        tokio::task::spawn_blocking(move || Sink::open(&path, &key, id, segments, keep))
-            .await
-            .map_err(std::io::Error::other)??
+        tokio::task::spawn_blocking(move || {
+            Sink::open(&path, &key, id.into_uuid().as_bytes(), segments, keep)
+        })
+        .await
+        .map_err(std::io::Error::other)??
     };
 
     // Bytes the client sends again, from before where the file stands.
@@ -406,7 +423,7 @@ async fn receive(
         return Ok((StatusCode::ACCEPTED, offset_headers(sealed, size)).into_response());
     }
     sink.finish().await?;
-    let work = ingest.land(upload).await.map_err(Failure::Ingest)?;
+    let work = ingest.land(upload, &key).await.map_err(Failure::Ingest)?;
     Ok((
         StatusCode::CREATED,
         Json(serde_json::json!({ "workId": work.to_string() })),
@@ -487,7 +504,25 @@ async fn open_asset_file(
         tracing::error!(%work, %error, "photos: opening an asset's file failed");
         StatusCode::INTERNAL_SERVER_ERROR
     };
-    if !state
+    let asset = state
+        .storage
+        .get_photo_asset(work)
+        .await
+        .map_err(internal)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    // A locked photo is no one's to the access predicate; its owner reaches
+    // it only from a session holding its Locked Folder open.
+    if asset.locked {
+        let owner = state
+            .storage
+            .get_photo_library(asset.library_id)
+            .await
+            .map_err(internal)?
+            .map(|library| library.owner_id);
+        if owner != Some(principal.user_id) {
+            return Err(StatusCode::NOT_FOUND);
+        }
+    } else if !state
         .storage
         .user_can_access_work(principal.user_id, work)
         .await
@@ -495,12 +530,15 @@ async fn open_asset_file(
     {
         return Err(StatusCode::NOT_FOUND);
     }
-    let asset = state
-        .storage
-        .get_photo_asset(work)
+    let key = match state
+        .ingest
+        .asset_key(&asset, principal.user_id, principal.session_id)
         .await
-        .map_err(internal)?
-        .ok_or(StatusCode::NOT_FOUND)?;
+    {
+        Ok(key) => key,
+        Err(IngestError::Locked) => return Err(StatusCode::FORBIDDEN),
+        Err(error) => return Err(opening(error)),
+    };
     let media = state
         .storage
         .photo_original_file(work)
@@ -514,24 +552,23 @@ async fn open_asset_file(
                 .as_deref()
                 .and_then(noflex_photos::formats::format_of_extension)
                 .map_or("application/octet-stream", |f| f.mime);
-            let reader = state
-                .ingest
-                .open(asset.library_id, &media)
-                .await
-                .map_err(opening)?;
+            let reader = state.ingest.open(&key, &media).await.map_err(opening)?;
             Ok((reader, mime, "private, max-age=86400"))
         }
         AssetFile::Made(kind) => {
-            state
+            let derivative = state
                 .storage
                 .photo_derivative(media.id, kind)
                 .await
                 .map_err(internal)?
                 .ok_or(StatusCode::NOT_FOUND)?;
-            let (path, file_id) = state.ingest.derived(asset.library_id, media.id, kind);
             let reader = state
                 .ingest
-                .open_sealed(asset.library_id, path, file_id)
+                .open_sealed(
+                    &key,
+                    derivative.path.into(),
+                    super::ingest::derivative_file_id(media.id, kind),
+                )
                 .await
                 .map_err(opening)?;
             Ok((reader, "image/jpeg", "private, max-age=604800"))
@@ -540,7 +577,7 @@ async fn open_asset_file(
 }
 
 /// Serve a sealed file's plaintext, honouring a single byte range.
-fn serve_sealed(
+pub(super) fn serve_sealed(
     mut reader: noflex_crypto::DecryptingReader<std::fs::File>,
     mime: &'static str,
     cache: &'static str,

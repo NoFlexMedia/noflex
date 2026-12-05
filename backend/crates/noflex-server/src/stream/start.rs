@@ -27,8 +27,8 @@ use serde::Deserialize;
 use time::OffsetDateTime;
 
 use super::{
-    ActiveSession, LadderStep, PlaybackJobTarget, ServerPlaybackSessions, even, pick_encoder,
-    pick_ladder, sidecar_codec, subtitle_tracks, within,
+    ActiveSession, DetachedStart, LadderStep, PlaybackJobTarget, ServerPlaybackSessions, even,
+    pick_encoder, pick_ladder, sidecar_codec, subtitle_tracks, within,
 };
 
 /// A start settled up to its route: what plays, for whom, and how the
@@ -513,17 +513,16 @@ impl ServerPlaybackSessions {
         let encoded = variants.first().map(|(_, encoded)| *encoded);
         let adaptive = variants.len() > 1;
         let first = grid.index_at(start.start_offset_ms.unwrap_or(0) as f64 / 1000.0);
-        let handle = self
-            .transcoder
-            .start_segmented(
-                start.media.id,
-                SegmentedRequest {
-                    grid,
-                    variants: variants.into_iter().map(|(request, _)| request).collect(),
-                },
-                first,
-            )
-            .await?;
+        let media = start.media.id;
+        let request = SegmentedRequest {
+            grid,
+            variants: variants.into_iter().map(|(request, _)| request).collect(),
+        };
+        let handle = DetachedStart::on(&self.transcoder, move |transcoder| {
+            Box::pin(async move { transcoder.start_segmented(media, request, first).await })
+        })
+        .finish()
+        .await?;
         Ok(StartedJob {
             handle,
             encoder,
@@ -583,7 +582,12 @@ impl ServerPlaybackSessions {
             encoded,
             "index.m3u8",
         );
-        let handle = self.transcoder.start_job(start.media.id, request).await?;
+        let media = start.media.id;
+        let handle = DetachedStart::on(&self.transcoder, move |transcoder| {
+            Box::pin(async move { transcoder.start_job(media, request).await })
+        })
+        .finish()
+        .await?;
         Ok(StartedJob {
             handle,
             encoder,

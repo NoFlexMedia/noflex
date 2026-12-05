@@ -693,6 +693,67 @@ impl Drop for TranscodeReservation<'_> {
     }
 }
 
+/// A transcoder start running on a task of its own, so a request dropped
+/// while it's under way can't leave a job half made. Dropped before
+/// [`Self::finish`] returns, it hands the job the start makes, if any, to
+/// `abandon`: nothing else knows the job's id to stop it.
+#[must_use = "dropping a start abandons the job it makes"]
+pub(crate) struct DetachedStart {
+    task: Option<tokio::task::JoinHandle<anyhow::Result<JobHandle>>>,
+    abandon: Option<Box<dyn FnOnce(JobHandle) + Send>>,
+}
+
+impl DetachedStart {
+    pub(crate) fn spawn(
+        start: impl Future<Output = anyhow::Result<JobHandle>> + Send + 'static,
+        abandon: impl FnOnce(JobHandle) + Send + 'static,
+    ) -> Self {
+        Self {
+            task: Some(tokio::spawn(start)),
+            abandon: Some(Box::new(abandon)),
+        }
+    }
+
+    /// Stop the job `transcoder` makes if the start is abandoned.
+    pub(crate) fn on(
+        transcoder: &Arc<FfmpegJobManager>,
+        start: impl FnOnce(
+            Arc<FfmpegJobManager>,
+        ) -> futures::future::BoxFuture<'static, anyhow::Result<JobHandle>>,
+    ) -> Self {
+        let stopper = transcoder.clone();
+        Self::spawn(start(transcoder.clone()), move |job| {
+            tokio::spawn(async move {
+                if let Err(error) = stopper.stop_job(&job).await {
+                    tracing::warn!(job = %job.id, %error, "stopping an abandoned transcode failed");
+                }
+            });
+        })
+    }
+
+    pub(crate) async fn finish(mut self) -> anyhow::Result<JobHandle> {
+        let Some(task) = self.task.as_mut() else {
+            unreachable!("a start finishes once");
+        };
+        let joined = task.await;
+        self.task = None;
+        joined.map_err(|error| anyhow::anyhow!("transcode start stopped: {error}"))?
+    }
+}
+
+impl Drop for DetachedStart {
+    fn drop(&mut self) {
+        let (Some(task), Some(abandon)) = (self.task.take(), self.abandon.take()) else {
+            return;
+        };
+        tokio::spawn(async move {
+            if let Ok(Ok(job)) = task.await {
+                abandon(job);
+            }
+        });
+    }
+}
+
 /// Lock a registry `Mutex`. Every critical section is a few map updates, so
 /// one that panicked leaves nothing half-done worth refusing to read.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -1950,6 +2011,52 @@ fn playlist_response(body: String) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_start_its_request_dropped_finishes_and_hands_over_its_job() {
+        let (ready, wait) = tokio::sync::oneshot::channel::<()>();
+        let (abandoned, gone) = tokio::sync::oneshot::channel::<String>();
+        let start = DetachedStart::spawn(
+            async move {
+                wait.await.ok();
+                Ok(JobHandle {
+                    id: "job".to_string(),
+                    output_dir: PathBuf::new(),
+                })
+            },
+            move |job| {
+                abandoned.send(job.id).ok();
+            },
+        );
+        // The request is dropped while the start waits.
+        let finishing = start.finish();
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(20), finishing)
+                .await
+                .is_err()
+        );
+        ready.send(()).unwrap();
+        assert_eq!(gone.await.unwrap(), "job");
+    }
+
+    #[tokio::test]
+    async fn a_start_that_finishes_abandons_nothing() {
+        let (abandoned, mut gone) = tokio::sync::oneshot::channel::<String>();
+        let start = DetachedStart::spawn(
+            async {
+                Ok(JobHandle {
+                    id: "job".to_string(),
+                    output_dir: PathBuf::new(),
+                })
+            },
+            move |job| {
+                abandoned.send(job.id).ok();
+            },
+        );
+        assert_eq!(start.finish().await.unwrap().id, "job");
+        tokio::task::yield_now().await;
+        assert!(gone.try_recv().is_err());
+    }
 
     #[test]
     fn pictures_are_named_after_the_frame_they_were_cropped_from() {

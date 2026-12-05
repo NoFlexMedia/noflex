@@ -275,6 +275,7 @@ fn claim_for(endpoint: &EmbeddingEndpoint) -> EmbeddingClaim {
         model_id: endpoint.model.clone(),
         dimensions: endpoint.dimensions,
         custom_models: false,
+        purpose: crate::EmbeddingPurpose::Works,
     }
 }
 

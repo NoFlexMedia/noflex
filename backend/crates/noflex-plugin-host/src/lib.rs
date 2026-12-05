@@ -60,7 +60,10 @@ pub use engine::{EngineConfig, build_engine, spawn_epoch_ticker};
 pub use error::HostError;
 pub use events::{DiscoveredEvent, LifecycleBus, PluginLifecycleEvent, UnloadReason};
 pub use noflex_inference as inference;
-pub use noflex_inference::{EmbeddingPooling, Inference, InferenceConfig, InferenceDevice};
+pub use noflex_inference::{
+    EmbeddingPooling, Inference, InferenceConfig, InferenceDevice, InferenceError, Tensor,
+    TensorData,
+};
 
 /// Search's text embeddings: what embedder plugins run through `host-inference`.
 pub const SEARCH_WORKLOAD: noflex_inference::Workload = noflex_inference::Workload {
@@ -71,8 +74,8 @@ pub const SEARCH_WORKLOAD: noflex_inference::Workload = noflex_inference::Worklo
 };
 pub use local_model::ProbeError;
 pub use manifest::{
-    EmbeddingClaim, HookKind, ManifestParseError, PluginManifest, PriorityKey, SettingKind,
-    SettingSpec, TaskRegistration, WorkKindFilter,
+    EmbeddingClaim, EmbeddingPurpose, HookKind, ManifestParseError, PluginManifest, PriorityKey,
+    SettingKind, SettingSpec, TaskRegistration, WorkKindFilter,
 };
 pub use metadata_service::{
     ArtworkCandidate, ArtworkFetch, AutoIdentify, MetadataError, MetadataService, RatingsFetch,
@@ -89,8 +92,8 @@ pub use pressure::{
 pub use priority::{Overrides, PluginOverride, PluginOverrideEntry, PriorityTable};
 pub use reclaim::spawn_reclaimer;
 pub use registry::{
-    EmbedOutcome, Plugin, PluginRegistry, PluginTaskHealth, embed_inputs, metadata_fanout,
-    metadata_fetch, metadata_payload_from_wit, to_wit_kind_id,
+    EmbedOutcome, Plugin, PluginRegistry, PluginTaskHealth, embed_inputs, embed_photo_query,
+    metadata_fanout, metadata_fetch, metadata_payload_from_wit, to_wit_kind_id,
 };
 pub use remote_embedder::{RemoteEmbedError, RemoteEmbedder};
 pub use resource_limits::{MemoryGauge, PluginLimitState, PluginLimits};

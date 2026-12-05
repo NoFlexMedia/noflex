@@ -276,6 +276,22 @@ pub struct EmbeddingClaim {
     /// built-in model. See [`crate::local_model`].
     #[serde(default)]
     pub custom_models: bool,
+    /// What the vectors are compared with. Each purpose has its own embedder,
+    /// so a photo-search model never takes over the works index.
+    #[serde(default)]
+    pub purpose: EmbeddingPurpose,
+}
+
+/// What an embedder's vectors are for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EmbeddingPurpose {
+    /// Text compared with text: the works index and its queries.
+    #[default]
+    Works,
+    /// Queries compared with pictures: the text tower of the image model
+    /// Photos analyses with, whose `namespace` is that model's.
+    Photos,
 }
 
 /// The `[inference]` table: what a plugin's models need of the hardware that

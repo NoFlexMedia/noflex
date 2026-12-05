@@ -85,6 +85,7 @@ impl ConfigTable {
             model_id: self.model_id.clone(),
             dimensions: self.claimed_dimensions,
             custom_models: false,
+            purpose: crate::EmbeddingPurpose::Works,
         }
     }
 
@@ -124,6 +125,7 @@ pub fn claim_for(model: &LocalEmbeddingModel) -> EmbeddingClaim {
         model_id: model.repo.clone().unwrap_or_else(|| model.folder.clone()),
         dimensions: model.dimensions,
         custom_models: false,
+        purpose: crate::EmbeddingPurpose::Works,
     }
 }
 

@@ -17,8 +17,8 @@ use crate::{
     RemoteEmbedder, SecretStore, attribution,
     bindings::embedder::noflex::plugin::types as embedder_types,
     local_model::{self, ModelTrial, ProbeError, TrialPhase},
-    manifest::{EmbeddingClaim, HookKind},
     model_store::ModelStore,
+    manifest::{EmbeddingClaim, EmbeddingPurpose, HookKind},
     priority::{Overrides, PriorityTable},
     scheduler,
     settings::{self, ConfigStanzas, PluginSetting, SettingsError},
@@ -919,6 +919,17 @@ impl PluginRegistry {
     /// a candidate (mirroring `MetadataService::candidates`' fallback),
     /// ties broken by plugin id for determinism.
     fn embedder_plugin(&self) -> Option<Arc<LoadedPlugin>> {
+        self.embedder_for(EmbeddingPurpose::Works)
+    }
+
+    /// [`Self::embedder_plugin`] among those embedding for `purpose`.
+    fn embedder_for(&self, purpose: EmbeddingPurpose) -> Option<Arc<LoadedPlugin>> {
+        let serves = |p: &LoadedPlugin| {
+            p.manifest
+                .embedding
+                .as_ref()
+                .is_some_and(|claim| claim.purpose == purpose)
+        };
         let guard = self.plugins.read().expect("registry mutex poisoned");
         let table = PriorityTable::build(
             guard.iter().map(|(id, p)| (id, &p.manifest)),
@@ -939,7 +950,16 @@ impl PluginRegistry {
         }
         candidates
             .into_iter()
-            .find_map(|id| guard.get(&id).cloned())
+            .filter_map(|id| guard.get(&id).cloned())
+            .find(|p| serves(p))
+    }
+
+    /// The claim of the plugin embedding photo-search queries, if one is
+    /// loaded. An embeddings API never stands in for it: its vectors must be
+    /// the image model's, and photo searches stay on the server.
+    pub fn photo_query_claim(&self) -> Option<EmbeddingClaim> {
+        self.embedder_for(EmbeddingPurpose::Photos)
+            .and_then(|p| p.manifest.embedding.clone())
     }
 }
 
@@ -992,6 +1012,32 @@ pub async fn embed_inputs(
     })?;
     let vectors = plugin
         .call_embed(inputs)
+        .await?
+        .map_err(|e| HostError::Plugin {
+            id: plugin.id.0.clone(),
+            source: core_plugin_error(e),
+        })?;
+    Ok(Some(EmbedOutcome {
+        namespace: claim.namespace,
+        model_id: claim.model_id,
+        vectors,
+    }))
+}
+
+/// Embed a photo-search query with the plugin whose `[embedding]` purpose
+/// is `photos`. Ok(None) when none is loaded.
+pub async fn embed_photo_query(
+    registry: &PluginRegistry,
+    query: String,
+) -> Result<Option<EmbedOutcome>, HostError> {
+    let Some(plugin) = registry.embedder_for(EmbeddingPurpose::Photos) else {
+        return Ok(None);
+    };
+    let Some(claim) = plugin.manifest.embedding.clone() else {
+        return Ok(None);
+    };
+    let vectors = plugin
+        .call_embed(vec![EmbedInput::Query(query)])
         .await?
         .map_err(|e| HostError::Plugin {
             id: plugin.id.0.clone(),

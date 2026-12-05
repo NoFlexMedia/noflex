@@ -8,13 +8,21 @@ use ort::{session::Session, value::TensorRef};
 
 use crate::InferenceError;
 
-/// What a loaded graph takes and gives, beyond `input_ids` and `attention_mask`.
+/// What an embedding graph calls its pooled vector: sentence-transformers'
+/// exports, then a CLIP-style tower's.
+const SENTENCE_OUTPUTS: [&str; 2] = ["sentence_embedding", "pooler_output"];
+
+/// What a loaded graph takes and gives, beyond `input_ids`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Graph {
     /// Takes `token_type_ids`, as BERT-family graphs do: all zeros for one text.
     token_type_ids: bool,
-    /// Gives a `sentence_embedding`, already pooled.
-    sentence_embedding: bool,
+    /// Takes an `attention_mask`. SigLIP's text tower takes none: its
+    /// sequences are padded to a fixed length by the tokenizer, and it pools
+    /// the last token.
+    attention_mask: bool,
+    /// Gives a vector already pooled, under this name (`SENTENCE_OUTPUTS`).
+    sentence_embedding: Option<String>,
     /// Gives each token's vector under this name: `last_hidden_state`, or else
     /// the only output of rank 3.
     token_output: Option<String>,
@@ -23,7 +31,7 @@ pub(crate) struct Graph {
 /// How to read one vector per sequence out of a run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Readout {
-    SentenceEmbedding,
+    SentenceEmbedding(String),
     Mean(String),
     Cls(String),
 }
@@ -46,9 +54,14 @@ impl Graph {
                 .inputs()
                 .iter()
                 .any(|input| input.name() == "token_type_ids"),
-            sentence_embedding: outputs
+            attention_mask: session
+                .inputs()
                 .iter()
-                .any(|output| output.name() == "sentence_embedding"),
+                .any(|input| input.name() == "attention_mask"),
+            sentence_embedding: SENTENCE_OUTPUTS
+                .iter()
+                .find(|name| outputs.iter().any(|output| output.name() == **name))
+                .map(|name| (*name).to_string()),
             token_output,
         }
     }
@@ -62,8 +75,11 @@ impl Graph {
             })
         };
         match pooling {
-            EmbeddingPooling::Auto if self.sentence_embedding => Ok(Readout::SentenceEmbedding),
-            EmbeddingPooling::Auto | EmbeddingPooling::Mean => tokens().map(Readout::Mean),
+            EmbeddingPooling::Auto => match &self.sentence_embedding {
+                Some(name) => Ok(Readout::SentenceEmbedding(name.clone())),
+                None => tokens().map(Readout::Mean),
+            },
+            EmbeddingPooling::Mean => tokens().map(Readout::Mean),
             EmbeddingPooling::Cls => tokens().map(Readout::Cls),
         }
     }
@@ -112,8 +128,15 @@ pub(crate) fn run(
     let types = graph.token_type_ids.then(|| vec![0i64; batch.ids.len()]);
     let mut inputs = ort::inputs![
         "input_ids" => TensorRef::from_array_view((shape, batch.ids.as_slice())).map_err(failed)?,
-        "attention_mask" => TensorRef::from_array_view((shape, batch.mask.as_slice())).map_err(failed)?,
     ];
+    if graph.attention_mask {
+        inputs.push((
+            "attention_mask".into(),
+            TensorRef::from_array_view((shape, batch.mask.as_slice()))
+                .map_err(failed)?
+                .into(),
+        ));
+    }
     if let Some(types) = &types {
         inputs.push((
             "token_type_ids".into(),
@@ -124,8 +147,7 @@ pub(crate) fn run(
     }
     let outputs = session.run(inputs).map_err(failed)?;
     let name = match readout {
-        Readout::SentenceEmbedding => "sentence_embedding",
-        Readout::Mean(name) | Readout::Cls(name) => name,
+        Readout::SentenceEmbedding(name) | Readout::Mean(name) | Readout::Cls(name) => name,
     };
     let output = outputs
         .get(name)
@@ -139,7 +161,7 @@ pub(crate) fn run(
         )));
     }
     match readout {
-        Readout::SentenceEmbedding => Ok(values
+        Readout::SentenceEmbedding(_) => Ok(values
             .chunks_exact(values.len() / batch.rows)
             .map(<[f32]>::to_vec)
             .collect()),
@@ -241,19 +263,20 @@ mod tests {
     fn readout_prefers_the_graphs_own_pooling_only_on_auto() {
         let both = Graph {
             token_type_ids: false,
-            sentence_embedding: true,
+            attention_mask: true,
+            sentence_embedding: Some("sentence_embedding".to_string()),
             token_output: Some("last_hidden_state".to_string()),
         };
         assert_eq!(
             both.readout(EmbeddingPooling::Auto).unwrap(),
-            Readout::SentenceEmbedding
+            Readout::SentenceEmbedding("sentence_embedding".to_string())
         );
         assert_eq!(
             both.readout(EmbeddingPooling::Cls).unwrap(),
             Readout::Cls("last_hidden_state".to_string())
         );
         let tokens_only = Graph {
-            sentence_embedding: false,
+            sentence_embedding: None,
             ..both.clone()
         };
         assert_eq!(

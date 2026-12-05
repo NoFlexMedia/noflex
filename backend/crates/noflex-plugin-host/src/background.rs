@@ -38,6 +38,9 @@ pub enum BackgroundTaskKind {
     PhotoOptimize,
     /// Rendering photos' edits.
     PhotoEdits,
+    /// Reading people's photos for search, faces, pets, text, labels and
+    /// places. Never names a photo: they're their owners' alone.
+    PhotoAnalysis,
 }
 
 /// What a run is doing now.
@@ -70,6 +73,10 @@ pub enum BackgroundStep {
     PhotoDiscarding,
     /// Rendering photos as they were edited.
     PhotoEditing,
+    /// Running Photos' models over new photos.
+    AnalysingPhotos,
+    /// Grouping faces and pets into people and pets.
+    GroupingFaces,
 }
 
 /// A sweep and how it's going.

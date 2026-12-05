@@ -3238,9 +3238,12 @@ dependencies = [
  "async-graphql-axum",
  "async-trait",
  "axum",
+ "base64 0.23.1",
+ "crc32fast",
  "directories",
  "figment",
  "futures",
+ "getrandom 0.3.4",
  "hex",
  "image",
  "libc",
@@ -3277,7 +3280,9 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "walkdir",
  "windows-service",
+ "zip",
 ]
 
 [[package]]

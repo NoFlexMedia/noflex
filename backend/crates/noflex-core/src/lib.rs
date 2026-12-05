@@ -21,9 +21,9 @@ pub use events::{DomainEvent, DomainEventBus};
 pub use ids::{
     AlbumCommentId, AlbumId, ApiKeyId, ChannelId, CollectionId, DeviceCodeId, DeviceId,
     DownloadedSubtitleId, EditionId, EpgProgramId, ExportJobId, InviteId, LibraryId,
-    LinkedServerId, LiveTvSourceId, MediaFileId, OptimizedVersionId, PhotoFolderId, PhotoImportId,
-    PlaySessionId, PlaylistId, RecordingId, RecordingScheduleId, SessionId, ShareLinkId, TagId,
-    UserId, WatchRoomId, WorkId,
+    LinkedServerId, LiveTvSourceId, MediaFileId, OptimizedVersionId, PhotoClusterId,
+    PhotoDetectionId, PhotoFolderId, PhotoImportId, PlaySessionId, PlaylistId, RecordingId,
+    RecordingScheduleId, SessionId, ShareLinkId, TagId, UserId, WatchRoomId, WorkId,
 };
 pub use model::{
     AudioCodec, AudioObjectType, ChannelLayout, ColorPrimaries, DolbyVisionProfile,

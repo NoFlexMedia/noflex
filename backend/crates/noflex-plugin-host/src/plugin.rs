@@ -2524,6 +2524,7 @@ mod tests {
             model_id: "fixture/embed-v1".into(),
             dimensions,
             custom_models: false,
+            purpose: crate::EmbeddingPurpose::Works,
         }
     }
 

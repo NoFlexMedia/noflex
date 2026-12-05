@@ -140,3 +140,11 @@ typed_id!(
     ShareLinkId,
     "Identifier for a public link to photos, which anyone holding it can open."
 );
+typed_id!(
+    PhotoDetectionId,
+    "Identifier for a face or pet found in a photo."
+);
+typed_id!(
+    PhotoClusterId,
+    "Identifier for a person or pet: the faces or animals taken to be one."
+);

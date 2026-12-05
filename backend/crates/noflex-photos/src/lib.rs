@@ -14,6 +14,7 @@
 
 mod container;
 mod exif;
+pub mod formats;
 pub mod names;
 mod xmp;
 

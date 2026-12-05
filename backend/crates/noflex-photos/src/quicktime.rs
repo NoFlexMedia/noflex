@@ -104,7 +104,15 @@ fn child<'a>(body: &'a [u8], kind: &[u8]) -> Option<&'a [u8]> {
 
 fn from_moov(moov: &[u8]) -> ClipMetadata {
     let mut out = ClipMetadata::default();
-    let keyed = child(moov, b"meta").map(keyed_metadata).unwrap_or_default();
+    // iPhones keep the keys in moov's meta, ffmpeg in udta's.
+    let keyed = [
+        child(moov, b"meta"),
+        child(moov, b"udta").and_then(|udta| child(udta, b"meta")),
+    ]
+    .into_iter()
+    .flatten()
+    .flat_map(keyed_metadata)
+    .collect::<Vec<_>>();
     for (key, value) in &keyed {
         match key.as_str() {
             CONTENT_IDENTIFIER => out.content_id = Some(value.clone()),
@@ -234,8 +242,9 @@ pub(crate) mod tests {
     }
 
     /// A QuickTime file as an iPhone writes a Live Photo's clip: `ftyp`,
-    /// `mdat`, then `moov` with keyed metadata.
-    pub(crate) fn live_clip(content_id: &str, created: &str) -> Vec<u8> {
+    /// `mdat`, then `moov` with keyed metadata, inside `udta` as ffmpeg
+    /// writes it if `in_udta`.
+    pub(crate) fn live_clip(content_id: &str, created: &str, in_udta: bool) -> Vec<u8> {
         let mut keys = vec![0u8; 4];
         keys.extend_from_slice(&2u32.to_be_bytes());
         for key in [CONTENT_IDENTIFIER, CREATION_DATE] {
@@ -256,7 +265,8 @@ pub(crate) mod tests {
         let mut mvhd = vec![0u8; 100];
         mvhd[4..8].copy_from_slice(&3_900_000_000u32.to_be_bytes());
         let mut moov = atom(b"mvhd", &mvhd);
-        moov.extend(atom(b"meta", &meta));
+        let meta = atom(b"meta", &meta);
+        moov.extend(if in_udta { atom(b"udta", &meta) } else { meta });
         let mut file = atom(b"ftyp", b"qt  \0\0\0\0qt  ");
         file.extend(atom(b"mdat", &[9; 1000]));
         file.extend(atom(b"moov", &moov));
@@ -265,9 +275,14 @@ pub(crate) mod tests {
 
     #[test]
     fn reads_a_live_photo_clip() {
-        let file = live_clip("B1B2C3D4-0000", "2026-07-04T21:15:30-0700");
+        let file = live_clip("B1B2C3D4-0000", "2026-07-04T21:15:30-0700", false);
         let clip = read_clip(&mut Cursor::new(file));
         assert_eq!(clip.content_id.as_deref(), Some("B1B2C3D4-0000"));
+        let file = live_clip("B1B2C3D4-0000", "2026-07-04T21:15:30-0700", true);
+        assert_eq!(
+            read_clip(&mut Cursor::new(file)).content_id.as_deref(),
+            Some("B1B2C3D4-0000")
+        );
         assert_eq!(
             clip.taken_at,
             Some(CaptureTime {

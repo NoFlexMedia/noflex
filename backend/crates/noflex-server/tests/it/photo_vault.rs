@@ -757,12 +757,29 @@ async fn a_takeout_lands_with_what_its_sidecars_say() {
             .parse()
             .expect("uuid"),
     );
+    let albums = f
+        .store
+        .photo_albums_for(f.owner.user)
+        .await
+        .expect("albums");
+    assert_eq!(
+        albums.iter().map(|a| a.title.as_str()).collect::<Vec<_>>(),
+        vec!["Road Trip"],
+        "Takeout's album became one of the owner's"
+    );
     assert_eq!(
         f.store
-            .imported_photo_albums(first_work)
+            .photo_month_assets(
+                f.owner.user,
+                noflex_storage::PhotoScope::Album(albums[0].id),
+                "2019-06"
+            )
             .await
-            .expect("albums"),
-        vec!["Road Trip".to_string()]
+            .expect("album")
+            .iter()
+            .map(|asset| asset.work_id)
+            .collect::<Vec<_>>(),
+        vec![first_work]
     );
     let july = f
         .data(

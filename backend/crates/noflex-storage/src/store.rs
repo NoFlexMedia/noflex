@@ -647,14 +647,13 @@ pub trait Storage: Send + Sync + 'static {
         import: PhotoImportId,
     ) -> StorageResult<Vec<PhotoImportArchive>>;
     /// Record what an import knows of `work` beyond its bytes; see
-    /// [`ImportedPhotoDetails`].
+    /// [`ImportedPhotoDetails`]. An album name finds the owner's album of
+    /// that title, the oldest when there are several, or makes one.
     async fn record_imported_photo_details(
         &self,
         work: WorkId,
         details: &ImportedPhotoDetails,
     ) -> StorageResult<()>;
-    /// The album names an import recorded for `work`, sorted.
-    async fn imported_photo_albums(&self, work: WorkId) -> StorageResult<Vec<String>>;
     /// Attach `folder`. The same path twice to one library is
     /// [`StorageError::Conflict`](crate::StorageError::Conflict).
     async fn attach_photo_folder(&self, folder: &AttachedPhotoFolder) -> StorageResult<()>;

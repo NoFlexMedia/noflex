@@ -1261,14 +1261,6 @@ CREATE TABLE IF NOT EXISTS photo_import_archives (
     PRIMARY KEY (import_id, position)
 );
 
--- The albums Takeout says an imported photo was in, by name, kept until
--- albums are made from them.
-CREATE TABLE IF NOT EXISTS photo_import_albums (
-    work_id BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
-    album   TEXT NOT NULL,
-    PRIMARY KEY (work_id, album)
-);
-
 -- Photos: albums and sharing
 
 -- An album: an owner's selection of photos, shown in the order they were

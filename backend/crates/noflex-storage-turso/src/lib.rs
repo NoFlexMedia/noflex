@@ -1209,13 +1209,9 @@ impl Storage for TursoStore {
         work: WorkId,
         details: &ImportedPhotoDetails,
     ) -> StorageResult<()> {
-        transact!(self, Lane::Concurrent, |conn| {
+        transact!(self, Lane::Serial, |conn| {
             repo::photo_imports::record_details(conn, work, details)
         })
-    }
-    async fn imported_photo_albums(&self, work: WorkId) -> StorageResult<Vec<String>> {
-        let (_schema, conn) = self.reader().await?;
-        repo::photo_imports::albums(&conn, work).await
     }
     async fn attach_photo_folder(&self, folder: &AttachedPhotoFolder) -> StorageResult<()> {
         transact!(self, Lane::Serial, |conn| {

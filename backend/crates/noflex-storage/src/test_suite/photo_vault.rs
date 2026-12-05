@@ -452,6 +452,7 @@ pub(super) async fn photo_imports_round_trip<S: Storage + ?Sized>(store: &S) {
         location: Some(elsewhere),
         description: Some("Lighthouse at dusk".into()),
         favorite: true,
+        archived: false,
         albums: vec!["Trip".into(), "Best of".into()],
     };
     store
@@ -463,6 +464,7 @@ pub(super) async fn photo_imports_round_trip<S: Storage + ?Sized>(store: &S) {
             landed.work.id,
             &ImportedPhotoDetails {
                 description: Some("later".into()),
+                archived: true,
                 albums: vec!["Trip".into()],
                 ..Default::default()
             },
@@ -475,6 +477,7 @@ pub(super) async fn photo_imports_round_trip<S: Storage + ?Sized>(store: &S) {
         .expect("asset")
         .expect("there");
     assert!(asset.favorite);
+    assert!(asset.archived, "Takeout's archive is kept");
     assert_eq!(
         asset.location, landed.asset.location,
         "the photo's own place wins"
@@ -489,12 +492,15 @@ pub(super) async fn photo_imports_round_trip<S: Storage + ?Sized>(store: &S) {
             .as_deref(),
         Some("Lighthouse at dusk")
     );
+    let mut albums = store.photo_albums_for(owner.id).await.expect("albums");
+    albums.sort_by(|a, b| a.title.cmp(&b.title));
     assert_eq!(
-        store
-            .imported_photo_albums(landed.work.id)
-            .await
-            .expect("albums"),
-        vec!["Best of".to_string(), "Trip".to_string()]
+        albums
+            .iter()
+            .map(|album| (album.title.as_str(), album.item_count))
+            .collect::<Vec<_>>(),
+        vec![("Best of", 1), ("Trip", 1)],
+        "each name is one album of the owner's, made once"
     );
     let upload = make_upload(library.id, 61, 100);
     store

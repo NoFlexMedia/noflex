@@ -97,7 +97,10 @@ pub struct ImportedPhotoDetails {
     pub description: Option<String>,
     /// Marks it a favorite; never unmarks one.
     pub favorite: bool,
-    /// Albums it was in, by name.
+    /// Archives it; never brings one back.
+    pub archived: bool,
+    /// Albums it was in, by name: it goes into the owner's album of each name,
+    /// made if they have none.
     pub albums: Vec<String>,
 }
 

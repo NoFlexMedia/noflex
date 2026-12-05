@@ -622,6 +622,81 @@ pub(crate) async fn delete_album(
     Ok(found)
 }
 
+/// Put `work` in each of its owner's albums named in `names`, the oldest of
+/// a title when there are several, making those they have none of. Must run
+/// in a serial transaction: an album is found before it's made.
+pub(crate) async fn file_in_named_albums(
+    conn: &Connection,
+    work: WorkId,
+    names: &[String],
+) -> StorageResult<()> {
+    let names: Vec<&str> = names
+        .iter()
+        .map(|name| name.trim())
+        .filter(|name| !name.is_empty())
+        .collect();
+    if names.is_empty() {
+        return Ok(());
+    }
+    let owner = match one_value(
+        conn,
+        "SELECT pl.owner_id FROM photo_assets pa \
+         JOIN photo_libraries pl ON pl.library_id = pa.library_id WHERE pa.work_id = ?1",
+        vec![id(work.into_uuid())],
+    )
+    .await?
+    {
+        Value::Null => return Err(StorageError::NotFound),
+        value => user_id(&value)?,
+    };
+    let now = OffsetDateTime::now_utc();
+    for name in names {
+        let title: String = name.chars().take(MAX_IMPORTED_TITLE_CHARS).collect();
+        let found = one_value(
+            conn,
+            "SELECT id FROM albums WHERE owner_id = ?1 AND title = ?2 \
+             ORDER BY created_at, id LIMIT 1",
+            vec![id(owner.into_uuid()), Value::Text(title.clone())],
+        )
+        .await?;
+        let album = match found {
+            Value::Null => {
+                let album = PhotoAlbum {
+                    id: AlbumId::new(),
+                    owner_id: owner,
+                    title,
+                    description: None,
+                    cover_work_id: None,
+                    fidelity: None,
+                    created_at: now,
+                    updated_at: now,
+                    item_count: 0,
+                    member_count: 0,
+                };
+                create_album(conn, &album).await?;
+                album.id
+            }
+            value => AlbumId::from_uuid(blob_to_uuid(col_blob(&value)?)?),
+        };
+        conn.execute(
+            "INSERT INTO album_items (album_id, work_id, added_by, added_at) \
+             VALUES (?1, ?2, ?3, ?4) ON CONFLICT(album_id, work_id) DO NOTHING",
+            vec![
+                id(album.into_uuid()),
+                id(work.into_uuid()),
+                id(owner.into_uuid()),
+                Value::Text(dt_to_text(now)?),
+            ],
+        )
+        .await
+        .map_err(map_turso)?;
+    }
+    Ok(())
+}
+
+/// The longest album title an import makes, as the API allows.
+const MAX_IMPORTED_TITLE_CHARS: usize = 200;
+
 fn role_to_text(role: AlbumRole) -> &'static str {
     match role {
         AlbumRole::Viewer => "viewer",

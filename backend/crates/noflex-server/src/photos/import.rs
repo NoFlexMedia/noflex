@@ -666,6 +666,7 @@ impl Run<'_> {
             }),
             description: sidecar.and_then(|s| s.description.clone()),
             favorite: sidecar.is_some_and(|s| s.favorite),
+            archived: sidecar.is_some_and(|s| s.archived),
             albums: item.album.iter().cloned().collect(),
         };
         if details == ImportedPhotoDetails::default() {

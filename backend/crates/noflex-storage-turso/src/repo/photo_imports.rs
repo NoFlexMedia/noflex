@@ -280,6 +280,8 @@ pub(crate) async fn archives(
     Ok(out)
 }
 
+/// Must run in a serial transaction: an album is found by name before it's
+/// made, and items reference a work a purge could be deleting.
 pub(crate) async fn record_details(
     conn: &Connection,
     work: WorkId,
@@ -289,6 +291,14 @@ pub(crate) async fn record_details(
     if details.favorite {
         conn.execute(
             "UPDATE photo_assets SET favorite = 1 WHERE work_id = ?1",
+            vec![work_id.clone()],
+        )
+        .await
+        .map_err(map_turso)?;
+    }
+    if details.archived {
+        conn.execute(
+            "UPDATE photo_assets SET archived = 1 WHERE work_id = ?1",
             vec![work_id.clone()],
         )
         .await
@@ -316,31 +326,7 @@ pub(crate) async fn record_details(
         .await
         .map_err(map_turso)?;
     }
-    for album in &details.albums {
-        conn.execute(
-            "INSERT INTO photo_import_albums (work_id, album) VALUES (?1, ?2) \
-             ON CONFLICT(work_id, album) DO NOTHING",
-            vec![work_id.clone(), Value::Text(album.clone())],
-        )
-        .await
-        .map_err(map_turso)?;
-    }
-    Ok(())
-}
-
-pub(crate) async fn albums(conn: &Connection, work: WorkId) -> StorageResult<Vec<String>> {
-    let mut rows = conn
-        .query(
-            "SELECT album FROM photo_import_albums WHERE work_id = ?1 ORDER BY album",
-            vec![id(work.into_uuid())],
-        )
-        .await
-        .map_err(map_turso)?;
-    let mut out = Vec::new();
-    while let Some(row) = rows.next().await.map_err(map_turso)? {
-        out.push(col_text(&row.get_value(0).map_err(map_turso)?)?.to_string());
-    }
-    Ok(out)
+    crate::repo::photo_sharing::file_in_named_albums(conn, work, &details.albums).await
 }
 
 const FOLDER_COLUMNS: &str = "id, library_id, path, attached_at";

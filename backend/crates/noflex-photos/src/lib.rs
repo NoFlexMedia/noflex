@@ -148,6 +148,11 @@ pub fn read_still(bytes: &[u8]) -> StillMetadata {
         meta.height = u32::try_from(size.height).ok();
     }
     exif::read_into(bytes, &mut meta);
+    if bytes.get(4..8) == Some(b"ftyp") {
+        // A HEIF turns itself with `irot`, which the size above already
+        // applied; its EXIF orientation only repeats it.
+        meta.orientation = Orientation::default();
+    }
     let packet = xmp::find_packet(bytes)
         .map(xmp::Xmp::parse)
         .unwrap_or_default();

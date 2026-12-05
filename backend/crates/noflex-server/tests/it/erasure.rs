@@ -247,9 +247,18 @@ async fn erasing_the_server_lands_at_first_run_setup_and_keeps_the_media() {
         cfg.optimized_dir().join(&version),
         chosen.join(&version),
         cfg.data_dir.join("jwt.key"),
+        cfg.data_dir.join("photos.key"),
+        cfg.photos_dir()
+            .join(uuid::Uuid::now_v7().to_string())
+            .join("2026")
+            .join(uuid::Uuid::now_v7().to_string()),
+        cfg.photos_dir()
+            .join(".uploads")
+            .join(uuid::Uuid::now_v7().to_string()),
     ];
     let kept = [
         media.clone(),
+        cfg.photos_dir().join("README.txt"),
         cfg.optimized_dir().join("notes.txt"),
         chosen.join("holiday.mp4"),
     ];

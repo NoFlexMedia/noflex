@@ -62,6 +62,33 @@ pub struct Config {
     pub cache: CacheConfig,
     #[serde(default)]
     pub external_auth: ExternalAuthConfig,
+    #[serde(default)]
+    pub photos: PhotosConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PhotosConfig {
+    /// Every user's Photos library, encrypted; unset means `photos/` under
+    /// `data_dir`. It holds originals, so it belongs on durable,
+    /// backed-up storage, beside `photos.key`'s backup.
+    pub dir: Option<PathBuf>,
+    /// Days an optimized photo's original is kept when its library doesn't
+    /// say.
+    pub original_grace_days: u32,
+    /// Hours an unfinished upload waits before it's abandoned and its
+    /// reservation freed.
+    pub abandon_upload_hours: u32,
+}
+
+impl Default for PhotosConfig {
+    fn default() -> Self {
+        Self {
+            dir: None,
+            original_grace_days: 30,
+            abandon_upload_hours: 7 * 24,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -387,6 +414,7 @@ impl Default for Config {
                 subtitle_keep_days: 30,
             },
             external_auth: ExternalAuthConfig::default(),
+            photos: PhotosConfig::default(),
         }
     }
 }
@@ -520,6 +548,14 @@ impl Config {
         self.data_dir.join("accelerators")
     }
 
+    /// Photos libraries: `photos.dir`, or `photos/` under `data_dir`.
+    pub fn photos_dir(&self) -> PathBuf {
+        self.photos
+            .dir
+            .clone()
+            .unwrap_or_else(|| self.data_dir.join("photos"))
+    }
+
     /// Live TV recordings, always under `data_dir`.
     pub fn recordings_dir(&self) -> PathBuf {
         self.data_dir.join("recordings")
@@ -627,6 +663,9 @@ pub const ENV_KEYS: &[(&str, &str)] = &[
     ("TRANSCODER_TONEMAP_CURVE", "transcoder.tonemap_curve"),
     ("TRANSCODER_OPTIMIZE_ENABLED", "transcoder.optimize.enabled"),
     ("TRANSCODER_OPTIMIZE_DIR", "transcoder.optimize.dir"),
+    ("PHOTOS_DIR", "photos.dir"),
+    ("PHOTOS_ORIGINAL_GRACE_DAYS", "photos.original_grace_days"),
+    ("PHOTOS_ABANDON_UPLOAD_HOURS", "photos.abandon_upload_hours"),
     (
         "TRANSCODER_OPTIMIZE_MAX_STORAGE_GB",
         "transcoder.optimize.max_storage_gb",

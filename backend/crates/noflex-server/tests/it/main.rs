@@ -21,6 +21,7 @@ mod library_watchers;
 mod live_tv_dvr;
 mod movie_art;
 mod optimize;
+mod photos;
 mod plugin_lifecycle;
 mod plugin_links;
 mod restrictions;

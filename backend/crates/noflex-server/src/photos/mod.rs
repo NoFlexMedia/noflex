@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Each user's own Photos library on disk: its keys, uploads into it, and
+//! serving what's in it.
+//!
+//! Everything under the photos folder is sealed with `noflex-crypto`, each
+//! file under its own key derived from its library's data key, which the
+//! server's `photos.key` wraps. Bytes are sealed as they arrive and opened
+//! as they're read, so nothing a user uploads is ever on disk in the clear.
+
+mod ingest;
+mod keys;
+mod routes;
+
+pub use ingest::{Ingest, IngestError};
+pub use keys::{KEY_FILE, PhotoKeyError, PhotoKeys};
+pub use routes::{PhotoRouteState, routes, spawn_upload_sweeper};

@@ -34,6 +34,7 @@ pub mod metrics;
 pub mod movie_art;
 pub mod optimize_worker;
 pub mod optimized_serve;
+pub mod photos;
 pub mod plugin_links;
 pub mod restricted_routes;
 pub mod scan_scheduler;

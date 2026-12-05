@@ -204,6 +204,11 @@ async fn run(
     }
     let jwt: Arc<JwtConfig> =
         Arc::new(JwtConfig::for_server(&cfg.data_dir).context("load or create JWT signing key")?);
+    let photo_keys = Arc::new(
+        noflex_server::photos::PhotoKeys::open(&cfg.data_dir, storage.clone())
+            .await
+            .context("open the Photos key")?,
+    );
 
     // Bring up the plugin runtime. Loads any `.wasm` plugins from the
     // tiered search path; missing directories are tolerated. The epoch
@@ -712,6 +717,20 @@ async fn run(
         pressure: pressure.clone(),
     })
     .spawn();
+    let photo_ingest = Arc::new(noflex_server::photos::Ingest::new(
+        storage.clone(),
+        photo_keys,
+        cfg.photos_dir(),
+    ));
+    noflex_server::photos::spawn_upload_sweeper(
+        photo_ingest.clone(),
+        std::time::Duration::from_secs(u64::from(cfg.photos.abandon_upload_hours) * 60 * 60),
+    );
+    let photo_routes = noflex_server::photos::routes(noflex_server::photos::PhotoRouteState::new(
+        storage.clone(),
+        jwt.clone(),
+        photo_ingest,
+    ));
     let recordings_dir = cfg.recordings_dir();
     std::fs::create_dir_all(&recordings_dir)
         .with_context(|| format!("create recordings dir {}", recordings_dir.display()))?;
@@ -795,6 +814,7 @@ async fn run(
         .layer(axum::Extension(storage.clone()))
         .layer(axum::Extension(noflex_graphql::CastSdk(cfg.cast_sdk)))
         .merge(restricted_routes)
+        .merge(photo_routes)
         .merge(artwork_candidate_routes);
     let app = if cfg.cross_origin {
         app.layer(noflex_server::web::cross_origin_layer(storage.clone()))

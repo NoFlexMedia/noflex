@@ -270,7 +270,53 @@ impl noflex_storage::MediaUrlSigner for JwtMediaUrlSigner {
         )
         .map_err(|error| error.to_string())
     }
+
+    fn sign_photo_token(
+        &self,
+        user: UserId,
+        session: Option<SessionId>,
+        work: noflex_core::WorkId,
+    ) -> Result<String, String> {
+        noflex_auth::issue_bucketed_media_token(
+            &self.jwt,
+            user,
+            session,
+            &photo_token_target(&work.to_string()),
+            time::OffsetDateTime::now_utc(),
+        )
+        .map_err(|error| error.to_string())
+    }
+
+    fn sign_photo_upload_token(
+        &self,
+        user: UserId,
+        session: Option<SessionId>,
+        upload: noflex_core::MediaFileId,
+    ) -> Result<String, String> {
+        issue_media_token(
+            &self.jwt,
+            user,
+            session,
+            &photo_upload_token_target(&upload.to_string()),
+            PHOTO_UPLOAD_TOKEN_TTL,
+        )
+        .map_err(|error| error.to_string())
+    }
 }
+
+/// Token target for every file of a photo or video.
+pub fn photo_token_target(work: &str) -> String {
+    format!("photo:{work}")
+}
+
+/// Token target for sending one upload.
+pub fn photo_upload_token_target(upload: &str) -> String {
+    format!("photo-upload:{upload}")
+}
+
+/// How long an upload's URL works: a phone sending a long video in the
+/// background, on and off Wi-Fi, can take days.
+const PHOTO_UPLOAD_TOKEN_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// Token target for an offered artwork candidate's preview.
 pub fn artwork_candidate_token_target(candidate: &str) -> String {

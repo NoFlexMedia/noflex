@@ -182,6 +182,22 @@ pub trait MediaUrlSigner: Send + Sync {
         session: Option<SessionId>,
         candidate: &str,
     ) -> Result<String, String>;
+    /// Token for every file of the photo or video `work`, deterministic like
+    /// [`MediaUrlSigner::sign_image_token`].
+    fn sign_photo_token(
+        &self,
+        user: UserId,
+        session: Option<SessionId>,
+        work: WorkId,
+    ) -> Result<String, String>;
+    /// Token for sending upload `upload`, which lasts long enough for a
+    /// phone to finish it in the background.
+    fn sign_photo_upload_token(
+        &self,
+        user: UserId,
+        session: Option<SessionId>,
+        upload: MediaFileId,
+    ) -> Result<String, String>;
 }
 
 /// `value` percent-encoded for a URL's query: everything but RFC 3986's

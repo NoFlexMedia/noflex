@@ -91,8 +91,12 @@ pub struct ResetPaths {
     /// Where optimized versions go. An operator may have chosen a folder that
     /// holds their own files, so only what the worker names its files goes.
     pub optimized: Vec<PathBuf>,
-    /// The token signing key, so no token from before outlives the erasure.
-    pub signing_key: PathBuf,
+    /// The token signing key, so no token from before outlives the erasure,
+    /// and the Photos key, which nothing left can use.
+    pub keys: Vec<PathBuf>,
+    /// The Photos folder. An operator may have chosen one that holds their own
+    /// files, so only what the server names there goes.
+    pub photos: PathBuf,
 }
 
 impl ResetPaths {
@@ -107,7 +111,11 @@ impl ResetPaths {
                 cfg.recordings_dir(),
             ],
             optimized: vec![cfg.optimized_dir()],
-            signing_key: cfg.data_dir.join("jwt.key"),
+            keys: vec![
+                cfg.data_dir.join("jwt.key"),
+                cfg.data_dir.join(crate::photos::KEY_FILE),
+            ],
+            photos: cfg.photos_dir(),
         }
     }
 }
@@ -141,10 +149,15 @@ pub async fn finish_reset(storage: &dyn Storage, paths: &ResetPaths) -> anyhow::
             .await
             .with_context(|| format!("clear optimized versions from {}", dir.display()))?;
     }
-    match tokio::fs::remove_file(&paths.signing_key).await {
-        Ok(()) => {}
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(error) => return Err(error).context("remove the signing key"),
+    remove_photo_libraries(&paths.photos)
+        .await
+        .with_context(|| format!("clear Photos libraries from {}", paths.photos.display()))?;
+    for key in &paths.keys {
+        match tokio::fs::remove_file(key).await {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error).with_context(|| format!("remove {}", key.display())),
+        }
     }
     storage.finish_server_reset().await?;
     tracing::warn!("server erased; it's waiting for first-run setup");
@@ -164,6 +177,25 @@ async fn empty(dir: &Path) -> std::io::Result<()> {
             tokio::fs::remove_dir_all(entry.path()).await?;
         } else {
             tokio::fs::remove_file(entry.path()).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Remove the folders the server keeps Photos libraries and uploads in:
+/// `.uploads`, and those named by a library's id.
+async fn remove_photo_libraries(dir: &Path) -> std::io::Result<()> {
+    let mut entries = match tokio::fs::read_dir(dir).await {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    while let Some(entry) = entries.next_entry().await? {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let ours = name == ".uploads" || uuid::Uuid::parse_str(&name).is_ok();
+        if ours && entry.file_type().await?.is_dir() {
+            tokio::fs::remove_dir_all(entry.path()).await?;
         }
     }
     Ok(())

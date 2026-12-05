@@ -23,6 +23,14 @@ The `noflex` binary: config, wiring, HTTP routes, and the background workers. Se
 
 - **Removing an optimized version doesn't stop the planner wanting it**: it's remade while a mark or a prediction wants it. Unwanted copies are swept, not just evicted (`src/optimize_worker.rs`).
 
+## Photos
+
+- **Nothing a user uploads is on disk in the clear**, temporary files included. Everything under `photos.dir` is sealed with `noflex-crypto`: an upload is sealed as its bytes arrive (`src/photos/routes.rs`) and verified against its declared SHA-256 by reading the sealed file back (`Ingest::land`).
+- **A file's key is derived from its media file's id.** A sealed file can move or be renamed, but never take another id; an upload's id is the media file it becomes, so landing is a rename.
+- **`photos.key` is made the first time a library needs a key, and its loss is fatal.** `PhotoKeys::open` refuses to start when any library's data key is wrapped and the file is gone, rather than make a new key and orphan every photo.
+- Photo byte routes take `photo:{work}` and `photo-upload:{id}` media tokens. An upload's URL lasts a week so a phone can finish it in the background; `HEAD` reports `Upload-Offset`, a whole number of sealed segments, and a `PUT` with `Content-Range` carries on from there, skipping bytes it already has.
+- Erasing the server removes `photos.key`, and from `photos.dir` only `.uploads` and folders named by a library id.
+
 ## Erasure
 
 - **Deleting an account is one serial transaction** (`Storage::delete_account`): the user row, sessions and API keys go before the mutation answers. What can't cascade (the activity log, files on disk) waits in `account_purges` for `PurgeWorker` (`src/erasure.rs`).

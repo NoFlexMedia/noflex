@@ -151,12 +151,13 @@ Set `backup.dir` to a folder on another volume ([keys](CONFIGURATION.md#backups)
 - To restore, stop the server, move `noflex.db` and any `noflex.db-*` files out of `data_dir`, copy the backup in as `noflex.db`, and start the server.
 - Backups hold each user's keys to the servers they've linked, unencrypted, so store them as you would passwords.
 - `jwt.key` in `data_dir` signs sessions; without it, everyone signs in again. `optimized/` can be left out, as the server prepares versions again as needed.
+- **`photos.key` in `data_dir` is the only way into every Photos library.** Back it up with the photos folder (`photos.dir`), but keep the copies apart: either alone is useless, together they're everyone's pictures. Lose the key and the photos are gone for good; the server refuses to start rather than make a new one.
 
 ## Deleted accounts
 
 Anyone can delete their own account, from Account in the web client or You in the apps, and an administrator can delete anyone's.
 
-- The account goes at once with everything that's theirs: sessions and API keys, watch history, devices, playlists, invites, linked services and servers, picture. Their activity log entries, offline copies and recordings are cleared in the background, or at the next start if the server stops first.
+- The account goes at once with everything that's theirs: sessions and API keys, watch history, devices, playlists, invites, linked services and servers, picture, and their Photos library. Their activity log entries, offline copies, recordings and photo files are cleared in the background, or at the next start if the server stops first.
 - Backups and log files made earlier keep what they hold until they're pruned or rotated.
 - **The last administrator deleting their account erases the server.** The apps and the web client warn twice first. Everyone is signed out, and the server restarts to empty its database, the transcode, image and embedding caches, `downloads/` and `recordings/` in `data_dir`, and the optimized versions it made, then waits at first-run setup. Media files, the config file and backups stay. An erasure interrupted by a stop finishes at the next start, before anything else runs.
 - Point each cache setting only at a folder that holds nothing else: erasure empties it whole.

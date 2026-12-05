@@ -26,6 +26,8 @@ noflex-plugin-host = { workspace = true }
 noflex-transcoder = { workspace = true }
 noflex-auth = { workspace = true }
 noflex-segments = { workspace = true }
+noflex-crypto = { workspace = true }
+noflex-photos = { workspace = true }
 
 axum = { workspace = true }
 async-trait = { workspace = true }

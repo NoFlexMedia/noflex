@@ -1,0 +1,566 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! `PUT`/`HEAD /photos/uploads/{id}` and `GET /photos/assets/{id}/original`.
+//!
+//! An upload's bytes go up in one `PUT` of the whole file, which a phone's
+//! background transfer can carry, and are sealed as they arrive. A `PUT`
+//! that stops short leaves what was sealed: `HEAD` says how far that is, as
+//! `Upload-Offset`, and a `PUT` with `Content-Range: bytes {offset}-*/{size}`
+//! carries on from there. Bytes before the offset that are sent again are
+//! skipped, so a client can always resend from where it thinks it stopped.
+
+use std::{
+    collections::HashSet,
+    io::{Read as _, Seek as _, SeekFrom, Write as _},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use axum::{
+    Json, Router,
+    body::{Body, Bytes},
+    extract::{Path, Query, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    middleware,
+    response::{IntoResponse, Response},
+    routing::{get, put},
+};
+use futures::StreamExt as _;
+use noflex_auth::{JwtConfig, Principal, auth_middleware};
+use noflex_core::{MediaFileId, WorkId};
+use noflex_crypto::{EncryptingWriter, HEADER_LEN, SecretKey};
+use noflex_storage::{PhotoUpload, Storage};
+use time::OffsetDateTime;
+
+use super::ingest::{Ingest, IngestError};
+use crate::{
+    file_serve::{RangeParse, parse_range},
+    stream::{TokenQuery, byte_route_principal, photo_token_target, photo_upload_token_target},
+};
+
+/// Arrived bytes are sealed in batches this big, off the async threads.
+const BATCH: usize = 4 << 20;
+
+#[derive(Clone)]
+pub struct PhotoRouteState {
+    pub storage: Arc<dyn Storage>,
+    pub jwt: Arc<JwtConfig>,
+    pub ingest: Arc<Ingest>,
+    /// Uploads a `PUT` is writing now: a second one at once is refused.
+    pub writing: Arc<Mutex<HashSet<MediaFileId>>>,
+}
+
+impl PhotoRouteState {
+    pub fn new(storage: Arc<dyn Storage>, jwt: Arc<JwtConfig>, ingest: Arc<Ingest>) -> Self {
+        Self {
+            storage,
+            jwt,
+            ingest,
+            writing: Arc::default(),
+        }
+    }
+}
+
+pub fn routes(state: PhotoRouteState) -> Router {
+    let jwt = state.jwt.clone();
+    let storage = state.storage.clone();
+    Router::new()
+        .route(
+            "/photos/uploads/{upload_id}",
+            put(put_upload).head(head_upload),
+        )
+        .route("/photos/assets/{work_id}/original", get(original))
+        .with_state(state)
+        .layer(middleware::from_fn(auth_middleware))
+        .layer(axum::Extension(jwt.as_ref().clone()))
+        .layer(axum::Extension(storage))
+}
+
+/// Abandon uploads untouched for `after`, hourly and at once, freeing what
+/// they reserved.
+pub fn spawn_upload_sweeper(ingest: Arc<Ingest>, after: Duration) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(60 * 60));
+        loop {
+            tick.tick().await;
+            let before = OffsetDateTime::now_utc() - after;
+            let stale = match ingest.storage().stale_photo_uploads(before).await {
+                Ok(stale) => stale,
+                Err(error) => {
+                    tracing::warn!(%error, "photos: listing abandoned uploads failed");
+                    continue;
+                }
+            };
+            for upload in stale {
+                if let Err(error) = ingest.abandon(upload.id).await {
+                    tracing::warn!(upload = %upload.id, %error, "photos: abandoning an upload failed");
+                }
+            }
+            if let Err(error) = ingest.remove_orphaned_uploads().await {
+                tracing::warn!(%error, "photos: clearing orphaned uploads failed");
+            }
+        }
+    });
+}
+
+/// The caller, if they may send `upload_id`: its library must be theirs.
+async fn owned_upload(
+    state: &PhotoRouteState,
+    principal: &Principal,
+    upload_id: &str,
+    token: Option<&str>,
+) -> Result<PhotoUpload, StatusCode> {
+    let (principal, _) = byte_route_principal(
+        state.storage.as_ref(),
+        principal,
+        &state.jwt,
+        token,
+        &photo_upload_token_target(upload_id),
+    )
+    .await?;
+    let id = uuid::Uuid::parse_str(upload_id)
+        .map(MediaFileId::from_uuid)
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+    let internal = |_| StatusCode::INTERNAL_SERVER_ERROR;
+    let upload = state
+        .storage
+        .get_photo_upload(id)
+        .await
+        .map_err(internal)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let library = state
+        .storage
+        .get_photo_library(upload.library_id)
+        .await
+        .map_err(internal)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    if library.owner_id != principal.user_id {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    Ok(upload)
+}
+
+/// How much of `upload` is sealed on disk, and the length to cut the file
+/// back to before carrying on.
+async fn arrived(ingest: &Ingest, upload: MediaFileId) -> std::io::Result<(u64, u64, u64)> {
+    match tokio::fs::metadata(ingest.upload_path(upload)).await {
+        Ok(meta) => Ok(noflex_crypto::resume_point(meta.len()).unwrap_or((0, 0, 0))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok((0, 0, 0)),
+        Err(error) => Err(error),
+    }
+}
+
+fn offset_headers(offset: u64, size: u64) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert("upload-offset", HeaderValue::from(offset));
+    headers.insert("upload-length", HeaderValue::from(size));
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers
+}
+
+async fn head_upload(
+    State(state): State<PhotoRouteState>,
+    axum::Extension(principal): axum::Extension<Principal>,
+    Path(upload_id): Path<String>,
+    Query(query): Query<TokenQuery>,
+) -> Response {
+    let upload = match owned_upload(&state, &principal, &upload_id, query.token.as_deref()).await {
+        Ok(upload) => upload,
+        Err(status) => return status.into_response(),
+    };
+    match arrived(&state.ingest, upload.id).await {
+        Ok((_, offset, _)) => (
+            StatusCode::NO_CONTENT,
+            offset_headers(offset, upload.size_bytes),
+        )
+            .into_response(),
+        Err(error) => {
+            tracing::error!(upload = %upload.id, %error, "photos: reading an upload failed");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+/// `bytes {start}-{end}/{size}` or `bytes {start}-*/{size}`: where this
+/// request's body starts. No header is the whole file from the start.
+fn content_start(headers: &HeaderMap, size: u64) -> Result<u64, StatusCode> {
+    let Some(range) = headers.get(header::CONTENT_RANGE) else {
+        return Ok(0);
+    };
+    let range = range.to_str().map_err(|_| StatusCode::BAD_REQUEST)?;
+    let (span, total) = range
+        .strip_prefix("bytes ")
+        .and_then(|r| r.split_once('/'))
+        .ok_or(StatusCode::BAD_REQUEST)?;
+    if total != "*" && total.parse::<u64>() != Ok(size) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    span.split_once('-')
+        .and_then(|(start, _)| start.parse().ok())
+        .ok_or(StatusCode::BAD_REQUEST)
+}
+
+/// Releases an upload's claim on being written when the `PUT` ends, however
+/// it ends.
+struct Writing(Arc<Mutex<HashSet<MediaFileId>>>, MediaFileId);
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        self.0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&self.1);
+    }
+}
+
+async fn put_upload(
+    State(state): State<PhotoRouteState>,
+    axum::Extension(principal): axum::Extension<Principal>,
+    Path(upload_id): Path<String>,
+    Query(query): Query<TokenQuery>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let upload = match owned_upload(&state, &principal, &upload_id, query.token.as_deref()).await {
+        Ok(upload) => upload,
+        Err(status) => return status.into_response(),
+    };
+    if !state
+        .writing
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(upload.id)
+    {
+        return (StatusCode::CONFLICT, "this upload is already being sent").into_response();
+    }
+    let _writing = Writing(state.writing.clone(), upload.id);
+    match receive(&state, &upload, &headers, body).await {
+        Ok(response) => response,
+        Err(Failure::Status(status, message)) => (status, message).into_response(),
+        Err(Failure::Ingest(error)) => ingest_failure(&upload, error),
+    }
+}
+
+enum Failure {
+    Status(StatusCode, &'static str),
+    Ingest(IngestError),
+}
+
+impl From<std::io::Error> for Failure {
+    fn from(error: std::io::Error) -> Self {
+        Self::Ingest(error.into())
+    }
+}
+
+fn ingest_failure(upload: &PhotoUpload, error: IngestError) -> Response {
+    match error {
+        IngestError::ChecksumMismatch => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "what arrived doesn't match the declared checksum; begin the upload again",
+        )
+            .into_response(),
+        IngestError::Duplicate => {
+            (StatusCode::CONFLICT, "the library already has this").into_response()
+        }
+        IngestError::NotFound => StatusCode::NOT_FOUND.into_response(),
+        IngestError::UnknownFormat => StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response(),
+        error => {
+            tracing::error!(upload = %upload.id, %error, "photos: storing an upload failed");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+/// An upload's sealed file, open for carrying on.
+struct Sink {
+    writer: EncryptingWriter<std::fs::File>,
+}
+
+impl Sink {
+    /// Open the sealed file at `offset` plaintext bytes in: a fresh one at
+    /// zero, otherwise cut back to its last whole segment.
+    fn open(
+        path: &std::path::Path,
+        key: &SecretKey,
+        id: MediaFileId,
+        segments: u64,
+        keep: u64,
+    ) -> std::io::Result<Self> {
+        let file_id = id.into_uuid().into_bytes();
+        if segments == 0 {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            let file = std::fs::File::create(path)?;
+            return Ok(Self {
+                writer: EncryptingWriter::new(key, &file_id, file)?,
+            });
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)?;
+        let mut header = [0u8; HEADER_LEN];
+        file.read_exact(&mut header)?;
+        file.set_len(keep)?;
+        file.seek(SeekFrom::End(0))?;
+        Ok(Self {
+            writer: EncryptingWriter::resume(key, &file_id, &header, segments, file)?,
+        })
+    }
+
+    async fn write(mut self, batch: Vec<u8>) -> std::io::Result<Self> {
+        tokio::task::spawn_blocking(move || {
+            self.writer.write_all(&batch)?;
+            Ok(self)
+        })
+        .await
+        .map_err(std::io::Error::other)?
+    }
+
+    async fn finish(self) -> std::io::Result<()> {
+        tokio::task::spawn_blocking(move || self.writer.finish()?.sync_all())
+            .await
+            .map_err(std::io::Error::other)?
+    }
+
+    /// Make what's sealed so far durable, and say how far that is.
+    async fn pause(self) -> std::io::Result<u64> {
+        let sealed = self.writer.sealed_len();
+        tokio::task::spawn_blocking(move || {
+            let mut writer = self.writer;
+            writer.flush()?;
+            // The writer's unsealed tail is dropped: the client sends it again.
+            Ok::<_, std::io::Error>(())
+        })
+        .await
+        .map_err(std::io::Error::other)??;
+        Ok(sealed)
+    }
+}
+
+async fn receive(
+    state: &PhotoRouteState,
+    upload: &PhotoUpload,
+    headers: &HeaderMap,
+    body: Body,
+) -> Result<Response, Failure> {
+    let ingest = &state.ingest;
+    let size = upload.size_bytes;
+    let start = content_start(headers, size).map_err(|status| {
+        Failure::Status(status, "Content-Range must be bytes {start}-*/{size}")
+    })?;
+    let (segments, offset, keep) = arrived(ingest, upload.id).await?;
+    if start > offset {
+        return Ok((StatusCode::CONFLICT, offset_headers(offset, size)).into_response());
+    }
+    let key = ingest
+        .data_key(upload.library_id)
+        .await
+        .map_err(|e| Failure::Ingest(e.into()))?;
+    let path = ingest.upload_path(upload.id);
+    let mut sink = {
+        let (path, key, id) = (path.clone(), key.clone(), upload.id);
+        tokio::task::spawn_blocking(move || Sink::open(&path, &key, id, segments, keep))
+            .await
+            .map_err(std::io::Error::other)??
+    };
+
+    // Bytes the client sends again, from before where the file stands.
+    let mut skip = offset - start;
+    let mut received = offset;
+    let mut batch = Vec::with_capacity(BATCH);
+    let mut stream = body.into_data_stream();
+    let mut cut_short = false;
+    while let Some(chunk) = stream.next().await {
+        let Ok(chunk): Result<Bytes, _> = chunk else {
+            cut_short = true;
+            break;
+        };
+        let mut chunk = &chunk[..];
+        if skip > 0 {
+            let dropped = (skip as usize).min(chunk.len());
+            chunk = &chunk[dropped..];
+            skip -= dropped as u64;
+        }
+        received += chunk.len() as u64;
+        if received > size {
+            drop(sink);
+            ingest.abandon(upload.id).await.map_err(Failure::Ingest)?;
+            return Err(Failure::Status(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "more arrived than the upload declared; begin it again",
+            ));
+        }
+        batch.extend_from_slice(chunk);
+        if batch.len() >= BATCH {
+            sink = sink.write(std::mem::take(&mut batch)).await?;
+        }
+    }
+    if !batch.is_empty() {
+        sink = sink.write(batch).await?;
+    }
+    if received < size || cut_short {
+        let sealed = sink.pause().await?;
+        return Ok((StatusCode::ACCEPTED, offset_headers(sealed, size)).into_response());
+    }
+    sink.finish().await?;
+    let work = ingest.land(upload).await.map_err(Failure::Ingest)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(serde_json::json!({ "workId": work.to_string() })),
+    )
+        .into_response())
+}
+
+async fn original(
+    State(state): State<PhotoRouteState>,
+    axum::Extension(principal): axum::Extension<Principal>,
+    Path(work_id): Path<String>,
+    Query(query): Query<TokenQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let (principal, _) = match byte_route_principal(
+        state.storage.as_ref(),
+        &principal,
+        &state.jwt,
+        query.token.as_deref(),
+        &photo_token_target(&work_id),
+    )
+    .await
+    {
+        Ok(found) => found,
+        Err(status) => return status.into_response(),
+    };
+    let Ok(work) = uuid::Uuid::parse_str(&work_id).map(WorkId::from_uuid) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match original_file(&state, principal, work).await {
+        Ok((reader, mime)) => serve_sealed(reader, mime, headers.get(header::RANGE)),
+        Err(status) => status.into_response(),
+    }
+}
+
+async fn original_file(
+    state: &PhotoRouteState,
+    principal: Principal,
+    work: WorkId,
+) -> Result<(noflex_crypto::DecryptingReader<std::fs::File>, &'static str), StatusCode> {
+    let internal = |error: noflex_storage::StorageError| {
+        tracing::error!(%error, "photos: reading an asset failed");
+        StatusCode::INTERNAL_SERVER_ERROR
+    };
+    if !state
+        .storage
+        .user_can_access_work(principal.user_id, work)
+        .await
+        .map_err(internal)?
+    {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let asset = state
+        .storage
+        .get_photo_asset(work)
+        .await
+        .map_err(internal)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let mut media = None;
+    for edition in state
+        .storage
+        .editions_for_work(work)
+        .await
+        .map_err(internal)?
+    {
+        if edition.name == "Original" {
+            media = state
+                .storage
+                .media_files_for_edition(edition.id)
+                .await
+                .map_err(internal)?
+                .into_iter()
+                .next();
+        }
+    }
+    let media = media.ok_or(StatusCode::NOT_FOUND)?;
+    let mime = media
+        .container
+        .as_deref()
+        .and_then(noflex_photos::formats::format_of_extension)
+        .map_or("application/octet-stream", |f| f.mime);
+    let reader = state
+        .ingest
+        .open(asset.library_id, &media)
+        .await
+        .map_err(|error| {
+            tracing::error!(%work, %error, "photos: opening an original failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+    Ok((reader, mime))
+}
+
+/// Serve a sealed file's plaintext, honouring a single byte range.
+fn serve_sealed(
+    mut reader: noflex_crypto::DecryptingReader<std::fs::File>,
+    mime: &'static str,
+    range: Option<&HeaderValue>,
+) -> Response {
+    let size = reader.len();
+    let mut headers = HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+    headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=86400"),
+    );
+    let (status, start, length) = match parse_range(range.and_then(|r| r.to_str().ok()), size) {
+        RangeParse::Full => (StatusCode::OK, 0, size),
+        RangeParse::Unsatisfiable => {
+            if let Ok(value) = HeaderValue::from_str(&format!("bytes */{size}")) {
+                headers.insert(header::CONTENT_RANGE, value);
+            }
+            return (StatusCode::RANGE_NOT_SATISFIABLE, headers).into_response();
+        }
+        RangeParse::Satisfiable { start, end } => {
+            if let Ok(value) = HeaderValue::from_str(&format!("bytes {start}-{end}/{size}")) {
+                headers.insert(header::CONTENT_RANGE, value);
+            }
+            (StatusCode::PARTIAL_CONTENT, start, end - start + 1)
+        }
+    };
+    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(length));
+    let (tx, rx) = tokio::sync::mpsc::channel::<std::io::Result<Bytes>>(4);
+    tokio::task::spawn_blocking(move || {
+        if let Err(error) = reader.seek(SeekFrom::Start(start)) {
+            let _ = tx.blocking_send(Err(error));
+            return;
+        }
+        let mut left = length;
+        let mut buffer = vec![0u8; 256 << 10];
+        while left > 0 {
+            let want = buffer
+                .len()
+                .min(usize::try_from(left).unwrap_or(usize::MAX));
+            match reader.read(&mut buffer[..want]) {
+                Ok(0) => break,
+                Ok(n) => {
+                    left -= n as u64;
+                    if tx
+                        .blocking_send(Ok(Bytes::copy_from_slice(&buffer[..n])))
+                        .is_err()
+                    {
+                        return; // The client went away.
+                    }
+                }
+                Err(error) => {
+                    tracing::error!(%error, "photos: reading a sealed file failed");
+                    let _ = tx.blocking_send(Err(error));
+                    return;
+                }
+            }
+        }
+    });
+    let body = Body::from_stream(futures::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|item| (item, rx))
+    }));
+    (status, headers, body).into_response()
+}

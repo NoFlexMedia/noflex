@@ -41,6 +41,8 @@ name = "noflex"
 [workspace.dependencies]
 # Workspace-internal
 noflex-core = { path = "crates/noflex-core" }
+noflex-crypto = { path = "crates/noflex-crypto" }
+noflex-photos = { path = "crates/noflex-photos" }
 noflex-storage = { path = "crates/noflex-storage" }
 noflex-storage-turso = { path = "crates/noflex-storage-turso" }
 noflex-graphql = { path = "crates/noflex-graphql" }

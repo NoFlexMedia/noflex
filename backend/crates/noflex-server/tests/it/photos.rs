@@ -1,0 +1,397 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+use std::sync::Arc;
+
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{Request, StatusCode, header},
+};
+use noflex_auth::{JwtConfig, issue_jwt};
+use noflex_core::{LibraryId, MediaFileId, SessionId, UserId, UserRole, WorkId};
+use noflex_server::photos::{Ingest, PhotoKeyError, PhotoKeys, PhotoRouteState, routes};
+use noflex_storage::{
+    Library, LibraryKind, PhotoFidelity, PhotoLibrary, PhotoMedia, PhotoUpload, Storage,
+    UploadStart,
+    domain::{Session, User},
+};
+use noflex_storage_turso::TursoStore;
+use sha2::{Digest as _, Sha256};
+use time::OffsetDateTime;
+use tower::ServiceExt;
+
+const JWT_SECRET: &[u8] = b"photos-acceptance-tests-key-32bytes";
+
+fn jwt() -> Arc<JwtConfig> {
+    Arc::new(JwtConfig::dev(JWT_SECRET).expect("JWT config"))
+}
+
+fn user(name: &str, admin: bool) -> User {
+    User {
+        id: UserId::new(),
+        username: name.into(),
+        display_name: None,
+        password_hash: String::new(),
+        is_admin: admin,
+        role: if admin {
+            UserRole::Admin
+        } else {
+            UserRole::User
+        },
+        created_at: OffsetDateTime::now_utc(),
+        avatar_updated_at: None,
+        has_pin: false,
+    }
+}
+
+fn bearer(user: &User) -> String {
+    let session = SessionId::from_uuid(user.id.into_uuid());
+    format!(
+        "Bearer {}",
+        issue_jwt(&jwt(), user.id, user.is_admin, session).expect("jwt")
+    )
+}
+
+struct Fixture {
+    dir: tempfile::TempDir,
+    store: Arc<dyn Storage>,
+    app: Router,
+    owner: User,
+    other: User,
+    admin: User,
+    library: LibraryId,
+}
+
+async fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = TursoStore::open_temp().await.expect("store");
+    store.migrate().await.expect("migrate");
+    let store: Arc<dyn Storage> = Arc::new(store);
+    let (owner, other, admin) = (
+        user("owner", false),
+        user("other", false),
+        user("admin", true),
+    );
+    let now = OffsetDateTime::now_utc();
+    for user in [&owner, &other, &admin] {
+        store.upsert_user(user).await.expect("user");
+        store
+            .create_session(&Session {
+                id: SessionId::from_uuid(user.id.into_uuid()),
+                user_id: user.id,
+                client: None,
+                device: None,
+                device_id: None,
+                app_version: None,
+                remote_addr: None,
+                created_at: now,
+                last_seen_at: now,
+                expires_at: now + time::Duration::days(1),
+                refresh_token_hash: None,
+                locked_at: None,
+            })
+            .await
+            .expect("session");
+    }
+    let library = Library {
+        id: LibraryId::new(),
+        name: "Camera Roll".into(),
+        kind: LibraryKind::Photos,
+        paths: Vec::new(),
+        ..Default::default()
+    };
+    store
+        .create_photo_library(
+            &library,
+            &PhotoLibrary {
+                library_id: library.id,
+                owner_id: owner.id,
+                default_fidelity: PhotoFidelity::Optimized,
+                original_grace_days: None,
+                pregenerate_previews: true,
+                created_at: now,
+            },
+        )
+        .await
+        .expect("library");
+    let app = app(&dir, &store).await;
+    Fixture {
+        dir,
+        store,
+        app,
+        owner,
+        other,
+        admin,
+        library: library.id,
+    }
+}
+
+async fn app(dir: &tempfile::TempDir, store: &Arc<dyn Storage>) -> Router {
+    let keys = Arc::new(
+        PhotoKeys::open(dir.path(), store.clone())
+            .await
+            .expect("keys"),
+    );
+    let ingest = Arc::new(Ingest::new(store.clone(), keys, dir.path().join("photos")));
+    routes(PhotoRouteState::new(store.clone(), jwt(), ingest))
+}
+
+/// A PNG of noise, several segments long once sealed.
+fn noise_png() -> Vec<u8> {
+    let mut seed = 0x2545_F491_u32;
+    let image = image::RgbImage::from_fn(300, 300, |_, _| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        let [r, g, b, _] = seed.to_le_bytes();
+        image::Rgb([r, g, b])
+    });
+    let mut out = std::io::Cursor::new(Vec::new());
+    image
+        .write_to(&mut out, image::ImageFormat::Png)
+        .expect("png");
+    out.into_inner()
+}
+
+async fn begin(f: &Fixture, bytes: &[u8], checksum: Option<String>) -> PhotoUpload {
+    let upload = PhotoUpload {
+        id: MediaFileId::new(),
+        library_id: f.library,
+        file_name: "noise.png".into(),
+        size_bytes: bytes.len() as u64,
+        checksum: checksum.unwrap_or_else(|| hex::encode(Sha256::digest(bytes))),
+        device_asset_id: Some("phone-1".into()),
+        fidelity: None,
+        taken_at_hint: Some(time::macros::datetime!(2026-08-01 12:00 UTC)),
+        created_at: OffsetDateTime::now_utc(),
+    };
+    match f
+        .store
+        .begin_photo_upload(&upload, None)
+        .await
+        .expect("begin")
+    {
+        UploadStart::New(upload) => upload,
+        other => panic!("expected a new upload, got {other:?}"),
+    }
+}
+
+async fn send(
+    f: &Fixture,
+    who: &User,
+    method: &str,
+    uri: &str,
+    range: Option<String>,
+    body: Vec<u8>,
+) -> axum::response::Response {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::AUTHORIZATION, bearer(who));
+    if let Some(range) = range {
+        request = request.header(
+            if method == "GET" {
+                header::RANGE
+            } else {
+                header::CONTENT_RANGE
+            },
+            range,
+        );
+    }
+    f.app
+        .clone()
+        .oneshot(request.body(Body::from(body)).expect("request"))
+        .await
+        .expect("response")
+}
+
+fn offset(response: &axum::response::Response) -> u64 {
+    response.headers()["upload-offset"]
+        .to_str()
+        .expect("offset")
+        .parse()
+        .expect("number")
+}
+
+#[tokio::test]
+async fn an_interrupted_upload_resumes_lands_sealed_and_serves_ranges() {
+    let f = fixture().await;
+    let png = noise_png();
+    assert!(png.len() > 3 * noflex_crypto::SEGMENT_LEN);
+    let upload = begin(&f, &png, None).await;
+    let uri = format!("/photos/uploads/{}", upload.id);
+
+    // Someone else can't send it, or ask how far it's got.
+    let refused = send(&f, &f.other, "PUT", &uri, None, png.clone()).await;
+    assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+
+    // The first PUT stops two and a half segments in.
+    let cut = 2 * noflex_crypto::SEGMENT_LEN + noflex_crypto::SEGMENT_LEN / 2;
+    let partial = send(&f, &f.owner, "PUT", &uri, None, png[..cut].to_vec()).await;
+    assert_eq!(partial.status(), StatusCode::ACCEPTED);
+    let sealed = offset(&partial);
+    assert_eq!(sealed, 2 * noflex_crypto::SEGMENT_LEN as u64);
+    let head = send(&f, &f.owner, "HEAD", &uri, None, Vec::new()).await;
+    assert_eq!(offset(&head), sealed);
+
+    // Carrying on from past what's sealed is refused with where to start.
+    let ahead = send(
+        &f,
+        &f.owner,
+        "PUT",
+        &uri,
+        Some(format!("bytes {cut}-*/{}", png.len())),
+        png[cut..].to_vec(),
+    )
+    .await;
+    assert_eq!(ahead.status(), StatusCode::CONFLICT);
+    assert_eq!(offset(&ahead), sealed);
+
+    // Resending from before the offset is fine: the overlap is skipped.
+    let from = sealed as usize - 1000;
+    let done = send(
+        &f,
+        &f.owner,
+        "PUT",
+        &uri,
+        Some(format!("bytes {from}-*/{}", png.len())),
+        png[from..].to_vec(),
+    )
+    .await;
+    assert_eq!(done.status(), StatusCode::CREATED);
+    let body: serde_json::Value =
+        serde_json::from_slice(&to_bytes(done.into_body(), usize::MAX).await.expect("body"))
+            .expect("json");
+    let work = WorkId::from_uuid(
+        uuid::Uuid::parse_str(body["workId"].as_str().expect("id")).expect("uuid"),
+    );
+
+    let asset = f
+        .store
+        .get_photo_asset(work)
+        .await
+        .expect("asset")
+        .expect("landed");
+    assert_eq!(asset.media, PhotoMedia::Still);
+    assert_eq!((asset.width, asset.height), (Some(300), Some(300)));
+    assert_eq!(
+        asset.taken_at,
+        time::macros::datetime!(2026-08-01 12:00 UTC)
+    );
+    assert_eq!(asset.fidelity, PhotoFidelity::Optimized);
+    assert_eq!(asset.device_asset_id.as_deref(), Some("phone-1"));
+    assert_eq!(
+        f.store.get_photo_upload(upload.id).await.expect("get"),
+        None
+    );
+    let usage = f.store.photo_usage(f.library).await.expect("usage");
+    assert_eq!(
+        (usage.stored_bytes, usage.reserved_bytes),
+        (png.len() as u64, 0)
+    );
+
+    // Nothing landed in the clear.
+    let media = f
+        .store
+        .media_file_by_id(upload.id)
+        .await
+        .expect("media")
+        .expect("file");
+    let on_disk = std::fs::read(&media.path).expect("sealed file");
+    assert!(
+        !on_disk.windows(64).any(|w| w == &png[1000..1064]),
+        "the stored file is sealed"
+    );
+    assert!(
+        media
+            .path
+            .starts_with(&f.dir.path().join("photos").to_string_lossy().into_owned())
+    );
+
+    let original = format!("/photos/assets/{work}/original");
+    let whole = send(&f, &f.owner, "GET", &original, None, Vec::new()).await;
+    assert_eq!(whole.status(), StatusCode::OK);
+    assert_eq!(whole.headers()[header::CONTENT_TYPE], "image/png");
+    assert_eq!(
+        to_bytes(whole.into_body(), usize::MAX).await.expect("body"),
+        png.as_slice()
+    );
+    let start = noflex_crypto::SEGMENT_LEN - 5;
+    let ranged = send(
+        &f,
+        &f.owner,
+        "GET",
+        &original,
+        Some(format!("bytes={start}-{}", start + 9)),
+        Vec::new(),
+    )
+    .await;
+    assert_eq!(ranged.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        to_bytes(ranged.into_body(), usize::MAX)
+            .await
+            .expect("body"),
+        &png[start..start + 10]
+    );
+    for stranger in [&f.other, &f.admin] {
+        let refused = send(&f, stranger, "GET", &original, None, Vec::new()).await;
+        assert_eq!(
+            refused.status(),
+            StatusCode::NOT_FOUND,
+            "{}",
+            stranger.username
+        );
+    }
+
+    // A landed upload is gone; sending it again finds nothing.
+    let again = send(&f, &f.owner, "PUT", &uri, None, png.clone()).await;
+    assert_eq!(again.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn an_upload_that_isnt_what_it_declared_is_dropped() {
+    let f = fixture().await;
+    let png = noise_png();
+    let upload = begin(&f, &png, Some("ab".repeat(32))).await;
+    let uri = format!("/photos/uploads/{}", upload.id);
+    let response = send(&f, &f.owner, "PUT", &uri, None, png.clone()).await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        f.store.get_photo_upload(upload.id).await.expect("get"),
+        None
+    );
+    assert_eq!(
+        f.store.photo_usage(f.library).await.expect("usage").total(),
+        0
+    );
+
+    let upload = begin(&f, &png, None).await;
+    let uri = format!("/photos/uploads/{}", upload.id);
+    let mut longer = png.clone();
+    longer.extend_from_slice(b"and then some");
+    let response = send(&f, &f.owner, "PUT", &uri, None, longer).await;
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(
+        f.store.get_photo_upload(upload.id).await.expect("get"),
+        None
+    );
+}
+
+#[tokio::test]
+async fn a_server_wont_start_without_the_key_its_photos_need() {
+    let f = fixture().await;
+    let png = noise_png();
+    let upload = begin(&f, &png, None).await;
+    let uri = format!("/photos/uploads/{}", upload.id);
+    assert_eq!(
+        send(&f, &f.owner, "PUT", &uri, None, png).await.status(),
+        StatusCode::CREATED
+    );
+    let key = f.dir.path().join(noflex_server::photos::KEY_FILE);
+    assert!(key.exists(), "the key is made when first needed");
+    std::fs::remove_file(&key).expect("lose the key");
+    assert!(matches!(
+        PhotoKeys::open(f.dir.path(), f.store.clone()).await,
+        Err(PhotoKeyError::Missing { .. })
+    ));
+}

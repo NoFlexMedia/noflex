@@ -1148,7 +1148,7 @@ CREATE TABLE IF NOT EXISTS subtitle_streams (
 -- the user it names is already gone.
 CREATE TABLE IF NOT EXISTS account_purges (
     user_id      BLOB PRIMARY KEY,
-    -- Their export copies and recordings. A copy someone else's job shares stays.
+    -- Their export copies, recordings and photos. A copy someone else's job shares stays.
     files_json   TEXT NOT NULL,
     requested_at TEXT NOT NULL
 );

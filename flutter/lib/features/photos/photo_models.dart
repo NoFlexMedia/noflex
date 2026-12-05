@@ -37,6 +37,10 @@ class RemotePhoto extends PhotoItem {
     this.trashedAt,
     this.locked = false,
     this.deviceAssetId,
+    this.burstCount = 0,
+    this.isAnimated = false,
+    this.isPanorama = false,
+    this.edited = false,
   });
 
   factory RemotePhoto.fromTile(GPhotoTile tile) => RemotePhoto(
@@ -55,6 +59,10 @@ class RemotePhoto extends PhotoItem {
     trashedAt: tile.trashedAt,
     locked: tile.locked,
     deviceAssetId: tile.deviceAssetId,
+    burstCount: tile.burstCount,
+    isAnimated: tile.isAnimated,
+    isPanorama: tile.isPanorama,
+    edited: tile.edit != null,
   );
 
   final String workId;
@@ -83,6 +91,16 @@ class RemotePhoto extends PhotoItem {
   /// In the Locked Folder: its pictures are never written to disk here.
   final bool locked;
   final String? deviceAssetId;
+
+  /// Frames in the burst it's the cover of, itself included; 0 for none.
+  final int burstCount;
+
+  /// An animated GIF, WebP or AVIF, which plays from its original.
+  final bool isAnimated;
+  final bool isPanorama;
+
+  /// Whether it shows an edit rather than its original.
+  final bool edited;
 
   @override
   String get key => 'r:$workId';

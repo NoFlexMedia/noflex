@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/photo_tile.graphql'
+#import 'fragments/photo_edit_fields.graphql'
+
+mutation RevertPhotoEdit($id: ID!) {
+  revertPhotoEdit(workId: $id) {
+    ...PhotoTile
+    edit { ...PhotoEditFields }
+  }
+}

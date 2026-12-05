@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/photo_tile.graphql'
+#import 'fragments/photo_edit_fields.graphql'
+
+mutation SavePhotoEdit($id: ID!, $recipe: PhotoEditRecipeInput!) {
+  savePhotoEdit(workId: $id, recipe: $recipe) {
+    ...PhotoTile
+    edit { ...PhotoEditFields }
+  }
+}

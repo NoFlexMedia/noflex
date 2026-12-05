@@ -15,4 +15,8 @@ fragment PhotoTile on PhotoAsset {
   trashedAt
   locked
   deviceAssetId
+  burstCount
+  isAnimated
+  isPanorama
+  edit { state }
 }

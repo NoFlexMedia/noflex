@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #import 'fragments/photo_tile.graphql'
+#import 'fragments/photo_edit_fields.graphql'
 
 query PhotoAssetDetail($id: ID!) {
   photoAsset(workId: $id) {
@@ -12,13 +13,19 @@ query PhotoAssetDetail($id: ID!) {
     cameraModel
     lens
     hasGainMap
-    isPanorama
     fidelity
+    fidelityOverride
     originalDiscardAt
+    hasOriginal
     previewUrl
+    posterUrl
+    originalPreviewUrl
     originalUrl
-    files { role origin mime url }
+    motionUrl
+    files { id role origin mime width height sizeBytes url }
+    burstFrames { workId thumbUrl thumbhash aspectRatio previewUrl }
     fileName
     owner { id name }
+    edit { ...PhotoEditFields }
   }
 }

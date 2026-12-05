@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+fragment PhotoEditFields on PhotoEdit {
+  state
+  savedAt
+  editedUrl
+  trimmedUrl
+  recipe {
+    rotate
+    flipHorizontal
+    flipVertical
+    straighten
+    crop { x y width height }
+    adjustments { exposure contrast highlights shadows saturation warmth tint vignette }
+    filter
+    trim { startMs endMs }
+  }
+}

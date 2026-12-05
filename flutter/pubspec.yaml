@@ -94,6 +94,8 @@ flutter:
   assets:
     - assets/decoder-probes/
     - assets/licenses/
+  shaders:
+    - shaders/photo_edit.frag
   fonts:
     - family: Inter
       fonts:

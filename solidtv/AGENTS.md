@@ -97,6 +97,8 @@ Signals only, no stores: Solid's stores are Proxies, and webOS 3's Chrome 38 has
 - Don't let focus jump when data arrives: `Title` shows Play for a series from the start.
 - A `Row`'s or `Column`'s children need sizes; rails state `height`.
 - **Rows of keys stacked in a `Column` are `KeyRow`s, not `Row`s.** A `Row` refocuses the key it last held, so Up and Down wander; `KeyRow` takes the key under the one focused (`Keyboard`, `PinPad`).
+- `Keyboard` owns the caret and types at it; a page hands `onCaret` to its `TextField`. Given `shortcuts`, it keeps a row above the keys for whole strings, empty or not, so the keys never move as it changes (`addressShortcuts`).
+- A keyboard beside fields takes `onLeft` back to them (`Login`), and a field chosen before it's typed into draws its focus.
 - `KeepAliveRoute` keeps Home and Browse with their focus and scroll; `props.isAlive` says whether they're showing. **A hidden kept page still reacts:** `useParams` goes blank (`Browse` holds its last value) and late data still autofocuses, so `Shell` moves focus off any hidden page.
 - **Don't hold focus in `<For>` over refetched data.** New objects rebuild every row, destroying the focused one with no event. Use `<Index>`.
 - A numbered `forwardFocus` counts children as they stand. Put what takes focus first and use `0` (`Search`, `Login`).

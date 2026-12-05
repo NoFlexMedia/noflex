@@ -29,6 +29,8 @@ const CELL = { width: 112, height: 144, gap: 14 };
 const GUIDE_X = LEFT + (CELL.width + CELL.gap) * CODE_LENGTH + 80;
 const GUIDE_WIDTH = SCREEN.width - LEFT - GUIDE_X;
 const QR_SIZE = 264;
+/** The show-password button beside the field: a large Button's height, square. */
+const REVEAL = 76;
 const approveUrl = () => `${serverOrigin() ?? ""}/account?tab=devices`;
 
 function Heading() {
@@ -131,11 +133,12 @@ function CodeSignIn(props: { onPassword: () => void }) {
   );
 }
 
-function Field(props: NodeProps & { label: string; value: string; secret?: boolean; active: boolean }) {
+function Field(props: NodeProps & { label: string; value: string; secret?: boolean; active: boolean; caret?: number; width: number }) {
+  const [focused, setFocused] = createSignal(false);
   return (
-    <view {...props} width={FIELD} height={112}>
-      <text fontSize={type.caption} fontWeight={weight.semibold} color={color.text2}>{props.label}</text>
-      <TextField y={36} width={FIELD} height={76} value={props.value} secret={props.secret} active={props.active} skipFocus />
+    <view {...props} height={112} onFocusChanged={setFocused}>
+      <text fontSize={type.caption} fontWeight={weight.semibold} color={focused() ? color.text : color.text2}>{props.label}</text>
+      <TextField y={36} width={props.width} height={76} value={props.value} secret={props.secret} active={props.active} focused={focused()} caret={props.active ? props.caret : undefined} skipFocus />
     </view>
   );
 }
@@ -145,7 +148,10 @@ function PasswordSignIn(props: { onCode: () => void }) {
   const [password, setPassword] = createSignal("");
   const [active, setActive] = createSignal<"username" | "password">("username");
   const [busy, setBusy] = createSignal(false);
+  const [caret, setCaret] = createSignal<number>();
+  const [reveal, setReveal] = createSignal(false);
   let keyboard: ElementNode | undefined;
+  let fields: ElementNode | undefined;
 
   const submit = async () => {
     if (busy()) return;
@@ -156,12 +162,22 @@ function PasswordSignIn(props: { onCode: () => void }) {
     setBusy(false);
   };
   const edit = (field: "username" | "password") => { setActive(field); keyboard?.setFocus(); return true; };
+  // Left off the keyboard lands on the field it's typing into, with the buttons below it.
+  const toFields = () => {
+    if (!fields) return false;
+    fields.selected = active() === "username" ? 0 : 1;
+    fields.setFocus();
+    return true;
+  };
 
   return (
     <view width={SCREEN.width} height={SCREEN.height} forwardFocus={1} onBack={() => { props.onCode(); return true; }}>
-      <Column x={LEFT} y={400} width={FIELD} height={520} gap={24} scroll="none" onRight={() => { keyboard?.setFocus(); return true; }}>
-        <Field label="Username" value={username()} active={active() === "username"} onEnter={() => edit("username")} />
-        <Field label="Password" value={password()} secret active={active() === "password"} onEnter={() => edit("password")} />
+      <Column ref={(node: ElementNode) => { fields = node; }} x={LEFT} y={400} width={FIELD} height={520} gap={24} scroll="none" onRight={() => { keyboard?.setFocus(); return true; }}>
+        <Field width={FIELD} label="Username" value={username()} active={active() === "username"} caret={caret()} onEnter={() => edit("username")} />
+        <Row width={FIELD} height={112} gap={20} alignItems="flexEnd" scroll="none">
+          <Field width={FIELD - REVEAL - 20} label="Password" value={password()} secret={!reveal()} active={active() === "password"} caret={caret()} onEnter={() => edit("password")} />
+          <Button size="lg" icon={reveal() ? "eye-slash" : "eye"} onEnter={() => { setReveal(!reveal()); return true; }} />
+        </Row>
         <Row width={FIELD} height={80} gap={20} scroll="none">
           <Button icon="television" label="Use a code instead" onEnter={() => { props.onCode(); return true; }} />
           <Show when={app.profiles.length} fallback={<Button icon="globe" label="Change server" onEnter={() => { changeServer(); return true; }} />}>
@@ -176,6 +192,8 @@ function PasswordSignIn(props: { onCode: () => void }) {
         y={(SCREEN.height - KEYBOARD_HEIGHT) / 2}
         value={active() === "username" ? username() : password()}
         onChange={(value) => (active() === "username" ? setUsername(value) : setPassword(value))}
+        onCaret={setCaret}
+        onLeft={toFields}
         submitLabel={busy() ? "Signing in…" : active() === "username" ? "Next" : "Sign in"}
         onSubmit={submit}
         onTab={() => setActive(active() === "username" ? "password" : "username")}

@@ -21,6 +21,7 @@ export default function Search() {
   // Cast & Crew arrives with a name, for that person's filmography.
   const [params] = useSearchParams();
   const [text, setText] = createSignal(String(params.q ?? ""));
+  const [caret, setCaret] = createSignal<number>();
   const [results, setResults] = createSignal<Work[]>([]);
   const [error, setError] = createSignal("");
   const [searched, setSearched] = createSignal(false);
@@ -48,12 +49,12 @@ export default function Search() {
   return (
     <view x={PAGE_X} width={PAGE_WIDTH} height={SCREEN.height} forwardFocus={0}>
       <Row autofocus y={180} width={PAGE_WIDTH} height={SCREEN.height - 180} scroll="none" gap={48}>
-        <Keyboard autofocus value={text()} onChange={setText} />
+        <Keyboard autofocus value={text()} onChange={setText} onCaret={setCaret} />
         <Show when={results().length}>
           <WorkGrid y={-124} items={results()} columns={Math.floor(RESULTS_WIDTH / (POSTER.width + 36))} />
         </Show>
       </Row>
-      <TextField y={56} width={KEYBOARD_WIDTH} height={88} fontSize={type.lead} icon="magnifying-glass" value={text()} placeholder="Search titles, people, moods" active skipFocus />
+      <TextField y={56} width={KEYBOARD_WIDTH} height={88} fontSize={type.lead} icon="magnifying-glass" value={text()} caret={caret()} placeholder="Search titles, people, moods" active skipFocus />
       <Show when={text() && searched() && !results().length}>
         <view x={RESULTS_X} width={RESULTS_WIDTH} height={SCREEN.height} skipFocus>
           <State areaWidth={RESULTS_WIDTH} kind={error() ? "error" : "empty"} icon="magnifying-glass" title={error() ? "Search is out of reach" : "Nothing matched"} message={error() || `No titles match “${text()}”.`} />

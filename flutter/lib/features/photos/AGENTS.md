@@ -9,7 +9,7 @@
 
 The web's `PhotosNav`: Photos, Albums, Sharing, Favorites, Archive, Trash and the Locked Folder (`photos_places.dart`).
 
-- **Once there's room they're a strip over the page**, switching in place. On a phone it's Photos and Library, as Google Photos has, and Library (`LibraryPage`) lists the rest, each pushed as a page of its own. Places other tracks add (search, people, places, duplicates, memories) join `PhotosPlace` and the Library list.
+- **Once there's room they're a strip over the page**, switching in place, with the search box beside it (above it when the strip would run under the box). On a phone it's Photos and Library, as Google Photos has, and Library (`LibraryPage`) leads with the search box and lists the rest, each pushed as a page of its own.
 - The Locked Folder always opens as a pushed page, since leaving it locks it.
 - **Each scope is a `ScopedTimeline`** (`photoTimeline`/`photoMonth` with a `PhotoScopeInput`), the web's `Timeline`. `PhotosService.main` is the viewer's own, with device photos merged in; a page makes its own for any other scope. The server behind them is the `TimelineApi` in DI, which tests replace.
 
@@ -25,6 +25,8 @@ The web's `PhotosNav`: Photos, Albums, Sharing, Favorites, Archive, Trash and th
 
 - **Within a month photos are grouped by day** (`DayHeading`), each day justified on its own, in the zone it was taken in when the camera said (`dayKeyOf`). A month not read yet estimates a day heading for every six photos.
 
+- **Memories** (`memories/`) sit in the timeline's heading, which grows by their row. A story's timing is `StoryClock`, fed frame times by a ticker: a photo's five seconds start once it's on screen, and a hold or Pause stops them.
+
 ## Picking and acting
 
 - `PhotoSelection` is the web's `Selection`, plus dragging: a long press picks the photo under it, dragging on picks everything between, and what it passes and comes back from returns to how it was. Near an edge the list scrolls under the finger. A day's check picks the day; on desktop a tile's check shows on hover.
@@ -36,7 +38,31 @@ The web's `PhotosNav`: Photos, Albums, Sharing, Favorites, Archive, Trash and th
 
 - Pushed full-window. Swipe between photos, pinch or double-tap to zoom (paging stops while zoomed), drag down to close; arrows and keys step on desktop.
 - **It follows a live list** (`openPhotoViewer(items, item, actions:)`): a photo that leaves the view (archived, trashed, locked away) gives way to the next, and the viewer closes when none are left. Its actions come from the view's `ScopeController`, the first few in the bar and the rest behind More.
-- **Videos play in the app's player** through `PlaybackService.playFile`: the signed original, with no session and no progress kept.
+- **Videos play in the app's player** through `PlaybackService.playFile`: the signed original (the trimmed cut when trimmed), with no session and no progress kept. Their frame shows `posterUrl`; a video's `previewUrl` is a stream, not a picture.
+- **Details come from `photoDetails`** (`photo_details.dart`), one signal per photo, shared by the viewer, its info, the editor and the album's likes. A mutation's answer updates it (`update`, `put`) rather than each part reading again; an edit is followed (`follow`) until its picture is made, and the view under the viewer then settles the new tile.
+- **What a capture shows is `CaptureState`**: the clip plays while held (once) or toggled on (looping), a burst's or Top Shot's frame stands in for the cover, and picking one stops the clip. Clips (`ClipView`) have a muted player of their own, never the app's, drawn on black of the clip's shape: media_kit's Linux texture carries no alpha worth trusting.
+- Animations play from their originals: GIF and WebP as images, AVIF through `ClipView`, since Flutter decodes no AVIF. Top Shot frames in AVIF are left out of the strip for the same reason.
+- Panoramas open as a sphere (`PanoramaView`, `shaders/panorama.frag`), from the edit or an original Flutter decodes, else the preview, at most 4096 px a side on a phone and 8192 elsewhere. While it shows, drags and arrow keys look about rather than page.
+- Opened from an album (`ScopeController.social`), the heart is the album's like for the photo, a favorite moves under More, and its comments sit beside it or in a sheet.
+
+## Editor
+
+`editor/` is the web's editor. The recipe and its geometry (`recipe.dart`) are `web/src/lib/photos/edit/recipe.ts` ported, and the preview is `shaders/photo_edit.frag`, the web's `render.ts` shader, both by the formulas in `noflex-server/src/photos/edit.rs`: change all of them together. `test/photo_edit_recipe_test.dart` holds the port to the web's own numbers for a fixed recipe; recompute them from `recipe.ts` (esbuild it and run it under node) when the formulas change.
+
+- The source is `originalPreviewUrl`, decoded once; uniforms come from `EditUniforms`, in the shader's order after `uOut`. Each filter swatch has a shader of its own.
+- `EditorState` keeps undo: a slider or a drag changes the recipe live and lands once when let go.
+- Saving or reverting pops the editor with the photo as the server answered; the viewer follows the edit to its picture.
+
+## Shared albums
+
+`social/` is the web's `social.svelte.ts`. `AlbumSocial` follows `photoAlbumActivity` through `LiveQuery` (polling only while the socket can't deliver) and reads every thread it has handed out again when the activity changes. The panel opens beside the album on windows 1100 wide and up, in a sheet otherwise. Looking at the album marks it seen after a moment, which is what clears the Albums grid's "new" badge.
+
+## Search, people, places, duplicates
+
+`intelligence/` is the web's `/photos/search`, `/people`, `/places` and `/duplicates`, over `PhotoGrid`, whose viewer can only save.
+
+- **The map draws itself.** The server proxies an OpenMapTiles style under `/photos/map/` (signed-in requests; `noflex-map://x` is `/photos/map/x`). `PlacesMap` reads the style's raster source (shaded relief, for the world as a whole) and its vector tiles (`mvt.dart`, a small Mapbox Vector Tile reader) and draws water, land, boundaries, roads and place names in the style's colours, rather than bringing in a map library for one page. No `photoMap` (the plugin off) shows the list alone.
+- Partner sharing limited to people picks them with `PeoplePicker`.
 
 ## Saving
 
@@ -73,6 +99,8 @@ The web's `PhotosNav`: Photos, Albums, Sharing, Favorites, Archive, Trash and th
 - **`photo_manager` reads the device**: Android asks `READ_MEDIA_*` and `ACCESS_MEDIA_LOCATION` (without it the system strips GPS); iOS `NSPhotoLibraryUsageDescription`. Limited access backs up what was chosen, and the backup page offers to choose more. Originals are read with `loadFile(isOrigin: true)`, which fetches from iCloud first.
 - **`BackupIndex` keeps device asset id → checksum, size, name and backed-up**, per account, as JSON under the support folder. An asset whose modified time moved is hashed again. Assets it doesn't know are first asked about by id (`photoDeviceAssetsPresent`), so a reinstall doesn't hash the whole roll.
 - `beginPhotoUpload` gets the `deviceAssetId` and the device's creation time as `takenAt`, except on Android where MediaStore has no `datetaken` (`addedNotTaken`): it leaves that empty for a camera that recorded no offset, photo_manager then reports when the file was added, and the server would trust that over the camera's clock.
+- **A Live Photo's clip goes up too** (iOS only: Android's motion photos carry theirs inside the file), indexed under `liveClipKey(id)` beside its still; the server pairs them by ContentIdentifier whichever lands first. Freeing up space waits until both are backed up.
+- `RESTORE` from `beginPhotoUpload` brings back a discarded original: it's sent whole, as `NEW` is, and counted as restored.
 - **Fresh uploads are system background transfers** (`background_downloader` `UploadTask`, binary `PUT`, group `photoUploads`), so they finish with the app suspended; a resume goes in process, since a background upload can only send the whole file. `DownloadsService` owns `FileDownloader().updates`, so the backup listens with `registerCallbacks` for its group.
 - What finished while the app was away is read from the downloader's records (`_syncWithDownloader`), and what's still going isn't sent twice.
 - Wi-Fi only and charging only pause the queue in the app (charging through the `dev.noflex.app/power` channel), and become the background task's constraints.

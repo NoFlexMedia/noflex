@@ -76,3 +76,8 @@ mutation RejectPhotoDetection($id: ID!) {
 mutation ResolvePhotoDuplicates($keep: [ID!]!, $trash: [ID!]!) {
   resolvePhotoDuplicates(keep: $keep, trash: $trash) { workId trashedAt }
 }
+
+query PhotoMapView @cache(policy: NetworkOnly) {
+  photoMap { styleUrl attribution }
+  photoMapPoints { workId latitude longitude }
+}

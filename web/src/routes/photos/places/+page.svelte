@@ -4,13 +4,27 @@
   import { failure, refetch } from "$lib/graphql.js";
   import { thumbhash } from "$lib/photos/thumbhash.js";
   import { mediaUrl } from "$lib/tokens.js";
+  import { pushState, replaceState } from "$app/navigation";
+  import { page } from "$app/state";
   import State from "$components/State.svelte";
+  import PlacesMap from "$components/photos/PlacesMap.svelte";
+  import Viewer from "$components/photos/Viewer.svelte";
 
   let { data } = $props();
   let store = $derived(data.places);
   let result = $derived($store);
   let error = $derived(failure(result));
   let places = $derived(result.data?.photoPlaces ?? []);
+  let mapStore = $derived(data.map);
+  let mapData = $derived($mapStore.data);
+
+  // A photo opened from the map steps through those under the same dot.
+  let nearby = $state([]);
+  let viewing = $derived(page.state.photo ?? null);
+  function open(workId, ids) {
+    nearby = ids.map((id) => ({ workId: id }));
+    pushState("", { photo: workId });
+  }
 
   // Countries, each with its cities (by way of their regions), most photographed first.
   let countries = $derived.by(() => {
@@ -41,6 +55,9 @@
   {:else if !places.length}
     <State icon={MapPin} title="No places yet" message="Photos that say where they were taken show up here by city, region and country. Phones keep the place only when the camera app is allowed to use location." />
   {:else}
+    {#if mapData?.photoMap && mapData.photoMapPoints.length}
+      <PlacesMap map={mapData.photoMap} points={mapData.photoMapPoints} onopen={open} />
+    {/if}
     {#each countries as { country, cities } (country.tagId)}
       <section>
         <h2><a href="/photos/places/{country.tagId}">{country.name}</a> <small>{country.assetCount}</small></h2>
@@ -63,6 +80,10 @@
     <p class="credit">Place names from <a href="https://www.geonames.org" target="_blank" rel="noreferrer">GeoNames</a>, CC BY 4.0.</p>
   {/if}
 </div>
+
+{#if viewing}
+  <Viewer assets={nearby} id={viewing} onclose={() => history.back()} onstep={(id) => replaceState("", { photo: id })} />
+{/if}
 
 <style>
   section { margin-bottom: 30px; }

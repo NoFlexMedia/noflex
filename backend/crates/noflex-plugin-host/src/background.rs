@@ -29,6 +29,8 @@ pub enum BackgroundTaskKind {
     Trickplay,
     /// Finding intros, recaps and credits.
     Segments,
+    /// Bringing Google Takeouts and attached folders into Photos libraries.
+    PhotoImports,
 }
 
 /// What a run is doing now.
@@ -49,6 +51,10 @@ pub enum BackgroundStep {
     DetectingSegments,
     /// Reading the picture for end credits.
     ReadingCredits,
+    /// Reading what an import holds and pairing Takeout's sidecars.
+    ListingPhotos,
+    /// Sealing and adding an import's photos and videos.
+    ImportingPhotos,
 }
 
 /// A sweep and how it's going.

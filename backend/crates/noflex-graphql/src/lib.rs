@@ -35,7 +35,7 @@ use crate::error::gql_err;
 mod metadata;
 mod multi_server;
 mod photo_admin;
-mod photos;
+pub mod photos;
 pub use metadata::MetadataSearch;
 mod access;
 pub mod admin_status;
@@ -139,6 +139,8 @@ pub struct Query(
     local_urls::LocalUrlsQuery,
     photos::PhotosQuery,
     photo_admin::PhotoAdminQuery,
+    photos::LockedFolderQuery,
+    photos::PhotoTransferQuery,
 );
 
 #[derive(MergedObject, Default)]
@@ -172,6 +174,8 @@ pub struct Mutation(
     storage_locations::StorageLocationsMutation,
     local_urls::LocalUrlsMutation,
     photos::PhotosMutation,
+    photos::LockedFolderMutation,
+    photos::PhotoTransferMutation,
 );
 
 pub struct Subscription;
@@ -944,6 +948,9 @@ pub struct SchemaContext {
     /// Absent → `storageSettings` errors with "storage locations not
     /// configured".
     pub storage_locations: Option<Arc<dyn storage_locations::StorageFolderService>>,
+    /// The Locked Folder, zip downloads and imports. Absent → they error
+    /// with "Photos isn't available on this server".
+    pub photo_vault: Option<Arc<dyn photos::PhotoVaultService>>,
 }
 
 impl SchemaContext {
@@ -1042,6 +1049,9 @@ pub fn build_schema(ctx: SchemaContext) -> NoflexSchema {
     }
     if let Some(admin_status) = ctx.admin_status {
         builder = builder.data(admin_status);
+    }
+    if let Some(photo_vault) = ctx.photo_vault {
+        builder = builder.data(photo_vault);
     }
     if let Some(storage_locations) = ctx.storage_locations {
         builder = builder.data(storage_locations);

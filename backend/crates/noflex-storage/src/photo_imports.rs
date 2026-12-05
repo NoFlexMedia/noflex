@@ -79,6 +79,7 @@ pub struct PhotoImportArchive {
 /// A folder on the server attached to a user's Photos library, for
 /// importing from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, SimpleObject)]
+#[graphql(complex)]
 pub struct AttachedPhotoFolder {
     pub id: PhotoFolderId,
     pub library_id: LibraryId,
@@ -98,4 +99,32 @@ pub struct ImportedPhotoDetails {
     pub favorite: bool,
     /// Albums it was in, by name.
     pub albums: Vec<String>,
+}
+
+#[async_graphql::ComplexObject]
+impl AttachedPhotoFolder {
+    /// Its latest import, if any of the library's recent ones read it.
+    async fn last_import(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<PhotoImport>> {
+        Ok(crate::domain::complex_storage(ctx)?
+            .photo_imports(self.library_id, 50)
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+            .into_iter()
+            .find(|import| import.folder_id == Some(self.id)))
+    }
+
+    /// Whose library it's attached to.
+    async fn owner_id(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<noflex_core::UserId>> {
+        Ok(crate::domain::complex_storage(ctx)?
+            .get_photo_library(self.library_id)
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+            .map(|library| library.owner_id))
+    }
 }

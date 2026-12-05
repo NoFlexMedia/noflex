@@ -18,6 +18,16 @@ use time::OffsetDateTime;
 
 use crate::access;
 
+mod locked;
+pub mod service;
+mod transfer;
+
+pub use locked::{LockedFolderMutation, LockedFolderQuery, PhotoLockedFolder, RESET_CONFIRMATION};
+pub use service::{
+    PhotoCaller, PhotoVaultError, PhotoVaultService, ServerKeyExport, ServerKeyFile,
+};
+pub use transfer::{PhotoTransferMutation, PhotoTransferQuery};
+
 /// The longest an optimized photo's original can be kept, in days.
 const MAX_GRACE_DAYS: u32 = 365;
 
@@ -105,6 +115,10 @@ pub struct BeginPhotoUploadInput {
     /// When the device says it was taken, for a file that doesn't say
     /// itself or keeps no offset.
     pub taken_at: Option<OffsetDateTime>,
+    /// Send it straight to the Locked Folder, which this session must have
+    /// unlocked, and send it before the unlock runs out.
+    #[graphql(default)]
+    pub locked: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
@@ -222,10 +236,17 @@ impl PhotosQuery {
     ) -> async_graphql::Result<Option<PhotoAsset>> {
         let user = access::request_user(ctx)?;
         let storage = storage(ctx)?;
-        if !access::can_work(storage, user, work_id).await? {
-            return Ok(None);
+        if access::can_work(storage, user, work_id).await? {
+            return storage.get_photo_asset(work_id).await.map_err(gql_err);
         }
-        storage.get_photo_asset(work_id).await.map_err(gql_err)
+        // A locked photo shows only to a session holding its folder open.
+        let Ok(caller) = locked::caller(ctx).await else {
+            return Ok(None);
+        };
+        let asset = storage.get_photo_asset(work_id).await.map_err(gql_err)?;
+        Ok(asset.filter(|asset| {
+            asset.locked && asset.library_id == caller.library && locked::unlocked(ctx, caller)
+        }))
     }
 
     /// What a user may do with Photos. Without `userId` it's the caller's
@@ -366,6 +387,16 @@ impl PhotosMutation {
             ));
         }
         let library = own_library(storage, caller.user_id).await?;
+        let session = noflex_storage::access::caller_session(ctx);
+        let vault_caller = PhotoCaller {
+            user: caller.user_id,
+            session,
+            library: library.library_id,
+        };
+        let open = locked::unlocked(ctx, vault_caller);
+        if input.locked && !open {
+            return Err(crate::error::gql_err(PhotoVaultError::Locked));
+        }
         let quota = policy_of(storage, caller.user_id).await?.quota_bytes;
         let upload = PhotoUpload {
             id: MediaFileId::new(),
@@ -377,7 +408,7 @@ impl PhotosMutation {
             fidelity: input.fidelity,
             taken_at_hint: input.taken_at,
             created_at: OffsetDateTime::now_utc(),
-            locked: false,
+            locked: input.locked,
         };
         let started = storage
             .begin_photo_upload(&upload, quota)
@@ -412,7 +443,11 @@ impl PhotosMutation {
                 status: PhotoUploadStatus::Existing,
                 upload_id: None,
                 url: None,
-                existing: storage.get_photo_asset(work).await.map_err(gql_err)?,
+                existing: storage
+                    .get_photo_asset(work)
+                    .await
+                    .map_err(gql_err)?
+                    .filter(|asset| !asset.locked || open),
             }),
             UploadStart::OverQuota {
                 used_bytes,

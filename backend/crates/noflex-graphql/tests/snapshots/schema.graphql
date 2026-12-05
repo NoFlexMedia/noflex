@@ -281,6 +281,25 @@ enum ArtworkPreference {
 }
 
 """
+A folder on the server attached to a user's Photos library, for
+importing from.
+"""
+type AttachedPhotoFolder {
+	id: ID!
+	libraryId: ID!
+	path: String!
+	attachedAt: DateTime!
+	"""
+	Its latest import, if any of the library's recent ones read it.
+	"""
+	lastImport: PhotoImport
+	"""
+	Whose library it's attached to.
+	"""
+	ownerId: ID
+}
+
+"""
 Audio codec carried by a `MediaFile`/`Edition` and requested by
 client capability declarations. Closed set, same contract as
 [`VideoCodec`]; probe-side audio codec names stay `String`
@@ -383,6 +402,14 @@ enum BackgroundStep {
 	Reading the picture for end credits.
 	"""
 	READING_CREDITS
+	"""
+	Reading what an import holds and pairing Takeout's sidecars.
+	"""
+	LISTING_PHOTOS
+	"""
+	Sealing and adding an import's photos and videos.
+	"""
+	IMPORTING_PHOTOS
 }
 
 """
@@ -426,6 +453,10 @@ enum BackgroundTaskKind {
 	Finding intros, recaps and credits.
 	"""
 	SEGMENTS
+	"""
+	Bringing Google Takeouts and attached folders into Photos libraries.
+	"""
+	PHOTO_IMPORTS
 }
 
 input BeginPhotoUploadInput {
@@ -451,6 +482,11 @@ input BeginPhotoUploadInput {
 	itself or keeps no offset.
 	"""
 	takenAt: DateTime
+	"""
+	Send it straight to the Locked Folder, which this session must have
+	unlocked, and send it before the unlock runs out.
+	"""
+	locked: Boolean! = false
 }
 
 type BinaryInfo {
@@ -3165,6 +3201,85 @@ type Mutation {
 	Rename the caller's own Photos library.
 	"""
 	renamePhotoLibrary(name: String!): PhotoLibrary!
+	"""
+	Set up the caller's Locked Folder under `passphrase`, at least six
+	characters, and unlock it for this session. The passphrase can't be
+	recovered: forgetting it means resetting the folder, which deletes
+	what's in it.
+	"""
+	setUpLockedFolder(passphrase: String!): PhotoLockedFolder!
+	"""
+	Unlock the caller's Locked Folder for this session, for ten minutes. A
+	wrong passphrase is code `WRONG_PASSPHRASE`; five in a row and it
+	stops listening for a minute (`TOO_MANY_ATTEMPTS`).
+	"""
+	unlockLockedFolder(passphrase: String!): PhotoLockedFolder!
+	"""
+	Lock the caller's Locked Folder now.
+	"""
+	lockLockedFolder: PhotoLockedFolder!
+	"""
+	Change the Locked Folder's passphrase; what's in it stays as it is.
+	"""
+	changeLockedFolderPassphrase(current: String!, new: String!): PhotoLockedFolder!
+	"""
+	Delete the caller's Locked Folder and everything in it, for a
+	forgotten passphrase. `confirmation` must be "delete my locked photos".
+	"""
+	resetLockedFolder(confirmation: String!): PhotoLockedFolder!
+	"""
+	Move photos and videos into the Locked Folder, which must be unlocked:
+	they leave the timeline and everywhere else. Returns those moved.
+	"""
+	movePhotosToLockedFolder(workIds: [ID!]!): [ID!]!
+	"""
+	Move photos and videos out of the Locked Folder, which must be
+	unlocked, back to the timeline. Returns those moved.
+	"""
+	movePhotosOutOfLockedFolder(workIds: [ID!]!): [ID!]!
+	"""
+	Ready a zip of the caller's photos: `workIds`, or a month of their
+	timeline (`YYYY-MM`). Each is its original while it's kept, else its
+	optimized copy, under the name it was uploaded with, made unique.
+	Locked photos go in only while the Locked Folder is unlocked.
+	"""
+	preparePhotoDownload(workIds: [ID!], month: String): PhotoDownload!
+	"""
+	Start importing a Google Takeout into the caller's library: name its
+	archives (`.zip`, as Takeout split them), then send each to its URL.
+	Photos are added as uploads are, counted against the quota, with
+	what Takeout kept beside them: when and where each was taken, its
+	description, whether it was a favorite, the albums it was in.
+	"""
+	beginTakeoutImport(archives: [TakeoutArchiveInput!]!): TakeoutImportStart!
+	"""
+	Stop an import. What it added stays. The caller's own, or an
+	attached folder's for an administrator.
+	"""
+	cancelPhotoImport(importId: ID!): PhotoImport!
+	"""
+	Attach a folder on the server to a user's Photos library and import
+	what it holds. The folder is only read: the library keeps sealed
+	copies, which count towards what it takes up but aren't held to its
+	quota. Administrator only.
+	"""
+	attachPhotoFolder(userId: ID!, path: String!): AttachedPhotoFolder!
+	"""
+	Import what an attached folder holds that its library hasn't yet.
+	Administrator only.
+	"""
+	importPhotoFolder(folderId: ID!): PhotoImport!
+	"""
+	Detach a server folder; what it imported stays in the library.
+	Administrator only.
+	"""
+	detachPhotoFolder(folderId: ID!): AttachedPhotoFolder
+	"""
+	The server's key files, for backing up somewhere apart from the
+	server: whoever has them and a copy of its disks can read every
+	photo. Asks for the administrator's password again.
+	"""
+	exportServerKeys(password: String!): [ServerKeyExport!]!
 }
 
 type NetworkInterface {
@@ -3430,6 +3545,10 @@ type PhotoAsset {
 	archived: Boolean!
 	trashedAt: DateTime
 	"""
+	In the Locked Folder: sealed under its key, and shown nowhere else.
+	"""
+	locked: Boolean!
+	"""
 	`YYYY-MM` where it was taken, which the timeline groups by.
 	"""
 	takenMonth: String!
@@ -3464,6 +3583,22 @@ type PhotoAsset {
 }
 
 """
+A zip of photos, ready to fetch.
+"""
+type PhotoDownload {
+	"""
+	Where to `GET` it, signed for ten minutes; it needs no other
+	credential, so a plain link can fetch it.
+	"""
+	url: String!
+	fileName: String!
+	"""
+	Photos and videos in it.
+	"""
+	count: Int!
+}
+
+"""
 How a photo or video is kept.
 """
 enum PhotoFidelity {
@@ -3476,6 +3611,78 @@ enum PhotoFidelity {
 	The original is kept as it was uploaded.
 	"""
 	ORIGINAL
+}
+
+"""
+An import into a Photos library, and how it's going.
+"""
+type PhotoImport {
+	id: ID!
+	libraryId: ID!
+	source: PhotoImportSource!
+	"""
+	The attached folder it reads, for a folder import while the folder is
+	still attached.
+	"""
+	folderId: ID
+	state: PhotoImportState!
+	"""
+	Photos and videos found; null until they've been counted.
+	"""
+	total: Int
+	"""
+	Of those, the ones that landed in the library.
+	"""
+	imported: Int!
+	"""
+	Of those, the ones the library already had.
+	"""
+	skipped: Int!
+	"""
+	Of those, the ones that couldn't be read.
+	"""
+	failed: Int!
+	"""
+	Why it failed, for one that did.
+	"""
+	error: String
+	createdAt: DateTime!
+	finishedAt: DateTime
+}
+
+"""
+Where an import's photos come from.
+"""
+enum PhotoImportSource {
+	"""
+	Google Takeout archives the library's owner sent.
+	"""
+	TAKEOUT
+	"""
+	A folder on the server an administrator attached.
+	"""
+	FOLDER
+}
+
+"""
+How far an import has got.
+"""
+enum PhotoImportState {
+	"""
+	Its archives are still arriving.
+	"""
+	RECEIVING
+	"""
+	Waiting its turn.
+	"""
+	QUEUED
+	RUNNING
+	DONE
+	"""
+	It stopped partway; `error` says why. What landed stays.
+	"""
+	FAILED
+	CANCELLED
 }
 
 """
@@ -3532,6 +3739,21 @@ type PhotoLocation {
 	latitude: Float!
 	longitude: Float!
 	altitude: Float
+}
+
+"""
+The caller's Locked Folder, as their session sees it.
+"""
+type PhotoLockedFolder {
+	"""
+	Whether it has a passphrase yet.
+	"""
+	setUp: Boolean!
+	"""
+	Until when this session has it unlocked; null while it's locked.
+	Unlocking lasts ten minutes.
+	"""
+	unlockedUntil: DateTime
 }
 
 """
@@ -4946,6 +5168,30 @@ type Query {
 	only.
 	"""
 	photoUsageByUser: [UserPhotoUsage!]!
+	"""
+	The caller's Locked Folder: whether it's set up, and whether this
+	session has it unlocked.
+	"""
+	photoLockedFolder: PhotoLockedFolder!
+	"""
+	What's in the caller's Locked Folder, newest first, while this session
+	has it unlocked; otherwise an error with code `LOCKED_FOLDER_LOCKED`.
+	"""
+	lockedPhotos: [PhotoAsset!]!
+	"""
+	The caller's imports, newest first: the last twenty.
+	"""
+	photoImports: [PhotoImport!]!
+	"""
+	Server folders attached to a user's Photos library, or to anyone's.
+	Administrator only; it shows paths and counts, never what's in them.
+	"""
+	attachedPhotoFolders(userId: ID): [AttachedPhotoFolder!]!
+	"""
+	The key files the server can't run without, to back up somewhere
+	apart from it. Administrator only.
+	"""
+	serverKeyFiles: [ServerKeyFile!]!
 }
 
 """
@@ -5402,6 +5648,39 @@ type ServerInfo {
 	ignore it: they bring their own Cast support.
 	"""
 	castSdk: Boolean!
+}
+
+"""
+A server key file's contents, for saving somewhere safe.
+"""
+type ServerKeyExport {
+	name: String!
+	"""
+	The file's bytes, base64.
+	"""
+	base64: String!
+}
+
+"""
+A file the server can't run without, as an administrator backs it up.
+"""
+type ServerKeyFile {
+	"""
+	Its file name, as it must be put back.
+	"""
+	name: String!
+	"""
+	Where it is on the server.
+	"""
+	path: String!
+	"""
+	What's lost with it.
+	"""
+	protects: String!
+	"""
+	Whether it's been made yet; one that hasn't protects nothing so far.
+	"""
+	exists: Boolean!
 }
 
 type ServerRuntime {
@@ -6211,6 +6490,28 @@ type TagSummaryEdge {
 	A cursor for use in pagination
 	"""
 	cursor: String!
+}
+
+input TakeoutArchiveInput {
+	"""
+	Its name, as Takeout gave it.
+	"""
+	fileName: String!
+	sizeBytes: Int!
+}
+
+"""
+An import of Takeout archives, waiting for them.
+"""
+type TakeoutImportStart {
+	import: PhotoImport!
+	"""
+	Where to `PUT` each archive, in the order given, signed for a week.
+	`HEAD` says how much of one arrived, as an upload's does, and a `PUT`
+	with `Content-Range` carries on from there. The import runs once the
+	last arrives whole.
+	"""
+	uploadUrls: [String!]!
 }
 
 """

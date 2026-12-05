@@ -8,7 +8,10 @@ use std::{
 
 use noflex_core::{EditionId, LibraryId, MediaFileId, MetadataStatus, UserId, WorkId, WorkKind};
 use noflex_crypto::{DecryptingReader, SecretKey};
-use noflex_photos::{CaptureTime, formats::MediaKind};
+use noflex_photos::{
+    CaptureTime,
+    formats::{Container, MediaKind, SNIFF_LEN},
+};
 use noflex_storage::{
     Edition, MediaFile, NewPhotoAsset, PhotoAsset, PhotoCommit, PhotoDerivativeKind, PhotoFile,
     PhotoFileOrigin, PhotoFileRole, PhotoImageFormat, PhotoLibrary, PhotoLocation, PhotoMedia,
@@ -42,6 +45,9 @@ pub enum IngestError {
     UnknownFormat,
     #[error("what arrived isn't what was declared")]
     ChecksumMismatch,
+    /// Its bytes aren't a container of the kind its name says.
+    #[error("the file's contents aren't the kind of file its name says")]
+    Mislabeled,
     #[error("the library already has this")]
     Duplicate,
     /// It's in the Locked Folder, which isn't unlocked.
@@ -310,15 +316,16 @@ impl Ingest {
     ///
     /// # Errors
     /// A file that isn't what was declared is abandoned
-    /// ([`IngestError::ChecksumMismatch`]); so is one the library got
-    /// meanwhile ([`IngestError::Duplicate`]).
+    /// ([`IngestError::ChecksumMismatch`]), as is one whose bytes aren't
+    /// the kind of file its name says ([`IngestError::Mislabeled`]) and one
+    /// the library got meanwhile ([`IngestError::Duplicate`]).
     pub async fn land(&self, upload: &PhotoUpload, key: &SecretKey) -> Result<WorkId, IngestError> {
         let format = noflex_photos::formats::format_of(&upload.file_name)
             .ok_or(IngestError::UnknownFormat)?;
         let key = key.clone();
         let temp = self.upload_path(upload.id);
         let kind = format.kind;
-        let (checksum, metadata) = {
+        let (checksum, metadata, container) = {
             let temp = temp.clone();
             let id = upload.id;
             tokio::task::spawn_blocking(move || read_sealed(&temp, &key, id, kind))
@@ -328,6 +335,12 @@ impl Ingest {
         if checksum != upload.checksum {
             self.abandon(upload.id).await?;
             return Err(IngestError::ChecksumMismatch);
+        }
+        // The name decides how a file is handled, and its bytes how it's
+        // read, so the two must agree.
+        if !container.is_some_and(|c| c.holds(kind)) {
+            self.abandon(upload.id).await?;
+            return Err(IngestError::Mislabeled);
         }
         let library = self
             .storage
@@ -607,16 +620,19 @@ const LOCKED_SUFFIX: &str = ".locked";
 
 /// The SHA-256 of an upload's plaintext, as hex, and what it says about
 /// itself: a still read whole, a clip's header.
+/// The sealed upload at `path`'s SHA-256, what it says of itself, and the
+/// container its first bytes say it is.
 fn read_sealed(
     path: &Path,
     key: &SecretKey,
     id: MediaFileId,
     kind: MediaKind,
-) -> std::io::Result<(String, noflex_photos::StillMetadata)> {
+) -> std::io::Result<(String, noflex_photos::StillMetadata, Option<Container>)> {
     let mut reader =
         DecryptingReader::new(key, id.into_uuid().as_bytes(), std::fs::File::open(path)?)?;
     let keep = kind == MediaKind::Still && reader.len() <= MAX_METADATA_BYTES;
     let mut kept = Vec::with_capacity(if keep { reader.len() as usize } else { 0 });
+    let mut head = Vec::with_capacity(SNIFF_LEN);
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 1 << 20];
     loop {
@@ -625,6 +641,8 @@ fn read_sealed(
             break;
         }
         hasher.update(&buffer[..n]);
+        let wanted = SNIFF_LEN.saturating_sub(head.len()).min(n);
+        head.extend_from_slice(&buffer[..wanted]);
         if keep {
             kept.extend_from_slice(&buffer[..n]);
         }
@@ -642,7 +660,11 @@ fn read_sealed(
     } else {
         noflex_photos::StillMetadata::default()
     };
-    Ok((hex::encode(hasher.finalize()), metadata))
+    Ok((
+        hex::encode(hasher.finalize()),
+        metadata,
+        Container::of(&head),
+    ))
 }
 
 /// When a photo was taken, in UTC, and the offset it was taken at, if

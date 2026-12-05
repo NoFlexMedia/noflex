@@ -310,6 +310,11 @@ fn ingest_failure(upload: &PhotoUpload, error: IngestError) -> Response {
         }
         IngestError::NotFound => StatusCode::NOT_FOUND.into_response(),
         IngestError::UnknownFormat => StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response(),
+        IngestError::Mislabeled => (
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "the file's contents aren't the kind of photo or video its name says",
+        )
+            .into_response(),
         IngestError::Locked => (
             StatusCode::FORBIDDEN,
             "unlock the Locked Folder to send to it",

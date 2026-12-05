@@ -496,7 +496,8 @@ async fn landed_photos_get_a_thumbnail_a_preview_and_a_hash() {
     );
 
     // A still nothing can read is set aside, not tried forever.
-    let junk: Vec<u8> = (0..5000u32).map(|i| (i * 7 % 251) as u8).collect();
+    let mut junk = b"\0\0\0\x18ftypheic\0\0\0\0mif1heic".to_vec();
+    junk.extend((0..5000u32).map(|i| (i * 7 % 251) as u8));
     let upload = PhotoUpload {
         id: MediaFileId::new(),
         library_id: f.library,

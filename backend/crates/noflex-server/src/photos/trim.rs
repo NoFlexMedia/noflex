@@ -167,9 +167,8 @@ async fn cut(
     let mut command = crate::subprocess::background_command(ingest.ffmpeg());
     command
         .args(["-nostdin", "-hide_banner", "-loglevel", "error"])
-        .args(["-protocol_whitelist", "http,tcp"])
         .args(["-ss", &seconds(trim.start_ms)])
-        .args(["-i", lease.url()])
+        .args(super::encode::video_input(lease.url()))
         .args(["-map", "0:v", "-map", "0:a?", "-c", "copy", "-dn", "-sn"]);
     if let Some(end) = trim.end_ms {
         command.args(["-t", &seconds(end.saturating_sub(trim.start_ms))]);

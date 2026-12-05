@@ -10,12 +10,19 @@
 //! from the [`Loopback`](super::loopback::Loopback) and its fragmented MP4
 //! written to a pipe. Memory-only files are Linux's; elsewhere nothing is
 //! encoded as AVIF, and stills keep their originals and JPEG pictures.
+//!
+//! What a user uploads decides nothing about how ffmpeg reads it: every
+//! input names its demuxer and protocols ([`still_input`],
+//! [`video_input`]), so no file can be a playlist or a concat script
+//! sending ffmpeg to read something else. A still is ffmpeg's stdin,
+//! read through the `fd` protocol, so ffmpeg can't open anything by name.
 
 #[cfg(target_os = "linux")]
 use std::io::{Read as _, Seek as _, Write as _};
 use std::{path::Path, process::Stdio, time::Duration};
 
 use image::RgbImage;
+use noflex_photos::formats::Container;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 /// The optimized copy of a still: SVT-AV1's IQ tune, 10-bit, at the CRF that
@@ -96,6 +103,86 @@ fn av1_still_args(crf: u8, preset: u8) -> Vec<String> {
     .collect()
 }
 
+/// The demuxers a video is read with, as ffmpeg's `-format_whitelist`.
+const VIDEO_DEMUXERS: &str = "mov,matroska,avi,mpegts";
+
+/// The demuxer ffmpeg reads a still in `container` with, if it reads one.
+fn still_demuxer(container: Container) -> Option<&'static str> {
+    Some(match container {
+        Container::Jpeg => "jpeg_pipe",
+        Container::Png => "png_pipe",
+        Container::Webp => "webp_pipe",
+        Container::Gif => "gif",
+        Container::Jxl => "jpegxl_pipe",
+        Container::Tiff => "tiff_pipe",
+        Container::Isobmff => "mov",
+        Container::Raf | Container::Matroska | Container::Avi | Container::MpegTs => return None,
+    })
+}
+
+/// What ffmpeg's stdin is.
+pub(crate) enum Input {
+    Nothing,
+    Bytes(Vec<u8>),
+    /// A memory-only file, rewound.
+    #[cfg(target_os = "linux")]
+    File(std::fs::File),
+}
+
+/// The options reading the still in `bytes` as ffmpeg's first input, and
+/// the stdin they read it from. The demuxer is the one its first bytes
+/// call for, and nothing else may open.
+///
+/// # Errors
+/// [`EncodeError::Failed`] when the bytes aren't a container of stills
+/// ffmpeg reads.
+pub(crate) fn still_input(bytes: &[u8]) -> Result<(Vec<String>, Input), EncodeError> {
+    let demuxer = Container::of(bytes)
+        .and_then(still_demuxer)
+        .ok_or_else(|| EncodeError::Failed("not a still ffmpeg is handed".into()))?;
+    let mut args: Vec<String> = ["-f", demuxer, "-format_whitelist", demuxer]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    #[cfg(target_os = "linux")]
+    {
+        let (memory, _) = memory_file("noflex-photo", bytes)?;
+        let mut file = memory.into_file();
+        file.rewind()?;
+        args.extend(
+            ["-protocol_whitelist", "fd", "-fd", "0", "-i", "fd:"]
+                .iter()
+                .map(|s| (*s).to_string()),
+        );
+        Ok((args, Input::File(file)))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        args.extend(
+            ["-protocol_whitelist", "pipe", "-i", "pipe:0"]
+                .iter()
+                .map(|s| (*s).to_string()),
+        );
+        Ok((args, Input::Bytes(bytes.to_vec())))
+    }
+}
+
+/// The options reading the video at `url`, lent on the loopback listener,
+/// as ffmpeg's or ffprobe's input.
+pub(crate) fn video_input(url: &str) -> Vec<String> {
+    [
+        "-protocol_whitelist",
+        "http,tcp",
+        "-format_whitelist",
+        VIDEO_DEMUXERS,
+        "-i",
+        url,
+    ]
+    .iter()
+    .map(|s| (*s).to_string())
+    .collect()
+}
+
 /// A memory-only file holding `bytes`, and the path another process opens
 /// it by.
 #[cfg(target_os = "linux")]
@@ -122,28 +209,45 @@ fn read_back(memory: &memfd::Memfd) -> Result<Vec<u8>, EncodeError> {
     Ok(out)
 }
 
-async fn run(
+/// Run ffmpeg with `args` and `stdin`, returning what it wrote to stdout.
+///
+/// # Errors
+/// [`EncodeError::Failed`] with ffmpeg's stderr when it fails.
+pub(crate) async fn run(
     ffmpeg: &Path,
     args: &[String],
-    stdin: Option<Vec<u8>>,
+    stdin: Input,
     timeout: Duration,
 ) -> Result<Vec<u8>, EncodeError> {
     let mut command = crate::subprocess::background_command(ffmpeg);
     command
         .args(["-nostdin", "-hide_banner", "-loglevel", "error"])
         .args(args)
-        .stdin(if stdin.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    let feed = match stdin {
+        Input::Nothing => {
+            command.stdin(Stdio::null());
+            None
+        }
+        Input::Bytes(bytes) => {
+            command.stdin(Stdio::piped());
+            Some(bytes)
+        }
+        #[cfg(target_os = "linux")]
+        Input::File(file) => {
+            command.stdin(Stdio::from(file));
+            None
+        }
+    };
     let mut child = command
         .spawn()
         .map_err(|e| EncodeError::Failed(format!("didn't start: {e}")))?;
-    if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {
+    // Dropped now, or a file handed as stdin would stay open in this
+    // process until ffmpeg was done.
+    drop(command);
+    if let (Some(bytes), Some(mut pipe)) = (feed, child.stdin.take()) {
         tokio::spawn(async move {
             let _ = pipe.write_all(&bytes).await;
         });
@@ -165,7 +269,6 @@ async fn run(
 pub async fn still_avif(ffmpeg: &Path, bytes: &[u8]) -> Result<Vec<u8>, EncodeError> {
     #[cfg(target_os = "linux")]
     {
-        let (input, input_path) = memory_file("noflex-photo", bytes)?;
         let (output, output_path) = memory_file("noflex-avif", &[])?;
         // Only shrinks, to even sides, keeping the shape.
         let cap = format!(
@@ -174,14 +277,11 @@ pub async fn still_avif(ffmpeg: &Path, bytes: &[u8]) -> Result<Vec<u8>, EncodeEr
              flags=lanczos+accurate_rnd+full_chroma_int"
         );
         for grid in [false, true] {
-            let mut args: Vec<String> = ["-protocol_whitelist", "file", "-i", &input_path]
-                .iter()
-                .map(|s| (*s).to_string())
-                .collect();
+            let (mut args, input) = still_input(bytes)?;
             args.extend(filter_args(&format!("{cap},{TO_AVIF_YUV}"), grid));
             args.extend(av1_still_args(STILL_CRF, STILL_PRESET));
             args.extend(["-y".into(), output_path.clone()]);
-            match run(ffmpeg, &args, None, STILL_TIMEOUT).await {
+            match run(ffmpeg, &args, input, STILL_TIMEOUT).await {
                 Err(EncodeError::Failed(why)) if !grid && wants_grid(&why) => continue,
                 result => {
                     result?;
@@ -189,7 +289,6 @@ pub async fn still_avif(ffmpeg: &Path, bytes: &[u8]) -> Result<Vec<u8>, EncodeEr
                 }
             }
         }
-        drop(input);
         read_back(&output)
     }
     #[cfg(not(target_os = "linux"))]
@@ -226,7 +325,13 @@ pub async fn picture_avif(
         .collect();
         args.extend(av1_still_args(crf, PICTURE_PRESET));
         args.extend(["-y".into(), output_path]);
-        run(ffmpeg, &args, Some(picture.as_raw().clone()), STILL_TIMEOUT).await?;
+        run(
+            ffmpeg,
+            &args,
+            Input::Bytes(picture.as_raw().clone()),
+            STILL_TIMEOUT,
+        )
+        .await?;
         read_back(&output)
     }
     #[cfg(not(target_os = "linux"))]
@@ -241,31 +346,21 @@ pub async fn picture_avif(
 pub async fn decoded_size(ffmpeg: &Path, bytes: &[u8]) -> Result<(u32, u32), EncodeError> {
     let (width, height) = noflex_photos::Embedded::primary_size(bytes)
         .ok_or_else(|| EncodeError::Failed("no size in the AVIF".into()))?;
-    #[cfg(target_os = "linux")]
-    let (_input, input_path) = memory_file("noflex-verify", bytes)?;
-    #[cfg(not(target_os = "linux"))]
-    let input_path = "pipe:0".to_string();
-    let args: Vec<String> = [
-        "-protocol_whitelist",
-        "file,pipe",
-        "-i",
-        &input_path,
-        "-frames:v",
-        "1",
-        "-f",
-        "rawvideo",
-        "-pix_fmt",
-        "gray",
-        "pipe:1",
-    ]
-    .iter()
-    .map(|s| (*s).to_string())
-    .collect();
-    #[cfg(target_os = "linux")]
-    let stdin = None;
-    #[cfg(not(target_os = "linux"))]
-    let stdin = Some(bytes.to_vec());
-    let pixels = run(ffmpeg, &args, stdin, STILL_TIMEOUT).await?;
+    let (mut args, input) = still_input(bytes)?;
+    args.extend(
+        [
+            "-frames:v",
+            "1",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "gray",
+            "pipe:1",
+        ]
+        .iter()
+        .map(|s| (*s).to_string()),
+    );
+    let pixels = run(ffmpeg, &args, input, STILL_TIMEOUT).await?;
     if pixels.len() as u64 != u64::from(width) * u64::from(height) {
         return Err(EncodeError::Failed(format!(
             "decoded {} pixels of {width}x{height}",
@@ -287,7 +382,7 @@ pub struct VideoShape {
 
 /// Probe the video at `url`.
 pub async fn probe_video(ffprobe: &Path, url: &str) -> Result<VideoShape, EncodeError> {
-    let args: Vec<String> = [
+    let mut args: Vec<String> = [
         "-v",
         "error",
         "-select_streams",
@@ -296,11 +391,11 @@ pub async fn probe_video(ffprobe: &Path, url: &str) -> Result<VideoShape, Encode
         "stream=width,height,color_transfer:stream_side_data=rotation:format=duration",
         "-of",
         "json",
-        url,
     ]
     .iter()
     .map(|s| (*s).to_string())
     .collect();
+    args.extend(video_input(url));
     let output = crate::subprocess::command_output(ffprobe, &args, STILL_TIMEOUT)
         .await
         .map_err(|e| EncodeError::Failed(e.to_string()))?;
@@ -342,10 +437,9 @@ pub async fn poster_frame(
     let width = ((f64::from(shape.width) * scale / 2.0).round() as u32).max(1) * 2;
     let height = ((f64::from(shape.height) * scale / 2.0).round() as u32).max(1) * 2;
     let at = if shape.seconds > 2.0 { "1" } else { "0" };
-    let mut args: Vec<String> = ["-ss", at, "-i", url, "-frames:v", "1", "-vf"]
-        .iter()
-        .map(|s| (*s).to_string())
-        .collect();
+    let mut args: Vec<String> = vec!["-ss".into(), at.into()];
+    args.extend(video_input(url));
+    args.extend(["-frames:v".into(), "1".into(), "-vf".into()]);
     args.push(format!(
         "{},{}",
         crate::subprocess::sdr_scale(shape.hdr, width, height),
@@ -356,7 +450,7 @@ pub async fn poster_frame(
             .iter()
             .map(|s| (*s).to_string()),
     );
-    let stdout = run(ffmpeg, &args, None, STILL_TIMEOUT).await?;
+    let stdout = run(ffmpeg, &args, Input::Nothing, STILL_TIMEOUT).await?;
     crate::subprocess::frame(&stdout)
         .map_err(|e| EncodeError::Failed(e.to_string()))?
         .ok_or_else(|| EncodeError::Failed("no frame".into()))
@@ -372,7 +466,8 @@ pub async fn video_av1(
 ) -> Result<(), EncodeError> {
     let mut command = crate::subprocess::background_command(ffmpeg);
     command
-        .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i", url])
+        .args(["-nostdin", "-hide_banner", "-loglevel", "error"])
+        .args(video_input(url))
         .args(["-map", "0:v:0", "-map", "0:a:0?", "-map_metadata", "0"])
         .args(["-c:v", "libsvtav1", "-pix_fmt", "yuv420p10le"])
         .args(["-preset", &VIDEO_PRESET.to_string()])
@@ -425,9 +520,55 @@ pub async fn video_av1(
 /// Decode all of the video at `url`, so a copy that breaks part way is
 /// caught before its original goes.
 pub async fn decodes(ffmpeg: &Path, url: &str) -> Result<(), EncodeError> {
-    let args: Vec<String> = ["-i", url, "-f", "null", "-"]
-        .iter()
-        .map(|s| (*s).to_string())
-        .collect();
-    run(ffmpeg, &args, None, VIDEO_TIMEOUT).await.map(|_| ())
+    let mut args = video_input(url);
+    args.extend(["-f".into(), "null".into(), "-".into()]);
+    run(ffmpeg, &args, Input::Nothing, VIDEO_TIMEOUT)
+        .await
+        .map(|_| ())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    /// Whatever memory files this process holds, another user's decrypted
+    /// photo among them, a picture's bytes can't send ffmpeg to them.
+    #[tokio::test]
+    async fn a_picture_cant_send_ffmpeg_to_other_files() {
+        let ffmpeg = Path::new("ffmpeg");
+        if std::process::Command::new(ffmpeg)
+            .arg("-version")
+            .output()
+            .is_err()
+        {
+            eprintln!("skipped: no ffmpeg");
+            return;
+        }
+        let mut png = std::io::Cursor::new(Vec::new());
+        RgbImage::from_pixel(64, 48, image::Rgb([200, 30, 30]))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .expect("png");
+        let victim = memfd::MemfdOptions::default()
+            .create("someone-elses-photo")
+            .expect("memfd");
+        victim.as_file().write_all(png.get_ref()).expect("write");
+        let fd = std::os::fd::AsRawFd::as_raw_fd(victim.as_file());
+        for script in [
+            format!("ffconcat version 1.0\nfile {fd}\n"),
+            format!(
+                "ffconcat version 1.0\nfile /proc/{}/fd/{fd}\n",
+                std::process::id()
+            ),
+            // Dressed as a QuickTime file's first atom.
+            format!("\0\0\0\x08freeffconcat version 1.0\nfile {fd}\n"),
+        ] {
+            let read = super::super::derive::decode(ffmpeg, script.into_bytes(), 640).await;
+            assert!(read.is_err(), "ffmpeg read another file: {read:?}");
+        }
+        // The same picture handed over itself is read.
+        let read = super::super::derive::decode(ffmpeg, png.into_inner(), 640)
+            .await
+            .expect("read");
+        assert_eq!((read.width(), read.height()), (64, 48));
+    }
 }

@@ -22,6 +22,7 @@ mod live_tv_dvr;
 mod movie_art;
 mod optimize;
 mod photo_edits;
+mod photo_inputs;
 mod photo_motion;
 mod photo_raw;
 mod photo_saver;

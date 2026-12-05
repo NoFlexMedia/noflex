@@ -6,8 +6,10 @@
 //! JPEG, PNG and WebP are read in process, as is the JPEG a RAW carries of
 //! itself, which is shown in place of its sensor data. Anything else a
 //! camera writes (HEIC, AVIF, a RAW without a JPEG) goes through ffmpeg,
-//! which is handed the decrypted bytes through a memory-only file on Linux
-//! and its stdin elsewhere, never a file on disk. A video's pictures are a frame of
+//! which is handed the decrypted bytes as its stdin, a memory-only file on
+//! Linux and a pipe elsewhere, never a file on disk, and reads them with
+//! the demuxer their first bytes call for ([`encode::still_input`]). A
+//! video's pictures are a frame of
 //! it, read from the [`Loopback`](super::loopback::Loopback).
 //!
 //! Each picture is kept as AVIF and as JPEG. Thumbnails are always made
@@ -18,9 +20,7 @@
 //! which is only to hand while its owner has the folder open; until then
 //! it waits.
 
-use std::{
-    collections::HashMap, io::Cursor, path::PathBuf, process::Stdio, sync::Arc, time::Duration,
-};
+use std::{collections::HashMap, io::Cursor, path::PathBuf, sync::Arc, time::Duration};
 
 use image::{
     DynamicImage, ImageReader, Limits, RgbImage, imageops::FilterType, metadata::Orientation,
@@ -35,8 +35,6 @@ use noflex_storage::{
     Derivation, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoFile, PhotoFileOrigin,
     PhotoFileRole, PhotoImageFormat, PhotoMedia, PhotoPolicy,
 };
-#[cfg(not(target_os = "linux"))]
-use tokio::io::AsyncWriteExt as _;
 
 use super::{
     encode,
@@ -635,68 +633,25 @@ async fn decode_once(
     let filter = format!(
         "scale=w='min(iw,{edge})':h='min(ih,{edge})':force_original_aspect_ratio=decrease:flags=lanczos+accurate_rnd+full_chroma_int,format=rgb24"
     );
-    let mut command = crate::subprocess::background_command(ffmpeg);
-    command.args(["-nostdin", "-hide_banner", "-loglevel", "error"]);
-    // Kept alive until ffmpeg is done with it.
-    #[cfg(target_os = "linux")]
-    let memory = {
-        use std::{io::Write as _, os::fd::AsRawFd as _};
-        let memory = memfd::MemfdOptions::default()
-            .create("noflex-photo")
-            .map_err(|_| unreadable("no memory file"))?;
-        memory
-            .as_file()
-            .write_all(bytes)
-            .map_err(|_| unreadable("no memory file"))?;
-        let path = format!(
-            "/proc/{}/fd/{}",
-            std::process::id(),
-            memory.as_file().as_raw_fd()
-        );
-        command
-            .args(["-protocol_whitelist", "file", "-i"])
-            .arg(path)
-            .stdin(Stdio::null());
-        memory
+    let (mut args, input) =
+        encode::still_input(bytes).map_err(|_| unreadable("not a picture ffmpeg is handed"))?;
+    args.extend(["-frames:v".into(), "1".into()]);
+    args.extend(encode::filter_args(&filter, grid));
+    args.extend(crate::subprocess::FRAME_TO_STDOUT.map(String::from));
+    let stdout = match encode::run(ffmpeg, &args, input, FFMPEG_TIMEOUT).await {
+        Ok(stdout) if !stdout.is_empty() => stdout,
+        Ok(_) => return Err(unreadable("not a picture ffmpeg reads")),
+        Err(encode::EncodeError::Failed(stderr)) => {
+            tracing::debug!(%stderr, "photos: ffmpeg couldn't read a picture");
+            return Err((
+                DeriveError::Unreadable("not a picture ffmpeg reads".into()),
+                encode::wants_grid(&stderr),
+            ));
+        }
+        Err(encode::EncodeError::Timeout) => return Err(unreadable("ffmpeg took too long")),
+        Err(_) => return Err(unreadable("ffmpeg failed")),
     };
-    #[cfg(not(target_os = "linux"))]
-    command
-        .args(["-protocol_whitelist", "pipe", "-i", "pipe:0"])
-        .stdin(Stdio::piped());
-    command
-        .args(["-frames:v", "1"])
-        .args(encode::filter_args(&filter, grid))
-        .args(crate::subprocess::FRAME_TO_STDOUT)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let child = command
-        .spawn()
-        .map_err(|_| unreadable("ffmpeg didn't start"))?;
-    #[cfg(not(target_os = "linux"))]
-    let mut child = child;
-    #[cfg(not(target_os = "linux"))]
-    if let Some(mut stdin) = child.stdin.take() {
-        let bytes = bytes.to_vec();
-        tokio::spawn(async move {
-            let _ = stdin.write_all(&bytes).await;
-        });
-    }
-    let output = tokio::time::timeout(FFMPEG_TIMEOUT, child.wait_with_output())
-        .await
-        .map_err(|_| unreadable("ffmpeg took too long"))?
-        .map_err(|_| unreadable("ffmpeg failed"))?;
-    #[cfg(target_os = "linux")]
-    drop(memory);
-    if !output.status.success() || output.stdout.is_empty() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        tracing::debug!(%stderr, "photos: ffmpeg couldn't read a picture");
-        return Err((
-            DeriveError::Unreadable("not a picture ffmpeg reads".into()),
-            encode::wants_grid(&stderr),
-        ));
-    }
-    image::load_from_memory_with_format(&output.stdout, image::ImageFormat::Pnm)
+    image::load_from_memory_with_format(&stdout, image::ImageFormat::Pnm)
         .map_err(|_| unreadable("ffmpeg's frame didn't read"))
 }
 

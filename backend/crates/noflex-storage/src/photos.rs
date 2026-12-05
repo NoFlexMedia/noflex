@@ -117,6 +117,16 @@ impl PhotoAsset {
         self.signed(ctx, "preview").map(Some)
     }
 
+    /// The name it was uploaded under, for saving it as.
+    async fn file_name(&self, ctx: &async_graphql::Context<'_>) -> async_graphql::Result<String> {
+        let storage = ctx.data::<std::sync::Arc<dyn crate::Storage>>()?;
+        let work = storage
+            .get_work(self.work_id)
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        Ok(work.map(|work| work.title).unwrap_or_default())
+    }
+
     /// The original as uploaded, for viewing full size or downloading,
     /// while it's kept. Honours byte ranges.
     async fn original_url(

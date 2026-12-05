@@ -489,11 +489,16 @@ async fn the_timeline_lays_out_months_then_fills_them() {
     let made = run(
         &schema,
         &admin,
-        format!(r#"{{ photoAsset(workId: "{newer}") {{ thumbhash thumbUrl }} }}"#),
+        format!(r#"{{ photoAsset(workId: "{newer}") {{ thumbhash thumbUrl fileName }} }}"#),
     )
     .await
     .expect("asset");
     assert_eq!(made["photoAsset"]["thumbhash"], "CQk=");
+    assert!(
+        made["photoAsset"]["fileName"]
+            .as_str()
+            .is_some_and(|name| !name.is_empty())
+    );
     assert_eq!(
         made["photoAsset"]["thumbUrl"],
         format!("/photos/assets/{newer}/thumb")

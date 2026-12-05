@@ -3453,6 +3453,10 @@ type PhotoAsset {
 	"""
 	previewUrl: String
 	"""
+	The name it was uploaded under, for saving it as.
+	"""
+	fileName: String!
+	"""
 	The original as uploaded, for viewing full size or downloading,
 	while it's kept. Honours byte ranges.
 	"""

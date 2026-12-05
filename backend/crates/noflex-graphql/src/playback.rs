@@ -64,7 +64,7 @@ impl PlayTargetInput {
 }
 
 /// The calling user, from the per-request `Principal`. Playback writes
-/// are principal-only rather than trusting legacy explicit `userId` args.
+/// never take a `userId` argument.
 fn authed_user(ctx: &Context<'_>) -> async_graphql::Result<UserId> {
     crate::access::user(ctx)
 }

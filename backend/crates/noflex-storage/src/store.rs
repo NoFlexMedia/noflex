@@ -786,15 +786,6 @@ pub trait Storage: Send + Sync + 'static {
             .find(|lib| lib.id == id))
     }
     async fn record_scan_event(&self, event: &ScanEvent) -> StorageResult<()>;
-    /// The scanner layout version last recorded for `library` with
-    /// [`set_library_scan_version`][Storage::set_library_scan_version], or
-    /// 0 if none was. Opaque to storage. An unknown library is
-    /// [`StorageError::NotFound`].
-    async fn library_scan_version(&self, library: LibraryId) -> StorageResult<u32>;
-    /// [`upsert_library`][Storage::upsert_library] never changes the
-    /// recorded version. An unknown library is [`StorageError::NotFound`].
-    async fn set_library_scan_version(&self, library: LibraryId, version: u32)
-    -> StorageResult<()>;
 
     // ---- Plugin overrides -----------------------------------------------
     /// Persist a per-(plugin, hook, work_kind) priority override,

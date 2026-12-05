@@ -46,16 +46,6 @@ use crate::{
     walker::{MediaFileCandidate, normalize_excluded_folder, walk_media},
 };
 
-/// Version of the path-to-scan-key derivation. A library recorded under an
-/// older version has every file re-planned on its next scan, so files that
-/// are skipped as unchanged still move onto the works the current keys
-/// name. Bump it whenever a key format, or the classification feeding one,
-/// changes.
-///
-/// 1: season and episode keys drop the season-folder path; scene-named
-///    episode files classify.
-const SCAN_VERSION: u32 = 1;
-
 static SCAN_LOCKS: LazyLock<Mutex<HashMap<LibraryId, Arc<Mutex<()>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -74,12 +64,6 @@ pub(crate) struct ScanRun<'a> {
     added_works: HashSet<WorkId>,
     updated_works: HashSet<WorkId>,
     removed_works: HashSet<WorkId>,
-    /// The library's works predate [`SCAN_VERSION`]: re-plan unchanged
-    /// files too.
-    replan: bool,
-    /// An unchanged file's re-plan failed, so the library must not be
-    /// recorded at [`SCAN_VERSION`] yet.
-    replan_failed: bool,
     /// Local-artwork claims from every walked file, changed or not.
     art: ArtClaims,
 }
@@ -110,7 +94,6 @@ impl<'a> ScanRun<'a> {
             .into_iter()
             .map(|mf| (mf.path.clone(), mf))
             .collect();
-        let replan = storage.library_scan_version(library.id).await? < SCAN_VERSION;
 
         Ok(Self {
             storage,
@@ -125,8 +108,6 @@ impl<'a> ScanRun<'a> {
             added_works: HashSet::new(),
             updated_works: HashSet::new(),
             removed_works: HashSet::new(),
-            replan,
-            replan_failed: false,
             art: ArtClaims::default(),
         })
     }
@@ -194,17 +175,6 @@ impl<'a> ScanRun<'a> {
             }
         }
 
-        if self.replan && !self.replan_failed && !stopped {
-            match self
-                .storage
-                .set_library_scan_version(self.library.id, SCAN_VERSION)
-                .await
-            {
-                Ok(()) => tracing::debug!(version = SCAN_VERSION, "scan: scan version recorded"),
-                Err(err) => tracing::warn!(%err, "scan: re-plan not recorded; repeats next scan"),
-            }
-        }
-
         // Artwork is cosmetic: never let it fail or count against the scan.
         if let Err(err) = self.reconcile_artwork().await {
             tracing::warn!(%err, "scan: artwork discovery failed");
@@ -267,21 +237,15 @@ impl<'a> ScanRun<'a> {
 
         let unchanged = self.is_unchanged(vf);
         let existing_mf = self.existing.remove(&path_str);
-        // A stored file that no longer classifies keeps its current work.
-        if unchanged && (!self.replan || classified.is_err()) {
+        if unchanged {
             tracing::trace!(path = %path_str, "scan: unchanged");
             return Ok(());
         }
-        let result = self
-            .write_file(vf, classified, probe, path_str, mtime, existing_mf)
-            .await;
-        if unchanged && result.is_err() {
-            self.replan_failed = true;
-        }
-        result
+        self.write_file(vf, classified, probe, path_str, mtime, existing_mf)
+            .await
     }
 
-    /// Plan and apply the rows for a new, changed, or re-planned file.
+    /// Plan and apply the rows for a new or changed file.
     async fn write_file(
         &mut self,
         vf: &MediaFileCandidate,

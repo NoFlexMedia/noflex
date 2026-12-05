@@ -183,15 +183,8 @@ impl ServerPlaybackSessions {
             );
         }
 
-        // The scanner persists the probe on the media row; rows
-        // written before that (a legacy `{}`) fall back to a lazy
-        // re-probe here.
-        let probe = match ProbeReport::deserialize(&media.probe.0) {
-            Ok(p) => p,
-            Err(_) => noflex_scanner::ffprobe::probe_media_file(Path::new(&media.path), None)
-                .await
-                .map_err(|e| anyhow::anyhow!("cannot probe media file: {e}"))?,
-        };
+        let probe = ProbeReport::deserialize(&media.probe.0)
+            .map_err(|e| anyhow::anyhow!("media file {} has no readable probe: {e}", media.id))?;
 
         let burn_source = match burn_subtitle {
             Some(index) => Some(self.burn_source(&media, index).await?),

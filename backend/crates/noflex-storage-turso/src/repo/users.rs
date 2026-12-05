@@ -13,7 +13,7 @@ use crate::{
         blob_to_uuid, col_blob, col_int, col_text, col_text_opt, dt_to_text, text_to_dt,
         uuid_to_blob,
     },
-    error::map_turso,
+    error::{backend_msg, map_turso},
 };
 
 const UPSERT: &str = "INSERT INTO users (id, username, display_name, password_hash, is_admin, role, created_at) \
@@ -228,11 +228,9 @@ fn row_to_user(row: &turso::Row) -> StorageResult<User> {
     let avatar_updated_at = row.get_value(7).map_err(map_turso)?;
     let has_pin = row.get_value(8).map_err(map_turso)?;
     let is_admin = col_int(&is_admin)? != 0;
-    let role = text_to_role(col_text(&role)?).unwrap_or(if is_admin {
-        UserRole::Admin
-    } else {
-        UserRole::User
-    });
+    let role = col_text(&role)?;
+    let role =
+        text_to_role(role).ok_or_else(|| backend_msg(format!("unknown user role {role:?}")))?;
     Ok(User {
         id: UserId::from_uuid(blob_to_uuid(col_blob(&id)?)?),
         username: col_text(&username)?.to_string(),

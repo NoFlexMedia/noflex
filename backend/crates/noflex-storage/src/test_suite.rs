@@ -37,7 +37,6 @@ where
     edition_upsert_honours_id(store).await;
     media_removal_prunes_empty_catalog(store).await;
     edition_prune_after_move(store).await;
-    library_scan_version_roundtrip(store).await;
     works_by_external_id_roundtrip(store).await;
     index_end_roundtrip(store).await;
     metadata_status_roundtrip(store).await;
@@ -759,40 +758,6 @@ async fn edition_prune_after_move<S: Storage + ?Sized>(store: &S) {
     .expect("prune missing edition");
     assert!(gone.removed_works.is_empty());
     store.delete_work(to.id).await.expect("cleanup");
-}
-
-async fn library_scan_version_roundtrip<S: Storage + ?Sized>(store: &S) {
-    let mut library = Library {
-        id: LibraryId::new(),
-        name: "Scan Version".to_string(),
-        kind: LibraryKind::Shows,
-        paths: vec!["/scan-version".to_string()],
-        ..Default::default()
-    };
-    store.upsert_library(&library).await.expect("library");
-    assert_eq!(store.library_scan_version(library.id).await.unwrap(), 0);
-
-    store
-        .set_library_scan_version(library.id, 3)
-        .await
-        .expect("set version");
-    library.name = "Scan Version (renamed)".to_string();
-    store.upsert_library(&library).await.expect("re-upsert");
-    assert_eq!(
-        store.library_scan_version(library.id).await.unwrap(),
-        3,
-        "upsert_library keeps the recorded version"
-    );
-
-    let unknown = LibraryId::new();
-    assert!(matches!(
-        store.library_scan_version(unknown).await,
-        Err(StorageError::NotFound)
-    ));
-    assert!(matches!(
-        store.set_library_scan_version(unknown, 1).await,
-        Err(StorageError::NotFound)
-    ));
 }
 
 async fn round_trip_work_edition_media<S: Storage + ?Sized>(store: &S) {

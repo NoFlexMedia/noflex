@@ -41,10 +41,6 @@ const LIST: &str = "SELECT id, name, kind, paths_json, \
 
 const DELETE: &str = "DELETE FROM libraries WHERE id = ?1";
 
-const SCAN_VERSION: &str = "SELECT scan_version FROM libraries WHERE id = ?1";
-
-const SET_SCAN_VERSION: &str = "UPDATE libraries SET scan_version = ?2 WHERE id = ?1";
-
 fn schedule_to_text(s: &ScanSchedule) -> &'static str {
     match s {
         ScanSchedule::Disabled => "DISABLED",
@@ -163,37 +159,5 @@ pub(crate) async fn list_all(conn: &Connection) -> StorageResult<Vec<Library>> {
 pub(crate) async fn delete(conn: &Connection, id: LibraryId) -> StorageResult<()> {
     let params: Vec<Value> = vec![Value::Blob(uuid_to_blob(id.into_uuid()))];
     conn.execute(DELETE, params).await.map_err(map_turso)?;
-    Ok(())
-}
-
-pub(crate) async fn scan_version(conn: &Connection, id: LibraryId) -> StorageResult<u32> {
-    let params: Vec<Value> = vec![Value::Blob(uuid_to_blob(id.into_uuid()))];
-    let mut rows = conn.query(SCAN_VERSION, params).await.map_err(map_turso)?;
-    let row = rows
-        .next()
-        .await
-        .map_err(map_turso)?
-        .ok_or(StorageError::NotFound)?;
-    let version = col_int(&row.get_value(0).map_err(map_turso)?)?;
-    u32::try_from(version)
-        .map_err(|_| StorageError::Backend(format!("scan_version out of range: {version}").into()))
-}
-
-pub(crate) async fn set_scan_version(
-    conn: &Connection,
-    id: LibraryId,
-    version: u32,
-) -> StorageResult<()> {
-    let params: Vec<Value> = vec![
-        Value::Blob(uuid_to_blob(id.into_uuid())),
-        Value::Integer(i64::from(version)),
-    ];
-    let changed = conn
-        .execute(SET_SCAN_VERSION, params)
-        .await
-        .map_err(map_turso)?;
-    if changed == 0 {
-        return Err(StorageError::NotFound);
-    }
     Ok(())
 }

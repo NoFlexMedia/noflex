@@ -204,7 +204,5 @@ mod tests {
         let text = dt_to_text(at).unwrap();
         assert_eq!(text, "2026-05-01T04:45:30.250000000Z");
         assert_eq!(text_to_dt(&text).unwrap(), at);
-        // Rows written before normalization still parse.
-        assert_eq!(text_to_dt("2026-05-01T10:15:30.25+05:30").unwrap(), at);
     }
 }

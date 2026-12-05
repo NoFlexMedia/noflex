@@ -21,10 +21,6 @@ CREATE TABLE IF NOT EXISTS libraries (
     config_excluded_json   TEXT NOT NULL DEFAULT '[]',
     config_watch_enabled   INTEGER NOT NULL DEFAULT 1,
     config_scan_schedule   TEXT NOT NULL DEFAULT 'DISABLED',
-    -- Scanner layout version. When the scanner changes how it derives work
-    -- identity from paths, a library recorded under an older version has
-    -- every file re-planned once. 0 = never recorded.
-    scan_version           INTEGER NOT NULL DEFAULT 0,
     -- Choice between provider and local artwork; provider-first by default.
     config_artwork_preference TEXT NOT NULL DEFAULT 'PREFER_PROVIDER',
     -- Override of anime classification for content-type browsing; by
@@ -133,8 +129,8 @@ CREATE INDEX IF NOT EXISTS scan_events_library_started ON scan_events(library_id
 
 -- `password_hash` is opaque text (Argon2id by default, legacy
 -- Jellyfin-SHA1 at the auth-provider layer); OIDC/LDAP-only users
--- write the empty string. `is_admin` stays for backward compat; the
--- `role` column is canonical for the role middleware.
+-- write the empty string. `role` is canonical; `is_admin` mirrors
+-- `role = 'admin'` for the access queries that filter on it.
 -- `username` is what they sign in with, `display_name` what they're called.
 -- `pin_hash` is the Argon2id hash of the PIN that unlocks their sessions on a
 -- device they share; NULL without one. It never signs anyone in on its own.

@@ -1351,19 +1351,6 @@ impl Storage for TursoStore {
             conn, event
         ))
     }
-    async fn library_scan_version(&self, library: LibraryId) -> StorageResult<u32> {
-        let (_schema, conn) = self.reader().await?;
-        repo::libraries::scan_version(&conn, library).await
-    }
-    async fn set_library_scan_version(
-        &self,
-        library: LibraryId,
-        version: u32,
-    ) -> StorageResult<()> {
-        transact!(self, Lane::Concurrent, |conn| {
-            repo::libraries::set_scan_version(conn, library, version)
-        })
-    }
 
     async fn upsert_plugin_override(
         &self,

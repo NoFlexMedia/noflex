@@ -6,7 +6,7 @@
 // `Season 1 (1080p)` / `Season 1 (4K)` folders for the same show produce ONE
 // Season, and each episode's files become versions of ONE Episode.
 
-use noflex_core::{ExternalId, ExternalIdKind, MetadataStatus, WorkKind};
+use noflex_core::{ExternalIdKind, MetadataStatus, WorkKind};
 use noflex_scanner::{FilesystemScanner, ScanSummary, slugify};
 use noflex_storage::{
     domain::{LibraryKind, MediaFile, Work},
@@ -475,100 +475,6 @@ async fn multi_episode_versions_stay_apart_from_single_episodes() {
     assert_eq!((single.index_end, single_files.len()), (None, 1));
     assert_eq!(range.parent_id, single.parent_id, "one Season");
 }
-
-#[tokio::test]
-async fn library_scanned_under_folder_keys_converges() {
-    // Before scan version 1, season and episode keys carried the season
-    // folder. Rebuild that state: scan the 1080p files, then re-key their
-    // works the old way and forget the recorded scan version.
-    let h = common::build(LibraryKind::Shows).await;
-    let lib_uuid = h.library_id.into_uuid();
-    common::touch(
-        &h.lib_root,
-        "Show/Season 01 (1080p)/Show - S01E01.mkv",
-        b"e1-1080",
-    );
-    common::touch(
-        &h.lib_root,
-        "Show/Season 01 (1080p)/Show - S01E02.mkv",
-        b"e2-1080",
-    );
-    let scanner = FilesystemScanner::new(h.storage.clone());
-    scanner
-        .scan_library(h.library_id)
-        .await
-        .expect("first scan");
-
-    let folder = slugify("Show/Season 01 (1080p)");
-    let mut legacy = Vec::new();
-    for (key, old) in [
-        (
-            season_key(lib_uuid, "Show", 1),
-            format!("{}:{folder}", season_key(lib_uuid, "Show", 1)),
-        ),
-        (
-            episode_key(lib_uuid, "Show", 1, 1),
-            format!("{}:{folder}", episode_key(lib_uuid, "Show", 1, 1)),
-        ),
-        (
-            episode_key(lib_uuid, "Show", 1, 2),
-            format!("{}:{folder}", episode_key(lib_uuid, "Show", 1, 2)),
-        ),
-    ] {
-        let mut work = h
-            .storage
-            .works_by_external_id(ExternalIdKind::Custom, &key)
-            .await
-            .unwrap()
-            .remove(0);
-        work.external_ids = vec![ExternalId {
-            kind: ExternalIdKind::Custom,
-            value: old,
-        }];
-        h.storage.upsert_work(&work).await.expect("re-key");
-        legacy.push(work.id);
-    }
-    h.storage
-        .set_library_scan_version(h.library_id, 0)
-        .await
-        .expect("reset scan version");
-    common::touch(
-        &h.lib_root,
-        "Show/Season 01 (4K)/Show - S01E01.mkv",
-        b"e1-4k",
-    );
-
-    let summary = scanner.scan_library(h.library_id).await.expect("re-plan");
-    assert_eq!(
-        summary,
-        ScanSummary {
-            added: 1,
-            updated: 2,
-            ..Default::default()
-        },
-        "the unchanged 1080p files moved, the 4K file joined them"
-    );
-    for id in legacy {
-        assert!(
-            h.storage.get_work(id).await.unwrap().is_none(),
-            "folder-keyed work pruned"
-        );
-    }
-    let series = &h
-        .storage
-        .works_by_external_id(ExternalIdKind::Custom, &series_key(lib_uuid, "Show"))
-        .await
-        .unwrap()[0];
-    assert_eq!(child_ids(&h, series).await.len(), 1);
-    let (_, e1) = versions(&h, &episode_key(lib_uuid, "Show", 1, 1)).await;
-    let (_, e2) = versions(&h, &episode_key(lib_uuid, "Show", 1, 2)).await;
-    assert_eq!((e1.len(), e2.len()), (2, 1));
-
-    let summary = scanner.scan_library(h.library_id).await.expect("rescan");
-    assert_eq!(summary, ScanSummary::default(), "re-plan runs once");
-}
-
-// ---- 5. Multi-episode files (index_end is first-class) -----------------
 
 #[tokio::test]
 async fn multi_episode_file_records_index_end() {

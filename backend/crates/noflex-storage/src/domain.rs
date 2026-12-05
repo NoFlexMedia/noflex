@@ -2238,27 +2238,22 @@ impl ActivityKind {
 
 impl std::str::FromStr for ActivityKind {
     type Err = std::convert::Infallible;
-    /// Parse a DB-stored kind back into the typed enum. Accepts
-    /// both the canonical snake_case spelling written by
-    /// [`ActivityKind::as_str`] and a few legacy PascalCase /
-    /// dotted variants that older noflex builds and a legacy plugin SDK wrote
-    /// to the `activity_log.kind` column.
-    /// Unknown values fall through to [`ActivityKind::Custom`]
-    /// so a stray plugin-emitted row never breaks the activity
-    /// query.
+    /// Parse a kind [`ActivityKind::as_str`] wrote. Anything else, such as
+    /// a plugin's own kind, is [`ActivityKind::Custom`], so a stray row never
+    /// breaks the activity query.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Ok(match s {
-            "ScanStarted" | "scan.started" => ActivityKind::ScanStarted,
-            "ScanCompleted" | "scan.completed" | "scan.complete" => ActivityKind::ScanCompleted,
-            "PlayStarted" | "play.started" => ActivityKind::PlayStarted,
-            "PlayProgress" | "play.progress" => ActivityKind::PlayProgress,
-            "PlayCompleted" | "play.completed" => ActivityKind::PlayCompleted,
-            "ItemAdded" | "item.added" => ActivityKind::ItemAdded,
-            "ItemUpdated" | "item.updated" => ActivityKind::ItemUpdated,
-            "ItemRemoved" | "item.removed" => ActivityKind::ItemRemoved,
-            "LibraryCreated" | "library.created" => ActivityKind::LibraryCreated,
-            "LibraryUpdated" | "library.updated" => ActivityKind::LibraryUpdated,
-            "LibraryDeleted" | "library.deleted" => ActivityKind::LibraryDeleted,
+            "scan.started" => ActivityKind::ScanStarted,
+            "scan.completed" => ActivityKind::ScanCompleted,
+            "play.started" => ActivityKind::PlayStarted,
+            "play.progress" => ActivityKind::PlayProgress,
+            "play.completed" => ActivityKind::PlayCompleted,
+            "item.added" => ActivityKind::ItemAdded,
+            "item.updated" => ActivityKind::ItemUpdated,
+            "item.removed" => ActivityKind::ItemRemoved,
+            "library.created" => ActivityKind::LibraryCreated,
+            "library.updated" => ActivityKind::LibraryUpdated,
+            "library.deleted" => ActivityKind::LibraryDeleted,
             "auth.refresh_token_reuse" => ActivityKind::RefreshTokenReuse,
             "auth.device_approved_for" => ActivityKind::DeviceApprovedFor,
             _ => ActivityKind::Custom,

@@ -260,6 +260,8 @@
   };
   const megapixels = (w, h) => (w && h ? `${((w * h) / 1e6).toFixed(1)} MP · ${w} × ${h}` : null);
   const coordinates = (location) => `${location.latitude.toFixed(5)}, ${location.longitude.toFixed(5)}`;
+  // "Kyoto, Japan" rather than "Kyoto, Kyoto, Japan": a city named for its region says it once.
+  const placeName = (place) => [place.name, place.region, place.country].filter((part, i, all) => part && part !== all[i - 1]).join(", ");
 </script>
 
 <svelte:window onkeydown={keydown} />
@@ -394,7 +396,7 @@
             {#if detail.cameraMake || detail.cameraModel}<div><dt>Camera</dt><dd>{[detail.cameraMake, detail.cameraModel].filter(Boolean).join(" ")}</dd></div>{/if}
             {#if detail.lens}<div><dt>Lens</dt><dd>{detail.lens}</dd></div>{/if}
             {#if megapixels(detail.width, detail.height)}<div><dt>Size</dt><dd>{megapixels(detail.width, detail.height)}</dd></div>{/if}
-            {#if detail.location}<div><dt>Location</dt><dd class="mono">{coordinates(detail.location)}{#if detail.location.altitude != null} · {Math.round(detail.location.altitude)} m{/if}</dd></div>{/if}
+            {#if detail.location}<div><dt>Location</dt><dd>{#if detail.place}<span class="place">{placeName(detail.place)}</span>{/if}<span class="mono" class:coords={detail.place}>{coordinates(detail.location)}{#if detail.location.altitude != null} · {Math.round(detail.location.altitude)} m{/if}</span></dd></div>{/if}
             {#if detail.hasMotion || detail.hasGainMap || detail.isPanorama || detail.isAnimated || burst.length}
               <div><dt>Kind</dt><dd>{[detail.hasMotion && "Motion photo", burst.length && `Burst of ${burst.length}`, detail.hasGainMap && "HDR", detail.isPanorama && "Panorama", detail.isAnimated && "Animation"].filter(Boolean).join(" · ")}</dd></div>
             {/if}
@@ -472,6 +474,8 @@
   dt { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-3); margin-bottom: 4px; }
   dd { margin: 0; font-size: 0.92rem; color: var(--text); }
   .mono { font-variant-numeric: tabular-nums; }
+  .place { display: block; }
+  .coords { display: block; margin-top: 2px; font-size: 0.8rem; color: var(--text-3); }
   .name { overflow-wrap: anywhere; }
   .skeleton.line { height: 38px; border-radius: 8px; }
   @media (hover: none) { .nav { opacity: 0.8; } }

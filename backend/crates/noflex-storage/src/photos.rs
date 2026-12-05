@@ -225,6 +225,28 @@ impl PhotoAsset {
             .collect())
     }
 
+    /// Where it was taken, by the names its position resolves to. Only its
+    /// owner sees it, and never while it's in the Locked Folder; null too
+    /// when it has no position or the gazetteer hasn't placed it yet.
+    async fn place(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<crate::photo_intelligence::PhotoAssetPlace>> {
+        let Ok(viewer) = crate::access::request_user(ctx) else {
+            return Ok(None);
+        };
+        if self.locked || self.location.is_none() || viewer.user_id != self.owner_id {
+            return Ok(None);
+        }
+        let names = crate::domain::complex_storage(ctx)?
+            .photo_place_of(self.library_id, self.work_id)
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        Ok(crate::photo_intelligence::PhotoAssetPlace::from_levels(
+            &names,
+        ))
+    }
+
     /// The name it was uploaded under, for saving it as.
     async fn file_name(&self, ctx: &async_graphql::Context<'_>) -> async_graphql::Result<String> {
         let storage = ctx.data::<std::sync::Arc<dyn crate::Storage>>()?;

@@ -210,6 +210,15 @@ impl PhotoIntelligenceStorage for TursoStore {
         repo::places(&conn, library).await
     }
 
+    async fn photo_place_of(
+        &self,
+        library: LibraryId,
+        work: WorkId,
+    ) -> StorageResult<Vec<(u32, String)>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::place_of(&conn, library, work).await
+    }
+
     async fn photo_place_assets(
         &self,
         library: LibraryId,

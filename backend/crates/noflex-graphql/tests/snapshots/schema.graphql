@@ -4339,6 +4339,12 @@ type PhotoAsset {
 	"""
 	burstFrames: [PhotoAsset!]!
 	"""
+	Where it was taken, by the names its position resolves to. Only its
+	owner sees it, and never while it's in the Locked Folder; null too
+	when it has no position or the gazetteer hasn't placed it yet.
+	"""
+	place: PhotoAssetPlace
+	"""
 	The name it was uploaded under, for saving it as.
 	"""
 	fileName: String!
@@ -4347,6 +4353,25 @@ type PhotoAsset {
 	while it's kept. Honours byte ranges.
 	"""
 	originalUrl: String
+}
+
+"""
+Where one photo was taken, as the gazetteer names it.
+"""
+type PhotoAssetPlace {
+	"""
+	The most particular place known: its city, else its region, else
+	its country.
+	"""
+	name: String!
+	"""
+	The region it's in; null when unknown or when it's the place itself.
+	"""
+	region: String
+	"""
+	The country it's in; null when unknown or when it's the place itself.
+	"""
+	country: String
 }
 
 """

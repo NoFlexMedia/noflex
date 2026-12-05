@@ -229,6 +229,41 @@ pub struct ClusterPlan {
     pub assign: Vec<(PhotoDetectionId, PhotoClusterId)>,
 }
 
+/// Where one photo was taken, as the gazetteer names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, SimpleObject)]
+pub struct PhotoAssetPlace {
+    /// The most particular place known: its city, else its region, else
+    /// its country.
+    pub name: String,
+    /// The region it's in; null when unknown or when it's the place itself.
+    pub region: Option<String>,
+    /// The country it's in; null when unknown or when it's the place itself.
+    pub country: Option<String>,
+}
+
+impl PhotoAssetPlace {
+    /// From the place names a photo is tagged with, by level (0 a country,
+    /// 1 a region, 2 a city); `None` when it has none.
+    pub fn from_levels(names: &[(u32, String)]) -> Option<Self> {
+        let at = |level| {
+            names
+                .iter()
+                .find(|(l, _)| *l == level)
+                .map(|(_, name)| name.clone())
+        };
+        let (city, region, country) = (at(2), at(1), at(0));
+        let name = city
+            .clone()
+            .or_else(|| region.clone())
+            .or_else(|| country.clone())?;
+        Some(Self {
+            region: region.filter(|_| city.is_some()),
+            country: country.filter(|_| city.is_some() || at(1).is_some()),
+            name,
+        })
+    }
+}
+
 /// A place photos were taken, with how many.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, SimpleObject)]
 #[graphql(complex)]
@@ -462,6 +497,14 @@ pub trait PhotoIntelligenceStorage: Send + Sync {
     /// Every place `library`'s photos were taken, outermost first.
     async fn photo_places(&self, library: LibraryId) -> StorageResult<Vec<PhotoPlace>>;
 
+    /// The place names `work` is tagged with, as (level, name): 0 a
+    /// country, 1 a region, 2 a city. Nothing for a locked photo.
+    async fn photo_place_of(
+        &self,
+        library: LibraryId,
+        work: WorkId,
+    ) -> StorageResult<Vec<(u32, String)>>;
+
     /// Photos taken in `place` or anywhere within it, newest first.
     async fn photo_place_assets(
         &self,
@@ -500,4 +543,42 @@ pub trait PhotoIntelligenceStorage: Send + Sync {
         library: LibraryId,
         works: &[WorkId],
     ) -> StorageResult<()>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_photos_place_is_its_most_particular_name() {
+        let named = |pairs: &[(u32, &str)]| {
+            PhotoAssetPlace::from_levels(
+                &pairs
+                    .iter()
+                    .map(|(l, n)| (*l, (*n).to_string()))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(
+            named(&[(0, "Japan"), (1, "Kyoto"), (2, "Kyoto")]),
+            Some(PhotoAssetPlace {
+                name: "Kyoto".into(),
+                region: Some("Kyoto".into()),
+                country: Some("Japan".into()),
+            })
+        );
+        assert_eq!(
+            named(&[(0, "Nepal"), (1, "Koshi")]),
+            Some(PhotoAssetPlace {
+                name: "Koshi".into(),
+                region: None,
+                country: Some("Nepal".into()),
+            })
+        );
+        assert_eq!(
+            named(&[(0, "Iceland")]).map(|p| (p.name, p.country)),
+            Some(("Iceland".into(), None))
+        );
+        assert_eq!(named(&[]), None);
+    }
 }

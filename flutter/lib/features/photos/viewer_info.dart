@@ -10,6 +10,7 @@ import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
+import '../../graphql/queries/__generated__/photo_asset_detail.data.gql.dart';
 import '../../graphql/queries/__generated__/set_photo_fidelity.req.gql.dart';
 import '../../services/graphql.dart';
 import '../../services/session.dart';
@@ -61,6 +62,11 @@ class _RemoteInfo extends StatelessWidget {
         detail.cameraModel,
       ].whereType<String>().join(' ');
       final location = detail.location;
+      final coordinates = location == null
+          ? ''
+          : '${location.latitude.toStringAsFixed(5)}, '
+                '${location.longitude.toStringAsFixed(5)}'
+                '${location.altitude != null ? ' · ${location.altitude!.round()} m' : ''}';
       final burst = detail.burstFrames.length > 1
           ? detail.burstFrames.length
           : 0;
@@ -91,12 +97,7 @@ class _RemoteInfo extends StatelessWidget {
               case final size?)
             ('Size', size),
           if (location != null)
-            (
-              'Location',
-              '${location.latitude.toStringAsFixed(5)}, '
-                  '${location.longitude.toStringAsFixed(5)}'
-                  '${location.altitude != null ? ' · ${location.altitude!.round()} m' : ''}',
-            ),
+            ('Location', placeName(detail.place) ?? coordinates),
           if (kinds.isNotEmpty) ('Kind', kinds.join(' · ')),
           if (edit != null)
             (
@@ -119,6 +120,9 @@ class _RemoteInfo extends StatelessWidget {
               'Deleted for good in ${daysLeft(daysLeftInTrash(trashedAt))}',
             ),
         ],
+        notes: {
+          if (location != null && detail.place != null) 'Location': coordinates,
+        },
         footer: [
           if (raw != null) ...[
             Text('RAW', style: NfType.eyebrow),
@@ -241,8 +245,16 @@ String keptAs({
 }
 
 class InfoRows extends StatelessWidget {
-  const InfoRows(this.rows, {super.key, this.footer = const []});
+  const InfoRows(
+    this.rows, {
+    super.key,
+    this.notes = const {},
+    this.footer = const [],
+  });
   final List<(String, String)> rows;
+
+  /// A quieter second line under a row, by its label.
+  final Map<String, String> notes;
   final List<Widget> footer;
 
   @override
@@ -256,11 +268,26 @@ class InfoRows extends StatelessWidget {
         Text(label.toUpperCase(), style: NfType.eyebrow),
         const SizedBox(height: 3),
         SelectableText(value, style: NfType.body),
+        if (notes[label] case final note?) ...[
+          const SizedBox(height: 2),
+          SelectableText(note, style: NfType.caption),
+        ],
         const SizedBox(height: 14),
       ],
       ...footer,
     ],
   );
+}
+
+/// "Kyoto, Japan" rather than "Kyoto, Kyoto, Japan": a city named for its
+/// region says it once.
+String? placeName(GPhotoAssetDetailData_photoAsset_place? place) {
+  if (place == null) return null;
+  final parts = <String>[];
+  for (final part in [place.name, place.region, place.country]) {
+    if (part != null && (parts.isEmpty || parts.last != part)) parts.add(part);
+  }
+  return parts.join(', ');
 }
 
 String daysLeft(int days) => days == 1 ? '1 day' : '$days days';

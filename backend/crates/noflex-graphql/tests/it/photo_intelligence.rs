@@ -161,3 +161,94 @@ async fn people_places_and_search_answer_only_their_owner() {
     .expect("by name");
     assert_eq!(named["photoSearch"][0]["matchedFields"][0], "person");
 }
+
+#[tokio::test]
+async fn a_photos_place_reaches_only_its_owner() {
+    let store = Arc::new(TursoStore::open_temp().await.expect("store"));
+    store.migrate().await.expect("migrate");
+    let admin = user("admin", true);
+    let owner = user("owner", false);
+    let friend = user("friend", false);
+    for who in [&admin, &owner, &friend] {
+        store.upsert_user(who).await.expect("user");
+    }
+    let schema = build_schema(SchemaContext::new(store.clone() as Arc<dyn Storage>));
+    let set = format!(
+        r#"mutation {{ setPhotoPolicy(userId: "{}", input: {{ canCreateLibrary: true, allowOriginal: true, allowPregeneratedPreviews: true }}) {{ userId }} }}"#,
+        owner.id.into_uuid()
+    );
+    run(&schema, &admin, &set).await.expect("policy");
+    run(
+        &schema,
+        &owner,
+        r#"mutation { createPhotoLibrary(name: "Mine") { libraryId } }"#,
+    )
+    .await
+    .expect("library");
+    let library: PhotoLibrary = store
+        .photo_library_of(owner.id)
+        .await
+        .expect("read")
+        .expect("library");
+    let work = land(
+        store.as_ref(),
+        library.library_id,
+        9,
+        OffsetDateTime::now_utc(),
+    )
+    .await;
+    let id = work.into_uuid();
+    run(
+        &schema,
+        &owner,
+        format!(
+            r#"mutation {{ editPhotos(workIds: ["{id}"], input: {{ location: {{ latitude: 64.1466, longitude: -21.9426 }} }}) {{ workId }} }}"#
+        ),
+    )
+    .await
+    .expect("placed");
+    let read =
+        format!(r#"{{ photoAsset(workId: "{id}") {{ workId place {{ name region country }} }} }}"#);
+    // Not placed by the gazetteer yet: no name, though it has a position.
+    let before = run(&schema, &owner, &read).await.expect("owner");
+    assert!(before["photoAsset"]["place"].is_null());
+
+    store
+        .record_photo_analysis(&AnalysisRecord {
+            work_id: work,
+            places: Some(vec![
+                PlaceTag {
+                    slug: "IS".into(),
+                    display: "Iceland".into(),
+                },
+                PlaceTag {
+                    slug: "IS.39".into(),
+                    display: "Capital Region".into(),
+                },
+                PlaceTag {
+                    slug: "geonames:3413829".into(),
+                    display: "Reykjavik".into(),
+                },
+            ]),
+            ..AnalysisRecord::default()
+        })
+        .await
+        .expect("analysis");
+    let mine = run(&schema, &owner, &read).await.expect("owner");
+    assert_eq!(
+        mine["photoAsset"]["place"],
+        serde_json::json!({ "name": "Reykjavik", "region": "Capital Region", "country": "Iceland" })
+    );
+
+    // A partner sees the photo, but where it was is its owner's to see.
+    run(
+        &schema,
+        &owner,
+        r#"mutation { sharePhotoLibrary(username: "friend", since: "2000-01-01T00:00:00Z") { since } }"#,
+    )
+    .await
+    .expect("share");
+    let theirs = run(&schema, &friend, &read).await.expect("friend");
+    assert_eq!(theirs["photoAsset"]["workId"], id.to_string());
+    assert!(theirs["photoAsset"]["place"].is_null());
+}

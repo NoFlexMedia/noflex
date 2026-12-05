@@ -67,6 +67,7 @@ query PhotoAssetDetail($id: ID!) @cache(policy: CacheAndNetwork) {
     ...PhotoTile
     takenOffsetMinutes
     location { latitude longitude altitude }
+    place { name region country }
     width
     height
     cameraMake

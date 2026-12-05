@@ -724,6 +724,23 @@ pub(super) async fn locked_is_left_out<S: Storage + ?Sized>(
             .expect("detections")
             .is_empty()
     );
+    assert!(
+        store
+            .photo_place_of(library, hidden)
+            .await
+            .expect("place")
+            .is_empty(),
+        "a locked photo has no place to show"
+    );
+    assert_eq!(
+        store
+            .photo_place_of(library, kept)
+            .await
+            .expect("place")
+            .last()
+            .map(|(level, name)| (*level, name.as_str())),
+        Some((2, "San Francisco"))
+    );
     for place in store.photo_places(library).await.expect("places") {
         assert_eq!(place.asset_count, 1);
         assert_eq!(place.cover_id, kept);

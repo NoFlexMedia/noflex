@@ -1417,6 +1417,35 @@ pub(crate) async fn places(
     Ok(out)
 }
 
+pub(crate) async fn place_of(
+    conn: &Connection,
+    library: LibraryId,
+    work: WorkId,
+) -> StorageResult<Vec<(u32, String)>> {
+    let mut rows = conn
+        .query(
+            "SELECT t.slug, t.display FROM tags t \
+             JOIN tag_assignments ta ON ta.tag_id = t.id AND ta.target_kind = 'work' \
+             JOIN photo_assets a ON a.work_id = ta.target_id \
+             WHERE t.namespace = ?2 AND a.library_id = ?1 AND a.work_id = ?3 AND a.locked = 0",
+            vec![
+                library_value(library),
+                Value::Text(PLACE_TAG_NAMESPACE.into()),
+                id(work.into_uuid()),
+            ],
+        )
+        .await
+        .map_err(map_turso)?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        let slug = col_text(&row.get_value(0).map_err(map_turso)?)?.to_string();
+        let name = col_text(&row.get_value(1).map_err(map_turso)?)?.to_string();
+        out.push((place_level(&slug), name));
+    }
+    out.sort();
+    Ok(out)
+}
+
 pub(crate) async fn place_assets(
     conn: &Connection,
     library: LibraryId,

@@ -4,13 +4,15 @@
 // people reach them, a photo's follow the photo in and out of view, a former
 // member's comments stay, and an erased account takes its own with it.
 
-use noflex_core::{AlbumCommentId, AlbumId, LibraryId, UserId, WorkId};
+use noflex_core::{AlbumCommentId, AlbumId, LibraryId, ShareLinkId, UserId, WorkId};
 use time::{Duration, OffsetDateTime};
 
 use super::{asset_from, make_photo_library, make_upload, make_user};
 use crate::{
     error::StorageError,
-    photo_sharing::{AlbumActivityKind, AlbumMember, AlbumRole, PhotoAlbum, PhotoChange},
+    photo_sharing::{
+        AlbumActivityKind, AlbumMember, AlbumRole, PhotoAlbum, PhotoChange, ShareLink,
+    },
     photo_social::{AlbumComment, MAX_COMMENT_CHARS},
     store::Storage,
 };
@@ -21,6 +23,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     a_former_members_comments_stay_and_likes_rest(store).await;
     unread_is_what_others_did_since_each_last_looked(store).await;
     an_erased_account_takes_its_likes_and_comments(store).await;
+    a_link_shows_comments_only_when_its_owner_says(store).await;
 }
 
 fn now() -> OffsetDateTime {
@@ -716,6 +719,108 @@ async fn an_erased_account_takes_its_likes_and_comments<S: Storage + ?Sized>(sto
     );
 
     for user in [owner, other] {
+        store.delete_user(user).await.expect("delete");
+    }
+}
+
+async fn a_link_shows_comments_only_when_its_owner_says<S: Storage + ?Sized>(store: &S) {
+    let (owner, library) = photographer(store, "link-owner", false).await;
+    let (member, _) = photographer(store, "link-member", false).await;
+    let t = now();
+    let shown = land(store, owner, library, 1).await;
+    let trashed = land(store, owner, library, 2).await;
+    let album = shared_album(
+        store,
+        owner,
+        &[shown, trashed],
+        &[(member, AlbumRole::Viewer)],
+        t,
+    )
+    .await;
+    for (work, body) in [
+        (None, "On the album"),
+        (Some(shown), "On a photo"),
+        (Some(trashed), "On the trashed one"),
+    ] {
+        store
+            .add_photo_album_comment(&comment(album, work, member, body, t))
+            .await
+            .expect("comment");
+    }
+    store
+        .change_photo_assets(owner, &[trashed], &PhotoChange::Trash(t))
+        .await
+        .expect("trash");
+    let link = ShareLink {
+        id: ShareLinkId::new(),
+        owner_id: owner,
+        album_id: Some(album),
+        title: None,
+        created_at: t,
+        expires_at: None,
+        password_hash: None,
+        allow_download: false,
+        item_count: 0,
+    };
+    store.create_share_link(&link, &[]).await.expect("link");
+    let shown_by = |link: ShareLinkId| async move {
+        store
+            .share_link_comments(link, 100)
+            .await
+            .expect("link comments")
+            .into_iter()
+            .map(|c| c.body)
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        !store
+            .share_link_shows_comments(link.id)
+            .await
+            .expect("shows")
+    );
+    assert!(shown_by(link.id).await.is_empty(), "off unless asked");
+    store
+        .set_share_link_comments(link.id, true)
+        .await
+        .expect("on");
+    assert!(
+        store
+            .share_link_shows_comments(link.id)
+            .await
+            .expect("shows")
+    );
+    assert_eq!(
+        shown_by(link.id).await,
+        vec!["On the album", "On a photo"],
+        "only what the link shows"
+    );
+    store
+        .set_share_link_comments(link.id, false)
+        .await
+        .expect("off");
+    assert!(shown_by(link.id).await.is_empty());
+
+    let photos = ShareLink {
+        id: ShareLinkId::new(),
+        album_id: None,
+        ..link.clone()
+    };
+    store
+        .create_share_link(&photos, &[shown])
+        .await
+        .expect("photos link");
+    assert!(matches!(
+        store.set_share_link_comments(photos.id, true).await,
+        Err(StorageError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        store
+            .set_share_link_comments(ShareLinkId::new(), true)
+            .await,
+        Err(StorageError::NotFound)
+    ));
+
+    for user in [owner, member] {
         store.delete_user(user).await.expect("delete");
     }
 }

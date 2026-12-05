@@ -3,7 +3,7 @@
 //! Likes and comments in shared albums, the album's activity feed they join,
 //! and what's new for each of its people.
 
-use noflex_core::{AlbumCommentId, AlbumId, UserId, WorkId};
+use noflex_core::{AlbumCommentId, AlbumId, ShareLinkId, UserId, WorkId};
 use noflex_storage::{
     error::{StorageError, StorageResult},
     photo_sharing::{ACTIVITY_SAMPLE, AlbumActivity, AlbumActivityKind},
@@ -475,4 +475,93 @@ pub(crate) async fn unread(
         since: since_at,
         count: activity.saturating_add(comments).saturating_add(likes),
     }))
+}
+
+// ---- Public links ------------------------------------------------------
+
+/// Must run in a serial transaction: it checks the link is an album's.
+pub(crate) async fn set_link_comments(
+    conn: &Connection,
+    link: ShareLinkId,
+    show: bool,
+) -> StorageResult<()> {
+    let link_param = id(link.into_uuid());
+    if !show {
+        conn.execute(
+            "DELETE FROM share_link_comments WHERE link_id = ?1",
+            vec![link_param],
+        )
+        .await
+        .map_err(map_turso)?;
+        return Ok(());
+    }
+    let album = one_value(
+        conn,
+        "SELECT album_id FROM share_links WHERE id = ?1",
+        vec![link_param.clone()],
+    )
+    .await?;
+    match album {
+        Value::Null if !link_exists(conn, link).await? => return Err(StorageError::NotFound),
+        Value::Null => {
+            return Err(StorageError::InvalidInput(
+                "only an album's link shows comments".into(),
+            ));
+        }
+        _ => {}
+    }
+    conn.execute(
+        "INSERT INTO share_link_comments (link_id) VALUES (?1) ON CONFLICT(link_id) DO NOTHING",
+        vec![link_param],
+    )
+    .await
+    .map_err(map_turso)?;
+    Ok(())
+}
+
+async fn link_exists(conn: &Connection, link: ShareLinkId) -> StorageResult<bool> {
+    Ok(col_int(
+        &one_value(
+            conn,
+            "SELECT EXISTS (SELECT 1 FROM share_links WHERE id = ?1)",
+            vec![id(link.into_uuid())],
+        )
+        .await?,
+    )? != 0)
+}
+
+pub(crate) async fn link_shows_comments(
+    conn: &Connection,
+    link: ShareLinkId,
+) -> StorageResult<bool> {
+    Ok(col_int(
+        &one_value(
+            conn,
+            "SELECT EXISTS (SELECT 1 FROM share_link_comments WHERE link_id = ?1)",
+            vec![id(link.into_uuid())],
+        )
+        .await?,
+    )? != 0)
+}
+
+pub(crate) async fn link_comments(
+    conn: &Connection,
+    link: ShareLinkId,
+    limit: u32,
+) -> StorageResult<Vec<AlbumComment>> {
+    let mut out = comments_where(
+        conn,
+        &format!(
+            "x.album_id = (SELECT l.album_id FROM share_links l \
+                 JOIN share_link_comments slc ON slc.link_id = l.id WHERE l.id = ?1) \
+             AND {SHOWN} ORDER BY x.at DESC, x.id DESC LIMIT ?2"
+        ),
+        vec![
+            id(link.into_uuid()),
+            Value::Integer(i64::from(limit.max(1))),
+        ],
+    )
+    .await?;
+    out.reverse();
+    Ok(out)
 }

@@ -38,7 +38,7 @@ use organize::{PhotoScopeInput, scope_of};
 pub(crate) use sharing::JwtLinkTokens;
 pub use sharing::{PhotoSharingMutation, PhotoSharingQuery, shared_photo_token_target};
 pub(crate) use social::activity_stream as album_activity_stream;
-pub use social::{AlbumBus, PhotoSocialMutation, PhotoSocialQuery};
+pub use social::{AlbumBus, PhotoSocialMutation, PhotoSocialQuery, SharedComment};
 
 /// The longest name a Photos library can have, in characters.
 const MAX_NAME_CHARS: usize = 100;

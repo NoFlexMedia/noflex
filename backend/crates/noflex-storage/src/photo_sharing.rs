@@ -431,6 +431,13 @@ impl ShareLink {
             .map(|tokens| tokens.token(self.id)))
     }
 
+    /// Whether it shows its album's comments, with their authors' names.
+    async fn show_comments(&self, ctx: &Context<'_>) -> async_graphql::Result<bool> {
+        Ok(complex_storage(ctx)?
+            .share_link_shows_comments(self.id)
+            .await?)
+    }
+
     /// The album it shows, if it shows one.
     async fn album(&self, ctx: &Context<'_>) -> async_graphql::Result<Option<PhotoAlbum>> {
         let Some(album) = self.album_id else {

@@ -1467,3 +1467,9 @@ CREATE TABLE IF NOT EXISTS album_reads (
     seen_at  TEXT NOT NULL,
     PRIMARY KEY (album_id, user_id)
 );
+
+-- A public link to an album that shows its comments too, with their
+-- authors' names, which its owner chose; without a row it shows none.
+CREATE TABLE IF NOT EXISTS share_link_comments (
+    link_id BLOB PRIMARY KEY REFERENCES share_links(id) ON DELETE CASCADE
+);

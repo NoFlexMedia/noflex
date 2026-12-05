@@ -10,11 +10,12 @@
 
 use std::{pin::Pin, sync::Arc};
 
-use async_graphql::{Context, Object};
+use async_graphql::{Context, Object, SimpleObject};
 use futures::Stream;
-use noflex_core::{AlbumCommentId, AlbumId, UserId, WorkId};
+use noflex_core::{AlbumCommentId, AlbumId, ShareLinkId, UserId, WorkId};
 use noflex_storage::{
-    AlbumActivity, AlbumComment, AlbumLikes, MAX_COMMENT_CHARS, PhotoAlbum, Storage, StorageError,
+    AlbumActivity, AlbumComment, AlbumLikes, MAX_COMMENT_CHARS, PhotoAlbum, ShareLink, Storage,
+    StorageError,
 };
 use time::OffsetDateTime;
 use tokio::sync::broadcast;
@@ -109,6 +110,47 @@ async fn activity_of(
             .await
             .map_err(gql_err)?,
     ))
+}
+
+/// The most comments a public link shows.
+const MAX_SHARED_COMMENTS: u32 = 200;
+
+/// A comment as a public link shows it: who said it, by the name they show,
+/// and nothing else of theirs.
+#[derive(SimpleObject)]
+pub struct SharedComment {
+    /// The photo it's about; null is the album.
+    pub photo_id: Option<WorkId>,
+    pub author_name: String,
+    pub body: String,
+    pub at: OffsetDateTime,
+}
+
+/// What `publicPhotoShare` shows of `link`'s album's comments.
+pub(crate) async fn shared_comments(
+    storage: &Arc<dyn Storage>,
+    link: ShareLinkId,
+) -> async_graphql::Result<Vec<SharedComment>> {
+    let mut out = Vec::new();
+    for comment in storage
+        .share_link_comments(link, MAX_SHARED_COMMENTS)
+        .await
+        .map_err(gql_err)?
+    {
+        let author_name = storage
+            .get_user(comment.author_id)
+            .await
+            .map_err(gql_err)?
+            .map(|user| user.shown_name().to_string())
+            .unwrap_or_default();
+        out.push(SharedComment {
+            photo_id: comment.work_id,
+            author_name,
+            body: comment.body,
+            at: comment.at,
+        });
+    }
+    Ok(out)
 }
 
 #[derive(Default)]
@@ -213,6 +255,34 @@ impl PhotoSocialMutation {
             album_changed(ctx, comment.album_id);
         }
         Ok(deleted)
+    }
+
+    /// Whether a public link to an album shows its comments to whoever opens
+    /// it, with their authors' names. Off until its owner turns it on.
+    async fn set_photo_share_link_comments(
+        &self,
+        ctx: &Context<'_>,
+        id: ShareLinkId,
+        show: bool,
+    ) -> async_graphql::Result<ShareLink> {
+        let user = access::user(ctx)?;
+        let storage = storage(ctx)?;
+        let not_found = || async_graphql::Error::new("link not found");
+        storage
+            .get_share_link(id)
+            .await
+            .map_err(gql_err)?
+            .filter(|link| link.owner_id == user)
+            .ok_or_else(not_found)?;
+        storage
+            .set_share_link_comments(id, show)
+            .await
+            .map_err(gql_err)?;
+        storage
+            .get_share_link(id)
+            .await
+            .map_err(gql_err)?
+            .ok_or_else(not_found)
     }
 
     /// Note that the caller has looked at an album now, so what's new in it

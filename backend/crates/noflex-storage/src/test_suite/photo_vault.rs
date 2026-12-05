@@ -197,8 +197,8 @@ pub(super) async fn locked_photos_are_hidden_everywhere<S: Storage + ?Sized>(sto
         ))
         .await
         .expect("comment");
-    let (owner_id, member_id, album_id, hidden_id) =
-        (owner.id, member.id, album.id, hidden.work.id);
+    let (owner_id, member_id, album_id, hidden_id, album_link_id) =
+        (owner.id, member.id, album.id, hidden.work.id, album_link.id);
     let social = || async move {
         let mut seen = 0;
         for viewer in [owner_id, member_id] {
@@ -231,6 +231,18 @@ pub(super) async fn locked_photos_are_hidden_everywhere<S: Storage + ?Sized>(sto
         seen
     };
     assert_eq!(social().await, 8);
+    store
+        .set_share_link_comments(album_link.id, true)
+        .await
+        .expect("link shows comments");
+    let link_comments = || async move {
+        store
+            .share_link_comments(album_link_id, 100)
+            .await
+            .expect("link comments")
+            .len()
+    };
+    assert_eq!(link_comments().await, 1);
 
     let moves = move_in(store, hidden.work.id, true).await;
     assert_eq!(moves.len(), 2, "the original and its thumbnail");
@@ -409,6 +421,7 @@ pub(super) async fn locked_photos_are_hidden_everywhere<S: Storage + ?Sized>(sto
     }
 
     assert_eq!(social().await, 0, "its likes and comments are hidden");
+    assert_eq!(link_comments().await, 0, "nor through a link");
     assert!(matches!(
         store
             .add_photo_album_comment(&super::photo_social::comment(

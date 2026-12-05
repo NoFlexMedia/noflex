@@ -847,6 +847,19 @@ pub trait Storage: Send + Sync + 'static {
         album: AlbumId,
         user: UserId,
     ) -> StorageResult<Option<AlbumUnread>>;
+    /// Whether `link` shows its album's comments. Only an album's link can;
+    /// for another, turning it on is
+    /// [`StorageError::InvalidInput`](crate::StorageError::InvalidInput).
+    async fn set_share_link_comments(&self, link: ShareLinkId, show: bool) -> StorageResult<()>;
+    /// Whether `link` shows its album's comments.
+    async fn share_link_shows_comments(&self, link: ShareLinkId) -> StorageResult<bool>;
+    /// The newest `limit` comments `link` shows, oldest first: none unless it
+    /// shows comments, else those on its album and on the photos it shows now.
+    async fn share_link_comments(
+        &self,
+        link: ShareLinkId,
+        limit: u32,
+    ) -> StorageResult<Vec<AlbumComment>>;
 
     /// Share `share.owner_id`'s library with `share.partner_id`, replacing
     /// whatever the owner shared before; a new partner starts without it in

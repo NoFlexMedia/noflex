@@ -3670,6 +3670,11 @@ type Mutation {
 	"""
 	deletePhotoAlbumComment(id: ID!): AlbumComment
 	"""
+	Whether a public link to an album shows its comments to whoever opens
+	it, with their authors' names. Off until its owner turns it on.
+	"""
+	setPhotoShareLinkComments(id: ID!, show: Boolean!): ShareLink!
+	"""
 	Note that the caller has looked at an album now, so what's new in it
 	starts again from here. Returns the album.
 	"""
@@ -5348,6 +5353,10 @@ type PublicPhotoShare {
 	Newest first.
 	"""
 	items: [SharedPhoto!]!
+	"""
+	The album's comments, oldest first, when its owner chose to show them.
+	"""
+	comments: [SharedComment!]!
 }
 
 type Query {
@@ -6526,9 +6535,27 @@ type ShareLink {
 	"""
 	token: String
 	"""
+	Whether it shows its album's comments, with their authors' names.
+	"""
+	showComments: Boolean!
+	"""
 	The album it shows, if it shows one.
 	"""
 	album: PhotoAlbum
+}
+
+"""
+A comment as a public link shows it: who said it, by the name they show,
+and nothing else of theirs.
+"""
+type SharedComment {
+	"""
+	The photo it's about; null is the album.
+	"""
+	photoId: ID
+	authorName: String!
+	body: String!
+	at: DateTime!
 }
 
 """

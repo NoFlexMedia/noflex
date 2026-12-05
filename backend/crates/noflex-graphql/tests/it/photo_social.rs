@@ -439,3 +439,61 @@ async fn album_activity_is_pushed_until_the_reader_is_taken_off() {
         "nothing for someone not in it"
     );
 }
+
+#[tokio::test]
+async fn a_public_link_shows_comments_only_when_its_owner_turns_them_on() {
+    let w = world().await;
+    comment(&w, &w.viewer, None, "Lovely")
+        .await
+        .expect("comment");
+    comment(&w, &w.viewer, Some(w.photo), "That light")
+        .await
+        .expect("comment");
+    let made = run(
+        &w.schema,
+        &w.owner,
+        format!(
+            r#"mutation {{ createPhotoShareLink(input: {{ albumId: "{}" }}) {{ id token showComments }} }}"#,
+            w.album
+        ),
+    )
+    .await
+    .expect("link");
+    let link = &made["createPhotoShareLink"];
+    assert_eq!(link["showComments"], false);
+    let (id, token) = (
+        link["id"].as_str().unwrap(),
+        link["token"].as_str().unwrap(),
+    );
+    let public = || async {
+        let response = w
+            .schema
+            .execute(Request::new(format!(
+                r#"{{ publicPhotoShare(token: "{token}") {{ comments {{ authorName body photoId }} }} }}"#
+            )))
+            .await;
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        response.data.into_json().unwrap()["publicPhotoShare"]["comments"].clone()
+    };
+    assert_eq!(public().await, json!([]), "off by default");
+
+    let set = |who: &User, show: bool| {
+        let schema = &w.schema;
+        let who = who.clone();
+        let query = format!(
+            r#"mutation {{ setPhotoShareLinkComments(id: "{id}", show: {show}) {{ showComments }} }}"#
+        );
+        async move { run(schema, &who, query).await }
+    };
+    assert_eq!(set(&w.viewer, true).await, Err("link not found".into()));
+    set(&w.owner, true).await.expect("on");
+    assert_eq!(
+        public().await,
+        json!([
+            { "authorName": "viewer", "body": "Lovely", "photoId": null },
+            { "authorName": "viewer", "body": "That light", "photoId": w.photo.to_string() },
+        ])
+    );
+    set(&w.owner, false).await.expect("off");
+    assert_eq!(public().await, json!([]));
+}

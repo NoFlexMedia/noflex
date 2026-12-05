@@ -118,6 +118,8 @@ pub struct PublicPhotoShare {
     pub allow_download: bool,
     /// Newest first.
     pub items: Vec<SharedPhoto>,
+    /// The album's comments, oldest first, when its owner chose to show them.
+    pub comments: Vec<super::social::SharedComment>,
 }
 
 fn jwt<'a>(ctx: &'a Context<'a>) -> async_graphql::Result<&'a Arc<JwtConfig>> {
@@ -287,6 +289,7 @@ impl PhotoSharingQuery {
             expires_at: link.expires_at,
             allow_download: link.allow_download,
             items,
+            comments: super::social::shared_comments(storage, link.id).await?,
         }))
     }
 }

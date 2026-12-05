@@ -1085,6 +1085,23 @@ impl Storage for TursoStore {
         let (_schema, conn) = self.reader().await?;
         repo::photo_social::unread(&conn, album, user).await
     }
+    async fn set_share_link_comments(&self, link: ShareLinkId, show: bool) -> StorageResult<()> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_social::set_link_comments(conn, link, show)
+        })
+    }
+    async fn share_link_shows_comments(&self, link: ShareLinkId) -> StorageResult<bool> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_social::link_shows_comments(&conn, link).await
+    }
+    async fn share_link_comments(
+        &self,
+        link: ShareLinkId,
+        limit: u32,
+    ) -> StorageResult<Vec<AlbumComment>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_social::link_comments(&conn, link, limit).await
+    }
     async fn set_partner_share(&self, share: &PartnerShare) -> StorageResult<PartnerShare> {
         transact!(self, Lane::Serial, |conn| {
             repo::photo_sharing::set_partner_share(conn, share)

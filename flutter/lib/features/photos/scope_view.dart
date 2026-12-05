@@ -28,6 +28,7 @@ import 'locked/unlock_sheet.dart';
 import 'photo_actions.dart' as act;
 import 'photo_models.dart';
 import 'photo_saving.dart';
+import 'photo_tile.dart';
 import 'photo_viewer.dart';
 import 'photos_service.dart';
 import 'scoped_timeline.dart';
@@ -287,7 +288,16 @@ class ScopeController {
           ? 'Moved to your Locked Folder'
           : 'Moved ${ids.length} to your Locked Folder',
     );
-    if (moved != null) drop(moved);
+    if (moved == null) return;
+    // What this device drew of them before stays on its disk otherwise.
+    final gone = moved.toSet();
+    unawaited(
+      forgetCachedPictures([
+        for (final photo in picked)
+          if (gone.contains(photo.workId)) photo,
+      ]),
+    );
+    drop(moved);
   }
 
   /// Device copies of [picked] the library has, by their device ids.

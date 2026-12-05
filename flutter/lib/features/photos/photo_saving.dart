@@ -34,7 +34,10 @@ Future<void> savePhotos(List<RemotePhoto> photos) async {
     await toasts.attempt(() async {
       final (url, name) = await _originalOf(photos.single.workId);
       final path = await _download(url, name);
-      toasts.show('Saved to Downloads: ${p.basename(path)}');
+      toasts.show(
+        'Saved to Downloads: ${p.basename(path)}',
+        kind: ToastKind.success,
+      );
     });
     return;
   }
@@ -57,7 +60,10 @@ Future<void> saveZip({List<String>? workIds, String? month}) async {
       'Saving ${zip.count} ${zip.count == 1 ? 'item' : 'items'} as a zip…',
     );
     final path = await _download(zip.url, zip.fileName);
-    toasts.show('Saved to Downloads: ${p.basename(path)}');
+    toasts.show(
+      'Saved to Downloads: ${p.basename(path)}',
+      kind: ToastKind.success,
+    );
   });
 }
 
@@ -111,13 +117,27 @@ Future<void> _saveToGallery(List<RemotePhoto> photos) async {
   );
 }
 
+/// Where a computer keeps what's downloaded: the desktop's own Downloads
+/// folder, or one in the home folder where the desktop names none.
+Future<Directory> downloadsFolder() async {
+  try {
+    final folder = await getDownloadsDirectory();
+    if (folder != null) return folder;
+  } on Exception {
+    // No user folders configured; the home folder's will do.
+  }
+  final home =
+      Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'];
+  if (home != null) {
+    return Directory(p.join(home, 'Downloads')).create(recursive: true);
+  }
+  return getApplicationSupportDirectory();
+}
+
 /// Stream [url] into [into] (Downloads by default) as [name], numbering it
 /// when that's taken. Returns where it went.
 Future<String> _download(String url, String name, {Directory? into}) async {
-  final folder =
-      into ??
-      await getDownloadsDirectory() ??
-      await getApplicationDocumentsDirectory();
+  final folder = into ?? await downloadsFolder();
   final path = _free(p.join(folder.path, p.basename(name)));
   final client = HttpClient();
   try {

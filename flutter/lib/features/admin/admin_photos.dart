@@ -14,7 +14,6 @@ import 'package:ferry/ferry.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
@@ -32,6 +31,7 @@ import '../../widgets/nf_button.dart';
 import '../../widgets/nf_field.dart';
 import '../../widgets/nf_state.dart';
 import '../../widgets/user_avatar.dart';
+import '../photos/photo_saving.dart';
 import 'admin_controller.dart';
 import 'admin_format.dart';
 import 'admin_users.dart';
@@ -148,10 +148,8 @@ class _PhotosSectionState extends State<PhotosSection> {
           ],
         );
       }
-      return ListView(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 40),
-        children: [usage, const SizedBox(height: 24), const _KeyBackup()],
-      );
+      // The section pane scrolls already.
+      return AdminStack(gap: 24, children: [usage, const _KeyBackup()]);
     },
   );
 
@@ -352,9 +350,7 @@ class _ExportKeysState extends State<_ExportKeys> {
       final uri = await FilePicker.saveFile(fileName: name, bytes: bytes);
       return uri?.toString();
     }
-    final folder =
-        await getDownloadsDirectory() ??
-        await getApplicationDocumentsDirectory();
+    final folder = await downloadsFolder();
     var path = p.join(folder.path, name);
     for (var n = 2; File(path).existsSync(); n++) {
       path = p.join(folder.path, '$name ($n)');

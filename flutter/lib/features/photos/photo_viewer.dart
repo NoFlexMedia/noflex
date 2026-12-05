@@ -22,6 +22,7 @@ import '../../graphql/queries/__generated__/photo_asset_detail.data.gql.dart';
 import '../../graphql/queries/__generated__/photo_asset_detail.req.gql.dart';
 import '../../services/graphql.dart';
 import '../../services/nav_service.dart';
+import '../../services/session.dart';
 import '../../services/tokens.dart';
 import '../../layout/window.dart';
 import '../../theme.dart';
@@ -418,6 +419,11 @@ class _BarState extends State<_Bar> {
                 Padding(
                   padding: const EdgeInsets.only(right: 6),
                   child: NfBadge('Not backed up'),
+                )
+              else if (item case RemotePhoto(:final trashedAt?))
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: NfBadge(_daysLeft(daysLeftInTrash(trashedAt))),
                 ),
               for (final action in inline)
                 NfIconButton(
@@ -731,6 +737,9 @@ class _RemoteInfoState extends State<_RemoteInfo> {
       ];
       final discard = detail.originalDiscardAt;
       return _Rows([
+        if (detail.owner case final owner?
+            when owner.id != getIt<SessionService>().viewer.value?.id)
+          ('Shared by', owner.name),
         if (detail.fileName.isNotEmpty) ('File', detail.fileName),
         ('Taken', _fullDate(detail.takenAt, detail.takenOffsetMinutes)),
         if (camera.isNotEmpty) ('Camera', camera),
@@ -745,6 +754,11 @@ class _RemoteInfoState extends State<_RemoteInfo> {
                 '${location.altitude != null ? ' · ${location.altitude!.round()} m' : ''}',
           ),
         if (kinds.isNotEmpty) ('Kind', kinds.join(' · ')),
+        if (detail.trashedAt case final trashedAt?)
+          (
+            'In the trash',
+            'Deleted for good in ${_daysLeft(daysLeftInTrash(trashedAt))}',
+          ),
         (
           'Kept as',
           '${detail.fidelity == GPhotoFidelity.ORIGINAL ? 'Original' : 'Storage saver'}'
@@ -775,6 +789,8 @@ class _Rows extends StatelessWidget {
     ],
   );
 }
+
+String _daysLeft(int days) => days == 1 ? '1 day' : '$days days';
 
 String? _megapixels(int width, int height) => width > 0 && height > 0
     ? '${(width * height / 1e6).toStringAsFixed(1)} MP · $width × $height'

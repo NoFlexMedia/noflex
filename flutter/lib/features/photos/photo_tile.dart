@@ -54,6 +54,24 @@ void forgetSealedImages() {
   sealedImages.clear();
 }
 
+/// Take [photos]' pictures out of the disk cache and memory, as when they
+/// go into the Locked Folder: its pictures are never kept unsealed.
+Future<void> forgetCachedPictures(Iterable<RemotePhoto> photos) async {
+  final tokens = getIt<TokenStore>();
+  for (final photo in photos) {
+    final thumb = photo.thumbUrl;
+    if (thumb == null) continue;
+    final absolute = tokens.absolute(thumb);
+    final key = imageCacheKey(absolute);
+    // A preview's address is its thumbnail's, but for the last part.
+    final previewKey = key.replaceFirst(RegExp(r'/thumb$'), '/preview');
+    for (final each in {key, previewKey}) {
+      await CachedNetworkImageProvider(absolute, cacheKey: each).evict();
+      await CachedNetworkImageProvider.defaultCacheManager.removeFile(each);
+    }
+  }
+}
+
 /// Days until a trashed photo is deleted for good.
 int daysLeftInTrash(DateTime trashedAt, [DateTime? now]) {
   final gone = trashedAt.add(const Duration(days: 30));

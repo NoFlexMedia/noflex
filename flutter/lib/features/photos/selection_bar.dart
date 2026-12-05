@@ -83,7 +83,7 @@ class SelectionBar extends StatelessWidget {
         : actions;
     final rest = actions.skip(shown.length).toList();
     return Material(
-      color: const Color(0xF00E1015),
+      color: NfColors.bgRaised,
       child: SafeArea(
         bottom: false,
         child: Container(

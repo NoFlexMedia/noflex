@@ -11,16 +11,23 @@
 //!
 //! [`names`] pairs files the way cameras name them: a Live Photo's still
 //! and clip, and the frames of a burst. [`takeout`] reads Google Takeout's
-//! JSON sidecars and finds the photo each belongs to.
+//! JSON sidecars and finds the photo each belongs to. [`read_clip`] reads a
+//! clip's header for what groups it, and [`Embedded`] carries a photo's
+//! EXIF, XMP and colour profile over to its optimized copy.
 
+mod apple;
 mod container;
 mod exif;
 pub mod formats;
+mod heif;
 pub mod names;
 pub mod takeout;
+mod quicktime;
 mod xmp;
 
 pub use container::{Component, ComponentKind};
+pub use heif::{Embedded, HeifError};
+pub use quicktime::{ClipMetadata, read_clip};
 use time::{PrimitiveDateTime, UtcOffset};
 
 /// When a photo was taken, as its camera recorded it.
@@ -98,6 +105,11 @@ pub struct StillMetadata {
     pub has_gain_map: bool,
     /// Whether it's a 360° or wide panorama meant for a panorama viewer.
     pub is_panorama: bool,
+    /// The Apple ContentIdentifier a Live Photo's still shares with its
+    /// clip.
+    pub content_id: Option<String>,
+    /// The Apple BurstUUID a burst's frames share.
+    pub burst_id: Option<String>,
 }
 
 impl StillMetadata {
@@ -116,6 +128,13 @@ impl StillMetadata {
         self.components
             .iter()
             .find(|c| c.kind == ComponentKind::MotionClip)
+    }
+
+    /// Top Shot's alternate frames, in file order.
+    pub fn alternate_frames(&self) -> impl Iterator<Item = &Component> {
+        self.components
+            .iter()
+            .filter(|c| c.kind == ComponentKind::AlternateFrame && !c.range.is_empty())
     }
 }
 

@@ -173,7 +173,7 @@ fn item<R>(reader: &NsReader<R>, element: &BytesStart<'_>) -> DirectoryItem {
 }
 
 /// `YYYY-MM-DDTHH:MM[:SS[.fff]][Z|±HH:MM]`.
-fn parse_iso(text: &str) -> Option<CaptureTime> {
+pub(crate) fn parse_iso(text: &str) -> Option<CaptureTime> {
     let text = text.trim();
     let (datetime, offset) = match text
         .find(['Z', '+'])

@@ -19,6 +19,11 @@ pub(crate) fn read_into(bytes: &[u8], meta: &mut StillMetadata) {
     meta.camera_make = text(&exif, Tag::Make);
     meta.camera_model = text(&exif, Tag::Model);
     meta.lens = text(&exif, Tag::LensModel);
+    if let Some(Value::Undefined(note, _)) = field(&exif, Tag::MakerNote) {
+        let apple = crate::apple::read(note);
+        meta.content_id = apple.content_id;
+        meta.burst_id = apple.burst_id;
+    }
 }
 
 fn field(exif: &Exif, tag: Tag) -> Option<&Value> {
@@ -250,6 +255,25 @@ pub(crate) mod tests {
             })
         );
         assert_eq!(meta.location, None);
+    }
+
+    #[test]
+    fn reads_what_an_iphone_groups_a_photo_by() {
+        let jpeg = jpeg_with_exif(&[
+            ascii(Tag::Make, "Apple"),
+            Field {
+                tag: Tag::MakerNote,
+                ifd_num: In::PRIMARY,
+                value: Value::Undefined(
+                    crate::apple::tests::note(&[(0x0011, "B1B2C3D4-0000"), (0x000B, "BURST-1")]),
+                    0,
+                ),
+            },
+        ]);
+        let mut meta = StillMetadata::default();
+        read_into(&jpeg, &mut meta);
+        assert_eq!(meta.content_id.as_deref(), Some("B1B2C3D4-0000"));
+        assert_eq!(meta.burst_id.as_deref(), Some("BURST-1"));
     }
 
     #[test]

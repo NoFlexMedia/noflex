@@ -408,6 +408,29 @@ impl PhotoIntelligenceQuery {
             .map_err(gql_err)
     }
 
+    /// The map Places draws, when a map plugin is loaded and an
+    /// administrator has turned it on; null otherwise.
+    async fn photo_map(&self, ctx: &Context<'_>) -> async_graphql::Result<Option<PhotoMap>> {
+        access::user(ctx)?;
+        let Some(plugin) = ctx
+            .data_opt::<Arc<PluginRegistry>>()
+            .and_then(|registry| registry.map_tiles_plugin())
+        else {
+            return Ok(None);
+        };
+        match plugin.call_map_info().await {
+            Ok((Some(style), attribution)) => Ok(Some(PhotoMap {
+                style_url: format!("/photos/map/{style}"),
+                attribution,
+            })),
+            Ok((None, _)) => Ok(None),
+            Err(error) => {
+                tracing::warn!(%error, "photo map: the plugin didn't answer");
+                Ok(None)
+            }
+        }
+    }
+
     /// Photos in the caller's library that look alike: the same picture
     /// more than once, or one moment shot twice. Pairs dismissed with
     /// `resolvePhotoDuplicates` don't come back.
@@ -462,6 +485,17 @@ impl PhotoIntelligenceQuery {
         }
         Ok(out)
     }
+}
+
+/// The map behind Places, as clients load it.
+#[derive(SimpleObject)]
+pub struct PhotoMap {
+    /// The style to load, under the server's map route
+    /// (`/photos/map/{path}`); the URLs in it use the `noflex-map://`
+    /// scheme, which a client fetches from that route.
+    pub style_url: String,
+    /// Whose map it is, which the map must show.
+    pub attribution: String,
 }
 
 fn check_ids<T>(ids: &[T]) -> async_graphql::Result<()> {

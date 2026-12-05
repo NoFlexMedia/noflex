@@ -788,7 +788,13 @@ async fn run(
     let photo_state =
         noflex_server::photos::PhotoRouteState::new(storage.clone(), jwt.clone(), photo_ingest);
     let photo_routes = noflex_server::photos::routes(photo_state.clone())
-        .merge(noflex_server::photos::shared_routes(photo_state));
+        .merge(noflex_server::photos::shared_routes(photo_state))
+        .merge(noflex_server::photos::map_routes(
+            plugin_registry.clone(),
+            cfg.cache_dir.join("maptiles"),
+            jwt.clone(),
+            storage.clone(),
+        ));
     let recordings_dir = cfg.recordings_dir();
     std::fs::create_dir_all(&recordings_dir)
         .with_context(|| format!("create recordings dir {}", recordings_dir.display()))?;

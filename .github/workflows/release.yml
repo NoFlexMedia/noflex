@@ -302,7 +302,8 @@ jobs:
           # asks no newer glibc than it does.
           - { target: linux, os: ubuntu-24.04 }
           - { target: windows, os: windows-latest }
-          - { target: macos, os: macos-15 }
+          # connectivity_plus needs the macOS 26 SDK.
+          - { target: macos, os: macos-26 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -316,7 +317,9 @@ jobs:
         if: matrix.target == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev libepoxy-dev
+          # libmpv.so.2's own libraries too, which linking the app checks for.
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev libepoxy-dev \
+            libva2 libva-drm2 libdrm2 libdisplay-info1 libfontconfig1 libasound2t64 libpulse0
       - run: packaging/flutter/build.sh ${{ matrix.target }}
         shell: bash
         env:

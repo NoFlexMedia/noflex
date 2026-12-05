@@ -11,6 +11,7 @@ import 'app.dart';
 import 'di.dart';
 import 'features/downloads/background_sync.dart';
 import 'features/downloads/downloads_service.dart';
+import 'features/photos/backup/backup_service.dart';
 import 'features/player/decoder_probe.dart';
 import 'services/device_identity.dart';
 import 'services/licenses.dart';
@@ -47,6 +48,7 @@ Future<void> main() async {
     debugPrint('downloads unavailable: $error');
   }
   runApp(const NoFlexApp());
+  getIt<PhotoBackupService>().start();
   unawaited(getIt<SessionService>().start());
   unawaited(scheduleSmartSync());
   // Measured while the user browses, so the first play doesn't wait on it.

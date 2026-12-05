@@ -21,6 +21,9 @@ import '../../utils/format.dart';
 import '../../widgets/nf_button.dart';
 import '../../widgets/nf_field.dart';
 import '../../widgets/nf_state.dart';
+import 'backup/backup_screen.dart';
+import 'backup/backup_service.dart';
+import 'backup/device_library.dart';
 import 'backup/upload_queue.dart';
 import 'library_settings_sheet.dart';
 import 'photo_models.dart';
@@ -128,11 +131,13 @@ class _Body extends SignalWidget {
             child: NfState(
               icon: PhosphorIconsRegular.images,
               title: 'Nothing here yet',
-              message:
-                  'Upload photos and videos from this device, or from the '
-                  'web.',
-              actionLabel: 'Upload',
-              onAction: _pickFiles,
+              message: hasCameraRoll
+                  ? 'Back up this phone’s photos and videos, or upload them '
+                        'from the web.'
+                  : 'Upload photos and videos from this computer. Your phone '
+                        'can back up here too, from the NoFlex app.',
+              actionLabel: hasCameraRoll ? 'Set up backup' : 'Upload',
+              onAction: hasCameraRoll ? _openBackup : _pickFiles,
             ),
           ),
         ],
@@ -146,6 +151,8 @@ class _Body extends SignalWidget {
     );
   }
 }
+
+void _openBackup() => unawaited(getIt<NavService>().push(const BackupScreen()));
 
 Future<void> _pickFiles() async {
   final picked = await FilePicker.pickFiles(
@@ -205,6 +212,7 @@ class _Header extends SignalWidget {
             ],
           ),
         ),
+        if (hasCameraRoll) const _BackupChip(),
         if (!Platform.isIOS && !Platform.isAndroid)
           compact
               ? NfIconButton(
@@ -225,6 +233,37 @@ class _Header extends SignalWidget {
           onPressed: () => unawaited(openLibrarySettings()),
         ),
       ],
+    );
+  }
+}
+
+/// Where backup stands, and the way to its settings.
+class _BackupChip extends SignalWidget {
+  const _BackupChip();
+
+  @override
+  Widget build(BuildContext context) {
+    final backup = getIt<PhotoBackupService>();
+    final settings = backup.settings.value;
+    final queue = backup.queue.value;
+    final left = queue == null
+        ? 0
+        : queue.items.value.where((item) => item.active).length;
+    final (icon, label) = !settings.enabled
+        ? (PhosphorIconsRegular.cloudArrowUp, 'Back up')
+        : queue?.halted.value != null
+        ? (PhosphorIconsRegular.warningCircle, 'Storage full')
+        : backup.waitingFor.value != null
+        ? (PhosphorIconsRegular.pause, backup.waitingFor.value!)
+        : left > 0
+        ? (PhosphorIconsRegular.cloudArrowUp, '$left left')
+        : (PhosphorIconsRegular.checkCircle, 'Backed up');
+    return NfButton(
+      label: label,
+      size: NfButtonSize.small,
+      style: NfButtonStyle.ghost,
+      icon: Icon(icon, size: 16),
+      onPressed: _openBackup,
     );
   }
 }

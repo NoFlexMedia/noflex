@@ -19,6 +19,7 @@ import '../../graphql/queries/fragments/__generated__/photo_library_fields.data.
 import '../../services/graphql.dart';
 import '../../services/session.dart';
 import '../../services/tokens.dart';
+import 'backup/backup_service.dart';
 import 'backup/hashing.dart';
 import 'backup/photo_api.dart';
 import 'backup/transports.dart';
@@ -46,7 +47,11 @@ class PhotosService {
   final error = signal<String?>(null);
 
   /// What's only on this device, merged into the timeline on a phone.
-  final local = signal<List<LocalPhoto>>(const []);
+  late final local = computed(
+    () => getIt.isRegistered<PhotoBackupService>()
+        ? getIt<PhotoBackupService>().local.value
+        : const <LocalPhoto>[],
+  );
 
   late final timeline = computed(
     () => mergeTimeline(months.value, local.value),

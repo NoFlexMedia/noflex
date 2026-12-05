@@ -10,11 +10,11 @@ import 'dart:io';
 
 import 'package:background_downloader/background_downloader.dart';
 import 'package:ferry/ferry.dart';
-import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
 
 import '../../graphql/queries/__generated__/smart_downloads.req.gql.dart';
+import '../../services/background_work.dart';
 import '../../services/device_identity.dart';
 import '../../services/graphql.dart';
 import '../../services/tokens.dart';
@@ -29,7 +29,7 @@ bool get _supported => Platform.isAndroid || Platform.isIOS;
 
 Future<void> scheduleSmartSync() async {
   if (!_supported) return;
-  await Workmanager().initialize(smartSyncDispatcher);
+  await initializeBackgroundWork();
   await Workmanager().registerPeriodicTask(
     smartSyncTask,
     smartSyncTask,
@@ -40,22 +40,6 @@ Future<void> scheduleSmartSync() async {
       requiresBatteryNotLow: true,
     ),
   );
-}
-
-@pragma('vm:entry-point')
-void smartSyncDispatcher() {
-  Workmanager().executeTask((task, input) async {
-    WidgetsFlutterBinding.ensureInitialized();
-    try {
-      // The OS only allows so long, and a stuck plugin call must not use it up.
-      await runSmartSyncOnce().timeout(const Duration(minutes: 5));
-    } catch (error) {
-      debugPrint('smart sync: $error');
-    }
-    // Always true: a retry would only ask the same question again, and the next
-    // period comes regardless.
-    return true;
-  });
 }
 
 Future<void> runSmartSyncOnce() async {

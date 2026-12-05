@@ -25,5 +25,5 @@ iOS gives no guarantees about when an app runs, so nothing depends on Dart runni
 
 - Everything wanted is enqueued at once as URLSession background tasks, which the system finishes with the app suspended or terminated. Force-quitting cancels them.
 - Download URLs carry 7-day tokens to match `Config.resourceTimeout`, as a task's timer includes waiting for Wi-Fi.
-- New titles are found by `BGAppRefreshTask` through workmanager (`background_sync.dart`; its identifier is in `Info.plist` and `AppDelegate.swift`), which runs when iOS sees fit. The app also reconciles on launch, on regaining a network, after playback, and every 30 minutes while open.
+- New titles are found by `BGAppRefreshTask` through workmanager (`background_sync.dart`; its identifier is in `Info.plist` and `AppDelegate.swift`, and `services/background_work.dart` dispatches it), which runs when iOS sees fit. The app also reconciles on launch, on regaining a network, after playback, and every 30 minutes while open.
 - **The headless sync stands down while the app is on screen**, and the app reloads the manifest and tokens on resume: two refreshes of one token look like replay to the server, which revokes the session.

@@ -11,6 +11,7 @@ import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Rect
 import android.graphics.drawable.Icon
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
@@ -62,6 +63,14 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         turn = DeviceTurn(this, flutterEngine.dartExecutor.binaryMessenger)
+        // Whether backup may run when it's set to wait for charging.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.noflex.app/power").setMethodCallHandler { call, result ->
+            if (call.method == "isCharging") {
+                result.success((getSystemService(Context.BATTERY_SERVICE) as BatteryManager).isCharging)
+            } else {
+                result.notImplemented()
+            }
+        }
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.noflex.app/pip").also {
             it.setMethodCallHandler { call, result ->
                 when (call.method) {

@@ -582,10 +582,6 @@ impl User {
         Ok(Some(format!("{path}&token={}", percent_encode(&token))))
     }
 
-    pub fn has_role(&self, role: noflex_core::UserRole) -> bool {
-        self.role == role
-    }
-
     pub fn role_as_text(&self) -> &'static str {
         match self.role {
             noflex_core::UserRole::Admin => "admin",

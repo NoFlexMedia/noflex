@@ -59,7 +59,6 @@ pub enum AuthError {
 }
 
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub struct Principal {
     pub user_id: UserId,
     pub is_admin: bool,
@@ -70,11 +69,9 @@ pub struct Principal {
 }
 
 impl Principal {
-    #[allow(dead_code)]
     pub fn anonymous() -> Self {
         Self::default()
     }
-    #[allow(dead_code)]
     pub fn is_authenticated(&self) -> bool {
         !self.user_id.into_uuid().is_nil()
     }

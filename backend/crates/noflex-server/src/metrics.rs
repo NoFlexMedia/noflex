@@ -20,13 +20,7 @@ use serde::Serialize;
 /// no extra deps, and the format is small.
 #[derive(Debug, Default)]
 pub struct Metrics {
-    pub requests_total: AtomicU64,
-    pub auth_success_total: AtomicU64,
-    pub auth_failure_total: AtomicU64,
     pub scans_completed_total: AtomicU64,
-    pub scans_failed_total: AtomicU64,
-    pub transcode_jobs_started_total: AtomicU64,
-    pub transcode_jobs_completed_total: AtomicU64,
     /// Latest host/process reading, published by the admin status
     /// sampler. `None` until the first sample (or when no sampler runs).
     gauges: Mutex<Option<HostGauges>>,
@@ -48,34 +42,13 @@ pub struct HostGauges {
     pub pressure: [(&'static str, noflex_plugin_host::pressure::Level); 5],
 }
 
-#[allow(dead_code)]
 impl Metrics {
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
     }
 
-    pub fn inc_requests(&self) {
-        self.requests_total.fetch_add(1, Ordering::Relaxed);
-    }
-    pub fn inc_auth_success(&self) {
-        self.auth_success_total.fetch_add(1, Ordering::Relaxed);
-    }
-    pub fn inc_auth_failure(&self) {
-        self.auth_failure_total.fetch_add(1, Ordering::Relaxed);
-    }
     pub fn inc_scan_completed(&self) {
         self.scans_completed_total.fetch_add(1, Ordering::Relaxed);
-    }
-    pub fn inc_scan_failed(&self) {
-        self.scans_failed_total.fetch_add(1, Ordering::Relaxed);
-    }
-    pub fn inc_transcode_started(&self) {
-        self.transcode_jobs_started_total
-            .fetch_add(1, Ordering::Relaxed);
-    }
-    pub fn inc_transcode_completed(&self) {
-        self.transcode_jobs_completed_total
-            .fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn set_host_gauges(&self, gauges: HostGauges) {
@@ -95,43 +68,11 @@ struct Counter<'a> {
 }
 
 pub fn render(m: &Metrics) -> String {
-    let counters = [
-        Counter {
-            name: "noflex_requests_total",
-            help: "Total HTTP requests handled by the server.",
-            value: m.requests_total.load(Ordering::Relaxed),
-        },
-        Counter {
-            name: "noflex_auth_success_total",
-            help: "Total successful auth checks (token valid).",
-            value: m.auth_success_total.load(Ordering::Relaxed),
-        },
-        Counter {
-            name: "noflex_auth_failure_total",
-            help: "Total failed auth checks (token missing/invalid/expired).",
-            value: m.auth_failure_total.load(Ordering::Relaxed),
-        },
-        Counter {
-            name: "noflex_scans_completed_total",
-            help: "Total library scans that completed without error.",
-            value: m.scans_completed_total.load(Ordering::Relaxed),
-        },
-        Counter {
-            name: "noflex_scans_failed_total",
-            help: "Total library scans that failed.",
-            value: m.scans_failed_total.load(Ordering::Relaxed),
-        },
-        Counter {
-            name: "noflex_transcode_jobs_started_total",
-            help: "Total transcode jobs started.",
-            value: m.transcode_jobs_started_total.load(Ordering::Relaxed),
-        },
-        Counter {
-            name: "noflex_transcode_jobs_completed_total",
-            help: "Total transcode jobs that finished (success or failure).",
-            value: m.transcode_jobs_completed_total.load(Ordering::Relaxed),
-        },
-    ];
+    let counters = [Counter {
+        name: "noflex_scans_completed_total",
+        help: "Total library scans that completed without error.",
+        value: m.scans_completed_total.load(Ordering::Relaxed),
+    }];
     let mut out = String::with_capacity(counters.len() * 96);
     for c in &counters {
         out.push_str(&format!(
@@ -224,24 +165,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn render_includes_all_counters_in_prometheus_text_format() {
+    fn render_counts_completed_scans_in_prometheus_text_format() {
         let m = Metrics::new();
-        m.inc_requests();
-        m.inc_requests();
-        m.inc_auth_success();
-        m.inc_auth_failure();
         m.inc_scan_completed();
-        m.inc_scan_failed();
-        m.inc_transcode_started();
-        m.inc_transcode_completed();
+        m.inc_scan_completed();
         let out = render(&m);
-        assert!(out.contains("noflex_requests_total 2"));
-        assert!(out.contains("noflex_auth_success_total 1"));
-        assert!(out.contains("noflex_auth_failure_total 1"));
-        assert!(out.contains("noflex_scans_completed_total 1"));
-        assert!(out.contains("noflex_scans_failed_total 1"));
-        assert!(out.contains("noflex_transcode_jobs_started_total 1"));
-        assert!(out.contains("noflex_transcode_jobs_completed_total 1"));
+        assert!(out.contains("# TYPE noflex_scans_completed_total counter"));
+        assert!(out.contains("noflex_scans_completed_total 2"));
     }
 
     #[test]
@@ -263,7 +193,7 @@ mod tests {
     fn render_handles_zero_state() {
         let m = Metrics::new();
         let out = render(&m);
-        assert!(out.contains("noflex_requests_total 0"));
-        assert!(out.contains("# TYPE noflex_requests_total counter"));
+        assert!(out.contains("noflex_scans_completed_total 0"));
+        assert!(out.contains("# TYPE noflex_scans_completed_total counter"));
     }
 }

@@ -52,13 +52,6 @@ struct AppState {
     jwt: Arc<JwtConfig>,
     plugin_registry: Arc<PluginRegistry>,
     metrics: Arc<noflex_server::metrics::Metrics>,
-    /// Broadcast channel of export-job status events consumed by the GQL
-    /// subscription.
-    #[allow(dead_code)]
-    export_events: Arc<ExportEventBroadcaster>,
-    /// Background download worker. Held for the lifetime of the server.
-    #[allow(dead_code)]
-    download_worker: Arc<DownloadWorker>,
     download_root: RootCapability,
     /// Per-user plugin link flow; the callback route calls its
     /// concrete `complete_link`.
@@ -662,11 +655,10 @@ async fn run(
     let download_root = RootCapability::new(&download_output_dir)
         .await
         .context("open download root")?;
-    let download_worker = Arc::new(
+    let _download_handle =
         DownloadWorker::new(storage.clone(), ffmpeg_path.clone(), download_output_dir)
-            .with_events(export_events.clone()),
-    );
-    let _download_handle = download_worker.spawn();
+            .with_events(export_events.clone())
+            .spawn();
     let mut optimize_config = cfg.transcoder.optimize.clone();
     optimize_config
         .encode_video
@@ -717,8 +709,6 @@ async fn run(
         jwt: jwt.clone(),
         plugin_registry: plugin_registry.clone(),
         metrics,
-        export_events,
-        download_worker,
         download_root,
         plugin_links,
         external_auth,

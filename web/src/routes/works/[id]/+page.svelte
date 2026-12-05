@@ -342,7 +342,7 @@
 
     <div class="layout">
       <div class="poster-col">
-        <div class="poster" use:tilt={5}><Artwork {work} kind={work.kind === "EPISODE" ? "thumb" : "poster"} width={300} eager vt="poster" /></div>
+        <div class="poster" use:tilt={5} data-morph="title"><Artwork {work} kind={work.kind === "EPISODE" ? "thumb" : "poster"} width={300} eager /></div>
       </div>
 
       <section class="info">

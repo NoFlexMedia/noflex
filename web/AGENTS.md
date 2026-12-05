@@ -32,6 +32,7 @@ npm run build   # writes build/, which the next noflex-server build embeds
 - The CSP is strict (`style-src 'self'`, no `data:`). Never write a static `style="…"` attribute; use `style:prop={…}` directives, which Svelte applies through the CSSOM.
 - Layouts must work at phone width; check the mobile nav and sheets when you change a page.
 - A dropdown's `SubContent` goes in its own `DropdownMenu.Portal`, or the parent menu's `overflow` clips it to nothing.
+- **The poster morph** (card ↔ title page) hands out its `view-transition-name` itself, one element a side per navigation (`lib/transition.ts`): two of one name in a snapshot skip the whole transition. Mark what may morph with `data-morph` (and `data-work` on cards, as `WorkCard` does), never with the name directly.
 
 - **Icons are [Phosphor](https://phosphoricons.com)**, deep-imported per icon from `phosphor-svelte/lib/<Name>` (keeps dev builds fast) and rendered directly, with no wrapper. The root `IconContext` makes them 20px and `aria-hidden`; pass `weight="fill"` for transport controls and ratings, and `aria-label` plus `aria-hidden="false"` when an icon carries meaning alone. Use the `*Icon` alias when a name shadows a global (`ImageIcon`). Data that picks an icon holds the component, not a name.
 - Device brands Phosphor lacks come from [Simple Icons](https://simple-icons.org), through `DeviceIcon` only.

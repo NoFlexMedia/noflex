@@ -24,7 +24,7 @@
    * `width` is the rendered CSS width, used to pick srcset candidates. `children`
    * replaces the placeholder drawn until the art loads and when there is none.
    */
-  let { work, kind = "poster", width = 220, eager = false, rounded = true, vt = null, fallback = null, children = null } = $props();
+  let { work, kind = "poster", width = 220, eager = false, rounded = true, fallback = null, children = null } = $props();
   let Glyph = $derived(KIND_ICON[work?.kind] ?? FilmStrip);
 
   const RATIO = { poster: 1.5, backdrop: 0.5625, thumb: 0.5625, logo: undefined, photo: 1 };
@@ -43,7 +43,7 @@
   $effect(() => { if (indexing && workId) return watchIndexing(workId); });
 </script>
 
-<div class="art {kind}" class:rounded class:loaded style:--h={h} style:view-transition-name={vt}>
+<div class="art {kind}" class:rounded class:loaded style:--h={h}>
   {#if url && !failed}
     <img
       src={sized(url, width, ratio ? width * ratio : undefined)}

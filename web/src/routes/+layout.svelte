@@ -10,7 +10,7 @@
   import { player } from "$lib/playback.svelte.js";
   import { useReceiver } from "$lib/receiver.svelte.js";
   import { app, start } from "$lib/session.svelte.js";
-  import { morph } from "$lib/transition.svelte.js";
+  import { forgetMorph, nameSource, nameTarget, settleMorph } from "$lib/transition.js";
   import { ambient, palette, prefersReducedMotion, toggleSidebar } from "$lib/ui.svelte.js";
   import AuthScreen from "$components/AuthScreen.svelte";
   import BrandMark from "$components/BrandMark.svelte";
@@ -48,13 +48,16 @@
   onNavigate((navigation) => {
     const from = navigation.from?.url.pathname ?? "";
     const to = navigation.to?.url.pathname ?? "";
-    if (!from.startsWith("/works/") && !to.startsWith("/works/")) morph.key = null;
+    if (!from.startsWith("/works/") && !to.startsWith("/works/")) forgetMorph();
     if (!document.startViewTransition || prefersReducedMotion() || from === to) return;
+    const morphing = nameSource();
     return new Promise((resolve) => {
-      document.startViewTransition(async () => {
+      const transition = document.startViewTransition(async () => {
         resolve();
         await navigation.complete;
+        if (morphing && !(await nameTarget())) document.documentElement.dataset.morph = "out";
       });
+      transition.finished.finally(settleMorph);
     });
   });
 

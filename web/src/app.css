@@ -291,9 +291,12 @@ label.toggle small { color: var(--text-3); font-size: 0.82rem; }
 ::view-transition-group(poster) { animation-duration: 460ms; animation-timing-function: var(--ease-out); z-index: 10; }
 ::view-transition-image-pair(poster) { isolation: auto; }
 ::view-transition-old(poster), ::view-transition-new(poster) { animation: none; mix-blend-mode: normal; height: 100%; object-fit: cover; overflow: clip; }
+/* Nothing on the new page to morph into: the poster fades where it stands. */
+html[data-morph="out"]::view-transition-old(poster) { animation: vt-poster-out 260ms var(--ease-out) both; }
 ::view-transition-group(chrome), ::view-transition-group(chrome-top) { animation: none; }
 @keyframes vt-out { to { opacity: 0; transform: scale(0.992); } }
 @keyframes vt-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes vt-poster-out { to { opacity: 0; transform: scale(0.94); } }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }

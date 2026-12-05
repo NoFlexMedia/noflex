@@ -6,7 +6,7 @@
   import { titleCase } from "$lib/format.js";
   import { player, playWork, subtitleFor } from "$lib/playback.svelte.js";
   import { activateServer, deactivateServer } from "$lib/servers.svelte.js";
-  import { markMorph, morph } from "$lib/transition.svelte.js";
+  import { markMorph } from "$lib/transition.js";
   import Artwork from "$components/Artwork.svelte";
 
   /** `key` must be unique on the page; it scopes the poster morph. */
@@ -36,11 +36,11 @@
   let playable = $derived(!["SERIES", "SEASON", "ARTIST", "ALBUM"].includes(work.kind));
 </script>
 
-<div class="card" class:wide bind:this={card}>
+<div class="card" class:wide bind:this={card} data-morph={key} data-work={work.id}>
   <!-- Preloading a linked server's title would switch servers for a page we may not open. -->
-  <a class="hit" {href} data-sveltekit-preload-data={work.server ? "off" : undefined} onclick={() => markMorph(key, card)} aria-label={label}>
+  <a class="hit" {href} data-sveltekit-preload-data={work.server ? "off" : undefined} onclick={() => markMorph(key, work.id, card)} aria-label={label}>
     <div class="frame" use:tilt>
-      <Artwork {work} kind={wide ? "thumb" : "poster"} {width} {eager} vt={!wide && morph.key === key ? "poster" : null} />
+      <Artwork {work} kind={wide ? "thumb" : "poster"} {width} {eager} />
       <span class="glare" aria-hidden="true"></span>
       {#if work.userData?.played}<span class="watched" title="Watched"><Check size={13} weight="bold" /></span>{/if}
       {#if wide}<span class="wide-title"><strong>{heading}</strong>{#if line}<small>{line}</small>{/if}</span>{/if}

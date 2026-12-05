@@ -92,6 +92,9 @@ pub struct TursoOptions {
     /// How long a write keeps retrying conflicts, and a statement waits on a
     /// lock, before failing with [`StorageError::Transient`].
     pub busy_timeout: Duration,
+    /// Encrypts the database at rest. A database is made encrypted or not and
+    /// stays that way: it opens only with the key it was made with.
+    pub encryption_key: Option<[u8; 32]>,
 }
 
 impl Default for TursoOptions {
@@ -101,6 +104,7 @@ impl Default for TursoOptions {
             reader_connections: parallelism.clamp(2, 8),
             writer_connections: parallelism.clamp(2, 8),
             busy_timeout: DEFAULT_BUSY_TIMEOUT,
+            encryption_key: None,
         }
     }
 }
@@ -112,6 +116,8 @@ pub struct TursoStore {
     readers: pool::Pool,
     gates: transaction::Gates,
     busy_timeout: Duration,
+    /// Whether the database was opened with a key, which a backup keeps.
+    encrypted: bool,
 }
 
 impl TursoStore {
@@ -128,7 +134,7 @@ impl TursoStore {
             .to_str()
             .ok_or_else(|| error::backend_msg("db path is not valid UTF-8"))?
             .to_string();
-        let db = connection::build_database(&path_str).await?;
+        let db = connection::build_database(&path_str, options.encryption_key.as_ref()).await?;
         let readers =
             pool::Pool::new(db.clone(), options.reader_connections, options.busy_timeout)?;
         let writers = pool::Pool::new(db, options.writer_connections, options.busy_timeout)?;
@@ -141,6 +147,7 @@ impl TursoStore {
                 gate: Arc::new(RwLock::new(())),
             },
             busy_timeout: options.busy_timeout,
+            encrypted: options.encryption_key.is_some(),
         })
     }
 
@@ -199,11 +206,25 @@ impl Storage for TursoStore {
         {
             let _schema = self.gates.schema.write().await;
             let conn = self.writers.acquire().await?;
-            let sql = format!(
-                "VACUUM INTO '{}'",
-                escape_sql_string(&tmp.display().to_string())
-            );
-            conn.execute(&sql, ()).await.map_err(map_turso)?;
+            if self.encrypted {
+                // `VACUUM INTO` writes its copy unencrypted. With every write
+                // held off, a checkpoint leaves the whole database in its
+                // file, sealed, and a copy of that is the backup.
+                let mut rows = conn
+                    .query("PRAGMA wal_checkpoint(TRUNCATE)", ())
+                    .await
+                    .map_err(map_turso)?;
+                while rows.next().await.map_err(map_turso)?.is_some() {}
+                fs::copy(&self.path, &tmp)
+                    .await
+                    .map_err(|e| StorageError::Backend(Box::new(e)))?;
+            } else {
+                let sql = format!(
+                    "VACUUM INTO '{}'",
+                    escape_sql_string(&tmp.display().to_string())
+                );
+                conn.execute(&sql, ()).await.map_err(map_turso)?;
+            }
         }
         let result = async {
             let bytes = fs::read(&tmp)
@@ -2518,6 +2539,7 @@ mod concurrency_tests {
                 reader_connections: 2,
                 writer_connections: 4,
                 busy_timeout: Duration::from_secs(5),
+                encryption_key: None,
             },
         )
         .await

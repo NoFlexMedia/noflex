@@ -7,15 +7,26 @@ use turso::{Builder, Connection, Database, Value};
 
 use crate::error::{backend_msg, map_turso};
 
+/// The cipher an encrypted database is sealed with: AEGIS-256, the fastest
+/// Turso offers on CPUs with AES instructions.
+const CIPHER: &str = "aegis256";
+
 /// Open `path` in MVCC mode, which `BEGIN CONCURRENT` needs. Index methods
-/// back the Tantivy full-text indexes the migrations create.
-pub(crate) async fn build_database(path: &str) -> StorageResult<Database> {
-    let db = Builder::new_local(path)
+/// back the Tantivy full-text indexes the migrations create. With `key`,
+/// every page, the MVCC log and those indexes included, is encrypted.
+pub(crate) async fn build_database(path: &str, key: Option<&[u8; 32]>) -> StorageResult<Database> {
+    let mut builder = Builder::new_local(path)
         .experimental_vacuum(true)
-        .experimental_index_method(true)
-        .build()
-        .await
-        .map_err(map_turso)?;
+        .experimental_index_method(true);
+    if let Some(key) = key {
+        builder = builder
+            .experimental_encryption(true)
+            .with_encryption(turso::EncryptionOpts {
+                cipher: CIPHER.into(),
+                hexkey: hex::encode(key),
+            });
+    }
+    let db = builder.build().await.map_err(map_turso)?;
     // The mode lives in the database file, so connections opened after this
     // one see it too.
     let conn = db.connect().map_err(map_turso)?;

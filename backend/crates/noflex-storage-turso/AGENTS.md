@@ -11,6 +11,7 @@ The Turso implementation of `Storage`, with its migrations in `migrations/`. The
 
 - **Turso consults an FTS index only for a single-table query.** A join, an `OR` across two indexes, or a `LIMIT` beside a multi-key `ORDER BY` silently falls back to a scan scoring 0; put each `fts_match` alone in a subquery (`repo/search.rs`).
 - Build query strings with `LexicalQuery`, never from raw input, which is query syntax.
+- **`TursoOptions::encryption_key` encrypts every page, the MVCC log and the FTS indexes (AEGIS-256).** A database is made encrypted or not and opens only with its key. `VACUUM INTO` writes plaintext, so `backup_to` checkpoints under the schema gate and copies the sealed file instead.
 
 ## Derived and guarded data
 

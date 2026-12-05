@@ -26,6 +26,7 @@
     const parts = [];
     if (uploads.halted) parts.push(uploads.halted);
     else if (summary.bytes) parts.push(`${bytes(summary.sentBytes)} of ${bytes(summary.bytes)}`);
+    if (summary.restored) parts.push(`${summary.restored} ${summary.restored === 1 ? "original" : "originals"} brought back`);
     if (summary.skipped) parts.push(`${summary.skipped} already in your library`);
     return parts.join(" · ");
   });

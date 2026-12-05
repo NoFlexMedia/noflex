@@ -24,6 +24,8 @@ export interface UploadItem {
   sha256: string;
   /** Bound for the Locked Folder. */
   locked: boolean;
+  /** Bringing back the original of a photo the library keeps only as its optimized copy. */
+  restores: boolean;
 }
 
 /** What the server reads, by extension (`noflex-photos`' `formats`). */
@@ -63,9 +65,10 @@ class Uploads {
   }
 
   get summary() {
-    let done = 0, skipped = 0, failed = 0, total = 0, bytes = 0, sentBytes = 0;
+    let done = 0, restored = 0, skipped = 0, failed = 0, total = 0, bytes = 0, sentBytes = 0;
     for (const item of this.items) {
       total++;
+      if (item.status === "done" && item.restores) restored++;
       if (item.status === "done") done++;
       else if (item.status === "skipped") skipped++;
       else if (item.status === "failed") failed++;
@@ -74,7 +77,7 @@ class Uploads {
         sentBytes += item.status === "done" ? item.file.size : item.sent;
       }
     }
-    return { done, skipped, failed, total, bytes, sentBytes };
+    return { done, restored, skipped, failed, total, bytes, sentBytes };
   }
 
   /**
@@ -90,7 +93,7 @@ class Uploads {
         ignored++;
         continue;
       }
-      added.push({ id: this.#nextId++, file, status: "hashing", sent: 0, error: "", sha256: "", locked });
+      added.push({ id: this.#nextId++, file, status: "hashing", sent: 0, error: "", sha256: "", locked, restores: false });
     }
     if (!added.length) return ignored;
     this.halted = "";
@@ -232,6 +235,7 @@ class Uploads {
       item.status = "skipped";
       return;
     }
+    item.restores = start.status === "RESTORE";
     const url = mediaUrl(start.url);
     try {
       let offset = start.status === "RESUME" ? await this.#offset(url) : 0;

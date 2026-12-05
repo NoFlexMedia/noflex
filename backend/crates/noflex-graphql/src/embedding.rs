@@ -9,7 +9,7 @@ use async_graphql::{Context, InputObject, Object};
 use noflex_plugin_host::{PluginRegistry, RemoteEmbedder};
 use noflex_storage::{Storage, domain::EmbeddingEndpoint};
 
-use crate::access;
+use crate::{access, error::gql_err};
 
 #[derive(Default)]
 pub struct EmbeddingQuery;
@@ -79,9 +79,8 @@ impl EmbeddingMutation {
             document_prefix: input.document_prefix,
         })
         .await
-        .map_err(|e| async_graphql::Error::new(e.to_string()))?;
-        let embedder = RemoteEmbedder::new(endpoint.clone())
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        .map_err(gql_err)?;
+        let embedder = RemoteEmbedder::new(endpoint.clone()).map_err(gql_err)?;
         storage
             .set_embedding_endpoint(Some(&endpoint))
             .await
@@ -126,11 +125,6 @@ fn storage<'a>(ctx: &'a Context<'_>) -> async_graphql::Result<&'a Arc<dyn Storag
 fn registry<'a>(ctx: &'a Context<'_>) -> async_graphql::Result<&'a Arc<PluginRegistry>> {
     ctx.data::<Arc<PluginRegistry>>()
         .map_err(|_| async_graphql::Error::new("plugin host not configured"))
-}
-
-fn gql_err(error: noflex_storage::error::StorageError) -> async_graphql::Error {
-    tracing::warn!(%error, "embedding settings: storage failed");
-    async_graphql::Error::new("storage failed")
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@ use async_graphql::{Context, InputObject, Object};
 use noflex_core::{TagId, UserId};
 use noflex_storage::{Storage, domain::UserRestrictions};
 
-use crate::access;
+use crate::{access, error::gql_err};
 
 #[derive(InputObject)]
 pub struct UserRestrictionsInput {
@@ -28,7 +28,7 @@ impl RestrictionsQuery {
         Ok(storage
             .get_user_restrictions(user)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+            .map_err(gql_err)?
             .unwrap_or_else(|| UserRestrictions::unrestricted(user)))
     }
     async fn user_restrictions(
@@ -44,7 +44,7 @@ impl RestrictionsQuery {
         Ok(storage
             .get_user_restrictions(user)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+            .map_err(gql_err)?
             .unwrap_or_else(|| UserRestrictions::unrestricted(user)))
     }
 }
@@ -78,7 +78,7 @@ impl RestrictionsMutation {
         storage
             .set_user_restrictions(&policy)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+            .map_err(gql_err)?;
         Ok(policy)
     }
 }

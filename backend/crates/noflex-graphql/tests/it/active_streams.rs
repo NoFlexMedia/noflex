@@ -26,15 +26,19 @@ impl PlaybackSessionService for Streams {
         _: UserId,
         _: Option<noflex_core::SessionId>,
         _: noflex_graphql::PlaybackStart,
-    ) -> anyhow::Result<PlaybackSession> {
-        anyhow::bail!("unused")
+    ) -> Result<PlaybackSession, noflex_graphql::PlaybackError> {
+        Err(noflex_graphql::PlaybackError::Internal(anyhow::anyhow!(
+            "unused"
+        )))
     }
 
-    async fn stop(&self, _: UserId, _: &str) -> anyhow::Result<()> {
+    async fn stop(&self, _: UserId, _: &str) -> Result<(), noflex_graphql::PlaybackError> {
         Ok(())
     }
 
-    async fn active_streams(&self) -> anyhow::Result<Vec<ActiveStreamRecord>> {
+    async fn active_streams(
+        &self,
+    ) -> Result<Vec<ActiveStreamRecord>, noflex_graphql::PlaybackError> {
         Ok(self.0.clone())
     }
 }

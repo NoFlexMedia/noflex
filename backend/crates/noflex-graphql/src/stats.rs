@@ -22,6 +22,7 @@ use time::{Duration, Month, OffsetDateTime, Time, UtcOffset};
 
 use crate::{
     access::{request_user, require_admin},
+    error::gql_err,
     paging,
 };
 
@@ -221,13 +222,12 @@ fn add_months(at: OffsetDateTime, n: i64) -> OffsetDateTime {
 
 fn offset_from_minutes(minutes: Option<i32>) -> async_graphql::Result<UtcOffset> {
     let minutes = minutes.unwrap_or(0);
+    // `time` takes offsets within ±26 hours; ±18 is what clocks use.
+    let out_of_range = || async_graphql::Error::new("utcOffsetMinutes must be within ±18 hours");
     if !(-18 * 60..=18 * 60).contains(&minutes) {
-        return Err(async_graphql::Error::new(
-            "utcOffsetMinutes must be within ±18 hours",
-        ));
+        return Err(out_of_range());
     }
-    UtcOffset::from_whole_seconds(minutes * 60)
-        .map_err(|e| async_graphql::Error::new(e.to_string()))
+    UtcOffset::from_whole_seconds(minutes * 60).map_err(|_| out_of_range())
 }
 
 // ---- Rollups -------------------------------------------------------------
@@ -631,10 +631,6 @@ fn parse_id<T>(id: Option<ID>, wrap: fn(uuid::Uuid) -> T) -> async_graphql::Resu
 fn storage<'a>(ctx: &'a Context<'_>) -> async_graphql::Result<&'a Arc<dyn Storage>> {
     ctx.data::<Arc<dyn Storage>>()
         .map_err(|_| async_graphql::Error::new("storage not configured"))
-}
-
-fn gql_err(e: impl std::fmt::Display) -> async_graphql::Error {
-    async_graphql::Error::new(e.to_string())
 }
 
 #[cfg(test)]

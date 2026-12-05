@@ -3,7 +3,7 @@
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 
 use noflex_core::{ChannelId, LiveTvSourceId, RecordingId, RecordingScheduleId, UserId};
-use noflex_graphql::{LiveTvService, LiveTvServiceError, PlaybackSession};
+use noflex_graphql::{LiveTvService, LiveTvServiceError, PlaybackError, PlaybackSession};
 use noflex_storage::{Recording, RecordingStatus, Storage, StorageError};
 use time::OffsetDateTime;
 use tokio::{
@@ -232,7 +232,10 @@ impl LiveTvService for ServerLiveTv {
         self.playback
             .start_live(owner, channel.id, &channel.stream_url)
             .await
-            .map_err(LiveTvServiceError::internal)
+            .map_err(|error| match error {
+                PlaybackError::TranscodeLimit => LiveTvServiceError::LimitReached,
+                error => LiveTvServiceError::internal(error),
+            })
     }
     async fn cancel_schedule(
         &self,

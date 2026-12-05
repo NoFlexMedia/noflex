@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 
 use async_graphql::ID;
 use noflex_core::{SessionId, SubtitleCodec, UserId, VideoCodec, WorkId};
-use noflex_graphql::{PlaybackRouteKind, PlaybackSession, PlaybackStart, SubtitleDelivery};
+use noflex_graphql::{
+    PlaybackError, PlaybackRouteKind, PlaybackSession, PlaybackStart, SubtitleDelivery,
+};
 use noflex_storage::domain::{MediaFile, OptimizedVersion, UserRestrictions};
 use noflex_transcoder::{
     AudioPlan, ClientCapabilities, DecideOptions, EncodedVideo, Encoder, JobHandle, LadderEntry,
@@ -111,7 +113,7 @@ impl ServerPlaybackSessions {
         user: UserId,
         login: Option<SessionId>,
         request: PlaybackStart,
-    ) -> anyhow::Result<PlaybackSession> {
+    ) -> Result<PlaybackSession, PlaybackError> {
         let start = self.prepare_start(user, login, request).await?;
         // Burned-in subtitles are the one thing a prepared version can't offer.
         let prepared = match (&start.decision.route, &start.burn_source) {
@@ -149,7 +151,7 @@ impl ServerPlaybackSessions {
         user: UserId,
         login: Option<SessionId>,
         request: PlaybackStart,
-    ) -> anyhow::Result<PreparedStart> {
+    ) -> Result<PreparedStart, PlaybackError> {
         let PlaybackStart {
             media_file_id,
             mut capabilities,
@@ -162,30 +164,17 @@ impl ServerPlaybackSessions {
         let media = self
             .storage
             .media_file_by_id(media_file_id)
-            .await
-            .map_err(|e| {
-                tracing::error!(error = %e, "storage error reading media file");
-                anyhow::anyhow!("storage error")
-            })?
-            .ok_or_else(|| anyhow::anyhow!("media file not found"))?;
+            .await?
+            .ok_or(PlaybackError::MediaNotFound)?;
         let work = self
             .storage
             .work_for_media_file(media_file_id)
-            .await
-            .map_err(|e| anyhow::anyhow!("storage error: {e}"))?
-            .ok_or_else(|| anyhow::anyhow!("media file not found"))?;
-        if !self
-            .storage
-            .user_can_access_work(user, work.id)
-            .await
-            .map_err(|e| anyhow::anyhow!("storage error: {e}"))?
-        {
-            anyhow::bail!("media file not found");
+            .await?
+            .ok_or(PlaybackError::MediaNotFound)?;
+        if !self.storage.user_can_access_work(user, work.id).await? {
+            return Err(PlaybackError::MediaNotFound);
         }
-        let policy = self
-            .policy_for(user)
-            .await
-            .map_err(|e| anyhow::anyhow!("storage error: {e}"))?;
+        let policy = self.policy_for(user).await?;
         if let Some(max) = policy.max_stream_bitrate_bps {
             capabilities.max_bitrate_bps = Some(
                 capabilities
@@ -213,7 +202,7 @@ impl ServerPlaybackSessions {
                 usize::try_from(stream)
                     .ok()
                     .filter(|stream| *stream < probe.audio.len())
-                    .ok_or_else(|| anyhow::anyhow!("audio track not found"))
+                    .ok_or(PlaybackError::AudioNotFound)
             })
             .transpose()?;
         let options = DecideOptions {
@@ -245,9 +234,7 @@ impl ServerPlaybackSessions {
         let subtitles = if burn_source.is_some() {
             Vec::new()
         } else {
-            let tracks = subtitle_tracks(self.storage.as_ref(), &media)
-                .await
-                .map_err(|e| anyhow::anyhow!("storage error: {e}"))?;
+            let tracks = subtitle_tracks(self.storage.as_ref(), &media).await?;
             self.subtitle_deliveries(user, login, &media, &tracks, &capabilities)?
         };
         let now = OffsetDateTime::now_utc();
@@ -292,11 +279,9 @@ impl ServerPlaybackSessions {
         &self,
         media: &MediaFile,
         index: u32,
-    ) -> anyhow::Result<SubtitleBurnSource> {
-        let not_found = || anyhow::anyhow!("subtitle track not found");
-        let tracks = subtitle_tracks(self.storage.as_ref(), media)
-            .await
-            .map_err(|e| anyhow::anyhow!("storage error: {e}"))?;
+    ) -> Result<SubtitleBurnSource, PlaybackError> {
+        let not_found = || PlaybackError::SubtitleNotFound;
+        let tracks = subtitle_tracks(self.storage.as_ref(), media).await?;
         let track = usize::try_from(index)
             .ok()
             .and_then(|index| tracks.get(index))
@@ -328,7 +313,7 @@ impl ServerPlaybackSessions {
         &self,
         start: &PreparedStart,
         version: &OptimizedVersion,
-    ) -> anyhow::Result<PlaybackSession> {
+    ) -> Result<PlaybackSession, PlaybackError> {
         let token = self.media_token(
             start.user,
             start.login,
@@ -347,7 +332,7 @@ impl ServerPlaybackSessions {
     }
 
     /// Play the file itself.
-    async fn start_direct(&self, start: &PreparedStart) -> anyhow::Result<PlaybackSession> {
+    async fn start_direct(&self, start: &PreparedStart) -> Result<PlaybackSession, PlaybackError> {
         let media = start.media.id;
         let token = self.media_token(start.user, start.login, &format!("file:{media}"))?;
         Ok(self
@@ -393,7 +378,7 @@ impl ServerPlaybackSessions {
         start: &PreparedStart,
         plan: &TranscodePlan,
         reasons: TranscodeReasons,
-    ) -> anyhow::Result<PlaybackSession> {
+    ) -> Result<PlaybackSession, PlaybackError> {
         let reservation = self
             .reserve_transcode(start.user, start.policy.max_concurrent_transcodes)
             .await?;
@@ -427,10 +412,7 @@ impl ServerPlaybackSessions {
             }
             _ => self.start_one_run(start, &template, plan).await,
         };
-        let started = started.map_err(|e| {
-            tracing::error!(error = %e, "transcode job start failed");
-            anyhow::anyhow!("transcode start failed")
-        })?;
+        let started = started.map_err(|e| e.context("transcode job start failed"))?;
         let job = started.handle.id.clone();
         reservation.into_job(job.clone(), PlaybackJobTarget::Work(start.work));
 
@@ -468,7 +450,7 @@ impl ServerPlaybackSessions {
         &self,
         probe: &ProbeReport,
         plan: &TranscodePlan,
-    ) -> anyhow::Result<TonemapOptions> {
+    ) -> Result<TonemapOptions, PlaybackError> {
         let VideoPlan::Encode { tonemap: true, .. } = plan.video else {
             return Ok(TonemapOptions::default());
         };
@@ -483,8 +465,7 @@ impl ServerPlaybackSessions {
             curve: self
                 .storage
                 .tonemap_curve()
-                .await
-                .map_err(|e| anyhow::anyhow!("storage error: {e}"))?
+                .await?
                 .unwrap_or(self.cfg.tonemap_curve),
         })
     }

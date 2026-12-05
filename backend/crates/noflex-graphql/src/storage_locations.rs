@@ -8,7 +8,10 @@ use std::sync::Arc;
 
 use async_graphql::{Context, Enum, ErrorExtensions, Object, SimpleObject};
 
-use crate::access::require_admin;
+use crate::{
+    access::require_admin,
+    error::{ClientError, gql_err},
+};
 
 /// A folder the server keeps something in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
@@ -82,6 +85,15 @@ pub enum StorageFolderError {
     Write(#[source] std::io::Error),
 }
 
+impl ClientError for StorageFolderError {
+    fn into_client_error(self) -> async_graphql::Error {
+        if let Self::Write(error) = &self {
+            tracing::error!(%error, "storage folders: config file not written");
+        }
+        async_graphql::Error::new(self.to_string())
+    }
+}
+
 impl StorageFolderError {
     fn code(&self) -> &'static str {
         match self {
@@ -148,11 +160,11 @@ impl StorageLocationsMutation {
         let service = service(ctx)?;
         tokio::task::spawn_blocking(move || service.set(key, path))
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+            .map_err(gql_err)?
             .map_err(|e| {
                 tracing::warn!(error = ?e, ?key, "storage location refused");
                 let code = e.code();
-                async_graphql::Error::new(e.to_string()).extend_with(|_, ext| ext.set("code", code))
+                gql_err(e).extend_with(|_, ext| ext.set("code", code))
             })
     }
 

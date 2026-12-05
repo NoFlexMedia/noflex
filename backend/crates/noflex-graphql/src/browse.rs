@@ -17,7 +17,7 @@ use noflex_storage::{
 };
 use time::OffsetDateTime;
 
-use crate::{access, paging, parse_id};
+use crate::{access, error::gql_err, paging, parse_id};
 
 const MAX_WORKS_BY_ID: usize = 60;
 
@@ -132,7 +132,7 @@ impl BrowseQuery {
         storage
             .content_category_counts(user.access_user_id())
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))
+            .map_err(gql_err)
     }
 
     /// Works the caller can access, optionally filtered and sorted.
@@ -196,7 +196,7 @@ impl BrowseQuery {
                 cursor: window.after,
             })
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+            .map_err(gql_err)?;
         Ok(paging::from_item_page(page, resumed))
     }
 
@@ -221,7 +221,7 @@ impl BrowseQuery {
                 category,
             })
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))
+            .map_err(gql_err)
     }
 
     /// A single work by id; null when it doesn't exist.
@@ -230,11 +230,7 @@ impl BrowseQuery {
             .data::<Arc<dyn Storage>>()
             .map_err(|_| async_graphql::Error::new("storage not configured"))?;
         let request_user = access::request_user(ctx)?;
-        let Some(work) = storage
-            .get_work(id)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?
-        else {
+        let Some(work) = storage.get_work(id).await.map_err(gql_err)? else {
             return Ok(None);
         };
         access::visible_work(storage, request_user, work).await
@@ -254,11 +250,7 @@ impl BrowseQuery {
         let storage = ctx
             .data::<Arc<dyn Storage>>()
             .map_err(|_| async_graphql::Error::new("storage not configured"))?;
-        let Some((first, last)) = storage
-            .media_path_span(work.id)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?
-        else {
+        let Some((first, last)) = storage.media_path_span(work.id).await.map_err(gql_err)? else {
             return Ok(None);
         };
         let Some(folder) = shared_folder(&first, &last) else {
@@ -290,10 +282,7 @@ impl BrowseQuery {
         let storage = ctx
             .data::<Arc<dyn Storage>>()
             .map_err(|_| async_graphql::Error::new("storage not configured"))?;
-        let works = storage
-            .get_works(&ids)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        let works = storage.get_works(&ids).await.map_err(gql_err)?;
         crate::visible_works(storage, access::request_user(ctx)?, works, MAX_WORKS_BY_ID).await
     }
 
@@ -321,7 +310,7 @@ impl BrowseQuery {
                 cursor: window.after,
             })
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+            .map_err(gql_err)?;
         Ok(paging::from_item_page(page, resumed))
     }
 
@@ -332,10 +321,7 @@ impl BrowseQuery {
             .data::<Arc<dyn Storage>>()
             .map_err(|_| async_graphql::Error::new("storage not configured"))?;
         access::request_user(ctx)?;
-        storage
-            .get_tag(id)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))
+        storage.get_tag(id).await.map_err(gql_err)
     }
 
     /// Every edition (cut/version) of a work.
@@ -351,10 +337,7 @@ impl BrowseQuery {
         if !access::can_work(storage, request_user, work_id).await? {
             return Ok(Vec::new());
         }
-        storage
-            .editions_for_work(work_id)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))
+        storage.editions_for_work(work_id).await.map_err(gql_err)
     }
 
     /// Every physical file backing an edition (multi-part media has
@@ -374,7 +357,7 @@ impl BrowseQuery {
         storage
             .media_files_for_edition(edition_id)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))
+            .map_err(gql_err)
     }
 
     /// The effective image of each kind attached to a work/edition/tag
@@ -411,11 +394,8 @@ impl BrowseQuery {
         let order = target
             .source_order(storage.as_ref())
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
-        storage
-            .list_images(target, order)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))
+            .map_err(gql_err)?;
+        storage.list_images(target, order).await.map_err(gql_err)
     }
 }
 

@@ -15,7 +15,7 @@ use noflex_storage::{
 use time::OffsetDateTime;
 use tokio::sync::Notify;
 
-use crate::{devices::SmartTranscodingDefaults, users::authed_principal};
+use crate::{devices::SmartTranscodingDefaults, error::gql_err, users::authed_principal};
 
 const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -57,10 +57,6 @@ pub struct SmartMark {
 fn storage<'a>(ctx: &'a Context<'_>) -> async_graphql::Result<&'a Arc<dyn Storage>> {
     ctx.data::<Arc<dyn Storage>>()
         .map_err(|_| async_graphql::Error::new("storage not configured"))
-}
-
-fn gql_err(error: impl std::fmt::Display) -> async_graphql::Error {
-    async_graphql::Error::new(error.to_string())
 }
 
 /// `true` when the server's configuration has turned smart transcoding off. A

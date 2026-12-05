@@ -20,6 +20,7 @@ use time::{Duration, OffsetDateTime};
 use crate::{
     access,
     auth::{LoginResult, login_throttle, mint_session, too_many_attempts},
+    error::gql_err,
     users::authed_principal,
 };
 
@@ -31,10 +32,6 @@ const SYNC_HISTORY_LIMIT: usize = 500;
 fn storage<'a>(ctx: &'a Context<'a>) -> async_graphql::Result<&'a Arc<dyn Storage>> {
     ctx.data::<Arc<dyn Storage>>()
         .map_err(|_| async_graphql::Error::new("storage not configured"))
-}
-
-fn gql_err(e: impl std::fmt::Display) -> async_graphql::Error {
-    async_graphql::Error::new(e.to_string())
 }
 
 /// `raw` reduced to the origin a browser would compare, or an error for anything

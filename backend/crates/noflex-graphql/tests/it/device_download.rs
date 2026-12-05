@@ -34,15 +34,19 @@ impl PlaybackSessionService for Files {
         _: UserId,
         _: Option<noflex_core::SessionId>,
         _: noflex_graphql::PlaybackStart,
-    ) -> anyhow::Result<PlaybackSession> {
-        anyhow::bail!("unused")
+    ) -> Result<PlaybackSession, noflex_graphql::PlaybackError> {
+        Err(noflex_graphql::PlaybackError::Internal(anyhow::anyhow!(
+            "unused"
+        )))
     }
 
-    async fn stop(&self, _: UserId, _: &str) -> anyhow::Result<()> {
+    async fn stop(&self, _: UserId, _: &str) -> Result<(), noflex_graphql::PlaybackError> {
         Ok(())
     }
 
-    async fn active_streams(&self) -> anyhow::Result<Vec<noflex_graphql::ActiveStreamRecord>> {
+    async fn active_streams(
+        &self,
+    ) -> Result<Vec<noflex_graphql::ActiveStreamRecord>, noflex_graphql::PlaybackError> {
         Ok(Vec::new())
     }
 
@@ -52,7 +56,7 @@ impl PlaybackSessionService for Files {
         _: Option<noflex_core::SessionId>,
         media: &MediaFile,
         _: &ClientCapabilities,
-    ) -> anyhow::Result<Option<SmartDownloadFile>> {
+    ) -> Result<Option<SmartDownloadFile>, noflex_graphql::PlaybackError> {
         Ok(self.ready.then(|| SmartDownloadFile {
             url: format!("/stream/{}/file?token=t", media.id),
             size_bytes: media.size_bytes,

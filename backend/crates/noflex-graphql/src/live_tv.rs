@@ -13,7 +13,11 @@ use noflex_storage::{
 };
 use time::OffsetDateTime;
 
-use crate::{PlaybackSession, paging};
+use crate::{
+    PlaybackSession,
+    error::{ClientError, gql_err, internal},
+    paging,
+};
 
 /// Failure from a [`LiveTvService`] call. The `Display` text is the
 /// stable client-facing message; [`LiveTvServiceError::Internal`] carries its
@@ -104,7 +108,7 @@ pub struct LiveTvQuery;
 impl LiveTvQuery {
     async fn live_tv_sources(&self, ctx: &Context<'_>) -> async_graphql::Result<Vec<LiveTvSource>> {
         crate::access::require_admin(ctx)?;
-        storage(ctx)?.list_live_tv_sources().await.map_err(gql)
+        storage(ctx)?.list_live_tv_sources().await.map_err(gql_err)
     }
     /// Enabled channels, optionally of one source, in id order.
     /// `first` defaults to 50, max 100.
@@ -124,7 +128,7 @@ impl LiveTvQuery {
         let page = storage(ctx)?
             .list_live_tv_channels(source_id, window.first, window.after)
             .await
-            .map_err(gql)?;
+            .map_err(gql_err)?;
         Ok(paging::from_item_page(page, resumed))
     }
     /// Programmes on `channelIds` overlapping `[start, end)`, ordered by
@@ -164,7 +168,7 @@ impl LiveTvQuery {
         let page = storage(ctx)?
             .list_live_tv_guide(&channel_ids, start, end, window.first, window.after)
             .await
-            .map_err(gql)?;
+            .map_err(gql_err)?;
         Ok(paging::from_item_page(page, resumed))
     }
     /// A user's recording schedules, newest first. `owner` defaults to
@@ -186,7 +190,7 @@ impl LiveTvQuery {
         let page = storage(ctx)?
             .list_recording_schedules(owner, window.first, window.after)
             .await
-            .map_err(gql)?;
+            .map_err(gql_err)?;
         Ok(paging::from_item_page(page, resumed))
     }
     /// A user's recordings, newest first. `owner` defaults to the
@@ -208,7 +212,7 @@ impl LiveTvQuery {
         let page = storage(ctx)?
             .list_recordings(owner, window.first, window.after)
             .await
-            .map_err(gql)?;
+            .map_err(gql_err)?;
         Ok(paging::from_item_page(page, resumed))
     }
 }
@@ -239,7 +243,7 @@ impl LiveTvMutation {
         storage(ctx)?
             .upsert_live_tv_source(&source)
             .await
-            .map_err(gql)?;
+            .map_err(gql_err)?;
         Ok(source)
     }
     async fn update_live_tv_source(
@@ -253,7 +257,7 @@ impl LiveTvMutation {
         let mut source = store
             .get_live_tv_source(id)
             .await
-            .map_err(gql)?
+            .map_err(gql_err)?
             .ok_or_else(|| async_graphql::Error::new("source not found"))?;
         if let Some(name) = input.name {
             source.name = name
@@ -271,7 +275,10 @@ impl LiveTvMutation {
         if let Some(enabled) = input.enabled {
             source.enabled = enabled
         }
-        store.upsert_live_tv_source(&source).await.map_err(gql)?;
+        store
+            .upsert_live_tv_source(&source)
+            .await
+            .map_err(gql_err)?;
         Ok(source)
     }
     /// Delete a source with its channels and guide. Returns it, or null when
@@ -283,10 +290,10 @@ impl LiveTvMutation {
     ) -> async_graphql::Result<Option<LiveTvSource>> {
         crate::access::require_admin(ctx)?;
         let store = storage(ctx)?;
-        let Some(source) = store.get_live_tv_source(id).await.map_err(gql)? else {
+        let Some(source) = store.get_live_tv_source(id).await.map_err(gql_err)? else {
             return Ok(None);
         };
-        store.delete_live_tv_source(id).await.map_err(gql)?;
+        store.delete_live_tv_source(id).await.map_err(gql_err)?;
         Ok(Some(source))
     }
     async fn refresh_live_tv_source(
@@ -295,14 +302,11 @@ impl LiveTvMutation {
         id: LiveTvSourceId,
     ) -> async_graphql::Result<LiveTvSource> {
         crate::access::require_admin(ctx)?;
-        service(ctx)?
-            .refresh_source(id)
-            .await
-            .map_err(service_error)?;
+        service(ctx)?.refresh_source(id).await.map_err(gql_err)?;
         storage(ctx)?
             .get_live_tv_source(id)
             .await
-            .map_err(gql)?
+            .map_err(gql_err)?
             .ok_or_else(|| async_graphql::Error::new("source not found"))
     }
     async fn start_live_tv_channel(
@@ -314,7 +318,7 @@ impl LiveTvMutation {
         service(ctx)?
             .start_channel(user, channel_id)
             .await
-            .map_err(service_error)
+            .map_err(gql_err)
     }
     // The GraphQL contract keeps schedule fields as named arguments rather than an opaque input.
     #[allow(clippy::too_many_arguments)]
@@ -356,14 +360,14 @@ impl LiveTvMutation {
         let channel = store
             .get_live_tv_channel(channel_id)
             .await
-            .map_err(gql)?
+            .map_err(gql_err)?
             .filter(|c| c.enabled)
             .ok_or_else(|| async_graphql::Error::new("channel not found"))?;
         if let Some(program) = program_id {
             let p = store
                 .get_epg_program(program)
                 .await
-                .map_err(gql)?
+                .map_err(gql_err)?
                 .ok_or_else(|| async_graphql::Error::new("program not found"))?;
             if p.channel_id != channel.id {
                 return Err(async_graphql::Error::new(
@@ -387,7 +391,7 @@ impl LiveTvMutation {
         store
             .create_recording_schedule(&schedule)
             .await
-            .map_err(gql)?;
+            .map_err(gql_err)?;
         Ok(schedule)
     }
     async fn cancel_recording_schedule(
@@ -399,7 +403,7 @@ impl LiveTvMutation {
         service(ctx)?
             .cancel_schedule(owner, id)
             .await
-            .map_err(service_error)
+            .map_err(gql_err)
     }
     async fn delete_recording(
         &self,
@@ -411,7 +415,7 @@ impl LiveTvMutation {
         service(ctx)?
             .delete_recording(owner, id, delete_file)
             .await
-            .map_err(service_error)
+            .map_err(gql_err)
     }
 }
 
@@ -457,7 +461,7 @@ async fn active_schedule_count(
         let page = store
             .list_recording_schedules(owner, ITEM_PAGE_MAX, cursor)
             .await
-            .map_err(gql)?;
+            .map_err(gql_err)?;
         count += page
             .items
             .iter()
@@ -470,13 +474,11 @@ async fn active_schedule_count(
     }
 }
 
-fn service_error(error: LiveTvServiceError) -> async_graphql::Error {
-    if let LiveTvServiceError::Internal(source) = &error {
-        tracing::error!(error = %source, "live TV service failure");
+impl ClientError for LiveTvServiceError {
+    fn into_client_error(self) -> async_graphql::Error {
+        match self {
+            Self::Internal(source) => internal(format_args!("live TV: {source}")),
+            other => async_graphql::Error::new(other.to_string()),
+        }
     }
-    async_graphql::Error::new(error.to_string())
-}
-
-fn gql(error: impl std::fmt::Display) -> async_graphql::Error {
-    async_graphql::Error::new(error.to_string())
 }

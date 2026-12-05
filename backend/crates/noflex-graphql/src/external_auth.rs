@@ -8,7 +8,10 @@ use noflex_core::UserId;
 use noflex_plugin_host::{HookKind, PluginRegistry};
 use noflex_storage::{Storage, StorageError, domain::ExternalIdentity};
 
-use crate::auth::{LoginResult, mint_session};
+use crate::{
+    auth::{LoginResult, mint_session},
+    error::{ClientError, gql_err, internal},
+};
 
 /// `extensions.code` of an unlink that would leave an account with no way to
 /// sign in.
@@ -112,13 +115,14 @@ pub trait ExternalAuthService: Send + Sync {
     ) -> Result<ExternalIdentity, ExternalAuthError>;
 }
 
-fn gql_error(error: ExternalAuthError) -> async_graphql::Error {
-    if let ExternalAuthError::Storage(source) = &error {
-        tracing::error!(error = %source, "external auth storage failure");
-    } else if let ExternalAuthError::Internal(detail) = &error {
-        tracing::error!(%detail, "external auth internal failure");
+impl ClientError for ExternalAuthError {
+    fn into_client_error(self) -> async_graphql::Error {
+        match self {
+            Self::Storage(source) => internal(format_args!("external auth: {source}")),
+            Self::Internal(detail) => internal(format_args!("external auth: {detail}")),
+            other => async_graphql::Error::new(other.to_string()),
+        }
     }
-    async_graphql::Error::new(error.to_string())
 }
 
 #[derive(Default)]
@@ -155,7 +159,7 @@ impl ExternalAuthQuery {
         storage
             .list_external_identities(user_id)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))
+            .map_err(gql_err)
     }
 }
 
@@ -178,7 +182,7 @@ impl ExternalAuthMutation {
         service
             .start_login(&provider, &client_nonce)
             .await
-            .map_err(gql_error)
+            .map_err(gql_err)
     }
 
     async fn complete_external_login(
@@ -193,13 +197,13 @@ impl ExternalAuthMutation {
         let user_id = service
             .complete_login(&code, &client_nonce)
             .await
-            .map_err(gql_error)?;
+            .map_err(gql_err)?;
         let storage = ctx.data::<Arc<dyn Storage>>()?;
         let user = storage
             .get_user(user_id)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?
-            .ok_or_else(|| gql_error(ExternalAuthError::InvalidCode))?;
+            .map_err(gql_err)?
+            .ok_or_else(|| gql_err(ExternalAuthError::InvalidCode))?;
         let (token, refresh_token) = mint_session(ctx, &user, client, device).await?;
         Ok(LoginResult {
             token,
@@ -222,7 +226,7 @@ impl ExternalAuthMutation {
         service
             .start_link(&provider, user_id, &client_nonce)
             .await
-            .map_err(gql_error)
+            .map_err(gql_err)
     }
 
     async fn complete_external_identity_link(
@@ -236,7 +240,7 @@ impl ExternalAuthMutation {
         service
             .complete_link(&code, &client_nonce, user_id)
             .await
-            .map_err(gql_error)
+            .map_err(gql_err)
     }
 
     /// Unlink the caller's identity with a provider. Returns it, or null when
@@ -256,7 +260,7 @@ impl ExternalAuthMutation {
         let mut identities = storage
             .list_external_identities(user_id)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+            .map_err(gql_err)?;
         let Some(index) = identities
             .iter()
             .position(|identity| identity.plugin_id == provider)
@@ -268,7 +272,7 @@ impl ExternalAuthMutation {
             let user = storage
                 .get_user(user_id)
                 .await
-                .map_err(|e| async_graphql::Error::new(e.to_string()))?
+                .map_err(gql_err)?
                 .ok_or_else(|| async_graphql::Error::new("user not found"))?;
             if user.password_hash.is_empty() {
                 return Err(last_sign_in_method());
@@ -277,7 +281,7 @@ impl ExternalAuthMutation {
         let removed = storage
             .unlink_external_identity(user_id, &provider)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+            .map_err(gql_err)?;
         Ok(removed.then_some(identity))
     }
 }

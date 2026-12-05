@@ -14,6 +14,8 @@ use noflex_core::WorkKind;
 use noflex_plugin_host::{EmbedInput, PluginRegistry, embed_inputs};
 use noflex_storage::{HybridQuery, SearchHit, SearchMode, Storage, search::MATCHED_MEANING};
 
+use crate::error::gql_err;
+
 #[derive(Default)]
 pub struct SearchQuery;
 
@@ -50,7 +52,7 @@ impl SearchQuery {
             SearchMode::Lexical => storage
                 .search_lexical(&text, &kinds, access_user_id, limit)
                 .await
-                .map_err(|e| async_graphql::Error::new(e.to_string())),
+                .map_err(gql_err),
             SearchMode::Vector => {
                 let embedded = embed_query(ctx, &text)
                     .await?
@@ -64,7 +66,7 @@ impl SearchQuery {
                         limit,
                     )
                     .await
-                    .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+                    .map_err(gql_err)?;
                 Ok(hits
                     .into_iter()
                     .map(|hit| SearchHit {
@@ -103,7 +105,7 @@ impl SearchQuery {
                         mode: SearchMode::Hybrid,
                     })
                     .await
-                    .map_err(|e| async_graphql::Error::new(e.to_string()))
+                    .map_err(gql_err)
             }
         }?;
         Ok(window.connection(
@@ -137,7 +139,7 @@ async fn embed_query(
     };
     let outcome = embed_inputs(registry, vec![EmbedInput::Query(text.to_string())])
         .await
-        .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        .map_err(gql_err)?;
     Ok(outcome.and_then(|o| {
         o.vectors.into_iter().next().map(|vector| EmbeddedQuery {
             namespace: o.namespace,

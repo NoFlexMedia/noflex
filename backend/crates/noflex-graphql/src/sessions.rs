@@ -12,15 +12,11 @@ use async_graphql::{Context, Object};
 use noflex_core::{SessionId, UserId};
 use noflex_storage::{Storage, domain::Session};
 
-use crate::users::authed_principal;
+use crate::{error::gql_err, users::authed_principal};
 
 fn storage<'a>(ctx: &'a Context<'a>) -> async_graphql::Result<&'a Arc<dyn Storage>> {
     ctx.data::<Arc<dyn Storage>>()
         .map_err(|_| async_graphql::Error::new("storage not configured"))
-}
-
-fn gql_err(e: impl std::fmt::Display) -> async_graphql::Error {
-    async_graphql::Error::new(e.to_string())
 }
 
 #[derive(Default)]

@@ -38,13 +38,21 @@ impl PlaybackSessionService for Idle {
         _user: UserId,
         _login: Option<SessionId>,
         _request: PlaybackStart,
-    ) -> anyhow::Result<PlaybackSession> {
-        anyhow::bail!("not used")
+    ) -> Result<PlaybackSession, noflex_graphql::PlaybackError> {
+        Err(noflex_graphql::PlaybackError::Internal(anyhow::anyhow!(
+            "not used"
+        )))
     }
-    async fn stop(&self, _user: UserId, _session_id: &str) -> anyhow::Result<()> {
+    async fn stop(
+        &self,
+        _user: UserId,
+        _session_id: &str,
+    ) -> Result<(), noflex_graphql::PlaybackError> {
         Ok(())
     }
-    async fn active_streams(&self) -> anyhow::Result<Vec<ActiveStreamRecord>> {
+    async fn active_streams(
+        &self,
+    ) -> Result<Vec<ActiveStreamRecord>, noflex_graphql::PlaybackError> {
         Ok(Vec::new())
     }
 }

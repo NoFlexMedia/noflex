@@ -19,16 +19,13 @@ use time::OffsetDateTime;
 
 use crate::{
     auth::{LoginResult, mint_session},
+    error::gql_err,
     users::authed_principal,
 };
 
 fn storage<'a>(ctx: &'a Context<'a>) -> async_graphql::Result<&'a Arc<dyn Storage>> {
     ctx.data::<Arc<dyn Storage>>()
         .map_err(|_| async_graphql::Error::new("storage not configured"))
-}
-
-fn gql_err(e: impl std::fmt::Display) -> async_graphql::Error {
-    async_graphql::Error::new(e.to_string())
 }
 
 /// An API key at the only moment its plaintext exists: the create

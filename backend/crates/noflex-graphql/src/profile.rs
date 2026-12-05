@@ -11,7 +11,7 @@ use image::{DynamicImage, ImageDecoder, ImageReader, Limits, Rgba, RgbaImage, im
 use noflex_storage::{Storage, StorageError, domain::User};
 use time::OffsetDateTime;
 
-use crate::users::authed_principal;
+use crate::{error::gql_err, users::authed_principal};
 
 const MAX_NAME_CHARS: usize = 100;
 /// Decoded. Clients scale a photo down first, so this only meets a caller who didn't.
@@ -33,10 +33,6 @@ const HEIF_BRANDS: [&[u8; 4]; 7] = [
 fn storage<'a>(ctx: &'a Context<'a>) -> async_graphql::Result<&'a Arc<dyn Storage>> {
     ctx.data::<Arc<dyn Storage>>()
         .map_err(|_| async_graphql::Error::new("storage not configured"))
-}
-
-fn gql_err(e: impl std::fmt::Display) -> async_graphql::Error {
-    async_graphql::Error::new(e.to_string())
 }
 
 async fn viewer(ctx: &Context<'_>) -> async_graphql::Result<User> {

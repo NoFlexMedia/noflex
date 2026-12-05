@@ -23,8 +23,11 @@ use noflex_storage::{
 use noflex_transcoder::ClientCapabilities;
 use time::OffsetDateTime;
 
-use crate::playback_session::{
-    ActiveStream, PlaybackProgress, PlaybackSession, PlaybackSessionService, PlaybackStart,
+use crate::{
+    error::gql_err,
+    playback_session::{
+        ActiveStream, PlaybackProgress, PlaybackSession, PlaybackSessionService, PlaybackStart,
+    },
 };
 
 /// Client-reported playback state. `Stopped` closes out the session in the
@@ -102,7 +105,7 @@ async fn log_play_activity(
         .await
     {
         Ok(_) => Ok(()),
-        Err(e) => Err(async_graphql::Error::new(e.to_string())),
+        Err(e) => Err(gql_err(e)),
     }
 }
 
@@ -158,7 +161,7 @@ async fn complete_play(
     storage
         .mark_played(user, target, true)
         .await
-        .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        .map_err(gql_err)?;
     log_play_activity(storage, ActivityKind::PlayCompleted, user, target).await?;
     if let Some(bus) = event_bus(ctx)
         && let Some((work, title)) = resolve_event_work(storage, target).await
@@ -190,7 +193,7 @@ async fn playable_descendants(
                     ..Default::default()
                 })
                 .await
-                .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+                .map_err(gql_err)?;
             for child in page.items {
                 match child.kind {
                     WorkKind::Series | WorkKind::Season | WorkKind::Artist | WorkKind::Album => {
@@ -217,7 +220,7 @@ async fn is_played(
         .user_data(user, target)
         .await
         .map(|data| data.played)
-        .map_err(|e| async_graphql::Error::new(e.to_string()))
+        .map_err(gql_err)
 }
 
 /// Whether `position_ms` counts as having finished `target`. A work with
@@ -294,7 +297,7 @@ async fn record_progress(
     storage
         .record_playback_progress(user, target, position_ms)
         .await
-        .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        .map_err(gql_err)?;
     // Done here rather than in clients so every client agrees on what
     // "finished" means. Viewers rarely sit through the credits, so
     // waiting for an explicit markPlayed would strand the next episode.
@@ -302,7 +305,7 @@ async fn record_progress(
         && !storage
             .user_data(user, target)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+            .map_err(gql_err)?
             .played
     {
         complete_play(ctx, storage, user, target).await?;
@@ -337,10 +340,7 @@ async fn record_progress(
             });
         }
     }
-    storage
-        .user_data(user, target)
-        .await
-        .map_err(|e| async_graphql::Error::new(e.to_string()))
+    storage.user_data(user, target).await.map_err(gql_err)
 }
 
 /// Playback half of the mutation root; merged into `Mutation` in
@@ -445,12 +445,9 @@ impl PlaybackMutation {
             storage
                 .mark_played(user, target, true)
                 .await
-                .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+                .map_err(gql_err)?;
         }
-        storage
-            .user_data(user, target)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))
+        storage.user_data(user, target).await.map_err(gql_err)
     }
 
     /// Clear the played flag on a work or edition, and on every episode of
@@ -476,18 +473,15 @@ impl PlaybackMutation {
                     storage
                         .mark_played(user, episode, false)
                         .await
-                        .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+                        .map_err(gql_err)?;
                 }
             }
         }
         storage
             .mark_played(user, target, false)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
-        storage
-            .user_data(user, target)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))
+            .map_err(gql_err)?;
+        storage.user_data(user, target).await.map_err(gql_err)
     }
 
     /// Start a playback session for a media file. The server decides
@@ -546,7 +540,7 @@ impl PlaybackMutation {
                 },
             )
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))
+            .map_err(gql_err)
     }
 
     /// End a session started by `startPlaybackSession`, stopping its
@@ -560,10 +554,7 @@ impl PlaybackMutation {
         let service = ctx
             .data::<Arc<dyn PlaybackSessionService>>()
             .map_err(|_| async_graphql::Error::new("playback sessions unavailable"))?;
-        service
-            .stop(user, &session_id.0)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        service.stop(user, &session_id.0).await.map_err(gql_err)?;
         Ok(true)
     }
 
@@ -583,7 +574,7 @@ impl PlaybackMutation {
         storage
             .set_favorite(user, target, favorite)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+            .map_err(gql_err)?;
         if let Some(bus) = event_bus(ctx)
             && let Some((work, title)) = resolve_event_work(storage, target).await
         {
@@ -594,10 +585,7 @@ impl PlaybackMutation {
                 favorite,
             });
         }
-        storage
-            .user_data(user, target)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))
+        storage.user_data(user, target).await.map_err(gql_err)
     }
 }
 
@@ -631,10 +619,7 @@ impl PlaybackQuery {
             .map_err(|_| async_graphql::Error::new("storage not configured"))?;
         let target = target.to_play_target()?;
         authorize_target(ctx, storage, target).await?;
-        storage
-            .user_data(user, target)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))
+        storage.user_data(user, target).await.map_err(gql_err)
     }
 
     /// Every playback in progress, direct and transcoded, for the admin
@@ -650,7 +635,7 @@ impl PlaybackQuery {
             .map_err(|_| async_graphql::Error::new("playback sessions unavailable"))?;
         read_active_streams(storage.as_ref(), service.as_ref())
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))
+            .map_err(gql_err)
     }
 }
 

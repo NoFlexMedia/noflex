@@ -17,15 +17,11 @@ use noflex_storage::{
 };
 use time::OffsetDateTime;
 
-use crate::{access, paging, playback::PlayTargetInput, users::authed_principal};
+use crate::{access, error::gql_err, paging, playback::PlayTargetInput, users::authed_principal};
 
 fn storage<'a>(ctx: &'a Context<'a>) -> async_graphql::Result<&'a Arc<dyn Storage>> {
     ctx.data::<Arc<dyn Storage>>()
         .map_err(|_| async_graphql::Error::new("storage not configured"))
-}
-
-fn gql_err(e: impl std::fmt::Display) -> async_graphql::Error {
-    async_graphql::Error::new(e.to_string())
 }
 
 /// An edit to a collection a plugin syncs, which would be overwritten at its

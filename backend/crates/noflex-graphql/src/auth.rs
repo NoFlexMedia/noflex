@@ -28,6 +28,8 @@ use noflex_storage::{
 };
 use time::OffsetDateTime;
 
+use crate::error::{gql_err, internal};
+
 /// The token-pair-plus-user payload `login`, `refreshSession`, and
 /// `pollDeviceCode` all return — one shape regardless of which flow
 /// minted the session.
@@ -89,10 +91,7 @@ async fn revoke_reused_session(
     now: OffsetDateTime,
 ) -> async_graphql::Result<()> {
     let session = &retired.session;
-    storage
-        .revoke_session(session.id)
-        .await
-        .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+    storage.revoke_session(session.id).await.map_err(gql_err)?;
     let presented_from = ctx
         .data_opt::<noflex_auth::ClientAddr>()
         .map(|addr| addr.0.to_string());
@@ -185,12 +184,9 @@ pub(crate) async fn mint_session(
         refresh_token_hash: Some(noflex_auth::hash_refresh_token(&refresh_token)),
         locked_at: None,
     };
-    storage
-        .create_session(&session)
-        .await
-        .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+    storage.create_session(&session).await.map_err(gql_err)?;
     let access_token = noflex_auth::issue_jwt(jwt, user.id, user.is_admin, session.id)
-        .map_err(|e| async_graphql::Error::new(format!("jwt: {e}")))?;
+        .map_err(|e| internal(format_args!("issuing a JWT: {e}")))?;
     Ok((access_token, refresh_token))
 }
 
@@ -225,7 +221,7 @@ impl PresentedRefreshToken {
         let session = match storage
             .session_by_refresh_token(&hash)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+            .map_err(gql_err)?
         {
             RefreshTokenLookup::Current(session) => session,
             RefreshTokenLookup::Unknown => return Err(refresh_rejected(REFRESH_INVALID)),
@@ -241,25 +237,15 @@ impl PresentedRefreshToken {
         let lifetime_over =
             session.created_at + time::Duration::seconds(jwt.max_session_lifetime_secs) <= now;
         if session.expires_at <= now || lifetime_over {
-            storage
-                .revoke_session(session.id)
-                .await
-                .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+            storage.revoke_session(session.id).await.map_err(gql_err)?;
             return Err(refresh_rejected(REFRESH_INVALID));
         }
-        let user = match storage
-            .get_user(session.user_id)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?
-        {
+        let user = match storage.get_user(session.user_id).await.map_err(gql_err)? {
             Some(user) => user,
             // The FK cascade should make this unreachable; if a backend
             // ever lets it through, the orphaned session dies here.
             None => {
-                storage
-                    .revoke_session(session.id)
-                    .await
-                    .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+                storage.revoke_session(session.id).await.map_err(gql_err)?;
                 return Err(refresh_rejected(REFRESH_INVALID));
             }
         };
@@ -293,7 +279,7 @@ impl PresentedRefreshToken {
                 now,
             )
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+            .map_err(gql_err)?;
         if !rotated {
             // The token was current a moment ago, so this is a lost race
             // (or a concurrent revocation), never evidence of theft.
@@ -301,7 +287,7 @@ impl PresentedRefreshToken {
         }
 
         let token = noflex_auth::issue_jwt(jwt, user.id, user.is_admin, session.id)
-            .map_err(|e| async_graphql::Error::new(format!("jwt: {e}")))?;
+            .map_err(|e| internal(format_args!("issuing a JWT: {e}")))?;
         Ok(LoginResult {
             token,
             refresh_token: new_refresh,
@@ -320,7 +306,7 @@ async fn wrong_pin(
     let failures = storage
         .record_pin_failure(session.id)
         .await
-        .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        .map_err(gql_err)?;
     if failures < PIN_ATTEMPTS {
         let left = PIN_ATTEMPTS - failures;
         return Ok(
@@ -330,10 +316,7 @@ async fn wrong_pin(
             }),
         );
     }
-    storage
-        .revoke_session(session.id)
-        .await
-        .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+    storage.revoke_session(session.id).await.map_err(gql_err)?;
     tracing::warn!(
         target: SECURITY_TARGET,
         user = %session.user_id,
@@ -394,15 +377,12 @@ impl AuthQuery {
             let lookup = storage
                 .session_by_refresh_token(&noflex_auth::hash_refresh_token(token))
                 .await
-                .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+                .map_err(gql_err)?;
             let RefreshTokenLookup::Current(session) = lookup else {
                 profiles.push(None);
                 continue;
             };
-            let user = storage
-                .get_user(session.user_id)
-                .await
-                .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+            let user = storage.get_user(session.user_id).await.map_err(gql_err)?;
             let Some(user) = user.filter(|_| session.expires_at > now) else {
                 profiles.push(None);
                 continue;
@@ -531,7 +511,7 @@ impl AuthMutation {
         let RefreshTokenLookup::Current(session) = storage
             .session_by_refresh_token(&hash)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+            .map_err(gql_err)?
         else {
             return Ok(false);
         };
@@ -545,7 +525,7 @@ impl AuthMutation {
         let has_pin = storage
             .get_user(session.user_id)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+            .map_err(gql_err)?
             .is_some_and(|user| user.has_pin);
         if !has_pin {
             return Ok(false);
@@ -553,7 +533,7 @@ impl AuthMutation {
         storage
             .lock_session(session.id, now)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+            .map_err(gql_err)?;
         Ok(true)
     }
 
@@ -581,7 +561,7 @@ impl AuthMutation {
         let pin_hash = storage
             .user_pin_hash(session.user_id)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+            .map_err(gql_err)?;
         if let Some(pin_hash) = pin_hash {
             let correct = crate::profile::valid_pin(&pin)
                 && noflex_auth::verify_password(&pin, &pin_hash).await.is_ok();
@@ -589,10 +569,7 @@ impl AuthMutation {
                 return Err(wrong_pin(ctx, storage, session).await?);
             }
         }
-        storage
-            .unlock_session(session.id)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        storage.unlock_session(session.id).await.map_err(gql_err)?;
         presented.rotate(ctx).await
     }
 
@@ -613,10 +590,7 @@ impl AuthMutation {
         let storage = ctx
             .data::<Arc<dyn Storage>>()
             .map_err(|_| async_graphql::Error::new("storage not configured"))?;
-        storage
-            .revoke_session(session_id)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        storage.revoke_session(session_id).await.map_err(gql_err)?;
         Ok(true)
     }
 }

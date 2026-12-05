@@ -1053,7 +1053,7 @@ impl PlaybackSessionService for StubPlaybackSessions {
         _user: noflex_core::UserId,
         _login: Option<noflex_core::SessionId>,
         _request: noflex_graphql::PlaybackStart,
-    ) -> anyhow::Result<PlaybackSession> {
+    ) -> Result<PlaybackSession, noflex_graphql::PlaybackError> {
         Ok(PlaybackSession {
             session_id: async_graphql::ID("job-1".to_string()),
             progress_token: None,
@@ -1073,15 +1073,21 @@ impl PlaybackSessionService for StubPlaybackSessions {
         })
     }
 
-    async fn stop(&self, _user: noflex_core::UserId, session_id: &str) -> anyhow::Result<()> {
+    async fn stop(
+        &self,
+        _user: noflex_core::UserId,
+        session_id: &str,
+    ) -> Result<(), noflex_graphql::PlaybackError> {
         if session_id == "job-1" {
             Ok(())
         } else {
-            Err(anyhow::anyhow!("unknown job"))
+            Err(noflex_graphql::PlaybackError::SessionNotFound)
         }
     }
 
-    async fn active_streams(&self) -> anyhow::Result<Vec<noflex_graphql::ActiveStreamRecord>> {
+    async fn active_streams(
+        &self,
+    ) -> Result<Vec<noflex_graphql::ActiveStreamRecord>, noflex_graphql::PlaybackError> {
         Ok(Vec::new())
     }
 }

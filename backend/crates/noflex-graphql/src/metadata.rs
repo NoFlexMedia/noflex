@@ -14,13 +14,13 @@ use std::sync::Arc;
 use async_graphql::{Context, InputObject, Object};
 use noflex_core::{ExternalId, MetadataStatus, WorkField, WorkId};
 pub use noflex_core::{model::WorkKind, providers::MetadataMatch};
-use noflex_plugin_host::{
-    ArtworkCandidate, MetadataError, MetadataService, PluginRegistry, PriorityTable,
-};
+use noflex_plugin_host::{ArtworkCandidate, MetadataService, PluginRegistry, PriorityTable};
 pub use noflex_plugin_host::{HookKind, WorkKindFilter};
 pub use noflex_storage::domain::ActivityKind;
 use noflex_storage::{Storage, domain::Work};
 use time::OffsetDateTime;
+
+use crate::error::gql_err;
 
 fn storage<'a>(ctx: &'a Context<'a>) -> async_graphql::Result<&'a Arc<dyn Storage>> {
     ctx.data::<Arc<dyn Storage>>()
@@ -30,10 +30,6 @@ fn storage<'a>(ctx: &'a Context<'a>) -> async_graphql::Result<&'a Arc<dyn Storag
 fn registry<'a>(ctx: &'a Context<'a>) -> async_graphql::Result<&'a Arc<PluginRegistry>> {
     ctx.data::<Arc<PluginRegistry>>()
         .map_err(|_| async_graphql::Error::new("metadata providers unavailable"))
-}
-
-fn gql_err(e: impl std::fmt::Display) -> async_graphql::Error {
-    async_graphql::Error::new(e.to_string())
 }
 
 async fn load_work(storage: &Arc<dyn Storage>, id: WorkId) -> async_graphql::Result<Work> {
@@ -56,10 +52,6 @@ fn service(ctx: &Context<'_>) -> async_graphql::Result<Arc<MetadataService>> {
         service = service.with_priority_table(table.clone());
     }
     Ok(Arc::new(service))
-}
-
-fn metadata_err(e: MetadataError) -> async_graphql::Error {
-    async_graphql::Error::new(e.to_string())
 }
 
 pub struct MetadataSearch {
@@ -130,7 +122,7 @@ impl MetadataQuery {
         service(ctx)?
             .artwork_candidates(work_id, kind)
             .await
-            .map_err(metadata_err)
+            .map_err(gql_err)
     }
 }
 
@@ -153,7 +145,7 @@ impl MetadataMutation {
         service(ctx)?
             .pick_artwork(work_id, &candidate_id)
             .await
-            .map_err(metadata_err)
+            .map_err(gql_err)
     }
 
     /// Re-fetch metadata from the first candidate provider that can serve
@@ -169,10 +161,7 @@ impl MetadataMutation {
     ) -> async_graphql::Result<Work> {
         crate::access::require_admin(ctx)?;
         load_work(storage(ctx)?, work_id).await?;
-        service(ctx)?
-            .refresh(work_id, force)
-            .await
-            .map_err(metadata_err)
+        service(ctx)?.refresh(work_id, force).await.map_err(gql_err)
     }
 
     /// Re-match a work against one provider's id explicitly — the fix
@@ -190,7 +179,7 @@ impl MetadataMutation {
         service(ctx)?
             .identify(work_id, &provider, external_id)
             .await
-            .map_err(metadata_err)
+            .map_err(gql_err)
     }
 
     /// Manually edit a work's fields. Each provided field is written

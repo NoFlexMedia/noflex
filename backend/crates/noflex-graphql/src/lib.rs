@@ -30,6 +30,8 @@ use noflex_storage::{
 };
 use time::OffsetDateTime;
 
+use crate::error::gql_err;
+
 mod metadata;
 mod multi_server;
 pub use metadata::MetadataSearch;
@@ -44,6 +46,7 @@ mod deletion;
 mod devices;
 mod embedding;
 mod erasure;
+mod error;
 mod external_auth;
 mod filesystem;
 mod live;
@@ -77,9 +80,9 @@ pub use external_auth::{ExternalAuthChallenge, ExternalAuthError, ExternalAuthSe
 pub use live_tv::{LiveTvService, LiveTvServiceError};
 pub use local_urls::{LocalUrlSettings, local_url_error};
 pub use playback_session::{
-    ActiveStream, ActiveStreamRecord, PlaybackProgress, PlaybackRouteKind, PlaybackSession,
-    PlaybackSessionService, PlaybackStart, PlaybackState, SmartDownloadFile, StreamQuality,
-    SubtitleDelivery, TranscodeProgress,
+    ActiveStream, ActiveStreamRecord, PlaybackError, PlaybackProgress, PlaybackRouteKind,
+    PlaybackSession, PlaybackSessionService, PlaybackStart, PlaybackState, SmartDownloadFile,
+    StreamQuality, SubtitleDelivery, TranscodeProgress,
 };
 pub use plugin_links::{LinkablePlugin, PluginLink, PluginLinkChallenge, PluginLinkService};
 pub use segments::SegmentDetection;
@@ -242,14 +245,8 @@ impl CoreQuery {
         let storage = ctx
             .data::<Arc<dyn Storage>>()
             .map_err(|_| async_graphql::Error::new("storage not configured"))?;
-        let health = storage
-            .health()
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
-        let users = storage
-            .list_users()
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        let health = storage.health().await.map_err(gql_err)?;
+        let users = storage.list_users().await.map_err(gql_err)?;
         let local_urls = if access::request_user(ctx).is_ok() {
             local_urls::effective(storage.as_ref(), ctx).await?
         } else {
@@ -263,10 +260,7 @@ impl CoreQuery {
             backend: health.backend,
             is_configured: !users.is_empty(),
             resetting: false,
-            downloads_allowed: storage
-                .downloads_allowed()
-                .await
-                .map_err(|e| async_graphql::Error::new(e.to_string()))?,
+            downloads_allowed: storage.downloads_allowed().await.map_err(gql_err)?,
             cast_sdk: ctx.data_opt::<CastSdk>().is_some_and(|sdk| sdk.0),
         })
     }
@@ -290,15 +284,12 @@ impl CoreQuery {
             .data::<Arc<dyn Storage>>()
             .map_err(|_| async_graphql::Error::new("storage not configured"))?;
         let user = access::request_user(ctx)?;
-        let mut libs = storage
-            .list_libraries()
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        let mut libs = storage.list_libraries().await.map_err(gql_err)?;
         if !user.is_admin {
             let grants = storage
                 .list_user_libraries(user.user_id)
                 .await
-                .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+                .map_err(gql_err)?;
             libs.retain(|library| grants.contains(&library.id));
         }
         Ok(libs)
@@ -318,15 +309,12 @@ impl CoreQuery {
             && !storage
                 .list_user_libraries(user.user_id)
                 .await
-                .map_err(|e| async_graphql::Error::new(e.to_string()))?
+                .map_err(gql_err)?
                 .contains(&lib_id)
         {
             return Ok(None);
         }
-        storage
-            .get_library(lib_id)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))
+        storage.get_library(lib_id).await.map_err(gql_err)
     }
 
     async fn library_scan_status(
@@ -369,7 +357,7 @@ impl CoreQuery {
         storage(ctx)?
             .list_provider_attributions()
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))
+            .map_err(gql_err)
     }
 
     /// Snapshot the active priority table for the admin UI. Returns
@@ -630,10 +618,6 @@ fn storage<'a>(ctx: &'a Context<'a>) -> async_graphql::Result<&'a Arc<dyn Storag
         .map_err(|_| async_graphql::Error::new("storage not configured"))
 }
 
-fn gql_err(e: impl std::fmt::Display) -> async_graphql::Error {
-    async_graphql::Error::new(e.to_string())
-}
-
 /// Parse a bare `ID` into a typed id, for arguments whose kind travels
 /// separately (`images(targetKind:, targetId:)`). Typed-id arguments
 /// coerce themselves and never need this.
@@ -656,7 +640,7 @@ async fn visible_works(
     let accessible = storage
         .accessible_work_ids(user.user_id, &ids)
         .await
-        .map_err(|e| async_graphql::Error::new(e.to_string()))?
+        .map_err(gql_err)?
         .into_iter()
         .collect::<std::collections::HashSet<_>>();
     Ok(works
@@ -880,7 +864,8 @@ pub fn build_schema(ctx: SchemaContext) -> NoflexSchema {
     let erasure = ctx.erasure.unwrap_or_default();
     builder = builder
         .data(erasure.clone())
-        .extension(erasure::ResetGuard(erasure));
+        .extension(erasure::ResetGuard(erasure))
+        .extension(error::RedactInternalErrors);
     if let Some(storage) = ctx.storage {
         builder = builder
             .data(DataLoader::new(
@@ -997,11 +982,7 @@ impl CoreMutation {
         // Cheap early refusal so a configured server doesn't burn an
         // Argon2id run per anonymous call; the atomic insert below is
         // what actually decides the race.
-        let configured = !storage
-            .list_users()
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?
-            .is_empty();
+        let configured = !storage.list_users().await.map_err(gql_err)?.is_empty();
         if configured {
             return Err(async_graphql::Error::new(ALREADY_CONFIGURED));
         }
@@ -1029,10 +1010,7 @@ impl CoreMutation {
             avatar_updated_at: None,
             has_pin: false,
         };
-        let created = storage
-            .create_initial_admin(&user)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        let created = storage.create_initial_admin(&user).await.map_err(gql_err)?;
         if !created {
             return Err(async_graphql::Error::new(ALREADY_CONFIGURED));
         }
@@ -1070,10 +1048,7 @@ impl CoreMutation {
             paths,
             config: LibraryConfig::default(),
         };
-        storage
-            .upsert_library(&lib)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        storage.upsert_library(&lib).await.map_err(gql_err)?;
         notify_library_changed(ctx, lib.id).await;
         Ok(lib)
     }
@@ -1094,7 +1069,7 @@ impl CoreMutation {
         let mut current = storage
             .get_library(lib_id)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+            .map_err(gql_err)?
             .ok_or_else(|| async_graphql::Error::new("library not found"))?;
         if let Some(n) = name {
             if n.trim().is_empty() {
@@ -1111,10 +1086,7 @@ impl CoreMutation {
             }
             current.paths = p;
         }
-        storage
-            .upsert_library(&current)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        storage.upsert_library(&current).await.map_err(gql_err)?;
         notify_library_changed(ctx, current.id).await;
         Ok(current)
     }
@@ -1134,17 +1106,14 @@ impl CoreMutation {
         let library = storage
             .get_library(lib_id)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+            .map_err(gql_err)?
             .ok_or_else(|| async_graphql::Error::new("library not found"))?;
         // A scan left running would carry on through every remaining file,
         // each failing to reference the deleted row.
         if let Ok(scans) = ctx.data::<Arc<ScanRegistry>>() {
             scans.forget(lib_id).await;
         }
-        storage
-            .delete_library(lib_id)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        storage.delete_library(lib_id).await.map_err(gql_err)?;
         notify_library_changed(ctx, lib_id).await;
         Ok(library)
     }
@@ -1170,7 +1139,7 @@ impl CoreMutation {
         let mut current = storage
             .get_library(lib_id)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+            .map_err(gql_err)?
             .ok_or_else(|| async_graphql::Error::new("library not found"))?;
         if let Some(v) = preferred_languages {
             current.config.preferred_languages = v;
@@ -1193,10 +1162,7 @@ impl CoreMutation {
         if let Some(v) = content_category {
             current.config.content_category = v;
         }
-        storage
-            .upsert_library(&current)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        storage.upsert_library(&current).await.map_err(gql_err)?;
         notify_library_changed(ctx, current.id).await;
         Ok(current)
     }
@@ -1235,14 +1201,14 @@ impl CoreMutation {
         storage
             .upsert_plugin_override(&plugin_id, hook_str, work_kind_str, priority)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+            .map_err(gql_err)?;
         let table = ctx
             .data::<Arc<tokio::sync::RwLock<noflex_plugin_host::PriorityTable>>>()
             .map_err(|_| async_graphql::Error::new("priority table not configured"))?;
         let mut guard = table.write().await;
         guard
             .set(&plugin_id, hook_str, work_kind_str, priority)
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+            .map_err(async_graphql::Error::new)?;
         Ok(guard.snapshot_gql())
     }
 
@@ -1267,7 +1233,7 @@ impl CoreMutation {
         storage
             .delete_plugin_override(&plugin_id, hook_str, work_kind_str)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+            .map_err(gql_err)?;
         let mut guard = table.write().await;
         guard
             .clear(&plugin_id, hook_str, work_kind_str)
@@ -1291,7 +1257,7 @@ impl CoreMutation {
         let lib = storage
             .get_library(lib_id)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+            .map_err(gql_err)?
             .ok_or_else(|| async_graphql::Error::new("library not found"))?;
         let status = registry.trigger(lib.id).await;
         Ok(scan_status_to_wire(status))
@@ -1338,7 +1304,7 @@ impl CoreMutation {
         if let Some(existing) = storage
             .user_export_job(user.user_id, ed_id, format)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+            .map_err(gql_err)?
         {
             return Ok(existing);
         }
@@ -1355,10 +1321,7 @@ impl CoreMutation {
             started_at: None,
             finished_at: None,
         };
-        storage
-            .create_export_job(&job)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        storage.create_export_job(&job).await.map_err(gql_err)?;
         Ok(job)
     }
 
@@ -1375,7 +1338,7 @@ impl CoreMutation {
         let cancellation = storage
             .request_export_job_cancellation(job_id, user.user_id)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+            .map_err(gql_err)?
             .ok_or_else(|| async_graphql::Error::new("export job not found"))?;
         if !cancellation.changed {
             return Err(async_graphql::Error::new("export job cannot be cancelled"));
@@ -1398,7 +1361,7 @@ impl CoreMutation {
         let job = storage
             .get_export_job(id)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+            .map_err(gql_err)?
             .filter(|job| job.user_id == user.user_id)
             .ok_or_else(|| async_graphql::Error::new("export job not found"))?;
         if matches!(
@@ -1409,15 +1372,12 @@ impl CoreMutation {
                 "cancel this export before removing it",
             ));
         }
-        storage
-            .delete_export_job(id)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        storage.delete_export_job(id).await.map_err(gql_err)?;
         if let Some(output) = job.output_path.as_deref()
             && !storage
                 .export_output_in_use(output)
                 .await
-                .map_err(|e| async_graphql::Error::new(e.to_string()))?
+                .map_err(gql_err)?
             && let Err(error) = tokio::fs::remove_file(output).await
         {
             tracing::warn!(%error, output, "unused export not removed");
@@ -1565,7 +1525,7 @@ impl Subscription {
         let owned = storage
             .get_export_job(target)
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+            .map_err(gql_err)?
             .is_some_and(|job| job.user_id == user.user_id);
         if !owned {
             return Err(async_graphql::Error::new("export job not found"));

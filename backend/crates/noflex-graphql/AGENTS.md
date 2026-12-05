@@ -7,6 +7,13 @@ The canonical GraphQL schema and its resolvers, the only API clients use.
 - Schema changes regenerate `tests/snapshots/schema.graphql` (`NOFLEX_UPDATE_SNAPSHOTS=1 cargo test -p noflex-graphql --test it schema_snapshot`); the drift test fails otherwise, and the web and Flutter clients validate against it.
 - **A mutation that removes something returns what it removed**, never a `Boolean`, so clients can drop it from their caches by id. Make it nullable where removing nothing isn't an error.
 
+## Errors
+
+- **A client sees only messages written for it.** Engine, subprocess and filesystem text (SQL, constraint names, paths, ffprobe and ffmpeg output) is logged and answered with `internal server error`, code `INTERNAL` (`src/error.rs`).
+- Convert with `.map_err(gql_err)`, never `Error::new(e.to_string())` or `format!("…{e}")`. `gql_err` takes a `ClientError`, which decides by type: `StorageError::{NotFound, Conflict, InvalidInput}` keep their message, the other variants, `anyhow`, `io` and `serde_json` errors become `internal`.
+- A new error type that reaches a resolver implements `ClientError`, mapping its internal variants to `internal(…)`. A service trait returns its own typed error, not `anyhow` (`PlaybackError`, `LiveTvServiceError`).
+- `RedactInternalErrors` is the backstop for `?`: async-graphql turns any `Display` error into its message and keeps the original as `source`, which the extension classifies the same way. Don't rely on it; it only knows the types `source_is_internal` names.
+
 ## Live feeds
 
 - **State that changes on its own is pushed, never polled.** `serverActivity`, `activeStreams`, `scannerStatus` and `searchIndexStatus` are subscriptions with their query's name and type, each a `Feed` (`src/live.rs`). One task reads while anyone subscribes, faster while work is under way and sooner after a `DomainEvent` that changes it, and pushes only a value that differs (`PartialEq`), so a subscriber costs a socket, not a read. New ones follow the pattern; their query stays as clients' fallback.

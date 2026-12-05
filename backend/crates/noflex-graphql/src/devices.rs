@@ -20,6 +20,7 @@ use time::OffsetDateTime;
 
 use crate::{
     access,
+    error::gql_err,
     playback_session::{PlaybackSessionService, SubtitleDelivery},
     smart::{LikelyOptions, likely_watched, playable_sources},
     users::authed_principal,
@@ -107,10 +108,6 @@ const SMART_DOWNLOAD_CANDIDATES: LikelyOptions = LikelyOptions {
 fn storage<'a>(ctx: &'a Context<'a>) -> async_graphql::Result<&'a Arc<dyn Storage>> {
     ctx.data::<Arc<dyn Storage>>()
         .map_err(|_| async_graphql::Error::new("storage not configured"))
-}
-
-pub(crate) fn gql_err(e: impl std::fmt::Display) -> async_graphql::Error {
-    async_graphql::Error::new(e.to_string())
 }
 
 /// One file a device should hold.

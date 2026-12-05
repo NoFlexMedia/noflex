@@ -65,7 +65,7 @@ A crate's `lib.rs` is the right starting point. Crates marked with an `AGENTS.md
 | GraphQL resolvers         | `async_graphql::Error`                            | Client-safe messages, `code` extensions    |
 | Binary edge (server main) | `anyhow::Result`                                  | Simple propagation with `.context()`       |
 
-Resolver errors must not leak internals (paths, SQL, stack traces). Log the detail before converting it.
+Resolver errors must not leak internals (paths, SQL, stack traces). Log the detail before converting it; [`noflex-graphql`](crates/noflex-graphql/AGENTS.md#errors) says how.
 
 ## Logging
 

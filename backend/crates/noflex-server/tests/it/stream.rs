@@ -1701,7 +1701,13 @@ async fn live_start_refuses_non_http_inputs() {
             .start_live(user, noflex_core::ChannelId::new(), bad)
             .await
             .expect_err(bad);
-        assert!(err.to_string().contains("http or https"), "{bad}: {err}");
+        let noflex_graphql::PlaybackError::Internal(cause) = err else {
+            panic!("{bad}: {err:?}");
+        };
+        assert!(
+            cause.to_string().contains("http or https"),
+            "{bad}: {cause}"
+        );
     }
     assert!(service.active_streams().await.expect("streams").is_empty());
 }

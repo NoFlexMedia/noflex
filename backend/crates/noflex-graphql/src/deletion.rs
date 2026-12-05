@@ -10,15 +10,14 @@ use noflex_storage::{
 };
 use time::OffsetDateTime;
 
-use crate::access;
+use crate::{
+    access,
+    error::{gql_err, internal},
+};
 
 fn storage<'a>(ctx: &'a Context<'a>) -> async_graphql::Result<&'a Arc<dyn Storage>> {
     ctx.data::<Arc<dyn Storage>>()
         .map_err(|_| async_graphql::Error::new("storage not configured"))
-}
-
-fn gql_err(e: impl std::fmt::Display) -> async_graphql::Error {
-    async_graphql::Error::new(e.to_string())
 }
 
 async fn media_files_for_work(
@@ -43,11 +42,7 @@ async fn remove_files(paths: &[String]) -> async_graphql::Result<()> {
         match tokio::fs::remove_file(path).await {
             Ok(()) => {}
             Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Err(e) => {
-                return Err(async_graphql::Error::new(format!(
-                    "failed to remove file {path}: {e}"
-                )));
-            }
+            Err(e) => return Err(internal(format_args!("removing {path}: {e}"))),
         }
     }
     Ok(())
@@ -77,7 +72,7 @@ async fn log_deletion(
         .await
     {
         Ok(_) => Ok(()),
-        Err(e) => Err(async_graphql::Error::new(e.to_string())),
+        Err(e) => Err(gql_err(e)),
     }
 }
 

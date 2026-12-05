@@ -11,7 +11,7 @@ use noflex_storage::{
 use time::OffsetDateTime;
 use tokio::sync::broadcast;
 
-use crate::access;
+use crate::{access, error::gql_err};
 
 #[derive(Clone)]
 pub struct WatchRoomBus {
@@ -56,7 +56,7 @@ pub(crate) async fn is_member(
     Ok(storage
         .list_watch_room_members(room)
         .await
-        .map_err(|e| async_graphql::Error::new(e.to_string()))?
+        .map_err(gql_err)?
         .iter()
         .any(|m| m.user_id == user))
 }
@@ -70,9 +70,7 @@ impl WatchQuery {
         let s = ctx
             .data::<Arc<dyn Storage>>()
             .map_err(|_| async_graphql::Error::new("storage not configured"))?;
-        s.list_watch_rooms(user)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))
+        s.list_watch_rooms(user).await.map_err(gql_err)
     }
     async fn watch_room(
         &self,
@@ -86,9 +84,7 @@ impl WatchQuery {
         if !is_member(s, id, user).await? {
             return Ok(None);
         }
-        s.get_watch_room(id)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))
+        s.get_watch_room(id).await.map_err(gql_err)
     }
 }
 
@@ -120,9 +116,7 @@ impl WatchMutation {
             created_at: now,
             updated_at: now,
         };
-        s.create_watch_room(&room)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        s.create_watch_room(&room).await.map_err(gql_err)?;
         Ok(room)
     }
     async fn join_watch_room(
@@ -141,7 +135,7 @@ impl WatchMutation {
             joined_at: OffsetDateTime::now_utc(),
         })
         .await
-        .map_err(|e| async_graphql::Error::new(e.to_string()))?
+        .map_err(gql_err)?
         .ok_or_else(|| async_graphql::Error::new("watch room not found"))
     }
     async fn leave_watch_room(
@@ -157,10 +151,7 @@ impl WatchMutation {
         if !is_member(s, id, user).await? {
             return Err(async_graphql::Error::new("watch room not found"));
         }
-        let ended = s
-            .leave_watch_room(id, user)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        let ended = s.leave_watch_room(id, user).await.map_err(gql_err)?;
         if let Some(room) = ended {
             emit(ctx, room, WatchRoomAction::Stop)?;
         }
@@ -187,7 +178,7 @@ impl WatchMutation {
         let room = s
             .control_watch_room(id, user, state, position_ms, OffsetDateTime::now_utc())
             .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+            .map_err(gql_err)?
             .ok_or_else(|| async_graphql::Error::new("watch room not found"))?;
         emit(ctx, room.clone(), action)?;
         Ok(room)

@@ -188,6 +188,56 @@ impl PlaybackStart {
     }
 }
 
+/// Why a [`PlaybackSessionService`] call failed. Each message is for the
+/// client, but [`Self::Internal`]'s cause is only logged.
+#[derive(Debug, thiserror::Error)]
+pub enum PlaybackError {
+    /// The media file doesn't exist, or the caller can't see its title.
+    #[error("media file not found")]
+    MediaNotFound,
+    /// `burnSubtitle` names no track the file has.
+    #[error("subtitle track not found")]
+    SubtitleNotFound,
+    /// `audioStream` names no audio stream the file has.
+    #[error("audio track not found")]
+    AudioNotFound,
+    /// The user's running and starting transcodes already fill their
+    /// `maxConcurrentTranscodes`.
+    #[error("concurrent transcode limit reached")]
+    TranscodeLimit,
+    /// The caller has no session with that id.
+    #[error("session not found")]
+    SessionNotFound,
+    /// A progress grant that doesn't verify or no longer matches a live
+    /// playback, and why.
+    #[error("invalid playback progress grant: {0}")]
+    GrantRefused(&'static str),
+    /// Storage, ffprobe, ffmpeg or anything else on the server's side.
+    #[error("playback failed")]
+    Internal(#[source] anyhow::Error),
+}
+
+impl From<anyhow::Error> for PlaybackError {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Internal(error)
+    }
+}
+
+impl From<noflex_storage::error::StorageError> for PlaybackError {
+    fn from(error: noflex_storage::error::StorageError) -> Self {
+        Self::Internal(error.into())
+    }
+}
+
+impl crate::error::ClientError for PlaybackError {
+    fn into_client_error(self) -> async_graphql::Error {
+        match self {
+            Self::Internal(error) => crate::error::internal(format_args!("playback: {error:#}")),
+            error => async_graphql::Error::new(error.to_string()),
+        }
+    }
+}
+
 /// Server-side session lifecycle, implemented by the stream runtime in
 /// `noflex-server` and wired into [`crate::SchemaContext`]. Behind a
 /// trait so the schema crate never touches ffmpeg or the job registry
@@ -205,12 +255,12 @@ pub trait PlaybackSessionService: Send + Sync {
         user: UserId,
         login: Option<SessionId>,
         request: PlaybackStart,
-    ) -> anyhow::Result<PlaybackSession>;
+    ) -> Result<PlaybackSession, PlaybackError>;
 
     /// End a session by the `session_id` `start` returned, stopping its
     /// job if any. Fails when the session isn't `user`'s; stopping an
     /// already-finished transcode succeeds.
-    async fn stop(&self, user: UserId, session_id: &str) -> anyhow::Result<()>;
+    async fn stop(&self, user: UserId, session_id: &str) -> Result<(), PlaybackError>;
 
     /// A progress report from `user` for `target`: keeps their matching
     /// sessions alive, tells scrobblers when one turns between playing and
@@ -234,13 +284,13 @@ pub trait PlaybackSessionService: Send + Sync {
         token: &str,
         position_ms: i64,
         state: PlaybackState,
-    ) -> anyhow::Result<PlaybackProgress> {
+    ) -> Result<PlaybackProgress, PlaybackError> {
         let _ = (token, position_ms, state);
-        anyhow::bail!("playback progress grants unavailable")
+        Err(PlaybackError::GrantRefused("grants unavailable"))
     }
 
     /// Every session still active, idle ones pruned first.
-    async fn active_streams(&self) -> anyhow::Result<Vec<ActiveStreamRecord>>;
+    async fn active_streams(&self) -> Result<Vec<ActiveStreamRecord>, PlaybackError>;
 
     /// What a device with `capabilities` should download for `media`: the file
     /// itself when it plays directly, otherwise a ready optimized version it can
@@ -252,7 +302,7 @@ pub trait PlaybackSessionService: Send + Sync {
         login: Option<SessionId>,
         media: &noflex_storage::domain::MediaFile,
         capabilities: &ClientCapabilities,
-    ) -> anyhow::Result<Option<SmartDownloadFile>> {
+    ) -> Result<Option<SmartDownloadFile>, PlaybackError> {
         let _ = (user, login, media, capabilities);
         Ok(None)
     }

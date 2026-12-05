@@ -6,6 +6,8 @@ use async_graphql::Context;
 use noflex_core::{EditionId, MediaFileId, UserId, WorkId};
 use noflex_storage::{RequestUser, Storage, domain::Work};
 
+use crate::error::gql_err;
+
 /// The authenticated caller, or "authentication required". Only the
 /// request's [`RequestUser`] counts: the transport publishes it solely
 /// for authenticated principals.
@@ -37,7 +39,7 @@ pub(crate) async fn can_work(
 ) -> async_graphql::Result<bool> {
     noflex_storage::access::user_can_access_work(storage.as_ref(), user, work)
         .await
-        .map_err(|e| async_graphql::Error::new(e.to_string()))
+        .map_err(gql_err)
 }
 
 pub(crate) async fn visible_work(
@@ -47,7 +49,7 @@ pub(crate) async fn visible_work(
 ) -> async_graphql::Result<Option<Work>> {
     noflex_storage::access::visible_work(storage.as_ref(), user, work)
         .await
-        .map_err(|e| async_graphql::Error::new(e.to_string()))
+        .map_err(gql_err)
 }
 
 pub(crate) async fn can_edition(
@@ -57,7 +59,7 @@ pub(crate) async fn can_edition(
 ) -> async_graphql::Result<bool> {
     noflex_storage::access::user_can_access_edition(storage.as_ref(), user, edition)
         .await
-        .map_err(|e| async_graphql::Error::new(e.to_string()))
+        .map_err(gql_err)
 }
 
 pub(crate) async fn can_media(
@@ -67,7 +69,7 @@ pub(crate) async fn can_media(
 ) -> async_graphql::Result<bool> {
     noflex_storage::access::user_can_access_media_file(storage.as_ref(), user, media)
         .await
-        .map_err(|e| async_graphql::Error::new(e.to_string()))
+        .map_err(gql_err)
 }
 
 /// The subset of `works` and `editions` visible to `user`, resolved
@@ -79,7 +81,7 @@ pub(crate) async fn visible_targets(
     works: &[WorkId],
     editions: &[EditionId],
 ) -> async_graphql::Result<(HashSet<WorkId>, HashSet<EditionId>)> {
-    let gql = |e: noflex_storage::StorageError| async_graphql::Error::new(e.to_string());
+    let gql = |e: noflex_storage::StorageError| gql_err(e);
     let edition_rows = if editions.is_empty() {
         Vec::new()
     } else {

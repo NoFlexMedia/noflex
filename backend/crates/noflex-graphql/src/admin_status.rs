@@ -22,7 +22,10 @@ use noflex_storage::{
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-use crate::{PluginLifecycleEvent, access};
+use crate::{
+    PluginLifecycleEvent, access,
+    error::{ClientError, gql_err},
+};
 
 /// Failure reading a diagnostic that depends on another subsystem.
 /// Sampled host data never fails; only storage-backed reads can.
@@ -30,6 +33,14 @@ use crate::{PluginLifecycleEvent, access};
 pub enum AdminStatusError {
     #[error("storage: {0}")]
     Storage(#[from] noflex_storage::error::StorageError),
+}
+
+impl ClientError for AdminStatusError {
+    fn into_client_error(self) -> async_graphql::Error {
+        match self {
+            Self::Storage(error) => error.into_client_error(),
+        }
+    }
 }
 
 /// Server-side diagnostics provider, implemented in `noflex-server`
@@ -789,7 +800,7 @@ impl AdminStatusQuery {
             registry.map(Arc::as_ref),
         )
         .await
-        .map_err(|e| async_graphql::Error::new(e.to_string()))
+        .map_err(gql_err)
     }
 
     /// Vector-index coverage for the active embedder. Administrator only.
@@ -798,10 +809,7 @@ impl AdminStatusQuery {
         ctx: &Context<'_>,
     ) -> async_graphql::Result<SearchIndexStatus> {
         access::require_admin(ctx)?;
-        service(ctx)?
-            .search_index_status()
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))
+        service(ctx)?.search_index_status().await.map_err(gql_err)
     }
 
     /// Recent server log events, newest first, from an in-memory ring

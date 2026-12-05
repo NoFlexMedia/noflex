@@ -28,11 +28,7 @@ use noflex_storage::{
 use time::OffsetDateTime;
 use tokio::sync::{broadcast, mpsc};
 
-use crate::{
-    access,
-    devices::{gql_err, owned_device},
-    users::authed_principal,
-};
+use crate::{access, devices::owned_device, error::gql_err, users::authed_principal};
 
 /// How long a device counts as there after it last said so. Receivers report
 /// every few seconds; a TV unplugged mid-stream never closes its socket, so

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use async_graphql::{Context, Object, SimpleObject};
 use noflex_storage::Storage;
 
-use crate::{ServerIdentity, access};
+use crate::{ServerIdentity, access, error::gql_err};
 
 /// Why `url` can't be a local URL, which is a scheme, host and port alone;
 /// `None` when it can.
@@ -47,10 +47,6 @@ pub struct LocalUrlSettings {
 fn storage<'a>(ctx: &'a Context<'a>) -> async_graphql::Result<&'a Arc<dyn Storage>> {
     ctx.data::<Arc<dyn Storage>>()
         .map_err(|_| async_graphql::Error::new("storage not configured"))
-}
-
-fn gql_err(e: impl std::fmt::Display) -> async_graphql::Error {
-    async_graphql::Error::new(e.to_string())
 }
 
 fn default_urls(ctx: &Context<'_>) -> Vec<String> {

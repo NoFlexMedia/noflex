@@ -26,7 +26,7 @@ use noflex_core::{
     SessionId, SubtitleCodec, UserId, VideoCodec, WorkId,
 };
 use noflex_graphql::{
-    ActiveStreamRecord, PlaybackProgress, PlaybackRouteKind, PlaybackSession,
+    ActiveStreamRecord, PlaybackError, PlaybackProgress, PlaybackRouteKind, PlaybackSession,
     PlaybackSessionService, PlaybackStart, PlaybackState, SmartDownloadFile, StreamQuality,
     SubtitleDelivery, TranscodeProgress,
 };
@@ -890,7 +890,7 @@ impl ServerPlaybackSessions {
         &self,
         user: UserId,
         limit: Option<u32>,
-    ) -> anyhow::Result<TranscodeReservation<'_>> {
+    ) -> Result<TranscodeReservation<'_>, PlaybackError> {
         if let Some(limit) = limit {
             // The registry awaits, so its statuses are read outside the lock.
             let owned: Vec<String> = lock(&self.transcode_accounting)
@@ -920,7 +920,7 @@ impl ServerPlaybackSessions {
                 .count();
             let reserved = accounting.reserved.get(&user).copied().unwrap_or(0);
             if running.saturating_add(reserved as usize) >= limit as usize {
-                anyhow::bail!("concurrent transcode limit reached");
+                return Err(PlaybackError::TranscodeLimit);
             }
             *accounting.reserved.entry(user).or_default() += 1;
         } else {
@@ -1220,8 +1220,8 @@ impl ServerPlaybackSessions {
         user: UserId,
         channel: ChannelId,
         input: &str,
-    ) -> anyhow::Result<PlaybackSession> {
-        let input = TranscodeInput::url(input)?;
+    ) -> Result<PlaybackSession, PlaybackError> {
+        let input = TranscodeInput::url(input).map_err(|e| PlaybackError::Internal(e.into()))?;
         let policy = self.policy_for(user).await?;
         let reservation = self
             .reserve_transcode(user, policy.max_concurrent_transcodes)
@@ -1362,18 +1362,20 @@ impl PlaybackSessionService for ServerPlaybackSessions {
         user: UserId,
         login: Option<SessionId>,
         request: PlaybackStart,
-    ) -> anyhow::Result<PlaybackSession> {
+    ) -> Result<PlaybackSession, PlaybackError> {
         self.start_session(user, login, request).await
     }
 
     /// End a session; for transcodes, stop the job. Stopping an
     /// already-terminal job is a no-op success — the registry keeps
     /// its terminal status.
-    async fn stop(&self, user: UserId, session_id: &str) -> anyhow::Result<()> {
+    async fn stop(&self, user: UserId, session_id: &str) -> Result<(), PlaybackError> {
         let direct = {
             let mut active = lock(&self.active);
             match active.get(session_id) {
-                Some(session) if session.user != user => anyhow::bail!("session not found"),
+                Some(session) if session.user != user => {
+                    return Err(PlaybackError::SessionNotFound);
+                }
                 Some(session) if session.job.is_none() => active.remove(session_id),
                 _ => None,
             }
@@ -1388,21 +1390,21 @@ impl PlaybackSessionService for ServerPlaybackSessions {
             .jobs
             .get(session_id)
             .map(|access| access.owner)
-            .ok_or_else(|| anyhow::anyhow!("session not found"))?;
+            .ok_or(PlaybackError::SessionNotFound)?;
         if owner != user {
-            anyhow::bail!("session not found");
+            return Err(PlaybackError::SessionNotFound);
         }
         let Some(job) = self.transcoder.registry().get(session_id).await else {
-            anyhow::bail!("session not found");
+            return Err(PlaybackError::SessionNotFound);
         };
         let handle = JobHandle {
             id: job.id,
             output_dir: job.output_dir,
         };
-        self.transcoder.stop_job(&handle).await.map_err(|e| {
-            tracing::error!(error = %e, "stop transcode job failed");
-            anyhow::anyhow!("stop failed")
-        })?;
+        self.transcoder
+            .stop_job(&handle)
+            .await
+            .map_err(|e| e.context("stop transcode job"))?;
         lock(&self.transcode_accounting).jobs.remove(session_id);
         // Only the caller that removes the session emits its stop. A sender
         // and receiver can both be waiting for the same job to finish.
@@ -1431,17 +1433,17 @@ impl PlaybackSessionService for ServerPlaybackSessions {
         token: &str,
         position_ms: i64,
         state: PlaybackState,
-    ) -> anyhow::Result<PlaybackProgress> {
+    ) -> Result<PlaybackProgress, PlaybackError> {
         let claims = verify_media_token(&self.jwt, token)
-            .ok_or_else(|| anyhow::anyhow!("invalid progress token"))?;
+            .ok_or(PlaybackError::GrantRefused("invalid progress token"))?;
         let session_id = claims
             .target
             .strip_prefix("progress:")
             .filter(|id| !id.is_empty())
-            .ok_or_else(|| anyhow::anyhow!("invalid progress scope"))?;
-        let login = claims
-            .session
-            .ok_or_else(|| anyhow::anyhow!("progress grant requires a login"))?;
+            .ok_or(PlaybackError::GrantRefused("invalid progress scope"))?;
+        let login = claims.session.ok_or(PlaybackError::GrantRefused(
+            "progress grant requires a login",
+        ))?;
         let (principal, _) = byte_route_principal(
             self.storage.as_ref(),
             &Principal::default(),
@@ -1450,7 +1452,7 @@ impl PlaybackSessionService for ServerPlaybackSessions {
             &claims.target,
         )
         .await
-        .map_err(|_| anyhow::anyhow!("progress login unavailable"))?;
+        .map_err(|_| PlaybackError::GrantRefused("progress login unavailable"))?;
         let session = lock(&self.active)
             .get(session_id)
             .filter(|session| {
@@ -1459,16 +1461,16 @@ impl PlaybackSessionService for ServerPlaybackSessions {
                     && (!session.stopped || state == PlaybackState::Stopped)
             })
             .cloned()
-            .ok_or_else(|| anyhow::anyhow!("playback session not found"))?;
+            .ok_or(PlaybackError::GrantRefused("playback session not found"))?;
         media_access(self.storage.as_ref(), &principal, session.media_file)
             .await
-            .map_err(|_| anyhow::anyhow!("progress media unavailable"))?;
-        let work = session
-            .work
-            .ok_or_else(|| anyhow::anyhow!("playback has no progress target"))?;
+            .map_err(|_| PlaybackError::GrantRefused("progress media unavailable"))?;
+        let work = session.work.ok_or(PlaybackError::GrantRefused(
+            "playback has no progress target",
+        ))?;
         work_access(self.storage.as_ref(), &principal, work)
             .await
-            .map_err(|_| anyhow::anyhow!("progress target unavailable"))?;
+            .map_err(|_| PlaybackError::GrantRefused("progress target unavailable"))?;
         let target = PlayTarget::Work(work);
         let admitted = self
             .heartbeat_matching(
@@ -1480,7 +1482,7 @@ impl PlaybackSessionService for ServerPlaybackSessions {
             )
             .await;
         if !admitted {
-            anyhow::bail!("playback session not found");
+            return Err(PlaybackError::GrantRefused("playback session not found"));
         }
         if state == PlaybackState::Stopped
             && let Err(error) = self.stop(principal.user_id, session_id).await
@@ -1500,7 +1502,7 @@ impl PlaybackSessionService for ServerPlaybackSessions {
         login: Option<SessionId>,
         media: &MediaFile,
         capabilities: &ClientCapabilities,
-    ) -> anyhow::Result<Option<SmartDownloadFile>> {
+    ) -> Result<Option<SmartDownloadFile>, PlaybackError> {
         let Ok(probe) = ProbeReport::deserialize(&media.probe.0) else {
             return Ok(None);
         };
@@ -1523,9 +1525,7 @@ impl PlaybackSessionService for ServerPlaybackSessions {
                 true,
             )
         };
-        let tracks = subtitle_tracks(self.storage.as_ref(), media)
-            .await
-            .map_err(|e| anyhow::anyhow!("storage error: {e}"))?;
+        let tracks = subtitle_tracks(self.storage.as_ref(), media).await?;
         Ok(Some(SmartDownloadFile {
             url,
             size_bytes,
@@ -1534,7 +1534,7 @@ impl PlaybackSessionService for ServerPlaybackSessions {
         }))
     }
 
-    async fn active_streams(&self) -> anyhow::Result<Vec<ActiveStreamRecord>> {
+    async fn active_streams(&self) -> Result<Vec<ActiveStreamRecord>, PlaybackError> {
         self.prune().await;
         let sessions: Vec<(String, ActiveSession)> = lock(&self.active)
             .iter()

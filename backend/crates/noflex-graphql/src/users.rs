@@ -19,7 +19,7 @@ use noflex_storage::{
 };
 use time::OffsetDateTime;
 
-use crate::erasure::Erasure;
+use crate::{erasure::Erasure, error::gql_err};
 
 /// `extensions.code` of a deletion that would erase the server, asked for
 /// without `eraseServer`.
@@ -70,10 +70,6 @@ pub(crate) fn authed_principal(ctx: &Context<'_>) -> async_graphql::Result<Princ
 fn storage<'a>(ctx: &'a Context<'a>) -> async_graphql::Result<&'a Arc<dyn Storage>> {
     ctx.data::<Arc<dyn Storage>>()
         .map_err(|_| async_graphql::Error::new("storage not configured"))
-}
-
-fn gql_err(e: impl std::fmt::Display) -> async_graphql::Error {
-    async_graphql::Error::new(e.to_string())
 }
 
 /// Live admin count — the guard against demoting or deleting the last

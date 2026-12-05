@@ -9,7 +9,7 @@ use async_graphql::{Context, ErrorExtensions as _, InputObject, Object};
 use noflex_plugin_host::{Plugin, PluginId, PluginRegistry};
 use noflex_storage::{Storage, domain::PluginDataRemoval};
 
-use crate::access;
+use crate::{access, error::gql_err};
 
 /// A plugin setting a mutation can't take: an unknown key, a value that
 /// doesn't fit its kind, or clearing a required one nothing else sets.
@@ -53,7 +53,7 @@ impl PluginSettingsMutation {
             .await
             .map_err(|e| {
                 if e.is_bad_input() {
-                    async_graphql::Error::new(e.to_string())
+                    gql_err(e)
                         .extend_with(|_, ext| ext.set("code", INVALID_PLUGIN_SETTING))
                 } else {
                     tracing::warn!(plugin = %plugin_id, error = %e, "saving plugin settings failed");

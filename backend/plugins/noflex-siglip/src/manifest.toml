@@ -1,0 +1,23 @@
+manifest_version = 1
+plugin_id = "siglip"
+display_name = "Photo Search (SigLIP 2)"
+version = "0.0.1"
+noflex_api_version = "0.4"
+hooks = ["embedder"]
+capabilities = ["assets.read", "inference.run"]
+# Gemma's 256k-token vocabulary parses to several times its 34MB file. The
+# weights live in the host.
+memory_limit_mb = 512
+license = "AGPL-3.0-only"
+
+[deadlines_secs]
+# A query, on top of loading the text tower for the first time.
+embedder = 120
+
+# The image tower's namespace: Photos' analysis worker stores each picture's
+# vector under the pinned dir's name, and a query compares only within it.
+[embedding]
+namespace = "siglip2-base-p16-224"
+model_id = "google/siglip2-base-patch16-224"
+dimensions = 768
+purpose = "photos"

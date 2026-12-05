@@ -1,0 +1,29 @@
+[package]
+name = "noflex-siglip"
+version = "0.0.1"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "SigLIP 2 text tower for searching Photos by meaning, for NoFlex (WASM plugin)"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# See noflex-metadata-tmdb for why this must stay a single direct
+# wit-bindgen dep with exactly these features.
+wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc", "bitflags", "async"] }
+
+# tokenizers requires exactly one regex backend, and its other features force
+# `esaxx_fast`, a C++ suffix-array build that cannot link on wasm32-wasip3 (no
+# wasi libc++). The pure-Rust backend needs neither.
+tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
+# Named only to implement its `custom` backend; see `.cargo/config.toml`.
+getrandom = "0.3"
+
+# Keep debug info in the released `.wasm` so trap backtraces include
+# the source-level function names and (with WASMTIME_BACKTRACE_DETAILS=1)
+# panic messages — invaluable for diagnosing the cabi_realloc-class traps.
+[profile.release]
+debug = true
+strip = "none"

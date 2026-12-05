@@ -174,18 +174,27 @@ class PhotosHome extends SignalWidget {
           .copyWith(dragDevices: PointerDeviceKind.values.toSet()),
       child: strip,
     );
-    // With room, the search box sits beside the places, as on the web;
-    // narrower, above them, so every place stays in reach.
+    // With room for every place and the search box, it sits beside them,
+    // as on the web; narrower, above them, so no place is cut off.
+    const searchWidth = 300.0;
+    final placesWidth =
+        gutter * 2 +
+        [
+          for (final each in PhotosPlace.values)
+            if (each != PhotosPlace.search)
+              NfChoiceChip.widthOf(context, each.label) + _Place.spacing,
+        ].fold(0.0, (sum, width) => sum + width);
     final Widget bar = compact
         ? strip
         : LayoutBuilder(
-            builder: (context, constraints) => constraints.maxWidth >= 1180
+            builder: (context, constraints) =>
+                constraints.maxWidth >= placesWidth + searchWidth + gutter
                 ? Row(
                     children: [
                       Expanded(child: draggable),
                       Padding(
                         padding: EdgeInsets.fromLTRB(0, 12, gutter, 4),
-                        child: SizedBox(width: 300, child: search),
+                        child: SizedBox(width: searchWidth, child: search),
                       ),
                     ],
                   )
@@ -245,9 +254,12 @@ class _Place extends StatelessWidget {
   final bool selected;
   final VoidCallback onTap;
 
+  /// The gap after each.
+  static const spacing = 6.0;
+
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(right: 6),
+    padding: const EdgeInsets.only(right: spacing),
     child: NfChoiceChip(label: label, selected: selected, onTap: onTap),
   );
 }

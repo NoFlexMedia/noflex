@@ -215,6 +215,23 @@ class NfChoiceChip extends StatelessWidget {
   final VoidCallback? onTap;
   final Widget? leading;
 
+  static const _padding = EdgeInsets.symmetric(horizontal: 14, vertical: 9);
+  static TextStyle _style(Color color) => nfText(13, weight: 600, color: color);
+
+  /// How wide a chip of just [label] is, to lay a row of them out before
+  /// building it.
+  static double widthOf(BuildContext context, String label) {
+    final painter = TextPainter(
+      text: TextSpan(text: label, style: _style(NfColors.text)),
+      maxLines: 1,
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    final width = painter.width.ceilToDouble() + _padding.horizontal;
+    painter.dispose();
+    return width;
+  }
+
   @override
   Widget build(BuildContext context) {
     final foreground = selected ? const Color(0xFF0B0C0F) : NfColors.text2;
@@ -235,7 +252,7 @@ class NfChoiceChip extends StatelessWidget {
             onTap: onTap,
             onHighlightChanged: onPress,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              padding: _padding,
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -251,7 +268,7 @@ class NfChoiceChip extends StatelessWidget {
                       label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: nfText(13, weight: 600, color: foreground),
+                      style: _style(foreground),
                     ),
                   ),
                   if (detail != null) ...[

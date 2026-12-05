@@ -165,10 +165,11 @@ async fn cut(
     let lease = ingest.lend(key, source).await?;
     let seconds = |ms: u64| format!("{}.{:03}", ms / 1000, ms % 1000);
     let mut command = crate::subprocess::background_command(ingest.ffmpeg());
+    lease.hand_to(&mut command);
     command
         .args(["-nostdin", "-hide_banner", "-loglevel", "error"])
         .args(["-ss", &seconds(trim.start_ms)])
-        .args(super::encode::video_input(lease.url()))
+        .args(super::encode::video_input(&lease))
         .args(["-map", "0:v", "-map", "0:a?", "-c", "copy", "-dn", "-sn"]);
     if let Some(end) = trim.end_ms {
         command.args(["-t", &seconds(end.saturating_sub(trim.start_ms))]);

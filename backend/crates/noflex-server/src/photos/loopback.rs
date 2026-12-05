@@ -4,10 +4,15 @@
 //!
 //! A video is too large to hand over in memory, and ffmpeg has to seek in
 //! it (phones write the index at the end). So a file is lent for as long as
-//! a job needs it, at `http://127.0.0.1:{port}/{token}`: decrypted as read,
+//! a job needs it, at `http://127.0.0.1:{port}/{lease}`: decrypted as read,
 //! honouring byte ranges, and gone when the [`Lease`] drops. The listener
 //! is the server's own, apart from the public one, and answers nothing
-//! but a token that's lent now.
+//! but a lease that's lent now, with its secret.
+//!
+//! The secret never goes in ffmpeg's arguments, which any local user can
+//! read. ffmpeg is told to reach the listener as an HTTP proxy, in its
+//! environment, which only the server's own user can read
+//! ([`Lease::hand_to`]), and sends the secret as the proxy's credentials.
 
 use std::{
     collections::HashMap,
@@ -19,16 +24,19 @@ use std::{
 use axum::{
     Router,
     extract::{Path, State},
-    http::{HeaderMap, StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
 };
+use base64::Engine as _;
 use noflex_crypto::SecretKey;
 
 use super::{ingest::Ingest, routes::serve_sealed};
 
 #[derive(Clone)]
 struct Lent {
+    /// What ffmpeg must send as `Proxy-Authorization` to read it.
+    credentials: String,
     key: SecretKey,
     path: PathBuf,
     file_id: Vec<u8>,
@@ -51,10 +59,13 @@ impl std::fmt::Debug for Loopback {
     }
 }
 
-/// A file lent at [`url`](Self::url) until this drops.
+/// A file lent at [`url`](Self::url) until this drops, to a process it's
+/// [handed to](Self::hand_to).
 pub struct Lease {
     url: String,
-    token: String,
+    /// `http_proxy` for ffmpeg, the secret in its credentials.
+    proxy: String,
+    id: String,
     lent: Lending,
 }
 
@@ -65,8 +76,19 @@ impl std::fmt::Debug for Lease {
 }
 
 impl Lease {
+    /// Where the file is; nothing secret, as it goes in ffmpeg's arguments.
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    /// Let `command`, an ffmpeg or ffprobe reading [`url`](Self::url),
+    /// read it: the listener is its HTTP proxy, with the lease's secret as
+    /// the proxy's credentials, in an environment only this user can read.
+    pub fn hand_to(&self, command: &mut tokio::process::Command) {
+        command
+            .env("http_proxy", &self.proxy)
+            .env_remove("no_proxy")
+            .env_remove("NO_PROXY");
     }
 }
 
@@ -75,7 +97,7 @@ impl Drop for Lease {
         self.lent
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .remove(&self.token);
+            .remove(&self.id);
     }
 }
 
@@ -104,12 +126,13 @@ impl Loopback {
         file_id: Vec<u8>,
         mime: &'static str,
     ) -> std::io::Result<Lease> {
-        let mut secret = [0u8; 24];
-        getrandom::fill(&mut secret).map_err(std::io::Error::other)?;
-        let token = hex::encode(secret);
+        let mut random = [0u8; 40];
+        getrandom::fill(&mut random).map_err(std::io::Error::other)?;
+        let (id, secret) = (hex::encode(&random[..16]), hex::encode(&random[16..]));
         self.lent.lock().unwrap_or_else(|p| p.into_inner()).insert(
-            token.clone(),
+            id.clone(),
             Lent {
+                credentials: basic_credentials(&secret),
                 key,
                 path,
                 file_id,
@@ -117,25 +140,62 @@ impl Loopback {
             },
         );
         Ok(Lease {
-            url: format!("http://{}/{token}", self.address),
-            token,
+            url: format!("http://{}/{id}", self.address),
+            proxy: format!("http://{LEASE_USER}:{secret}@{}", self.address),
+            id,
             lent: self.lent.clone(),
         })
     }
 }
 
+/// The user name in a lease's proxy credentials; the password is its
+/// secret.
+const LEASE_USER: &str = "lease";
+
+/// `Proxy-Authorization`'s value for a lease whose secret is `secret`.
+fn basic_credentials(secret: &str) -> String {
+    format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode(format!("{LEASE_USER}:{secret}"))
+    )
+}
+
+/// Whether `headers` carry `credentials` as the proxy's, compared in time
+/// that doesn't say how much of them matched.
+fn authorized(headers: &HeaderMap, credentials: &str) -> bool {
+    let Some(sent) = headers.get(header::PROXY_AUTHORIZATION) else {
+        return false;
+    };
+    let (sent, expected) = (sent.as_bytes(), credentials.as_bytes());
+    sent.len() == expected.len()
+        && sent
+            .iter()
+            .zip(expected)
+            .fold(0u8, |differ, (a, b)| differ | (a ^ b))
+            == 0
+}
+
 async fn serve(
     State((ingest, lent)): State<(Arc<Ingest>, Lending)>,
-    Path(token): Path<String>,
+    Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Response {
     let found = lent
         .lock()
         .unwrap_or_else(|p| p.into_inner())
-        .get(&token)
+        .get(&id)
         .cloned();
-    let Some(file) = found else {
-        return StatusCode::NOT_FOUND.into_response();
+    // A lease that isn't lent asks for credentials too, so the answer says
+    // nothing of which are.
+    let Some(file) = found.filter(|file| authorized(&headers, &file.credentials)) else {
+        return (
+            StatusCode::PROXY_AUTHENTICATION_REQUIRED,
+            [(
+                header::PROXY_AUTHENTICATE,
+                HeaderValue::from_static("Basic realm=\"noflex\""),
+            )],
+        )
+            .into_response();
     };
     match ingest.open_sealed(&file.key, file.path, file.file_id).await {
         Ok(reader) => serve_sealed(reader, file.mime, "no-store", headers.get(header::RANGE)),
@@ -143,5 +203,30 @@ async fn serve(
             tracing::warn!(%error, "photos: opening a lent file failed");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_lease_s_own_credentials_read_it() {
+        let credentials = basic_credentials("0123abcd");
+        let sent = |value: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                header::PROXY_AUTHORIZATION,
+                HeaderValue::from_str(value).expect("header"),
+            );
+            headers
+        };
+        assert!(authorized(&sent(&credentials), &credentials));
+        assert!(!authorized(
+            &sent(&basic_credentials("0123abce")),
+            &credentials
+        ));
+        assert!(!authorized(&sent("Basic"), &credentials));
+        assert!(!authorized(&HeaderMap::new(), &credentials));
     }
 }

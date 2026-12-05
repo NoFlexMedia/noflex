@@ -111,10 +111,10 @@ impl Pictures {
             .ok_or_else(|| DeriveError::Unreadable("no file to make pictures from".into()))?;
         if asset.media == PhotoMedia::Video {
             let lease = self.ingest.lend(key, &source).await?;
-            let shape = encode::probe_video(self.ingest.ffprobe(), lease.url())
+            let shape = encode::probe_video(self.ingest.ffprobe(), &lease)
                 .await
                 .map_err(|e| DeriveError::Unreadable(e.to_string()))?;
-            let frame = encode::poster_frame(&self.ffmpeg, lease.url(), shape, PREVIEW_EDGE)
+            let frame = encode::poster_frame(&self.ffmpeg, &lease, shape, PREVIEW_EDGE)
                 .await
                 .map_err(|e| DeriveError::Unreadable(e.to_string()))?;
             return Ok((DynamicImage::ImageRgb8(frame), None));
@@ -638,7 +638,7 @@ async fn decode_once(
     args.extend(["-frames:v".into(), "1".into()]);
     args.extend(encode::filter_args(&filter, grid));
     args.extend(crate::subprocess::FRAME_TO_STDOUT.map(String::from));
-    let stdout = match encode::run(ffmpeg, &args, input, FFMPEG_TIMEOUT).await {
+    let stdout = match encode::run(ffmpeg, &args, input, None, FFMPEG_TIMEOUT).await {
         Ok(stdout) if !stdout.is_empty() => stdout,
         Ok(_) => return Err(unreadable("not a picture ffmpeg reads")),
         Err(encode::EncodeError::Failed(stderr)) => {

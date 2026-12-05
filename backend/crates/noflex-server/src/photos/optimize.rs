@@ -315,7 +315,7 @@ impl Optimizer {
         upload: &PhotoFile,
     ) -> Result<PhotoFile, OptimizeError> {
         let lease = self.ingest.lend(key, upload).await?;
-        let shape = encode::probe_video(self.ingest.ffprobe(), lease.url()).await?;
+        let shape = encode::probe_video(self.ingest.ffprobe(), &lease).await?;
         let id = MediaFileId::new();
         let path = self.ingest.made_path(
             asset.library_id,
@@ -334,7 +334,7 @@ impl Optimizer {
         let mut writer =
             noflex_crypto::EncryptingWriter::new(key, id.into_uuid().as_bytes(), file)?;
         let mut size_bytes = 0u64;
-        let encoded = encode::video_av1(self.ingest.ffmpeg(), lease.url(), |chunk| {
+        let encoded = encode::video_av1(self.ingest.ffmpeg(), &lease, |chunk| {
             size_bytes += chunk.len() as u64;
             writer.write_all(chunk)
         })
@@ -452,8 +452,8 @@ impl Optimizer {
             size
         } else {
             let lease = self.ingest.lend(key, copy).await?;
-            let shape = encode::probe_video(self.ingest.ffprobe(), lease.url()).await?;
-            encode::decodes(self.ingest.ffmpeg(), lease.url()).await?;
+            let shape = encode::probe_video(self.ingest.ffprobe(), &lease).await?;
+            encode::decodes(self.ingest.ffmpeg(), &lease).await?;
             (shape.width, shape.height)
         };
         if expected != Some(size) {

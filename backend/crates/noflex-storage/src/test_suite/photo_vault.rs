@@ -80,13 +80,16 @@ pub(super) async fn locked_photos_are_hidden_everywhere<S: Storage + ?Sized>(sto
             &Derivation::Made {
                 thumbhash: vec![9],
                 derivatives: vec![PhotoDerivative {
-                    media_file_id: hidden.media_file.id,
+                    work_id: hidden.work.id,
                     kind: PhotoDerivativeKind::Thumb,
+                    format: crate::photo_saver::PhotoImageFormat::Jpeg,
                     path: format!("/photos/{}-thumb", hidden.media_file.id),
                     width: 640,
                     height: 480,
                     size_bytes: 10,
                 }],
+                extracted: Vec::new(),
+                size: None,
             },
         )
         .await
@@ -224,6 +227,26 @@ pub(super) async fn locked_photos_are_hidden_everywhere<S: Storage + ?Sized>(sto
             .iter()
             .all(|a| a.work_id != hidden.work.id)
     );
+    // Its copies wait for its folder to be open: their key is out of reach.
+    store
+        .set_photo_fidelity(
+            library.id,
+            &[hidden.work.id],
+            Some(crate::photos::PhotoFidelity::Optimized),
+            OffsetDateTime::now_utc(),
+        )
+        .await
+        .expect("optimize it");
+    let optimizing = |open: Vec<LibraryId>| async move {
+        store
+            .photo_assets_to_optimize(500, &open)
+            .await
+            .expect("to optimize")
+            .iter()
+            .any(|a| a.work_id == hidden.work.id)
+    };
+    assert!(!optimizing(Vec::new()).await);
+    assert!(optimizing(vec![library.id]).await);
     for user in [owner.id, admin.id] {
         assert!(
             !store

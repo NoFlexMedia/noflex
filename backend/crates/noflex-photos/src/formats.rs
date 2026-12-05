@@ -64,6 +64,17 @@ pub fn format_of_extension(extension: &str) -> Option<Format> {
     format_of(&format!(".{extension}"))
 }
 
+/// The format whose type is `mime`, for a file kept without a name.
+pub fn format_of_mime(mime: &str) -> Option<Format> {
+    FORMATS.iter().find_map(|(extensions, kind, known)| {
+        (*known == mime).then(|| Format {
+            kind: *kind,
+            extension: extensions[0],
+            mime: known,
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,5 +88,6 @@ mod tests {
         assert_eq!(format_of("notes.txt"), None);
         assert_eq!(format_of("no-extension"), None);
         assert_eq!(format_of_extension("jpeg").unwrap().mime, "image/jpeg");
+        assert_eq!(format_of_mime("video/quicktime").unwrap().extension, "mov");
     }
 }

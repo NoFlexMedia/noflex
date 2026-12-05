@@ -298,7 +298,7 @@ fn reseal_plan(files: &PhotoAssetFiles, locked: bool) -> Vec<(ResealedFile, Vec<
                     .to_string_lossy()
                     .into_owned(),
             },
-            derivative_file_id(derivative.media_file_id, derivative.kind),
+            derivative_file_id(derivative.work_id, derivative.kind, derivative.format),
         )
     });
     media.chain(derived).collect()

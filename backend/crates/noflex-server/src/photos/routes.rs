@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! `PUT`/`HEAD /photos/uploads/{id}`, and `GET /photos/assets/{id}/{file}` for a
-//! photo's `original`, `thumb` and `preview`.
+//! photo's `original`, `thumb`, `preview`, a video's playable `video` and a
+//! capture's `motion` clip, and `/photos/assets/{id}/files/{file}` for any
+//! one of its files.
+//!
+//! A thumbnail or preview is AVIF when the request's `Accept` names
+//! `image/avif`, JPEG otherwise, and says it `Vary`s on `Accept`. A preview
+//! a library doesn't make ahead is made the first time it's asked for.
 //!
 //! An upload's bytes go up in one `PUT` of the whole file, which a phone's
 //! background transfer can carry, and are sealed as they arrive. A `PUT`
@@ -30,10 +36,16 @@ use futures::StreamExt as _;
 use noflex_auth::{JwtConfig, Principal, auth_middleware};
 use noflex_core::{MediaFileId, WorkId};
 use noflex_crypto::{EncryptingWriter, HEADER_LEN, SecretKey};
-use noflex_storage::{PhotoDerivativeKind, PhotoUpload, Storage};
+use noflex_storage::{
+    PhotoDerivativeKind, PhotoFile, PhotoFileOrigin, PhotoFileRole, PhotoImageFormat, PhotoMedia,
+    PhotoUpload, Storage,
+};
 use time::OffsetDateTime;
 
-use super::ingest::{Ingest, IngestError};
+use super::{
+    derive::Pictures,
+    ingest::{Ingest, IngestError},
+};
 use crate::{
     file_serve::{RangeParse, parse_range},
     stream::{TokenQuery, byte_route_principal, photo_token_target, photo_upload_token_target},
@@ -47,6 +59,8 @@ pub struct PhotoRouteState {
     pub storage: Arc<dyn Storage>,
     pub jwt: Arc<JwtConfig>,
     pub ingest: Arc<Ingest>,
+    /// Makes a preview when it's first asked for.
+    pub pictures: Arc<Pictures>,
     /// Uploads a `PUT` is writing now: a second one at once is refused.
     pub writing: Arc<Mutex<HashSet<MediaFileId>>>,
 }
@@ -56,6 +70,7 @@ impl PhotoRouteState {
         Self {
             storage,
             jwt,
+            pictures: Arc::new(Pictures::new(ingest.clone(), ingest.ffmpeg().to_path_buf())),
             ingest,
             writing: Arc::default(),
         }
@@ -71,6 +86,7 @@ pub fn routes(state: PhotoRouteState) -> Router {
             put(put_upload).head(head_upload),
         )
         .route("/photos/assets/{work_id}/{file}", get(asset_file))
+        .route("/photos/assets/{work_id}/files/{file_id}", get(listed_file))
         .with_state(state)
         .layer(middleware::from_fn(auth_middleware))
         .layer(axum::Extension(jwt.as_ref().clone()))
@@ -435,18 +451,42 @@ async fn receive(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AssetFile {
     Original,
+    /// What a browser plays for a video.
+    Video,
+    Motion,
     Made(PhotoDerivativeKind),
+    Listed(MediaFileId),
 }
 
 impl AssetFile {
     fn parse(name: &str) -> Option<Self> {
         match name {
             "original" => Some(Self::Original),
+            "video" => Some(Self::Video),
+            "motion" => Some(Self::Motion),
             "thumb" => Some(Self::Made(PhotoDerivativeKind::Thumb)),
             "preview" => Some(Self::Made(PhotoDerivativeKind::Preview)),
             _ => None,
         }
     }
+}
+
+/// Whether the request takes AVIF, as browsers that decode it say.
+pub(super) fn accepts_avif(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::ACCEPT)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|item| {
+            let mut parts = item.split(';');
+            let refused = parts.clone().skip(1).any(|p| {
+                p.trim()
+                    .strip_prefix("q=")
+                    .is_some_and(|q| q.trim().parse::<f32>() == Ok(0.0))
+            });
+            parts.next().map(str::trim) == Some("image/avif") && !refused
+        })
 }
 
 async fn asset_file(
@@ -456,29 +496,74 @@ async fn asset_file(
     Query(query): Query<TokenQuery>,
     headers: HeaderMap,
 ) -> Response {
+    serve_asset_file(
+        state,
+        principal,
+        &work_id,
+        AssetFile::parse(&file),
+        query,
+        headers,
+    )
+    .await
+}
+
+async fn listed_file(
+    State(state): State<PhotoRouteState>,
+    axum::Extension(principal): axum::Extension<Principal>,
+    Path((work_id, file_id)): Path<(String, String)>,
+    Query(query): Query<TokenQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let file = uuid::Uuid::parse_str(&file_id)
+        .ok()
+        .map(|id| AssetFile::Listed(MediaFileId::from_uuid(id)));
+    serve_asset_file(state, principal, &work_id, file, query, headers).await
+}
+
+async fn serve_asset_file(
+    state: PhotoRouteState,
+    principal: Principal,
+    work_id: &str,
+    file: Option<AssetFile>,
+    query: TokenQuery,
+    headers: HeaderMap,
+) -> Response {
     let (principal, _) = match byte_route_principal(
         state.storage.as_ref(),
         &principal,
         &state.jwt,
         query.token.as_deref(),
-        &photo_token_target(&work_id),
+        &photo_token_target(work_id),
     )
     .await
     {
         Ok(found) => found,
         Err(status) => return status.into_response(),
     };
-    let (Ok(work), Some(file)) = (
-        uuid::Uuid::parse_str(&work_id).map(WorkId::from_uuid),
-        AssetFile::parse(&file),
-    ) else {
+    let (Ok(work), Some(file)) = (uuid::Uuid::parse_str(work_id).map(WorkId::from_uuid), file)
+    else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    match open_asset_file(&state, principal, work, file).await {
-        Ok((reader, mime, cache)) => serve_sealed(reader, mime, cache, headers.get(header::RANGE)),
+    let avif = accepts_avif(&headers);
+    match open_asset_file(&state, principal, work, file, avif).await {
+        Ok((reader, mime, cache)) => {
+            let mut response = serve_sealed(reader, &mime, cache, headers.get(header::RANGE));
+            if matches!(file, AssetFile::Made(_)) {
+                response
+                    .headers_mut()
+                    .insert(header::VARY, HeaderValue::from_static("Accept"));
+            }
+            response
+        }
         Err(status) => status.into_response(),
     }
 }
+
+type Opened = (
+    noflex_crypto::DecryptingReader<std::fs::File>,
+    String,
+    &'static str,
+);
 
 /// An asset's file opened for reading, its type, and how long a client may
 /// keep it: made pictures are remade only when they change, which gives them
@@ -488,14 +573,8 @@ async fn open_asset_file(
     principal: Principal,
     work: WorkId,
     file: AssetFile,
-) -> Result<
-    (
-        noflex_crypto::DecryptingReader<std::fs::File>,
-        &'static str,
-        &'static str,
-    ),
-    StatusCode,
-> {
+    avif: bool,
+) -> Result<Opened, StatusCode> {
     let internal = |error: noflex_storage::StorageError| {
         tracing::error!(%error, "photos: reading an asset failed");
         StatusCode::INTERNAL_SERVER_ERROR
@@ -539,53 +618,131 @@ async fn open_asset_file(
         Err(IngestError::Locked) => return Err(StatusCode::FORBIDDEN),
         Err(error) => return Err(opening(error)),
     };
-    let media = state
-        .storage
-        .photo_original_file(work)
+    if let AssetFile::Made(kind) = file {
+        let (reader, format) = open_picture(state, &asset, &key, kind, avif).await?;
+        return Ok((reader, format.mime().to_string(), "private, max-age=604800"));
+    }
+    let files = state.storage.photo_files(work).await.map_err(internal)?;
+    let pick = |role: PhotoFileRole, origins: &[PhotoFileOrigin]| -> Option<&PhotoFile> {
+        origins
+            .iter()
+            .find_map(|origin| files.iter().find(|f| f.role == role && f.origin == *origin))
+    };
+    let chosen = match file {
+        AssetFile::Original => pick(PhotoFileRole::Primary, &[PhotoFileOrigin::Upload]),
+        AssetFile::Video if asset.media == PhotoMedia::Video => pick(
+            PhotoFileRole::Primary,
+            &[PhotoFileOrigin::Optimized, PhotoFileOrigin::Upload],
+        ),
+        AssetFile::Motion => pick(
+            PhotoFileRole::Motion,
+            &[
+                PhotoFileOrigin::Optimized,
+                PhotoFileOrigin::Upload,
+                PhotoFileOrigin::Extracted,
+            ],
+        ),
+        AssetFile::Listed(id) => files.iter().find(|f| f.media_file_id == id),
+        AssetFile::Video | AssetFile::Made(_) => None,
+    }
+    .ok_or(StatusCode::NOT_FOUND)?;
+    let reader = state
+        .ingest
+        .open_file(&key, chosen)
         .await
-        .map_err(internal)?
-        .ok_or(StatusCode::NOT_FOUND)?;
-    match file {
-        AssetFile::Original => {
-            let mime = media
-                .container
-                .as_deref()
-                .and_then(noflex_photos::formats::format_of_extension)
-                .map_or("application/octet-stream", |f| f.mime);
-            let reader = state.ingest.open(&key, &media).await.map_err(opening)?;
-            Ok((reader, mime, "private, max-age=86400"))
-        }
-        AssetFile::Made(kind) => {
-            let derivative = state
-                .storage
-                .photo_derivative(media.id, kind)
-                .await
-                .map_err(internal)?
-                .ok_or(StatusCode::NOT_FOUND)?;
-            let reader = state
-                .ingest
-                .open_sealed(
-                    &key,
-                    derivative.path.into(),
-                    super::ingest::derivative_file_id(media.id, kind),
-                )
-                .await
-                .map_err(opening)?;
-            Ok((reader, "image/jpeg", "private, max-age=604800"))
+        .map_err(opening)?;
+    Ok((reader, chosen.mime.clone(), "private, max-age=86400"))
+}
+
+/// `asset`'s thumbnail or preview, sealed under `key`, in the format asked
+/// for, and the format it's in. A preview not made ahead is made now.
+/// Pictures carry none of the photo's metadata, so a public link serves
+/// them too.
+pub(super) async fn open_picture(
+    state: &PhotoRouteState,
+    asset: &noflex_storage::PhotoAsset,
+    key: &noflex_crypto::SecretKey,
+    kind: PhotoDerivativeKind,
+    avif: bool,
+) -> Result<
+    (
+        noflex_crypto::DecryptingReader<std::fs::File>,
+        PhotoImageFormat,
+    ),
+    StatusCode,
+> {
+    let internal = |error: noflex_storage::StorageError| {
+        tracing::error!(%error, "photos: reading an asset failed");
+        StatusCode::INTERNAL_SERVER_ERROR
+    };
+    // Nothing is shown until its pictures have been made once.
+    if asset.thumbhash.is_none() {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let formats: &[PhotoImageFormat] = if avif {
+        &[PhotoImageFormat::Avif, PhotoImageFormat::Jpeg]
+    } else {
+        &[PhotoImageFormat::Jpeg]
+    };
+    let mut found = None;
+    for format in formats {
+        if let Some(made) = state
+            .storage
+            .photo_derivative(asset.work_id, kind, *format)
+            .await
+            .map_err(internal)?
+        {
+            found = Some(made);
+            break;
         }
     }
+    let made = match found {
+        Some(made) => made,
+        None if kind == PhotoDerivativeKind::Preview => {
+            let mut made = None;
+            for format in formats {
+                match state.pictures.on_demand(asset, key, kind, *format).await {
+                    Ok(picture) => {
+                        made = Some(picture);
+                        break;
+                    }
+                    Err(error) => {
+                        tracing::debug!(work = %asset.work_id, %error, "photos: making a preview on request failed");
+                    }
+                }
+            }
+            made.ok_or(StatusCode::NOT_FOUND)?
+        }
+        None => return Err(StatusCode::NOT_FOUND),
+    };
+    let reader = state
+        .ingest
+        .open_sealed(
+            key,
+            made.path.into(),
+            super::ingest::derivative_file_id(asset.work_id, kind, made.format),
+        )
+        .await
+        .map_err(|error| {
+            tracing::error!(work = %asset.work_id, %error, "photos: opening a picture failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+    Ok((reader, made.format))
 }
 
 /// Serve a sealed file's plaintext, honouring a single byte range.
 pub(super) fn serve_sealed(
     mut reader: noflex_crypto::DecryptingReader<std::fs::File>,
-    mime: &'static str,
+    mime: &str,
     cache: &'static str,
     range: Option<&HeaderValue>,
 ) -> Response {
     let size = reader.len();
     let mut headers = HeaderMap::new();
-    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(mime).unwrap_or(HeaderValue::from_static("application/octet-stream")),
+    );
     headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     let (status, start, length) = match parse_range(range.and_then(|r| r.to_str().ok()), size) {

@@ -10,14 +10,14 @@ use noflex_storage::{
     domain::MediaFile,
     error::{StorageError, StorageResult},
     photo_locked::{PhotoAssetFiles, ResealedFile},
-    photos::{PhotoAsset, PhotoDerivative, PhotoDerivativeKind},
+    photos::{PhotoAsset, PhotoDerivativeKind},
 };
 use time::OffsetDateTime;
 use turso::{Connection, Value};
 
-use super::photos::{assets_where, derivative_kind_to_text, id};
+use super::photos::{assets_where, id};
 use crate::{
-    convert::{blob_to_uuid, col_blob, col_blob_opt, col_int, col_text, dt_to_text},
+    convert::{blob_to_uuid, col_blob, col_blob_opt, col_text, dt_to_text},
     error::map_turso,
 };
 
@@ -117,10 +117,8 @@ pub(crate) async fn reset_folder(conn: &Connection, library: LibraryId) -> Stora
                  JOIN editions e ON e.work_id = pa.work_id \
                  JOIN media_files m ON m.edition_id = e.id \
                  WHERE pa.library_id = ?1 AND pa.locked = 1 \
-             UNION SELECT d.path FROM photo_assets pa \
-                 JOIN editions e ON e.work_id = pa.work_id \
-                 JOIN media_files m ON m.edition_id = e.id \
-                 JOIN photo_derivatives d ON d.media_file_id = m.id \
+                          UNION SELECT d.path FROM photo_assets pa \
+                 JOIN photo_derivatives d ON d.work_id = pa.work_id \
                  WHERE pa.library_id = ?1 AND pa.locked = 1",
             vec![library_id.clone()],
         )
@@ -175,7 +173,7 @@ pub(crate) async fn locked_assets_to_derive(
 ) -> StorageResult<Vec<PhotoAsset>> {
     assets_where(
         conn,
-        "library_id = ?1 AND locked = 1 AND derived = 0 AND media = 'still' \
+        "library_id = ?1 AND locked = 1 AND derived = 0 \
          ORDER BY taken_at DESC LIMIT ?2",
         vec![
             id(library.into_uuid()),
@@ -185,7 +183,7 @@ pub(crate) async fn locked_assets_to_derive(
     .await
 }
 
-fn text_to_kind(text: &str) -> StorageResult<PhotoDerivativeKind> {
+pub(crate) fn text_to_kind(text: &str) -> StorageResult<PhotoDerivativeKind> {
     match text {
         "thumb" => Ok(PhotoDerivativeKind::Thumb),
         "preview" => Ok(PhotoDerivativeKind::Preview),
@@ -216,26 +214,8 @@ pub(crate) async fn asset_files(conn: &Connection, work: WorkId) -> StorageResul
         if let Some(file) = crate::repo::media_files::by_id(conn, media).await? {
             files.media.push(file);
         }
-        let mut rows = conn
-            .query(
-                "SELECT kind, path, width, height, size_bytes FROM photo_derivatives \
-                 WHERE media_file_id = ?1 ORDER BY kind",
-                vec![id(media.into_uuid())],
-            )
-            .await
-            .map_err(map_turso)?;
-        while let Some(row) = rows.next().await.map_err(map_turso)? {
-            let get = |index| row.get_value(index).map_err(map_turso);
-            files.derivatives.push(PhotoDerivative {
-                media_file_id: media,
-                kind: text_to_kind(col_text(&get(0)?)?)?,
-                path: col_text(&get(1)?)?.to_string(),
-                width: u32::try_from(col_int(&get(2)?)?).unwrap_or_default(),
-                height: u32::try_from(col_int(&get(3)?)?).unwrap_or_default(),
-                size_bytes: u64::try_from(col_int(&get(4)?)?).unwrap_or_default(),
-            });
-        }
     }
+    files.derivatives = super::photos::derivatives_of(conn, work).await?;
     Ok(files)
 }
 
@@ -283,10 +263,10 @@ pub(crate) async fn move_asset(
     }
     for derivative in &current.derivatives {
         conn.execute(
-            "UPDATE photo_derivatives SET path = ?3 WHERE media_file_id = ?1 AND kind = ?2",
+            "UPDATE photo_derivatives SET path = ?3 WHERE work_id = ?1 AND path = ?2",
             vec![
-                id(derivative.media_file_id.into_uuid()),
-                Value::Text(derivative_kind_to_text(derivative.kind).to_string()),
+                id(derivative.work_id.into_uuid()),
+                Value::Text(derivative.path.clone()),
                 Value::Text(moves[derivative.path.as_str()].to_string()),
             ],
         )
@@ -337,10 +317,11 @@ pub(crate) async fn download_file(
     if let Some(original) = super::photos::original_file(conn, work).await? {
         return Ok(Some(original));
     }
+    // The optimized copy kept in place of a discarded original.
     let mut rows = conn
         .query(
-            "SELECT m.id FROM editions e JOIN media_files m ON m.edition_id = e.id \
-             WHERE e.work_id = ?1 ORDER BY e.name, m.part_index LIMIT 1",
+            "SELECT media_file_id FROM photo_files \
+             WHERE work_id = ?1 AND role = 'primary' AND origin = 'optimized' LIMIT 1",
             vec![id(work.into_uuid())],
         )
         .await

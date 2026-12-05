@@ -180,11 +180,13 @@ async fn photo_views_trash_and_edits<S: Storage + ?Sized>(store: &S) {
             .await
             .contains(&a.work_id)
     );
+    let usage = store.photo_usage(library).await.expect("usage");
     assert_eq!(
-        store.photo_usage(library).await.expect("usage"),
-        before,
+        (usage.stored_bytes, usage.reserved_bytes),
+        (before.stored_bytes, before.reserved_bytes),
         "the trash counts toward the quota"
     );
+    assert!(usage.trash_bytes > 0, "and says what of it is the trash");
     let unchanged = store
         .change_photo_assets(owner, &[a.work_id], &PhotoChange::Favorite(false))
         .await

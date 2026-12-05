@@ -148,7 +148,7 @@ Each user an administrator allows can keep their own Photos library, private to 
 | Key                           | Default                    | Variable                             | Description                                                                                                                  |
 | ----------------------------- | -------------------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
 | `photos.dir`                  | `photos/` under `data_dir` | `NOFLEX_PHOTOS_DIR`                  | Every Photos library, encrypted. It holds originals, so put it on durable storage that's backed up, never on a cache volume. |
-| `photos.original_grace_days`  | `30`                       | `NOFLEX_PHOTOS_ORIGINAL_GRACE_DAYS`  | Days an optimized photo's original is kept when its library doesn't say.                                                     |
+| `photos.original_grace_days`  | `30`                       | `NOFLEX_PHOTOS_ORIGINAL_GRACE_DAYS`  | Days an optimized photo's original is kept after it lands; a library may ask for fewer, never more.                       |
 | `photos.abandon_upload_hours` | `168`                      | `NOFLEX_PHOTOS_ABANDON_UPLOAD_HOURS` | Hours an unfinished upload waits for the rest of its bytes. Until it's abandoned it counts against its owner's quota.        |
 
 ## Plugins

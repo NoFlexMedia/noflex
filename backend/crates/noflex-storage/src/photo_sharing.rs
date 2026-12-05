@@ -152,8 +152,9 @@ pub struct PhotoAlbum {
     pub description: Option<String>,
     /// The photo chosen to stand for it; null is its newest.
     pub cover_work_id: Option<WorkId>,
-    /// How photos in it are kept, when the album says. Nothing sets it yet.
-    #[graphql(skip)]
+    /// How its owner's photos in it are kept, when the album says: above
+    /// their device folder's rule and the library's default, below a
+    /// photo's own. Original wins between albums that disagree.
     pub fidelity: Option<PhotoFidelity>,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,

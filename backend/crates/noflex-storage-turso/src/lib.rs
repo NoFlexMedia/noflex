@@ -32,13 +32,14 @@ use noflex_storage::{
         PhotoImportState,
     },
     photo_locked::{PhotoAssetFiles, ResealedFile},
+    photo_saver::{Optimization, PhotoCommit, PhotoFile, PhotoImageFormat},
     photo_sharing::{
         AlbumAccess, AlbumActivity, AlbumMember, PartnerShare, PhotoAlbum, PhotoChange, PhotoScope,
         ShareLink, TrashPurge,
     },
     photos::{
-        Derivation, NewPhotoAsset, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoLibrary,
-        PhotoMonth, PhotoPolicy, PhotoUpload, PhotoUsage, UploadStart,
+        Derivation, NewPhotoAsset, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoFidelity,
+        PhotoLibrary, PhotoMonth, PhotoPolicy, PhotoUpload, PhotoUsage, UploadStart,
     },
     query::{
         HybridQuery, ItemPage, ListTagsQuery, ListWorksQuery, Page, PageCursor, SearchMode,
@@ -851,10 +852,19 @@ impl Storage for TursoStore {
         &self,
         upload: MediaFileId,
         asset: &NewPhotoAsset,
-    ) -> StorageResult<()> {
+    ) -> StorageResult<PhotoCommit> {
         transact!(self, Lane::Serial, |conn| repo::photos::commit_upload(
             conn, upload, asset
         ))
+    }
+    async fn restore_photo_original(
+        &self,
+        upload: MediaFileId,
+        file: &PhotoFile,
+    ) -> StorageResult<WorkId> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_saver::restore_original(conn, upload, file)
+        })
     }
     async fn get_photo_asset(&self, work: WorkId) -> StorageResult<Option<PhotoAsset>> {
         let (_schema, conn) = self.reader().await?;
@@ -879,11 +889,17 @@ impl Storage for TursoStore {
     }
     async fn photo_derivative(
         &self,
-        media_file: MediaFileId,
+        work: WorkId,
         kind: PhotoDerivativeKind,
+        format: PhotoImageFormat,
     ) -> StorageResult<Option<PhotoDerivative>> {
         let (_schema, conn) = self.reader().await?;
-        repo::photos::derivative(&conn, media_file, kind).await
+        repo::photos::derivative(&conn, work, kind, format).await
+    }
+    async fn record_photo_derivative(&self, derivative: &PhotoDerivative) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::photos::upsert_derivative(conn, derivative)
+        })
     }
     async fn photo_months(
         &self,
@@ -1239,6 +1255,80 @@ impl Storage for TursoStore {
     ) -> StorageResult<Vec<AttachedPhotoFolder>> {
         let (_schema, conn) = self.reader().await?;
         repo::photo_imports::folders(&conn, library).await
+    }
+
+    async fn photo_files(&self, work: WorkId) -> StorageResult<Vec<PhotoFile>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_saver::files(&conn, work).await
+    }
+    async fn add_photo_file(&self, file: &PhotoFile) -> StorageResult<()> {
+        transact!(self, Lane::Serial, |conn| repo::photo_saver::add_file(
+            conn, file
+        ))
+    }
+    async fn photo_burst(&self, cover: WorkId) -> StorageResult<Vec<PhotoAsset>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_saver::burst(&conn, cover).await
+    }
+    async fn set_photo_fidelity(
+        &self,
+        library: LibraryId,
+        works: &[WorkId],
+        fidelity: Option<PhotoFidelity>,
+        discard_at: OffsetDateTime,
+    ) -> StorageResult<Vec<PhotoAsset>> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_saver::set_fidelity(conn, library, works, fidelity, discard_at)
+        })
+    }
+    async fn refresh_photo_fidelity(
+        &self,
+        library: LibraryId,
+        discard_at: OffsetDateTime,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_saver::refresh_fidelity(conn, library, None, Some(discard_at))
+        })
+    }
+    async fn photo_assets_to_optimize(
+        &self,
+        limit: u32,
+        open_locked: &[LibraryId],
+    ) -> StorageResult<Vec<PhotoAsset>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_saver::assets_to_optimize(&conn, limit, open_locked).await
+    }
+    async fn record_photo_optimization(
+        &self,
+        work: WorkId,
+        optimization: &Optimization,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_saver::record_optimization(conn, work, optimization)
+        })
+    }
+    async fn mark_photo_file_verified(&self, file: MediaFileId) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::photo_saver::mark_verified(conn, file)
+        })
+    }
+    async fn photo_originals_due(
+        &self,
+        now: OffsetDateTime,
+        limit: u32,
+        open_locked: &[LibraryId],
+    ) -> StorageResult<Vec<PhotoAsset>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_saver::originals_due(&conn, now, limit, open_locked).await
+    }
+    async fn discard_photo_originals(
+        &self,
+        work: WorkId,
+        now: OffsetDateTime,
+    ) -> StorageResult<Vec<PhotoFile>> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_saver::discard_originals(conn, work, now)
+        })
     }
 
     async fn get_user_restrictions(&self, user: UserId) -> StorageResult<Option<UserRestrictions>> {

@@ -685,6 +685,21 @@ CREATE TABLE IF NOT EXISTS photo_assets (
     -- Whether its thumbnail and preview are made: 0 not yet, 1 made,
     -- 2 the file couldn't be read.
     derived             INTEGER NOT NULL DEFAULT 0,
+    -- Fidelity asked for this asset alone, and by the device folder it was
+    -- uploaded from; `fidelity` is what applies, kept current by
+    -- `photo_fidelity`'s resolver.
+    fidelity_override   TEXT,
+    fidelity_hint       TEXT,
+    -- Whether its optimized copies are made: 0 not yet, 1 made, 2 they
+    -- couldn't be.
+    optimized           INTEGER NOT NULL DEFAULT 0,
+    -- What groups it with other captures: an Apple ContentIdentifier pairs
+    -- a Live Photo's still and clip, a burst id its frames (`burst_pick` the
+    -- camera's own choice of cover), the file name's stem a RAW+JPEG pair.
+    content_id          TEXT,
+    burst_id            TEXT,
+    burst_pick          INTEGER NOT NULL DEFAULT 0,
+    file_stem           TEXT,
     UNIQUE (library_id, checksum)
 );
 
@@ -698,16 +713,19 @@ CREATE INDEX IF NOT EXISTS photo_assets_underived
 CREATE INDEX IF NOT EXISTS photo_assets_device
     ON photo_assets(library_id, device_asset_id);
 
--- Sealed pictures made from a media file: a thumbnail for grids, a preview
--- for viewing. Caches, but sealed like everything in a Photos library.
+-- Sealed pictures made from a photo or video: a thumbnail for grids, a
+-- preview for viewing, each as AVIF and JPEG. Caches, but sealed like
+-- everything in a Photos library. They belong to the asset, not a file, so
+-- they outlive the original they were made from.
 CREATE TABLE IF NOT EXISTS photo_derivatives (
-    media_file_id BLOB NOT NULL REFERENCES media_files(id) ON DELETE CASCADE,
-    kind          TEXT NOT NULL,
-    path          TEXT NOT NULL,
-    width         INTEGER NOT NULL,
-    height        INTEGER NOT NULL,
-    size_bytes    INTEGER NOT NULL,
-    PRIMARY KEY (media_file_id, kind)
+    work_id    BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL,
+    format     TEXT NOT NULL,
+    path       TEXT NOT NULL,
+    width      INTEGER NOT NULL,
+    height     INTEGER NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    PRIMARY KEY (work_id, kind, format)
 );
 
 -- An upload in flight. Its id is the media file it becomes, whose key seals
@@ -726,8 +744,44 @@ CREATE TABLE IF NOT EXISTS photo_uploads (
     created_at      TEXT NOT NULL,
     -- Bound for the Locked Folder: sealed under its key as it arrives.
     locked          INTEGER NOT NULL DEFAULT 0,
+    -- The asset whose discarded original this brings back, if it does.
+    restores        BLOB REFERENCES works(id) ON DELETE CASCADE,
     UNIQUE (library_id, checksum)
 );
+
+-- Storage saver and multi-frame captures.
+--
+-- Every file of a photo or video: the `media_files` subtype saying what it
+-- holds and where it came from. An upload has no source. A copy made from
+-- another file names it, and loses it when that file is discarded, so a
+-- file counts toward its owner's quota exactly when it has no source:
+-- uploads always, an optimized copy or an extracted clip once its original
+-- is gone. `checksum` is an upload's SHA-256, so a clip or RAW paired into
+-- another asset still isn't sent twice; `verified` that an optimized copy
+-- was decoded and matched its original before the original was discarded.
+CREATE TABLE IF NOT EXISTS photo_files (
+    media_file_id BLOB PRIMARY KEY REFERENCES media_files(id) ON DELETE CASCADE,
+    work_id       BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+    -- primary, motion, frame or raw.
+    role          TEXT NOT NULL,
+    -- upload, optimized or extracted.
+    origin        TEXT NOT NULL,
+    source_id     BLOB REFERENCES media_files(id) ON DELETE SET NULL,
+    mime          TEXT NOT NULL,
+    width         INTEGER,
+    height        INTEGER,
+    checksum      BLOB,
+    verified      INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS photo_files_work ON photo_files(work_id);
+CREATE INDEX IF NOT EXISTS photo_files_source ON photo_files(source_id);
+CREATE INDEX IF NOT EXISTS photo_files_checksum ON photo_files(checksum);
+CREATE INDEX IF NOT EXISTS photo_assets_content ON photo_assets(library_id, content_id);
+CREATE INDEX IF NOT EXISTS photo_assets_burst ON photo_assets(library_id, burst_id);
+CREATE INDEX IF NOT EXISTS photo_assets_stem ON photo_assets(library_id, file_stem);
+CREATE INDEX IF NOT EXISTS photo_assets_unoptimized ON photo_assets(optimized);
+CREATE INDEX IF NOT EXISTS photo_assets_discard ON photo_assets(original_discard_at);
 
 -- Host-side bookkeeping for plugin background tasks. Plugins never see
 -- these tables; the plugin-host scheduler is the only writer. No FKs —

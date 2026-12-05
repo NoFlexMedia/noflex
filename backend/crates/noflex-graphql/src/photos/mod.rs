@@ -37,9 +37,6 @@ use organize::{PhotoScopeInput, scope_of};
 pub(crate) use sharing::JwtLinkTokens;
 pub use sharing::{PhotoSharingMutation, PhotoSharingQuery, shared_photo_token_target};
 
-/// The longest an optimized photo's original can be kept, in days.
-const MAX_GRACE_DAYS: u32 = 365;
-
 /// The longest name a Photos library can have, in characters.
 const MAX_NAME_CHARS: usize = 100;
 
@@ -60,10 +57,16 @@ async fn policy_of(storage: &Arc<dyn Storage>, user: UserId) -> async_graphql::R
         .unwrap_or_else(|| PhotoPolicy::default_for(user)))
 }
 
-fn check_grace_days(days: Option<u32>) -> async_graphql::Result<()> {
+/// A library's grace period is the administrator's at most.
+fn check_grace_days(ctx: &Context<'_>, days: Option<u32>) -> async_graphql::Result<()> {
+    let most = ctx
+        .data_opt::<noflex_storage::PhotoServerSettings>()
+        .copied()
+        .unwrap_or_default()
+        .original_grace_days;
     match days {
-        Some(days) if days > MAX_GRACE_DAYS => Err(async_graphql::Error::new(format!(
-            "an original is kept at most {MAX_GRACE_DAYS} days"
+        Some(days) if days > most => Err(async_graphql::Error::new(format!(
+            "an original is kept at most {most} days"
         ))),
         _ => Ok(()),
     }
@@ -82,7 +85,7 @@ pub struct PhotoPolicyInput {
 pub struct PhotoLibrarySettingsInput {
     pub default_fidelity: PhotoFidelity,
     /// Days an optimized photo's original is kept; null is the server's
-    /// default.
+    /// default. At most `maxOriginalGraceDays`.
     pub original_grace_days: Option<u32>,
     pub pregenerate_previews: bool,
 }
@@ -295,11 +298,23 @@ impl PhotosMutation {
             allow_original: input.allow_original,
             allow_pregenerated_previews: input.allow_pregenerated_previews,
         };
-        match storage(ctx)?.set_photo_policy(&policy).await {
-            Ok(()) => Ok(policy),
-            Err(StorageError::NotFound) => Err(async_graphql::Error::new("user not found")),
-            Err(e) => Err(gql_err(e)),
+        let storage = storage(ctx)?;
+        match storage.set_photo_policy(&policy).await {
+            Ok(()) => {}
+            Err(StorageError::NotFound) => return Err(async_graphql::Error::new("user not found")),
+            Err(e) => return Err(gql_err(e)),
         }
+        // Taking away originals makes everything optimized from now.
+        if let Some(library) = storage.photo_library_of(user_id).await.map_err(gql_err)? {
+            storage
+                .refresh_photo_fidelity(
+                    library.library_id,
+                    crate::photo_saver::discard_at(ctx, &library),
+                )
+                .await
+                .map_err(gql_err)?;
+        }
+        Ok(policy)
     }
 
     /// Create the caller's own Photos library, private to them,
@@ -358,6 +373,11 @@ impl PhotosMutation {
     /// library has already, or is already receiving, isn't sent twice. One
     /// that would take the library past its quota is refused with code
     /// `PHOTO_QUOTA_EXCEEDED`.
+    ///
+    /// The original of a photo the library keeps only optimized, matched by
+    /// checksum or `deviceAssetId`, is `NEW` when the caller may keep
+    /// originals: sending it brings the original back, and keeps the photo
+    /// as `ORIGINAL`.
     async fn begin_photo_upload(
         &self,
         ctx: &Context<'_>,
@@ -415,6 +435,7 @@ impl PhotosMutation {
             taken_at_hint: input.taken_at,
             created_at: OffsetDateTime::now_utc(),
             locked: input.locked,
+            restores: None,
         };
         let started = storage
             .begin_photo_upload(&upload, quota)
@@ -477,7 +498,7 @@ impl PhotosMutation {
     ) -> async_graphql::Result<PhotoLibrary> {
         let user = access::user(ctx)?;
         let storage = storage(ctx)?;
-        check_grace_days(input.original_grace_days)?;
+        check_grace_days(ctx, input.original_grace_days)?;
         let mut photos = storage
             .photo_library_of(user)
             .await
@@ -488,6 +509,13 @@ impl PhotosMutation {
         photos.pregenerate_previews = input.pregenerate_previews;
         storage
             .update_photo_library(&photos)
+            .await
+            .map_err(gql_err)?;
+        storage
+            .refresh_photo_fidelity(
+                photos.library_id,
+                crate::photo_saver::discard_at(ctx, &photos),
+            )
             .await
             .map_err(gql_err)?;
         Ok(photos)

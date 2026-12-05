@@ -332,6 +332,7 @@ pub(crate) async fn land(
         taken_at_hint: None,
         created_at: taken,
         locked: false,
+        restores: None,
     };
     store
         .begin_photo_upload(&upload, None)
@@ -402,7 +403,10 @@ pub(crate) async fn land(
         has_gain_map: false,
         is_panorama: false,
         fidelity: PhotoFidelity::Original,
+        fidelity_override: None,
+        fidelity_hint: None,
         original_discard_at: None,
+        has_original: true,
         checksum,
         device_asset_id: Some(format!("device-{seed}")),
         favorite: false,
@@ -411,6 +415,11 @@ pub(crate) async fn land(
         taken_month: format!("{}-{:02}", taken.year(), u8::from(taken.month())),
         thumbhash: None,
         locked: false,
+        content_id: None,
+        burst_id: None,
+        burst_pick: false,
+        file_stem: None,
+        burst_count: 0,
     };
     let id = work.id;
     store
@@ -421,6 +430,7 @@ pub(crate) async fn land(
                 edition,
                 media_file,
                 asset,
+                mime: "image/jpeg".into(),
             },
         )
         .await
@@ -491,6 +501,8 @@ async fn the_timeline_lays_out_months_then_fills_them() {
             &noflex_storage::Derivation::Made {
                 thumbhash: vec![9, 9],
                 derivatives: Vec::new(),
+                extracted: Vec::new(),
+                size: None,
             },
         )
         .await

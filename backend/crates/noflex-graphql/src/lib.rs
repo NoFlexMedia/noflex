@@ -36,6 +36,7 @@ mod metadata;
 mod multi_server;
 mod photo_admin;
 mod photo_devices;
+mod photo_saver;
 pub mod photos;
 pub use metadata::MetadataSearch;
 pub use photos::shared_photo_token_target;
@@ -178,6 +179,7 @@ pub struct Mutation(
     segments::SegmentsMutation,
     storage_locations::StorageLocationsMutation,
     local_urls::LocalUrlsMutation,
+    photo_saver::PhotoSaverMutation,
     photos::PhotosMutation,
     photos::LockedFolderMutation,
     photos::PhotoTransferMutation,
@@ -959,6 +961,9 @@ pub struct SchemaContext {
     /// The Locked Folder, zip downloads and imports. Absent → they error
     /// with "Photos isn't available on this server".
     pub photo_vault: Option<Arc<dyn photos::PhotoVaultService>>,
+    /// What the administrator set for every Photos library. Absent → the
+    /// defaults.
+    pub photos: Option<noflex_storage::PhotoServerSettings>,
 }
 
 impl SchemaContext {
@@ -1063,6 +1068,7 @@ pub fn build_schema(ctx: SchemaContext) -> NoflexSchema {
     if let Some(photo_vault) = ctx.photo_vault {
         builder = builder.data(photo_vault);
     }
+    builder = builder.data(ctx.photos.unwrap_or_default());
     if let Some(storage_locations) = ctx.storage_locations {
         builder = builder.data(storage_locations);
     }

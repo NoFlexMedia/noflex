@@ -618,6 +618,7 @@ impl Run<'_> {
             taken_at_hint: item.sidecar.as_ref().and_then(|s| s.taken_at),
             created_at: OffsetDateTime::now_utc(),
             locked: false,
+            restores: None,
         };
         let work = match storage.begin_photo_upload(&upload, self.quota).await {
             Ok(UploadStart::New(_)) => match ingest.land(&upload, &self.key).await {

@@ -244,7 +244,14 @@ impl PhotoAlbumsMutation {
         let user = access::user(ctx)?;
         let storage = storage(ctx)?;
         owned_album(storage, id, user).await?;
-        storage.delete_photo_album(id).await.map_err(gql_err)
+        let deleted = storage.delete_photo_album(id).await.map_err(gql_err)?;
+        if deleted
+            .as_ref()
+            .is_some_and(|album| album.fidelity.is_some())
+        {
+            crate::photo_saver::refresh_library_of(ctx, user).await?;
+        }
+        Ok(deleted)
     }
 
     /// Add photos of the caller's own to an album they own or contribute to.
@@ -269,6 +276,9 @@ impl PhotoAlbumsMutation {
             .add_photo_album_items(album.id, user, &work_ids, OffsetDateTime::now_utc())
             .await
             .map_err(gql_err)?;
+        if album.fidelity.is_some() {
+            crate::photo_saver::refresh_library_of(ctx, album.owner_id).await?;
+        }
         storage
             .get_photo_album(album.id)
             .await
@@ -301,6 +311,9 @@ impl PhotoAlbumsMutation {
             .remove_photo_album_items(album.id, &work_ids, added_by)
             .await
             .map_err(gql_err)?;
+        if album.fidelity.is_some() {
+            crate::photo_saver::refresh_library_of(ctx, album.owner_id).await?;
+        }
         storage
             .get_photo_album(album.id)
             .await

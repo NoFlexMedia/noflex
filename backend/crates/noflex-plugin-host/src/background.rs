@@ -31,6 +31,11 @@ pub enum BackgroundTaskKind {
     Segments,
     /// Bringing Google Takeouts and attached folders into Photos libraries.
     PhotoImports,
+    /// Making thumbnails and previews for Photos libraries.
+    PhotoPictures,
+    /// Making the storage saver's copies of photos and videos, and
+    /// discarding originals once they're due.
+    PhotoOptimize,
 }
 
 /// What a run is doing now.
@@ -55,6 +60,12 @@ pub enum BackgroundStep {
     ListingPhotos,
     /// Sealing and adding an import's photos and videos.
     ImportingPhotos,
+    /// Making photos' and videos' thumbnails and previews.
+    PhotoPictures,
+    /// Making optimized copies of photos and videos.
+    PhotoOptimizing,
+    /// Checking optimized copies and discarding the originals they replace.
+    PhotoDiscarding,
 }
 
 /// A sweep and how it's going.

@@ -101,8 +101,9 @@ impl PhotoAsset {
         crate::photo_sharing::PhotoPerson::of(ctx, self.owner_id).await
     }
 
-    /// A small JPEG for grids, about 640 px on its long edge; null until it's
-    /// made.
+    /// A small picture for grids, about 640 px on its long edge: a video's
+    /// is a frame of it. AVIF when the request accepts it, JPEG otherwise;
+    /// null until it's made.
     async fn thumb_url(
         &self,
         ctx: &async_graphql::Context<'_>,
@@ -113,16 +114,58 @@ impl PhotoAsset {
         self.signed(ctx, "thumb").map(Some)
     }
 
-    /// A screen-sized JPEG for viewing, about 2048 px on its long edge; null
-    /// until it's made.
+    /// For a still, a screen-sized picture for viewing, about 2048 px on its
+    /// long edge, AVIF when the request accepts it and JPEG otherwise; null
+    /// until it can be shown. For a video, a stream a browser plays: its AV1
+    /// copy once made, the original until then. Honours byte ranges.
     async fn preview_url(
         &self,
         ctx: &async_graphql::Context<'_>,
     ) -> async_graphql::Result<Option<String>> {
-        if self.thumbhash.is_none() {
+        match self.media {
+            PhotoMedia::Video => self.signed(ctx, "video").map(Some),
+            PhotoMedia::Still if self.thumbhash.is_none() => Ok(None),
+            PhotoMedia::Still => self.signed(ctx, "preview").map(Some),
+        }
+    }
+
+    /// The clip of a motion photo or Live Photo, to play; null when it has
+    /// none. Honours byte ranges.
+    async fn motion_url(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<String>> {
+        if !self.has_motion {
             return Ok(None);
         }
-        self.signed(ctx, "preview").map(Some)
+        self.signed(ctx, "motion").map(Some)
+    }
+
+    /// Every file it's kept as: the original while it's kept, its optimized
+    /// copy, a clip, alternate frames, a RAW.
+    async fn files(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Vec<crate::photo_saver::PhotoFile>> {
+        crate::domain::complex_storage(ctx)?
+            .photo_files(self.work_id)
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))
+    }
+
+    /// The frames of the burst it's the cover of, cover first then in the
+    /// order they were taken; empty when it isn't a burst's cover.
+    async fn burst_frames(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Vec<PhotoAsset>> {
+        if self.burst_count == 0 {
+            return Ok(Vec::new());
+        }
+        crate::domain::complex_storage(ctx)?
+            .photo_burst(self.work_id)
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))
     }
 
     /// The name it was uploaded under, for saving it as.
@@ -140,8 +183,11 @@ impl PhotoAsset {
     async fn original_url(
         &self,
         ctx: &async_graphql::Context<'_>,
-    ) -> async_graphql::Result<String> {
-        self.signed(ctx, "original")
+    ) -> async_graphql::Result<Option<String>> {
+        if !self.has_original {
+            return Ok(None);
+        }
+        self.signed(ctx, "original").map(Some)
     }
 }
 
@@ -152,27 +198,58 @@ impl PhotoAsset {
         ctx: &async_graphql::Context<'_>,
         file: &str,
     ) -> async_graphql::Result<String> {
-        let path = format!("/photos/assets/{}/{file}", self.work_id);
-        let user = crate::access::request_user(ctx)?;
-        let Some(signer) = ctx.data_opt::<std::sync::Arc<dyn crate::MediaUrlSigner>>() else {
-            return Ok(path);
-        };
-        let token = signer
-            .sign_photo_token(
-                user.user_id,
-                crate::access::caller_session(ctx),
-                self.work_id,
-            )
-            .map_err(async_graphql::Error::new)?;
-        Ok(format!(
-            "{path}?token={}",
-            crate::domain::percent_encode(&token)
-        ))
+        signed_photo_url(ctx, self.work_id, file)
+    }
+}
+
+/// `/photos/assets/{work}/{file}`, signed for the caller.
+pub(crate) fn signed_photo_url(
+    ctx: &async_graphql::Context<'_>,
+    work: noflex_core::WorkId,
+    file: &str,
+) -> async_graphql::Result<String> {
+    let path = format!("/photos/assets/{work}/{file}");
+    let user = crate::access::request_user(ctx)?;
+    let Some(signer) = ctx.data_opt::<std::sync::Arc<dyn crate::MediaUrlSigner>>() else {
+        return Ok(path);
+    };
+    let token = signer
+        .sign_photo_token(user.user_id, crate::access::caller_session(ctx), work)
+        .map_err(async_graphql::Error::new)?;
+    Ok(format!(
+        "{path}?token={}",
+        crate::domain::percent_encode(&token)
+    ))
+}
+
+/// What the administrator set for every Photos library, in the server's
+/// configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PhotoServerSettings {
+    /// Days an optimized photo's original is kept after it lands: the
+    /// default, and the most a library may ask for.
+    pub original_grace_days: u32,
+}
+
+impl Default for PhotoServerSettings {
+    fn default() -> Self {
+        Self {
+            original_grace_days: 30,
+        }
     }
 }
 
 #[async_graphql::ComplexObject]
 impl PhotoLibrary {
+    /// The most days `originalGraceDays` may be, and what applies while it's
+    /// null, as the administrator set.
+    async fn max_original_grace_days(&self, ctx: &async_graphql::Context<'_>) -> u32 {
+        ctx.data_opt::<PhotoServerSettings>()
+            .copied()
+            .unwrap_or_default()
+            .original_grace_days
+    }
+
     /// What the library takes up.
     async fn usage(&self, ctx: &async_graphql::Context<'_>) -> async_graphql::Result<PhotoUsage> {
         crate::domain::complex_storage(ctx)?
@@ -251,10 +328,22 @@ pub struct PhotoAsset {
     /// Whether it carries an HDR gain map.
     pub has_gain_map: bool,
     pub is_panorama: bool,
+    /// How it's kept: the first of its own fidelity, its albums' rule, its
+    /// device folder's rule and its library's default, and optimized
+    /// whatever they say when its owner may not keep originals.
     pub fidelity: PhotoFidelity,
+    /// How it was asked to be kept on its own; null leaves it to the rules
+    /// above it.
+    pub fidelity_override: Option<PhotoFidelity>,
+    /// How the device folder it was uploaded from asked for it to be kept.
+    #[graphql(skip)]
+    pub fidelity_hint: Option<PhotoFidelity>,
     /// When the original goes, leaving the optimized copy; null while it's
     /// kept.
     pub original_discard_at: Option<OffsetDateTime>,
+    /// Whether the original as uploaded is still kept. Once it's discarded,
+    /// uploading it again brings it back.
+    pub has_original: bool,
     /// SHA-256 of the original as uploaded, hex.
     pub checksum: String,
     /// The uploading device's id for it, for telling what's backed up.
@@ -269,6 +358,22 @@ pub struct PhotoAsset {
     /// A ThumbHash of the picture, once it's been made.
     #[graphql(skip)]
     pub thumbhash: Option<Vec<u8>>,
+    /// The Apple ContentIdentifier pairing a Live Photo's still and clip.
+    #[graphql(skip)]
+    pub content_id: Option<String>,
+    /// The burst it's a frame of, and whether the camera picked it as the
+    /// burst's cover.
+    #[graphql(skip)]
+    pub burst_id: Option<String>,
+    #[graphql(skip)]
+    pub burst_pick: bool,
+    /// Its file name without the extension, lowercased, which a RAW and the
+    /// JPEG shot with it share.
+    #[graphql(skip)]
+    pub file_stem: Option<String>,
+    /// How many frames the burst it's the cover of has, itself included; 0
+    /// when it isn't a burst's cover. Only the cover is on the timeline.
+    pub burst_count: u32,
 }
 
 /// A picture made from a photo or video.
@@ -280,11 +385,12 @@ pub enum PhotoDerivativeKind {
     Preview,
 }
 
-/// A sealed picture made from a media file.
+/// A sealed picture made from a photo or video.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhotoDerivative {
-    pub media_file_id: noflex_core::MediaFileId,
+    pub work_id: noflex_core::WorkId,
     pub kind: PhotoDerivativeKind,
+    pub format: crate::photo_saver::PhotoImageFormat,
     pub path: String,
     pub width: u32,
     pub height: u32,
@@ -297,6 +403,11 @@ pub enum Derivation {
     Made {
         thumbhash: Vec<u8>,
         derivatives: Vec<PhotoDerivative>,
+        /// Parts cut out of the original: a motion photo's clip, Top Shot's
+        /// frames.
+        extracted: Vec<crate::photo_saver::PhotoFile>,
+        /// Its size as stored, for a video, whose upload didn't say.
+        size: Option<(u32, u32)>,
     },
     /// Its file couldn't be read as a picture; it isn't tried again.
     Unreadable,
@@ -328,6 +439,9 @@ pub struct PhotoUpload {
     pub created_at: OffsetDateTime,
     /// Bound for the Locked Folder, and sealed under its key as it arrives.
     pub locked: bool,
+    /// The asset whose discarded original this upload brings back, set by
+    /// [`Storage::begin_photo_upload`](crate::Storage::begin_photo_upload).
+    pub restores: Option<noflex_core::WorkId>,
 }
 
 /// How [`Storage::begin_photo_upload`](crate::Storage::begin_photo_upload)
@@ -345,12 +459,26 @@ pub enum UploadStart {
 }
 
 /// What a Photos library takes up, in bytes.
+///
+/// What counts toward a quota is every original still kept, grace period
+/// included, every optimized copy whose original is gone, and the trash.
+/// Pictures made for viewing, and copies made while their original is
+/// kept, don't.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, SimpleObject)]
 pub struct PhotoUsage {
-    /// Every file its assets keep.
+    /// What counts: `originalBytes` and `optimizedBytes`.
     pub stored_bytes: u64,
     /// Uploads in flight, held against the quota until they land.
     pub reserved_bytes: u64,
+    /// Files kept as they were uploaded.
+    pub original_bytes: u64,
+    /// Optimized copies and clips kept in place of a discarded original.
+    pub optimized_bytes: u64,
+    /// Of what counts, what's in the trash.
+    pub trash_bytes: u64,
+    /// What doesn't count: thumbnails, previews, and copies made while their
+    /// original is kept.
+    pub derived_bytes: u64,
 }
 
 impl PhotoUsage {
@@ -366,4 +494,6 @@ pub struct NewPhotoAsset {
     pub edition: crate::Edition,
     pub media_file: crate::MediaFile,
     pub asset: PhotoAsset,
+    /// The uploaded file's type.
+    pub mime: String,
 }

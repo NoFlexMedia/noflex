@@ -4,6 +4,7 @@ use noflex_core::{LibraryId, MediaFileId, UserId, WorkId};
 use noflex_storage::{
     domain::{Library, MediaFile},
     error::{StorageError, StorageResult},
+    photo_saver::{PhotoCommit, PhotoImageFormat},
     photos::{
         Derivation, NewPhotoAsset, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoFidelity,
         PhotoLibrary, PhotoLocation, PhotoMedia, PhotoPolicy, PhotoUpload, PhotoUsage, UploadStart,
@@ -324,7 +325,7 @@ pub(crate) async fn any_library_key(conn: &Connection) -> StorageResult<bool> {
     Ok(col_int(&row.get_value(0).map_err(map_turso)?)? != 0)
 }
 
-fn checksum_blob(hex_text: &str) -> StorageResult<Value> {
+pub(crate) fn checksum_blob(hex_text: &str) -> StorageResult<Value> {
     let bytes = hex::decode(hex_text)
         .ok()
         .filter(|b| b.len() == 32)
@@ -332,7 +333,7 @@ fn checksum_blob(hex_text: &str) -> StorageResult<Value> {
     Ok(Value::Blob(bytes))
 }
 
-fn checksum_text(value: &Value) -> StorageResult<String> {
+pub(crate) fn checksum_text(value: &Value) -> StorageResult<String> {
     Ok(hex::encode(col_blob(value)?))
 }
 
@@ -352,13 +353,29 @@ pub(crate) fn time_opt(value: &Value) -> StorageResult<Option<OffsetDateTime>> {
 }
 
 pub(crate) async fn usage(conn: &Connection, library: LibraryId) -> StorageResult<PhotoUsage> {
+    // A file counts exactly when it has no source: see `photo_files`.
     let mut rows = conn
         .query(
             "SELECT \
-                 (SELECT COALESCE(SUM(m.size_bytes), 0) FROM works w \
-                     JOIN editions e ON e.work_id = w.id \
-                     JOIN media_files m ON m.edition_id = e.id \
-                     WHERE w.library_id = ?1), \
+                 (SELECT COALESCE(SUM(m.size_bytes), 0) FROM photo_files f \
+                     JOIN media_files m ON m.id = f.media_file_id \
+                     JOIN photo_assets a ON a.work_id = f.work_id \
+                     WHERE a.library_id = ?1 AND f.origin = 'upload'), \
+                 (SELECT COALESCE(SUM(m.size_bytes), 0) FROM photo_files f \
+                     JOIN media_files m ON m.id = f.media_file_id \
+                     JOIN photo_assets a ON a.work_id = f.work_id \
+                     WHERE a.library_id = ?1 AND f.origin <> 'upload' AND f.source_id IS NULL), \
+                 (SELECT COALESCE(SUM(m.size_bytes), 0) FROM photo_files f \
+                     JOIN media_files m ON m.id = f.media_file_id \
+                     JOIN photo_assets a ON a.work_id = f.work_id \
+                     WHERE a.library_id = ?1 AND f.source_id IS NULL \
+                         AND a.trashed_at IS NOT NULL), \
+                 (SELECT COALESCE(SUM(m.size_bytes), 0) FROM photo_files f \
+                     JOIN media_files m ON m.id = f.media_file_id \
+                     JOIN photo_assets a ON a.work_id = f.work_id \
+                     WHERE a.library_id = ?1 AND f.source_id IS NOT NULL) \
+                 + (SELECT COALESCE(SUM(d.size_bytes), 0) FROM photo_derivatives d \
+                     JOIN photo_assets a ON a.work_id = d.work_id WHERE a.library_id = ?1), \
                  (SELECT COALESCE(SUM(size_bytes), 0) FROM photo_uploads WHERE library_id = ?1)",
             vec![id(library.into_uuid())],
         )
@@ -373,14 +390,19 @@ pub(crate) async fn usage(conn: &Connection, library: LibraryId) -> StorageResul
         let value = col_int(&row.get_value(index).map_err(map_turso)?)?;
         u64::try_from(value).map_err(|_| StorageError::Backend("negative size".into()))
     };
+    let (original_bytes, optimized_bytes) = (bytes(0)?, bytes(1)?);
     Ok(PhotoUsage {
-        stored_bytes: bytes(0)?,
-        reserved_bytes: bytes(1)?,
+        stored_bytes: original_bytes + optimized_bytes,
+        reserved_bytes: bytes(4)?,
+        original_bytes,
+        optimized_bytes,
+        trash_bytes: bytes(2)?,
+        derived_bytes: bytes(3)?,
     })
 }
 
 const UPLOAD_COLUMNS: &str = "id, library_id, file_name, size_bytes, checksum, device_asset_id, \
-     fidelity, taken_at_hint, created_at, locked";
+     fidelity, taken_at_hint, created_at, locked, restores";
 
 fn upload_from_row(row: &Row) -> StorageResult<PhotoUpload> {
     let get = |index| row.get_value(index).map_err(map_turso);
@@ -398,6 +420,9 @@ fn upload_from_row(row: &Row) -> StorageResult<PhotoUpload> {
         taken_at_hint: time_opt(&get(7)?)?,
         created_at: text_to_dt(col_text(&get(8)?)?)?,
         locked: col_int(&get(9)?)? != 0,
+        restores: col_blob_opt(&get(10)?)?
+            .map(|b| blob_to_uuid(b.as_slice()).map(WorkId::from_uuid))
+            .transpose()?,
     })
 }
 
@@ -457,6 +482,7 @@ pub(crate) async fn delete_upload(
     Ok(found)
 }
 
+/// The asset holding content `checksum`, as itself or as one of its parts.
 async fn asset_with_checksum(
     conn: &Connection,
     library: LibraryId,
@@ -464,7 +490,11 @@ async fn asset_with_checksum(
 ) -> StorageResult<Option<WorkId>> {
     let mut rows = conn
         .query(
-            "SELECT work_id FROM photo_assets WHERE library_id = ?1 AND checksum = ?2",
+            "SELECT work_id FROM photo_assets WHERE library_id = ?1 AND checksum = ?2 \
+             UNION ALL SELECT f.work_id FROM photo_files f \
+                 JOIN photo_assets a ON a.work_id = f.work_id \
+                 WHERE a.library_id = ?1 AND f.checksum = ?2 \
+             LIMIT 1",
             vec![id(library.into_uuid()), checksum_blob(checksum)?],
         )
         .await
@@ -484,7 +514,10 @@ pub(crate) async fn begin_upload(
     upload: &PhotoUpload,
     quota_bytes: Option<u64>,
 ) -> StorageResult<UploadStart> {
-    if let Some(work) = asset_with_checksum(conn, upload.library_id, &upload.checksum).await? {
+    let restores = crate::repo::photo_saver::restorable(conn, upload).await?;
+    if restores.is_none()
+        && let Some(work) = asset_with_checksum(conn, upload.library_id, &upload.checksum).await?
+    {
         return Ok(UploadStart::Existing(work));
     }
     let same = uploads_where(
@@ -512,7 +545,8 @@ pub(crate) async fn begin_upload(
         .map_err(|_| StorageError::InvalidInput("upload too large".into()))?;
     conn.execute(
         &format!(
-            "INSERT INTO photo_uploads ({UPLOAD_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
+            "INSERT INTO photo_uploads ({UPLOAD_COLUMNS}) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
         ),
         vec![
             id(upload.id.into_uuid()),
@@ -525,24 +559,34 @@ pub(crate) async fn begin_upload(
             opt_time(upload.taken_at_hint)?,
             Value::Text(dt_to_text(upload.created_at)?),
             Value::Integer(i64::from(upload.locked)),
+            restores.map_or(Value::Null, |work| id(work.into_uuid())),
         ],
     )
     .await
     .map_err(map_turso)?;
-    Ok(UploadStart::New(upload.clone()))
+    Ok(UploadStart::New(PhotoUpload {
+        restores,
+        ..upload.clone()
+    }))
 }
 
 const ASSET_COLUMNS: &str = "work_id, library_id, media, taken_at, taken_offset_min, latitude, \
      longitude, altitude, width, height, orientation, camera_make, camera_model, lens, has_motion, \
      has_gain_map, is_panorama, fidelity, original_discard_at, checksum, device_asset_id, \
-     favorite, archived, trashed_at, taken_month, thumbhash, locked";
+     favorite, archived, trashed_at, taken_month, thumbhash, locked, fidelity_override, \
+     fidelity_hint, content_id, burst_id, burst_pick, file_stem";
 
-/// [`ASSET_COLUMNS`] as read, with the owner the library gives it. Read from
-/// `photo_assets` unaliased.
+/// [`ASSET_COLUMNS`] as read, with what's worked out from other rows: the
+/// owner the library gives it, whether the original is kept, and how many
+/// frames a burst's cover stands for. Read from `photo_assets` unaliased.
 pub(crate) fn asset_select() -> String {
     format!(
         "{ASSET_COLUMNS}, \
-         (SELECT owner_id FROM photo_libraries WHERE library_id = photo_assets.library_id)"
+         (SELECT owner_id FROM photo_libraries WHERE library_id = photo_assets.library_id), \
+         EXISTS (SELECT 1 FROM photo_files f WHERE f.work_id = photo_assets.work_id \
+             AND f.role = 'primary' AND f.origin = 'upload'), \
+         CASE WHEN burst_id IS NULL THEN 0 ELSE \
+             (SELECT COUNT(*) FROM works c WHERE c.parent_id = photo_assets.work_id) END"
     )
 }
 
@@ -563,7 +607,7 @@ fn text_to_media(text: &str) -> StorageResult<PhotoMedia> {
     }
 }
 
-fn opt_u32(value: Option<u32>) -> Value {
+pub(crate) fn opt_u32(value: Option<u32>) -> Value {
     value.map_or(Value::Null, |v| Value::Integer(i64::from(v)))
 }
 
@@ -580,7 +624,7 @@ fn real_opt(value: &Value) -> StorageResult<Option<f64>> {
     })
 }
 
-fn u32_opt(value: &Value) -> StorageResult<Option<u32>> {
+pub(crate) fn u32_opt(value: &Value) -> StorageResult<Option<u32>> {
     col_int_opt(value)?
         .map(|v| u32::try_from(v).map_err(|_| StorageError::Backend("out of range".into())))
         .transpose()
@@ -594,7 +638,7 @@ pub(crate) fn asset_from_row(row: &Row) -> StorageResult<PhotoAsset> {
     Ok(PhotoAsset {
         work_id: WorkId::from_uuid(blob_to_uuid(col_blob(&get(0)?)?)?),
         library_id: LibraryId::from_uuid(blob_to_uuid(col_blob(&get(1)?)?)?),
-        owner_id: UserId::from_uuid(blob_to_uuid(col_blob(&get(27)?)?)?),
+        owner_id: UserId::from_uuid(blob_to_uuid(col_blob(&get(33)?)?)?),
         media: text_to_media(col_text(&get(2)?)?)?,
         taken_at: text_to_dt(col_text(&get(3)?)?)?,
         taken_offset_minutes: col_int_opt(&get(4)?)?
@@ -626,6 +670,21 @@ pub(crate) fn asset_from_row(row: &Row) -> StorageResult<PhotoAsset> {
         taken_month: col_text(&get(24)?)?.to_string(),
         thumbhash: col_blob_opt(&get(25)?)?,
         locked: col_int(&get(26)?)? != 0,
+        fidelity_override: col_text_opt(&get(27)?)?
+            .map(|f| text_to_fidelity(&f))
+            .transpose()?,
+        fidelity_hint: col_text_opt(&get(28)?)?
+            .map(|f| text_to_fidelity(&f))
+            .transpose()?,
+        content_id: col_text_opt(&get(29)?)?,
+        burst_id: col_text_opt(&get(30)?)?,
+        burst_pick: col_int(&get(31)?)? != 0,
+        file_stem: col_text_opt(&get(32)?)?,
+        has_original: col_int(&get(34)?)? != 0,
+        burst_count: match u32::try_from(col_int(&get(35)?)?).unwrap_or_default() {
+            0 => 0,
+            children => children + 1,
+        },
     })
 }
 
@@ -635,7 +694,7 @@ async fn insert_asset(conn: &Connection, asset: &PhotoAsset) -> StorageResult<()
         &format!(
             "INSERT INTO photo_assets ({ASSET_COLUMNS}) VALUES \
              (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, \
-              ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)"
+              ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33)"
         ),
         vec![
             id(asset.work_id.into_uuid()),
@@ -667,6 +726,16 @@ async fn insert_asset(conn: &Connection, asset: &PhotoAsset) -> StorageResult<()
             Value::Text(asset.taken_month.clone()),
             asset.thumbhash.clone().map_or(Value::Null, Value::Blob),
             Value::Integer(i64::from(asset.locked)),
+            opt_text(
+                asset
+                    .fidelity_override
+                    .map(|f| fidelity_to_text(f).to_string()),
+            ),
+            opt_text(asset.fidelity_hint.map(|f| fidelity_to_text(f).to_string())),
+            opt_text(asset.content_id.clone()),
+            opt_text(asset.burst_id.clone()),
+            Value::Integer(i64::from(asset.burst_pick)),
+            opt_text(asset.file_stem.clone()),
         ],
     )
     .await
@@ -675,12 +744,12 @@ async fn insert_asset(conn: &Connection, asset: &PhotoAsset) -> StorageResult<()
 }
 
 /// Must run in a serial transaction: it checks the library hasn't got the
-/// content meanwhile before writing.
+/// content meanwhile before writing, and pairs it with what's there.
 pub(crate) async fn commit_upload(
     conn: &Connection,
     upload: MediaFileId,
     new: &NewPhotoAsset,
-) -> StorageResult<()> {
+) -> StorageResult<PhotoCommit> {
     let Some(pending) = get_upload(conn, upload).await? else {
         return Err(StorageError::NotFound);
     };
@@ -708,10 +777,27 @@ pub(crate) async fn commit_upload(
     )
     .await
     .map_err(map_turso)?;
+    if let Some(commit) = crate::repo::photo_saver::attach_to_partner(conn, new).await? {
+        return Ok(commit);
+    }
     crate::repo::works::upsert(conn, &new.work).await?;
     crate::repo::editions::upsert(conn, &new.edition).await?;
     crate::repo::media_files::upsert(conn, &new.media_file).await?;
-    insert_asset(conn, &new.asset).await
+    insert_asset(conn, &new.asset).await?;
+    crate::repo::photo_saver::insert_upload_file(conn, new).await?;
+    crate::repo::photo_saver::refresh_fidelity(
+        conn,
+        new.asset.library_id,
+        Some(&[new.asset.work_id]),
+        new.asset.original_discard_at,
+    )
+    .await?;
+    let absorbed = crate::repo::photo_saver::absorb_partners(conn, new).await?;
+    crate::repo::photo_saver::regroup_burst(conn, &new.asset).await?;
+    Ok(PhotoCommit::Landed {
+        work: new.asset.work_id,
+        absorbed,
+    })
 }
 
 pub(crate) async fn get_asset(
@@ -754,7 +840,11 @@ pub(crate) async fn checksums_present(
             .query(
                 &format!(
                     "SELECT checksum FROM photo_assets WHERE library_id = ?1 AND locked = 0 \
-                     AND checksum IN ({placeholders})"
+                         AND checksum IN ({placeholders}) \
+                     UNION SELECT f.checksum FROM photo_files f \
+                         JOIN photo_assets a ON a.work_id = f.work_id \
+                         WHERE a.library_id = ?1 AND a.locked = 0 \
+                             AND f.checksum IN ({placeholders})"
                 ),
                 params,
             )
@@ -774,14 +864,21 @@ pub(crate) fn derivative_kind_to_text(kind: PhotoDerivativeKind) -> &'static str
     }
 }
 
+fn format_to_text(format: PhotoImageFormat) -> &'static str {
+    match format {
+        PhotoImageFormat::Avif => "avif",
+        PhotoImageFormat::Jpeg => "jpeg",
+    }
+}
+
 pub(crate) async fn original_file(
     conn: &Connection,
     work: WorkId,
 ) -> StorageResult<Option<MediaFile>> {
     let mut rows = conn
         .query(
-            "SELECT m.id FROM editions e JOIN media_files m ON m.edition_id = e.id \
-             WHERE e.work_id = ?1 AND e.name = 'Original' ORDER BY m.part_index LIMIT 1",
+            "SELECT media_file_id FROM photo_files \
+             WHERE work_id = ?1 AND role = 'primary' AND origin = 'upload' LIMIT 1",
             vec![id(work.into_uuid())],
         )
         .await
@@ -821,7 +918,7 @@ pub(crate) async fn assets_to_derive(
 ) -> StorageResult<Vec<PhotoAsset>> {
     assets_where(
         conn,
-        "derived = 0 AND media = 'still' AND locked = 0 ORDER BY taken_at DESC LIMIT ?1",
+        "derived = 0 AND locked = 0 ORDER BY work_id DESC LIMIT ?1",
         vec![Value::Integer(i64::from(limit.max(1)))],
     )
     .await
@@ -840,51 +937,121 @@ pub(crate) async fn record_derivation(
     let changed = conn
         .execute(
             "UPDATE photo_assets SET derived = ?2, thumbhash = ?3 WHERE work_id = ?1",
-            vec![work_value, Value::Integer(state), thumbhash],
+            vec![work_value.clone(), Value::Integer(state), thumbhash],
         )
         .await
         .map_err(map_turso)?;
     if changed == 0 {
         return Err(StorageError::NotFound);
     }
-    if let Derivation::Made { derivatives, .. } = derivation {
-        for derivative in derivatives {
+    if let Derivation::Made {
+        derivatives,
+        extracted,
+        size,
+        ..
+    } = derivation
+    {
+        if let Some((width, height)) = size {
             conn.execute(
-                "INSERT INTO photo_derivatives (media_file_id, kind, path, width, height, size_bytes) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
-                 ON CONFLICT(media_file_id, kind) DO UPDATE SET path = excluded.path, \
-                     width = excluded.width, height = excluded.height, size_bytes = excluded.size_bytes",
+                "UPDATE photo_assets SET width = ?2, height = ?3 \
+                 WHERE work_id = ?1 AND width IS NULL",
                 vec![
-                    id(derivative.media_file_id.into_uuid()),
-                    Value::Text(derivative_kind_to_text(derivative.kind).to_string()),
-                    Value::Text(derivative.path.clone()),
-                    Value::Integer(i64::from(derivative.width)),
-                    Value::Integer(i64::from(derivative.height)),
-                    Value::Integer(
-                        i64::try_from(derivative.size_bytes)
-                            .map_err(|_| StorageError::InvalidInput("derivative too large".into()))?,
-                    ),
+                    work_value,
+                    Value::Integer(i64::from(*width)),
+                    Value::Integer(i64::from(*height)),
                 ],
             )
             .await
             .map_err(map_turso)?;
         }
+        for derivative in derivatives {
+            upsert_derivative(conn, derivative).await?;
+        }
+        for file in extracted {
+            crate::repo::photo_saver::add_file(conn, file).await?;
+        }
     }
     Ok(())
 }
 
+pub(crate) async fn upsert_derivative(
+    conn: &Connection,
+    derivative: &PhotoDerivative,
+) -> StorageResult<()> {
+    conn.execute(
+        "INSERT INTO photo_derivatives (work_id, kind, format, path, width, height, size_bytes) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+         ON CONFLICT(work_id, kind, format) DO UPDATE SET path = excluded.path, \
+             width = excluded.width, height = excluded.height, size_bytes = excluded.size_bytes",
+        vec![
+            id(derivative.work_id.into_uuid()),
+            Value::Text(derivative_kind_to_text(derivative.kind).to_string()),
+            Value::Text(format_to_text(derivative.format).to_string()),
+            Value::Text(derivative.path.clone()),
+            Value::Integer(i64::from(derivative.width)),
+            Value::Integer(i64::from(derivative.height)),
+            Value::Integer(
+                i64::try_from(derivative.size_bytes)
+                    .map_err(|_| StorageError::InvalidInput("derivative too large".into()))?,
+            ),
+        ],
+    )
+    .await
+    .map_err(map_turso)?;
+    Ok(())
+}
+
+/// Every picture made from `work`.
+pub(crate) async fn derivatives_of(
+    conn: &Connection,
+    work: WorkId,
+) -> StorageResult<Vec<PhotoDerivative>> {
+    let mut rows = conn
+        .query(
+            "SELECT kind, format FROM photo_derivatives WHERE work_id = ?1 ORDER BY kind, format",
+            vec![id(work.into_uuid())],
+        )
+        .await
+        .map_err(map_turso)?;
+    let mut wanted = Vec::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        let kind =
+            super::photo_locked::text_to_kind(col_text(&row.get_value(0).map_err(map_turso)?)?)?;
+        let format = text_to_format(col_text(&row.get_value(1).map_err(map_turso)?)?)?;
+        wanted.push((kind, format));
+    }
+    drop(rows);
+    let mut out = Vec::with_capacity(wanted.len());
+    for (kind, format) in wanted {
+        out.extend(derivative(conn, work, kind, format).await?);
+    }
+    Ok(out)
+}
+
+fn text_to_format(text: &str) -> StorageResult<PhotoImageFormat> {
+    match text {
+        "avif" => Ok(PhotoImageFormat::Avif),
+        "jpeg" => Ok(PhotoImageFormat::Jpeg),
+        other => Err(StorageError::Backend(
+            format!("unknown picture format: {other}").into(),
+        )),
+    }
+}
+
 pub(crate) async fn derivative(
     conn: &Connection,
-    media_file: MediaFileId,
+    work: WorkId,
     kind: PhotoDerivativeKind,
+    format: PhotoImageFormat,
 ) -> StorageResult<Option<PhotoDerivative>> {
     let mut rows = conn
         .query(
             "SELECT path, width, height, size_bytes FROM photo_derivatives \
-             WHERE media_file_id = ?1 AND kind = ?2",
+             WHERE work_id = ?1 AND kind = ?2 AND format = ?3",
             vec![
-                id(media_file.into_uuid()),
+                id(work.into_uuid()),
                 Value::Text(derivative_kind_to_text(kind).to_string()),
+                Value::Text(format_to_text(format).to_string()),
             ],
         )
         .await
@@ -895,8 +1062,9 @@ pub(crate) async fn derivative(
     let get = |index| row.get_value(index).map_err(map_turso);
     let number = |value: Value| -> StorageResult<i64> { col_int(&value) };
     Ok(Some(PhotoDerivative {
-        media_file_id: media_file,
+        work_id: work,
         kind,
+        format,
         path: col_text(&get(0)?)?.to_string(),
         width: u32::try_from(number(get(1)?)?).unwrap_or_default(),
         height: u32::try_from(number(get(2)?)?).unwrap_or_default(),

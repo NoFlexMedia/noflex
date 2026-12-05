@@ -10,16 +10,22 @@ use noflex_core::{EditionId, LibraryId, MediaFileId, MetadataStatus, UserId, Wor
 use noflex_crypto::{DecryptingReader, SecretKey};
 use noflex_photos::{CaptureTime, formats::MediaKind};
 use noflex_storage::{
-    Edition, MediaFile, NewPhotoAsset, PhotoAsset, PhotoDerivativeKind, PhotoFidelity,
-    PhotoLocation, PhotoMedia, PhotoPolicy, PhotoUpload, Storage, StorageError, Work,
+    Edition, MediaFile, NewPhotoAsset, PhotoAsset, PhotoCommit, PhotoDerivativeKind, PhotoFile,
+    PhotoFileOrigin, PhotoFileRole, PhotoImageFormat, PhotoLibrary, PhotoLocation, PhotoMedia,
+    PhotoUpload, Storage, StorageError, Work,
 };
 use sha2::{Digest as _, Sha256};
 use time::{OffsetDateTime, UtcOffset};
 
 use super::{
     keys::{PhotoKeyError, PhotoKeys},
+    loopback::{Lease, Loopback},
     unlocks::Unlocks,
 };
+
+/// Days an optimized photo's original is kept when the administrator
+/// doesn't say.
+pub const DEFAULT_GRACE_DAYS: u32 = 30;
 
 /// Stills up to this size are read whole for their metadata; past it a
 /// "still" is something no camera makes, and is kept without.
@@ -56,6 +62,10 @@ pub struct Ingest {
     root: PathBuf,
     landed: Arc<tokio::sync::Notify>,
     unlocks: Arc<Unlocks>,
+    grace_days: u32,
+    ffmpeg: PathBuf,
+    ffprobe: PathBuf,
+    loopback: tokio::sync::OnceCell<Loopback>,
 }
 
 impl std::fmt::Debug for Ingest {
@@ -74,7 +84,82 @@ impl Ingest {
             root,
             landed: Arc::new(tokio::sync::Notify::new()),
             unlocks: Arc::default(),
+            grace_days: DEFAULT_GRACE_DAYS,
+            ffmpeg: noflex_core::bundle::ffmpeg_tool("ffmpeg", "FFMPEG_BIN"),
+            ffprobe: noflex_core::bundle::ffmpeg_tool("ffprobe", "FFPROBE_BIN"),
+            loopback: tokio::sync::OnceCell::new(),
         }
+    }
+
+    /// Keep an optimized photo's original `days` after it lands at most, as
+    /// the administrator says; a library may ask for fewer.
+    pub fn with_grace_days(mut self, days: u32) -> Self {
+        self.grace_days = days;
+        self
+    }
+
+    /// Run these ffmpeg and ffprobe.
+    pub fn with_tools(mut self, ffmpeg: PathBuf, ffprobe: PathBuf) -> Self {
+        self.ffmpeg = ffmpeg;
+        self.ffprobe = ffprobe;
+        self
+    }
+
+    pub fn ffmpeg(&self) -> &Path {
+        &self.ffmpeg
+    }
+
+    pub fn ffprobe(&self) -> &Path {
+        &self.ffprobe
+    }
+
+    /// The administrator's grace period, in days: the most any library keeps
+    /// an optimized photo's original.
+    pub fn grace_days(&self) -> u32 {
+        self.grace_days
+    }
+
+    /// When an original of `library` landing now is discarded, if it's
+    /// optimized: after the library's grace period, which the
+    /// administrator's bounds.
+    pub fn discard_at(&self, library: &PhotoLibrary) -> OffsetDateTime {
+        let days = library
+            .original_grace_days
+            .unwrap_or(self.grace_days)
+            .min(self.grace_days);
+        OffsetDateTime::now_utc() + time::Duration::days(i64::from(days))
+    }
+
+    /// Lend `file`, sealed under `key`, to ffmpeg over the loopback
+    /// interface.
+    pub async fn lend(
+        self: &Arc<Self>,
+        key: &SecretKey,
+        file: &PhotoFile,
+    ) -> Result<Lease, IngestError> {
+        let ingest = self.clone();
+        let loopback = self
+            .loopback
+            .get_or_try_init(|| Loopback::start(ingest))
+            .await?;
+        let mime = noflex_photos::formats::format_of_mime(&file.mime)
+            .map_or("application/octet-stream", |f| f.mime);
+        Ok(loopback.lend(
+            key.clone(),
+            PathBuf::from(&file.path),
+            media_file_id(file.media_file_id),
+            mime,
+        )?)
+    }
+
+    /// The key every file of `asset` is sealed under, for the server's own
+    /// work: its library's, or for a locked asset its Locked Folder's while
+    /// some session has it open. `None` while that folder is shut.
+    pub async fn work_key(&self, asset: &PhotoAsset) -> Result<Option<SecretKey>, IngestError> {
+        if asset.locked {
+            return Ok(self.unlocks.any_key(asset.library_id));
+        }
+        Ok(Some(self.keys.data_key(asset.library_id).await?))
     }
 
     /// The Locked Folders open now.
@@ -134,6 +219,35 @@ impl Ingest {
         self.root.join(".uploads").join(upload.to_string())
     }
 
+    /// Where a file made from `work`'s is kept, locked or not: `tag` says
+    /// what it is. Every one starts with the work's id, so they go with it.
+    pub fn made_path(&self, library: LibraryId, work: WorkId, tag: &str, locked: bool) -> PathBuf {
+        sealed_path(
+            self.root
+                .join(library.to_string())
+                .join("derived")
+                .join(format!("{work}-{tag}")),
+            locked,
+        )
+    }
+
+    /// Remove every file made from `work`'s, which is gone.
+    pub async fn remove_made(&self, library: LibraryId, work: WorkId) -> std::io::Result<()> {
+        let dir = self.root.join(library.to_string()).join("derived");
+        let mut entries = match tokio::fs::read_dir(&dir).await {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let prefix = format!("{work}-");
+        while let Some(entry) = entries.next_entry().await? {
+            if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                tokio::fs::remove_file(entry.path()).await?;
+            }
+        }
+        Ok(())
+    }
+
     fn asset_path(&self, library: LibraryId, year: i32, file: MediaFileId) -> PathBuf {
         self.root
             .join(library.to_string())
@@ -190,11 +304,11 @@ impl Ingest {
             .ok_or(IngestError::UnknownFormat)?;
         let key = key.clone();
         let temp = self.upload_path(upload.id);
-        let still = format.kind == MediaKind::Still;
+        let kind = format.kind;
         let (checksum, metadata) = {
             let temp = temp.clone();
             let id = upload.id;
-            tokio::task::spawn_blocking(move || read_sealed(&temp, &key, id, still))
+            tokio::task::spawn_blocking(move || read_sealed(&temp, &key, id, kind))
                 .await
                 .map_err(std::io::Error::other)??
         };
@@ -207,16 +321,6 @@ impl Ingest {
             .get_photo_library(upload.library_id)
             .await?
             .ok_or(IngestError::NotFound)?;
-        let policy = self
-            .storage
-            .get_photo_policy(library.owner_id)
-            .await?
-            .unwrap_or_else(|| PhotoPolicy::default_for(library.owner_id));
-        let fidelity = if policy.allow_original {
-            upload.fidelity.unwrap_or(library.default_fidelity)
-        } else {
-            PhotoFidelity::Optimized
-        };
         let now = OffsetDateTime::now_utc();
         let (taken_at, offset) =
             resolve_taken_at(metadata.taken_at, upload.taken_at_hint, upload.created_at);
@@ -230,21 +334,56 @@ impl Ingest {
         }
         tokio::fs::rename(&temp, &path).await?;
 
-        let new = build_asset(
+        if let Some(work) = upload.restores {
+            let file = PhotoFile {
+                media_file_id: upload.id,
+                work_id: work,
+                role: PhotoFileRole::Primary,
+                origin: PhotoFileOrigin::Upload,
+                source_id: None,
+                mime: format.mime.to_string(),
+                width: metadata.width,
+                height: metadata.height,
+                size_bytes: upload.size_bytes,
+                path: path.to_string_lossy().into_owned(),
+                checksum: Some(upload.checksum.clone()),
+                verified: false,
+            };
+            return match self.storage.restore_photo_original(upload.id, &file).await {
+                Ok(work) => {
+                    self.landed.notify_one();
+                    Ok(work)
+                }
+                Err(error) => {
+                    let _ = tokio::fs::remove_file(&path).await;
+                    Err(error.into())
+                }
+            };
+        }
+
+        let mut new = build_asset(
             upload,
             library.owner_id,
             &path,
             &metadata,
             format,
-            fidelity,
             taken_at,
             offset,
             now,
         );
+        new.asset.fidelity = upload.fidelity.unwrap_or(library.default_fidelity);
+        new.asset.original_discard_at = Some(self.discard_at(&library));
         match self.storage.commit_photo_upload(upload.id, &new).await {
-            Ok(()) => {
+            Ok(commit) => {
+                if let PhotoCommit::Landed { absorbed, .. } = &commit {
+                    for work in absorbed {
+                        if let Err(error) = self.remove_made(upload.library_id, *work).await {
+                            tracing::warn!(%work, %error, "photos: clearing a paired asset's pictures failed");
+                        }
+                    }
+                }
                 self.landed.notify_one();
-                Ok(new.work.id)
+                Ok(commit.work())
             }
             Err(error) => {
                 let _ = tokio::fs::remove_file(&path).await;
@@ -255,6 +394,38 @@ impl Ingest {
                 Err(error.into())
             }
         }
+    }
+
+    /// Open `file`, sealed under `key`, for reading as its plaintext.
+    pub async fn open_file(
+        &self,
+        key: &SecretKey,
+        file: &PhotoFile,
+    ) -> Result<DecryptingReader<std::fs::File>, IngestError> {
+        self.open_sealed(
+            key,
+            PathBuf::from(&file.path),
+            media_file_id(file.media_file_id),
+        )
+        .await
+    }
+
+    /// The whole plaintext of `file`, sealed under `key`, read off the async
+    /// threads.
+    pub async fn read_file(
+        &self,
+        key: &SecretKey,
+        file: &PhotoFile,
+    ) -> Result<Vec<u8>, IngestError> {
+        let reader = self.open_file(key, file).await?;
+        tokio::task::spawn_blocking(move || {
+            let mut reader = reader;
+            let mut bytes = Vec::with_capacity(reader.len() as usize);
+            reader.read_to_end(&mut bytes).map(|_| bytes)
+        })
+        .await
+        .map_err(std::io::Error::other)?
+        .map_err(IngestError::from)
     }
 
     /// Open the file of `media`, sealed under `key`, for reading as its
@@ -287,24 +458,24 @@ impl Ingest {
         .map_err(std::io::Error::other)?
     }
 
-    /// Where a picture made from `media` is kept, for a locked asset or
-    /// not, and the id its key is derived from, which no original shares.
+    /// Where a picture made from `work` is kept, for a locked asset or not,
+    /// and the id its key is derived from, which no file shares.
     pub fn derived(
         &self,
         library: LibraryId,
-        media: MediaFileId,
+        work: WorkId,
         kind: PhotoDerivativeKind,
+        format: PhotoImageFormat,
         locked: bool,
     ) -> (PathBuf, Vec<u8>) {
         (
-            sealed_path(
-                self.root
-                    .join(library.to_string())
-                    .join("derived")
-                    .join(format!("{media}-{}", kind_name(kind))),
+            self.made_path(
+                library,
+                work,
+                &format!("{}.{}", kind_name(kind), format.extension()),
                 locked,
             ),
-            derivative_file_id(media, kind),
+            derivative_file_id(work, kind, format),
         )
     }
 
@@ -396,9 +567,13 @@ fn kind_name(kind: PhotoDerivativeKind) -> &'static str {
     }
 }
 
-/// The id a picture made from `media`'s key is derived from.
-pub fn derivative_file_id(media: MediaFileId, kind: PhotoDerivativeKind) -> Vec<u8> {
-    format!("{media}:{}", kind_name(kind)).into_bytes()
+/// The id the key of a picture made from `work` is derived from.
+pub fn derivative_file_id(
+    work: WorkId,
+    kind: PhotoDerivativeKind,
+    format: PhotoImageFormat,
+) -> Vec<u8> {
+    format!("{work}:{}:{}", kind_name(kind), format.extension()).into_bytes()
 }
 
 /// Where a sealed file is kept for a locked asset or not: a locked one's
@@ -415,17 +590,17 @@ pub fn sealed_path(path: PathBuf, locked: bool) -> PathBuf {
 
 const LOCKED_SUFFIX: &str = ".locked";
 
-/// The SHA-256 of an upload's plaintext, as hex, and what a still says
-/// about itself.
+/// The SHA-256 of an upload's plaintext, as hex, and what it says about
+/// itself: a still read whole, a clip's header.
 fn read_sealed(
     path: &Path,
     key: &SecretKey,
     id: MediaFileId,
-    still: bool,
+    kind: MediaKind,
 ) -> std::io::Result<(String, noflex_photos::StillMetadata)> {
     let mut reader =
         DecryptingReader::new(key, id.into_uuid().as_bytes(), std::fs::File::open(path)?)?;
-    let keep = still && reader.len() <= MAX_METADATA_BYTES;
+    let keep = kind == MediaKind::Still && reader.len() <= MAX_METADATA_BYTES;
     let mut kept = Vec::with_capacity(if keep { reader.len() as usize } else { 0 });
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 1 << 20];
@@ -441,6 +616,14 @@ fn read_sealed(
     }
     let metadata = if keep {
         noflex_photos::read_still(&kept)
+    } else if kind == MediaKind::Video {
+        let clip = noflex_photos::read_clip(&mut reader);
+        noflex_photos::StillMetadata {
+            taken_at: clip.taken_at,
+            location: clip.location,
+            content_id: clip.content_id,
+            ..Default::default()
+        }
     } else {
         noflex_photos::StillMetadata::default()
     };
@@ -506,6 +689,15 @@ fn resolve_taken_at(
     }
 }
 
+/// The file name without its extension, lowercased: what a RAW shares with
+/// the JPEG shot beside it.
+fn file_stem(file_name: &str) -> Option<String> {
+    let (stem, _) = file_name.rsplit_once('.')?;
+    (!stem.is_empty()).then(|| stem.to_lowercase())
+}
+
+/// The asset `upload` becomes, kept as the library's rules resolve, which
+/// the store does when it's committed.
 #[allow(clippy::too_many_arguments)] // One record's fields, gathered once.
 fn build_asset(
     upload: &PhotoUpload,
@@ -513,12 +705,12 @@ fn build_asset(
     path: &Path,
     metadata: &noflex_photos::StillMetadata,
     format: noflex_photos::formats::Format,
-    fidelity: PhotoFidelity,
     taken_at: OffsetDateTime,
     offset: Option<UtcOffset>,
     now: OffsetDateTime,
 ) -> NewPhotoAsset {
     let local = taken_at.to_offset(offset.unwrap_or(UtcOffset::UTC));
+    let burst = noflex_photos::names::burst_frame(&upload.file_name);
     let work = Work {
         id: WorkId::new(),
         kind: WorkKind::Photo,
@@ -584,8 +776,11 @@ fn build_asset(
         has_motion: metadata.motion_clip().is_some(),
         has_gain_map: metadata.has_gain_map,
         is_panorama: metadata.is_panorama,
-        fidelity,
+        fidelity: upload.fidelity.unwrap_or_default(),
+        fidelity_override: None,
+        fidelity_hint: upload.fidelity,
         original_discard_at: None,
+        has_original: true,
         checksum: upload.checksum.clone(),
         device_asset_id: upload.device_asset_id.clone(),
         favorite: false,
@@ -594,12 +789,21 @@ fn build_asset(
         taken_month: format!("{:04}-{:02}", local.year(), u8::from(local.month())),
         thumbhash: None,
         locked: upload.locked,
+        content_id: metadata.content_id.clone(),
+        burst_id: metadata
+            .burst_id
+            .clone()
+            .or_else(|| burst.as_ref().map(|b| b.burst.clone())),
+        burst_pick: burst.is_some_and(|b| b.cover),
+        file_stem: file_stem(&upload.file_name),
+        burst_count: 0,
     };
     NewPhotoAsset {
         work,
         edition,
         media_file,
         asset,
+        mime: format.mime.to_string(),
     }
 }
 

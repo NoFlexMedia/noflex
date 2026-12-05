@@ -21,8 +21,8 @@ mod exif;
 pub mod formats;
 mod heif;
 pub mod names;
-pub mod takeout;
 mod quicktime;
+pub mod takeout;
 mod xmp;
 
 pub use container::{Component, ComponentKind};

@@ -309,7 +309,11 @@ async fn the_trash_sweep_deletes_expired_photos_and_their_files() {
         .expect("original");
     let thumb = f
         .store
-        .photo_derivative(media.id, noflex_storage::PhotoDerivativeKind::Thumb)
+        .photo_derivative(
+            expired,
+            noflex_storage::PhotoDerivativeKind::Thumb,
+            noflex_storage::PhotoImageFormat::Jpeg,
+        )
         .await
         .expect("thumb")
         .expect("made");

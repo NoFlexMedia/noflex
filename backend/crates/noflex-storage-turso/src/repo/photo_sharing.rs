@@ -172,7 +172,8 @@ async fn scope_filter(
             }
             Some((
                 format!(
-                    "archived = 0 AND trashed_at IS NULL AND locked = 0 AND ({})",
+                    "archived = 0 AND trashed_at IS NULL AND locked = 0 AND {NOT_BURST_FRAME} \
+                     AND ({})",
                     terms.join(" OR ")
                 ),
                 params,
@@ -198,9 +199,10 @@ async fn scope_filter(
                 return Ok(None);
             };
             let mut params = vec![id(library.into_uuid())];
-            let mut clause =
-                "library_id = ?1 AND archived = 0 AND trashed_at IS NULL AND locked = 0"
-                    .to_string();
+            let mut clause = format!(
+                "library_id = ?1 AND archived = 0 AND trashed_at IS NULL AND locked = 0 \
+                 AND {NOT_BURST_FRAME}"
+            );
             if let Some(since) = since {
                 params.push(Value::Text(dt_to_text(since)?));
                 clause.push_str(" AND taken_at >= ?2");
@@ -209,6 +211,10 @@ async fn scope_filter(
         }
     })
 }
+
+/// Not a burst's frame behind its cover: a timeline shows the cover alone.
+const NOT_BURST_FRAME: &str = "NOT EXISTS (SELECT 1 FROM works w \
+     WHERE w.id = photo_assets.work_id AND w.parent_id IS NOT NULL)";
 
 pub(crate) async fn months(
     conn: &Connection,
@@ -454,8 +460,7 @@ pub(crate) async fn purge_trashed(
                 "INSERT INTO photo_file_removals (path, queued_at) \
                  SELECT m.path, ?{at} FROM editions e JOIN media_files m ON m.edition_id = e.id \
                      WHERE e.work_id IN ({ids}) \
-                 UNION SELECT d.path, ?{at} FROM editions e JOIN media_files m ON m.edition_id = e.id \
-                     JOIN photo_derivatives d ON d.media_file_id = m.id WHERE e.work_id IN ({ids}) \
+                                  UNION SELECT d.path, ?{at} FROM photo_derivatives d WHERE d.work_id IN ({ids}) \
                  ON CONFLICT(path) DO NOTHING"
             ),
             params,

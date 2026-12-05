@@ -44,6 +44,25 @@ impl Embedded {
         heif(bytes).unwrap_or_default()
     }
 
+    /// The size of a HEIF's primary image, as its `ispe` says.
+    pub fn primary_size(bytes: &[u8]) -> Option<(u32, u32)> {
+        let meta = parse_meta(bytes).ok()?;
+        let iprp = find(&meta.children, b"iprp")?;
+        let parts = boxes(bytes, iprp.body.clone()).ok()?;
+        let properties = boxes(bytes, find(&parts, b"ipco")?.body.clone()).ok()?;
+        let ipma = Ipma::parse(&bytes[find(&parts, b"ipma")?.body.clone()]).ok()?;
+        let (_, associations) = ipma.entries.iter().find(|(id, _)| *id == meta.primary)?;
+        associations.iter().find_map(|&(_, index)| {
+            let property = properties.get(usize::from(index).checked_sub(1)?)?;
+            let body = bytes.get(property.body.clone())?;
+            (&property.kind == b"ispe").then(|| {
+                let width = u32::from_be_bytes(body.get(4..8)?.try_into().ok()?);
+                let height = u32::from_be_bytes(body.get(8..12)?.try_into().ok()?);
+                Some((width, height))
+            })?
+        })
+    }
+
     pub fn is_empty(&self) -> bool {
         self.exif.is_none() && self.xmp.is_none() && self.icc.is_none()
     }
@@ -875,6 +894,7 @@ mod tests {
         let out = embedded.attach(&avif).expect("attached");
 
         // The picture is still where its iloc says.
+        assert_eq!(Embedded::primary_size(&out), Some((16, 8)));
         let meta = parse_meta(&out).expect("meta");
         assert_eq!(meta.iloc.data(1, &out, None), Some(picture));
         // And everything added reads back.

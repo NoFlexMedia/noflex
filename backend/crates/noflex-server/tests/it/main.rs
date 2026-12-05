@@ -21,6 +21,7 @@ mod library_watchers;
 mod live_tv_dvr;
 mod movie_art;
 mod optimize;
+mod photo_saver;
 mod photo_sharing;
 mod photo_vault;
 mod photos;

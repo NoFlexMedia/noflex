@@ -19,6 +19,7 @@ use crate::{
         UserRestrictions, VideoScan, WatchRoom, WatchRoomMember, WatchRoomState, Work,
     },
     error::{StorageError, StorageResult},
+    photo_saver::{PhotoCommit, PhotoImageFormat},
     photo_sharing::PhotoScope,
     photos::{
         Derivation, NewPhotoAsset, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoFidelity,
@@ -28,6 +29,7 @@ use crate::{
     store::{Storage, atomic},
 };
 
+mod photo_saver;
 mod photo_sharing;
 mod photo_vault;
 
@@ -200,6 +202,7 @@ where
     photo_vault::locked_folder_keys_and_reset(store).await;
     photo_vault::photo_imports_round_trip(store).await;
     photo_sharing::run(store).await;
+    photo_saver::run(store).await;
     episodes_are_rated_as_their_series(store).await;
     batch_work_reads_preserve_order_and_access(store).await;
     watch_room_lifecycle(store).await;
@@ -13008,6 +13011,7 @@ fn make_upload(library: LibraryId, seed: u8, size_bytes: u64) -> PhotoUpload {
             .replace_nanosecond(0)
             .expect("whole second"),
         locked: false,
+        restores: None,
     }
 }
 
@@ -13051,8 +13055,11 @@ fn asset_from(owner: UserId, upload: &PhotoUpload, size_bytes: u64) -> NewPhotoA
         has_motion: true,
         has_gain_map: true,
         is_panorama: false,
-        fidelity: PhotoFidelity::Original,
+        fidelity: upload.fidelity.unwrap_or_default(),
+        fidelity_override: None,
+        fidelity_hint: upload.fidelity,
         original_discard_at: None,
+        has_original: true,
         checksum: upload.checksum.clone(),
         device_asset_id: upload.device_asset_id.clone(),
         favorite: false,
@@ -13061,12 +13068,18 @@ fn asset_from(owner: UserId, upload: &PhotoUpload, size_bytes: u64) -> NewPhotoA
         taken_month: format!("{}-{:02}", now.year(), u8::from(now.month())),
         thumbhash: None,
         locked: false,
+        content_id: None,
+        burst_id: None,
+        burst_pick: false,
+        file_stem: None,
+        burst_count: 0,
     };
     NewPhotoAsset {
         work,
         edition,
         media_file,
         asset,
+        mime: "image/jpeg".into(),
     }
 }
 
@@ -13126,10 +13139,16 @@ async fn photo_uploads_dedupe_reserve_and_commit<S: Storage + ?Sized>(store: &S)
     );
 
     let new = asset_from(owner.id, &first, 550);
-    store
-        .commit_photo_upload(first.id, &new)
-        .await
-        .expect("commit");
+    assert_eq!(
+        store
+            .commit_photo_upload(first.id, &new)
+            .await
+            .expect("commit"),
+        PhotoCommit::Landed {
+            work: new.work.id,
+            absorbed: Vec::new(),
+        }
+    );
     assert_eq!(store.get_photo_upload(first.id).await.expect("get"), None);
     assert_eq!(
         store.get_photo_asset(new.work.id).await.expect("asset"),
@@ -13347,8 +13366,9 @@ async fn photo_timeline_and_derivations<S: Storage + ?Sized>(store: &S) {
         assert!(to_derive.iter().any(|a| a.work_id == new.work.id));
     }
     let thumb = PhotoDerivative {
-        media_file_id: original.id,
+        work_id: landed[0].work.id,
         kind: PhotoDerivativeKind::Thumb,
+        format: PhotoImageFormat::Avif,
         path: "/photos/thumb".into(),
         width: 640,
         height: 480,
@@ -13360,6 +13380,8 @@ async fn photo_timeline_and_derivations<S: Storage + ?Sized>(store: &S) {
             &Derivation::Made {
                 thumbhash: vec![1, 2, 3],
                 derivatives: vec![thumb.clone()],
+                extracted: Vec::new(),
+                size: None,
             },
         )
         .await
@@ -13377,7 +13399,11 @@ async fn photo_timeline_and_derivations<S: Storage + ?Sized>(store: &S) {
     assert!(to_derive.iter().any(|a| a.work_id == landed[1].work.id));
     assert_eq!(
         store
-            .photo_derivative(original.id, PhotoDerivativeKind::Thumb)
+            .photo_derivative(
+                landed[0].work.id,
+                PhotoDerivativeKind::Thumb,
+                PhotoImageFormat::Avif
+            )
             .await
             .expect("thumb"),
         Some(thumb)
@@ -13400,7 +13426,11 @@ async fn photo_timeline_and_derivations<S: Storage + ?Sized>(store: &S) {
     store.delete_user(owner.id).await.expect("delete");
     assert_eq!(
         store
-            .photo_derivative(original.id, PhotoDerivativeKind::Thumb)
+            .photo_derivative(
+                landed[0].work.id,
+                PhotoDerivativeKind::Thumb,
+                PhotoImageFormat::Avif
+            )
             .await
             .expect("gone"),
         None

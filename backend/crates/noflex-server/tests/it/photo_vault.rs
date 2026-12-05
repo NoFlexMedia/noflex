@@ -66,6 +66,7 @@ struct Fixture {
     app: Router,
     schema: NoflexSchema,
     vault: Arc<PhotoVault>,
+    ingest: Arc<Ingest>,
     owner: Seat,
     /// The owner again, in another session.
     elsewhere: Seat,
@@ -143,8 +144,12 @@ async fn fixture() -> Fixture {
         ingest.clone(),
         BackgroundTaskHandle::unlisted(BackgroundTaskKind::PhotoImports),
     );
-    let app =
-        routes(PhotoRouteState::new(store.clone(), jwt.clone(), ingest)).merge(vault.routes());
+    let app = routes(PhotoRouteState::new(
+        store.clone(),
+        jwt.clone(),
+        ingest.clone(),
+    ))
+    .merge(vault.routes());
     let schema = build_schema(SchemaContext {
         storage: Some(store.clone()),
         jwt: Some(jwt),
@@ -160,6 +165,7 @@ async fn fixture() -> Fixture {
         app,
         schema,
         vault,
+        ingest,
         library: library.id,
     }
 }
@@ -931,4 +937,142 @@ async fn deleting_an_account_purges_its_photos_locked_and_all() {
     for file in &files {
         assert!(!Path::new(file).exists(), "{file} outlived its account");
     }
+}
+
+/// A smooth picture big enough that its AVIF copy is smaller than it.
+fn big_jpeg() -> Vec<u8> {
+    let image = image::RgbImage::from_fn(800, 600, |x, y| {
+        image::Rgb([(x / 4) as u8, (y / 3) as u8, ((x + y) / 6) as u8])
+    });
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 98)
+        .encode_image(&image)
+        .expect("jpeg");
+    out.into_inner()
+}
+
+/// An optimized copy moves into the Locked Folder and out with its photo,
+/// waits for the folder to be open before its original goes, stands in for
+/// the original in a zip, and goes with the photo from the trash.
+#[tokio::test]
+async fn an_optimized_copy_follows_its_photo_through_the_vault() {
+    let writes_avif = cfg!(target_os = "linux")
+        && std::process::Command::new("ffmpeg")
+            .args(["-hide_banner", "-h", "muxer=avif"])
+            .output()
+            .is_ok_and(|o| o.status.success() && !o.stdout.is_empty());
+    if !writes_avif {
+        eprintln!("skipped: no ffmpeg that writes AVIF");
+        return;
+    }
+    let f = fixture().await;
+    let bytes = big_jpeg();
+    let work = f.upload("big.jpg", &bytes, false).await;
+    let optimizer = noflex_server::photos::Optimizer::new(f.ingest.clone());
+    assert_eq!(optimizer.optimize_once().await, 1);
+    let copy = || async {
+        f.store
+            .photo_files(work)
+            .await
+            .expect("files")
+            .into_iter()
+            .find(|file| file.origin == noflex_storage::PhotoFileOrigin::Optimized)
+            .expect("an optimized copy")
+    };
+    let made = copy().await;
+
+    // Moving it re-seals the copy beside the original.
+    f.data(
+        f.owner,
+        r#"mutation { setUpLockedFolder(passphrase: "correct horse") { setUp } }"#,
+    )
+    .await;
+    f.data(
+        f.owner,
+        &format!(r#"mutation {{ movePhotosToLockedFolder(workIds: ["{work}"]) }}"#),
+    )
+    .await;
+    let moved = copy().await;
+    assert!(moved.path.ends_with(".locked"));
+    assert!(!Path::new(&made.path).exists());
+    assert!(
+        f.files_of(work)
+            .await
+            .iter()
+            .all(|p| p.ends_with(".locked"))
+    );
+
+    // Its original waits for the folder to be open.
+    let later = OffsetDateTime::now_utc() + time::Duration::days(31);
+    f.data(f.owner, "mutation { lockLockedFolder { setUp } }")
+        .await;
+    assert_eq!(optimizer.discard_due(later).await, 0);
+    f.data(
+        f.owner,
+        r#"mutation { unlockLockedFolder(passphrase: "correct horse") { setUp } }"#,
+    )
+    .await;
+    assert_eq!(optimizer.discard_due(later).await, 1);
+    let (status, avif) = f
+        .get(
+            f.owner,
+            &format!("/photos/assets/{work}/files/{}", moved.media_file_id),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(&avif[4..12], b"ftypavif");
+
+    // Out again, a zip of it holds the copy, named for what it is.
+    f.data(
+        f.owner,
+        &format!(r#"mutation {{ movePhotosOutOfLockedFolder(workIds: ["{work}"]) }}"#),
+    )
+    .await;
+    let prepared = f
+        .data(
+            f.owner,
+            &format!(r#"mutation {{ preparePhotoDownload(workIds: ["{work}"]) {{ url count }} }}"#),
+        )
+        .await;
+    let url = prepared["preparePhotoDownload"]["url"]
+        .as_str()
+        .expect("url")
+        .to_string();
+    let (status, zipped) = f.get(f.owner, &url).await;
+    assert_eq!(status, StatusCode::OK);
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(zipped)).expect("a zip");
+    let mut entry = zip.by_index(0).expect("entry");
+    assert_eq!(entry.name().expect("name"), "big.avif");
+    let mut read = Vec::new();
+    entry.read_to_end(&mut read).expect("read");
+    assert_eq!(read, avif);
+    drop(entry);
+
+    // Purged from the trash, the copy goes with it.
+    let kept = copy().await;
+    f.store
+        .change_photo_assets(
+            f.owner.user,
+            &[work],
+            &noflex_storage::PhotoChange::Trash(
+                OffsetDateTime::now_utc() - time::Duration::days(31),
+            ),
+        )
+        .await
+        .expect("trash");
+    assert_eq!(
+        f.store
+            .photo_usage(f.library)
+            .await
+            .expect("usage")
+            .trash_bytes,
+        kept.size_bytes,
+        "the trash counts the copy kept in its original's place"
+    );
+    noflex_server::photos::TrashSweeper::new(f.store.clone())
+        .purge_expired(OffsetDateTime::now_utc())
+        .await
+        .expect("purge");
+    f.vault.remove_orphaned_files().await;
+    assert!(!Path::new(&kept.path).exists());
 }

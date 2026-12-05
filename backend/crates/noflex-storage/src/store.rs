@@ -36,13 +36,14 @@ use crate::{
         PhotoImportState,
     },
     photo_locked::{PhotoAssetFiles, ResealedFile},
+    photo_saver::{Optimization, PhotoCommit, PhotoFile, PhotoImageFormat},
     photo_sharing::{
         AlbumAccess, AlbumActivity, AlbumMember, PartnerShare, PhotoAlbum, PhotoChange, PhotoScope,
         ShareLink, TrashPurge,
     },
     photos::{
-        Derivation, NewPhotoAsset, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoLibrary,
-        PhotoMonth, PhotoPolicy, PhotoUpload, PhotoUsage, UploadStart,
+        Derivation, NewPhotoAsset, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoFidelity,
+        PhotoLibrary, PhotoMonth, PhotoPolicy, PhotoUpload, PhotoUsage, UploadStart,
     },
     query::{
         HybridQuery, ItemPage, ListTagsQuery, ListWorksQuery, Page, PageCursor, PlaySessionQuery,
@@ -494,6 +495,11 @@ pub trait Storage: Send + Sync + 'static {
     /// ([`UploadStart::Existing`]) or is uploading it
     /// ([`UploadStart::Resume`]), or it would take the library's
     /// [`photo_usage`](Self::photo_usage) past `quota_bytes`.
+    ///
+    /// Content the library has only as an optimized copy, its original
+    /// discarded, is started anyway when the owner may keep originals: the
+    /// upload [`restores`](PhotoUpload::restores) that asset, matched by
+    /// checksum or by the device's id for it.
     async fn begin_photo_upload(
         &self,
         upload: &PhotoUpload,
@@ -510,16 +516,35 @@ pub trait Storage: Send + Sync + 'static {
     /// [`StorageError::NotFound`](crate::StorageError::NotFound); content the
     /// library got meanwhile is a
     /// [`StorageError::Conflict`](crate::StorageError::Conflict).
+    ///
+    /// Captures that belong together are put together here:
+    /// - a Live Photo's clip joins the still with its `content_id`, which
+    ///   arrives first either way: a clip that came first is absorbed;
+    /// - a RAW joins the JPEG or HEIC with its `file_stem` taken within two
+    ///   seconds of it, the same way round;
+    /// - a burst's frames go under its cover (the camera's pick, else the
+    ///   earliest) as `parent_id`, so only the cover is on the timeline.
     async fn commit_photo_upload(
         &self,
         upload: MediaFileId,
         asset: &NewPhotoAsset,
-    ) -> StorageResult<()>;
+    ) -> StorageResult<PhotoCommit>;
+    /// Land upload `upload`, which [`restores`](PhotoUpload::restores) an
+    /// asset, as that asset's original again: `file` becomes its primary
+    /// upload, its optimized copy is a copy again, and it's kept as
+    /// [`PhotoFidelity::Original`] when its owner may keep originals.
+    /// A missing upload, or one that restores nothing, is
+    /// [`StorageError::NotFound`](crate::StorageError::NotFound).
+    async fn restore_photo_original(
+        &self,
+        upload: MediaFileId,
+        file: &PhotoFile,
+    ) -> StorageResult<WorkId>;
     async fn get_photo_asset(&self, work: WorkId) -> StorageResult<Option<PhotoAsset>>;
     /// The file a photo or video was uploaded as, while it's kept.
     async fn photo_original_file(&self, work: WorkId) -> StorageResult<Option<MediaFile>>;
-    /// Up to `limit` stills whose pictures aren't made yet, newest first.
-    /// A video's come from its own pipeline.
+    /// Up to `limit` photos and videos whose pictures aren't made yet,
+    /// newest first.
     async fn photo_assets_to_derive(&self, limit: u32) -> StorageResult<Vec<PhotoAsset>>;
     /// Record what making `work`'s pictures came to, replacing any it had.
     async fn record_photo_derivation(
@@ -529,9 +554,13 @@ pub trait Storage: Send + Sync + 'static {
     ) -> StorageResult<()>;
     async fn photo_derivative(
         &self,
-        media_file: MediaFileId,
+        work: WorkId,
         kind: PhotoDerivativeKind,
+        format: PhotoImageFormat,
     ) -> StorageResult<Option<PhotoDerivative>>;
+    /// Keep a picture made when it was first asked for, replacing any of the
+    /// same kind and format.
+    async fn record_photo_derivative(&self, derivative: &PhotoDerivative) -> StorageResult<()>;
     /// The months `scope` has photos in for `viewer`, newest first, with how
     /// many. A scope `viewer` can't see is empty.
     async fn photo_months(
@@ -547,7 +576,8 @@ pub trait Storage: Send + Sync + 'static {
         scope: PhotoScope,
         month: &str,
     ) -> StorageResult<Vec<PhotoAsset>>;
-    /// Which of `checksums` (SHA-256, hex) `library` already has.
+    /// Which of `checksums` (SHA-256, hex) `library` already has, as an asset
+    /// or as a part of one.
     async fn photo_checksums_present(
         &self,
         library: LibraryId,
@@ -798,6 +828,76 @@ pub trait Storage: Send + Sync + 'static {
         link: ShareLinkId,
         work: WorkId,
     ) -> StorageResult<Option<PhotoAsset>>;
+
+    // ---- Photos: storage saver and multi-frame captures -----------------
+    /// Every file `work` is kept as, primary first.
+    async fn photo_files(&self, work: WorkId) -> StorageResult<Vec<PhotoFile>>;
+    /// Add `file` to its work, as a new media file of its original edition.
+    async fn add_photo_file(&self, file: &PhotoFile) -> StorageResult<()>;
+    /// The frames of the burst `cover` is the cover of: the cover, then the
+    /// rest in the order they were taken.
+    async fn photo_burst(&self, cover: WorkId) -> StorageResult<Vec<PhotoAsset>>;
+    /// Set how `works` in `library` are kept on their own (`None` leaves it
+    /// to their rules), returning them as they now are. Others are skipped.
+    ///
+    /// How an asset is kept is the first of its own fidelity, its albums'
+    /// rule, its device folder's rule (the upload's hint) and its library's
+    /// default; [`PhotoFidelity::Optimized`] whatever they say when its owner
+    /// may not keep originals. An asset that comes to be optimized while its
+    /// original is kept has it discarded at `discard_at`, unless it already
+    /// had a date; one that comes to be kept as original keeps its original.
+    async fn set_photo_fidelity(
+        &self,
+        library: LibraryId,
+        works: &[WorkId],
+        fidelity: Option<PhotoFidelity>,
+        discard_at: OffsetDateTime,
+    ) -> StorageResult<Vec<PhotoAsset>>;
+    /// Resolve again how every asset in `library` is kept, after a rule above
+    /// them changed, as [`set_photo_fidelity`](Self::set_photo_fidelity) says.
+    async fn refresh_photo_fidelity(
+        &self,
+        library: LibraryId,
+        discard_at: OffsetDateTime,
+    ) -> StorageResult<()>;
+    /// Up to `limit` assets whose optimized copies are wanted and not yet
+    /// made, newest first: every video, for playing, and stills kept
+    /// optimized. A locked asset only from `open_locked`, the libraries
+    /// whose Locked Folder is open, as its files' key is out of reach
+    /// otherwise.
+    async fn photo_assets_to_optimize(
+        &self,
+        limit: u32,
+        open_locked: &[LibraryId],
+    ) -> StorageResult<Vec<PhotoAsset>>;
+    /// Record what making `work`'s optimized copies came to.
+    async fn record_photo_optimization(
+        &self,
+        work: WorkId,
+        optimization: &Optimization,
+    ) -> StorageResult<()>;
+    /// Mark the optimized copy `file` as decoded and matching its original.
+    async fn mark_photo_file_verified(&self, file: MediaFileId) -> StorageResult<()>;
+    /// Up to `limit` optimized assets whose grace period ended by `now` and
+    /// that still keep an upload with an optimized copy; a locked one only
+    /// from `open_locked`, as for
+    /// [`photo_assets_to_optimize`](Self::photo_assets_to_optimize).
+    async fn photo_originals_due(
+        &self,
+        now: OffsetDateTime,
+        limit: u32,
+        open_locked: &[LibraryId],
+    ) -> StorageResult<Vec<PhotoAsset>>;
+    /// Discard `work`'s uploads that have a verified optimized copy, if it's
+    /// still optimized and its grace period ended by `now`, returning the
+    /// files gone for the caller to delete; they're queued for
+    /// [`photo_file_removals`](Self::photo_file_removals) too. Copies made
+    /// from them become what's kept, and count in their place.
+    async fn discard_photo_originals(
+        &self,
+        work: WorkId,
+        now: OffsetDateTime,
+    ) -> StorageResult<Vec<PhotoFile>>;
 
     // ---- Restrictions / target access ----------------------------------
     async fn get_user_restrictions(&self, user: UserId) -> StorageResult<Option<UserRestrictions>>;

@@ -1,27 +1,44 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Making each photo's thumbnail, preview and ThumbHash.
+//! Making each photo's and video's thumbnail, preview and ThumbHash, and
+//! cutting out the parts a multi-frame capture carries.
 //!
 //! JPEG, PNG and WebP are read in process. Anything else a camera writes
 //! (HEIC, AVIF, the RAW formats' previews) goes through ffmpeg, which is
 //! handed the decrypted bytes through a memory-only file on Linux and its
-//! stdin elsewhere, never a file on disk.
+//! stdin elsewhere, never a file on disk. A video's pictures are a frame of
+//! it, read from the [`Loopback`](super::loopback::Loopback).
+//!
+//! Each picture is kept as AVIF and as JPEG. Thumbnails are always made
+//! ahead; previews only where the library and its owner's policy allow,
+//! and otherwise when first asked for ([`Pictures::on_demand`]).
+//!
+//! A locked photo's pictures are sealed under its Locked Folder's key,
+//! which is only to hand while its owner has the folder open; until then
+//! it waits.
 
 use std::{
-    io::{Cursor, Read as _},
-    path::PathBuf,
-    process::Stdio,
-    sync::Arc,
-    time::Duration,
+    collections::HashMap, io::Cursor, path::PathBuf, process::Stdio, sync::Arc, time::Duration,
 };
 
-use image::{DynamicImage, ImageReader, Limits, imageops::FilterType};
+use image::{DynamicImage, ImageReader, Limits, RgbImage, imageops::FilterType};
+use noflex_core::{LibraryId, MediaFileId};
 use noflex_crypto::SecretKey;
-use noflex_storage::{Derivation, PhotoAsset, PhotoDerivative, PhotoDerivativeKind};
+use noflex_plugin_host::{
+    BackgroundGate, BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, PressureHandle,
+    RunGuard,
+};
+use noflex_storage::{
+    Derivation, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoFile, PhotoFileOrigin,
+    PhotoFileRole, PhotoImageFormat, PhotoMedia, PhotoPolicy,
+};
 #[cfg(not(target_os = "linux"))]
 use tokio::io::AsyncWriteExt as _;
 
-use super::ingest::{Ingest, IngestError};
+use super::{
+    encode,
+    ingest::{Ingest, IngestError},
+};
 
 /// Thumbnails' long edge, for grids at twice their size on dense screens.
 pub const THUMB_EDGE: u32 = 640;
@@ -38,40 +55,302 @@ const FFMPEG_TIMEOUT: Duration = Duration::from_secs(60);
 /// Assets taken from the queue at a time.
 const BATCH: u32 = 8;
 
-/// Makes pictures for whatever lacks them, woken by each upload that lands
-/// and checking again every ten minutes.
-pub struct Deriver {
+#[derive(Debug, thiserror::Error)]
+pub enum DeriveError {
+    #[error("{0}")]
+    Unreadable(String),
+    #[error(transparent)]
+    Ingest(#[from] IngestError),
+}
+
+impl From<std::io::Error> for DeriveError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Ingest(error.into())
+    }
+}
+
+impl From<noflex_storage::StorageError> for DeriveError {
+    fn from(error: noflex_storage::StorageError) -> Self {
+        Self::Ingest(error.into())
+    }
+}
+
+fn joined(error: tokio::task::JoinError) -> DeriveError {
+    DeriveError::Ingest(std::io::Error::other(error).into())
+}
+
+/// Making and keeping the pictures shown for photos and videos.
+pub struct Pictures {
     ingest: Arc<Ingest>,
     ffmpeg: PathBuf,
 }
 
-impl Deriver {
+impl Pictures {
+    /// Pictures made with `ffmpeg` where they can't be in process.
     pub fn new(ingest: Arc<Ingest>, ffmpeg: PathBuf) -> Self {
         Self { ingest, ffmpeg }
     }
 
-    pub fn spawn(self) {
+    /// `asset` as one upright picture no larger than a preview, and the
+    /// original's bytes when it's a still whose original is kept.
+    async fn source(
+        &self,
+        asset: &PhotoAsset,
+        key: &SecretKey,
+    ) -> Result<(DynamicImage, Option<(PhotoFile, Vec<u8>)>), DeriveError> {
+        let files = self.ingest.storage().photo_files(asset.work_id).await?;
+        let primary = |origin| {
+            files
+                .iter()
+                .find(|f| f.role == PhotoFileRole::Primary && f.origin == origin)
+                .cloned()
+        };
+        let source = primary(PhotoFileOrigin::Upload)
+            .or_else(|| primary(PhotoFileOrigin::Optimized))
+            .ok_or_else(|| DeriveError::Unreadable("no file to make pictures from".into()))?;
+        if asset.media == PhotoMedia::Video {
+            let lease = self.ingest.lend(key, &source).await?;
+            let shape = encode::probe_video(self.ingest.ffprobe(), lease.url())
+                .await
+                .map_err(|e| DeriveError::Unreadable(e.to_string()))?;
+            let frame = encode::poster_frame(&self.ffmpeg, lease.url(), shape, PREVIEW_EDGE)
+                .await
+                .map_err(|e| DeriveError::Unreadable(e.to_string()))?;
+            return Ok((DynamicImage::ImageRgb8(frame), None));
+        }
+        let bytes = self.ingest.read_file(key, &source).await?;
+        let picture = match decode_in_process(bytes.clone()).await {
+            Some(picture) => picture,
+            None => decode_with_ffmpeg(&self.ffmpeg, &bytes).await?,
+        };
+        let original = (source.origin == PhotoFileOrigin::Upload).then_some((source, bytes));
+        Ok((picture, original))
+    }
+
+    /// Encode `picture` as `format` for `kind`.
+    async fn encode(
+        &self,
+        picture: Arc<RgbImage>,
+        kind: PhotoDerivativeKind,
+        format: PhotoImageFormat,
+    ) -> Result<Vec<u8>, DeriveError> {
+        match format {
+            PhotoImageFormat::Avif => {
+                let crf = match kind {
+                    PhotoDerivativeKind::Thumb => encode::THUMB_CRF,
+                    PhotoDerivativeKind::Preview => encode::PREVIEW_CRF,
+                };
+                encode::picture_avif(&self.ffmpeg, &picture, crf)
+                    .await
+                    .map_err(|e| DeriveError::Unreadable(format!("encoding AVIF: {e}")))
+            }
+            PhotoImageFormat::Jpeg => {
+                let quality = match kind {
+                    PhotoDerivativeKind::Thumb => THUMB_QUALITY,
+                    PhotoDerivativeKind::Preview => PREVIEW_QUALITY,
+                };
+                tokio::task::spawn_blocking(move || {
+                    noflex_core::jpeg::encode_rgb(
+                        picture.as_raw(),
+                        picture.width(),
+                        picture.height(),
+                        quality,
+                    )
+                    .map_err(|e| DeriveError::Unreadable(format!("encoding JPEG: {e}")))
+                })
+                .await
+                .map_err(joined)?
+            }
+        }
+    }
+
+    /// Encode and seal `picture` as `asset`'s `kind` in `format`.
+    async fn keep(
+        &self,
+        asset: &PhotoAsset,
+        key: &SecretKey,
+        picture: Arc<RgbImage>,
+        kind: PhotoDerivativeKind,
+        format: PhotoImageFormat,
+    ) -> Result<PhotoDerivative, DeriveError> {
+        let (width, height) = picture.dimensions();
+        let bytes = self.encode(picture, kind, format).await?;
+        let (path, file_id) =
+            self.ingest
+                .derived(asset.library_id, asset.work_id, kind, format, asset.locked);
+        let size_bytes = bytes.len() as u64;
+        self.ingest.seal(key, path.clone(), file_id, bytes).await?;
+        Ok(PhotoDerivative {
+            work_id: asset.work_id,
+            kind,
+            format,
+            path: path.to_string_lossy().into_owned(),
+            width,
+            height,
+            size_bytes,
+        })
+    }
+
+    /// Make `asset`'s `kind` in `format` now, as it's asked for, and keep it
+    /// for next time.
+    pub async fn on_demand(
+        &self,
+        asset: &PhotoAsset,
+        key: &SecretKey,
+        kind: PhotoDerivativeKind,
+        format: PhotoImageFormat,
+    ) -> Result<PhotoDerivative, DeriveError> {
+        let (picture, _) = self.source(asset, key).await?;
+        let rendered = tokio::task::spawn_blocking(move || render(picture))
+            .await
+            .map_err(joined)?;
+        let picture = match kind {
+            PhotoDerivativeKind::Thumb => rendered.thumb,
+            PhotoDerivativeKind::Preview => rendered.preview,
+        };
+        let made = self
+            .keep(asset, key, Arc::new(picture), kind, format)
+            .await?;
+        self.ingest.storage().record_photo_derivative(&made).await?;
+        Ok(made)
+    }
+
+    /// Cut out and seal the parts the original carries: a motion photo's
+    /// clip and Top Shot's frames.
+    async fn extract(
+        &self,
+        asset: &PhotoAsset,
+        key: &SecretKey,
+        original: &PhotoFile,
+        bytes: &[u8],
+    ) -> Result<Vec<PhotoFile>, DeriveError> {
+        let metadata = noflex_photos::read_still(bytes);
+        let clip = metadata.motion_clip().map(|c| (PhotoFileRole::Motion, c));
+        let frames = metadata
+            .alternate_frames()
+            .map(|c| (PhotoFileRole::Frame, c));
+        let mut made = Vec::new();
+        for (role, part) in clip.into_iter().chain(frames) {
+            let range = usize::try_from(part.range.start).unwrap_or(usize::MAX)
+                ..usize::try_from(part.range.end).unwrap_or(usize::MAX);
+            let Some(slice) = bytes.get(range) else {
+                continue;
+            };
+            let id = MediaFileId::new();
+            let tag = match role {
+                PhotoFileRole::Motion => "motion",
+                _ => "frame",
+            };
+            let path = self.ingest.made_path(
+                asset.library_id,
+                asset.work_id,
+                &format!("{tag}-{id}"),
+                asset.locked,
+            );
+            self.ingest
+                .seal(
+                    key,
+                    path.clone(),
+                    super::ingest::media_file_id(id),
+                    slice.to_vec(),
+                )
+                .await?;
+            let size = match role {
+                PhotoFileRole::Frame => ImageReader::new(Cursor::new(slice))
+                    .with_guessed_format()
+                    .ok()
+                    .and_then(|r| r.into_dimensions().ok()),
+                _ => None,
+            };
+            made.push(PhotoFile {
+                media_file_id: id,
+                work_id: asset.work_id,
+                role,
+                origin: PhotoFileOrigin::Extracted,
+                source_id: Some(original.media_file_id),
+                mime: part.mime.clone().unwrap_or_else(|| match role {
+                    PhotoFileRole::Motion => "video/mp4".into(),
+                    _ => "image/jpeg".into(),
+                }),
+                width: size.map(|s| s.0),
+                height: size.map(|s| s.1),
+                size_bytes: slice.len() as u64,
+                path: path.to_string_lossy().into_owned(),
+                checksum: None,
+                verified: false,
+            });
+        }
+        Ok(made)
+    }
+}
+
+/// Makes pictures for whatever lacks them, woken by each upload that lands
+/// and checking again every ten minutes. While it has work, the optimizer
+/// waits ([`busy`](Self::busy)): a fresh upload's thumbnail comes before
+/// the backlog of copies.
+pub struct Deriver {
+    ingest: Arc<Ingest>,
+    pictures: Pictures,
+    pressure: PressureHandle,
+    task: BackgroundTaskHandle,
+    busy: tokio::sync::watch::Sender<bool>,
+}
+
+impl Deriver {
+    pub fn new(ingest: Arc<Ingest>, ffmpeg: PathBuf) -> Self {
+        Self {
+            pictures: Pictures::new(ingest.clone(), ffmpeg),
+            ingest,
+            pressure: PressureHandle::unmonitored(),
+            task: BackgroundTaskHandle::unlisted(BackgroundTaskKind::PhotoPictures),
+            busy: tokio::sync::watch::Sender::new(false),
+        }
+    }
+
+    /// Hold back between photos while the host is under pressure.
+    pub fn with_pressure(mut self, pressure: PressureHandle) -> Self {
+        self.pressure = pressure;
+        self
+    }
+
+    pub fn with_task(mut self, task: BackgroundTaskHandle) -> Self {
+        self.task = task;
+        self
+    }
+
+    /// Whether it has pictures to make now.
+    pub fn busy(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.busy.subscribe()
+    }
+
+    pub fn spawn(self: Arc<Self>) {
         tokio::spawn(async move {
             let landed = self.ingest.landed();
+            let mut gate = self.pressure.gate();
             loop {
-                if self.run_once().await == 0 {
+                let run = self.task.start();
+                let settled = self.run_with(Some((&run, &mut gate))).await;
+                drop(run);
+                if settled == 0 {
+                    self.busy.send_replace(false);
                     let _ = tokio::time::timeout(Duration::from_secs(600), landed.notified()).await;
                 }
             }
         });
     }
 
-    /// Work through one batch, and one of each Locked Folder open now,
-    /// returning how many assets it settled.
+    /// Work through one batch, returning how many assets it settled.
     pub async fn run_once(&self) -> usize {
+        self.run_with(None).await
+    }
+
+    async fn run_with(&self, mut gated: Option<(&RunGuard<'_>, &mut BackgroundGate)>) -> usize {
         let storage = self.ingest.storage().clone();
-        let mut settled = match storage.photo_assets_to_derive(BATCH).await {
-            Ok(batch) => self.settle(batch, None).await,
-            Err(error) => {
-                tracing::warn!(%error, "photos: listing what needs pictures failed");
-                0
-            }
-        };
+        let mut batches: Vec<(Vec<PhotoAsset>, Option<SecretKey>)> = Vec::new();
+        match storage.photo_assets_to_derive(BATCH).await {
+            Ok(batch) => batches.push((batch, None)),
+            Err(error) => tracing::warn!(%error, "photos: listing what needs pictures failed"),
+        }
         // A locked photo's pictures are sealed under its folder's key, which
         // is only to hand while its owner has the folder open.
         for library in self.ingest.unlocks().libraries() {
@@ -79,121 +358,164 @@ impl Deriver {
                 continue;
             };
             match storage.locked_photo_assets_to_derive(library, BATCH).await {
-                Ok(batch) => settled += self.settle(batch, Some(&key)).await,
+                Ok(batch) => batches.push((batch, Some(key))),
                 Err(error) => {
                     tracing::warn!(%error, "photos: listing locked photos to picture failed");
                 }
             }
         }
-        settled
-    }
-
-    /// Make pictures for `batch`, sealed under `key`, or each asset's
-    /// library's without one.
-    async fn settle(&self, batch: Vec<PhotoAsset>, key: Option<&SecretKey>) -> usize {
-        let storage = self.ingest.storage().clone();
+        if batches.iter().all(|(batch, _)| batch.is_empty()) {
+            return 0;
+        }
+        self.busy.send_replace(true);
+        if let Some((run, _)) = gated.as_ref() {
+            run.step(BackgroundStep::PhotoPictures, None);
+        }
+        let mut previews: HashMap<LibraryId, bool> = HashMap::new();
         let mut settled = 0;
-        for asset in batch {
-            let key = match key {
-                Some(key) => key.clone(),
-                None => match self.ingest.data_key(asset.library_id).await {
-                    Ok(key) => key,
-                    Err(error) => {
-                        tracing::warn!(work = %asset.work_id, %error, "photos: no key for pictures");
-                        continue;
+        for (batch, key) in batches {
+            for asset in batch {
+                if let Some((run, gate)) = gated.as_mut() {
+                    run.admit(gate).await;
+                }
+                let key = match &key {
+                    Some(key) => key.clone(),
+                    None => match self.ingest.data_key(asset.library_id).await {
+                        Ok(key) => key,
+                        Err(error) => {
+                            tracing::warn!(work = %asset.work_id, %error, "photos: no key for pictures");
+                            continue;
+                        }
+                    },
+                };
+                let pregenerate = match previews.get(&asset.library_id) {
+                    Some(&pregenerate) => pregenerate,
+                    None => {
+                        let pregenerate = self.pregenerates(asset.library_id).await;
+                        previews.insert(asset.library_id, pregenerate);
+                        pregenerate
                     }
-                },
-            };
-            let outcome = match self.derive(&asset, &key).await {
-                Ok(derivation) => derivation,
-                Err(DeriveError::Unreadable(why)) => {
-                    tracing::info!(work = %asset.work_id, %why, "photos: picture couldn't be read");
-                    Derivation::Unreadable
-                }
-                Err(DeriveError::Ingest(error)) => {
-                    tracing::warn!(work = %asset.work_id, %error, "photos: making pictures failed");
-                    continue;
-                }
-            };
-            // Moved into or out of the Locked Folder meanwhile: what was made
-            // is under the key it left, and is made again under the new one.
-            let moved = storage
-                .get_photo_asset(asset.work_id)
-                .await
-                .map_or(true, |now| now.is_none_or(|now| now.locked != asset.locked));
-            if moved {
-                if let Derivation::Made { derivatives, .. } = &outcome {
-                    for derivative in derivatives {
-                        let _ = tokio::fs::remove_file(&derivative.path).await;
-                    }
-                }
-                continue;
-            }
-            match storage
-                .record_photo_derivation(asset.work_id, &outcome)
-                .await
-            {
-                Ok(()) => settled += 1,
-                Err(error) => {
-                    tracing::warn!(work = %asset.work_id, %error, "photos: recording pictures failed")
+                };
+                let ok = self.settle(&asset, &key, pregenerate).await;
+                settled += usize::from(ok);
+                if let Some((run, _)) = gated.as_ref() {
+                    run.finished(ok);
                 }
             }
         }
         settled
     }
 
-    async fn derive(&self, asset: &PhotoAsset, key: &SecretKey) -> Result<Derivation, DeriveError> {
+    /// Make and record `asset`'s pictures, sealed under `key`, returning
+    /// whether it's settled.
+    async fn settle(&self, asset: &PhotoAsset, key: &SecretKey, pregenerate: bool) -> bool {
         let storage = self.ingest.storage();
-        let media = storage
-            .photo_original_file(asset.work_id)
-            .await
-            .map_err(|e| DeriveError::Ingest(e.into()))?
-            .ok_or_else(|| DeriveError::Unreadable("no original".into()))?;
-        let reader = self.ingest.open(key, &media).await?;
-        let bytes = tokio::task::spawn_blocking(move || {
-            let mut reader = reader;
-            let mut bytes = Vec::with_capacity(reader.len() as usize);
-            reader.read_to_end(&mut bytes).map(|_| bytes)
-        })
-        .await
-        .map_err(|e| DeriveError::Ingest(std::io::Error::other(e).into()))?
-        .map_err(|e| DeriveError::Ingest(e.into()))?;
-        let picture = match decode_in_process(bytes.clone()).await {
-            Some(picture) => picture,
-            None => decode_with_ffmpeg(&self.ffmpeg, &bytes).await?,
+        let outcome = match self.derive(asset, key, pregenerate).await {
+            Ok(derivation) => derivation,
+            Err(DeriveError::Unreadable(why)) => {
+                tracing::info!(work = %asset.work_id, %why, "photos: picture couldn't be read");
+                Derivation::Unreadable
+            }
+            Err(DeriveError::Ingest(error)) => {
+                tracing::warn!(work = %asset.work_id, %error, "photos: making pictures failed");
+                return false;
+            }
         };
-        let made = tokio::task::spawn_blocking(move || render(picture))
+        // Moved into or out of the Locked Folder meanwhile, or taken into
+        // another asset: what was made is under a key or a work that's gone,
+        // and is made again if it's still wanted.
+        let moved = storage
+            .get_photo_asset(asset.work_id)
             .await
-            .map_err(|e| DeriveError::Ingest(std::io::Error::other(e).into()))??;
-        let mut derivatives = Vec::with_capacity(made.files.len());
-        for (kind, jpeg, width, height) in made.files {
-            let (path, file_id) =
-                self.ingest
-                    .derived(asset.library_id, media.id, kind, asset.locked);
-            let size_bytes = jpeg.len() as u64;
-            self.ingest.seal(key, path.clone(), file_id, jpeg).await?;
-            derivatives.push(PhotoDerivative {
-                media_file_id: media.id,
-                kind,
-                path: path.to_string_lossy().into_owned(),
-                width,
-                height,
-                size_bytes,
-            });
+            .map_or(true, |now| now.is_none_or(|now| now.locked != asset.locked));
+        if moved {
+            if let Derivation::Made {
+                derivatives,
+                extracted,
+                ..
+            } = &outcome
+            {
+                let paths = derivatives
+                    .iter()
+                    .map(|d| &d.path)
+                    .chain(extracted.iter().map(|f| &f.path));
+                for path in paths {
+                    let _ = tokio::fs::remove_file(path).await;
+                }
+            }
+            return false;
         }
+        match storage
+            .record_photo_derivation(asset.work_id, &outcome)
+            .await
+        {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(work = %asset.work_id, %error, "photos: recording pictures failed");
+                false
+            }
+        }
+    }
+
+    /// Whether `library`'s previews are made ahead: the library asks, and
+    /// its owner's policy lets it.
+    async fn pregenerates(&self, library: LibraryId) -> bool {
+        let storage = self.ingest.storage();
+        let Ok(Some(photos)) = storage.get_photo_library(library).await else {
+            return true;
+        };
+        let policy = storage
+            .get_photo_policy(photos.owner_id)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| PhotoPolicy::default_for(photos.owner_id));
+        photos.pregenerate_previews && policy.allow_pregenerated_previews
+    }
+
+    async fn derive(
+        &self,
+        asset: &PhotoAsset,
+        key: &SecretKey,
+        pregenerate: bool,
+    ) -> Result<Derivation, DeriveError> {
+        let (picture, original) = self.pictures.source(asset, key).await?;
+        let size = (asset.media == PhotoMedia::Video).then(|| (picture.width(), picture.height()));
+        let rendered = tokio::task::spawn_blocking(move || render(picture))
+            .await
+            .map_err(joined)?;
+        let mut wanted = vec![(PhotoDerivativeKind::Thumb, Arc::new(rendered.thumb))];
+        if pregenerate {
+            wanted.push((PhotoDerivativeKind::Preview, Arc::new(rendered.preview)));
+        }
+        let mut derivatives = Vec::new();
+        for (kind, picture) in wanted {
+            for format in [PhotoImageFormat::Jpeg, PhotoImageFormat::Avif] {
+                match self
+                    .pictures
+                    .keep(asset, key, picture.clone(), kind, format)
+                    .await
+                {
+                    Ok(made) => derivatives.push(made),
+                    // A JPEG is enough to show; AVIF is made when ffmpeg can.
+                    Err(DeriveError::Unreadable(why)) if format == PhotoImageFormat::Avif => {
+                        tracing::debug!(work = %asset.work_id, %why, "photos: no AVIF picture");
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        let extracted = match &original {
+            Some((file, bytes)) => self.pictures.extract(asset, key, file, bytes).await?,
+            None => Vec::new(),
+        };
         Ok(Derivation::Made {
-            thumbhash: made.thumbhash,
+            thumbhash: rendered.thumbhash,
             derivatives,
+            extracted,
+            size,
         })
     }
-}
-
-#[derive(Debug, thiserror::Error)]
-enum DeriveError {
-    #[error("{0}")]
-    Unreadable(String),
-    #[error(transparent)]
-    Ingest(#[from] IngestError),
 }
 
 /// JPEG, PNG and WebP, upright; `None` for anything else.
@@ -290,22 +612,18 @@ async fn decode_with_ffmpeg(
 
 struct Rendered {
     thumbhash: Vec<u8>,
-    files: Vec<(PhotoDerivativeKind, Vec<u8>, u32, u32)>,
+    thumb: RgbImage,
+    preview: RgbImage,
 }
 
 /// The preview, the thumbnail made from it, and the ThumbHash from that.
-fn render(picture: DynamicImage) -> Result<Rendered, DeriveError> {
+fn render(picture: DynamicImage) -> Rendered {
     let fit = |picture: &DynamicImage, edge: u32| {
         if picture.width().max(picture.height()) > edge {
             picture.resize(edge, edge, FilterType::Lanczos3)
         } else {
             picture.clone()
         }
-    };
-    let jpeg = |picture: &DynamicImage, quality: u8| {
-        let rgb = picture.to_rgb8();
-        noflex_core::jpeg::encode_rgb(rgb.as_raw(), rgb.width(), rgb.height(), quality)
-            .map_err(|e| DeriveError::Unreadable(format!("encoding: {e}")))
     };
     let preview = fit(&picture, PREVIEW_EDGE);
     drop(picture);
@@ -318,23 +636,11 @@ fn render(picture: DynamicImage) -> Result<Rendered, DeriveError> {
         small.height() as usize,
         small.as_raw(),
     );
-    Ok(Rendered {
+    Rendered {
         thumbhash,
-        files: vec![
-            (
-                PhotoDerivativeKind::Thumb,
-                jpeg(&thumb, THUMB_QUALITY)?,
-                thumb.width(),
-                thumb.height(),
-            ),
-            (
-                PhotoDerivativeKind::Preview,
-                jpeg(&preview, PREVIEW_QUALITY)?,
-                preview.width(),
-                preview.height(),
-            ),
-        ],
-    })
+        thumb: thumb.to_rgb8(),
+        preview: preview.to_rgb8(),
+    }
 }
 
 #[cfg(test)]
@@ -346,25 +652,17 @@ mod tests {
         let picture = DynamicImage::ImageRgb8(image::RgbImage::from_fn(3000, 2000, |x, y| {
             image::Rgb([(x % 256) as u8, (y % 256) as u8, 128])
         }));
-        let made = render(picture).expect("rendered");
+        let made = render(picture);
         assert!(!made.thumbhash.is_empty() && made.thumbhash.len() < 40);
-        let sizes: Vec<_> = made.files.iter().map(|(k, _, w, h)| (*k, *w, *h)).collect();
-        assert_eq!(
-            sizes,
-            vec![
-                (PhotoDerivativeKind::Thumb, 640, 427),
-                (PhotoDerivativeKind::Preview, 2048, 1365),
-            ]
-        );
-        for (_, jpeg, _, _) in &made.files {
-            assert_eq!(&jpeg[..2], &[0xFF, 0xD8]);
-        }
+        assert_eq!(made.thumb.dimensions(), (640, 427));
+        assert_eq!(made.preview.dimensions(), (2048, 1365));
     }
 
     #[test]
     fn leaves_small_pictures_their_size() {
         let picture = DynamicImage::ImageRgb8(image::RgbImage::new(300, 200));
-        let made = render(picture).expect("rendered");
-        assert!(made.files.iter().all(|(_, _, w, h)| (*w, *h) == (300, 200)));
+        let made = render(picture);
+        assert_eq!(made.thumb.dimensions(), (300, 200));
+        assert_eq!(made.preview.dimensions(), (300, 200));
     }
 }

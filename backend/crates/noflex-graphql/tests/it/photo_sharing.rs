@@ -583,6 +583,8 @@ async fn a_public_link_opens_only_its_photos_and_only_with_its_password() {
             &Derivation::Made {
                 thumbhash: vec![1, 2, 3],
                 derivatives: Vec::new(),
+                extracted: Vec::new(),
+                size: None,
             },
         )
         .await

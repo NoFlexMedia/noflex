@@ -10,6 +10,8 @@
 //! stops its URLs at once, and serves only a photo the link shows now. It
 //! serves the pictures made from a photo, never its original: those are
 //! re-encoded from pixels alone, so nothing of where it was taken survives.
+//! They're AVIF when the request accepts it and JPEG otherwise, except a
+//! download, which is always JPEG.
 
 use axum::{
     Router,
@@ -21,10 +23,10 @@ use axum::{
 use noflex_auth::verify_media_token;
 use noflex_core::{ShareLinkId, WorkId};
 use noflex_graphql::shared_photo_token_target;
-use noflex_storage::PhotoDerivativeKind;
+use noflex_storage::{PhotoDerivativeKind, PhotoImageFormat};
 use time::OffsetDateTime;
 
-use super::routes::{PhotoRouteState, serve_sealed};
+use super::routes::{PhotoRouteState, accepts_avif, open_picture, serve_sealed};
 use crate::stream::TokenQuery;
 
 pub fn shared_routes(state: PhotoRouteState) -> Router {
@@ -39,11 +41,12 @@ async fn shared_file(
     Query(query): Query<TokenQuery>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    match open(&state, &link, &work, &file, query.token.as_deref()).await {
-        Ok((reader, download)) => {
+    let avif = accepts_avif(&headers);
+    match open(&state, &link, &work, &file, query.token.as_deref(), avif).await {
+        Ok((reader, format, download)) => {
             let mut response = serve_sealed(
                 reader,
-                "image/jpeg",
+                format.mime(),
                 "private, max-age=3600",
                 headers.get(header::RANGE),
             );
@@ -53,6 +56,7 @@ async fn shared_file(
                 HeaderValue::from_static("nosniff"),
             );
             out.insert("x-robots-tag", HeaderValue::from_static("noindex"));
+            out.insert(header::VARY, HeaderValue::from_static("Accept"));
             if let Some(name) = download
                 && let Ok(value) =
                     HeaderValue::from_str(&format!("attachment; filename=\"{name}\""))
@@ -73,9 +77,11 @@ async fn open(
     work: &str,
     file: &str,
     token: Option<&str>,
+    avif: bool,
 ) -> Result<
     (
         noflex_crypto::DecryptingReader<std::fs::File>,
+        PhotoImageFormat,
         Option<String>,
     ),
     (),
@@ -112,18 +118,7 @@ async fn open(
         .await
         .map_err(failed)?
         .ok_or(())?;
-    let media = state
-        .storage
-        .photo_original_file(work)
-        .await
-        .map_err(failed)?
-        .ok_or(())?;
-    let derivative = state
-        .storage
-        .photo_derivative(media.id, kind)
-        .await
-        .map_err(failed)?
-        .ok_or(())?;
+
     // A link never shows a locked photo, so this is always the library's key.
     let key = state
         .ingest
@@ -136,17 +131,9 @@ async fn open(
         .map_err(
             |error| tracing::warn!(%work, %error, "photos: a shared picture's key is out of reach"),
         )?;
-    let reader = state
-        .ingest
-        .open_sealed(
-            &key,
-            derivative.path.into(),
-            super::ingest::derivative_file_id(media.id, kind),
-        )
+    let (reader, format) = open_picture(state, &asset, &key, kind, avif && !download)
         .await
-        .map_err(
-            |error| tracing::error!(%work, %error, "photos: opening a shared picture failed"),
-        )?;
+        .map_err(drop)?;
     let name = download.then(|| {
         let taken = asset.taken_at;
         format!(
@@ -157,5 +144,5 @@ async fn open(
             &work.to_string()[..8]
         )
     });
-    Ok((reader, name))
+    Ok((reader, format, name))
 }

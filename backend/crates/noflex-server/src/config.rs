@@ -73,8 +73,8 @@ pub struct PhotosConfig {
     /// `data_dir`. It holds originals, so it belongs on durable,
     /// backed-up storage, beside `photos.key`'s backup.
     pub dir: Option<PathBuf>,
-    /// Days an optimized photo's original is kept when its library doesn't
-    /// say.
+    /// Days an optimized photo's original is kept after it lands. A library
+    /// may ask for fewer, never more.
     pub original_grace_days: u32,
     /// Hours an unfinished upload waits before it's abandoned and its
     /// reservation freed.

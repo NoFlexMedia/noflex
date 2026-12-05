@@ -488,6 +488,18 @@ enum BackgroundStep {
 	Sealing and adding an import's photos and videos.
 	"""
 	IMPORTING_PHOTOS
+	"""
+	Making photos' and videos' thumbnails and previews.
+	"""
+	PHOTO_PICTURES
+	"""
+	Making optimized copies of photos and videos.
+	"""
+	PHOTO_OPTIMIZING
+	"""
+	Checking optimized copies and discarding the originals they replace.
+	"""
+	PHOTO_DISCARDING
 }
 
 """
@@ -535,6 +547,15 @@ enum BackgroundTaskKind {
 	Bringing Google Takeouts and attached folders into Photos libraries.
 	"""
 	PHOTO_IMPORTS
+	"""
+	Making thumbnails and previews for Photos libraries.
+	"""
+	PHOTO_PICTURES
+	"""
+	Making the storage saver's copies of photos and videos, and
+	discarding originals once they're due.
+	"""
+	PHOTO_OPTIMIZE
 }
 
 input BeginPhotoUploadInput {
@@ -3311,6 +3332,27 @@ type Mutation {
 	"""
 	setLocalUrls(urls: [String!]): LocalUrlSettings!
 	"""
+	Set how the caller's photos and videos `workIds` are kept, each on its
+	own; null leaves each to its library's rules again. At most 1000 at
+	once; ones that aren't the caller's are skipped.
+	
+	How an asset is kept is the first of: its own fidelity, its albums'
+	rule, the rule of the device folder it was uploaded from, and its
+	library's default. Without an administrator's leave to keep
+	originals, everything is `OPTIMIZED`. An asset that comes to be
+	`ORIGINAL` during its grace period keeps its original; once the
+	original is discarded, uploading it again brings it back.
+	"""
+	setPhotoFidelity(workIds: [ID!]!, fidelity: PhotoFidelity): [PhotoAsset!]!
+	"""
+	Set how the caller's photos in album `id` are kept; null leaves them
+	to their other rules. An album's rule comes after a photo's own and
+	before its device folder's; where albums disagree, `ORIGINAL` wins.
+	Others' photos in a shared album keep their own owners' rules. Owner
+	only.
+	"""
+	setPhotoAlbumFidelity(id: ID!, fidelity: PhotoFidelity): PhotoAlbum!
+	"""
 	Set what a user may do with Photos. It gates only what comes next:
 	a library they already have stays. Administrator only.
 	"""
@@ -3326,6 +3368,11 @@ type Mutation {
 	library has already, or is already receiving, isn't sent twice. One
 	that would take the library past its quota is refused with code
 	`PHOTO_QUOTA_EXCEEDED`.
+	
+	The original of a photo the library keeps only optimized, matched by
+	checksum or `deviceAssetId`, is `NEW` when the caller may keep
+	originals: sending it brings the original back, and keeps the photo
+	as `ORIGINAL`.
 	"""
 	beginPhotoUpload(input: BeginPhotoUploadInput!): PhotoUploadStart!
 	"""
@@ -3761,6 +3808,12 @@ type PhotoAlbum {
 	The photo chosen to stand for it; null is its newest.
 	"""
 	coverWorkId: ID
+	"""
+	How its owner's photos in it are kept, when the album says: above
+	their device folder's rule and the library's default, below a
+	photo's own. Original wins between albums that disagree.
+	"""
+	fidelity: PhotoFidelity
 	createdAt: DateTime!
 	updatedAt: DateTime!
 	"""
@@ -3842,12 +3895,27 @@ type PhotoAsset {
 	"""
 	hasGainMap: Boolean!
 	isPanorama: Boolean!
+	"""
+	How it's kept: the first of its own fidelity, its albums' rule, its
+	device folder's rule and its library's default, and optimized
+	whatever they say when its owner may not keep originals.
+	"""
 	fidelity: PhotoFidelity!
+	"""
+	How it was asked to be kept on its own; null leaves it to the rules
+	above it.
+	"""
+	fidelityOverride: PhotoFidelity
 	"""
 	When the original goes, leaving the optimized copy; null while it's
 	kept.
 	"""
 	originalDiscardAt: DateTime
+	"""
+	Whether the original as uploaded is still kept. Once it's discarded,
+	uploading it again brings it back.
+	"""
+	hasOriginal: Boolean!
 	"""
 	SHA-256 of the original as uploaded, hex.
 	"""
@@ -3868,6 +3936,11 @@ type PhotoAsset {
 	"""
 	takenMonth: String!
 	"""
+	How many frames the burst it's the cover of has, itself included; 0
+	when it isn't a burst's cover. Only the cover is on the timeline.
+	"""
+	burstCount: Int!
+	"""
 	A ThumbHash of the picture, base64, to show while its thumbnail
 	loads; null until it's made.
 	"""
@@ -3881,15 +3954,33 @@ type PhotoAsset {
 	"""
 	owner: PhotoPerson
 	"""
-	A small JPEG for grids, about 640 px on its long edge; null until it's
-	made.
+	A small picture for grids, about 640 px on its long edge: a video's
+	is a frame of it. AVIF when the request accepts it, JPEG otherwise;
+	null until it's made.
 	"""
 	thumbUrl: String
 	"""
-	A screen-sized JPEG for viewing, about 2048 px on its long edge; null
-	until it's made.
+	For a still, a screen-sized picture for viewing, about 2048 px on its
+	long edge, AVIF when the request accepts it and JPEG otherwise; null
+	until it can be shown. For a video, a stream a browser plays: its AV1
+	copy once made, the original until then. Honours byte ranges.
 	"""
 	previewUrl: String
+	"""
+	The clip of a motion photo or Live Photo, to play; null when it has
+	none. Honours byte ranges.
+	"""
+	motionUrl: String
+	"""
+	Every file it's kept as: the original while it's kept, its optimized
+	copy, a clip, alternate frames, a RAW.
+	"""
+	files: [PhotoFile!]!
+	"""
+	The frames of the burst it's the cover of, cover first then in the
+	order they were taken; empty when it isn't a burst's cover.
+	"""
+	burstFrames: [PhotoAsset!]!
 	"""
 	The name it was uploaded under, for saving it as.
 	"""
@@ -3898,7 +3989,7 @@ type PhotoAsset {
 	The original as uploaded, for viewing full size or downloading,
 	while it's kept. Honours byte ranges.
 	"""
-	originalUrl: String!
+	originalUrl: String
 }
 
 """
@@ -3930,6 +4021,65 @@ enum PhotoFidelity {
 	The original is kept as it was uploaded.
 	"""
 	ORIGINAL
+}
+
+"""
+One file of a photo or video.
+"""
+type PhotoFile {
+	id: ID!
+	workId: ID!
+	role: PhotoFileRole!
+	origin: PhotoFileOrigin!
+	mime: String!
+	width: Int
+	height: Int
+	sizeBytes: Int!
+	"""
+	Where to fetch it, signed for the caller. Honours byte ranges.
+	"""
+	url: String!
+}
+
+"""
+Where a file of a photo or video came from.
+"""
+enum PhotoFileOrigin {
+	"""
+	Uploaded as it is.
+	"""
+	UPLOAD
+	"""
+	An AVIF or AV1 copy of an upload, kept once the upload is discarded.
+	"""
+	OPTIMIZED
+	"""
+	Cut out of an upload that carries it, as a motion photo carries its
+	clip.
+	"""
+	EXTRACTED
+}
+
+"""
+What a file of a photo or video holds.
+"""
+enum PhotoFileRole {
+	"""
+	The picture or video itself, as uploaded or optimized.
+	"""
+	PRIMARY
+	"""
+	A motion photo's or Live Photo's clip.
+	"""
+	MOTION
+	"""
+	Another picture of the same moment, as Top Shot keeps.
+	"""
+	FRAME
+	"""
+	The RAW file a JPEG was shot alongside.
+	"""
+	RAW
 }
 
 """
@@ -4027,6 +4177,11 @@ type PhotoLibrary {
 	pregeneratePreviews: Boolean!
 	createdAt: DateTime!
 	"""
+	The most days `originalGraceDays` may be, and what applies while it's
+	null, as the administrator set.
+	"""
+	maxOriginalGraceDays: Int!
+	"""
 	What the library takes up.
 	"""
 	usage: PhotoUsage!
@@ -4045,7 +4200,7 @@ input PhotoLibrarySettingsInput {
 	defaultFidelity: PhotoFidelity!
 	"""
 	Days an optimized photo's original is kept; null is the server's
-	default.
+	default. At most `maxOriginalGraceDays`.
 	"""
 	originalGraceDays: Int
 	pregeneratePreviews: Boolean!
@@ -4217,16 +4372,38 @@ enum PhotoUploadStatus {
 
 """
 What a Photos library takes up, in bytes.
+
+What counts toward a quota is every original still kept, grace period
+included, every optimized copy whose original is gone, and the trash.
+Pictures made for viewing, and copies made while their original is
+kept, don't.
 """
 type PhotoUsage {
 	"""
-	Every file its assets keep.
+	What counts: `originalBytes` and `optimizedBytes`.
 	"""
 	storedBytes: Int!
 	"""
 	Uploads in flight, held against the quota until they land.
 	"""
 	reservedBytes: Int!
+	"""
+	Files kept as they were uploaded.
+	"""
+	originalBytes: Int!
+	"""
+	Optimized copies and clips kept in place of a discarded original.
+	"""
+	optimizedBytes: Int!
+	"""
+	Of what counts, what's in the trash.
+	"""
+	trashBytes: Int!
+	"""
+	What doesn't count: thumbnails, previews, and copies made while their
+	original is kept.
+	"""
+	derivedBytes: Int!
 }
 
 """

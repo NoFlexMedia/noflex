@@ -140,7 +140,7 @@ async fn app(dir: &tempfile::TempDir, store: &Arc<dyn Storage>) -> Router {
 }
 
 /// A PNG of noise, several segments long once sealed.
-fn noise_png() -> Vec<u8> {
+pub(super) fn noise_png() -> Vec<u8> {
     let mut seed = 0x2545_F491_u32;
     let image = image::RgbImage::from_fn(300, 300, |_, _| {
         seed ^= seed << 13;
@@ -168,6 +168,7 @@ pub(crate) async fn begin(f: &Fixture, bytes: &[u8], checksum: Option<String>) -
         taken_at_hint: Some(time::macros::datetime!(2026-08-01 12:00 UTC)),
         created_at: OffsetDateTime::now_utc(),
         locked: false,
+        restores: None,
     };
     match f
         .store
@@ -180,7 +181,7 @@ pub(crate) async fn begin(f: &Fixture, bytes: &[u8], checksum: Option<String>) -
     }
 }
 
-async fn send(
+pub(super) async fn send(
     f: &Fixture,
     who: &User,
     method: &str,
@@ -507,6 +508,7 @@ async fn landed_photos_get_a_thumbnail_a_preview_and_a_hash() {
         taken_at_hint: None,
         created_at: OffsetDateTime::now_utc(),
         locked: false,
+        restores: None,
     };
     f.store
         .begin_photo_upload(&upload, None)
@@ -557,6 +559,7 @@ async fn pictures_only_ffmpeg_reads_are_decoded_from_memory() {
         taken_at_hint: None,
         created_at: OffsetDateTime::now_utc(),
         locked: false,
+        restores: None,
     };
     f.store
         .begin_photo_upload(&upload, None)
@@ -584,15 +587,19 @@ async fn pictures_only_ffmpeg_reads_are_decoded_from_memory() {
     ));
     let deriver = Deriver::new(ingest, "ffmpeg".into());
     assert_eq!(deriver.run_once().await, 1);
-    let media = f
+    let work = f
         .store
-        .media_file_by_id(upload.id)
+        .work_for_media_file(upload.id)
         .await
-        .expect("media")
+        .expect("work")
         .expect("there");
     let thumb = f
         .store
-        .photo_derivative(media.id, noflex_storage::PhotoDerivativeKind::Thumb)
+        .photo_derivative(
+            work.id,
+            noflex_storage::PhotoDerivativeKind::Thumb,
+            noflex_storage::PhotoImageFormat::Jpeg,
+        )
         .await
         .expect("thumb")
         .expect("made from ffmpeg's frame");

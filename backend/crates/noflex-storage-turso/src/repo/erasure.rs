@@ -75,9 +75,7 @@ pub(crate) async fn delete_account(
                  WHERE pl.owner_id = ?1 \
              UNION SELECT d.path FROM photo_libraries pl \
                  JOIN works w ON w.library_id = pl.library_id \
-                 JOIN editions e ON e.work_id = w.id \
-                 JOIN media_files m ON m.edition_id = e.id \
-                 JOIN photo_derivatives d ON d.media_file_id = m.id \
+                 JOIN photo_derivatives d ON d.work_id = w.id \
                  WHERE pl.owner_id = ?1 \
              UNION SELECT a.path FROM photo_libraries pl \
                  JOIN photo_imports i ON i.library_id = pl.library_id \

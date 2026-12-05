@@ -643,11 +643,14 @@ async fn run(
         erasure: erasure.clone(),
     })
     .spawn();
-    let photo_ingest = Arc::new(noflex_server::photos::Ingest::new(
-        storage.clone(),
-        photo_keys,
-        cfg.photos_dir(),
-    ));
+    let photo_ingest = Arc::new(
+        noflex_server::photos::Ingest::new(storage.clone(), photo_keys, cfg.photos_dir())
+            .with_grace_days(cfg.photos.original_grace_days)
+            .with_tools(
+                ffmpeg_path.clone(),
+                noflex_core::bundle::ffmpeg_tool("ffprobe", "FFPROBE_BIN"),
+            ),
+    );
     let photo_vault = noflex_server::photos::PhotoVault::new(
         storage.clone(),
         jwt.clone(),
@@ -706,6 +709,9 @@ async fn run(
             relocation_error,
         ))),
         photo_vault: Some(photo_vault.clone()),
+        photos: Some(noflex_storage::PhotoServerSettings {
+            original_grace_days: cfg.photos.original_grace_days,
+        }),
     });
     let download_output_dir = cfg.download_dir();
     std::fs::create_dir_all(&download_output_dir)
@@ -739,7 +745,19 @@ async fn run(
         pressure: pressure.clone(),
     })
     .spawn();
-    noflex_server::photos::Deriver::new(photo_ingest.clone(), ffmpeg_path.clone()).spawn();
+    let photo_deriver = Arc::new(
+        noflex_server::photos::Deriver::new(photo_ingest.clone(), ffmpeg_path.clone())
+            .with_pressure(pressure.clone())
+            .with_task(task(noflex_plugin_host::BackgroundTaskKind::PhotoPictures)),
+    );
+    Arc::new(
+        noflex_server::photos::Optimizer::new(photo_ingest.clone())
+            .with_pressure(pressure.clone())
+            .with_task(task(noflex_plugin_host::BackgroundTaskKind::PhotoOptimize))
+            .after(photo_deriver.busy()),
+    )
+    .spawn();
+    photo_deriver.spawn();
     noflex_server::photos::spawn_upload_sweeper(
         photo_ingest.clone(),
         std::time::Duration::from_secs(u64::from(cfg.photos.abandon_upload_hours) * 60 * 60),

@@ -1358,8 +1358,8 @@ CREATE TABLE IF NOT EXISTS partner_share_people (
 -- A public link to photos, opened at `/s/{token}` by anyone holding it,
 -- signed in or not. Its token is derived from its id under the server's
 -- signing key, so nothing here opens it, and deleting the row revokes it.
--- It shows an album as the album is now, or the photos in
--- `share_link_assets`, and only ever its owner's photos.
+-- It shows an album as the album is now, what members added included, or
+-- those of its owner's photos in `share_link_assets`.
 CREATE TABLE IF NOT EXISTS share_links (
     id             BLOB PRIMARY KEY,
     owner_id       BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,

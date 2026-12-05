@@ -1,0 +1,385 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Shared photos over HTTP: album members' signed URLs, public links' own
+//! narrow route, and the trash sweep taking purged files off the disk.
+
+use std::sync::Arc;
+
+use axum::{
+    body::{Body, to_bytes},
+    http::{Request, StatusCode, header},
+};
+use noflex_core::{AlbumId, SessionId, ShareLinkId, UserId, WorkId};
+use noflex_plugin_host::{BackgroundTaskHandle, BackgroundTaskKind};
+use noflex_server::photos::{Deriver, Ingest, PhotoKeys, PhotoVault, TrashSweeper};
+use noflex_storage::{AlbumMember, AlbumRole, PhotoAlbum, PhotoChange, ShareLink};
+use time::{Duration, OffsetDateTime};
+use tower::ServiceExt;
+
+use crate::photos::{Fixture, bearer, fixture, jwt};
+
+/// A PNG of one colour, so each seed is a different photo.
+fn png(seed: u8) -> Vec<u8> {
+    let image = image::RgbImage::from_pixel(64, 48, image::Rgb([seed, 255 - seed, 90]));
+    let mut out = std::io::Cursor::new(Vec::new());
+    image
+        .write_to(&mut out, image::ImageFormat::Png)
+        .expect("png");
+    out.into_inner()
+}
+
+async fn get(
+    f: &Fixture,
+    uri: &str,
+    who: Option<&noflex_storage::domain::User>,
+) -> axum::response::Response {
+    let mut request = Request::builder().method("GET").uri(uri);
+    if let Some(who) = who {
+        request = request.header(header::AUTHORIZATION, bearer(who));
+    }
+    f.app
+        .clone()
+        .oneshot(request.body(Body::empty()).expect("request"))
+        .await
+        .expect("response")
+}
+
+/// Upload `seed`'s photo as the owner and make its pictures.
+async fn landed(f: &Fixture, seed: u8) -> WorkId {
+    let bytes = png(seed);
+    let upload = crate::photos::begin(f, &bytes, None).await;
+    let response = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/photos/uploads/{}", upload.id))
+                .header(header::AUTHORIZATION, bearer(&f.owner))
+                .body(Body::from(bytes))
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let body: serde_json::Value = serde_json::from_slice(
+        &to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body"),
+    )
+    .expect("json");
+    let keys = Arc::new(
+        PhotoKeys::open(f.dir.path(), f.store.clone())
+            .await
+            .expect("keys"),
+    );
+    let ingest = Arc::new(Ingest::new(
+        f.store.clone(),
+        keys,
+        f.dir.path().join("photos"),
+    ));
+    Deriver::new(ingest, "/bin/false".into()).run_once().await;
+    WorkId::from_uuid(uuid::Uuid::parse_str(body["workId"].as_str().expect("id")).expect("uuid"))
+}
+
+fn link_token(link: ShareLinkId) -> String {
+    noflex_auth::issue_bucketed_media_token(
+        &jwt(),
+        UserId::from_uuid(uuid::Uuid::nil()),
+        None,
+        &noflex_graphql::shared_photo_token_target(link),
+        OffsetDateTime::now_utc(),
+    )
+    .expect("token")
+}
+
+fn album(owner: UserId) -> PhotoAlbum {
+    let now = OffsetDateTime::now_utc();
+    PhotoAlbum {
+        id: AlbumId::new(),
+        owner_id: owner,
+        title: "Shared".into(),
+        description: None,
+        cover_work_id: None,
+        fidelity: None,
+        created_at: now,
+        updated_at: now,
+        item_count: 0,
+        member_count: 0,
+    }
+}
+
+#[tokio::test]
+async fn album_members_open_its_photos_by_signed_url_and_lose_them_on_leaving() {
+    let f = fixture().await;
+    let work = landed(&f, 10).await;
+    let album = album(f.owner.id);
+    f.store.create_photo_album(&album).await.expect("album");
+    f.store
+        .add_photo_album_items(album.id, f.owner.id, &[work], OffsetDateTime::now_utc())
+        .await
+        .expect("add");
+    let thumb = format!("/photos/assets/{work}/thumb");
+    assert_eq!(
+        get(&f, &thumb, Some(&f.other)).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    f.store
+        .set_photo_album_member(&AlbumMember {
+            album_id: album.id,
+            user_id: f.other.id,
+            role: AlbumRole::Viewer,
+            added_at: OffsetDateTime::now_utc(),
+        })
+        .await
+        .expect("member");
+    assert_eq!(
+        get(&f, &thumb, Some(&f.other)).await.status(),
+        StatusCode::OK
+    );
+    // As a client loads it: by a URL signed for the member, with no header.
+    let token = noflex_auth::issue_bucketed_media_token(
+        &jwt(),
+        f.other.id,
+        Some(SessionId::from_uuid(f.other.id.into_uuid())),
+        &format!("photo:{work}"),
+        OffsetDateTime::now_utc(),
+    )
+    .expect("token");
+    let signed = format!("{thumb}?token={token}");
+    assert_eq!(get(&f, &signed, None).await.status(), StatusCode::OK);
+    assert_eq!(
+        get(&f, &thumb, Some(&f.admin)).await.status(),
+        StatusCode::NOT_FOUND,
+        "an administrator who isn't a member gets nothing"
+    );
+    f.store
+        .remove_photo_album_member(album.id, f.other.id, OffsetDateTime::now_utc())
+        .await
+        .expect("remove");
+    assert_eq!(get(&f, &signed, None).await.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_public_link_serves_only_its_pictures_without_their_place() {
+    let f = fixture().await;
+    let shown = landed(&f, 20).await;
+    let hidden = landed(&f, 30).await;
+    let now = OffsetDateTime::now_utc();
+    let link = ShareLink {
+        id: ShareLinkId::new(),
+        owner_id: f.owner.id,
+        album_id: None,
+        title: None,
+        created_at: now,
+        expires_at: Some(now + Duration::days(1)),
+        password_hash: None,
+        allow_download: false,
+        item_count: 0,
+    };
+    f.store
+        .create_share_link(&link, &[shown])
+        .await
+        .expect("link");
+    let token = link_token(link.id);
+    let url = |work: WorkId, file: &str| {
+        format!("/photos/shared/{}/{work}/{file}?token={token}", link.id)
+    };
+
+    let served = get(&f, &url(shown, "thumb"), None).await;
+    assert_eq!(served.status(), StatusCode::OK);
+    assert_eq!(served.headers()[header::CONTENT_TYPE], "image/jpeg");
+    assert_eq!(served.headers()["x-robots-tag"], "noindex");
+    let jpeg = to_bytes(served.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg).expect("a jpeg");
+    assert!(
+        !jpeg.windows(4).any(|w| w == b"Exif"),
+        "a shared picture carries no EXIF, so no place"
+    );
+    assert_eq!(
+        get(&f, &url(shown, "preview"), None).await.status(),
+        StatusCode::OK
+    );
+
+    for (uri, why) in [
+        (url(shown, "original"), "never the original"),
+        (url(shown, "download"), "downloads aren't allowed"),
+        (url(hidden, "thumb"), "a photo the link doesn't show"),
+        (
+            format!("/photos/shared/{}/{shown}/thumb", link.id),
+            "no token",
+        ),
+        (
+            format!(
+                "/photos/shared/{}/{shown}/thumb?token={}",
+                link.id,
+                link_token(ShareLinkId::new())
+            ),
+            "another link's token",
+        ),
+        (
+            format!("/photos/shared/{}/{shown}/thumb?token=nonsense", link.id),
+            "a forged token",
+        ),
+    ] {
+        assert_eq!(
+            get(&f, &uri, None).await.status(),
+            StatusCode::NOT_FOUND,
+            "{why}"
+        );
+    }
+    // A signed-in user's own token is no way in either.
+    let theirs = noflex_auth::issue_bucketed_media_token(
+        &jwt(),
+        f.owner.id,
+        None,
+        &format!("photo:{shown}"),
+        now,
+    )
+    .expect("token");
+    assert_eq!(
+        get(
+            &f,
+            &format!("/photos/shared/{}/{shown}/thumb?token={theirs}", link.id),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND
+    );
+
+    let mut allowed = link.clone();
+    allowed.allow_download = true;
+    f.store.update_share_link(&allowed).await.expect("allow");
+    let download = get(&f, &url(shown, "download"), None).await;
+    assert_eq!(download.status(), StatusCode::OK);
+    assert!(
+        download.headers()[header::CONTENT_DISPOSITION]
+            .to_str()
+            .expect("ascii")
+            .starts_with("attachment; filename=\"photo-")
+    );
+
+    f.store
+        .change_photo_assets(f.owner.id, &[shown], &PhotoChange::Trash(now))
+        .await
+        .expect("trash");
+    assert_eq!(
+        get(&f, &url(shown, "thumb"), None).await.status(),
+        StatusCode::NOT_FOUND,
+        "a trashed photo leaves its links"
+    );
+    f.store
+        .change_photo_assets(f.owner.id, &[shown], &PhotoChange::Restore)
+        .await
+        .expect("restore");
+    assert_eq!(
+        get(&f, &url(shown, "thumb"), None).await.status(),
+        StatusCode::OK
+    );
+
+    let mut expired = allowed.clone();
+    expired.expires_at = Some(now - Duration::minutes(1));
+    f.store.update_share_link(&expired).await.expect("expire");
+    assert_eq!(
+        get(&f, &url(shown, "thumb"), None).await.status(),
+        StatusCode::NOT_FOUND,
+        "an expired link serves nothing, whatever its URLs say"
+    );
+    f.store.update_share_link(&allowed).await.expect("renew");
+    f.store.delete_share_link(link.id).await.expect("delete");
+    assert_eq!(
+        get(&f, &url(shown, "thumb"), None).await.status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn the_trash_sweep_deletes_expired_photos_and_their_files() {
+    let f = fixture().await;
+    let kept = landed(&f, 40).await;
+    let expired = landed(&f, 50).await;
+    let media = f
+        .store
+        .photo_original_file(expired)
+        .await
+        .expect("media")
+        .expect("original");
+    let thumb = f
+        .store
+        .photo_derivative(media.id, noflex_storage::PhotoDerivativeKind::Thumb)
+        .await
+        .expect("thumb")
+        .expect("made");
+    assert!(std::path::Path::new(&media.path).exists());
+    assert!(std::path::Path::new(&thumb.path).exists());
+    let now = OffsetDateTime::now_utc();
+    f.store
+        .change_photo_assets(
+            f.owner.id,
+            &[expired],
+            &PhotoChange::Trash(now - Duration::days(31)),
+        )
+        .await
+        .expect("trash long ago");
+    f.store
+        .change_photo_assets(
+            f.owner.id,
+            &[kept],
+            &PhotoChange::Trash(now - Duration::days(29)),
+        )
+        .await
+        .expect("trash lately");
+    let before = f.store.photo_usage(f.library).await.expect("usage");
+
+    let sweeper = TrashSweeper::new(f.store.clone());
+    assert_eq!(sweeper.purge_expired(now).await.expect("purge"), 1);
+    assert!(
+        f.store
+            .get_photo_asset(expired)
+            .await
+            .expect("gone")
+            .is_none()
+    );
+    assert!(f.store.get_photo_asset(kept).await.expect("kept").is_some());
+    assert!(
+        f.store
+            .photo_usage(f.library)
+            .await
+            .expect("usage")
+            .stored_bytes
+            < before.stored_bytes
+    );
+    // The purge queues its files; the vault takes queued files off the disk.
+    let queued = f.store.photo_file_removals(100).await.expect("queued");
+    assert!(queued.contains(&media.path) && queued.contains(&thumb.path));
+    let keys = Arc::new(
+        PhotoKeys::open(f.dir.path(), f.store.clone())
+            .await
+            .expect("keys"),
+    );
+    let ingest = Arc::new(Ingest::new(
+        f.store.clone(),
+        keys,
+        f.dir.path().join("photos"),
+    ));
+    PhotoVault::new(
+        f.store.clone(),
+        jwt(),
+        ingest,
+        BackgroundTaskHandle::unlisted(BackgroundTaskKind::PhotoImports),
+    )
+    .remove_orphaned_files()
+    .await;
+    assert!(!std::path::Path::new(&media.path).exists());
+    assert!(!std::path::Path::new(&thumb.path).exists());
+    assert!(
+        f.store
+            .photo_file_removals(100)
+            .await
+            .expect("left")
+            .is_empty()
+    );
+}

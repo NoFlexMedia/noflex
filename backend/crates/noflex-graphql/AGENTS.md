@@ -17,6 +17,12 @@ The canonical GraphQL schema and its resolvers, the only API clients use.
 
 - **State that changes on its own is pushed, never polled.** Such a query gets a subscription of the same name and type, built on a `Feed` (`src/live.rs`), which reads once for every subscriber and pushes only a changed value. A paged view re-reads per subscriber on a shared change signal (`changes`); an append-only ring pushes only what's new (`tail`). The query stays as clients' fallback.
 
+## Photos sharing
+
+- **A user is found to share with by their exact username, never from a list** (`person_named`, `src/photos/albums.rs`): the server never lists its accounts. A name nobody goes by counts against the caller in `LoginThrottle`, so names can't be fished for.
+- **`publicPhotoShare` is the only resolver that shows content without an account** (`src/photos/sharing.rs`). It answers only a token from `noflex_auth::sign_link_token`, derived from the link's id (storage keeps nothing that opens a link), answers an unknown and an expired link alike with null, checks a password under `LoginThrottle` before signing anything, and returns `SharedPhoto`, which has no place, camera or file. Keep it that narrow: anything added to `SharedPhoto` is public.
+- Photos are changed only by their owner: every organizing mutation passes the caller as `owner` and storage drops the rest, so an album member or partner gets back an empty list rather than an error.
+
 ## Users and sessions
 
 - **`User.name` is for showing, `User.username` for signing in.** Show `name` everywhere except where someone needs the credential or has to tell two people apart (admin lists show both, as anyone can choose any name). Key on `id`; a username can change.

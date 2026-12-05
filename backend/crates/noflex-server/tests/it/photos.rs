@@ -9,7 +9,9 @@ use axum::{
 };
 use noflex_auth::{JwtConfig, issue_jwt};
 use noflex_core::{LibraryId, MediaFileId, SessionId, UserId, UserRole, WorkId};
-use noflex_server::photos::{Deriver, Ingest, PhotoKeyError, PhotoKeys, PhotoRouteState, routes};
+use noflex_server::photos::{
+    Deriver, Ingest, PhotoKeyError, PhotoKeys, PhotoRouteState, routes, shared_routes,
+};
 use noflex_storage::{
     Library, LibraryKind, PhotoFidelity, PhotoLibrary, PhotoMedia, PhotoUpload, Storage,
     UploadStart,
@@ -22,11 +24,11 @@ use tower::ServiceExt;
 
 const JWT_SECRET: &[u8] = b"photos-acceptance-tests-key-32bytes";
 
-fn jwt() -> Arc<JwtConfig> {
+pub(crate) fn jwt() -> Arc<JwtConfig> {
     Arc::new(JwtConfig::dev(JWT_SECRET).expect("JWT config"))
 }
 
-fn user(name: &str, admin: bool) -> User {
+pub(crate) fn user(name: &str, admin: bool) -> User {
     User {
         id: UserId::new(),
         username: name.into(),
@@ -44,7 +46,7 @@ fn user(name: &str, admin: bool) -> User {
     }
 }
 
-fn bearer(user: &User) -> String {
+pub(crate) fn bearer(user: &User) -> String {
     let session = SessionId::from_uuid(user.id.into_uuid());
     format!(
         "Bearer {}",
@@ -52,17 +54,17 @@ fn bearer(user: &User) -> String {
     )
 }
 
-struct Fixture {
-    dir: tempfile::TempDir,
-    store: Arc<dyn Storage>,
-    app: Router,
-    owner: User,
-    other: User,
-    admin: User,
-    library: LibraryId,
+pub(crate) struct Fixture {
+    pub(crate) dir: tempfile::TempDir,
+    pub(crate) store: Arc<dyn Storage>,
+    pub(crate) app: Router,
+    pub(crate) owner: User,
+    pub(crate) other: User,
+    pub(crate) admin: User,
+    pub(crate) library: LibraryId,
 }
 
-async fn fixture() -> Fixture {
+pub(crate) async fn fixture() -> Fixture {
     let dir = tempfile::tempdir().expect("tempdir");
     let store = TursoStore::open_temp().await.expect("store");
     store.migrate().await.expect("migrate");
@@ -133,7 +135,8 @@ async fn app(dir: &tempfile::TempDir, store: &Arc<dyn Storage>) -> Router {
             .expect("keys"),
     );
     let ingest = Arc::new(Ingest::new(store.clone(), keys, dir.path().join("photos")));
-    routes(PhotoRouteState::new(store.clone(), jwt(), ingest))
+    let state = PhotoRouteState::new(store.clone(), jwt(), ingest);
+    routes(state.clone()).merge(shared_routes(state))
 }
 
 /// A PNG of noise, several segments long once sealed.
@@ -153,7 +156,7 @@ fn noise_png() -> Vec<u8> {
     out.into_inner()
 }
 
-async fn begin(f: &Fixture, bytes: &[u8], checksum: Option<String>) -> PhotoUpload {
+pub(crate) async fn begin(f: &Fixture, bytes: &[u8], checksum: Option<String>) -> PhotoUpload {
     let upload = PhotoUpload {
         id: MediaFileId::new(),
         library_id: f.library,

@@ -31,6 +31,8 @@ The `noflex` binary: config, wiring, HTTP routes, and the background workers. Se
 - Photo byte routes take `photo:{work}` and `photo-upload:{id}` media tokens. An upload's URL lasts a week so a phone can finish it in the background; `HEAD` reports `Upload-Offset`, a whole number of sealed segments, and a `PUT` with `Content-Range` carries on from there, skipping bytes it already has.
 - **A photo's pictures are made in the background** (`src/photos/derive.rs`, woken by each landing): a 2048 px preview, a 640 px thumbnail from it, and a ThumbHash, all sealed, as zenjpeg JPEGs until the AVIF pipeline lands. JPEG, PNG and WebP decode in process; everything else goes to ffmpeg through a memfd on Linux (stdin elsewhere), so the plaintext never touches disk. A still nothing can read is marked and not tried again. ffmpeg's scale only ever shrinks.
 - Erasing the server removes `photos.key`, and from `photos.dir` only `.uploads`, `.imports` and folders named by a library id.
+- **A public link's pictures have their own route** (`src/photos/shared.rs`, `/photos/shared/{link}/{work}/{thumb|preview|download}`), outside auth: it takes only a media token signed for that link (`shared_photo_token_target`) and reads the link again on every request, so deleting or expiring it stops its URLs at once. It serves only pictures made from pixels, never an original, so no EXIF place leaves with them; videos aren't served until their pictures are made.
+- **Expired trash is purged hourly by `TrashSweeper`** (`src/photos/trash.rs`); the purge queues the sealed files in `photo_file_removals` for `PhotoVault::remove_orphaned_files`, like any other removal.
 
 ### Locked Folder, zips and imports
 

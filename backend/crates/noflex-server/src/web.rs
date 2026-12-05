@@ -150,6 +150,22 @@ fn is_client_route(path: &str) -> bool {
             .is_some_and(|category| has_single_parameter(category, "/browse/"))
         || has_single_parameter(path, "/libraries/")
         || has_single_parameter(path, "/works/")
+        || is_photos_route(path)
+        || has_single_parameter(path, "/s/")
+}
+
+/// `/photos/…`'s own pages; `/photos/uploads` and `/photos/assets` are the
+/// server's byte routes, and never reach here with a single segment.
+fn is_photos_route(path: &str) -> bool {
+    matches!(
+        path,
+        "/photos/albums"
+            | "/photos/sharing"
+            | "/photos/favorites"
+            | "/photos/archive"
+            | "/photos/trash"
+    ) || has_single_parameter(path, "/photos/albums/")
+        || has_single_parameter(path, "/photos/partners/")
 }
 
 fn has_single_parameter(path: &str, prefix: &str) -> bool {

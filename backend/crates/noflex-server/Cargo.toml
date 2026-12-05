@@ -28,6 +28,7 @@ noflex-auth = { workspace = true }
 noflex-segments = { workspace = true }
 noflex-crypto = { workspace = true }
 noflex-photos = { workspace = true }
+thumbhash = { workspace = true }
 
 axum = { workspace = true }
 async-trait = { workspace = true }
@@ -58,6 +59,9 @@ quick-xml = { workspace = true }
 futures = { workspace = true }
 libc = { workspace = true }
 sysinfo = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+memfd = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-service = { workspace = true }

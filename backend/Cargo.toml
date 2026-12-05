@@ -87,6 +87,8 @@ url = "2"
 quick-xml = "0.42"
 imagesize = "0.15"
 kamadak-exif = "0.6"
+memfd = "0.6"
+thumbhash = "0.1"
 
 # GraphQL — pin both halves to the same minor so the derive macro stays in sync
 async-graphql = { version = "7.2", features = ["dataloader", "time", "uuid"] }

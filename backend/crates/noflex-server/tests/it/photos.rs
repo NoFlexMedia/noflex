@@ -9,7 +9,7 @@ use axum::{
 };
 use noflex_auth::{JwtConfig, issue_jwt};
 use noflex_core::{LibraryId, MediaFileId, SessionId, UserId, UserRole, WorkId};
-use noflex_server::photos::{Ingest, PhotoKeyError, PhotoKeys, PhotoRouteState, routes};
+use noflex_server::photos::{Deriver, Ingest, PhotoKeyError, PhotoKeys, PhotoRouteState, routes};
 use noflex_storage::{
     Library, LibraryKind, PhotoFidelity, PhotoLibrary, PhotoMedia, PhotoUpload, Storage,
     UploadStart,
@@ -394,4 +394,201 @@ async fn a_server_wont_start_without_the_key_its_photos_need() {
         PhotoKeys::open(f.dir.path(), f.store.clone()).await,
         Err(PhotoKeyError::Missing { .. })
     ));
+}
+
+#[tokio::test]
+async fn landed_photos_get_a_thumbnail_a_preview_and_a_hash() {
+    let f = fixture().await;
+    let keys = Arc::new(
+        PhotoKeys::open(f.dir.path(), f.store.clone())
+            .await
+            .expect("keys"),
+    );
+    let ingest = Arc::new(Ingest::new(
+        f.store.clone(),
+        keys,
+        f.dir.path().join("photos"),
+    ));
+    let png = noise_png();
+    let upload = begin(&f, &png, None).await;
+    let landed = send(
+        &f,
+        &f.owner,
+        "PUT",
+        &format!("/photos/uploads/{}", upload.id),
+        None,
+        png,
+    )
+    .await;
+    assert_eq!(landed.status(), StatusCode::CREATED);
+    let body: serde_json::Value = serde_json::from_slice(
+        &to_bytes(landed.into_body(), usize::MAX)
+            .await
+            .expect("body"),
+    )
+    .expect("json");
+    let work = WorkId::from_uuid(
+        uuid::Uuid::parse_str(body["workId"].as_str().expect("id")).expect("uuid"),
+    );
+
+    let thumb = format!("/photos/assets/{work}/thumb");
+    assert_eq!(
+        send(&f, &f.owner, "GET", &thumb, None, Vec::new())
+            .await
+            .status(),
+        StatusCode::NOT_FOUND,
+        "nothing to show before it's made"
+    );
+    let deriver = Deriver::new(ingest, "/bin/false".into());
+    assert_eq!(deriver.run_once().await, 1);
+    let asset = f
+        .store
+        .get_photo_asset(work)
+        .await
+        .expect("asset")
+        .expect("there");
+    assert!(asset.thumbhash.is_some());
+
+    let served = send(&f, &f.owner, "GET", &thumb, None, Vec::new()).await;
+    assert_eq!(served.status(), StatusCode::OK);
+    assert_eq!(served.headers()[header::CONTENT_TYPE], "image/jpeg");
+    let jpeg = to_bytes(served.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    let decoded =
+        image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg).expect("jpeg");
+    assert_eq!((decoded.width(), decoded.height()), (300, 300));
+    let preview = send(
+        &f,
+        &f.owner,
+        "GET",
+        &format!("/photos/assets/{work}/preview"),
+        None,
+        Vec::new(),
+    )
+    .await;
+    assert_eq!(preview.status(), StatusCode::OK);
+    for stranger in [&f.other, &f.admin] {
+        assert_eq!(
+            send(&f, stranger, "GET", &thumb, None, Vec::new())
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+    assert_eq!(
+        send(
+            &f,
+            &f.owner,
+            "GET",
+            &format!("/photos/assets/{work}/secrets"),
+            None,
+            Vec::new()
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND
+    );
+
+    // A still nothing can read is set aside, not tried forever.
+    let junk: Vec<u8> = (0..5000u32).map(|i| (i * 7 % 251) as u8).collect();
+    let upload = PhotoUpload {
+        id: MediaFileId::new(),
+        library_id: f.library,
+        file_name: "broken.heic".into(),
+        size_bytes: junk.len() as u64,
+        checksum: hex::encode(Sha256::digest(&junk)),
+        device_asset_id: None,
+        fidelity: None,
+        taken_at_hint: None,
+        created_at: OffsetDateTime::now_utc(),
+    };
+    f.store
+        .begin_photo_upload(&upload, None)
+        .await
+        .expect("begin");
+    let landed = send(
+        &f,
+        &f.owner,
+        "PUT",
+        &format!("/photos/uploads/{}", upload.id),
+        None,
+        junk,
+    )
+    .await;
+    assert_eq!(landed.status(), StatusCode::CREATED);
+    assert_eq!(deriver.run_once().await, 1);
+    assert_eq!(deriver.run_once().await, 0, "it isn't tried again");
+}
+
+/// HEIC and AVIF go through ffmpeg, handed the bytes in memory. Skipped where
+/// there's no ffmpeg that writes AVIF to make the fixture with.
+#[tokio::test]
+async fn pictures_only_ffmpeg_reads_are_decoded_from_memory() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let png = dir.path().join("in.png");
+    std::fs::write(&png, noise_png()).expect("png");
+    let avif = dir.path().join("out.avif");
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-nostdin", "-loglevel", "error", "-i"])
+        .arg(&png)
+        .args(["-c:v", "libsvtav1", "-pix_fmt", "yuv420p", "-frames:v", "1"])
+        .arg(&avif)
+        .status();
+    if !made.is_ok_and(|status| status.success()) {
+        eprintln!("skipped: no ffmpeg that writes AVIF");
+        return;
+    }
+    let f = fixture().await;
+    let bytes = std::fs::read(&avif).expect("avif");
+    let upload = PhotoUpload {
+        id: MediaFileId::new(),
+        library_id: f.library,
+        file_name: "noise.avif".into(),
+        size_bytes: bytes.len() as u64,
+        checksum: hex::encode(Sha256::digest(&bytes)),
+        device_asset_id: None,
+        fidelity: None,
+        taken_at_hint: None,
+        created_at: OffsetDateTime::now_utc(),
+    };
+    f.store
+        .begin_photo_upload(&upload, None)
+        .await
+        .expect("begin");
+    let landed = send(
+        &f,
+        &f.owner,
+        "PUT",
+        &format!("/photos/uploads/{}", upload.id),
+        None,
+        bytes,
+    )
+    .await;
+    assert_eq!(landed.status(), StatusCode::CREATED);
+    let keys = Arc::new(
+        PhotoKeys::open(f.dir.path(), f.store.clone())
+            .await
+            .expect("keys"),
+    );
+    let ingest = Arc::new(Ingest::new(
+        f.store.clone(),
+        keys,
+        f.dir.path().join("photos"),
+    ));
+    let deriver = Deriver::new(ingest, "ffmpeg".into());
+    assert_eq!(deriver.run_once().await, 1);
+    let media = f
+        .store
+        .media_file_by_id(upload.id)
+        .await
+        .expect("media")
+        .expect("there");
+    let thumb = f
+        .store
+        .photo_derivative(media.id, noflex_storage::PhotoDerivativeKind::Thumb)
+        .await
+        .expect("thumb")
+        .expect("made from ffmpeg's frame");
+    assert_eq!((thumb.width, thumb.height), (300, 300));
 }

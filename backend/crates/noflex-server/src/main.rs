@@ -722,6 +722,7 @@ async fn run(
         photo_keys,
         cfg.photos_dir(),
     ));
+    noflex_server::photos::Deriver::new(photo_ingest.clone(), ffmpeg_path.clone()).spawn();
     noflex_server::photos::spawn_upload_sweeper(
         photo_ingest.clone(),
         std::time::Duration::from_secs(u64::from(cfg.photos.abandon_upload_hours) * 60 * 60),

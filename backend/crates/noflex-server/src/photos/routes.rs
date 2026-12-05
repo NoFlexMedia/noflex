@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! `PUT`/`HEAD /photos/uploads/{id}` and `GET /photos/assets/{id}/original`.
+//! `PUT`/`HEAD /photos/uploads/{id}`, and `GET /photos/assets/{id}/{file}` for a
+//! photo's `original`, `thumb` and `preview`.
 //!
 //! An upload's bytes go up in one `PUT` of the whole file, which a phone's
 //! background transfer can carry, and are sealed as they arrive. A `PUT`
@@ -29,7 +30,7 @@ use futures::StreamExt as _;
 use noflex_auth::{JwtConfig, Principal, auth_middleware};
 use noflex_core::{MediaFileId, WorkId};
 use noflex_crypto::{EncryptingWriter, HEADER_LEN, SecretKey};
-use noflex_storage::{PhotoUpload, Storage};
+use noflex_storage::{PhotoDerivativeKind, PhotoUpload, Storage};
 use time::OffsetDateTime;
 
 use super::ingest::{Ingest, IngestError};
@@ -69,7 +70,7 @@ pub fn routes(state: PhotoRouteState) -> Router {
             "/photos/uploads/{upload_id}",
             put(put_upload).head(head_upload),
         )
-        .route("/photos/assets/{work_id}/original", get(original))
+        .route("/photos/assets/{work_id}/{file}", get(asset_file))
         .with_state(state)
         .layer(middleware::from_fn(auth_middleware))
         .layer(axum::Extension(jwt.as_ref().clone()))
@@ -413,10 +414,28 @@ async fn receive(
         .into_response())
 }
 
-async fn original(
+/// The files of a photo a client asks for by name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AssetFile {
+    Original,
+    Made(PhotoDerivativeKind),
+}
+
+impl AssetFile {
+    fn parse(name: &str) -> Option<Self> {
+        match name {
+            "original" => Some(Self::Original),
+            "thumb" => Some(Self::Made(PhotoDerivativeKind::Thumb)),
+            "preview" => Some(Self::Made(PhotoDerivativeKind::Preview)),
+            _ => None,
+        }
+    }
+}
+
+async fn asset_file(
     State(state): State<PhotoRouteState>,
     axum::Extension(principal): axum::Extension<Principal>,
-    Path(work_id): Path<String>,
+    Path((work_id, file)): Path<(String, String)>,
     Query(query): Query<TokenQuery>,
     headers: HeaderMap,
 ) -> Response {
@@ -432,22 +451,40 @@ async fn original(
         Ok(found) => found,
         Err(status) => return status.into_response(),
     };
-    let Ok(work) = uuid::Uuid::parse_str(&work_id).map(WorkId::from_uuid) else {
+    let (Ok(work), Some(file)) = (
+        uuid::Uuid::parse_str(&work_id).map(WorkId::from_uuid),
+        AssetFile::parse(&file),
+    ) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    match original_file(&state, principal, work).await {
-        Ok((reader, mime)) => serve_sealed(reader, mime, headers.get(header::RANGE)),
+    match open_asset_file(&state, principal, work, file).await {
+        Ok((reader, mime, cache)) => serve_sealed(reader, mime, cache, headers.get(header::RANGE)),
         Err(status) => status.into_response(),
     }
 }
 
-async fn original_file(
+/// An asset's file opened for reading, its type, and how long a client may
+/// keep it: made pictures are remade only when they change, which gives them
+/// a new URL anyway.
+async fn open_asset_file(
     state: &PhotoRouteState,
     principal: Principal,
     work: WorkId,
-) -> Result<(noflex_crypto::DecryptingReader<std::fs::File>, &'static str), StatusCode> {
+    file: AssetFile,
+) -> Result<
+    (
+        noflex_crypto::DecryptingReader<std::fs::File>,
+        &'static str,
+        &'static str,
+    ),
+    StatusCode,
+> {
     let internal = |error: noflex_storage::StorageError| {
         tracing::error!(%error, "photos: reading an asset failed");
+        StatusCode::INTERNAL_SERVER_ERROR
+    };
+    let opening = |error: IngestError| {
+        tracing::error!(%work, %error, "photos: opening an asset's file failed");
         StatusCode::INTERNAL_SERVER_ERROR
     };
     if !state
@@ -464,54 +501,56 @@ async fn original_file(
         .await
         .map_err(internal)?
         .ok_or(StatusCode::NOT_FOUND)?;
-    let mut media = None;
-    for edition in state
+    let media = state
         .storage
-        .editions_for_work(work)
+        .photo_original_file(work)
         .await
         .map_err(internal)?
-    {
-        if edition.name == "Original" {
-            media = state
+        .ok_or(StatusCode::NOT_FOUND)?;
+    match file {
+        AssetFile::Original => {
+            let mime = media
+                .container
+                .as_deref()
+                .and_then(noflex_photos::formats::format_of_extension)
+                .map_or("application/octet-stream", |f| f.mime);
+            let reader = state
+                .ingest
+                .open(asset.library_id, &media)
+                .await
+                .map_err(opening)?;
+            Ok((reader, mime, "private, max-age=86400"))
+        }
+        AssetFile::Made(kind) => {
+            state
                 .storage
-                .media_files_for_edition(edition.id)
+                .photo_derivative(media.id, kind)
                 .await
                 .map_err(internal)?
-                .into_iter()
-                .next();
+                .ok_or(StatusCode::NOT_FOUND)?;
+            let (path, file_id) = state.ingest.derived(asset.library_id, media.id, kind);
+            let reader = state
+                .ingest
+                .open_sealed(asset.library_id, path, file_id)
+                .await
+                .map_err(opening)?;
+            Ok((reader, "image/jpeg", "private, max-age=604800"))
         }
     }
-    let media = media.ok_or(StatusCode::NOT_FOUND)?;
-    let mime = media
-        .container
-        .as_deref()
-        .and_then(noflex_photos::formats::format_of_extension)
-        .map_or("application/octet-stream", |f| f.mime);
-    let reader = state
-        .ingest
-        .open(asset.library_id, &media)
-        .await
-        .map_err(|error| {
-            tracing::error!(%work, %error, "photos: opening an original failed");
-            StatusCode::INTERNAL_SERVER_ERROR
-        })?;
-    Ok((reader, mime))
 }
 
 /// Serve a sealed file's plaintext, honouring a single byte range.
 fn serve_sealed(
     mut reader: noflex_crypto::DecryptingReader<std::fs::File>,
     mime: &'static str,
+    cache: &'static str,
     range: Option<&HeaderValue>,
 ) -> Response {
     let size = reader.len();
     let mut headers = HeaderMap::new();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
     headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
-    headers.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("private, max-age=86400"),
-    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     let (status, start, length) = match parse_range(range.and_then(|r| r.to_str().ok()), size) {
         RangeParse::Full => (StatusCode::OK, 0, size),
         RangeParse::Unsatisfiable => {

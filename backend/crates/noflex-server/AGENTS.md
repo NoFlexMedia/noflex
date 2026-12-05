@@ -29,6 +29,7 @@ The `noflex` binary: config, wiring, HTTP routes, and the background workers. Se
 - **A file's key is derived from its media file's id.** A sealed file can move or be renamed, but never take another id; an upload's id is the media file it becomes, so landing is a rename.
 - **`photos.key` is made the first time a library needs a key, and its loss is fatal.** `PhotoKeys::open` refuses to start when any library's data key is wrapped and the file is gone, rather than make a new key and orphan every photo.
 - Photo byte routes take `photo:{work}` and `photo-upload:{id}` media tokens. An upload's URL lasts a week so a phone can finish it in the background; `HEAD` reports `Upload-Offset`, a whole number of sealed segments, and a `PUT` with `Content-Range` carries on from there, skipping bytes it already has.
+- **A photo's pictures are made in the background** (`src/photos/derive.rs`, woken by each landing): a 2048 px preview, a 640 px thumbnail from it, and a ThumbHash, all sealed, as zenjpeg JPEGs until the AVIF pipeline lands. JPEG, PNG and WebP decode in process; everything else goes to ffmpeg through a memfd on Linux (stdin elsewhere), so the plaintext never touches disk. A still nothing can read is marked and not tried again. ffmpeg's scale only ever shrinks.
 - Erasing the server removes `photos.key`, and from `photos.dir` only `.uploads` and folders named by a library id.
 
 ## Erasure

@@ -8,10 +8,12 @@
 //! server's `photos.key` wraps. Bytes are sealed as they arrive and opened
 //! as they're read, so nothing a user uploads is ever on disk in the clear.
 
+mod derive;
 mod ingest;
 mod keys;
 mod routes;
 
+pub use derive::{Deriver, PREVIEW_EDGE, THUMB_EDGE};
 pub use ingest::{Ingest, IngestError};
 pub use keys::{KEY_FILE, PhotoKeyError, PhotoKeys};
 pub use routes::{PhotoRouteState, routes, spawn_upload_sweeper};

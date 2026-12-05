@@ -10,8 +10,8 @@ use noflex_core::{EditionId, LibraryId, MediaFileId, MetadataStatus, WorkId, Wor
 use noflex_crypto::{DecryptingReader, SecretKey};
 use noflex_photos::{CaptureTime, formats::MediaKind};
 use noflex_storage::{
-    Edition, MediaFile, NewPhotoAsset, PhotoAsset, PhotoFidelity, PhotoLocation, PhotoMedia,
-    PhotoPolicy, PhotoUpload, Storage, StorageError, Work,
+    Edition, MediaFile, NewPhotoAsset, PhotoAsset, PhotoDerivativeKind, PhotoFidelity,
+    PhotoLocation, PhotoMedia, PhotoPolicy, PhotoUpload, Storage, StorageError, Work,
 };
 use sha2::{Digest as _, Sha256};
 use time::{OffsetDateTime, UtcOffset};
@@ -48,6 +48,7 @@ pub struct Ingest {
     storage: Arc<dyn Storage>,
     keys: Arc<PhotoKeys>,
     root: PathBuf,
+    landed: Arc<tokio::sync::Notify>,
 }
 
 impl std::fmt::Debug for Ingest {
@@ -64,7 +65,14 @@ impl Ingest {
             storage,
             keys,
             root,
+            landed: Arc::new(tokio::sync::Notify::new()),
         }
+    }
+
+    /// Notified each time an upload lands, for whatever processes new
+    /// assets.
+    pub fn landed(&self) -> Arc<tokio::sync::Notify> {
+        self.landed.clone()
     }
 
     pub fn storage(&self) -> &Arc<dyn Storage> {
@@ -178,7 +186,10 @@ impl Ingest {
             upload, &path, &metadata, format, fidelity, taken_at, offset, now,
         );
         match self.storage.commit_photo_upload(upload.id, &new).await {
-            Ok(()) => Ok(new.work.id),
+            Ok(()) => {
+                self.landed.notify_one();
+                Ok(new.work.id)
+            }
             Err(error) => {
                 let _ = tokio::fs::remove_file(&path).await;
                 if matches!(error, StorageError::Conflict(_)) {
@@ -196,19 +207,81 @@ impl Ingest {
         library: LibraryId,
         media: &MediaFile,
     ) -> Result<DecryptingReader<std::fs::File>, IngestError> {
-        let key = self.keys.data_key(library).await?;
-        let path = PathBuf::from(&media.path);
+        self.open_sealed(
+            library,
+            PathBuf::from(&media.path),
+            media.id.into_uuid().as_bytes().to_vec(),
+        )
+        .await
+    }
+
+    /// Open the sealed file at `path`, named `file_id`, in `library`.
+    pub async fn open_sealed(
+        &self,
+        library: LibraryId,
+        path: PathBuf,
+        file_id: Vec<u8>,
+    ) -> Result<DecryptingReader<std::fs::File>, IngestError> {
         if !path.starts_with(&self.root) {
             return Err(IngestError::NotFound);
         }
-        let id = media.id;
+        let key = self.keys.data_key(library).await?;
         tokio::task::spawn_blocking(move || {
             let file = std::fs::File::open(&path)?;
-            Ok(DecryptingReader::new(
-                &key,
-                id.into_uuid().as_bytes(),
-                file,
-            )?)
+            Ok(DecryptingReader::new(&key, &file_id, file)?)
+        })
+        .await
+        .map_err(std::io::Error::other)?
+    }
+
+    /// Where a picture made from `media` is kept, and the id its key is
+    /// derived from, which no original shares.
+    pub fn derived(
+        &self,
+        library: LibraryId,
+        media: MediaFileId,
+        kind: PhotoDerivativeKind,
+    ) -> (PathBuf, Vec<u8>) {
+        let kind = match kind {
+            PhotoDerivativeKind::Thumb => "thumb",
+            PhotoDerivativeKind::Preview => "preview",
+        };
+        (
+            self.root
+                .join(library.to_string())
+                .join("derived")
+                .join(format!("{media}-{kind}")),
+            format!("{media}:{kind}").into_bytes(),
+        )
+    }
+
+    /// Seal `bytes` to `path` as `file_id`, replacing what's there all at once.
+    pub async fn seal(
+        &self,
+        library: LibraryId,
+        path: PathBuf,
+        file_id: Vec<u8>,
+        bytes: Vec<u8>,
+    ) -> Result<(), IngestError> {
+        let key = self.keys.data_key(library).await?;
+        tokio::task::spawn_blocking(move || {
+            let dir = path
+                .parent()
+                .ok_or_else(|| std::io::Error::other("no folder"))?;
+            std::fs::create_dir_all(dir)?;
+            let temp = dir.join(format!(".{}.tmp", uuid::Uuid::now_v7()));
+            let written = std::fs::File::create(&temp).and_then(|file| {
+                let mut writer = noflex_crypto::EncryptingWriter::new(&key, &file_id, file)?;
+                std::io::Write::write_all(&mut writer, &bytes)?;
+                writer.finish()?.sync_all()
+            });
+            match written.and_then(|()| std::fs::rename(&temp, &path)) {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    let _ = std::fs::remove_file(&temp);
+                    Err(error.into())
+                }
+            }
         })
         .await
         .map_err(std::io::Error::other)?
@@ -389,6 +462,8 @@ fn build_asset(
         favorite: false,
         archived: false,
         trashed_at: None,
+        taken_month: format!("{:04}-{:02}", local.year(), u8::from(local.month())),
+        thumbhash: None,
     };
     NewPhotoAsset {
         work,

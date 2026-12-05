@@ -6,7 +6,7 @@
 import { useLocation, useNavigate } from "@solidjs/router";
 import { Column } from "@solidtv/solid/primitives";
 import { createMemo, createSignal, For, Show, type Accessor } from "solid-js";
-import type { NodeProps } from "@solidtv/solid";
+import type { ElementNode, NodeProps } from "@solidtv/solid";
 import { CATEGORIES } from "$lib/categories.js";
 import type { IconName } from "$lib/icons.generated.js";
 import { app, destinations, switchProfile } from "$lib/session.js";
@@ -73,6 +73,16 @@ export default function Nav(props: NodeProps & { onPicked: () => void }) {
   // Rows give up a little height before the list runs under the status dot.
   const itemSize = () => Math.max(ITEM_MIN, Math.min(ITEM, Math.floor((LIST_HEIGHT - (entries().length - 1) * ITEM_GAP) / entries().length)));
 
+  // Opening lands on the page being shown, not on whatever the list last held: the list
+  // changes under it (Show libraries), which could leave that one Switch profile.
+  let list: ElementNode | undefined;
+  const focusCurrent = () => {
+    const index = entries().findIndex((entry) => !entry.action && isActive(location.pathname, entry.href));
+    if (list && index !== -1) list.selected = index;
+    list?.setFocus();
+    return true;
+  };
+
   const pick = (entry: Entry) => {
     if (entry.action) entry.action();
     else if (location.pathname === entry.href) props.onPicked();
@@ -86,12 +96,12 @@ export default function Nav(props: NodeProps & { onPicked: () => void }) {
       width={open() ? NAV_OPEN_WIDTH : NAV_WIDTH + NAV_FADE}
       height={SCREEN.height}
       zIndex={100}
-      forwardFocus={0}
+      forwardFocus={focusCurrent}
       transition={{ width: motion.out }}
       onFocusChanged={setOpen}
       linearGradient={open() ? gradient([color.bgRaised, color.bgRaised], toward.right) : gradient(FADE_COLORS, toward.right, FADE_STOPS)}
     >
-      <Column x={20} y={132} width={NAV_OPEN_WIDTH - 40} height={LIST_HEIGHT} gap={ITEM_GAP} scroll="none">
+      <Column ref={(node: ElementNode) => { list = node; }} x={20} y={132} width={NAV_OPEN_WIDTH - 40} height={LIST_HEIGHT} gap={ITEM_GAP} scroll="none">
         <For each={entries()}>
           {(entry) => <NavItem entry={entry} size={itemSize()} open={open} current={!entry.action && isActive(location.pathname, entry.href)} onEnter={() => pick(entry)} />}
         </For>

@@ -7,7 +7,7 @@
 import { makeEventListener } from "@solid-primitives/event-listener";
 import { chainRefs, Column } from "@solidtv/solid/primitives";
 import { createEffect, createSignal, For, Index, on, Show } from "solid-js";
-import { hasFocus, type ElementNode, type NodeProps } from "@solidtv/solid";
+import type { ElementNode, NodeProps } from "@solidtv/solid";
 import type { IconName } from "$lib/icons.generated.js";
 import { color, motion, radius, type, weight } from "../theme.js";
 import Icon from "$components/Icon.js";
@@ -93,10 +93,23 @@ export default function Keyboard(props: KeyboardProps) {
   };
   const erase = () => { if (at() > 0) edit(props.value.slice(0, at() - 1) + props.value.slice(at()), at() - 1); };
   const move = (by: number) => setCaret(Math.max(0, Math.min(props.value.length, at() + by)));
-  const shortcut = (text: string) => {
+  const shortcut = (text: string, index: number) => {
     insert(text);
-    // The row follows what's typed, and may no longer have the key that was pressed.
-    queueMicrotask(() => { if (keyboard && !hasFocus(keyboard)) keyboard.setFocus(); });
+    // The row follows what's typed, and may no longer have the key that was pressed; a
+    // removed key still counts as focused, so ask by position.
+    queueMicrotask(() => {
+      const left = props.shortcuts?.length ?? 0;
+      if (index < left || !keyboard) return;
+      // The last one left, or with none, the keys below. Measured from a removed key,
+      // the row itself would find nothing to take focus.
+      const row = keyboard.children[0];
+      if (left && row) {
+        row.selected = left - 1;
+        (row.children[left - 1] as ElementNode | undefined)?.setFocus();
+      } else {
+        keyboard.setFocus();
+      }
+    });
   };
 
   // A real keyboard, on a computer or plugged into a TV. In the capture phase, so its
@@ -136,7 +149,7 @@ export default function Keyboard(props: KeyboardProps) {
       <Show when={props.shortcuts}>
         {(shortcuts) => (
           <KeyRow width={KEYBOARD_WIDTH} height={KEY} gap={GAP} skipFocus={!shortcuts().length}>
-            <Index each={shortcuts()}>{(text) => <Key label={text()} span={2} onEnter={() => { shortcut(text()); return true; }} />}</Index>
+            <Index each={shortcuts()}>{(text, index) => <Key label={text()} span={2} onEnter={() => { shortcut(text(), index); return true; }} />}</Index>
           </KeyRow>
         )}
       </Show>

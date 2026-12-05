@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { Row } from "@solidtv/solid/primitives";
-import { For } from "solid-js";
+import { Index } from "solid-js";
 import type { NodeProps } from "@solidtv/solid";
 import type { Work } from "$lib/types.js";
 import { GUTTER, PAGE_WIDTH, type, weight } from "../theme.js";
@@ -15,7 +15,8 @@ export default function Rail(props: NodeProps & { title: string; items: Work[]; 
     <view {...props} width={PAGE_WIDTH} height={railHeight(props.wide)} forwardFocus={1}>
       <text height={56} lineHeight={56} fontSize={type.lead} fontWeight={weight.semibold}>{props.title}</text>
       <Row y={HEADING} width={PAGE_WIDTH - GUTTER} height={props.wide ? WIDE.total : POSTER.total} gap={32} scroll="auto">
-        <For each={props.items}>{(work) => <WorkCard work={work} wide={props.wide} onChosen={props.onChosen} />}</For>
+        {/* Index, not For: a refetch hands over new objects, and For would rebuild the card holding focus. */}
+        <Index each={props.items}>{(work) => <WorkCard work={work()} wide={props.wide} onChosen={props.onChosen} />}</Index>
       </Row>
     </view>
   );

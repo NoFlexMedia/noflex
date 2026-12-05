@@ -85,16 +85,21 @@ function PinEntry(props: { profile: Profile; onClose: () => void }) {
   );
 }
 
+// Outlives the page, which signing in replaces: Back from Add someone or a PIN returns to
+// the tile that was chosen.
+let chosen = 0;
+
 export default function Profiles() {
   const [asking, setAsking] = createSignal<Profile | null>(null);
-  const [selected, setSelected] = createSignal(0);
+  const [selected, setSelected] = createSignal(chosen);
+  const pick = (index: number) => { chosen = index; setSelected(index); };
   const [busy, setBusy] = createSignal(false);
 
   const count = () => app.profiles.length + 1;
   const rowWidth = () => Math.min(count() * TILE.width + (count() - 1) * GAP, SCREEN.width - EDGE * 2);
 
   const choose = (profile: Profile, index: number) => {
-    setSelected(index);
+    pick(index);
     if (busy()) return true;
     if (profile.signedOut) { rejoin(profile); return true; }
     if (profile.hasPin) { setAsking(profile); return true; }
@@ -124,7 +129,7 @@ export default function Profiles() {
                   </Tile>
                 )}
               </Index>
-              <Tile label="Add someone" onEnter={() => { addProfile(); return true; }}>
+              <Tile label="Add someone" onEnter={() => { pick(app.profiles.length); addProfile(); return true; }}>
                 <view width={TILE.disc} height={TILE.disc} borderRadius={TILE.disc / 2} color={color.surface2} border={{ width: 2, color: color.lineStrong }}>
                   <Icon name="plus" size={72} x={(TILE.disc - 72) / 2} y={(TILE.disc - 72) / 2} color={color.text2} />
                 </view>

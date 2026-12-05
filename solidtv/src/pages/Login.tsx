@@ -16,6 +16,7 @@ import { color, radius, SCREEN, type, weight } from "../theme.js";
 import BrandMark from "$components/BrandMark.js";
 import Button from "$components/Button.js";
 import Keyboard, { KEYBOARD_HEIGHT, KEYBOARD_WIDTH } from "$components/Keyboard.js";
+import KeyRow from "$components/KeyRow.js";
 import QrCode from "$components/QrCode.js";
 import TextField from "$components/TextField.js";
 
@@ -175,16 +176,16 @@ function PasswordSignIn(props: { onCode: () => void }) {
     <view width={SCREEN.width} height={SCREEN.height} forwardFocus={1} onBack={() => { props.onCode(); return true; }}>
       <Column ref={(node: ElementNode) => { fields = node; }} x={LEFT} y={400} width={FIELD} height={520} gap={24} scroll="none" onRight={() => { keyboard?.setFocus(); return true; }}>
         <Field width={FIELD} label="Username" value={username()} active={active() === "username"} caret={caret()} onEnter={() => edit("username")} />
-        <Row width={FIELD} height={112} gap={20} alignItems="flexEnd" scroll="none">
+        <KeyRow width={FIELD} height={112} gap={20} alignItems="flexEnd">
           <Field width={FIELD - REVEAL - 20} label="Password" value={password()} secret={!reveal()} active={active() === "password"} caret={caret()} onEnter={() => edit("password")} />
           <Button size="lg" icon={reveal() ? "eye-slash" : "eye"} onEnter={() => { setReveal(!reveal()); return true; }} />
-        </Row>
-        <Row width={FIELD} height={80} gap={20} scroll="none">
+        </KeyRow>
+        <KeyRow width={FIELD} height={80} gap={20}>
           <Button icon="television" label="Use a code instead" onEnter={() => { props.onCode(); return true; }} />
           <Show when={app.profiles.length} fallback={<Button icon="globe" label="Change server" onEnter={() => { changeServer(); return true; }} />}>
             <Button icon="user-switch" label="Who’s watching" onEnter={() => leaveSignIn()} />
           </Show>
-        </Row>
+        </KeyRow>
       </Column>
       <Keyboard
         ref={(node: ElementNode) => { keyboard = node; }}

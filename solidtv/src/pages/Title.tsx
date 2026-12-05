@@ -6,7 +6,7 @@
 import { useNavigate, useParams } from "@solidjs/router";
 import { Column, Row } from "@solidtv/solid/primitives";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from "solid-js";
-import type { ElementNode, NodeProps } from "@solidtv/solid";
+import { hasFocus, type ElementNode, type NodeProps } from "@solidtv/solid";
 import { audioFormat, codecName, dynamicRange, levelName, probedCodec, profileName, runtime, techBadges, timecode, titleCase, versionLabel } from "$format";
 import { bytes } from "$lib/format.js";
 import { MARK_FOR_SMART_TRANSCODING, MARK_PLAYED, MARK_UNPLAYED, MEDIA_FILES, SET_FAVORITE, SMART_MARKS_FOR_WORK, UNMARK_FOR_SMART_TRANSCODING, WORK_CRUMB, WORK_DETAIL } from "$lib/graphql/documents.js";
@@ -42,6 +42,8 @@ const CARD = 230;
 const CAST_HEIGHT = FACE + 90;
 const SECTION_HEAD = 72;
 const FACT_ROW = 88;
+// Room inside Technical details for its focus ring, which would sit off screen above it once scrolled to.
+const RING_INSET = 20;
 const FACT_WIDTH = (PAGE_WIDTH - 64) / 3;
 const FACE_TINTS = [0x5a688cff, 0x7a5a8cff, 0x5a8c7aff, 0x8c7a5aff, 0x8c5a68ff, 0x5a7a8cff];
 const CREW_ROLES = ["Director", "Writer", "Producer", "Composer"];
@@ -268,6 +270,14 @@ export default function Title() {
     return rows.filter(([, value]) => value) as [string, string][];
   };
   const [tip, setTip] = createSignal("");
+  const [factsFocused, setFactsFocused] = createSignal(false);
+  // Restart comes and goes with progress, which leaves the Row's index off the button
+  // holding focus, so the next press in a direction went nowhere. Read it again first.
+  const focusedIndex = function (this: ElementNode) {
+    const index = this.children.findIndex((child) => hasFocus(child));
+    if (index !== -1) this.selected = index;
+    return false;
+  };
   const tipFor = (text: string) => (has: boolean) => setTip((shown) => (has ? text : shown === text ? "" : shown));
 
   const options = () => ({ editionId: editionId() ?? undefined, mediaFileId: mediaId() ?? undefined, audioStream: audio(), subtitleIndex: subtitle() });
@@ -283,6 +293,7 @@ export default function Title() {
     void attempt(async () => {
       const data = await request(SET_FAVORITE, { id: current.id, favorite: !known()?.favorite });
       setUserData(current.id, data.setFavorite);
+      setTip(known()?.favorite ? "Remove from favorites" : "Add to favorites");
     });
     return true;
   };
@@ -295,7 +306,7 @@ export default function Title() {
   });
   const toggleWatched = () => {
     const current = work();
-    if (current) void markWatched(current, !known()?.played);
+    if (current) void markWatched(current, !known()?.played).then(() => setTip(known()?.played ? "Mark as unwatched" : "Mark as watched"));
     return true;
   };
 
@@ -346,22 +357,23 @@ export default function Title() {
 
   return (
     <view x={PAGE_X} width={PAGE_WIDTH} height={SCREEN.height} forwardFocus={0}>
-      <Show when={work()} keyed fallback={
+      {/* Keyed by id: fresh data for the same title updates the page in place rather than rebuilding it under the viewer's focus. */}
+      <Show when={work()?.id} keyed fallback={
         <Show when={detail.error()} fallback={<Skeleton y={140} />}>
           <State areaWidth={PAGE_WIDTH} autofocus kind="error" title="This title is out of reach" message={detail.error()} action={() => void detail.refetch()} />
         </Show>
       }>
-        {(current) => (
+        {(_id: string) => (
           <>
             <Column autofocus width={PAGE_WIDTH} height={SCREEN.height * 2} scroll="always" gap={8}>
               <view width={PAGE_WIDTH} height={HERO_HEIGHT} forwardFocus={0}>
-                <Row x={INFO_X} y={596} width={INFO_WIDTH} height={80} gap={18} scroll="auto">
+                <Row x={INFO_X} y={596} width={INFO_WIDTH} height={80} gap={18} scroll="auto" onLeft={focusedIndex} onRight={focusedIndex}>
                   <Show when={canPlay()}>
                     <Button
                       size="lg"
                       kind="primary"
                       icon="play"
-                      busy={player.preparing === current.id}
+                      busy={player.preparing === work()!.id}
                       label={resumeMs() > 30_000 ? `Resume from ${timecode(resumeMs())}` : "Play"}
                       onEnter={() => start(false)}
                     />
@@ -370,7 +382,7 @@ export default function Title() {
                     </Show>
                   </Show>
                   {/* There from the start, so focus doesn't jump when the next episode is worked out. */}
-                  <Show when={current.kind === "SERIES" || current.kind === "SEASON"}>
+                  <Show when={work()!.kind === "SERIES" || work()!.kind === "SEASON"}>
                     <Button
                       size="lg"
                       kind="primary"
@@ -399,14 +411,14 @@ export default function Title() {
                     <Button size="lg" icon="subtitles" label="Subtitles" onEnter={() => { setSheet("subtitle"); return true; }} />
                   </Show>
                 </Row>
-                <Artwork work={current} kind={current.kind === "EPISODE" ? "thumb" : "poster"} y={72} width={POSTER_WIDTH} height={current.kind === "EPISODE" ? 191 : 510} skipFocus />
+                <Artwork work={work()!} kind={work()!.kind === "EPISODE" ? "thumb" : "poster"} y={72} width={POSTER_WIDTH} height={work()!.kind === "EPISODE" ? 191 : 510} skipFocus />
                 <view x={INFO_X} y={72} width={INFO_WIDTH} height={510} display="flex" flexDirection="column" justifyContent="flexEnd" gap={14} skipFocus>
-                  <text fontSize={22} fontWeight={weight.semibold} letterSpacing={3} color={color.text3}>{titleCase(current.kind).toUpperCase()}</text>
-                  <text width={INFO_WIDTH} contain="width" maxLines={2} lineHeight={84} fontSize={72} fontWeight={weight.bold}>{current.title}</text>
+                  <text fontSize={22} fontWeight={weight.semibold} letterSpacing={3} color={color.text3}>{titleCase(work()!.kind).toUpperCase()}</text>
+                  <text width={INFO_WIDTH} contain="width" maxLines={2} lineHeight={84} fontSize={72} fontWeight={weight.bold}>{work()!.title}</text>
                   <view width={INFO_WIDTH} height={36} display="flex" gap={14} alignItems="center">
-                    <Show when={current.communityRating}>
+                    <Show when={work()!.communityRating}>
                       <Icon name="star" size={28} color={color.warning} />
-                      <text fontSize={type.caption} fontWeight={weight.semibold} color={color.warning}>{current.communityRating?.toFixed(1)}</text>
+                      <text fontSize={type.caption} fontWeight={weight.semibold} color={color.warning}>{work()!.communityRating?.toFixed(1)}</text>
                     </Show>
                     <text fontSize={type.caption} fontWeight={weight.semibold} color={color.text2}>{metaParts()}</text>
                   </view>
@@ -418,10 +430,10 @@ export default function Title() {
                       <For each={badges()}>{(badge) => <Badge label={badge} />}</For>
                     </view>
                   </Show>
-                  <Show when={current.tagline}>
-                    <text width={INFO_WIDTH} contain="width" maxLines={1} fontSize={type.body} fontWeight={weight.semibold} color={color.text}>{current.tagline ?? ""}</text>
+                  <Show when={work()!.tagline}>
+                    <text width={INFO_WIDTH} contain="width" maxLines={1} fontSize={type.body} fontWeight={weight.semibold} color={color.text}>{work()!.tagline ?? ""}</text>
                   </Show>
-                  <text width={1180} contain="width" maxLines={current.tagline ? 2 : 3} lineHeight={40} fontSize={type.body} color={color.text2}>{current.overview ?? ""}</text>
+                  <text width={1180} contain="width" maxLines={work()!.tagline ? 2 : 3} lineHeight={40} fontSize={type.body} color={color.text2}>{work()!.overview ?? ""}</text>
                 </view>
                 <Show when={canPlay() && resumePercent() > 0}>
                   <view x={INFO_X + 28} y={684} width={PROGRESS_WIDTH} height={6} borderRadius={3} color={color.surface3} skipFocus>
@@ -430,7 +442,7 @@ export default function Title() {
                 </Show>
                 <text x={INFO_X} y={704} fontSize={22} color={color.text2}>{tip()}</text>
               </view>
-              <Children work={current} marked={bulkMarked()} onMark={markWatched} onUpNext={setUpNext} />
+              <Children work={work()!} marked={bulkMarked()} onMark={markWatched} onUpNext={setUpNext} />
               <Show when={stops().length}>
                 <view width={PAGE_WIDTH} height={SECTION_HEAD + CHAPTER_HEIGHT + 40} forwardFocus={1}>
                   <text height={56} lineHeight={56} fontSize={type.lead} fontWeight={weight.semibold}>Chapters</text>
@@ -459,13 +471,14 @@ export default function Title() {
                   </Row>
                 </view>
               </Show>
-              {/* Focusable with nothing to do: the column only scrolls to what can take focus. */}
+              {/* Focusable with nothing to do: the column only scrolls to what can take focus. So it says it has it. */}
               <Show when={facts().length}>
-                <view width={PAGE_WIDTH} height={SECTION_HEAD + Math.ceil(facts().length / 3) * FACT_ROW + 200} onEnter={() => true}>
-                  <text height={56} lineHeight={56} fontSize={type.lead} fontWeight={weight.semibold}>Technical details</text>
+                <view width={PAGE_WIDTH} height={SECTION_HEAD + Math.ceil(facts().length / 3) * FACT_ROW + 200} onEnter={() => true} onFocusChanged={setFactsFocused}>
+                  <view x={-28} y={0} width={PAGE_WIDTH - 36} height={SECTION_HEAD + Math.ceil(facts().length / 3) * FACT_ROW + 52} borderRadius={radius.l} border={{ width: 3, color: color.light }} alpha={factsFocused() ? 1 : 0} transition={{ alpha: motion.fast }} skipFocus />
+                  <text y={RING_INSET} height={56} lineHeight={56} fontSize={type.lead} fontWeight={weight.semibold}>Technical details</text>
                   <For each={facts()}>
                     {([term, value], position) => (
-                      <view x={(position() % 3) * FACT_WIDTH} y={SECTION_HEAD + Math.floor(position() / 3) * FACT_ROW} width={FACT_WIDTH - 32} height={FACT_ROW} skipFocus>
+                      <view x={(position() % 3) * FACT_WIDTH} y={RING_INSET + SECTION_HEAD + Math.floor(position() / 3) * FACT_ROW} width={FACT_WIDTH - 32} height={FACT_ROW} skipFocus>
                         <text fontSize={20} fontWeight={weight.semibold} letterSpacing={2} color={color.text3}>{term.toUpperCase()}</text>
                         <text y={30} width={FACT_WIDTH - 32} contain="width" maxLines={1} fontSize={type.caption}>{value}</text>
                       </view>
@@ -474,8 +487,8 @@ export default function Title() {
                 </view>
               </Show>
             </Column>
-            <Show when={current.kind === "PHOTO"}>
-              <Artwork work={current} kind="poster" x={PAGE_WIDTH - 900} y={140} width={820} height={800} skipFocus />
+            <Show when={work()!.kind === "PHOTO"}>
+              <Artwork work={work()!} kind="poster" x={PAGE_WIDTH - 900} y={140} width={820} height={800} skipFocus />
             </Show>
           </>
         )}

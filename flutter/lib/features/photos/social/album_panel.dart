@@ -45,30 +45,6 @@ class AlbumPanel extends StatefulWidget {
 }
 
 class _AlbumPanelState extends State<AlbumPanel> {
-  final _scroll = ScrollController();
-  late final void Function() _stop;
-
-  @override
-  void initState() {
-    super.initState();
-    // The newest is at the bottom, by the box.
-    _stop = effect(() {
-      widget.social.feed.data.value?.length;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_scroll.hasClients) {
-          _scroll.jumpTo(_scroll.position.maxScrollExtent);
-        }
-      });
-    });
-  }
-
-  @override
-  void dispose() {
-    _stop();
-    _scroll.dispose();
-    super.dispose();
-  }
-
   static String _said(GAlbumActivityFields entry, String? me) {
     final who = entry.actor?.id == me ? 'You' : entry.actor?.name ?? 'Someone';
     final count = entry.itemCount;
@@ -118,23 +94,23 @@ class _AlbumPanelState extends State<AlbumPanel> {
                       'everyone in the album.',
                 );
               }
-              final entries = feed.reversed.toList();
               final since = widget.since;
               final firstNew = since == null
                   ? null
-                  : entries
+                  : feed.reversed
                         .where(
                           (entry) =>
                               entry.actor?.id != me && entry.at.isAfter(since),
                         )
                         .firstOrNull
                         ?.id;
+              // Newest first from the bottom, by the box: a reversed list
+              // stays there as "Liked by" or a late row changes its height.
               return ListView(
-                controller: _scroll,
+                reverse: true,
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 children: [
-                  for (final entry in entries) ...[
-                    if (entry.id == firstNew) const _NewMark(),
+                  for (final entry in feed) ...[
                     Padding(
                       padding: const EdgeInsets.only(bottom: 16),
                       child: entry.comment != null
@@ -155,6 +131,8 @@ class _AlbumPanelState extends State<AlbumPanel> {
                               onOpen: widget.onOpen,
                             ),
                     ),
+                    // Drawn above the oldest unread, the list running upward.
+                    if (entry.id == firstNew) const _NewMark(),
                   ],
                 ],
               );

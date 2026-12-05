@@ -443,6 +443,7 @@ pub(crate) async fn unread(
         }
         value => value,
     };
+    let since_at = text_to_dt(col_text(&since)?)?;
     let params = vec![album_param, user_param, since];
     let activity = count(
         conn,
@@ -471,6 +472,7 @@ pub(crate) async fn unread(
     .await?;
     Ok(Some(AlbumUnread {
         last_seen_at,
+        since: since_at,
         count: activity.saturating_add(comments).saturating_add(likes),
     }))
 }

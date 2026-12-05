@@ -119,8 +119,11 @@ impl AlbumComment {
 pub struct AlbumUnread {
     /// When they last looked; null is never.
     pub last_seen_at: Option<OffsetDateTime>,
+    /// What counts as new is after this: their last look, or when they were
+    /// given the album (made it, for its owner) when they've never looked.
+    pub since: OffsetDateTime,
     /// Photos added, people coming and going, likes and comments by anyone
-    /// else since then, or since they joined when they've never looked.
+    /// else after `since`.
     pub count: u32,
 }
 

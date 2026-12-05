@@ -587,6 +587,11 @@ async fn unread_is_what_others_did_since_each_last_looked<S: Storage + ?Sized>(s
         |user: UserId| async move { store.photo_album_unread(album, user).await.expect("unread") };
     let fresh = unread(member).await.expect("theirs");
     assert_eq!(fresh.last_seen_at, None);
+    assert_eq!(
+        fresh.since,
+        t + Duration::seconds(1),
+        "new counts from joining"
+    );
     assert_eq!(fresh.count, 0, "what came before they joined isn't news");
     assert_eq!(unread(owner).await.map(|u| u.count), Some(1), "they joined");
     assert_eq!(unread(stranger).await, None);
@@ -632,6 +637,7 @@ async fn unread_is_what_others_did_since_each_last_looked<S: Storage + ?Sized>(s
         .expect("an older look changes nothing");
     let seen = unread(member).await.expect("theirs");
     assert_eq!(seen.last_seen_at, Some(looked));
+    assert_eq!(seen.since, looked);
     assert_eq!(seen.count, 0);
     assert_eq!(
         unread(owner).await.map(|u| u.count),

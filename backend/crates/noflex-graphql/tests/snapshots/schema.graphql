@@ -371,8 +371,13 @@ type AlbumUnread {
 	"""
 	lastSeenAt: DateTime
 	"""
+	What counts as new is after this: their last look, or when they were
+	given the album (made it, for its owner) when they've never looked.
+	"""
+	since: DateTime!
+	"""
 	Photos added, people coming and going, likes and comments by anyone
-	else since then, or since they joined when they've never looked.
+	else after `since`.
 	"""
 	count: Int!
 }

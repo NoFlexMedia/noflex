@@ -9,7 +9,7 @@
 # Output lines, tab-separated:
 #   C  <country code>  <name>
 #   A  <country code>.<region code>  <name>
-#   P  <geonames id>  <latitude>  <longitude>  <country code>.<region code>  <name>
+#   P  <geonames id>  <latitude>  <longitude>  <country code>.<region code>  <name>  <population>
 # Coordinates keep four decimals, about 11 m.
 
 BEGIN {
@@ -34,5 +34,5 @@ FILENAME ~ /admin1Codes/ {
 # cities1000.txt. Sections of places, and historical, abandoned or
 # destroyed ones, never name where a photo was taken.
 $7 == "P" && $8 !~ /^PPL(X|H|Q|W|CH)$/ {
-    printf "P\t%s\t%.4f\t%.4f\t%s.%s\t%s\n", $1, $5, $6, $9, $11, $2
+    printf "P\t%s\t%.4f\t%.4f\t%s.%s\t%s\t%d\n", $1, $5, $6, $9, $11, $2, $15
 }

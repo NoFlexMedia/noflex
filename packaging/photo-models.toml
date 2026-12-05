@@ -122,7 +122,7 @@ sha256 = "5dfeb2777f6d0db8177d8128a8acfcf6e6276dc4ac73ea3bf0dc06d6a5e85d8e"
 # (https://www.geonames.org). GeoNames republishes its dump daily at the same
 # URLs, so the pin is the Internet Archive's copy of one day's. Only the
 # gazetteer `packaging/geonames/derive.awk` makes from them, `places.tsv`,
-# lands in the assets; `places_sha256` is its hash.
+# lands in the assets (8 MB); `places_sha256` is its hash.
 [[model]]
 slot = "places"
 dir = "geonames"
@@ -130,7 +130,7 @@ license = "CC BY 4.0, GeoNames (https://www.geonames.org)"
 source = "https://download.geonames.org/export/dump/"
 base_url = "https://web.archive.org/web"
 derive = "geonames"
-places_sha256 = "2fb1675772ac0cf85351bb91c82d7f045b44a8b9466001e214d587451c6a1f4f"
+places_sha256 = "92ee7b56020ade61deb788c0b48f781977605fc7c4eae2f082d1030db51c6fee"
 
 [[model.file]]
 source = "20261118110012id_/http://download.geonames.org/export/dump/countryInfo.txt"

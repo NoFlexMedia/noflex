@@ -428,6 +428,31 @@ enum BackgroundTaskKind {
 	SEGMENTS
 }
 
+input BeginPhotoUploadInput {
+	"""
+	The file's name, whose extension says what it is.
+	"""
+	fileName: String!
+	sizeBytes: Int!
+	"""
+	SHA-256 of the whole file, lowercase hex.
+	"""
+	sha256: String!
+	"""
+	The device's own id for it, for telling what's backed up.
+	"""
+	deviceAssetId: String
+	"""
+	How to keep it; null is the library's default.
+	"""
+	fidelity: PhotoFidelity
+	"""
+	When the device says it was taken, for a file that doesn't say
+	itself or keeps no offset.
+	"""
+	takenAt: DateTime
+}
+
 type BinaryInfo {
 	"""
 	What NoFlex invokes: the configured override or the bare name.
@@ -3126,6 +3151,13 @@ type Mutation {
 	"""
 	createPhotoLibrary(name: String!): PhotoLibrary!
 	"""
+	Start sending a photo or video to the caller's library. A file the
+	library has already, or is already receiving, isn't sent twice. One
+	that would take the library past its quota is refused with code
+	`PHOTO_QUOTA_EXCEEDED`.
+	"""
+	beginPhotoUpload(input: BeginPhotoUploadInput!): PhotoUploadStart!
+	"""
 	Change the settings across the caller's own Photos library.
 	"""
 	updatePhotoLibrary(input: PhotoLibrarySettingsInput!): PhotoLibrary!
@@ -3342,6 +3374,69 @@ type PageInfo {
 }
 
 """
+A photo or video in a Photos library, with what the timeline orders
+and filters by.
+"""
+type PhotoAsset {
+	workId: ID!
+	libraryId: ID!
+	media: PhotoMedia!
+	"""
+	When it was taken, in UTC.
+	"""
+	takenAt: DateTime!
+	"""
+	The offset from UTC the camera recorded, in minutes; null when it
+	recorded none and `takenAt` assumed one.
+	"""
+	takenOffsetMinutes: Int
+	location: PhotoLocation
+	"""
+	Pixels as stored, before `orientation`.
+	"""
+	width: Int
+	height: Int
+	"""
+	EXIF orientation, 1 to 8.
+	"""
+	orientation: Int!
+	cameraMake: String
+	cameraModel: String
+	lens: String
+	"""
+	Whether it carries a clip: a motion photo or a Live Photo.
+	"""
+	hasMotion: Boolean!
+	"""
+	Whether it carries an HDR gain map.
+	"""
+	hasGainMap: Boolean!
+	isPanorama: Boolean!
+	fidelity: PhotoFidelity!
+	"""
+	When the original goes, leaving the optimized copy; null while it's
+	kept.
+	"""
+	originalDiscardAt: DateTime
+	"""
+	SHA-256 of the original as uploaded, hex.
+	"""
+	checksum: String!
+	"""
+	The uploading device's id for it, for telling what's backed up.
+	"""
+	deviceAssetId: String
+	favorite: Boolean!
+	archived: Boolean!
+	trashedAt: DateTime
+	"""
+	The original as uploaded, for viewing full size or downloading,
+	while it's kept. Honours byte ranges.
+	"""
+	originalUrl: String!
+}
+
+"""
 How a photo or video is kept.
 """
 enum PhotoFidelity {
@@ -3379,6 +3474,15 @@ type PhotoLibrary {
 	pregeneratePreviews: Boolean!
 	createdAt: DateTime!
 	"""
+	What the library takes up.
+	"""
+	usage: PhotoUsage!
+	"""
+	The most it may take up, as its owner's photo policy says; null is no
+	limit.
+	"""
+	quotaBytes: Int
+	"""
 	The library itself: its name and the folders it's kept in.
 	"""
 	library: Library
@@ -3392,6 +3496,23 @@ input PhotoLibrarySettingsInput {
 	"""
 	originalGraceDays: Int
 	pregeneratePreviews: Boolean!
+}
+
+"""
+A place on Earth, in degrees and metres above sea level.
+"""
+type PhotoLocation {
+	latitude: Float!
+	longitude: Float!
+	altitude: Float
+}
+
+"""
+Whether an asset is a still or a video.
+"""
+enum PhotoMedia {
+	STILL
+	VIDEO
 }
 
 """
@@ -3430,6 +3551,56 @@ input PhotoPolicyInput {
 	quotaBytes: Int
 	allowOriginal: Boolean!
 	allowPregeneratedPreviews: Boolean!
+}
+
+"""
+How to send an upload, or that there's no need.
+"""
+type PhotoUploadStart {
+	status: PhotoUploadStatus!
+	"""
+	The upload, when there's something to send.
+	"""
+	uploadId: ID
+	"""
+	Where to `PUT` the file, signed for a week: it needs no other
+	credential, so a background transfer can carry it.
+	"""
+	url: String
+	"""
+	The photo the library already has, when it does.
+	"""
+	existing: PhotoAsset
+}
+
+enum PhotoUploadStatus {
+	"""
+	Send the file from the start.
+	"""
+	NEW
+	"""
+	The same file was already being sent: carry on where `HEAD` on the URL
+	says it stopped.
+	"""
+	RESUME
+	"""
+	The library has it already; nothing to send.
+	"""
+	EXISTING
+}
+
+"""
+What a Photos library takes up, in bytes.
+"""
+type PhotoUsage {
+	"""
+	Every file its assets keep.
+	"""
+	storedBytes: Int!
+	"""
+	Uploads in flight, held against the quota until they land.
+	"""
+	reservedBytes: Int!
 }
 
 type PlayHistoryChart {
@@ -4707,6 +4878,15 @@ type Query {
 	The caller's own Photos library; null until they create one.
 	"""
 	photoLibrary: PhotoLibrary
+	"""
+	Which of `checksums` (SHA-256, hex) the caller's library already has, so a device
+	skips sending them. At most 1000 a call.
+	"""
+	photoChecksumsPresent(checksums: [String!]!): [String!]!
+	"""
+	A photo or video the caller can see; null otherwise.
+	"""
+	photoAsset(workId: ID!): PhotoAsset
 	"""
 	What a user may do with Photos. Without `userId` it's the caller's
 	own; anyone else's is for administrators.

@@ -192,3 +192,111 @@ async fn a_photo_library_is_hidden_from_administrators() {
         .is_err()
     );
 }
+
+async fn errors(
+    schema: &NoflexSchema,
+    user: &User,
+    query: impl Into<String>,
+) -> Vec<async_graphql::ServerError> {
+    let request = Request::new(query)
+        .data(Principal {
+            user_id: user.id,
+            is_admin: user.is_admin,
+            session_id: None,
+        })
+        .data(RequestUser {
+            user_id: user.id,
+            is_admin: user.is_admin,
+        });
+    schema.execute(request).await.errors
+}
+
+fn begin(sha: &str, size: u64, name: &str) -> String {
+    format!(
+        r#"mutation {{ beginPhotoUpload(input: {{ fileName: "{name}", sizeBytes: {size}, sha256: "{sha}", deviceAssetId: "local-1" }}) {{ status uploadId url existing {{ workId }} }} }}"#
+    )
+}
+
+#[tokio::test]
+async fn beginning_an_upload_dedupes_resumes_and_holds_to_the_quota() {
+    let (schema, admin, member) = schema().await;
+    let refused = run(&schema, &member, begin(&"a".repeat(64), 10, "a.jpg"))
+        .await
+        .expect_err("no library yet");
+    assert!(refused.contains("Photos library"), "{refused}");
+    run(
+        &schema,
+        &admin,
+        format!(
+            r#"mutation {{ setPhotoPolicy(userId: "{}", input: {{ canCreateLibrary: true, quotaBytes: 1000, allowOriginal: true, allowPregeneratedPreviews: true }}) {{ userId }} }}"#,
+            member.id.into_uuid()
+        ),
+    )
+    .await
+    .expect("policy");
+    run(&schema, &member, CREATE).await.expect("library");
+
+    let first = run(
+        &schema,
+        &member,
+        begin(&"a".repeat(64), 600, "IMG_0001.HEIC"),
+    )
+    .await
+    .expect("begin");
+    let started = &first["beginPhotoUpload"];
+    assert_eq!(started["status"], "NEW");
+    let id = started["uploadId"].as_str().expect("id").to_string();
+    assert_eq!(started["url"], format!("/photos/uploads/{id}"));
+
+    let again = run(&schema, &member, begin(&"A".repeat(64), 600, "copy.HEIC"))
+        .await
+        .expect("again");
+    assert_eq!(again["beginPhotoUpload"]["status"], "RESUME");
+    assert_eq!(again["beginPhotoUpload"]["uploadId"], id.as_str());
+
+    let over = errors(&schema, &member, begin(&"b".repeat(64), 500, "big.mp4")).await;
+    let extensions = over[0].extensions.as_ref().expect("code");
+    assert_eq!(
+        extensions.get("code"),
+        Some(&async_graphql::Value::from("PHOTO_QUOTA_EXCEEDED"))
+    );
+    assert_eq!(
+        extensions.get("usedBytes"),
+        Some(&async_graphql::Value::from(600))
+    );
+
+    for (sha, size, name) in [
+        ("xyz".to_string(), 10, "a.jpg"),
+        ("c".repeat(64), 0, "a.jpg"),
+        ("c".repeat(64), 10, "notes.txt"),
+        ("c".repeat(64), 10, "../a.jpg"),
+    ] {
+        assert!(
+            run(&schema, &member, begin(&sha, size, name))
+                .await
+                .is_err(),
+            "{name} {size} {sha}"
+        );
+    }
+
+    let present = run(
+        &schema,
+        &member,
+        format!(
+            r#"{{ photoChecksumsPresent(checksums: ["{}"]) }}"#,
+            "a".repeat(64)
+        ),
+    )
+    .await
+    .expect("present");
+    assert_eq!(present["photoChecksumsPresent"], serde_json::json!([]));
+    let usage = run(
+        &schema,
+        &member,
+        "{ photoLibrary { quotaBytes usage { storedBytes reservedBytes } } }",
+    )
+    .await
+    .expect("usage");
+    assert_eq!(usage["photoLibrary"]["quotaBytes"], 1000);
+    assert_eq!(usage["photoLibrary"]["usage"]["reservedBytes"], 600);
+}

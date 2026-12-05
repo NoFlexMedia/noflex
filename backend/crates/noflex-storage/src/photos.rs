@@ -70,7 +70,55 @@ pub struct PhotoLibrary {
 }
 
 #[async_graphql::ComplexObject]
+impl PhotoAsset {
+    /// The original as uploaded, for viewing full size or downloading,
+    /// while it's kept. Honours byte ranges.
+    async fn original_url(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<String> {
+        let path = format!("/photos/assets/{}/original", self.work_id);
+        let user = crate::access::request_user(ctx)?;
+        let Some(signer) = ctx.data_opt::<std::sync::Arc<dyn crate::MediaUrlSigner>>() else {
+            return Ok(path);
+        };
+        let token = signer
+            .sign_photo_token(
+                user.user_id,
+                crate::access::caller_session(ctx),
+                self.work_id,
+            )
+            .map_err(async_graphql::Error::new)?;
+        Ok(format!(
+            "{path}?token={}",
+            crate::domain::percent_encode(&token)
+        ))
+    }
+}
+
+#[async_graphql::ComplexObject]
 impl PhotoLibrary {
+    /// What the library takes up.
+    async fn usage(&self, ctx: &async_graphql::Context<'_>) -> async_graphql::Result<PhotoUsage> {
+        crate::domain::complex_storage(ctx)?
+            .photo_usage(self.library_id)
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))
+    }
+
+    /// The most it may take up, as its owner's photo policy says; null is no
+    /// limit.
+    async fn quota_bytes(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<u64>> {
+        Ok(crate::domain::complex_storage(ctx)?
+            .get_photo_policy(self.owner_id)
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+            .and_then(|policy| policy.quota_bytes))
+    }
+
     /// The library itself: its name and the folders it's kept in.
     async fn library(
         &self,
@@ -98,9 +146,10 @@ pub struct PhotoLocation {
     pub altitude: Option<f64>,
 }
 
-/// A photo or video in a Photos library: the [`Work`](crate::Work) subtype
-/// with what the timeline orders and filters by.
+/// A photo or video in a Photos library, with what the timeline orders
+/// and filters by.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, SimpleObject)]
+#[graphql(complex)]
 pub struct PhotoAsset {
     pub work_id: noflex_core::WorkId,
     pub library_id: LibraryId,

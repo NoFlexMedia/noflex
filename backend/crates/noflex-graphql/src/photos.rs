@@ -5,12 +5,12 @@
 
 use std::sync::Arc;
 
-use async_graphql::{Context, InputObject, Object};
-use noflex_core::{LibraryId, UserId};
+use async_graphql::{Context, Enum, ErrorExtensions as _, InputObject, Object, SimpleObject};
+use noflex_core::{LibraryId, MediaFileId, UserId, WorkId};
 use noflex_storage::{
-    Library, LibraryConfig, LibraryKind, Storage, StorageError,
-    domain::ScanSchedule,
-    photos::{PhotoFidelity, PhotoLibrary, PhotoPolicy},
+    Library, LibraryConfig, LibraryKind, MediaUrlSigner, Storage, StorageError,
+    domain::{ScanSchedule, percent_encode},
+    photos::{PhotoAsset, PhotoFidelity, PhotoLibrary, PhotoPolicy, PhotoUpload, UploadStart},
 };
 use time::OffsetDateTime;
 
@@ -66,6 +66,69 @@ pub struct PhotoLibrarySettingsInput {
     pub pregenerate_previews: bool,
 }
 
+/// The largest file an upload takes, in bytes.
+const MAX_UPLOAD_BYTES: u64 = 64 << 30;
+
+/// The most checksums one `photoChecksumsPresent` asks about.
+const MAX_CHECKSUMS: usize = 1000;
+
+const QUOTA_EXCEEDED: &str = "PHOTO_QUOTA_EXCEEDED";
+
+fn is_checksum(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+async fn own_library(
+    storage: &Arc<dyn Storage>,
+    user: UserId,
+) -> async_graphql::Result<PhotoLibrary> {
+    storage
+        .photo_library_of(user)
+        .await
+        .map_err(gql_err)?
+        .ok_or_else(|| async_graphql::Error::new("you don't have a Photos library"))
+}
+
+#[derive(InputObject)]
+pub struct BeginPhotoUploadInput {
+    /// The file's name, whose extension says what it is.
+    pub file_name: String,
+    pub size_bytes: u64,
+    /// SHA-256 of the whole file, lowercase hex.
+    pub sha256: String,
+    /// The device's own id for it, for telling what's backed up.
+    pub device_asset_id: Option<String>,
+    /// How to keep it; null is the library's default.
+    pub fidelity: Option<PhotoFidelity>,
+    /// When the device says it was taken, for a file that doesn't say
+    /// itself or keeps no offset.
+    pub taken_at: Option<OffsetDateTime>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+pub enum PhotoUploadStatus {
+    /// Send the file from the start.
+    New,
+    /// The same file was already being sent: carry on where `HEAD` on the URL
+    /// says it stopped.
+    Resume,
+    /// The library has it already; nothing to send.
+    Existing,
+}
+
+/// How to send an upload, or that there's no need.
+#[derive(SimpleObject)]
+pub struct PhotoUploadStart {
+    pub status: PhotoUploadStatus,
+    /// The upload, when there's something to send.
+    pub upload_id: Option<MediaFileId>,
+    /// Where to `PUT` the file, signed for a week: it needs no other
+    /// credential, so a background transfer can carry it.
+    pub url: Option<String>,
+    /// The photo the library already has, when it does.
+    pub existing: Option<PhotoAsset>,
+}
+
 #[derive(Default)]
 pub struct PhotosQuery;
 
@@ -78,6 +141,47 @@ impl PhotosQuery {
     ) -> async_graphql::Result<Option<PhotoLibrary>> {
         let user = access::user(ctx)?;
         storage(ctx)?.photo_library_of(user).await.map_err(gql_err)
+    }
+
+    /// Which of `checksums` (SHA-256, hex) the caller's library already has, so a device
+    /// skips sending them. At most 1000 a call.
+    async fn photo_checksums_present(
+        &self,
+        ctx: &Context<'_>,
+        checksums: Vec<String>,
+    ) -> async_graphql::Result<Vec<String>> {
+        if checksums.len() > MAX_CHECKSUMS {
+            return Err(async_graphql::Error::new(format!(
+                "ask about at most {MAX_CHECKSUMS} checksums at once"
+            )));
+        }
+        let checksums: Vec<String> = checksums
+            .into_iter()
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        if !checksums.iter().all(|c| is_checksum(c)) {
+            return Err(async_graphql::Error::new("a checksum is 64 hex digits"));
+        }
+        let storage = storage(ctx)?;
+        let library = own_library(storage, access::user(ctx)?).await?;
+        storage
+            .photo_checksums_present(library.library_id, &checksums)
+            .await
+            .map_err(gql_err)
+    }
+
+    /// A photo or video the caller can see; null otherwise.
+    async fn photo_asset(
+        &self,
+        ctx: &Context<'_>,
+        work_id: WorkId,
+    ) -> async_graphql::Result<Option<PhotoAsset>> {
+        let user = access::request_user(ctx)?;
+        let storage = storage(ctx)?;
+        if !access::can_work(storage, user, work_id).await? {
+            return Ok(None);
+        }
+        storage.get_photo_asset(work_id).await.map_err(gql_err)
     }
 
     /// What a user may do with Photos. Without `userId` it's the caller's
@@ -176,6 +280,106 @@ impl PhotosMutation {
                 "you already have a Photos library",
             )),
             Err(e) => Err(gql_err(e)),
+        }
+    }
+
+    /// Start sending a photo or video to the caller's library. A file the
+    /// library has already, or is already receiving, isn't sent twice. One
+    /// that would take the library past its quota is refused with code
+    /// `PHOTO_QUOTA_EXCEEDED`.
+    async fn begin_photo_upload(
+        &self,
+        ctx: &Context<'_>,
+        input: BeginPhotoUploadInput,
+    ) -> async_graphql::Result<PhotoUploadStart> {
+        let caller = access::request_user(ctx)?;
+        let storage = storage(ctx)?;
+        let file_name = input.file_name.trim().to_string();
+        if file_name.is_empty() || file_name.len() > 255 || file_name.contains(['/', '\\', '\0']) {
+            return Err(async_graphql::Error::new(
+                "a file name is 1 to 255 bytes, without slashes",
+            ));
+        }
+        if noflex_photos::formats::format_of(&file_name).is_none() {
+            return Err(async_graphql::Error::new(
+                "a Photos library takes photos and videos, which this file's name doesn't say it is",
+            ));
+        }
+        if input.size_bytes == 0 || input.size_bytes > MAX_UPLOAD_BYTES {
+            return Err(async_graphql::Error::new("a file is 1 byte to 64 GiB"));
+        }
+        let checksum = input.sha256.to_ascii_lowercase();
+        if !is_checksum(&checksum) {
+            return Err(async_graphql::Error::new("a checksum is 64 hex digits"));
+        }
+        if input
+            .device_asset_id
+            .as_ref()
+            .is_some_and(|id| id.len() > 512)
+        {
+            return Err(async_graphql::Error::new(
+                "a device's id for a file is at most 512 bytes",
+            ));
+        }
+        let library = own_library(storage, caller.user_id).await?;
+        let quota = policy_of(storage, caller.user_id).await?.quota_bytes;
+        let upload = PhotoUpload {
+            id: MediaFileId::new(),
+            library_id: library.library_id,
+            file_name,
+            size_bytes: input.size_bytes,
+            checksum,
+            device_asset_id: input.device_asset_id,
+            fidelity: input.fidelity,
+            taken_at_hint: input.taken_at,
+            created_at: OffsetDateTime::now_utc(),
+        };
+        let started = storage
+            .begin_photo_upload(&upload, quota)
+            .await
+            .map_err(gql_err)?;
+        let ticket = |status, upload: PhotoUpload| -> async_graphql::Result<PhotoUploadStart> {
+            let path = format!("/photos/uploads/{}", upload.id);
+            let url = match ctx.data_opt::<Arc<dyn MediaUrlSigner>>() {
+                Some(signer) => {
+                    let token = signer
+                        .sign_photo_upload_token(
+                            caller.user_id,
+                            noflex_storage::access::caller_session(ctx),
+                            upload.id,
+                        )
+                        .map_err(async_graphql::Error::new)?;
+                    format!("{path}?token={}", percent_encode(&token))
+                }
+                None => path,
+            };
+            Ok(PhotoUploadStart {
+                status,
+                upload_id: Some(upload.id),
+                url: Some(url),
+                existing: None,
+            })
+        };
+        match started {
+            UploadStart::New(upload) => ticket(PhotoUploadStatus::New, upload),
+            UploadStart::Resume(upload) => ticket(PhotoUploadStatus::Resume, upload),
+            UploadStart::Existing(work) => Ok(PhotoUploadStart {
+                status: PhotoUploadStatus::Existing,
+                upload_id: None,
+                url: None,
+                existing: storage.get_photo_asset(work).await.map_err(gql_err)?,
+            }),
+            UploadStart::OverQuota {
+                used_bytes,
+                quota_bytes,
+            } => Err(async_graphql::Error::new(format!(
+                "this would take your library past its {quota_bytes}-byte quota"
+            ))
+            .extend_with(|_, ext| {
+                ext.set("code", QUOTA_EXCEEDED);
+                ext.set("usedBytes", used_bytes);
+                ext.set("quotaBytes", quota_bytes);
+            })),
         }
     }
 

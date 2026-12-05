@@ -75,3 +75,14 @@ mutation UpdatePhotoLibrary($input: PhotoLibrarySettingsInput!) {
 mutation RenamePhotoLibrary($name: String!) {
   renamePhotoLibrary(name: $name) { ...PhotoLibraryFields }
 }
+
+query AdminPhotoUsage @cache(policy: NetworkOnly) {
+  photoUsageByUser {
+    user { ...UserFields }
+    hasLibrary
+    usage { storedBytes reservedBytes }
+    quotaBytes
+    canCreateLibrary
+    allowOriginal
+  }
+}

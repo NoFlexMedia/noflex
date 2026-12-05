@@ -14,6 +14,7 @@
   import LibrariesTab from "$components/admin/LibrariesTab.svelte";
   import LogsTab from "$components/admin/LogsTab.svelte";
   import OverviewTab from "$components/admin/OverviewTab.svelte";
+  import PhotosTab from "$components/admin/PhotosTab.svelte";
   import PlaybackTab from "$components/admin/PlaybackTab.svelte";
   import PluginsTab from "$components/admin/PluginsTab.svelte";
   import ResourcesTab from "$components/admin/ResourcesTab.svelte";
@@ -23,7 +24,7 @@
   import "$components/admin/status/diag.css";
   import Tabs from "$components/ui/Tabs.svelte";
 
-  const TABS = ["overview", "activity", "playback", "libraries", "indexing", "transcoding", "acceleration", "resources", "plugins", "users", "logs", "server"];
+  const TABS = ["overview", "activity", "playback", "libraries", "indexing", "transcoding", "acceleration", "resources", "plugins", "users", "photos", "logs", "server"];
   let tab = $derived(TABS.includes(page.url.searchParams.get("tab") ?? "") ? page.url.searchParams.get("tab") : "overview");
 
   let { data: route } = $props();
@@ -67,6 +68,7 @@
       { value: "resources", label: "Resources" },
       { value: "plugins", label: "Plugins", count: data?.plugins.length ?? null },
       { value: "users", label: "Users", count: data?.users.length ?? null },
+      { value: "photos", label: "Photos" },
       { value: "logs", label: "Logs" },
       { value: "server", label: "Server" },
     ]}>
@@ -85,6 +87,7 @@
         <BitsTabs.Content value="libraries" class="panel-body"><LibrariesTab {admin} bind:creating={creating.library} /></BitsTabs.Content>
         <BitsTabs.Content value="users" class="panel-body"><UsersTab {admin} bind:creating={creating.user} /></BitsTabs.Content>
         <BitsTabs.Content value="plugins" class="panel-body"><PluginsTab {admin} /></BitsTabs.Content>
+        <BitsTabs.Content value="photos" class="panel-body"><PhotosTab /></BitsTabs.Content>
       {/if}
     </Tabs>
   {/if}

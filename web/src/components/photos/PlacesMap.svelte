@@ -99,8 +99,11 @@
   .frame { position: relative; height: min(56vh, 520px); border-radius: var(--r-lg); overflow: hidden; background: var(--surface); border: 1px solid var(--line); margin-bottom: 26px; }
   .map { position: absolute; inset: 0; }
   .zoom { position: absolute; top: 10px; right: 10px; z-index: 2; display: grid; gap: 6px; }
-  .zoom .icon-btn { background: var(--surface); border: 1px solid var(--line); box-shadow: 0 6px 18px -8px rgb(0 0 0 / 0.6); }
-  .zoom .icon-btn:hover { background: var(--surface-2); }
+  /* Opaque: the map under them is light, and the theme's surfaces are see-through. */
+  .zoom .icon-btn { background: var(--bg-raised); color: var(--text); border: 1px solid var(--line); box-shadow: 0 6px 18px -8px rgb(0 0 0 / 0.6); }
+  .zoom .icon-btn:hover { background: linear-gradient(var(--surface-3), var(--surface-3)), var(--bg-raised); }
+  /* MapLibre colours the attribution's links for its light box, not the words between them. */
+  .map :global(.maplibregl-ctrl-attrib) { color: rgb(0 0 0 / 0.75); }
   .failed { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-3); padding: 20px; text-align: center; }
   @media (max-width: 640px) { .frame { height: 52vh; } }
 </style>

@@ -19,8 +19,10 @@ const RESULTS_WIDTH = PAGE_WIDTH - RESULTS_X;
 
 export default function Search() {
   // Cast & Crew arrives with a name, for that person's filmography.
-  const [params] = useSearchParams();
-  const [text, setText] = createSignal(String(params.q ?? ""));
+  const [params, setParams] = useSearchParams();
+  // What was typed rides in the URL, so Back from a result finds it again. Not as `q`,
+  // which asks for exact words.
+  const [text, setText] = createSignal(String(params.text ?? params.q ?? ""));
   const [caret, setCaret] = createSignal<number>();
   const [results, setResults] = createSignal<Work[]>([]);
   const [error, setError] = createSignal("");
@@ -31,8 +33,14 @@ export default function Search() {
   createEffect(on(text, (value) => {
     clearTimeout(timer);
     const run = ++ticket;
-    if (!value.trim()) { setResults([]); setSearched(false); return; }
+    if (!value.trim()) {
+      setResults([]);
+      setSearched(false);
+      if (params.text) setParams({ text: undefined }, { replace: true });
+      return;
+    }
     timer = setTimeout(async () => {
+      setParams({ text: value === params.q ? undefined : value }, { replace: true });
       try {
         // A name from Cast & Crew wants exact words: a filmography, not its nearest neighbours.
         const data = await request(SEARCH, { text: value, mode: value === params.q ? "LEXICAL" : "HYBRID" });

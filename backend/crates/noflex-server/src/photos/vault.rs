@@ -305,26 +305,57 @@ impl PhotoVaultService for PhotoVault {
 
     fn server_key_files(&self) -> Vec<ServerKeyFile> {
         let path = self.ingest.keys().path();
-        vec![ServerKeyFile {
-            name: KEY_FILE.to_string(),
-            path: path.display().to_string(),
-            protects: "Every photo and video in every Photos library, and each Locked Folder's \
-                       passphrase check"
-                .to_string(),
-            exists: path.exists(),
-        }]
+        let database = database_key_path(self.ingest.keys().path());
+        vec![
+            ServerKeyFile {
+                name: crate::database_key::KEY_FILE.to_string(),
+                path: database.display().to_string(),
+                protects: "The database: every account, library, watch history and what each \
+                           photo says about itself, and its backups"
+                    .to_string(),
+                exists: database.exists(),
+            },
+            ServerKeyFile {
+                name: KEY_FILE.to_string(),
+                path: path.display().to_string(),
+                protects: "Every photo and video in every Photos library, and each Locked \
+                           Folder's passphrase check"
+                    .to_string(),
+                exists: path.exists(),
+            },
+        ]
     }
 
     async fn export_server_keys(&self) -> Result<Vec<ServerKeyExport>, PhotoVaultError> {
-        Ok(self
-            .ingest
-            .keys()
-            .current()
-            .map(|key| ServerKeyExport {
+        let encode = |key: &noflex_crypto::SecretKey| {
+            base64::engine::general_purpose::STANDARD.encode(key.as_bytes())
+        };
+        let mut keys = Vec::new();
+        let database = database_key_path(self.ingest.keys().path());
+        // A database made before encryption has no key to back up.
+        if database.exists() {
+            keys.push(ServerKeyExport {
+                name: crate::database_key::KEY_FILE.to_string(),
+                base64: encode(
+                    &noflex_crypto::SecretKey::load(&database)
+                        .map_err(PhotoVaultError::internal)?,
+                ),
+            });
+        }
+        if let Some(key) = self.ingest.keys().current() {
+            keys.push(ServerKeyExport {
                 name: KEY_FILE.to_string(),
-                base64: base64::engine::general_purpose::STANDARD.encode(key.as_bytes()),
-            })
-            .into_iter()
-            .collect())
+                base64: encode(&key),
+            });
+        }
+        Ok(keys)
     }
+}
+
+/// `database.key`, beside `photos.key` in the data folder.
+fn database_key_path(photos_key: &std::path::Path) -> std::path::PathBuf {
+    photos_key
+        .parent()
+        .unwrap_or(std::path::Path::new("."))
+        .join(crate::database_key::KEY_FILE)
 }

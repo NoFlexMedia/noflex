@@ -230,7 +230,6 @@ enum AlbumAccess {
 One thing that happened in an album.
 """
 type AlbumActivity {
-	id: UUID!
 	albumId: ID!
 	actorId: ID!
 	kind: AlbumActivityKind!
@@ -239,6 +238,7 @@ type AlbumActivity {
 	"""
 	itemCount: Int!
 	at: DateTime!
+	id: ID!
 	"""
 	Who did it.
 	"""
@@ -7217,18 +7217,6 @@ type TrickplaySheet {
 	tileCount: Int!
 	url: String!
 }
-
-"""
-A UUID is a unique 128-bit number, stored as 16 octets. UUIDs are parsed as
-Strings within GraphQL. UUIDs are used to assign unique identifiers to
-entities without requiring a central allocating authority.
-
-# References
-
-* [Wikipedia: Universally Unique Identifier](http://en.wikipedia.org/wiki/Universally_unique_identifier)
-* [RFC4122: A Universally Unique Identifier (UUID) URN Namespace](http://tools.ietf.org/html/rfc4122)
-"""
-scalar UUID
 
 input UpdateLiveTvSourceInput {
 	name: String

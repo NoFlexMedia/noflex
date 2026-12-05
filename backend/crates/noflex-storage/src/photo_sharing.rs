@@ -269,6 +269,7 @@ pub enum AlbumActivityKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, SimpleObject)]
 #[graphql(complex)]
 pub struct AlbumActivity {
+    #[graphql(skip)]
     pub id: uuid::Uuid,
     pub album_id: AlbumId,
     pub actor_id: UserId,
@@ -283,6 +284,10 @@ pub struct AlbumActivity {
 
 #[ComplexObject]
 impl AlbumActivity {
+    async fn id(&self) -> async_graphql::ID {
+        async_graphql::ID(self.id.to_string())
+    }
+
     /// Who did it.
     async fn actor(&self, ctx: &Context<'_>) -> async_graphql::Result<Option<PhotoPerson>> {
         PhotoPerson::of(ctx, self.actor_id).await

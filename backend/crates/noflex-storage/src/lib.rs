@@ -14,6 +14,7 @@ pub mod connection;
 pub mod domain;
 pub mod error;
 pub mod indexing;
+pub mod photo_edits;
 pub mod photo_imports;
 pub mod photo_locked;
 pub mod photo_saver;
@@ -37,6 +38,10 @@ pub use domain::{
 };
 pub use error::{StorageError, StorageResult};
 pub use indexing::{IndexingProgress, IndexingStage};
+pub use photo_edits::{
+    EditRender, PhotoAdjustments, PhotoCrop, PhotoEdit, PhotoEditRecipe, PhotoEditState,
+    PhotoRendition, PhotoTrim, rendition_file,
+};
 pub use photo_imports::{
     AttachedPhotoFolder, ImportedPhotoDetails, PhotoImport, PhotoImportArchive, PhotoImportSource,
     PhotoImportState,

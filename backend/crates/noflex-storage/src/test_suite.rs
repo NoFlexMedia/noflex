@@ -10,6 +10,8 @@ use noflex_core::{
 };
 use time::OffsetDateTime;
 
+mod photo_edits;
+
 use crate::{
     RequestUser,
     domain::{
@@ -205,6 +207,8 @@ where
     photo_sharing::run(store).await;
     photo_saver::run(store).await;
     photo_social::run(store).await;
+    photo_edits::photo_edits_save_render_and_revert(store).await;
+    photo_edits::photo_timeline_between_ranges_and_memory_dismissals(store).await;
     episodes_are_rated_as_their_series(store).await;
     batch_work_reads_preserve_order_and_access(store).await;
     watch_room_lifecycle(store).await;
@@ -13075,6 +13079,8 @@ fn asset_from(owner: UserId, upload: &PhotoUpload, size_bytes: u64) -> NewPhotoA
         burst_pick: false,
         file_stem: None,
         burst_count: 0,
+        is_animated: false,
+        edit: None,
     };
     NewPhotoAsset {
         work,

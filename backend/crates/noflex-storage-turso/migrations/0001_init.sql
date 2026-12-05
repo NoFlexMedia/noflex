@@ -668,6 +668,8 @@ CREATE TABLE IF NOT EXISTS photo_assets (
     has_motion          INTEGER NOT NULL DEFAULT 0,
     has_gain_map        INTEGER NOT NULL DEFAULT 0,
     is_panorama         INTEGER NOT NULL DEFAULT 0,
+    -- An animated GIF, WebP, PNG or AVIF, which plays from its original.
+    is_animated         INTEGER NOT NULL DEFAULT 0,
     fidelity            TEXT NOT NULL,
     original_discard_at TEXT,
     checksum            BLOB NOT NULL,
@@ -1472,4 +1474,40 @@ CREATE TABLE IF NOT EXISTS album_reads (
 -- authors' names, which its owner chose; without a row it shows none.
 CREATE TABLE IF NOT EXISTS share_link_comments (
     link_id BLOB PRIMARY KEY REFERENCES share_links(id) ON DELETE CASCADE
+);
+
+-- Photos: edits and memories
+
+-- A photo or video's edit: the recipe (JSON) its Edited edition is rendered
+-- from, an `editions` row named 'Edited' beside 'Original' with one media
+-- file, whose pictures are the work's `edited-thumb` and `edited-preview`
+-- rows in `photo_derivatives`. Replacing or reverting it queues what it
+-- made in `photo_file_removals`. `revision` counts saves,
+-- so a render of one since replaced isn't recorded over it. `state` is
+-- 'pending' until the picture is made, then 'ready' or 'failed'; a video's
+-- trim is applied as it plays, so it's 'ready' at once. `rendition_id`,
+-- `width`, `height` and `thumbhash` are the picture last made, which shows
+-- while a newer save is pending.
+CREATE TABLE IF NOT EXISTS photo_edits (
+    work_id      BLOB PRIMARY KEY REFERENCES photo_assets(work_id) ON DELETE CASCADE,
+    recipe_json  TEXT NOT NULL,
+    revision     INTEGER NOT NULL,
+    saved_at     TEXT NOT NULL,
+    state        TEXT NOT NULL,
+    rendition_id BLOB,
+    width        INTEGER,
+    height       INTEGER,
+    thumbhash    BLOB
+);
+
+CREATE INDEX IF NOT EXISTS photo_edits_state ON photo_edits(state);
+
+-- Memories the owner hid, by the key `photoMemories` gives each. A key
+-- names its day or week, so a hidden memory stays hidden only while it
+-- would show.
+CREATE TABLE IF NOT EXISTS photo_memory_dismissals (
+    library_id   BLOB NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    memory_key   TEXT NOT NULL,
+    dismissed_at TEXT NOT NULL,
+    PRIMARY KEY (library_id, memory_key)
 );

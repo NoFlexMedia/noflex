@@ -136,18 +136,18 @@ impl Pictures {
     ) -> Result<Vec<u8>, DeriveError> {
         match format {
             PhotoImageFormat::Avif => {
-                let crf = match kind {
+                let crf = match kind.base() {
                     PhotoDerivativeKind::Thumb => encode::THUMB_CRF,
-                    PhotoDerivativeKind::Preview => encode::PREVIEW_CRF,
+                    _ => encode::PREVIEW_CRF,
                 };
                 encode::picture_avif(&self.ffmpeg, &picture, crf)
                     .await
                     .map_err(|e| DeriveError::Unreadable(format!("encoding AVIF: {e}")))
             }
             PhotoImageFormat::Jpeg => {
-                let quality = match kind {
+                let quality = match kind.base() {
                     PhotoDerivativeKind::Thumb => THUMB_QUALITY,
-                    PhotoDerivativeKind::Preview => PREVIEW_QUALITY,
+                    _ => PREVIEW_QUALITY,
                 };
                 tokio::task::spawn_blocking(move || {
                     noflex_core::jpeg::encode_rgb(
@@ -204,9 +204,9 @@ impl Pictures {
         let rendered = tokio::task::spawn_blocking(move || render(picture))
             .await
             .map_err(joined)?;
-        let picture = match kind {
+        let picture = match kind.base() {
             PhotoDerivativeKind::Thumb => rendered.thumb,
-            PhotoDerivativeKind::Preview => rendered.preview,
+            _ => rendered.preview,
         };
         let made = self
             .keep(asset, key, Arc::new(picture), kind, format)

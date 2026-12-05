@@ -27,6 +27,7 @@ use noflex_storage::{
         VideoScan, WatchRoom, WatchRoomMember, WatchRoomState, Work,
     },
     error::{StorageError, StorageResult},
+    photo_edits::{EditRender, PhotoEdit, PhotoEditRecipe},
     photo_imports::{
         AttachedPhotoFolder, ImportedPhotoDetails, PhotoImport, PhotoImportArchive,
         PhotoImportState,
@@ -1410,6 +1411,68 @@ impl Storage for TursoStore {
         transact!(self, Lane::Serial, |conn| {
             repo::photo_saver::discard_originals(conn, work, now)
         })
+    }
+
+    async fn save_photo_edit(
+        &self,
+        work: WorkId,
+        recipe: &PhotoEditRecipe,
+        at: OffsetDateTime,
+    ) -> StorageResult<PhotoEdit> {
+        transact!(self, Lane::Concurrent, |conn| repo::photo_edits::save(
+            conn, work, recipe, at
+        ))
+    }
+    async fn get_photo_edit(&self, work: WorkId) -> StorageResult<Option<PhotoEdit>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_edits::get(&conn, work).await
+    }
+    async fn revert_photo_edit(&self, work: WorkId) -> StorageResult<Option<PhotoEdit>> {
+        transact!(self, Lane::Serial, |conn| repo::photo_edits::revert(
+            conn, work
+        ))
+    }
+    async fn photo_edits_to_render(
+        &self,
+        limit: u32,
+        locked_in: Option<LibraryId>,
+    ) -> StorageResult<Vec<PhotoEdit>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_edits::to_render(&conn, limit, locked_in).await
+    }
+    async fn record_photo_edit_render(
+        &self,
+        work: WorkId,
+        revision: i64,
+        locked: bool,
+        render: &EditRender,
+    ) -> StorageResult<bool> {
+        transact!(self, Lane::Serial, |conn| repo::photo_edits::record_render(
+            conn, work, revision, locked, render
+        ))
+    }
+    async fn photo_timeline_between(
+        &self,
+        library: LibraryId,
+        ranges: &[(OffsetDateTime, OffsetDateTime)],
+    ) -> StorageResult<Vec<PhotoAsset>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_edits::timeline_between(&conn, library, ranges).await
+    }
+    async fn dismiss_photo_memory(
+        &self,
+        library: LibraryId,
+        key: &str,
+        at: OffsetDateTime,
+        forget_before: OffsetDateTime,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::photo_edits::dismiss_memory(conn, library, key, at, forget_before)
+        })
+    }
+    async fn dismissed_photo_memories(&self, library: LibraryId) -> StorageResult<Vec<String>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_edits::dismissed_memories(&conn, library).await
     }
 
     async fn get_user_restrictions(&self, user: UserId) -> StorageResult<Option<UserRestrictions>> {

@@ -71,17 +71,24 @@ pub struct PhotoLibrary {
 
 #[async_graphql::ComplexObject]
 impl PhotoAsset {
-    /// A ThumbHash of the picture, base64, to show while its thumbnail
-    /// loads; null until it's made.
+    /// A ThumbHash of the picture as shown, edited if it is, base64, to
+    /// show while its thumbnail loads; null until it's made.
     async fn thumbhash(&self) -> Option<String> {
         use base64::Engine as _;
-        self.thumbhash
-            .as_ref()
+        self.rendition()
+            .map(|rendition| &rendition.thumbhash)
+            .or(self.thumbhash.as_ref())
             .map(|hash| base64::engine::general_purpose::STANDARD.encode(hash))
     }
 
-    /// Width over height as shown upright, when known.
+    /// Width over height as shown upright, edited if it is, when known.
     async fn aspect_ratio(&self) -> Option<f64> {
+        if let Some(rendition) = self.rendition()
+            && rendition.width > 0
+            && rendition.height > 0
+        {
+            return Some(f64::from(rendition.width) / f64::from(rendition.height));
+        }
         let (w, h) = (f64::from(self.width?), f64::from(self.height?));
         if w == 0.0 || h == 0.0 {
             return None;
@@ -102,31 +109,40 @@ impl PhotoAsset {
     }
 
     /// A small picture for grids, about 640 px on its long edge: a video's
-    /// is a frame of it. AVIF when the request accepts it, JPEG otherwise;
-    /// null until it's made.
+    /// is a frame of it, an edited photo's is of the edit. AVIF when the
+    /// request accepts it, JPEG otherwise; null until it's made.
     async fn thumb_url(
         &self,
         ctx: &async_graphql::Context<'_>,
     ) -> async_graphql::Result<Option<String>> {
-        if self.thumbhash.is_none() {
-            return Ok(None);
-        }
-        self.signed(ctx, "thumb").map(Some)
+        self.shown(ctx, "thumb")
     }
 
     /// For a still, a screen-sized picture for viewing, about 2048 px on its
-    /// long edge, AVIF when the request accepts it and JPEG otherwise; null
-    /// until it can be shown. For a video, a stream a browser plays: its AV1
-    /// copy once made, the original until then. Honours byte ranges.
+    /// long edge, of the edit if it's edited, AVIF when the request accepts
+    /// it and JPEG otherwise; null until it can be shown. For a video, a
+    /// stream a browser plays: its AV1 copy once made, the original until
+    /// then. Honours byte ranges.
     async fn preview_url(
         &self,
         ctx: &async_graphql::Context<'_>,
     ) -> async_graphql::Result<Option<String>> {
         match self.media {
             PhotoMedia::Video => self.signed(ctx, "video").map(Some),
-            PhotoMedia::Still if self.thumbhash.is_none() => Ok(None),
-            PhotoMedia::Still => self.signed(ctx, "preview").map(Some),
+            PhotoMedia::Still => self.shown(ctx, "preview"),
         }
+    }
+
+    /// A still's preview as it was before any edit, which an editor starts
+    /// from; null until it can be shown, and for a video.
+    async fn original_preview_url(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<String>> {
+        if self.media == PhotoMedia::Video || self.thumbhash.is_none() {
+            return Ok(None);
+        }
+        self.signed(ctx, "preview").map(Some)
     }
 
     /// The clip of a motion photo or Live Photo, to play; null when it has
@@ -199,6 +215,28 @@ impl PhotoAsset {
         file: &str,
     ) -> async_graphql::Result<String> {
         signed_photo_url(ctx, self.work_id, file)
+    }
+
+    /// The picture an edit made, once one has.
+    fn rendition(&self) -> Option<&crate::photo_edits::PhotoRendition> {
+        self.edit.as_ref()?.rendition.as_ref()
+    }
+
+    /// `picture` (`thumb` or `preview`) as shown: the edit's when one is
+    /// made, else the original's once that's made.
+    fn shown(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        picture: &str,
+    ) -> async_graphql::Result<Option<String>> {
+        if let Some(rendition) = self.rendition() {
+            let file = crate::photo_edits::rendition_file(rendition.media_file_id, picture);
+            return self.signed(ctx, &file).map(Some);
+        }
+        if self.thumbhash.is_none() {
+            return Ok(None);
+        }
+        self.signed(ctx, picture).map(Some)
     }
 }
 
@@ -374,6 +412,11 @@ pub struct PhotoAsset {
     /// How many frames the burst it's the cover of has, itself included; 0
     /// when it isn't a burst's cover. Only the cover is on the timeline.
     pub burst_count: u32,
+    /// Whether it's an animated GIF, WebP or AVIF, which plays from its
+    /// original.
+    pub is_animated: bool,
+    /// Its edit, if it has one.
+    pub edit: Option<crate::photo_edits::PhotoEdit>,
 }
 
 /// A picture made from a photo or video.
@@ -383,6 +426,29 @@ pub enum PhotoDerivativeKind {
     Thumb,
     /// Screen-sized, for viewing.
     Preview,
+    /// [`Thumb`](Self::Thumb) of the photo as edited, made from its Edited
+    /// edition.
+    EditedThumb,
+    /// [`Preview`](Self::Preview) of the photo as edited.
+    EditedPreview,
+}
+
+impl PhotoDerivativeKind {
+    /// The size it's made at, edited or not.
+    pub fn base(self) -> Self {
+        match self {
+            Self::Thumb | Self::EditedThumb => Self::Thumb,
+            Self::Preview | Self::EditedPreview => Self::Preview,
+        }
+    }
+
+    /// The same picture of the photo as edited.
+    pub fn edited(self) -> Self {
+        match self.base() {
+            Self::Thumb => Self::EditedThumb,
+            _ => Self::EditedPreview,
+        }
+    }
 }
 
 /// A sealed picture made from a photo or video.
@@ -476,8 +542,8 @@ pub struct PhotoUsage {
     pub optimized_bytes: u64,
     /// Of what counts, what's in the trash.
     pub trash_bytes: u64,
-    /// What doesn't count: thumbnails, previews, and copies made while their
-    /// original is kept.
+    /// What doesn't count: thumbnails, previews, edited pictures, and copies
+    /// made while their original is kept.
     pub derived_bytes: u64,
 }
 

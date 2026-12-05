@@ -31,6 +31,7 @@ use crate::{
         WatchRoomMember, WatchRoomState, WatchedWork, Work, WorkFeatures,
     },
     error::StorageResult,
+    photo_edits::{EditRender, PhotoEdit, PhotoEditRecipe},
     photo_imports::{
         AttachedPhotoFolder, ImportedPhotoDetails, PhotoImport, PhotoImportArchive,
         PhotoImportState,
@@ -976,6 +977,63 @@ pub trait Storage: Send + Sync + 'static {
         work: WorkId,
         now: OffsetDateTime,
     ) -> StorageResult<Vec<PhotoFile>>;
+
+    // ---- Photos: edits and memories ----------------------------------------
+    /// Save `recipe` as `work`'s edit, replacing any, and return it. A
+    /// still's waits for its picture to be made
+    /// ([`PhotoEditState::Pending`](crate::PhotoEditState::Pending)), the
+    /// one made before showing meanwhile; a video's applies as it plays. An
+    /// unknown asset is [`StorageError::NotFound`](crate::StorageError::NotFound).
+    async fn save_photo_edit(
+        &self,
+        work: WorkId,
+        recipe: &PhotoEditRecipe,
+        at: OffsetDateTime,
+    ) -> StorageResult<PhotoEdit>;
+    async fn get_photo_edit(&self, work: WorkId) -> StorageResult<Option<PhotoEdit>>;
+    /// Drop `work`'s edit and its Edited edition, returning the edit; `None`
+    /// when it had none. The edition's files and pictures are queued for
+    /// removal with it.
+    async fn revert_photo_edit(&self, work: WorkId) -> StorageResult<Option<PhotoEdit>>;
+    /// Up to `limit` stills' edits waiting for their picture, oldest first:
+    /// of photos outside any Locked Folder, or with `locked_in`, of the
+    /// photos in that library's Locked Folder.
+    async fn photo_edits_to_render(
+        &self,
+        limit: u32,
+        locked_in: Option<LibraryId>,
+    ) -> StorageResult<Vec<PhotoEdit>>;
+    /// Record what rendering save `revision` of `work`'s edit came to,
+    /// replacing the Edited edition it had, whose files and pictures are
+    /// queued for removal. Returns `false`, writing nothing, when the edit
+    /// has been saved again or reverted since, or the photo moved into or
+    /// out of the Locked Folder.
+    async fn record_photo_edit_render(
+        &self,
+        work: WorkId,
+        revision: i64,
+        locked: bool,
+        render: &EditRender,
+    ) -> StorageResult<bool>;
+    /// `library`'s own timeline taken within any of `ranges` (UTC, start
+    /// inclusive, end exclusive), oldest first: neither archived, trashed,
+    /// locked nor a burst's frame behind its cover.
+    async fn photo_timeline_between(
+        &self,
+        library: LibraryId,
+        ranges: &[(OffsetDateTime, OffsetDateTime)],
+    ) -> StorageResult<Vec<PhotoAsset>>;
+    /// Hide memory `key` in `library`. Hidden memories older than `forget_before`
+    /// are forgotten at the same time.
+    async fn dismiss_photo_memory(
+        &self,
+        library: LibraryId,
+        key: &str,
+        at: OffsetDateTime,
+        forget_before: OffsetDateTime,
+    ) -> StorageResult<()>;
+    /// The keys of the memories `library`'s owner has hidden.
+    async fn dismissed_photo_memories(&self, library: LibraryId) -> StorageResult<Vec<String>>;
 
     // ---- Restrictions / target access ----------------------------------
     async fn get_user_restrictions(&self, user: UserId) -> StorageResult<Option<UserRestrictions>>;

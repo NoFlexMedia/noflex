@@ -187,6 +187,8 @@ pub(crate) fn text_to_kind(text: &str) -> StorageResult<PhotoDerivativeKind> {
     match text {
         "thumb" => Ok(PhotoDerivativeKind::Thumb),
         "preview" => Ok(PhotoDerivativeKind::Preview),
+        "edited-thumb" => Ok(PhotoDerivativeKind::EditedThumb),
+        "edited-preview" => Ok(PhotoDerivativeKind::EditedPreview),
         other => Err(StorageError::Backend(
             format!("unknown photo derivative: {other}").into(),
         )),

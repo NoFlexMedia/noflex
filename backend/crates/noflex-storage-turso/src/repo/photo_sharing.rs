@@ -213,7 +213,7 @@ async fn scope_filter(
 }
 
 /// Not a burst's frame behind its cover: a timeline shows the cover alone.
-const NOT_BURST_FRAME: &str = "NOT EXISTS (SELECT 1 FROM works w \
+pub(crate) const NOT_BURST_FRAME: &str = "NOT EXISTS (SELECT 1 FROM works w \
      WHERE w.id = photo_assets.work_id AND w.parent_id IS NOT NULL)";
 
 pub(crate) async fn months(

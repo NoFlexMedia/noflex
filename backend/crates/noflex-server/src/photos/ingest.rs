@@ -202,6 +202,11 @@ impl Ingest {
         &self.storage
     }
 
+    /// The photos folder, which every library's files are under.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub async fn data_key(&self, library: LibraryId) -> Result<SecretKey, PhotoKeyError> {
         self.keys.data_key(library).await
     }
@@ -564,6 +569,8 @@ fn kind_name(kind: PhotoDerivativeKind) -> &'static str {
     match kind {
         PhotoDerivativeKind::Thumb => "thumb",
         PhotoDerivativeKind::Preview => "preview",
+        PhotoDerivativeKind::EditedThumb => "edited-thumb",
+        PhotoDerivativeKind::EditedPreview => "edited-preview",
     }
 }
 
@@ -797,6 +804,8 @@ fn build_asset(
         burst_pick: burst.is_some_and(|b| b.cover),
         file_stem: file_stem(&upload.file_name),
         burst_count: 0,
+        is_animated: metadata.is_animated,
+        edit: None,
     };
     NewPhotoAsset {
         work,

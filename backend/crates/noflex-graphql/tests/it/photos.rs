@@ -65,7 +65,7 @@ async fn schema() -> (NoflexSchema, User, User) {
     )
 }
 
-const CREATE: &str = r#"mutation { createPhotoLibrary(name: "Camera Roll") { libraryId defaultFidelity library { name kind } } }"#;
+pub(crate) const CREATE: &str = r#"mutation { createPhotoLibrary(name: "Camera Roll") { libraryId defaultFidelity library { name kind } } }"#;
 
 #[tokio::test]
 async fn creating_a_photo_library_needs_an_administrators_leave() {
@@ -420,6 +420,8 @@ pub(crate) async fn land(
         burst_pick: false,
         file_stem: None,
         burst_count: 0,
+        is_animated: false,
+        edit: None,
     };
     let id = work.id;
     store

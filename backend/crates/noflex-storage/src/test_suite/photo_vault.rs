@@ -278,6 +278,19 @@ pub(super) async fn locked_photos_are_hidden_everywhere<S: Storage + ?Sized>(sto
         listed.iter().map(|a| a.work_id).collect::<Vec<_>>(),
         vec![kept.work.id]
     );
+    // Memories are picked from the timeline by date.
+    let day = time::Duration::days(1);
+    let around = |asset: &crate::photos::PhotoAsset| (asset.taken_at - day, asset.taken_at + day);
+    assert_eq!(
+        store
+            .photo_timeline_between(library.id, &[around(&kept.asset), around(&hidden.asset)])
+            .await
+            .expect("by date")
+            .iter()
+            .map(|a| a.work_id)
+            .collect::<Vec<_>>(),
+        vec![kept.work.id]
+    );
     assert_eq!(
         store
             .photo_checksums_present(

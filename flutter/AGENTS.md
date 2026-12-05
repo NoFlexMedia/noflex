@@ -33,6 +33,7 @@ lib/
 ├── widgets/          # nf_* kit, Artwork, WorkCard, Rail. Build UI from these
 └── utils/            # format, tracks, images, categories, merge
 packages/noflex_video_ios/  # iOS's video output, replacing media_kit_libs_ios_video
+shaders/                    # fragment shaders, listed under flutter: shaders: in pubspec.yaml
 tool/make_decoder_probes.sh # regenerates assets/decoder-probes/
 ```
 

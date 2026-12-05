@@ -116,8 +116,15 @@ class SessionService {
   /// is a destination for whoever has either.
   final photoLibraryId = signal<String?>(null);
   final canCreatePhotos = signal(false);
+
+  /// Whether someone shares photos with the viewer, an album or their
+  /// library, which Photos shows them without a library of their own.
+  final photosShared = signal(false);
   late final photosAvailable = computed(
-    () => photoLibraryId.value != null || canCreatePhotos.value,
+    () =>
+        photoLibraryId.value != null ||
+        canCreatePhotos.value ||
+        photosShared.value,
   );
   final device = signal<GDeviceFields?>(null);
   final error = signal('');
@@ -240,6 +247,9 @@ class SessionService {
         photoLibraryId.value = data.photoLibrary?.libraryId;
         canCreatePhotos.value =
             data.viewer.isAdmin || data.photoPolicy.canCreateLibrary;
+        photosShared.value =
+            data.photoPartners.incoming.isNotEmpty ||
+            data.photoAlbums.any((album) => album.access != GAlbumAccess.OWNER);
         showLibraries.value = _preference(data, showLibrariesKey) == true;
         playbackPrefs.value = PlaybackPrefs.fromFields(
           data.playbackPreferences,
@@ -702,6 +712,7 @@ class SessionService {
       linkedServers.value = const [];
       photoLibraryId.value = null;
       canCreatePhotos.value = false;
+      photosShared.value = false;
       device.value = null;
       authError.value = message;
       signingInFor.value = null;

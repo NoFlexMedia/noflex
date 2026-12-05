@@ -9,6 +9,8 @@ query Bootstrap {
   libraries { ...LibraryFields }
   photoLibrary { libraryId }
   photoPolicy { userId canCreateLibrary }
+  photoAlbums { id access }
+  photoPartners { incoming { ownerId } }
   contentCategories { category workCount }
   preferences { key value }
   playbackPreferences { ...PlaybackPreferencesFields }

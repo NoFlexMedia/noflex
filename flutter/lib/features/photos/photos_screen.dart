@@ -109,15 +109,20 @@ class _Body extends SignalWidget {
       final canCreate =
           getIt<SessionService>().canCreatePhotos.value ||
           (photos.policy.value?.canCreateLibrary ?? false);
-      return canCreate
-          ? const _Welcome()
-          : const NfState(
-              icon: PhosphorIconsRegular.lockSimple,
-              title: 'Photos isn’t on for you yet',
-              message:
-                  'An administrator chooses who can keep a Photos library on '
+      if (canCreate) return const _Welcome();
+      final shared = getIt<SessionService>().photosShared.value;
+      return NfState(
+        icon: PhosphorIconsRegular.lockSimple,
+        title: 'Photos isn’t on for you yet',
+        message: shared
+            ? 'An administrator chooses who can keep a Photos library on '
+                  'this server. What others share with you is under '
+                  'Sharing.'
+            : 'An administrator chooses who can keep a Photos library on '
                   'this server. Ask them to turn it on for your account.',
-            );
+        actionLabel: shared ? 'Open Sharing' : null,
+        onAction: shared ? () => openPlace(PhotosPlace.sharing) : null,
+      );
     }
     return const PhotosHome(timeline: _TimelinePlace());
   }

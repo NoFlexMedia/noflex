@@ -84,13 +84,16 @@ Future<(String, String)> _originalOf(String workId) async {
 }
 
 Future<void> _saveToGallery(List<RemotePhoto> photos) async {
-  // Adding to the gallery is all that's needed; iOS can be asked for no more.
-  final state = await PhotoManager.requestPermissionExtend(
-    requestOption: const PermissionRequestOption(
-      iosAccessLevel: IosAccessLevel.addOnly,
-    ),
-  );
-  if (Platform.isIOS && !state.hasAccess) throw const _NoAccess();
+  // Adding to the gallery is all that's needed: iOS can be asked for no
+  // more, and Android needs no permission to add at all.
+  if (Platform.isIOS) {
+    final state = await PhotoManager.requestPermissionExtend(
+      requestOption: const PermissionRequestOption(
+        iosAccessLevel: IosAccessLevel.addOnly,
+      ),
+    );
+    if (!state.hasAccess) throw const _NoAccess();
+  }
   final toasts = getIt<ToastService>();
   if (photos.length > 1) toasts.show('Saving ${photos.length} to your phone…');
   final temp = await getTemporaryDirectory();

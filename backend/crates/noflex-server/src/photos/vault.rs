@@ -330,7 +330,7 @@ impl PhotoVaultService for PhotoVault {
             finished_at: None,
         };
         self.storage
-            .create_photo_import(&import, &[])
+            .create_photo_import(&import, &[], None)
             .await
             .map_err(storage_error)?;
         self.imports_queued.notify_one();

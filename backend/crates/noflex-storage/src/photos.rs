@@ -549,7 +549,8 @@ pub enum UploadStart {
 pub struct PhotoUsage {
     /// What counts: `originalBytes` and `optimizedBytes`.
     pub stored_bytes: u64,
-    /// Uploads in flight, held against the quota until they land.
+    /// Uploads in flight, held against the quota until they land, and
+    /// Takeout archives still arriving.
     pub reserved_bytes: u64,
     /// Files kept as they were uploaded.
     pub original_bytes: u64,

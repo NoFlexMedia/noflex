@@ -34,7 +34,7 @@ use noflex_photos::takeout::{Sidecar, TakeoutJson, pair_sidecars, parse_json};
 use noflex_plugin_host::{BackgroundGate, BackgroundStep, PressureHandle};
 use noflex_storage::{
     ImportedPhotoDetails, PhotoImport, PhotoImportArchive, PhotoImportSource, PhotoImportState,
-    PhotoLocation, PhotoUpload, UploadStart,
+    PhotoLocation, PhotoUpload, StorageError, UploadStart,
 };
 use sha2::{Digest as _, Sha256};
 use time::OffsetDateTime;
@@ -53,7 +53,8 @@ use crate::{
 pub const MAX_ARCHIVES: usize = 200;
 /// The largest archive taken, in bytes: Takeout splits at 50 GB at most.
 pub const MAX_ARCHIVE_BYTES: u64 = 64 << 30;
-/// How long an archive's URL works.
+/// How long an archive's URL works, and so how long an import waits for
+/// its archives before it's given up on and they're removed.
 const ARCHIVE_TOKEN_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// The largest JSON file read for a sidecar; real ones are a few KB.
 const MAX_JSON_BYTES: u64 = 1 << 20;
@@ -529,11 +530,17 @@ fn plan_tree(root: &FsPath) -> std::io::Result<Vec<Item>> {
 }
 
 /// Seal `reader` to `path` as upload `id`, returning its SHA-256 and size.
+///
+/// # Errors
+/// [`std::io::ErrorKind::QuotaExceeded`] once more than `room` bytes come,
+/// so an entry that inflates past what the library has left isn't written
+/// out in full first.
 fn seal_and_hash(
     reader: &mut impl Read,
     path: &FsPath,
     key: &SecretKey,
     id: MediaFileId,
+    room: Option<u64>,
 ) -> std::io::Result<(String, u64)> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -551,6 +558,12 @@ fn seal_and_hash(
         size += n as u64;
         if size > MAX_ITEM_BYTES {
             return Err(std::io::Error::other("larger than a photo or video may be"));
+        }
+        if room.is_some_and(|room| size > room) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::QuotaExceeded,
+                "larger than the library has room for",
+            ));
         }
         hasher.update(&buffer[..n]);
         std::io::Write::write_all(&mut writer, &buffer[..n])?;
@@ -594,6 +607,18 @@ impl Run<'_> {
             Err(error) => {
                 tracing::warn!(import = %self.import.id, %error, "photos: recording import progress failed");
                 true
+            }
+        }
+    }
+
+    /// What the library has left under its quota, if it has one.
+    async fn room(&self) -> Option<u64> {
+        let quota = self.quota?;
+        match self.vault.storage.photo_usage(self.import.library_id).await {
+            Ok(usage) => Some(quota.saturating_sub(usage.total())),
+            Err(error) => {
+                tracing::warn!(import = %self.import.id, %error, "photos: reading a library's usage failed");
+                Some(0)
             }
         }
     }
@@ -734,10 +759,21 @@ impl PhotoVault {
                     .into_owned(),
             })
             .collect();
-        self.storage
-            .create_photo_import(&import, &records)
+        let quota = self
+            .storage
+            .get_photo_policy(caller.user)
             .await
-            .map_err(storage_error)?;
+            .map_err(storage_error)?
+            .and_then(|policy| policy.quota_bytes);
+        match self
+            .storage
+            .create_photo_import(&import, &records, quota)
+            .await
+        {
+            Ok(()) => {}
+            Err(StorageError::Conflict(why)) => return Err(PhotoVaultError::Invalid(why)),
+            Err(error) => return Err(storage_error(error)),
+        }
         let target = import_token_target(&import.id.to_string());
         let urls = records
             .iter()
@@ -810,6 +846,8 @@ impl PhotoVault {
             Err(error) => tracing::warn!(%error, "photos: requeueing imports failed"),
         }
         loop {
+            self.give_up_on_stale_imports(OffsetDateTime::now_utc())
+                .await;
             match self.storage.next_queued_photo_import().await {
                 Ok(Some(import)) => self.run_import_with(import, Some(pressure.gate())).await,
                 Ok(None) => {
@@ -888,6 +926,27 @@ impl PhotoVault {
         self.finish_import(import, failure).await;
     }
 
+    /// Give up on imports whose archives didn't all arrive while their URLs
+    /// worked, removing what did: until then they hold their size against
+    /// the quota and keep their owner from starting another.
+    pub async fn give_up_on_stale_imports(&self, now: OffsetDateTime) {
+        let before = now - ARCHIVE_TOKEN_TTL;
+        let stale = match self.storage.stale_photo_imports(before).await {
+            Ok(stale) => stale,
+            Err(error) => {
+                tracing::warn!(%error, "photos: listing stale imports failed");
+                return;
+            }
+        };
+        for import in stale {
+            self.finish_import(
+                import,
+                Some("its archives didn't all arrive within a week".into()),
+            )
+            .await;
+        }
+    }
+
     async fn finish_import(&self, mut import: PhotoImport, failure: Option<String>) {
         if import.state != PhotoImportState::Cancelled {
             import.state = if failure.is_some() {
@@ -934,9 +993,10 @@ impl PhotoVault {
             let path = self.ingest.upload_path(id);
             let key = run.key.clone();
             let origin = item.origin.clone();
+            let room = run.room().await;
             let (back, sealed) = match tokio::task::spawn_blocking(move || {
                 let sealed = open(&mut source, &origin)
-                    .and_then(|mut reader| seal_and_hash(&mut reader, &path, &key, id));
+                    .and_then(|mut reader| seal_and_hash(&mut reader, &path, &key, id, room));
                 (source, sealed)
             })
             .await
@@ -950,6 +1010,10 @@ impl PhotoVault {
             source = back;
             let outcome = match sealed {
                 Ok((checksum, size)) => run.land(id, checksum, size, &item).await,
+                Err(error) if error.kind() == std::io::ErrorKind::QuotaExceeded => {
+                    let _ = tokio::fs::remove_file(self.ingest.upload_path(id)).await;
+                    Outcome::Full("the library reached its quota".into())
+                }
                 Err(error) => {
                     tracing::info!(import = %run.import.id, name = item.name, %error, "photos: an imported file couldn't be read");
                     let _ = tokio::fs::remove_file(self.ingest.upload_path(id)).await;
@@ -1134,6 +1198,24 @@ mod tests {
             ],
             "what Takeout kept from the bin stays out, and a cut name is made whole"
         );
+    }
+
+    #[test]
+    fn sealing_stops_once_past_the_room_left() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("sealed");
+        let key = SecretKey::generate().expect("key");
+        let mut inflating = std::io::repeat(0).take(10 << 20);
+        let error = seal_and_hash(
+            &mut inflating,
+            &path,
+            &key,
+            MediaFileId::new(),
+            Some(1 << 20),
+        )
+        .expect_err("past the room left");
+        assert_eq!(error.kind(), std::io::ErrorKind::QuotaExceeded);
+        assert!(std::fs::metadata(&path).expect("sealed").len() < 3 << 20);
     }
 
     #[test]

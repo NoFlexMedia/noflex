@@ -10,6 +10,7 @@ use noflex_storage::{
         PhotoImportSource, PhotoImportState,
     },
 };
+use time::OffsetDateTime;
 use turso::{Connection, Row, Value};
 
 use super::photos::{id, opt_time, time_opt};
@@ -119,6 +120,7 @@ pub(crate) async fn create_import(
     conn: &Connection,
     import: &PhotoImport,
     archives: &[PhotoImportArchive],
+    quota_bytes: Option<u64>,
 ) -> StorageResult<()> {
     if archives
         .iter()
@@ -127,6 +129,30 @@ pub(crate) async fn create_import(
         return Err(StorageError::InvalidInput(
             "an import's archives must name it".into(),
         ));
+    }
+    if import.state == PhotoImportState::Receiving {
+        let waiting = imports_where(
+            conn,
+            "library_id = ?1 AND state = 'receiving' LIMIT 1",
+            vec![id(import.library_id.into_uuid())],
+        )
+        .await?;
+        if !waiting.is_empty() {
+            return Err(StorageError::Conflict(
+                "another import is still waiting for its archives".into(),
+            ));
+        }
+        let declared = archives
+            .iter()
+            .fold(0u64, |sum, archive| sum.saturating_add(archive.size_bytes));
+        let used = super::photos::usage(conn, import.library_id).await?.total();
+        if let Some(quota) = quota_bytes
+            && used.saturating_add(declared) > quota
+        {
+            return Err(StorageError::InvalidInput(format!(
+                "these archives would take your library past its {quota}-byte quota"
+            )));
+        }
     }
     conn.execute(
         &format!(
@@ -172,6 +198,18 @@ pub(crate) async fn create_import(
         .map_err(map_turso)?;
     }
     Ok(())
+}
+
+pub(crate) async fn stale_imports(
+    conn: &Connection,
+    before: OffsetDateTime,
+) -> StorageResult<Vec<PhotoImport>> {
+    imports_where(
+        conn,
+        "state = 'receiving' AND created_at < ?1 ORDER BY created_at, id",
+        vec![Value::Text(dt_to_text(before)?)],
+    )
+    .await
 }
 
 pub(crate) async fn get_import(

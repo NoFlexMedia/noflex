@@ -979,6 +979,125 @@ async fn a_takeout_lands_with_what_its_sidecars_say() {
 }
 
 #[tokio::test]
+async fn a_waiting_takeout_holds_its_size_and_is_given_up_on() {
+    use std::io::Write as _;
+    let f = fixture().await;
+    let mut policy = noflex_storage::PhotoPolicy::default_for(f.owner.user);
+    policy.quota_bytes = Some(150_000);
+    f.store.set_photo_policy(&policy).await.expect("policy");
+    let begin = |size: usize| {
+        format!(
+            r#"mutation {{ beginTakeoutImport(archives: [{{ fileName: "t.zip", sizeBytes: {size} }}]) {{ import {{ id }} uploadUrls }} }}"#
+        )
+    };
+    assert!(
+        f.query(f.owner, &begin(200_000)).await.is_err(),
+        "an archive past the quota isn't taken"
+    );
+    let started = f.data(f.owner, &begin(100_000)).await;
+    let url = started["beginTakeoutImport"]["uploadUrls"][0]
+        .as_str()
+        .expect("url")
+        .to_string();
+    assert_eq!(
+        f.store
+            .photo_usage(f.library)
+            .await
+            .expect("usage")
+            .reserved_bytes,
+        100_000,
+        "it's held against the quota while it arrives"
+    );
+    assert!(
+        f.query(f.owner, &begin(10)).await.is_err(),
+        "one import waits at a time"
+    );
+    assert_eq!(
+        f.send(f.owner, "PUT", &url, vec![7; 50_000]).await.status(),
+        StatusCode::ACCEPTED
+    );
+    let import = f
+        .store
+        .photo_imports(f.library, 1)
+        .await
+        .expect("imports")
+        .remove(0);
+    let archive = f
+        .store
+        .photo_import_archives(import.id)
+        .await
+        .expect("archives")
+        .remove(0);
+    assert!(Path::new(&archive.path).exists());
+
+    // A week on, what never all arrived is given up on and removed.
+    f.vault
+        .give_up_on_stale_imports(OffsetDateTime::now_utc() + time::Duration::days(6))
+        .await;
+    assert!(Path::new(&archive.path).exists(), "not yet");
+    f.vault
+        .give_up_on_stale_imports(OffsetDateTime::now_utc() + time::Duration::days(8))
+        .await;
+    let given_up = f
+        .store
+        .get_photo_import(import.id)
+        .await
+        .expect("import")
+        .expect("kept");
+    assert_eq!(given_up.state, noflex_storage::PhotoImportState::Failed);
+    assert!(!Path::new(&archive.path).exists());
+    assert_eq!(
+        f.store
+            .photo_usage(f.library)
+            .await
+            .expect("usage")
+            .reserved_bytes,
+        0
+    );
+
+    // An entry that inflates past what the library has left stops the
+    // import, rather than be written out in full.
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zip.start_file(
+        "Takeout/Google Photos/Photos from 2019/big.jpg",
+        zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated),
+    )
+    .expect("start");
+    zip.write_all(&vec![0; 1 << 20]).expect("write");
+    let bomb = zip.finish().expect("finish").into_inner();
+    let started = f.data(f.owner, &begin(bomb.len())).await;
+    let url = started["beginTakeoutImport"]["uploadUrls"][0]
+        .as_str()
+        .expect("url")
+        .to_string();
+    assert_eq!(
+        f.send(f.owner, "PUT", &url, bomb).await.status(),
+        StatusCode::CREATED
+    );
+    let queued = f
+        .store
+        .next_queued_photo_import()
+        .await
+        .expect("next")
+        .expect("queued");
+    f.vault.run_import(queued.clone()).await;
+    let ran = f
+        .store
+        .get_photo_import(queued.id)
+        .await
+        .expect("import")
+        .expect("kept");
+    assert_eq!(ran.state, noflex_storage::PhotoImportState::Failed);
+    assert!(
+        ran.error.as_deref().is_some_and(|e| e.contains("quota")),
+        "{:?}",
+        ran.error
+    );
+    assert_eq!(f.timeline_count().await, 0);
+}
+
+#[tokio::test]
 async fn deleting_an_account_purges_its_photos_locked_and_all() {
     let f = fixture().await;
     let kept = f.upload("kept.jpg", &jpeg(30), false).await;

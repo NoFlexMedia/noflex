@@ -1267,10 +1267,16 @@ impl Storage for TursoStore {
         &self,
         import: &PhotoImport,
         archives: &[PhotoImportArchive],
+        quota_bytes: Option<u64>,
     ) -> StorageResult<()> {
-        transact!(self, Lane::Concurrent, |conn| {
-            repo::photo_imports::create_import(conn, import, archives)
+        // Serial: the quota and the one-receiving check read every import.
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_imports::create_import(conn, import, archives, quota_bytes)
         })
+    }
+    async fn stale_photo_imports(&self, before: OffsetDateTime) -> StorageResult<Vec<PhotoImport>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_imports::stale_imports(&conn, before).await
     }
     async fn get_photo_import(&self, import: PhotoImportId) -> StorageResult<Option<PhotoImport>> {
         let (_schema, conn) = self.reader().await?;

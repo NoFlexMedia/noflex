@@ -661,11 +661,23 @@ pub trait Storage: crate::PhotoIntelligenceStorage + Send + Sync + 'static {
     /// the first file of any other edition.
     async fn photo_download_file(&self, work: WorkId) -> StorageResult<Option<MediaFile>>;
     /// Create `import` with the Takeout `archives` it reads.
+    ///
+    /// While it's [`Receiving`](PhotoImportState::Receiving) them, the
+    /// archives' declared sizes count against the library's quota as an
+    /// upload's do, and it's the library's only one receiving: another is
+    /// [`StorageError::Conflict`](crate::StorageError::Conflict), and one
+    /// that would take [`photo_usage`](Self::photo_usage) past
+    /// `quota_bytes` is
+    /// [`StorageError::InvalidInput`](crate::StorageError::InvalidInput).
     async fn create_photo_import(
         &self,
         import: &PhotoImport,
         archives: &[PhotoImportArchive],
+        quota_bytes: Option<u64>,
     ) -> StorageResult<()>;
+    /// Imports still receiving their archives that began before `before`,
+    /// oldest first, for giving up on.
+    async fn stale_photo_imports(&self, before: OffsetDateTime) -> StorageResult<Vec<PhotoImport>>;
     async fn get_photo_import(&self, import: PhotoImportId) -> StorageResult<Option<PhotoImport>>;
     /// Up to `limit` of `library`'s imports, newest first.
     async fn photo_imports(

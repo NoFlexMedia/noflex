@@ -836,10 +836,46 @@ pub(super) async fn photo_imports_round_trip<S: Storage + ?Sized>(store: &S) {
             path: format!("/photos/.imports/{}-{position}", takeout.id),
         })
         .collect();
+    let before = store.photo_usage(library.id).await.expect("usage");
+    assert!(matches!(
+        store
+            .create_photo_import(&takeout, &archives, Some(before.total() + 1_999))
+            .await,
+        Err(StorageError::InvalidInput(_))
+    ));
     store
-        .create_photo_import(&takeout, &archives)
+        .create_photo_import(&takeout, &archives, Some(before.total() + 2_000))
         .await
         .expect("create import");
+    assert_eq!(
+        store
+            .photo_usage(library.id)
+            .await
+            .expect("usage")
+            .reserved_bytes,
+        before.reserved_bytes + 2_000,
+        "archives on their way count against the quota"
+    );
+    let second = import(library.id, PhotoImportSource::Takeout);
+    assert!(matches!(
+        store.create_photo_import(&second, &[], None).await,
+        Err(StorageError::Conflict(_))
+    ));
+    let created = takeout.created_at;
+    assert!(
+        store
+            .stale_photo_imports(created)
+            .await
+            .expect("stale")
+            .is_empty()
+    );
+    assert_eq!(
+        store
+            .stale_photo_imports(created + time::Duration::seconds(1))
+            .await
+            .expect("stale"),
+        vec![takeout.clone()]
+    );
     assert_eq!(
         store
             .photo_import_archives(takeout.id)
@@ -852,7 +888,7 @@ pub(super) async fn photo_imports_round_trip<S: Storage + ?Sized>(store: &S) {
     from_folder.state = PhotoImportState::Queued;
     from_folder.created_at += time::Duration::seconds(1);
     store
-        .create_photo_import(&from_folder, &[])
+        .create_photo_import(&from_folder, &[], None)
         .await
         .expect("folder import");
     assert_eq!(

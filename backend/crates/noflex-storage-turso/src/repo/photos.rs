@@ -380,7 +380,10 @@ pub(crate) async fn usage(conn: &Connection, library: LibraryId) -> StorageResul
                      JOIN media_files m ON m.edition_id = e.id \
                      JOIN photo_assets a ON a.work_id = e.work_id \
                      WHERE a.library_id = ?1 AND e.name = 'Edited'), \
-                 (SELECT COALESCE(SUM(size_bytes), 0) FROM photo_uploads WHERE library_id = ?1)",
+                 (SELECT COALESCE(SUM(size_bytes), 0) FROM photo_uploads WHERE library_id = ?1) \
+                 + (SELECT COALESCE(SUM(r.size_bytes), 0) FROM photo_import_archives r \
+                     JOIN photo_imports i ON i.id = r.import_id \
+                     WHERE i.library_id = ?1 AND i.state = 'receiving')",
             vec![id(library.into_uuid())],
         )
         .await

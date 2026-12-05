@@ -5088,7 +5088,8 @@ type PhotoUsage {
 	"""
 	storedBytes: Int!
 	"""
-	Uploads in flight, held against the quota until they land.
+	Uploads in flight, held against the quota until they land, and
+	Takeout archives still arriving.
 	"""
 	reservedBytes: Int!
 	"""

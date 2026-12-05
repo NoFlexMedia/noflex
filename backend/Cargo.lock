@@ -6868,6 +6868,7 @@ name = "xtask"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "directories",
  "serde",
  "serde_json",
  "sha2 0.11.3",

@@ -72,7 +72,7 @@ pub struct ExportJobCancellation {
 ///
 /// `dyn Storage` is the canonical way the rest of the server consumes this.
 #[async_trait]
-pub trait Storage: Send + Sync + 'static {
+pub trait Storage: crate::PhotoIntelligenceStorage + Send + Sync + 'static {
     // ---- Lifecycle ------------------------------------------------------
     async fn migrate(&self) -> StorageResult<()>;
     async fn health(&self) -> StorageResult<HealthReport>;
@@ -1756,7 +1756,8 @@ pub trait Storage: Send + Sync + 'static {
         model: &EmbeddingModel,
     ) -> StorageResult<Option<EmbeddingModel>>;
 
-    /// Deletes every vector outside `namespace`, returning how many.
+    /// Deletes every text vector outside `namespace`, returning how many.
+    /// Photos' vectors aren't text vectors.
     async fn prune_embeddings(&self, namespace: &str) -> StorageResult<u64>;
 
     /// The remote embeddings API in use, if one is configured.

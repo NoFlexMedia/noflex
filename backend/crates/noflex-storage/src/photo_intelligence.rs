@@ -1,0 +1,477 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What the server's models make of a Photos library: semantic vectors,
+//! faces and pets and the people and pets they're grouped into, text read
+//! from pictures, labels, places and near-duplicates.
+//!
+//! Everything here belongs to one library and is read through it: every
+//! method takes the library it reads, and a row of another library is as
+//! good as missing. Only the library's owner reaches these, administrators
+//! included, as with the photos themselves.
+
+use async_graphql::{Enum, SimpleObject};
+use async_trait::async_trait;
+use noflex_core::{LibraryId, PhotoClusterId, PhotoDetectionId, TagId, WorkId};
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+
+use crate::{StorageResult, photos::PhotoAsset};
+
+/// The tag namespace of the places photos were taken, nested country, then
+/// region, then city.
+pub const PLACE_TAG_NAMESPACE: &str = "place";
+
+/// The tag namespace of what a photo shows or is (a dog, a screenshot).
+pub const PHOTO_LABEL_TAG_NAMESPACE: &str = "photo_label";
+
+/// Namespaces only Photos writes. They name what's in someone's photos, so
+/// they're read only through their own library, never in tag listings.
+pub const PHOTO_TAG_NAMESPACES: &[&str] = &[PLACE_TAG_NAMESPACE, PHOTO_LABEL_TAG_NAMESPACE];
+
+/// The `embeddings.target_kind` of a whole photo's vector.
+pub const PHOTO_EMBEDDING_TARGET: &str = "photo";
+
+/// The `embeddings.target_kind` of a face's or pet's vector.
+pub const DETECTION_EMBEDDING_TARGET: &str = "detection";
+
+/// A model that analyses photos, and the version of it in use. A photo
+/// analysed by another model in the slot is analysed again.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct AnalysisSlot {
+    /// What the slot does: `semantic`, `faces`, `pets`, `ocr`, `labels`,
+    /// `places`, `hash`.
+    pub slot: String,
+    /// The model filling it, as it names its vectors.
+    pub model: String,
+}
+
+/// A photo with work left for some of its slots.
+#[derive(Debug, Clone)]
+pub struct PendingAnalysis {
+    pub asset: PhotoAsset,
+    /// The slots, of those asked about, the photo hasn't been analysed by
+    /// with their current model.
+    pub slots: Vec<String>,
+}
+
+/// What a face or a pet is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
+pub enum DetectionKind {
+    Face,
+    Pet,
+}
+
+impl DetectionKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Face => "face",
+            Self::Pet => "pet",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "face" => Some(Self::Face),
+            "pet" => Some(Self::Pet),
+            _ => None,
+        }
+    }
+}
+
+/// A box on the upright picture, each edge a fraction of its side.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, SimpleObject)]
+pub struct NormalizedBox {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl NormalizedBox {
+    /// Intersection over union, 0 for boxes that don't meet.
+    pub fn iou(&self, other: &Self) -> f32 {
+        let left = self.x.max(other.x);
+        let top = self.y.max(other.y);
+        let right = (self.x + self.width).min(other.x + other.width);
+        let bottom = (self.y + self.height).min(other.y + other.height);
+        let overlap = (right - left).max(0.0) * (bottom - top).max(0.0);
+        let union = self.width * self.height + other.width * other.height - overlap;
+        if union <= 0.0 { 0.0 } else { overlap / union }
+    }
+}
+
+/// A face or pet a detector found, with the vector that tells it apart.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewDetection {
+    pub id: PhotoDetectionId,
+    pub kind: DetectionKind,
+    pub bbox: NormalizedBox,
+    /// A face's eyes, nose and mouth corners, as fractions like `bbox`.
+    pub landmarks: Vec<[f32; 2]>,
+    /// The detector's confidence.
+    pub score: f32,
+    /// How usable it is for telling who it is, from 0 to 1: small, blurred or
+    /// turned-away faces score low and never found a cluster on their own.
+    pub quality: f32,
+    /// A pet's species (`dog`, `cat`).
+    pub label: Option<String>,
+    pub vector: Vec<f32>,
+}
+
+/// A place a photo was taken, outermost first in [`AnalysisRecord::places`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaceTag {
+    /// Stable across gazetteer updates: `FR`, `FR.11`, `geonames:2988507`.
+    pub slug: String,
+    pub display: String,
+}
+
+/// A slot's outcome for one photo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlotOutcome {
+    Analysed,
+    /// The model couldn't read it; it isn't tried again until the model
+    /// changes.
+    Failed,
+}
+
+/// Everything one pass over a photo found, written at once. A `None`
+/// field leaves what the photo had; `Some` replaces it.
+#[derive(Debug, Clone, Default)]
+pub struct AnalysisRecord {
+    pub work_id: WorkId,
+    pub slots: Vec<(AnalysisSlot, SlotOutcome)>,
+    /// The whole picture's semantic vector, under the slot's model.
+    pub semantic: Option<(AnalysisSlot, Vec<f32>)>,
+    /// Faces found, replacing the photo's faces, under the slot's model. A
+    /// new face where an old one was keeps its person and corrections.
+    pub faces: Option<(AnalysisSlot, Vec<NewDetection>)>,
+    pub pets: Option<(AnalysisSlot, Vec<NewDetection>)>,
+    /// Text read from the picture.
+    pub text: Option<String>,
+    /// Slugs of `photo_label` tags, with their display names.
+    pub labels: Option<Vec<(String, String)>>,
+    /// Outermost first; each the parent of the next.
+    pub places: Option<Vec<PlaceTag>>,
+    /// A 64-bit perceptual hash of the picture.
+    pub phash: Option<u64>,
+}
+
+/// A detection's vector and where it stands, for clustering.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DetectionVector {
+    pub id: PhotoDetectionId,
+    pub work_id: WorkId,
+    pub cluster_id: Option<PhotoClusterId>,
+    /// Put where it is by its owner, so nothing automatic moves it.
+    pub by_user: bool,
+    pub quality: f32,
+    pub vector: Vec<f32>,
+    /// Clusters its owner said it isn't.
+    pub rejected: Vec<PhotoClusterId>,
+}
+
+/// A person or a pet: the detections taken to be one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, SimpleObject)]
+pub struct PhotoCluster {
+    pub id: PhotoClusterId,
+    #[graphql(skip)]
+    pub library_id: LibraryId,
+    pub kind: DetectionKind,
+    /// What the owner called them; null until they do.
+    pub name: Option<String>,
+    pub hidden: bool,
+    /// Whether the owner has named, merged, split or hidden it, after which
+    /// reclustering never dissolves it.
+    pub confirmed: bool,
+    /// Photos it's in, trashed ones aside.
+    pub asset_count: u32,
+    /// The detection shown for it.
+    pub cover: Option<PhotoDetection>,
+}
+
+/// A face or a pet in one photo.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, SimpleObject)]
+pub struct PhotoDetection {
+    pub id: PhotoDetectionId,
+    pub work_id: WorkId,
+    pub kind: DetectionKind,
+    #[graphql(name = "box")]
+    pub bbox: NormalizedBox,
+    pub quality: f32,
+    pub label: Option<String>,
+    pub cluster_id: Option<PhotoClusterId>,
+}
+
+/// What a clustering pass decided for one kind in one library.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ClusterPlan {
+    /// New clusters to make, each with the detections that found them.
+    pub create: Vec<(PhotoClusterId, Vec<PhotoDetectionId>)>,
+    /// Detections to move into an existing cluster.
+    pub assign: Vec<(PhotoDetectionId, PhotoClusterId)>,
+}
+
+/// A place photos were taken, with how many.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, SimpleObject)]
+pub struct PhotoPlace {
+    pub tag_id: TagId,
+    pub name: String,
+    /// The place it's in; null for a country.
+    pub parent_id: Option<TagId>,
+    /// 0 a country, 1 a region, 2 a city.
+    pub level: u32,
+    pub asset_count: u32,
+    /// Its most recent photo.
+    pub cover_id: WorkId,
+}
+
+/// A photo's position, for a map.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, SimpleObject)]
+pub struct PhotoMapPoint {
+    pub work_id: WorkId,
+    pub latitude: f64,
+    pub longitude: f64,
+}
+
+/// A photo the lexical side of a search found, and why.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PhotoTextHit {
+    pub work_id: WorkId,
+    /// `text`, `place`, `label`, `person`, `pet`, `camera`.
+    pub field: &'static str,
+}
+
+/// The parts of a photo search, read once per query.
+#[derive(Debug, Clone, Default)]
+pub struct PhotoSearchQuery {
+    /// Quoted words for full-text search, built from the query.
+    pub words: String,
+    /// The query as typed, lowercased, for matching names.
+    pub text: String,
+    /// The query's semantic vector, with its model's namespace.
+    pub vector: Option<(String, Vec<f32>)>,
+    /// Taken within, when the query names a time.
+    pub taken_between: Option<(OffsetDateTime, OffsetDateTime)>,
+    pub limit: u32,
+}
+
+/// The ranked lists a photo search fuses, each best first.
+#[derive(Debug, Clone, Default)]
+pub struct PhotoSearchLists {
+    /// By meaning, with each photo's similarity.
+    pub semantic: Vec<(WorkId, f32)>,
+    /// Text read from the picture.
+    pub text: Vec<WorkId>,
+    /// Places, labels, people, pets and cameras the query names.
+    pub named: Vec<PhotoTextHit>,
+    /// Taken in the time the query names.
+    pub dated: Vec<WorkId>,
+}
+
+/// A set of photos that look alike.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DuplicateGroup {
+    /// Whether they're the same picture (perceptual hash) or only close
+    /// (semantic, taken near the same time).
+    pub exact: bool,
+    pub work_ids: Vec<WorkId>,
+}
+
+/// The analysis side of the store, for each user's own Photos library.
+#[async_trait]
+pub trait PhotoIntelligenceStorage: Send + Sync {
+    /// Up to `limit` stills with a preview that `slots` haven't all analysed
+    /// with their current model, most recently uploaded first. Trashed
+    /// photos wait until they're restored.
+    async fn photo_analysis_pending(
+        &self,
+        slots: &[AnalysisSlot],
+        limit: u32,
+    ) -> StorageResult<Vec<PendingAnalysis>>;
+
+    /// Write what a pass over `record.work_id` found, all at once. A photo
+    /// that's gone is [`StorageError::NotFound`](crate::StorageError::NotFound).
+    async fn record_photo_analysis(&self, record: &AnalysisRecord) -> StorageResult<()>;
+
+    /// Drop vectors whose photo or detection is gone, returning how many.
+    async fn prune_photo_vectors(&self) -> StorageResult<u64>;
+
+    /// Photos in `library`, trashed ones aside, nearest `vector` under
+    /// `namespace` first, with their cosine similarity.
+    async fn photo_nearest(
+        &self,
+        library: LibraryId,
+        namespace: &str,
+        vector: &[f32],
+        limit: u32,
+    ) -> StorageResult<Vec<(WorkId, f32)>>;
+
+    /// The ranked lists `query` finds in `library`, for fusing.
+    async fn photo_search_lists(
+        &self,
+        library: LibraryId,
+        query: &PhotoSearchQuery,
+    ) -> StorageResult<PhotoSearchLists>;
+
+    /// `ids` that are photos in `library`, in the order given; the others
+    /// are left out.
+    async fn photo_assets_in(
+        &self,
+        library: LibraryId,
+        ids: &[WorkId],
+    ) -> StorageResult<Vec<PhotoAsset>>;
+
+    /// Every detection of `kind` in `library` with its vector under
+    /// `namespace`, for clustering. Trashed photos' are left out.
+    async fn photo_detection_vectors(
+        &self,
+        library: LibraryId,
+        kind: DetectionKind,
+        namespace: &str,
+    ) -> StorageResult<Vec<DetectionVector>>;
+
+    /// Libraries with detections of `kind` in no cluster.
+    async fn photo_libraries_unclustered(
+        &self,
+        kind: DetectionKind,
+    ) -> StorageResult<Vec<LibraryId>>;
+
+    /// Carry out a clustering pass's plan. Detections placed by their owner,
+    /// and confirmed clusters, are left as they are whatever it says; an
+    /// unconfirmed cluster left with nothing in it goes.
+    async fn apply_photo_cluster_plan(
+        &self,
+        library: LibraryId,
+        kind: DetectionKind,
+        plan: &ClusterPlan,
+    ) -> StorageResult<()>;
+
+    /// `library`'s people or pets with a photo, most photographed first.
+    async fn photo_clusters(
+        &self,
+        library: LibraryId,
+        kind: DetectionKind,
+        include_hidden: bool,
+    ) -> StorageResult<Vec<PhotoCluster>>;
+
+    async fn photo_cluster(
+        &self,
+        library: LibraryId,
+        cluster: PhotoClusterId,
+    ) -> StorageResult<Option<PhotoCluster>>;
+
+    /// The photos `cluster` is in, newest first.
+    async fn photo_cluster_assets(
+        &self,
+        library: LibraryId,
+        cluster: PhotoClusterId,
+        limit: u32,
+    ) -> StorageResult<Vec<PhotoAsset>>;
+
+    /// The faces and pets found in one photo.
+    async fn photo_detections_of(
+        &self,
+        library: LibraryId,
+        work: WorkId,
+    ) -> StorageResult<Vec<PhotoDetection>>;
+
+    /// Name a cluster, or with `None` unname it; either confirms it.
+    async fn rename_photo_cluster(
+        &self,
+        library: LibraryId,
+        cluster: PhotoClusterId,
+        name: Option<&str>,
+    ) -> StorageResult<PhotoCluster>;
+
+    /// Hide or show a cluster; either confirms it.
+    async fn set_photo_cluster_hidden(
+        &self,
+        library: LibraryId,
+        cluster: PhotoClusterId,
+        hidden: bool,
+    ) -> StorageResult<PhotoCluster>;
+
+    /// Move every detection of `sources` into `target`, which is confirmed,
+    /// and delete them. Every cluster must be in `library` and of one kind.
+    async fn merge_photo_clusters(
+        &self,
+        library: LibraryId,
+        target: PhotoClusterId,
+        sources: &[PhotoClusterId],
+    ) -> StorageResult<PhotoCluster>;
+
+    /// Move `detections` into a new confirmed cluster, placed by their
+    /// owner. They must be in `library` and of one kind.
+    async fn split_photo_cluster(
+        &self,
+        library: LibraryId,
+        detections: &[PhotoDetectionId],
+    ) -> StorageResult<PhotoCluster>;
+
+    /// Take a detection out of its cluster for good: it's never put back
+    /// there, and its owner placed it, so only they move it again.
+    async fn reject_photo_detection(
+        &self,
+        library: LibraryId,
+        detection: PhotoDetectionId,
+    ) -> StorageResult<PhotoDetection>;
+
+    /// Put a detection in `cluster`, placed by its owner.
+    async fn assign_photo_detection(
+        &self,
+        library: LibraryId,
+        detection: PhotoDetectionId,
+        cluster: PhotoClusterId,
+    ) -> StorageResult<PhotoDetection>;
+
+    /// Every place `library`'s photos were taken, outermost first.
+    async fn photo_places(&self, library: LibraryId) -> StorageResult<Vec<PhotoPlace>>;
+
+    /// Photos taken in `place` or anywhere within it, newest first.
+    async fn photo_place_assets(
+        &self,
+        library: LibraryId,
+        place: TagId,
+        limit: u32,
+    ) -> StorageResult<Vec<PhotoAsset>>;
+
+    /// Where `library`'s photos with a position were taken, newest first.
+    async fn photo_map_points(
+        &self,
+        library: LibraryId,
+        limit: u32,
+    ) -> StorageResult<Vec<PhotoMapPoint>>;
+
+    /// `library`'s stills' perceptual hashes, trashed ones aside.
+    async fn photo_hashes(&self, library: LibraryId) -> StorageResult<Vec<(WorkId, u64)>>;
+
+    /// `library`'s stills' semantic vectors under `namespace`, in the order
+    /// they were taken, trashed ones aside.
+    async fn photo_vectors_by_time(
+        &self,
+        library: LibraryId,
+        namespace: &str,
+    ) -> StorageResult<Vec<(WorkId, OffsetDateTime, Vec<f32>)>>;
+
+    /// Pairs the owner said aren't duplicates.
+    async fn photo_duplicate_dismissals(
+        &self,
+        library: LibraryId,
+    ) -> StorageResult<Vec<(WorkId, WorkId)>>;
+
+    /// Record that none of `works` duplicate each other.
+    async fn dismiss_photo_duplicates(
+        &self,
+        library: LibraryId,
+        works: &[WorkId],
+    ) -> StorageResult<()>;
+
+    /// Move `works` to the trash, returning those that were in `library`
+    /// and not already there.
+    async fn trash_photo_assets(
+        &self,
+        library: LibraryId,
+        works: &[WorkId],
+    ) -> StorageResult<Vec<PhotoAsset>>;
+}

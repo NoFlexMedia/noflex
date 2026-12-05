@@ -574,7 +574,7 @@ pub(crate) async fn begin_upload(
     }))
 }
 
-const ASSET_COLUMNS: &str = "work_id, library_id, media, taken_at, taken_offset_min, latitude, \
+pub(crate) const ASSET_COLUMNS: &str = "work_id, library_id, media, taken_at, taken_offset_min, latitude, \
      longitude, altitude, width, height, orientation, camera_make, camera_model, lens, has_motion, \
      has_gain_map, is_panorama, fidelity, original_discard_at, checksum, device_asset_id, \
      favorite, archived, trashed_at, taken_month, thumbhash, locked, fidelity_override, \

@@ -16,6 +16,7 @@ pub mod error;
 pub mod indexing;
 pub mod photo_edits;
 pub mod photo_imports;
+pub mod photo_intelligence;
 pub mod photo_locked;
 pub mod photo_saver;
 pub mod photo_sharing;
@@ -46,6 +47,7 @@ pub use photo_imports::{
     AttachedPhotoFolder, ImportedPhotoDetails, PhotoImport, PhotoImportArchive, PhotoImportSource,
     PhotoImportState,
 };
+pub use photo_intelligence::PhotoIntelligenceStorage;
 pub use photo_locked::{PhotoAssetFiles, ResealedFile};
 pub use photo_saver::{
     Optimization, PhotoCommit, PhotoFile, PhotoFileOrigin, PhotoFileRole, PhotoImageFormat,

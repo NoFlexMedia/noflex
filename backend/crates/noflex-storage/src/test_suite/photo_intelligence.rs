@@ -1,0 +1,535 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//
+// Conformance for what Photos' models make of a library: it stays in that
+// library, a model change reanalyses, and an owner's corrections stand.
+
+use noflex_core::{LibraryId, PhotoClusterId, PhotoDetectionId, WorkId};
+
+use super::{asset_from, make_photo_library, make_upload, make_user};
+use crate::{
+    StorageError,
+    photo_intelligence::{
+        AnalysisRecord, AnalysisSlot, ClusterPlan, DetectionKind, NewDetection, NormalizedBox,
+        PHOTO_TAG_NAMESPACES, PhotoSearchQuery, PlaceTag, SlotOutcome,
+    },
+    photos::{Derivation, PhotoDerivative, PhotoDerivativeKind},
+    query::ListTagsQuery,
+    store::Storage,
+};
+
+const SEMANTIC: &str = "conformance-siglip";
+const FACES: &str = "conformance-faces";
+
+fn slot(slot: &str, model: &str) -> AnalysisSlot {
+    AnalysisSlot {
+        slot: slot.into(),
+        model: model.into(),
+    }
+}
+
+fn unit(direction: usize, dimensions: usize) -> Vec<f32> {
+    let mut vector = vec![0.0; dimensions];
+    vector[direction] = 1.0;
+    vector
+}
+
+fn face(x: f32, direction: usize) -> NewDetection {
+    NewDetection {
+        id: PhotoDetectionId::new(),
+        kind: DetectionKind::Face,
+        bbox: NormalizedBox {
+            x,
+            y: 0.1,
+            width: 0.2,
+            height: 0.3,
+        },
+        landmarks: vec![[x + 0.05, 0.2]; 5],
+        score: 0.95,
+        quality: 0.9,
+        label: None,
+        vector: unit(direction, 8),
+    }
+}
+
+/// A user, their library, and one analysable photo in it per seed.
+async fn library_with_photos<S: Storage + ?Sized>(
+    store: &S,
+    name: &str,
+    seeds: &[u8],
+) -> (LibraryId, Vec<WorkId>) {
+    let owner = make_user(name, false);
+    store.upsert_user(&owner).await.expect("owner");
+    let (library, photos) = make_photo_library(owner.id, name);
+    store
+        .create_photo_library(&library, &photos)
+        .await
+        .expect("library");
+    let mut works = Vec::new();
+    for seed in seeds {
+        let upload = make_upload(library.id, *seed, 100);
+        store
+            .begin_photo_upload(&upload, None)
+            .await
+            .expect("begin");
+        let new = asset_from(&upload, 100);
+        store
+            .commit_photo_upload(upload.id, &new)
+            .await
+            .expect("commit");
+        store
+            .record_photo_derivation(
+                new.work.id,
+                &Derivation::Made {
+                    thumbhash: vec![1, 2, 3],
+                    derivatives: vec![PhotoDerivative {
+                        media_file_id: new.media_file.id,
+                        kind: PhotoDerivativeKind::Preview,
+                        path: format!("/photos/{seed}-preview"),
+                        width: 2048,
+                        height: 1536,
+                        size_bytes: 1000,
+                    }],
+                },
+            )
+            .await
+            .expect("derived");
+        works.push(new.work.id);
+    }
+    (library.id, works)
+}
+
+fn analysed(work: WorkId, direction: usize, text: &str) -> AnalysisRecord {
+    AnalysisRecord {
+        work_id: work,
+        slots: vec![
+            (slot("semantic", SEMANTIC), SlotOutcome::Analysed),
+            (slot("faces", FACES), SlotOutcome::Analysed),
+        ],
+        semantic: Some((slot("semantic", SEMANTIC), unit(direction, 8))),
+        faces: Some((slot("faces", FACES), vec![face(0.1, direction)])),
+        pets: None,
+        text: Some(text.into()),
+        labels: Some(vec![("dog".into(), "Dog".into())]),
+        places: Some(vec![
+            PlaceTag {
+                slug: "US".into(),
+                display: "United States".into(),
+            },
+            PlaceTag {
+                slug: "US.CA".into(),
+                display: "California".into(),
+            },
+            PlaceTag {
+                slug: "geonames:5391959".into(),
+                display: "San Francisco".into(),
+            },
+        ]),
+        phash: Some(0xDEAD_BEEF),
+    }
+}
+
+pub(super) async fn photo_analysis_follows_the_model<S: Storage + ?Sized>(store: &S) {
+    let (_, works) = library_with_photos(store, "analysis-model", &[101]).await;
+    let work = works[0];
+    let slots = [slot("semantic", SEMANTIC)];
+    let pending = store
+        .photo_analysis_pending(&slots, 1000)
+        .await
+        .expect("pending");
+    let mine = pending
+        .iter()
+        .find(|p| p.asset.work_id == work)
+        .expect("pending");
+    assert_eq!(mine.slots, ["semantic"]);
+    store
+        .record_photo_analysis(&analysed(work, 0, ""))
+        .await
+        .expect("record");
+    let pending = store
+        .photo_analysis_pending(&slots, 1000)
+        .await
+        .expect("pending");
+    assert!(pending.iter().all(|p| p.asset.work_id != work), "analysed");
+    let pending = store
+        .photo_analysis_pending(&[slot("semantic", "a-newer-model")], 1000)
+        .await
+        .expect("pending");
+    assert!(
+        pending.iter().any(|p| p.asset.work_id == work),
+        "a new model reanalyses"
+    );
+    assert!(matches!(
+        store
+            .record_photo_analysis(&analysed(WorkId::new(), 0, ""))
+            .await,
+        Err(StorageError::NotFound)
+    ));
+}
+
+pub(super) async fn photo_intelligence_stays_in_its_library<S: Storage + ?Sized>(store: &S) {
+    let (mine, my_works) = library_with_photos(store, "intel-mine", &[111, 112]).await;
+    let (theirs, their_works) = library_with_photos(store, "intel-theirs", &[113]).await;
+    let admin = make_user("intel-admin", true);
+    store.upsert_user(&admin).await.expect("admin");
+    let (admins, photos) = make_photo_library(admin.id, "intel-admin");
+    store
+        .create_photo_library(&admins, &photos)
+        .await
+        .expect("admin library");
+    store
+        .record_photo_analysis(&analysed(my_works[0], 0, "harbour lighthouse"))
+        .await
+        .expect("mine");
+    // Theirs looks exactly like mine and says the same.
+    store
+        .record_photo_analysis(&analysed(their_works[0], 0, "harbour lighthouse"))
+        .await
+        .expect("theirs");
+
+    for (library, expected) in [(mine, vec![my_works[0]]), (theirs, vec![their_works[0]])] {
+        let nearest = store
+            .photo_nearest(library, SEMANTIC, &unit(0, 8), 10)
+            .await
+            .expect("nearest");
+        assert_eq!(
+            nearest.iter().map(|(w, _)| *w).collect::<Vec<_>>(),
+            expected
+        );
+        assert!((nearest[0].1 - 1.0).abs() < 1e-4);
+        let lists = store
+            .photo_search_lists(
+                library,
+                &PhotoSearchQuery {
+                    words: "+\"lighthouse\"".into(),
+                    text: "san francisco".into(),
+                    limit: 10,
+                    ..PhotoSearchQuery::default()
+                },
+            )
+            .await
+            .expect("search");
+        assert_eq!(lists.text, expected, "text read from pictures");
+        assert!(
+            lists
+                .named
+                .iter()
+                .all(|hit| expected.contains(&hit.work_id))
+        );
+        assert!(lists.named.iter().any(|hit| hit.field == "place"));
+        let vectors = store
+            .photo_detection_vectors(library, DetectionKind::Face, FACES)
+            .await
+            .expect("vectors");
+        assert_eq!(vectors.len(), 1);
+        assert_eq!(vectors[0].work_id, expected[0]);
+        let places = store.photo_places(library).await.expect("places");
+        assert_eq!(places.len(), 3);
+        assert!(
+            places
+                .iter()
+                .all(|p| p.asset_count == 1 && p.cover_id == expected[0])
+        );
+        let city = places.iter().find(|p| p.level == 2).expect("city");
+        assert_eq!(city.name, "San Francisco");
+        assert_eq!(
+            store
+                .photo_place_assets(library, city.tag_id, 10)
+                .await
+                .expect("place")
+                .iter()
+                .map(|a| a.work_id)
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(
+            store.photo_hashes(library).await.expect("hashes"),
+            [(expected[0], 0xDEAD_BEEF)]
+        );
+    }
+    // An administrator's own library sees nothing of anyone else's.
+    assert!(
+        store
+            .photo_nearest(admins.id, SEMANTIC, &unit(0, 8), 10)
+            .await
+            .expect("admin")
+            .is_empty()
+    );
+    assert!(
+        store
+            .photo_places(admins.id)
+            .await
+            .expect("admin")
+            .is_empty()
+    );
+    assert!(
+        store
+            .photo_assets_in(admins.id, &my_works)
+            .await
+            .expect("admin")
+            .is_empty()
+    );
+
+    // People: mine and theirs are clustered apart, and neither library
+    // reaches the other's.
+    let mine_face = store
+        .photo_detection_vectors(mine, DetectionKind::Face, FACES)
+        .await
+        .expect("vectors")[0]
+        .id;
+    let their_face = store
+        .photo_detection_vectors(theirs, DetectionKind::Face, FACES)
+        .await
+        .expect("vectors")[0]
+        .id;
+    let my_person = PhotoClusterId::new();
+    store
+        .apply_photo_cluster_plan(
+            mine,
+            DetectionKind::Face,
+            &ClusterPlan {
+                create: vec![(my_person, vec![mine_face, their_face])],
+                assign: Vec::new(),
+            },
+        )
+        .await
+        .expect("plan");
+    let mine_people = store
+        .photo_clusters(mine, DetectionKind::Face, true)
+        .await
+        .expect("people");
+    assert_eq!(mine_people.len(), 1);
+    assert_eq!(mine_people[0].asset_count, 1, "their face didn't join");
+    assert!(
+        store
+            .photo_clusters(theirs, DetectionKind::Face, true)
+            .await
+            .expect("theirs")
+            .is_empty()
+    );
+    assert!(
+        store
+            .photo_clusters(admins.id, DetectionKind::Face, true)
+            .await
+            .expect("admin")
+            .is_empty()
+    );
+    for result in [
+        store
+            .rename_photo_cluster(theirs, my_person, Some("Mallory"))
+            .await
+            .map(|_| ()),
+        store
+            .set_photo_cluster_hidden(admins.id, my_person, true)
+            .await
+            .map(|_| ()),
+        store
+            .reject_photo_detection(mine, their_face)
+            .await
+            .map(|_| ()),
+        store
+            .assign_photo_detection(theirs, their_face, my_person)
+            .await
+            .map(|_| ()),
+        store
+            .merge_photo_clusters(theirs, my_person, &[])
+            .await
+            .map(|_| ()),
+        store
+            .split_photo_cluster(mine, &[their_face])
+            .await
+            .map(|_| ()),
+    ] {
+        assert!(matches!(result, Err(StorageError::NotFound)), "{result:?}");
+    }
+    assert!(
+        store
+            .photo_cluster_assets(theirs, my_person, 10)
+            .await
+            .expect("assets")
+            .is_empty()
+    );
+    assert!(
+        store
+            .photo_detections_of(theirs, my_works[0])
+            .await
+            .expect("detections")
+            .is_empty()
+    );
+    assert!(matches!(
+        store
+            .dismiss_photo_duplicates(mine, &[my_works[0], their_works[0]])
+            .await,
+        Err(StorageError::NotFound)
+    ));
+    assert!(
+        store
+            .trash_photo_assets(mine, &their_works)
+            .await
+            .expect("trash")
+            .is_empty()
+    );
+
+    // Places and labels never show in the server's tag listings, and the text
+    // embedder's prune leaves photos' vectors be.
+    let tags = store
+        .list_tags(&ListTagsQuery {
+            namespaces: PHOTO_TAG_NAMESPACES.iter().map(|n| n.to_string()).collect(),
+            limit: 100,
+            cursor: None,
+        })
+        .await
+        .expect("tags");
+    assert!(tags.items.is_empty(), "{:?}", tags.items);
+    store
+        .prune_embeddings("some-text-model")
+        .await
+        .expect("prune");
+    assert_eq!(
+        store
+            .photo_nearest(mine, SEMANTIC, &unit(0, 8), 10)
+            .await
+            .expect("kept")
+            .len(),
+        1
+    );
+}
+
+pub(super) async fn photo_corrections_stand<S: Storage + ?Sized>(store: &S) {
+    let (library, works) = library_with_photos(store, "intel-corrections", &[121, 122]).await;
+    store
+        .record_photo_analysis(&analysed(works[0], 1, ""))
+        .await
+        .expect("first");
+    store
+        .record_photo_analysis(&analysed(works[1], 1, ""))
+        .await
+        .expect("second");
+    let faces: Vec<PhotoDetectionId> = store
+        .photo_detection_vectors(library, DetectionKind::Face, FACES)
+        .await
+        .expect("vectors")
+        .into_iter()
+        .map(|v| v.id)
+        .collect();
+    let person = PhotoClusterId::new();
+    store
+        .apply_photo_cluster_plan(
+            library,
+            DetectionKind::Face,
+            &ClusterPlan {
+                create: vec![(person, faces.clone())],
+                assign: Vec::new(),
+            },
+        )
+        .await
+        .expect("plan");
+    let named = store
+        .rename_photo_cluster(library, person, Some("Ada"))
+        .await
+        .expect("rename");
+    assert!(named.confirmed);
+    assert_eq!(named.asset_count, 2);
+
+    // "Not this person": the face leaves, and no plan puts it back.
+    let rejected = store
+        .reject_photo_detection(library, faces[1])
+        .await
+        .expect("reject");
+    assert_eq!(rejected.cluster_id, None);
+    store
+        .apply_photo_cluster_plan(
+            library,
+            DetectionKind::Face,
+            &ClusterPlan {
+                create: Vec::new(),
+                assign: vec![(faces[1], person)],
+            },
+        )
+        .await
+        .expect("plan");
+    let vectors = store
+        .photo_detection_vectors(library, DetectionKind::Face, FACES)
+        .await
+        .expect("vectors");
+    let again = vectors.iter().find(|v| v.id == faces[1]).expect("face");
+    assert_eq!(again.cluster_id, None);
+    assert!(again.by_user);
+    assert_eq!(again.rejected, [person]);
+
+    // The photo analysed again finds the same face anew; it keeps whom it
+    // was taken for, and what its owner said about it.
+    store
+        .record_photo_analysis(&analysed(works[0], 1, ""))
+        .await
+        .expect("again");
+    let detections = store
+        .photo_detections_of(library, works[0])
+        .await
+        .expect("detections");
+    assert_eq!(detections.len(), 1);
+    assert_ne!(detections[0].id, faces[0], "a new detection");
+    assert_eq!(detections[0].cluster_id, Some(person), "same person");
+
+    // Splitting makes a confirmed person of its own; merging folds one into
+    // another and removes it.
+    let split = store
+        .split_photo_cluster(library, &[faces[1]])
+        .await
+        .expect("split");
+    assert!(split.confirmed);
+    assert_eq!(split.asset_count, 1);
+    let merged = store
+        .merge_photo_clusters(library, person, &[split.id])
+        .await
+        .expect("merge");
+    assert_eq!(merged.name.as_deref(), Some("Ada"));
+    assert_eq!(merged.asset_count, 2);
+    assert!(
+        store
+            .photo_cluster(library, split.id)
+            .await
+            .expect("gone")
+            .is_none()
+    );
+    let hidden = store
+        .set_photo_cluster_hidden(library, person, true)
+        .await
+        .expect("hide");
+    assert!(hidden.hidden);
+    assert!(
+        store
+            .photo_clusters(library, DetectionKind::Face, false)
+            .await
+            .expect("visible")
+            .is_empty()
+    );
+
+    // Dismissed duplicates and the trash.
+    store
+        .dismiss_photo_duplicates(library, &works)
+        .await
+        .expect("dismiss");
+    assert_eq!(
+        store
+            .photo_duplicate_dismissals(library)
+            .await
+            .expect("dismissals")
+            .len(),
+        1
+    );
+    let trashed = store
+        .trash_photo_assets(library, &works[1..])
+        .await
+        .expect("trash");
+    assert_eq!(trashed.len(), 1);
+    assert!(trashed[0].trashed_at.is_some());
+    assert_eq!(
+        store
+            .photo_nearest(library, SEMANTIC, &unit(1, 8), 10)
+            .await
+            .expect("nearest")
+            .len(),
+        1,
+        "the trash isn't searched"
+    );
+}

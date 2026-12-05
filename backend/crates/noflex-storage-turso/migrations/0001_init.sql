@@ -1511,3 +1511,97 @@ CREATE TABLE IF NOT EXISTS photo_memory_dismissals (
     dismissed_at TEXT NOT NULL,
     PRIMARY KEY (library_id, memory_key)
 );
+
+-- Photos: intelligence
+--
+-- What the server's models made of each photo. Everything is read through
+-- the photo's library, which only its owner reaches.
+
+-- Which model last analysed a photo in each slot (`semantic`, `faces`,
+-- `pets`, `ocr`, `labels`, `places`, `hash`). A photo whose row names
+-- another model than the slot's current one is analysed again; `state` 1
+-- analysed, 2 the model couldn't read it.
+CREATE TABLE IF NOT EXISTS photo_analysis (
+    work_id     BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+    slot        TEXT NOT NULL,
+    model       TEXT NOT NULL,
+    state       INTEGER NOT NULL,
+    analysed_at TEXT NOT NULL,
+    PRIMARY KEY (work_id, slot)
+);
+
+-- A person or pet: the faces or animals taken to be one. `confirmed` once
+-- the owner has named, merged, split or hidden it, after which clustering
+-- adds to it but never dissolves it. The cover is a detection, cleared by
+-- hand as detections go.
+CREATE TABLE IF NOT EXISTS photo_clusters (
+    id           BLOB PRIMARY KEY,
+    library_id   BLOB NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    kind         TEXT NOT NULL CHECK (kind IN ('face', 'pet')),
+    name         TEXT,
+    cover_id     BLOB,
+    hidden       INTEGER NOT NULL DEFAULT 0,
+    confirmed    INTEGER NOT NULL DEFAULT 0,
+    created_at   TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS photo_clusters_library ON photo_clusters(library_id, kind);
+
+-- A face or pet found in a photo. The box and landmarks are fractions of the
+-- upright picture's sides; its vector is in `embeddings` under
+-- target_kind 'detection'. `by_user` when the owner put it where it is,
+-- which nothing automatic undoes.
+CREATE TABLE IF NOT EXISTS photo_detections (
+    id         BLOB PRIMARY KEY,
+    work_id    BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+    library_id BLOB NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL CHECK (kind IN ('face', 'pet')),
+    x          REAL NOT NULL,
+    y          REAL NOT NULL,
+    w          REAL NOT NULL,
+    h          REAL NOT NULL,
+    landmarks  TEXT NOT NULL DEFAULT '[]',
+    score      REAL NOT NULL,
+    quality    REAL NOT NULL,
+    label      TEXT,
+    cluster_id BLOB REFERENCES photo_clusters(id) ON DELETE SET NULL,
+    by_user    INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS photo_detections_work ON photo_detections(work_id);
+CREATE INDEX IF NOT EXISTS photo_detections_cluster ON photo_detections(cluster_id);
+CREATE INDEX IF NOT EXISTS photo_detections_library ON photo_detections(library_id, kind);
+
+-- "Not this person": a detection is never put back in a cluster its owner
+-- took it out of.
+CREATE TABLE IF NOT EXISTS photo_detection_rejections (
+    detection_id BLOB NOT NULL REFERENCES photo_detections(id) ON DELETE CASCADE,
+    cluster_id   BLOB NOT NULL REFERENCES photo_clusters(id) ON DELETE CASCADE,
+    PRIMARY KEY (detection_id, cluster_id)
+);
+
+-- Text read from a photo, for search.
+CREATE TABLE IF NOT EXISTS photo_text (
+    work_id    BLOB PRIMARY KEY REFERENCES works(id) ON DELETE CASCADE,
+    library_id BLOB NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    text       TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS photo_text_fts ON photo_text USING fts (text);
+
+-- A still's 64-bit perceptual hash, for finding the same picture twice.
+CREATE TABLE IF NOT EXISTS photo_hashes (
+    work_id    BLOB PRIMARY KEY REFERENCES works(id) ON DELETE CASCADE,
+    library_id BLOB NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    phash      INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS photo_hashes_library ON photo_hashes(library_id);
+
+-- Photos the owner said aren't duplicates of each other, lower id first.
+CREATE TABLE IF NOT EXISTS photo_duplicate_dismissals (
+    library_id BLOB NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    work_a     BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+    work_b     BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+    PRIMARY KEY (work_a, work_b)
+);

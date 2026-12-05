@@ -22,6 +22,7 @@ pub(crate) mod optimized_versions;
 pub(crate) mod photo_devices;
 pub(crate) mod photo_edits;
 pub(crate) mod photo_imports;
+pub(crate) mod photo_intelligence;
 pub(crate) mod photo_locked;
 pub(crate) mod photo_saver;
 pub(crate) mod photo_sharing;

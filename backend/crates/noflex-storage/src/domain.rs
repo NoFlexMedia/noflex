@@ -1501,7 +1501,8 @@ pub const CATEGORY_TAG_NAMESPACE: &str = "category";
 /// Tag namespaces the server itself writes or reserves, which no plugin may
 /// claim: metadata providers' (`genre`, `keyword`, `scale`, `studio`,
 /// `person`, `parental`), [`CATEGORY_TAG_NAMESPACE`], and those kept for
-/// moods, quality and edition labels, and people's own tags.
+/// moods, quality and edition labels, people's own tags, and Photos' places and
+/// labels.
 pub const CORE_TAG_NAMESPACES: &[&str] = &[
     "genre",
     "keyword",
@@ -1514,6 +1515,8 @@ pub const CORE_TAG_NAMESPACES: &[&str] = &[
     "quality",
     "edition",
     "user",
+    crate::photo_intelligence::PLACE_TAG_NAMESPACE,
+    crate::photo_intelligence::PHOTO_LABEL_TAG_NAMESPACE,
 ];
 
 /// One tag a plugin assigns through

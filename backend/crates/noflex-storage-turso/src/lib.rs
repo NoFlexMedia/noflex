@@ -96,6 +96,9 @@ macro_rules! transact {
     }};
 }
 
+// After `transact!`, which it uses.
+mod photo_intelligence;
+
 #[derive(Clone, Debug)]
 pub struct TursoOptions {
     pub reader_connections: usize,

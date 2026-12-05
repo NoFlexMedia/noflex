@@ -257,7 +257,16 @@ pub(crate) async fn list(
     q: &ListTagsQuery,
 ) -> StorageResult<ItemPage<TagSummary>> {
     let mut sql = String::from(LIST);
-    let mut where_clauses: Vec<String> = Vec::new();
+    // Places and labels name what's in someone's photos; they're read only
+    // through their own library.
+    let mut where_clauses: Vec<String> = vec![format!(
+        "t.namespace NOT IN ({})",
+        noflex_storage::photo_intelligence::PHOTO_TAG_NAMESPACES
+            .iter()
+            .map(|namespace| format!("'{namespace}'"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )];
     let mut params: Vec<Value> = Vec::new();
 
     if !q.namespaces.is_empty() {

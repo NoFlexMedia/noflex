@@ -31,6 +31,7 @@ use crate::{
     store::{Storage, atomic},
 };
 
+mod photo_intelligence;
 mod photo_saver;
 mod photo_sharing;
 mod photo_social;
@@ -209,6 +210,9 @@ where
     photo_social::run(store).await;
     photo_edits::photo_edits_save_render_and_revert(store).await;
     photo_edits::photo_timeline_between_ranges_and_memory_dismissals(store).await;
+    photo_intelligence::photo_analysis_follows_the_model(store).await;
+    photo_intelligence::photo_intelligence_stays_in_its_library(store).await;
+    photo_intelligence::photo_corrections_stand(store).await;
     episodes_are_rated_as_their_series(store).await;
     batch_work_reads_preserve_order_and_access(store).await;
     watch_room_lifecycle(store).await;

@@ -37,6 +37,8 @@
   const MIN_CHARS = 6;
 
   let folder = $state(null);
+  // Accounts that only sign in through a provider have no password to give.
+  let passwordRequired = $state(true);
   let error = $state("");
   let assets = $state(null);
   let now = $state(Date.now());
@@ -47,7 +49,9 @@
   async function load() {
     error = "";
     try {
-      folder = (await request(new PhotoLockedFolderStore())).photoLockedFolder;
+      const data = await request(new PhotoLockedFolderStore());
+      folder = data.photoLockedFolder;
+      passwordRequired = data.accountDeletion.passwordRequired;
       if (folder.unlockedUntil) await loadAssets();
     } catch (cause) {
       error = cause instanceof Error ? cause.message : String(cause);
@@ -148,10 +152,11 @@
 
   let resetOpen = $state(false);
   let typed = $state("");
-  $effect(() => { if (resetOpen) typed = ""; });
+  let password = $state("");
+  $effect(() => { if (resetOpen) { typed = ""; password = ""; } });
   async function reset(event) {
     event.preventDefault();
-    const data = await attempt(() => request(new ResetLockedFolderStore(), { confirmation: typed }), "Locked Folder deleted");
+    const data = await attempt(() => request(new ResetLockedFolderStore(), { confirmation: typed, password }), "Locked Folder deleted");
     if (!data) return;
     resetOpen = false;
     folder = data.resetLockedFolder;
@@ -289,10 +294,13 @@
 <Dialog bind:open={resetOpen} title="Delete Locked Folder" description="Everything in it is deleted for good, and you set it up again with a new passphrase." width={440}>
   <form id="reset-folder" class="form" onsubmit={reset}>
     <label class="field">Type <strong class="phrase">{RESET_PHRASE}</strong> to confirm<input bind:value={typed} autocomplete="off" spellcheck="false" required /></label>
+    {#if passwordRequired}
+      <label class="field">Your account password<input type="password" autocomplete="current-password" bind:value={password} required /></label>
+    {/if}
   </form>
   {#snippet footer()}
     <button class="btn ghost" onclick={() => (resetOpen = false)}>Cancel</button>
-    <button class="btn danger" form="reset-folder" disabled={typed.trim() !== RESET_PHRASE}>Delete everything in it</button>
+    <button class="btn danger" form="reset-folder" disabled={typed.trim() !== RESET_PHRASE || (passwordRequired && !password)}>Delete everything in it</button>
   {/snippet}
 </Dialog>
 

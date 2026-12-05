@@ -171,11 +171,15 @@ impl LockedFolderMutation {
     }
 
     /// Delete the caller's Locked Folder and everything in it, for a
-    /// forgotten passphrase. `confirmation` must be "delete my locked photos".
+    /// forgotten passphrase. `confirmation` must be "delete my locked
+    /// photos", and `password` the caller's account password, as a session
+    /// left signed in mustn't be enough to destroy them.
+    #[graphql(complexity = "crate::CREDENTIAL_COMPLEXITY")]
     async fn reset_locked_folder(
         &self,
         ctx: &Context<'_>,
         confirmation: String,
+        password: String,
     ) -> async_graphql::Result<PhotoLockedFolder> {
         if confirmation.trim() != RESET_CONFIRMATION {
             return Err(async_graphql::Error::new(format!(
@@ -183,6 +187,12 @@ impl LockedFolderMutation {
             )));
         }
         let caller = caller(ctx).await?;
+        let user = storage(ctx)?
+            .get_user(caller.user)
+            .await
+            .map_err(gql_err)?
+            .ok_or_else(|| async_graphql::Error::new("user not found"))?;
+        crate::profile::confirm_password(ctx, &user, &password).await?;
         vault(ctx)?
             .reset_locked_folder(caller)
             .await

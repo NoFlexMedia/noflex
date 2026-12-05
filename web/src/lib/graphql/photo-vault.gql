@@ -15,6 +15,7 @@ fragment PhotoImportFields on PhotoImport {
 
 query PhotoLockedFolder @cache(policy: NetworkOnly) {
   photoLockedFolder { setUp unlockedUntil }
+  accountDeletion { passwordRequired }
 }
 
 query LockedPhotos @cache(policy: NetworkOnly) {
@@ -37,8 +38,8 @@ mutation ChangeLockedFolderPassphrase($current: String!, $new: String!) {
   changeLockedFolderPassphrase(current: $current, new: $new) { setUp unlockedUntil }
 }
 
-mutation ResetLockedFolder($confirmation: String!) {
-  resetLockedFolder(confirmation: $confirmation) { setUp unlockedUntil }
+mutation ResetLockedFolder($confirmation: String!, $password: String!) {
+  resetLockedFolder(confirmation: $confirmation, password: $password) { setUp unlockedUntil }
 }
 
 mutation MovePhotosToLockedFolder($workIds: [ID!]!) {

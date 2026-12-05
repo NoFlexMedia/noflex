@@ -58,7 +58,7 @@ impl PhotoVault {
         let pepper = self.pepper()?;
         let passphrase = passphrase.as_bytes().to_vec();
         let context = caller.library.into_uuid().into_bytes();
-        tokio::task::spawn_blocking(move || {
+        noflex_auth::run_password_work(move || {
             wrap_key_with_passphrase(
                 &passphrase,
                 &pepper,
@@ -78,7 +78,7 @@ impl PhotoVault {
         caller: PhotoCaller,
         passphrase: &str,
     ) -> Result<SecretKey, PhotoVaultError> {
-        self.check_attempts(caller.library)?;
+        let attempt = self.begin_attempt(caller.library)?;
         let wrapped = self
             .storage
             .photo_locked_key(caller.library)
@@ -88,13 +88,21 @@ impl PhotoVault {
         let pepper = self.pepper()?;
         let passphrase = passphrase.as_bytes().to_vec();
         let context = caller.library.into_uuid().into_bytes();
-        let opened = tokio::task::spawn_blocking(move || {
+        let opened = noflex_auth::run_password_work(move || {
             unwrap_key_with_passphrase(&passphrase, &pepper, &wrapped, &context)
         })
         .await
         .map_err(PhotoVaultError::internal)?;
-        self.record_attempt(caller.library, opened.is_ok());
-        opened.map_err(|_| PhotoVaultError::WrongPassphrase)
+        match opened {
+            Ok(key) => {
+                attempt.succeeded();
+                Ok(key)
+            }
+            Err(_) => {
+                attempt.failed();
+                Err(PhotoVaultError::WrongPassphrase)
+            }
+        }
     }
 
     fn hold_open(

@@ -39,7 +39,9 @@ abstract interface class LockedFolderApi {
   Future<LockedState> unlock(String passphrase);
   Future<LockedState> lock();
   Future<LockedState> change(String current, String next);
-  Future<LockedState> reset(String confirmation);
+  /// Delete the folder; `password` is the account's, which an account
+  /// that only signs in through a provider doesn't have.
+  Future<LockedState> reset(String confirmation, String password);
   Future<List<RemotePhoto>> photos();
   Future<List<String>> moveIn(List<String> ids);
   Future<List<String>> moveOut(List<String> ids);
@@ -92,9 +94,13 @@ class GraphqlLockedFolderApi implements LockedFolderApi {
   }
 
   @override
-  Future<LockedState> reset(String confirmation) async {
+  Future<LockedState> reset(String confirmation, String password) async {
     final folder = (await _graphql.run(
-      GResetLockedFolderReq((b) => b.vars.confirmation = confirmation),
+      GResetLockedFolderReq(
+        (b) => b.vars
+          ..confirmation = confirmation
+          ..password = password,
+      ),
     )).resetLockedFolder;
     return (setUp: folder.setUp, unlockedUntil: folder.unlockedUntil);
   }
@@ -252,8 +258,8 @@ class LockedFolderService {
   Future<void> change(String current, String next) async =>
       _set(await _api.change(current, next));
 
-  Future<void> reset(String confirmation) async =>
-      _set(await _api.reset(confirmation));
+  Future<void> reset(String confirmation, String password) async =>
+      _set(await _api.reset(confirmation, password));
 
   /// Move photos of the viewer's own in; it must be unlocked.
   Future<List<String>> moveIn(List<String> ids) async {

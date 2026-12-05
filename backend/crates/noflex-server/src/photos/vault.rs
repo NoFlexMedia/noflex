@@ -152,28 +152,69 @@ impl PhotoVault {
         Ok(format!("{path}?token={}", percent_encode(&token)))
     }
 
-    /// Fail when `library` has had too many wrong passphrases lately.
-    pub(super) fn check_attempts(&self, library: LibraryId) -> Result<(), PhotoVaultError> {
-        let failures = self.failures.lock().unwrap_or_else(|p| p.into_inner());
-        match failures.get(&library) {
-            Some((count, last)) if *count >= MAX_FAILURES && last.elapsed() < FAILURE_COOLDOWN => {
-                Err(PhotoVaultError::TooManyAttempts)
-            }
-            _ => Ok(()),
+    /// Let a passphrase attempt on `library` go ahead, counting it as wrong
+    /// until it's settled, so attempts running at once can't all slip past
+    /// the limit; fail when it's had too many wrong ones lately.
+    pub(super) fn begin_attempt(
+        &self,
+        library: LibraryId,
+    ) -> Result<PassphraseAttempt<'_>, PhotoVaultError> {
+        let mut failures = self.failures.lock().unwrap_or_else(|p| p.into_inner());
+        let entry = failures.entry(library).or_insert((0, Instant::now()));
+        let cooled = entry.1.elapsed() >= FAILURE_COOLDOWN;
+        if entry.0 >= MAX_FAILURES && !cooled {
+            return Err(PhotoVaultError::TooManyAttempts);
         }
+        if cooled {
+            entry.0 = 0;
+        }
+        entry.0 += 1;
+        entry.1 = Instant::now();
+        Ok(PassphraseAttempt {
+            vault: self,
+            library,
+            settled: false,
+        })
+    }
+}
+
+/// A passphrase attempt [`PhotoVault::begin_attempt`] let through, counted
+/// as wrong until it [`succeeded`](Self::succeeded). Dropped unsettled, as
+/// on an error that says nothing of the passphrase, it isn't counted.
+pub(super) struct PassphraseAttempt<'a> {
+    vault: &'a PhotoVault,
+    library: LibraryId,
+    settled: bool,
+}
+
+impl PassphraseAttempt<'_> {
+    /// The passphrase was wrong: the attempt stays counted.
+    pub(super) fn failed(mut self) {
+        self.settled = true;
     }
 
-    pub(super) fn record_attempt(&self, library: LibraryId, ok: bool) {
-        let mut failures = self.failures.lock().unwrap_or_else(|p| p.into_inner());
-        if ok {
-            failures.remove(&library);
-        } else {
-            let entry = failures.entry(library).or_insert((0, Instant::now()));
-            if entry.1.elapsed() >= FAILURE_COOLDOWN {
-                entry.0 = 0;
-            }
-            entry.0 += 1;
-            entry.1 = Instant::now();
+    /// The passphrase was right: the library's wrong ones are forgotten.
+    pub(super) fn succeeded(mut self) {
+        self.settled = true;
+        self.vault
+            .failures
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&self.library);
+    }
+}
+
+impl Drop for PassphraseAttempt<'_> {
+    fn drop(&mut self) {
+        if !self.settled
+            && let Some(entry) = self
+                .vault
+                .failures
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .get_mut(&self.library)
+        {
+            entry.0 = entry.0.saturating_sub(1);
         }
     }
 }

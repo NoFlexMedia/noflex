@@ -718,17 +718,22 @@ class _ResetFolder extends StatefulWidget {
 
 class _ResetFolderState extends State<_ResetFolder> {
   final _typed = TextEditingController();
+  final _password = TextEditingController();
   final _matches = signal(false);
 
   @override
   void dispose() {
     _typed.dispose();
+    _password.dispose();
     super.dispose();
   }
 
   Future<void> _reset() async {
     final done = await getIt<ToastService>().attempt(() async {
-      await getIt<LockedFolderService>().reset(_typed.text.trim());
+      await getIt<LockedFolderService>().reset(
+        _typed.text.trim(),
+        _password.text,
+      );
       return true;
     }, success: 'Locked Folder deleted');
     if (done != null && mounted) Navigator.of(context).pop();
@@ -770,6 +775,13 @@ class _ResetFolderState extends State<_ResetFolder> {
           autocorrect: false,
           onChanged: (value) =>
               _matches.value = value.trim() == lockedResetPhrase,
+        ),
+        const SizedBox(height: 12),
+        NfField(
+          controller: _password,
+          label: 'Your account password',
+          obscure: true,
+          autofillHints: const [AutofillHints.password],
         ),
         const SizedBox(height: 18),
         Row(

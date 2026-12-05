@@ -441,19 +441,35 @@ async fn a_locked_photo_shows_only_in_the_unlocked_folder() {
         assert!(!Path::new(path).exists());
     }
 
-    // A forgotten passphrase: resetting deletes what's locked, and only that.
-    assert!(
-        f.query(
-            f.owner,
-            r#"mutation { resetLockedFolder(confirmation: "yes") { setUp } }"#
-        )
+    // A forgotten passphrase: resetting deletes what's locked, and only
+    // that, once the account's password says it's the owner asking.
+    let mut owner = f
+        .store
+        .get_user(f.owner.user)
         .await
-        .is_err()
+        .expect("user")
+        .expect("there");
+    owner.password_hash = noflex_auth::hash_password("account password")
+        .await
+        .expect("hash");
+    f.store.upsert_user(&owner).await.expect("user");
+    for refused in [
+        r#"mutation { resetLockedFolder(confirmation: "yes", password: "account password") { setUp } }"#,
+        r#"mutation { resetLockedFolder(confirmation: "delete my locked photos", password: "guess") { setUp } }"#,
+    ] {
+        assert!(f.query(f.owner, refused).await.is_err(), "{refused}");
+    }
+    assert!(
+        f.store
+            .get_photo_asset(straight)
+            .await
+            .expect("asset")
+            .is_some()
     );
     let reset = f
         .data(
             f.owner,
-            r#"mutation { resetLockedFolder(confirmation: "delete my locked photos") { setUp } }"#,
+            r#"mutation { resetLockedFolder(confirmation: "delete my locked photos", password: "account password") { setUp } }"#,
         )
         .await;
     assert_eq!(reset["resetLockedFolder"]["setUp"], false);
@@ -465,6 +481,28 @@ async fn a_locked_photo_shows_only_in_the_unlocked_folder() {
             .is_none()
     );
     assert_eq!(f.timeline_count().await, 2);
+}
+
+#[tokio::test]
+async fn passphrase_guesses_at_once_run_into_the_limit() {
+    let f = fixture().await;
+    f.data(
+        f.owner,
+        r#"mutation { setUpLockedFolder(passphrase: "correct horse") { setUp } }"#,
+    )
+    .await;
+    let guess = r#"mutation { unlockLockedFolder(passphrase: "wrong horse") { setUp } }"#;
+    let codes = futures::future::join_all((0..12).map(|_| f.code(f.elsewhere, guess))).await;
+    let checked = codes.iter().filter(|c| *c == "WRONG_PASSPHRASE").count();
+    assert!(
+        checked <= 5,
+        "only five guesses are checked, however many come at once: {codes:?}"
+    );
+    assert!(
+        codes
+            .iter()
+            .all(|c| c == "WRONG_PASSPHRASE" || c == "TOO_MANY_ATTEMPTS")
+    );
 }
 
 #[tokio::test]

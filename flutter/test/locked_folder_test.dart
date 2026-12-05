@@ -37,7 +37,8 @@ class FakeLockedApi implements LockedFolderApi {
   @override
   Future<LockedState> change(String current, String next) async => _state;
   @override
-  Future<LockedState> reset(String confirmation) async => _state;
+  Future<LockedState> reset(String confirmation, String password) async =>
+      _state;
   @override
   Future<List<RemotePhoto>> photos() async => [
     RemotePhoto(

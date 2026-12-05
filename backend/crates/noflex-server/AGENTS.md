@@ -51,6 +51,7 @@ The `noflex` binary: config, wiring, HTTP routes, and the background workers. Se
 ### Locked Folder, zips and imports
 
 - **A Locked Folder key lives only in `Unlocks`** (`src/photos/unlocks.rs`), per session, for `UNLOCK_TTL`; it's never written anywhere. Anything reading a locked asset's bytes takes its key from `Ingest::asset_key` with the request's own user and session, never `any_key`, which is for the deriver alone.
+- **Every passphrase stretch runs through `noflex_auth::run_password_work`**, sharing sign-ins' cap on Argon2 jobs, and an unlock attempt counts against its library from the moment it starts (`PhotoVault::begin_attempt`), so guesses sent at once meet the limit too. Resetting the folder asks for the account password.
 - **A file is never sealed again in place.** Moving an asset in or out of the Locked Folder writes each of its files under the other key at a `.locked` path (`sealed_path`), and `move_photo_asset` swaps the paths and queues the old ones in `photo_file_removals` in one transaction; `PhotoVault::remove_orphaned_files` deletes them. Removing a sealed file goes through that queue too, so a crash never strands one under a key nobody should hold.
 - Derivative paths are the stored `photo_derivatives.path`; never recompute one from `Ingest::derived` to read it.
 - **Zips stream** (`src/photos/zip.rs`): stored entries with data descriptors, ZIP64 only where a field overflows. Never collect a zip in memory; test changes against the `zip` crate with `always_zip64`.

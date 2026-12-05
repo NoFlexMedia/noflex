@@ -193,6 +193,21 @@ where
     .map_err(|_| AuthError::PasswordWorker)?
 }
 
+/// Run `job`, a password hash or a key stretched from a passphrase, off
+/// the async threads and in turn with every other: at most
+/// `PASSWORD_WORKERS` run at once, so a burst of guesses can neither take
+/// every core nor ask for Argon2's memory many times over.
+///
+/// # Errors
+/// [`AuthError::PasswordWorker`] when the job panics or the pool is gone.
+pub async fn run_password_work<T, F>(job: F) -> Result<T, AuthError>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    run_password_job(PASSWORD_SEMAPHORE.clone(), move || Ok(job())).await
+}
+
 pub async fn hash_password(plaintext: &str) -> Result<String, AuthError> {
     if plaintext.len() > MAX_PASSWORD_BYTES {
         return Err(AuthError::PasswordTooLong);

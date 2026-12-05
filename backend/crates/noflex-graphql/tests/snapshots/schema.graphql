@@ -3548,9 +3548,11 @@ type Mutation {
 	changeLockedFolderPassphrase(current: String!, new: String!): PhotoLockedFolder!
 	"""
 	Delete the caller's Locked Folder and everything in it, for a
-	forgotten passphrase. `confirmation` must be "delete my locked photos".
+	forgotten passphrase. `confirmation` must be "delete my locked
+	photos", and `password` the caller's account password, as a session
+	left signed in mustn't be enough to destroy them.
 	"""
-	resetLockedFolder(confirmation: String!): PhotoLockedFolder!
+	resetLockedFolder(confirmation: String!, password: String!): PhotoLockedFolder!
 	"""
 	Move photos and videos into the Locked Folder, which must be unlocked:
 	they leave the timeline and everywhere else. Returns those moved.

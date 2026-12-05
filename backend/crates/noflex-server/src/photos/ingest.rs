@@ -60,7 +60,9 @@ pub struct Ingest {
     storage: Arc<dyn Storage>,
     keys: Arc<PhotoKeys>,
     root: PathBuf,
-    landed: Arc<tokio::sync::Notify>,
+    /// Counts landings, so every worker watching it wakes for each one,
+    /// and one that was busy at the time still sees it after.
+    landed: tokio::sync::watch::Sender<u64>,
     unlocks: Arc<Unlocks>,
     grace_days: u32,
     ffmpeg: PathBuf,
@@ -82,7 +84,7 @@ impl Ingest {
             storage,
             keys,
             root,
-            landed: Arc::new(tokio::sync::Notify::new()),
+            landed: tokio::sync::watch::Sender::new(0),
             unlocks: Arc::default(),
             grace_days: DEFAULT_GRACE_DAYS,
             ffmpeg: noflex_core::bundle::ffmpeg_tool("ffmpeg", "FFMPEG_BIN"),
@@ -194,8 +196,14 @@ impl Ingest {
 
     /// Notified each time an upload lands, for whatever processes new
     /// assets.
-    pub fn landed(&self) -> Arc<tokio::sync::Notify> {
-        self.landed.clone()
+    pub fn landed(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.landed.subscribe()
+    }
+
+    /// Wake whatever processes new assets: one landed, or became workable.
+    pub fn wake(&self) {
+        self.landed
+            .send_modify(|count| *count = count.wrapping_add(1));
     }
 
     pub fn storage(&self) -> &Arc<dyn Storage> {
@@ -356,7 +364,7 @@ impl Ingest {
             };
             return match self.storage.restore_photo_original(upload.id, &file).await {
                 Ok(work) => {
-                    self.landed.notify_one();
+                    self.wake();
                     Ok(work)
                 }
                 Err(error) => {
@@ -387,7 +395,7 @@ impl Ingest {
                         }
                     }
                 }
-                self.landed.notify_one();
+                self.wake();
                 Ok(commit.work())
             }
             Err(error) => {

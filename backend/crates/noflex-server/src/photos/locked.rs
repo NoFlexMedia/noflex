@@ -108,7 +108,7 @@ impl PhotoVault {
             .unlocks()
             .insert(caller.user, session, caller.library, key);
         // Locked photos waiting for pictures can have them now.
-        self.ingest.landed().notify_one();
+        self.ingest.wake();
         Ok(until)
     }
 

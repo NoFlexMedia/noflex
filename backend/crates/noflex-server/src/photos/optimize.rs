@@ -94,7 +94,7 @@ impl Optimizer {
 
     pub fn spawn(self: Arc<Self>) {
         tokio::spawn(async move {
-            let landed = self.ingest.landed();
+            let mut landed = self.ingest.landed();
             let mut gate = self.pressure.gate();
             loop {
                 let run = self.task.start();
@@ -104,7 +104,7 @@ impl Optimizer {
                     .await;
                 drop(run);
                 if made == 0 {
-                    let _ = tokio::time::timeout(Duration::from_secs(600), landed.notified()).await;
+                    let _ = tokio::time::timeout(Duration::from_secs(600), landed.changed()).await;
                 }
             }
         });

@@ -39,16 +39,9 @@ use noflex_transcoder::{
     AudioPlan, ClientCapabilities, DecideOptions, EncodedVideo, Encoder, FetchError, Fetched,
     FfmpegJobManager, HlsSegmentContainer, HwBackend, JobHandle, JobStatus, LadderEntry,
     PlaybackDecision, PlaybackDecisionInfo, PlaybackRoute, PlaylistType, SegmentConfig,
-    SegmentGrid, SegmentedRequest, SubtitleBurnSource, TonemapOptions, TranscodeInput,
-    TranscodeJobRegistry, TranscodePlan, TranscodeReasons, TranscodeRequest, Transcoder,
-    VaapiTonemap, VideoPlan, decide, fit_pixels,
-    hls::HlsVariant,
-    hwdecode::HwDecoder,
-    optimize::version_plays,
-    probe::ProbeReport,
-    scaled_bitrate_kbps,
-    segmented::{audio_for_runs, variant_playlist},
-    subtitles,
+    TranscodeInput, TranscodeJobRegistry, TranscodePlan, TranscodeReasons, TranscodeRequest,
+    Transcoder, VaapiTonemap, VideoPlan, decide, fit_pixels, hls::HlsVariant, hwdecode::HwDecoder,
+    optimize::version_plays, probe::ProbeReport, scaled_bitrate_kbps, subtitles,
 };
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -58,6 +51,8 @@ use crate::{
     config::TranscoderConfig,
     file_serve::{OpenedFile, RootCapability, ServeOpts, open_from_roots, serve_file},
 };
+
+mod start;
 
 // Header-less players fetch the minted URLs directly, so the TTL spans a
 // long viewing session.
@@ -862,6 +857,19 @@ impl ServerPlaybackSessions {
         }
     }
 
+    async fn emit_started(&self, user: UserId, media: &MediaFile) {
+        if let Some(bus) = &self.events
+            && let Some((work, title)) = self.resolve_event_work(media.edition_id).await
+        {
+            bus.emit(DomainEvent::PlaybackStarted {
+                user,
+                work,
+                title,
+                media_file: media.id,
+            });
+        }
+    }
+
     async fn emit_stopped(&self, user: UserId, edition: EditionId, media_file: MediaFileId) {
         if let Some(bus) = &self.events
             && let Some((work, title)) = self.resolve_event_work(edition).await
@@ -1214,19 +1222,7 @@ impl ServerPlaybackSessions {
         input: &str,
     ) -> anyhow::Result<PlaybackSession> {
         let input = TranscodeInput::url(input)?;
-        let is_admin = self
-            .storage
-            .get_user(user)
-            .await?
-            .is_some_and(|user| user.is_admin);
-        let policy = if is_admin {
-            noflex_storage::domain::UserRestrictions::unrestricted(user)
-        } else {
-            self.storage
-                .get_user_restrictions(user)
-                .await?
-                .unwrap_or_else(|| noflex_storage::domain::UserRestrictions::unrestricted(user))
-        };
+        let policy = self.policy_for(user).await?;
         let reservation = self
             .reserve_transcode(user, policy.max_concurrent_transcodes)
             .await?;
@@ -1367,456 +1363,7 @@ impl PlaybackSessionService for ServerPlaybackSessions {
         login: Option<SessionId>,
         request: PlaybackStart,
     ) -> anyhow::Result<PlaybackSession> {
-        let PlaybackStart {
-            media_file_id,
-            mut capabilities,
-            burn_subtitle,
-            device,
-            start_position_ms,
-            audio_stream,
-            adaptive: request_adaptive,
-        } = request;
-        let start_offset_ms = start_position_ms.filter(|ms| *ms > 0);
-        let media = self
-            .storage
-            .media_file_by_id(media_file_id)
-            .await
-            .map_err(|e| {
-                tracing::error!(error = %e, "storage error reading media file");
-                anyhow::anyhow!("storage error")
-            })?
-            .ok_or_else(|| anyhow::anyhow!("media file not found"))?;
-        let work = self
-            .storage
-            .work_for_media_file(media_file_id)
-            .await
-            .map_err(|e| anyhow::anyhow!("storage error: {e}"))?
-            .ok_or_else(|| anyhow::anyhow!("media file not found"))?;
-        if !self
-            .storage
-            .user_can_access_work(user, work.id)
-            .await
-            .map_err(|e| anyhow::anyhow!("storage error: {e}"))?
-        {
-            anyhow::bail!("media file not found");
-        }
-        let is_admin = self
-            .storage
-            .get_user(user)
-            .await
-            .map_err(|e| anyhow::anyhow!("storage error: {e}"))?
-            .is_some_and(|user| user.is_admin);
-        let policy = if is_admin {
-            noflex_storage::domain::UserRestrictions::unrestricted(user)
-        } else {
-            self.storage
-                .get_user_restrictions(user)
-                .await
-                .map_err(|e| anyhow::anyhow!("storage error: {e}"))?
-                .unwrap_or_else(|| noflex_storage::domain::UserRestrictions::unrestricted(user))
-        };
-        if let Some(max) = policy.max_stream_bitrate_bps {
-            capabilities.max_bitrate_bps = Some(
-                capabilities
-                    .max_bitrate_bps
-                    .map_or(max, |client| client.min(max)),
-            );
-        }
-
-        // The scanner persists the probe on the media row; rows
-        // written before that (a legacy `{}`) fall back to a lazy
-        // re-probe here.
-        let probe = match ProbeReport::deserialize(&media.probe.0) {
-            Ok(p) => p,
-            Err(_) => noflex_scanner::ffprobe::probe_media_file(Path::new(&media.path), None)
-                .await
-                .map_err(|e| anyhow::anyhow!("cannot probe media file: {e}"))?,
-        };
-
-        let tracks = subtitle_tracks(self.storage.as_ref(), &media)
-            .await
-            .map_err(|e| anyhow::anyhow!("storage error: {e}"))?;
-        // Resolve a burn-in request before deciding: a bad index or a
-        // non-sidecar track is a client error regardless of route.
-        let burn_source = match burn_subtitle {
-            Some(i) => {
-                let i =
-                    usize::try_from(i).map_err(|_| anyhow::anyhow!("subtitle track not found"))?;
-                let track = tracks
-                    .get(i)
-                    .ok_or_else(|| anyhow::anyhow!("subtitle track not found"))?;
-                match (track.path.as_deref(), track.stream_index, &track.downloaded) {
-                    (Some(p), _, _) => Some(SubtitleBurnSource::External(PathBuf::from(p))),
-                    (None, Some(stream), _) => {
-                        let stream = usize::try_from(stream)
-                            .map_err(|_| anyhow::anyhow!("subtitle track not found"))?;
-                        Some(
-                            if sidecar_codec(&track.codec).is_some_and(SubtitleCodec::is_bitmap) {
-                                SubtitleBurnSource::EmbeddedImage(stream)
-                            } else {
-                                SubtitleBurnSource::Embedded(stream)
-                            },
-                        )
-                    }
-                    // Burned in from the cache just as a sidecar is from beside the file.
-                    (None, None, Some(downloaded)) => {
-                        let downloads = self
-                            .subtitles
-                            .as_ref()
-                            .ok_or_else(|| anyhow::anyhow!("subtitle track not found"))?;
-                        downloads.record_use(downloaded).await;
-                        Some(SubtitleBurnSource::External(downloads.path(downloaded)))
-                    }
-                    (None, None, None) => anyhow::bail!("subtitle track not found"),
-                }
-            }
-            None => None,
-        };
-
-        let audio_stream = audio_stream
-            .map(|stream| {
-                usize::try_from(stream)
-                    .ok()
-                    .filter(|stream| *stream < probe.audio.len())
-                    .ok_or_else(|| anyhow::anyhow!("audio track not found"))
-            })
-            .transpose()?;
-        let options = DecideOptions {
-            audio_stream,
-            ..self.decide_options(burn_source.is_some())
-        };
-        let mut decision = decide(&probe, &capabilities, &options);
-        let ladder = self.ladder_for(
-            &probe,
-            &decision,
-            &capabilities,
-            &options,
-            policy.max_stream_bitrate_bps,
-        );
-        let qualities: Vec<StreamQuality> = ladder.iter().map(LadderStep::quality).collect();
-        // Up to the quality asked for: a pinned one is its bitrate as the limit.
-        let steps = within(&ladder, capabilities.max_bitrate_bps);
-        if let PlaybackRoute::Transcoding { plan, .. } = &mut decision.route
-            && let VideoPlan::Encode {
-                width,
-                height,
-                profile,
-                ..
-            } = &mut plan.video
-            && let Some(top) = steps.first()
-        {
-            (*width, *height) = (top.width, top.height);
-            *profile = top.rung.cap_profile(*profile);
-        }
-        let subtitles = if burn_source.is_some() {
-            Vec::new()
-        } else {
-            self.subtitle_deliveries(user, login, &media, &tracks, &capabilities)?
-        };
-        let now = OffsetDateTime::now_utc();
-        let mut active = ActiveSession {
-            user,
-            login,
-            work: Some(work.id),
-            edition: Some(media.edition_id),
-            media_file: media.id,
-            channel: None,
-            device,
-            started_at: now,
-            last_active_at: now,
-            position_ms: None,
-            paused: false,
-            stopped: false,
-            decision: PlaybackDecisionInfo::new(&probe, &decision, Encoder::Software264, None),
-            job: None,
-        };
-        // Burned-in subtitles are the one thing a prepared version can't offer.
-        let prepared = match (&decision.route, &burn_source) {
-            (PlaybackRoute::Transcoding { .. }, None) => {
-                self.playable_version(&media, &capabilities).await?
-            }
-            _ => None,
-        };
-        let mut session = match (&decision.route, prepared) {
-            (_, Some(version)) => {
-                let session_id = uuid::Uuid::now_v7().to_string();
-                let token = self.media_token(user, login, &format!("optimized:{}", version.id))?;
-                active.decision.route = PlaybackRouteKind::Optimized;
-                self.register(session_id.clone(), active.clone()).await;
-                PlaybackSession {
-                    session_id: ID::from(session_id),
-                    progress_token: None,
-                    route: PlaybackRouteKind::Optimized,
-                    url: format!("/optimized/{}/master.m3u8?token={token}", version.id),
-                    file_url: Some(format!("/optimized/{}/file?token={token}", version.id)),
-                    job_id: None,
-                    start_position_ms: 0,
-                    decision: active.decision,
-                    subtitles,
-                    qualities: qualities.clone(),
-                    adaptive: false,
-                }
-            }
-            (PlaybackRoute::Direct, None) => {
-                let session_id = uuid::Uuid::now_v7().to_string();
-                let token = self.media_token(user, login, &format!("file:{media_file_id}"))?;
-                self.register(session_id.clone(), active.clone()).await;
-                PlaybackSession {
-                    session_id: ID::from(session_id),
-                    progress_token: None,
-                    route: PlaybackRouteKind::Direct,
-                    url: format!("/stream/{media_file_id}/file?token={token}"),
-                    file_url: None,
-                    job_id: None,
-                    start_position_ms: 0,
-                    decision: active.decision,
-                    subtitles,
-                    qualities: qualities.clone(),
-                    adaptive: false,
-                }
-            }
-            (PlaybackRoute::Transcoding { plan, reasons }, None) => {
-                let reservation = self
-                    .reserve_transcode(user, policy.max_concurrent_transcodes)
-                    .await?;
-                let tonemap = match plan.video {
-                    VideoPlan::Encode { tonemap: true, .. } => TonemapOptions {
-                        gpu: self.gpu_tonemap,
-                        vaapi: self.vaapi_tonemap.filter(|_| {
-                            probe
-                                .video
-                                .as_ref()
-                                .is_some_and(TonemapOptions::vaapi_takes)
-                        }),
-                        curve: self
-                            .storage
-                            .tonemap_curve()
-                            .await
-                            .map_err(|e| anyhow::anyhow!("storage error: {e}"))?
-                            .unwrap_or(self.cfg.tonemap_curve),
-                    },
-                    _ => TonemapOptions::default(),
-                };
-                let request = |plan: TranscodePlan, encoder: Encoder, ladder: LadderEntry| {
-                    let mut req = TranscodeRequest::new(
-                        TranscodeInput::File(PathBuf::from(&media.path)),
-                        "index.m3u8",
-                        plan,
-                        encoder,
-                        ladder,
-                    );
-                    req.reasons = *reasons;
-                    req.vaapi_device = self.vaapi_device.clone();
-                    req.hw_decode = probe
-                        .video
-                        .as_ref()
-                        .and_then(|video| self.decoder.accel_for(video));
-                    req.tonemap = tonemap;
-                    req.audio_stream = decision.audio_stream;
-                    req.subtitle_burn = burn_source.clone();
-                    req
-                };
-                // A video encode with a known length goes on a grid of
-                // segments the player can seek anywhere in.
-                let grid = probe
-                    .duration_ms
-                    .filter(|ms| *ms > 0)
-                    .map(|ms| SegmentGrid {
-                        duration_secs: ms as f64 / 1000.0,
-                        segment_secs: SegmentConfig::default().duration_secs,
-                    });
-                let started = match (plan.video, grid) {
-                    (VideoPlan::Encode { codec, .. }, Some(grid)) if !steps.is_empty() => {
-                        let encoder = pick_encoder(self.backend, codec);
-                        let channels = probe
-                            .audio
-                            .get(decision.audio_stream.unwrap_or(0))
-                            .map_or(2, |track| track.channels);
-                        let taken = if request_adaptive { steps.len() } else { 1 };
-                        let variants: Vec<(TranscodeRequest, EncodedVideo)> = steps[..taken]
-                            .iter()
-                            .enumerate()
-                            .map(|(index, step)| {
-                                let mut plan = *plan;
-                                plan.audio = audio_for_runs(plan.audio, channels);
-                                if let VideoPlan::Encode {
-                                    width,
-                                    height,
-                                    profile,
-                                    ..
-                                } = &mut plan.video
-                                {
-                                    (*width, *height) = (step.width, step.height);
-                                    *profile = step.rung.cap_profile(*profile);
-                                }
-                                let encoded = step.encoded();
-                                let mut req = request(plan, encoder, step.rung.clone());
-                                req.variant = HlsVariant::for_plan(
-                                    &probe,
-                                    &plan,
-                                    decision.audio_stream,
-                                    Some(encoded),
-                                    variant_playlist(index),
-                                );
-                                (req, encoded)
-                            })
-                            .collect();
-                        let encoded = variants.first().map(|(_, encoded)| *encoded);
-                        let first = grid.index_at(start_offset_ms.unwrap_or(0) as f64 / 1000.0);
-                        let adaptive = variants.len() > 1;
-                        self.transcoder
-                            .start_segmented(
-                                media.id,
-                                SegmentedRequest {
-                                    grid,
-                                    variants: variants.into_iter().map(|(req, _)| req).collect(),
-                                },
-                                first,
-                            )
-                            .await
-                            .map(|handle| {
-                                let audio = audio_for_runs(plan.audio, channels);
-                                (handle, encoder, encoded, 0, adaptive, Some(audio))
-                            })
-                    }
-                    _ => {
-                        let (encoder, encoded, ladder) = match plan.video {
-                            VideoPlan::Encode {
-                                codec,
-                                width,
-                                height,
-                                ..
-                            } => {
-                                let pixels = u64::from(width) * u64::from(height);
-                                let ladder = pick_ladder(
-                                    &self.cfg.ladder,
-                                    codec,
-                                    pixels,
-                                    capabilities.max_bitrate_bps,
-                                );
-                                let encoded = EncodedVideo {
-                                    width: even(width),
-                                    height,
-                                    bitrate_bps: u64::from(scaled_bitrate_kbps(&ladder, pixels))
-                                        * 1000,
-                                };
-                                (pick_encoder(self.backend, codec), Some(encoded), ladder)
-                            }
-                            _ => {
-                                let pixels = probe
-                                    .video
-                                    .as_ref()
-                                    .map_or(0, |v| u64::from(v.width) * u64::from(v.height));
-                                let ladder = pick_ladder(
-                                    &self.cfg.ladder,
-                                    VideoCodec::H264,
-                                    pixels,
-                                    capabilities.max_bitrate_bps,
-                                );
-                                (pick_encoder(self.backend, ladder.video_codec), None, ladder)
-                            }
-                        };
-                        let mut req = request(*plan, encoder, ladder);
-                        // A copied video stream can only start on a keyframe, so
-                        // snap to it and report that offset; otherwise the player's
-                        // timeline (offset + stream time) would run up to a GOP
-                        // ahead of the picture.
-                        let start_offset_ms = match (start_offset_ms, &plan.video) {
-                            (Some(ms), VideoPlan::Copy { .. }) => {
-                                let target = ms as f64 / 1000.0;
-                                match noflex_scanner::ffprobe::keyframe_at_or_before(
-                                    Path::new(&media.path),
-                                    target,
-                                    None,
-                                )
-                                .await
-                                {
-                                    Ok(Some(keyframe)) => Some((keyframe * 1000.0).round() as i64),
-                                    Ok(None) => Some(ms),
-                                    Err(error) => {
-                                        tracing::debug!(%error, "keyframe lookup failed; seeking unsnapped");
-                                        Some(ms)
-                                    }
-                                }
-                            }
-                            (offset, _) => offset,
-                        };
-                        req.start_secs = start_offset_ms.map(|ms| ms as f64 / 1000.0);
-                        req.variant = HlsVariant::for_plan(
-                            &probe,
-                            plan,
-                            decision.audio_stream,
-                            encoded,
-                            "index.m3u8",
-                        );
-                        self.transcoder
-                            .start_job(media.id, req)
-                            .await
-                            .map(|handle| {
-                                (
-                                    handle,
-                                    encoder,
-                                    encoded,
-                                    start_offset_ms.unwrap_or(0),
-                                    false,
-                                    None,
-                                )
-                            })
-                    }
-                };
-                let (handle, encoder, encoded, start_position_ms, adaptive, audio) = match started {
-                    Ok(started) => started,
-                    Err(e) => {
-                        tracing::error!(error = %e, "transcode job start failed");
-                        return Err(anyhow::anyhow!("transcode start failed"));
-                    }
-                };
-                reservation.into_job(handle.id.clone(), PlaybackJobTarget::Work(work.id));
-                let token = self.media_token(user, login, &format!("job:{}", handle.id))?;
-                let mut decision = decision.clone();
-                if let Some(audio) = audio
-                    && let PlaybackRoute::Transcoding { plan, .. } = &mut decision.route
-                {
-                    plan.audio = audio;
-                }
-                active.decision = PlaybackDecisionInfo::new(&probe, &decision, encoder, encoded);
-                active.job = Some(handle.id.clone());
-                self.register(handle.id.clone(), active.clone()).await;
-                PlaybackSession {
-                    session_id: ID::from(handle.id.clone()),
-                    progress_token: None,
-                    route: PlaybackRouteKind::Transcode,
-                    url: format!("/stream/job/{}/master.m3u8?token={token}", handle.id),
-                    file_url: None,
-                    job_id: Some(ID::from(handle.id)),
-                    start_position_ms,
-                    decision: active.decision,
-                    subtitles,
-                    qualities,
-                    adaptive,
-                }
-            }
-        };
-        session.progress_token = login
-            .map(|_| {
-                self.media_token(
-                    user,
-                    login,
-                    &format!("progress:{}", session.session_id.as_str()),
-                )
-            })
-            .transpose()?;
-        if let Some(bus) = &self.events
-            && let Some((work, title)) = self.resolve_event_work(media.edition_id).await
-        {
-            bus.emit(DomainEvent::PlaybackStarted {
-                user,
-                work,
-                title,
-                media_file: media_file_id,
-            });
-        }
-        Ok(session)
+        self.start_session(user, login, request).await
     }
 
     /// End a session; for transcodes, stop the job. Stopping an

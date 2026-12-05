@@ -61,6 +61,8 @@ The `noflex` binary: config, wiring, HTTP routes, and the background workers. Se
 - Newest uploads first, one photo at a time at the background gate. On a desktop CPU (8 threads) a photo takes 0.5–1.7 s with every model: about a day per 100,000 photos, which is why it yields.
 - **`serverActivity` never names a photo**: the sweep reports counts only.
 - `People` (`src/photos/people.rs`) puts new faces and pets with their nearest cluster after each batch and reruns DBSCAN when the queue drains and hourly. Its thresholds were measured on a test set (KP-RPE: 0.37–0.84 within a person, under 0.2 between people); retune them with the `analyse` example when a face or pet pin changes.
+- **The map is served from this server** (`src/photos/map.rs`): `/photos/map/{*path}` answers any signed-in user from `cache_dir/maptiles`, or asks the `map-tiles` plugin once and keeps the answer as long as it says, trimmed to 2 GB. Clients never reach the map's host; `photoMap` is null without a map plugin or while it's off.
+- **Analysis reads the JPEG preview when one was kept**, otherwise the photo decoded as the deriver decodes it (`Pictures::upright`), under `Ingest::work_key`.
 
 ## Erasure
 

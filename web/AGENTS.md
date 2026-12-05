@@ -82,6 +82,7 @@ npm run build   # writes build/, which the next noflex-server build embeds
 - **Memories are asked for on the viewer's own date** (`photoMemories(today:)`), and open as stories (`MemoryStory`): a short tap steps, a held press pauses.
 - A panorama opens in `PanoramaView` (WebGL, from the original when the browser reads its format), an animation shows its original while it's kept since its preview is one frame, and a video's trim plays as a media fragment on `previewUrl`.
 - **Downloading saves what's kept**: the original, or once it's discarded the optimized copy (`files`' `PRIMARY`/`OPTIMIZED`); an edited photo or trimmed video offers that beside it. The editor opens only for the viewer's own photos outside the Locked Folder.
+- **Places' map is MapLibre, loaded only there** (`PlacesMap`): its worker loads from this origin (`?url`), which `script-src 'self'` allows, so the CSP needs nothing more. The style's `noflex-map://` URLs go through `addProtocol` to `/photos/map/`, with the session's headers; nothing reaches the map's host from the browser.
 - Faces are cut from the cover photo's thumbnail by its box with `style:` directives (`FaceCover`), not a separate image. "Not this person" rejects each picked photo's detections in that person, which the server never puts back.
 
 ## Playback

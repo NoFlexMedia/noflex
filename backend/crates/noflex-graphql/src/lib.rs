@@ -38,6 +38,7 @@ mod photo_admin;
 mod photo_devices;
 pub mod photos;
 pub use metadata::MetadataSearch;
+pub use photos::shared_photo_token_target;
 mod access;
 pub mod admin_status;
 mod auth;
@@ -143,6 +144,8 @@ pub struct Query(
     photos::LockedFolderQuery,
     photos::PhotoTransferQuery,
     photo_devices::PhotoDevicesQuery,
+    photos::PhotoAlbumsQuery,
+    photos::PhotoSharingQuery,
 );
 
 #[derive(MergedObject, Default)]
@@ -178,6 +181,9 @@ pub struct Mutation(
     photos::PhotosMutation,
     photos::LockedFolderMutation,
     photos::PhotoTransferMutation,
+    photos::PhotoOrganizeMutation,
+    photos::PhotoAlbumsMutation,
+    photos::PhotoSharingMutation,
 );
 
 pub struct Subscription;
@@ -1026,7 +1032,9 @@ pub fn build_schema(ctx: SchemaContext) -> NoflexSchema {
         builder = builder.data(priority_table);
     }
     if let Some(jwt) = ctx.jwt {
-        builder = builder.data(jwt);
+        let tokens: Arc<dyn noflex_storage::LinkTokens> =
+            Arc::new(photos::JwtLinkTokens(jwt.clone()));
+        builder = builder.data(jwt).data(tokens);
     }
     if let Some(lifecycle_bus) = ctx.lifecycle_bus {
         builder = builder.data(Arc::new(lifecycle_bus));

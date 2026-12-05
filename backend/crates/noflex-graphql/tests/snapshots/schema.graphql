@@ -218,6 +218,84 @@ enum ActivityKind {
 }
 
 """
+The reader's standing in an album.
+"""
+enum AlbumAccess {
+	OWNER
+	CONTRIBUTOR
+	VIEWER
+}
+
+"""
+One thing that happened in an album.
+"""
+type AlbumActivity {
+	id: UUID!
+	albumId: ID!
+	actorId: ID!
+	kind: AlbumActivityKind!
+	"""
+	How many photos it was about, all told.
+	"""
+	itemCount: Int!
+	at: DateTime!
+	"""
+	Who did it.
+	"""
+	actor: PhotoPerson
+	"""
+	Up to a few of the photos it was about that the reader can still see.
+	"""
+	items: [PhotoAsset!]!
+}
+
+"""
+What happened in a shared album.
+"""
+enum AlbumActivityKind {
+	"""
+	Photos were added.
+	"""
+	ADDED
+	"""
+	Someone was given the album.
+	"""
+	JOINED
+	"""
+	Someone left it or was taken off it.
+	"""
+	LEFT
+}
+
+"""
+Someone an album is shared with.
+"""
+type AlbumMember {
+	albumId: ID!
+	userId: ID!
+	role: AlbumRole!
+	addedAt: DateTime!
+	"""
+	The member's name; null once they're gone.
+	"""
+	name: String
+}
+
+"""
+What an album's member may do beyond seeing it.
+"""
+enum AlbumRole {
+	"""
+	Sees the album.
+	"""
+	VIEWER
+	"""
+	Sees it, and adds photos of their own.
+	"""
+	CONTRIBUTOR
+}
+
+"""
 A long-lived programmatic credential. The key hash never leaves the
 backend, so it isn't on this type — authentication resolves a row by
 hash and the caller checks `revoked_at`.
@@ -765,6 +843,43 @@ input CreateLiveTvSourceInput {
 	enabled: Boolean! = true
 }
 
+input CreatePhotoAlbumInput {
+	title: String!
+	description: String
+	"""
+	Photos of the caller's own to start it with.
+	"""
+	workIds: [ID!]! = []
+}
+
+input CreatePhotoShareLinkInput {
+	"""
+	An album of the caller's, shown as it is whenever the link is opened.
+	"""
+	albumId: ID
+	"""
+	Or photos of the caller's own.
+	"""
+	workIds: [ID!]! = []
+	"""
+	What to call chosen photos.
+	"""
+	title: String
+	"""
+	When it stops working; null is never.
+	"""
+	expiresAt: DateTime
+	"""
+	A password to ask for before showing anything; set once.
+	"""
+	password: String
+	"""
+	Whether whoever opens it may save the pictures. Originals are never
+	offered.
+	"""
+	allowDownload: Boolean! = false
+}
+
 """
 An API key at the only moment its plaintext exists: the create
 response. Listings show the `api_key` row, never `key`.
@@ -1164,6 +1279,26 @@ type DownloadedSubtitleTrack {
 	With its tracks as they now are.
 	"""
 	mediaFile: MediaFile!
+}
+
+"""
+When and where photos were taken. Give `takenAt` to set one moment for
+all of them, or `shiftMinutes` to move each by the same amount.
+"""
+input EditPhotosInput {
+	"""
+	The moment, with the offset from UTC the camera's clock was at.
+	"""
+	takenAt: DateTime
+	"""
+	Minutes to move each photo by, keeping its offset.
+	"""
+	shiftMinutes: Int
+	location: PhotoLocationInput
+	"""
+	Forget where they were taken.
+	"""
+	clearLocation: Boolean! = false
 }
 
 """
@@ -3280,6 +3415,111 @@ type Mutation {
 	photo. Asks for the administrator's password again.
 	"""
 	exportServerKeys(password: String!): [ServerKeyExport!]!
+	"""
+	Mark photos as favorites, or not. Returns them as they are now.
+	"""
+	setPhotosFavorite(workIds: [ID!]!, favorite: Boolean!): [PhotoAsset!]!
+	"""
+	Archive photos, which keeps them out of the timeline, or bring them
+	back.
+	"""
+	setPhotosArchived(workIds: [ID!]!, archived: Boolean!): [PhotoAsset!]!
+	"""
+	Put photos in the trash. They leave every album, link and partner's
+	view, still count toward the quota, and are deleted for good after 30
+	days unless restored.
+	"""
+	trashPhotos(workIds: [ID!]!): [PhotoAsset!]!
+	"""
+	Take photos out of the trash, back where they were.
+	"""
+	restorePhotos(workIds: [ID!]!): [PhotoAsset!]!
+	"""
+	Change when or where photos were taken. Trashed ones are left as they
+	are.
+	"""
+	editPhotos(workIds: [ID!]!, input: EditPhotosInput!): [PhotoAsset!]!
+	"""
+	Delete photos in the trash for good, returning the ones deleted.
+	Photos not in the trash are left.
+	"""
+	deletePhotos(workIds: [ID!]!): [ID!]!
+	"""
+	Delete everything in the trash for good, returning what went.
+	"""
+	emptyPhotoTrash: [ID!]!
+	"""
+	Start an album of the caller's own.
+	"""
+	createPhotoAlbum(input: CreatePhotoAlbumInput!): PhotoAlbum!
+	"""
+	Change an album's title, description, cover or fidelity. Owner only.
+	"""
+	updatePhotoAlbum(id: ID!, input: UpdatePhotoAlbumInput!): PhotoAlbum!
+	"""
+	Delete an album, returning it as it was. Its photos stay in their
+	owners' libraries; its members and links go. Owner only.
+	"""
+	deletePhotoAlbum(id: ID!): PhotoAlbum
+	"""
+	Add photos of the caller's own to an album they own or contribute to.
+	Anyone else's are left out; a contributor's stay in their own library
+	and on their own quota.
+	"""
+	addToPhotoAlbum(id: ID!, workIds: [ID!]!): PhotoAlbum!
+	"""
+	Take photos out of an album: any, for its owner; those they added, for
+	a contributor. The photos themselves stay.
+	"""
+	removeFromPhotoAlbum(id: ID!, workIds: [ID!]!): PhotoAlbum!
+	"""
+	Share an album with someone on this server, by their username. Owner
+	only. They see it at once, in Sharing.
+	"""
+	addPhotoAlbumMember(id: ID!, username: String!, role: AlbumRole!): AlbumMember!
+	"""
+	Change what a member may do. Owner only.
+	"""
+	setPhotoAlbumMemberRole(id: ID!, userId: ID!, role: AlbumRole!): AlbumMember!
+	"""
+	Take someone off an album, with the photos they added; the owner takes
+	anyone off, a member themselves. Returns the membership they had.
+	"""
+	removePhotoAlbumMember(id: ID!, userId: ID!): AlbumMember
+	"""
+	Share the caller's whole library with one partner on this server, by
+	their username: what was taken from `since` on, or all of it.
+	Replaces any partner they had. Their partner sees it under Sharing and
+	chooses whether it joins their timeline; it stays the caller's, on
+	the caller's quota. Trashed and archived photos aren't shared.
+	"""
+	sharePhotoLibrary(username: String!, since: DateTime): PartnerShare!
+	"""
+	Stop sharing the caller's library, returning what they shared.
+	"""
+	stopSharingPhotoLibrary: PartnerShare
+	"""
+	Stop seeing what `ownerId` shares with the caller.
+	"""
+	leavePartnerShare(ownerId: ID!): PartnerShare
+	"""
+	Whether what `ownerId` shares joins the caller's own timeline.
+	"""
+	setPartnerShareInTimeline(ownerId: ID!, inTimeline: Boolean!): PartnerShare!
+	"""
+	Make a public link to an album of the caller's, or to photos of their
+	own. Anyone holding it can open it, signed in or not, until it expires
+	or is deleted.
+	"""
+	createPhotoShareLink(input: CreatePhotoShareLinkInput!): ShareLink!
+	"""
+	Change when a link expires and whether it allows downloads.
+	"""
+	updatePhotoShareLink(id: ID!, input: UpdatePhotoShareLinkInput!): ShareLink!
+	"""
+	Delete a link, which stops it opening at once. Returns it as it was.
+	"""
+	deletePhotoShareLink(id: ID!): ShareLink
 }
 
 type NetworkInterface {
@@ -3486,6 +3726,76 @@ type PageInfo {
 	When paginating forwards, the cursor to continue.
 	"""
 	endCursor: String
+}
+
+"""
+An owner's Photos library shared with their partner.
+"""
+type PartnerShare {
+	ownerId: ID!
+	partnerId: ID!
+	"""
+	Photos taken from this moment on are shared; null is all of them.
+	"""
+	since: DateTime
+	"""
+	Whether the partner has them in their own timeline. The partner's
+	choice; they stay the owner's.
+	"""
+	inTimeline: Boolean!
+	createdAt: DateTime!
+	owner: PhotoPerson
+	partner: PhotoPerson
+}
+
+"""
+An album: an owner's selection of photos, in the order they were taken,
+which they can share with other users on the server and by link.
+"""
+type PhotoAlbum {
+	id: ID!
+	ownerId: ID!
+	title: String!
+	description: String
+	"""
+	The photo chosen to stand for it; null is its newest.
+	"""
+	coverWorkId: ID
+	createdAt: DateTime!
+	updatedAt: DateTime!
+	"""
+	Photos and videos in it, trashed ones aside. Derived on read.
+	"""
+	itemCount: Int!
+	"""
+	Users it's shared with, the owner aside. Derived on read.
+	"""
+	memberCount: Int!
+	"""
+	Who it belongs to.
+	"""
+	owner: PhotoPerson
+	"""
+	What the reader may do with it.
+	"""
+	access: AlbumAccess
+	"""
+	The picture that stands for it: the chosen cover while it's in the
+	album, else its newest photo.
+	"""
+	cover: PhotoAsset
+	"""
+	Who it's shared with, for its owner and members.
+	"""
+	members: [AlbumMember!]!
+	"""
+	What happened in it, newest first.
+	"""
+	activity(first: Int! = 50): [AlbumActivity!]!
+	"""
+	Its public links, for its owner.
+	"""
+	links: [ShareLink!]!
 }
 
 """
@@ -3750,6 +4060,12 @@ type PhotoLocation {
 	altitude: Float
 }
 
+input PhotoLocationInput {
+	latitude: Float!
+	longitude: Float!
+	altitude: Float
+}
+
 """
 The caller's Locked Folder, as their session sees it.
 """
@@ -3782,6 +4098,20 @@ type PhotoMonth {
 	"""
 	month: String!
 	count: Int!
+}
+
+"""
+Partner sharing as the caller sees it.
+"""
+type PhotoPartners {
+	"""
+	What the caller shares with their partner, if anything.
+	"""
+	outgoing: PartnerShare
+	"""
+	What partners share with the caller.
+	"""
+	incoming: [PartnerShare!]!
 }
 
 """
@@ -3832,6 +4162,24 @@ input PhotoPolicyInput {
 }
 
 """
+Which photos a timeline shows.
+"""
+input PhotoScopeInput @oneOf {
+	"""
+	A part of the caller's own library.
+	"""
+	view: PhotoView
+	"""
+	An album the caller owns or is a member of.
+	"""
+	album: ID
+	"""
+	What a partner shares with the caller.
+	"""
+	partner: ID
+}
+
+"""
 How to send an upload, or that there's no need.
 """
 type PhotoUploadStart {
@@ -3879,6 +4227,22 @@ type PhotoUsage {
 	Uploads in flight, held against the quota until they land.
 	"""
 	reservedBytes: Int!
+}
+
+"""
+A part of one's own library.
+"""
+enum PhotoView {
+	"""
+	Everything not archived or trashed, with what partners share into it.
+	"""
+	TIMELINE
+	FAVORITES
+	ARCHIVE
+	"""
+	Trashed photos, deleted for good 30 days after they went in.
+	"""
+	TRASH
 }
 
 type PlayHistoryChart {
@@ -4668,6 +5032,24 @@ type ProviderAttribution {
 	logoUrl: String
 }
 
+"""
+What a public link shows.
+"""
+type PublicPhotoShare {
+	title: String!
+	description: String
+	"""
+	Whose photos they are, by the name they show.
+	"""
+	ownerName: String!
+	expiresAt: DateTime
+	allowDownload: Boolean!
+	"""
+	Newest first.
+	"""
+	items: [SharedPhoto!]!
+}
+
 type Query {
 	serverInfo: ServerInfo!
 	"""
@@ -5162,16 +5544,18 @@ type Query {
 	"""
 	photoChecksumsPresent(checksums: [String!]!): [String!]!
 	"""
-	The months the caller's timeline has photos and videos in, newest
-	first, with how many: enough to lay out a scrubber and placeholders
-	for all of it before loading any. Archived and trashed ones aren't on
-	the timeline. Empty without a library.
+	The months `scope` has photos and videos in, newest first, with how
+	many: enough to lay out a scrubber and placeholders for all of it
+	before loading any. Without `scope` it's the caller's timeline, which
+	leaves archived and trashed photos out and takes in what partners
+	share into it. Empty for a scope the caller can't see.
 	"""
-	photoTimeline: [PhotoMonth!]!
+	photoTimeline(scope: PhotoScopeInput): [PhotoMonth!]!
 	"""
-	The caller's timeline in `month` (`YYYY-MM`), newest first.
+	`scope`'s photos and videos taken in `month` (`YYYY-MM`), newest
+	first; see `photoTimeline`.
 	"""
-	photoMonth(month: String!): [PhotoAsset!]!
+	photoMonth(month: String!, scope: PhotoScopeInput): [PhotoAsset!]!
 	"""
 	A photo or video the caller can see; null otherwise.
 	"""
@@ -5216,6 +5600,32 @@ type Query {
 	without a library.
 	"""
 	photoDeviceAssetsPresent(deviceAssetIds: [String!]!): [String!]!
+	"""
+	The albums the caller owns or is a member of, most recently changed
+	first. Its photos are `photoTimeline(scope: {album})`.
+	"""
+	photoAlbums: [PhotoAlbum!]!
+	"""
+	An album the caller owns or is a member of; null otherwise.
+	"""
+	photoAlbum(id: ID!): PhotoAlbum
+	"""
+	Who the caller shares their library with, and who shares theirs with
+	the caller. A partner's photos are `photoTimeline(scope: {partner})`.
+	"""
+	photoPartners: PhotoPartners!
+	"""
+	The caller's public links, newest first.
+	"""
+	photoShareLinks: [ShareLink!]!
+	"""
+	What the public link `token` shows, to anyone holding it, signed in or
+	not. Null for a link that doesn't exist or has expired, alike. One with
+	a password answers code `SHARE_PASSWORD_REQUIRED` without `password`
+	and `SHARE_PASSWORD_WRONG` with the wrong one; failures are throttled
+	like sign-ins.
+	"""
+	publicPhotoShare(token: String!, password: String): PublicPhotoShare
 }
 
 """
@@ -5769,6 +6179,79 @@ type SetupResult {
 	userId: ID!
 	accessToken: String!
 	refreshToken: String!
+}
+
+"""
+A public link to an album or some photos, which anyone holding it can open
+at `/s/{token}`. It never shows where they were taken, and never offers
+originals.
+"""
+type ShareLink {
+	id: ID!
+	ownerId: ID!
+	"""
+	The album it shows as it is now; null when it shows chosen photos.
+	"""
+	albumId: ID
+	"""
+	What to call chosen photos; an album's link shows the album's title.
+	"""
+	title: String
+	createdAt: DateTime!
+	"""
+	When it stops working; null is never.
+	"""
+	expiresAt: DateTime
+	"""
+	Whether whoever opens it may save the pictures.
+	"""
+	allowDownload: Boolean!
+	"""
+	Photos and videos it shows now. Derived on read.
+	"""
+	itemCount: Int!
+	"""
+	Whether opening it asks for a password.
+	"""
+	hasPassword: Boolean!
+	"""
+	The token at the end of its address, `/s/{token}`; for its owner only.
+	"""
+	token: String
+	"""
+	The album it shows, if it shows one.
+	"""
+	album: PhotoAlbum
+}
+
+"""
+A photo as a public link shows it: pictures to look at, and nothing of
+where it was taken, its camera, or its file.
+"""
+type SharedPhoto {
+	id: ID!
+	media: PhotoMedia!
+	takenAt: DateTime!
+	"""
+	Width over height as shown.
+	"""
+	aspectRatio: Float
+	"""
+	A ThumbHash, base64, to show while the thumbnail loads.
+	"""
+	thumbhash: String
+	"""
+	About 640 px; null until made, and for videos.
+	"""
+	thumbUrl: String
+	"""
+	About 2048 px; null until made, and for videos.
+	"""
+	previewUrl: String
+	"""
+	The preview, to save; null unless the link allows downloads.
+	"""
+	downloadUrl: String
 }
 
 """
@@ -6735,12 +7218,41 @@ type TrickplaySheet {
 	url: String!
 }
 
+"""
+A UUID is a unique 128-bit number, stored as 16 octets. UUIDs are parsed as
+Strings within GraphQL. UUIDs are used to assign unique identifiers to
+entities without requiring a central allocating authority.
+
+# References
+
+* [Wikipedia: Universally Unique Identifier](http://en.wikipedia.org/wiki/Universally_unique_identifier)
+* [RFC4122: A Universally Unique Identifier (UUID) URN Namespace](http://tools.ietf.org/html/rfc4122)
+"""
+scalar UUID
+
 input UpdateLiveTvSourceInput {
 	name: String
 	playlistUrl: String
 	epgUrl: String
 	clearEpgUrl: Boolean
 	enabled: Boolean
+}
+
+input UpdatePhotoAlbumInput {
+	title: String!
+	description: String
+	"""
+	One of its photos to stand for it; null is its newest.
+	"""
+	coverWorkId: ID
+}
+
+input UpdatePhotoShareLinkInput {
+	"""
+	When it stops working; null is never.
+	"""
+	expiresAt: DateTime
+	allowDownload: Boolean!
 }
 
 type User {
@@ -7548,6 +8060,10 @@ input WorkRuleInput {
 Directs the executor to include this field or fragment only when the `if` argument is true.
 """
 directive @include(if: Boolean!) on FIELD | FRAGMENT_SPREAD | INLINE_FRAGMENT
+"""
+Indicates that an Input Object is a OneOf Input Object (and thus requires exactly one of its field be provided)
+"""
+directive @oneOf on INPUT_OBJECT
 """
 Directs the executor to skip this field or fragment when the `if` argument is true.
 """

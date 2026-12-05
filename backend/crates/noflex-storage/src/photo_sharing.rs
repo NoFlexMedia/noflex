@@ -152,7 +152,8 @@ pub struct PhotoAlbum {
     pub description: Option<String>,
     /// The photo chosen to stand for it; null is its newest.
     pub cover_work_id: Option<WorkId>,
-    /// How photos in it are kept, when the album says.
+    /// How photos in it are kept, when the album says. Nothing sets it yet.
+    #[graphql(skip)]
     pub fidelity: Option<PhotoFidelity>,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,

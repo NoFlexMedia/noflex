@@ -25,7 +25,9 @@ use sha1::{Digest, Sha1};
 use thiserror::Error;
 use time::OffsetDateTime;
 
+mod link_token;
 mod throttle;
+pub use link_token::{sign_link_token, verify_link_token};
 pub use throttle::{ClientAddr, LoginThrottle};
 
 #[derive(Debug, Error)]

@@ -11,7 +11,7 @@ use noflex_storage_turso::TursoStore;
 use serde_json::Value;
 use time::OffsetDateTime;
 
-fn user(name: &str, is_admin: bool) -> User {
+pub(crate) fn user(name: &str, is_admin: bool) -> User {
     User {
         id: UserId::new(),
         username: name.into(),
@@ -29,7 +29,7 @@ fn user(name: &str, is_admin: bool) -> User {
     }
 }
 
-async fn run(
+pub(crate) async fn run(
     schema: &NoflexSchema,
     user: &User,
     query: impl Into<String>,
@@ -311,7 +311,7 @@ async fn beginning_an_upload_dedupes_resumes_and_holds_to_the_quota() {
 }
 
 /// Lands a still in `library` as an upload would, taken at `taken`.
-async fn land(
+pub(crate) async fn land(
     store: &dyn Storage,
     library: noflex_core::LibraryId,
     seed: u8,

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use async_graphql::{Context, Enum, ErrorExtensions as _, InputObject, Object, SimpleObject};
 use noflex_core::{LibraryId, MediaFileId, UserId, WorkId};
 use noflex_storage::{
-    Library, LibraryConfig, LibraryKind, MediaUrlSigner, PhotoScope, Storage, StorageError,
+    Library, LibraryConfig, LibraryKind, MediaUrlSigner, Storage, StorageError,
     domain::{ScanSchedule, percent_encode},
     photos::{
         PhotoAsset, PhotoFidelity, PhotoLibrary, PhotoMonth, PhotoPolicy, PhotoUpload, UploadStart,
@@ -27,6 +27,15 @@ pub use service::{
     PhotoCaller, PhotoVaultError, PhotoVaultService, ServerKeyExport, ServerKeyFile,
 };
 pub use transfer::{PhotoTransferMutation, PhotoTransferQuery};
+mod albums;
+mod organize;
+mod sharing;
+
+pub use albums::{PhotoAlbumsMutation, PhotoAlbumsQuery};
+pub use organize::PhotoOrganizeMutation;
+use organize::{PhotoScopeInput, scope_of};
+pub(crate) use sharing::JwtLinkTokens;
+pub use sharing::{PhotoSharingMutation, PhotoSharingQuery, shared_photo_token_target};
 
 /// The longest an optimized photo's original can be kept, in days.
 const MAX_GRACE_DAYS: u32 = 365;
@@ -186,22 +195,29 @@ impl PhotosQuery {
             .map_err(gql_err)
     }
 
-    /// The months the caller's timeline has photos and videos in, newest
-    /// first, with how many: enough to lay out a scrubber and placeholders
-    /// for all of it before loading any. Archived and trashed ones aren't on
-    /// the timeline. Empty without a library.
-    async fn photo_timeline(&self, ctx: &Context<'_>) -> async_graphql::Result<Vec<PhotoMonth>> {
+    /// The months `scope` has photos and videos in, newest first, with how
+    /// many: enough to lay out a scrubber and placeholders for all of it
+    /// before loading any. Without `scope` it's the caller's timeline, which
+    /// leaves archived and trashed photos out and takes in what partners
+    /// share into it. Empty for a scope the caller can't see.
+    async fn photo_timeline(
+        &self,
+        ctx: &Context<'_>,
+        scope: Option<PhotoScopeInput>,
+    ) -> async_graphql::Result<Vec<PhotoMonth>> {
         storage(ctx)?
-            .photo_months(access::user(ctx)?, PhotoScope::Timeline)
+            .photo_months(access::user(ctx)?, scope_of(scope))
             .await
             .map_err(gql_err)
     }
 
-    /// The caller's timeline in `month` (`YYYY-MM`), newest first.
+    /// `scope`'s photos and videos taken in `month` (`YYYY-MM`), newest
+    /// first; see `photoTimeline`.
     async fn photo_month(
         &self,
         ctx: &Context<'_>,
         month: String,
+        scope: Option<PhotoScopeInput>,
     ) -> async_graphql::Result<Vec<PhotoAsset>> {
         let valid = month.len() == 7
             && month.as_bytes()[4] == b'-'
@@ -213,7 +229,7 @@ impl PhotosQuery {
             return Err(async_graphql::Error::new("a month is written YYYY-MM"));
         }
         storage(ctx)?
-            .photo_month_assets(access::user(ctx)?, PhotoScope::Timeline, &month)
+            .photo_month_assets(access::user(ctx)?, scope_of(scope), &month)
             .await
             .map_err(gql_err)
     }

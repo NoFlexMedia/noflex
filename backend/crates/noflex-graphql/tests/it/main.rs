@@ -26,6 +26,7 @@ mod live_tv;
 mod metadata_manage;
 mod metadata_search;
 mod multi_server;
+mod photo_sharing;
 mod photos;
 mod play_stats;
 mod playback_events;

@@ -352,6 +352,7 @@ pub fn bundle(root: &Path, options: &BundleOptions) -> Result<()> {
     // Fetched once into the cache, then copied: it's the slow part of a rebuild.
     let model_cache = cache.join("assets");
     model_fetch(root, &model_cache)?;
+    crate::photo_models::fetch_all(root, &model_cache, &cache, true)?;
     run_cp(&model_cache, &out.join("assets"))?;
 
     if linux {
@@ -416,7 +417,9 @@ Third-party software in this bundle, under its own license:
                  where its source and that of every library in it are.
   onnxruntime/   ONNX Runtime, MIT (onnxruntime/LICENSE).
   assets/        EmbeddingGemma 2, Apache-2.0, as packaged by the export named in
-                 packaging/model.toml.
+                 packaging/model.toml; Photos' models, each under the license
+                 packaging/photo-models.toml names; and places from GeoNames
+                 (https://www.geonames.org), CC BY 4.0.
 ";
 
 fn run_in(dir: &Path, program: &str, args: &[&str]) -> Result<()> {

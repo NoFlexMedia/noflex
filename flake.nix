@@ -320,6 +320,55 @@
         acceleratorPacks = pkgs.lib.filterAttrs (_: pack: pack.meta.license.free)
           (import ./nix/accelerators.nix {inherit pkgs;});
 
+        # Photos' models and gazetteer from packaging/photo-models.toml, laid out
+        # as `cargo xtask model-fetch` does. Weights pinned `redistribute = false`
+        # are left out, as they are of release bundles; `photos-face-model` has
+        # them for an operator who accepts their terms.
+        photoPins = (builtins.fromTOML (builtins.readFile ./packaging/photo-models.toml)).model;
+        photoModel = model:
+          if (model.derive or "") == "geonames"
+          then let
+            source = file:
+              pkgs.fetchurl {
+                url = "${model.base_url}/${file.source}";
+                inherit (file) sha256;
+              };
+            files = map source model.file;
+          in
+            pkgs.runCommand "noflex-${model.dir}" {
+              nativeBuildInputs = [pkgs.unzip pkgs.gawk];
+              outputHashAlgo = "sha256";
+              outputHashMode = "flat";
+              outputHash = model.places_sha256;
+            } ''
+              unzip -p ${builtins.elemAt files 2} \
+                | LC_ALL=C awk -f ${./packaging/geonames/derive.awk} \
+                  ${builtins.elemAt files 0} ${builtins.elemAt files 1} - > $out
+            ''
+          else null;
+        photosModelsWith = keep:
+          pkgs.runCommand "noflex-photos-models" {} (pkgs.lib.concatMapStrings (model:
+            if (model.derive or "") == "geonames"
+            then "install -Dm444 ${photoModel model} $out/${model.dir}/places.tsv\n"
+            else
+              pkgs.lib.concatMapStrings (file: ''
+                install -Dm444 ${pkgs.fetchurl {
+                  url = "${model.base_url}/${file.source}";
+                  inherit (file) sha256;
+                }} $out/${model.dir}/${baseNameOf file.source}
+              '')
+              model.file)
+          (builtins.filter keep photoPins));
+        photosModels = photosModelsWith (model: model.redistribute or true);
+        photosFaceModel = photosModelsWith (model: !(model.redistribute or true));
+
+        # Everything first-party reads from the assets directory, copied into
+        # one: the host refuses an asset whose real path leaves it.
+        assets = pkgs.runCommand "noflex-assets" {} ''
+          mkdir -p $out
+          cp -r --no-preserve=mode ${embeddingsModel}/. ${photosModels}/. $out/
+        '';
+
         # ---------------------------------------------------------------
         # Dev shells, composed from these groups
         # ---------------------------------------------------------------
@@ -532,6 +581,9 @@
             default = noflex;
             inherit noflex web site ffmpeg;
             embeddings-model = embeddingsModel;
+            photos-models = photosModels;
+            photos-face-model = photosFaceModel;
+            inherit assets;
             # Every first-party plugin in one directory, for a plugin search path.
             plugins = pkgs.symlinkJoin {
               name = "noflex-plugins";

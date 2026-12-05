@@ -1,0 +1,145 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Photos' models and gazetteer, read by `cargo xtask model-fetch` and the
+# flake's `photos-models`. Each `[[model]]` fills one slot of the photo
+# analysis worker (`noflex-server/src/photos/analysis.rs`) and lands in
+# `<assets>/<dir>/` under each file's basename; the dir is the slot's model
+# name, so changing a pin's dir reanalyses every photo in that slot. Pinned
+# to revisions, as these are community exports: measure a new one with
+# `cargo run -p noflex-vision --example analyse` before it lands here.
+#
+# `redistribute = false` marks weights whose terms don't allow shipping them
+# in a release bundle; an operator fetches them with `model-fetch`.
+
+# SigLIP 2 base patch-16 at 224 px, Apache-2.0. The image tower is the fp32
+# export: its int8 one keeps 0.83 cosine with it and loses the ranking. The
+# text tower, which the `noflex-siglip` plugin runs, is int8: it ranks as the
+# fp32 one does at a quarter the size.
+[[model]]
+slot = "semantic"
+dir = "siglip2-base-p16-224"
+license = "Apache-2.0"
+source = "https://huggingface.co/google/siglip2-base-patch16-224"
+base_url = "https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/ba1f3b0843f24bc5417d38e19c37b287d719b2f4"
+
+[[model.file]]
+source = "onnx/vision_model.onnx"
+sha256 = "c0573e3f4140c3a7c4e9cc5912bd6b26a033b46a6a8e8af26cbea262b163bcad"
+
+[[model.file]]
+source = "onnx/text_model_quantized.onnx"
+sha256 = "3a0603d3a00c05a80a6ded4743c16aaac7b1e62cdcc7e362e7ce418659b96400"
+
+[[model.file]]
+source = "tokenizer.json"
+sha256 = "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322"
+
+# YuNet (2023mar), MIT: face boxes with five landmarks.
+[[model]]
+slot = "faces"
+dir = "yunet"
+license = "MIT"
+source = "https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet"
+base_url = "https://huggingface.co/opencv/face_detection_yunet/resolve/3cc26e7f1014a5ee5d74a42acee58bafc9d0a310"
+
+[[model.file]]
+source = "face_detection_yunet_2023mar.onnx"
+sha256 = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"
+
+# CVLface KP-RPE ViT-B trained on WebFace12M, with its DFA keypoint aligner,
+# as one graph (OpenKiwi's export, unchanged weights). The code is MIT; the
+# weights' pages ask users to follow WebFace12M's terms, which are research
+# only, so the export is offered for personal, non-commercial use. Not in
+# release bundles. FaceLiVTv2 is the alternative for low-power hosts, unpinned
+# until its weights' license is known.
+[[model]]
+slot = "faces"
+dir = "kprpe-vitb-dfa"
+license = "MIT code; weights follow WebFace12M's research-only terms"
+source = "https://huggingface.co/minchul/cvlface_adaface_vit_base_kprpe_webface12m"
+redistribute = false
+base_url = "https://huggingface.co/openkiwi-ai/kprpe-vitb-dfa/resolve/4ea529d988cb478973b11a7baa02193114b87065"
+
+[[model.file]]
+source = "kprpe-vitb-dfa.onnx"
+sha256 = "d4770875c2218e5167da27f0eb7fa7e99ae3021d9df093972953b4d7c2bd1627"
+
+# RF-DETR Nano, Apache-2.0, COCO-pretrained and unmodified: pets to identify,
+# and every photo's labels.
+[[model]]
+slot = "pets"
+dir = "rfdetr-nano"
+license = "Apache-2.0"
+source = "https://github.com/roboflow/rf-detr"
+base_url = "https://huggingface.co/open-noodle/rfdetr-nano/resolve/1618db5f22919339f4347d436da8c43afaf91926"
+
+[[model.file]]
+source = "detection/model.onnx"
+sha256 = "21045851f3906c7d424874363fe933477fda7210bad0d7a69659fb98f8845890"
+
+# Open Noodle's pet recognition, small: a frozen DINOv2-S and a projection
+# trained on openly licensed dogs and cats, Apache-2.0.
+[[model]]
+slot = "pets"
+dir = "pet-recognition-small"
+license = "Apache-2.0"
+source = "https://huggingface.co/open-noodle/pet-recognition-small"
+base_url = "https://huggingface.co/open-noodle/pet-recognition-small/resolve/9dd4c915be29a81b116b3e30eb996c59d0e7ede0"
+
+[[model.file]]
+source = "recognition/model.onnx"
+sha256 = "6a5e2373ab348bed588cef4072f3914ca9c8bacde3e8d0651019e8dad86b24ba"
+
+# PP-OCRv5 mobile, Apache-2.0: the text detector and the multilingual
+# recognizer, whose `inference.yml` carries its character list.
+[[model]]
+slot = "ocr"
+dir = "pp-ocrv5-mobile-det"
+license = "Apache-2.0"
+source = "https://github.com/PaddlePaddle/PaddleOCR"
+base_url = "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d"
+
+[[model.file]]
+source = "inference.onnx"
+sha256 = "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d"
+
+[[model]]
+slot = "ocr"
+dir = "pp-ocrv5-mobile-rec"
+license = "Apache-2.0"
+source = "https://github.com/PaddlePaddle/PaddleOCR"
+base_url = "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec_onnx/resolve/ed152b8b495f84de93cda5709d768548a9127622"
+
+[[model.file]]
+source = "inference.onnx"
+sha256 = "da72dc72ca4dc220df0dfde68c1dedc31c58d3e76a25871122e5056227d50092"
+
+[[model.file]]
+source = "inference.yml"
+sha256 = "5dfeb2777f6d0db8177d8128a8acfcf6e6276dc4ac73ea3bf0dc06d6a5e85d8e"
+
+# GeoNames' cities of 1,000 people or more, regions and countries, CC BY 4.0
+# (https://www.geonames.org). GeoNames republishes its dump daily at the same
+# URLs, so the pin is the Internet Archive's copy of one day's. Only the
+# gazetteer `packaging/geonames/derive.awk` makes from them, `places.tsv`,
+# lands in the assets; `places_sha256` is its hash.
+[[model]]
+slot = "places"
+dir = "geonames"
+license = "CC BY 4.0, GeoNames (https://www.geonames.org)"
+source = "https://download.geonames.org/export/dump/"
+base_url = "https://web.archive.org/web"
+derive = "geonames"
+places_sha256 = "2fb1675772ac0cf85351bb91c82d7f045b44a8b9466001e214d587451c6a1f4f"
+
+[[model.file]]
+source = "20261118110012id_/http://download.geonames.org/export/dump/countryInfo.txt"
+sha256 = "79f8f59ea01cbb40438bf1856dd6c2ff201f03f8fc72d0530b2646aaf603ef04"
+
+[[model.file]]
+source = "20261117201220id_/https://download.geonames.org/export/dump/admin1CodesASCII.txt"
+sha256 = "2e4867f5397acb056ea26377601b57af37cb4c81399770225018e9e439e91ad3"
+
+[[model.file]]
+source = "20261116171636id_/http://download.geonames.org/export/dump/cities1000.zip"
+sha256 = "46a35f52226f34dd56b64d57b4e9bb380a8ad06605354f8095ea9cdc561aba2c"

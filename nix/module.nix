@@ -153,10 +153,14 @@ in
 
     pluginAssetsDir = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
-      default = if cfg.plugins.local-embeddings.enable then packages.embeddings-model else null;
-      defaultText = lib.literalExpression
-        "if plugins.local-embeddings.enable then noflex.packages.\${system}.embeddings-model else null";
-      description = "Directory of files plugins read, such as the built-in embedding model. Models an administrator adds live under `models/` in dataDir.";
+      default = packages.assets;
+      defaultText = lib.literalExpression "noflex.packages.\${system}.assets";
+      description = ''
+        Directory of the models plugins and Photos read: the built-in embedding
+        model, and Photos' models and gazetteer. Photos' face model isn't in it,
+        as its weights' terms are non-commercial; `packages.photos-face-model`
+        has it. Models an administrator adds live under `models/` in dataDir.
+      '';
     };
 
     accelerators = lib.mkOption {

@@ -15,7 +15,8 @@
 //   - `ffmpeg-fetch <target> <out>` — download the ffmpeg build the lock pins.
 //   - `ffmpeg-verify <target> <dir>` — check an ffmpeg has what we require.
 //   - `ffmpeg-lock [<tag> | --check]` — pin an ffmpeg-builds release.
-//   - `model-fetch <assets_dir>` — download the pinned embedding model.
+//   - `model-fetch <assets_dir>` — download the pinned embedding model and
+//     Photos' models and gazetteer.
 //   - `bundle <target>` — assemble a release bundle under `dist/`.
 //   - `third-party check|sync|source <out>` — the third-party code the apps
 //     ship, as `packaging/third-party/apps.toml` records it.
@@ -23,6 +24,7 @@
 mod bundle;
 mod download;
 mod ffmpeg;
+mod photo_models;
 mod third_party;
 
 use std::{
@@ -94,7 +96,9 @@ COMMANDS:
                                Check the ffmpeg in <dir> has every encoder,
                                filter and muxer that target requires.
     model-fetch <assets_dir>   Download the embedding model pinned in
-                               packaging/model.toml, checking its hashes.
+                               packaging/model.toml and Photos' models in
+                               packaging/photo-models.toml, checking their
+                               hashes, and derive Photos' gazetteer.
     bundle <target> [--ffmpeg <dir>] [--web <dir>] [--profile <profile>]
                                Assemble dist/noflex-<target>/ and its archive:
                                the server, plugins, ffmpeg, ONNX Runtime and the
@@ -151,7 +155,15 @@ fn model_fetch(args: &[String]) -> Result<()> {
     let [assets] = args else {
         bail!("expected <assets_dir>");
     };
-    bundle::model_fetch(&checkout_root()?, Path::new(assets))
+    let root = checkout_root()?;
+    let assets = Path::new(assets);
+    bundle::model_fetch(&root, assets)?;
+    photo_models::fetch_all(
+        &root,
+        assets,
+        &env::temp_dir().join("noflex-model-sources"),
+        false,
+    )
 }
 
 fn bundle_command(args: &[String]) -> Result<()> {

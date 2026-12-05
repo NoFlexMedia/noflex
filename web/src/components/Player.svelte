@@ -1,7 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import { onMount, tick, untrack } from "svelte";
-  import { MediaQuery } from "svelte/reactivity";
   import { pushState } from "$app/navigation";
   import { page } from "$app/state";
   import Check from "phosphor-svelte/lib/Check";
@@ -107,9 +106,6 @@
   let switching = false;
 
   let mini = $derived(player.mini);
-  // Below the sidebar's breakpoint the mini player is a bar above the navigation.
-  const narrow = new MediaQuery("max-width: 759px");
-  let docked = $derived(mini && narrow.current);
 
   let edition = $derived(playback.edition);
   let trick = $derived(edition?.trickplay);
@@ -361,7 +357,7 @@
     else root?.focus();
   }
 
-  // ---- mini player: drag to a corner, resize from the inner one, swipe the bar away
+  // ---- mini player: drag to a corner, resize from the inner one
   const PLACE_KEY = "noflex.miniPlayer.place";
   let place = $state(readPlace());
   let shift = $state(null);
@@ -374,11 +370,12 @@
     return { corner: "br", width: 400 };
   }
   $effect(() => { try { localStorage.setItem(PLACE_KEY, JSON.stringify(place)); } catch { /* storage unavailable */ } });
-  const clampWidth = (width) => Math.round(Math.max(240, Math.min(width, 720, innerWidth * 0.6)));
+  // Matches the card's CSS clamp: a phone (below the sidebar's breakpoint) allows a smaller card.
+  const clampWidth = (width) => Math.round(Math.max(innerWidth < 760 ? 160 : 240, Math.min(width, 720, innerWidth * 0.6)));
 
   function miniDown(event) {
     if (event.button !== 0 || event.target.closest(".mini-btn")) return;
-    const kind = event.target.closest(".grip") ? "resize" : docked ? "swipe" : "move";
+    const kind = event.target.closest(".grip") ? "resize" : "move";
     gesture = { kind, x: event.clientX, y: event.clientY, width: root.offsetWidth, moved: false };
     event.currentTarget.setPointerCapture(event.pointerId);
   }
@@ -394,7 +391,6 @@
       const down = ((place.corner[0] === "b" ? -dy : dy) * 16) / 9;
       place.width = clampWidth(gesture.width + (Math.abs(across) > Math.abs(down) ? across : down));
     }
-    else if (gesture.kind === "swipe") shift = { x: 0, y: Math.max(0, dy) };
     else shift = { x: dx, y: dy };
   }
   function miniUp() {
@@ -402,8 +398,7 @@
     gesture = null;
     if (!done) return;
     if (!done.moved) { if (done.kind !== "resize") resize(false); return; }
-    if (done.kind === "swipe") { if ((shift?.y ?? 0) > 40) close(); else shift = null; }
-    else if (done.kind === "move") snap();
+    if (done.kind === "move") snap();
   }
   function miniCancel() { gesture = null; shift = null; }
   // Let go anywhere, and it settles into the nearest corner.
@@ -925,11 +920,10 @@
   class="player"
   class:idle={!chromeVisible && !mini}
   class:mini
-  class:docked
   bind:this={root}
   bind:clientWidth={boxWidth}
   bind:clientHeight={boxHeight}
-  data-corner={mini && !docked ? place.corner : undefined}
+  data-corner={mini ? place.corner : undefined}
   style:--mini-w="{place.width}px"
   style:translate={shift ? `${shift.x}px ${shift.y}px` : undefined}
   role={mini ? "region" : "dialog"}
@@ -966,7 +960,7 @@
     onerror={() => { if (video?.error) error = "Your browser couldn’t decode this stream."; }}
   >{#each delivered as track (track.url)}<track kind="subtitles" src={track.url} srclang={track.language ?? ""} label={trackLabel(track)} data-index={track.index} />{/each}</video>
 
-  {#if cues.length && !docked}
+  {#if cues.length}
     <div class="cues" bind:clientHeight={cueHeight} style:bottom="{cueBottom}px" style:translate="0 {-cueLift}px" style:font-size="{cueSize}px">
       {#each cues as cue (cue)}<p><span {@attach (node) => node.replaceChildren(cue.getCueAsHTML())}></span></p>{/each}
     </div>
@@ -987,14 +981,10 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="mini-ui" onpointerdown={miniDown} onpointermove={miniMove} onpointerup={miniUp} onpointercancel={miniCancel}>
       {#if !live}<span class="mini-progress" style:width="{duration ? (current / duration) * 100 : 0}%"></span>{/if}
-      {#if docked}
-        <button class="mini-text" aria-label="Expand player" onclick={() => resize(false)}><strong>{playback.title}</strong>{#if playback.subtitle}<small>{playback.subtitle}</small>{/if}</button>
-      {:else}
-        <span class="grip" aria-hidden="true"></span>
-        <button class="mini-btn expand" aria-label="Expand player" onclick={() => resize(false)}><CornersOut size={18} /></button>
-        <div class="mini-text"><strong>{playback.title}</strong>{#if playback.subtitle}<small>{playback.subtitle}</small>{/if}</div>
-      {/if}
-      {#if !isGuest}<button class="mini-btn play" aria-label={paused ? "Play" : "Pause"} onclick={toggle}>{#if paused}<Play size={docked ? 20 : 24} weight="fill" />{:else}<Pause size={docked ? 20 : 24} weight="fill" />{/if}</button>{/if}
+      <span class="grip" aria-hidden="true"></span>
+      <button class="mini-btn expand" aria-label="Expand player" onclick={() => resize(false)}><CornersOut size={18} /></button>
+      <div class="mini-text"><strong>{playback.title}</strong>{#if playback.subtitle}<small>{playback.subtitle}</small>{/if}</div>
+      {#if !isGuest}<button class="mini-btn play" aria-label={paused ? "Play" : "Pause"} onclick={toggle}>{#if paused}<Play size={24} weight="fill" />{:else}<Pause size={24} weight="fill" />{/if}</button>{/if}
       <button class="mini-btn close" aria-label="Close player" onclick={close}><X size={18} /></button>
     </div>
   {:else}
@@ -1291,9 +1281,8 @@
     .player:not(.idle, .mini) .waiting { display: none; }
   }
 
-  /* Mini player: a card in a corner of the window, or a bar above the phone navigation. */
-  .player.mini { inset: auto; z-index: 60; border-radius: var(--r); box-shadow: var(--shadow-3), 0 0 0 1px var(--line-strong); animation: none; touch-action: none; }
-  .player.mini:not(.docked) { width: clamp(240px, var(--mini-w), min(720px, 60vw)); aspect-ratio: 16 / 9; }
+  /* Mini player: a card in a corner of the window. */
+  .player.mini { inset: auto; z-index: 60; border-radius: var(--r); box-shadow: var(--shadow-3), 0 0 0 1px var(--line-strong); animation: none; touch-action: none; width: clamp(240px, var(--mini-w), min(720px, 60vw)); aspect-ratio: 16 / 9; }
   .player[data-corner^="t"] { top: calc(var(--topbar-h) + 12px); }
   .player[data-corner^="b"] { bottom: 20px; }
   .player[data-corner$="l"] { left: calc(var(--nav-w) + 20px); }
@@ -1323,16 +1312,17 @@
   [data-corner="tl"] .grip { bottom: 4px; right: 4px; border-width: 0 2px 2px 0; border-bottom-right-radius: 6px; cursor: nwse-resize; }
   @media (hover: none) { .mini-ui::before, .mini-btn, .mini-ui .mini-text, .grip { opacity: 1; } }
 
-  .player.docked { left: 8px; right: 8px; bottom: calc(68px + env(safe-area-inset-bottom)); height: 60px; background: var(--bg-overlay); backdrop-filter: blur(22px) saturate(1.4); }
-  .docked video, .docked .center { right: auto; width: 107px; background: #000; }
-  .docked .loader { width: 24px; height: 24px; border-width: 2px; }
-  .docked .flash span { width: 40px; height: 40px; }
-  .docked .flash :global(svg) { width: 20px; height: 20px; }
-  .docked .mini-ui { display: grid; grid-template-columns: 107px minmax(0, 1fr) auto auto; align-items: center; padding-right: 4px; cursor: auto; }
-  .docked .mini-ui::before { display: none; }
-  .docked :is(.mini-btn, .mini-text) { position: static; opacity: 1; margin: 0; background: none; }
-  .docked .mini-btn { width: 44px; height: 44px; }
-  .docked .mini-text { grid-column: 2; display: grid; min-width: 0; height: 100%; align-content: center; padding: 0 10px; text-align: left; color: var(--text); }
-  .docked .mini-progress { top: 0; bottom: auto; height: 2px; }
-  :global(body:has(.player.docked) #main) { padding-bottom: 148px; }
+  /* A phone's card is smaller, clears the navigation bar, and sits nearer the edges. */
+  @media (max-width: 759px) {
+    .player.mini { width: clamp(160px, var(--mini-w), 60vw); }
+    .player[data-corner^="t"] { top: calc(var(--topbar-h) + 8px); }
+    .player[data-corner^="b"] { bottom: calc(76px + env(safe-area-inset-bottom)); }
+    .player[data-corner$="l"] { left: 12px; }
+    .player[data-corner$="r"] { right: 12px; }
+    .mini-btn.expand { top: 8px; left: 8px; }
+    .mini-btn.close { top: 8px; right: 8px; }
+    .mini-btn.play { width: 44px; height: 44px; margin: -22px 0 0 -22px; }
+    .mini-ui .mini-text { left: 10px; right: 10px; bottom: 8px; }
+    .mini-text small { display: none; }
+  }
 </style>

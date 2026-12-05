@@ -450,8 +450,9 @@ impl PlaybackMutation {
         storage.user_data(user, target).await.map_err(gql_err)
     }
 
-    /// Clear the played flag on a work or edition, and on every episode of
-    /// a series or season. Resume positions stay.
+    /// Mark a work or edition unwatched, and every episode of a series or
+    /// season: the played flag and resume position both go, so it starts
+    /// over and leaves Continue Watching.
     async fn mark_unplayed(
         &self,
         ctx: &Context<'_>,
@@ -465,11 +466,12 @@ impl PlaybackMutation {
         authorize_target(ctx, storage, target).await?;
         if let PlayTarget::Work(work) = target {
             let access = crate::access::request_user(ctx)?.access_user_id();
-            // Only what's watched: unmarking touches `last_played`, which
-            // would bring untouched episodes into recent activity.
+            // Only what's been started: unmarking touches `last_played`,
+            // which would bring untouched episodes into recent activity.
             for episode in playable_descendants(storage, access, work).await? {
                 let episode = PlayTarget::Work(episode);
-                if is_played(storage, user, episode).await? {
+                let data = storage.user_data(user, episode).await.map_err(gql_err)?;
+                if data.played || data.position_ms.is_some_and(|position| position > 0) {
                     storage
                         .mark_played(user, episode, false)
                         .await

@@ -7,23 +7,25 @@ import { useNavigate, useParams } from "@solidjs/router";
 import { Column, Row } from "@solidtv/solid/primitives";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from "solid-js";
 import { hasFocus, type ElementNode, type NodeProps } from "@solidtv/solid";
-import { audioFormat, codecName, dynamicRange, levelName, probedCodec, profileName, runtime, techBadges, timecode, titleCase, versionLabel } from "$format";
+import { audioFormat, codecName, dynamicRange, levelName, probedCodec, profileName, runtime, techBadges, titleCase } from "$format";
+import { canMarkUnwatched, canSmartMark, editionLabel, favoriteLabel, fileLabel, loadSmartMarks, markedEpisodes, markWatched, NO_MARKS, offersResume, pickUpNext, playLabel, RESTART_LABEL, resumeMsOf, setFavorite, smartMarkTip, toggleSmartMark, UNWATCHED_LABEL, upNextLabel, WATCHED_LABEL, type SmartMarks, type UpNext } from "$lib/actions.js";
 import { sought } from "$lib/focus.js";
 import { bytes } from "$lib/format.js";
-import { MARK_FOR_SMART_TRANSCODING, MARK_PLAYED, MARK_UNPLAYED, MEDIA_FILES, SET_FAVORITE, SMART_MARKS_FOR_WORK, UNMARK_FOR_SMART_TRANSCODING, WORK_CRUMB, WORK_DETAIL } from "$lib/graphql/documents.js";
-import { createQuery, request } from "$lib/graphql.js";
+import { MEDIA_FILES, WORK_CRUMB, WORK_DETAIL } from "$lib/graphql/documents.js";
+import { createQuery } from "$lib/graphql.js";
 import { latest } from "$lib/indexing.js";
-import { pickImage } from "$lib/images.js";
+import { pickImage, sized } from "$lib/images.js";
 import type { ClientCapabilities } from "$codecs";
 import { fetchChildren, isPlayable, playableHere, player, playWork, subtitleFor } from "$lib/playback.js";
 import { revealInRow } from "$lib/rows.js";
-import { app, thisDeviceId } from "$lib/session.js";
+import { app } from "$lib/session.js";
+import { mediaUrl } from "$lib/tokens.js";
 import { audioChoices, preferredAudio, preferredSubtitle, subtitleChoices } from "$tracks";
-import type { Edition, MediaFile, Work, SmartMarkState } from "$lib/types.js";
-import { attempt, toast, ui } from "$lib/ui.js";
+import type { Edition, MediaFile, Work } from "$lib/types.js";
+import { ui } from "$lib/ui.js";
 import { chapterStops } from "$player";
 import { setUserData, userDataOf } from "$lib/watch.js";
-import { color, motion, PAGE_WIDTH, PAGE_X, radius, SCREEN, type, weight } from "../theme.js";
+import { color, duration, ease, motion, PAGE_WIDTH, PAGE_X, radius, SCREEN, type, weight } from "../theme.js";
 import Icon from "$components/Icon.js";
 import Button, { labelWidth } from "$components/Button.js";
 import ChapterRail, { CHAPTER_HEIGHT } from "$components/player/ChapterRail.js";
@@ -61,8 +63,12 @@ function Badge(props: { label: string }) {
   );
 }
 
-function CastCard(props: NodeProps & { name: string; detail?: string }) {
+function CastCard(props: NodeProps & { name: string; detail?: string; photo?: string | null }) {
   const [focused, setFocused] = createSignal(false);
+  const [loaded, setLoaded] = createSignal(false);
+  const [failed, setFailed] = createSignal(false);
+  // A headshot is a portrait: made square from its top, it keeps the head.
+  const src = () => (props.photo && !failed() ? sized(mediaUrl(props.photo), FACE, FACE, "top") : null);
   let node: ElementNode | undefined;
   let revealing: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(revealing));
@@ -81,8 +87,26 @@ function CastCard(props: NodeProps & { name: string; detail?: string }) {
         if (has) revealing = setTimeout(() => { if (node) revealInRow(node); }, 0);
       }}
     >
-      <view x={(CARD - FACE) / 2} width={FACE} height={FACE} borderRadius={FACE / 2} color={tintOf(props.name)} border={{ width: 4, color: focused() ? color.focus : color.clear }}>
-        <text width={FACE} height={FACE} lineHeight={FACE} contain="both" textAlign="center" fontSize={type.title} fontWeight={weight.bold}>{initials(props.name)}</text>
+      <view x={(CARD - FACE) / 2} width={FACE} height={FACE} borderRadius={FACE / 2} color={tintOf(props.name)}>
+        {/* Text draws over every quad, so the initials go once the photo is in. */}
+        <Show when={!src() || !loaded()}>
+          <text width={FACE} height={FACE} lineHeight={FACE} contain="both" textAlign="center" fontSize={type.title} fontWeight={weight.bold}>{initials(props.name)}</text>
+        </Show>
+        <Show when={src()}>
+          {(url) => (
+            <view
+              src={url()}
+              width={FACE}
+              height={FACE}
+              borderRadius={FACE / 2}
+              // The renderer only loads what it would draw, so this can't start at 0.
+              alpha={loaded() ? 1 : 0.001}
+              transition={{ alpha: { duration: duration.slow, easing: ease.out } }}
+              onEvent={{ loaded: () => setLoaded(true), failed: () => setFailed(true) }}
+            />
+          )}
+        </Show>
+        <view width={FACE} height={FACE} borderRadius={FACE / 2} color={color.clear} border={{ width: 4, color: focused() ? color.focus : color.clear }} />
       </view>
       <text y={FACE + 14} width={CARD} contain="width" maxLines={1} textAlign="center" fontSize={type.caption} fontWeight={weight.semibold} color={focused() ? color.text : color.text2}>{props.name}</text>
       <Show when={props.detail}>
@@ -95,10 +119,10 @@ type SheetKind = "version" | "edition" | "audio" | "subtitle";
 
 function Children(props: {
   work: Work;
-  /** Counts marks that took a series' or season's episodes with them. */
+  /** Counts marks that took episodes with them, or changed one (`markedEpisodes`), wherever they were made. */
   marked: number;
   onMark: (target: Work, played: boolean) => Promise<unknown>;
-  onUpNext: (next: { work: Work; resume?: boolean; rewatch?: boolean } | null) => void;
+  onUpNext: (next: UpNext | null) => void;
 }) {
   const navigate = useNavigate();
   const [top, setTop] = createSignal<Work[]>([]);
@@ -129,9 +153,7 @@ function Children(props: {
       const back = sought();
       const from = seasons.length && back ? groups.findIndex((group) => group.some((item) => `work:${item.id}` === back)) : -1;
       if (from > 0) setSeasonId(seasons[from]!.id);
-      const started = all.find((item) => !item.userData?.played && (item.userData?.positionMs ?? 0) > 0);
-      const next = started ?? all.find((item) => !item.userData?.played);
-      props.onUpNext(next ? { work: next, resume: !!started } : all[0] ? { work: all[0], rewatch: true } : null);
+      props.onUpNext(pickUpNext(all));
     })().catch(() => {});
   }));
 
@@ -217,7 +239,7 @@ export default function Title() {
     setSubtitle(preferredSubtitle(subtitleTracks(), app.playbackPrefs));
   }));
 
-  const [upNext, setUpNext] = createSignal<{ work: Work; resume?: boolean; rewatch?: boolean } | null>(null);
+  const [upNext, setUpNext] = createSignal<UpNext | null>(null);
   createEffect(on(() => params.id, () => setUpNext(null)));
   const [sheet, setSheet] = createSignal<SheetKind | null>(null);
 
@@ -237,7 +259,7 @@ export default function Title() {
   onCleanup(() => { ui.backdropDim = false; });
 
   const known = createMemo(() => (work() ? userDataOf(work()!) : null));
-  const resumeMs = () => (known() && !known()!.played ? known()!.positionMs ?? 0 : 0);
+  const resumeMs = () => resumeMsOf(known());
   const canPlay = () => isPlayable(work());
   const genres = () => work()?.tags?.filter((tag) => tag.namespace === "genre").map((tag) => tag.display).slice(0, 4) ?? [];
   const parental = () => work()?.tags?.find((tag) => tag.namespace === "parental")?.display;
@@ -294,67 +316,42 @@ export default function Title() {
 
   const toggleFavorite = () => {
     const current = work();
-    if (!current) return true;
-    void attempt(async () => {
-      const data = await request(SET_FAVORITE, { id: current.id, favorite: !known()?.favorite });
-      setUserData(current.id, data.setFavorite);
-      setTip(known()?.favorite ? "Remove from favorites" : "Add to favorites");
-    });
+    if (current) void setFavorite(current, !known()?.favorite).then((done) => { if (done) setTip(favoriteLabel(known())); });
     return true;
   };
-  // Marking a series or season marks its episodes on the server, so `Children` rereads them.
-  const [bulkMarked, setBulkMarked] = createSignal(0);
-  const markWatched = (target: Work, played: boolean) => attempt(async () => {
-    const data = played ? (await request(MARK_PLAYED, { id: target.id })).markPlayed : (await request(MARK_UNPLAYED, { id: target.id })).markUnplayed;
-    setUserData(target.id, data);
-    if (target.kind === "SERIES" || target.kind === "SEASON") setBulkMarked((count) => count + 1);
-  });
   const toggleWatched = () => {
     const current = work();
-    if (current) void markWatched(current, !known()?.played).then(() => setTip(known()?.played ? "Mark as unwatched" : "Mark as watched"));
+    if (current) void markWatched(current, !known()?.played).then(() => setTip(known()?.played ? UNWATCHED_LABEL : WATCHED_LABEL));
+    return true;
+  };
+  // Begun but not finished, it can be marked either way. Unwatched clears the progress,
+  // which takes this button away under focus, so focus goes to the one beside it.
+  const begun = () => !known()?.played && canMarkUnwatched(known());
+  let watchedButton: ElementNode | undefined;
+  const startOver = () => {
+    const current = work();
+    if (current) void markWatched(current, false).then(() => {
+      if (watchedButton && !watchedButton.destroyed && !begun()) watchedButton.setFocus();
+      setTip(WATCHED_LABEL);
+    });
     return true;
   };
 
-  const MARK_STATE: Record<SmartMarkState, string> = { WAITING: "in the queue", PREPARING: "preparing", READY: "ready", NOT_NEEDED: "plays as it is", TOO_LARGE: "too large for this server", NO_DEVICES: "no device has it on", NO_SPACE: "waiting for space", FAILED: "failed", DISABLED: "off on this server" };
-  const markState = (mark?: { state: SmartMarkState; progress: number }) => (!mark ? "" : mark.state === "PREPARING" ? `preparing ${Math.round(mark.progress * 100)}%` : MARK_STATE[mark.state]);
-  // A mark for this TV alone, or for every device with smart transcoding on.
-  const [marks, setMarks] = createSignal<{ device: boolean; here: boolean; anyDeviceOn: boolean; deviceState: string; hereState: string }>({ device: false, here: false, anyDeviceOn: true, deviceState: "", hereState: "" });
-  const canMark = () => ["MOVIE", "SERIES", "SEASON", "EPISODE"].indexOf(work()?.kind ?? "") >= 0;
-  const me = thisDeviceId();
-  const loadMarks = (id: string) => request<{ mySmartTranscodeMarks: { device?: { id: string } | null; state: SmartMarkState; progress: number }[]; myDevices: { smartTranscode: boolean }[] }>(SMART_MARKS_FOR_WORK, { work: id }).then((data) => {
-    setMarks({
-      device: data.mySmartTranscodeMarks.some((mark) => !mark.device),
-      here: data.mySmartTranscodeMarks.some((mark) => mark.device?.id === me),
-      anyDeviceOn: data.myDevices.some((device) => device.smartTranscode),
-      deviceState: markState(data.mySmartTranscodeMarks.find((mark) => !mark.device)),
-      hereState: markState(data.mySmartTranscodeMarks.find((mark) => mark.device?.id === me)),
-    });
-  }, () => {});
-  createEffect(on(() => params.id, (id) => { if (id) void loadMarks(id); }));
-  const markTip = (thisTv: boolean) => (thisTv
-    ? marks().here ? `For this TV: ${marks().hereState}. OK unmarks it` : "Smart transcode for this TV"
-    : marks().device ? `For your devices: ${marks().deviceState}. OK unmarks it` : "Mark for smart transcoding");
+  const [marks, setMarks] = createSignal<SmartMarks>(NO_MARKS);
+  const canMark = () => canSmartMark(work());
+  createEffect(on(() => params.id, (id) => { if (id) void loadSmartMarks(id).then(setMarks, () => {}); }));
+  const markTip = (thisTv: boolean) => smartMarkTip(marks(), thisTv);
   const toggleMark = (thisTv: boolean) => {
     const current = work();
-    if (!current) return true;
-    const marked = thisTv ? marks().here : marks().device;
-    void attempt(async () => {
-      await request(marked ? UNMARK_FOR_SMART_TRANSCODING : MARK_FOR_SMART_TRANSCODING, { work: current.id, device: thisTv ? me : null });
-      await loadMarks(current.id);
-      setTip(markTip(thisTv));
-      if (marked) toast("Unmarked", "success");
-      else if (thisTv) toast("It’ll be ready for this TV next", "success");
-      else if (marks().anyDeviceOn) toast("Marked. It’ll be ready next on your devices with smart transcoding on", "success");
-      else toast("Marked, but none of your devices has smart transcoding on. Turn it on in Settings", "info");
-    });
+    if (current) void toggleSmartMark(current.id, thisTv, marks()).then((now) => { if (now) { setMarks(now); setTip(markTip(thisTv)); } });
     return true;
   };
 
   // Read once when opened: the values it picks would otherwise rebuild it mid-pick.
   const sheetFor = (kind: SheetKind) => {
     switch (kind) {
-      case "edition": return { title: "Edition", choices: editions().map((item) => ({ value: item.id, label: item.name || "Standard" })), value: editionId() ?? "", pick: (value: string) => setEditionId(value) };
-      case "version": return { title: "Version", choices: files().map((item) => ({ value: item.id, label: versionLabel(item.probe) ?? item.path.split("/").pop() ?? "File" })), value: mediaId() ?? "", pick: (value: string) => setMediaId(value) };
+      case "edition": return { title: "Edition", choices: editions().map((item) => ({ value: item.id, label: editionLabel(item) })), value: editionId() ?? "", pick: (value: string) => setEditionId(value) };
+      case "version": return { title: "Version", choices: files().map((item) => ({ value: item.id, label: fileLabel(item) })), value: mediaId() ?? "", pick: (value: string) => setMediaId(value) };
       case "audio": return { title: "Audio", choices: audioChoices(audioStreams()), value: String(audio() ?? 0), pick: (value: string) => setAudio(Number(value)) };
       case "subtitle": return { title: "Subtitles", choices: subtitleChoices(subtitleTracks()), value: subtitle() == null ? "off" : String(subtitle()), pick: (value: string) => setSubtitle(value === "off" ? null : Number(value)) };
     }
@@ -379,11 +376,11 @@ export default function Title() {
                       kind="primary"
                       icon="play"
                       busy={player.preparing === work()!.id}
-                      label={resumeMs() > 30_000 ? `Resume from ${timecode(resumeMs())}` : "Play"}
+                      label={playLabel(resumeMs())}
                       onEnter={() => start(false)}
                     />
-                    <Show when={resumeMs() > 30_000}>
-                      <Button size="lg" icon="clock-counter-clockwise" onFocused={tipFor("Play from the beginning")} onEnter={() => start(true)} />
+                    <Show when={offersResume(resumeMs())}>
+                      <Button size="lg" icon="clock-counter-clockwise" onFocused={tipFor(RESTART_LABEL)} onEnter={() => start(true)} />
                     </Show>
                   </Show>
                   {/* There from the start, so focus doesn't jump when the next episode is worked out. */}
@@ -393,12 +390,15 @@ export default function Title() {
                       kind="primary"
                       icon="play"
                       busy={!upNext()}
-                      label={upNext() ? `${upNext()!.resume ? "Resume" : upNext()!.rewatch ? "Watch again" : "Play"} ${subtitleFor(upNext()!.work)}` : "Play"}
+                      label={upNext() ? upNextLabel(upNext()!) : "Play"}
                       onEnter={() => { const next = upNext(); if (next) void playWork(next.work); return true; }}
                     />
                   </Show>
-                  <Button size="lg" icon={known()?.favorite ? "heart-fill" : "heart"} onFocused={tipFor(known()?.favorite ? "Remove from favorites" : "Add to favorites")} onEnter={toggleFavorite} />
-                  <Button size="lg" icon={known()?.played ? "check-circle" : "check"} onFocused={tipFor(known()?.played ? "Mark as unwatched" : "Mark as watched")} onEnter={toggleWatched} />
+                  <Button size="lg" icon={known()?.favorite ? "heart-fill" : "heart"} onFocused={tipFor(favoriteLabel(known()))} onEnter={toggleFavorite} />
+                  <Button ref={(node: ElementNode) => { watchedButton = node; }} size="lg" icon={known()?.played ? "check-circle" : "check"} onFocused={tipFor(known()?.played ? UNWATCHED_LABEL : WATCHED_LABEL)} onEnter={toggleWatched} />
+                  <Show when={begun()}>
+                    <Button size="lg" icon="eye-slash" onFocused={tipFor(UNWATCHED_LABEL)} onEnter={startOver} />
+                  </Show>
                   <Show when={canMark()}>
                     <Button size="lg" icon="sparkle" kind={marks().device ? "primary" : "glass"} onFocused={tipFor(markTip(false))} onEnter={() => toggleMark(false)} />
                     <Button size="lg" icon="television" kind={marks().here ? "primary" : "glass"} onFocused={tipFor(markTip(true))} onEnter={() => toggleMark(true)} />
@@ -447,7 +447,7 @@ export default function Title() {
                 </Show>
                 <text x={INFO_X} y={704} fontSize={22} color={color.text2}>{tip()}</text>
               </view>
-              <Children work={work()!} marked={bulkMarked()} onMark={markWatched} onUpNext={setUpNext} />
+              <Children work={work()!} marked={markedEpisodes()} onMark={markWatched} onUpNext={setUpNext} />
               <Show when={stops().length}>
                 <view width={PAGE_WIDTH} height={SECTION_HEAD + CHAPTER_HEIGHT + 40} forwardFocus={1}>
                   <text height={56} lineHeight={56} fontSize={type.lead} fontWeight={weight.semibold}>Chapters</text>
@@ -471,7 +471,7 @@ export default function Title() {
                   </Show>
                   <Row y={SECTION_HEAD + (crew().length ? 90 : 0)} width={PAGE_WIDTH - 64} height={CAST_HEIGHT} gap={12} scroll="auto">
                     <For each={castCards()}>
-                      {(person) => <CastCard name={person.name} detail={person.character ?? person.role ?? undefined} onEnter={() => { navigate(`/search?q=${encodeURIComponent(person.name)}`); return true; }} />}
+                      {(person) => <CastCard name={person.name} detail={person.character ?? person.role ?? undefined} photo={person.photo?.url} onEnter={() => { navigate(`/search?q=${encodeURIComponent(person.name)}`); return true; }} />}
                     </For>
                   </Row>
                 </view>

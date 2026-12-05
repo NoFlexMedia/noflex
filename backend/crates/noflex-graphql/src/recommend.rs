@@ -111,6 +111,69 @@ pub(crate) async fn recommendations(
     works_in_order(storage, &top).await
 }
 
+/// Up to `limit` movies and series like `work`, most alike first, whether or
+/// not the caller has seen them. An episode or season stands for its series.
+/// Tag similarity, merged with embedding similarity when `embedder_namespace`
+/// is set and the title has a vector. Empty when the caller can't reach the
+/// title.
+pub(crate) async fn more_like_this(
+    storage: &dyn Storage,
+    embedder_namespace: Option<&str>,
+    user: RequestUser,
+    work: WorkId,
+    limit: u32,
+) -> StorageResult<Vec<Work>> {
+    let Some(work) = storage.get_work(work).await? else {
+        return Ok(Vec::new());
+    };
+    let title = crate::stats::root_of(storage, &work).await?;
+    let catalog = storage
+        .work_features(
+            &RECOMMENDED_KINDS,
+            &FEATURE_NAMESPACES,
+            user.access_user_id(),
+        )
+        .await?;
+    // The catalog holds only what the caller can reach.
+    if !catalog.iter().any(|features| features.work == title) {
+        return Ok(Vec::new());
+    }
+    let similarity = Similarity::new(&catalog);
+    let seed = Seed {
+        work: title,
+        weight: 1.0,
+    };
+    let mut rankings = vec![similarity.rank(&[seed], &HashSet::from([title]))];
+    if let Some(namespace) = embedder_namespace
+        && let Some((_, vector)) = storage
+            .work_embeddings(namespace, &[title])
+            .await?
+            .into_iter()
+            .next()
+    {
+        let hits = storage
+            .search_vector(
+                namespace,
+                &vector,
+                &RECOMMENDED_KINDS,
+                user.access_user_id(),
+                limit.saturating_add(1),
+            )
+            .await?;
+        rankings.push(
+            hits.into_iter()
+                .map(|hit| hit.work)
+                .filter(|id| *id != title)
+                .collect(),
+        );
+    }
+    let top = fuse(&rankings)
+        .into_iter()
+        .take(limit as usize)
+        .collect::<Vec<_>>();
+    works_in_order(storage, &top).await
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Seed {
     work: WorkId,
@@ -786,6 +849,65 @@ mod tests {
             .await
             .expect("recommendations");
         assert_eq!(titles(&movies), ["A movie"]);
+    }
+
+    async fn genre(store: &TursoStore, name: &str, works: &[WorkId]) {
+        let tag = store
+            .upsert_tag(&noflex_storage::domain::Tag {
+                id: TagId::new(),
+                namespace: "genre".to_string(),
+                parent_id: None,
+                slug: name.to_lowercase(),
+                display: name.to_string(),
+                metadata: async_graphql::Json(serde_json::json!({})),
+            })
+            .await
+            .expect("tag");
+        for work in works {
+            store
+                .assign_tag(tag, noflex_core::TagTarget::Work(*work), 1.0, "test")
+                .await
+                .expect("assign");
+        }
+    }
+
+    #[tokio::test]
+    async fn more_like_this_ranks_what_a_title_shares_and_takes_an_episode_as_its_show() {
+        let (store, user, library) = store_with_user().await;
+        let show = work(&store, library, "Show").await;
+        let mut series = store.get_work(show).await.expect("get").expect("work");
+        series.kind = WorkKind::Series;
+        store.upsert_work(&series).await.expect("series");
+        let episode = work(&store, library, "Pilot").await;
+        let mut pilot = store.get_work(episode).await.expect("get").expect("work");
+        pilot.kind = WorkKind::Episode;
+        pilot.parent_id = Some(show);
+        store.upsert_work(&pilot).await.expect("episode");
+        let alike = work(&store, library, "Alike").await;
+        let other = work(&store, library, "Other").await;
+        genre(&store, "Noir", &[show, alike]).await;
+        genre(&store, "Comedy", &[other]).await;
+        // Watched titles still count as like it.
+        store
+            .mark_played(user.user_id, PlayTarget::Work(alike), true)
+            .await
+            .expect("played");
+
+        let from_show = more_like_this(&store, None, user, show, 10)
+            .await
+            .expect("more like this");
+        assert_eq!(titles(&from_show).first(), Some(&"Alike"));
+        assert!(!titles(&from_show).contains(&"Show"), "never itself");
+        let from_episode = more_like_this(&store, None, user, episode, 10)
+            .await
+            .expect("more like this");
+        assert_eq!(titles(&from_episode), titles(&from_show));
+        assert!(
+            more_like_this(&store, None, user, WorkId::new(), 10)
+                .await
+                .expect("more like this")
+                .is_empty()
+        );
     }
 
     #[tokio::test]

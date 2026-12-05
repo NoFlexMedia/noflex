@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import { onMount, tick, untrack } from "svelte";
-  import { pushState } from "$app/navigation";
+  import { goto, pushState } from "$app/navigation";
   import { page } from "$app/state";
   import Check from "phosphor-svelte/lib/Check";
   import Info from "phosphor-svelte/lib/Info";
@@ -16,6 +16,7 @@
   import CaretRight from "phosphor-svelte/lib/CaretRight";
   import CornersIn from "phosphor-svelte/lib/CornersIn";
   import CornersOut from "phosphor-svelte/lib/CornersOut";
+  import DeviceRotate from "phosphor-svelte/lib/DeviceRotate";
   import Gear from "phosphor-svelte/lib/Gear";
   import ImageSquare from "phosphor-svelte/lib/ImageSquare";
   import Pause from "phosphor-svelte/lib/Pause";
@@ -47,6 +48,8 @@
   import { transport } from "$lib/transport.svelte.js";
   import { poll, prefersReducedMotion, toast } from "$lib/ui.svelte.js";
   import Artwork from "$components/Artwork.svelte";
+  import PlayerDetails from "$components/PlayerDetails.svelte";
+  import SkipIcon from "$components/SkipIcon.svelte";
   import SubtitleSearch from "$components/SubtitleSearch.svelte";
   import Menu from "$components/ui/Menu.svelte";
   import MenuItem from "$components/ui/MenuItem.svelte";
@@ -55,6 +58,8 @@
   let { playback } = $props();
 
   let root = $state();
+  /** The picture's box: the whole player, or the top of the page on a phone held upright. */
+  let stage = $state();
   let video = $state();
   let hls = null;
   let alternate = null;
@@ -131,6 +136,50 @@
   let switching = false;
 
   let mini = $derived(player.mini);
+
+  // ---- a phone held upright: a page, with the picture at the top -----------
+  // Touch, upright and narrow is a phone: tablets and desktop windows keep the full screen.
+  const PORTRAIT = "(hover: none) and (pointer: coarse) and (orientation: portrait) and (max-width: 599px)";
+  let portrait = $state(false);
+  $effect(() => {
+    const query = matchMedia(PORTRAIT);
+    const update = () => (portrait = query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  });
+  // Held upright by the rotation lock, fullscreen is still the page.
+  let rotationLocked = $state(false);
+  let pageMode = $derived(portrait && !mini && (!fullscreen || rotationLocked));
+  // Chrome on Android locks the rotation only in fullscreen; Safari on an iPhone has
+  // no fullscreen for a page, nor a lock, so it isn't offered there.
+  const canLockRotation = typeof document !== "undefined" && document.fullscreenEnabled && typeof screen.orientation?.lock === "function" && matchMedia("(hover: none) and (pointer: coarse)").matches;
+  let rotationRefused = $state(false);
+  async function toggleRotationLock() {
+    if (rotationLocked) { unlockRotation(); return; }
+    const entered = !document.fullscreenElement;
+    try {
+      if (entered) await root.requestFullscreen();
+      await screen.orientation.lock(screen.orientation.type.startsWith("portrait") ? "portrait" : "landscape");
+      rotationLocked = true;
+    } catch {
+      rotationRefused = true;
+      if (entered && document.fullscreenElement) await document.exitFullscreen().catch(() => {});
+      toast("This browser can’t hold the rotation", "error");
+    }
+  }
+  function unlockRotation() {
+    try { screen.orientation?.unlock?.(); } catch { /* nothing held */ }
+    rotationLocked = false;
+  }
+  /** Upright, the fullscreen button turns the picture sideways where the browser can. */
+  async function goLandscape() {
+    try {
+      if (!document.fullscreenElement) await root.requestFullscreen();
+    } catch { toast("Fullscreen isn’t available here", "error"); return; }
+    rotationLocked = false;
+    await screen.orientation?.lock?.("landscape").catch(() => {});
+  }
 
   let edition = $derived(playback.edition);
   let trick = $derived(edition?.trickplay);
@@ -345,6 +394,12 @@
     await finish();
     await playWork(target, { fromStart: true, keepSize: mini });
   }
+  /** Another episode from the page under the picture, from where the viewer left it. */
+  async function playEpisode(episode) {
+    cancelCountdown();
+    await finish();
+    await playWork(episode);
+  }
 
   // At full size the player owns a history entry, so browser back leaves it
   // instead of moving the page underneath. The id tells this entry from one an
@@ -364,6 +419,22 @@
     const owned = page.state.player === entry;
     await resize(true);
     if (owned) history.back();
+  }
+
+  /**
+   * A title or person opened from under the picture. The player gives up its
+   * history entry first, as Back would, so Back from there returns to the page
+   * beneath: replacing the entry instead leaves that page a shallow state to
+   * SvelteKit, which wouldn't render it again.
+   */
+  async function openFromDetails(href) {
+    if (canMinimize()) await resize(true);
+    if (page.state.player === entry) {
+      const popped = new Promise((resolve) => addEventListener("popstate", resolve, { once: true }));
+      history.back();
+      await popped;
+    }
+    await goto(href);
   }
 
   async function resize(small) {
@@ -572,7 +643,7 @@
   let taps = null;
   function surfaceClick(event) {
     if (pointerKind !== "touch") return toggle();
-    const rect = root.getBoundingClientRect();
+    const rect = stage.getBoundingClientRect();
     const side = event.clientX - rect.left < rect.width / 2 ? -1 : 1;
     const streak = taps && taps.side === side && event.timeStamp - taps.at < (taps.total ? 2 * TAP_GAP : TAP_GAP);
     if (!streak || live || isGuest) {
@@ -747,6 +818,9 @@
     // The subtitle search sits inside the player so it shows in fullscreen;
     // its keys are its own.
     if (event.target instanceof HTMLInputElement || searchingSubtitles || mini) return;
+    // Its menus mount inside it too, and their arrows and Escape are theirs, as
+    // the arrows are the tabs' under the picture.
+    if (event.target.closest?.("[role=menu], [role=tablist]")) return;
     const handled = {
       " ": toggle, k: toggle,
       ArrowLeft: () => skip(-skipStep), j: () => skip(-skipStep),
@@ -927,7 +1001,11 @@
   });
 
   $effect(() => {
-    const onFullscreen = () => (fullscreen = !!document.fullscreenElement);
+    const onFullscreen = () => {
+      fullscreen = !!document.fullscreenElement;
+      // Leaving fullscreen lets go of any rotation held for it.
+      if (!fullscreen) unlockRotation();
+    };
     document.addEventListener("fullscreenchange", onFullscreen);
     showChrome();
     root?.focus();
@@ -941,14 +1019,105 @@
 
 <svelte:window onpagehide={pageExit} />
 
+{#snippet infoPanel()}
+  {@const decision = playback.decision}
+  <aside class="info" aria-label="Playback info">
+    <div class="info-head"><strong>Playback info</strong><button class="ctl small" aria-label="Close playback info" onclick={() => (infoOpen = false)}><X size={16} /></button></div>
+    <dl>
+      <dt>Mode</dt><dd>{decision ? PLAN_LABELS[decision.plan] ?? decision.plan : live ? "Live transcode" : "—"}</dd>
+      {#if decision?.reasons?.length}<dt>Why</dt><dd><ul>{#each decision.reasons as reason (reason.code)}<li>{reason.description}</li>{/each}</ul></dd>{/if}
+      {#if decision}
+        <dt>Container</dt><dd>{flow(decision.source.container ?? "?", decision.target.container ?? "?")}</dd>
+        <dt>Video</dt><dd>{flow(videoText(decision.source), videoText(decision.target))}</dd>
+        <dt>Audio</dt><dd>{flow(audioText(decision.source), audioText(decision.target))}</dd>
+        {#if decision.encoder}<dt>Encoder</dt><dd>{decision.encoder}{decision.hardware ? " (hardware)" : ""}{decision.audioEncoder ? ` · audio ${decision.audioEncoder}` : ""}{decision.tonemap ? " · HDR → SDR tonemap" : ""}</dd>{/if}
+        {#if rate(decision.target.bitrateBps)}<dt>Bitrate</dt><dd>{rate(decision.target.bitrateBps)}</dd>{/if}
+      {/if}
+      {#if !live}<dt>Quality</dt><dd>{choice.kind === "auto" ? "Auto" : choice.kind === "original" ? "Original" : "Pinned"}{stepName ? ` · ${stepName}${level?.bitrate ? ` at ${megabits(level.bitrate)}` : ""}` : ""}</dd>{/if}
+      {#if stats}
+        <dt>Decoded</dt><dd class="tabular">{stats.size}</dd>
+        <dt>Dropped</dt><dd class="tabular">{stats.dropped}</dd>
+        <dt>Buffer</dt><dd class="tabular">{stats.buffer}</dd>
+        {#if stats.bandwidth}<dt>Bandwidth</dt><dd class="tabular">{stats.bandwidth}{stats.level ? ` (stream ${stats.level})` : ""}</dd>{/if}
+      {/if}
+    </dl>
+  </aside>
+{/snippet}
+
+{#snippet upNextCard()}
+  <div class="up-next" role="status">
+    <div class="thumb"><Artwork work={next} kind="thumb" width={220} /><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="16" style:stroke-dashoffset={100 - countdown * 10} /></svg></div>
+    <div class="text"><small>Up next in {countdown}s</small><strong>{next.title}</strong></div>
+    <div class="row"><button class="btn light sm" onclick={playNext}><Play size={14} weight="fill" />Play now</button><button class="btn glass sm" onclick={cancelCountdown}>Cancel</button></div>
+  </div>
+{/snippet}
+
+<!-- Subtitles and Settings sit in the bottom bar, or at the top of a phone's upright picture. -->
+{#snippet subtitleMenu(side)}
+  {#if !live && !isGuest}
+    <Menu portal={root} {side} width={260}>
+      {#snippet trigger(props)}<button {...props} class="ctl" class:on={subtitleIndex != null} aria-label="Subtitles"><Subtitles size={20} /></button>{/snippet}
+      <div class="nf-menu-label">Subtitles</div>
+      <MenuItem icon={subtitleIndex == null ? Check : null} onSelect={() => chooseSubtitle(null)}>Off</MenuItem>
+      {#each delivered as track (track.index)}<MenuItem icon={subtitleIndex === track.index && burned == null ? Check : null} onSelect={() => chooseSubtitle(track.index)}>{trackLabel(track)}</MenuItem>{/each}
+      {#each burnable as track (track.index)}<MenuItem icon={burned === track.index ? Check : null} hint={delivered.some((item) => item.index === track.index) ? "styled" : "burn in"} onSelect={() => chooseSubtitle(track.index, true)}>{trackLabel(track)}</MenuItem>{/each}
+      {#if delivered.length}
+        <div class="nf-menu-sep"></div>
+        <div class="nf-menu-label">Position</div>
+        {#each Object.entries(SUBTITLE_PLACES) as [value, label] (value)}<MenuItem icon={subtitleAt === value ? Check : null} onSelect={() => (subtitleAt = value)}>{label}</MenuItem>{/each}
+      {/if}
+      <div class="nf-menu-sep"></div>
+      <MenuItem icon={MagnifyingGlass} onSelect={() => (searchingSubtitles = true)}>Search online…</MenuItem>
+    </Menu>
+  {/if}
+{/snippet}
+
+{#snippet settingsMenu(side)}
+  <Menu portal={root} {side} width={260} bind:open={settingsOpen} onkeydown={settingsKeys}>
+    {#snippet trigger(props)}<button {...props} class="ctl" aria-label="Settings"><Gear size={20} /></button>
+{/snippet}
+  <div class="settings" class:moved={settingsMoved} class:back={settingsPage === "main"} bind:this={settingsBody}>
+    {#if settingsPage === "quality"}
+      <DropdownMenu.Item class="nf-menu-item settings-back" closeOnSelect={false} onSelect={() => showSettings("main")}><CaretLeft size={17} /><span>Quality</span></DropdownMenu.Item>
+      <div class="nf-menu-sep"></div>
+      <DropdownMenu.Item class="nf-menu-item" data-current={choice.kind === "original" || undefined} onSelect={() => setQuality({ kind: "original" })}><span class="quality">Original<small>{sourceText(playback.decision?.source)}</small></span><Check size={17} class="tick {choice.kind === 'original' ? 'on' : ''}" /></DropdownMenu.Item>
+      <DropdownMenu.Item class="nf-menu-item" data-current={choice.kind === "auto" || undefined} onSelect={() => setQuality({ kind: "auto" })}><span class="quality">Auto<small>adapts to your connection</small></span><Check size={17} class="tick {choice.kind === 'auto' ? 'on' : ''}" /></DropdownMenu.Item>
+      {#each playback.qualities ?? [] as quality (quality.bitrateBps)}
+        {@const on = choice.kind === "pinned" && choice.bitrateBps === quality.bitrateBps}
+        <DropdownMenu.Item class="nf-menu-item" data-current={on || undefined} onSelect={() => setQuality({ kind: "pinned", bitrateBps: quality.bitrateBps })}><span class="quality">{quality.label}<small>{megabits(quality.bitrateBps)}</small></span><Check size={17} class="tick {on ? 'on' : ''}" /></DropdownMenu.Item>
+      {/each}
+    {:else}
+      {#if !live && !isGuest && playback.qualities?.length}
+        <DropdownMenu.Item class="nf-menu-item" data-opens="quality" closeOnSelect={false} onSelect={() => showSettings("quality")}>
+          <SlidersHorizontal size={17} /><span>Quality</span><small>{qualityName}</small><CaretRight size={15} class="caret" />
+        </DropdownMenu.Item>
+        <div class="nf-menu-sep"></div>
+      {/if}
+      <MenuItem icon={infoOpen ? Check : Info} hint="i" onSelect={() => (infoOpen = !infoOpen)}>Playback info</MenuItem>
+      {#if !live}<MenuItem icon={autoSkip ? Check : SkipForward} onSelect={() => (autoSkip = !autoSkip)}>Skip intros and recaps</MenuItem>{/if}
+      <MenuItem icon={backdrop ? Check : ImageSquare} onSelect={() => (backdrop = !backdrop)}>Blurred background</MenuItem>
+      <MenuItem icon={miniPlayer.enabled ? Check : ArrowsInSimple} onSelect={() => setMiniPlayer(!miniPlayer.enabled)}>Keep playing when I go back</MenuItem>
+      {#if canLockRotation && !rotationRefused}<MenuItem icon={rotationLocked ? Check : DeviceRotate} onSelect={toggleRotationLock}>Lock rotation</MenuItem>{/if}
+      {#if !live && !isGuest}
+        <div class="nf-menu-sep"></div>
+        <div class="nf-menu-label">Skip by</div>
+        <!-- One row, for the same reason Quality opens in place. -->
+        <DropdownMenu.RadioGroup class="skip-steps" value={String(skipStep)} onValueChange={(value) => (skipStep = Number(value))}>
+          {#each SKIP_STEPS as step (step)}<DropdownMenu.RadioItem class="nf-menu-item" value={String(step)} closeOnSelect={false} aria-label="{step} seconds">{step} s</DropdownMenu.RadioItem>{/each}
+        </DropdownMenu.RadioGroup>
+      {/if}
+    {/if}
+  </div>
+</Menu>
+{/snippet}
+
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <div
   class="player"
   class:idle={!chromeVisible && !mini}
   class:mini
+  class:upright={pageMode}
   bind:this={root}
-  bind:clientWidth={boxWidth}
-  bind:clientHeight={boxHeight}
   data-corner={mini ? place.corner : undefined}
   style:--mini-w="{place.width}px"
   style:translate={shift ? `${shift.x}px ${shift.y}px` : undefined}
@@ -960,237 +1129,171 @@
   onpointermove={rootPointerMove}
   onpointerup={rootPointerUp}
 >
-  {#if playback.work && backdrop}<div class="poster-bg" aria-hidden="true"><Artwork work={playback.work} kind="backdrop" width={1280} rounded={false} /></div>{/if}
+  <div class="stage" bind:this={stage} bind:clientWidth={boxWidth} bind:clientHeight={boxHeight}>
+    {#if playback.work && backdrop}<div class="poster-bg" aria-hidden="true"><Artwork work={playback.work} kind="backdrop" width={1280} rounded={false} /></div>{/if}
 
-  <!-- svelte-ignore a11y_media_has_caption -->
-  <video
-    bind:this={video}
-    playsinline
-    preload="auto"
-    onpointerdown={(event) => (pointerKind = event.pointerType)}
-    onclick={surfaceClick}
-    ondblclick={() => { if (pointerKind !== "touch") toggleFullscreen(); }}
-    onloadedmetadata={onLoaded}
-    onresize={() => (frame = video.videoWidth ? { width: video.videoWidth, height: video.videoHeight } : null)}
-    onenterpictureinpicture={() => (pip = true)}
-    onleavepictureinpicture={() => (pip = false)}
-    ondurationchange={() => (duration = timeline() || duration)}
-    ontimeupdate={onTime}
-    onplaying={onPlaying}
-    onpause={onPause}
-    onwaiting={() => { waiting = true; reportSoon(); if (!video.seeking) auto.stalled(); }}
-    onseeking={() => auto.settle()}
-    oncanplay={() => (waiting = false)}
-    onseeked={() => { if (restarting == null) roomSend(video.paused ? "PAUSE" : "SEEK"); }}
-    onended={onEnded}
-    onerror={() => { if (video?.error) error = "Your browser couldn’t decode this stream."; }}
-  >{#each delivered as track (track.url)}<track kind="subtitles" src={track.url} srclang={track.language ?? ""} label={trackLabel(track)} data-index={track.index} />{/each}</video>
+    <!-- svelte-ignore a11y_media_has_caption -->
+    <video
+      bind:this={video}
+      playsinline
+      preload="auto"
+      onpointerdown={(event) => (pointerKind = event.pointerType)}
+      onclick={surfaceClick}
+      ondblclick={() => { if (pointerKind !== "touch") toggleFullscreen(); }}
+      onloadedmetadata={onLoaded}
+      onresize={() => (frame = video.videoWidth ? { width: video.videoWidth, height: video.videoHeight } : null)}
+      onenterpictureinpicture={() => (pip = true)}
+      onleavepictureinpicture={() => (pip = false)}
+      ondurationchange={() => (duration = timeline() || duration)}
+      ontimeupdate={onTime}
+      onplaying={onPlaying}
+      onpause={onPause}
+      onwaiting={() => { waiting = true; reportSoon(); if (!video.seeking) auto.stalled(); }}
+      onseeking={() => auto.settle()}
+      oncanplay={() => (waiting = false)}
+      onseeked={() => { if (restarting == null) roomSend(video.paused ? "PAUSE" : "SEEK"); }}
+      onended={onEnded}
+      onerror={() => { if (video?.error) error = "Your browser couldn’t decode this stream."; }}
+    >{#each delivered as track (track.url)}<track kind="subtitles" src={track.url} srclang={track.language ?? ""} label={trackLabel(track)} data-index={track.index} />{/each}</video>
 
-  {#if cues.length}
-    <div class="cues" bind:clientHeight={cueHeight} style:bottom="{cueBottom}px" style:translate="0 {-cueLift}px" style:font-size="{cueSize}px">
-      {#each cues as cue (cue)}<p><span {@attach (node) => node.replaceChildren(cue.getCueAsHTML())}></span></p>{/each}
-    </div>
-  {/if}
-
-  {#if waiting && !error}<div class="center waiting"><span class="loader"></span></div>{/if}
-  {#if flash}{#key flash.key}<div class="center flash" class:back={flash.side < 0} class:ahead={flash.side > 0} aria-hidden="true"><span><flash.icon size={34} weight={flash.icon === Play || flash.icon === Pause ? "fill" : undefined} />{#if flash.text}<small class="tabular">{flash.text}</small>{/if}</span></div>{/key}{/if}
-
-  {#if error}
-    <div class="center error" role="alert">
-      <WarningCircle size={30} />
-      <p>{error}</p>
-      <div class="row"><button class="btn light" onclick={() => restartSession(burned, positionMs())}>Try again</button><button class="btn glass" onclick={close}>Close</button></div>
-    </div>
-  {/if}
-
-  {#if mini}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="mini-ui" onpointerdown={miniDown} onpointermove={miniMove} onpointerup={miniUp} onpointercancel={miniCancel}>
-      {#if !live}<span class="mini-progress" style:width="{duration ? (current / duration) * 100 : 0}%"></span>{/if}
-      <span class="grip" aria-hidden="true"></span>
-      <button class="mini-btn expand" aria-label="Expand player" onclick={() => resize(false)}><CornersOut size={18} /></button>
-      <div class="mini-text"><strong>{playback.title}</strong>{#if playback.subtitle}<small>{playback.subtitle}</small>{/if}</div>
-      {#if !isGuest}<button class="mini-btn play" aria-label={paused ? "Play" : "Pause"} onclick={toggle}>{#if paused}<Play size={24} weight="fill" />{:else}<Pause size={24} weight="fill" />{/if}</button>{/if}
-      <button class="mini-btn close" aria-label="Close player" onclick={close}><X size={18} /></button>
-    </div>
-  {:else}
-  <header class="top chrome">
-    <button class="icon-btn glass" aria-label={canMinimize() ? "Back to browsing" : "Close player"} onclick={leave}><ArrowLeft size={20} /></button>
-    <div class="title">
-      <strong>{playback.title}</strong>
-      {#if playback.subtitle || playback.room}<small>{#if playback.room}<span class="dot live"></span>Watch room · {playback.room.isHost ? "you’re hosting" : "synced to host"}{#if playback.subtitle}{" · "}{/if}{/if}{playback.subtitle ?? ""}</small>{/if}
-    </div>
-    <button class="route" aria-pressed={infoOpen} aria-label="Playback info" onclick={() => (infoOpen = !infoOpen)}>{routeLabel}</button>
-    {#if canMinimize()}<button class="icon-btn glass" aria-label="Close player" onclick={close}><X size={20} /></button>{/if}
-  </header>
-
-  {#if infoOpen}
-    {@const decision = playback.decision}
-    <aside class="info" aria-label="Playback info">
-      <div class="info-head"><strong>Playback info</strong><button class="ctl small" aria-label="Close playback info" onclick={() => (infoOpen = false)}><X size={16} /></button></div>
-      <dl>
-        <dt>Mode</dt><dd>{decision ? PLAN_LABELS[decision.plan] ?? decision.plan : live ? "Live transcode" : "—"}</dd>
-        {#if decision?.reasons?.length}<dt>Why</dt><dd><ul>{#each decision.reasons as reason (reason.code)}<li>{reason.description}</li>{/each}</ul></dd>{/if}
-        {#if decision}
-          <dt>Container</dt><dd>{flow(decision.source.container ?? "?", decision.target.container ?? "?")}</dd>
-          <dt>Video</dt><dd>{flow(videoText(decision.source), videoText(decision.target))}</dd>
-          <dt>Audio</dt><dd>{flow(audioText(decision.source), audioText(decision.target))}</dd>
-          {#if decision.encoder}<dt>Encoder</dt><dd>{decision.encoder}{decision.hardware ? " (hardware)" : ""}{decision.audioEncoder ? ` · audio ${decision.audioEncoder}` : ""}{decision.tonemap ? " · HDR → SDR tonemap" : ""}</dd>{/if}
-          {#if rate(decision.target.bitrateBps)}<dt>Bitrate</dt><dd>{rate(decision.target.bitrateBps)}</dd>{/if}
-        {/if}
-        {#if !live}<dt>Quality</dt><dd>{choice.kind === "auto" ? "Auto" : choice.kind === "original" ? "Original" : "Pinned"}{stepName ? ` · ${stepName}${level?.bitrate ? ` at ${megabits(level.bitrate)}` : ""}` : ""}</dd>{/if}
-        {#if stats}
-          <dt>Decoded</dt><dd class="tabular">{stats.size}</dd>
-          <dt>Dropped</dt><dd class="tabular">{stats.dropped}</dd>
-          <dt>Buffer</dt><dd class="tabular">{stats.buffer}</dd>
-          {#if stats.bandwidth}<dt>Bandwidth</dt><dd class="tabular">{stats.bandwidth}{stats.level ? ` (stream ${stats.level})` : ""}</dd>{/if}
-        {/if}
-      </dl>
-    </aside>
-  {/if}
-
-  {#if !isGuest}
-    <!-- Touch screens play, pause and skip from the middle, where thumbs are. -->
-    <div class="middle chrome">
-      {#if !live}<button class="ctl" aria-label="Back {skipStep} seconds" onclick={() => skip(-skipStep, false)}><ArrowCounterClockwise size={30} /></button>{/if}
-      <button class="ctl play" aria-label={paused ? "Play" : "Pause"} onclick={() => toggle(false)}>{#if waiting && !error}<span class="loader"></span>{:else if paused}<Play size={34} weight="fill" />{:else}<Pause size={34} weight="fill" />{/if}</button>
-      {#if !live}<button class="ctl" aria-label="Forward {skipStep} seconds" onclick={() => skip(skipStep, false)}><ArrowClockwise size={30} /></button>{/if}
-    </div>
-  {/if}
-
-  {#if offer?.kind === "skip" && !isGuest}
-    {#key offer.segment.startMs}<button class="pill skip" onclick={skipSegment}><SkipForward size={16} />{offer.label}</button>{/key}
-  {/if}
-
-  {#if countdown != null && next}
-    <div class="up-next" role="status">
-      <div class="thumb"><Artwork work={next} kind="thumb" width={220} /><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="16" style:stroke-dashoffset={100 - countdown * 10} /></svg></div>
-      <div class="text"><small>Up next in {countdown}s</small><strong>{next.title}</strong></div>
-      <div class="row"><button class="btn light sm" onclick={playNext}><Play size={14} weight="fill" />Play now</button><button class="btn glass sm" onclick={cancelCountdown}>Cancel</button></div>
-    </div>
-  {/if}
-
-  <footer class="bottom chrome" bind:this={footer} bind:clientHeight={footerHeight}>
-    {#if stripOpen && stops.length}
-      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-      <ol class="strip" bind:this={strip} aria-label={chapters.length ? "Chapters" : "Scenes"} onkeydown={stripKey}>
-        {#each stops as stop, index (stop.positionMs)}
-          {@const thumb = sprite(stop.positionMs / 1000)}
-          <li>
-            <button class:here={index === currentStop} onclick={() => chooseStop(stop)}>
-              <span class="stop-frame" style:--k={thumb ? STOP_WIDTH / thumb.w : 1} style:aspect-ratio={thumb ? `${thumb.w} / ${thumb.h}` : "16 / 9"}>
-                {#if thumb}<span class="sprite" style:width="{thumb.w}px" style:height="{thumb.h}px" style:background-image="url({thumb.url})" style:background-position="-{thumb.x}px -{thumb.y}px"></span>{/if}
-              </span>
-              <strong>{stop.title || `${chapters.length ? "Chapter" : "Scene"} ${index + 1}`}</strong>
-              <small class="tabular">{timecode(stop.positionMs)}</small>
-            </button>
-          </li>
-        {/each}
-      </ol>
+    {#if cues.length}
+      <div class="cues" bind:clientHeight={cueHeight} style:bottom="{cueBottom}px" style:translate="0 {-cueLift}px" style:font-size="{cueSize}px">
+        {#each cues as cue (cue)}<p><span {@attach (node) => node.replaceChildren(cue.getCueAsHTML())}></span></p>{/each}
+      </div>
     {/if}
-    {#if !live}
-      <div class="scrub" bind:this={bar} role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax={Math.round(duration)} aria-valuenow={Math.round(current)} aria-valuetext={timecode(current * 1000)}
-        onpointermove={scrubMove} onpointerleave={() => { if (!scrubbing) hover = null; }} onpointerdown={scrubDown} onpointerup={scrubUp} onkeydown={scrubKey} class:active={scrubbing || hover}>
-        <div class="rail">
-          <span class="buffer" style:width="{duration ? (buffered / duration) * 100 : 0}%"></span>
-          <span class="played" style:width="{duration ? (current / duration) * 100 : 0}%"></span>
-          {#each chapters as chapter}{#if duration && chapter.positionMs > 0}<span class="tick" style:left="{(chapter.positionMs / 1000 / duration) * 100}%"></span>{/if}{/each}
-          {#if duration}{#each segments as segment (`${segment.kind}${segment.startMs}`)}<span class="segment-zone" style:left="{(segment.startMs / 1000 / duration) * 100}%" style:width="{((segment.endMs - segment.startMs) / 1000 / duration) * 100}%"></span>{/each}{/if}
-          <span class="knob" style:left="{duration ? (current / duration) * 100 : 0}%"></span>
-        </div>
-        {#if hover}
-          <div class="preview" style:left="clamp(90px, {hover.x}%, calc(100% - 90px))">
-            {#if preview}<span class="sprite" style:width="{preview.w}px" style:height="{preview.h}px" style:background-image="url({preview.url})" style:background-position="-{preview.x}px -{preview.y}px"></span>{/if}
-            {#if hoverChapter?.title}<small>{hoverChapter.title}</small>{/if}
-            <strong class="tabular">{timecode(hover.time * 1000)}</strong>
+
+    {#if waiting && !error}<div class="center waiting"><span class="loader"></span></div>{/if}
+    {#if flash}{#key flash.key}<div class="center flash" class:back={flash.side < 0} class:ahead={flash.side > 0} aria-hidden="true"><span><flash.icon size={34} weight={flash.icon === Play || flash.icon === Pause ? "fill" : undefined} />{#if flash.text}<small class="tabular">{flash.text}</small>{/if}</span></div>{/key}{/if}
+
+    {#if error}
+      <div class="center error" role="alert">
+        <WarningCircle size={30} />
+        <p>{error}</p>
+        <div class="row"><button class="btn light" onclick={() => restartSession(burned, positionMs())}>Try again</button><button class="btn glass" onclick={close}>Close</button></div>
+      </div>
+    {/if}
+
+    {#if pageMode && !live}<span class="line-progress" aria-hidden="true" style:width="{duration ? (current / duration) * 100 : 0}%"></span>{/if}
+    {#if mini}
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="mini-ui" onpointerdown={miniDown} onpointermove={miniMove} onpointerup={miniUp} onpointercancel={miniCancel}>
+        {#if !live}<span class="mini-progress" style:width="{duration ? (current / duration) * 100 : 0}%"></span>{/if}
+        <span class="grip" aria-hidden="true"></span>
+        <button class="mini-btn expand" aria-label="Expand player" onclick={() => resize(false)}><CornersOut size={18} /></button>
+        <div class="mini-text"><strong>{playback.title}</strong>{#if playback.subtitle}<small>{playback.subtitle}</small>{/if}</div>
+        {#if !isGuest}<button class="mini-btn play" aria-label={paused ? "Play" : "Pause"} onclick={toggle}>{#if paused}<Play size={24} weight="fill" />{:else}<Pause size={24} weight="fill" />{/if}</button>{/if}
+        <button class="mini-btn close" aria-label="Close player" onclick={close}><X size={18} /></button>
+      </div>
+    {:else}
+    <header class="top chrome">
+      <button class="icon-btn glass" aria-label={canMinimize() ? "Back to browsing" : "Close player"} onclick={leave}><ArrowLeft size={20} /></button>
+      <div class="title">
+        <strong>{playback.title}</strong>
+        {#if playback.subtitle || playback.room}<small>{#if playback.room}<span class="dot live"></span>Watch room · {playback.room.isHost ? "you’re hosting" : "synced to host"}{#if playback.subtitle}{" · "}{/if}{/if}{playback.subtitle ?? ""}</small>{/if}
+      </div>
+      <button class="route" aria-pressed={infoOpen} aria-label="Playback info" onclick={() => (infoOpen = !infoOpen)}>{routeLabel}</button>
+      {#if pageMode}{@render subtitleMenu("bottom")}{@render settingsMenu("bottom")}{/if}
+      {#if canMinimize()}<button class="icon-btn glass" aria-label="Close player" onclick={close}><X size={20} /></button>{/if}
+    </header>
+
+    {#if infoOpen && !pageMode}{@render infoPanel()}{/if}
+
+    {#if !isGuest}
+      <!-- Touch screens play, pause and skip from the middle, where thumbs are. -->
+      <div class="middle chrome">
+        {#if !live}<button class="ctl" aria-label="Back {skipStep} seconds" onclick={() => skip(-skipStep, false)}><SkipIcon seconds={skipStep} back size={30} /></button>{/if}
+        <button class="ctl play" aria-label={paused ? "Play" : "Pause"} onclick={() => toggle(false)}>{#if waiting && !error}<span class="loader"></span>{:else if paused}<Play size={34} weight="fill" />{:else}<Pause size={34} weight="fill" />{/if}</button>
+        {#if !live}<button class="ctl" aria-label="Forward {skipStep} seconds" onclick={() => skip(skipStep, false)}><SkipIcon seconds={skipStep} size={30} /></button>{/if}
+      </div>
+    {/if}
+
+    {#if offer?.kind === "skip" && !isGuest}
+      {#key offer.segment.startMs}<button class="pill skip" onclick={skipSegment}><SkipForward size={16} />{offer.label}</button>{/key}
+    {/if}
+
+    {#if countdown != null && next && !pageMode}{@render upNextCard()}{/if}
+
+    <footer class="bottom chrome" bind:this={footer} bind:clientHeight={footerHeight}>
+      {#if stripOpen && stops.length}
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <ol class="strip" bind:this={strip} aria-label={chapters.length ? "Chapters" : "Scenes"} onkeydown={stripKey}>
+          {#each stops as stop, index (stop.positionMs)}
+            {@const thumb = sprite(stop.positionMs / 1000)}
+            <li>
+              <button class:here={index === currentStop} onclick={() => chooseStop(stop)}>
+                <span class="stop-frame" style:--k={thumb ? STOP_WIDTH / thumb.w : 1} style:aspect-ratio={thumb ? `${thumb.w} / ${thumb.h}` : "16 / 9"}>
+                  {#if thumb}<span class="sprite" style:width="{thumb.w}px" style:height="{thumb.h}px" style:background-image="url({thumb.url})" style:background-position="-{thumb.x}px -{thumb.y}px"></span>{/if}
+                </span>
+                <strong>{stop.title || `${chapters.length ? "Chapter" : "Scene"} ${index + 1}`}</strong>
+                <small class="tabular">{timecode(stop.positionMs)}</small>
+              </button>
+            </li>
+          {/each}
+        </ol>
+      {/if}
+      {#if !live}
+        <div class="scrub" bind:this={bar} role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax={Math.round(duration)} aria-valuenow={Math.round(current)} aria-valuetext={timecode(current * 1000)}
+          onpointermove={scrubMove} onpointerleave={() => { if (!scrubbing) hover = null; }} onpointerdown={scrubDown} onpointerup={scrubUp} onkeydown={scrubKey} class:active={scrubbing || hover}>
+          <div class="rail">
+            <span class="buffer" style:width="{duration ? (buffered / duration) * 100 : 0}%"></span>
+            <span class="played" style:width="{duration ? (current / duration) * 100 : 0}%"></span>
+            {#each chapters as chapter}{#if duration && chapter.positionMs > 0}<span class="tick" style:left="{(chapter.positionMs / 1000 / duration) * 100}%"></span>{/if}{/each}
+            {#if duration}{#each segments as segment (`${segment.kind}${segment.startMs}`)}<span class="segment-zone" style:left="{(segment.startMs / 1000 / duration) * 100}%" style:width="{((segment.endMs - segment.startMs) / 1000 / duration) * 100}%"></span>{/each}{/if}
+            <span class="knob" style:left="{duration ? (current / duration) * 100 : 0}%"></span>
           </div>
-        {/if}
-      </div>
-    {/if}
-
-    <div class="controls">
-      {#if !isGuest}
-        <Tip portal={root} text={paused ? "Play" : "Pause"} hint="k">{#snippet children(props)}<button {...props} class="ctl big pointer" aria-label={paused ? "Play" : "Pause"} onclick={toggle}>{#if paused}<Play size={24} weight="fill" />{:else}<Pause size={24} weight="fill" />{/if}</button>{/snippet}</Tip>
-        {#if !live}
-          <Tip portal={root} text="Back {skipStep}s" hint="j">{#snippet children(props)}<button {...props} class="ctl pointer" aria-label="Back {skipStep} seconds" onclick={() => skip(-skipStep)}><ArrowCounterClockwise size={22} /></button>{/snippet}</Tip>
-          <Tip portal={root} text="Forward {skipStep}s" hint="l">{#snippet children(props)}<button {...props} class="ctl pointer" aria-label="Forward {skipStep} seconds" onclick={() => skip(skipStep)}><ArrowClockwise size={22} /></button>{/snippet}</Tip>
-        {/if}
-        {#if next}<Tip portal={root} text="Next: {next.title}" hint="n">{#snippet children(props)}<button {...props} class="ctl" aria-label="Next" onclick={playNext}><SkipForward size={20} /></button>{/snippet}</Tip>{/if}
-      {/if}
-      <div class="volume">
-        <button class="ctl" aria-label={muted ? "Unmute" : "Mute"} onclick={() => (muted = !muted)}>{#if muted || volume === 0}<SpeakerSlash size={21} />{:else if volume < 0.5}<SpeakerLow size={21} />{:else}<SpeakerHigh size={21} />{/if}</button>
-        <Slider.Root type="single" bind:value={() => (muted ? 0 : volume), (next) => { volume = next; muted = next === 0; }} min={0} max={1} step={0.01} class="vol-slider" aria-label="Volume">
-          <span class="vol-track"><Slider.Range class="vol-range" /></span>
-          <Slider.Thumb index={0} class="vol-thumb" />
-        </Slider.Root>
-      </div>
-      <span class="time tabular">{#if live}<span class="live-badge"><span class="dot live"></span>LIVE</span>{:else}{timecode(current * 1000)} <span>/ {timecode(duration * 1000)}</span>{/if}</span>
-      <span class="spacer"></span>
-      {#if stops.length}
-        <Tip portal={root} text={chapters.length ? "Chapters" : "Scenes"} hint="c">{#snippet children(props)}<button {...props} class="ctl" class:on={stripOpen} aria-label={chapters.length ? "Chapters" : "Scenes"} aria-expanded={stripOpen} onclick={() => (stripOpen = !stripOpen)}><Stack size={20} /></button>{/snippet}</Tip>
-      {/if}
-      {#if audioOptions.length > 1}
-        <Menu portal={root} side="top" width={260}>
-          {#snippet trigger(props)}<button {...props} class="ctl" aria-label="Audio language"><Translate size={20} /></button>{/snippet}
-          <div class="nf-menu-label">Audio</div>
-          {#each audioOptions as option (option.value)}<MenuItem icon={audioPlaying === option.value ? Check : null} hint={option.hint || undefined} onSelect={() => chooseAudio(option.value)}>{option.label}</MenuItem>{/each}
-        </Menu>
-      {/if}
-      {#if !live && !isGuest}
-        <Menu portal={root} side="top" width={260}>
-          {#snippet trigger(props)}<button {...props} class="ctl" class:on={subtitleIndex != null} aria-label="Subtitles"><Subtitles size={20} /></button>{/snippet}
-          <div class="nf-menu-label">Subtitles</div>
-          <MenuItem icon={subtitleIndex == null ? Check : null} onSelect={() => chooseSubtitle(null)}>Off</MenuItem>
-          {#each delivered as track (track.index)}<MenuItem icon={subtitleIndex === track.index && burned == null ? Check : null} onSelect={() => chooseSubtitle(track.index)}>{trackLabel(track)}</MenuItem>{/each}
-          {#each burnable as track (track.index)}<MenuItem icon={burned === track.index ? Check : null} hint={delivered.some((item) => item.index === track.index) ? "styled" : "burn in"} onSelect={() => chooseSubtitle(track.index, true)}>{trackLabel(track)}</MenuItem>{/each}
-          {#if delivered.length}
-            <div class="nf-menu-sep"></div>
-            <div class="nf-menu-label">Position</div>
-            {#each Object.entries(SUBTITLE_PLACES) as [value, label] (value)}<MenuItem icon={subtitleAt === value ? Check : null} onSelect={() => (subtitleAt = value)}>{label}</MenuItem>{/each}
-          {/if}
-          <div class="nf-menu-sep"></div>
-          <MenuItem icon={MagnifyingGlass} onSelect={() => (searchingSubtitles = true)}>Search online…</MenuItem>
-        </Menu>
-      {/if}
-      <Menu portal={root} side="top" width={260} bind:open={settingsOpen} onkeydown={settingsKeys}>
-        {#snippet trigger(props)}<button {...props} class="ctl" aria-label="Settings"><Gear size={20} /></button>{/snippet}
-        <div class="settings" class:moved={settingsMoved} class:back={settingsPage === "main"} bind:this={settingsBody}>
-          {#if settingsPage === "quality"}
-            <DropdownMenu.Item class="nf-menu-item settings-back" closeOnSelect={false} onSelect={() => showSettings("main")}><CaretLeft size={17} /><span>Quality</span></DropdownMenu.Item>
-            <div class="nf-menu-sep"></div>
-            <DropdownMenu.Item class="nf-menu-item" data-current={choice.kind === "original" || undefined} onSelect={() => setQuality({ kind: "original" })}><span class="quality">Original<small>{sourceText(playback.decision?.source)}</small></span><Check size={17} class="tick {choice.kind === 'original' ? 'on' : ''}" /></DropdownMenu.Item>
-            <DropdownMenu.Item class="nf-menu-item" data-current={choice.kind === "auto" || undefined} onSelect={() => setQuality({ kind: "auto" })}><span class="quality">Auto<small>adapts to your connection</small></span><Check size={17} class="tick {choice.kind === 'auto' ? 'on' : ''}" /></DropdownMenu.Item>
-            {#each playback.qualities ?? [] as quality (quality.bitrateBps)}
-              {@const on = choice.kind === "pinned" && choice.bitrateBps === quality.bitrateBps}
-              <DropdownMenu.Item class="nf-menu-item" data-current={on || undefined} onSelect={() => setQuality({ kind: "pinned", bitrateBps: quality.bitrateBps })}><span class="quality">{quality.label}<small>{megabits(quality.bitrateBps)}</small></span><Check size={17} class="tick {on ? 'on' : ''}" /></DropdownMenu.Item>
-            {/each}
-          {:else}
-            {#if !live && !isGuest && playback.qualities?.length}
-              <DropdownMenu.Item class="nf-menu-item" data-opens="quality" closeOnSelect={false} onSelect={() => showSettings("quality")}>
-                <SlidersHorizontal size={17} /><span>Quality</span><small>{qualityName}</small><CaretRight size={15} class="caret" />
-              </DropdownMenu.Item>
-              <div class="nf-menu-sep"></div>
-            {/if}
-            <MenuItem icon={infoOpen ? Check : Info} hint="i" onSelect={() => (infoOpen = !infoOpen)}>Playback info</MenuItem>
-            {#if !live}<MenuItem icon={autoSkip ? Check : SkipForward} onSelect={() => (autoSkip = !autoSkip)}>Skip intros and recaps</MenuItem>{/if}
-            <MenuItem icon={backdrop ? Check : ImageSquare} onSelect={() => (backdrop = !backdrop)}>Blurred background</MenuItem>
-            <MenuItem icon={miniPlayer.enabled ? Check : ArrowsInSimple} onSelect={() => setMiniPlayer(!miniPlayer.enabled)}>Keep playing when I go back</MenuItem>
-            {#if !live && !isGuest}
-              <div class="nf-menu-sep"></div>
-              <div class="nf-menu-label">Skip by</div>
-              <!-- One row, for the same reason Quality opens in place. -->
-              <DropdownMenu.RadioGroup class="skip-steps" value={String(skipStep)} onValueChange={(value) => (skipStep = Number(value))}>
-                {#each SKIP_STEPS as step (step)}<DropdownMenu.RadioItem class="nf-menu-item" value={String(step)} closeOnSelect={false} aria-label="{step} seconds">{step} s</DropdownMenu.RadioItem>{/each}
-              </DropdownMenu.RadioGroup>
-            {/if}
+          {#if hover}
+            <div class="preview" style:left="clamp(90px, {hover.x}%, calc(100% - 90px))">
+              {#if preview}<span class="sprite" style:width="{preview.w}px" style:height="{preview.h}px" style:background-image="url({preview.url})" style:background-position="-{preview.x}px -{preview.y}px"></span>{/if}
+              {#if hoverChapter?.title}<small>{hoverChapter.title}</small>{/if}
+              <strong class="tabular">{timecode(hover.time * 1000)}</strong>
+            </div>
           {/if}
         </div>
-      </Menu>
-      {#if airplay.available}<Tip portal={root} text={airplay.active ? "Playing with AirPlay" : "AirPlay"}>{#snippet children(props)}<button {...props} class="ctl" class:on={airplay.active} aria-label="AirPlay" aria-pressed={airplay.active} onclick={() => video.webkitShowPlaybackTargetPicker()}><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d={siAirplayvideo.path} /></svg></button>{/snippet}</Tip>{/if}
-      {#if document.pictureInPictureEnabled}<Tip portal={root} text="Picture in picture" hint="p">{#snippet children(props)}<button {...props} class="ctl" aria-label="Picture in picture" onclick={togglePip}><PictureInPicture size={20} /></button>{/snippet}</Tip>{/if}
-      <Tip portal={root} text={fullscreen ? "Exit fullscreen" : "Fullscreen"} hint="f">{#snippet children(props)}<button {...props} class="ctl" aria-label="Fullscreen" onclick={toggleFullscreen}>{#if fullscreen}<CornersIn size={20} />{:else}<CornersOut size={20} />{/if}</button>{/snippet}</Tip>
+      {/if}
+
+      <div class="controls">
+        {#if !isGuest}
+          <Tip portal={root} text={paused ? "Play" : "Pause"} hint="k">{#snippet children(props)}<button {...props} class="ctl big pointer" aria-label={paused ? "Play" : "Pause"} onclick={toggle}>{#if paused}<Play size={24} weight="fill" />{:else}<Pause size={24} weight="fill" />{/if}</button>{/snippet}</Tip>
+          {#if !live}
+            <Tip portal={root} text="Back {skipStep}s" hint="j">{#snippet children(props)}<button {...props} class="ctl pointer" aria-label="Back {skipStep} seconds" onclick={() => skip(-skipStep)}><SkipIcon seconds={skipStep} back /></button>{/snippet}</Tip>
+            <Tip portal={root} text="Forward {skipStep}s" hint="l">{#snippet children(props)}<button {...props} class="ctl pointer" aria-label="Forward {skipStep} seconds" onclick={() => skip(skipStep)}><SkipIcon seconds={skipStep} /></button>{/snippet}</Tip>
+          {/if}
+          {#if next}<Tip portal={root} text="Next: {next.title}" hint="n">{#snippet children(props)}<button {...props} class="ctl" aria-label="Next" onclick={playNext}><SkipForward size={20} /></button>{/snippet}</Tip>{/if}
+        {/if}
+        <div class="volume">
+          <button class="ctl" aria-label={muted ? "Unmute" : "Mute"} onclick={() => (muted = !muted)}>{#if muted || volume === 0}<SpeakerSlash size={21} />{:else if volume < 0.5}<SpeakerLow size={21} />{:else}<SpeakerHigh size={21} />{/if}</button>
+          <Slider.Root type="single" bind:value={() => (muted ? 0 : volume), (next) => { volume = next; muted = next === 0; }} min={0} max={1} step={0.01} class="vol-slider" aria-label="Volume">
+            <span class="vol-track"><Slider.Range class="vol-range" /></span>
+            <Slider.Thumb index={0} class="vol-thumb" />
+          </Slider.Root>
+        </div>
+        <span class="time tabular">{#if live}<span class="live-badge"><span class="dot live"></span>LIVE</span>{:else}{timecode(current * 1000)} <span>/ {timecode(duration * 1000)}</span>{/if}</span>
+        <span class="spacer"></span>
+        {#if stops.length && !pageMode}
+          <Tip portal={root} text={chapters.length ? "Chapters" : "Scenes"} hint="c">{#snippet children(props)}<button {...props} class="ctl" class:on={stripOpen} aria-label={chapters.length ? "Chapters" : "Scenes"} aria-expanded={stripOpen} onclick={() => (stripOpen = !stripOpen)}><Stack size={20} /></button>{/snippet}</Tip>
+        {/if}
+        {#if audioOptions.length > 1}
+          <Menu portal={root} side="top" width={260}>
+            {#snippet trigger(props)}<button {...props} class="ctl" aria-label="Audio language"><Translate size={20} /></button>{/snippet}
+            <div class="nf-menu-label">Audio</div>
+            {#each audioOptions as option (option.value)}<MenuItem icon={audioPlaying === option.value ? Check : null} hint={option.hint || undefined} onSelect={() => chooseAudio(option.value)}>{option.label}</MenuItem>{/each}
+          </Menu>
+        {/if}
+        {#if !pageMode}{@render subtitleMenu("top")}{/if}
+        {#if !pageMode}{@render settingsMenu("top")}{/if}
+        {#if airplay.available}<Tip portal={root} text={airplay.active ? "Playing with AirPlay" : "AirPlay"}>{#snippet children(props)}<button {...props} class="ctl" class:on={airplay.active} aria-label="AirPlay" aria-pressed={airplay.active} onclick={() => video.webkitShowPlaybackTargetPicker()}><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d={siAirplayvideo.path} /></svg></button>{/snippet}</Tip>{/if}
+        {#if document.pictureInPictureEnabled}<Tip portal={root} text="Picture in picture" hint="p">{#snippet children(props)}<button {...props} class="ctl" aria-label="Picture in picture" onclick={togglePip}><PictureInPicture size={20} /></button>{/snippet}</Tip>{/if}
+        {#if document.fullscreenEnabled}<Tip portal={root} text={fullscreen ? "Exit fullscreen" : "Fullscreen"} hint="f">{#snippet children(props)}<button {...props} class="ctl" aria-label="Fullscreen" onclick={pageMode ? goLandscape : toggleFullscreen}>{#if fullscreen}<CornersIn size={20} />{:else}<CornersOut size={20} />{/if}</button>{/snippet}</Tip>{/if}
+      </div>
+    </footer>
+    {/if}
+  </div>
+  {#if pageMode}
+    <div class="details" style:--stage-h="{boxHeight}px">
+      {#if countdown != null && next}{@render upNextCard()}{/if}
+      {#if infoOpen}{@render infoPanel()}{/if}
+      <PlayerDetails work={playback.work} title={playback.title} subtitle={playback.subtitle} onplay={playEpisode} {stops} scenes={!chapters.length} playingStop={currentStop} thumbAt={sprite} onseek={(stop) => seekTo(stop.positionMs / 1000)} onopen={openFromDetails} />
     </div>
-  </footer>
   {/if}
   {#if playback.mediaFileId && !live}
     <SubtitleSearch bind:open={searchingSubtitles} mediaFileId={playback.mediaFileId} portal={root} onpick={useDownloadedSubtitle} />
@@ -1218,6 +1321,7 @@
   :global(::view-transition-old(nf-player)), :global(::view-transition-new(nf-player)) { height: 100%; object-fit: cover; }
   @keyframes player-in { from { opacity: 0; transform: scale(1.02); } }
   .player.idle { cursor: none; }
+  .stage { position: absolute; inset: 0; overflow: hidden; }
   .poster-bg { position: absolute; inset: 0; opacity: 0.25; filter: blur(30px) saturate(1.2); transform: scale(1.1); }
   .poster-bg :global(.art) { position: absolute; inset: 0; aspect-ratio: auto; height: 100%; }
   video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: transparent; touch-action: none; }
@@ -1324,6 +1428,37 @@
     .player:not(.idle, .mini) .waiting { display: none; }
   }
 
+  /* A phone held upright: the picture heads a page, its controls inside it,
+     and what's playing (an episode's season) scrolls beneath. */
+  .player.upright { overflow: hidden auto; background: var(--bg); }
+  .upright .stage { position: sticky; top: 0; z-index: 4; width: 100%; aspect-ratio: 16 / 9; overflow: visible; background: #000; }
+  .upright .poster-bg { transform: none; clip-path: inset(0); }
+  .upright .top { gap: 0; padding: max(4px, env(safe-area-inset-top)) 4px 28px; }
+  .upright .top .title, .upright .route { display: none; }
+  .upright .top > :first-child { margin-right: auto; }
+  .upright .top .icon-btn { width: 40px; height: 40px; background: none; border: 0; box-shadow: none; backdrop-filter: none; }
+  .upright .bottom { padding: 28px 4px 4px; }
+  .upright .controls { gap: 0; }
+  .upright .time { margin-left: 6px; font-size: 0.82rem; }
+  .upright .time span { display: inline; }
+  /* The scrubber runs along the picture's bottom edge, its knob riding over it. */
+  .upright .scrub { position: absolute; left: 0; right: 0; bottom: -10px; height: 20px; margin: 0; }
+  .upright .rail { height: 3px; border-radius: 0; }
+  .upright .scrub.active .rail { height: 5px; }
+  .upright .preview { bottom: 22px; }
+  .upright .preview .sprite { display: none; }
+  .line-progress { position: absolute; z-index: 1; left: 0; bottom: 0; height: 3px; background: var(--accent); pointer-events: none; opacity: 0; transition: opacity 400ms var(--ease-out); }
+  .upright.idle .line-progress { opacity: 1; }
+  .upright .middle { gap: 44px; }
+  .upright .middle .ctl { width: 44px; height: 44px; }
+  .upright .middle .play { width: 58px; height: 58px; }
+  .upright .flash span { width: 68px; height: 68px; }
+  /* Between the middle row and the bottom bar while they show, low in the picture once they hide. */
+  .upright .pill { right: 10px; bottom: 48px; height: 30px; padding: 0 12px; gap: 6px; border-radius: 9px; font-size: 0.8rem; transition: bottom 400ms var(--ease-out), background var(--t); }
+  .upright.idle .pill { bottom: 12px; }
+  .details { position: relative; padding-bottom: max(24px, env(safe-area-inset-bottom)); }
+  .details .up-next, .details .info { position: static; width: auto; max-height: none; margin: 12px 12px 0; }
+
   /* Mini player: a card in a corner of the window. */
   .player.mini { inset: auto; z-index: 60; border-radius: var(--r); box-shadow: var(--shadow-3), 0 0 0 1px var(--line-strong); animation: none; touch-action: none; width: clamp(240px, var(--mini-w), min(720px, 60vw)); aspect-ratio: 16 / 9; }
   .player[data-corner^="t"] { top: calc(var(--topbar-h) + 12px); }
@@ -1336,7 +1471,8 @@
   .mini-ui::before, .mini-btn, .mini-ui .mini-text, .grip { opacity: 0; transition: opacity var(--t) var(--ease-out); }
   .player.mini:hover :is(.mini-ui::before, .mini-btn, .mini-text, .grip), .mini-ui:focus-within :is(.mini-btn, .mini-text) { opacity: 1; }
   .player.mini:hover .mini-ui::before, .mini-ui:focus-within::before { opacity: 1; }
-  .mini-btn { position: absolute; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: #fff; background: rgb(0 0 0 / 0.35); cursor: pointer; transition: opacity var(--t) var(--ease-out), background var(--t), transform var(--t-fast) var(--ease-out); }
+  /* Over the grip, whose enlarged hit area reaches under Expand on a phone's small card. */
+  .mini-btn { position: absolute; z-index: 3; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: #fff; background: rgb(0 0 0 / 0.35); cursor: pointer; transition: opacity var(--t) var(--ease-out), background var(--t), transform var(--t-fast) var(--ease-out); }
   .mini-btn:hover { background: rgb(255 255 255 / 0.2); }
   .mini-btn:active { transform: scale(0.9); }
   .mini-btn.expand { top: 14px; left: 14px; }

@@ -112,7 +112,8 @@ fn counted_ms(gap: Duration) -> u64 {
     .unwrap_or(0)
 }
 
-async fn root_of(storage: &dyn Storage, work: &Work) -> StorageResult<WorkId> {
+/// The top-level work `work` sits under: a series for an episode or season.
+pub(crate) async fn root_of(storage: &dyn Storage, work: &Work) -> StorageResult<WorkId> {
     let mut root = work.id;
     let mut parent = work.parent_id;
     for _ in 0..MAX_ANCESTRY {

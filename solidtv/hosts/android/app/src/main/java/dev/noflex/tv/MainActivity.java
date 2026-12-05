@@ -104,7 +104,7 @@ public class MainActivity extends Activity {
     }
 
     // A WebView acts on Back and the media keys itself rather than passing them to the
-    // page, so they're delivered as what the page's key map reads.
+    // page, so they're delivered as what the page's key map reads, as are the menu keys.
     private static String pageKey(int keyCode) {
         switch (keyCode) {
             case KeyEvent.KEYCODE_BACK: return "GoBack";
@@ -114,6 +114,9 @@ public class MainActivity extends Activity {
             case KeyEvent.KEYCODE_MEDIA_STOP: return "MediaStop";
             case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD: return "MediaFastForward";
             case KeyEvent.KEYCODE_MEDIA_REWIND: return "MediaRewind";
+            // Fire TV's menu key and a remote's info key open a card's menu.
+            case KeyEvent.KEYCODE_MENU: return "ContextMenu";
+            case KeyEvent.KEYCODE_INFO: return "Info";
             default: return null;
         }
     }

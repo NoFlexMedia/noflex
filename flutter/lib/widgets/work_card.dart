@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 import '../di.dart';
 import '../features/detail/work_detail_screen.dart';
+import '../features/detail/work_menu.dart';
 import '../features/player/playback_service.dart';
 import '../layout/window.dart';
 import '../models/work.dart';
@@ -18,15 +22,23 @@ import '../utils/images.dart';
 import 'nf_press.dart';
 import 'poster_flight.dart';
 
-void openWork(WorkSummary work, {PosterFlight? flight}) =>
+void openWork(WorkSummary work, {PosterFlight? flight}) {
+  // From the full player, leaving it as its own back button does: to the mini
+  // player, unless the viewer would rather it closed.
+  final playback = getIt<PlaybackService>();
+  final covering = playback.player.value != null && !playback.minimized.value;
+  if (covering) unawaited(playback.leave());
+  unawaited(
     getIt<NavService>().push(
       WorkDetailScreen(
         workId: work.id,
         server: work.server,
         seed: work,
-        flight: flight,
+        flight: covering ? null : flight,
       ),
-    );
+    ),
+  );
+}
 
 /// A poster, or a wide thumbnail for shelves like Continue Watching. Shows
 /// progress and watched state as they change on this device.
@@ -44,6 +56,10 @@ class WorkCard extends StatefulWidget {
 class _WorkCardState extends State<WorkCard> {
   final _press = Press();
   final _hovered = signal(false);
+  final _focused = signal(false);
+
+  /// A pointer over the card, or focus on it, shows its menu button.
+  late final _revealed = computed(() => _hovered.value || _focused.value);
   final _posterTag = Object();
 
   /// Whether the page this opens draws the same picture in the same shape: an
@@ -116,8 +132,11 @@ class _WorkCardState extends State<WorkCard> {
               border: Border.all(color: NfColors.line),
             ),
           ),
-          if (!work.isContainer)
-            Positioned(right: 8, top: 8, child: _QuickPlay(work: work)),
+          Positioned(
+            right: 8,
+            top: 8,
+            child: _CornerButtons(work: work, revealed: _revealed),
+          ),
         ],
       ),
     );
@@ -156,6 +175,10 @@ class _WorkCardState extends State<WorkCard> {
     return Semantics(
       button: true,
       label: [work.heading, line].where((part) => part.isNotEmpty).join(', '),
+      customSemanticsActions: {
+        const CustomSemanticsAction(label: 'More actions'): () =>
+            openWorkMenu(work),
+      },
       excludeSemantics: true,
       child: InkWell(
         onTap: () => openWork(
@@ -164,8 +187,13 @@ class _WorkCardState extends State<WorkCard> {
               ? PosterFlight(tag: _posterTag, width: context.size!.width)
               : null,
         ),
+        // The title's actions without opening it: a long press on touch,
+        // a right click with a pointer.
+        onLongPress: () => openWorkMenu(work),
+        onSecondaryTap: () => openWorkMenu(work),
         onHighlightChanged: _press.update,
         onHover: (hovering) => _hovered.value = hovering,
+        onFocusChange: (focused) => _focused.value = focused,
         // The lift says it instead, and a tint would show around the poster.
         hoverColor: Colors.transparent,
         borderRadius: BorderRadius.circular(NfRadii.m),
@@ -264,14 +292,79 @@ class _WatchOverlay extends SignalWidget {
   }
 }
 
+/// Play and the menu, for a pointer. Touch has the long press and the
+/// title's page instead.
+class _CornerButtons extends SignalWidget {
+  const _CornerButtons({required this.work, required this.revealed});
+  final WorkSummary work;
+  final ReadonlySignal<bool> revealed;
+
+  @override
+  Widget build(BuildContext context) {
+    if (context.windowClass.isCompact) return const SizedBox.shrink();
+    final still = MediaQuery.disableAnimationsOf(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        AnimatedOpacity(
+          opacity: revealed.value ? 1 : 0,
+          duration: still ? Duration.zero : NfMotion.fast,
+          child: IgnorePointer(
+            ignoring: !revealed.value,
+            child: _CornerButton(
+              icon: PhosphorIconsBold.dotsThreeVertical,
+              label: 'More actions',
+              onTap: () => openWorkMenu(work),
+            ),
+          ),
+        ),
+        if (!work.isContainer) ...[
+          const SizedBox(width: 6),
+          _QuickPlay(work: work),
+        ],
+      ],
+    );
+  }
+}
+
+class _CornerButton extends StatelessWidget {
+  const _CornerButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: label,
+    child: NfPressable(
+      scale: 0.9,
+      builder: (context, onPress) => Material(
+        color: const Color(0xB3000000),
+        shape: const CircleBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          onHighlightChanged: onPress,
+          child: SizedBox.square(
+            dimension: 32,
+            child: Icon(icon, size: 16, color: NfColors.text),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 class _QuickPlay extends SignalWidget {
   const _QuickPlay({required this.work});
   final WorkSummary work;
 
   @override
   Widget build(BuildContext context) {
-    // Hovering is how the web reveals this; touch has the detail page instead.
-    if (context.windowClass.isCompact) return const SizedBox.shrink();
     final playback = getIt<PlaybackService>();
     final busy = playback.preparing.value == work.id;
     return NfPressable(

@@ -352,15 +352,24 @@ async fn playback_reporting_flow() {
             .is_empty()
     );
 
-    // markUnplayed clears the flag again.
-    let unmark = format!(r#"mutation {{ markUnplayed(target: {target}) {{ played }} }}"#);
+    // markUnplayed starts it over: no flag and no resume position, so it
+    // stays off continueWatching.
+    let unmark =
+        format!(r#"mutation {{ markUnplayed(target: {target}) {{ played positionMs }} }}"#);
     let resp = schema
         .execute(authed_request(unmark.as_str(), principal))
         .await;
     assert!(resp.errors.is_empty(), "markUnplayed: {:?}", resp.errors);
-    assert_eq!(
-        resp.data.into_json().unwrap()["markUnplayed"]["played"],
-        false
+    let data = resp.data.into_json().unwrap();
+    assert_eq!(data["markUnplayed"]["played"], false);
+    assert!(data["markUnplayed"]["positionMs"].is_null());
+
+    let resp = schema.execute(authed_request(resume, principal)).await;
+    assert!(
+        resp.data.into_json().unwrap()["continueWatching"]["nodes"]
+            .as_array()
+            .unwrap()
+            .is_empty()
     );
 
     // setFavorite round-trips through the userData query.
@@ -383,7 +392,7 @@ async fn playback_reporting_flow() {
     let data = resp.data.into_json().unwrap();
     assert_eq!(data["userData"]["favorite"], true);
     assert_eq!(data["userData"]["played"], false);
-    assert_eq!(data["userData"]["positionMs"], 42000);
+    assert!(data["userData"]["positionMs"].is_null());
 }
 
 fn seed_edition(work: WorkId) -> noflex_storage::domain::Edition {

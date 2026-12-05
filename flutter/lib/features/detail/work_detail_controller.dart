@@ -10,11 +10,8 @@ import 'package:ferry/ferry.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
-import '../../graphql/queries/__generated__/mark_played.req.gql.dart';
-import '../../graphql/queries/__generated__/mark_unplayed.req.gql.dart';
 import '../../graphql/queries/__generated__/media_files.req.gql.dart';
 import '../../graphql/queries/__generated__/server_info.req.gql.dart';
-import '../../graphql/queries/__generated__/set_favorite.req.gql.dart';
 import '../../graphql/queries/__generated__/work_crumb.req.gql.dart';
 import '../../graphql/queries/__generated__/work_detail.data.gql.dart';
 import '../../graphql/queries/__generated__/work_detail.req.gql.dart';
@@ -33,13 +30,7 @@ import '../../widgets/poster_flight.dart';
 import '../player/decoder_probe.dart';
 import '../player/decoders.dart';
 import '../player/playback_service.dart';
-
-class UpNext {
-  const UpNext(this.work, {this.resume = false, this.rewatch = false});
-  final WorkSummary work;
-  final bool resume;
-  final bool rewatch;
-}
+import 'work_actions.dart';
 
 class WorkDetailController {
   WorkDetailController({
@@ -376,14 +367,8 @@ class WorkDetailController {
           : [top];
       if (_disposed) return;
       final all = groups.expand((group) => group).toList();
-      final started = all.where((item) {
-        final data = item.userData;
-        return data != null && !data.played && (data.positionMs ?? 0) > 0;
-      }).firstOrNull;
-      final unwatched = all
-          .where((item) => !(item.userData?.played ?? false))
-          .firstOrNull;
-      final next = started ?? unwatched;
+      final up = upNextIn(all);
+      final next = up == null || up.rewatch ? null : up.work;
       final kept = seasonList.indexWhere((item) => item.id == keepSeason);
       final focusIndex = kept >= 0
           ? kept
@@ -400,11 +385,7 @@ class WorkDetailController {
         episodes.value = seasonList.isEmpty
             ? top
             : groups[focusIndex < 0 ? 0 : focusIndex];
-        upNext.value = next != null
-            ? UpNext(next, resume: started != null)
-            : all.isNotEmpty
-            ? UpNext(all.first, rewatch: true)
-            : null;
+        upNext.value = up;
       });
     } on Exception {
       // The rest of the page still works.
@@ -453,21 +434,10 @@ class WorkDetailController {
   Future<void> toggleFavorite() async {
     final current = work.value;
     if (current == null) return;
-    final watch = getIt<WatchStateService>();
-    final before = watch.of(current);
-    final favorite = !before.favorite;
-    watch.set(current.id, before.copyWith(favorite: favorite));
-    final result = await getIt<ToastService>().attempt(
-      () => _graphql.run(
-        GSetFavoriteReq(
-          (b) => b.vars
-            ..id = current.id
-            ..favorite = favorite,
-        ),
-        server: server,
-      ),
+    await setFavorite(
+      current,
+      !getIt<WatchStateService>().of(current).favorite,
     );
-    if (result == null) watch.set(current.id, before);
   }
 
   Future<void> togglePlayed() async {
@@ -479,6 +449,13 @@ class WorkDetailController {
       played,
       success: played ? 'Marked as watched' : 'Marked as unwatched',
     );
+  }
+
+  /// Starts a title in progress over, as unwatching a watched one does.
+  Future<void> markUnwatched() async {
+    final current = work.value;
+    if (current == null) return;
+    await _markPlayed(current, false, success: 'Marked as unwatched');
   }
 
   /// The season's episodes on screen, all watched.
@@ -516,7 +493,6 @@ class WorkDetailController {
     bool played, {
     required String success,
   }) async {
-    final watch = getIt<WatchStateService>();
     final container = target.kind == 'SERIES' || target.kind == 'SEASON';
     final shown =
         container &&
@@ -524,26 +500,7 @@ class WorkDetailController {
                 target.id == selectedSeason.value?.id)
         ? episodes.value
         : const <WorkSummary>[];
-    final before = {
-      for (final item in [target, ...shown]) item.id: watch.of(item),
-    };
-    for (final item in [target, ...shown]) {
-      watch.set(item.id, before[item.id]!.copyWith(played: played));
-    }
-    final ok = await getIt<ToastService>().attempt(
-      () => played
-          ? _graphql.run(
-              GMarkPlayedReq((b) => b.vars.id = target.id),
-              server: server,
-            )
-          : _graphql.run(
-              GMarkUnplayedReq((b) => b.vars.id = target.id),
-              server: server,
-            ),
-      success: success,
-    );
-    if (ok == null) {
-      before.forEach(watch.set);
+    if (!await setPlayed(target, played, shown: shown, success: success)) {
       return;
     }
     final current = work.value;

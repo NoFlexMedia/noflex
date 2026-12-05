@@ -191,6 +191,7 @@ async fn a_film_with_no_art_gets_a_poster_and_a_backdrop_from_one_frame() {
             w: None,
             h: None,
             fill: None,
+            anchor: None,
             source: None,
             token: None,
         },

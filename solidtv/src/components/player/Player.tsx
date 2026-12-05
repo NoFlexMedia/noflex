@@ -51,6 +51,8 @@ const LIFT = CHAPTER_HEIGHT + 92;
 const SCRIM = 460;
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 const PILL_PAD = 24;
+// The skip buttons' step sits inside the arrow's ring at 0.3 of the icon: this size keeps it legible across a room.
+const SKIP_ICON = 64;
 
 const pictureSize = ({ width, height }: PlayerStats) => (width && height ? { width, height } : null);
 const sourceText = (source: StreamSummary | null | undefined) => [frameLabel(source?.width, source?.height), megabits(source?.bitrateBps)].filter(Boolean).join(" · ");
@@ -731,8 +733,8 @@ export default function Player(props: { playback: Playback }) {
           >
             <Button icon={paused() ? "play" : "pause"} size="lg" onEnter={() => { toggle(); return true; }} />
             <Show when={!live()}>
-              <Button icon="arrow-counter-clockwise" size="lg" onEnter={() => { seekTo(position() - settings.skipStep); showChrome(); return true; }} />
-              <Button icon="arrow-clockwise" size="lg" onEnter={() => { seekTo(position() + settings.skipStep); showChrome(); return true; }} />
+              <Button icon="arrow-counter-clockwise" iconSize={SKIP_ICON} iconText={String(settings.skipStep)} size="lg" onEnter={() => { seekTo(position() - settings.skipStep); showChrome(); return true; }} />
+              <Button icon="arrow-clockwise" iconSize={SKIP_ICON} iconText={String(settings.skipStep)} size="lg" onEnter={() => { seekTo(position() + settings.skipStep); showChrome(); return true; }} />
             </Show>
             <Show when={next()}>
               <Button icon="skip-forward" size="lg" label="Next" onEnter={() => { void playNext(); return true; }} />

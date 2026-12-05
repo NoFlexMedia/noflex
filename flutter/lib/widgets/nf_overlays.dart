@@ -139,6 +139,7 @@ class NfOption<T> {
 Future<T?> pickOption<T>({
   required String title,
   required List<NfOption<T>> options,
+  String? subtitle,
   T? selected,
 }) => getIt<NavService>().openSheet<T>(
   (context) => Column(
@@ -147,7 +148,26 @@ Future<T?> pickOption<T>({
     children: [
       Padding(
         padding: const EdgeInsets.fromLTRB(22, 20, 22, 8),
-        child: Text(title, style: NfType.sectionTitle),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: NfType.sectionTitle,
+            ),
+            if (subtitle != null) ...[
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: NfType.small,
+              ),
+            ],
+          ],
+        ),
       ),
       Flexible(
         child: ListView(

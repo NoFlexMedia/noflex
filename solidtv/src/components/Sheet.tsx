@@ -6,7 +6,7 @@
 
 import { Column } from "@solidtv/solid/primitives";
 import { activeElement, type ElementNode } from "@solidtv/solid";
-import { createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
+import { createSignal, Index, onCleanup, onMount, Show, untrack } from "solid-js";
 import type { Choice } from "$tracks";
 import { color, motion, radius, SCREEN, type, weight } from "../theme.js";
 import Icon from "$components/Icon.js";
@@ -44,11 +44,15 @@ function Option(props: { choice: SheetChoice; selected: boolean; onEnter: () => 
   );
 }
 
-/** `returnTo` takes focus back when the sheet closes, for sheets that open from one another. */
-export default function Sheet(props: { title: string; choices: SheetChoice[]; value: string; onPick: (value: string) => void; onClose: () => void; returnTo?: ElementNode }) {
+/**
+ * `returnTo` takes focus back when the sheet closes, for sheets that open from one another.
+ * `subtitle` is a line under the title, saying what the choices are about.
+ */
+export default function Sheet(props: { title: string; subtitle?: string; choices: SheetChoice[]; value: string; onPick: (value: string) => void; onClose: () => void; returnTo?: ElementNode }) {
   let list: ElementNode | undefined;
   const previous = untrack(() => props.returnTo ?? (activeElement() as ElementNode | undefined));
   const selected = Math.max(0, props.choices.findIndex((choice) => choice.value === props.value));
+  const top = untrack(() => (props.subtitle ? 168 : 128));
   onMount(() => list?.setFocus());
   onCleanup(() => { if (previous && !previous.destroyed) previous.setFocus(); });
   return (
@@ -56,12 +60,16 @@ export default function Sheet(props: { title: string; choices: SheetChoice[]; va
       {/* On these quads, not just a parent: only a quad with a zIndex draws over text queued before it. */}
       <view width={SCREEN.width} height={SCREEN.height} zIndex={150} color={0x030406b8} />
       <view x={SCREEN.width - WIDTH} width={WIDTH} height={SCREEN.height} zIndex={150} color={0x16181eff}>
-        <text x={40} y={56} fontSize={type.lead} fontWeight={weight.semibold}>{props.title}</text>
+        <text x={40} y={56} width={WIDTH - 80} contain="width" maxLines={1} fontSize={type.lead} fontWeight={weight.semibold}>{props.title}</text>
+        <Show when={props.subtitle}>
+          <text x={40} y={104} width={WIDTH - 80} contain="width" maxLines={1} fontSize={22} color={color.text3}>{props.subtitle}</text>
+        </Show>
       </view>
-      <Column ref={(node: ElementNode) => { list = node; }} x={SCREEN.width - WIDTH + 40} y={128} width={WIDTH - 80} height={SCREEN.height - 184} zIndex={151} selected={selected} gap={4} scroll="auto" clipping>
-        <For each={props.choices}>
-          {(choice) => <Option choice={choice} selected={choice.on ?? choice.value === props.value} onEnter={() => { props.onPick(choice.value); return true; }} />}
-        </For>
+      <Column ref={(node: ElementNode) => { list = node; }} x={SCREEN.width - WIDTH + 40} y={top} width={WIDTH - 80} height={SCREEN.height - top - 56} zIndex={151} selected={selected} gap={4} scroll="auto" clipping>
+        {/* Index, not For: a choice whose label changes while open keeps its row, and focus. */}
+        <Index each={props.choices}>
+          {(choice) => <Option choice={choice()} selected={choice().on ?? choice().value === props.value} onEnter={() => { props.onPick(choice().value); return true; }} />}
+        </Index>
       </Column>
     </view>
   );

@@ -192,7 +192,7 @@ query WorkDetail($id: ID!) {
     ...WorkCard
     overview
     tagline
-    credits { personId name role character }
+    credits { personId name role character photo { url } }
     tags(namespaces: ["parental", "genre"]) { id namespace display }
     ratings { source name display outOf }
   }

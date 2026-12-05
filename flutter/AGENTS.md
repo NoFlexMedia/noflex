@@ -152,5 +152,6 @@ adb exec-out screencap -d <display id> -p > shot.png           # foldables have 
 - Inter is a variable font: set weight through `nfText`, since `fontWeight` alone leaves the glyphs at the file's default.
 - Only provider credits (`features/detail/attributions.dart`) open a browser (`url_launcher`), as TheTVDB's terms ask for a direct link. Other links, such as a plugin's homepage, are shown to copy.
 - Wrap user-triggered mutations in `ToastService.attempt`.
+- A title's actions live in `features/detail/work_actions.dart`, shared by its page and its cards' menu (`openWorkMenu`: a long press, a right click, or the ⋮ a pointer reveals). Add an action there, not to one of them.
 - Every source file starts with an SPDX header, generated platform boilerplate included.
 - Put Unicode (`’`, `·`, `–`) directly in strings.

@@ -39,6 +39,9 @@ pub struct ImageQuery {
     pub w: Option<u32>,
     pub h: Option<u32>,
     pub fill: Option<bool>,
+    /// `top` crops a fill from the top edge rather than the middle, so a
+    /// portrait made square keeps the head.
+    pub anchor: Option<String>,
     /// Pins one image source (`local`, `provider`, `generated`); absent,
     /// the target's effective image is served.
     pub source: Option<String>,
@@ -106,6 +109,7 @@ pub async fn serve_image(
     // Center-crop fill only makes sense with a full target box; a
     // one-sided request falls back to aspect-fit.
     let fill = query.fill.unwrap_or(false) && w.is_some() && h.is_some();
+    let top = fill && query.anchor.as_deref() == Some("top");
 
     let opened = if w.is_none() && h.is_none() {
         source
@@ -113,12 +117,13 @@ pub async fn serve_image(
         // The source is part of the key: switching the effective source
         // must not serve the other source's render.
         let geometry = format!(
-            "{}-{}-{}x{}{}",
+            "{}-{}-{}x{}{}{}",
             kind.as_str(),
             image.source.as_str(),
             w.map_or_else(|| "auto".to_string(), |v| v.to_string()),
             h.map_or_else(|| "auto".to_string(), |v| v.to_string()),
             if fill { "-fill" } else { "" },
+            if top { "-top" } else { "" },
         );
         let ext = source_path
             .extension()
@@ -132,7 +137,7 @@ pub async fn serve_image(
         if let Some(opened) = cache_fresh(&cache_root, &cached, source_mtime).await {
             opened
         } else {
-            if let Err(resp) = render_resize(source, &source_path, &cached, w, h, fill).await {
+            if let Err(resp) = render_resize(source, &source_path, &cached, w, h, fill, top).await {
                 return *resp;
             }
             match cache_root.open(&cached).await {
@@ -216,6 +221,7 @@ async fn render_resize(
     w: Option<u32>,
     h: Option<u32>,
     fill: bool,
+    top: bool,
 ) -> Result<(), Box<Response>> {
     if let Some(parent) = dest.parent()
         && let Err(e) = tokio::fs::create_dir_all(parent).await
@@ -237,6 +243,7 @@ async fn render_resize(
             .decode()
             .map_err(|e| format!("decode {}: {e}", source_path.display()))?;
         let resized = match (fill, w, h) {
+            (true, Some(w), Some(h)) if top => fill_from_top(&img, w, h),
             (true, Some(w), Some(h)) => {
                 img.resize_to_fill(w, h, image::imageops::FilterType::Lanczos3)
             }
@@ -298,5 +305,61 @@ async fn render_resize(
                 (StatusCode::INTERNAL_SERVER_ERROR, "resize failed").into_response(),
             ))
         }
+    }
+}
+
+/// [`image::DynamicImage::resize_to_fill`] that keeps the top edge rather than
+/// the middle: across, it still takes the centre.
+fn fill_from_top(img: &image::DynamicImage, w: u32, h: u32) -> image::DynamicImage {
+    let (width, height) = (u64::from(img.width().max(1)), u64::from(img.height().max(1)));
+    let (w64, h64) = (u64::from(w), u64::from(h));
+    // The largest box of the target's shape inside the source.
+    let (crop_w, crop_h) = if width * h64 > height * w64 {
+        ((height * w64 / h64).max(1), height)
+    } else {
+        (width, (width * h64 / w64).max(1))
+    };
+    let x = (width - crop_w) / 2;
+    img.crop_imm(x as u32, 0, crop_w as u32, crop_h as u32)
+        .resize_exact(w, h, image::imageops::FilterType::Lanczos3)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A portrait whose top third is red and the rest blue.
+    fn portrait() -> image::DynamicImage {
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(20, 60, |_, y| {
+            if y < 20 {
+                image::Rgb([255, 0, 0])
+            } else {
+                image::Rgb([0, 0, 255])
+            }
+        }))
+    }
+
+    #[test]
+    fn a_fill_from_the_top_keeps_the_top() {
+        let square = fill_from_top(&portrait(), 10, 10).into_rgb8();
+        assert_eq!(square.dimensions(), (10, 10));
+        assert!(square.get_pixel(5, 1)[0] > 200, "the top survives");
+        let centred = portrait()
+            .resize_to_fill(10, 10, image::imageops::FilterType::Lanczos3)
+            .into_rgb8();
+        assert!(centred.get_pixel(5, 1)[0] < 50, "the middle crop loses it");
+    }
+
+    #[test]
+    fn a_fill_from_the_top_centres_a_wide_image() {
+        let wide = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(60, 20, |x, _| {
+            if (20..40).contains(&x) {
+                image::Rgb([255, 0, 0])
+            } else {
+                image::Rgb([0, 0, 255])
+            }
+        }));
+        let square = fill_from_top(&wide, 10, 10).into_rgb8();
+        assert!(square.get_pixel(5, 5)[0] > 200);
     }
 }

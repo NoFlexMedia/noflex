@@ -102,6 +102,14 @@ class HomeScreen extends SignalWidget {
       );
     }
     final featured = home.featured.value;
+    // Marked watched or unwatched here, it's left the server's list too.
+    final watch = getIt<WatchStateService>();
+    bool finished(WatchData? changed) =>
+        changed != null && (changed.played || (changed.positionMs ?? 0) == 0);
+    final continuing = [
+      for (final work in shelves.continueWatching)
+        if (!finished(watch.overrideFor(work.id))) work,
+    ];
     return RefreshIndicator(
       onRefresh: () async => home.refresh(),
       child: CustomScrollView(
@@ -123,11 +131,11 @@ class HomeScreen extends SignalWidget {
                 ),
               ),
             ),
-          if (shelves.continueWatching.isNotEmpty)
+          if (continuing.isNotEmpty)
             SliverToBoxAdapter(
               child: Rail(
                 title: 'Continue watching',
-                items: shelves.continueWatching,
+                items: continuing,
                 wide: true,
               ),
             ),

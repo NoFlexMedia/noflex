@@ -3,31 +3,17 @@
 // A title's page. One column on a phone; two panes once there's room, split on a
 // foldable's hinge so neither runs across it.
 
-import 'package:built_collection/built_collection.dart';
-import 'package:ferry/ferry.dart';
 import 'package:flutter/material.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
-import '../../graphql/queries/__generated__/mark_for_smart_transcoding.req.gql.dart';
 import '../../graphql/queries/__generated__/smart_marks_for_work.data.gql.dart';
-import '../../graphql/queries/__generated__/smart_marks_for_work.req.gql.dart';
-import '../../graphql/queries/__generated__/unmark_for_smart_transcoding.req.gql.dart';
-import '../../graphql/queries/__generated__/add_to_playlist.req.gql.dart';
-import '../../graphql/queries/__generated__/collection_items.req.gql.dart';
-import '../../graphql/queries/__generated__/collection_menu.req.gql.dart';
-import '../../graphql/queries/__generated__/create_watch_room.req.gql.dart';
-import '../../graphql/queries/__generated__/set_collection_items.req.gql.dart';
-import '../../graphql/queries/__generated__/playlist_menu.req.gql.dart';
 import '../../layout/window.dart';
 import '../../models/media_probe.dart';
 import '../../models/work.dart';
-import '../../services/graphql.dart';
 import '../../services/nav_service.dart';
-import '../../services/session.dart';
-import '../../services/toast_service.dart';
 import '../../services/watch_state.dart';
 import '../../theme.dart';
 import '../../utils/format.dart';
@@ -37,6 +23,7 @@ import '../../widgets/artwork.dart';
 import '../../widgets/nf_button.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
+import '../../widgets/person_photo.dart';
 import '../../widgets/poster_flight.dart';
 import 'attributions.dart';
 import '../downloads/download_models.dart';
@@ -46,8 +33,9 @@ import '../player/decoder_probe.dart';
 import '../player/decoders.dart';
 import '../player/playback_service.dart';
 import '../player/player_screen.dart';
-import '../rooms/watch_rooms_screen.dart';
 import 'manage_sheet.dart';
+import 'work_actions.dart';
+import 'work_menu.dart';
 import 'work_detail_controller.dart';
 
 class WorkDetailScreen extends StatefulWidget {
@@ -713,23 +701,9 @@ class _DownloadButton extends SignalWidget {
 
   Future<void> _start() async {
     final version = controller.version.value;
-    if (version == null) return;
-    final downloads = getIt<DownloadsService>();
-    final started = await getIt<ToastService>().attempt(
-      () => downloads.download(version, seed: work, server: controller.server),
-    );
-    if (started == false) {
-      final edition = controller.edition.value;
-      if (edition == null) return;
-      final confirmed = await confirmAction(
-        title: 'Nothing’s ready for this device yet',
-        message: 'The server can package this version as one file to save here. It keeps the original’s format, so this device may not play it well. It’ll be under You → Offline copies when it’s ready.',
-        confirmLabel: 'Export',
-      );
-      if (confirmed) {
-        await downloads.createExport(edition.id, server: controller.server);
-      }
-    }
+    final edition = controller.edition.value;
+    if (version == null || edition == null) return;
+    await downloadVersion(work, version, editionId: edition.id);
   }
 
   @override
@@ -1097,6 +1071,8 @@ class _EpisodeRow extends SignalWidget {
                 seed: work,
               ),
             ),
+      onLongPress: () => openWorkMenu(work),
+      onSecondaryTap: () => openWorkMenu(work),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: Row(
@@ -1346,28 +1322,36 @@ class _Credits extends SignalWidget {
           const NfSectionHead('Cast & crew'),
           const SizedBox(height: 10),
           SizedBox(
-            height: 58,
+            height: 128,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: credits.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 18),
+              separatorBuilder: (_, _) => const SizedBox(width: 10),
               itemBuilder: (_, index) {
                 final credit = credits[index];
-                return ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 170),
+                return SizedBox(
+                  width: 96,
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      PersonPhoto(
+                        name: credit.name,
+                        url: credit.photo?.url,
+                        size: 76,
+                        server: controller.server?.origin,
+                      ),
+                      const SizedBox(height: 8),
                       Text(
                         credit.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: nfText(14, weight: 600),
+                        textAlign: TextAlign.center,
+                        style: nfText(13.5, weight: 600),
                       ),
                       Text(
                         credit.character ?? titleCase(credit.role ?? ''),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
                         style: NfType.caption,
                       ),
                     ],
@@ -1392,7 +1376,8 @@ class _TechSpecs extends SignalWidget {
     final version = controller.version.value;
     final video = version?.probe.video;
     final profile = getIt<DecoderProbeService>().profile.value;
-    final cues = edition?.trickplay?.chapterCues.toList() ?? const [];
+    final trick = edition?.trickplay;
+    final cues = trick?.chapterCues.toList() ?? const [];
     final chapters = edition?.chapters.toList() ?? const [];
     final facts = <(String, String)>[
       if (video != null) ...[
@@ -1463,6 +1448,14 @@ class _TechSpecs extends SignalWidget {
                               y: cue.y,
                               width: cue.width,
                               height: cue.height,
+                              // A cue's frame sits on the trickplay's own
+                              // sheets, which scale with it.
+                              sheetWidth: trick == null
+                                  ? null
+                                  : trick.tileColumns * trick.thumbWidth,
+                              sheetHeight: trick == null
+                                  ? null
+                                  : trick.tileRows * trick.thumbHeight,
                               displayWidth: 176,
                             ),
                             const SizedBox(height: 6),
@@ -1532,6 +1525,7 @@ class _MoreMenu extends SignalWidget {
       tooltip: 'More actions',
       icon: const Icon(PhosphorIconsBold.dotsThree),
       onPressed: () async {
+        const unwatch = 'unwatch';
         const playlist = 'playlist';
         const collection = 'collection';
         const room = 'room';
@@ -1540,78 +1534,50 @@ class _MoreMenu extends SignalWidget {
         const manage = 'manage';
         const markDevices = 'mark';
         const markHere = 'mark-here';
-        // A linked server's title belongs to that server's administrator, and
-        // its rooms to that server's list.
+        // A linked server's rooms are that server's list.
         final linked = controller.server != null;
-        final manageable =
-            !linked && (getIt<SessionService>().viewer.value?.isAdmin ?? false);
+        final manageable = canManage(work);
         final exportable =
             !work.isContainer && controller.downloadsAllowed.value;
-        // Marks and the devices they name live on the home server.
-        final marks =
-            !linked &&
-                const {
-                  'MOVIE',
-                  'SERIES',
-                  'SEASON',
-                  'EPISODE',
-                }.contains(work.kind)
-            ? await _smartMarks(work)
-            : null;
-        final thisDevice = getIt<SessionService>().device.value?.id;
-        final markedForDevices =
-            marks?.mySmartTranscodeMarks.any((mark) => mark.device == null) ??
-            false;
-        final markedForHere =
-            marks?.mySmartTranscodeMarks.any(
-              (mark) => mark.device?.id == thisDevice,
-            ) ??
-            false;
-        String? markState(bool Function(String? device) forThis) {
-          for (final mark
-              in marks?.mySmartTranscodeMarks.toList() ??
-                  const <GSmartMarksForWorkData_mySmartTranscodeMarks>[]) {
-            if (forThis(mark.device?.id)) {
-              return switch (mark.state) {
-                GSmartTranscodeState.WAITING => 'In the queue',
-                GSmartTranscodeState.PREPARING =>
-                  'Preparing ${(mark.progress * 100).round()}%',
-                GSmartTranscodeState.READY => 'Ready',
-                GSmartTranscodeState.NOT_NEEDED => 'Plays as it is',
-                GSmartTranscodeState.TOO_LARGE => 'Too large',
-                GSmartTranscodeState.NO_DEVICES => 'No devices',
-                GSmartTranscodeState.NO_SPACE => 'Waiting for space',
-                GSmartTranscodeState.FAILED => 'Failed',
-                GSmartTranscodeState.DISABLED => 'Off on this server',
-                _ => null,
-              };
-            }
-          }
-          return null;
-        }
-
+        final data = await (canMarkForSmartTranscoding(work)
+            ? smartMarksFor(work)
+            : Future<GSmartMarksForWorkData?>.value());
+        final marks = data == null ? null : SmartMarkOptions(data);
+        // Watched has its own button; a title in progress starts over here.
+        final watch = getIt<WatchStateService>().of(work);
+        final inProgress = !watch.played && touched(watch);
         final choice = await pickOption<String>(
           title: work.title,
           options: [
+            if (inProgress)
+              const NfOption(
+                unwatch,
+                'Mark unwatched',
+                detail: 'Clears your progress',
+                leading: Icon(
+                  PhosphorIconsRegular.arrowCounterClockwise,
+                  size: 18,
+                ),
+              ),
             if (marks != null) ...[
               NfOption(
                 markDevices,
                 'Mark for smart transcoding',
-                detail: markState((device) => device == null),
+                detail: marks.stateFor(here: false),
                 leading: Icon(
-                  markedForDevices
+                  marks.markedForDevices
                       ? PhosphorIconsBold.check
                       : PhosphorIconsRegular.sparkle,
                   size: 18,
                 ),
               ),
-              if (thisDevice != null)
+              if (marks.thisDevice != null)
                 NfOption(
                   markHere,
                   'Smart transcode for this device',
-                  detail: markState((device) => device == thisDevice),
+                  detail: marks.stateFor(here: true),
                   leading: Icon(
-                    markedForHere
+                    marks.markedForHere
                         ? PhosphorIconsBold.check
                         : PhosphorIconsRegular.sparkle,
                     size: 18,
@@ -1666,12 +1632,15 @@ class _MoreMenu extends SignalWidget {
         }
 
         switch (choice) {
+          case unwatch:
+            await controller.markUnwatched();
           case playlist:
-            await _addToPlaylist(work, controller.server);
+            await addToPlaylist(work);
           case collection:
-            await _addToCollection(work);
+            await addToCollection(work);
           case room:
-            await _createRoom(controller);
+            final version = controller.version.value;
+            if (version != null) await createWatchRoom(version.id);
           case exportMp4:
             await makeCopy(GExportFormat.MP4);
           case exportMkv:
@@ -1679,180 +1648,21 @@ class _MoreMenu extends SignalWidget {
           case manage:
             await openManageSheet(controller);
           case markDevices:
-            await _toggleMark(
+            await toggleSmartMark(
               work,
               device: null,
-              marked: markedForDevices,
-              anyDeviceOn:
-                  marks?.myDevices.any((known) => known.smartTranscode) ??
-                  false,
+              marked: marks!.markedForDevices,
+              anyDeviceOn: marks.anyDeviceOn,
             );
           case markHere:
-            await _toggleMark(
+            await toggleSmartMark(
               work,
-              device: thisDevice,
-              marked: markedForHere,
+              device: marks!.thisDevice,
+              marked: marks.markedForHere,
               anyDeviceOn: true,
             );
         }
       },
     );
   }
-
-  /// Null when they can't be read, which leaves these out of the menu.
-  static Future<GSmartMarksForWorkData?> _smartMarks(WorkSummary work) async {
-    try {
-      return await getIt<GraphqlService>().run(
-        GSmartMarksForWorkReq(
-          (b) => b
-            ..fetchPolicy = FetchPolicy.NetworkOnly
-            ..vars.work = work.id,
-        ),
-      );
-    } on Exception {
-      return null;
-    }
-  }
-
-  static Future<void> _toggleMark(
-    WorkSummary work, {
-    required String? device,
-    required bool marked,
-    required bool anyDeviceOn,
-  }) async {
-    final graphql = getIt<GraphqlService>();
-    final toasts = getIt<ToastService>();
-    final done = await toasts.attempt(
-      () => marked
-          ? graphql.run(
-              GUnmarkForSmartTranscodingReq(
-                (b) => b.vars
-                  ..work = work.id
-                  ..device = device,
-              ),
-            )
-          : graphql.run(
-              GMarkForSmartTranscodingReq(
-                (b) => b.vars
-                  ..work = work.id
-                  ..device = device,
-              ),
-            ),
-    );
-    if (done == null) return;
-    toasts.show(
-      marked
-          ? 'Unmarked'
-          : device != null
-          ? 'It’ll be ready for this device next. Follow it under You → Smart transcoding.'
-          : anyDeviceOn
-          ? 'Marked. It’ll be ready next on your devices with smart transcoding on.'
-          : 'Marked, but none of your devices has smart transcoding on yet. Turn it on under You → Devices.',
-    );
-  }
-
-  static Future<void> _addToCollection(WorkSummary work) async {
-    final graphql = getIt<GraphqlService>();
-    final toasts = getIt<ToastService>();
-    final menu = await toasts.attempt(
-      () => graphql.run(
-        GCollectionMenuReq((b) => b.vars.library = work.libraryId),
-      ),
-    );
-    if (menu == null) return;
-    final collections = menu.collections.edges;
-    if (collections.isEmpty) {
-      toasts.show('No collections in this library yet.');
-      return;
-    }
-    final choice = await pickOption<String>(
-      title: 'Add to collection',
-      options: [
-        for (final edge in collections) NfOption(edge.node.id, edge.node.title),
-      ],
-    );
-    if (choice == null) return;
-    await toasts.attempt(() async {
-      // The mutation replaces the whole list, so it needs all of it first.
-      final ids = <String>[];
-      String? after;
-      do {
-        final page = await graphql.run(
-          GCollectionItemsReq(
-            (b) => b
-              ..fetchPolicy = FetchPolicy.NetworkOnly
-              ..vars.id = choice
-              ..vars.after = after,
-          ),
-        );
-        final items = page.collection?.items;
-        ids.addAll(items?.nodes.map((node) => node.id) ?? const []);
-        after = items?.pageInfo.hasNextPage ?? false
-            ? items?.pageInfo.endCursor
-            : null;
-      } while (after != null);
-      if (ids.contains(work.id)) return;
-      await graphql.run(
-        GSetCollectionItemsReq(
-          (b) => b.vars
-            ..id = choice
-            ..items = ListBuilder([...ids, work.id]),
-        ),
-      );
-    }, success: 'Added to collection');
-  }
-
-  static Future<void> _addToPlaylist(
-    WorkSummary work,
-    ServerRef? server,
-  ) async {
-    final graphql = getIt<GraphqlService>();
-    final toasts = getIt<ToastService>();
-    final data = await toasts.attempt(
-      () => graphql.run(GPlaylistMenuReq(), server: server),
-    );
-    if (data == null) return;
-    if (data.playlists.nodes.isEmpty) {
-      toasts.show('No playlists yet. Create one under Collections.');
-      return;
-    }
-    final choice = await pickOption<String>(
-      title: 'Add to playlist',
-      options: [
-        for (final list in data.playlists.nodes) NfOption(list.id, list.title),
-      ],
-    );
-    if (choice == null) return;
-    await toasts.attempt(
-      () => graphql.run(
-        GAddToPlaylistReq(
-          (b) => b.vars
-            ..id = choice
-            ..items = ListBuilder([playTarget(work.id)]),
-        ),
-        server: server,
-      ),
-      success: 'Added to playlist',
-    );
-  }
-
-  static Future<void> _createRoom(WorkDetailController controller) async {
-    final version = controller.version.value;
-    if (version == null) return;
-    final data = await getIt<ToastService>().attempt(
-      () => getIt<GraphqlService>().run(
-        GCreateWatchRoomReq((b) => b.vars.media = version.id),
-      ),
-    );
-    if (data == null) return;
-    await getIt<NavService>().push(
-      WatchRoomsScreen(roomId: data.createWatchRoom.id),
-    );
-  }
 }
-
-GPlayTargetInput playTarget(String workId) => GPlayTargetInput(
-  (b) => b
-    ..kind = GPlayTargetKind.WORK
-    ..id = workId,
-);

@@ -12,6 +12,7 @@ import { createComputed, createEffect, on, type ParentProps } from "solid-js";
 import { arrive, leaveBack, noteFocus, setNavigation, settle } from "$lib/focus.js";
 import { ui } from "$lib/ui.js";
 import { SCREEN } from "../theme.js";
+import CardMenu from "$components/CardMenu.js";
 import Nav from "$components/Nav.js";
 
 // The routes `index.tsx` keeps alive, which come back with their own focus.
@@ -99,6 +100,7 @@ export default function Shell(props: ParentProps) {
     <view width={SCREEN.width} height={SCREEN.height} forwardFocus={1} onBack={back} onLeft={openNav} onRight={closeNav}>
       <Nav ref={(node: ElementNode) => { nav = node; }} onPicked={() => page?.setFocus()} />
       <view ref={(node: ElementNode) => { page = node; }} width={SCREEN.width} height={SCREEN.height} forwardFocus={0} children={props.children} />
+      <CardMenu />
     </view>
   );
 }

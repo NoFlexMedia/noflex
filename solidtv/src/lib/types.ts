@@ -28,7 +28,7 @@ export interface Work {
   tagline?: string | null;
   seriesTitle?: string | null;
   tags?: { id: string; namespace: string; display: string }[] | null;
-  credits?: { personId: string; name: string; role: string; character?: string | null }[] | null;
+  credits?: { personId: string; name: string; role: string; character?: string | null; photo?: { url: string } | null }[] | null;
   /** Each source's, on its own scale: `display` then `outOf` ("7.8" "/10", "87%"). */
   ratings?: { source: string; name: string; display: string; outOf?: string | null }[] | null;
 }

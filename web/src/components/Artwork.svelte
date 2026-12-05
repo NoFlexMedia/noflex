@@ -28,9 +28,12 @@
   let Glyph = $derived(KIND_ICON[work?.kind] ?? FilmStrip);
 
   const RATIO = { poster: 1.5, backdrop: 0.5625, thumb: 0.5625, logo: undefined, photo: 1 };
+  // Headshots are portraits: made square, the middle would cut off the head.
+  const ANCHOR = { photo: "top" };
   // `fallback` lends its art (e.g. a show's) to children that have none.
   let url = $derived(pickImage(work?.images, kind) ?? pickImage(fallback?.images, kind === "thumb" ? "backdrop" : kind));
   let ratio = $derived(RATIO[kind]);
+  let anchor = $derived(ANCHOR[kind]);
   let loaded = $state(false);
   let failed = $state(false);
   let h = $derived(hue(work?.title));
@@ -46,8 +49,8 @@
 <div class="art {kind}" class:rounded class:loaded style:--h={h}>
   {#if url && !failed}
     <img
-      src={sized(url, width, ratio ? width * ratio : undefined)}
-      srcset={srcset(url, width, ratio)}
+      src={sized(url, width, ratio ? width * ratio : undefined, anchor)}
+      srcset={srcset(url, width, ratio, anchor)}
       sizes="{width}px"
       alt=""
       loading={eager ? "eager" : "lazy"}
@@ -101,6 +104,8 @@
   @keyframes index-breathe { 50% { opacity: 0.45; } }
   img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transform: scale(1.04); filter: blur(10px); transition: opacity 520ms var(--ease-out), transform 900ms var(--ease-out), filter 520ms var(--ease-out); }
   .logo img { object-fit: contain; object-position: left bottom; }
+  /* A photo back taller than its box, from a server that doesn't crop it, still shows the face. */
+  .photo img { object-position: top; }
   .loaded img { opacity: 1; transform: none; filter: none; }
   .fallback {
     position: absolute;

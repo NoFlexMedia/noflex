@@ -2,7 +2,8 @@
 //
 // Image URLs come back from GraphQL carrying a media token that is stable for an
 // hour, so the renderer's own loader needs no headers. The server resizes on
-// `w`/`h`/`fill`, which is what keeps a wall of posters inside texture memory.
+// `w`/`h`/`fill`, which is what keeps a wall of posters inside texture memory,
+// and `anchor=top` crops a fill from the top edge.
 
 import { mediaUrl } from "$lib/tokens.js";
 import type { Image } from "$lib/types.js";
@@ -25,8 +26,9 @@ export function pickImage(images: Image[] | null | undefined, kind: ArtKind): st
   return kind === "logo" ? null : mediaUrl(images[0]?.url ?? null);
 }
 
-export function sized(url: string, width: number, height?: number): string {
-  const size = `w=${Math.round(width)}${height ? `&h=${Math.round(height)}&fill=true` : ""}`;
+/** `anchor: "top"` keeps a crop's top edge, where a portrait's face is. */
+export function sized(url: string, width: number, height?: number, anchor?: "top"): string {
+  const size = `w=${Math.round(width)}${height ? `&h=${Math.round(height)}&fill=true${anchor ? `&anchor=${anchor}` : ""}` : ""}`;
   return `${url}${url.indexOf("?") >= 0 ? "&" : "?"}${size}`;
 }
 

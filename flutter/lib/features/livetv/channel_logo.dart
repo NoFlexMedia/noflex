@@ -39,6 +39,9 @@ class ChannelLogo extends StatelessWidget {
                   child: CachedNetworkImage(
                     imageUrl: getIt<TokenStore>().absolute(url),
                     cacheKey: imageCacheKey(getIt<TokenStore>().absolute(url)),
+                    errorListener: forgetOnError(
+                      imageCacheKey(getIt<TokenStore>().absolute(url)),
+                    ),
                     fit: BoxFit.contain,
                     memCacheWidth:
                         (size * MediaQuery.devicePixelRatioOf(context)).round(),

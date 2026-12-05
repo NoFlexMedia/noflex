@@ -106,6 +106,8 @@ Signals only, no stores: Solid's stores are Proxies, and webOS 3's Chrome 38 has
 - **A page with nothing to focus gives focus to the nav** (`focusNavigation`): an empty state with no action does, rather than hold it where nothing's drawn.
 - A numbered `forwardFocus` counts children as they stand. Put what takes focus first and use `0` (`Search`, `Login`).
 - The nav's rows shrink (`itemSize`) before the list runs under the status dot.
+- **Holding OK on a `WorkCard` opens its menu** (`CardMenu`, which `Shell` draws), through `useHold`: a tap opens the title as OK comes up, or once the hold time passes on a remote that sends no key-up. The `Menu` key (ContextMenu, Info) opens it at once.
+- What a title offers lives in `lib/actions.ts`, which `Title` and `CardMenu` share. A change to how one plays, marks or labels a title goes there.
 
 ## Signing in
 

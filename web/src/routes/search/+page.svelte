@@ -90,13 +90,22 @@
     more = false;
   }
 
-  $effect(() => {
+  /** A search's address, written the same way however it was reached. */
+  function addressOf(text, mode, kinds) {
     const params = new URLSearchParams();
-    if (query) params.set("q", query);
+    if (text) params.set("q", text);
     if (mode !== "HYBRID") params.set("mode", mode);
     for (const kind of kinds) params.append("kind", kind);
-    const suffix = params.size ? `?${params}` : "";
-    if (suffix !== untrack(() => page.url.search)) goto(`/search${suffix}`, { replaceState: true, noScroll: true, keepFocus: true });
+    return params.size ? `?${params}` : "";
+  }
+
+  $effect(() => {
+    const suffix = addressOf(query, mode, kinds);
+    // Compared by meaning: a link spelling the same search differently (`%20`
+    // for `+`, say) would otherwise be rewritten while it's still arriving,
+    // which aborts the navigation.
+    const shown = untrack(() => page.url.searchParams);
+    if (suffix !== addressOf((shown.get("q") ?? "").trim(), shown.get("mode") ?? "HYBRID", shown.getAll("kind"))) goto(`/search${suffix}`, { replaceState: true, noScroll: true, keepFocus: true });
 
     if (query.length < 2) return;
     const variables = wanted;

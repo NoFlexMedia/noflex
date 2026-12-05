@@ -2014,8 +2014,9 @@ type Mutation {
 	"""
 	markPlayed(target: PlayTargetInput!): UserData!
 	"""
-	Clear the played flag on a work or edition, and on every episode of
-	a series or season. Resume positions stay.
+	Mark a work or edition unwatched, and every episode of a series or
+	season: the played flag and resume position both go, so it starts
+	over and leaves Continue Watching.
 	"""
 	markUnplayed(target: PlayTargetInput!): UserData!
 	"""
@@ -3652,6 +3653,14 @@ type Query {
 	max 100, at most 200 deep.
 	"""
 	recommendations(category: ContentCategory, first: Int, after: String): WorkConnection!
+	"""
+	Movies and series like `id`, most alike first, watched or not: by
+	genre, studio, people, keywords, era, length and rating, and by
+	meaning when an embedder plugin is loaded. An episode or season stands
+	for its series, which is left out. Empty when the caller can't see
+	`id`. Ranked; `first` defaults to 20, max 100, at most 200 deep.
+	"""
+	moreLikeThis(id: ID!, first: Int, after: String): WorkConnection!
 	"""
 	"Recently Played": the caller's played works, newest
 	`lastPlayed` first. Ranked; `first` defaults to 20, max 100, at

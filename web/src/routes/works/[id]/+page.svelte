@@ -21,48 +21,56 @@
   import Plus from "phosphor-svelte/lib/Plus";
   import SpeakerHigh from "phosphor-svelte/lib/SpeakerHigh";
   import Star from "phosphor-svelte/lib/Star";
-  import { goto } from "$app/navigation";
+  import ArrowCounterClockwise from "phosphor-svelte/lib/ArrowCounterClockwise";
   import {
-    cache,
     CachePolicy,
     CollectionMenuStore,
-    CreateCollectionStore,
-    CreateExportJobStore,
-    CreatePlaylistStore,
-    MarkForSmartTranscodingStore,
     SmartMarksForWorkStore,
-    UnmarkForSmartTranscodingStore,
-    CreateWatchRoomStore,
-    MarkPlayedStore,
-    MarkUnplayedStore,
     MediaFilesStore,
     PlaylistMenuStore,
     ServerInfoStore,
-    SetFavoriteStore,
     WorkCrumbStore,
-    AddToPlaylistStore,
   } from "$houdini";
-  import { addToCollection } from "$lib/collections.js";
   import { tilt } from "$lib/actions/index.js";
   import { clientCapabilities } from "$codecs";
-  import { runtime, techBadges, timecode, titleCase, versionLabel } from "$format";
+  import { runtime, techBadges, timecode, titleCase } from "$format";
   import { bytes, count } from "$lib/format.js";
-  import { failure, fetchQuery, refetch, writeUserData } from "$lib/graphql.js";
+  import { failure, fetchQuery, refetch } from "$lib/graphql.js";
   import { ambientColor, pickImage } from "$lib/images.js";
-  import { fetchChildren, player, playWork, subtitleFor } from "$lib/playback.svelte.js";
+  import { player, playWork, subtitleFor } from "$lib/playback.svelte.js";
   import { app } from "$lib/session.svelte.js";
   import { deviceId } from "$lib/device.js";
   import { servers } from "$lib/servers.svelte.js";
   import { audioChoices, preferredAudio, preferredSubtitle, subtitleChoices } from "$tracks";
-  import { ambient, attempt, toast } from "$lib/ui.svelte.js";
+  import { ambient, poll } from "$lib/ui.svelte.js";
+  import {
+    addToLibraryCollection,
+    addToPlaylist,
+    copyLink,
+    exportEdition,
+    fileLabel,
+    findUpNext,
+    isContainer as containerKind,
+    isMultiPart,
+    MARKABLE_KINDS,
+    markState,
+    onlyParts,
+    resumeAt,
+    RESUME_AFTER_MS,
+    setWatched,
+    startWatchRoom,
+    toggleFavorite as flipFavorite,
+    toggleSmartMark,
+    upNextVerb,
+  } from "$lib/workActions.svelte.js";
   import Artwork from "$components/Artwork.svelte";
   import State from "$components/State.svelte";
   import AdminSheet from "$components/detail/AdminSheet.svelte";
   import Attributions from "$components/detail/Attributions.svelte";
   import Children from "$components/detail/Children.svelte";
   import Credits from "$components/detail/Credits.svelte";
+  import NewListDialog from "$components/detail/NewListDialog.svelte";
   import TechSpecs from "$components/detail/TechSpecs.svelte";
-  import Dialog from "$components/ui/Dialog.svelte";
   import Menu from "$components/ui/Menu.svelte";
   import MenuItem from "$components/ui/MenuItem.svelte";
   import Select from "$components/ui/Select.svelte";
@@ -95,10 +103,7 @@
   $effect(() => { if (editionId && browser !== null) fetchQuery(media, { edition: editionId, bestFor: browser }); });
   let mediaFiles = $derived(editionId && $media.variables?.edition === editionId ? $media.data?.mediaFiles ?? [] : []);
   let mediaId = $state("");
-  // Files sharing a part index are alternate versions (1080p vs 4K);
-  // distinct indexes are parts of one long cut.
-  let multiPart = $derived(new Set(mediaFiles.map((file) => file.partIndex)).size > 1);
-  const fileLabel = (file) => [multiPart ? `Part ${file.partIndex + 1}` : "", versionLabel(file.probe) ?? (multiPart ? "" : file.path.split("/").pop())].filter(Boolean).join(" · ");
+  let multiPart = $derived(isMultiPart(mediaFiles));
   $effect(() => { if (!mediaFiles.some((file) => file.id === mediaId)) mediaId = mediaFiles[0]?.id ?? ""; });
   // Only what the viewer picked here is passed on: whatever plays it, a Cast
   // device included, otherwise picks the version and tracks that suit it best.
@@ -134,15 +139,11 @@
   // ---- smart transcoding marks --------------------------------------------
   // Marks live on the home server, like the devices they name.
   const smartMarks = new SmartMarksForWorkStore();
-  const markForSmart = new MarkForSmartTranscodingStore();
-  const unmarkForSmart = new UnmarkForSmartTranscodingStore();
   const thisDevice = deviceId();
-  let canMark = $derived(!servers.active && ["MOVIE", "SERIES", "SEASON", "EPISODE"].includes(work?.kind));
+  let canMark = $derived(!servers.active && MARKABLE_KINDS.includes(work?.kind));
   let workMarks = $derived($smartMarks.data?.mySmartTranscodeMarks ?? []);
   let markedForDevices = $derived(workMarks.some((mark) => !mark.device));
   let markedForHere = $derived(workMarks.some((mark) => mark.device?.id === thisDevice));
-  const MARK_STATE = { WAITING: "In the queue", READY: "Ready", NOT_NEEDED: "Plays as it is", TOO_LARGE: "Too large", NO_DEVICES: "No devices", NO_SPACE: "Waiting for space", FAILED: "Failed", DISABLED: "Off on this server" };
-  const markState = (mark) => (!mark ? "" : mark.state === "PREPARING" ? `Preparing ${Math.round(mark.progress * 100)}%` : MARK_STATE[mark.state] ?? "");
   let stateForDevices = $derived(markState(workMarks.find((mark) => !mark.device)));
   let stateForHere = $derived(markState(workMarks.find((mark) => mark.device?.id === thisDevice)));
   $effect(() => {
@@ -154,42 +155,11 @@
 
   async function toggleMark(device) {
     const marked = device ? markedForHere : markedForDevices;
-    const store = marked ? unmarkForSmart : markForSmart;
-    if ((await attempt(() => store.mutate({ work: work.id, device }))) === null) return;
-    refetch(smartMarks);
-    if (marked) { toast("Unmarked", "success"); return; }
-    const view = { label: "View", run: () => goto("/account?tab=smart") };
-    if (device) toast("It’ll be ready for this device next", "success", view);
-    else if ($smartMarks.data?.myDevices.some((known) => known.smartTranscode)) toast("Marked. It’ll be ready next on your devices with smart transcoding on", "success", view);
-    else toast("Marked, but none of your devices has smart transcoding on yet", "info", { label: "Choose devices", run: () => goto("/account?tab=devices") });
+    if (await toggleSmartMark(work.id, device, marked, $smartMarks.data?.myDevices ?? [])) refetch(smartMarks);
   }
 
-  // ---- new playlist or collection, with this title in it ------------------
-  const createPlaylist = new CreatePlaylistStore();
-  const createCollection = new CreateCollectionStore();
-  let newList = $state({ open: false, kind: "playlist", title: "", saving: false });
-
-  async function saveNewList(event) {
-    event.preventDefault();
-    newList.saving = true;
-    const title = newList.title.trim();
-    const library = libraryId;
-    const isCollection = newList.kind === "collection";
-    const done = await attempt(async () => {
-      if (isCollection) {
-        const { data } = await createCollection.mutate({ library, title, overview: null });
-        // Collection lists are per library; only that library's take the new one.
-        const record = cache.get("Collection", { id: data.createCollection.id });
-        for (const name of ["Collections", "CollectionMenu"]) cache.list(name).when({ must: { libraryId: library } }).append(record);
-        await addToCollection(data.createCollection.id, work.id);
-      } else {
-        const { data } = await createPlaylist.mutate({ title, overview: null });
-        await addPlaylistItem.mutate({ id: data.createPlaylist.id, items: [{ kind: "WORK", id: work.id }] });
-      }
-    }, `Added to “${title}”`);
-    newList.saving = false;
-    if (done !== null) { newList.open = false; refetch(playlists); }
-  }
+  // A new playlist or collection, with this title in it.
+  let newList = $state({ open: false, kind: "playlist" });
 
   const playlists = new PlaylistMenuStore();
   $effect(() => { fetchQuery(playlists); });
@@ -197,22 +167,16 @@
   let libraryId = $derived(work?.libraryId);
   $effect(() => { if (manageable && libraryId) fetchQuery(collections, { library: libraryId }); });
 
-  const setFavorite = new SetFavoriteStore();
-  const markPlayed = new MarkPlayedStore();
-  const markUnplayed = new MarkUnplayedStore();
-  const addPlaylistItem = new AddToPlaylistStore();
-  const createExport = new CreateExportJobStore();
   // Whichever server this title is on decides, so this asks the active one rather than reading the session.
   const info = new ServerInfoStore();
   $effect(() => { fetchQuery(info); });
   let downloadsAllowed = $derived($info.data?.serverInfo.downloadsAllowed ?? true);
-  const createWatchRoom = new CreateWatchRoomStore();
 
   let adminOpen = $state(false);
   let expanded = $state(false);
   let heartBurst = $state(0);
-  let isContainer = $derived(["SERIES", "SEASON", "ARTIST", "ALBUM"].includes(work?.kind));
-  let resumeMs = $derived(userData && !userData.played ? userData.positionMs ?? 0 : 0);
+  let isContainer = $derived(containerKind(work));
+  let resumeMs = $derived(resumeAt(userData));
   let duration = $derived(edition?.runtimeMs ?? work?.runtimeMs ?? 0);
   let progress = $derived(duration && resumeMs ? Math.min(1, resumeMs / duration) : 0);
   let crumbs = $derived([grandparentWork, parentWork].filter(Boolean));
@@ -233,19 +197,11 @@
     if (!again) { upNext = null; seasonStats = {}; }
     if (!workId || !["SERIES", "SEASON"].includes(workKind)) return;
     let stale = false;
-    (async () => {
-      const top = await fetchChildren(libraryId, workId, policy);
-      const groups = top.some((item) => item.kind === "SEASON")
-        ? await Promise.all(top.filter((item) => item.kind === "SEASON").map((season) => fetchChildren(libraryId, season.id, policy)))
-        : [top];
-      const seasonIds = top.filter((item) => item.kind === "SEASON").map((item) => item.id);
-      const stats = Object.fromEntries(seasonIds.map((id, index) => [id, { total: groups[index].length, watched: groups[index].filter((item) => item.userData?.played).length }]));
-      const episodes = groups.flat();
-      const started = episodes.find((item) => !item.userData?.played && item.userData?.positionMs > 0);
-      const next = started ?? episodes.find((item) => !item.userData?.played);
-      if (!stale) seasonStats = stats;
-      if (!stale) upNext = next ? { work: next, resume: !!started } : episodes[0] ? { work: episodes[0], rewatch: true } : null;
-    })().catch(() => {});
+    findUpNext(libraryId, workId, policy).then((found) => {
+      if (stale) return;
+      seasonStats = found.seasonStats;
+      upNext = found.upNext;
+    }, () => {});
     return () => { stale = true; };
   });
 
@@ -273,55 +229,21 @@
     });
   }
 
-  async function toggleFavorite() {
-    const before = userData;
-    const favorite = !before.favorite;
-    if (favorite) heartBurst++;
-    writeUserData(work.id, { ...before, favorite });
-    const result = await attempt(() => setFavorite.mutate({ id: work.id, favorite }));
-    writeUserData(work.id, result ? result.data.setFavorite : before);
+  function toggleFavorite() {
+    if (!userData.favorite) heartBurst++;
+    flipFavorite(work);
   }
 
   let playedPop = $state(0);
-  async function togglePlayed() {
-    // Optimistic like favorites: flip now, settle on the server's answer.
-    const before = userData;
-    const played = !before.played;
+  /** Unwatched, a title starts over: its place goes too. */
+  async function markWatched(played) {
     if (played) playedPop++;
-    writeUserData(work.id, { ...before, played });
-    const result = await attempt(() => (played ? markPlayed : markUnplayed).mutate({ id: work.id }), played ? "Marked as watched" : "Marked as unwatched");
-    writeUserData(work.id, result ? (played ? result.data.markPlayed : result.data.markUnplayed) : before);
-    if (result && isContainer) bulkMarked = { id: work.id };
+    if ((await setWatched(work, played)) && isContainer) bulkMarked = { id: work.id };
   }
 
   /** A season's episodes all go with it, on the server. */
   async function markSeason(season, played) {
-    const result = await attempt(() => (played ? markPlayed : markUnplayed).mutate({ id: season.id }), played ? "Season marked as watched" : "Season marked as unwatched");
-    if (!result) return;
-    writeUserData(season.id, played ? result.data.markPlayed : result.data.markUnplayed);
-    bulkMarked = { id: work.id };
-  }
-
-  async function addToPlaylist(playlist) {
-    await attempt(() => addPlaylistItem.mutate({ id: playlist.id, items: [{ kind: "WORK", id: work.id }] }), `Added to “${playlist.title}”`);
-  }
-
-  async function addToLibraryCollection(collection) {
-    await attempt(() => addToCollection(collection.id, work.id), `Added to “${collection.title}”`);
-  }
-
-  async function exportEdition(format) {
-    const result = await attempt(() => createExport.mutate({ edition: editionId, format }));
-    if (result) toast("Making an offline copy — follow it under Account → Offline copies.", "success", { label: "View", run: () => goto("/account?tab=downloads") });
-  }
-
-  async function createRoom() {
-    const result = await attempt(() => createWatchRoom.mutate({ media: mediaId }));
-    if (result) goto(`/watch-rooms?room=${result.data.createWatchRoom.id}`);
-  }
-
-  function copyLink() {
-    navigator.clipboard?.writeText(location.href).then(() => toast("Link copied", "success"), () => toast("Couldn’t access the clipboard", "error"));
+    if (await setWatched(season, played, played ? "Season marked as watched" : "Season marked as unwatched")) bulkMarked = { id: work.id };
   }
 </script>
 
@@ -386,18 +308,18 @@
           {#if upNext}
             <button class="btn light lg play" onclick={() => playWork(upNext.work)} disabled={player.preparing === upNext.work.id}>
               {#if player.preparing === upNext.work.id}<span class="spinner sm"></span>{:else}<Play size={19} weight="fill" />{/if}
-              {upNext.rewatch ? "Watch again" : upNext.resume ? "Resume" : "Play"}{#if subtitleFor(upNext.work)} <span class="next-ep">{subtitleFor(upNext.work)}</span>{/if}
+              {upNextVerb(upNext)}{#if subtitleFor(upNext.work)} <span class="next-ep">{subtitleFor(upNext.work)}</span>{/if}
             </button>
           {/if}
           {#if !isContainer}
             <div class="play-wrap">
               <button class="btn light lg play" onclick={() => play(false)} disabled={!mediaId || player.preparing === work.id}>
                 {#if player.preparing === work.id}<span class="spinner sm"></span>{:else}<Play size={19} weight="fill" />{/if}
-                {resumeMs > 30_000 ? `Resume from ${timecode(resumeMs)}` : "Play"}
+                {resumeMs > RESUME_AFTER_MS ? `Resume from ${timecode(resumeMs)}` : "Play"}
               </button>
               {#if progress > 0}<span class="play-progress"><span style:width="{progress * 100}%"></span></span>{/if}
             </div>
-            {#if resumeMs > 30_000}
+            {#if resumeMs > RESUME_AFTER_MS}
               <Tip text="Play from the beginning">{#snippet children(props)}<button {...props} class="icon-btn glass lg-icon" aria-label="Play from the beginning" onclick={() => play(true)}><ClockCounterClockwise size={20} /></button>{/snippet}</Tip>
             {/if}
           {/if}
@@ -410,17 +332,22 @@
             {/snippet}
           </Tip>
           <Tip text={userData?.played ? "Mark unwatched" : "Mark watched"}>
-            {#snippet children(props)}<button {...props} class="icon-btn glass lg-icon watched-btn" class:on={userData?.played} aria-pressed={userData?.played} aria-label="Watched" onclick={togglePlayed}>{#key playedPop}<span class="burst accent" class:go={playedPop > 0}></span><span class="pop" class:go={playedPop > 0}>{#if userData?.played}<CheckCircle size={20} />{:else}<Check size={20} />{/if}</span>{/key}</button>{/snippet}
+            {#snippet children(props)}<button {...props} class="icon-btn glass lg-icon watched-btn" class:on={userData?.played} aria-pressed={userData?.played} aria-label="Watched" onclick={() => markWatched(!userData?.played)}>{#key playedPop}<span class="burst accent" class:go={playedPop > 0}></span><span class="pop" class:go={playedPop > 0}>{#if userData?.played}<CheckCircle size={20} />{:else}<Check size={20} />{/if}</span>{/key}</button>{/snippet}
           </Tip>
           <Menu width={290} align="start">
             {#snippet trigger(props)}<button {...props} class="icon-btn glass lg-icon" aria-label="More actions"><DotsThree size={20} weight="bold" /></button>{/snippet}
+            {#if userData && !userData.played && userData.positionMs > 0}
+              <!-- The watched button marks it watched; this starts it over without that. -->
+              <MenuItem icon={ArrowCounterClockwise} detail="Clears your progress" onSelect={() => markWatched(false)}>Mark unwatched</MenuItem>
+              <div class="nf-menu-sep"></div>
+            {/if}
             <DropdownMenu.Sub>
               <DropdownMenu.SubTrigger class="nf-menu-item"><CardsThree size={17} /><span>Add to playlist</span><CaretRight size={15} /></DropdownMenu.SubTrigger>
               <DropdownMenu.Portal>
               <DropdownMenu.SubContent class="nf-menu" sideOffset={6} collisionPadding={12} style="--menu-w: 240px">
-                {#each $playlists.data?.playlists.edges.map((edge) => edge.node) ?? [] as playlist (playlist.id)}<MenuItem onSelect={() => addToPlaylist(playlist)}>{playlist.title}</MenuItem>{:else}<div class="nf-menu-label">No playlists yet</div>{/each}
+                {#each $playlists.data?.playlists.edges.map((edge) => edge.node) ?? [] as playlist (playlist.id)}<MenuItem onSelect={() => addToPlaylist(work.id, playlist)}>{playlist.title}</MenuItem>{:else}<div class="nf-menu-label">No playlists yet</div>{/each}
                 <div class="nf-menu-sep"></div>
-                <MenuItem icon={Plus} onSelect={() => (newList = { open: true, kind: "playlist", title: "", saving: false })}>New playlist…</MenuItem>
+                <MenuItem icon={Plus} onSelect={() => (newList = { open: true, kind: "playlist" })}>New playlist…</MenuItem>
               </DropdownMenu.SubContent>
               </DropdownMenu.Portal>
             </DropdownMenu.Sub>
@@ -429,9 +356,9 @@
                 <DropdownMenu.SubTrigger class="nf-menu-item"><Books size={17} /><span>Add to collection</span><CaretRight size={15} /></DropdownMenu.SubTrigger>
                 <DropdownMenu.Portal>
                 <DropdownMenu.SubContent class="nf-menu" sideOffset={6} collisionPadding={12} style="--menu-w: 240px">
-                  {#each $collections.data?.collections.edges.map((edge) => edge.node).filter((collection) => !collection.pluginId) ?? [] as collection (collection.id)}<MenuItem onSelect={() => addToLibraryCollection(collection)}>{collection.title}</MenuItem>{:else}<div class="nf-menu-label">No collections in this library</div>{/each}
+                  {#each $collections.data?.collections.edges.map((edge) => edge.node).filter((collection) => !collection.pluginId) ?? [] as collection (collection.id)}<MenuItem onSelect={() => addToLibraryCollection(work.id, collection)}>{collection.title}</MenuItem>{:else}<div class="nf-menu-label">No collections in this library</div>{/each}
                   <div class="nf-menu-sep"></div>
-                  <MenuItem icon={Plus} onSelect={() => (newList = { open: true, kind: "collection", title: "", saving: false })}>New collection…</MenuItem>
+                  <MenuItem icon={Plus} onSelect={() => (newList = { open: true, kind: "collection" })}>New collection…</MenuItem>
                 </DropdownMenu.SubContent>
                 </DropdownMenu.Portal>
               </DropdownMenu.Sub>
@@ -443,13 +370,13 @@
               <div class="nf-menu-sep"></div>
             {/if}
             {#if !isContainer}
-              <MenuItem icon={Broadcast} disabled={!mediaId} onSelect={createRoom}>Start a watch room</MenuItem>
+              <MenuItem icon={Broadcast} disabled={!mediaId} onSelect={() => startWatchRoom(mediaId)}>Start a watch room</MenuItem>
               {#if downloadsAllowed}
-                <MenuItem icon={DownloadSimple} disabled={!editionId} onSelect={() => exportEdition("MP4")}>Make an offline copy (MP4)</MenuItem>
-                <MenuItem icon={DownloadSimple} disabled={!editionId} onSelect={() => exportEdition("MKV")}>Make an offline copy (MKV)</MenuItem>
+                <MenuItem icon={DownloadSimple} disabled={!editionId} onSelect={() => exportEdition(editionId, "MP4")}>Make an offline copy (MP4)</MenuItem>
+                <MenuItem icon={DownloadSimple} disabled={!editionId} onSelect={() => exportEdition(editionId, "MKV")}>Make an offline copy (MKV)</MenuItem>
               {/if}
             {/if}
-            <MenuItem icon={Link} onSelect={copyLink}>Copy link</MenuItem>
+            <MenuItem icon={Link} onSelect={() => copyLink(location.href)}>Copy link</MenuItem>
             {#if manageable}
               <div class="nf-menu-sep"></div>
               <MenuItem icon={PencilSimple} onSelect={() => (adminOpen = true)}>Edit, identify & manage…</MenuItem>
@@ -480,9 +407,9 @@
             {/if}
             {#if mediaFiles.length > 1}
               <div class="choice" role="radiogroup" aria-label={multiPart ? "Part" : "Version"}>
-                <span class="eyebrow">{multiPart && mediaFiles.length === new Set(mediaFiles.map((file) => file.partIndex)).size ? "Part" : "Version"}</span>
+                <span class="eyebrow">{onlyParts(mediaFiles) ? "Part" : "Version"}</span>
                 {#each mediaFiles as file (file.id)}
-                  <button role="radio" aria-checked={file.id === mediaId} class:on={file.id === mediaId} onclick={() => { mediaId = file.id; versionPicked = true; }}>{fileLabel(file)}<small>{file.container?.toUpperCase() ?? ""} · {bytes(file.sizeBytes)}</small></button>
+                  <button role="radio" aria-checked={file.id === mediaId} class:on={file.id === mediaId} onclick={() => { mediaId = file.id; versionPicked = true; }}>{fileLabel(file, mediaFiles)}<small>{file.container?.toUpperCase() ?? ""} · {bytes(file.sizeBytes)}</small></button>
                 {/each}
               </div>
             {/if}
@@ -532,15 +459,7 @@
     <Attributions attributions={work.attributions} />
   </div>
 
-  <Dialog bind:open={newList.open} title={newList.kind === "collection" ? "New collection" : "New playlist"} description="“{work.title}” goes in it." width={460}>
-    <form id="new-list" class="stack" onsubmit={saveNewList}>
-      <label class="field">Title<input bind:value={newList.title} required placeholder={newList.kind === "collection" ? "The Criterion shelf" : "Sunday night"} /></label>
-    </form>
-    {#snippet footer()}
-      <button class="btn ghost" onclick={() => (newList.open = false)}>Cancel</button>
-      <button class="btn primary" form="new-list" disabled={newList.saving || !newList.title.trim()}>{#if newList.saving}<span class="spinner sm"></span>{/if}Create</button>
-    {/snippet}
-  </Dialog>
+  <NewListDialog bind:open={newList.open} kind={newList.kind} {work} onadded={() => refetch(playlists)} />
 
   {#if manageable}
     <AdminSheet bind:open={adminOpen} {work} {edition} media={mediaFile} onremoved={() => { refetch(detail); refetch(media); }} />

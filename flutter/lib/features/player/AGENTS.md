@@ -17,6 +17,13 @@
 - While minimized nothing has focus or keys, and the next-episode countdown doesn't run; the next episode still follows the end.
 - A new title while one plays ends that one first (`PlayerController.handOver`), then shows full.
 
+## Orientation
+
+- **A phone held upright gets a page, not a picture** (`_Upright` in `player_screen.dart`): the picture across the top with its own controls, the scrubber under it, and the title's details below, then tabs that stick to the top once scrolled to: Episodes (an episode's season), Chapters (or Scenes, from `stops.dart`, as `chapterStops` in `lib/ts/player.ts`), Cast (an episode's own, then its show's) and More like this (`moreLikeThis`). `NowPlaying` loads them, one per title; the chosen tab carries over to the next episode. A title opened from there leaves the player as its back button does (`openWork` calls `leave()`): to the mini player, unless the viewer turned that off. It's decided by size (narrower than 600 and taller than wide), like every layout, and the system's bars stay; anything else is the full-screen picture, immersive.
+- **The player turns with the device**: auto-rotate, or Android's rotate button when it's off. `heldOrientation` is the viewer's rotation lock and holds whichever way the player is turned.
+- The fullscreen buttons `turn` the player against the device. On Android `DeviceTurn` (`MainActivity`'s `DeviceTurn.kt`, an `OrientationEventListener`) lets the turn go once the phone is physically held that way with auto-rotate on, so rotating carries on from there. Elsewhere, or with auto-rotate off, the turn stays until turned back.
+- Leaving the full player gives the app its rotation back (`leaveFullscreen`); expanding applies the hold again.
+
 ## Controller
 
 `PlayerController` is one state machine around one libmpv player. The pieces below keep it testable and keep its state from leaking between streams.

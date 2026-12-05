@@ -1,18 +1,22 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import Check from "phosphor-svelte/lib/Check";
+  import DotsThreeVertical from "phosphor-svelte/lib/DotsThreeVertical";
   import Play from "phosphor-svelte/lib/Play";
   import { tilt } from "$lib/actions/index.js";
   import { titleCase } from "$format";
-  import { player, playWork, subtitleFor } from "$lib/playback.svelte.js";
-  import { activateServer, deactivateServer } from "$lib/servers.svelte.js";
+  import { player, subtitleFor } from "$lib/playback.svelte.js";
   import { markMorph } from "$lib/transition.js";
+  import { isContainer, playTitle } from "$lib/workActions.svelte.js";
+  import { openWorkMenu, pointAnchor, workMenu } from "$lib/workMenu.svelte.js";
   import Artwork from "$components/Artwork.svelte";
 
   /** `key` must be unique on the page; it scopes the poster morph. */
   let { work, key = work.id, wide = false, width = wide ? 340 : 190, meta = null, eager = false } = $props();
 
   let card = $state();
+  let link = $state();
+  let more = $state();
   let progress = $derived.by(() => {
     const data = work.userData;
     if (!data || data.played || !data.positionMs || !work.runtimeMs) return null;
@@ -27,18 +31,66 @@
   let line = $derived(meta ?? ([subtitleFor(work), episodeTitle, work.kind !== "EPISODE" ? titleCase(work.kind) : "", work.server?.name].filter(Boolean).join(" · ")));
   let href = $derived(work.server ? `/works/${work.id}?server=${work.server.id}` : `/works/${work.id}`);
 
-  async function play() {
-    if (work.server) activateServer(work.server.id);
-    await playWork(work);
-    if (work.server && !player.current) deactivateServer();
-  }
   let playing = $derived(player.preparing === work.id);
-  let playable = $derived(!["SERIES", "SEASON", "ARTIST", "ALBUM"].includes(work.kind));
+  let playable = $derived(!isContainer(work));
+
+  // ---- the card's menu: the kebab, a right click, or a long press -------------
+  let menuOpen = $derived(workMenu.open && workMenu.request?.card === card);
+  function menu(anchor, sheet) {
+    openWorkMenu({ work, heading, line, key, card, anchor, returnTo: sheet ? link : more ?? link, sheet });
+  }
+  // A long press opens it as a sheet. Moving the finger (a scroll) cancels, and
+  // the click its release would make is swallowed so the title doesn't open too.
+  const PRESS_MS = 500;
+  const SLOP = 10;
+  let press = null;
+  let swallow = false;
+  function pressDown(event) {
+    if (event.pointerType !== "touch" || !event.isPrimary) return;
+    clearTimeout(press?.timer);
+    press = { x: event.clientX, y: event.clientY, timer: setTimeout(longPress, PRESS_MS) };
+  }
+  function pressMove(event) {
+    if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > SLOP) pressEnd();
+  }
+  function pressEnd() {
+    clearTimeout(press?.timer);
+    press = null;
+    // No click follows a press some browsers took as their own; don't eat the next tap.
+    if (swallow) setTimeout(() => (swallow = false), 400);
+  }
+  function longPress() {
+    clearTimeout(press?.timer);
+    press = null;
+    swallow = true;
+    navigator.vibrate?.(8);
+    menu(card, true);
+  }
+  // Ending a long press makes no click, so no focus moves out of the sheet it opened either.
+  function touchEnd(event) {
+    if (swallow) event.preventDefault();
+  }
+  function open(event) {
+    if (swallow) { event.preventDefault(); swallow = false; return; }
+    markMorph(key, work.id, card);
+  }
+  function contextMenu(event) {
+    event.preventDefault();
+    if (swallow || press || matchMedia("(hover: none)").matches) {
+      // A touch's own long press (Android's) beat the timer to it.
+      if (press) longPress();
+      return;
+    }
+    // From the keyboard (the menu key, Shift+F10) there's no point to open at.
+    const keyboard = event.button !== 2 || (!event.clientX && !event.clientY);
+    menu(keyboard ? more : pointAnchor(event.clientX, event.clientY), false);
+  }
 </script>
 
-<div class="card" class:wide bind:this={card} data-morph={key} data-work={work.id}>
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="card" class:wide bind:this={card} data-morph={key} data-work={work.id} oncontextmenu={contextMenu} onpointerdown={pressDown} onpointermove={pressMove} onpointerup={pressEnd} onpointercancel={pressEnd} ontouchend={touchEnd}>
   <!-- Preloading a linked server's title would switch servers for a page we may not open. -->
-  <a class="hit" {href} data-sveltekit-preload-data={work.server ? "off" : undefined} onclick={() => markMorph(key, work.id, card)} aria-label={label}>
+  <a class="hit" {href} bind:this={link} data-sveltekit-preload-data={work.server ? "off" : undefined} onclick={open} aria-label={label}>
     <div class="frame" use:tilt>
       <Artwork {work} kind={wide ? "thumb" : "poster"} {width} {eager} />
       <span class="glare" aria-hidden="true"></span>
@@ -50,11 +102,15 @@
       <span class="caption"><strong>{heading}</strong>{#if line}<small>{line}</small>{/if}</span>
     {/if}
   </a>
-  {#if playable}
-    <button class="quick-play" class:busy={playing} aria-label="Play {label}" onclick={play} disabled={playing}>
-      {#if playing}<span class="spinner sm"></span>{:else}<Play size={16} weight="fill" />{/if}
-    </button>
-  {/if}
+  <!-- Over the artwork, whichever shape it is, and beside the link rather than in it. -->
+  <div class="over">
+    {#if playable}
+      <button class="quick-play" class:busy={playing} aria-label="Play {label}" onclick={() => playTitle(work)} disabled={playing}>
+        {#if playing}<span class="spinner sm"></span>{:else}<Play size={16} weight="fill" />{/if}
+      </button>
+    {/if}
+    <button class="more" bind:this={more} aria-label="More for {label}" aria-haspopup="menu" aria-expanded={menuOpen} onclick={() => menu(more, false)}><DotsThreeVertical size={18} weight="bold" /></button>
+  </div>
 </div>
 
 <style>
@@ -86,10 +142,13 @@
   .progress { position: absolute; left: 10px; right: 10px; bottom: 9px; height: 3px; border-radius: 9px; background: rgb(255 255 255 / 0.22); overflow: hidden; }
   .wide .progress { bottom: 7px; }
   .progress span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+  .over { position: absolute; top: 0; left: 0; right: 0; aspect-ratio: 2 / 3; pointer-events: none; }
+  .wide .over { aspect-ratio: 16 / 9; }
+  .over > * { pointer-events: auto; }
   .quick-play {
     position: absolute;
     right: 10px;
-    top: 10px;
+    bottom: 18px;
     display: grid;
     place-items: center;
     width: 40px;
@@ -106,6 +165,31 @@
   .card:hover .quick-play, .quick-play:focus-visible, .quick-play.busy { opacity: 1; transform: none; }
   .quick-play:hover { background: var(--accent); }
   .quick-play:active { transform: scale(0.9); }
-  .wide .quick-play { top: auto; bottom: 18px; right: 14px; }
-  @media (hover: none) { .quick-play { display: none; } }
+  .wide .quick-play { right: 14px; }
+  /* The menu's button shows on hover, as Play does, and for keys. */
+  .more {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: rgb(7 8 11 / 0.62);
+    backdrop-filter: blur(10px);
+    color: var(--text);
+    opacity: 0;
+    transform: scale(0.8);
+    transition: opacity 220ms var(--ease-out), transform 320ms var(--ease-spring), background var(--t);
+  }
+  .card:hover .more, .card:has(:focus-visible) .more, .more[aria-expanded="true"] { opacity: 1; transform: none; }
+  .more:hover, .more[aria-expanded="true"] { background: rgb(7 8 11 / 0.86); }
+  .more:active { transform: scale(0.9); }
+  .wide .more { top: 10px; right: 10px; }
+  /* Touch has the long press instead: the system's callout and a text selection would fight it. */
+  @media (hover: none) {
+    .quick-play, .more { display: none; }
+    .card { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+  }
 </style>

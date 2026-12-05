@@ -2,11 +2,13 @@
 <script module>
   // Transition factories keyed off the node's variant class.
   function variant_in(node) {
+    if (node.classList.contains("bottom")) return fly(node, { y: 80, duration: 360, easing: cubicOut, opacity: 0 });
     return node.classList.contains("sheet")
       ? fly(node, { x: 48, duration: 360, easing: cubicOut, opacity: 0 })
       : scale(node, { start: 0.96, duration: 280, easing: cubicOut, opacity: 0 });
   }
   function variant_out(node) {
+    if (node.classList.contains("bottom")) return fly(node, { y: 80, duration: 220, easing: cubicOut, opacity: 0 });
     return node.classList.contains("sheet")
       ? fly(node, { x: 48, duration: 220, easing: cubicOut, opacity: 0 })
       : scale(node, { start: 0.97, duration: 160, easing: cubicOut, opacity: 0 });
@@ -20,7 +22,8 @@
   import { cubicOut } from "svelte/easing";
 
   /**
-   * `variant`: "center" (default) or "sheet" (slides in from the right).
+   * `variant`: "center" (default), "sheet" (slides in from the right) or
+   * "bottom" (an action sheet rising from the bottom edge, for phones).
    * `portal`: where to mount it, for a dialog over a fullscreen element.
    */
   let { open = $bindable(false), title, description = null, variant = "center", width = 520, onclose = null, portal = undefined, children, footer = null } = $props();
@@ -73,6 +76,12 @@
   }
   .center { left: 50%; top: 50%; translate: -50% -50%; width: min(var(--w), calc(100vw - 32px)); max-height: min(86dvh, 860px); border-radius: var(--r-xl); }
   .sheet { top: 10px; right: 10px; bottom: 10px; width: min(var(--w), calc(100vw - 20px)); border-radius: var(--r-xl); }
+  .bottom { left: 50%; bottom: 0; translate: -50% 0; width: min(var(--w), 100vw); max-height: 86dvh; border-radius: var(--r-xl) var(--r-xl) 0 0; border-bottom: 0; padding-bottom: env(safe-area-inset-bottom); }
+  .bottom::before { content: ""; position: absolute; top: 8px; left: 50%; width: 36px; height: 4px; margin-left: -18px; border-radius: 9px; background: var(--line-strong); }
+  .bottom header { padding: 22px 16px 10px 20px; }
+  .bottom header :global(.title) { font-size: 1.06rem; }
+  .bottom header :global(.description) { margin-top: 2px; font-size: 0.84rem; color: var(--text-3); }
+  .bottom .body { padding: 4px 8px 12px; }
   header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 22px 22px 6px 26px; }
   header :global(.title) { font-size: 1.22rem; font-weight: 650; letter-spacing: -0.02em; }
   header :global(.description) { color: var(--text-2); font-size: 0.9rem; margin-top: 6px; }

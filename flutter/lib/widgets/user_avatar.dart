@@ -69,6 +69,7 @@ class UserAvatar extends StatelessWidget {
               CachedNetworkImage(
                 imageUrl: url,
                 cacheKey: imageCacheKey(url),
+                errorListener: forgetOnError(imageCacheKey(url)),
                 fit: BoxFit.cover,
                 fadeInDuration: NfMotion.base,
                 placeholder: (_, _) => const SizedBox.shrink(),

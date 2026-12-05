@@ -4,6 +4,7 @@
 // card lifts on a spring, so the answer to a key press is immediate.
 
 import { useNavigate } from "@solidjs/router";
+import { useHold } from "@solidtv/solid/primitives";
 import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js";
 import type { ElementNode, NodeProps } from "@solidtv/solid";
 import { titleCase } from "$format";
@@ -20,6 +21,7 @@ import { userDataOf } from "$lib/watch.js";
 import { color, gradient, motion, radius, toward, type, weight } from "../theme.js";
 import Artwork from "$components/Artwork.js";
 import Icon from "$components/Icon.js";
+import { noteCardFocus, openCardMenu } from "$components/CardMenu.js";
 
 export const POSTER = { width: 240, height: 360, total: 460 } as const;
 export const WIDE = { width: 448, height: 252, total: 252 } as const;
@@ -27,6 +29,8 @@ export const WIDE = { width: 448, height: 252, total: 252 } as const;
 // Long enough to not fire on every card a held key passes.
 const INTENT_MS = 500;
 const RING = 6;
+// Held this long, OK opens the card's menu instead of its title.
+const HOLD_MS = 600;
 
 /** `place` is where Back finds this card again: its work, unless a grid says by position. */
 export default function WorkCard(props: NodeProps & { work: Work; wide?: boolean; onChosen?: (work: Work) => void; place?: string }) {
@@ -58,6 +62,7 @@ export default function WorkCard(props: NodeProps & { work: Work; wide?: boolean
   createEffect(on(place, () => { if (node) offer(node); }));
   function onFocusChanged(has: boolean) {
     setFocused(has);
+    noteCardFocus(has);
     clearTimeout(intent);
     clearTimeout(revealing);
     if (!has) return;
@@ -67,6 +72,18 @@ export default function WorkCard(props: NodeProps & { work: Work; wide?: boolean
       ui.backdrop = pickImage(shown().images, "backdrop");
     }, INTENT_MS);
   }
+
+  const openMenu = () => { if (node) openCardMenu({ work: shown(), title: heading(), subtitle: line(), card: node }); };
+  // A tap opens the title as the key comes up, or once the hold time passes on a remote
+  // that sends no key-up; held, with the key repeating, it opens the menu, and only that.
+  const [holdEnter, releaseEnter] = useHold({
+    holdThreshold: HOLD_MS,
+    onEnter: () => {
+      if (props.onChosen) props.onChosen(props.work);
+      else navigate(`/works/${props.work.id}`);
+    },
+    onHold: openMenu,
+  });
 
   return (
     <view
@@ -80,11 +97,9 @@ export default function WorkCard(props: NodeProps & { work: Work; wide?: boolean
       zIndex={focused() ? 5 : 1}
       transition={{ scale: motion.spring }}
       onFocusChanged={onFocusChanged}
-      onEnter={() => {
-        if (props.onChosen) props.onChosen(props.work);
-        else navigate(`/works/${props.work.id}`);
-        return true;
-      }}
+      onEnter={holdEnter}
+      onEnterRelease={releaseEnter}
+      onMenu={() => { openMenu(); return true; }}
     >
       <Artwork work={shown()} kind={props.wide ? "thumb" : "poster"} width={size().width} height={size().height} />
       <view

@@ -120,7 +120,8 @@ class NfButton extends StatelessWidget {
 class NfIconButton extends StatelessWidget {
   const NfIconButton({
     super.key,
-    required this.icon,
+    this.icon,
+    this.glyph,
     required this.label,
     this.onPressed,
     this.size = 44,
@@ -134,17 +135,21 @@ class NfIconButton extends StatelessWidget {
   /// A translucent button over artwork.
   const NfIconButton.glass({
     super.key,
-    required this.icon,
+    required IconData this.icon,
     required this.label,
     this.onPressed,
     this.size = 50,
     this.iconSize = 20,
     this.color = NfColors.text,
     this.showTooltip = true,
-  }) : background = const Color(0x24FFFFFF),
+  }) : glyph = null,
+       background = const Color(0x24FFFFFF),
        border = NfColors.lineStrong;
 
-  final IconData icon;
+  final IconData? icon;
+
+  /// Drawn in place of [icon], for a picture an icon can't carry.
+  final Widget? glyph;
   final String label;
   final VoidCallback? onPressed;
   final double size;
@@ -178,7 +183,9 @@ class NfIconButton extends StatelessWidget {
               onHighlightChanged: onPress,
               child: SizedBox.square(
                 dimension: size,
-                child: Icon(icon, size: iconSize, color: color),
+                child: Center(
+                  child: glyph ?? Icon(icon, size: iconSize, color: color),
+                ),
               ),
             ),
           ),

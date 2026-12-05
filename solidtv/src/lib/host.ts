@@ -77,6 +77,8 @@ function readyTarget(): void {
   // Without this the remote's media keys never reach the page.
   if (__TARGET__ === "tizen") {
     try { declaredGlobal("tizen")?.tvinputdevice.registerKeyBatch(["MediaPlay", "MediaPause", "MediaPlayPause", "MediaStop", "MediaFastForward", "MediaRewind"]); } catch { /* an older model; the arrows still seek */ }
+    // Apart from the batch, so a model refusing it can't cost the media keys.
+    try { declaredGlobal("tizen")?.tvinputdevice.registerKey("Info"); } catch { /* holding OK still opens a card's menu */ }
   }
   // A Firebolt platform keeps an app on its splash until told it can draw.
   if (__TARGET__ === "firebolt") void import("@firebolt-js/sdk").then(({ Lifecycle }) => Lifecycle.ready());

@@ -3,7 +3,7 @@
 import { createEffect, createSignal, on, Show } from "solid-js";
 import type { ElementNode, NodeProps } from "@solidtv/solid";
 import type { IconName } from "$lib/icons.generated.js";
-import { color, motion, type, weight } from "../theme.js";
+import { baselineIn, CAP_HEIGHT, color, motion, type, weight } from "../theme.js";
 import Icon from "$components/Icon.js";
 
 export type ButtonKind = "primary" | "glass" | "danger";
@@ -18,7 +18,18 @@ interface ButtonProps extends NodeProps {
   onFocused?: (has: boolean) => void;
   /** Fixes the width, and ellipsizes a label that won't fit. Otherwise the button fits its label. */
   width?: number;
+  /** Draws the icon larger than the size's own. */
+  iconSize?: number;
+  /** A few figures inside the icon's ring, as the skip buttons' step. */
+  iconText?: string;
 }
+
+// Measured on Phosphor's regular ArrowClockwise (and its mirror): figures this size,
+// centred this far down, clear its ring and the underside of the arrowhead's bar (to
+// y 112 of 256, reaching in to x 176), which two of Inter's bold figures are wide
+// enough to pass under.
+const ICON_TEXT_SIZE = 0.3;
+const ICON_TEXT_CENTRE = 0.56;
 
 const FILL: Record<ButtonKind, [number, number]> = {
   primary: [color.accent, color.accentInk],
@@ -34,7 +45,7 @@ export default function Button(props: ButtonProps) {
   const kind = () => props.kind ?? "glass";
   const height = () => (props.size === "lg" ? 76 : 64);
   const fontSize = () => (props.size === "lg" ? type.body : type.caption);
-  const iconSize = () => (props.size === "lg" ? 34 : 30);
+  const iconSize = () => props.iconSize ?? (props.size === "lg" ? 34 : 30);
   const pad = () => (props.size === "lg" ? 34 : 26);
   const hasLabel = () => !!props.label;
   const [measured, setMeasured] = createSignal(0);
@@ -45,6 +56,10 @@ export default function Button(props: ButtonProps) {
   const fill = () => (focused() ? color.light : FILL[kind()][0]);
   const ink = () => (focused() ? color.lightInk : FILL[kind()][1]);
   const iconX = () => (hasLabel() ? pad() : (height() - iconSize()) / 2);
+  const iconY = () => (height() - iconSize()) / 2;
+  // The figures' own middle, not their line box's, goes where it was measured to.
+  const textSize = () => iconSize() * ICON_TEXT_SIZE;
+  const textY = () => iconY() + iconSize() * ICON_TEXT_CENTRE - (baselineIn(textSize(), textSize()) - (CAP_HEIGHT * textSize()) / 2);
 
   // A flex row lays out when its children change, not when one changes width.
   let node: ElementNode | undefined;
@@ -63,7 +78,10 @@ export default function Button(props: ButtonProps) {
       onFocusChanged={(has: boolean) => { setFocused(has); props.onFocused?.(has); }}
     >
       <Show when={props.icon}>
-        <Icon name={props.icon!} size={iconSize()} x={iconX()} y={(height() - iconSize()) / 2} color={ink()} alpha={props.busy ? 0.4 : 1} />
+        <Icon name={props.icon!} size={iconSize()} x={iconX()} y={iconY()} color={ink()} alpha={props.busy ? 0.4 : 1} />
+      </Show>
+      <Show when={props.icon && props.iconText}>
+        <text x={iconX()} y={textY()} width={iconSize()} contain="width" textAlign="center" lineHeight={textSize()} fontSize={textSize()} fontWeight={weight.bold} color={ink()} alpha={props.busy ? 0.4 : 1}>{props.iconText}</text>
       </Show>
       <Show when={hasLabel()}>
         <text

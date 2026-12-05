@@ -547,6 +547,7 @@ pub trait Storage: Send + Sync + 'static {
         target: PlayTarget,
         position_ms: i64,
     ) -> StorageResult<()>;
+    /// `played: false` also clears the resume position: unwatched starts over.
     async fn mark_played(
         &self,
         user: UserId,

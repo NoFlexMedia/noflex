@@ -235,6 +235,7 @@ async fn sweep_grabs_one_frame_for_episodes_without_a_thumb() {
             w: None,
             h: None,
             fill: None,
+            anchor: None,
             source: None,
             token: None,
         },

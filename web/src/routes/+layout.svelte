@@ -26,6 +26,7 @@
   import { deactivateServer, servers } from "$lib/servers.svelte.js";
   import Toaster from "$components/Toaster.svelte";
   import Topbar from "$components/Topbar.svelte";
+  import WorkMenu from "$components/WorkMenu.svelte";
 
   let { children } = $props();
 
@@ -122,6 +123,7 @@
     <MobileNav />
     {#if !player.current}<RemoteBar />{/if}
     <CommandPalette bind:open={palette.open} />
+    <WorkMenu />
     {#if player.current}<Player playback={player.current} />{/if}
   {/if}
   <NavProgress />

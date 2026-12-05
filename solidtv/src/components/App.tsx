@@ -60,6 +60,9 @@ const KEYS: Partial<KeyMap> = {
   Stop: ["MediaStop", "Stop", 413],
   FastForward: ["MediaFastForward", "FastForward", 417],
   Rewind: ["MediaRewind", "Rewind", 412],
+  // A card's menu: a keyboard's or Fire TV's menu key (the Android host names it), and Info
+  // on Samsung's remotes (457, registered in `lib/host.ts`) and Android's.
+  Menu: ["ContextMenu", "Info", 93, 457],
 };
 
 export default function App(props: ParentProps) {

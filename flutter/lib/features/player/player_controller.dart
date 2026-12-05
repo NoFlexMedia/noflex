@@ -14,7 +14,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart' show IconData, KeyEventResult, Size;
+import 'package:flutter/widgets.dart'
+    show IconData, KeyEventResult, Orientation, Size;
 import 'package:http/http.dart' as http;
 import 'package:media_kit/media_kit.dart' hide SubtitleTrack;
 import 'package:media_kit/media_kit.dart' as mk show SubtitleTrack;
@@ -34,6 +35,7 @@ import '../../services/watch_state.dart';
 import '../downloads/downloads_service.dart';
 import 'decoder_probe.dart';
 import 'decoders.dart';
+import 'device_turn.dart';
 import 'segments.dart';
 import 'ladder.dart';
 import 'playback_position.dart';
@@ -967,16 +969,69 @@ class PlayerController {
     }
   }
 
-  Future<void> enterMobileFullscreen() async {
+  /// A phone's picture takes the whole screen sideways, with the system's
+  /// bars away; upright, the bars stay over the page under the picture.
+  Future<void> setImmersive(bool immersive) async {
     if (isDesktop) return;
-    fullscreen.value = true;
-    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    fullscreen.value = immersive;
+    await SystemChrome.setEnabledSystemUIMode(
+      immersive ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+    );
+  }
+
+  /// The way the viewer has held the player, whatever the device's rotation
+  /// says; null follows the device, auto-rotate or the system's rotate
+  /// button. It outlives the mini player, which lets the app turn freely.
+  final heldOrientation = signal<Orientation?>(null);
+
+  Future<void> holdOrientation(Orientation? orientation) async {
+    heldOrientation.value = orientation;
+    _endTurn();
+    await applyOrientation();
+  }
+
+  /// Where the fullscreen buttons have turned the player against the device,
+  /// until the phone is held that way.
+  Orientation? _turning;
+
+  /// The fullscreen buttons. With the rotation held, this moves the hold.
+  /// Otherwise the turn lets go once the phone is held that way and turns by
+  /// itself, so auto-rotate carries on; where that can't be known, or the
+  /// phone doesn't rotate by itself, the turn stays until turned back.
+  Future<void> turn(Orientation to) async {
+    if (heldOrientation.value != null) return holdOrientation(to);
+    _turning = to;
+    await applyOrientation();
+    await DeviceTurn.watch((held, autoRotate) {
+      if (_turning == null || held != _turning || !autoRotate) return;
+      _endTurn();
+      unawaited(applyOrientation());
+    });
+  }
+
+  void _endTurn() {
+    _turning = null;
+    unawaited(DeviceTurn.unwatch());
+  }
+
+  Future<void> applyOrientation() async {
+    if (isDesktop) return;
+    await SystemChrome.setPreferredOrientations(switch (heldOrientation.value ??
+        _turning) {
+      Orientation.portrait => const [DeviceOrientation.portraitUp],
+      Orientation.landscape => const [
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ],
+      null => const [],
+    });
   }
 
   Future<void> leaveFullscreen() async {
     if (isDesktop) {
       if (fullscreen.value) await windowManager.setFullScreen(false);
     } else {
+      _endTurn();
       await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
       await SystemChrome.setPreferredOrientations(const []);
     }

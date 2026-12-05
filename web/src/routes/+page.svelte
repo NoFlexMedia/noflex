@@ -13,6 +13,7 @@
   import { ScanWatch } from "$lib/scans.svelte.js";
   import { app } from "$lib/session.svelte.js";
   import { toast } from "$lib/ui.svelte.js";
+  import { watchMarks } from "$lib/workActions.svelte.js";
   import { titleCase } from "$format";
   import { date } from "$lib/format.js";
   import { pickImage } from "$lib/images.js";
@@ -37,6 +38,13 @@
     const playing = !!player.current && !player.mini;
     if (wasPlaying && !playing) untrack(() => { refetch(home); if (connectedServers().length) askAllShelves(); });
     wasPlaying = playing;
+  });
+  // Marked watched or not from a card's menu, a title joins or leaves Continue watching.
+  let marksSeen = watchMarks.version;
+  $effect(() => {
+    if (watchMarks.version === marksSeen) return;
+    marksSeen = watchMarks.version;
+    untrack(() => refetch(home));
   });
   const TOP_LEVEL = new Set(["MOVIE", "SERIES", "ALBUM", "AUDIO_BOOK"]);
 

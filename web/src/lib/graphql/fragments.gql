@@ -34,6 +34,12 @@ fragment WorkUserData on Work {
   userData { ...UserDataFields }
 }
 
+# An optimistic write's fields, the ones a card has: writing the rest blank
+# would leave them so if the mutation fails.
+fragment WorkWatchState on Work {
+  userData { played positionMs favorite }
+}
+
 fragment WorkFull on Work {
   ...WorkCard
   sortTitle

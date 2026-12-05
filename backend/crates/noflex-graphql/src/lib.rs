@@ -515,6 +515,39 @@ impl CoreQuery {
         Ok(window.connection(visible_works(storage, user, works, window.fetch()).await?))
     }
 
+    /// Movies and series like `id`, most alike first, watched or not: by
+    /// genre, studio, people, keywords, era, length and rating, and by
+    /// meaning when an embedder plugin is loaded. An episode or season stands
+    /// for its series, which is left out. Empty when the caller can't see
+    /// `id`. Ranked; `first` defaults to 20, max 100, at most 200 deep.
+    #[graphql(complexity = "paging::cost(first, 20, 100, child_complexity)")]
+    async fn more_like_this(
+        &self,
+        ctx: &Context<'_>,
+        id: WorkId,
+        first: Option<i32>,
+        after: Option<String>,
+    ) -> async_graphql::Result<Connection<String, Work>> {
+        let window = shelf_window(first, after)?;
+        let storage = storage(ctx)?;
+        let user = access::request_user(ctx)?;
+        let namespace = ctx
+            .data::<Arc<PluginRegistry>>()
+            .ok()
+            .and_then(|registry| registry.embedder_claim())
+            .map(|claim| claim.namespace);
+        let works = Box::pin(recommend::more_like_this(
+            storage.as_ref(),
+            namespace.as_deref(),
+            user,
+            id,
+            overfetch(window),
+        ))
+        .await
+        .map_err(gql_err)?;
+        Ok(window.connection(visible_works(storage, user, works, window.fetch()).await?))
+    }
+
     /// "Recently Played": the caller's played works, newest
     /// `lastPlayed` first. Ranked; `first` defaults to 20, max 100, at
     /// most 200 deep.

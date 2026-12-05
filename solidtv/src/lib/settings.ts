@@ -23,6 +23,8 @@ const DEFAULTS = {
   /** Seconds the next episode waits, from when the credits start. */
   upNextSeconds: 10,
   allowHdr: true,
+  /** Whether a card's menu has been opened here, after which nothing says how. */
+  cardMenuKnown: false,
   /** The player's quality choice, as `encodeChoice` keeps it: `original`, `auto` or a step's bitrate; "" until one is picked here. */
   quality: "",
 };

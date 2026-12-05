@@ -6,6 +6,7 @@ import type { LoadEvent } from "@sveltejs/kit";
 import { cache, CachePolicy } from "$houdini";
 import type { CachePolicies, DocumentArtifact, QueryResult } from "houdini/runtime";
 import WorkUserData from "$houdini/artifacts/WorkUserData";
+import WorkWatchState from "$houdini/artifacts/WorkWatchState";
 import client, { toError } from "../client.js";
 import { hasSession } from "$lib/tokens.js";
 
@@ -74,4 +75,9 @@ export async function request<Data = any>(store: { artifact: DocumentArtifact },
 /** Show a playback-state mutation's result on its work wherever it's rendered. */
 export function writeUserData(workId: string, userData: Record<string, unknown>): void {
   cache.get("Work", { id: workId }).write({ fragment: { artifact: WorkUserData }, data: { userData } as never });
+}
+
+/** Write just what a card draws (watched, where, favorite), for an optimistic update. */
+export function writeWatchState(workId: string, { played, positionMs, favorite }: { played?: boolean; positionMs?: number | null; favorite?: boolean }): void {
+  cache.get("Work", { id: workId }).write({ fragment: { artifact: WorkWatchState }, data: { userData: { played: !!played, positionMs: positionMs ?? 0, favorite: !!favorite } } as never });
 }

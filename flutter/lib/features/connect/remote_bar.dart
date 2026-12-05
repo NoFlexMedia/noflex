@@ -11,6 +11,7 @@ import '../../utils/device_icon.dart';
 import '../../utils/format.dart';
 import '../../widgets/artwork.dart';
 import '../../widgets/nf_button.dart';
+import '../../widgets/skip_glyph.dart';
 import '../cast/cast_settings.dart';
 import 'connect_service.dart';
 
@@ -114,8 +115,11 @@ class _RemoteBarState extends State<RemoteBar> {
                   ),
                   if (!compact)
                     NfIconButton(
-                      icon: PhosphorIconsRegular.arrowCounterClockwise,
-                      label: 'Back 10 seconds',
+                      glyph: SkipGlyph(
+                        seconds: _skipBack ~/ 1000,
+                        forward: false,
+                      ),
+                      label: 'Back ${_skipBack ~/ 1000} seconds',
                       size: 40,
                       onPressed: () => seek(at - _skipBack),
                     ),
@@ -158,8 +162,11 @@ class _RemoteBarState extends State<RemoteBar> {
                     ),
                   if (!compact)
                     NfIconButton(
-                      icon: PhosphorIconsRegular.arrowClockwise,
-                      label: 'Forward 30 seconds',
+                      glyph: SkipGlyph(
+                        seconds: _skipForward ~/ 1000,
+                        forward: true,
+                      ),
+                      label: 'Forward ${_skipForward ~/ 1000} seconds',
                       size: 40,
                       onPressed: () => seek(at + _skipForward),
                     ),

@@ -916,6 +916,10 @@ impl Storage for TursoStore {
         transact!(self, Lane::Concurrent, |conn| async {
             let mut data = repo::user_data::get(conn, user, target).await?;
             data.played = played;
+            // Unwatched means starting over, not resuming.
+            if !played {
+                data.position_ms = None;
+            }
             // Bumps on the 0 -> 1 transition only; re-marking after an
             // unmark, or repeat calls, leave play_count alone. A
             // watched-then-unwatched-then-watched-again sequence counts

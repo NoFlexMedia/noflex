@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/work_card.graphql'
+
+query MoreLikeThis($id: ID!) {
+  moreLikeThis(id: $id, first: 12) { nodes { ...WorkCard } }
+}

@@ -111,6 +111,7 @@ class Artwork extends StatelessWidget {
             return CachedNetworkImage(
               imageUrl: sized,
               cacheKey: imageCacheKey(sized),
+              errorListener: forgetOnError(imageCacheKey(sized)),
               fit: fit,
               width: double.infinity,
               height: double.infinity,
@@ -123,6 +124,7 @@ class Artwork extends StatelessWidget {
                       image: CachedNetworkImageProvider(
                         preview,
                         cacheKey: imageCacheKey(preview),
+                        errorListener: forgetOnError(imageCacheKey(preview)),
                       ),
                       fit: fit,
                       width: double.infinity,

@@ -41,6 +41,16 @@ export const type = { caption: 24, body: 28, lead: 32, title: 40, heading: 56, d
 
 export const weight = { regular: 400, semibold: 600, bold: 700 } as const;
 
+/** Inter's cap height, which its figures share, as a fraction of the font size. */
+export const CAP_HEIGHT = 2048 / 2816;
+// The renderer's default ('optical') baseline centres the mean of the cap and x heights
+// on a line's mid-line, reading them off the atlas's H and x with their SDF padding:
+// 34 and 26 px at 42 in every weight `fonts.ts` loads, so taller than Inter's own.
+const OPTICAL_ANCHOR = (34 + 26) / 2 / 42;
+
+/** How far below the top of a line `lineHeight` tall the renderer puts the baseline. */
+export const baselineIn = (fontSize: number, lineHeight: number) => (lineHeight + OPTICAL_ANCHOR * fontSize) / 2;
+
 // `--ease-spring` is a linear() curve the renderer can't take; this overshoots the same way.
 export const ease = { out: "cubic-bezier(0.16, 1, 0.3, 1)", inOut: "cubic-bezier(0.65, 0, 0.35, 1)", spring: "cubic-bezier(0.34, 1.56, 0.64, 1)" } as const;
 export const duration = { fast: 140, base: 240, slow: 520 } as const;

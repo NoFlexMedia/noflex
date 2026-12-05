@@ -52,7 +52,11 @@ Future<Color?> ambientColor(String url) async {
 Future<ui.Image?> _decodeSmall(String url) {
   final done = Completer<ui.Image?>();
   final stream = ResizeImage(
-    CachedNetworkImageProvider(url, cacheKey: imageCacheKey(url)),
+    CachedNetworkImageProvider(
+      url,
+      cacheKey: imageCacheKey(url),
+      errorListener: forgetOnError(imageCacheKey(url)),
+    ),
     width: 24,
     height: 14,
   ).resolve(ImageConfiguration.empty);

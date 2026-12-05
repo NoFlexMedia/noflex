@@ -7,6 +7,7 @@ import 'package:jovial_svg/jovial_svg.dart';
 import '../di.dart';
 import '../graphql/queries/fragments/__generated__/provider_attribution_fields.data.gql.dart';
 import '../services/tokens.dart';
+import '../utils/images.dart';
 
 /// A provider's logo at [height], as the provider made it: their terms forbid
 /// recolouring these, so no tint. Nothing at all without one, or while it can't
@@ -56,6 +57,7 @@ class ProviderLogo extends StatelessWidget {
             )
           : CachedNetworkImage(
               imageUrl: url,
+              errorListener: forgetOnError(url),
               height: height,
               fit: BoxFit.contain,
               fadeInDuration: Duration.zero,

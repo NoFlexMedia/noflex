@@ -24,6 +24,7 @@ import kotlin.math.roundToInt
 /** Picture-in-picture, which Flutter has no API for. See services/pip_service.dart. */
 class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
+    private var turn: DeviceTurn? = null
     private var playing = false
     private var canPause = false
     private var canSeek = false
@@ -50,12 +51,14 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        turn?.dispose()
         unregisterReceiver(buttons)
         super.onDestroy()
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        turn = DeviceTurn(this, flutterEngine.dartExecutor.binaryMessenger)
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.noflex.app/pip").also {
             it.setMethodCallHandler { call, result ->
                 when (call.method) {

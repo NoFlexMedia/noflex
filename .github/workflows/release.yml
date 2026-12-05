@@ -319,6 +319,9 @@ jobs:
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev libepoxy-dev
       - run: packaging/flutter/build.sh ${{ matrix.target }}
         shell: bash
+        env:
+          # macOS's checks the provenance of the libmpv it fetches.
+          GH_TOKEN: ${{ github.token }}
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}

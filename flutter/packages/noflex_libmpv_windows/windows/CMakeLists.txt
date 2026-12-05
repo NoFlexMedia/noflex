@@ -56,6 +56,10 @@ set(LIBMPV_SRC "${CMAKE_BINARY_DIR}/libmpv")
 if(NOT EXISTS "${LIBMPV_SRC}/${LIBMPV_SHA256}")
   file(REMOVE_RECURSE "${LIBMPV_SRC}")
   file(ARCHIVE_EXTRACT INPUT "${LIBMPV_ARCHIVE}" DESTINATION "${LIBMPV_SRC}")
+  # media_kit_video includes "client.h" from include/ itself, as media_kit's own
+  # package lays the headers out.
+  file(GLOB LIBMPV_HEADERS "${LIBMPV_SRC}/include/mpv/*.h")
+  file(COPY ${LIBMPV_HEADERS} DESTINATION "${LIBMPV_SRC}/include")
   file(TOUCH "${LIBMPV_SRC}/${LIBMPV_SHA256}")
 endif()
 

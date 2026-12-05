@@ -17,6 +17,7 @@ mod stream;
 pub use key::{SecretKey, unwrap_key, wrap_key};
 pub use stream::{
     DecryptingReader, EncryptingWriter, HEADER_LEN, SEGMENT_LEN, TAG_LEN, plaintext_len,
+    resume_point,
 };
 
 /// What can go wrong reading or writing encrypted data.

@@ -83,6 +83,20 @@ pub fn plaintext_len(file_len: u64) -> Result<u64, CryptoError> {
         .ok_or(CryptoError::Corrupt)
 }
 
+/// Where an unfinished stream `file_len` bytes long can carry on: how many
+/// whole segments it holds, the plaintext bytes they hold, and the length to
+/// cut it back to, dropping a segment it was partway through writing.
+/// `None` when it's too short to hold a header.
+pub fn resume_point(file_len: u64) -> Option<(u64, u64, u64)> {
+    let body = file_len.checked_sub(HEADER_LEN as u64)?;
+    let segments = body / SEALED_SEGMENT_LEN;
+    Some((
+        segments,
+        segments * SEGMENT_LEN as u64,
+        HEADER_LEN as u64 + segments * SEALED_SEGMENT_LEN,
+    ))
+}
+
 /// Seals what's written to it into `inner`, a segment at a time.
 ///
 /// Nothing is complete until [`finish`](Self::finish): dropping the writer
@@ -116,6 +130,41 @@ impl<W: Write> EncryptingWriter<W> {
             buffer: Vec::with_capacity(SEGMENT_LEN + TAG_LEN),
             index: 0,
         })
+    }
+
+    /// Carry on sealing a stream that stopped before
+    /// [`finish`](Self::finish), whose first `segments` segments `inner`
+    /// already holds and is positioned after; [`resume_point`] says how many
+    /// a partial file has and where to cut it. `header` is the file's first
+    /// [`HEADER_LEN`] bytes.
+    ///
+    /// # Errors
+    /// `header` isn't a sealed file's header ([`io::ErrorKind::InvalidData`]).
+    pub fn resume(
+        key: &SecretKey,
+        file_id: &[u8],
+        header: &[u8],
+        segments: u64,
+        inner: W,
+    ) -> io::Result<Self> {
+        let header: [u8; HEADER_LEN] = header.try_into().map_err(|_| CryptoError::Corrupt)?;
+        if &header[..4] != MAGIC || header[4] != VERSION || header[5] != SEGMENT_SHIFT {
+            return Err(CryptoError::Corrupt.into());
+        }
+        Ok(Self {
+            inner,
+            cipher: file_cipher(key, file_id, &header[6..]),
+            header,
+            buffer: Vec::with_capacity(SEGMENT_LEN + TAG_LEN),
+            index: segments,
+        })
+    }
+
+    /// Plaintext bytes sealed into `inner` so far: what a stream that stops
+    /// now will [`resume`](Self::resume) after, since a segment is sealed
+    /// only once the next byte arrives.
+    pub fn sealed_len(&self) -> u64 {
+        self.index * SEGMENT_LEN as u64
     }
 
     fn seal(&mut self, last: bool) -> io::Result<()> {
@@ -385,6 +434,29 @@ mod tests {
             writer.write_all(&sample(2 * SEGMENT_LEN + 10)).unwrap();
         }
         assert!(open(&key, b"file", sealed).is_err());
+    }
+
+    #[test]
+    fn an_interrupted_stream_resumes_where_its_segments_end() {
+        let key = SecretKey::generate().unwrap();
+        let plain = sample(3 * SEGMENT_LEN + 4321);
+        let mut writer = EncryptingWriter::new(&key, b"up", Vec::new()).unwrap();
+        // Two and a half segments arrive, then the connection drops.
+        writer
+            .write_all(&plain[..2 * SEGMENT_LEN + SEGMENT_LEN / 2])
+            .unwrap();
+        assert_eq!(writer.sealed_len(), 2 * SEGMENT_LEN as u64);
+        let mut partial = writer.inner;
+        partial.extend_from_slice(&[0xEE; 100]); // a torn write
+        let (segments, offset, keep) = resume_point(partial.len() as u64).unwrap();
+        assert_eq!((segments, offset), (2, 2 * SEGMENT_LEN as u64));
+        partial.truncate(keep as usize);
+        let header = partial[..HEADER_LEN].to_vec();
+        let mut writer = EncryptingWriter::resume(&key, b"up", &header, segments, partial).unwrap();
+        writer.write_all(&plain[offset as usize..]).unwrap();
+        assert_eq!(open(&key, b"up", writer.finish().unwrap()).unwrap(), plain);
+        assert_eq!(resume_point(3), None);
+        assert!(EncryptingWriter::resume(&key, b"up", &[0; HEADER_LEN], 0, Vec::new()).is_err());
     }
 
     proptest! {

@@ -3649,6 +3649,26 @@ type Mutation {
 	Delete a link, which stops it opening at once. Returns it as it was.
 	"""
 	deletePhotoShareLink(id: ID!): ShareLink
+	"""
+	Like an album the caller owns or is a member of, or one of its photos
+	(`workId`), or take the like back. Returns who likes it now.
+	"""
+	setPhotoAlbumLike(id: ID!, workId: ID, liked: Boolean!): AlbumLikes!
+	"""
+	Comment on an album the caller owns or is a member of, or on one of
+	its photos (`workId`). Plain text, 1 to 2000 characters.
+	"""
+	commentOnPhotoAlbum(id: ID!, workId: ID, body: String!): AlbumComment!
+	"""
+	Delete a comment: the caller's own, or any in an album they own.
+	Returns it as it was; null for one they can't see.
+	"""
+	deletePhotoAlbumComment(id: ID!): AlbumComment
+	"""
+	Note that the caller has looked at an album now, so what's new in it
+	starts again from here. Returns the album.
+	"""
+	markPhotoAlbumSeen(id: ID!): PhotoAlbum!
 }
 
 type NetworkInterface {
@@ -5901,6 +5921,13 @@ type Query {
 	like sign-ins.
 	"""
 	publicPhotoShare(token: String!, password: String): PublicPhotoShare
+	"""
+	What happened in an album, newest first: photos added, people coming
+	and going, likes and comments. Empty for anyone but its owner and
+	members. The same as `photoAlbum(id).activity`, and what the
+	`photoAlbumActivity` subscription pushes.
+	"""
+	photoAlbumActivity(id: ID!, first: Int! = 50): [AlbumActivity!]!
 }
 
 """
@@ -6935,6 +6962,12 @@ type Subscription {
 	bus is closed (server shutdown).
 	"""
 	pluginLifecycle: PluginLifecycleEvent!
+	"""
+	What happened in an album now, and again whenever that changes:
+	`photoAlbumActivity`'s answer, for as long as the caller is its owner
+	or a member.
+	"""
+	photoAlbumActivity(id: ID!, first: Int! = 50): [AlbumActivity!]!
 	"""
 	Live host/process samples for admin gauges: the latest sample
 	on subscribe, then one per sampler tick. Administrator only.

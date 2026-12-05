@@ -279,6 +279,7 @@ impl PhotoAlbumsMutation {
         if album.fidelity.is_some() {
             crate::photo_saver::refresh_library_of(ctx, album.owner_id).await?;
         }
+        super::social::album_changed(ctx, album.id);
         storage
             .get_photo_album(album.id)
             .await
@@ -314,6 +315,7 @@ impl PhotoAlbumsMutation {
         if album.fidelity.is_some() {
             crate::photo_saver::refresh_library_of(ctx, album.owner_id).await?;
         }
+        super::social::album_changed(ctx, album.id);
         storage
             .get_photo_album(album.id)
             .await
@@ -337,7 +339,7 @@ impl PhotoAlbumsMutation {
         if person.id == user {
             return Err(async_graphql::Error::new("it's your album already"));
         }
-        storage
+        let member = storage
             .set_photo_album_member(&AlbumMember {
                 album_id: album.id,
                 user_id: person.id,
@@ -345,7 +347,9 @@ impl PhotoAlbumsMutation {
                 added_at: OffsetDateTime::now_utc(),
             })
             .await
-            .map_err(gql_err)
+            .map_err(gql_err)?;
+        super::social::album_changed(ctx, album.id);
+        Ok(member)
     }
 
     /// Change what a member may do. Owner only.
@@ -392,9 +396,11 @@ impl PhotoAlbumsMutation {
                 "only the album's owner can do that",
             ));
         }
-        storage
+        let removed = storage
             .remove_photo_album_member(album.id, user_id, OffsetDateTime::now_utc())
             .await
-            .map_err(gql_err)
+            .map_err(gql_err)?;
+        super::social::album_changed(ctx, album.id);
+        Ok(removed)
     }
 }

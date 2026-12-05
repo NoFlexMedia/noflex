@@ -147,6 +147,7 @@ pub struct Query(
     photo_devices::PhotoDevicesQuery,
     photos::PhotoAlbumsQuery,
     photos::PhotoSharingQuery,
+    photos::PhotoSocialQuery,
 );
 
 #[derive(MergedObject, Default)]
@@ -186,6 +187,7 @@ pub struct Mutation(
     photos::PhotoOrganizeMutation,
     photos::PhotoAlbumsMutation,
     photos::PhotoSharingMutation,
+    photos::PhotoSocialMutation,
 );
 
 pub struct Subscription;
@@ -987,7 +989,8 @@ pub fn build_schema(ctx: SchemaContext) -> NoflexSchema {
         .data(ctx.connect_hub.unwrap_or_default())
         .data(ctx.cast_sdk.unwrap_or_default())
         .data(Arc::new(noflex_auth::LoginThrottle::default()))
-        .data(Arc::new(live::LiveFeeds::default()));
+        .data(Arc::new(live::LiveFeeds::default()))
+        .data(Arc::new(photos::AlbumBus::default()));
     if let Some(identity) = ctx.server_identity {
         builder = builder.data(identity);
     }
@@ -1797,6 +1800,22 @@ impl Subscription {
                 }
             }
         }))
+    }
+
+    /// What happened in an album now, and again whenever that changes:
+    /// `photoAlbumActivity`'s answer, for as long as the caller is its owner
+    /// or a member.
+    async fn photo_album_activity(
+        &self,
+        ctx: &Context<'_>,
+        id: noflex_core::AlbumId,
+        #[graphql(default = 50)] first: u32,
+    ) -> async_graphql::Result<
+        std::pin::Pin<
+            Box<dyn futures::Stream<Item = Vec<noflex_storage::AlbumActivity>> + Send + 'static>,
+        >,
+    > {
+        photos::album_activity_stream(ctx, id, first)
     }
 
     /// Live host/process samples for admin gauges: the latest sample

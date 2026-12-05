@@ -21,6 +21,7 @@ The canonical GraphQL schema and its resolvers, the only API clients use.
 
 - **A user is found to share with by their exact username, never from a list** (`person_named`, `src/photos/albums.rs`): the server never lists its accounts. A name nobody goes by counts against the caller in `LoginThrottle`, so names can't be fished for.
 - **`publicPhotoShare` is the only resolver that shows content without an account** (`src/photos/sharing.rs`). It answers only a token from `noflex_auth::sign_link_token`, derived from the link's id (storage keeps nothing that opens a link), answers an unknown and an expired link alike with null, checks a password under `LoginThrottle` before signing anything, and returns `SharedPhoto`, which has no place, camera or file. Keep it that narrow: anything added to `SharedPhoto` is public.
+- **Likes and comments are an album's people's alone** (`src/photos/social.rs`): anyone else, an administrator too, gets "album not found", and `publicPhotoShare` shows none of them. A mutation that changes what an album's activity shows calls `album_changed`, and each `photoAlbumActivity` subscriber reads the feed again for itself, ending once it's out of the album.
 - Photos are changed only by their owner: every organizing mutation passes the caller as `owner` and storage drops the rest, so an album member or partner gets back an empty list rather than an error.
 
 ## Users and sessions

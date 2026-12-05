@@ -3,10 +3,11 @@
 //! Making each photo's and video's thumbnail, preview and ThumbHash, and
 //! cutting out the parts a multi-frame capture carries.
 //!
-//! JPEG, PNG and WebP are read in process. Anything else a camera writes
-//! (HEIC, AVIF, the RAW formats' previews) goes through ffmpeg, which is
-//! handed the decrypted bytes through a memory-only file on Linux and its
-//! stdin elsewhere, never a file on disk. A video's pictures are a frame of
+//! JPEG, PNG and WebP are read in process, as is the JPEG a RAW carries of
+//! itself, which is shown in place of its sensor data. Anything else a
+//! camera writes (HEIC, AVIF, a RAW without a JPEG) goes through ffmpeg,
+//! which is handed the decrypted bytes through a memory-only file on Linux
+//! and its stdin elsewhere, never a file on disk. A video's pictures are a frame of
 //! it, read from the [`Loopback`](super::loopback::Loopback).
 //!
 //! Each picture is kept as AVIF and as JPEG. Thumbnails are always made
@@ -21,7 +22,9 @@ use std::{
     collections::HashMap, io::Cursor, path::PathBuf, process::Stdio, sync::Arc, time::Duration,
 };
 
-use image::{DynamicImage, ImageReader, Limits, RgbImage, imageops::FilterType};
+use image::{
+    DynamicImage, ImageReader, Limits, RgbImage, imageops::FilterType, metadata::Orientation,
+};
 use noflex_core::{LibraryId, MediaFileId};
 use noflex_crypto::SecretKey;
 use noflex_plugin_host::{
@@ -119,9 +122,13 @@ impl Pictures {
             return Ok((DynamicImage::ImageRgb8(frame), None));
         }
         let bytes = self.ingest.read_file(key, &source).await?;
-        let picture = match decode_in_process(bytes.clone()).await {
+        let embedded = match noflex_photos::formats::is_raw(&source.mime) {
+            true => decode_raw_preview(&bytes).await,
+            false => None,
+        };
+        let picture = match embedded {
             Some(picture) => picture,
-            None => decode_with_ffmpeg(&self.ffmpeg, &bytes, PREVIEW_EDGE).await?,
+            None => decode(&self.ffmpeg, bytes.clone(), PREVIEW_EDGE).await?,
         };
         let original = (source.origin == PhotoFileOrigin::Upload).then_some((source, bytes));
         Ok((picture, original))
@@ -491,7 +498,21 @@ impl Deriver {
         pregenerate: bool,
     ) -> Result<Derivation, DeriveError> {
         let (picture, original) = self.pictures.source(asset, key).await?;
-        let size = (asset.media == PhotoMedia::Video).then(|| (picture.width(), picture.height()));
+        let (width, height) = (picture.width(), picture.height());
+        // A video's upload doesn't say its size, nor does a RAW whose
+        // header imagesize can't read (CR3, RAF): the picture shown does.
+        let size = match asset.media {
+            PhotoMedia::Video => Some((width, height)),
+            _ if asset.width.is_none() => Some(
+                match noflex_photos::Orientation::new(asset.orientation)
+                    .is_some_and(|o| o.swaps_axes())
+                {
+                    true => (height, width),
+                    false => (width, height),
+                },
+            ),
+            _ => None,
+        };
         let rendered = tokio::task::spawn_blocking(move || render(picture))
             .await
             .map_err(joined)?;
@@ -542,8 +563,27 @@ pub(super) async fn decode(
     }
 }
 
+/// The JPEG a RAW carries of itself, upright. A camera turns the RAW, not
+/// the JPEG inside it, so the RAW's orientation applies unless the JPEG has
+/// one of its own.
+async fn decode_raw_preview(bytes: &[u8]) -> Option<DynamicImage> {
+    let range = noflex_photos::raw_preview(bytes)?;
+    let jpeg = bytes
+        .get(usize::try_from(range.start).ok()?..usize::try_from(range.end).ok()?)?
+        .to_vec();
+    let turned = noflex_photos::read_still(bytes).orientation.value();
+    let turned = Orientation::from_exif(turned).unwrap_or(Orientation::NoTransforms);
+    decode_turned(jpeg, turned).await
+}
+
 /// JPEG, PNG and WebP, upright; `None` for anything else.
 async fn decode_in_process(bytes: Vec<u8>) -> Option<DynamicImage> {
+    decode_turned(bytes, Orientation::NoTransforms).await
+}
+
+/// [`decode_in_process`], turned by `unless_told` where the picture
+/// doesn't say how it's turned.
+async fn decode_turned(bytes: Vec<u8>, unless_told: Orientation) -> Option<DynamicImage> {
     tokio::task::spawn_blocking(move || {
         let mut limits = Limits::default();
         limits.max_image_width = Some(MAX_SIDE);
@@ -554,7 +594,10 @@ async fn decode_in_process(bytes: Vec<u8>) -> Option<DynamicImage> {
             .ok()?;
         reader.limits(limits);
         let mut decoder = reader.into_decoder().ok()?;
-        let orientation = image::ImageDecoder::orientation(&mut decoder).ok()?;
+        let orientation = match image::ImageDecoder::orientation(&mut decoder).ok()? {
+            Orientation::NoTransforms => unless_told,
+            told => told,
+        };
         let mut picture = DynamicImage::from_decoder(decoder).ok()?;
         picture.apply_orientation(orientation);
         Some(picture)

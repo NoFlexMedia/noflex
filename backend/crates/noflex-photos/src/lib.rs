@@ -14,6 +14,7 @@
 //! JSON sidecars and finds the photo each belongs to. [`read_clip`] reads a
 //! clip's header for what groups it, and [`Embedded`] carries a photo's
 //! EXIF, XMP and colour profile over to its optimized copy.
+//! [`raw_preview`] finds the picture a RAW file carries of itself.
 
 mod animated;
 mod apple;
@@ -24,12 +25,14 @@ mod heif;
 pub mod names;
 pub mod places;
 mod quicktime;
+mod raw;
 pub mod takeout;
 mod xmp;
 
 pub use container::{Component, ComponentKind};
 pub use heif::{Embedded, HeifError};
 pub use quicktime::{ClipMetadata, read_clip};
+pub use raw::raw_preview;
 use time::{PrimitiveDateTime, UtcOffset};
 
 /// When a photo was taken, as its camera recorded it.

@@ -59,6 +59,12 @@ pub fn format_of(file_name: &str) -> Option<Format> {
     })
 }
 
+/// Whether `mime` is a camera's RAW format, whose pixels are sensor data
+/// to be developed rather than a picture.
+pub fn is_raw(mime: &str) -> bool {
+    matches!(mime, "image/x-raw" | "image/x-adobe-dng")
+}
+
 /// The format a file kept under `extension` is, for serving it back.
 pub fn format_of_extension(extension: &str) -> Option<Format> {
     format_of(&format!(".{extension}"))

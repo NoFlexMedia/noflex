@@ -486,7 +486,8 @@ pub enum Derivation {
         /// Parts cut out of the original: a motion photo's clip, Top Shot's
         /// frames.
         extracted: Vec<crate::photo_saver::PhotoFile>,
-        /// Its size as stored, for a video, whose upload didn't say.
+        /// Its size as stored, for a video or a still whose upload didn't
+        /// say; kept only where none is known.
         size: Option<(u32, u32)>,
     },
     /// Its file couldn't be read as a picture; it isn't tried again.

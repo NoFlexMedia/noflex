@@ -239,6 +239,16 @@ pub(crate) async fn move_asset(
             "it isn't in the Locked Folder".into()
         }));
     }
+    if super::photos::asset_with_checksum(conn, asset.library_id, &asset.checksum, locked)
+        .await?
+        .is_some()
+    {
+        return Err(StorageError::Conflict(if locked {
+            "the Locked Folder has this photo already".into()
+        } else {
+            "the library has this photo already".into()
+        }));
+    }
     let current = asset_files(conn, work).await?;
     let moves: HashMap<&str, &str> = files
         .iter()

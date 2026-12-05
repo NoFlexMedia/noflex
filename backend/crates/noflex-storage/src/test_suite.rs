@@ -204,6 +204,7 @@ where
     photo_timeline_and_derivations(store).await;
     photo_vault::locked_photos_are_hidden_everywhere(store).await;
     photo_vault::owner_changes_leave_locked_photos_alone(store).await;
+    photo_vault::uploads_dont_reach_into_the_locked_folder(store).await;
     photo_vault::locked_folder_keys_and_reset(store).await;
     photo_vault::photo_imports_round_trip(store).await;
     photo_sharing::run(store).await;

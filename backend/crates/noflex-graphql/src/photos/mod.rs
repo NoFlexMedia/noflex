@@ -133,7 +133,8 @@ pub struct BeginPhotoUploadInput {
     /// itself or keeps no offset.
     pub taken_at: Option<OffsetDateTime>,
     /// Send it straight to the Locked Folder, which this session must have
-    /// unlocked, and send it before the unlock runs out.
+    /// unlocked, and send it before the unlock runs out. A photo the library
+    /// has out of the folder already is moved in, and is `EXISTING`.
     #[graphql(default)]
     pub locked: bool,
 }
@@ -485,16 +486,24 @@ impl PhotosMutation {
                 None => ticket(PhotoUploadStatus::New, upload),
             },
             UploadStart::Resume(upload) => ticket(PhotoUploadStatus::Resume, upload),
-            UploadStart::Existing(work) => Ok(PhotoUploadStart {
-                status: PhotoUploadStatus::Existing,
-                upload_id: None,
-                url: None,
-                existing: storage
-                    .get_photo_asset(work)
-                    .await
-                    .map_err(gql_err)?
-                    .filter(|asset| !asset.locked || open),
-            }),
+            UploadStart::Existing(work) => {
+                let mut existing = storage.get_photo_asset(work).await.map_err(gql_err)?;
+                // Sent to the Locked Folder, a photo out in the library goes
+                // in, rather than stay on show beside a locked copy.
+                if input.locked && existing.as_ref().is_some_and(|asset| !asset.locked) {
+                    locked::vault(ctx)?
+                        .move_photos(vault_caller, &[work], true)
+                        .await
+                        .map_err(gql_err)?;
+                    existing = storage.get_photo_asset(work).await.map_err(gql_err)?;
+                }
+                Ok(PhotoUploadStart {
+                    status: PhotoUploadStatus::Existing,
+                    upload_id: None,
+                    url: None,
+                    existing: existing.filter(|asset| !asset.locked || open),
+                })
+            }
             UploadStart::OverQuota {
                 used_bytes,
                 quota_bytes,

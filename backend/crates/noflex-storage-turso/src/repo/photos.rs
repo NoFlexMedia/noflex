@@ -486,20 +486,28 @@ pub(crate) async fn delete_upload(
     Ok(found)
 }
 
-/// The asset holding content `checksum`, as itself or as one of its parts.
-async fn asset_with_checksum(
+/// The asset holding content `checksum`, as itself or as one of its parts,
+/// in the Locked Folder if `locked` and out of it otherwise. The two are
+/// never matched across: outside the folder nothing may learn what's in it.
+pub(crate) async fn asset_with_checksum(
     conn: &Connection,
     library: LibraryId,
     checksum: &str,
+    locked: bool,
 ) -> StorageResult<Option<WorkId>> {
     let mut rows = conn
         .query(
             "SELECT work_id FROM photo_assets WHERE library_id = ?1 AND checksum = ?2 \
+                 AND locked = ?3 \
              UNION ALL SELECT f.work_id FROM photo_files f \
                  JOIN photo_assets a ON a.work_id = f.work_id \
-                 WHERE a.library_id = ?1 AND f.checksum = ?2 \
+                 WHERE a.library_id = ?1 AND f.checksum = ?2 AND a.locked = ?3 \
              LIMIT 1",
-            vec![id(library.into_uuid()), checksum_blob(checksum)?],
+            vec![
+                id(library.into_uuid()),
+                checksum_blob(checksum)?,
+                Value::Integer(i64::from(locked)),
+            ],
         )
         .await
         .map_err(map_turso)?;
@@ -519,17 +527,29 @@ pub(crate) async fn begin_upload(
     quota_bytes: Option<u64>,
 ) -> StorageResult<UploadStart> {
     let restores = crate::repo::photo_saver::restorable(conn, upload).await?;
-    if restores.is_none()
-        && let Some(work) = asset_with_checksum(conn, upload.library_id, &upload.checksum).await?
-    {
-        return Ok(UploadStart::Existing(work));
+    if restores.is_none() {
+        // A Locked Folder upload of a photo out in the library finds it, for
+        // the caller to move in; nothing outside the folder finds what's in.
+        let found =
+            match asset_with_checksum(conn, upload.library_id, &upload.checksum, upload.locked)
+                .await?
+            {
+                None if upload.locked => {
+                    asset_with_checksum(conn, upload.library_id, &upload.checksum, false).await?
+                }
+                found => found,
+            };
+        if let Some(work) = found {
+            return Ok(UploadStart::Existing(work));
+        }
     }
     let same = uploads_where(
         conn,
-        "library_id = ?1 AND checksum = ?2",
+        "library_id = ?1 AND checksum = ?2 AND locked = ?3",
         vec![
             id(upload.library_id.into_uuid()),
             checksum_blob(&upload.checksum)?,
+            Value::Integer(i64::from(upload.locked)),
         ],
     )
     .await?;
@@ -770,9 +790,14 @@ pub(crate) async fn commit_upload(
             "an asset must be the upload it's made from".into(),
         ));
     }
-    if asset_with_checksum(conn, new.asset.library_id, &new.asset.checksum)
-        .await?
-        .is_some()
+    if asset_with_checksum(
+        conn,
+        new.asset.library_id,
+        &new.asset.checksum,
+        pending.locked,
+    )
+    .await?
+    .is_some()
     {
         return Err(StorageError::Conflict(
             "the library already has this photo".into(),

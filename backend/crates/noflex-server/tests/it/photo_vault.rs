@@ -484,6 +484,52 @@ async fn a_locked_photo_shows_only_in_the_unlocked_folder() {
 }
 
 #[tokio::test]
+async fn a_folder_upload_moves_its_photo_in_and_others_cant_tell() {
+    use sha2::Digest as _;
+    let f = fixture().await;
+    let shown = f.upload("shown.jpg", &jpeg(5), false).await;
+    let secret = f.upload("secret.jpg", &jpeg(6), false).await;
+    f.data(
+        f.owner,
+        r#"mutation { setUpLockedFolder(passphrase: "correct horse") { setUp } }"#,
+    )
+    .await;
+    let begin = |bytes: &[u8], locked: bool| {
+        format!(
+            r#"mutation {{ beginPhotoUpload(input: {{ fileName: "again.jpg", sizeBytes: {},
+                sha256: "{}", locked: {locked} }}) {{ status existing {{ workId locked }} }} }}"#,
+            bytes.len(),
+            hex::encode(sha2::Sha256::digest(bytes)),
+        )
+    };
+    // Sent to the folder, a photo out in the library goes in.
+    let moved = f.data(f.owner, &begin(&jpeg(6), true)).await;
+    assert_eq!(moved["beginPhotoUpload"]["status"], "EXISTING");
+    assert_eq!(
+        moved["beginPhotoUpload"]["existing"],
+        serde_json::json!({ "workId": secret.to_string(), "locked": true })
+    );
+    assert!(
+        f.files_of(secret)
+            .await
+            .iter()
+            .all(|p| p.ends_with(".locked"))
+    );
+    assert_eq!(f.timeline_count().await, 1);
+
+    // Outside the folder, its bytes find nothing: a session that hasn't
+    // unlocked it learns nothing of what's in it.
+    let fresh = f.data(f.elsewhere, &begin(&jpeg(6), false)).await;
+    assert_eq!(fresh["beginPhotoUpload"]["status"], "NEW");
+    let known = f.data(f.elsewhere, &begin(&jpeg(5), false)).await;
+    assert_eq!(known["beginPhotoUpload"]["status"], "EXISTING");
+    assert_eq!(
+        known["beginPhotoUpload"]["existing"]["workId"],
+        shown.to_string()
+    );
+}
+
+#[tokio::test]
 async fn passphrase_guesses_at_once_run_into_the_limit() {
     let f = fixture().await;
     f.data(

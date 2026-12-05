@@ -17,7 +17,9 @@ use crate::{
         AlbumActivityKind, AlbumMember, AlbumRole, PartnerShare, PhotoAlbum, PhotoChange,
         PhotoScope, ShareLink,
     },
-    photos::{Derivation, NewPhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoLocation},
+    photos::{
+        Derivation, NewPhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoLocation, UploadStart,
+    },
     query::ListWorksQuery,
     store::Storage,
 };
@@ -528,7 +530,9 @@ pub(super) async fn owner_changes_leave_locked_photos_alone<S: Storage + ?Sized>
         PhotoChange::Archived(true),
         PhotoChange::Trash(now),
         PhotoChange::Edit {
-            taken: Some(crate::photo_sharing::TakenEdit::Shift(time::Duration::days(3))),
+            taken: Some(crate::photo_sharing::TakenEdit::Shift(
+                time::Duration::days(3),
+            )),
             location: Some(Some(PhotoLocation {
                 latitude: 1.0,
                 longitude: 2.0,
@@ -594,6 +598,75 @@ pub(super) async fn owner_changes_leave_locked_photos_alone<S: Storage + ?Sized>
         .expect("asset")
         .expect("still there");
     assert!(trashed_still.locked && trashed_still.trashed_at.is_some());
+    store.delete_user(owner.id).await.expect("delete");
+}
+
+/// An upload outside the Locked Folder can't find what's in it, and one
+/// bound for the folder finds what's out in the library, to move it in.
+pub(super) async fn uploads_dont_reach_into_the_locked_folder<S: Storage + ?Sized>(store: &S) {
+    let owner = make_user("locked-uploader", false);
+    store.upsert_user(&owner).await.expect("user");
+    let (library, photos) = make_photo_library(owner.id, "Uploaded Photos");
+    store
+        .create_photo_library(&library, &photos)
+        .await
+        .expect("create");
+    let out = land(store, library.id, 60).await;
+    let inside = land(store, library.id, 61).await;
+    move_in(store, inside.work.id, true).await;
+
+    // Sent to the library, the locked photo's bytes are a new photo, as
+    // though the folder weren't there.
+    let again = make_upload(library.id, 61, 100);
+    let UploadStart::New(again) = store.begin_photo_upload(&again, None).await.expect("begin")
+    else {
+        panic!("a locked photo is found from outside the folder");
+    };
+    let twin = asset_from(owner.id, &again, 100);
+    store
+        .commit_photo_upload(again.id, &twin)
+        .await
+        .expect("lands beside the locked one");
+    // Moving either copy across would leave two of it on one side.
+    let files = store.photo_asset_files(twin.work.id).await.expect("files");
+    let moves: Vec<ResealedFile> = files
+        .paths()
+        .map(|from| ResealedFile {
+            from: from.to_string(),
+            to: format!("{from}.locked"),
+        })
+        .collect();
+    assert!(matches!(
+        store.move_photo_asset(twin.work.id, true, &moves).await,
+        Err(StorageError::Conflict(_))
+    ));
+
+    // An upload in flight on one side isn't resumed from the other.
+    let pending = make_upload(library.id, 62, 100);
+    assert!(matches!(
+        store
+            .begin_photo_upload(&pending, None)
+            .await
+            .expect("begin"),
+        UploadStart::New(_)
+    ));
+    let mut bound = make_upload(library.id, 62, 100);
+    bound.locked = true;
+    assert!(matches!(
+        store.begin_photo_upload(&bound, None).await.expect("begin"),
+        UploadStart::New(_)
+    ));
+
+    // Bound for the folder, a photo finds itself there, then out in the
+    // library.
+    for (seed, found) in [(61, inside.work.id), (60, out.work.id)] {
+        let mut bound = make_upload(library.id, seed, 100);
+        bound.locked = true;
+        assert_eq!(
+            store.begin_photo_upload(&bound, None).await.expect("begin"),
+            UploadStart::Existing(found)
+        );
+    }
     store.delete_user(owner.id).await.expect("delete");
 }
 

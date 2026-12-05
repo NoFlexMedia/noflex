@@ -461,22 +461,27 @@ fn is_raw(mime: &str) -> bool {
     RAW_MIMES.contains(&mime)
 }
 
-/// Assets of `library` with `column = value` whose primary upload is (or
-/// isn't) a RAW.
+/// The other assets of `asset`'s library with `column = value`, in the
+/// Locked Folder as it is or out of it as it is, each with its primary
+/// upload's type.
 async fn candidates(
     conn: &Connection,
-    library: LibraryId,
+    asset: &PhotoAsset,
     column: &str,
     value: &str,
-    exclude: WorkId,
 ) -> StorageResult<Vec<(PhotoAsset, String)>> {
+    let (library, exclude, locked) = (asset.library_id, asset.work_id, asset.locked);
     let assets = assets_where(
         conn,
-        &format!("library_id = ?1 AND {column} = ?2 AND work_id <> ?3 ORDER BY work_id"),
+        &format!(
+            "library_id = ?1 AND {column} = ?2 AND work_id <> ?3 AND locked = ?4 \
+             ORDER BY work_id"
+        ),
         vec![
             id(library.into_uuid()),
             Value::Text(value.to_string()),
             id(exclude.into_uuid()),
+            Value::Integer(i64::from(locked)),
         ],
     )
     .await?;
@@ -528,9 +533,7 @@ async fn partner_for_part(
     if asset.media == PhotoMedia::Video
         && let Some(content) = &asset.content_id
     {
-        for (still, _) in
-            candidates(conn, asset.library_id, "content_id", content, asset.work_id).await?
-        {
+        for (still, _) in candidates(conn, asset, "content_id", content).await? {
             if still.media == PhotoMedia::Still
                 && !has_upload_role(conn, still.work_id, PhotoFileRole::Motion).await?
             {
@@ -541,9 +544,7 @@ async fn partner_for_part(
     if is_raw(&new.mime)
         && let Some(stem) = &asset.file_stem
     {
-        for (jpeg, mime) in
-            candidates(conn, asset.library_id, "file_stem", stem, asset.work_id).await?
-        {
+        for (jpeg, mime) in candidates(conn, asset, "file_stem", stem).await? {
             if !is_raw(&mime)
                 && jpeg.media == PhotoMedia::Still
                 && same_shot(&jpeg, asset)
@@ -600,7 +601,7 @@ pub(crate) async fn absorb_partners(
     }
     let mut parts = Vec::new();
     if let Some(content) = &asset.content_id {
-        let clip = candidates(conn, asset.library_id, "content_id", content, asset.work_id)
+        let clip = candidates(conn, asset, "content_id", content)
             .await?
             .into_iter()
             .find(|(clip, _)| clip.media == PhotoMedia::Video);
@@ -611,7 +612,7 @@ pub(crate) async fn absorb_partners(
     if !is_raw(&new.mime)
         && let Some(stem) = &asset.file_stem
     {
-        let raw = candidates(conn, asset.library_id, "file_stem", stem, asset.work_id)
+        let raw = candidates(conn, asset, "file_stem", stem)
             .await?
             .into_iter()
             .find(|(raw, mime)| is_raw(mime) && same_shot(raw, asset));
@@ -662,8 +663,12 @@ pub(crate) async fn regroup_burst(conn: &Connection, asset: &PhotoAsset) -> Stor
     };
     let frames = assets_where(
         conn,
-        "library_id = ?1 AND burst_id = ?2 ORDER BY taken_at, work_id",
-        vec![id(asset.library_id.into_uuid()), Value::Text(burst.clone())],
+        "library_id = ?1 AND burst_id = ?2 AND locked = ?3 ORDER BY taken_at, work_id",
+        vec![
+            id(asset.library_id.into_uuid()),
+            Value::Text(burst.clone()),
+            Value::Integer(i64::from(asset.locked)),
+        ],
     )
     .await?;
     if frames.len() < 2 {

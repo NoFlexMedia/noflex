@@ -702,7 +702,9 @@ CREATE TABLE IF NOT EXISTS photo_assets (
     burst_id            TEXT,
     burst_pick          INTEGER NOT NULL DEFAULT 0,
     file_stem           TEXT,
-    UNIQUE (library_id, checksum)
+    -- A file can be both in the Locked Folder and out of it: an upload
+    -- outside the folder never learns what's inside.
+    UNIQUE (library_id, locked, checksum)
 );
 
 CREATE INDEX IF NOT EXISTS photo_assets_timeline
@@ -748,7 +750,7 @@ CREATE TABLE IF NOT EXISTS photo_uploads (
     locked          INTEGER NOT NULL DEFAULT 0,
     -- The asset whose discarded original this brings back, if it does.
     restores        BLOB REFERENCES works(id) ON DELETE CASCADE,
-    UNIQUE (library_id, checksum)
+    UNIQUE (library_id, locked, checksum)
 );
 
 -- Storage saver and multi-frame captures.

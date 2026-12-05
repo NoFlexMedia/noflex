@@ -716,7 +716,8 @@ input BeginPhotoUploadInput {
 	takenAt: DateTime
 	"""
 	Send it straight to the Locked Folder, which this session must have
-	unlocked, and send it before the unlock runs out.
+	unlocked, and send it before the unlock runs out. A photo the library
+	has out of the folder already is moved in, and is `EXISTING`.
 	"""
 	locked: Boolean! = false
 }

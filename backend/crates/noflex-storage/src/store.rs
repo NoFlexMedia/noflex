@@ -502,6 +502,12 @@ pub trait Storage: crate::PhotoIntelligenceStorage + Send + Sync + 'static {
     /// discarded, is started anyway when the owner may keep originals: the
     /// upload [`restores`](PhotoUpload::restores) that asset, matched by
     /// checksum or by the device's id for it.
+    ///
+    /// An upload outside the Locked Folder never matches what's in it, an
+    /// asset or an upload, so it can't tell what the folder holds; it's a
+    /// new asset beside the locked one. One bound for the folder matches
+    /// the folder first and then the library, finding a photo out in the
+    /// library as `Existing` for the caller to move in.
     async fn begin_photo_upload(
         &self,
         upload: &PhotoUpload,

@@ -18,7 +18,7 @@ wit_bindgen::generate!({
         package noflex:embeddings;
 
         world embeddings {
-            include noflex:plugin/embedder-plugin@0.4.0;
+            include noflex:plugin/embedder-plugin@0.5.0;
             import wasi:random/random@0.3.0;
         }
     "#,

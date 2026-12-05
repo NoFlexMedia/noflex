@@ -2,7 +2,7 @@ manifest_version = 1
 plugin_id = "trakt"
 display_name = "Trakt"
 version = "0.0.1"
-noflex_api_version = "0.4"
+noflex_api_version = "0.5"
 hooks = ["scrobbler", "user-link", "background"]
 capabilities = ["http.egress", "secrets.read", "user-secrets.read", "user-secrets.write", "background", "user-state.read", "user-state.write"]
 # Trakt is a single fixed API host — no operator-configured destination,

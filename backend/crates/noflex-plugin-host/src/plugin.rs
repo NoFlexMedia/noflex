@@ -36,6 +36,10 @@ use crate::{
             ExternalAuthPlugin, exports::noflex::plugin::external_auth as external_auth_exports,
             noflex::plugin::types as external_auth_types,
         },
+        map_tiles::{
+            MapTilesPlugin, exports::noflex::plugin::map_tiles as map_tiles_exports,
+            noflex::plugin::types as map_tiles_types,
+        },
         metadata_and_image::{
             MetadataImagePlugin as ImagePlugin, exports::noflex::plugin::image as image_exports,
         },
@@ -160,6 +164,14 @@ type ExternalAuthCompleteOutcome = Result<
 /// `call_embed`'s wire result: dispatch error outside, plugin error inside.
 type EmbedOutcome = Result<Result<Vec<Vec<f32>>, embedder_types::PluginError>, HostError>;
 
+/// `call_map_fetch`'s wire result: dispatch error outside, plugin error inside.
+type MapFetchOutcome =
+    Result<Result<map_tiles_exports::MapResource, map_tiles_types::PluginError>, HostError>;
+
+/// `call_map_info`'s result: the style's path, none while the map is off,
+/// and the map's attribution.
+type MapInfoOutcome = Result<(Option<String>, String), HostError>;
+
 /// `call_ratings`'s wire result: dispatch error outside, plugin error inside.
 type RatingsOutcome =
     Result<Result<Vec<ratings_types::Rating>, ratings_types::PluginError>, HostError>;
@@ -241,6 +253,15 @@ impl From<ratings_types::TaskOutcome> for TaskOutcome {
     }
 }
 
+impl From<map_tiles_types::TaskOutcome> for TaskOutcome {
+    fn from(o: map_tiles_types::TaskOutcome) -> Self {
+        match o {
+            map_tiles_types::TaskOutcome::Done => TaskOutcome::Done,
+            map_tiles_types::TaskOutcome::More(cursor) => TaskOutcome::More(cursor),
+        }
+    }
+}
+
 impl From<post_scan_types::TaskOutcome> for TaskOutcome {
     fn from(o: post_scan_types::TaskOutcome) -> Self {
         match o {
@@ -306,6 +327,7 @@ impl_plugin_error_from!(post_scan_types::PluginError);
 impl_plugin_error_from!(user_link_types::PluginError);
 impl_plugin_error_from!(embedder_types::PluginError);
 impl_plugin_error_from!(ratings_types::PluginError);
+impl_plugin_error_from!(map_tiles_types::PluginError);
 impl_plugin_error_from!(scrobbler_types::PluginError);
 impl_plugin_error_from!(external_auth_types::PluginError);
 impl_plugin_error_from!(subtitle_types::PluginError);
@@ -453,6 +475,13 @@ enum HookCall {
         kind: ratings_types::WorkKind,
         respond: oneshot::Sender<RatingsOutcome>,
     },
+    MapFetch {
+        path: String,
+        respond: oneshot::Sender<MapFetchOutcome>,
+    },
+    MapInfo {
+        respond: oneshot::Sender<MapInfoOutcome>,
+    },
     Scrobble {
         event: scrobbler_types::ScrobbleEvent,
         respond: oneshot::Sender<ScrobbleOutcome>,
@@ -487,6 +516,8 @@ impl HookCall {
             Self::ExternalAuthComplete { respond, .. } => respond.is_closed(),
             Self::Embed { respond, .. } => respond.is_closed(),
             Self::Ratings { respond, .. } => respond.is_closed(),
+            Self::MapFetch { respond, .. } => respond.is_closed(),
+            Self::MapInfo { respond } => respond.is_closed(),
             Self::Scrobble { respond, .. } => respond.is_closed(),
             Self::SubtitleSearch { respond, .. } => respond.is_closed(),
             Self::SubtitleDownload { respond, .. } => respond.is_closed(),
@@ -549,6 +580,12 @@ impl HookCall {
             HookCall::Ratings { respond, .. } => {
                 let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
             }
+            HookCall::MapFetch { respond, .. } => {
+                let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
+            }
+            HookCall::MapInfo { respond } => {
+                let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
+            }
             HookCall::Scrobble { respond, .. } => {
                 let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
             }
@@ -576,6 +613,7 @@ struct BoundHooks {
     external_auth: Option<ExternalAuthPlugin>,
     embedder: Option<EmbedderPluginBinding>,
     ratings: Option<RatingsPlugin>,
+    map_tiles: Option<MapTilesPlugin>,
     scrobbler: Option<ScrobblerPlugin>,
     subtitle: Option<SubtitlePlugin>,
 }
@@ -590,6 +628,7 @@ impl BoundHooks {
             || self.external_auth.is_some()
             || self.embedder.is_some()
             || self.ratings.is_some()
+            || self.map_tiles.is_some()
             || self.scrobbler.is_some()
             || self.subtitle.is_some()
     }
@@ -1008,6 +1047,26 @@ impl LoadedPlugin {
             validate_embed_result(claim, inputs_len, vectors)?;
         }
         outcome
+    }
+
+    /// Run the plugin's `map-tiles.fetch()` export for one map path.
+    pub async fn call_map_fetch(&self, path: String) -> MapFetchOutcome {
+        let (respond, answer) = oneshot::channel();
+        self.instance
+            .enqueue(&self.id, HookCall::MapFetch { path, respond })?;
+        answer
+            .await
+            .map_err(|_| HostError::Wasm(format!("{}: instance dropped the call", self.id)))?
+    }
+
+    /// The plugin's map style path and attribution.
+    pub async fn call_map_info(&self) -> MapInfoOutcome {
+        let (respond, answer) = oneshot::channel();
+        self.instance
+            .enqueue(&self.id, HookCall::MapInfo { respond })?;
+        answer
+            .await
+            .map_err(|_| HostError::Wasm(format!("{}: instance dropped the call", self.id)))?
     }
 
     /// Run the plugin's `ratings.fetch()` export for the `kind` work `ids`
@@ -1456,7 +1515,7 @@ fn detect_exported_hooks(_component: &Component, manifest: &PluginManifest) -> V
 }
 
 /// The component's export names as strings (e.g.
-/// `noflex:plugin/metadata@0.4.0`). Gathered once at load time so
+/// `noflex:plugin/metadata@0.5.0`). Gathered once at load time so
 /// validation never instantiates.
 fn component_export_names(component: &Component) -> Vec<String> {
     component
@@ -1662,6 +1721,7 @@ async fn serve_instance(
             external_auth: ExternalAuthPlugin::new(&mut store, &instance).ok(),
             embedder: EmbedderPluginBinding::new(&mut store, &instance).ok(),
             ratings: RatingsPlugin::new(&mut store, &instance).ok(),
+            map_tiles: MapTilesPlugin::new(&mut store, &instance).ok(),
             scrobbler: ScrobblerPlugin::new(&mut store, &instance).ok(),
             subtitle: SubtitlePlugin::new(&mut store, &instance).ok(),
         };
@@ -2299,6 +2359,45 @@ fn dispatch_call<'a>(
             ),
             None => missing_export(respond, "ratings"),
         },
+        HookCall::MapFetch { path, respond } => match &hooks.map_tiles {
+            Some(map) => env.track(
+                inflight,
+                HookKind::MapTiles,
+                respond,
+                move |deadline| async move {
+                    let func = map.noflex_plugin_map_tiles().func_fetch();
+                    invoke(accessor, calls, deadline, func, (path,), None, "map-fetch")
+                        .await
+                        .map(|(r,)| r)
+                },
+            ),
+            None => missing_export(respond, "map-tiles"),
+        },
+        HookCall::MapInfo { respond } => match &hooks.map_tiles {
+            Some(map) => env.track(
+                inflight,
+                HookKind::MapTiles,
+                respond,
+                move |deadline| async move {
+                    let style = map.noflex_plugin_map_tiles().func_style_path();
+                    let (style,) =
+                        invoke(accessor, calls, deadline, style, (), None, "style-path").await?;
+                    let attribution = map.noflex_plugin_map_tiles().func_attribution();
+                    let (attribution,) = invoke(
+                        accessor,
+                        calls,
+                        deadline,
+                        attribution,
+                        (),
+                        None,
+                        "attribution",
+                    )
+                    .await?;
+                    Ok((style, attribution))
+                },
+            ),
+            None => missing_export(respond, "map-tiles"),
+        },
         HookCall::Scrobble { event, respond } => match &hooks.scrobbler {
             Some(scrobbler) => env.track(
                 inflight,
@@ -2420,6 +2519,7 @@ async fn run_task_on(
         external_auth,
         embedder,
         ratings,
+        map_tiles,
         scrobbler,
         subtitle,
     );
@@ -2633,8 +2733,8 @@ mod tests {
     #[test]
     fn validation_accepts_versioned_interface_names() {
         let names = vec![
-            "noflex:plugin/metadata@0.4.0".to_string(),
-            "noflex:plugin/background@0.4.0".to_string(),
+            "noflex:plugin/metadata@0.5.0".to_string(),
+            "noflex:plugin/background@0.5.0".to_string(),
             "component:adapted/plugin".to_string(),
         ];
         let id = PluginId("p".into());
@@ -2649,7 +2749,7 @@ mod tests {
 
     #[test]
     fn validation_rejects_a_claimed_but_missing_export() {
-        let names = vec!["noflex:plugin/metadata@0.4.0".to_string()];
+        let names = vec!["noflex:plugin/metadata@0.5.0".to_string()];
         let err = validate_declared_hooks(
             &names,
             &[HookKind::Metadata, HookKind::Image],
@@ -2666,7 +2766,7 @@ mod tests {
     #[test]
     fn validation_rejects_a_hookless_manifest() {
         let err = validate_declared_hooks(
-            &["noflex:plugin/metadata@0.4.0".to_string()],
+            &["noflex:plugin/metadata@0.5.0".to_string()],
             &[],
             Path::new("p.wasm"),
             &PluginId("p".into()),
@@ -2683,7 +2783,7 @@ mod tests {
             plugin_id = "p"
             display_name = "P"
             version = "0.1.0"
-            noflex_api_version = "0.4"
+            noflex_api_version = "0.5"
             hooks = ["metadata"]
             capabilities = ["background"]
 

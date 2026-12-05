@@ -1,4 +1,4 @@
-package noflex:plugin@0.4.0;
+package noflex:plugin@0.5.0;
 
 /// Remote metadata provider — fetches metadata from external sources
 /// (TMDb, TVDB, MusicBrainz, AniDB, ...). Multiple providers compete via the
@@ -326,4 +326,34 @@ interface ratings {
     /// `ids` is one it can look up, or it has no rating of the work.
     fetch: async func(ids: list<external-id>, kind: work-kind)
         -> result<list<rating>, plugin-error>;
+}
+
+/// The map behind Photos' Places: a plugin fetches a public map's style,
+/// tiles, fonts and sprites, and the host serves them to clients from its
+/// own origin, cached, so viewers' addresses and where they look never
+/// reach the map's host.
+interface map-tiles {
+    use types.{plugin-error};
+
+    /// What the host serves for one path.
+    record map-resource {
+        /// `application/json`, `application/x-protobuf`, `image/png`, ...
+        content-type: string,
+        body: list<u8>,
+        /// How long the host may serve it from its cache, in seconds.
+        max-age-secs: u32,
+    }
+
+    /// The path of the style a client loads first, or none while the
+    /// operator hasn't turned the map on. The paths it names come back
+    /// through `fetch`.
+    style-path: func() -> option<string>;
+
+    /// Whose map it is, which the map must show.
+    attribution: func() -> string;
+
+    /// The resource at `path` (no leading slash), as the map's own host
+    /// names it. A path the plugin doesn't serve is `bad-input`; while the
+    /// operator hasn't turned the map on, everything is `unavailable`.
+    fetch: async func(path: string) -> result<map-resource, plugin-error>;
 }

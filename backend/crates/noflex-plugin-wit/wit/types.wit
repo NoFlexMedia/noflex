@@ -1,4 +1,4 @@
-package noflex:plugin@0.4.0;
+package noflex:plugin@0.5.0;
 
 /// Shared types used by every hook interface and several host imports.
 ///

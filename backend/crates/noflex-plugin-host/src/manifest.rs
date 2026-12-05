@@ -41,7 +41,7 @@ pub struct PluginManifest {
     pub plugin_id: String,
     pub display_name: String,
     pub version: String,
-    /// `MAJOR.MINOR`, e.g. `"0.4"`. Pre-1.0 the host requires an exact
+    /// `MAJOR.MINOR`, e.g. `"0.5"`. Pre-1.0 the host requires an exact
     /// match with its own API version; see [`Self::check_api_compat`].
     pub noflex_api_version: String,
     #[serde(default)]
@@ -375,6 +375,7 @@ pub enum HookKind {
     Scrobbler,
     Embedder,
     Ratings,
+    MapTiles,
     Background,
 }
 
@@ -390,6 +391,7 @@ impl HookKind {
         HookKind::Scrobbler,
         HookKind::Embedder,
         HookKind::Ratings,
+        HookKind::MapTiles,
         HookKind::Background,
     ];
 
@@ -405,6 +407,7 @@ impl HookKind {
             HookKind::Scrobbler => "scrobbler",
             HookKind::Embedder => "embedder",
             HookKind::Ratings => "ratings",
+            HookKind::MapTiles => "map-tiles",
             HookKind::Background => "background",
         }
     }
@@ -421,6 +424,7 @@ impl HookKind {
             "scrobbler" => Some(HookKind::Scrobbler),
             "embedder" => Some(HookKind::Embedder),
             "ratings" => Some(HookKind::Ratings),
+            "map-tiles" | "map_tiles" => Some(HookKind::MapTiles),
             "background" => Some(HookKind::Background),
             _ => None,
         }
@@ -836,13 +840,13 @@ mod tests {
             plugin_id = "tmdb"
             display_name = "TMDb"
             version = "0.1.0"
-            noflex_api_version = "0.4"
+            noflex_api_version = "0.5"
             hooks = ["metadata", "image"]
         "#;
         let m = PluginManifest::from_bytes(toml.as_bytes()).expect("parses");
         assert_eq!(m.plugin_id, "tmdb");
         assert_eq!(m.hooks, vec!["metadata".to_string(), "image".to_string()]);
-        assert_eq!(m.api_major_minor().unwrap(), (0, 4));
+        assert_eq!(m.api_major_minor().unwrap(), (0, 5));
     }
 
     #[test]
@@ -952,7 +956,7 @@ mod tests {
             plugin_id = "sweeper"
             display_name = "Sweeper"
             version = "0.1.0"
-            noflex_api_version = "0.4"
+            noflex_api_version = "0.5"
             hooks = ["background"]
             capabilities = ["background"]
 
@@ -982,7 +986,7 @@ mod tests {
                 plugin_id = "p"
                 display_name = "P"
                 version = "0.1.0"
-                noflex_api_version = "0.4"
+                noflex_api_version = "0.5"
                 secrets_read = ["token"]
             "#,
         )
@@ -995,7 +999,7 @@ mod tests {
                 plugin_id = "p"
                 display_name = "P"
                 version = "0.1.0"
-                noflex_api_version = "0.4"
+                noflex_api_version = "0.5"
                 capabilities = ["user-secrets.write"]
                 user_secrets_write = ["token"]
             "#,
@@ -1011,7 +1015,7 @@ mod tests {
             plugin_id = "sweeper"
             display_name = "Sweeper"
             version = "0.1.0"
-            noflex_api_version = "0.4"
+            noflex_api_version = "0.5"
 
             [[tasks]]
             name = "sweep"
@@ -1028,7 +1032,7 @@ mod tests {
             plugin_id = "potion"
             display_name = "Potion"
             version = "0.1.0"
-            noflex_api_version = "0.4"
+            noflex_api_version = "0.5"
             hooks = ["embedder"]
             capabilities = ["assets.read"]
 
@@ -1077,7 +1081,7 @@ mod tests {
             plugin_id = "gotify"
             display_name = "Gotify"
             version = "0.1.0"
-            noflex_api_version = "0.4"
+            noflex_api_version = "0.5"
             hooks = ["notifier"]
         "#;
         let m = PluginManifest::from_bytes(toml.as_bytes()).expect("parses");
@@ -1094,7 +1098,7 @@ mod tests {
             plugin_id = "gotify"
             display_name = "Gotify"
             version = "0.1.0"
-            noflex_api_version = "0.4"
+            noflex_api_version = "0.5"
             hooks = ["notifier"]
             events = ["playback-started", "playback-stopped"]
         "#;
@@ -1247,7 +1251,7 @@ mod tests {
                 plugin_id = "{id}"
                 display_name = "Tagger"
                 version = "0.1.0"
-                noflex_api_version = "0.4"
+                noflex_api_version = "0.5"
                 capabilities = ["library.tags.write"]
                 tag_namespaces = [{namespaces}]
                 "#
@@ -1311,7 +1315,7 @@ mod tests {
                     plugin_id = "syncer"
                     display_name = "Syncer"
                     version = "0.1.0"
-                    noflex_api_version = "0.4"
+                    noflex_api_version = "0.5"
                     hooks = [{hooks}]
                     capabilities = ["background"]
                     [[tasks]]

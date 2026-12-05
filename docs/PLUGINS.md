@@ -1,6 +1,6 @@
 # Plugins
 
-Every integration with the outside world (metadata and artwork providers, external login, scrobblers, notifications, embeddings) is a plugin: a WebAssembly component (`.wasm`) exporting hook interfaces from the WIT package `noflex:plugin@0.4.0` in [`noflex-plugin-wit`](../backend/crates/noflex-plugin-wit/wit/). The server loads plugins at startup, hot-reloads them on change, and calls into them when it needs work done. First-party plugins cross the same boundary yours do.
+Every integration with the outside world (metadata and artwork providers, external login, scrobblers, notifications, embeddings) is a plugin: a WebAssembly component (`.wasm`) exporting hook interfaces from the WIT package `noflex:plugin@0.5.0` in [`noflex-plugin-wit`](../backend/crates/noflex-plugin-wit/wit/). The server loads plugins at startup, hot-reloads them on change, and calls into them when it needs work done. First-party plugins cross the same boundary yours do.
 
 ## First-party plugins
 
@@ -34,6 +34,7 @@ They live in `backend/plugins/`, outside the main Cargo workspace because they b
 | `external-auth` | `start` (authorization URL), `complete` (`VerifiedIdentity`)   | Interactive login through an external IdP                        |
 | `scrobbler`     | `scrobble`                                                     | Playback start, pause and resume; progress at stop; mark played  |
 | `embedder`      | `embed` (one vector per input)                                 | Work texts while the host is idle, queries at search time        |
+| `map-tiles`     | `style-path`, `attribution`, `fetch(path)`                     | Photos' Places map: the host serves and caches what it fetches   |
 | `background`    | `run-task(task, cursor, payload)` → `done` / `more(cursor)`    | A manifest `[[tasks]]` schedule or `host-tasks.enqueue`          |
 
 - A plugin exports any subset. Every world exports `background`; stub it if you register no tasks.
@@ -73,7 +74,7 @@ They live in `backend/plugins/`, outside the main Cargo workspace because they b
    plugin_id = "my-plugin"
    display_name = "My Plugin"
    version = "0.1.0"
-   noflex_api_version = "0.4"
+   noflex_api_version = "0.5"
    hooks = ["metadata"]
    capabilities = ["http.egress"]
    http_egress_hosts = ["api.example.com"]
@@ -182,7 +183,7 @@ The manifest is TOML in a `.wasm` custom section named `noflex:manifest`. Keep i
 | `plugin_id`                                | yes        | Unique, stable across versions. ASCII letters, digits, `-`, `_`, `.`; kebab-case by convention                  |
 | `display_name`                             | yes        | Shown in the admin UI                                                                                           |
 | `version`                                  | yes        | The plugin's version                                                                                            |
-| `noflex_api_version`                       | yes        | `MAJOR.MINOR` of the WIT package (`"0.4"`); pre-1.0 hosts require an exact match                                |
+| `noflex_api_version`                       | yes        | `MAJOR.MINOR` of the WIT package (`"0.5"`); pre-1.0 hosts require an exact match                                |
 | `hooks`                                    | yes        | Interfaces you export: `["metadata", "image", ...]`                                                             |
 | `capabilities`                             | yes        | See below                                                                                                       |
 | `http_egress_hosts`                        | optional   | `host-net` allowlist: exact hosts (IP literals without brackets), `*.suffix`, or `"*"`                          |
@@ -308,7 +309,7 @@ Plugins have no sockets, files or database of their own. They call back into the
 
 Plugins never see `Storage`. They write through three audit-logged imports, and what they write is marked as the plugin's.
 
-- No convenience world includes them; import them beside yours (`import noflex:plugin/host-user-state@0.4.0;`, as `noflex-trakt` does).
+- No convenience world includes them; import them beside yours (`import noflex:plugin/host-user-state@0.5.0;`, as `noflex-trakt` does).
 - A call carries at most 500 tags, works or entries. Chunk a bigger sync across `background` runs with `more(cursor)`.
 
 ### Tags

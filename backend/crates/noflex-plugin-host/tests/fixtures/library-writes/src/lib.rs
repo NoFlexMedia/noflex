@@ -22,10 +22,10 @@ wit_bindgen::generate!({
         package noflex:fixture-library-writes;
 
         world fixture {
-            include noflex:plugin/user-link-plugin@0.4.0;
-            import noflex:plugin/host-tags@0.4.0;
-            import noflex:plugin/host-collections@0.4.0;
-            import noflex:plugin/host-user-state@0.4.0;
+            include noflex:plugin/user-link-plugin@0.5.0;
+            import noflex:plugin/host-tags@0.5.0;
+            import noflex:plugin/host-collections@0.5.0;
+            import noflex:plugin/host-user-state@0.5.0;
         }
     "#,
     path: "../../../../noflex-plugin-wit/wit",

@@ -1,4 +1,4 @@
-package noflex:plugin@0.4.0;
+package noflex:plugin@0.5.0;
 
 /// The umbrella world a NoFlex plugin targets. Plugins implement any subset
 /// of the hook exports; the host introspects the resulting `.wasm`
@@ -40,6 +40,7 @@ world plugin {
     export external-auth;
     export scrobbler;
     export embedder;
+    export map-tiles;
     export background;
 }
 
@@ -201,5 +202,20 @@ world subtitle-plugin {
     import host-net;
     import host-load;
     export subtitle;
+    export background;
+}
+
+/// Convenience world for map tile proxies: `host-net` for the public map,
+/// `host-config` for whether the operator turned it on.
+world map-tiles-plugin {
+    import host-log;
+    import host-secrets;
+    import host-config;
+    import host-library;
+    import host-metrics;
+    import host-tasks;
+    import host-net;
+    import host-load;
+    export map-tiles;
     export background;
 }

@@ -43,7 +43,9 @@ pub use background::{
 pub use bindings::{
     embedder,
     embedder::exports::noflex::plugin::embedder::{EmbedDocument, EmbedInput},
-    external_auth, metadata_and_image, metadata_only,
+    external_auth, map_tiles,
+    map_tiles::exports::noflex::plugin::map_tiles::MapResource,
+    metadata_and_image, metadata_only,
     metadata_only::{
         MetadataPlugin, exports::noflex::plugin::metadata as plugin_metadata,
         noflex::plugin::types as plugin_types,

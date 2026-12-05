@@ -37,8 +37,8 @@ wit_bindgen::generate!({
         package noflex:trakt;
 
         world trakt {
-            include noflex:plugin/scrobbler-plugin@0.4.0;
-            import noflex:plugin/host-user-state@0.4.0;
+            include noflex:plugin/scrobbler-plugin@0.5.0;
+            import noflex:plugin/host-user-state@0.5.0;
             import wasi:clocks/monotonic-clock@0.3.0;
         }
     "#,

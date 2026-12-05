@@ -11,7 +11,8 @@
 // only convenience world importing `host-assets`. `ratings-plugin` serves
 // providers that only add ratings. `scrobbler-plugin` pairs the scrobble
 // event stream with `user-link` (the Trakt pattern), and `subtitle-plugin`
-// serves online subtitle providers. The host attempts every world at
+// serves online subtitle providers, and `map-tiles-plugin` the map behind
+// Photos' Places. The host attempts every world at
 // instantiation and keeps whichever bindings succeed, so a component
 // exporting any hook subset is served.
 //
@@ -99,9 +100,9 @@ pub mod library_writes {
             package noflex:host-writes;
 
             world library-writes {
-                import noflex:plugin/host-tags@0.4.0;
-                import noflex:plugin/host-collections@0.4.0;
-                import noflex:plugin/host-user-state@0.4.0;
+                import noflex:plugin/host-tags@0.5.0;
+                import noflex:plugin/host-collections@0.5.0;
+                import noflex:plugin/host-user-state@0.5.0;
             }
         ",
         path: "../noflex-plugin-wit/wit",
@@ -114,6 +115,14 @@ pub mod subtitle {
     wasmtime::component::bindgen!({
         path: "../noflex-plugin-wit/wit",
         world: "subtitle-plugin",
+        imports: { default: trappable },
+    });
+}
+
+pub mod map_tiles {
+    wasmtime::component::bindgen!({
+        path: "../noflex-plugin-wit/wit",
+        world: "map-tiles-plugin",
         imports: { default: trappable },
     });
 }

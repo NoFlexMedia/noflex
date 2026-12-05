@@ -913,6 +913,19 @@ impl PluginRegistry {
         self.embedder_plugin().and_then(|p| p.embedding.clone())
     }
 
+    /// The loaded plugin serving the map behind Photos' Places, if one is:
+    /// the first by plugin id, as a server has one map.
+    pub fn map_tiles_plugin(&self) -> Option<Arc<LoadedPlugin>> {
+        let guard = self.plugins.read().expect("registry mutex poisoned");
+        let mut ids: Vec<&PluginId> = guard
+            .iter()
+            .filter(|(_, p)| p.exports(HookKind::MapTiles))
+            .map(|(id, _)| id)
+            .collect();
+        ids.sort();
+        ids.first().and_then(|id| guard.get(*id).cloned())
+    }
+
     /// The highest-priority loaded plugin exporting the embedder hook.
     /// Ranking comes from a [`PriorityTable`] built over manifest
     /// defaults; when no embedder declares a priority, every exporter is

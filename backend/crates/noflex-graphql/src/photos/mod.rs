@@ -147,6 +147,10 @@ pub enum PhotoUploadStatus {
     Resume,
     /// The library has it already; nothing to send.
     Existing,
+    /// The library has the photo but only as its optimized copy: send the
+    /// file from the start to bring its original back, kept as original
+    /// from then on. `existing` is that photo.
+    Restore,
 }
 
 /// How to send an upload, or that there's no need.
@@ -469,7 +473,17 @@ impl PhotosMutation {
             })
         };
         match started {
-            UploadStart::New(upload) => ticket(PhotoUploadStatus::New, upload),
+            UploadStart::New(upload) => match upload.restores {
+                Some(work) => Ok(PhotoUploadStart {
+                    existing: storage
+                        .get_photo_asset(work)
+                        .await
+                        .map_err(gql_err)?
+                        .filter(|asset| !asset.locked || open),
+                    ..ticket(PhotoUploadStatus::Restore, upload)?
+                }),
+                None => ticket(PhotoUploadStatus::New, upload),
+            },
             UploadStart::Resume(upload) => ticket(PhotoUploadStatus::Resume, upload),
             UploadStart::Existing(work) => Ok(PhotoUploadStart {
                 status: PhotoUploadStatus::Existing,

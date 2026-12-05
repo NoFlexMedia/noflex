@@ -5063,6 +5063,12 @@ enum PhotoUploadStatus {
 	The library has it already; nothing to send.
 	"""
 	EXISTING
+	"""
+	The library has the photo but only as its optimized copy: send the
+	file from the start to bring its original back, kept as original
+	from then on. `existing` is that photo.
+	"""
+	RESTORE
 }
 
 """

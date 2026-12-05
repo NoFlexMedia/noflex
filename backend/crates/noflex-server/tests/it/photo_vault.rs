@@ -1189,3 +1189,50 @@ async fn an_edit_follows_its_photo_through_the_vault() {
     assert!(files.iter().all(|p| !p.ends_with(".locked")));
     assert_eq!(f.get(f.elsewhere, &thumb).await.0, StatusCode::OK);
 }
+
+/// Sending a photo whose original the storage saver discarded brings the
+/// original back, and the answer says so.
+#[tokio::test]
+async fn sending_a_discarded_original_again_is_a_restore() {
+    let writes_avif = cfg!(target_os = "linux")
+        && std::process::Command::new("ffmpeg")
+            .args(["-hide_banner", "-h", "muxer=avif"])
+            .output()
+            .is_ok_and(|o| o.status.success() && !o.stdout.is_empty());
+    if !writes_avif {
+        eprintln!("skipped: no ffmpeg that writes AVIF");
+        return;
+    }
+    let f = fixture().await;
+    let bytes = big_jpeg();
+    let work = f.upload("big.jpg", &bytes, false).await;
+    let optimizer = noflex_server::photos::Optimizer::new(f.ingest.clone());
+    assert_eq!(optimizer.optimize_once().await, 1);
+    let later = OffsetDateTime::now_utc() + time::Duration::days(31);
+    assert_eq!(optimizer.discard_due(later).await, 1);
+
+    use sha2::Digest as _;
+    let begin = format!(
+        r#"mutation {{ beginPhotoUpload(input: {{ fileName: "big.jpg", sizeBytes: {},
+            sha256: "{}" }}) {{ status url existing {{ workId hasOriginal }} }} }}"#,
+        bytes.len(),
+        hex::encode(sha2::Sha256::digest(&bytes)),
+    );
+    let started = &f.data(f.owner, &begin).await["beginPhotoUpload"];
+    assert_eq!(started["status"], "RESTORE");
+    assert_eq!(started["existing"]["workId"], work.to_string());
+    assert_eq!(started["existing"]["hasOriginal"], false);
+    let url = started["url"].as_str().expect("url");
+    let response = f.send(f.owner, "PUT", url, bytes.clone()).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let asset = f
+        .store
+        .get_photo_asset(work)
+        .await
+        .expect("asset")
+        .expect("there");
+    assert!(asset.has_original, "the original is back");
+
+    let again = &f.data(f.owner, &begin).await["beginPhotoUpload"];
+    assert_eq!(again["status"], "EXISTING", "and once back, it's had");
+}

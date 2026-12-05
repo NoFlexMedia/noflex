@@ -181,10 +181,26 @@ class PhotoTile extends StatelessWidget {
                         icon: PhosphorIconsFill.play,
                         alignment: Alignment.topRight,
                       )
+                    else if (item case RemotePhoto(:final burstCount)
+                        when burstCount > 1)
+                      _BurstCount(burstCount)
                     else if (item case RemotePhoto(hasMotion: true))
                       const _Badge(
                         icon: PhosphorIconsBold.aperture,
                         alignment: Alignment.topRight,
+                        label: 'Motion photo',
+                      )
+                    else if (item case RemotePhoto(isAnimated: true))
+                      const _Badge(
+                        icon: PhosphorIconsBold.gif,
+                        alignment: Alignment.topRight,
+                        label: 'Animation',
+                      )
+                    else if (item case RemotePhoto(isPanorama: true))
+                      const _Badge(
+                        icon: PhosphorIconsBold.panorama,
+                        alignment: Alignment.topRight,
+                        label: 'Panorama',
                       ),
                     if (owner != null)
                       _OwnerMark(owner!)
@@ -344,6 +360,46 @@ class _DaysLeft extends StatelessWidget {
         child: Text(
           days == 1 ? '1 day' : '$days days',
           style: nfText(11, weight: 600, color: Colors.white),
+        ),
+      ),
+    ),
+  );
+}
+
+/// How many frames a burst's cover stands for.
+class _BurstCount extends StatelessWidget {
+  const _BurstCount(this.count);
+  final int count;
+
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: Alignment.topRight,
+    child: Padding(
+      padding: const EdgeInsets.all(6),
+      child: Semantics(
+        label: 'Burst of $count',
+        child: Container(
+          height: 22,
+          padding: const EdgeInsets.symmetric(horizontal: 7),
+          decoration: BoxDecoration(
+            color: const Color(0x73000000),
+            borderRadius: BorderRadius.circular(NfRadii.pill),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                PhosphorIconsBold.stack,
+                size: 12,
+                color: Colors.white,
+              ),
+              const SizedBox(width: 3),
+              Text(
+                '$count',
+                style: nfText(11, weight: 600, color: Colors.white),
+              ),
+            ],
+          ),
         ),
       ),
     ),

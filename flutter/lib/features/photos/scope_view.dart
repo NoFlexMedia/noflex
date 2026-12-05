@@ -34,6 +34,7 @@ import 'photos_service.dart';
 import 'scoped_timeline.dart';
 import 'selection.dart';
 import 'selection_bar.dart';
+import 'social/album_social.dart';
 import 'timeline_view.dart';
 
 enum ScopeKind { timeline, favorites, archive, trash, album, partner }
@@ -45,6 +46,7 @@ class ScopeController {
     required this.source,
     required this.kind,
     this.album,
+    this.social,
     this.onChanged,
   });
 
@@ -53,6 +55,9 @@ class ScopeController {
 
   /// The album shown, for [ScopeKind.album].
   final act.AlbumSummary? album;
+
+  /// The album's likes and comments, which its viewer shows.
+  final AlbumSocial? social;
 
   /// Follows anything that changes counts, for the page's heading.
   final VoidCallback? onChanged;
@@ -437,6 +442,25 @@ class ScopeController {
     ];
   }
 
+  /// The viewer over this view, at [item].
+  void open(PhotoItem item) => openPhotoViewer(
+    source.items,
+    item,
+    actions: viewerActions,
+    onChanged: settle,
+    album: social,
+  );
+
+  /// The viewer at [workId], when it's among what's been read.
+  void openById(String workId) {
+    for (final item in source.items.value) {
+      if (item is RemotePhoto && item.workId == workId) {
+        open(item);
+        return;
+      }
+    }
+  }
+
   /// What the viewer offers for the one shown.
   List<PhotoAction> viewerActions(PhotoItem item, PhotoDetail? detail) {
     if (item is! RemotePhoto) return const [];
@@ -445,7 +469,7 @@ class ScopeController {
       key: 'download',
       label: hasCameraRoll ? 'Save to phone' : 'Download',
       icon: PhosphorIconsRegular.downloadSimple,
-      run: () => savePhotos(one),
+      run: () => saveFromViewer(item, detail),
     );
     if (!own(item)) return [save];
     if (kind == ScopeKind.trash) {
@@ -543,11 +567,7 @@ class ScopeView extends StatelessWidget {
   final double headerExtent;
   final String? Function(String ownerId)? ownerName;
 
-  void _open(PhotoItem item) => openPhotoViewer(
-    controller.source.items,
-    item,
-    actions: controller.viewerActions,
-  );
+  void _open(PhotoItem item) => controller.open(item);
 
   @override
   Widget build(BuildContext context) {

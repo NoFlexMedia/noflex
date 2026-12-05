@@ -8,8 +8,10 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:ferry/ferry.dart';
+import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import '../../di.dart';
@@ -20,7 +22,9 @@ import '../../graphql/queries/__generated__/prepare_photo_download.req.gql.dart'
 import '../../services/graphql.dart';
 import '../../services/toast_service.dart';
 import '../../services/tokens.dart';
+import '../../widgets/nf_overlays.dart';
 import 'backup/device_library.dart';
+import 'photo_details.dart';
 import 'photo_models.dart';
 
 /// Save [photos]: to the gallery on a phone, to Downloads on a computer,
@@ -44,6 +48,82 @@ Future<void> savePhotos(List<RemotePhoto> photos) async {
     return;
   }
   await saveZip(workIds: [for (final photo in photos) photo.workId]);
+}
+
+/// Save one file of a photo, [url] as [name]: the edited picture, a
+/// trimmed video, a RAW. Into the gallery on a phone, Downloads on a
+/// computer.
+Future<void> saveFile(String url, String name, {bool video = false}) =>
+    getIt<ToastService>().attempt(() async {
+      final toasts = getIt<ToastService>();
+      if (!hasCameraRoll) {
+        final path = await _download(url, name);
+        toasts.show(
+          'Saved to Downloads: ${p.basename(path)}',
+          kind: ToastKind.success,
+        );
+        return;
+      }
+      await _askToAdd();
+      final temp = await getTemporaryDirectory();
+      final path = await _download(url, name, into: temp);
+      try {
+        if (video) {
+          await PhotoManager.editor.saveVideo(File(path), title: name);
+        } else {
+          await PhotoManager.editor.saveImageWithPath(path, title: name);
+        }
+      } finally {
+        await File(path).delete().catchError((Object _) => File(path));
+      }
+      toasts.show('Saved to your phone', kind: ToastKind.success);
+    });
+
+/// Save the one shown in the viewer: an edited one asks whether to save
+/// the edit or the original.
+Future<void> saveFromViewer(RemotePhoto photo, PhotoDetail? detail) async {
+  final edit = detail?.edit;
+  final edited = edit?.editedUrl;
+  final trimmed = edit?.trimmedUrl;
+  if (detail == null || (edited == null && trimmed == null)) {
+    return savePhotos([photo]);
+  }
+  final stem = p.withoutExtension(
+    detail.fileName.isEmpty ? 'photo' : detail.fileName,
+  );
+  final choice = await pickOption<String>(
+    title: hasCameraRoll ? 'Save to phone' : 'Download',
+    options: [
+      if (edited != null)
+        const NfOption(
+          'edited',
+          'Edited',
+          detail: 'As you see it here, full size',
+          leading: Icon(PhosphorIconsRegular.slidersHorizontal, size: 20),
+        ),
+      if (trimmed != null)
+        const NfOption(
+          'trimmed',
+          'Trimmed',
+          detail: 'Only the part you kept',
+          leading: Icon(PhosphorIconsRegular.scissors, size: 20),
+        ),
+      const NfOption(
+        'original',
+        'Original',
+        detail: 'As it was taken',
+        leading: Icon(PhosphorIconsRegular.image, size: 20),
+      ),
+    ],
+  );
+  switch (choice) {
+    case 'edited':
+      await saveFile(edited!, '$stem-edited.jpg');
+    case 'trimmed':
+      await saveFile(trimmed!, '$stem-trimmed.mp4', video: true);
+    case 'original':
+      await savePhotos([photo]);
+  }
 }
 
 /// A zip of [workIds], or of a month (`YYYY-MM`) of the viewer's own
@@ -105,17 +185,20 @@ Future<(String, String)> _originalOf(String workId) async {
   return null;
 }
 
+/// Adding to the gallery is all that's needed: iOS can be asked for no
+/// more, and Android needs no permission to add at all.
+Future<void> _askToAdd() async {
+  if (!Platform.isIOS) return;
+  final state = await PhotoManager.requestPermissionExtend(
+    requestOption: const PermissionRequestOption(
+      iosAccessLevel: IosAccessLevel.addOnly,
+    ),
+  );
+  if (!state.hasAccess) throw const _NoAccess();
+}
+
 Future<void> _saveToGallery(List<RemotePhoto> photos) async {
-  // Adding to the gallery is all that's needed: iOS can be asked for no
-  // more, and Android needs no permission to add at all.
-  if (Platform.isIOS) {
-    final state = await PhotoManager.requestPermissionExtend(
-      requestOption: const PermissionRequestOption(
-        iosAccessLevel: IosAccessLevel.addOnly,
-      ),
-    );
-    if (!state.hasAccess) throw const _NoAccess();
-  }
+  await _askToAdd();
   final toasts = getIt<ToastService>();
   if (photos.length > 1) toasts.show('Saving ${photos.length} to your phone…');
   final temp = await getTemporaryDirectory();

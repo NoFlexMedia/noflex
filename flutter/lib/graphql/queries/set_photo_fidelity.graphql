@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+mutation SetPhotoFidelity($workIds: [ID!]!, $fidelity: PhotoFidelity) {
+  setPhotoFidelity(workIds: $workIds, fidelity: $fidelity) {
+    workId
+    fidelity
+    fidelityOverride
+    originalDiscardAt
+    hasOriginal
+  }
+}

@@ -132,6 +132,7 @@ pub(super) async fn locked_photos_are_hidden_everywhere<S: Storage + ?Sized>(sto
             since: None,
             in_timeline: true,
             created_at: now,
+            people: Vec::new(),
         })
         .await
         .expect("partner");
@@ -243,9 +244,24 @@ pub(super) async fn locked_photos_are_hidden_everywhere<S: Storage + ?Sized>(sto
             .len()
     };
     assert_eq!(link_comments().await, 1);
+    // What the models found in both, and a person in both.
+    let analysed = super::photo_intelligence::analyse_alike(
+        store,
+        library.id,
+        &[kept.work.id, hidden.work.id],
+    )
+    .await;
 
     let moves = move_in(store, hidden.work.id, true).await;
     assert_eq!(moves.len(), 2, "the original and its thumbnail");
+    super::photo_intelligence::locked_is_left_out(
+        store,
+        library.id,
+        &analysed,
+        kept.work.id,
+        hidden.work.id,
+    )
+    .await;
     let files = store
         .photo_asset_files(hidden.work.id)
         .await

@@ -1386,8 +1386,7 @@ CREATE TABLE IF NOT EXISTS partner_shares (
     owner_id    BLOB PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     partner_id  BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     since       TEXT,
-    -- Only photos of the people in `partner_share_people`. Recognizing people
-    -- isn't built yet, so a share limited to them grants nothing.
+    -- Only photos with someone in `partner_share_people` in them.
     people_only INTEGER NOT NULL DEFAULT 0,
     in_timeline INTEGER NOT NULL DEFAULT 0,
     created_at  TEXT NOT NULL
@@ -1395,11 +1394,11 @@ CREATE TABLE IF NOT EXISTS partner_shares (
 
 CREATE INDEX IF NOT EXISTS partner_shares_partner ON partner_shares(partner_id);
 
--- The people a `people_only` partner share is limited to: face clusters,
--- which have no table yet.
+-- The people (or pets) a `people_only` partner share is limited to, from
+-- `photo_clusters` in the owner's library. A merge carries them over.
 CREATE TABLE IF NOT EXISTS partner_share_people (
     owner_id   BLOB NOT NULL REFERENCES partner_shares(owner_id) ON DELETE CASCADE,
-    cluster_id BLOB NOT NULL,
+    cluster_id BLOB NOT NULL REFERENCES photo_clusters(id) ON DELETE CASCADE,
     PRIMARY KEY (owner_id, cluster_id)
 );
 

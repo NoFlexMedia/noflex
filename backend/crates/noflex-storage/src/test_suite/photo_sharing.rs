@@ -674,6 +674,7 @@ async fn partner_sees_the_library_from_the_shared_date<S: Storage + ?Sized>(stor
                 since: None,
                 in_timeline: false,
                 created_at: now(),
+                people: Vec::new(),
             })
             .await,
         Err(crate::StorageError::InvalidInput(_))
@@ -685,6 +686,7 @@ async fn partner_sees_the_library_from_the_shared_date<S: Storage + ?Sized>(stor
             since: Some(datetime!(2024-01-01 0:00 UTC)),
             in_timeline: true,
             created_at: now(),
+            people: Vec::new(),
         })
         .await
         .expect("share");

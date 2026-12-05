@@ -10,7 +10,7 @@
 //! its own that reads only the link's photos.
 
 use async_graphql::{ComplexObject, Context, Enum, SimpleObject};
-use noflex_core::{AlbumId, ShareLinkId, UserId, WorkId};
+use noflex_core::{AlbumId, PhotoClusterId, ShareLinkId, UserId, WorkId};
 use serde::{Deserialize, Serialize};
 use time::{OffsetDateTime, UtcOffset};
 
@@ -361,10 +361,55 @@ pub struct PartnerShare {
     /// choice; they stay the owner's.
     pub in_timeline: bool,
     pub created_at: OffsetDateTime,
+    /// The people (or pets) the share is limited to: the owner's photos with
+    /// any of them in, from `since` on. Empty shares the whole library. Only
+    /// the owner reads who they are (`people`).
+    #[graphql(skip)]
+    pub people: Vec<PhotoClusterId>,
 }
 
 #[ComplexObject]
 impl PartnerShare {
+    /// Whether only photos of chosen people are shared.
+    async fn people_only(&self) -> bool {
+        !self.people.is_empty()
+    }
+
+    /// Who the share is limited to, for its owner; empty for the partner,
+    /// whom the owner's people aren't named to.
+    async fn people(
+        &self,
+        ctx: &Context<'_>,
+    ) -> async_graphql::Result<Vec<crate::photo_intelligence::PhotoCluster>> {
+        let viewer = request_user(ctx)?;
+        if viewer.user_id != self.owner_id || self.people.is_empty() {
+            return Ok(Vec::new());
+        }
+        let storage = ctx.data::<std::sync::Arc<dyn crate::Storage>>()?;
+        let internal = |e: crate::StorageError| {
+            tracing::error!(error = %e, "reading a share's people failed");
+            async_graphql::Error::new("internal server error")
+        };
+        let Some(library) = storage
+            .photo_library_of(self.owner_id)
+            .await
+            .map_err(internal)?
+        else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::new();
+        for cluster in &self.people {
+            if let Some(found) = storage
+                .photo_cluster(library.library_id, *cluster)
+                .await
+                .map_err(internal)?
+            {
+                out.push(found);
+            }
+        }
+        Ok(out)
+    }
+
     async fn owner(&self, ctx: &Context<'_>) -> async_graphql::Result<Option<PhotoPerson>> {
         PhotoPerson::of(ctx, self.owner_id).await
     }

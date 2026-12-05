@@ -260,14 +260,4 @@ impl PhotoIntelligenceStorage for TursoStore {
             conn, library, works
         ))
     }
-
-    async fn trash_photo_assets(
-        &self,
-        library: LibraryId,
-        works: &[WorkId],
-    ) -> StorageResult<Vec<PhotoAsset>> {
-        transact!(self, Lane::Concurrent, |conn| repo::trash(
-            conn, library, works
-        ))
-    }
 }

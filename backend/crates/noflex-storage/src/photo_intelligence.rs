@@ -348,8 +348,8 @@ pub trait PhotoIntelligenceStorage: Send + Sync {
         query: &PhotoSearchQuery,
     ) -> StorageResult<PhotoSearchLists>;
 
-    /// `ids` that are photos in `library`, in the order given; the others
-    /// are left out.
+    /// `ids` that are photos in `library`, in the order given; the others,
+    /// and trashed and locked ones, are left out.
     async fn photo_assets_in(
         &self,
         library: LibraryId,
@@ -500,12 +500,4 @@ pub trait PhotoIntelligenceStorage: Send + Sync {
         library: LibraryId,
         works: &[WorkId],
     ) -> StorageResult<()>;
-
-    /// Move `works` to the trash, returning those that were in `library`
-    /// and not already there.
-    async fn trash_photo_assets(
-        &self,
-        library: LibraryId,
-        works: &[WorkId],
-    ) -> StorageResult<Vec<PhotoAsset>>;
 }

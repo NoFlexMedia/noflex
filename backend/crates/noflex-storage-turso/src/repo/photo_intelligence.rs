@@ -30,9 +30,9 @@ use crate::{
     repo::photos::{ASSET_COLUMNS, asset_from_row},
 };
 
-/// What analysis and every read here leave out: trashed photos. A locked
-/// one belongs here too once photos can be locked.
-const ANALYSABLE: &str = "a.trashed_at IS NULL";
+/// What analysis and every read here leave out: trashed photos, and locked
+/// ones, which only their Locked Folder shows.
+const ANALYSABLE: &str = "a.trashed_at IS NULL AND a.locked = 0";
 
 const LABEL_SOURCE: &str = "photos:labels";
 const PLACE_SOURCE: &str = "photos:places";
@@ -98,9 +98,11 @@ async fn assets(
     clause: &str,
     params: Vec<Value>,
 ) -> StorageResult<Vec<PhotoAsset>> {
+    // `asset_select` reads `photo_assets` unaliased; these joins need `a`.
     let columns = ASSET_COLUMNS
         .split(", ")
         .map(|column| format!("a.{}", column.trim()))
+        .chain(["(SELECT owner_id FROM photo_libraries WHERE library_id = a.library_id)".into()])
         .collect::<Vec<_>>()
         .join(", ");
     let mut rows = conn
@@ -764,7 +766,7 @@ pub(crate) async fn assets_in(
         .join(", ");
     let found = assets(
         conn,
-        &format!("a.library_id = ?1 AND a.work_id IN ({placeholders})"),
+        &format!("a.library_id = ?1 AND {ANALYSABLE} AND a.work_id IN ({placeholders})"),
         params,
     )
     .await?;
@@ -1035,8 +1037,8 @@ pub(crate) async fn clusters(
                  (SELECT COUNT(DISTINCT d.work_id) FROM photo_detections d \
                      JOIN photo_assets a ON a.work_id = d.work_id \
                      WHERE d.cluster_id = c.id AND {ANALYSABLE}) AS photos, \
-                 COALESCE((SELECT d.id FROM photo_detections d \
-                     WHERE d.id = c.cover_id AND d.cluster_id = c.id), \
+                 COALESCE((SELECT d.id FROM photo_detections d JOIN photo_assets a ON a.work_id = d.work_id \
+                     WHERE d.id = c.cover_id AND d.cluster_id = c.id AND {ANALYSABLE}), \
                      (SELECT d.id FROM photo_detections d JOIN photo_assets a ON a.work_id = d.work_id \
                      WHERE d.cluster_id = c.id AND {ANALYSABLE} \
                      ORDER BY d.quality DESC, d.id LIMIT 1)) AS cover \
@@ -1214,6 +1216,14 @@ pub(crate) async fn merge_clusters(
         )
         .await
         .map_err(map_turso)?;
+        // A partner share limited to the one is limited to the other now.
+        conn.execute(
+            "INSERT OR IGNORE INTO partner_share_people (owner_id, cluster_id) \
+             SELECT owner_id, ?2 FROM partner_share_people WHERE cluster_id = ?1",
+            vec![id(source.into_uuid()), id(target.into_uuid())],
+        )
+        .await
+        .map_err(map_turso)?;
         conn.execute(
             "DELETE FROM photo_clusters WHERE id = ?1",
             vec![id(source.into_uuid())],
@@ -1375,7 +1385,7 @@ pub(crate) async fn places(
                 "SELECT t.id, t.display, t.parent_id, t.slug, COUNT(*) AS photos, \
                  (SELECT a2.work_id FROM photo_assets a2 \
                      JOIN tag_assignments ta2 ON ta2.target_kind = 'work' AND ta2.target_id = a2.work_id \
-                     WHERE ta2.tag_id = t.id AND a2.library_id = ?1 AND a2.trashed_at IS NULL \
+                     WHERE ta2.tag_id = t.id AND a2.library_id = ?1 AND a2.trashed_at IS NULL AND a2.locked = 0 \
                      ORDER BY a2.taken_at DESC LIMIT 1) AS cover \
                  FROM tags t \
                  JOIN tag_assignments ta ON ta.tag_id = t.id AND ta.target_kind = 'work' \
@@ -1573,34 +1583,6 @@ pub(crate) async fn dismiss(
         }
     }
     Ok(())
-}
-
-pub(crate) async fn trash(
-    conn: &Connection,
-    library: LibraryId,
-    works: &[WorkId],
-) -> StorageResult<Vec<PhotoAsset>> {
-    let found = assets_in(conn, library, works).await?;
-    let now = OffsetDateTime::now_utc();
-    let mut out = Vec::new();
-    for mut asset in found {
-        if asset.trashed_at.is_some() {
-            continue;
-        }
-        conn.execute(
-            "UPDATE photo_assets SET trashed_at = ?3 WHERE work_id = ?1 AND library_id = ?2",
-            vec![
-                id(asset.work_id.into_uuid()),
-                library_value(library),
-                Value::Text(dt_to_text(now)?),
-            ],
-        )
-        .await
-        .map_err(map_turso)?;
-        asset.trashed_at = Some(now);
-        out.push(asset);
-    }
-    Ok(out)
 }
 
 #[cfg(test)]

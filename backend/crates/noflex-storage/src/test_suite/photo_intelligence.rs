@@ -12,6 +12,7 @@ use crate::{
         AnalysisRecord, AnalysisSlot, ClusterPlan, DetectionKind, NewDetection, NormalizedBox,
         PHOTO_TAG_NAMESPACES, PhotoSearchQuery, PlaceTag, SlotOutcome,
     },
+    photo_sharing::{PartnerShare, PhotoChange, PhotoScope},
     photos::{Derivation, PhotoDerivative, PhotoDerivativeKind},
     query::ListTagsQuery,
     store::Storage,
@@ -71,7 +72,7 @@ async fn library_with_photos<S: Storage + ?Sized>(
             .begin_photo_upload(&upload, None)
             .await
             .expect("begin");
-        let new = asset_from(&upload, 100);
+        let new = asset_from(owner.id, &upload, 100);
         store
             .commit_photo_upload(upload.id, &new)
             .await
@@ -361,13 +362,6 @@ pub(super) async fn photo_intelligence_stays_in_its_library<S: Storage + ?Sized>
             .await,
         Err(StorageError::NotFound)
     ));
-    assert!(
-        store
-            .trash_photo_assets(mine, &their_works)
-            .await
-            .expect("trash")
-            .is_empty()
-    );
 
     // Places and labels never show in the server's tag listings, and the text
     // embedder's prune leaves photos' vectors be.
@@ -518,11 +512,14 @@ pub(super) async fn photo_corrections_stand<S: Storage + ?Sized>(store: &S) {
         1
     );
     let trashed = store
-        .trash_photo_assets(library, &works[1..])
+        .change_photo_assets(
+            super::owner_of(store, library).await,
+            &works[1..],
+            &PhotoChange::Trash(time::OffsetDateTime::now_utc()),
+        )
         .await
         .expect("trash");
     assert_eq!(trashed.len(), 1);
-    assert!(trashed[0].trashed_at.is_some());
     assert_eq!(
         store
             .photo_nearest(library, SEMANTIC, &unit(1, 8), 10)
@@ -532,4 +529,319 @@ pub(super) async fn photo_corrections_stand<S: Storage + ?Sized>(store: &S) {
         1,
         "the trash isn't searched"
     );
+}
+
+/// What [`analyse_alike`] made: the model slot names and the person.
+pub(super) struct Analysed {
+    pub person: PhotoClusterId,
+}
+
+/// Analyse `works` as looking alike, saying the same, taken in one place,
+/// with one face that's one person, and derive previews for them.
+pub(super) async fn analyse_alike<S: Storage + ?Sized>(
+    store: &S,
+    library: LibraryId,
+    works: &[WorkId],
+) -> Analysed {
+    for work in works {
+        store
+            .record_photo_analysis(&analysed(*work, 0, "harbour lighthouse"))
+            .await
+            .expect("analysis");
+    }
+    let faces: Vec<PhotoDetectionId> = store
+        .photo_detection_vectors(library, DetectionKind::Face, FACES)
+        .await
+        .expect("vectors")
+        .into_iter()
+        .map(|v| v.id)
+        .collect();
+    let person = PhotoClusterId::new();
+    store
+        .apply_photo_cluster_plan(
+            library,
+            DetectionKind::Face,
+            &ClusterPlan {
+                create: vec![(person, faces)],
+                assign: Vec::new(),
+            },
+        )
+        .await
+        .expect("plan");
+    Analysed { person }
+}
+
+/// Every read of what the models found leaves `hidden` out, now it's locked.
+pub(super) async fn locked_is_left_out<S: Storage + ?Sized>(
+    store: &S,
+    library: LibraryId,
+    analysed: &Analysed,
+    kept: WorkId,
+    hidden: WorkId,
+) {
+    let only_kept = vec![kept];
+    assert!(
+        store
+            .photo_analysis_pending(&[slot("semantic", "another-model")], 1000)
+            .await
+            .expect("pending")
+            .iter()
+            .all(|p| p.asset.work_id != hidden),
+        "a locked photo isn't analysed"
+    );
+    let nearest = store
+        .photo_nearest(library, SEMANTIC, &unit(0, 8), 10)
+        .await
+        .expect("nearest");
+    assert_eq!(
+        nearest.iter().map(|(w, _)| *w).collect::<Vec<_>>(),
+        only_kept
+    );
+    let lists = store
+        .photo_search_lists(
+            library,
+            &PhotoSearchQuery {
+                words: "+\"lighthouse\"".into(),
+                text: "san francisco".into(),
+                vector: Some((SEMANTIC.into(), unit(0, 8))),
+                limit: 10,
+                ..PhotoSearchQuery::default()
+            },
+        )
+        .await
+        .expect("search");
+    assert_eq!(lists.text, only_kept);
+    assert!(lists.named.iter().all(|hit| hit.work_id == kept));
+    assert!(lists.semantic.iter().all(|(w, _)| *w == kept));
+    let vectors = store
+        .photo_detection_vectors(library, DetectionKind::Face, FACES)
+        .await
+        .expect("vectors");
+    assert!(vectors.iter().all(|v| v.work_id == kept));
+    let person = store
+        .photo_cluster(library, analysed.person)
+        .await
+        .expect("person")
+        .expect("there");
+    assert_eq!(person.asset_count, 1);
+    assert_eq!(person.cover.map(|c| c.work_id), Some(kept));
+    assert_eq!(
+        store
+            .photo_cluster_assets(library, analysed.person, 10)
+            .await
+            .expect("assets")
+            .iter()
+            .map(|a| a.work_id)
+            .collect::<Vec<_>>(),
+        only_kept
+    );
+    assert!(
+        store
+            .photo_detections_of(library, hidden)
+            .await
+            .expect("detections")
+            .is_empty()
+    );
+    for place in store.photo_places(library).await.expect("places") {
+        assert_eq!(place.asset_count, 1);
+        assert_eq!(place.cover_id, kept);
+        assert!(
+            store
+                .photo_place_assets(library, place.tag_id, 10)
+                .await
+                .expect("place")
+                .iter()
+                .all(|a| a.work_id == kept)
+        );
+    }
+    assert!(
+        store
+            .photo_map_points(library, 100)
+            .await
+            .expect("map")
+            .iter()
+            .all(|p| p.work_id == kept)
+    );
+    assert!(
+        store
+            .photo_hashes(library)
+            .await
+            .expect("hashes")
+            .iter()
+            .all(|(w, _)| *w == kept)
+    );
+    assert!(
+        store
+            .photo_vectors_by_time(library, SEMANTIC)
+            .await
+            .expect("vectors")
+            .iter()
+            .all(|(w, _, _)| *w == kept)
+    );
+    assert!(
+        store
+            .photo_assets_in(library, &[hidden])
+            .await
+            .expect("assets in")
+            .is_empty(),
+        "nothing found reaches a locked photo"
+    );
+}
+
+/// A partner share limited to people grants the owner's photos with one of
+/// them in, from its date on, and nothing of anyone else's people.
+pub(super) async fn partner_share_limited_to_people<S: Storage + ?Sized>(store: &S) {
+    let (library, works) = library_with_photos(store, "people-share-owner", &[131, 132, 133]).await;
+    let (theirs, their_works) = library_with_photos(store, "people-share-other", &[134]).await;
+    let owner = super::owner_of(store, library).await;
+    let partner = make_user("people-share-partner", false);
+    store.upsert_user(&partner).await.expect("partner");
+    // Ada in the first, Bo in the second, nobody in the third.
+    for (work, direction) in [(works[0], 0), (works[1], 4)] {
+        store
+            .record_photo_analysis(&analysed(work, direction, ""))
+            .await
+            .expect("analysis");
+    }
+    store
+        .record_photo_analysis(&AnalysisRecord {
+            faces: Some((slot("faces", FACES), Vec::new())),
+            ..analysed(works[2], 0, "")
+        })
+        .await
+        .expect("nobody");
+    store
+        .record_photo_analysis(&analysed(their_works[0], 0, ""))
+        .await
+        .expect("theirs");
+    let face_of = |work: WorkId| async move {
+        store
+            .photo_detections_of(library, work)
+            .await
+            .expect("detections")[0]
+            .id
+    };
+    let (ada, bo) = (PhotoClusterId::new(), PhotoClusterId::new());
+    store
+        .apply_photo_cluster_plan(
+            library,
+            DetectionKind::Face,
+            &ClusterPlan {
+                create: vec![
+                    (ada, vec![face_of(works[0]).await]),
+                    (bo, vec![face_of(works[1]).await]),
+                ],
+                assign: Vec::new(),
+            },
+        )
+        .await
+        .expect("plan");
+    let their_person = PhotoClusterId::new();
+    let their_face = store
+        .photo_detections_of(theirs, their_works[0])
+        .await
+        .expect("detections")[0]
+        .id;
+    store
+        .apply_photo_cluster_plan(
+            theirs,
+            DetectionKind::Face,
+            &ClusterPlan {
+                create: vec![(their_person, vec![their_face])],
+                assign: Vec::new(),
+            },
+        )
+        .await
+        .expect("plan");
+
+    let share = PartnerShare {
+        owner_id: owner,
+        partner_id: partner.id,
+        since: None,
+        in_timeline: true,
+        created_at: time::OffsetDateTime::now_utc(),
+        people: vec![ada],
+    };
+    assert!(
+        matches!(
+            store
+                .set_partner_share(&PartnerShare {
+                    people: vec![ada, their_person],
+                    ..share.clone()
+                })
+                .await,
+            Err(StorageError::NotFound)
+        ),
+        "only the owner's own people"
+    );
+    let made = store.set_partner_share(&share).await.expect("share");
+    assert_eq!(made.people, [ada]);
+    store
+        .set_partner_share_in_timeline(owner, partner.id, true)
+        .await
+        .expect("merge");
+    let sees = |work: WorkId| async move {
+        store
+            .user_can_access_work(partner.id, work)
+            .await
+            .expect("access")
+    };
+    assert!(sees(works[0]).await, "Ada's photo");
+    assert!(!sees(works[1]).await, "Bo's isn't shared");
+    assert!(!sees(works[2]).await, "nor one with nobody in");
+    assert!(!sees(their_works[0]).await);
+    let month = store
+        .get_photo_asset(works[0])
+        .await
+        .expect("asset")
+        .expect("there")
+        .taken_month;
+    for scope in [PhotoScope::Partner(owner), PhotoScope::Timeline] {
+        let shown: Vec<WorkId> = store
+            .photo_month_assets(partner.id, scope, &month)
+            .await
+            .expect("scope")
+            .into_iter()
+            .map(|a| a.work_id)
+            .collect();
+        assert_eq!(shown, [works[0]], "{scope:?}");
+    }
+
+    // Merged into Bo, Ada's photos and Bo's are both the shared person's.
+    store
+        .merge_photo_clusters(library, bo, &[ada])
+        .await
+        .expect("merge");
+    assert_eq!(
+        store
+            .partner_share_of(owner)
+            .await
+            .expect("share")
+            .expect("there")
+            .people,
+        [bo]
+    );
+    assert!(sees(works[0]).await && sees(works[1]).await);
+    assert!(!sees(works[2]).await);
+
+    // From the share's date on: nothing taken before it.
+    store
+        .set_partner_share(&PartnerShare {
+            since: Some(time::OffsetDateTime::now_utc() + time::Duration::days(1)),
+            people: vec![bo],
+            ..share.clone()
+        })
+        .await
+        .expect("later");
+    assert!(!sees(works[0]).await);
+
+    // A whole-library share again shows everything.
+    store
+        .set_partner_share(&PartnerShare {
+            people: Vec::new(),
+            ..share
+        })
+        .await
+        .expect("whole");
+    assert!(sees(works[2]).await);
 }

@@ -388,12 +388,24 @@ impl PhotoAnalysisWorker {
         {
             return Ok(None);
         }
-        let (path, file_id) =
-            self.ingest
-                .derived(asset.library_id, media.id, PhotoDerivativeKind::Preview);
+        // Locked photos are never analysed, so the library's key opens it.
+        if asset.locked {
+            return Ok(None);
+        }
+        let key = self
+            .ingest
+            .data_key(asset.library_id)
+            .await
+            .map_err(|e| e.to_string())?;
+        let (path, file_id) = self.ingest.derived(
+            asset.library_id,
+            media.id,
+            PhotoDerivativeKind::Preview,
+            false,
+        );
         let reader = self
             .ingest
-            .open_sealed(asset.library_id, path, file_id)
+            .open_sealed(&key, path, file_id)
             .await
             .map_err(|e| e.to_string())?;
         tokio::task::spawn_blocking(move || {

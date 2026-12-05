@@ -213,6 +213,7 @@ where
     photo_intelligence::photo_analysis_follows_the_model(store).await;
     photo_intelligence::photo_intelligence_stays_in_its_library(store).await;
     photo_intelligence::photo_corrections_stand(store).await;
+    photo_intelligence::partner_share_limited_to_people(store).await;
     episodes_are_rated_as_their_series(store).await;
     batch_work_reads_preserve_order_and_access(store).await;
     watch_room_lifecycle(store).await;

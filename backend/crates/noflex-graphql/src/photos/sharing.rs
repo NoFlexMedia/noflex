@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use async_graphql::{Context, ErrorExtensions as _, InputObject, Object, SimpleObject};
 use noflex_auth::JwtConfig;
-use noflex_core::{AlbumId, ShareLinkId, UserId, WorkId};
+use noflex_core::{AlbumId, PhotoClusterId, ShareLinkId, UserId, WorkId};
 use noflex_storage::{
     LinkTokens, PartnerShare, ShareLink, Storage,
     domain::percent_encode,
@@ -34,6 +34,8 @@ const LINK_PURPOSE: &str = "photo-share";
 
 /// The longest a link's title is, in characters.
 const MAX_TITLE_CHARS: usize = 200;
+/// Most people a partner share is limited to.
+const MAX_SHARED_PEOPLE: usize = 100;
 
 /// The token target a public link's pictures are signed for.
 pub fn shared_photo_token_target(link: ShareLinkId) -> String {
@@ -300,16 +302,24 @@ pub struct PhotoSharingMutation;
 #[Object]
 impl PhotoSharingMutation {
     /// Share the caller's whole library with one partner on this server, by
-    /// their username: what was taken from `since` on, or all of it.
-    /// Replaces any partner they had. Their partner sees it under Sharing and
-    /// chooses whether it joins their timeline; it stays the caller's, on
-    /// the caller's quota. Trashed and archived photos aren't shared.
+    /// their username: what was taken from `since` on, or all of it, or with
+    /// `people` (the caller's own people or pets, from `photoPeople`) only
+    /// the photos with one of them in. Replaces any partner they had. Their
+    /// partner sees it under Sharing and chooses whether it joins their
+    /// timeline; it stays the caller's, on the caller's quota. Trashed and
+    /// archived photos aren't shared.
     async fn share_photo_library(
         &self,
         ctx: &Context<'_>,
         username: String,
         since: Option<OffsetDateTime>,
+        #[graphql(default)] people: Vec<PhotoClusterId>,
     ) -> async_graphql::Result<PartnerShare> {
+        if people.len() > MAX_SHARED_PEOPLE {
+            return Err(async_graphql::Error::new(format!(
+                "a share names at most {MAX_SHARED_PEOPLE} people"
+            )));
+        }
         let user = access::user(ctx)?;
         let storage = storage(ctx)?;
         own_library(storage, user).await?;
@@ -326,6 +336,7 @@ impl PhotoSharingMutation {
                 since,
                 in_timeline: false,
                 created_at: OffsetDateTime::now_utc(),
+                people,
             })
             .await
             .map_err(gql_err)

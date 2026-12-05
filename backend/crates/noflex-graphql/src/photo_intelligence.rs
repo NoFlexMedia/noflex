@@ -20,6 +20,7 @@ use noflex_storage::{
     photo_intelligence::{
         DetectionKind, PhotoCluster, PhotoDetection, PhotoMapPoint, PhotoPlace, PhotoSearchQuery,
     },
+    photo_sharing::PhotoChange,
     photos::{PhotoAsset, PhotoLibrary},
     search::fuse_ranked,
 };
@@ -578,9 +579,9 @@ impl PhotoIntelligenceMutation {
             .map_err(gql_err)
     }
 
-    /// Settle a group of look-alikes: `trash` goes to the trash, and what's
-    /// kept is never offered as duplicates of each other again. Returns what
-    /// was trashed.
+    /// Settle a group of look-alikes: `trash` goes to the trash, as
+    /// `trashPhotos` would put it, and what's kept is never offered as
+    /// duplicates of each other again. Returns what was trashed.
     async fn resolve_photo_duplicates(
         &self,
         ctx: &Context<'_>,
@@ -602,8 +603,14 @@ impl PhotoIntelligenceMutation {
                 .await
                 .map_err(gql_err)?;
         }
+        // The trash `trashPhotos` puts photos in, so they come back the same
+        // way and go for good after the same 30 days.
         storage
-            .trash_photo_assets(library.library_id, &trash)
+            .change_photo_assets(
+                access::user(ctx)?,
+                &trash,
+                &PhotoChange::Trash(OffsetDateTime::now_utc()),
+            )
             .await
             .map_err(gql_err)
     }

@@ -3,7 +3,7 @@
 //! Organizing and sharing photos: the views of a library, changes to an
 //! owner's photos, the trash, albums, partner sharing and public links.
 
-use noflex_core::{AlbumId, LibraryId, ShareLinkId, UserId, WorkId};
+use noflex_core::{AlbumId, LibraryId, PhotoClusterId, ShareLinkId, UserId, WorkId};
 use noflex_storage::{
     error::{StorageError, StorageResult},
     photo_sharing::{
@@ -86,7 +86,14 @@ async fn own_library(conn: &Connection, user: UserId) -> StorageResult<Option<Li
 /// (its owner too, for what members added), and the owner's partner, from
 /// the share's date on. Trashed and locked photos are nobody's but their
 /// owner's, and a partner doesn't see archived ones. A share limited to people
-/// grants nothing until people are recognized. `work_alias` must name a `works` row.
+/// grants only photos with one of them in. `work_alias` must name a `works`
+/// row.
+/// The photos with a person `partner_share_people` names for the share
+/// aliased `sps`: a detection placed in one of its clusters.
+const PEOPLE_SHARED_SQL: &str = "SELECT spd.work_id FROM photo_detections spd \
+    JOIN partner_share_people spp ON spp.cluster_id = spd.cluster_id \
+    WHERE spp.owner_id = sps.owner_id";
+
 pub(crate) fn shared_photo_predicate(work_alias: &str, user_param: usize) -> String {
     let (w, u) = (work_alias, user_param);
     format!(
@@ -96,23 +103,54 @@ pub(crate) fn shared_photo_predicate(work_alias: &str, user_param: usize) -> Str
                  WHERE sam.album_id = sa.id AND sam.user_id = ?{u}))) \
          OR (spa.archived = 0 AND EXISTS (SELECT 1 FROM photo_libraries spl \
              JOIN partner_shares sps ON sps.owner_id = spl.owner_id \
-             WHERE spl.library_id = {w}.library_id AND sps.partner_id = ?{u} AND sps.people_only = 0 \
+             WHERE spl.library_id = {w}.library_id AND sps.partner_id = ?{u} \
+             AND (sps.people_only = 0 OR {w}.id IN ({PEOPLE_SHARED_SQL})) \
              AND (sps.since IS NULL OR spa.taken_at >= sps.since)))))"
     )
 }
 
 // ---- Views -------------------------------------------------------------
 
-/// A partner share as the scope reads it: whose library, and from when.
+/// A partner share as the scope reads it: whose library, from when, and
+/// the owner whose chosen people it's limited to, if it is.
+struct SharedTo {
+    library: LibraryId,
+    since: Option<OffsetDateTime>,
+    people_of: Option<UserId>,
+}
+
+impl SharedTo {
+    /// The `photo_assets` filter for it, its parameters numbered after
+    /// `params`'.
+    fn filter(&self, params: &mut Vec<Value>) -> StorageResult<String> {
+        params.push(id(self.library.into_uuid()));
+        let mut term = format!("library_id = ?{}", params.len());
+        if let Some(since) = self.since {
+            params.push(Value::Text(dt_to_text(since)?));
+            term.push_str(&format!(" AND taken_at >= ?{}", params.len()));
+        }
+        if let Some(owner) = self.people_of {
+            params.push(id(owner.into_uuid()));
+            term.push_str(&format!(
+                " AND work_id IN (SELECT d.work_id FROM photo_detections d \
+                 JOIN partner_share_people p ON p.cluster_id = d.cluster_id \
+                 WHERE p.owner_id = ?{})",
+                params.len()
+            ));
+        }
+        Ok(term)
+    }
+}
+
 async fn shares_to(
     conn: &Connection,
     partner: UserId,
     owner: Option<UserId>,
     timeline_only: bool,
-) -> StorageResult<Vec<(LibraryId, Option<OffsetDateTime>)>> {
-    let mut sql = "SELECT pl.library_id, ps.since FROM partner_shares ps \
-         JOIN photo_libraries pl ON pl.owner_id = ps.owner_id \
-         WHERE ps.partner_id = ?1 AND ps.people_only = 0"
+) -> StorageResult<Vec<SharedTo>> {
+    let mut sql = "SELECT pl.library_id, ps.since, ps.people_only, ps.owner_id \
+         FROM partner_shares ps JOIN photo_libraries pl ON pl.owner_id = ps.owner_id \
+         WHERE ps.partner_id = ?1"
         .to_string();
     let mut params = vec![id(partner.into_uuid())];
     if timeline_only {
@@ -125,12 +163,14 @@ async fn shares_to(
     let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
     let mut out = Vec::new();
     while let Some(row) = rows.next().await.map_err(map_turso)? {
-        out.push((
-            LibraryId::from_uuid(blob_to_uuid(col_blob(
-                &row.get_value(0).map_err(map_turso)?,
-            )?)?),
-            time_opt(&row.get_value(1).map_err(map_turso)?)?,
-        ));
+        let get = |index| row.get_value(index).map_err(map_turso);
+        out.push(SharedTo {
+            library: LibraryId::from_uuid(blob_to_uuid(col_blob(&get(0)?)?)?),
+            since: time_opt(&get(1)?)?,
+            people_of: (col_int(&get(2)?)? != 0)
+                .then(|| user_id(&get(3)?))
+                .transpose()?,
+        });
     }
     Ok(out)
 }
@@ -153,22 +193,22 @@ async fn scope_filter(
         }
         PhotoScope::Trash => own_with("library_id = ?1 AND trashed_at IS NOT NULL AND locked = 0"),
         PhotoScope::Timeline => {
-            let mut sources: Vec<(LibraryId, Option<OffsetDateTime>)> =
-                own.map(|lib| (lib, None)).into_iter().collect();
+            let mut sources: Vec<SharedTo> = own
+                .map(|library| SharedTo {
+                    library,
+                    since: None,
+                    people_of: None,
+                })
+                .into_iter()
+                .collect();
             sources.extend(shares_to(conn, viewer, None, true).await?);
             if sources.is_empty() {
                 return Ok(None);
             }
             let mut params = Vec::new();
             let mut terms = Vec::new();
-            for (library, since) in sources {
-                params.push(id(library.into_uuid()));
-                let mut term = format!("library_id = ?{}", params.len());
-                if let Some(since) = since {
-                    params.push(Value::Text(dt_to_text(since)?));
-                    term.push_str(&format!(" AND taken_at >= ?{}", params.len()));
-                }
-                terms.push(format!("({term})"));
+            for source in sources {
+                terms.push(format!("({})", source.filter(&mut params)?));
             }
             Some((
                 format!(
@@ -191,23 +231,22 @@ async fn scope_filter(
             ))
         }
         PhotoScope::Partner(owner) => {
-            let Some((library, since)) = shares_to(conn, viewer, Some(owner), false)
+            let Some(share) = shares_to(conn, viewer, Some(owner), false)
                 .await?
                 .into_iter()
                 .next()
             else {
                 return Ok(None);
             };
-            let mut params = vec![id(library.into_uuid())];
-            let mut clause = format!(
-                "library_id = ?1 AND archived = 0 AND trashed_at IS NULL AND locked = 0 \
-                 AND {NOT_BURST_FRAME}"
-            );
-            if let Some(since) = since {
-                params.push(Value::Text(dt_to_text(since)?));
-                clause.push_str(" AND taken_at >= ?2");
-            }
-            Some((clause, params))
+            let mut params = Vec::new();
+            let term = share.filter(&mut params)?;
+            Some((
+                format!(
+                    "{term} AND archived = 0 AND trashed_at IS NULL AND locked = 0 \
+                     AND {NOT_BURST_FRAME}"
+                ),
+                params,
+            ))
         }
     })
 }
@@ -1115,7 +1154,27 @@ async fn partner_shares_where(
             since: time_opt(&get(2)?)?,
             in_timeline: col_int(&get(3)?)? != 0,
             created_at: text_to_dt(col_text(&get(4)?)?)?,
+            people: Vec::new(),
         });
+    }
+    drop(rows);
+    for share in &mut out {
+        let mut rows = conn
+            .query(
+                "SELECT spp.cluster_id FROM partner_shares sps \
+                 JOIN partner_share_people spp ON spp.owner_id = sps.owner_id \
+                 WHERE sps.owner_id = ?1 AND sps.people_only = 1 ORDER BY spp.cluster_id",
+                vec![id(share.owner_id.into_uuid())],
+            )
+            .await
+            .map_err(map_turso)?;
+        while let Some(row) = rows.next().await.map_err(map_turso)? {
+            share
+                .people
+                .push(PhotoClusterId::from_uuid(blob_to_uuid(col_blob(
+                    &row.get_value(0).map_err(map_turso)?,
+                )?)?));
+        }
     }
     Ok(out)
 }
@@ -1176,17 +1235,41 @@ pub(crate) async fn set_partner_share(
     .await
     .map_err(map_turso)?;
     conn.execute(
-        &format!("INSERT INTO partner_shares ({PARTNER_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5)"),
+        &format!(
+            "INSERT INTO partner_shares ({PARTNER_COLUMNS}, people_only) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)"
+        ),
         vec![
             id(share.owner_id.into_uuid()),
             id(share.partner_id.into_uuid()),
             opt_time(share.since)?,
             Value::Integer(i64::from(in_timeline)),
             Value::Text(dt_to_text(created_at)?),
+            Value::Integer(i64::from(!share.people.is_empty())),
         ],
     )
     .await
     .map_err(map_turso)?;
+    let mut people = share.people.clone();
+    people.sort_by_key(|cluster| cluster.into_uuid());
+    people.dedup();
+    for cluster in &people {
+        // Only the owner's own people: a cluster of anyone else's library is
+        // as good as missing.
+        let added = conn
+            .execute(
+                "INSERT OR IGNORE INTO partner_share_people (owner_id, cluster_id) \
+                 SELECT ?1, c.id FROM photo_clusters c \
+                 JOIN photo_libraries pl ON pl.library_id = c.library_id \
+                 WHERE c.id = ?2 AND pl.owner_id = ?1",
+                vec![id(share.owner_id.into_uuid()), id(cluster.into_uuid())],
+            )
+            .await
+            .map_err(map_turso)?;
+        if added == 0 {
+            return Err(StorageError::NotFound);
+        }
+    }
     partner_share_of(conn, share.owner_id)
         .await?
         .ok_or(StorageError::NotFound)

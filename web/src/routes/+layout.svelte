@@ -58,8 +58,24 @@
         if (morphing && !(await nameTarget())) document.documentElement.dataset.morph = "out";
       });
       transition.finished.finally(settleMorph);
+      if (navigation.type !== "popstate") holdScroll(transition);
     });
   });
+
+  // On Firefox for Android, SvelteKit's reset to the top doesn't always outlast
+  // the transition, and a page opened from far down shows up halfway scrolled.
+  // Where SvelteKit left it stands, unless the viewer has scrolled since.
+  async function holdScroll(transition) {
+    if (!(await transition.updateCallbackDone.then(() => true, () => false))) return;
+    const x = scrollX, y = scrollY;
+    let moved = false;
+    const input = () => (moved = true);
+    const kinds = ["wheel", "touchstart", "keydown", "pointerdown"];
+    for (const kind of kinds) addEventListener(kind, input, { capture: true, passive: true });
+    await transition.finished.catch(() => {});
+    for (const kind of kinds) removeEventListener(kind, input, { capture: true });
+    if (!moved && (scrollX !== x || scrollY !== y)) scrollTo(x, y);
+  }
 
   function shortcuts(event) {
     if (app.phase !== "app" || (player.current && !player.mini)) return;

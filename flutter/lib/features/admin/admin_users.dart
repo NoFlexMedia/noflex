@@ -1117,6 +1117,9 @@ class _InviteSheetState extends State<_InviteSheet> {
 
 typedef _RatingTag = GParentalTagsData_tags_nodes_tag;
 
+/// As `bytes` counts them.
+const _gib = 1024 * 1024 * 1024;
+
 class _RestrictionsSheet extends StatefulWidget {
   const _RestrictionsSheet({required this.user});
   final _User user;
@@ -1129,6 +1132,7 @@ class _RestrictionsSheetState extends State<_RestrictionsSheet> {
   final _extra = TextEditingController();
   final _bitrate = TextEditingController();
   final _transcodes = TextEditingController();
+  final _quota = TextEditingController();
   final _tags = signal<List<_RatingTag>>(const []);
   final _ids = signal<Set<String>>(const {});
   final _allowUnrated = signal(true);
@@ -1136,6 +1140,11 @@ class _RestrictionsSheetState extends State<_RestrictionsSheet> {
   final _error = signal<String?>(null);
   final _saving = signal(false);
   final _showManual = signal(false);
+  final _canCreatePhotos = signal(false);
+  final _allowOriginal = signal(false);
+  final _allowPregenerated = signal(false);
+
+  bool get _isAdmin => widget.user.role == GUserRole.ADMIN;
 
   @override
   void initState() {
@@ -1148,6 +1157,7 @@ class _RestrictionsSheetState extends State<_RestrictionsSheet> {
     _extra.dispose();
     _bitrate.dispose();
     _transcodes.dispose();
+    _quota.dispose();
     super.dispose();
   }
 
@@ -1169,7 +1179,16 @@ class _RestrictionsSheetState extends State<_RestrictionsSheet> {
           ? ''
           : '${(bps / 100000).round() / 10}';
       _transcodes.text = current.maxConcurrentTranscodes?.toString() ?? '';
+      final photos = restrictions.photoPolicy;
+      _quota.text = switch (photos.quotaBytes) {
+        // In the units `bytes` shows them in.
+        final quota? => '${(quota / _gib * 10).round() / 10}',
+        null => '',
+      };
       batch(() {
+        _canCreatePhotos.value = photos.canCreateLibrary;
+        _allowOriginal.value = photos.allowOriginal;
+        _allowPregenerated.value = photos.allowPregeneratedPreviews;
         _tags.value = [for (final node in tags.tags.nodes) node.tag];
         _ids.value = current.allowedParentalRatingIds.toSet();
         _allowUnrated.value = current.allowUnrated;
@@ -1183,6 +1202,7 @@ class _RestrictionsSheetState extends State<_RestrictionsSheet> {
   Future<void> _save() async {
     final bitrate = double.tryParse(_bitrate.text.trim());
     final ids = {..._ids.value, ...splitList(_extra.text)};
+    final quota = double.tryParse(_quota.text.trim());
     _saving.value = true;
     final done = await getIt<ToastService>().attempt(
       () => getIt<GraphqlService>().run(
@@ -1196,7 +1216,13 @@ class _RestrictionsSheetState extends State<_RestrictionsSheet> {
                 : (bitrate * 1000000).round()
             ..input.maxConcurrentTranscodes = int.tryParse(
               _transcodes.text.trim(),
-            ),
+            )
+            ..photos.canCreateLibrary = _canCreatePhotos.value
+            ..photos.quotaBytes = quota == null || quota <= 0
+                ? null
+                : (quota * _gib).round()
+            ..photos.allowOriginal = _allowOriginal.value
+            ..photos.allowPregeneratedPreviews = _allowPregenerated.value,
         ),
       ),
       success: 'Restrictions saved for ${widget.user.name}',
@@ -1322,6 +1348,46 @@ class _RestrictionsSheetState extends State<_RestrictionsSheet> {
               label: 'Simultaneous transcodes',
               hint: 'Server default',
               keyboardType: TextInputType.number,
+            ),
+            const SizedBox(height: 4),
+            const FormHeading('Photos'),
+            AccountToggle(
+              title: 'Can keep a Photos library',
+              detail: _isAdmin
+                  ? 'Administrators always can.'
+                  : 'Their own, private to them: you can’t see into it.',
+              value: _canCreatePhotos.value || _isAdmin,
+              onChanged: _isAdmin
+                  ? null
+                  : (value) => _canCreatePhotos.value = value,
+            ),
+            if (_canCreatePhotos.value || _isAdmin) ...[
+              NfField(
+                controller: _quota,
+                label: 'Storage limit (GB)',
+                hint: 'No limit',
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+              ),
+              AccountToggle(
+                title: 'Can keep originals',
+                detail:
+                    'Otherwise photos are kept as smaller AVIF and AV1 copies.',
+                value: _allowOriginal.value,
+                onChanged: (value) => _allowOriginal.value = value,
+              ),
+              AccountToggle(
+                title: 'Previews made ahead of time',
+                detail: 'Faster to open, for a little more disk.',
+                value: _allowPregenerated.value,
+                onChanged: (value) => _allowPregenerated.value = value,
+              ),
+            ],
+            Text(
+              'Changes apply to what comes next; nothing they’ve uploaded is '
+              'removed.',
+              style: NfType.small,
             ),
           ],
         );

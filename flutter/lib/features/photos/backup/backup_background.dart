@@ -155,24 +155,34 @@ Future<void> runPhotoBackupOnce() async {
     final untimed = await addedNotTaken();
     // Hash what's new, then ask the library about all of it at once.
     final candidates = <(AssetEntity, UploadItem)>[];
-    for (final asset in assets) {
+    // Each asset, and a Live Photo's clip beside it.
+    final parts = [
+      for (final asset in assets) ...[
+        uploadSourceOf(
+          asset,
+          index.entries[asset.id],
+          knowsWhenTaken: !untimed.contains(asset.id),
+        ),
+        if (hasLiveClip(asset))
+          liveClipSourceOf(asset, index.entries[liveClipKey(asset.id)]),
+      ],
+    ];
+    final assetOf = {for (final asset in assets) asset.id: asset};
+    for (final source in parts) {
       if (DateTime.now().isAfter(deadline)) break;
-      if (going.contains(asset.id)) continue;
-      final entry = index.entries[asset.id];
+      if (going.contains(source.key)) continue;
+      final asset = assetOf[source.key.replaceFirst(RegExp(r'#clip$'), '')]!;
+      final entry = index.entries[source.key];
       final need = backupNeedOf(entry, modifiedMs: modifiedMsOf(asset));
       if (need == BackupNeed.none) continue;
       var item = UploadItem(
         id: candidates.length,
-        source: uploadSourceOf(
-          asset,
-          entry,
-          knowsWhenTaken: !untimed.contains(asset.id),
-        ),
+        source: source,
         status: UploadStatus.checking,
         sha256: need == BackupNeed.send ? entry!.sha256 : null,
       );
       if (need == BackupNeed.hash) {
-        final path = await originalPathOf(asset);
+        final path = await source.resolve();
         if (path == null) continue;
         final size = await File(path).length();
         final name = item.fileName.isEmpty
@@ -180,7 +190,7 @@ Future<void> runPhotoBackupOnce() async {
             : item.fileName;
         final sha = await sha256OfFile(path);
         index.hashed(
-          asset.id,
+          source.key,
           modifiedMs: modifiedMsOf(asset),
           sha256: sha,
           size: size,
@@ -200,9 +210,10 @@ Future<void> runPhotoBackupOnce() async {
       final present = await api.checksumsPresent([
         for (final (_, item) in slice) item.sha256!,
       ]);
-      for (final (asset, item) in slice) {
+      for (final (_, item) in slice) {
+        final key = item.source.key;
         if (present.contains(item.sha256)) {
-          index.markBackedUp(asset.id);
+          index.markBackedUp(key);
           continue;
         }
         if (DateTime.now().isAfter(deadline)) continue;
@@ -215,15 +226,15 @@ Future<void> runPhotoBackupOnce() async {
         }
         switch (start) {
           case UploadExisting():
-            index.markBackedUp(asset.id);
+            index.markBackedUp(key);
           case UploadSend(:final url):
-            final path = await originalPathOf(asset);
+            final path = await item.source.resolve();
             if (path == null) continue;
             // A resumed upload sends the whole file too: the server skips
             // what it already has.
             await FileDownloader().enqueue(
               photoUploadTask(
-                id: BackgroundTransport.taskIdOf(asset.id),
+                id: BackgroundTransport.taskIdOf(key),
                 url: url,
                 path: path,
                 wifiOnly: settings.wifiOnly,

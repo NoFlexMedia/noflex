@@ -6,6 +6,7 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
 import 'package:photo_manager/photo_manager.dart';
 
 import '../photo_models.dart';
@@ -176,5 +177,42 @@ UploadSource uploadSourceOf(
     // time does, and the server prefers what the camera wrote.
     takenAt: knowsWhenTaken ? asset.createDateTime : null,
     resolve: () => originalPathOf(asset),
+  );
+}
+
+/// A Live Photo's clip, kept in the index beside its still under this key.
+/// The server pairs the two by the ContentIdentifier they share, whichever
+/// lands first.
+String liveClipKey(String assetId) => '$assetId#clip';
+
+/// Whether [asset] carries a Live Photo's clip to back up beside it. Only
+/// iOS keeps the clip as a resource of its own; Android's motion photos
+/// carry theirs inside the file.
+bool hasLiveClip(AssetEntity asset) => Platform.isIOS && asset.isLivePhoto;
+
+/// The clip as the camera wrote it, fetched from iCloud first when need be.
+Future<String?> liveClipPathOf(AssetEntity asset) async {
+  try {
+    final file = await asset.loadFile(isOrigin: true, withSubtype: true);
+    return file?.path;
+  } on PlatformException {
+    return null;
+  }
+}
+
+UploadSource liveClipSourceOf(AssetEntity asset, BackupEntry? entry) {
+  final known = entry != null && entry.modifiedMs == modifiedMsOf(asset)
+      ? entry
+      : null;
+  final title = asset.title ?? '';
+  return UploadSource(
+    key: liveClipKey(asset.id),
+    fileName:
+        known?.fileName ?? (title.isEmpty ? '' : p.setExtension(title, '.MOV')),
+    size: known?.size ?? 0,
+    sha256: known?.sha256,
+    deviceAssetId: liveClipKey(asset.id),
+    takenAt: asset.createDateTime,
+    resolve: () => liveClipPathOf(asset),
   );
 }

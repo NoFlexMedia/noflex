@@ -163,7 +163,7 @@ class PhotoBackupService {
     final asset = _assets[item.source.key];
     if (asset == null || item.sha256 == null) return;
     _index?.hashed(
-      asset.id,
+      item.source.key,
       modifiedMs: modifiedMsOf(asset),
       sha256: item.sha256!,
       size: item.size,
@@ -260,9 +260,26 @@ class PhotoBackupService {
         _assets[asset.id] = asset;
         final entry = index.entries[asset.id];
         final need = backupNeedOf(entry, modifiedMs: modifiedMsOf(asset));
+        // A Live Photo's clip goes up beside its still.
+        var clipSafe = true;
+        if (hasLiveClip(asset)) {
+          final key = liveClipKey(asset.id);
+          _assets[key] = asset;
+          final clip = index.entries[key];
+          if (backupNeedOf(clip, modifiedMs: modifiedMsOf(asset)) !=
+              BackupNeed.none) {
+            clipSafe = false;
+            if (!going.contains(key)) {
+              sources.add(liveClipSourceOf(asset, clip));
+            }
+          }
+        }
         if (need == BackupNeed.none) {
-          onDevice.add(asset.id);
-          bytes += entry?.size ?? 0;
+          // Freeing up space takes the clip too, so only once it's safe.
+          if (clipSafe) {
+            onDevice.add(asset.id);
+            bytes += entry?.size ?? 0;
+          }
           continue;
         }
         onlyHere.add(localPhotoOf(asset));

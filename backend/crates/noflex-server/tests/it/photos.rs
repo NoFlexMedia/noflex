@@ -354,6 +354,43 @@ async fn an_interrupted_upload_resumes_lands_sealed_and_serves_ranges() {
 }
 
 #[tokio::test]
+async fn an_upload_torn_past_its_segments_starts_over() {
+    let f = fixture().await;
+    let png = noise_png();
+    let upload = begin(&f, &png, None).await;
+    let uri = format!("/photos/uploads/{}", upload.id);
+    let half = 2 * noflex_crypto::SEGMENT_LEN + 100;
+    let sent = send(
+        &f,
+        &f.owner,
+        "PUT",
+        &uri,
+        Some(format!("bytes 0-{}/{}", half - 1, png.len())),
+        png[..half].to_vec(),
+    )
+    .await;
+    assert_eq!(sent.status(), StatusCode::ACCEPTED);
+    assert_eq!(offset(&sent), 2 * noflex_crypto::SEGMENT_LEN as u64);
+    // A write torn by a crash leaves part of the next segment, sealed
+    // under the nonce it would take again.
+    let path = f
+        .dir
+        .path()
+        .join("photos")
+        .join(".uploads")
+        .join(upload.id.to_string());
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .expect("sealed upload");
+    std::io::Write::write_all(&mut file, &[0xEE; 300]).expect("tear");
+    let asked = send(&f, &f.owner, "HEAD", &uri, None, Vec::new()).await;
+    assert_eq!(offset(&asked), 0, "it starts over under a new salt");
+    let landed = send(&f, &f.owner, "PUT", &uri, None, png).await;
+    assert_eq!(landed.status(), StatusCode::CREATED);
+}
+
+#[tokio::test]
 async fn an_upload_that_isnt_what_it_declared_is_dropped() {
     let f = fixture().await;
     let png = noise_png();

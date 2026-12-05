@@ -13,6 +13,13 @@
 //! segments can't be reordered, dropped from the end, or moved between
 //! files. The file key is derived from the data key, the file's id and the
 //! header's random salt, so rewriting a file never reuses a nonce.
+//!
+//! A stream that stops part way carries on after its last whole segment
+//! ([`EncryptingWriter::resume`]). Bytes on disk past that segment, a torn
+//! write or a finished last segment, were sealed under the nonce the next
+//! segment takes, so sealing different plaintext there would reuse it: a
+//! stream holding any starts over under a new salt instead
+//! ([`clean_resume_point`]).
 
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
@@ -97,6 +104,14 @@ pub fn resume_point(file_len: u64) -> Option<(u64, u64, u64)> {
     ))
 }
 
+/// [`resume_point`], for a stream that may carry on: `None` also when
+/// anything lies past its last whole segment, which was sealed under the
+/// nonce the next segment would take, so it must start over under a new
+/// salt instead.
+pub fn clean_resume_point(file_len: u64) -> Option<(u64, u64, u64)> {
+    resume_point(file_len).filter(|(_, _, keep)| *keep == file_len)
+}
+
 /// Seals what's written to it into `inner`, a segment at a time.
 ///
 /// Nothing is complete until [`finish`](Self::finish): dropping the writer
@@ -136,7 +151,9 @@ impl<W: Write> EncryptingWriter<W> {
     /// [`finish`](Self::finish), whose first `segments` segments `inner`
     /// already holds and is positioned after; [`resume_point`] says how many
     /// a partial file has and where to cut it. `header` is the file's first
-    /// [`HEADER_LEN`] bytes.
+    /// [`HEADER_LEN`] bytes. Never carry on over bytes past the last whole
+    /// segment with plaintext that may differ from what they sealed; see
+    /// [`clean_resume_point`].
     ///
     /// # Errors
     /// `header` isn't a sealed file's header ([`io::ErrorKind::InvalidData`]).
@@ -457,6 +474,22 @@ mod tests {
         assert_eq!(open(&key, b"up", writer.finish().unwrap()).unwrap(), plain);
         assert_eq!(resume_point(3), None);
         assert!(EncryptingWriter::resume(&key, b"up", &[0; HEADER_LEN], 0, Vec::new()).is_err());
+    }
+
+    #[test]
+    fn a_stream_with_anything_past_its_segments_starts_over() {
+        let whole = (HEADER_LEN + 2 * (SEGMENT_LEN + TAG_LEN)) as u64;
+        assert_eq!(
+            clean_resume_point(whole),
+            Some((2, 2 * SEGMENT_LEN as u64, whole))
+        );
+        // A torn write, or a finished last segment, sealed the next nonce.
+        assert_eq!(clean_resume_point(whole + 100), None);
+        assert_eq!(clean_resume_point(whole + TAG_LEN as u64 + 1), None);
+        assert_eq!(
+            clean_resume_point(HEADER_LEN as u64),
+            Some((0, 0, HEADER_LEN as u64))
+        );
     }
 
     proptest! {

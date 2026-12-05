@@ -21,8 +21,8 @@ mod stream;
 pub use key::{SecretKey, unwrap_key, wrap_key};
 pub use passphrase::{PassphraseCost, unwrap_key_with_passphrase, wrap_key_with_passphrase};
 pub use stream::{
-    DecryptingReader, EncryptingWriter, HEADER_LEN, SEGMENT_LEN, TAG_LEN, plaintext_len,
-    resume_point,
+    DecryptingReader, EncryptingWriter, HEADER_LEN, SEGMENT_LEN, TAG_LEN, clean_resume_point,
+    plaintext_len, resume_point,
 };
 
 /// What can go wrong reading or writing encrypted data.

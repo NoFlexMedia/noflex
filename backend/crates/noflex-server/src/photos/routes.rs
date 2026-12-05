@@ -185,11 +185,12 @@ async fn owned_upload(
     Ok((upload, principal))
 }
 
-/// How much of `upload` is sealed on disk, and the length to cut the file
-/// back to before carrying on.
+/// How much of `upload` is sealed on disk in whole segments. A file with
+/// anything past them starts over, rather than seal new bytes under a
+/// nonce those were sealed under.
 async fn arrived(ingest: &Ingest, upload: MediaFileId) -> std::io::Result<(u64, u64, u64)> {
     match tokio::fs::metadata(ingest.upload_path(upload)).await {
-        Ok(meta) => Ok(noflex_crypto::resume_point(meta.len()).unwrap_or((0, 0, 0))),
+        Ok(meta) => Ok(noflex_crypto::clean_resume_point(meta.len()).unwrap_or((0, 0, 0))),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok((0, 0, 0)),
         Err(error) => Err(error),
     }

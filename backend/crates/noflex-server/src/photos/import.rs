@@ -124,7 +124,7 @@ async fn owned_archive(
 
 async fn sealed_so_far(path: &FsPath) -> std::io::Result<(u64, u64, u64)> {
     match tokio::fs::metadata(path).await {
-        Ok(meta) => Ok(noflex_crypto::resume_point(meta.len()).unwrap_or((0, 0, 0))),
+        Ok(meta) => Ok(noflex_crypto::clean_resume_point(meta.len()).unwrap_or((0, 0, 0))),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok((0, 0, 0)),
         Err(error) => Err(error),
     }

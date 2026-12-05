@@ -30,6 +30,12 @@
   let asset = $derived(memory?.assets[step] ?? null);
   // A video shows as its poster frame.
   const stillOf = (item) => item.posterUrl ?? item.thumbUrl;
+  // The day it was taken where it was taken, when the camera said, as the timeline groups it.
+  const takenDay = (item) => {
+    const at = new Date(item.takenAt);
+    if (item.takenOffsetMinutes == null) return at.toLocaleDateString(undefined, { dateStyle: "long" });
+    return new Date(at.getTime() + item.takenOffsetMinutes * 60_000).toLocaleDateString(undefined, { dateStyle: "long", timeZone: "UTC" });
+  };
   let picture = $derived(asset ? stillOf(asset) : null);
 
   // Start each photo over, once it's shown.
@@ -145,7 +151,7 @@
         </div>
       {/key}
       {#if asset}
-        <span class="when">{new Date(asset.takenAt).toLocaleDateString(undefined, { dateStyle: "long" })}</span>
+        <span class="when">{takenDay(asset)}</span>
       {/if}
     </div>
   </div>

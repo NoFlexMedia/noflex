@@ -20,8 +20,8 @@ use crate::{
     },
     error::{StorageError, StorageResult},
     photos::{
-        NewPhotoAsset, PhotoAsset, PhotoFidelity, PhotoLibrary, PhotoLocation, PhotoMedia,
-        PhotoPolicy, PhotoUpload, UploadStart,
+        Derivation, NewPhotoAsset, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoFidelity,
+        PhotoLibrary, PhotoLocation, PhotoMedia, PhotoMonth, PhotoPolicy, PhotoUpload, UploadStart,
     },
     query::PageCursor,
     store::{Storage, atomic},
@@ -190,6 +190,7 @@ where
     photo_policy_round_trip(store).await;
     photo_library_key_is_set_once(store).await;
     photo_uploads_dedupe_reserve_and_commit(store).await;
+    photo_timeline_and_derivations(store).await;
     episodes_are_rated_as_their_series(store).await;
     batch_work_reads_preserve_order_and_access(store).await;
     watch_room_lifecycle(store).await;
@@ -13016,6 +13017,8 @@ fn asset_from(upload: &PhotoUpload, size_bytes: u64) -> NewPhotoAsset {
         favorite: false,
         archived: false,
         trashed_at: None,
+        taken_month: format!("{}-{:02}", now.year(), u8::from(now.month())),
+        thumbhash: None,
     };
     NewPhotoAsset {
         work,
@@ -13159,5 +13162,135 @@ async fn photo_uploads_dedupe_reserve_and_commit<S: Storage + ?Sized>(store: &S)
             .await
             .expect("gone")
             .is_none()
+    );
+}
+
+async fn photo_timeline_and_derivations<S: Storage + ?Sized>(store: &S) {
+    let owner = make_user("photo-timeline-owner", false);
+    store.upsert_user(&owner).await.expect("owner");
+    let (library, photos) = make_photo_library(owner.id, "Timeline Photos");
+    store
+        .create_photo_library(&library, &photos)
+        .await
+        .expect("create");
+    let mut landed = Vec::new();
+    for (seed, month, day) in [
+        (10u8, "2026-07", 4),
+        (11, "2026-07", 20),
+        (12, "2025-12", 25),
+    ] {
+        let upload = make_upload(library.id, seed, 100);
+        store
+            .begin_photo_upload(&upload, None)
+            .await
+            .expect("begin");
+        let mut new = asset_from(&upload, 100);
+        new.asset.taken_month = month.to_string();
+        let (year, number) = month.split_once('-').expect("month");
+        new.asset.taken_at = time::Date::from_calendar_date(
+            year.parse().expect("year"),
+            time::Month::try_from(number.parse::<u8>().expect("number")).expect("month"),
+            day,
+        )
+        .expect("date")
+        .midnight()
+        .assume_utc();
+        store
+            .commit_photo_upload(upload.id, &new)
+            .await
+            .expect("commit");
+        landed.push(new);
+    }
+    assert_eq!(
+        store.photo_months(library.id).await.expect("months"),
+        vec![
+            PhotoMonth {
+                month: "2026-07".into(),
+                count: 2
+            },
+            PhotoMonth {
+                month: "2025-12".into(),
+                count: 1
+            },
+        ]
+    );
+    let july = store
+        .photo_month_assets(library.id, "2026-07")
+        .await
+        .expect("july");
+    assert_eq!(
+        july.iter().map(|a| a.work_id).collect::<Vec<_>>(),
+        vec![landed[1].work.id, landed[0].work.id],
+        "newest first"
+    );
+
+    let original = store
+        .photo_original_file(landed[0].work.id)
+        .await
+        .expect("original")
+        .expect("kept");
+    assert_eq!(original.id, landed[0].media_file.id);
+    let to_derive = store.photo_assets_to_derive(500).await.expect("to derive");
+    for new in &landed {
+        assert!(to_derive.iter().any(|a| a.work_id == new.work.id));
+    }
+    let thumb = PhotoDerivative {
+        media_file_id: original.id,
+        kind: PhotoDerivativeKind::Thumb,
+        path: "/photos/thumb".into(),
+        width: 640,
+        height: 480,
+        size_bytes: 4096,
+    };
+    store
+        .record_photo_derivation(
+            landed[0].work.id,
+            &Derivation::Made {
+                thumbhash: vec![1, 2, 3],
+                derivatives: vec![thumb.clone()],
+            },
+        )
+        .await
+        .expect("made");
+    store
+        .record_photo_derivation(landed[2].work.id, &Derivation::Unreadable)
+        .await
+        .expect("unreadable");
+    let to_derive = store.photo_assets_to_derive(500).await.expect("to derive");
+    assert!(
+        to_derive
+            .iter()
+            .all(|a| a.work_id != landed[0].work.id && a.work_id != landed[2].work.id)
+    );
+    assert!(to_derive.iter().any(|a| a.work_id == landed[1].work.id));
+    assert_eq!(
+        store
+            .photo_derivative(original.id, PhotoDerivativeKind::Thumb)
+            .await
+            .expect("thumb"),
+        Some(thumb)
+    );
+    assert_eq!(
+        store
+            .get_photo_asset(landed[0].work.id)
+            .await
+            .expect("asset")
+            .and_then(|a| a.thumbhash),
+        Some(vec![1, 2, 3])
+    );
+    assert!(matches!(
+        store
+            .record_photo_derivation(WorkId::new(), &Derivation::Unreadable)
+            .await,
+        Err(StorageError::NotFound)
+    ));
+
+    store.delete_user(owner.id).await.expect("delete");
+    assert_eq!(
+        store
+            .photo_derivative(original.id, PhotoDerivativeKind::Thumb)
+            .await
+            .expect("gone"),
+        None
     );
 }

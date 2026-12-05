@@ -27,7 +27,8 @@ use noflex_storage::{
     },
     error::{StorageError, StorageResult},
     photos::{
-        NewPhotoAsset, PhotoAsset, PhotoLibrary, PhotoPolicy, PhotoUpload, PhotoUsage, UploadStart,
+        Derivation, NewPhotoAsset, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoLibrary,
+        PhotoMonth, PhotoPolicy, PhotoUpload, PhotoUsage, UploadStart,
     },
     query::{
         HybridQuery, ItemPage, ListTagsQuery, ListWorksQuery, Page, PageCursor, SearchMode,
@@ -827,6 +828,43 @@ impl Storage for TursoStore {
     async fn get_photo_asset(&self, work: WorkId) -> StorageResult<Option<PhotoAsset>> {
         let (_schema, conn) = self.reader().await?;
         repo::photos::get_asset(&conn, work).await
+    }
+    async fn photo_original_file(&self, work: WorkId) -> StorageResult<Option<MediaFile>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photos::original_file(&conn, work).await
+    }
+    async fn photo_assets_to_derive(&self, limit: u32) -> StorageResult<Vec<PhotoAsset>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photos::assets_to_derive(&conn, limit).await
+    }
+    async fn record_photo_derivation(
+        &self,
+        work: WorkId,
+        derivation: &Derivation,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::photos::record_derivation(conn, work, derivation)
+        })
+    }
+    async fn photo_derivative(
+        &self,
+        media_file: MediaFileId,
+        kind: PhotoDerivativeKind,
+    ) -> StorageResult<Option<PhotoDerivative>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photos::derivative(&conn, media_file, kind).await
+    }
+    async fn photo_months(&self, library: LibraryId) -> StorageResult<Vec<PhotoMonth>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photos::months(&conn, library).await
+    }
+    async fn photo_month_assets(
+        &self,
+        library: LibraryId,
+        month: &str,
+    ) -> StorageResult<Vec<PhotoAsset>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photos::month_assets(&conn, library, month).await
     }
     async fn photo_checksums_present(
         &self,

@@ -2,11 +2,12 @@
 
 use noflex_core::{LibraryId, MediaFileId, UserId, WorkId};
 use noflex_storage::{
-    domain::Library,
+    domain::{Library, MediaFile},
     error::{StorageError, StorageResult},
     photos::{
-        NewPhotoAsset, PhotoAsset, PhotoFidelity, PhotoLibrary, PhotoLocation, PhotoMedia,
-        PhotoPolicy, PhotoUpload, PhotoUsage, UploadStart,
+        Derivation, NewPhotoAsset, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoFidelity,
+        PhotoLibrary, PhotoLocation, PhotoMedia, PhotoMonth, PhotoPolicy, PhotoUpload, PhotoUsage,
+        UploadStart,
     },
 };
 use time::OffsetDateTime;
@@ -533,7 +534,7 @@ pub(crate) async fn begin_upload(
 const ASSET_COLUMNS: &str = "work_id, library_id, media, taken_at, taken_offset_min, latitude, \
      longitude, altitude, width, height, orientation, camera_make, camera_model, lens, has_motion, \
      has_gain_map, is_panorama, fidelity, original_discard_at, checksum, device_asset_id, \
-     favorite, archived, trashed_at";
+     favorite, archived, trashed_at, taken_month, thumbhash";
 
 fn media_to_text(media: PhotoMedia) -> &'static str {
     match media {
@@ -611,6 +612,8 @@ fn asset_from_row(row: &Row) -> StorageResult<PhotoAsset> {
         favorite: col_int(&get(21)?)? != 0,
         archived: col_int(&get(22)?)? != 0,
         trashed_at: time_opt(&get(23)?)?,
+        taken_month: col_text(&get(24)?)?.to_string(),
+        thumbhash: col_blob_opt(&get(25)?)?,
     })
 }
 
@@ -620,7 +623,7 @@ async fn insert_asset(conn: &Connection, asset: &PhotoAsset) -> StorageResult<()
         &format!(
             "INSERT INTO photo_assets ({ASSET_COLUMNS}) VALUES \
              (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, \
-              ?19, ?20, ?21, ?22, ?23, ?24)"
+              ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)"
         ),
         vec![
             id(asset.work_id.into_uuid()),
@@ -649,6 +652,8 @@ async fn insert_asset(conn: &Connection, asset: &PhotoAsset) -> StorageResult<()
             Value::Integer(i64::from(asset.favorite)),
             Value::Integer(i64::from(asset.archived)),
             opt_time(asset.trashed_at)?,
+            Value::Text(asset.taken_month.clone()),
+            asset.thumbhash.clone().map_or(Value::Null, Value::Blob),
         ],
     )
     .await
@@ -744,4 +749,182 @@ pub(crate) async fn checksums_present(
         }
     }
     Ok(present)
+}
+
+fn derivative_kind_to_text(kind: PhotoDerivativeKind) -> &'static str {
+    match kind {
+        PhotoDerivativeKind::Thumb => "thumb",
+        PhotoDerivativeKind::Preview => "preview",
+    }
+}
+
+pub(crate) async fn original_file(
+    conn: &Connection,
+    work: WorkId,
+) -> StorageResult<Option<MediaFile>> {
+    let mut rows = conn
+        .query(
+            "SELECT m.id FROM editions e JOIN media_files m ON m.edition_id = e.id \
+             WHERE e.work_id = ?1 AND e.name = 'Original' ORDER BY m.part_index LIMIT 1",
+            vec![id(work.into_uuid())],
+        )
+        .await
+        .map_err(map_turso)?;
+    let Some(row) = rows.next().await.map_err(map_turso)? else {
+        return Ok(None);
+    };
+    let media = MediaFileId::from_uuid(blob_to_uuid(col_blob(
+        &row.get_value(0).map_err(map_turso)?,
+    )?)?);
+    drop(rows);
+    crate::repo::media_files::by_id(conn, media).await
+}
+
+async fn assets_where(
+    conn: &Connection,
+    clause: &str,
+    params: Vec<Value>,
+) -> StorageResult<Vec<PhotoAsset>> {
+    let mut rows = conn
+        .query(
+            &format!("SELECT {ASSET_COLUMNS} FROM photo_assets WHERE {clause}"),
+            params,
+        )
+        .await
+        .map_err(map_turso)?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        out.push(asset_from_row(&row)?);
+    }
+    Ok(out)
+}
+
+pub(crate) async fn assets_to_derive(
+    conn: &Connection,
+    limit: u32,
+) -> StorageResult<Vec<PhotoAsset>> {
+    assets_where(
+        conn,
+        "derived = 0 AND media = 'still' ORDER BY taken_at DESC LIMIT ?1",
+        vec![Value::Integer(i64::from(limit.max(1)))],
+    )
+    .await
+}
+
+pub(crate) async fn record_derivation(
+    conn: &Connection,
+    work: WorkId,
+    derivation: &Derivation,
+) -> StorageResult<()> {
+    let work_value = id(work.into_uuid());
+    let (state, thumbhash) = match derivation {
+        Derivation::Made { thumbhash, .. } => (1, Value::Blob(thumbhash.clone())),
+        Derivation::Unreadable => (2, Value::Null),
+    };
+    let changed = conn
+        .execute(
+            "UPDATE photo_assets SET derived = ?2, thumbhash = ?3 WHERE work_id = ?1",
+            vec![work_value, Value::Integer(state), thumbhash],
+        )
+        .await
+        .map_err(map_turso)?;
+    if changed == 0 {
+        return Err(StorageError::NotFound);
+    }
+    if let Derivation::Made { derivatives, .. } = derivation {
+        for derivative in derivatives {
+            conn.execute(
+                "INSERT INTO photo_derivatives (media_file_id, kind, path, width, height, size_bytes) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+                 ON CONFLICT(media_file_id, kind) DO UPDATE SET path = excluded.path, \
+                     width = excluded.width, height = excluded.height, size_bytes = excluded.size_bytes",
+                vec![
+                    id(derivative.media_file_id.into_uuid()),
+                    Value::Text(derivative_kind_to_text(derivative.kind).to_string()),
+                    Value::Text(derivative.path.clone()),
+                    Value::Integer(i64::from(derivative.width)),
+                    Value::Integer(i64::from(derivative.height)),
+                    Value::Integer(
+                        i64::try_from(derivative.size_bytes)
+                            .map_err(|_| StorageError::InvalidInput("derivative too large".into()))?,
+                    ),
+                ],
+            )
+            .await
+            .map_err(map_turso)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn derivative(
+    conn: &Connection,
+    media_file: MediaFileId,
+    kind: PhotoDerivativeKind,
+) -> StorageResult<Option<PhotoDerivative>> {
+    let mut rows = conn
+        .query(
+            "SELECT path, width, height, size_bytes FROM photo_derivatives \
+             WHERE media_file_id = ?1 AND kind = ?2",
+            vec![
+                id(media_file.into_uuid()),
+                Value::Text(derivative_kind_to_text(kind).to_string()),
+            ],
+        )
+        .await
+        .map_err(map_turso)?;
+    let Some(row) = rows.next().await.map_err(map_turso)? else {
+        return Ok(None);
+    };
+    let get = |index| row.get_value(index).map_err(map_turso);
+    let number = |value: Value| -> StorageResult<i64> { col_int(&value) };
+    Ok(Some(PhotoDerivative {
+        media_file_id: media_file,
+        kind,
+        path: col_text(&get(0)?)?.to_string(),
+        width: u32::try_from(number(get(1)?)?).unwrap_or_default(),
+        height: u32::try_from(number(get(2)?)?).unwrap_or_default(),
+        size_bytes: u64::try_from(number(get(3)?)?).unwrap_or_default(),
+    }))
+}
+
+/// On the timeline: neither archived nor trashed.
+const ON_TIMELINE: &str = "library_id = ?1 AND archived = 0 AND trashed_at IS NULL";
+
+pub(crate) async fn months(
+    conn: &Connection,
+    library: LibraryId,
+) -> StorageResult<Vec<PhotoMonth>> {
+    let mut rows = conn
+        .query(
+            &format!(
+                "SELECT taken_month, COUNT(*) FROM photo_assets WHERE {ON_TIMELINE} \
+                 GROUP BY taken_month ORDER BY taken_month DESC"
+            ),
+            vec![id(library.into_uuid())],
+        )
+        .await
+        .map_err(map_turso)?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        out.push(PhotoMonth {
+            month: col_text(&row.get_value(0).map_err(map_turso)?)?.to_string(),
+            count: u32::try_from(col_int(&row.get_value(1).map_err(map_turso)?)?)
+                .unwrap_or(u32::MAX),
+        });
+    }
+    Ok(out)
+}
+
+pub(crate) async fn month_assets(
+    conn: &Connection,
+    library: LibraryId,
+    month: &str,
+) -> StorageResult<Vec<PhotoAsset>> {
+    assets_where(
+        conn,
+        &format!("{ON_TIMELINE} AND taken_month = ?2 ORDER BY taken_at DESC, work_id DESC"),
+        vec![id(library.into_uuid()), Value::Text(month.to_string())],
+    )
+    .await
 }

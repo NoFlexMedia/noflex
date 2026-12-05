@@ -71,13 +71,70 @@ pub struct PhotoLibrary {
 
 #[async_graphql::ComplexObject]
 impl PhotoAsset {
+    /// A ThumbHash of the picture, base64, to show while its thumbnail
+    /// loads; null until it's made.
+    async fn thumbhash(&self) -> Option<String> {
+        use base64::Engine as _;
+        self.thumbhash
+            .as_ref()
+            .map(|hash| base64::engine::general_purpose::STANDARD.encode(hash))
+    }
+
+    /// Width over height as shown upright, when known.
+    async fn aspect_ratio(&self) -> Option<f64> {
+        let (w, h) = (f64::from(self.width?), f64::from(self.height?));
+        if w == 0.0 || h == 0.0 {
+            return None;
+        }
+        Some(if (5..=8).contains(&self.orientation) {
+            h / w
+        } else {
+            w / h
+        })
+    }
+
+    /// A small JPEG for grids, about 640 px on its long edge; null until it's
+    /// made.
+    async fn thumb_url(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<String>> {
+        if self.thumbhash.is_none() {
+            return Ok(None);
+        }
+        self.signed(ctx, "thumb").map(Some)
+    }
+
+    /// A screen-sized JPEG for viewing, about 2048 px on its long edge; null
+    /// until it's made.
+    async fn preview_url(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<String>> {
+        if self.thumbhash.is_none() {
+            return Ok(None);
+        }
+        self.signed(ctx, "preview").map(Some)
+    }
+
     /// The original as uploaded, for viewing full size or downloading,
     /// while it's kept. Honours byte ranges.
     async fn original_url(
         &self,
         ctx: &async_graphql::Context<'_>,
     ) -> async_graphql::Result<String> {
-        let path = format!("/photos/assets/{}/original", self.work_id);
+        self.signed(ctx, "original")
+    }
+}
+
+impl PhotoAsset {
+    /// `/photos/assets/{id}/{file}`, signed for the caller.
+    fn signed(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+        file: &str,
+    ) -> async_graphql::Result<String> {
+        let path = format!("/photos/assets/{}/{file}", self.work_id);
         let user = crate::access::request_user(ctx)?;
         let Some(signer) = ctx.data_opt::<std::sync::Arc<dyn crate::MediaUrlSigner>>() else {
             return Ok(path);
@@ -184,6 +241,50 @@ pub struct PhotoAsset {
     pub favorite: bool,
     pub archived: bool,
     pub trashed_at: Option<OffsetDateTime>,
+    /// `YYYY-MM` where it was taken, which the timeline groups by.
+    pub taken_month: String,
+    /// A ThumbHash of the picture, once it's been made.
+    #[graphql(skip)]
+    pub thumbhash: Option<Vec<u8>>,
+}
+
+/// A picture made from a photo or video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
+pub enum PhotoDerivativeKind {
+    /// Small, for grids.
+    Thumb,
+    /// Screen-sized, for viewing.
+    Preview,
+}
+
+/// A sealed picture made from a media file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhotoDerivative {
+    pub media_file_id: noflex_core::MediaFileId,
+    pub kind: PhotoDerivativeKind,
+    pub path: String,
+    pub width: u32,
+    pub height: u32,
+    pub size_bytes: u64,
+}
+
+/// What making an asset's pictures came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Derivation {
+    Made {
+        thumbhash: Vec<u8>,
+        derivatives: Vec<PhotoDerivative>,
+    },
+    /// Its file couldn't be read as a picture; it isn't tried again.
+    Unreadable,
+}
+
+/// A month of a timeline: how many photos and videos were taken in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, SimpleObject)]
+pub struct PhotoMonth {
+    /// `YYYY-MM`, where they were taken.
+    pub month: String,
+    pub count: u32,
 }
 
 /// An upload in flight. Its id is the media file it becomes.

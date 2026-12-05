@@ -31,7 +31,8 @@ use crate::{
     },
     error::StorageResult,
     photos::{
-        NewPhotoAsset, PhotoAsset, PhotoLibrary, PhotoPolicy, PhotoUpload, PhotoUsage, UploadStart,
+        Derivation, NewPhotoAsset, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoLibrary,
+        PhotoMonth, PhotoPolicy, PhotoUpload, PhotoUsage, UploadStart,
     },
     query::{
         HybridQuery, ItemPage, ListTagsQuery, ListWorksQuery, Page, PageCursor, PlaySessionQuery,
@@ -505,6 +506,32 @@ pub trait Storage: Send + Sync + 'static {
         asset: &NewPhotoAsset,
     ) -> StorageResult<()>;
     async fn get_photo_asset(&self, work: WorkId) -> StorageResult<Option<PhotoAsset>>;
+    /// The file a photo or video was uploaded as, while it's kept.
+    async fn photo_original_file(&self, work: WorkId) -> StorageResult<Option<MediaFile>>;
+    /// Up to `limit` stills whose pictures aren't made yet, newest first.
+    /// A video's come from its own pipeline.
+    async fn photo_assets_to_derive(&self, limit: u32) -> StorageResult<Vec<PhotoAsset>>;
+    /// Record what making `work`'s pictures came to, replacing any it had.
+    async fn record_photo_derivation(
+        &self,
+        work: WorkId,
+        derivation: &Derivation,
+    ) -> StorageResult<()>;
+    async fn photo_derivative(
+        &self,
+        media_file: MediaFileId,
+        kind: PhotoDerivativeKind,
+    ) -> StorageResult<Option<PhotoDerivative>>;
+    /// The months `library`'s timeline has photos in, newest first, with how
+    /// many. Archived and trashed ones aren't on the timeline.
+    async fn photo_months(&self, library: LibraryId) -> StorageResult<Vec<PhotoMonth>>;
+    /// The timeline's photos and videos taken in `month` (`YYYY-MM`), newest
+    /// first.
+    async fn photo_month_assets(
+        &self,
+        library: LibraryId,
+        month: &str,
+    ) -> StorageResult<Vec<PhotoAsset>>;
     /// Which of `checksums` (SHA-256, hex) `library` already has.
     async fn photo_checksums_present(
         &self,

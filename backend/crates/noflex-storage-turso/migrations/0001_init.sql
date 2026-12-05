@@ -675,11 +675,33 @@ CREATE TABLE IF NOT EXISTS photo_assets (
     favorite            INTEGER NOT NULL DEFAULT 0,
     archived            INTEGER NOT NULL DEFAULT 0,
     trashed_at          TEXT,
+    -- `YYYY-MM` where it was taken, which the timeline groups by.
+    taken_month         TEXT NOT NULL,
+    -- A ~25-byte sketch of the picture, shown while its thumbnail loads.
+    thumbhash           BLOB,
+    -- Whether its thumbnail and preview are made: 0 not yet, 1 made,
+    -- 2 the file couldn't be read.
+    derived             INTEGER NOT NULL DEFAULT 0,
     UNIQUE (library_id, checksum)
 );
 
 CREATE INDEX IF NOT EXISTS photo_assets_timeline
     ON photo_assets(library_id, taken_at);
+
+CREATE INDEX IF NOT EXISTS photo_assets_underived
+    ON photo_assets(derived);
+
+-- Sealed pictures made from a media file: a thumbnail for grids, a preview
+-- for viewing. Caches, but sealed like everything in a Photos library.
+CREATE TABLE IF NOT EXISTS photo_derivatives (
+    media_file_id BLOB NOT NULL REFERENCES media_files(id) ON DELETE CASCADE,
+    kind          TEXT NOT NULL,
+    path          TEXT NOT NULL,
+    width         INTEGER NOT NULL,
+    height        INTEGER NOT NULL,
+    size_bytes    INTEGER NOT NULL,
+    PRIMARY KEY (media_file_id, kind)
+);
 
 -- An upload in flight. Its id is the media file it becomes, whose key seals
 -- the bytes as they arrive; what has arrived is the temporary file's to

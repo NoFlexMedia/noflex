@@ -11,6 +11,7 @@ description = "Backend-agnostic Storage trait + domain types + conformance suite
 noflex-core = { workspace = true }
 noflex-segments = { workspace = true }
 async-graphql = { workspace = true }
+base64 = { workspace = true }
 async-trait = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -1,0 +1,21 @@
+manifest_version = 1
+plugin_id = "maptiles"
+display_name = "Photos Map (OpenFreeMap)"
+version = "0.0.1"
+noflex_api_version = "0.5"
+hooks = ["map-tiles"]
+capabilities = ["http.egress"]
+http_egress_hosts = ["tiles.openfreemap.org"]
+license = "AGPL-3.0-only"
+homepage = "https://openfreemap.org"
+
+[deadlines_secs]
+# A tile, a font range or a style, from a public CDN.
+map-tiles = 30
+
+[[settings]]
+key = "enabled"
+label = "Show a map in Photos"
+description = "Fetch map tiles from OpenFreeMap for Photos' Places. The server fetches and caches them, so viewers' addresses and where they look never reach OpenFreeMap; it only sees this server asking for tiles."
+kind = "boolean"
+default = false

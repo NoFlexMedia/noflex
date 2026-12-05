@@ -51,7 +51,7 @@ async fn loads_real_tmdb_plugin() {
 
     assert_eq!(info.id, "tmdb", "plugin_id from embedded manifest");
     assert_eq!(info.display_name, "The Movie Database");
-    assert_eq!(info.api_version, "0.4");
+    assert_eq!(info.api_version, "0.5");
     assert!(
         info.hooks.contains(&HookKind::Metadata),
         "exports metadata hook"
@@ -368,7 +368,7 @@ async fn loads_real_embeddings_plugin() {
         info.id, "local-embeddings",
         "plugin_id from embedded manifest"
     );
-    assert_eq!(info.api_version, "0.4");
+    assert_eq!(info.api_version, "0.5");
     assert!(
         info.hooks.contains(&HookKind::Embedder),
         "exports embedder hook"
@@ -431,5 +431,61 @@ async fn loads_real_embeddings_plugin() {
     assert!(
         dot(&vectors[1], &vectors[3]) < 0.99,
         "documents and queries are prompted differently"
+    );
+}
+
+#[tokio::test]
+async fn the_map_plugin_is_off_until_turned_on_and_serves_only_its_paths() {
+    use noflex_plugin_host::map_tiles::noflex::plugin::types::PluginError;
+
+    let Some(wasm) = plugin_wasm_path("noflex-maptiles", "maptiles") else {
+        eprintln!("skipping: build the plugin first with `cargo xtask plugin-build`");
+        return;
+    };
+    let off = PluginRegistry::new(build_engine(&EngineConfig::default()).expect("engine"))
+        .expect("registry");
+    let info = off.load_from(&wasm).expect("load maptiles");
+    assert_eq!(info.hooks, vec![HookKind::MapTiles]);
+    let plugin = off.map_tiles_plugin().expect("found as the map");
+    let (style, attribution) = plugin.call_map_info().await.expect("info");
+    assert_eq!(style, None, "off by default");
+    assert!(attribution.contains("OpenStreetMap"), "{attribution}");
+    let outcome = plugin
+        .call_map_fetch("styles/liberty".into())
+        .await
+        .expect("dispatch");
+    assert!(
+        matches!(outcome, Err(PluginError::Unavailable(_))),
+        "nothing leaves the server while it's off: {outcome:?}"
+    );
+
+    let on = PluginRegistry::new(build_engine(&EngineConfig::default()).expect("engine"))
+        .expect("registry")
+        .with_plugin_config(std::collections::HashMap::from([(
+            "maptiles".to_string(),
+            toml::toml! { enabled = true },
+        )]));
+    // Loaded as a server loads it, so it reads its settings.
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::copy(&wasm, dir.path().join("maptiles.wasm")).expect("copy");
+    noflex_plugin_host::watcher::sync_once(
+        &on,
+        &noflex_plugin_host::LifecycleBus::default(),
+        &noflex_plugin_host::SearchPath::from_explicit([dir.path()]),
+    )
+    .await;
+    let plugin = on.map_tiles_plugin().expect("found");
+    assert_eq!(
+        plugin.call_map_info().await.expect("info").0.as_deref(),
+        Some("styles/liberty")
+    );
+    // Refused before any request goes out: no network in tests.
+    let outcome = plugin
+        .call_map_fetch("../../etc/passwd".into())
+        .await
+        .expect("dispatch");
+    assert!(
+        matches!(outcome, Err(PluginError::BadInput(_))),
+        "{outcome:?}"
     );
 }

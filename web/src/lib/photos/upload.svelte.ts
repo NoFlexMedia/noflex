@@ -11,6 +11,7 @@ import { BeginPhotoUploadStore, PhotoChecksumsPresentStore } from "$houdini";
 import { request } from "$lib/graphql.js";
 import { ApiError } from "$refresh";
 import { mediaUrl } from "$lib/tokens.js";
+import { addToAlbum } from "./actions.js";
 
 export type UploadStatus = "hashing" | "waiting" | "sending" | "done" | "skipped" | "failed";
 
@@ -26,7 +27,18 @@ export interface UploadItem {
   locked: boolean;
   /** Bringing back the original of a photo the library keeps only as its optimized copy. */
   restores: boolean;
+  /** The album it goes into once it's in the library, fixed when it was queued. */
+  albumId: string | null;
+  /** The photo it is in the library, once it's there. */
+  workId: string | null;
+  /** Why it couldn't go into its album, though it's in the library. */
+  albumError: string;
 }
+
+/** What the queue tells the pages following it. */
+export type UploadEvent =
+  | { kind: "landed"; workId: string | null; locked: boolean }
+  | { kind: "added"; albumId: string };
 
 /** What the server reads, by extension (`noflex-photos`' `formats`). */
 const EXTENSIONS = new Set([
@@ -43,13 +55,16 @@ export const readable = (file: File) => EXTENSIONS.has(extension(file.name));
 const SENDING_AT_ONCE = 3;
 const CHECK_BATCH = 500;
 const QUOTA = "PHOTO_QUOTA_EXCEEDED";
+/** How long the album additions of a burst of uploads wait to go as one. */
+const ALBUM_BATCH_MS = 700;
 
 class Uploads {
   items = $state<UploadItem[]>([]);
   /** Why sending stopped, when it did for everything (the quota). */
   halted = $state("");
-  /** Called once per file the library gains. */
-  onLanded: ((workId: string | null) => void) | null = null;
+  #listeners = new Set<(event: UploadEvent) => void>();
+  #albumQueue = new Map<string, UploadItem[]>();
+  #albumTimer: ReturnType<typeof setTimeout> | undefined;
 
   #nextId = 1;
   #worker: Worker | null = null;
@@ -81,11 +96,26 @@ class Uploads {
   }
 
   /**
+   * Hear of each file the library gains and each album that gains what was
+   * sent into it; returns the way to stop. The queue outlives the page that
+   * started it, so a page only ever hears, never decides where a file goes.
+   */
+  listen(listener: (event: UploadEvent) => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  #emit(event: UploadEvent): void {
+    for (const listener of this.#listeners) listener(event);
+  }
+
+  /**
    * Queue `files`, returning how many of them aren't photos or videos and
    * were left out. `locked` sends them to the Locked Folder, which must be
-   * unlocked until they've gone.
+   * unlocked until they've gone; `albumId` adds them to that album once
+   * they're in the library, wherever the viewer is by then.
    */
-  add(files: Iterable<File>, { locked = false } = {}): number {
+  add(files: Iterable<File>, { locked = false, albumId = null as string | null } = {}): number {
     let ignored = 0;
     const added: UploadItem[] = [];
     for (const file of files) {
@@ -93,7 +123,7 @@ class Uploads {
         ignored++;
         continue;
       }
-      added.push({ id: this.#nextId++, file, status: "hashing", sent: 0, error: "", sha256: "", locked, restores: false });
+      added.push({ id: this.#nextId++, file, status: "hashing", sent: 0, error: "", sha256: "", locked, restores: false, albumId: locked ? null : albumId, workId: null, albumError: "" });
     }
     if (!added.length) return ignored;
     this.halted = "";
@@ -124,10 +154,15 @@ class Uploads {
     if (!this.items.length) this.halted = "";
   }
 
-  /** Send the failed ones again. */
+  /** Send the failed ones again, and add again what didn't go into its album. */
   retry(): void {
     this.halted = "";
     for (const item of this.items) {
+      if (item.albumError) {
+        item.albumError = "";
+        this.#addToAlbum(item);
+        continue;
+      }
       if (item.status !== "failed") continue;
       item.error = "";
       if (item.sha256) {
@@ -243,6 +278,9 @@ class Uploads {
     if (item.status !== "sending") return;
     if (start.status === "EXISTING" || !start.url) {
       item.status = "skipped";
+      // Already in the library, so it only has to join the album.
+      item.workId = start.existing?.workId ?? null;
+      this.#addToAlbum(item);
       return;
     }
     item.restores = start.status === "RESTORE";
@@ -255,7 +293,9 @@ class Uploads {
         if (result.done) {
           item.status = "done";
           item.sent = item.file.size;
-          this.onLanded?.(result.workId);
+          item.workId = result.workId;
+          this.#emit({ kind: "landed", workId: result.workId, locked: item.locked });
+          this.#addToAlbum(item);
           return;
         }
         if (attempt >= 4 || item.status !== "sending") throw new Error(result.error);
@@ -309,6 +349,30 @@ class Uploads {
       xhr.onabort = () => finish({ done: false, workId: null, error: "Cancelled" });
       xhr.send(offset > 0 ? item.file.slice(offset) : item.file);
     });
+  }
+
+  /** Add `item` to the album it was sent into, with the others landing about now. */
+  #addToAlbum(item: UploadItem): void {
+    if (!item.albumId || !item.workId) return;
+    const queued = this.#albumQueue.get(item.albumId) ?? [];
+    queued.push(item);
+    this.#albumQueue.set(item.albumId, queued);
+    clearTimeout(this.#albumTimer);
+    this.#albumTimer = setTimeout(() => void this.#flushAlbums(), ALBUM_BATCH_MS);
+  }
+
+  async #flushAlbums(): Promise<void> {
+    const batches = [...this.#albumQueue];
+    this.#albumQueue.clear();
+    for (const [albumId, items] of batches) {
+      try {
+        await addToAlbum(albumId, [...new Set(items.map((item) => item.workId!))]);
+        this.#emit({ kind: "added", albumId });
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : String(cause);
+        for (const item of items) item.albumError = message;
+      }
+    }
   }
 
   #fail(item: UploadItem, error: string): void {

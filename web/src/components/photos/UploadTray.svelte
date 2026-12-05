@@ -12,6 +12,9 @@
   let summary = $derived(uploads.summary);
   let busy = $derived(uploads.busy);
   let failures = $derived(uploads.items.filter((item) => item.status === "failed"));
+  // In the library, but not in the album they were sent into.
+  let notAdded = $derived(uploads.items.filter((item) => item.albumError));
+  let problems = $derived([...failures.map((item) => ({ item, error: item.error })), ...notAdded.map((item) => ({ item, error: `In your library, not the album: ${item.albumError}` }))]);
   let progress = $derived(summary.bytes ? summary.sentBytes / summary.bytes : busy ? 0 : 1);
   let hashing = $derived(uploads.items.filter((item) => item.status === "hashing").length);
 
@@ -20,6 +23,7 @@
     if (busy && hashing && !summary.sentBytes) return `Preparing ${hashing} ${hashing === 1 ? "file" : "files"}…`;
     if (busy) return `Uploading · ${summary.done + summary.skipped + failures.length} of ${summary.total} done`;
     if (failures.length) return `${failures.length} couldn’t be uploaded`;
+    if (notAdded.length) return `${notAdded.length} couldn’t be added to the album`;
     return summary.done ? `${summary.done} uploaded` : "Nothing new to upload";
   });
   let detail = $derived.by(() => {
@@ -28,6 +32,7 @@
     else if (summary.bytes) parts.push(`${bytes(summary.sentBytes)} of ${bytes(summary.bytes)}`);
     if (summary.restored) parts.push(`${summary.restored} ${summary.restored === 1 ? "original" : "originals"} brought back`);
     if (summary.skipped) parts.push(`${summary.skipped} already in your library`);
+    if (notAdded.length && failures.length) parts.push(`${notAdded.length} not added to the album`);
     return parts.join(" · ");
   });
 </script>
@@ -35,11 +40,11 @@
 {#if uploads.items.length}
   <section class="tray" aria-live="polite" aria-label="Uploads">
     <div class="head">
-      <span class="glyph" class:warn={uploads.halted || (!busy && failures.length)} class:done={!busy && !failures.length}>
-        {#if busy && !uploads.halted}<CloudArrowUp size={18} />{:else if uploads.halted || failures.length}<WarningCircle size={18} />{:else}<CheckCircle size={18} weight="fill" />{/if}
+      <span class="glyph" class:warn={uploads.halted || (!busy && problems.length)} class:done={!busy && !problems.length}>
+        {#if busy && !uploads.halted}<CloudArrowUp size={18} />{:else if uploads.halted || problems.length}<WarningCircle size={18} />{:else}<CheckCircle size={18} weight="fill" />{/if}
       </span>
       <div class="what"><strong>{title}</strong>{#if detail}<small>{detail}</small>{/if}</div>
-      {#if failures.length}<button class="icon-btn sm" type="button" aria-label={expanded ? "Hide problems" : "Show problems"} aria-expanded={expanded} onclick={() => (expanded = !expanded)}><CaretDown size={16} /></button>{/if}
+      {#if problems.length}<button class="icon-btn sm" type="button" aria-label={expanded ? "Hide problems" : "Show problems"} aria-expanded={expanded} onclick={() => (expanded = !expanded)}><CaretDown size={16} /></button>{/if}
       {#if busy}
         <button class="btn ghost sm" type="button" onclick={() => uploads.cancel()}>Cancel</button>
       {:else}
@@ -47,12 +52,12 @@
       {/if}
     </div>
     <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(progress * 100)}><span style:width="{progress * 100}%"></span></div>
-    {#if uploads.halted || (!busy && failures.length)}
+    {#if uploads.halted || (!busy && problems.length)}
       <div class="row actions"><button class="btn sm" type="button" onclick={() => uploads.retry()}>Try again</button></div>
     {/if}
-    {#if expanded && failures.length}
+    {#if expanded && problems.length}
       <ul class="failures">
-        {#each failures as item (item.id)}<li><span>{item.file.name}</span><small>{item.error}</small></li>{/each}
+        {#each problems as { item, error } (item.id)}<li><span>{item.file.name}</span><small>{error}</small></li>{/each}
       </ul>
     {/if}
   </section>

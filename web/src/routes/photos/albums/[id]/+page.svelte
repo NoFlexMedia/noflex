@@ -17,7 +17,6 @@
   import { DeletePhotoAlbumStore, MarkPhotoAlbumSeenStore, PhotoAlbumFeedStore, PhotoAlbumFeedUpdatesStore, RemovePhotoAlbumMemberStore, UpdatePhotoAlbumStore } from "$houdini";
   import { failure, refetch, request } from "$lib/graphql.js";
   import { LiveQuery } from "$lib/liveQuery.svelte.js";
-  import { addToAlbum } from "$lib/photos/actions.js";
   import { Thread } from "$lib/photos/social.svelte.js";
   import { Timeline } from "$lib/photos/timeline.svelte.js";
   import { ACCEPT, uploads } from "$lib/photos/upload.svelte.js";
@@ -56,25 +55,18 @@
   const ownerName = (id) => (id === app.viewer?.id ? null : names.get(id) ?? "Someone");
 
   // ---- Uploading straight into it: the photos land in the uploader's own library ----
+  // The queue adds each to the album it was sent into; this only redraws.
   let picker = $state();
-  let landedIds = [];
-  let landedTimer;
   $effect(() => {
     const albumId = data.id;
-    uploads.onLanded = (workId) => {
-      if (workId) landedIds.push(workId);
-      clearTimeout(landedTimer);
-      landedTimer = setTimeout(async () => {
-        const ids = landedIds.splice(0);
-        if (ids.length && (await attempt(() => addToAlbum(albumId, ids)))) await reload();
-      }, 700);
-    };
-    return () => { clearTimeout(landedTimer); uploads.onLanded = null; };
+    return uploads.listen((event) => {
+      if (event.kind === "added" && event.albumId === albumId) void reload();
+    });
   });
   function picked(event) {
     const files = [...(event.currentTarget.files ?? [])];
     event.currentTarget.value = "";
-    if (files.length && uploads.add(files) === files.length) toast("None of those are photos or videos NoFlex reads.", "error");
+    if (files.length && uploads.add(files, { albumId: data.id }) === files.length) toast("None of those are photos or videos NoFlex reads.", "error");
   }
 
   // ---- Sheets ----

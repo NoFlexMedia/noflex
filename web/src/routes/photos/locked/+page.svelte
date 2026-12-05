@@ -78,7 +78,6 @@
   // Leaving locks it, so it's never left open behind another page.
   onDestroy(() => {
     clearInterval(ticker);
-    uploads.onLanded = null;
     if (until > Date.now()) void request(new LockLockedFolderStore()).catch(() => {});
   });
 
@@ -166,17 +165,18 @@
   // ---- Adding, viewing and moving out ----
   let picker = $state();
   let refreshTimer;
+  const stopListening = uploads.listen((event) => {
+    if (event.kind !== "landed" || !event.locked) return;
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => { if (unlocked) void loadAssets(); }, 700);
+  });
   function add(event) {
     const files = [...(event.currentTarget.files ?? [])];
     event.currentTarget.value = "";
-    uploads.onLanded = () => {
-      clearTimeout(refreshTimer);
-      refreshTimer = setTimeout(() => { if (unlocked) void loadAssets(); }, 700);
-    };
     const ignored = uploads.add(files, { locked: true });
     if (ignored === files.length && files.length) toast("None of those are photos or videos NoFlex reads.", "error");
   }
-  onDestroy(() => clearTimeout(refreshTimer));
+  onDestroy(() => { clearTimeout(refreshTimer); stopListening(); });
 
   let viewing = $derived(page.state.photo ?? null);
   const openPhoto = (asset) => pushState("", { photo: asset.workId });

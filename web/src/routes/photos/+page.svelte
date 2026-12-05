@@ -42,11 +42,12 @@
 
   // Uploads that land redraw the timeline and the usage, a moment after the last of a burst.
   let landedTimer;
-  uploads.onLanded = () => {
+  const stopListening = uploads.listen((event) => {
+    if (event.kind !== "landed" || event.locked) return;
     clearTimeout(landedTimer);
     landedTimer = setTimeout(() => refetch(home), 700);
-  };
-  onDestroy(() => { clearTimeout(landedTimer); uploads.onLanded = null; });
+  });
+  onDestroy(() => { clearTimeout(landedTimer); stopListening(); });
 
   // ---- Creating the library ----
   const create = graphql(`

@@ -1,5 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
+  import Minus from "phosphor-svelte/lib/Minus";
+  import Plus from "phosphor-svelte/lib/Plus";
   import { onDestroy } from "svelte";
   import { authHeaders } from "$lib/tokens.js";
 
@@ -47,11 +49,12 @@
       instance = new maplibre.Map({
         container,
         style,
-        attributionControl: { compact: true, customAttribution: map.attribution },
+        // Not compact: its toggle's icon is a `data:` image, which the CSP
+        // refuses, as it does MapLibre's own zoom buttons'.
+        attributionControl: { compact: false },
         center: features[0]?.geometry.coordinates ?? [0, 20],
         zoom: features.length ? 3 : 1,
       });
-      instance.addControl(new maplibre.NavigationControl({ showCompass: false }), "top-right");
       instance.on("load", () => {
         instance.addSource("photos", { type: "geojson", data: { type: "FeatureCollection", features }, cluster: true, clusterRadius: 44 });
         const accent = getComputedStyle(container).getPropertyValue("--accent").trim() || "#d4ff5a";
@@ -83,12 +86,21 @@
   onDestroy(() => { instance?.remove(); instance = null; });
 </script>
 
-<div class="map" bind:this={container}>
+<div class="frame">
+  <div class="map" bind:this={container}></div>
   {#if failed}<p class="failed">The map couldn’t load: {failed}</p>{/if}
+  <div class="zoom">
+    <button class="icon-btn sm" type="button" aria-label="Zoom in" onclick={() => instance?.zoomIn()}><Plus size={16} /></button>
+    <button class="icon-btn sm" type="button" aria-label="Zoom out" onclick={() => instance?.zoomOut()}><Minus size={16} /></button>
+  </div>
 </div>
 
 <style>
-  .map { position: relative; height: min(56vh, 520px); border-radius: var(--r-lg); overflow: hidden; background: var(--surface); border: 1px solid var(--line); margin-bottom: 26px; }
+  .frame { position: relative; height: min(56vh, 520px); border-radius: var(--r-lg); overflow: hidden; background: var(--surface); border: 1px solid var(--line); margin-bottom: 26px; }
+  .map { position: absolute; inset: 0; }
+  .zoom { position: absolute; top: 10px; right: 10px; z-index: 2; display: grid; gap: 6px; }
+  .zoom .icon-btn { background: var(--surface); border: 1px solid var(--line); box-shadow: 0 6px 18px -8px rgb(0 0 0 / 0.6); }
+  .zoom .icon-btn:hover { background: var(--surface-2); }
   .failed { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-3); padding: 20px; text-align: center; }
-  @media (max-width: 640px) { .map { height: 52vh; } }
+  @media (max-width: 640px) { .frame { height: 52vh; } }
 </style>

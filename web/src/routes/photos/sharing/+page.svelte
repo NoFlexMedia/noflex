@@ -87,7 +87,7 @@
     <div class="stack" aria-busy="true">{#each Array(3) as _}<div class="skeleton block"></div>{/each}</div>
   {:else}
     <section class="panel">
-      <div class="head"><span class="panel-icon"><Heart size={20} /></span><div><h2>Partner sharing</h2><p>Share your whole library with one person on this server. It stays yours, on your storage; they choose whether it joins their timeline.</p></div></div>
+      <div class="head"><span class="panel-icon"><Heart size={20} /></span><div><h2>Partner sharing</h2><p>Share your library, or only photos of people you choose, with one person on this server. It stays yours, on your storage; they choose whether it joins their timeline.</p></div></div>
       {#if outgoing}
         <div class="row-line">
           <span class="avatar" aria-hidden="true">{(outgoing.partner?.name ?? "?").slice(0, 1).toUpperCase()}</span>
@@ -122,7 +122,6 @@
           <button class="btn sm ghost" type="button" onclick={() => leave(share)}>Remove</button>
         </div>
       {/each}
-      <p class="later">Sharing only photos of chosen people comes with face recognition.</p>
     </section>
 
     {#if sharedWithMe.length}
@@ -168,8 +167,7 @@
   .row-line { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 0; border-top: 1px solid var(--line); }
   .row-line:first-of-type { border-top: 0; }
   small { color: var(--text-3); font-size: 0.82rem; }
-  .quiet, .later { color: var(--text-3); font-size: 0.88rem; }
-  .later { margin-top: 12px; }
+  .quiet { color: var(--text-3); font-size: 0.88rem; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 20px 16px; }
   .links { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
   .links li { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); }

@@ -304,8 +304,8 @@ impl MultiServerMutation {
         }
         let throttle = login_throttle(ctx)?;
         let client_addr = ctx.data_opt::<noflex_auth::ClientAddr>().copied();
-        throttle
-            .check("invite", client_addr)
+        let attempt = throttle
+            .begin("invite", client_addr)
             .map_err(too_many_attempts)?;
         // Before spending a use, so a taken name doesn't burn the invite.
         if storage
@@ -325,12 +325,12 @@ impl MultiServerMutation {
             .await
             .map_err(gql_err)?
         else {
-            throttle.record_failure("invite", client_addr);
+            attempt.failed();
             return Err(async_graphql::Error::new(
                 "this invite has expired or already been used",
             ));
         };
-        throttle.record_success("invite");
+        attempt.succeeded();
         let user = User {
             id: UserId::new(),
             username,

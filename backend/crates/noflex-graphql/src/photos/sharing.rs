@@ -218,6 +218,7 @@ impl PhotoSharingQuery {
     /// a password answers code `SHARE_PASSWORD_REQUIRED` without `password`
     /// and `SHARE_PASSWORD_WRONG` with the wrong one; failures are throttled
     /// like sign-ins.
+    #[graphql(complexity = "crate::CREDENTIAL_COMPLEXITY")]
     async fn public_photo_share(
         &self,
         ctx: &Context<'_>,
@@ -246,13 +247,13 @@ impl PhotoSharingQuery {
             let throttle = login_throttle(ctx)?;
             let key = format!("photo-share:{}", link.id);
             let client = ctx.data_opt::<noflex_auth::ClientAddr>().copied();
-            throttle.check(&key, client).map_err(too_many_attempts)?;
+            let attempt = throttle.begin(&key, client).map_err(too_many_attempts)?;
             if noflex_auth::verify_password(&password, hash).await.is_err() {
-                throttle.record_failure(&key, client);
+                attempt.failed();
                 return Err(async_graphql::Error::new("that password isn't right")
                     .extend_with(|_, ext| ext.set("code", "SHARE_PASSWORD_WRONG")));
             }
-            throttle.record_success(&key);
+            attempt.succeeded();
         }
         let album = match link.album_id {
             Some(album) => storage.get_photo_album(album).await.map_err(gql_err)?,

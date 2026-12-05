@@ -100,7 +100,7 @@ pub(crate) async fn person_named(
     let throttle = login_throttle(ctx)?;
     let key = format!("photo-share-lookup:{caller}");
     let client = ctx.data_opt::<noflex_auth::ClientAddr>().copied();
-    throttle.check(&key, client).map_err(too_many_attempts)?;
+    let attempt = throttle.begin(&key, client).map_err(too_many_attempts)?;
     let username = username.trim();
     if username.is_empty() || username.len() > noflex_auth::MAX_USERNAME_BYTES {
         return Err(async_graphql::Error::new("enter their username"));
@@ -112,7 +112,7 @@ pub(crate) async fn person_named(
     {
         Some(user) => Ok(user),
         None => {
-            throttle.record_failure(&key, client);
+            attempt.failed();
             Err(async_graphql::Error::new(
                 "nobody on this server goes by that username",
             ))

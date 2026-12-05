@@ -69,17 +69,17 @@ pub(crate) async fn confirm_password(
     }
     let throttle = crate::auth::login_throttle(ctx)?;
     let client_addr = ctx.data_opt::<noflex_auth::ClientAddr>().copied();
-    throttle
-        .check(&user.username, client_addr)
+    let attempt = throttle
+        .begin(&user.username, client_addr)
         .map_err(crate::auth::too_many_attempts)?;
     if noflex_auth::verify_password(password, &user.password_hash)
         .await
         .is_err()
     {
-        throttle.record_failure(&user.username, client_addr);
+        attempt.failed();
         return Err(async_graphql::Error::new("incorrect current password"));
     }
-    throttle.record_success(&user.username);
+    attempt.succeeded();
     Ok(())
 }
 

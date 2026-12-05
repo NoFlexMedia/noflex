@@ -651,6 +651,30 @@ async fn a_public_link_opens_only_its_photos_and_only_with_its_password() {
         );
     }
 
+    // Guesses can't ride aliases of one query past the throttle.
+    let aliased = (0..20)
+        .map(|i| {
+            format!(r#"g{i}: publicPhotoShare(token: "{token}", password: "guess{i}") {{ title }}"#)
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let aliased = anonymous(&w.schema, format!("{{ {aliased} }}")).await;
+    assert!(
+        aliased
+            .errors
+            .iter()
+            .any(|e| e.message.contains("too complex")),
+        "{:?}",
+        aliased.errors
+    );
+    assert!(
+        aliased
+            .errors
+            .iter()
+            .all(|e| !e.message.contains("isn't right")),
+        "no password was checked"
+    );
+
     // Wrong passwords are throttled like sign-ins.
     let mut throttled = false;
     for _ in 0..8 {

@@ -430,8 +430,8 @@ impl AuthMutation {
         }
         let throttle = login_throttle(ctx)?;
         let client_addr = ctx.data_opt::<noflex_auth::ClientAddr>().copied();
-        throttle
-            .check(&username, client_addr)
+        let attempt = throttle
+            .begin(&username, client_addr)
             .map_err(too_many_attempts)?;
         let user = storage
             .get_user_by_username(&username)
@@ -445,17 +445,17 @@ impl AuthMutation {
                 .await
                 .map_err(|_| async_graphql::Error::new("authentication failed"))?;
             let _ = noflex_auth::verify_password(&password, dummy_hash).await;
-            throttle.record_failure(&username, client_addr);
+            attempt.failed();
             return Err(async_graphql::Error::new(INVALID_CREDENTIALS));
         };
         if noflex_auth::verify_password(&password, &user.password_hash)
             .await
             .is_err()
         {
-            throttle.record_failure(&username, client_addr);
+            attempt.failed();
             return Err(async_graphql::Error::new(INVALID_CREDENTIALS));
         }
-        throttle.record_success(&username);
+        attempt.succeeded();
         noflex_auth::upgrade_legacy_hash(storage.as_ref(), &user, &password).await;
 
         let (token, refresh_token) = mint_session(ctx, &user, client, device).await?;

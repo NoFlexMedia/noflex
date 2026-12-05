@@ -53,9 +53,6 @@ export function megabits(bps: number | null | undefined): string {
   return `${value >= 10 ? Math.round(value) : value.toFixed(1)} Mb/s`;
 }
 
-/** `1080p · 8.0 Mb/s` */
-export const qualityText = (quality: StreamQuality) => `${quality.label} · ${megabits(quality.bitrateBps)}`;
-
 /** A choice as it's kept between plays: `original`, `auto` or a bitrate. */
 export function encodeChoice(choice: QualityChoice): string {
   return choice.kind === "pinned" ? String(choice.bitrateBps) : choice.kind;

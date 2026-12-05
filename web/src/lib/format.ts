@@ -24,10 +24,6 @@ export function splitList(value: FormDataEntryValue | string | null): string[] {
   return String(value ?? "").split(/[\n,]/).map((item) => item.trim()).filter(Boolean);
 }
 
-export function optionalNumber(value: string | number | null | undefined): number | null {
-  return value === "" || value == null ? null : Number(value);
-}
-
 /** Reads what `timecode` writes, or plain seconds, with fractions: "1:02.5" is 62500. Null for anything else. */
 export function parseTimecode(value: string): number | null {
   const parts = value.trim().split(":");

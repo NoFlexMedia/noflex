@@ -247,27 +247,6 @@ class WorkSummary {
     server: server,
   );
 
-  WorkSummary withUserData(WatchData data) => WorkSummary(
-    id: id,
-    kind: kind,
-    parentId: parentId,
-    libraryId: libraryId,
-    title: title,
-    year: year,
-    communityRating: communityRating,
-    indexNumber: indexNumber,
-    indexEnd: indexEnd,
-    parentIndex: parentIndex,
-    runtimeMs: runtimeMs,
-    externalIds: externalIds,
-    seriesExternalIds: seriesExternalIds,
-    images: images,
-    userData: data,
-    seriesTitle: seriesTitle,
-    overview: overview,
-    server: server,
-  );
-
   /// For the offline manifest. Image URLs stay as they are; the manifest keeps
   /// its own local copy of the art.
   Map<String, dynamic> toJson() => {

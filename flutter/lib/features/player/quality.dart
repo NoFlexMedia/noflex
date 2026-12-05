@@ -79,10 +79,6 @@ String megabits(int? bps) {
   return '${value >= 10 ? value.round() : value.toStringAsFixed(1)} Mb/s';
 }
 
-/// `1080p · 8.0 Mb/s`
-String qualityText(StreamQuality quality) =>
-    '${quality.label} · ${megabits(quality.bitrateBps)}';
-
 /// A choice as it's kept between plays: `original`, `auto` or a bitrate.
 String encodeChoice(QualityChoice choice) => choice.kind == QualityKind.pinned
     ? '${choice.bitrateBps}'

@@ -27,7 +27,7 @@
 - Each file is hashed (SHA-256 in an isolate), checked in batches of 500 with `photoChecksumsPresent`, then begun (`beginPhotoUpload`) and sent as one `PUT` of the whole file to the signed URL with `Content-Type: application/octet-stream`.
 - **`RESUME` means `HEAD` the URL for `Upload-Offset`**, then `PUT` with `Content-Range: bytes {offset}-*/{size}`. The server skips bytes before its offset that are sent again, so sending the whole file is also correct, only slower.
 - `PHOTO_QUOTA_EXCEEDED` halts the whole queue (`halted`) until it's retried.
-- Files picked here go through `PhotosService.uploads` in process (`HttpTransport`).
+- Files picked on desktop, and files shared from another app, go through `PhotosService.uploads` in process (`HttpTransport`).
 
 ## Camera-roll backup
 
@@ -42,3 +42,8 @@
 - **The headless run is `runPhotoBackupOnce`** (`backup_background.dart`), under `dev.noflex.app.photoBackup`: a periodic WorkManager task on Android, a `BGProcessingTask` on iOS that asks for the next after each run. It follows `background_sync.dart`'s rules: it stands down while the foreground stamp is fresh, and reads the tokens itself. It hashes, checks, begins and hands transfers to the system, then exits.
 - WorkManager has one dispatcher per process: `services/background_work.dart` tells the smart sync and the backup apart by identifier.
 - **Free up space** deletes device copies the index says the library has, through `PhotoManager.editor.deleteWithIds`, after saying how much it frees; the system confirms too.
+
+## Share sheet
+
+- Android's "Upload to NoFlex" is an intent filter on `MainActivity` for `SEND`/`SEND_MULTIPLE` of `image/*` and `video/*`. `MainActivity` copies what's shared into the cache off the main thread (a shared URI lasts only as long as its intent) and hands the paths over `dev.noflex.app/share`; `share_intake.dart` waits for someone with a library to be in. No plugin: `receive_sharing_intent` 1.9 needs Android SDK 37, which the flake lacks, and 1.8 no longer builds.
+- iOS has no share extension: it would be its own target, with an app group to hand files across.

@@ -11,15 +11,19 @@ import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Rect
 import android.graphics.drawable.Icon
+import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.util.Rational
 import androidx.annotation.RequiresApi
 import androidx.lifecycle.Lifecycle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
 /** Picture-in-picture, which Flutter has no API for. See services/pip_service.dart. */
@@ -31,6 +35,11 @@ class MainActivity : FlutterActivity() {
     private var canSeek = false
     private var step = 10
     private var aspect = Rational(16, 9)
+
+    /** "Upload to NoFlex" from other apps: files copied in, for Photos. */
+    private var shareChannel: MethodChannel? = null
+    private var shared = mutableListOf<String>()
+    private val copying = Executors.newSingleThreadExecutor()
 
     /** The box the picture is drawn in, centred at its own shape. */
     private var box: Rect? = null
@@ -52,10 +61,70 @@ class MainActivity : FlutterActivity() {
         } else {
             registerReceiver(buttons, filter)
         }
+        receiveShare(intent)
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receiveShare(intent)
+    }
+
+    /**
+     * What another app shares is only lent for as long as the intent lives,
+     * so it's copied into the cache, off the main thread, and handed to Dart.
+     */
+    private fun receiveShare(intent: Intent?) {
+        val uris: List<Uri> = when (intent?.action) {
+            Intent.ACTION_SEND -> listOfNotNull(streamOf(intent))
+            Intent.ACTION_SEND_MULTIPLE -> streamsOf(intent)
+            else -> return
+        }
+        if (uris.isEmpty()) return
+        // Handled once, not again when the activity is recreated.
+        intent?.action = null
+        copying.execute {
+            val folder = File(cacheDir, "shared").apply { mkdirs() }
+            val paths = uris.mapNotNull { uri ->
+                runCatching {
+                    val name = displayName(uri) ?: uri.lastPathSegment ?: "shared"
+                    val target = File(folder, "${System.nanoTime()}-${name.replace('/', '_')}")
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        target.outputStream().use { input.copyTo(it) }
+                    } ?: return@runCatching null
+                    target.path
+                }.getOrNull()
+            }
+            runOnUiThread {
+                shared.addAll(paths)
+                shareChannel?.invokeMethod("shared", null)
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun streamOf(intent: Intent): Uri? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+
+    @Suppress("DEPRECATION")
+    private fun streamsOf(intent: Intent): List<Uri> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+        } ?: emptyList()
+
+    private fun displayName(uri: Uri): String? =
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
 
     override fun onDestroy() {
         turn?.dispose()
+        copying.shutdown()
         unregisterReceiver(buttons)
         super.onDestroy()
     }
@@ -63,6 +132,16 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         turn = DeviceTurn(this, flutterEngine.dartExecutor.binaryMessenger)
+        shareChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.noflex.app/share").also {
+            it.setMethodCallHandler { call, result ->
+                if (call.method == "take") {
+                    result.success(shared.toList())
+                    shared.clear()
+                } else {
+                    result.notImplemented()
+                }
+            }
+        }
         // Whether backup may run when it's set to wait for charging.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.noflex.app/power").setMethodCallHandler { call, result ->
             if (call.method == "isCharging") {

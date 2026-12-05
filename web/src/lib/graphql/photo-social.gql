@@ -61,3 +61,7 @@ mutation DeletePhotoAlbumComment($id: ID!) {
 mutation MarkPhotoAlbumSeen($id: ID!) {
   markPhotoAlbumSeen(id: $id) { id unread { count lastSeenAt since } }
 }
+
+mutation SetPhotoShareLinkComments($id: ID!, $show: Boolean!) {
+  setPhotoShareLinkComments(id: $id, show: $show) { id showComments }
+}

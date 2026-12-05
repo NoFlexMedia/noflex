@@ -4,7 +4,7 @@
   import LinkSimple from "phosphor-svelte/lib/LinkSimple";
   import LockSimple from "phosphor-svelte/lib/LockSimple";
   import Trash from "phosphor-svelte/lib/Trash";
-  import { CreatePhotoShareLinkStore, DeletePhotoShareLinkStore, UpdatePhotoShareLinkStore } from "$houdini";
+  import { CreatePhotoShareLinkStore, DeletePhotoShareLinkStore, SetPhotoShareLinkCommentsStore, UpdatePhotoShareLinkStore } from "$houdini";
   import { request } from "$lib/graphql.js";
   import { attempt, confirmAction, toast } from "$lib/ui.svelte.js";
   import Dialog from "$components/ui/Dialog.svelte";
@@ -62,6 +62,11 @@
     if (done) onchanged?.();
   }
 
+  async function setComments(link, show) {
+    const done = await attempt(() => request(new SetPhotoShareLinkCommentsStore(), { id: link.id, show }), show ? "Comments show on the link, with names" : "Comments are hidden from the link");
+    if (done) onchanged?.();
+  }
+
   async function remove(link) {
     if (!(await confirmAction({ title: "Delete this link?", message: "Anyone who has it can’t open it any more. A new link has a new address.", confirmLabel: "Delete link", danger: true }))) return;
     const done = await attempt(() => request(new DeletePhotoShareLinkStore(), { id: link.id }), "Link deleted");
@@ -98,6 +103,7 @@
             <span class="chip">{link.expiresAt ? `Until ${when(link.expiresAt)}` : "No expiry"}</span>
             {#if link.hasPassword}<span class="chip"><LockSimple size={13} />Password</span>{/if}
             <label class="check small"><input type="checkbox" checked={link.allowDownload} onchange={(event) => setDownload(link, event.currentTarget.checked)} />Saving allowed</label>
+            {#if link.albumId}<label class="check small" title="Shows the album’s comments, with their authors’ names, to whoever opens the link"><input type="checkbox" checked={link.showComments} onchange={(event) => setComments(link, event.currentTarget.checked)} />Comments shown</label>{/if}
             <span class="spacer"></span>
             <button class="icon-btn sm" type="button" aria-label="Delete the link" onclick={() => remove(link)}><Trash size={17} /></button>
           </div>

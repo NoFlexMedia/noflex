@@ -117,6 +117,30 @@
           {/each}
         </div>
       {/if}
+      {#if share.comments.length}
+        <section class="talk" aria-label="Comments">
+          <h2>Comments</h2>
+          <ol>
+            {#each share.comments as comment, i (i)}
+              {@const about = comment.photoId ? share.items.findIndex((each) => each.id === comment.photoId) : -1}
+              <li>
+                <span class="avatar" aria-hidden="true">{(comment.authorName || "?").slice(0, 1).toUpperCase()}</span>
+                <div>
+                  <p class="who"><strong>{comment.authorName || "Someone"}</strong> <time datetime={comment.at}>{when(comment.at)}</time></p>
+                  {#if about >= 0}
+                    {@const photo = share.items[about]}
+                    <button class="about" type="button" onclick={() => (viewing = about)} disabled={!photo.previewUrl} aria-label="Show the photo it’s about">
+                      {#if photo.thumbhash}<canvas use:thumbhash={photo.thumbhash} aria-hidden="true"></canvas>{/if}
+                      {#if photo.thumbUrl}<img src={photo.thumbUrl} alt="" loading="lazy" />{/if}
+                    </button>
+                  {/if}
+                  <p class="body">{comment.body}</p>
+                </div>
+              </li>
+            {/each}
+          </ol>
+        </section>
+      {/if}
     </main>
   {/if}
 </div>
@@ -161,6 +185,16 @@
   .tile canvas, .tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .tile img { transition: transform var(--t) var(--ease-out); }
   .tile:hover:not(:disabled) img { transform: scale(1.025); }
+  .talk { max-width: 640px; margin-top: 48px; }
+  .talk h2 { font-size: 1.1rem; font-weight: 650; margin-bottom: 18px; }
+  .talk ol { display: grid; gap: 18px; }
+  .talk li { display: flex; gap: 12px; align-items: flex-start; }
+  .talk .avatar { width: 30px; height: 30px; font-size: 0.72rem; }
+  .who { font-size: 0.84rem; }
+  .who time { color: var(--text-3); font-size: 0.76rem; margin-left: 6px; }
+  .body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; margin-top: 3px; }
+  .about { position: relative; display: block; width: 48px; height: 48px; margin-top: 6px; border-radius: var(--r-xs); overflow: hidden; background: var(--surface-2); }
+  .about canvas, .about img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .badge { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: rgb(0 0 0 / 0.45); color: #fff; }
   .viewer { position: fixed; inset: 0; z-index: 70; background: #000; animation: viewer-in 200ms var(--ease-out); }
   @keyframes viewer-in { from { opacity: 0; } }

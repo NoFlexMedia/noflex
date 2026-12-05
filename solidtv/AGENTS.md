@@ -29,7 +29,7 @@ A Vite mode per way a browser engine loads the app, with `__TARGET__` folding aw
 | `firebolt`    | hosted URL on RDK (Comcast, Sky, Xumo)                                           | modern + legacy    | same                        |
 | `tvos`, `ios` | `hosts/nativescript`                                                             | webpack            | AVPlayerLayer               |
 
-- **No target has run on a TV.** Test `browser` in Chrome, `tizen` and `webos` as their bundle from `file://` in Chrome, and `android` on an emulator. The Apple targets need a Mac and have never run.
+- **Only `android` has run on a TV**, a TCL Google TV (Android TV 14) over `adb connect`. Test `browser` in Chrome, `tizen` and `webos` as their bundle from `file://` in Chrome, and `android` on an emulator or a TV. The Apple targets need a Mac and have never run.
 - **Legacy chunks must parse as ES5** for webOS 3's Chrome 38, and CI doesn't check it: after changing the build, parse `dist/<target>/assets/*-legacy-*.js` with acorn at `ecmaVersion: 5`.
 - **PlayStation isn't a target:** it needs Canvas2D, and renderer 2.x is WebGL only.
 

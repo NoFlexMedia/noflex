@@ -102,3 +102,7 @@ query AdminPhotoUsage @cache(policy: NetworkOnly) {
     allowOriginal
   }
 }
+
+mutation SetPhotoAlbumFidelity($id: ID!, $fidelity: PhotoFidelity) {
+  setPhotoAlbumFidelity(id: $id, fidelity: $fidelity) { id fidelity }
+}

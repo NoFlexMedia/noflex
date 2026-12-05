@@ -2,6 +2,7 @@
 <script>
   import ClockCounterClockwise from "phosphor-svelte/lib/ClockCounterClockwise";
   import DotsThree from "phosphor-svelte/lib/DotsThree";
+  import HardDrives from "phosphor-svelte/lib/HardDrives";
   import ImagesSquare from "phosphor-svelte/lib/ImagesSquare";
   import LinkSimple from "phosphor-svelte/lib/LinkSimple";
   import PencilSimple from "phosphor-svelte/lib/PencilSimple";
@@ -22,6 +23,7 @@
   import { mediaUrl } from "$lib/tokens.js";
   import { attempt, confirmAction, toast } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
+  import AlbumFidelity from "$components/photos/AlbumFidelity.svelte";
   import LinkSheet from "$components/photos/LinkSheet.svelte";
   import MembersSheet from "$components/photos/MembersSheet.svelte";
   import ScopeView from "$components/photos/ScopeView.svelte";
@@ -74,6 +76,7 @@
 
   // ---- Sheets ----
   let membersOpen = $state(false);
+  let fidelityOpen = $state(false);
   let linksOpen = $state(false);
   let activityOpen = $state(false);
   let activity = $state(null);
@@ -147,6 +150,7 @@
           {#snippet trigger(props)}<button {...props} class="icon-btn solid" aria-label="More"><DotsThree weight="bold" /></button>{/snippet}
           {#if owner}
             <MenuItem icon={PencilSimple} onSelect={startEdit}>Rename or describe…</MenuItem>
+            <MenuItem icon={HardDrives} onSelect={() => (fidelityOpen = true)}>Keep photos as…</MenuItem>
             <MenuItem icon={Trash} danger onSelect={remove}>Delete album</MenuItem>
           {:else}
             <MenuItem icon={SignOut} danger onSelect={leave}>Leave album</MenuItem>
@@ -166,6 +170,7 @@
 
 {#if album}
   <MembersSheet bind:open={membersOpen} {album} onchanged={() => refetch(store)} />
+  {#if owner}<AlbumFidelity bind:open={fidelityOpen} {album} onsaved={() => refetch(store)} />{/if}
   <LinkSheet bind:open={linksOpen} albumId={album.id} links={album.links} onchanged={() => refetch(store)} />
 {/if}
 

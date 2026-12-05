@@ -43,6 +43,7 @@ query PhotoAlbumPage($id: ID!) @cache(policy: CacheAndNetwork) {
     ...PhotoAlbumCard
     createdAt
     coverWorkId
+    fidelity
     members { albumId userId name role addedAt }
     links { ...PhotoShareLinkFields }
   }

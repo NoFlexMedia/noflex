@@ -478,7 +478,7 @@
         };
 
         # The TV app's Android host has no Flutter to generate it a Gradle wrapper.
-        flutterPkgs = flutterBasePkgs ++ [jdk androidSdk pkgsFlutter.gradle];
+        flutterPkgs = flutterBasePkgs ++ [jdk androidSdk pkgsFlutter.gradle_9];
         flutterAndroidEnv = flutterEnv // androidEnvFor androidSdk;
 
         flutterShellHook = ''
@@ -557,7 +557,7 @@
 
           # Enough to build for Android, without a device to run it on.
           flutter-android = pkgsFlutter.mkShell ({
-              packages = flutterBasePkgs ++ [jdk androidBuildSdk pkgsFlutter.gradle];
+              packages = flutterBasePkgs ++ [jdk androidBuildSdk pkgsFlutter.gradle_9];
               shellHook = flutterShellHook;
             }
             // flutterEnv

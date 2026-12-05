@@ -15,6 +15,7 @@
 //! clip's header for what groups it, and [`Embedded`] carries a photo's
 //! EXIF, XMP and colour profile over to its optimized copy.
 
+mod animated;
 mod apple;
 mod container;
 mod exif;
@@ -110,6 +111,9 @@ pub struct StillMetadata {
     pub content_id: Option<String>,
     /// The Apple BurstUUID a burst's frames share.
     pub burst_id: Option<String>,
+    /// Whether it's an animation: a GIF of several frames, an animated WebP
+    /// or PNG, or an AVIF image sequence.
+    pub is_animated: bool,
 }
 
 impl StillMetadata {
@@ -167,6 +171,7 @@ pub fn read_still(bytes: &[u8]) -> StillMetadata {
             .any(|c| c.kind == ComponentKind::GainMap)
         || container::embeds_gain_map(bytes);
     meta.is_panorama = packet.is_panorama();
+    meta.is_animated = animated::is_animated(bytes);
     meta
 }
 

@@ -5,7 +5,7 @@
 //! without which none of it can be read.
 
 use async_graphql::{Context, InputObject, Object, SimpleObject};
-use noflex_core::{PhotoFolderId, PhotoImportId, UserId, WorkId};
+use noflex_core::{LibraryId, PhotoFolderId, PhotoImportId, UserId, WorkId};
 use noflex_storage::{AttachedPhotoFolder, PhotoImport, PhotoImportSource};
 use time::OffsetDateTime;
 
@@ -153,8 +153,22 @@ impl PhotoTransferMutation {
         work_ids: Option<Vec<WorkId>>,
         month: Option<String>,
     ) -> async_graphql::Result<PhotoDownload> {
-        let caller = caller(ctx).await?;
         let storage = storage(ctx)?;
+        // Photos shared with the caller download too, so one without a
+        // library of their own may: a library no one has stands in for it,
+        // as they have no locked photos.
+        let user = access::user(ctx)?;
+        let caller = PhotoCaller {
+            user,
+            session: noflex_storage::access::caller_session(ctx),
+            library: storage
+                .photo_library_of(user)
+                .await
+                .map_err(gql_err)?
+                .map_or(LibraryId::from_uuid(uuid::Uuid::nil()), |library| {
+                    library.library_id
+                }),
+        };
         let (works, file_name) = match (work_ids, month) {
             (Some(works), None) => {
                 if works.len() > MAX_DOWNLOAD {

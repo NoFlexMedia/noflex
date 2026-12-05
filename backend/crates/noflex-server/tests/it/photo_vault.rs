@@ -596,6 +596,73 @@ async fn a_month_downloads_as_a_zip_of_originals() {
     );
 }
 
+/// Someone a photo is shared with saves it as a zip too, with no library of
+/// their own, and gets only what's shared with them.
+#[tokio::test]
+async fn a_shared_photo_downloads_for_a_member_without_a_library() {
+    let f = fixture().await;
+    let (a, b) = (jpeg(20), jpeg(21));
+    let shared = f.upload("shared.jpg", &a, false).await;
+    let private = f.upload("private.jpg", &b, false).await;
+    let now = OffsetDateTime::now_utc();
+    let album = noflex_storage::PhotoAlbum {
+        id: noflex_core::AlbumId::new(),
+        owner_id: f.owner.user,
+        title: "Shared".into(),
+        description: None,
+        cover_work_id: None,
+        fidelity: None,
+        created_at: now,
+        updated_at: now,
+        item_count: 0,
+        member_count: 0,
+    };
+    f.store.create_photo_album(&album).await.expect("album");
+    f.store
+        .add_photo_album_items(album.id, f.owner.user, &[shared], now)
+        .await
+        .expect("add");
+    f.store
+        .set_photo_album_member(&noflex_storage::AlbumMember {
+            album_id: album.id,
+            user_id: f.admin.user,
+            role: noflex_storage::AlbumRole::Viewer,
+            added_at: now,
+        })
+        .await
+        .expect("member");
+    let prepared = f
+        .data(
+            f.admin,
+            &format!(
+                r#"mutation {{ preparePhotoDownload(workIds: ["{shared}", "{private}"]) {{ url count }} }}"#
+            ),
+        )
+        .await;
+    let download = &prepared["preparePhotoDownload"];
+    assert_eq!(download["count"], 1, "only what's shared with them");
+    let response = f
+        .send(
+            f.admin,
+            "GET",
+            download["url"].as_str().expect("url"),
+            Vec::new(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("zip");
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes.to_vec())).expect("a zip");
+    assert_eq!(zip.len(), 1);
+    let mut read = Vec::new();
+    zip.by_index(0)
+        .expect("entry")
+        .read_to_end(&mut read)
+        .expect("read");
+    assert_eq!(read, a);
+}
+
 /// A Takeout of two archives, built the way Google builds them: a year
 /// folder, an album folder repeating a photo, a sidecar in the other
 /// archive from its photo, and the bin.

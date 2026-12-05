@@ -3679,6 +3679,24 @@ type Mutation {
 	starts again from here. Returns the album.
 	"""
 	markPhotoAlbumSeen(id: ID!): PhotoAlbum!
+	"""
+	Save how one of the caller's photos is edited, replacing any edit it
+	had; the original is never changed. A still's Edited picture is made
+	in the background (`edit.state` is `PENDING` until it is), and its
+	thumbnail, preview and ThumbHash follow it. A video's edit is a trim,
+	applied as it plays. A recipe that changes nothing reverts.
+	"""
+	savePhotoEdit(workId: ID!, recipe: PhotoEditRecipeInput!): PhotoAsset!
+	"""
+	Drop the edit of one of the caller's photos, showing its original
+	again. Returns the photo as it now is.
+	"""
+	revertPhotoEdit(workId: ID!): PhotoAsset!
+	"""
+	Hide one of the caller's memories, by its `id`, for as long as it
+	would show. Returns the id hidden.
+	"""
+	dismissPhotoMemory(id: String!): String!
 }
 
 type NetworkInterface {
@@ -3908,6 +3926,76 @@ type PartnerShare {
 }
 
 """
+Tone and colour, each from -1 to 1 with 0 leaving the picture as it was.
+"""
+type PhotoAdjustments {
+	"""
+	Brighter or darker, two stops at the ends.
+	"""
+	exposure: Float!
+	contrast: Float!
+	"""
+	Lifts or recovers the brightest tones.
+	"""
+	highlights: Float!
+	"""
+	Lifts or deepens the darkest tones.
+	"""
+	shadows: Float!
+	"""
+	At -1, black and white.
+	"""
+	saturation: Float!
+	"""
+	Toward amber, or toward blue.
+	"""
+	warmth: Float!
+	"""
+	Toward magenta, or toward green.
+	"""
+	tint: Float!
+	"""
+	Darkens the corners, or lightens them below 0.
+	"""
+	vignette: Float!
+}
+
+"""
+Tone and colour, each from -1 to 1 with 0 leaving the picture as it was.
+"""
+input PhotoAdjustmentsInput {
+	"""
+	Brighter or darker, two stops at the ends.
+	"""
+	exposure: Float! = 0.0
+	contrast: Float! = 0.0
+	"""
+	Lifts or recovers the brightest tones.
+	"""
+	highlights: Float! = 0.0
+	"""
+	Lifts or deepens the darkest tones.
+	"""
+	shadows: Float! = 0.0
+	"""
+	At -1, black and white.
+	"""
+	saturation: Float! = 0.0
+	"""
+	Toward amber, or toward blue.
+	"""
+	warmth: Float! = 0.0
+	"""
+	Toward magenta, or toward green.
+	"""
+	tint: Float! = 0.0
+	"""
+	Darkens the corners, or lightens them below 0.
+	"""
+	vignette: Float! = 0.0
+}
+
+"""
 An album: an owner's selection of photos, in the order they were taken,
 which they can share with other users on the server and by link.
 """
@@ -4069,12 +4157,21 @@ type PhotoAsset {
 	"""
 	burstCount: Int!
 	"""
-	A ThumbHash of the picture, base64, to show while its thumbnail
-	loads; null until it's made.
+	Whether it's an animated GIF, WebP or AVIF, which plays from its
+	original.
+	"""
+	isAnimated: Boolean!
+	"""
+	Its edit, if it has one.
+	"""
+	edit: PhotoEdit
+	"""
+	A ThumbHash of the picture as shown, edited if it is, base64, to
+	show while its thumbnail loads; null until it's made.
 	"""
 	thumbhash: String
 	"""
-	Width over height as shown upright, when known.
+	Width over height as shown upright, edited if it is, when known.
 	"""
 	aspectRatio: Float
 	"""
@@ -4083,17 +4180,23 @@ type PhotoAsset {
 	owner: PhotoPerson
 	"""
 	A small picture for grids, about 640 px on its long edge: a video's
-	is a frame of it. AVIF when the request accepts it, JPEG otherwise;
-	null until it's made.
+	is a frame of it, an edited photo's is of the edit. AVIF when the
+	request accepts it, JPEG otherwise; null until it's made.
 	"""
 	thumbUrl: String
 	"""
 	For a still, a screen-sized picture for viewing, about 2048 px on its
-	long edge, AVIF when the request accepts it and JPEG otherwise; null
-	until it can be shown. For a video, a stream a browser plays: its AV1
-	copy once made, the original until then. Honours byte ranges.
+	long edge, of the edit if it's edited, AVIF when the request accepts
+	it and JPEG otherwise; null until it can be shown. For a video, a
+	stream a browser plays: its AV1 copy once made, the original until
+	then. Honours byte ranges.
 	"""
 	previewUrl: String
+	"""
+	A still's preview as it was before any edit, which an editor starts
+	from; null until it can be shown, and for a video.
+	"""
+	originalPreviewUrl: String
 	"""
 	The clip of a motion photo or Live Photo, to play; null when it has
 	none. Honours byte ranges.
@@ -4121,6 +4224,28 @@ type PhotoAsset {
 }
 
 """
+The area of the picture an edit keeps, as shares of the straightened
+frame, from its top-left corner.
+"""
+type PhotoCrop {
+	x: Float!
+	y: Float!
+	width: Float!
+	height: Float!
+}
+
+"""
+The area of the picture an edit keeps, as shares of the straightened
+frame, from its top-left corner.
+"""
+input PhotoCropInput {
+	x: Float!
+	y: Float!
+	width: Float!
+	height: Float!
+}
+
+"""
 A zip of photos, ready to fetch.
 """
 type PhotoDownload {
@@ -4134,6 +4259,128 @@ type PhotoDownload {
 	Photos and videos in it.
 	"""
 	count: Int!
+}
+
+"""
+A photo or video's edit: what's saved, and what it has made.
+"""
+type PhotoEdit {
+	recipe: PhotoEditRecipe!
+	savedAt: DateTime!
+	state: PhotoEditState!
+	"""
+	The edited picture full size, a JPEG, for downloading; null until
+	it's made, and for a video.
+	"""
+	editedUrl: String
+	"""
+	A video's trimmed span as one file, cut at keyframes; null for a
+	still or an edit that keeps it whole.
+	"""
+	trimmedUrl: String
+}
+
+"""
+How a photo is edited, applied to its original in this order: turned a
+quarter at a time, flipped, straightened, cropped, then adjusted. A
+video's edit is a trim alone.
+"""
+type PhotoEditRecipe {
+	"""
+	The recipe's format; 1.
+	"""
+	version: Int!
+	"""
+	Quarter turns clockwise, 0 to 3, after the camera's own orientation.
+	"""
+	rotate: Int!
+	"""
+	Mirrored left to right, after turning.
+	"""
+	flipHorizontal: Boolean!
+	"""
+	Mirrored top to bottom, after turning.
+	"""
+	flipVertical: Boolean!
+	"""
+	Degrees clockwise about the centre, -45 to 45.
+	"""
+	straighten: Float!
+	"""
+	Null keeps the whole frame.
+	"""
+	crop: PhotoCrop
+	adjustments: PhotoAdjustments!
+	"""
+	The preset the adjustments started from, for showing which; the
+	adjustments alone say what's done.
+	"""
+	filter: String
+	"""
+	A video's kept span.
+	"""
+	trim: PhotoTrim
+}
+
+"""
+How a photo is edited, applied to its original in this order: turned a
+quarter at a time, flipped, straightened, cropped, then adjusted. A
+video's edit is a trim alone.
+"""
+input PhotoEditRecipeInput {
+	"""
+	The recipe's format; 1.
+	"""
+	version: Int! = 1
+	"""
+	Quarter turns clockwise, 0 to 3, after the camera's own orientation.
+	"""
+	rotate: Int! = 0
+	"""
+	Mirrored left to right, after turning.
+	"""
+	flipHorizontal: Boolean! = false
+	"""
+	Mirrored top to bottom, after turning.
+	"""
+	flipVertical: Boolean! = false
+	"""
+	Degrees clockwise about the centre, -45 to 45.
+	"""
+	straighten: Float! = 0.0
+	"""
+	Null keeps the whole frame.
+	"""
+	crop: PhotoCropInput = null
+	adjustments: PhotoAdjustmentsInput! = {exposure: 0.0, contrast: 0.0, highlights: 0.0, shadows: 0.0, saturation: 0.0, warmth: 0.0, tint: 0.0, vignette: 0.0}
+	"""
+	The preset the adjustments started from, for showing which; the
+	adjustments alone say what's done.
+	"""
+	filter: String = null
+	"""
+	A video's kept span.
+	"""
+	trim: PhotoTrimInput = null
+}
+
+"""
+Where an edit stands.
+"""
+enum PhotoEditState {
+	"""
+	Saved, and its Edited picture is being made. Until then the last one
+	made, if any, shows.
+	"""
+	PENDING
+	"""
+	Its Edited picture is made, or for a video, it applies as it plays.
+	"""
+	READY
+	"""
+	The original couldn't be read to make it.
+	"""
+	FAILED
 }
 
 """
@@ -4373,6 +4620,45 @@ enum PhotoMedia {
 }
 
 """
+Photos worth looking back at, together.
+"""
+type PhotoMemory {
+	"""
+	Names the memory and the day or week it's for; hide it by this.
+	"""
+	id: String!
+	kind: PhotoMemoryKind!
+	"""
+	In English, for clients that don't build their own from `kind`,
+	`yearsAgo`, `from` and `to`.
+	"""
+	title: String!
+	"""
+	For `YEARS_AGO`, how many.
+	"""
+	yearsAgo: Int
+	"""
+	The first and last day its photos were taken, `YYYY-MM-DD`.
+	"""
+	from: String!
+	to: String!
+	"""
+	The one to show for it.
+	"""
+	cover: PhotoAsset!
+	"""
+	In the order they were taken.
+	"""
+	assets: [PhotoAsset!]!
+}
+
+enum PhotoMemoryKind {
+	ON_THIS_DAY
+	YEARS_AGO
+	RECENT_HIGHLIGHTS
+}
+
+"""
 A month of a timeline: how many photos and videos were taken in it.
 """
 type PhotoMonth {
@@ -4463,6 +4749,28 @@ input PhotoScopeInput @oneOf {
 }
 
 """
+The part of a video an edit keeps, in milliseconds from its start.
+"""
+type PhotoTrim {
+	startMs: Int!
+	"""
+	Null runs to the end.
+	"""
+	endMs: Int
+}
+
+"""
+The part of a video an edit keeps, in milliseconds from its start.
+"""
+input PhotoTrimInput {
+	startMs: Int!
+	"""
+	Null runs to the end.
+	"""
+	endMs: Int
+}
+
+"""
 How to send an upload, or that there's no need.
 """
 type PhotoUploadStart {
@@ -4528,8 +4836,8 @@ type PhotoUsage {
 	"""
 	trashBytes: Int!
 	"""
-	What doesn't count: thumbnails, previews, and copies made while their
-	original is kept.
+	What doesn't count: thumbnails, previews, edited pictures, and copies
+	made while their original is kept.
 	"""
 	derivedBytes: Int!
 }
@@ -5942,6 +6250,14 @@ type Query {
 	`photoAlbumActivity` subscription pushes.
 	"""
 	photoAlbumActivity(id: ID!, first: Int! = 50): [AlbumActivity!]!
+	"""
+	Memories from the caller's library for `today` (`YYYY-MM-DD`, the
+	caller's own date; the server's UTC date without it): on this day in
+	earlier years, a week some years ago, and recent highlights. Never
+	archived or trashed photos, and none the caller hid. Empty without a
+	library.
+	"""
+	photoMemories(today: String): [PhotoMemory!]!
 }
 
 """

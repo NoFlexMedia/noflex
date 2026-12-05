@@ -86,6 +86,7 @@ pub use erasure::Erasure;
 pub use external_auth::{ExternalAuthChallenge, ExternalAuthError, ExternalAuthService};
 pub use live_tv::{LiveTvService, LiveTvServiceError};
 pub use local_urls::{LocalUrlSettings, local_url_error};
+pub use photos::edits::PhotoEditWake;
 pub use playback_session::{
     ActiveStream, ActiveStreamRecord, PlaybackError, PlaybackProgress, PlaybackRouteKind,
     PlaybackSession, PlaybackSessionService, PlaybackStart, PlaybackState, SmartDownloadFile,
@@ -148,6 +149,7 @@ pub struct Query(
     photos::PhotoAlbumsQuery,
     photos::PhotoSharingQuery,
     photos::PhotoSocialQuery,
+    photos::memories::PhotoMemoriesQuery,
 );
 
 #[derive(MergedObject, Default)]
@@ -188,6 +190,8 @@ pub struct Mutation(
     photos::PhotoAlbumsMutation,
     photos::PhotoSharingMutation,
     photos::PhotoSocialMutation,
+    photos::edits::PhotoEditsMutation,
+    photos::memories::PhotoMemoriesMutation,
 );
 
 pub struct Subscription;
@@ -966,6 +970,9 @@ pub struct SchemaContext {
     /// What the administrator set for every Photos library. Absent → the
     /// defaults.
     pub photos: Option<noflex_storage::PhotoServerSettings>,
+    /// Wakes the server's photo edit renderer. Absent → saved edits wait for
+    /// its next round.
+    pub photo_edit_wake: Option<PhotoEditWake>,
 }
 
 impl SchemaContext {
@@ -1016,6 +1023,9 @@ pub fn build_schema(ctx: SchemaContext) -> NoflexSchema {
             .data(storage);
     }
     if let Some(wake) = ctx.smart_transcode_wake {
+        builder = builder.data(wake);
+    }
+    if let Some(wake) = ctx.photo_edit_wake {
         builder = builder.data(wake);
     }
     if let Some(detection) = ctx.segment_detection {

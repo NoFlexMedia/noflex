@@ -12,6 +12,7 @@ const taskLabels = {
   'MOVIE_ART': 'Film artwork',
   'TRICKPLAY': 'Seek previews',
   'SEGMENTS': 'Intros and credits',
+  'PHOTO_IMPORTS': 'Photo imports',
 };
 
 const taskAbout = {
@@ -22,6 +23,9 @@ const taskAbout = {
       'Makes a poster and backdrop for films nothing else has art for.',
   'TRICKPLAY': 'Renders the previews shown while seeking.',
   'SEGMENTS': 'Finds intros, recaps and credits so they can be skipped.',
+  'PHOTO_IMPORTS':
+      'Brings Google Takeouts and attached server folders into people’s '
+      'Photos libraries.',
 };
 
 const stepLabels = {
@@ -36,6 +40,8 @@ const stepLabels = {
   'AUDIO_PRINTS': 'Fingerprinting episode audio',
   'DETECTING_SEGMENTS': 'Comparing episodes',
   'READING_CREDITS': 'Reading credits from the picture',
+  'LISTING_PHOTOS': 'Reading what an import holds',
+  'IMPORTING_PHOTOS': 'Importing photos',
 };
 
 /// The title a run has in hand, as its label needs it.

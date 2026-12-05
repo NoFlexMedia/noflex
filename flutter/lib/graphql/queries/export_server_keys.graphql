@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+mutation ExportServerKeys($password: String!) {
+  exportServerKeys(password: $password) { name base64 }
+}

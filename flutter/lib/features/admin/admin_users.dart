@@ -1120,6 +1120,10 @@ typedef _RatingTag = GParentalTagsData_tags_nodes_tag;
 /// As `bytes` counts them.
 const _gib = 1024 * 1024 * 1024;
 
+/// What [user] may do, Photos included, from another section.
+Future<void> openRestrictions(GAdminUserFields user) => getIt<NavService>()
+    .openSheet<void>((context) => _RestrictionsSheet(user: user));
+
 class _RestrictionsSheet extends StatefulWidget {
   const _RestrictionsSheet({required this.user});
   final _User user;

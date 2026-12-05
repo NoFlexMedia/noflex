@@ -23,6 +23,7 @@ import 'admin_indexing.dart';
 import 'admin_libraries.dart';
 import 'admin_logs.dart';
 import 'admin_overview.dart';
+import 'admin_photos.dart';
 import 'admin_playback.dart';
 import 'admin_plugins.dart';
 import 'admin_resources.dart';
@@ -300,6 +301,7 @@ class _SectionPane extends StatelessWidget {
         AdminSection.resources => ResourcesSection(live: controller.live),
         AdminSection.plugins => PluginsSection(controller: controller),
         AdminSection.users => UsersSection(controller: controller),
+        AdminSection.photos => PhotosSection(controller: controller),
         AdminSection.logs => const LogsSection(),
         AdminSection.server => ServerSection(controller: controller),
       },

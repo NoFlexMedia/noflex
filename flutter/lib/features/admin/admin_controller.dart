@@ -38,6 +38,7 @@ enum AdminSection {
   resources('Resources', PhosphorIconsRegular.gauge),
   plugins('Plugins', PhosphorIconsRegular.plug),
   users('Users', PhosphorIconsRegular.users),
+  photos('Photos', PhosphorIconsRegular.images),
   logs('Logs', PhosphorIconsRegular.listDashes),
   server('Server', PhosphorIconsRegular.hardDrives);
 

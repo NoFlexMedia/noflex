@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+query AdminPhotoUsage {
+  photoUsageByUser {
+    user { id username name avatarUrl }
+    hasLibrary
+    usage { storedBytes reservedBytes }
+    quotaBytes
+    canCreateLibrary
+    allowOriginal
+  }
+}

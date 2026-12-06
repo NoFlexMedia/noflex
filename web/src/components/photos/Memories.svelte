@@ -71,7 +71,7 @@
 
 <style>
   .memories { margin: 4px 0 18px; }
-  .row { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x proximity; padding: 2px 2px 8px; scrollbar-width: none; }
+  .row { display: flex; flex-wrap: nowrap; gap: 12px; overflow-x: auto; scroll-snap-type: x proximity; padding: 2px 2px 8px; scrollbar-width: none; }
   .row::-webkit-scrollbar { display: none; }
   .card { position: relative; flex: none; width: clamp(128px, 22vw, 176px); aspect-ratio: 3 / 4; scroll-snap-align: start; animation-delay: calc(var(--i) * 60ms); }
   .open { position: absolute; inset: 0; overflow: hidden; border-radius: var(--r-l); background: var(--surface-2); transition: transform var(--t) var(--ease-out), box-shadow var(--t) var(--ease-out); }

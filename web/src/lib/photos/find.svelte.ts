@@ -104,7 +104,7 @@ function match(names: Names, text: string): PhotoCollectionHit[] {
       count: cluster.assetCount,
       rank: rank(cluster.name),
     })),
-    ...names.places.map((place) => ({ kind: "place" as const, id: place.tagId, name: place.name, href: `/photos/places/${place.tagId}`, thumbUrl: place.cover?.thumbUrl ?? null, count: place.assetCount, rank: rank(place.name) })),
+    ...names.places.filter((place) => !sameNamedChild(names.places, place)).map((place) => ({ kind: "place" as const, id: place.tagId, name: place.name, href: `/photos/places/${place.tagId}`, thumbUrl: place.cover?.thumbUrl ?? null, count: place.assetCount, rank: rank(place.name) })),
     ...names.albums.map((album) => ({ kind: "album" as const, id: album.id, name: album.title, href: `/photos/albums/${album.id}`, thumbUrl: album.cover?.thumbUrl ?? null, count: album.itemCount, rank: rank(album.title) })),
   ];
   return all
@@ -112,3 +112,6 @@ function match(names: Names, text: string): PhotoCollectionHit[] {
     .sort((a, b) => a.rank - b.rank || (b.count ?? 0) - (a.count ?? 0))
     .map(({ rank: _, ...hit }) => hit);
 }
+
+/** Lisbon the city sits in Lisbon the region: the city is the one meant, and one "Lisbon" is listed. */
+const sameNamedChild = (places: any[], place: any) => places.some((each) => each.parentId === place.tagId && each.name === place.name);

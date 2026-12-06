@@ -930,6 +930,35 @@ pub(super) async fn photo_imports_round_trip<S: Storage + ?Sized>(store: &S) {
         (stored.state, stored.imported),
         (PhotoImportState::Cancelled, 4)
     );
+
+    // The last two archives arriving together each queue the import; the
+    // later doesn't queue it again once it's running or done.
+    let mut queued = takeout.clone();
+    queued.state = PhotoImportState::Queued;
+    assert_eq!(
+        store.update_photo_import(&queued).await.expect("queue"),
+        PhotoImportState::Queued
+    );
+    let mut done = queued.clone();
+    done.state = PhotoImportState::Running;
+    store.update_photo_import(&done).await.expect("run");
+    assert_eq!(
+        store.update_photo_import(&queued).await.expect("again"),
+        PhotoImportState::Running
+    );
+    done.state = PhotoImportState::Done;
+    done.imported = 7;
+    store.update_photo_import(&done).await.expect("finish");
+    assert_eq!(
+        store.update_photo_import(&queued).await.expect("late"),
+        PhotoImportState::Done
+    );
+    let stored = store
+        .get_photo_import(takeout.id)
+        .await
+        .expect("get")
+        .expect("there");
+    assert_eq!((stored.state, stored.imported), (PhotoImportState::Done, 7));
     assert_eq!(
         store
             .photo_imports(library.id, 10)

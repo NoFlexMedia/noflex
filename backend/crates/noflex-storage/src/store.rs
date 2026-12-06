@@ -694,8 +694,9 @@ pub trait Storage: crate::PhotoIntelligenceStorage + Send + Sync + 'static {
         limit: u32,
     ) -> StorageResult<Vec<PhotoImport>>;
     /// Record how `import` is going: its state, counts, error and finish.
-    /// A cancelled import stays cancelled, and the state returned is the one
-    /// stored. An unknown import is
+    /// A cancelled import stays cancelled, only one still receiving is
+    /// queued (one queued, running or finished is left as it is), and the
+    /// state returned is the one stored. An unknown import is
     /// [`StorageError::NotFound`](crate::StorageError::NotFound).
     async fn update_photo_import(&self, import: &PhotoImport) -> StorageResult<PhotoImportState>;
     /// The oldest queued import, if any.

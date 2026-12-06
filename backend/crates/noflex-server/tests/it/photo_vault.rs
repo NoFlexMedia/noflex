@@ -1492,3 +1492,93 @@ async fn sending_a_discarded_original_again_is_a_restore() {
     let again = &f.data(f.owner, &begin).await["beginPhotoUpload"];
     assert_eq!(again["status"], "EXISTING", "and once back, it's had");
 }
+
+/// An import of a photo the library keeps only as its optimized copy
+/// brings the original back, as sending it does.
+#[tokio::test]
+async fn importing_a_discarded_original_brings_it_back() {
+    use noflex_storage::{Derivation, Optimization, PhotoFile, PhotoFileOrigin};
+
+    let f = fixture().await;
+    let bytes = jpeg(42);
+    let work = f.upload("kept.jpg", &bytes, false).await;
+    // In the optimizer's place: a verified copy, and the original gone.
+    let original = f.store.photo_files(work).await.expect("files")[0].clone();
+    let id = noflex_core::MediaFileId::new();
+    let copy = PhotoFile {
+        media_file_id: id,
+        origin: PhotoFileOrigin::Optimized,
+        source_id: Some(original.media_file_id),
+        mime: "image/avif".into(),
+        size_bytes: 10,
+        path: f
+            .dir
+            .path()
+            .join(format!("copy-{id}"))
+            .display()
+            .to_string(),
+        checksum: None,
+        verified: true,
+        ..original
+    };
+    f.store
+        .record_photo_optimization(work, &Optimization::Made(vec![copy]))
+        .await
+        .expect("record");
+    f.store
+        .record_photo_derivation(
+            work,
+            &Derivation::Made {
+                thumbhash: vec![1],
+                derivatives: Vec::new(),
+                extracted: Vec::new(),
+                size: None,
+            },
+        )
+        .await
+        .expect("derive");
+    let later = OffsetDateTime::now_utc() + time::Duration::days(60);
+    assert_eq!(
+        f.store
+            .discard_photo_originals(work, later)
+            .await
+            .expect("discard")
+            .len(),
+        1
+    );
+
+    let source = f.dir.path().join("Backup");
+    std::fs::create_dir_all(&source).expect("folder");
+    std::fs::write(source.join("kept.jpg"), &bytes).expect("photo");
+    f.data(
+        f.admin,
+        &format!(
+            r#"mutation {{ attachPhotoFolder(userId: "{}", path: "{}") {{ id }} }}"#,
+            f.owner.user,
+            source.display()
+        ),
+    )
+    .await;
+    let queued = f
+        .store
+        .next_queued_photo_import()
+        .await
+        .expect("next")
+        .expect("queued");
+    f.vault.run_import(queued.clone()).await;
+    let done = f
+        .store
+        .get_photo_import(queued.id)
+        .await
+        .expect("get")
+        .expect("there");
+    assert_eq!((done.imported, done.skipped), (1, 0));
+    let asset = f
+        .store
+        .get_photo_asset(work)
+        .await
+        .expect("asset")
+        .expect("there");
+    assert!(asset.has_original, "the original is back");
+    assert_eq!(asset.fidelity, PhotoFidelity::Original);
+}

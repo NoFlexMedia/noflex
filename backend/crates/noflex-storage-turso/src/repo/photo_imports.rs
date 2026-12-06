@@ -238,7 +238,9 @@ pub(crate) async fn imports(
 }
 
 /// A cancelled import stays cancelled: the worker's last progress report
-/// may cross the owner's cancel.
+/// may cross the owner's cancel. Only one still receiving is queued: the
+/// last two archives can arrive together, and the later must not queue
+/// again an import the earlier's already started, or finished.
 pub(crate) async fn update_import(
     conn: &Connection,
     import: &PhotoImport,
@@ -246,6 +248,9 @@ pub(crate) async fn update_import(
     let Some(stored) = get_import(conn, import.id).await? else {
         return Err(StorageError::NotFound);
     };
+    if import.state == PhotoImportState::Queued && stored.state != PhotoImportState::Receiving {
+        return Ok(stored.state);
+    }
     let state = if stored.state == PhotoImportState::Cancelled {
         PhotoImportState::Cancelled
     } else {

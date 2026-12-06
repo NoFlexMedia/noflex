@@ -648,7 +648,9 @@ impl Run<'_> {
             restores: None,
         };
         let work = match storage.begin_photo_upload(&upload, self.quota).await {
-            Ok(UploadStart::New(_)) => match ingest.land(&upload, &self.key).await {
+            // Landed as begun: one the library keeps only as its optimized
+            // copy brings its original back.
+            Ok(UploadStart::New(started)) => match ingest.land(&started, &self.key).await {
                 Ok(work) => Ok(work),
                 Err(IngestError::Duplicate) => return Outcome::Skipped,
                 Err(error) => {

@@ -24,7 +24,6 @@ import '../../services/toast_service.dart';
 import '../../theme.dart';
 import '../../widgets/nf_button.dart';
 import '../../widgets/nf_field.dart';
-import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_press.dart';
 import '../../widgets/nf_state.dart';
 import 'album_menu.dart';
@@ -684,80 +683,67 @@ class _AlbumPageState extends State<AlbumPage> {
     ),
   );
 
-  Future<void> _more(AlbumPageData album, {bool compact = false}) async {
+  /// The album's secondary actions. A phone's bar keeps room for the
+  /// title, so sharing and liking are among them there.
+  List<PhotosMenuItem> _more(AlbumPageData album, {required bool compact}) {
     final owner = album.access == GAlbumAccess.OWNER;
-    final choice = await pickOption<String>(
-      title: album.title,
-      options: [
-        // On a phone the bar keeps room for the title.
-        if (compact) ...[
-          const NfOption(
-            'members',
-            'Shared with',
-            leading: Icon(PhosphorIconsRegular.usersThree, size: 20),
+    final liked = _social.album.likes.value?.liked ?? false;
+    return [
+      if (compact) ...[
+        PhotosMenuItem(
+          'Shared with',
+          PhosphorIconsRegular.usersThree,
+          () => _openMembers(album),
+        ),
+        if (owner)
+          PhotosMenuItem(
+            'Share by link',
+            PhosphorIconsRegular.linkSimple,
+            () => _openLinks(album),
           ),
-          if (owner)
-            const NfOption(
-              'links',
-              'Share by link',
-              leading: Icon(PhosphorIconsRegular.linkSimple, size: 20),
-            ),
-        ],
-        if (album.itemCount > 0)
-          NfOption(
-            'download',
-            hasCameraRoll ? 'Save to phone' : 'Download',
-            leading: const Icon(PhosphorIconsRegular.downloadSimple, size: 20),
-          ),
-        if (owner) ...const [
-          NfOption(
-            'edit',
-            'Rename or describe…',
-            leading: Icon(PhosphorIconsRegular.pencilSimple, size: 20),
-          ),
-          NfOption(
-            'fidelity',
-            'Keep photos as…',
-            detail: 'Original, or with the storage saver',
-            leading: Icon(PhosphorIconsRegular.hardDrives, size: 20),
-          ),
-          NfOption(
-            'delete',
-            'Delete album',
-            leading: Icon(
-              PhosphorIconsRegular.trash,
-              size: 20,
-              color: NfColors.danger,
-            ),
-          ),
-        ] else
-          const NfOption(
-            'leave',
-            'Leave album',
-            leading: Icon(
-              PhosphorIconsRegular.signOut,
-              size: 20,
-              color: NfColors.danger,
-            ),
+        if (_social.album.likes.value != null)
+          PhotosMenuItem(
+            liked ? 'Unlike' : 'Like',
+            PhosphorIconsRegular.heart,
+            () => unawaited(_social.album.toggleLike()),
           ),
       ],
-    );
-    switch (choice) {
-      case 'members':
-        _openMembers(album);
-      case 'links':
-        _openLinks(album);
-      case 'fidelity':
-        if (await openAlbumFidelity(album) ?? false) unawaited(_load());
-      case 'edit':
-        if (await openAlbumEdit(album) ?? false) unawaited(_load());
-      case 'download':
-        await downloadAlbum(act.AlbumSummary.fromCard(album));
-      case 'delete':
-        await _delete(album);
-      case 'leave':
-        await _leave(album);
-    }
+      if (album.itemCount > 0)
+        PhotosMenuItem(
+          hasCameraRoll ? 'Save to phone' : 'Download',
+          PhosphorIconsRegular.downloadSimple,
+          () => unawaited(downloadAlbum(act.AlbumSummary.fromCard(album))),
+        ),
+      if (owner) ...[
+        PhotosMenuItem(
+          'Rename or describe…',
+          PhosphorIconsRegular.pencilSimple,
+          () => unawaited(() async {
+            if (await openAlbumEdit(album) ?? false) unawaited(_load());
+          }()),
+        ),
+        PhotosMenuItem(
+          'Keep photos as…',
+          PhosphorIconsRegular.hardDrives,
+          () => unawaited(() async {
+            if (await openAlbumFidelity(album) ?? false) unawaited(_load());
+          }()),
+          detail: 'Original, or with the storage saver',
+        ),
+        PhotosMenuItem(
+          'Delete album',
+          PhosphorIconsRegular.trash,
+          () => unawaited(_delete(album)),
+          danger: true,
+        ),
+      ] else
+        PhotosMenuItem(
+          'Leave album',
+          PhosphorIconsRegular.signOut,
+          () => unawaited(_leave(album)),
+          danger: true,
+        ),
+    ];
   }
 
   Future<void> _delete(AlbumPageData album) async {
@@ -776,6 +762,7 @@ class _AlbumPageState extends State<AlbumPage> {
   Widget build(BuildContext context) => SignalBuilder(
     builder: (context) {
       final album = _album.value;
+      final compact = context.windowClass.isCompact;
       return Scaffold(
         appBar: PhotosBar(
           title: album?.title ?? 'Album',
@@ -789,7 +776,7 @@ class _AlbumPageState extends State<AlbumPage> {
                       label: 'Add photos',
                       onPressed: () => unawaited(_addPhotos(album)),
                     ),
-                  if (!context.windowClass.isCompact) ...[
+                  if (!compact) ...[
                     NfIconButton(
                       icon: PhosphorIconsRegular.usersThree,
                       label: 'Shared with',
@@ -801,19 +788,15 @@ class _AlbumPageState extends State<AlbumPage> {
                         label: 'Share by link',
                         onPressed: () => _openLinks(album),
                       ),
+                    LikeButton(thread: _social.album),
                   ],
-                  LikeButton(thread: _social.album),
                   _ActivityButton(
                     unseen: _unseen.value,
                     on: _panel.value && _wide(context),
                     onPressed: _togglePanel,
                   ),
                 ],
-          onMore: album == null
-              ? null
-              : () => unawaited(
-                  _more(album, compact: context.windowClass.isCompact),
-                ),
+          more: album == null ? const [] : _more(album, compact: compact),
         ),
         // What's being uploaded into it shows in the shell's tray.
         body: _content(context, album),

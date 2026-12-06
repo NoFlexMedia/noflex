@@ -102,6 +102,23 @@ class PhotosActions extends SignalWidget {
   }
 }
 
+/// One of a page's secondary actions, behind its overflow.
+class PhotosMenuItem {
+  const PhotosMenuItem(
+    this.label,
+    this.icon,
+    this.onSelected, {
+    this.detail,
+    this.danger = false,
+  });
+
+  final String label;
+  final IconData icon;
+  final VoidCallback onSelected;
+  final String? detail;
+  final bool danger;
+}
+
 class _More extends StatelessWidget {
   const _More(this.onPressed);
   final VoidCallback onPressed;
@@ -113,6 +130,27 @@ class _More extends StatelessWidget {
     size: 40,
     onPressed: onPressed,
   );
+}
+
+/// [items] in a sheet titled [title]; the one picked runs once it's closed.
+Future<void> openPhotosMenu(String title, List<PhotosMenuItem> items) async {
+  final picked = await pickOption<int>(
+    title: title,
+    options: [
+      for (final (index, item) in items.indexed)
+        NfOption(
+          index,
+          item.label,
+          detail: item.detail,
+          leading: Icon(
+            item.icon,
+            size: 20,
+            color: item.danger ? NfColors.danger : null,
+          ),
+        ),
+    ],
+  );
+  if (picked != null) items[picked].onSelected();
 }
 
 /// The header at the top of a place in Photos, in its page: the title large,
@@ -174,9 +212,13 @@ class PhotosHeader extends StatelessWidget {
 }
 
 /// The bar over a Photos page. Pushed over another, it has a way back on
-/// every platform and a title the size of any page's bar; a place of Photos'
-/// own, opened in place from the sidebar, has the timeline's large title
-/// instead, as [PhotosHeader].
+/// every platform; a place of Photos' own, opened in place from the sidebar,
+/// has the timeline's large title instead, as [PhotosHeader].
+///
+/// A phone's bar is Google Photos': the way back, at most two of the page's
+/// own actions and the overflow, with the title large under it, so a long
+/// album name isn't cut short by icons. Upload, Photos settings and the
+/// page's [more] are all behind the overflow there.
 class PhotosBar extends StatelessWidget implements PreferredSizeWidget {
   const PhotosBar({
     super.key,
@@ -184,33 +226,53 @@ class PhotosBar extends StatelessWidget implements PreferredSizeWidget {
     this.subtitle,
     this.avatar,
     this.actions,
-    this.onMore,
-    this.addsPhotos = false,
+    this.more = const [],
     this.uploads = true,
+    this.addsPhotos = false,
+    this.titled = true,
   });
 
   final String title;
   final String? subtitle;
   final Widget? avatar;
+
+  /// The page's own, on the bar at every width: on a phone, no more than
+  /// two, the rest belonging in [more].
   final List<Widget>? actions;
 
-  /// Opens the page's secondary actions, from the overflow at the end.
-  final VoidCallback? onMore;
-
-  /// The page has its own way to add photos (an album's Add photos, which
-  /// uploads from this device too), so a phone's bar leaves Upload to it
-  /// and keeps room for the title.
-  final bool addsPhotos;
+  /// The page's secondary actions, behind the overflow at the end.
+  final List<PhotosMenuItem> more;
 
   /// Upload sends to the library's timeline. A page whose photos are kept
   /// apart (the Locked Folder, which adds its own) leaves it out, so nothing
   /// meant for it lands there.
   final bool uploads;
 
-  /// The large title's: a pushed page's bar is shorter, which the
-  /// scaffold allows for.
+  /// The page has its own way to add photos (an album's Add photos, which
+  /// uploads from this device too), so a phone's overflow leaves Upload to
+  /// it rather than offer one that lands in the timeline instead.
+  final bool addsPhotos;
+
+  /// Whether a phone shows the title large under the bar. A page whose own
+  /// heading already says what it is (a person's face and name) says no,
+  /// and a phone's bar is then just its actions.
+  final bool titled;
+
+  /// The scaffold gives the bar this much whatever it draws, and a getter
+  /// has no context: a phone's is told by the window's own width, which is
+  /// what [WindowContext.windowClass] reads too.
   @override
-  Size get preferredSize => Size.fromHeight(subtitle == null ? 64 : 86);
+  Size get preferredSize {
+    final view = WidgetsBinding.instance.platformDispatcher.implicitView;
+    final phone =
+        view != null &&
+        WindowClass.ofWidth(view.physicalSize.width / view.devicePixelRatio)
+            .isCompact;
+    if (phone) {
+      return Size.fromHeight(56 + (!titled ? 0 : (subtitle == null ? 52 : 74)));
+    }
+    return Size.fromHeight(subtitle == null ? 64 : 86);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -230,22 +292,18 @@ class PhotosBar extends StatelessWidget implements PreferredSizeWidget {
               subtitle: subtitle,
               avatar: avatar,
               actions: actions ?? const [],
-              onMore: onMore,
+              onMore: more.isEmpty ? null : () => _openMore(compact: false),
             ),
           ),
         ),
       );
     }
-    final compact = context.windowClass.isCompact;
+    if (context.windowClass.isCompact) return _phone(context);
     return AppBar(
       backgroundColor: NfColors.bg,
       surfaceTintColor: Colors.transparent,
       foregroundColor: NfColors.text,
       toolbarHeight: subtitle == null ? 56 : 64,
-      // A phone's bar is crowded once a page has actions of its own: the
-      // title has what the back button and the gap before it can spare.
-      leadingWidth: compact ? 48 : null,
-      titleSpacing: compact ? 4 : null,
       title: Row(
         children: [
           if (avatar != null) ...[avatar!, const SizedBox(width: 12)],
@@ -274,10 +332,90 @@ class PhotosBar extends StatelessWidget implements PreferredSizeWidget {
       ),
       actions: [
         ...?actions,
-        PhotosActions(upload: uploads && !(compact && addsPhotos)),
-        if (onMore != null) _More(onMore!),
+        PhotosActions(upload: uploads),
+        if (more.isNotEmpty) _More(() => unawaited(_openMore(compact: false))),
         const SizedBox(width: 8),
       ],
     );
+  }
+
+  Widget _phone(BuildContext context) {
+    final gutter = context.gutter;
+    final bar = AppBar(
+      backgroundColor: NfColors.bg,
+      surfaceTintColor: Colors.transparent,
+      foregroundColor: NfColors.text,
+      toolbarHeight: 56,
+      actions: [
+        ...?actions,
+        _More(() => unawaited(_openMore(compact: true))),
+        const SizedBox(width: 4),
+      ],
+    );
+    if (!titled) return bar;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        bar,
+        ColoredBox(
+          color: NfColors.bg,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 12),
+            child: Row(
+              children: [
+                if (avatar != null) ...[avatar!, const SizedBox(width: 12)],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: NfType.pageTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (subtitle != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          subtitle!,
+                          style: NfType.small,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// The page's own secondary actions; on a phone, what the bar has no room
+  /// for comes after them.
+  Future<void> _openMore({required bool compact}) {
+    final library = getIt<PhotosService>().library.value;
+    // What deletes or leaves stays last, after what the bar had no room for.
+    return openPhotosMenu(title, [
+      ...more.where((item) => !item.danger),
+      if (compact) ...[
+        if (uploads && !addsPhotos && library != null)
+          PhotosMenuItem(
+            'Upload…',
+            PhosphorIconsRegular.uploadSimple,
+            () => unawaited(openPhotosUpload()),
+          ),
+        PhotosMenuItem(
+          'Photos settings',
+          PhosphorIconsRegular.gearSix,
+          () => unawaited(openPhotosSettings()),
+        ),
+      ],
+      ...more.where((item) => item.danger),
+    ]);
   }
 }

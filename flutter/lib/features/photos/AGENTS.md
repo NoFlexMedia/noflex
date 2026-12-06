@@ -17,6 +17,7 @@ Grouped as Google Photos groups them, with the web's names (`photos_places.dart`
 
 - **Every Photos page's header comes from `photos_header.dart`**: `PhotosBar` as a page's app bar, or `PhotosHeader` where the header scrolls with the page (the timeline, the hub). Don't hand-roll one, or put an `NfPageBar` on a Photos page.
 - It's back (on desktop too, whenever the page was pushed), the title with an optional face or cover, a line under it, the page's own actions, then what every Photos page offers (Search where Photos starts, Upload when there's a library, the gear), and the page's overflow (`onMore`) last. A place opened in place gets the timeline's large title; a pushed page gets a page bar's.
+- **A phone's bar is Google Photos'**: back, at most two of the page's own actions, and the overflow, with the title large under the bar. Upload, the gear and the page's secondary actions (`more`, as `PhotosMenuItem`s) are behind the overflow there, so a long album name isn't cut short. A page whose heading already names it (a person's) passes `titled: false`.
 - Upload's progress (`UploadTray`) shows in the shell under every Photos page, not inside one.
 
 ## Search and settings

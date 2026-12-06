@@ -854,7 +854,7 @@ class _PersonPageState extends State<PersonPage> {
     builder: (context) {
       final cluster = _cluster.value;
       return Scaffold(
-        appBar: PhotosBar(title: _pet ? 'Pet' : 'Person'),
+        appBar: PhotosBar(title: _pet ? 'Pet' : 'Person', titled: false),
         body: () {
           if (cluster == null) {
             if (_error.value case final error?) {

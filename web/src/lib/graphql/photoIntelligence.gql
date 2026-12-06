@@ -59,11 +59,23 @@ query PhotoPlaceMore($id: ID!, $offset: Int!) @cache(policy: NetworkOnly) {
 }
 
 query PhotoAnalysis @cache(policy: NetworkOnly) {
-  photoAnalysis { kind available analysed failed pending }
+  photoAnalysis { kind available analysed failed pending downloading }
+}
+
+fragment PhotoAnalysisModelFields on PhotoAnalysisModel {
+  name kinds license source needsAcceptance accepted state downloadedBytes totalBytes error downloadable
 }
 
 query PhotoAnalysisModels @cache(policy: NetworkOnly) {
-  photoAnalysisModels { kind available model missing }
+  photoAnalysisModels { ...PhotoAnalysisModelFields }
+}
+
+subscription PhotoAnalysisModelsUpdates {
+  photoAnalysisModels { ...PhotoAnalysisModelFields }
+}
+
+mutation DownloadPhotoAnalysisModel($name: String!) {
+  downloadPhotoAnalysisModel(name: $name) { ...PhotoAnalysisModelFields }
 }
 
 query PhotoDuplicates @cache(policy: NetworkOnly) {

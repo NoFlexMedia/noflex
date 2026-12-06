@@ -27,6 +27,7 @@ export default {
     UserRestrictions: { keys: ["userId"] },
     ExternalIdentity: { keys: ["pluginId", "subject"] },
     PluginLink: { keys: ["pluginId"] },
+    PhotoAnalysisModel: { keys: ["name"] },
     PluginOverrideEntry: { keys: ["pluginId", "hook", "workKind"] },
     PhotoAsset: { keys: ["workId"] },
     PhotoLibrary: { keys: ["libraryId"] },

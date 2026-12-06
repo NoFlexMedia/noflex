@@ -77,44 +77,42 @@ class AppShell extends SignalWidget {
               children: [RemoteBar(), _BottomNav()],
             )
           : null,
-      body: ScrollNotificationObserver(
-        child: Stack(
-          children: [
-            Row(
-              children: [
-                if (!compact && width < sidebarMinWidth) const _Rail(),
-                if (width >= sidebarMinWidth) const Sidebar(),
-                Expanded(
-                  child: FoldsFromContent(
-                    left: navigationWidth,
-                    child: const _Content(),
-                  ),
-                ),
-              ],
-            ),
-            // Over the content, beside the navigation, and clear of the remote's
-            // bar. On a phone the remote's bar sits above the bottom navigation
-            // instead, below all of this.
-            if (compact)
-              const Positioned.fill(child: MiniPlayer())
-            else
-              Positioned(
-                left: navigationWidth,
-                top: 0,
-                right: 0,
-                bottom: 0,
-                child: const Column(
-                  children: [
-                    Expanded(child: MiniPlayer()),
-                    Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 8),
-                      child: RemoteBar(),
-                    ),
-                  ],
+      body: Stack(
+        children: [
+          Row(
+            children: [
+              if (!compact && width < sidebarMinWidth) const _Rail(),
+              if (width >= sidebarMinWidth) const Sidebar(),
+              Expanded(
+                child: FoldsFromContent(
+                  left: navigationWidth,
+                  child: const _Content(),
                 ),
               ),
-          ],
-        ),
+            ],
+          ),
+          // Over the content, beside the navigation, and clear of the remote's
+          // bar. On a phone the remote's bar sits above the bottom navigation
+          // instead, below all of this.
+          if (compact)
+            const Positioned.fill(child: MiniPlayer())
+          else
+            Positioned(
+              left: navigationWidth,
+              top: 0,
+              right: 0,
+              bottom: 0,
+              child: const Column(
+                children: [
+                  Expanded(child: MiniPlayer()),
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 8),
+                    child: RemoteBar(),
+                  ),
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }

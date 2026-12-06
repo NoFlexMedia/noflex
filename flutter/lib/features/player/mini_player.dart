@@ -531,6 +531,7 @@ class _FloatingCardState extends State<_FloatingCard> {
                 children: [
                   if (!native)
                     PlayerPicture(player: widget.player, radius: NfRadii.m),
+                  // Beside the centred Expand button, not under it.
                   Transform.translate(
                     offset: controls ? const Offset(-42, 0) : Offset.zero,
                     child: _MiniStatus(player: widget.player),

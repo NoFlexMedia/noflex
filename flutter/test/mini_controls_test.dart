@@ -67,25 +67,23 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: ScrollNotificationObserver(
-              child: Stack(
-                children: [
-                  ListView(
-                    controller: scroll,
-                    children: [
-                      Align(
-                        alignment: Alignment.topLeft,
-                        child: TextButton(
-                          onPressed: () => taps++,
-                          child: const Text('Outside'),
-                        ),
+            body: Stack(
+              children: [
+                ListView(
+                  controller: scroll,
+                  children: [
+                    Align(
+                      alignment: Alignment.topLeft,
+                      child: TextButton(
+                        onPressed: () => taps++,
+                        child: const Text('Outside'),
                       ),
-                      const SizedBox(height: 1800),
-                    ],
-                  ),
-                  const Positioned.fill(child: MiniPlayer()),
-                ],
-              ),
+                    ),
+                    const SizedBox(height: 1800),
+                  ],
+                ),
+                const Positioned.fill(child: MiniPlayer()),
+              ],
             ),
           ),
         ),

@@ -1658,6 +1658,7 @@
   .mini-ui:is(.revealed, :has(:focus-visible)) .mini-btn { pointer-events: auto; }
   .mini .waiting .loader { width: 22px; height: 22px; border-width: 2px; }
   .mini-error { color: var(--danger); }
+  /* Beside the centred Expand button rather than under it. */
   .mini:has(.mini-ui.revealed, .mini-ui :focus-visible) :is(.waiting, .mini-error) { translate: -42px 0; }
   /* Over the grip, whose enlarged hit area reaches under Play on a phone's small card. */
   .mini-btn { position: absolute; z-index: 3; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: #fff; cursor: pointer; pointer-events: none; transition: opacity var(--t) var(--ease-out), transform var(--t-fast) var(--ease-out); }

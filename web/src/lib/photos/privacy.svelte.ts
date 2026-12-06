@@ -36,7 +36,8 @@ export function remembered(kind: StepKind): StripChoice {
   return { ...DEFAULTS[kind] };
 }
 
-function remember(kind: StepKind, choice: StripChoice): void {
+/** Keep `choice` as this device's default for `kind`: the step offers it next time. */
+export function remember(kind: StepKind, choice: StripChoice): void {
   try {
     localStorage.setItem(keyOf(kind), JSON.stringify(choice));
   } catch {

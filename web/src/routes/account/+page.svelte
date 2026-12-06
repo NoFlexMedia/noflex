@@ -14,13 +14,16 @@
   import DownloadsTab from "$components/account/DownloadsTab.svelte";
   import HistoryTab from "$components/account/HistoryTab.svelte";
   import IntegrationsTab from "$components/account/IntegrationsTab.svelte";
+  import PhotosTab from "$components/account/PhotosTab.svelte";
   import ProfileTab from "$components/account/ProfileTab.svelte";
   import ServersTab from "$components/account/ServersTab.svelte";
   import SmartTranscodingTab from "$components/account/SmartTranscodingTab.svelte";
   import Tabs from "$components/ui/Tabs.svelte";
 
-  const TABS = ["profile", "devices", "smart", "servers", "integrations", "downloads", "history"];
-  let tab = $derived(TABS.includes(page.url.searchParams.get("tab") ?? "") ? page.url.searchParams.get("tab") : "profile");
+  // Photos is there for anyone with a library, who may make one, or whom others share with.
+  let photos = $derived(!!(app.photos.libraryId || app.photos.canCreate || app.photos.shared));
+  let tabs = $derived(["profile", "devices", "smart", ...(photos ? ["photos"] : []), "servers", "integrations", "downloads", "history"]);
+  let tab = $derived(tabs.includes(page.url.searchParams.get("tab") ?? "") ? page.url.searchParams.get("tab") : "profile");
 
   let { data: route } = $props();
   let account = $derived(route.account);
@@ -30,6 +33,7 @@
     { value: "profile", label: "Profile" },
     { value: "devices", label: "Devices & keys", count: data ? data.mySessions.length : null },
     { value: "smart", label: "Smart transcoding" },
+    ...(photos ? [{ value: "photos", label: "Photos" }] : []),
     { value: "servers", label: "Servers" },
     { value: "integrations", label: "Integrations" },
     { value: "downloads", label: "Offline copies", count: activeJobs || null },
@@ -65,6 +69,8 @@
       <BitsTabs.Content value="profile" class="panel-body"><ProfileTab {account} /></BitsTabs.Content>
       <BitsTabs.Content value="devices" class="panel-body"><DevicesTab {account} /></BitsTabs.Content>
       <BitsTabs.Content value="smart" class="panel-body"><SmartTranscodingTab /></BitsTabs.Content>
+      <!-- Read only while it shows: it asks after several things, and follows a conversion. -->
+      {#if photos}<BitsTabs.Content value="photos" class="panel-body">{#if tab === "photos"}<PhotosTab />{/if}</BitsTabs.Content>{/if}
       <BitsTabs.Content value="servers" class="panel-body"><ServersTab /></BitsTabs.Content>
       <BitsTabs.Content value="integrations" class="panel-body"><IntegrationsTab {account} /></BitsTabs.Content>
       <BitsTabs.Content value="downloads" class="panel-body"><DownloadsTab {account} /></BitsTabs.Content>

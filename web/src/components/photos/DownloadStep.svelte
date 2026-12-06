@@ -4,7 +4,8 @@
   import Dialog from "$components/ui/Dialog.svelte";
 
   // The one step before anything is saved: what to leave out of the files.
-  // Asked through `downloadStep.ask`, and mounted once, in the Photos layout.
+  // Asked through `downloadStep.ask`, and mounted in the Photos layout and in
+  // Account → Photos (the export), which never show together.
   let pending = $derived(downloadStep.pending);
   // It shows over the photo viewer as any dialog does. Never portal it into
   // the viewer: bits-ui then leaves the page's pointer lock behind on close.

@@ -1,7 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import CloudArrowUp from "phosphor-svelte/lib/CloudArrowUp";
-  import GearSix from "phosphor-svelte/lib/GearSix";
   import Images from "phosphor-svelte/lib/Images";
   import LockSimple from "phosphor-svelte/lib/LockSimple";
   import UploadSimple from "phosphor-svelte/lib/UploadSimple";
@@ -17,7 +16,6 @@
   import { attempt } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
   import EncryptionChoice from "$components/photos/EncryptionChoice.svelte";
-  import LibrarySettings from "$components/photos/LibrarySettings.svelte";
   import Memories from "$components/photos/Memories.svelte";
   import PhotosHeader from "$components/photos/PhotosHeader.svelte";
   import { pickPhotos, queuePhotos } from "$components/photos/PhotosUpload.svelte";
@@ -105,7 +103,6 @@
       .catch(() => { addTo = null; });
   });
 
-  let settingsOpen = $state(false);
   let used = $derived(library ? library.usage.storedBytes + library.usage.reservedBytes : 0);
 </script>
 
@@ -137,9 +134,7 @@
       </State>
     {/if}
   {:else}
-    <PhotosHeader title="Photos" subtitle={`${total} ${total === 1 ? "photo or video" : "photos and videos"} · ${used ? bytes(used) : "0 B"}${library.quotaBytes != null ? ` of ${bytes(library.quotaBytes)}` : ""}`}>
-      {#snippet actions()}<button class="icon-btn" type="button" aria-label="Photos settings" onclick={() => (settingsOpen = true)}><GearSix /></button>{/snippet}
-    </PhotosHeader>
+    <PhotosHeader title="Photos" subtitle={`${total} ${total === 1 ? "photo or video" : "photos and videos"} · ${used ? bytes(used) : "0 B"}${library.quotaBytes != null ? ` of ${bytes(library.quotaBytes)}` : ""}`} />
 
     {#if timeline.loaded && !timeline.months.length}
       <State icon={Images} title="Nothing here yet" message="Drop photos and videos anywhere on this page, or upload a folder of them. Your phone can back up here too, from the NoFlex app.">
@@ -156,8 +151,6 @@
   <div class="drop" aria-hidden="true"><div><CloudArrowUp size={40} /><strong>Drop to upload</strong><span>Photos, videos and whole folders</span></div></div>
 {/if}
 
-
-<LibrarySettings bind:open={settingsOpen} {library} {policy} onsaved={() => refetch(home)} />
 
 <style>
   .skeleton.head { height: 64px; width: 280px; border-radius: 12px; }

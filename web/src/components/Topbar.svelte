@@ -5,13 +5,14 @@
   import Sparkle from "phosphor-svelte/lib/Sparkle";
   import ClockCounterClockwise from "phosphor-svelte/lib/ClockCounterClockwise";
   import Devices from "phosphor-svelte/lib/Devices";
+  import Images from "phosphor-svelte/lib/Images";
   import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
   import ShieldCheck from "phosphor-svelte/lib/ShieldCheck";
   import SidebarSimple from "phosphor-svelte/lib/SidebarSimple";
   import SignOut from "phosphor-svelte/lib/SignOut";
   import User from "phosphor-svelte/lib/User";
   import { page } from "$app/state";
-  import { inPhotos } from "$lib/photos/nav.js";
+  import { inPhotos, SETTINGS_HREF } from "$lib/photos/nav.js";
   import { app, logout } from "$lib/session.svelte.js";
   import { palette, sidebar, toggleSidebar } from "$lib/ui.svelte.js";
   import { titleCase } from "$format";
@@ -26,6 +27,7 @@
   let scrolled = $state(false);
   const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
   let photos = $derived(inPhotos(page.url.pathname) && !!app.photos.libraryId);
+  let photoSettings = $derived(!!(app.photos.libraryId || app.photos.canCreate || app.photos.shared));
 </script>
 
 <svelte:window onscroll={() => (scrolled = scrollY > 8)} />
@@ -61,6 +63,7 @@
     <MenuItem icon={Devices} href="/account?tab=devices">Devices & keys</MenuItem>
     <MenuItem icon={Sparkle} href="/account?tab=smart">Smart transcoding</MenuItem>
     <MenuItem icon={ClockCounterClockwise} href="/account?tab=history">Watch history</MenuItem>
+    {#if photoSettings}<MenuItem icon={Images} href={SETTINGS_HREF}>Photos settings</MenuItem>{/if}
     {#if app.viewer.isAdmin}<MenuItem icon={ShieldCheck} href="/admin">Administration</MenuItem>{/if}
     <div class="nf-menu-sep"></div>
     <MenuItem icon={SignOut} onSelect={logout}>Sign out</MenuItem>

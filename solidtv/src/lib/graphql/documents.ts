@@ -127,7 +127,7 @@ export const MY_DEVICES = graphql(`query MyDevices { myDevices { ...DeviceFields
 
 const SMART_MARK = graphql(`
 fragment SmartMarkFields on SmartTranscodeMark {
-  work { ...WorkCard }
+  work { ...WorkCard seriesTitle }
   device { id name }
   markedAt
   state

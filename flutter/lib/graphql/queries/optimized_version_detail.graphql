@@ -4,6 +4,6 @@ query OptimizedVersionDetail($id: ID!) {
     id
     unwantedSince
     targets { user { id name username avatarUrl } reason device { id name client } }
-    marks { user { id name username avatarUrl } work { id title } device { id name } }
+    marks { user { id name username avatarUrl } work { id kind title seriesTitle } device { id name } }
   }
 }

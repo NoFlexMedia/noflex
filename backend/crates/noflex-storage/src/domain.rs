@@ -2655,18 +2655,23 @@ impl Work {
             .unwrap_or_default())
     }
 
-    /// Title of the series this episode belongs to, for showing an episode
-    /// away from its series. Null for anything but an episode.
+    /// Title of the series this season or episode belongs to, for showing it
+    /// away from its series. Null for other works or when no series is found.
     #[graphql(complexity = 2)]
     async fn series_title(
         &self,
         ctx: &async_graphql::Context<'_>,
     ) -> async_graphql::Result<Option<String>> {
         crate::access::request_user(ctx)?;
-        let series = self
-            .series_of_episode(complex_storage(ctx)?.as_ref())
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        let series = match (self.kind, self.parent_id) {
+            (WorkKind::Season, Some(parent)) => load_visible_work(ctx, parent)
+                .await?
+                .filter(|parent| parent.kind == WorkKind::Series),
+            _ => self
+                .series_of_episode(complex_storage(ctx)?.as_ref())
+                .await
+                .map_err(|e| async_graphql::Error::new(e.to_string()))?,
+        };
         Ok(series.map(|series| series.title))
     }
 

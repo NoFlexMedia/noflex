@@ -5980,8 +5980,8 @@ type Work {
 	"""
 	seriesExternalIds: [ExternalId!]!
 	"""
-	Title of the series this episode belongs to, for showing an episode
-	away from its series. Null for anything but an episode.
+	Title of the series this season or episode belongs to, for showing it
+	away from its series. Null for other works or when no series is found.
 	"""
 	seriesTitle: String
 	"""

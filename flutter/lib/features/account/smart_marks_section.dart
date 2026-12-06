@@ -142,6 +142,9 @@ class _MarkRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (label, detail) = _describe(mark);
+    final work = mark.work;
+    final series = work.kind == GWorkKind.SEASON ? work.seriesTitle : null;
+    final title = series == null ? work.title : '$series · ${work.title}';
     final scope = mark.device == null
         ? 'For your devices with smart transcoding on'
         : 'For ${mark.device!.name} only';
@@ -150,10 +153,11 @@ class _MarkRow extends StatelessWidget {
       children: [
         AccountRow(
           icon: PhosphorIconsRegular.sparkle,
-          title: mark.work.title,
+          title: title,
           detail: [label, scope, ?detail].join(' · '),
           trailing: NfButton(
             label: 'Unmark',
+            semanticLabel: series == null ? null : 'Unmark $title',
             style: NfButtonStyle.ghost,
             size: NfButtonSize.small,
             onPressed: onUnmark,

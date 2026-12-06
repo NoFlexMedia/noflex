@@ -38,7 +38,7 @@
         id
         unwantedSince
         targets { user { id name username avatarUrl } reason device { id name client } }
-        marks { user { id name username avatarUrl } work { id title } device { id name } }
+        marks { user { id name username avatarUrl } work { id kind title seriesTitle } device { id name } }
       }
     }
   `);
@@ -221,10 +221,11 @@
           </li>
         {/each}
         {#each viewer.marks as mark}
+          {@const seasonTitle = mark.work.kind === "SEASON" && mark.work.seriesTitle ? `${mark.work.seriesTitle} · ${mark.work.title}` : null}
           <li>
             <span class="row-icon"><BookmarkSimple size={17} /></span>
-            <span class="row-what"><span>Marked {mark.work.title}</span><small>{mark.device ? `For ${mark.device.name}` : "For all their devices"}</small></span>
-            <button class="btn ghost sm" onclick={() => unmark(version, mark)}>Unmark</button>
+            <span class="row-what"><span>Marked {seasonTitle ?? mark.work.title}</span><small>{mark.device ? `For ${mark.device.name}` : "For all their devices"}</small></span>
+            <button class="btn ghost sm" onclick={() => unmark(version, mark)} aria-label={seasonTitle ? `Unmark ${seasonTitle}` : undefined}>Unmark</button>
           </li>
         {/each}
       </ul>

@@ -399,6 +399,10 @@ async fn an_episode_names_its_series_but_never_local_ids() {
         })
     );
     assert_eq!(
+        series_ids(season).await,
+        json!({ "seriesTitle": "Show", "seriesExternalIds": [] })
+    );
+    assert_eq!(
         series_ids(series).await,
         json!({ "seriesTitle": null, "seriesExternalIds": [] })
     );

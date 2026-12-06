@@ -128,6 +128,10 @@ const Heading = (props: { text: string }) => (
   <text skipFocus height={44} lineHeight={44} fontSize={type.caption} fontWeight={weight.semibold} color={color.text2}>{props.text}</text>
 );
 
+function markTitle({ work }: SmartMark) {
+  return work.kind === "SEASON" && work.seriesTitle ? `${work.seriesTitle} · ${work.title}` : work.title;
+}
+
 // Back from a title opened here returns to the section it was opened from.
 let lastSection: Section = "playback";
 
@@ -177,7 +181,7 @@ export default function Account() {
     setDevices((list) => (list ?? []).map((item) => (item.id === device.id ? { ...item, ...data.updateDevice } : item)));
   });
   // OK on a row opens it, as on every other row with a chevron: leaving the list is a choice.
-  const markOptions = (mark: SmartMark) => choose(mark.work.title, [
+  const markOptions = (mark: SmartMark) => choose(markTitle(mark), [
     { value: "open", label: "Go to this title" },
     { value: "unmark", label: "Unmark", hint: "Keeps what’s already prepared" },
   ], "", (value) => {
@@ -248,7 +252,7 @@ export default function Account() {
               <SettingRow
                 width={PANEL_WIDTH}
                 place={`mark:${mark().work.id}:${mark().device?.id ?? ""}`}
-                label={mark().work.title}
+                label={markTitle(mark())}
                 detail={mark().device ? `For ${mark().device!.name} only` : "For your devices with smart transcoding on"}
                 value={mark().state === "PREPARING" ? `Preparing ${Math.round(mark().progress * 100)}%` : MARK_STATES[mark().state]}
                 onEnter={() => markOptions(mark())}

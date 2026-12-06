@@ -620,9 +620,9 @@ impl ServerPlaybackSessions {
 }
 
 /// The keyframe at or before `offset_ms` in `media`, where a copied video
-/// stream has to start. Reporting it keeps the player's timeline (offset plus
-/// stream time) from running up to a GOP ahead of the picture. `offset_ms`
-/// itself when the lookup finds none or fails.
+/// stream shows a picture from its first moment: from anywhere else, it has
+/// none until the next keyframe. `offset_ms` itself when the lookup finds
+/// none or fails.
 async fn snap_to_keyframe(media: &MediaFile, offset_ms: i64) -> i64 {
     let target = offset_ms as f64 / 1000.0;
     match noflex_scanner::ffprobe::keyframe_at_or_before(Path::new(&media.path), target, None).await

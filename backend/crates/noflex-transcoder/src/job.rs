@@ -1018,6 +1018,122 @@ mod tests {
         assert!(handle.output_dir.join("segment_00000.ts").exists());
     }
 
+    /// Seconds of video and of audio in the HLS output at `playlist`, from
+    /// its packet counts at `fps` and 1024-sample AAC frames at 48 kHz.
+    async fn output_seconds(
+        ffmpeg: &std::path::Path,
+        playlist: &std::path::Path,
+        fps: f64,
+    ) -> (f64, f64) {
+        let out = tokio::process::Command::new(ffmpeg.with_file_name("ffprobe"))
+            .args(["-v", "error", "-count_packets"])
+            .args(["-show_entries", "stream=codec_type,nb_read_packets"])
+            .args(["-of", "csv=p=0"])
+            .arg(playlist)
+            .output()
+            .await
+            .expect("ffprobe");
+        let text = String::from_utf8_lossy(&out.stdout);
+        let packets = |kind: &str| {
+            text.lines()
+                .find_map(|line| {
+                    line.strip_prefix(kind)?
+                        .strip_prefix(',')?
+                        .parse::<f64>()
+                        .ok()
+                })
+                .unwrap_or_else(|| panic!("no {kind} packets in {text}"))
+        };
+        (packets("video") / fps, packets("audio") * 1024.0 / 48_000.0)
+    }
+
+    #[tokio::test]
+    async fn real_ffmpeg_copy_from_a_keyframe_starts_on_it() {
+        let Some(ffmpeg) = find_ffmpeg() else {
+            eprintln!("ffmpeg not on PATH; skipping");
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("noflex-job-seek-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Matroska with B-frames: ffmpeg seeks it 3/23 s before the time
+        // asked, into the GOP before a keyframe asked for exactly.
+        let input = dir.join("gop.mkv");
+        let generated = tokio::process::Command::new(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi"])
+            .args(["-i", "testsrc2=size=160x120:rate=24:duration=25"])
+            .args(["-f", "lavfi"])
+            .args(["-i", "sine=frequency=440:sample_rate=48000:duration=25"])
+            .args(["-c:v", "libx264", "-g", "240", "-keyint_min", "240"])
+            .args(["-sc_threshold", "0", "-bf", "3", "-c:a", "aac"])
+            .arg(&input)
+            .output()
+            .await
+            .expect("generate test input");
+        if !generated.status.success() {
+            eprintln!(
+                "can't generate the input; skipping: {}",
+                String::from_utf8_lossy(&generated.stderr)
+            );
+            return;
+        }
+
+        let mgr = FfmpegJobManager::new(&ffmpeg, &dir);
+        let ladder = LadderEntry {
+            max_pixels: 19_200,
+            video_codec: VideoCodec::H264,
+            video_profile: noflex_core::VideoProfile::H264High,
+            audio_codec: AudioCodec::Aac,
+            container: "ts".to_string(),
+            bitrate_kbps: 200,
+        };
+        let copied = AudioPlan::Copy {
+            codec: AudioCodec::Aac,
+        };
+        let encoded = AudioPlan::Encode {
+            codec: AudioCodec::Aac,
+            channels: 2,
+        };
+        for audio in [copied, encoded] {
+            let plan = TranscodePlan {
+                segment_container: HlsSegmentContainer::Ts,
+                video: VideoPlan::Copy {
+                    codec: VideoCodec::H264,
+                    range: crate::decision::VideoRange::Sdr,
+                    source: crate::decision::VideoRange::Sdr,
+                },
+                audio,
+            };
+            let mut request = TranscodeRequest::new(
+                TranscodeInput::File(input.clone()),
+                "index.m3u8",
+                plan,
+                Encoder::Software264,
+                ladder.clone(),
+            );
+            // The keyframe at 10 s, where the server reports the stream starts.
+            request.start_secs = Some(10.0);
+            let handle = mgr
+                .start_job(MediaFileId::new(), request)
+                .await
+                .expect("start copy");
+            let job = wait_terminal(&mgr, &handle.id, Duration::from_secs(60)).await;
+            assert_eq!(
+                job.status,
+                JobStatus::Completed,
+                "{audio:?}: {:?}",
+                job.error
+            );
+
+            let (video, audio_secs) =
+                output_seconds(&ffmpeg, &handle.output_dir.join("index.m3u8"), 24.0).await;
+            assert!((video - 15.0).abs() < 0.05, "{audio:?}: {video} s of video");
+            assert!(
+                (audio_secs - video).abs() < 0.1,
+                "{audio:?}: {audio_secs} s of audio to {video} s of video"
+            );
+        }
+    }
+
     /// `mp4`, whose `moov` follows its `mdat`, with a Dolby Vision
     /// configuration record for `profile` in its first sample entry, as a
     /// Dolby Vision encoder writes. It carries no RPUs: ffmpeg's encoders

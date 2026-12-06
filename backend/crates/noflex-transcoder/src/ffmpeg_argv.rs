@@ -290,6 +290,14 @@ pub fn build_ffmpeg_argv(req: &TranscodeRequest) -> Vec<String> {
     }
 
     push_streams(&mut argv, req);
+    if req.start_secs.is_some() {
+        // The seek lands on a keyframe before `start_secs`; in Matroska with
+        // B-frames it aims 3/23 s early, a whole GOP back from a keyframe
+        // asked for exactly. The muxer would shift every stream to start
+        // with the copied packets from there, so dropping them keeps the
+        // stream's zero at `start_secs`, where the session reports it.
+        argv.extend(["-copypriorss", "0"].map(String::from));
+    }
     if req.segment.start_number.is_some() {
         let start = req.start_secs.unwrap_or(0.0);
         argv.extend([

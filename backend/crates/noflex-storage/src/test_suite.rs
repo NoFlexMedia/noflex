@@ -13001,7 +13001,7 @@ async fn photo_library_key_is_set_once<S: Storage + ?Sized>(store: &S) {
         b"first",
         "a set key is never replaced"
     );
-    assert!(store.any_photo_library_key().await.expect("any"));
+    assert!(store.photos_key_in_use().await.expect("any"));
     assert!(matches!(
         store.init_photo_library_key(LibraryId::new(), b"x").await,
         Err(StorageError::NotFound)

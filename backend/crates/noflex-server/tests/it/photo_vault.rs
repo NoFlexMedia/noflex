@@ -609,6 +609,31 @@ async fn passphrase_guesses_at_once_run_into_the_limit() {
 }
 
 #[tokio::test]
+async fn a_lost_key_stops_the_server_when_only_the_locked_folder_needs_it() {
+    let f = fixture().await;
+    f.data(
+        f.owner,
+        r#"mutation { setUpLockedFolder(passphrase: "correct horse") { setUp } }"#,
+    )
+    .await;
+    f.upload("secret.jpg", &jpeg(9), true).await;
+    // Nothing outside the folder ever needed the library's own key.
+    assert_eq!(
+        f.store.photo_library_key(f.library).await.expect("key"),
+        None
+    );
+    std::fs::remove_file(f.dir.path().join("photos.key")).expect("lose the key");
+    assert!(matches!(
+        PhotoKeys::open(f.dir.path(), f.store.clone()).await,
+        Err(noflex_server::photos::PhotoKeyError::Missing { .. })
+    ));
+    assert!(
+        !f.dir.path().join("photos.key").exists(),
+        "no replacement key is made"
+    );
+}
+
+#[tokio::test]
 async fn an_attached_folder_is_copied_in_and_left_as_it_was() {
     let f = fixture().await;
     let source = f.dir.path().join("Old Photos");

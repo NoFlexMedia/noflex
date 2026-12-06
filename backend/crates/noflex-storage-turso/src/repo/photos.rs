@@ -309,10 +309,11 @@ pub(crate) async fn init_library_key(
         .ok_or_else(|| StorageError::Backend("a set key read back empty".into()))
 }
 
-pub(crate) async fn any_library_key(conn: &Connection) -> StorageResult<bool> {
+pub(crate) async fn key_in_use(conn: &Connection) -> StorageResult<bool> {
     let mut rows = conn
         .query(
-            "SELECT EXISTS (SELECT 1 FROM photo_libraries WHERE wrapped_key IS NOT NULL)",
+            "SELECT EXISTS (SELECT 1 FROM photo_libraries WHERE wrapped_key IS NOT NULL) \
+                 OR EXISTS (SELECT 1 FROM photo_locked_folders)",
             (),
         )
         .await

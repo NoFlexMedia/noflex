@@ -821,9 +821,9 @@ impl Storage for TursoStore {
             repo::photos::init_library_key(conn, library, wrapped)
         })
     }
-    async fn any_photo_library_key(&self) -> StorageResult<bool> {
+    async fn photos_key_in_use(&self) -> StorageResult<bool> {
         let (_schema, conn) = self.reader().await?;
-        repo::photos::any_library_key(&conn).await
+        repo::photos::key_in_use(&conn).await
     }
     async fn photo_usage(&self, library: LibraryId) -> StorageResult<PhotoUsage> {
         let (_schema, conn) = self.reader().await?;

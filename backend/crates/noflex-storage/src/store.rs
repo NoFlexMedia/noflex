@@ -487,9 +487,10 @@ pub trait Storage: crate::PhotoIntelligenceStorage + Send + Sync + 'static {
         library: LibraryId,
         wrapped: &[u8],
     ) -> StorageResult<Vec<u8>>;
-    /// Whether any Photos library has a data key, which only the server's
-    /// key can open.
-    async fn any_photo_library_key(&self) -> StorageResult<bool>;
+    /// Whether anything depends on the server's Photos key: a library's
+    /// data key, wrapped under it, or a Locked Folder, whose passphrase is
+    /// peppered with it.
+    async fn photos_key_in_use(&self) -> StorageResult<bool>;
     /// What `library` takes up: what its assets keep, and its uploads in
     /// flight.
     async fn photo_usage(&self, library: LibraryId) -> StorageResult<PhotoUsage>;

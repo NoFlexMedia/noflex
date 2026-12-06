@@ -17,8 +17,8 @@ pub const KEY_FILE: &str = "photos.key";
 pub enum PhotoKeyError {
     /// Photos were sealed under a key the data folder no longer has.
     #[error(
-        "{path} is missing, but Photos libraries were encrypted with it; restore it from a \
-         backup (photos can't be read without it)"
+        "{path} is missing, but Photos libraries or Locked Folders were encrypted with it; \
+         restore it from a backup (photos can't be read without it)"
     )]
     Missing { path: PathBuf },
     #[error(transparent)]
@@ -51,13 +51,14 @@ impl PhotoKeys {
     ///
     /// # Errors
     /// [`PhotoKeyError::Missing`] when it isn't, but some library's data key
-    /// was wrapped under it: carrying on would make a new key and leave
-    /// every photo unreadable. Otherwise the key file couldn't be read.
+    /// was wrapped under it or some Locked Folder's passphrase peppered with
+    /// it: carrying on would make a new key and leave every photo, or the
+    /// folder, unreadable. Otherwise the key file couldn't be read.
     pub async fn open(data_dir: &Path, storage: Arc<dyn Storage>) -> Result<Self, PhotoKeyError> {
         let path = data_dir.join(KEY_FILE);
         let kek = if path.exists() {
             Some(SecretKey::load(&path)?)
-        } else if storage.any_photo_library_key().await? {
+        } else if storage.photos_key_in_use().await? {
             return Err(PhotoKeyError::Missing { path });
         } else {
             None

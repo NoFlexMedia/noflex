@@ -42,6 +42,7 @@ import 'playback_position.dart';
 import 'playback_service.dart';
 import 'player_engine.dart';
 import 'quality.dart';
+import 'seek_run.dart';
 import 'video_surface.dart';
 import 'watch_room_sync.dart';
 
@@ -205,6 +206,7 @@ class PlayerController {
   Timer? _countdownTimer;
   Timer? _restartTimer;
   Timer? _flashTimer;
+  Timer? _runTimer;
   Timer? _statsTimer;
   Timer? _hwCheck;
   Timer? _qualityTimer;
@@ -238,6 +240,11 @@ class PlayerController {
   final nextUp = signal<WorkSummary?>(null);
   final countdown = signal<int?>(null);
   final flash = signal<IconData?>(null);
+
+  /// The total of a run of skips by the viewer's step, in seconds, while the
+  /// scrubber's playhead shows it.
+  final seekRun = signal<int?>(null);
+  final _run = SeekRun();
   final audioTracks = signal<List<AudioTrack>>(const []);
   final embeddedSubtitles = signal<List<mk.SubtitleTrack>>(const []);
   final subtitleIndex = signal<int?>(null);
@@ -810,6 +817,25 @@ class PlayerController {
 
   void skip(int deltaMs) => seekTo(_sourceTime + deltaMs);
 
+  /// A skip by the viewer's step, from a button, a key or a double tap: only
+  /// these count toward [seekRun]. Scrubbing, chapters, a remote and the
+  /// picture-in-picture window seek without it.
+  void skipByStep({required bool forward}) {
+    final current = _current;
+    if (current == null || isGuest.value || current.live) return;
+    final step = _service.skipStep.value * (forward ? 1 : -1);
+    skip(step * 1000);
+    seekRun.value = _run.add(step);
+    _runTimer?.cancel();
+    _runTimer = Timer(SeekRun.hold, _endRun);
+  }
+
+  void _endRun() {
+    _runTimer?.cancel();
+    _run.end();
+    seekRun.value = null;
+  }
+
   /// Within what's buffered a seek is native. Before a transcode's offset or
   /// past its buffer, a new session starting at the target beats waiting for
   /// ffmpeg to get there.
@@ -885,6 +911,8 @@ class PlayerController {
 
   void startScrub(int ms) {
     if (isGuest.value) return;
+    // The playhead follows the finger now, not a run's total.
+    _endRun();
     scrubTarget.value = ms;
     scrubbing.value = true;
     showChrome();
@@ -905,7 +933,10 @@ class PlayerController {
     chromeVisible.value = true;
     _idle?.cancel();
     _idle = Timer(_chromeIdle, () {
-      if (_engine.state.playing && !scrubbing.value && !infoOpen.value) {
+      // The scrubber stays up until a run's bubble has settled back.
+      if (seekRun.value != null) {
+        showChrome();
+      } else if (_engine.state.playing && !scrubbing.value && !infoOpen.value) {
         chromeVisible.value = false;
       }
     });
@@ -1326,10 +1357,10 @@ class PlayerController {
       action = toggle;
     } else if (key == LogicalKeyboardKey.arrowLeft ||
         key == LogicalKeyboardKey.keyJ) {
-      action = () => skip(-_service.skipStep.value * 1000);
+      action = () => skipByStep(forward: false);
     } else if (key == LogicalKeyboardKey.arrowRight ||
         key == LogicalKeyboardKey.keyL) {
-      action = () => skip(_service.skipStep.value * 1000);
+      action = () => skipByStep(forward: true);
     } else if (key == LogicalKeyboardKey.arrowUp) {
       action = () => unawaited(setVolume(volume.value + 5));
     } else if (key == LogicalKeyboardKey.arrowDown) {
@@ -1374,6 +1405,7 @@ class PlayerController {
       _countdownTimer,
       _restartTimer,
       _flashTimer,
+      _runTimer,
       _statsTimer,
       _hwCheck,
       _qualityTimer,

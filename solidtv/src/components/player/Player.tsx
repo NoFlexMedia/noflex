@@ -14,7 +14,7 @@ import { host } from "$lib/host.js";
 import { pickImage, sized } from "$lib/images.js";
 import { closePlayer, isAudioOnly, measured, nextSibling, type Playback, player, playWork, rememberQuality, restartSession, type SessionChange, stopSession } from "$lib/playback.js";
 import { clearTransport, reportNow, setTransport, type Transport } from "$lib/remote.js";
-import { chapterStops, PLAN_LABELS, subtitleBottom, subtitlePlace, TRANSCODE_REACH, type Stop } from "$player";
+import { chapterStops, PLAN_LABELS, SKIP_RUN_MS, skipLabel, skipRun, type SkipRun, subtitleBottom, subtitlePlace, TRANSCODE_REACH, type Stop } from "$player";
 import { thumbAt } from "$lib/player/trickplay.js";
 import type { AudioTrack, PlayerStats, VideoPlayer } from "$lib/player/types.js";
 import { cueAt, parseVtt, type Cue } from "$lib/player/vtt.js";
@@ -68,6 +68,8 @@ export default function Player(props: { playback: Playback }) {
   let countdownTimer: ReturnType<typeof setInterval> | undefined;
   let restartTimer: ReturnType<typeof setTimeout> | undefined;
   let scrubTimer: ReturnType<typeof setTimeout> | undefined;
+  let runTimer: ReturnType<typeof setTimeout> | undefined;
+  let run: SkipRun | null = null;
   let finalized = false;
   let closing = false;
   let switching = false;
@@ -80,6 +82,9 @@ export default function Player(props: { playback: Playback }) {
   const [chrome, setChrome] = createSignal(true);
   const [error, setError] = createSignal("");
   const [scrub, setScrub] = createSignal<number | null>(null);
+  /** The seek bubble: whether a run of skips is counting, and its total. */
+  const [running, setRunning] = createSignal(false);
+  const [runLabel, setRunLabel] = createSignal("");
   const [restarting, setRestarting] = createSignal<number | null>(null);
   const [next, setNext] = createSignal<Work | null>(null);
   const [countdown, setCountdown] = createSignal<number | null>(null);
@@ -401,6 +406,7 @@ export default function Player(props: { playback: Playback }) {
     clearTimeout(chromeTimer);
     clearTimeout(restartTimer);
     clearTimeout(scrubTimer);
+    clearTimeout(runTimer);
     clearInterval(countdownTimer);
     clearInterval(heartbeat);
     // Whatever closed us, the server should stop encoding.
@@ -442,10 +448,29 @@ export default function Player(props: { playback: Playback }) {
     restartAt(target);
   }
 
+  // The viewer's own skips grow the playhead into a bubble counting the run's total; it
+  // settles once they stop. Seeks from elsewhere (chapters, Skip intro, Connect) don't count.
+  function countSkip(seconds: number): void {
+    run = skipRun(run, seconds, Date.now());
+    setRunLabel(skipLabel(run.total));
+    setRunning(true);
+    clearTimeout(runTimer);
+    runTimer = setTimeout(() => { run = null; setRunning(false); }, SKIP_RUN_MS);
+    // CHROME_MS outlasts the run and its settling, so the rail stays up to show it.
+    showChrome();
+  }
+
+  function skipBy(seconds: number): boolean {
+    seekTo(position() + seconds);
+    countSkip(seconds);
+    return true;
+  }
+
   // A held key walks the scrub head; the seek lands when it stops, so the decoder isn't asked for every step.
   function nudge(direction: number, repeat: boolean): boolean {
     if (live()) { showChrome(); return true; }
     const step = repeat ? HELD_STEP : settings.skipStep;
+    countSkip(direction * step);
     setScrub(Math.max(0, Math.min(length() || Infinity, (scrub() ?? position()) + direction * step)));
     showChrome();
     clearTimeout(scrubTimer);
@@ -723,6 +748,8 @@ export default function Player(props: { playback: Playback }) {
                 marks={marks()}
                 zones={zones()}
                 active={!controlsFocused() && !chaptersOpen()}
+                bubble={running()}
+                label={runLabel()}
               />
             </Show>
             <Show when={preview()}>
@@ -745,8 +772,8 @@ export default function Player(props: { playback: Playback }) {
           >
             <Button icon={paused() ? "play" : "pause"} size="lg" onEnter={() => { toggle(); return true; }} />
             <Show when={!live()}>
-              <Button icon="arrow-counter-clockwise" iconSize={SKIP_ICON} iconText={String(settings.skipStep)} size="lg" onEnter={() => { seekTo(position() - settings.skipStep); showChrome(); return true; }} />
-              <Button icon="arrow-clockwise" iconSize={SKIP_ICON} iconText={String(settings.skipStep)} size="lg" onEnter={() => { seekTo(position() + settings.skipStep); showChrome(); return true; }} />
+              <Button icon="arrow-counter-clockwise" iconSize={SKIP_ICON} iconText={String(settings.skipStep)} size="lg" onEnter={() => skipBy(-settings.skipStep)} />
+              <Button icon="arrow-clockwise" iconSize={SKIP_ICON} iconText={String(settings.skipStep)} size="lg" onEnter={() => skipBy(settings.skipStep)} />
             </Show>
             <Show when={next()}>
               <Button icon="skip-forward" size="lg" label="Next" onEnter={() => { void playNext(); return true; }} />

@@ -7,6 +7,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
+import 'dart:ui' show lerpDouble;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
@@ -43,6 +44,7 @@ import 'mini_player.dart';
 import 'playback_service.dart';
 import 'player_controller.dart';
 import 'quality.dart';
+import 'seek_run.dart';
 import 'stops.dart';
 
 bool get _isDesktop =>
@@ -236,8 +238,7 @@ class _Gestures extends StatelessWidget {
           return;
         }
         final back = details.localPosition.dx < constraints.maxWidth / 2;
-        final step = getIt<PlaybackService>().skipStep.value * 1000;
-        player.skip(back ? -step : step);
+        player.skipByStep(forward: !back);
         player.pulse(
           back
               ? PhosphorIconsRegular.arrowCounterClockwise
@@ -503,7 +504,7 @@ class _Transport extends SignalWidget {
             ),
             label: 'Back $step seconds',
             size: compact ? 48 : 56,
-            onPressed: () => player.skip(-step * 1000),
+            onPressed: () => player.skipByStep(forward: false),
           ),
         SizedBox(width: compact ? 22 : 18),
         NfIconButton(
@@ -526,7 +527,7 @@ class _Transport extends SignalWidget {
             ),
             label: 'Forward $step seconds',
             size: compact ? 48 : 56,
-            onPressed: () => player.skip(step * 1000),
+            onPressed: () => player.skipByStep(forward: true),
           ),
       ],
     );
@@ -683,16 +684,13 @@ class _Scrubber extends SignalWidget {
                           ),
                         ),
                       ),
-                      Positioned(
-                        left: fraction(position) * constraints.maxWidth - 7,
-                        child: Container(
-                          width: 14,
-                          height: 14,
-                          decoration: const BoxDecoration(
-                            color: NfColors.accent,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
+                      _Playhead(
+                        x: fraction(position) * constraints.maxWidth,
+                        track: constraints.maxWidth,
+                        label: switch (player.seekRun.value) {
+                          final total? => seekRunLabel(total),
+                          null => null,
+                        },
                       ),
                     ],
                   ),
@@ -702,6 +700,142 @@ class _Scrubber extends SignalWidget {
           ],
         );
       },
+    );
+  }
+}
+
+const _dot = 14.0;
+const _bubbleHeight = _dot * 2;
+const _bubblePadding = 8.0;
+
+/// The scrubber's dot, which grows into a bubble holding a run of skips'
+/// total ([PlayerController.seekRun]) and shrinks back once the run ends. It's
+/// the dot itself rather than a tooltip, so it rides the playhead.
+class _Playhead extends StatefulWidget {
+  const _Playhead({required this.x, required this.track, required this.label});
+
+  /// The playhead's centre along the track.
+  final double x;
+  final double track;
+
+  /// A run's total, or null for the dot.
+  final String? label;
+
+  @override
+  State<_Playhead> createState() => _PlayheadState();
+}
+
+class _PlayheadState extends State<_Playhead>
+    with SingleTickerProviderStateMixin {
+  late final _grow = AnimationController(
+    vsync: this,
+    // The spring settles in its first 41%, so it gets the long duration.
+    duration: NfMotion.slow,
+    reverseDuration: NfMotion.base,
+    value: widget.label == null ? 0 : 1,
+  );
+
+  // Shrinking, the label fades in the first 40% and the pill holds its size
+  // for the first quarter, so the text is gone before the pill closes on it.
+  late final _size = CurvedAnimation(
+    parent: _grow,
+    curve: NfMotion.spring,
+    reverseCurve: Interval(0, 0.75, curve: NfMotion.easeOut.flipped),
+  );
+  late final _ink = CurvedAnimation(
+    parent: _grow,
+    curve: const Interval(0.1, 0.35),
+    reverseCurve: const Interval(0.6, 1),
+  );
+
+  /// What the bubble says, kept while it shrinks after the run.
+  late String _shown = widget.label ?? '';
+
+  /// Counts runs, so a new one's width starts at its own label rather than
+  /// springing from the last run's.
+  var _runs = 0;
+
+  @override
+  void didUpdateWidget(_Playhead old) {
+    super.didUpdateWidget(old);
+    final label = widget.label;
+    if (label != null) _shown = label;
+    if ((label == null) == (old.label == null)) return;
+    if (label != null && _grow.isDismissed) _runs++;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _grow.value = label == null ? 0 : 1;
+    } else if (label == null) {
+      _grow.reverse();
+    } else {
+      _grow.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _size.dispose();
+    _ink.dispose();
+    _grow.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final still = MediaQuery.disableAnimationsOf(context);
+    final style = nfText(
+      12,
+      weight: 600,
+      color: NfColors.bg,
+      height: 1,
+      features: NfType.tabular,
+    );
+    final text = TextPainter(
+      text: TextSpan(text: _shown, style: style),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final pill = max(_bubbleHeight, text.width + _bubblePadding * 2);
+    text.dispose();
+    // The pill's width springs to a new label's rather than jumping.
+    return TweenAnimationBuilder<double>(
+      key: ValueKey(_runs),
+      tween: Tween(end: pill),
+      duration: still ? Duration.zero : NfMotion.slow,
+      curve: NfMotion.spring,
+      builder: (context, pill, _) => AnimatedBuilder(
+        animation: _grow,
+        builder: (context, _) {
+          final t = _size.value;
+          final settled = t.clamp(0.0, 1.0);
+          final width = lerpDouble(_dot, pill, t)!;
+          final height = lerpDouble(_dot, _bubbleHeight, t)!;
+          // The dot hangs past the ends of the track; the bubble stays on it.
+          final free = widget.x - width / 2;
+          final inside = free.clamp(0.0, max(0.0, widget.track - width));
+          return Positioned(
+            left: lerpDouble(free, inside, settled),
+            child: Container(
+              width: width,
+              height: height,
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                // The dot is the accent; the bubble is white, as on the web.
+                color: Color.lerp(NfColors.accent, NfColors.text, settled),
+                borderRadius: BorderRadius.circular(NfRadii.pill),
+              ),
+              alignment: Alignment.center,
+              child: OverflowBox(
+                maxWidth: double.infinity,
+                child: Opacity(
+                  opacity: _ink.value.clamp(0.0, 1.0),
+                  child: Text(_shown, style: style, softWrap: false),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 }
@@ -874,12 +1008,12 @@ class _BottomBar extends SignalWidget {
             NfIconButton(
               glyph: SkipGlyph(seconds: step, forward: false),
               label: 'Back $step seconds',
-              onPressed: () => player.skip(-step * 1000),
+              onPressed: () => player.skipByStep(forward: false),
             ),
             NfIconButton(
               glyph: SkipGlyph(seconds: step, forward: true),
               label: 'Forward $step seconds',
-              onPressed: () => player.skip(step * 1000),
+              onPressed: () => player.skipByStep(forward: true),
             ),
           ],
         ],

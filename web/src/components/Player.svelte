@@ -34,7 +34,7 @@
   import { siAirplayvideo } from "simple-icons";
   import { CachePolicy, ControlWatchRoomStore, MarkPlayedStore, MediaFilesStore, ReportProgressStore, StopPlaybackStore, WatchRoomEventsStore, WatchRoomStore } from "$houdini";
   import { reportOnExit } from "$lib/api.js";
-  import { chapterStops, PLAN_LABELS, SUBTITLE_PLACES, subtitleBottom, subtitlePlace, TRANSCODE_REACH } from "$player";
+  import { chapterStops, PLAN_LABELS, SKIP_RUN_MS, skipLabel, skipRun, SUBTITLE_PLACES, subtitleBottom, subtitlePlace, TRANSCODE_REACH } from "$player";
   import { codecName, languageName, levelName, profileName, timecode } from "$format";
   import { audioChoices, subtitleLabel } from "$tracks";
   import { mediaUrl } from "$lib/tokens.js";
@@ -46,7 +46,7 @@
   import { reportSoon } from "$lib/receiver.svelte.js";
   import { app } from "$lib/session.svelte.js";
   import { transport } from "$lib/transport.svelte.js";
-  import { poll, prefersReducedMotion, toast } from "$lib/ui.svelte.js";
+  import { motionMs, poll, prefersReducedMotion, toast } from "$lib/ui.svelte.js";
   import Artwork from "$components/Artwork.svelte";
   import PlayerDetails from "$components/PlayerDetails.svelte";
   import SkipIcon from "$components/SkipIcon.svelte";
@@ -661,12 +661,43 @@
       if (!(await restartSession(burned, Math.round(target * 1000)))) { restarting = null; waiting = false; }
     }, 350);
   }
+  /** The viewer's own skips, which the seek bubble counts; a seek from anywhere else goes through `seekTo`. */
   function skip(seconds, feedback = true) {
+    if (!video || isGuest || live) return;
     seekTo(mediaTime() + seconds);
+    countSkip(seconds);
     if (feedback) pulse(seconds > 0 ? ArrowClockwise : ArrowCounterClockwise);
   }
-  /** `side` puts it over the half that was tapped (-1 left, 1 right); `text` goes under the icon. */
-  function pulse(icon, side = 0, text = null) { flash = { icon, key: Date.now(), side, text }; }
+  /** `side` puts it over the half that was tapped (-1 left, 1 right). */
+  function pulse(icon, side = 0) { flash = { icon, key: Date.now(), side }; }
+
+  // ---- the seek bubble ------------------------------------------------------
+  // The playhead dot grows into a pill showing a run of skips' total, and
+  // shrinks back once the run has held still for SKIP_RUN_MS.
+  // The label's fade (--t-fast) and then the pill's shrink (--t).
+  const SETTLE_MS = 140 + 240;
+  let run = null;
+  let runTimer, settleTimer;
+  let runLabel = $state("");
+  let running = $state(false);
+  let settling = $state(false);
+  let labelWidth = $state(0);
+  function countSkip(seconds) {
+    run = skipRun(run, seconds, performance.now());
+    runLabel = skipLabel(run.total);
+    running = true;
+    settling = false;
+    clearTimeout(runTimer);
+    clearTimeout(settleTimer);
+    runTimer = setTimeout(() => {
+      run = null;
+      running = false;
+      settling = true;
+      settleTimer = setTimeout(() => (settling = false), motionMs(SETTLE_MS));
+    }, SKIP_RUN_MS);
+    // The scrubber has to be up for the bubble to be seen; the idle timer outlasts the run.
+    showChrome();
+  }
   function skipSegment() {
     if (offer?.kind !== "skip") return;
     seekTo(offer.segment.endMs / 1000);
@@ -709,16 +740,15 @@
     const side = event.clientX - rect.left < rect.width / 2 ? -1 : 1;
     const streak = taps && taps.side === side && event.timeStamp - taps.at < (taps.total ? 2 * TAP_GAP : TAP_GAP);
     if (!streak || live || isGuest) {
-      taps = { side, at: event.timeStamp, total: 0, chrome: chromeVisible };
+      taps = { side, at: event.timeStamp, total: 0 };
       if (chromeVisible) hideChrome(); else showChrome();
       return;
     }
-    // The streak's first tap was for skipping, not for the controls.
-    if (!taps.total) { if (taps.chrome) showChrome(); else hideChrome(); }
+    // The streak's first tap was for skipping, not for the controls, which the skip brings up for the bubble.
     taps.at = event.timeStamp;
     taps.total += skipStep;
     skip(side * skipStep, false);
-    pulse(side < 0 ? ArrowCounterClockwise : ArrowClockwise, side, `${taps.total} s`);
+    pulse(side < 0 ? ArrowCounterClockwise : ArrowClockwise, side);
   }
   function rootPointerMove(event) {
     if (event.pointerType !== "touch") showChrome();
@@ -932,7 +962,7 @@
     showChrome();
   }
   function scrubKey(event) {
-    if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); event.stopPropagation(); skip(event.key === "ArrowLeft" ? -5 : 5); }
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); event.stopPropagation(); skip(event.key === "ArrowLeft" ? -skipStep : skipStep); }
   }
 
   function sprite(time) {
@@ -1075,6 +1105,7 @@
     return () => {
       document.removeEventListener("fullscreenchange", onFullscreen);
       clearTimeout(idleTimer); clearInterval(heartbeat); clearInterval(countdownTimer); clearTimeout(restartTimer);
+      clearTimeout(runTimer); clearTimeout(settleTimer);
       finish();
     };
   });
@@ -1232,7 +1263,7 @@
     {/if}
 
     {#if waiting && !error}<div class="center waiting"><span class="loader"></span></div>{/if}
-    {#if flash}{#key flash.key}<div class="center flash" class:back={flash.side < 0} class:ahead={flash.side > 0} aria-hidden="true"><span><flash.icon size={34} weight={flash.icon === Play || flash.icon === Pause ? "fill" : undefined} />{#if flash.text}<small class="tabular">{flash.text}</small>{/if}</span></div>{/key}{/if}
+    {#if flash}{#key flash.key}<div class="center flash" class:back={flash.side < 0} class:ahead={flash.side > 0} aria-hidden="true"><span><flash.icon size={34} weight={flash.icon === Play || flash.icon === Pause ? "fill" : undefined} /></span></div>{/key}{/if}
 
     {#if error}
       <div class="center error" role="alert">
@@ -1309,7 +1340,7 @@
             <span class="played" style:width="{duration ? (current / duration) * 100 : 0}%"></span>
             {#each chapters as chapter}{#if duration && chapter.positionMs > 0}<span class="tick" style:left="{(chapter.positionMs / 1000 / duration) * 100}%"></span>{/if}{/each}
             {#if duration}{#each segments as segment (`${segment.kind}${segment.startMs}`)}<span class="segment-zone" style:left="{(segment.startMs / 1000 / duration) * 100}%" style:width="{((segment.endMs - segment.startMs) / 1000 / duration) * 100}%"></span>{/each}{/if}
-            <span class="knob" style:left="{duration ? (current / duration) * 100 : 0}%"></span>
+            <span class="knob" class:bubble={running} class:settling style:--at={duration ? (current / duration) * 100 : 0} style:--label="{labelWidth}px" aria-hidden="true"><span class="label tabular" bind:offsetWidth={labelWidth}>{runLabel}</span></span>
           </div>
           {#if hover}
             <div class="preview" style:left="clamp(90px, {hover.x}%, calc(100% - 90px))">
@@ -1430,7 +1461,6 @@
   .center { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; pointer-events: none; }
   .loader { width: 54px; height: 54px; border-radius: 50%; border: 3px solid rgb(255 255 255 / 0.15); border-top-color: #fff; animation: spin 0.9s linear infinite; }
   .flash span { display: grid; place-content: center; justify-items: center; gap: 2px; width: 84px; height: 84px; border-radius: 50%; background: rgb(0 0 0 / 0.45); backdrop-filter: blur(8px); animation: flash 600ms var(--ease-out) forwards; }
-  .flash small { font-size: 0.76rem; font-weight: 650; }
   .flash.back { justify-items: start; padding-left: 12%; }
   .flash.ahead { justify-items: end; padding-right: 12%; }
   @keyframes flash { 0% { opacity: 0; transform: scale(0.7); } 25% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(1.25); } }
@@ -1445,8 +1475,20 @@
   .played { background: var(--accent); }
   .segment-zone { background: rgb(255 255 255 / 0.18); border-radius: 0; }
   .tick { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1.5px; background: rgb(0 0 0 / 0.65); }
-  .knob { position: absolute; top: 50%; width: 15px; height: 15px; margin: -7.5px 0 0 -7.5px; border-radius: 50%; background: #fff; box-shadow: 0 2px 8px rgb(0 0 0 / 0.5); transform: scale(0); transition: transform 200ms var(--ease-spring); }
+  /* The rail is a container so the bubble can clamp to it by its own animated width. */
+  .rail { container-type: inline-size; }
+  .knob { position: absolute; top: 50%; left: calc(var(--at) * 1%); width: 15px; height: 15px; translate: -50% -50%; overflow: hidden; border-radius: 99px; background: #fff; box-shadow: 0 2px 8px rgb(0 0 0 / 0.5); transform: scale(0); transition: transform 200ms var(--ease-spring); }
   .scrub.active .knob, .scrub:focus-visible .knob { transform: scale(1); }
+  /* The seek bubble: the knob grown round a run of skips' total, on the spring, then the label
+     fades and it shrinks back on the ease-out. Centred on the playhead, it stays on the rail. */
+  .scrub .knob.bubble { width: calc(var(--label) + 20px); height: 30px; transform: scale(1); transition: width var(--t-slow) var(--ease-spring), height var(--t-slow) var(--ease-spring), transform var(--t-slow) var(--ease-spring); }
+  .knob:is(.bubble, .settling) { translate: clamp(calc(var(--at) * -1cqw), -50%, calc((100 - var(--at)) * 1cqw - 100%)) -50%; }
+  .knob.settling { transition: width var(--t) var(--ease-out) var(--t-fast), height var(--t) var(--ease-out) var(--t-fast), transform var(--t) var(--ease-out) var(--t-fast); }
+  .knob .label { position: absolute; top: 50%; left: 50%; translate: -50% -50%; color: var(--bg); font-size: 0.78rem; font-weight: 600; line-height: 1; white-space: nowrap; opacity: 0; transition: opacity var(--t-fast) var(--ease-out); }
+  .knob.bubble .label { opacity: 1; transition-delay: 60ms; }
+  @media (prefers-reduced-motion: reduce) {
+    .knob, .knob .label { transition-delay: 0s !important; }
+  }
   .preview { position: absolute; bottom: 30px; translate: -50% 0; display: grid; justify-items: center; gap: 6px; pointer-events: none; animation: pop-in 140ms var(--ease-out); }
   .sprite { display: block; border-radius: 10px; background-repeat: no-repeat; box-shadow: 0 0 0 2px rgb(255 255 255 / 0.9), var(--shadow-3); }
   .preview small { font-size: 0.78rem; color: rgb(255 255 255 / 0.8); max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

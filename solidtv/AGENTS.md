@@ -81,6 +81,7 @@ The motion and loading design is in [`DESIGN.md`](../DESIGN.md); these are the r
 - **Text measures itself a frame late** (`onEvent={{ loaded }}`). Never estimate a width from the character count where text gets clipped to it.
 - **The renderer only loads textures it would draw.** A node at `alpha={0}` never fires `loaded`, so a fade-in starts at `0.001`.
 - **Anything moving keeps the renderer drawing every frame**, which old TVs can't afford: rich motion checks `richMotion()` (`lib/motion.ts`).
+- **A node's `transition` settings must be one constant object per prop**: the renderer retargets an animation in flight only when it's handed the same settings object. A signal that picks a transition is set in `createComputed`, not `createEffect`, or the props change under the old one first.
 - **Motion from a `ref` goes through `enter`, `leave`, `fadeIn` or `rollIn`** (`lib/motion.ts`): a ref runs before its node is rendered, where `animate` does nothing.
 - A flex row doesn't relayout when a child changes width; a row's `width` is its content's, so compare against the screen to ask what's in view (`revealInRow`).
 - Never name a prop `on` on anything spread onto a node: it replaces the node's event method.

@@ -111,13 +111,29 @@ When a screen of posters first appears (a rail, a grid, a season's episodes, a t
 
 - **Controls fade in and out quickly** and get out of the way: they hide on their own while playing, and touching a control keeps them up.
 - **Touch drives the player from the middle.** A tap shows or hides the controls rather than pausing; a second tap on one half skips, and each further tap adds another step.
-- **The seek bubble.** A skip by the viewer's step (N) grows the playhead dot into a bubble with the run's signed total, so a viewer always sees how far they've gone: with N = 5, back, back, back, forward, forward, forward, forward, back reads −5, −10, −15, −10, −5, 0, +5, 0. It springs out of the dot, follows the playhead, holds while the presses keep coming, and settles back into the dot a moment after they stop.
+- **The seek bubble** shows how far a run of skips has gone (below).
 - **A phone held upright gets a page, not a picture**: the picture at the top, its details and tabs (episodes, chapters, cast, more like this) scrolling beneath. Turned sideways, it's the full-screen player.
 - **Leaving keeps it playing small.** The mini player is a floating card that stays wherever it's let go, holds its nearest corner, and snaps flush to an edge it's dropped near, and closes when thrown off one. Play or pause sits at its top left, close at its top right, and anywhere else expands it.
 - **What isn't reached for mid-film sits in Settings** (quality, speed, the blurred background, playback info), keeping the transport to what's used while watching.
 - **Skip intro and Up next float outside the controls**, so they show while the controls are hidden and one press takes them.
 - **Subtitles sit in the picture**, not in the letterbox, and lift clear of the controls while they show.
 - **The bars are never dead black**: the area the picture leaves is filled with its blurred artwork.
+
+### Seek bubble
+
+A skip by the viewer's step (N) grows the playhead dot into a pill showing the run's signed total, so a viewer always sees how far they've gone. With N = 5, back, back, back, forward, forward, forward, forward, back reads −5, −10, −15, −10, −5, 0, +5, 0.
+
+- Each skip adds ±N, counted as pressed even where the seek stops at either end. Zero reads `0`; a minute or more reads `+1:30`.
+- It springs out of the dot, follows the playhead within the rail, and widens with its label. 1.2 s after the last skip the label fades, the pill shrinks back into the dot, and the run ends.
+- Only the viewer's own skips count: the skip buttons, arrow keys and D-pad, and double taps. Scrubbing, chapters, Skip intro, picture-in-picture buttons and seeks sent from another device never do.
+- A skip brings the controls up, and they stay while the bubble shows.
+
+| Client | Built by |
+| --- | --- |
+| Web | `skip()` in `Player.svelte`, the run from `skipRun` in `$player` |
+| App | `PlayerController.skipByStep`, `seek_run.dart`, `_Playhead` |
+| TV | `Timeline.tsx`, the run from `skipRun` in `$player` |
+| Cast receiver | its own copy of the run in `receiver.js` |
 
 ### Arrivals and departures
 

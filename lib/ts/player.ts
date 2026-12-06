@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // What every player agrees on about a session: how its route is named, how
-// far a linear transcode can be seeked into, where the viewer can jump, and
-// what the viewer's `playbackPreferences` hold.
+// far a linear transcode can be seeked into, where the viewer can jump, what a
+// run of skips adds up to, and what the viewer's `playbackPreferences` hold.
 
+import { timecode } from "./format";
 import type { StreamingQuality } from "./quality";
 import type { TrackPreferences } from "./tracks";
 
@@ -38,6 +39,31 @@ export function chapterStops(chapters: Stop[] | null | undefined, hasTrickplay: 
   const stops: Stop[] = [];
   for (let at = 0; at < runtimeMs - spacing / 2; at += spacing) stops.push({ positionMs: Math.round(at), title: null });
   return stops.length > 1 ? stops : [];
+}
+
+/**
+ * How long the seek bubble holds a run of skips after the last one. A skip
+ * within it adds to the run; after it, the bubble settles and the next skip
+ * starts a run of its own.
+ */
+export const SKIP_RUN_MS = 1200;
+
+/** A run of skips: the seconds asked for so far, and when the last came (ms). */
+export interface SkipRun { total: number; at: number }
+
+/**
+ * Folds a skip of `seconds` at `now` into `run`. Every step pressed counts,
+ * even one a seek clamps at either end, so the total is what the viewer asked for.
+ */
+export function skipRun(run: SkipRun | null, seconds: number, now: number): SkipRun {
+  return run && now - run.at < SKIP_RUN_MS ? { total: run.total + seconds, at: now } : { total: seconds, at: now };
+}
+
+/** A run's total as the bubble shows it: "+10", "−1:30" (U+2212), "0". */
+export function skipLabel(total: number): string {
+  if (!total) return "0";
+  const size = Math.abs(total);
+  return (total > 0 ? "+" : "−") + (size >= 60 ? timecode(size * 1000) : String(size));
 }
 
 /** Where a player draws text subtitles. Each device keeps its own. */

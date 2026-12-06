@@ -10,6 +10,7 @@
   import { page } from "$app/state";
   import { PublicPhotoShareStore } from "$houdini";
   import { request } from "$lib/graphql.js";
+  import { modal } from "$lib/modal.js";
   import { justify } from "$lib/photos/layout.js";
   import { thumbhash } from "$lib/photos/thumbhash.js";
   import BrandMark from "$components/BrandMark.svelte";
@@ -55,6 +56,10 @@
   let viewing = $state(-1);
   let item = $derived(share?.items[viewing] ?? null);
   let previewLoaded = $state(false);
+  // Closing hands focus to the tile of the one shown last.
+  let lastShown = null;
+  $effect(() => { if (item) lastShown = item.id; });
+  const tileShown = () => (lastShown ? document.querySelector(`[data-item="${CSS.escape(lastShown)}"]`) : null);
   $effect(() => { viewing; previewLoaded = false; });
   function keydown(event) {
     if (viewing < 0) return;
@@ -108,7 +113,7 @@
           {#each layout?.rows ?? [] as row, r (r)}
             {#each row.tiles as tile (tile.item.id)}
               {@const index = share.items.indexOf(tile.item)}
-              <button class="tile" type="button" style:top="{row.y}px" style:left="{tile.x}px" style:width="{tile.width}px" style:height="{row.height}px" aria-label={`${tile.item.media === "VIDEO" ? "Video" : "Photo"}, ${when(tile.item.takenAt)}`} onclick={() => (viewing = index)} disabled={!tile.item.previewUrl}>
+              <button class="tile" type="button" style:top="{row.y}px" style:left="{tile.x}px" style:width="{tile.width}px" style:height="{row.height}px" aria-label={`${tile.item.media === "VIDEO" ? "Video" : "Photo"}, ${when(tile.item.takenAt)}`} data-item={tile.item.id} onclick={() => (viewing = index)} disabled={!tile.item.previewUrl}>
                 {#if tile.item.thumbhash}<canvas use:thumbhash={tile.item.thumbhash} aria-hidden="true"></canvas>{/if}
                 {#if tile.item.thumbUrl}<img src={tile.item.thumbUrl} alt="" loading="lazy" decoding="async" draggable="false" />{/if}
                 {#if tile.item.media === "VIDEO"}<span class="badge" aria-hidden="true"><Play size={14} weight="fill" /></span>{/if}
@@ -146,7 +151,7 @@
 </div>
 
 {#if item}
-  <div class="viewer" role="dialog" aria-modal="true" aria-label="Photo">
+  <div class="viewer" role="dialog" aria-modal="true" aria-label={item.media === "VIDEO" ? "Video" : "Photo"} use:modal={{ returnTo: tileShown }}>
     <div class="bar">
       <button class="icon-btn" type="button" aria-label="Back" onclick={() => (viewing = -1)}><ArrowLeft /></button>
       <span class="spacer"></span>
@@ -202,6 +207,7 @@
   .bar .spacer { flex: 1; }
   .bar .icon-btn { color: #fff; }
   .stage { position: absolute; inset: 0; }
+  .viewer:focus { outline: none; }
   .stage canvas, .stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   .preview { opacity: 0; transition: opacity 200ms var(--ease-out); }
   .preview.loaded { opacity: 1; }

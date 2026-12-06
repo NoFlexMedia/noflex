@@ -27,6 +27,7 @@
   import { app } from "$lib/session.svelte.js";
   import { Thread } from "$lib/photos/social.svelte.js";
   import { thumbhash } from "$lib/photos/thumbhash.js";
+  import { modal } from "$lib/modal.js";
   import { mediaUrl } from "$lib/tokens.js";
   import { attempt } from "$lib/ui.svelte.js";
   import Menu from "$components/ui/Menu.svelte";
@@ -111,6 +112,11 @@
     document.documentElement.classList.add("photo-viewing");
     return () => document.documentElement.classList.remove("photo-viewing");
   });
+
+  // Closing hands focus to the tile of the photo shown last, which may not be the one opened.
+  let lastShown = untrack(() => id);
+  $effect(() => { if (id) lastShown = id; });
+  const tileShown = () => document.querySelector(`[data-photo="${CSS.escape(lastShown)}"]`);
 
   const step = (by) => { const next = assets[index + by]; if (next) onstep(next.workId); };
   let shown = $derived(detail ?? tile);
@@ -266,7 +272,7 @@
 
 <svelte:window onkeydown={keydown} />
 
-<div class="viewer" role="dialog" aria-modal="true" aria-label="Photo viewer" bind:this={element}>
+<div class="viewer" role="dialog" aria-modal="true" aria-label="Photo viewer" bind:this={element} use:modal={{ returnTo: tileShown }}>
   <div class="bar">
     <button class="icon-btn" type="button" aria-label="Back to the timeline" onclick={onclose}><ArrowLeft /></button>
     <span class="spacer"></span>
@@ -466,6 +472,7 @@
   .keep { margin-top: 8px; }
   .nav { position: absolute; top: 50%; translate: 0 -50%; width: 46px; height: 46px; background: rgb(0 0 0 / 0.35); color: #fff; opacity: 0; transition: opacity var(--t); }
   .stage:hover .nav, .nav:focus-visible { opacity: 1; }
+  .viewer:focus { outline: none; }
   .prev { left: 12px; }
   .next { right: 12px; }
   .error { color: var(--text-2); }

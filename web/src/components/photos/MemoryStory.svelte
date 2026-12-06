@@ -5,6 +5,7 @@
   import Play from "phosphor-svelte/lib/Play";
   import X from "phosphor-svelte/lib/X";
   import { untrack } from "svelte";
+  import { modal } from "$lib/modal.js";
   import { thumbhash } from "$lib/photos/thumbhash.js";
   import { mediaUrl } from "$lib/tokens.js";
   import { prefersReducedMotion } from "$lib/ui.svelte.js";
@@ -131,7 +132,7 @@
 <svelte:window onkeydown={keydown} />
 
 {#if memory}
-  <div class="story" role="dialog" aria-modal="true" aria-label={`${memory.title}, ${subtitle(memory)}`}>
+  <div class="story" role="dialog" aria-modal="true" aria-label={`${memory.title}, ${subtitle(memory)}`} use:modal>
     <div class="bars" aria-hidden="true">
       {#each memory.assets as item, index (item.workId)}
         <span class="bar"><span class="fill" style:transform="scaleX({index < step ? 1 : index === step ? progress : 0})"></span></span>
@@ -158,6 +159,7 @@
 {/if}
 
 <style>
+  .story:focus { outline: none; }
   .story { position: fixed; inset: 0; z-index: 92; display: grid; grid-template-rows: auto auto minmax(0, 1fr); background: #000; color: #fff; animation: story-in 220ms var(--ease-out); }
   @keyframes story-in { from { opacity: 0; transform: scale(0.98); } }
   .bars { display: flex; gap: 4px; padding: 10px 12px 0; }

@@ -10,18 +10,22 @@
   import SidebarSimple from "phosphor-svelte/lib/SidebarSimple";
   import SignOut from "phosphor-svelte/lib/SignOut";
   import User from "phosphor-svelte/lib/User";
+  import { page } from "$app/state";
+  import { inPhotos } from "$lib/photos/nav.js";
   import { app, logout } from "$lib/session.svelte.js";
   import { palette, sidebar, toggleSidebar } from "$lib/ui.svelte.js";
   import { titleCase } from "$format";
   import BrandMark from "$components/BrandMark.svelte";
   import CastButton from "$components/CastButton.svelte";
   import ConnectPicker from "$components/ConnectPicker.svelte";
+  import PhotosUpload from "$components/photos/PhotosUpload.svelte";
   import Menu from "$components/ui/Menu.svelte";
   import MenuItem from "$components/ui/MenuItem.svelte";
   import Tip from "$components/ui/Tip.svelte";
 
   let scrolled = $state(false);
   const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+  let photos = $derived(inPhotos(page.url.pathname) && !!app.photos.libraryId);
 </script>
 
 <svelte:window onscroll={() => (scrolled = scrollY > 8)} />
@@ -41,6 +45,7 @@
     <kbd>{mac ? "⌘" : "Ctrl"} K</kbd>
   </button>
   <div class="spacer"></div>
+  {#if photos}<PhotosUpload />{/if}
   <ConnectPicker />
   <CastButton />
   <Menu width={240}>

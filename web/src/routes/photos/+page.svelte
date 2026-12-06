@@ -1,8 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import CloudArrowUp from "phosphor-svelte/lib/CloudArrowUp";
-  import FileZip from "phosphor-svelte/lib/FileZip";
-  import FolderSimplePlus from "phosphor-svelte/lib/FolderSimplePlus";
   import GearSix from "phosphor-svelte/lib/GearSix";
   import Images from "phosphor-svelte/lib/Images";
   import LockSimple from "phosphor-svelte/lib/LockSimple";
@@ -14,18 +12,17 @@
   import { bytes } from "$lib/format.js";
   import { failure, refetch, request } from "$lib/graphql.js";
   import { Timeline } from "$lib/photos/timeline.svelte.js";
-  import { ACCEPT, filesFromDrop, uploads } from "$lib/photos/upload.svelte.js";
+  import { filesFromDrop, uploads } from "$lib/photos/upload.svelte.js";
   import { app } from "$lib/session.svelte.js";
-  import { attempt, toast } from "$lib/ui.svelte.js";
+  import { attempt } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
   import EncryptionChoice from "$components/photos/EncryptionChoice.svelte";
   import LibrarySettings from "$components/photos/LibrarySettings.svelte";
   import Memories from "$components/photos/Memories.svelte";
   import PhotosHeader from "$components/photos/PhotosHeader.svelte";
+  import { pickPhotos, queuePhotos } from "$components/photos/PhotosUpload.svelte";
   import ScopeView from "$components/photos/ScopeView.svelte";
-  import TakeoutImport from "$components/photos/TakeoutImport.svelte";
-  import Menu from "$components/ui/Menu.svelte";
-  import MenuItem from "$components/ui/MenuItem.svelte";
+  import { takeout } from "$components/photos/takeout.svelte.js";
 
   let { data } = $props();
   let home = $derived(data.home);
@@ -49,6 +46,14 @@
     landedTimer = setTimeout(() => refetch(home), 700);
   });
   onDestroy(() => { clearTimeout(landedTimer); stopListening(); });
+  // So does a Takeout coming in, sent from the top bar's Upload.
+  let imported = $derived(takeout.imports.reduce((sum, item) => sum + item.imported, 0));
+  let importedSeen = -1;
+  $effect(() => {
+    const now = imported;
+    if (importedSeen >= 0 && now !== importedSeen) { clearTimeout(landedTimer); landedTimer = setTimeout(() => refetch(home), 700); }
+    importedSeen = now;
+  });
 
   // ---- Creating the library ----
   const create = graphql(`
@@ -67,21 +72,7 @@
     await refetch(home);
   }
 
-  // ---- Uploading ----
-  let filePicker = $state();
-  let folderPicker = $state();
-  function queue(files) {
-    if (!library) return;
-    const list = [...files];
-    const ignored = uploads.add(list);
-    if (ignored && ignored === list.length) toast("None of those are photos or videos NoFlex reads.", "error");
-    else if (ignored) toast(`Left out ${ignored} ${ignored === 1 ? "file that isn’t a photo or video" : "files that aren’t photos or videos"}.`);
-  }
-  function picked(event) {
-    queue(event.currentTarget.files ?? []);
-    event.currentTarget.value = "";
-  }
-
+  // ---- Dropping files to upload; the top bar's Upload does the rest ----
   let dragDepth = $state(0);
   const carriesFiles = (event) => event.dataTransfer?.types.includes("Files");
   function dragenter(event) { if (library && carriesFiles(event)) { event.preventDefault(); dragDepth++; } }
@@ -91,7 +82,7 @@
     if (!library || !carriesFiles(event)) return;
     event.preventDefault();
     dragDepth = 0;
-    queue(await filesFromDrop(event.dataTransfer));
+    queuePhotos(await filesFromDrop(event.dataTransfer));
   }
 
   // Partners whose photos join the timeline, to mark theirs by.
@@ -115,15 +106,11 @@
   });
 
   let settingsOpen = $state(false);
-  let takeoutOpen = $state(false);
   let used = $derived(library ? library.usage.storedBytes + library.usage.reservedBytes : 0);
 </script>
 
 <svelte:window ondragenter={dragenter} ondragleave={dragleave} ondragover={dragover} ondrop={drop} />
 <svelte:head><title>Photos · NoFlex</title></svelte:head>
-
-<input class="picker" type="file" multiple accept={ACCEPT} bind:this={filePicker} onchange={picked} tabindex="-1" aria-hidden="true" />
-<input class="picker" type="file" multiple webkitdirectory bind:this={folderPicker} onchange={picked} tabindex="-1" aria-hidden="true" />
 
 <div class="page">
   {#if error && !result.data}
@@ -151,20 +138,12 @@
     {/if}
   {:else}
     <PhotosHeader title="Photos" subtitle={`${total} ${total === 1 ? "photo or video" : "photos and videos"} · ${used ? bytes(used) : "0 B"}${library.quotaBytes != null ? ` of ${bytes(library.quotaBytes)}` : ""}`}>
-      {#snippet actions()}
-        <Menu width={230}>
-          {#snippet trigger(props)}<button {...props} class="btn primary"><UploadSimple size={18} />Upload</button>{/snippet}
-          <MenuItem icon={CloudArrowUp} onSelect={() => filePicker.click()}>Photos and videos…</MenuItem>
-          <MenuItem icon={FolderSimplePlus} onSelect={() => folderPicker.click()}>A whole folder…</MenuItem>
-          <MenuItem icon={FileZip} onSelect={() => (takeoutOpen = true)}>From Google Takeout…</MenuItem>
-        </Menu>
-        <button class="icon-btn" type="button" aria-label="Photos settings" onclick={() => (settingsOpen = true)}><GearSix /></button>
-      {/snippet}
+      {#snippet actions()}<button class="icon-btn" type="button" aria-label="Photos settings" onclick={() => (settingsOpen = true)}><GearSix /></button>{/snippet}
     </PhotosHeader>
 
     {#if timeline.loaded && !timeline.months.length}
       <State icon={Images} title="Nothing here yet" message="Drop photos and videos anywhere on this page, or upload a folder of them. Your phone can back up here too, from the NoFlex app.">
-        <button class="btn sm" type="button" onclick={() => filePicker.click()}><UploadSimple size={16} />Upload</button>
+        <button class="btn sm" type="button" onclick={pickPhotos}><UploadSimple size={16} />Upload</button>
       </State>
     {:else}
       {#if !addTo}<Memories />{/if}
@@ -177,11 +156,10 @@
   <div class="drop" aria-hidden="true"><div><CloudArrowUp size={40} /><strong>Drop to upload</strong><span>Photos, videos and whole folders</span></div></div>
 {/if}
 
+
 <LibrarySettings bind:open={settingsOpen} {library} {policy} onsaved={() => refetch(home)} />
-<TakeoutImport bind:open={takeoutOpen} onimported={() => refetch(home)} />
 
 <style>
-  .picker { display: none; }
   .skeleton.head { height: 64px; width: 280px; border-radius: 12px; }
   .skeleton.grid { height: 60vh; border-radius: 12px; }
   .welcome { display: grid; justify-items: start; gap: 14px; max-width: 560px; margin: clamp(24px, 8vh, 96px) auto 0; }

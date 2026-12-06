@@ -1192,9 +1192,10 @@
       <div class="mini-ui" onpointerdown={miniDown} onpointermove={miniMove} onpointerup={miniUp} onpointercancel={miniCancel}>
         {#if !live}<span class="mini-progress" style:width="{duration ? (current / duration) * 100 : 0}%"></span>{/if}
         <span class="grip" aria-hidden="true"></span>
-        <button class="mini-btn expand" aria-label="Expand player" onclick={() => resize(false)}><CornersOut size={18} /></button>
+        <!-- A click anywhere but the buttons expands; this is the keyboard's way. -->
+        <button class="sr-only" onclick={() => resize(false)}>Expand player</button>
         <div class="mini-text"><strong>{playback.title}</strong>{#if playback.subtitle}<small>{playback.subtitle}</small>{/if}</div>
-        {#if !isGuest}<button class="mini-btn play" aria-label={paused ? "Play" : "Pause"} onclick={toggle}>{#if paused}<Play size={24} weight="fill" />{:else}<Pause size={24} weight="fill" />{/if}</button>{/if}
+        {#if !isGuest}<button class="mini-btn play" aria-label={paused ? "Play" : "Pause"} onclick={toggle}>{#if paused}<Play size={18} weight="fill" />{:else}<Pause size={18} weight="fill" />{/if}</button>{/if}
         <button class="mini-btn close" aria-label="Close player" onclick={close}><X size={18} /></button>
       </div>
     {:else}
@@ -1491,13 +1492,12 @@
   .mini-ui::before, .mini-btn, .mini-ui .mini-text, .grip { opacity: 0; transition: opacity var(--t) var(--ease-out); }
   .player.mini:hover :is(.mini-ui::before, .mini-btn, .mini-text, .grip), .mini-ui:focus-within :is(.mini-btn, .mini-text) { opacity: 1; }
   .player.mini:hover .mini-ui::before, .mini-ui:focus-within::before { opacity: 1; }
-  /* Over the grip, whose enlarged hit area reaches under Expand on a phone's small card. */
+  /* Over the grip, whose enlarged hit area reaches under Play on a phone's small card. */
   .mini-btn { position: absolute; z-index: 3; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: #fff; background: rgb(0 0 0 / 0.35); cursor: pointer; transition: opacity var(--t) var(--ease-out), background var(--t), transform var(--t-fast) var(--ease-out); }
   .mini-btn:hover { background: rgb(255 255 255 / 0.2); }
   .mini-btn:active { transform: scale(0.9); }
-  .mini-btn.expand { top: 14px; left: 14px; }
+  .mini-btn.play { top: 14px; left: 14px; }
   .mini-btn.close { top: 14px; right: 14px; }
-  .mini-btn.play { top: 50%; left: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; }
   .mini-ui .mini-text { position: absolute; left: 14px; right: 14px; bottom: 12px; display: grid; pointer-events: none; }
   .mini-text strong { font-size: 0.86rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mini-text small { color: rgb(255 255 255 / 0.65); font-size: 0.74rem; }
@@ -1514,9 +1514,8 @@
   /* A phone's card is smaller, clears the navigation bar, and sits nearer the edges. */
   @media (max-width: 759px) {
     .player.mini { --card-w: clamp(160px, var(--mini-w), 60vw); --edge-t: calc(var(--topbar-h) + 8px); --edge-b: calc(76px + env(safe-area-inset-bottom)); --edge-l: 12px; --edge-r: 12px; }
-    .mini-btn.expand { top: 8px; left: 8px; }
+    .mini-btn.play { top: 8px; left: 8px; }
     .mini-btn.close { top: 8px; right: 8px; }
-    .mini-btn.play { width: 44px; height: 44px; margin: -22px 0 0 -22px; }
     .mini-ui .mini-text { left: 10px; right: 10px; bottom: 8px; }
     .mini-text small { display: none; }
   }

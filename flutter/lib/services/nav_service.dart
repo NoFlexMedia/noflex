@@ -98,7 +98,7 @@ class NavService {
       contentNavigatorKey.currentState ?? rootNavigatorKey.currentState!;
 
   Future<T?> push<T>(Widget page, {String? place}) => _content.push(
-    MaterialPageRoute<T>(
+    _ContentRoute<T>(
       settings: RouteSettings(
         arguments: place == null ? null : _PlaceTag(place),
       ),
@@ -237,5 +237,21 @@ class _PlaceObserver extends NavigatorObserver {
     final index = oldRoute == null ? -1 : _routes.indexOf(oldRoute);
     if (index >= 0 && newRoute != null) _routes[index] = newRoute;
     _sync();
+  }
+}
+
+/// A page in the shell. Android's back gesture is caught by each page's
+/// predictive-back transition, which asks only whether its route is on top of
+/// its own navigator; under a sheet, a dialog or the player on the root one,
+/// the page would take the gesture and go back under them. So it lets the
+/// gesture go unless the shell is on top, and the root navigator takes it.
+class _ContentRoute<T> extends MaterialPageRoute<T> {
+  _ContentRoute({required super.builder, super.settings});
+
+  @override
+  bool get popGestureEnabled {
+    if (!super.popGestureEnabled) return false;
+    final shell = ModalRoute.of(navigator!.context);
+    return shell == null || shell.isCurrent;
   }
 }

@@ -433,59 +433,65 @@ class _FloatingCardState extends State<_FloatingCard> {
           onPointerDown: (_) => _fingers++,
           onPointerUp: (_) => _lifted(settle),
           onPointerCancel: (_) => _lifted(settle),
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTapUp: (details) {
-              if (details.kind == PointerDeviceKind.touch && !_revealed.value) {
-                _reveal();
-              } else {
-                _service.expand();
-              }
-            },
-            // One finger (or the mouse) moves it; two pinch it bigger or
-            // smaller about where they are.
-            onScaleStart: (_) {
-              _pinchFrom = card.width;
-              _held.value ??= origin + card.center(Offset.zero);
-            },
-            onScaleUpdate: (details) => batch(() {
-              final center = _held.value;
-              if (center == null) return;
-              _held.value = center + details.focalPointDelta;
-              if (details.pointerCount > 1) {
-                _resized.value = fit(_pinchFrom * details.scale);
-              }
-            }),
-            // One finger of a pinch lifting starts the gesture over with the
-            // other, so it's still held.
-            onScaleEnd: (details) {
-              if (details.pointerCount == 0) {
-                settle(details.velocity.pixelsPerSecond);
-              }
-            },
-            // As Android's own window does: between where it starts and as
-            // big as it gets.
-            onDoubleTap: () {
-              final largest = fit(double.infinity);
-              final width = card.width < (start + largest) / 2
-                  ? largest
-                  : fit(start);
-              unawaited(
-                _service.rememberMiniPlace(width: width, compact: compact),
-              );
-            },
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (!native)
-                  PlayerPicture(player: widget.player, radius: NfRadii.m),
-                _MiniStatus(player: widget.player),
-                _CardControls(player: widget.player, visible: controls),
-                Align(
-                  alignment: Alignment.bottomCenter,
-                  child: _Progress(player: widget.player, thickness: 3),
-                ),
-              ],
+          child: Semantics(
+            button: true,
+            label: 'Expand player',
+            onTap: _service.expand,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapUp: (details) {
+                if (details.kind == PointerDeviceKind.touch &&
+                    !_revealed.value) {
+                  _reveal();
+                } else {
+                  _service.expand();
+                }
+              },
+              // One finger (or the mouse) moves it; two pinch it bigger or
+              // smaller about where they are.
+              onScaleStart: (_) {
+                _pinchFrom = card.width;
+                _held.value ??= origin + card.center(Offset.zero);
+              },
+              onScaleUpdate: (details) => batch(() {
+                final center = _held.value;
+                if (center == null) return;
+                _held.value = center + details.focalPointDelta;
+                if (details.pointerCount > 1) {
+                  _resized.value = fit(_pinchFrom * details.scale);
+                }
+              }),
+              // One finger of a pinch lifting starts the gesture over with the
+              // other, so it's still held.
+              onScaleEnd: (details) {
+                if (details.pointerCount == 0) {
+                  settle(details.velocity.pixelsPerSecond);
+                }
+              },
+              // As Android's own window does: between where it starts and as
+              // big as it gets.
+              onDoubleTap: () {
+                final largest = fit(double.infinity);
+                final width = card.width < (start + largest) / 2
+                    ? largest
+                    : fit(start);
+                unawaited(
+                  _service.rememberMiniPlace(width: width, compact: compact),
+                );
+              },
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (!native)
+                    PlayerPicture(player: widget.player, radius: NfRadii.m),
+                  _MiniStatus(player: widget.player),
+                  _CardControls(player: widget.player, visible: controls),
+                  Align(
+                    alignment: Alignment.bottomCenter,
+                    child: _Progress(player: widget.player, thickness: 3),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -621,55 +627,46 @@ class _CardControls extends SignalWidget {
 
   @override
   Widget build(BuildContext context) {
-    final service = getIt<PlaybackService>();
     final failed = player.error.value.isNotEmpty;
     return IgnorePointer(
       ignoring: !visible,
       child: AnimatedOpacity(
         opacity: visible ? 1 : 0,
         duration: NfMotion.fast,
-        child: ColoredBox(
-          color: const Color(0x73000000),
-          child: Stack(
-            children: [
+        // Play or pause at the top left, close at the top right; a tap anywhere
+        // else reaches the card and expands it, so the shade lets taps by.
+        child: Stack(
+          children: [
+            const Positioned.fill(
+              child: IgnorePointer(child: ColoredBox(color: Color(0x73000000))),
+            ),
+            // Guests follow the host.
+            if (!failed && !player.isGuest.value)
               Positioned(
                 left: 8,
                 top: 8,
                 child: NfIconButton(
-                  icon: PhosphorIconsRegular.arrowsOutSimple,
-                  label: 'Expand player',
+                  icon: player.playing.value
+                      ? PhosphorIconsFill.pause
+                      : PhosphorIconsFill.play,
+                  label: player.playing.value ? 'Pause' : 'Play',
                   size: 34,
                   iconSize: 18,
-                  onPressed: service.expand,
+                  onPressed: player.toggle,
                 ),
               ),
-              Positioned(
-                right: 8,
-                top: 8,
-                child: NfIconButton(
-                  icon: PhosphorIconsRegular.x,
-                  label: 'Close player',
-                  size: 34,
-                  iconSize: 18,
-                  onPressed: () => unawaited(player.close()),
-                ),
+            Positioned(
+              right: 8,
+              top: 8,
+              child: NfIconButton(
+                icon: PhosphorIconsRegular.x,
+                label: 'Close player',
+                size: 34,
+                iconSize: 18,
+                onPressed: () => unawaited(player.close()),
               ),
-              // Guests follow the host.
-              if (!failed && !player.isGuest.value)
-                Center(
-                  child: NfIconButton(
-                    icon: player.playing.value
-                        ? PhosphorIconsFill.pause
-                        : PhosphorIconsFill.play,
-                    label: player.playing.value ? 'Pause' : 'Play',
-                    size: 48,
-                    iconSize: 22,
-                    background: const Color(0x33FFFFFF),
-                    onPressed: player.toggle,
-                  ),
-                ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

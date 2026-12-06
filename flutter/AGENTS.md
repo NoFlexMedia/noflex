@@ -66,6 +66,7 @@ No router, no named routes.
 - `AppShell` keeps tab roots alive in an `IndexedStack`.
 - Pages push onto the content navigator with `NavService.push`, beside the navigation rather than over it.
 - The full player (`fullWindowRoute`, pushed by `PlaybackService`), sheets and dialogs (`openSheet`) go on the root navigator.
+- Android's back gesture goes to whichever page transition claims it, and a shell page's only knows it's on top of the content navigator. `_ContentRoute` turns its gesture off while anything on the root navigator covers the shell, so a swipe closes the sheet or player rather than the page under it.
 - Destinations beyond the tabs are places (`NavPlace`). The sidebar goes to one with `NavService.open`, which replaces the current place and fades; a Browse tile pushes one with `push(page, place:)`.
 - An observer on the content navigator keeps `NavService.place` current through every way of leaving. Everything opened from a place stays in it, so Movies stays lit under a film.
 

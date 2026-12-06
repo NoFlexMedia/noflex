@@ -100,13 +100,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(_service.leave());
       },
+      // Clear, so the upright page pulled down shows the app under it; the
+      // picture's own layouts are black.
       child: Scaffold(
-        backgroundColor: Colors.black,
+        backgroundColor: Colors.transparent,
         body: SignalBuilder(
           builder: (context) {
             // Gone while this route fades out after playback ends.
             final player = _service.player.value;
-            if (player == null) return const SizedBox.expand();
+            if (player == null) {
+              return const SizedBox.expand(
+                child: ColoredBox(color: Colors.black),
+              );
+            }
             final size = MediaQuery.sizeOf(context);
             final upright =
                 !tabletop &&
@@ -120,23 +126,32 @@ class _PlayerScreenState extends State<PlayerScreen> {
               onKeyEvent: (_, event) => player.onKey(event),
               child: upright
                   ? _Upright(player: player)
-                  : tabletop
-                  ? Column(
-                      children: [
-                        SizedBox(
-                          height: fold.bounds.top,
-                          child: _Picture(player: player, chrome: false),
-                        ),
-                        SizedBox(height: fold.bounds.height),
-                        Expanded(
-                          child: ColoredBox(
-                            color: NfColors.bg,
-                            child: _Chrome(player: player, docked: true),
-                          ),
-                        ),
-                      ],
-                    )
-                  : _Picture(player: player, chrome: true),
+                  : ColoredBox(
+                      color: Colors.black,
+                      child: tabletop
+                          ? Column(
+                              children: [
+                                SizedBox(
+                                  height: fold.bounds.top,
+                                  child: _Picture(
+                                    player: player,
+                                    chrome: false,
+                                  ),
+                                ),
+                                SizedBox(height: fold.bounds.height),
+                                Expanded(
+                                  child: ColoredBox(
+                                    color: NfColors.bg,
+                                    child: _Chrome(
+                                      player: player,
+                                      docked: true,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            )
+                          : _Picture(player: player, chrome: true),
+                    ),
             );
           },
         ),
@@ -200,10 +215,13 @@ class _Backdrop extends SignalWidget {
 }
 
 /// Tap for chrome; on touch, double-tap a side to skip. Desktop clicks toggle
-/// playback the way every desktop player does.
+/// playback the way every desktop player does. With [onPull], dragging the
+/// picture down pulls the page with it.
 class _Gestures extends StatelessWidget {
-  const _Gestures({required this.player});
+  const _Gestures({required this.player, this.onPull, this.onPullEnd});
   final PlayerController player;
+  final void Function(double dy)? onPull;
+  final void Function(double velocity)? onPullEnd;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -225,6 +243,13 @@ class _Gestures extends StatelessWidget {
         );
       },
       onDoubleTap: () {},
+      onVerticalDragUpdate: onPull == null
+          ? null
+          : (details) => onPull!(details.delta.dy),
+      onVerticalDragEnd: onPullEnd == null
+          ? null
+          : (details) => onPullEnd!(details.velocity.pixelsPerSecond.dy),
+      onVerticalDragCancel: onPullEnd == null ? null : () => onPullEnd!(0),
     ),
   );
 }
@@ -1287,8 +1312,17 @@ class _Upright extends StatefulWidget {
   State<_Upright> createState() => _UprightState();
 }
 
-class _UprightState extends State<_Upright> {
+/// How far the page is pulled down, or how fast it's thrown, to go to the mini
+/// player when it's let go.
+const _pullAway = 0.22;
+const _flingAway = 900.0;
+
+class _UprightState extends State<_Upright>
+    with SingleTickerProviderStateMixin {
   NowPlaying? _now;
+
+  /// How far the picture has pulled the page down, in logical pixels.
+  late final _pull = AnimationController.unbounded(vsync: this);
   final _tab = signal<_UprightTab?>(null);
   final _scroll = ScrollController();
   final _barKey = GlobalKey();
@@ -1307,7 +1341,46 @@ class _UprightState extends State<_Upright> {
     _now?.dispose();
     _tab.dispose();
     _scroll.dispose();
+    _pull.dispose();
     super.dispose();
+  }
+
+  /// The route's first entry, which is the one that hides everything under
+  /// it. It's made see-through while the page is pulled so the app shows
+  /// above, as the framework does during a route's own transition.
+  OverlayEntry? get _entry {
+    final entries = ModalRoute.of(context)?.overlayEntries;
+    return entries == null || entries.isEmpty ? null : entries.first;
+  }
+
+  void _pullBy(double dy) {
+    if (_pull.value == 0 && dy > 0) _entry?.opaque = false;
+    _pull.value = max(0, _pull.value + dy);
+  }
+
+  void _letGo(double velocity) {
+    final height = MediaQuery.sizeOf(context).height;
+    final pulled = _pull.value;
+    if (pulled <= 0) return;
+    if (velocity > _flingAway ||
+        (pulled > height * _pullAway && velocity > -_flingAway)) {
+      // The route fades out from where it was let go, and the picture flies
+      // to the mini player from there.
+      unawaited(getIt<PlaybackService>().leave());
+      return;
+    }
+    final still = MediaQuery.disableAnimationsOf(context);
+    _pull
+        .animateTo(
+          0,
+          duration: still ? Duration.zero : NfMotion.base,
+          curve: NfMotion.easeOut,
+        )
+        .whenCompleteOrCancel(() {
+          if (!mounted || _pull.value != 0) return;
+          final route = ModalRoute.of(context);
+          if (route != null && route.isCurrent) _entry?.opaque = route.opaque;
+        });
   }
 
   @override
@@ -1318,7 +1391,7 @@ class _UprightState extends State<_Upright> {
         final current = getIt<PlaybackService>().current.value;
         if (current == null) return const SizedBox.expand();
         final now = _nowFor(current.work);
-        return ColoredBox(
+        final page = ColoredBox(
           color: NfColors.bg,
           child: Stack(
             children: [
@@ -1330,7 +1403,11 @@ class _UprightState extends State<_Upright> {
                       bottom: false,
                       child: AspectRatio(
                         aspectRatio: 16 / 9,
-                        child: _UprightPicture(player: player),
+                        child: _UprightPicture(
+                          player: player,
+                          onPull: _pullBy,
+                          onPullEnd: _letGo,
+                        ),
                       ),
                     ),
                   ),
@@ -1367,14 +1444,24 @@ class _UprightState extends State<_Upright> {
             ],
           ),
         );
+        // Pulled down by its picture, the page follows the finger, and the
+        // app shows above it.
+        return AnimatedBuilder(
+          animation: _pull,
+          builder: (context, child) =>
+              Transform.translate(offset: Offset(0, _pull.value), child: child),
+          child: page,
+        );
       },
     );
   }
 }
 
 class _UprightPicture extends StatelessWidget {
-  const _UprightPicture({required this.player});
+  const _UprightPicture({required this.player, this.onPull, this.onPullEnd});
   final PlayerController player;
+  final void Function(double dy)? onPull;
+  final void Function(double velocity)? onPullEnd;
 
   @override
   Widget build(BuildContext context) => Stack(
@@ -1382,7 +1469,7 @@ class _UprightPicture extends StatelessWidget {
     children: [
       const _Backdrop(),
       PlayerPicture(player: player, fill: Colors.transparent),
-      _Gestures(player: player),
+      _Gestures(player: player, onPull: onPull, onPullEnd: onPullEnd),
       _Status(player: player),
       _Flash(player: player),
       _UprightChrome(player: player),

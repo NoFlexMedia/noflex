@@ -71,7 +71,8 @@
         "flake-utils": "flake-utils",
         "nixpkgs": "nixpkgs",
         "nixpkgs-flutter": "nixpkgs-flutter",
-        "rust-overlay": "rust-overlay"
+        "rust-overlay": "rust-overlay",
+        "sccache": "sccache"
       }
     },
     "rust-overlay": {
@@ -91,6 +92,30 @@
       "original": {
         "owner": "oxalica",
         "repo": "rust-overlay",
+        "type": "github"
+      }
+    },
+    "sccache": {
+      "inputs": {
+        "flake-utils": [
+          "flake-utils"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796422773,
+        "narHash": "sha256-WkR7oVSVpr2RAiRULr0EEHZwb4zuZEvNVJthgxThmoI=",
+        "owner": "mozilla",
+        "repo": "sccache",
+        "rev": "3d067ceb5b50bdfdc4a9f3151fea852965d8fe20",
+        "type": "github"
+      },
+      "original": {
+        "owner": "mozilla",
+        "ref": "v0.21.0",
+        "repo": "sccache",
         "type": "github"
       }
     },

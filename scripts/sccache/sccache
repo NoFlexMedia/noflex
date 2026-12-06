@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# The dev shell's RUSTC_WRAPPER. It hands every compile to the real sccache with
+# this checkout's path taken out of the cache key, and out of what rustc writes,
+# so a crate compiled in one worktree is a cache hit in every other. It is named
+# sccache because cc-rs only routes C compiles through a wrapper of that name.
+
+set -euo pipefail
+
+top=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+export SCCACHE_BASEDIRS=$top
+
+case ${1##*/} in
+rustc | clippy-driver)
+  # sccache would also take the path out of environment values rustc records,
+  # though env!("CARGO_MANIFEST_DIR") and the like bake them into the output.
+  # List every variable so those values stay in the key as they are. OUT_DIR is
+  # the exception: crates only include!() files from it, and sccache hashes the
+  # files themselves.
+  names=$(env -0 | while IFS= read -r -d '' entry; do
+    [ "${entry%%=*}" = OUT_DIR ] || printf '%s,' "${entry%%=*}"
+  done)
+  export SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS=$names
+  exec sccache "$@" "--remap-path-prefix=$top/="
+  ;;
+esac
+exec sccache "$@"

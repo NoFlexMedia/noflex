@@ -46,13 +46,13 @@ app:
     flutter analyze --no-pub
     flutter test --no-pub
 
-# Format-check and lint the justfiles and task scripts.
+# Format-check and lint the justfiles, task scripts and the rustc wrapper.
 [working-directory('..')]
 tasks:
     just --fmt --check
     for file in tasks/*.just; do just --fmt --check --justfile "$file" || exit 1; done
-    shfmt --diff --indent 2 scripts/tasks scripts/ci
-    shellcheck scripts/tasks/*.sh scripts/ci/*.sh
+    shfmt --diff --indent 2 scripts/tasks scripts/ci scripts/sccache/sccache
+    shellcheck scripts/tasks/*.sh scripts/ci/*.sh scripts/sccache/sccache
 
 # Build the release package and check formatting through the flake, as CI does (slowest).
 [working-directory('..')]

@@ -58,23 +58,26 @@ The dev shell's `rustShellHook` in `flake.nix` sets this up whenever direnv or `
 ```sh
 export PROJECT_ROOT="$(git rev-parse --git-common-dir | xargs dirname | xargs realpath)"
 mkdir -p "$PROJECT_ROOT/.cache"
-export RUSTC_WRAPPER=sccache
+export RUSTC_WRAPPER="$(git rev-parse --show-toplevel)/scripts/sccache/sccache"
+export CARGO_INCREMENTAL=0
 export SCCACHE_DIR="${SCCACHE_DIR:-$PROJECT_ROOT/.cache/sccache}"
-export SCCACHE_CACHE_SIZE="${SCCACHE_CACHE_SIZE:-8G}"
-export SCCACHE_SERVER_PORT=42225
-export SCCACHE_BASEDIRS="${SCCACHE_BASEDIRS:+$SCCACHE_BASEDIRS:}$PROJECT_ROOT"
+export SCCACHE_CACHE_SIZE="${SCCACHE_CACHE_SIZE:-32G}"
+export SCCACHE_SERVER_PORT=42226
 ```
 
-| Variable              | Effect                                                                                           |
-| --------------------- | ------------------------------------------------------------------------------------------------ |
-| `PROJECT_ROOT`        | The worktrees' parent (`noflex/`), the same from every worktree. In a plain clone, the checkout. |
-| `SCCACHE_DIR`         | One on-disk cache under the parent. Overridable.                                                 |
-| `SCCACHE_SERVER_PORT` | A NoFlex-only sccache server that every worktree shares, apart from other projects' servers.     |
-| `SCCACHE_BASEDIRS`    | Strips the parent from cache keys, so the same crate compiled in two worktrees is one entry.     |
-| `SCCACHE_CACHE_SIZE`  | 8 GiB. Overridable.                                                                              |
+| Variable              | Effect                                                                                                                                                |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PROJECT_ROOT`        | The worktrees' parent (`noflex/`), the same from every worktree. In a plain clone, the checkout.                                                      |
+| `RUSTC_WRAPPER`       | [`scripts/sccache/sccache`](../scripts/sccache/sccache): takes the checkout's path out of cache keys and `rustc`'s output, so worktrees share crates. |
+| `CARGO_INCREMENTAL`   | Off, because sccache can't cache incremental compiles.                                                                                                |
+| `SCCACHE_DIR`         | One on-disk cache under the parent. Overridable.                                                                                                      |
+| `SCCACHE_SERVER_PORT` | A NoFlex-only sccache server that every worktree shares, apart from other projects' servers.                                                          |
+| `SCCACHE_CACHE_SIZE`  | 32 GiB. Overridable.                                                                                                                                  |
 
-- **Registry dependencies compile once** across all worktrees.
-- **Dev builds of workspace crates rebuild in every worktree**: they are incremental, and sccache never caches incremental compiles. That is why `sccache --show-stats` shows a low hit rate and a large "non-cacheable" count; a bigger cache won't change it.
+- **A new worktree's first server build takes under a minute**, against about three with incremental builds. The price is edit-and-rebuild: 30–90 s after a change to a low crate, against 8–20 s incremental.
+- **A crate that bakes its checkout path into its output never hits** in another worktree, and every crate above it misses too. Keep `env!("CARGO_MANIFEST_DIR")` and the like out of non-test code; `include!` from `OUT_DIR` is fine.
+- **The wrapper is named `sccache`** because `cc-rs` only caches C compiles through a `RUSTC_WRAPPER` of that name.
+- **rust-analyzer's checks inherit `CARGO_INCREMENTAL=0`.** To keep them incremental, set `CARGO_INCREMENTAL=1` in its `cargo.extraEnv` and `cargo.targetDir` to `true`, so they don't rebuild over the shell's builds.
 - Each worktree has its own `backend/target/`, which only grows. `just server sweep [days]` deletes build units no build has written in 30 days, from every worktree; `git worktree remove` deletes a worktree's with it.
 - `cargo clean` in `backend/` leaves the plugin-host fixture guests (`backend/crates/noflex-plugin-host/tests/fixtures/target/`) and each first-party plugin's `backend/plugins/<name>/target/`.
 - Moving `noflex/` moves the cache path unless you set `SCCACHE_DIR`.

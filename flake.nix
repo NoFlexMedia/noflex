@@ -15,6 +15,12 @@
     crane = {
       url = "github:ipetkov/crane";
     };
+    # nixpkgs' sccache can't take a checkout's path out of rustc's cache keys.
+    sccache = {
+      url = "github:mozilla/sccache/v0.21.0";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.flake-utils.follows = "flake-utils";
+    };
   };
 
   outputs = {
@@ -24,6 +30,7 @@
     flake-utils,
     rust-overlay,
     crane,
+    sccache,
   }:
     flake-utils.lib.eachSystem ["x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin"] (
       system: let
@@ -36,6 +43,12 @@
         # matches the cargo build exactly.
         rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./backend/rust-toolchain.toml;
         craneLib = (crane.mkLib pkgs).overrideToolchain rustToolchain;
+
+        # The cache is local only; leave out the cloud backends.
+        sccacheLocal = sccache.packages.${system}.sccache.overrideAttrs (old: {
+          cargoBuildFlags = (old.cargoBuildFlags or []) ++ ["--no-default-features"];
+          buildInputs = [pkgs.zstd];
+        });
 
         # Separate nightly rustfmt for the unstable `imports_granularity` and
         # `group_imports` options that enforce the project's nested-grouping
@@ -324,7 +337,7 @@
           cargo-zigbuild
           zig
           rust-analyzer
-          sccache
+          sccacheLocal
           sqlite-interactive
           nixpkgs-fmt
           # WASM plugin toolchain.
@@ -351,16 +364,16 @@
           export PROJECT_ROOT="$(git rev-parse --git-common-dir | xargs dirname | xargs realpath)"
           mkdir -p "$PROJECT_ROOT/.cache"
 
-          # Set up sccache for Rust
-          export RUSTC_WRAPPER=sccache
+          # Set up sccache for Rust. The wrapper shares compiled crates between worktrees.
+          export RUSTC_WRAPPER="$(git rev-parse --show-toplevel)/scripts/sccache/sccache"
+          # sccache can't cache incremental compiles; a new worktree's first build matters more
+          export CARGO_INCREMENTAL=0
           # Default to local cache in the root of the repo
           export SCCACHE_DIR="''${SCCACHE_DIR:-$PROJECT_ROOT/.cache/sccache}"
           # Set local cache size to be bigger than default
-          export SCCACHE_CACHE_SIZE="''${SCCACHE_CACHE_SIZE:-8G}"
+          export SCCACHE_CACHE_SIZE="''${SCCACHE_CACHE_SIZE:-32G}"
           # Set a separate port so NoFlex gets a unique port
-          export SCCACHE_SERVER_PORT=42225
-          # Hash sources relative to the worktrees' parent, so every worktree shares hits
-          export SCCACHE_BASEDIRS="''${SCCACHE_BASEDIRS:+$SCCACHE_BASEDIRS:}$PROJECT_ROOT"
+          export SCCACHE_SERVER_PORT=42226
 
           echo "🎬 NoFlex development environment loaded!"
           echo ""

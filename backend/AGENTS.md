@@ -16,7 +16,7 @@ cargo xtask plugin-dev <name>                          # ...and symlink it into 
 cargo xtask third-party check|sync|source <out>        # Third-party code the apps ship; see packaging/AGENTS.md
 ```
 
-The dev shell routes `rustc` through a shared `sccache`; see [`docs/GIT_WORKTREES.md`](../docs/GIT_WORKTREES.md).
+The dev shell routes `rustc` through `sccache`, shared by every worktree, with incremental builds off; see [`docs/GIT_WORKTREES.md`](../docs/GIT_WORKTREES.md).
 
 ## Layout
 
@@ -51,6 +51,7 @@ A crate's `lib.rs` is the right starting point. Crates marked with an `AGENTS.md
 - Document every `pub` and `pub(crate)` item, and significant private ones, with stdlib-bar Rustdoc: the caller's contract (preconditions, errors, edge cases, ownership) in terse Markdown with intra-doc links. If the signature already says it, delete the sentence.
 - No panicking `unwrap()`/`expect()` outside tests and obvious static initialization.
 - Justify any `#[allow(clippy::...)]` with a one-line comment above it. No blanket allows.
+- Non-test code never bakes in its checkout's path, as `env!("CARGO_MANIFEST_DIR")` does: such a crate, and every crate above it, can't hit the shared build cache from another worktree. `include!` from `OUT_DIR` is fine.
 - Unit tests go in an inline `#[cfg(test)] mod tests` at the bottom of the file; cross-crate and end-to-end tests in the crate's `tests/`.
 
 ## Error Handling

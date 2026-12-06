@@ -263,7 +263,7 @@
 <EditDialog bind:open={editOpen} assets={editing} location={editLocation} onsaved={(changed) => { timeline.apply(changed, belongs); void timeline.refresh(); }} />
 
 <style>
-  .adding { position: fixed; z-index: 60; left: var(--nav-w); right: 0; bottom: 0; display: flex; align-items: center; gap: 10px; padding: 14px var(--gutter); background: rgb(14 16 21 / 0.94); backdrop-filter: blur(18px) saturate(1.3); border-top: 1px solid var(--line); }
+  .adding { position: fixed; z-index: 60; left: var(--nav-w); right: 0; bottom: 0; display: flex; align-items: center; gap: 10px; padding: 14px var(--gutter); background: rgb(7 8 11 / 0.9); backdrop-filter: blur(22px) saturate(1.5); border-top: 1px solid var(--line); }
   .adding span { flex: 1; color: var(--text-2); }
   .adding strong { color: var(--text); }
   @media (max-width: 759px) { .adding { left: 0; bottom: 64px; padding: 12px 14px; } }

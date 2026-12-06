@@ -105,6 +105,8 @@ The web's `PhotosNav`: Photos, Albums, Sharing, Favorites, Archive, Trash and th
 
 `PhotoBackupService` follows the session and backs up for whoever is in with a library, on Android and iOS only.
 
+- **Turning backup on asks what to back up first** (`backup_choice.dart`), and nothing goes up until the viewer confirms. The camera's own album is chosen to begin with (`DeviceAlbum.isCamera`: Android's `DCIM/Camera`, iOS's Recents), and any other album can be added. Android's album of everything is never offered: it holds screenshots, screen recordings and whatever apps save. `BackupSettings.albumIds` is null until the choice is made, standing for the camera's, which is also what the timeline merges in meanwhile.
+
 - **`photo_manager` reads the device**: Android asks `READ_MEDIA_*` and `ACCESS_MEDIA_LOCATION` (without it the system strips GPS); iOS `NSPhotoLibraryUsageDescription`. Limited access backs up what was chosen, and the backup page offers to choose more. Originals are read with `loadFile(isOrigin: true)`, which fetches from iCloud first.
 - **`BackupIndex` keeps device asset id → checksum, size, name and backed-up**, per account, as JSON under the support folder. An asset whose modified time moved is hashed again. Only a checksum the library answered for marks one backed up: a device id the library knows says nothing of which revision, or which phone, its copy came from, so a reinstall hashes the roll again.
 - `beginPhotoUpload` gets the `deviceAssetId` and the device's creation time as `takenAt`, except on Android where MediaStore has no `datetaken` (`addedNotTaken`): it leaves that empty for a camera that recorded no offset, photo_manager then reports when the file was added, and the server would trust that over the camera's clock.

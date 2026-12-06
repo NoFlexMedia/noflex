@@ -11,22 +11,26 @@ import 'package:shared_preferences/shared_preferences.dart';
 class BackupSettings {
   const BackupSettings({
     this.enabled = false,
-    this.albumIds = const {},
+    this.albumIds,
     this.wifiOnly = true,
     this.chargingOnly = false,
   });
 
   factory BackupSettings.fromJson(Map<String, dynamic> json) => BackupSettings(
     enabled: json['enabled'] == true,
-    albumIds: {...?(json['albums'] as List?)?.cast<String>()},
+    albumIds: switch (json['albums']) {
+      final List<dynamic> ids => {...ids.cast<String>()},
+      _ => null,
+    },
     wifiOnly: json['wifiOnly'] != false,
     chargingOnly: json['chargingOnly'] == true,
   );
 
   final bool enabled;
 
-  /// The albums to back up; empty is everything on the device.
-  final Set<String> albumIds;
+  /// The albums to back up, as chosen when backup was turned on; null until
+  /// then, which stands for the camera's (`cameraAlbumIds`).
+  final Set<String>? albumIds;
   final bool wifiOnly;
   final bool chargingOnly;
 
@@ -44,7 +48,7 @@ class BackupSettings {
 
   Map<String, dynamic> toJson() => {
     'enabled': enabled,
-    'albums': albumIds.toList(),
+    'albums': albumIds?.toList(),
     'wifiOnly': wifiOnly,
     'chargingOnly': chargingOnly,
   };

@@ -20,6 +20,7 @@ import '../../../widgets/nf_overlays.dart';
 import '../../../widgets/nf_state.dart';
 import '../../account/account_widgets.dart';
 import '../../browse/work_browser.dart';
+import 'backup_choice.dart';
 import 'backup_service.dart';
 import 'device_library.dart';
 import 'free_up.dart';
@@ -91,8 +92,8 @@ class _BackupScreenState extends State<BackupScreen> {
                       AccountToggle(
                         title: 'Back up',
                         detail:
-                            'Photos and videos go to your library as '
-                            'they’re taken.',
+                            'What’s in the albums below goes to your '
+                            'library as it’s taken.',
                         value: true,
                         onChanged: (_) => unawaited(
                           backup.update(settings.copyWith(enabled: false)),
@@ -144,13 +145,14 @@ class _Off extends StatelessWidget {
       icon: PhosphorIconsRegular.cloudArrowUp,
       title: 'Back up this phone',
       message:
-          'Photos and videos on this phone go to your library on your '
-          'server, as they’re taken. NoFlex asks to see your photos, and '
-          'their locations, to keep them as they are.',
+          'What this phone’s camera takes goes to your library on your '
+          'server as it’s taken, with any other albums you choose. NoFlex '
+          'asks to see your photos, and their locations, to keep them as '
+          'they are.',
       actionLabel: 'Turn on backup',
       onAction: () async {
-        final on = await getIt<PhotoBackupService>().enable();
-        if (!on) {
+        final backup = getIt<PhotoBackupService>();
+        if (!await backup.requestAccess()) {
           getIt<ToastService>().show(
             Platform.isIOS
                 ? 'NoFlex can’t see your photos. Allow it in Settings → '
@@ -159,7 +161,10 @@ class _Off extends StatelessWidget {
                       'settings.',
             kind: ToastKind.error,
           );
+          return;
         }
+        final chosen = await askWhatToBackUp(backup.albums.value);
+        if (chosen != null) await backup.enable(chosen);
       },
     ),
   );
@@ -276,33 +281,12 @@ class _Albums extends SignalWidget {
     final albums = backup.albums.value;
     final settings = backup.settings.value;
     if (albums.isEmpty) return const NfSkeletonRows(count: 3, height: 44);
-    final everything = settings.albumIds.isEmpty;
-    return Column(
-      children: [
-        for (final album in albums)
-          CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(album.name, style: NfType.body),
-            subtitle: Text(
-              '${album.count} ${album.count == 1 ? 'item' : 'items'}',
-              style: NfType.caption,
-            ),
-            value: album.isAll
-                ? everything
-                : settings.albumIds.contains(album.id),
-            onChanged: (on) {
-              final Set<String> next;
-              if (album.isAll) {
-                next = const {};
-              } else if (on ?? false) {
-                next = {...settings.albumIds, album.id};
-              } else {
-                next = {...settings.albumIds}..remove(album.id);
-              }
-              unawaited(backup.update(settings.copyWith(albumIds: next)));
-            },
-          ),
-      ],
+    return BackupAlbumList(
+      albums: albums,
+      chosen: settings.albumIds ?? cameraAlbumIds(albums),
+      keepOne: true,
+      onChanged: (next) =>
+          unawaited(backup.update(settings.copyWith(albumIds: next))),
     );
   }
 }

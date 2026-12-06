@@ -300,14 +300,18 @@ class PhotoBackupService {
     if (albumsChanged || next.enabled) await scan();
   }
 
-  /// Turn backup on, asking for the photo library first.
-  Future<bool> enable() async {
+  /// Ask to see the photo library, and read its albums for choosing what
+  /// to back up. False when the viewer didn't allow it.
+  Future<bool> requestAccess() async {
     access.value = await deviceAccess(ask: true);
     if (access.value == DeviceAccess.none) return false;
-    await update(settings.value.copyWith(enabled: true));
     await loadAlbums();
     return true;
   }
+
+  /// Turn backup on for [albumIds], as the viewer chose them.
+  Future<void> enable(Set<String> albumIds) =>
+      update(settings.value.copyWith(enabled: true, albumIds: albumIds));
 
   Future<void> loadAlbums() async {
     if (access.value == DeviceAccess.none) return;

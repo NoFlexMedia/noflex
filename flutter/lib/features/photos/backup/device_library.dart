@@ -51,43 +51,76 @@ class DeviceAlbum {
     required this.id,
     required this.name,
     required this.count,
-    required this.isAll,
+    this.isCamera = false,
   });
   final String id;
   final String name;
   final int count;
 
-  /// The album of everything ("Recents", "Recent").
-  final bool isAll;
+  /// What the camera takes: Android's `DCIM/Camera`, or iOS's Recents,
+  /// which is its camera roll. Backup starts from it, and from nothing else,
+  /// so screenshots, screen recordings and whatever apps save stay on the
+  /// phone until they're chosen.
+  final bool isCamera;
 }
 
+/// Whether an Android folder, by its path under the storage root, is the
+/// camera's own.
+bool isCameraFolder(String? relativePath) {
+  if (relativePath == null) return false;
+  final path = relativePath.toLowerCase().replaceAll(RegExp(r'^/+|/+$'), '');
+  return path == 'dcim/camera';
+}
+
+/// The albums the camera writes to, which backup starts with.
+Set<String> cameraAlbumIds(Iterable<DeviceAlbum> albums) => {
+  for (final album in albums)
+    if (album.isCamera) album.id,
+};
+
+Future<bool> _isCamera(AssetPathEntity path) async {
+  if (Platform.isIOS) {
+    return path.isAll ||
+        path.albumTypeEx?.darwin?.subtype ==
+            PMDarwinAssetCollectionSubtype.smartAlbumUserLibrary;
+  }
+  if (path.isAll) return false;
+  return isCameraFolder(await path.relativePathAsync);
+}
+
+/// The device's albums for backup to choose from, the camera's first.
+/// Android's album of everything isn't one: backing it up whole is what
+/// sent every screenshot and screen recording along.
 Future<List<DeviceAlbum>> deviceAlbums() async {
   final paths = await PhotoManager.getAssetPathList(type: RequestType.common);
-  return [
+  final albums = [
     for (final path in paths)
-      DeviceAlbum(
-        id: path.id,
-        name: path.isAll
-            ? 'Everything on this device'
-            : path.name.isEmpty
-            ? 'Unnamed album'
-            : path.name,
-        count: await path.assetCountAsync,
-        isAll: path.isAll,
-      ),
+      if (Platform.isIOS || !path.isAll)
+        DeviceAlbum(
+          id: path.id,
+          name: path.name.isEmpty ? 'Unnamed album' : path.name,
+          count: await path.assetCountAsync,
+          isCamera: await _isCamera(path),
+        ),
+  ];
+  return [
+    ...albums.where((album) => album.isCamera),
+    ...albums.where((album) => !album.isCamera),
   ];
 }
 
-/// Every photo and video in [albumIds], or on the device with none, once
-/// each however many albums it's in.
-Future<List<AssetEntity>> deviceAssets(Set<String> albumIds) async {
+/// Every photo and video in [albumIds], once each however many albums it's
+/// in; with none chosen yet, the camera's.
+Future<List<AssetEntity>> deviceAssets(Set<String>? albumIds) async {
   final paths = await PhotoManager.getAssetPathList(
     type: RequestType.common,
     hasAll: true,
   );
-  final wanted = albumIds.isEmpty
-      ? paths.where((path) => path.isAll)
-      : paths.where((path) => albumIds.contains(path.id));
+  final wanted = <AssetPathEntity>[
+    for (final path in paths)
+      if (albumIds == null ? await _isCamera(path) : albumIds.contains(path.id))
+        path,
+  ];
   final seen = <String>{};
   final assets = <AssetEntity>[];
   const page = 500;

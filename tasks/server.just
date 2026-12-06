@@ -19,6 +19,10 @@ watch:
 build *args='-p noflex-server':
     cargo build {{ args }}
 
+# Delete build units no build has written in DAYS days, from every worktree.
+sweep days='30':
+    @"{{ justfile_directory() }}/scripts/tasks/sweep.sh" {{ days }}
+
 # Run one crate's tests with nextest; extra arguments filter them.
 [working-directory('../backend')]
 test crate *args:

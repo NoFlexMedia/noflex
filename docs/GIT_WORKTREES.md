@@ -75,7 +75,7 @@ export SCCACHE_BASEDIRS="${SCCACHE_BASEDIRS:+$SCCACHE_BASEDIRS:}$PROJECT_ROOT"
 
 - **Registry dependencies compile once** across all worktrees.
 - **Dev builds of workspace crates rebuild in every worktree**: they are incremental, and sccache never caches incremental compiles. That is why `sccache --show-stats` shows a low hit rate and a large "non-cacheable" count; a bigger cache won't change it.
-- Each worktree has its own `backend/target/`, which only grows. Run `cargo clean` in `backend/` when it gets large; `git worktree remove` deletes it with the worktree.
+- Each worktree has its own `backend/target/`, which only grows. `just server sweep [days]` deletes build units no build has written in 30 days, from every worktree; `git worktree remove` deletes a worktree's with it.
 - `cargo clean` in `backend/` leaves the plugin-host fixture guests (`backend/crates/noflex-plugin-host/tests/fixtures/target/`) and each first-party plugin's `backend/plugins/<name>/target/`.
 - Moving `noflex/` moves the cache path unless you set `SCCACHE_DIR`.
 - CI restores `.cache/sccache` with `actions/cache` and prints `sccache --show-stats` at the end.

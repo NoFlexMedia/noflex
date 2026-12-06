@@ -133,10 +133,10 @@
     </section>
 
     {#if sharedWithMe.length}
-      <section><h2 class="title">Shared with you</h2><div class="grid">{#each sharedWithMe as album (album.id)}<AlbumCard {album} />{/each}</div></section>
+      <section><h2 class="title">Shared with you</h2><div class="grid">{#each sharedWithMe as album (album.id)}<AlbumCard {album} onchanged={reload} />{/each}</div></section>
     {/if}
     {#if sharedByMe.length}
-      <section><h2 class="title">You share</h2><div class="grid">{#each sharedByMe as album (album.id)}<AlbumCard {album} />{/each}</div></section>
+      <section><h2 class="title">You share</h2><div class="grid">{#each sharedByMe as album (album.id)}<AlbumCard {album} onchanged={reload} />{/each}</div></section>
     {/if}
 
     <section>
@@ -164,7 +164,7 @@
 
 <style>
   .stack .skeleton.block { height: 140px; border-radius: var(--r-l); }
-  section + section { margin-top: 34px; }
+  section + section { margin-top: 36px; }
   .head { display: flex; gap: 14px; margin-bottom: 16px; }
   .head h2 { font-size: 1.05rem; font-weight: 650; }
   .head p { color: var(--text-2); font-size: 0.9rem; margin-top: 4px; max-width: 70ch; }
@@ -176,11 +176,11 @@
   .row-line:first-of-type { border-top: 0; }
   small { color: var(--text-3); font-size: 0.82rem; }
   .quiet { color: var(--text-3); font-size: 0.88rem; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 20px 16px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 22px 18px; }
   .links { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
   .links li { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: var(--r); background: var(--surface); border: 1px solid var(--line); }
   .links small { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
-  @media (max-width: 759px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 759px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; } }
   .only { flex-basis: 100%; }
   .people-edit { display: grid; gap: 10px; flex-basis: 100%; padding: 12px 0 4px; }
   .people-edit .row { display: flex; gap: 8px; justify-content: flex-end; }

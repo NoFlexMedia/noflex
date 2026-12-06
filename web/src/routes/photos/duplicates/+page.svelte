@@ -55,7 +55,7 @@
   {#if error && !result.data}
     <State kind="error" title="Duplicates couldn’t load" message={error} action={() => refetch(store)} />
   {:else if !result.data}
-    <div class="skeleton dupes" aria-busy="true"></div>
+    <div aria-busy="true">{#each Array(3) as _}<div class="skeleton group-block"></div>{/each}</div>
   {:else if !groups.length}
     <State icon={Copy} title="No duplicates" message="Photos uploaded twice, or one moment shot several times, show up here to tidy away." />
   {:else}
@@ -79,9 +79,9 @@
 </div>
 
 <style>
-  .group { margin-bottom: 26px; padding: 14px; border-radius: var(--r-lg); background: var(--surface); border: 1px solid var(--line); }
+  .group { margin-bottom: 26px; padding: 14px; border-radius: var(--r-l); background: var(--surface); border: 1px solid var(--line); }
   .group header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
   .group header span { color: var(--text-3); font-size: 0.86rem; }
   .actions { display: flex; gap: 8px; margin-left: auto; }
-  .skeleton.dupes { height: 40vh; border-radius: 12px; }
+  .skeleton.group-block { height: 230px; margin-bottom: 26px; border-radius: var(--r-l); }
 </style>

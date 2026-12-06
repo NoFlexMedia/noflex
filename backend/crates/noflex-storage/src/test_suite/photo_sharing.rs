@@ -25,6 +25,8 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     share_links_show_only_their_photos(store).await;
     grants_are_checked_as_they_are_written(store).await;
     purging_a_burst_cover_brings_out_its_frames(store).await;
+    a_burst_goes_to_the_trash_and_back_whole(store).await;
+    a_burst_stays_whole_on_each_side_of_the_locked_folder(store).await;
 }
 
 fn now() -> OffsetDateTime {
@@ -1150,8 +1152,8 @@ async fn grants_are_checked_as_they_are_written<S: Storage + ?Sized>(store: &S) 
     );
 }
 
-/// A burst whose cover is purged comes out from behind it, under a cover of
-/// what's left, and a frame left alone stands on its own.
+/// A burst whose cover is purged from the trash comes out from behind it,
+/// under a cover of what's left, and a frame left alone stands on its own.
 async fn purging_a_burst_cover_brings_out_its_frames<S: Storage + ?Sized>(store: &S) {
     let (owner, library) = photographer(store, "burst-purger", false).await;
     let at = datetime!(2026-04-02 9:30 UTC);
@@ -1193,10 +1195,11 @@ async fn purging_a_burst_cover_brings_out_its_frames<S: Storage + ?Sized>(store:
             .expect("purge")
     };
     assert_eq!(purge(picked).await, vec![picked]);
-    assert_eq!(
-        scope_ids(store, owner, PhotoScope::Timeline).await,
-        vec![first],
-        "the earliest frame left stands for the burst"
+    assert!(
+        scope_ids(store, owner, PhotoScope::Timeline)
+            .await
+            .is_empty(),
+        "the rest of the burst is still in the trash"
     );
     assert_eq!(
         store
@@ -1210,8 +1213,157 @@ async fn purging_a_burst_cover_brings_out_its_frames<S: Storage + ?Sized>(store:
     );
     assert_eq!(purge(first).await, vec![first]);
     assert_eq!(
-        scope_ids(store, owner, PhotoScope::Timeline).await,
+        burst_of(store, last).await,
         vec![last],
         "the last frame stands alone"
     );
+    store
+        .change_photo_assets(owner, &[last], &PhotoChange::Restore)
+        .await
+        .expect("restore");
+    assert_eq!(
+        scope_ids(store, owner, PhotoScope::Timeline).await,
+        vec![last]
+    );
+}
+
+/// Three frames of one burst, the middle one the camera's pick, landed in
+/// `owner`'s library from `seed` on.
+async fn burst<S: Storage + ?Sized>(
+    store: &S,
+    owner: UserId,
+    library: LibraryId,
+    seed: u8,
+    name: &str,
+) -> [WorkId; 3] {
+    let at = datetime!(2026-04-03 9:30 UTC);
+    let mut frames = Vec::new();
+    for n in 0..3u8 {
+        frames.push(
+            land_shaped(
+                store,
+                owner,
+                library,
+                seed + n,
+                at + Duration::seconds(i64::from(n)),
+                |new| {
+                    new.asset.burst_id = Some(name.into());
+                    new.asset.burst_pick = n == 1;
+                },
+            )
+            .await
+            .work_id,
+        );
+    }
+    [frames[0], frames[1], frames[2]]
+}
+
+async fn burst_of<S: Storage + ?Sized>(store: &S, cover: WorkId) -> Vec<WorkId> {
+    store
+        .photo_burst(cover)
+        .await
+        .expect("burst")
+        .iter()
+        .map(|a| a.work_id)
+        .collect()
+}
+
+/// Trashing a burst's cover trashes the burst, so its frames don't come out
+/// again when the cover is purged; restoring it restores them.
+async fn a_burst_goes_to_the_trash_and_back_whole<S: Storage + ?Sized>(store: &S) {
+    let (owner, library) = photographer(store, "burst-trasher", false).await;
+    let [first, cover, last] = burst(store, owner, library, 61, "BURST20260403093000000").await;
+    store
+        .change_photo_assets(owner, &[cover], &PhotoChange::Trash(now()))
+        .await
+        .expect("trash");
+    assert!(
+        scope_ids(store, owner, PhotoScope::Timeline)
+            .await
+            .is_empty()
+    );
+    store
+        .change_photo_assets(owner, &[cover], &PhotoChange::Restore)
+        .await
+        .expect("restore");
+    assert_eq!(
+        scope_ids(store, owner, PhotoScope::Timeline).await,
+        vec![cover]
+    );
+    assert_eq!(burst_of(store, cover).await, vec![cover, first, last]);
+
+    store
+        .change_photo_assets(owner, &[cover], &PhotoChange::Trash(now()))
+        .await
+        .expect("trash");
+    let mut purged = store
+        .purge_trashed_photos(&TrashPurge::Owner { owner, works: None })
+        .await
+        .expect("purge");
+    purged.sort_by_key(|w| w.into_uuid());
+    let mut all = vec![first, cover, last];
+    all.sort_by_key(|w| w.into_uuid());
+    assert_eq!(purged, all, "the burst goes for good, frames and all");
+    assert!(
+        scope_ids(store, owner, PhotoScope::Timeline)
+            .await
+            .is_empty()
+    );
+}
+
+/// A burst's cover or frame moving into the Locked Folder alone leaves no
+/// frame behind a cover on the other side, and resetting the folder leaves
+/// the burst outside standing.
+async fn a_burst_stays_whole_on_each_side_of_the_locked_folder<S: Storage + ?Sized>(store: &S) {
+    use super::photo_vault::move_in;
+
+    let (owner, library) = photographer(store, "burst-locker", false).await;
+    let [first, cover, last] = burst(store, owner, library, 71, "BURST20260403093000001").await;
+    move_in(store, cover, true).await;
+    assert_eq!(
+        scope_ids(store, owner, PhotoScope::Timeline).await,
+        vec![first],
+        "the earliest frame left outside stands for it"
+    );
+    assert_eq!(burst_of(store, first).await, vec![first, last]);
+    assert_eq!(burst_of(store, cover).await, vec![cover]);
+
+    move_in(store, first, true).await;
+    assert_eq!(
+        scope_ids(store, owner, PhotoScope::Timeline).await,
+        vec![last],
+        "the last frame outside stands alone"
+    );
+    assert_eq!(
+        burst_of(store, cover).await,
+        vec![cover, first],
+        "inside, the pick stands for what's there"
+    );
+
+    move_in(store, cover, false).await;
+    assert_eq!(
+        scope_ids(store, owner, PhotoScope::Timeline).await,
+        vec![cover]
+    );
+    assert_eq!(burst_of(store, cover).await, vec![cover, last]);
+    let locked: Vec<WorkId> = store
+        .locked_photo_assets(library)
+        .await
+        .expect("locked")
+        .iter()
+        .map(|a| a.work_id)
+        .collect();
+    assert_eq!(locked, vec![first], "the frame left inside stands alone");
+
+    move_in(store, first, false).await;
+    move_in(store, cover, true).await;
+    store
+        .reset_photo_locked_folder(library)
+        .await
+        .expect("reset");
+    assert_eq!(
+        scope_ids(store, owner, PhotoScope::Timeline).await,
+        vec![first]
+    );
+    assert_eq!(burst_of(store, first).await, vec![first, last]);
 }

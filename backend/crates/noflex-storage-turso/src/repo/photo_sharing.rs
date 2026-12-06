@@ -58,7 +58,11 @@ async fn one_value(conn: &Connection, sql: &str, params: Vec<Value>) -> StorageR
     }
 }
 
-async fn work_ids(conn: &Connection, sql: &str, params: Vec<Value>) -> StorageResult<Vec<WorkId>> {
+pub(crate) async fn work_ids(
+    conn: &Connection,
+    sql: &str,
+    params: Vec<Value>,
+) -> StorageResult<Vec<WorkId>> {
     let mut rows = conn.query(sql, params).await.map_err(map_turso)?;
     let mut out = Vec::new();
     while let Some(row) = rows.next().await.map_err(map_turso)? {
@@ -363,9 +367,15 @@ pub(crate) async fn change_assets(
         )),
         PhotoChange::Edit { .. } => None,
     };
+    // A burst goes to the trash and comes back whole, as its cover stands
+    // for it: frames left behind a purged cover would come out again.
+    let mut whole = works.to_vec();
+    if matches!(change, PhotoChange::Trash(_) | PhotoChange::Restore) {
+        whole.extend(frames_behind(conn, works).await?);
+    }
     match (simple, change) {
         (Some((set, only, value)), _) => {
-            for chunk in works.chunks(CHUNK) {
+            for chunk in whole.chunks(CHUNK) {
                 let mut params = vec![id(library.into_uuid()), value.clone()];
                 params.extend(chunk.iter().map(|w| id(w.into_uuid())));
                 conn.execute(
@@ -495,18 +505,10 @@ pub(crate) async fn purge_trashed(
             }
         };
     let queued = Value::Text(dt_to_text(OffsetDateTime::now_utc())?);
-    let mut behind = Vec::new();
+    let mut behind = frames_behind(conn, &doomed).await?;
     for chunk in doomed.chunks(CHUNK) {
         let mut params: Vec<Value> = chunk.iter().map(|w| id(w.into_uuid())).collect();
         let ids = placeholders(1, chunk.len());
-        behind.extend(
-            work_ids(
-                conn,
-                &format!("SELECT id FROM works WHERE parent_id IN ({ids})"),
-                params.clone(),
-            )
-            .await?,
-        );
         params.push(queued.clone());
         let at = chunk.len() + 1;
         conn.execute(
@@ -533,10 +535,32 @@ pub(crate) async fn purge_trashed(
     Ok(doomed)
 }
 
+/// The burst frames standing behind any of `covers`.
+pub(crate) async fn frames_behind(
+    conn: &Connection,
+    covers: &[WorkId],
+) -> StorageResult<Vec<WorkId>> {
+    let mut out = Vec::new();
+    for chunk in covers.chunks(CHUNK) {
+        out.extend(
+            work_ids(
+                conn,
+                &format!(
+                    "SELECT id FROM works WHERE parent_id IN ({})",
+                    placeholders(1, chunk.len())
+                ),
+                chunk.iter().map(|w| id(w.into_uuid())).collect(),
+            )
+            .await?,
+        );
+    }
+    Ok(out)
+}
+
 /// Bring `frames`, whose burst's cover is gone, out from behind it: each
 /// burst is grouped again under a cover of what's left of it, or a lone frame
 /// stands on its own.
-async fn elect_new_covers(conn: &Connection, frames: &[WorkId]) -> StorageResult<()> {
+pub(crate) async fn elect_new_covers(conn: &Connection, frames: &[WorkId]) -> StorageResult<()> {
     let mut regrouped = std::collections::HashSet::new();
     for frame in frames {
         conn.execute(

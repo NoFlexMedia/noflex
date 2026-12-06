@@ -236,6 +236,14 @@ pub(crate) async fn reset_folder(conn: &Connection, library: LibraryId) -> Stora
     }
     drop(rows);
     queue_removals(conn, &paths).await?;
+    let locked = super::photo_sharing::work_ids(
+        conn,
+        "SELECT work_id FROM photo_assets WHERE library_id = ?1 AND locked = 1",
+        vec![library_id.clone()],
+    )
+    .await?;
+    let mut behind = super::photo_sharing::frames_behind(conn, &locked).await?;
+    behind.retain(|frame| !locked.contains(frame));
     let removed = conn
         .execute(
             "DELETE FROM works WHERE id IN \
@@ -257,6 +265,7 @@ pub(crate) async fn reset_folder(conn: &Connection, library: LibraryId) -> Stora
     )
     .await
     .map_err(map_turso)?;
+    super::photo_sharing::elect_new_covers(conn, &behind).await?;
     Ok(u32::try_from(removed).unwrap_or(u32::MAX))
 }
 
@@ -377,7 +386,7 @@ pub(crate) async fn move_asset(
     )
     .await
     .map_err(map_turso)?;
-    Ok(())
+    regroup_after_move(conn, &asset, locked).await
 }
 
 /// Put `files`' new paths, each named as `to` keeps it, in place of
@@ -437,6 +446,33 @@ pub(crate) async fn republish(
         .map(str::to_string)
         .collect();
     queue_removals(conn, &old).await
+}
+
+/// A burst is grouped on each side of the folder apart, so a frame or cover
+/// moving alone leaves its burst behind: the frames it stood for come out
+/// under a cover of what's left, and it joins whatever of its burst is on
+/// the side it moved to.
+async fn regroup_after_move(
+    conn: &Connection,
+    asset: &PhotoAsset,
+    locked: bool,
+) -> StorageResult<()> {
+    let behind = super::photo_sharing::frames_behind(conn, &[asset.work_id]).await?;
+    conn.execute(
+        "UPDATE works SET parent_id = NULL, root_id = id WHERE id = ?1",
+        vec![id(asset.work_id.into_uuid())],
+    )
+    .await
+    .map_err(map_turso)?;
+    super::photo_sharing::elect_new_covers(conn, &behind).await?;
+    super::photo_saver::regroup_burst(
+        conn,
+        &PhotoAsset {
+            locked,
+            ..asset.clone()
+        },
+    )
+    .await
 }
 
 pub(crate) async fn file_removals(conn: &Connection, limit: u32) -> StorageResult<Vec<String>> {

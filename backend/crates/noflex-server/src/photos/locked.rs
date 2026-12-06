@@ -18,7 +18,7 @@ use noflex_crypto::{
     PassphraseCost, SecretKey, unwrap_key_with_passphrase, wrap_key_with_passphrase,
 };
 use noflex_graphql::photos::{PhotoCaller, PhotoVaultError};
-use noflex_storage::{PhotoAssetFiles, ResealedFile, StorageError};
+use noflex_storage::{PhotoAsset, PhotoAssetFiles, ResealedFile, StorageError};
 use time::OffsetDateTime;
 
 use super::{
@@ -237,16 +237,26 @@ impl PhotoVault {
             (&folder_key, &library_key)
         };
         let to = to_key.sealed_under();
-        let mut moved = Vec::with_capacity(works.len());
+        // A burst's cover stands for the burst, so the burst moves with it.
+        let mut whole = Vec::with_capacity(works.len());
         for &work in works {
-            let Some(asset) = self
+            let burst = self
                 .storage
-                .get_photo_asset(work)
+                .photo_burst(work)
                 .await
-                .map_err(storage_error)?
-            else {
-                continue;
-            };
+                .map_err(storage_error)?;
+            for asset in burst {
+                if !whole
+                    .iter()
+                    .any(|a: &PhotoAsset| a.work_id == asset.work_id)
+                {
+                    whole.push(asset);
+                }
+            }
+        }
+        let mut moved = Vec::with_capacity(whole.len());
+        for asset in whole {
+            let work = asset.work_id;
             if asset.library_id != caller.library || asset.locked == locked {
                 continue;
             }

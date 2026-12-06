@@ -548,6 +548,57 @@ async fn a_folder_upload_moves_its_photo_in_and_others_cant_tell() {
     );
 }
 
+/// A burst's cover stands for the burst, so moving it moves every frame:
+/// none is left outside behind a cover that's gone into the folder.
+#[tokio::test]
+async fn a_burst_moves_into_the_folder_whole() {
+    let f = fixture().await;
+    let frame = f
+        .upload(
+            "00001IMG_00001_BURST20260801120000000.jpg",
+            &jpeg(21),
+            false,
+        )
+        .await;
+    let cover = f
+        .upload(
+            "00000IMG_00000_BURST20260801120000000_COVER.jpg",
+            &jpeg(22),
+            false,
+        )
+        .await;
+    assert_eq!(f.timeline_count().await, 1, "the burst shows as its cover");
+    f.data(
+        f.owner,
+        r#"mutation { setUpLockedFolder(passphrase: "correct horse") { setUp } }"#,
+    )
+    .await;
+    let moved = f
+        .data(
+            f.owner,
+            &format!(r#"mutation {{ movePhotosToLockedFolder(workIds: ["{cover}"]) }}"#),
+        )
+        .await;
+    let mut moved: Vec<String> =
+        serde_json::from_value(moved["movePhotosToLockedFolder"].clone()).expect("ids");
+    moved.sort();
+    let mut whole = vec![cover.to_string(), frame.to_string()];
+    whole.sort();
+    assert_eq!(moved, whole);
+    assert_eq!(f.timeline_count().await, 0);
+    let burst = f.store.photo_burst(cover).await.expect("burst");
+    assert_eq!(burst.len(), 2, "the burst stands whole inside");
+    assert!(burst.iter().all(|asset| asset.locked));
+
+    f.data(
+        f.owner,
+        &format!(r#"mutation {{ movePhotosOutOfLockedFolder(workIds: ["{cover}"]) }}"#),
+    )
+    .await;
+    assert_eq!(f.timeline_count().await, 1);
+    assert_eq!(f.store.photo_burst(cover).await.expect("burst").len(), 2);
+}
+
 /// A zip of many photos opens each as its entry is written, not all of
 /// them before the first byte goes.
 #[cfg(target_os = "linux")]

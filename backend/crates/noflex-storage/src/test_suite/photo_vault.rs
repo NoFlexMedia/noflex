@@ -80,7 +80,11 @@ pub(super) async fn moves_of<S: Storage + ?Sized>(
 
 /// Move `work` into its library's Locked Folder, set up under [`FOLDER`],
 /// or out of it.
-async fn move_in<S: Storage + ?Sized>(store: &S, work: WorkId, locked: bool) -> Vec<ResealedFile> {
+pub(super) async fn move_in<S: Storage + ?Sized>(
+    store: &S,
+    work: WorkId,
+    locked: bool,
+) -> Vec<ResealedFile> {
     let to = if locked {
         let library = store
             .get_photo_asset(work)

@@ -604,6 +604,14 @@ async fn run(
                 .any(|rung| rung.video_codec == *codec)
         })
         .collect::<Vec<_>>();
+    let photo_ingest = Arc::new(
+        noflex_server::photos::Ingest::new(storage.clone(), photo_keys, cfg.photos_dir())
+            .with_grace_days(cfg.photos.original_grace_days)
+            .with_tools(
+                ffmpeg_path.clone(),
+                noflex_core::bundle::ffmpeg_tool("ffprobe", "FFPROBE_BIN"),
+            ),
+    );
     let playback_sessions = Arc::new(
         stream::ServerPlaybackSessions::new(
             storage.clone(),
@@ -621,7 +629,10 @@ async fn run(
         .with_vaapi_tonemap(hw_detect.vaapi_tonemap)
         .with_decoder(decoder.clone())
         .with_events(event_bus.clone())
-        .with_subtitles(subtitles.clone()),
+        .with_subtitles(subtitles.clone())
+        .with_photos(Arc::new(noflex_server::photos::PhotoStreams::new(
+            photo_ingest.clone(),
+        ))),
     );
     let live_tv = Arc::new(noflex_server::live_tv_runtime::ServerLiveTv::new(
         storage.clone(),
@@ -667,14 +678,6 @@ async fn run(
         task: task(noflex_plugin_host::BackgroundTaskKind::AccountPurge),
     })
     .spawn();
-    let photo_ingest = Arc::new(
-        noflex_server::photos::Ingest::new(storage.clone(), photo_keys, cfg.photos_dir())
-            .with_grace_days(cfg.photos.original_grace_days)
-            .with_tools(
-                ffmpeg_path.clone(),
-                noflex_core::bundle::ffmpeg_tool("ffprobe", "FFPROBE_BIN"),
-            ),
-    );
     let photo_vault = noflex_server::photos::PhotoVault::new(
         storage.clone(),
         jwt.clone(),

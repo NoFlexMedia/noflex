@@ -122,7 +122,7 @@ fn av1_still_args(crf: u8, preset: u8) -> Vec<String> {
 }
 
 /// The demuxers a video is read with, as ffmpeg's `-format_whitelist`.
-const VIDEO_DEMUXERS: &str = "mov,matroska,avi,mpegts";
+pub(crate) const VIDEO_DEMUXERS: &str = "mov,matroska,avi,mpegts";
 
 /// The demuxer ffmpeg reads a still in `container` with, if it reads one.
 fn still_demuxer(container: Container) -> Option<&'static str> {

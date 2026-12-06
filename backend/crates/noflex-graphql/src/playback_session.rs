@@ -7,7 +7,7 @@
 // active-stream registry; the schema only shapes what it hands back.
 
 use async_graphql::{ID, SimpleObject};
-use noflex_core::{MediaFileId, PlayTarget, SessionId, SubtitleCodec, UserId, WorkId};
+use noflex_core::{MediaFileId, PlayTarget, SessionId, ShareLinkId, SubtitleCodec, UserId, WorkId};
 use noflex_storage::domain::{User, Work};
 pub use noflex_transcoder::PlaybackRouteKind;
 use noflex_transcoder::{ClientCapabilities, PlaybackDecisionInfo};
@@ -208,6 +208,10 @@ pub enum PlaybackError {
     /// The caller has no session with that id.
     #[error("session not found")]
     SessionNotFound,
+    /// A photo's video is in the Locked Folder, which the caller's session
+    /// doesn't hold open.
+    #[error("the Locked Folder is locked")]
+    Locked,
     /// A progress grant that doesn't verify or no longer matches a live
     /// playback, and why.
     #[error("invalid playback progress grant: {0}")]
@@ -233,9 +237,41 @@ impl crate::error::ClientError for PlaybackError {
     fn into_client_error(self) -> async_graphql::Error {
         match self {
             Self::Internal(error) => crate::error::internal(format_args!("playback: {error:#}")),
+            Self::Locked => {
+                use async_graphql::ErrorExtensions as _;
+                async_graphql::Error::new(Self::Locked.to_string())
+                    .extend_with(|_, ext| ext.set("code", "LOCKED_FOLDER_LOCKED"))
+            }
             error => async_graphql::Error::new(error.to_string()),
         }
     }
+}
+
+/// Who plays a photo's video, which decides what they may play and how.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhotoViewer {
+    /// A signed-in user, by the photo access rules: its owner, an album
+    /// member or a partner. A locked video plays only from a `login` that
+    /// holds its Locked Folder open.
+    User {
+        user: UserId,
+        login: Option<SessionId>,
+    },
+    /// Whoever holds the public link, for what that link shows now.
+    Link(ShareLinkId),
+}
+
+/// What [`PlaybackSessionService::start_photo`] is asked to play.
+#[derive(Debug, Clone)]
+pub struct PhotoPlaybackStart {
+    pub work: WorkId,
+    /// A motion photo's or Live Photo's clip rather than the video itself.
+    pub motion: bool,
+    pub capabilities: ClientCapabilities,
+    /// As [`PlaybackStart::start_position_ms`].
+    pub start_position_ms: Option<i64>,
+    /// As [`PlaybackStart::adaptive`].
+    pub adaptive: bool,
 }
 
 /// Server-side session lifecycle, implemented by the stream runtime in
@@ -305,5 +341,29 @@ pub trait PlaybackSessionService: Send + Sync {
     ) -> Result<Option<SmartDownloadFile>, PlaybackError> {
         let _ = (user, login, media, capabilities);
         Ok(None)
+    }
+
+    /// Start a session for a photo's video, or its clip, as `viewer` may
+    /// see it, deciding direct play, remux or transcode as for a title.
+    /// Fails as [`start`](Self::start) does, with
+    /// [`PlaybackError::Locked`] for a locked video without an unlock.
+    async fn start_photo(
+        &self,
+        viewer: PhotoViewer,
+        request: PhotoPlaybackStart,
+    ) -> Result<PlaybackSession, PlaybackError> {
+        let _ = (viewer, request);
+        Err(PlaybackError::MediaNotFound)
+    }
+
+    /// End a session [`start_photo`](Self::start_photo) started for
+    /// `link`'s viewers.
+    async fn stop_shared_photo(
+        &self,
+        link: ShareLinkId,
+        session_id: &str,
+    ) -> Result<(), PlaybackError> {
+        let _ = (link, session_id);
+        Err(PlaybackError::SessionNotFound)
     }
 }

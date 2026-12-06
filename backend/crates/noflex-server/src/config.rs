@@ -213,7 +213,7 @@ pub use noflex_transcoder::LadderEntry;
 /// The default transcode ladder, in order of preference: what a client decodes
 /// best first. Each rung's rate is its codec's rate for that area; hardware or
 /// not, see [`crate::hwaccel::live_codec_order`] for what's fast enough to pick.
-fn default_ladder() -> Vec<LadderEntry> {
+pub(crate) fn default_ladder() -> Vec<LadderEntry> {
     use noflex_core::{AudioCodec, VideoCodec, VideoProfile};
     const P4K: u64 = 8_294_400;
     const P1440: u64 = 3_686_400;

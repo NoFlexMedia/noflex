@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! `GET /photos/shared/{link}/{work}/{thumb|preview|video|download}`: the
-//! pictures and videos of a public link, for whoever opened it, signed in
-//! or not.
+//! `GET /photos/shared/{link}/{work}/{thumb|preview|download}`: the
+//! pictures of a public link, and its videos to save, for whoever opened
+//! it, signed in or not. Its videos play through the stream stack
+//! (`startSharedPhotoPlayback`).
 //!
 //! The only content the server hands out without an account, so it is
 //! narrow. A URL works only with the token `publicPhotoShare` signed for
@@ -12,9 +13,9 @@
 //! serves the pictures made from a photo, never its original: those are
 //! re-encoded from pixels alone, so nothing of where it was taken survives.
 //! They're AVIF when the request accepts it and JPEG otherwise, except a
-//! download, which is always JPEG. A video plays (and downloads) as its
-//! playable copy remuxed without its metadata or data tracks, so not where
-//! it was taken either, and trimmed as its owner trimmed it.
+//! download, which is always JPEG. A video downloads remuxed without its
+//! metadata or data tracks, so not where it was taken either, and trimmed
+//! as its owner trimmed it.
 
 use axum::{
     Router,
@@ -126,7 +127,7 @@ async fn open(
         .ok_or(())?;
     let (kind, download) = match file {
         "thumb" => (PhotoDerivativeKind::Thumb, false),
-        "preview" | "video" => (PhotoDerivativeKind::Preview, false),
+        "preview" => (PhotoDerivativeKind::Preview, false),
         "download" if shared.allow_download => (PhotoDerivativeKind::Preview, true),
         _ => return Err(()),
     };
@@ -137,9 +138,6 @@ async fn open(
         .map_err(failed)?
         .ok_or(())?;
     let video = asset.media == PhotoMedia::Video;
-    if file == "video" && !video {
-        return Err(());
-    }
     // An edited photo is shown, and downloaded, as edited.
     let kind = if asset.edit.as_ref().is_some_and(|e| e.rendition.is_some()) {
         kind.edited()
@@ -171,8 +169,8 @@ async fn open(
             if video { "mp4" } else { "jpg" },
         )
     });
-    if video && (file == "video" || download) {
-        // What a browser plays: its AV1 copy once made, else what was sent.
+    if video && download {
+        // Its copy, where one stands in for it, else what was sent.
         let files = state.storage.photo_files(work).await.map_err(failed)?;
         let source = [PhotoFileOrigin::Optimized, PhotoFileOrigin::Upload]
             .into_iter()

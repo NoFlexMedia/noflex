@@ -202,9 +202,9 @@ impl PhotoAsset {
 
     /// For a still, a screen-sized picture for viewing, about 2048 px on its
     /// long edge, of the edit if it's edited, AVIF when the request accepts
-    /// it and JPEG otherwise; null until it can be shown. For a video, a
-    /// stream a browser plays: its AV1 copy once made, the original until
-    /// then. Honours byte ranges.
+    /// it and JPEG otherwise; null until it can be shown. For a video, the
+    /// file it's kept as, honouring byte ranges; players start
+    /// `startPhotoPlayback`, which transcodes for one that can't play it.
     async fn preview_url(
         &self,
         ctx: &async_graphql::Context<'_>,
@@ -241,8 +241,9 @@ impl PhotoAsset {
         self.signed(ctx, "preview").await.map(Some)
     }
 
-    /// The clip of a motion photo or Live Photo, to play; null when it has
-    /// none. Honours byte ranges.
+    /// The clip of a motion photo or Live Photo as it's kept; null when it
+    /// has none. Honours byte ranges; players start `startPhotoPlayback`
+    /// with `motion`.
     async fn motion_url(
         &self,
         ctx: &async_graphql::Context<'_>,

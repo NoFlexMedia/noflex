@@ -105,10 +105,8 @@ pub struct SharedPhoto {
     pub thumb_url: Option<String>,
     /// About 2048 px; null until made.
     pub preview_url: Option<String>,
-    /// A video to play, as MP4 without its metadata; null for a photo.
-    pub video_url: Option<String>,
-    /// The preview, or a video as it plays, to save; null unless the link
-    /// allows downloads.
+    /// The preview, or a video remuxed without its metadata and cut to its
+    /// trim, to save; null unless the link allows downloads.
     pub download_url: Option<String>,
 }
 
@@ -125,6 +123,9 @@ pub struct PublicPhotoShare {
     pub items: Vec<SharedPhoto>,
     /// The album's comments, oldest first, when its owner chose to show them.
     pub comments: Vec<super::social::SharedComment>,
+    /// What its pictures' URLs are signed with, which also plays its videos
+    /// (`startSharedPhotoPlayback`).
+    pub token: String,
 }
 
 fn jwt<'a>(ctx: &'a Context<'a>) -> async_graphql::Result<&'a Arc<JwtConfig>> {
@@ -186,11 +187,6 @@ fn shared_photo(link: &ShareLink, asset: PhotoAsset, token: &str) -> SharedPhoto
             .map(|hash| base64::engine::general_purpose::STANDARD.encode(hash)),
         thumb_url: url("thumb"),
         preview_url: url("preview"),
-        video_url: if asset.media == PhotoMedia::Video {
-            url("video")
-        } else {
-            None
-        },
         download_url: if link.allow_download {
             url("download")
         } else {
@@ -301,6 +297,7 @@ impl PhotoSharingQuery {
             allow_download: link.allow_download,
             items,
             comments: super::social::shared_comments(storage, link.id).await?,
+            token,
         }))
     }
 }

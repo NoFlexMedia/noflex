@@ -165,6 +165,30 @@ impl Ingest {
         )?)
     }
 
+    /// [`lend`](Self::lend) `file` for only as long as `still` says it may
+    /// be read.
+    pub async fn lend_while(
+        self: &Arc<Self>,
+        key: &FileKey,
+        file: &PhotoFile,
+        still: super::loopback::Still,
+    ) -> Result<Lease, IngestError> {
+        let ingest = self.clone();
+        let loopback = self
+            .loopback
+            .get_or_try_init(|| Loopback::start(ingest))
+            .await?;
+        let mime = noflex_photos::formats::format_of_mime(&file.mime)
+            .map_or("application/octet-stream", |f| f.mime);
+        Ok(loopback.lend_while(
+            key.clone(),
+            PathBuf::from(&file.path),
+            media_file_id(file.media_file_id),
+            mime,
+            still,
+        )?)
+    }
+
     /// Lend `bytes`, plaintext already in memory, to ffmpeg over the
     /// loopback interface.
     pub async fn lend_bytes(

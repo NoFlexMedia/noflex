@@ -94,9 +94,9 @@ pub use live_tv::{LiveTvService, LiveTvServiceError};
 pub use local_urls::{LocalUrlSettings, local_url_error};
 pub use photos::{edits::PhotoEditWake, encryption::PhotoConversionWake};
 pub use playback_session::{
-    ActiveStream, ActiveStreamRecord, PlaybackError, PlaybackProgress, PlaybackRouteKind,
-    PlaybackSession, PlaybackSessionService, PlaybackStart, PlaybackState, SmartDownloadFile,
-    StreamQuality, SubtitleDelivery, TranscodeProgress,
+    ActiveStream, ActiveStreamRecord, PhotoPlaybackStart, PhotoViewer, PlaybackError,
+    PlaybackProgress, PlaybackRouteKind, PlaybackSession, PlaybackSessionService, PlaybackStart,
+    PlaybackState, SmartDownloadFile, StreamQuality, SubtitleDelivery, TranscodeProgress,
 };
 pub use plugin_links::{LinkablePlugin, PluginLink, PluginLinkChallenge, PluginLinkService};
 pub use segments::SegmentDetection;
@@ -199,6 +199,7 @@ pub struct Mutation(
     photos::PhotoSharingMutation,
     photos::PhotoPrivacyMutation,
     photos::PhotoSocialMutation,
+    photos::PhotoPlaybackMutation,
     photos::edits::PhotoEditsMutation,
     photos::memories::PhotoMemoriesMutation,
     photo_intelligence::PhotoIntelligenceMutation,

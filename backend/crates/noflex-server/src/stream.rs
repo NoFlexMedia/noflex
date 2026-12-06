@@ -26,9 +26,9 @@ use noflex_core::{
     SessionId, SubtitleCodec, UserId, VideoCodec, WorkId,
 };
 use noflex_graphql::{
-    ActiveStreamRecord, PlaybackError, PlaybackProgress, PlaybackRouteKind, PlaybackSession,
-    PlaybackSessionService, PlaybackStart, PlaybackState, SmartDownloadFile, StreamQuality,
-    SubtitleDelivery, TranscodeProgress,
+    ActiveStreamRecord, PhotoPlaybackStart, PhotoViewer, PlaybackError, PlaybackProgress,
+    PlaybackRouteKind, PlaybackSession, PlaybackSessionService, PlaybackStart, PlaybackState,
+    SmartDownloadFile, StreamQuality, SubtitleDelivery, TranscodeProgress,
 };
 use noflex_plugin_host::SubtitleService;
 use noflex_storage::{
@@ -50,8 +50,10 @@ use tokio::io::AsyncReadExt;
 use crate::{
     config::TranscoderConfig,
     file_serve::{OpenedFile, RootCapability, ServeOpts, open_from_roots, serve_file},
+    photos::PhotoStreams,
 };
 
+mod photo;
 mod start;
 
 // Header-less players fetch the minted URLs directly, so the TTL spans a
@@ -638,6 +640,32 @@ struct ActiveSession {
     decision: PlaybackDecisionInfo,
     /// Equal to the session id when set.
     job: Option<String>,
+    /// For a photo's video, who plays it and which: never listed, never
+    /// announced, and asked about again as its job serves.
+    photo: Option<(PhotoViewer, WorkId)>,
+    /// What the session keeps alive until it ends: a photo's file lent to
+    /// its transcode.
+    hold: Option<Held>,
+}
+
+/// Something a session keeps alive for as long as it lasts.
+#[derive(Clone)]
+struct Held {
+    _kept: Arc<dyn std::any::Any + Send + Sync>,
+}
+
+impl Held {
+    fn new(kept: impl std::any::Any + Send + Sync) -> Self {
+        Self {
+            _kept: Arc::new(kept),
+        }
+    }
+}
+
+impl std::fmt::Debug for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Held(..)")
+    }
 }
 
 /// Playback-session control plane behind the GraphQL session mutations
@@ -666,6 +694,8 @@ pub struct ServerPlaybackSessions {
     events: Option<DomainEventBus>,
     /// Downloaded subtitles, to burn in; none without it.
     subtitles: Option<Arc<SubtitleService>>,
+    /// Photos' videos; none play without it.
+    photos: Option<Arc<PhotoStreams>>,
     /// Synchronous so a [`TranscodeReservation`] can release in `Drop`; never
     /// held across an `.await`.
     transcode_accounting: Mutex<TranscodeAccounting>,
@@ -678,6 +708,11 @@ pub struct ServerPlaybackSessions {
 pub enum PlaybackJobTarget {
     Work(WorkId),
     LiveChannel(ChannelId),
+    /// A photo's video, as `viewer` may play it.
+    Photo {
+        work: WorkId,
+        viewer: PhotoViewer,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -871,6 +906,7 @@ impl ServerPlaybackSessions {
             decoder: HwDecoder::default(),
             events: None,
             subtitles: None,
+            photos: None,
             transcode_accounting: Mutex::new(TranscodeAccounting::default()),
             active: Mutex::new(HashMap::new()),
         }
@@ -913,6 +949,12 @@ impl ServerPlaybackSessions {
     /// sidecars are. Without it they're listed but can't be played.
     pub fn with_subtitles(mut self, subtitles: Arc<SubtitleService>) -> Self {
         self.subtitles = Some(subtitles);
+        self
+    }
+
+    /// What plays photos' videos.
+    pub fn with_photos(mut self, photos: Arc<PhotoStreams>) -> Self {
+        self.photos = Some(photos);
         self
     }
 
@@ -1402,6 +1444,8 @@ impl ServerPlaybackSessions {
                 stopped: false,
                 decision: decision.clone(),
                 job: Some(handle.id.clone()),
+                photo: None,
+                hold: None,
             },
         )
         .await;
@@ -1432,11 +1476,24 @@ impl PlaybackJobAuthorizer for ServerPlaybackSessions {
             .get(job_id)
             .copied()
             .ok_or(StatusCode::NOT_FOUND)?;
-        if !principal.is_admin && access.owner != principal.user_id {
+        // A photo's stream is its viewer's alone: an administrator has no
+        // way into another's library.
+        let admin = principal.is_admin && !matches!(access.target, PlaybackJobTarget::Photo { .. });
+        if !admin && access.owner != principal.user_id {
             return Err(StatusCode::NOT_FOUND);
         }
         match access.target {
             PlaybackJobTarget::LiveChannel(_) => {}
+            PlaybackJobTarget::Photo { work, viewer } => {
+                let allowed = match &self.photos {
+                    Some(photos) => photos.allowed(viewer, work).await,
+                    None => false,
+                };
+                if !allowed {
+                    self.end_photo_job(job_id).await;
+                    return Err(StatusCode::NOT_FOUND);
+                }
+            }
             PlaybackJobTarget::Work(work) => {
                 noflex_storage::access::user_can_access_work(
                     self.storage.as_ref(),
@@ -1641,10 +1698,34 @@ impl PlaybackSessionService for ServerPlaybackSessions {
         }))
     }
 
+    async fn start_photo(
+        &self,
+        viewer: PhotoViewer,
+        request: PhotoPlaybackStart,
+    ) -> Result<PlaybackSession, PlaybackError> {
+        self.start_photo_session(viewer, request).await
+    }
+
+    async fn stop_shared_photo(
+        &self,
+        link: noflex_core::ShareLinkId,
+        session_id: &str,
+    ) -> Result<(), PlaybackError> {
+        let user = lock(&self.active)
+            .get(session_id)
+            .filter(|s| matches!(s.photo, Some((PhotoViewer::Link(of), _)) if of == link))
+            .map(|s| s.user)
+            .ok_or(PlaybackError::SessionNotFound)?;
+        self.stop(user, session_id).await
+    }
+
     async fn active_streams(&self) -> Result<Vec<ActiveStreamRecord>, PlaybackError> {
         self.prune().await;
+        // A photo's video is its viewer's own: administrators see that
+        // something plays only in the host's load.
         let sessions: Vec<(String, ActiveSession)> = lock(&self.active)
             .iter()
+            .filter(|(_, s)| s.photo.is_none())
             .map(|(id, s)| (id.clone(), s.clone()))
             .collect();
         let mut out = Vec::with_capacity(sessions.len());
@@ -1771,8 +1852,10 @@ const FRAME_NAMES: [(&str, u32, u32); 8] = [
 /// The smallest frame `width`×`height` fits, as a picture cropped from it
 /// is called: 3840×1600 scope is 4K and 1920×800 is 1080p, not 1440p and
 /// 720p by height. A little over is allowed so a 1920×1088 encode is still
-/// 1080p. Mirrored by the clients' `frameLabel`.
+/// 1080p. A portrait picture (a phone's video) is named as if turned, so
+/// 1080×1920 is 1080p. Mirrored by the clients' `frameLabel`.
 fn frame_label(width: u32, height: u32) -> &'static str {
+    let (width, height) = (width.max(height), width.min(height));
     FRAME_NAMES
         .iter()
         .find(|(_, w, h)| width * 20 <= w * 21 && height * 20 <= h * 21)
@@ -1799,6 +1882,12 @@ fn ladder_steps(
     let (width, height) = fit_pixels(width, height, top.max_pixels);
     let mut sizes = vec![(even(width), even(height))];
     for (_, frame_width, frame_height) in FRAMES {
+        // A portrait picture steps down through the frames turned.
+        let (frame_width, frame_height) = if height > width {
+            (frame_height, frame_width)
+        } else {
+            (frame_width, frame_height)
+        };
         let scale = (f64::from(frame_width) / f64::from(width))
             .min(f64::from(frame_height) / f64::from(height));
         if scale >= 1.0 {
@@ -2116,9 +2205,29 @@ mod tests {
             (720, 576, "576p"),
             (720, 480, "480p"),
             (7680, 3200, "8K"),
+            (1080, 1920, "1080p"),
+            (720, 1280, "720p"),
         ] {
             assert_eq!(frame_label(width, height), label, "{width}x{height}");
         }
+    }
+
+    /// A phone's portrait video steps down through the frames turned, and
+    /// is named by its short side.
+    #[test]
+    fn a_portrait_picture_steps_down_turned() {
+        let ladder = crate::config::default_ladder();
+        let steps = ladder_steps(&ladder, VideoCodec::H264, 1080, 1920, None);
+        let sizes: Vec<(u32, u32, &str)> = steps
+            .iter()
+            .map(|step| (step.width, step.height, step.label))
+            .collect();
+        assert_eq!(sizes.first(), Some(&(1080, 1920, "1080p")), "{sizes:?}");
+        assert!(
+            sizes.iter().skip(1).all(|(w, h, _)| h > w && *w < 1080),
+            "{sizes:?}"
+        );
+        assert!(sizes.contains(&(720, 1280, "720p")), "{sizes:?}");
     }
 
     #[test]

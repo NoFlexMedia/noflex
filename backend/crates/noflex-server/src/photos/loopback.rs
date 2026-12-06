@@ -43,7 +43,13 @@ struct Lent {
     credentials: String,
     file: Lendable,
     mime: &'static str,
+    /// Whether it may still be read, asked before every read: a Locked
+    /// Folder's file stops the moment its folder locks.
+    still: Option<Still>,
 }
+
+/// Whether a lent file may still be read.
+pub type Still = Arc<dyn Fn() -> bool + Send + Sync>;
 
 #[derive(Clone)]
 enum Lendable {
@@ -99,10 +105,17 @@ impl Lease {
     /// read it: the listener is its HTTP proxy, with the lease's secret as
     /// the proxy's credentials, in an environment only this user can read.
     pub fn hand_to(&self, command: &mut tokio::process::Command) {
-        command
-            .env("http_proxy", &self.proxy)
-            .env_remove("no_proxy")
-            .env_remove("NO_PROXY");
+        self.transcode_input().apply_env(command);
+    }
+
+    /// The lent video as the transcoder's input, read as [`hand_to`]
+    /// (Self::hand_to) and [`video_input`](super::encode::video_input) say.
+    pub fn transcode_input(&self) -> noflex_transcoder::TranscodeInput {
+        noflex_transcoder::TranscodeInput::Lent {
+            url: self.url.clone(),
+            proxy: noflex_transcoder::LendingProxy(self.proxy.clone()),
+            formats: super::encode::VIDEO_DEMUXERS,
+        }
     }
 }
 
@@ -140,16 +153,34 @@ impl Loopback {
         file_id: Vec<u8>,
         mime: &'static str,
     ) -> std::io::Result<Lease> {
-        self.lend_file(Lendable::File { key, path, file_id }, mime)
+        self.lend_file(Lendable::File { key, path, file_id }, mime, None)
+    }
+
+    /// [`lend`](Self::lend) for only as long as `still` says it may be
+    /// read.
+    pub fn lend_while(
+        &self,
+        key: FileKey,
+        path: PathBuf,
+        file_id: Vec<u8>,
+        mime: &'static str,
+        still: Still,
+    ) -> std::io::Result<Lease> {
+        self.lend_file(Lendable::File { key, path, file_id }, mime, Some(still))
     }
 
     /// Lend `bytes`, which are in memory already, for as long as the lease
     /// lives.
     pub fn lend_bytes(&self, bytes: Arc<[u8]>, mime: &'static str) -> std::io::Result<Lease> {
-        self.lend_file(Lendable::Memory(bytes), mime)
+        self.lend_file(Lendable::Memory(bytes), mime, None)
     }
 
-    fn lend_file(&self, file: Lendable, mime: &'static str) -> std::io::Result<Lease> {
+    fn lend_file(
+        &self,
+        file: Lendable,
+        mime: &'static str,
+        still: Option<Still>,
+    ) -> std::io::Result<Lease> {
         let mut random = [0u8; 40];
         getrandom::fill(&mut random).map_err(std::io::Error::other)?;
         let (id, secret) = (hex::encode(&random[..16]), hex::encode(&random[16..]));
@@ -159,6 +190,7 @@ impl Loopback {
                 credentials: basic_credentials(&secret),
                 file,
                 mime,
+                still,
             },
         );
         Ok(Lease {
@@ -209,7 +241,9 @@ async fn serve(
         .cloned();
     // A lease that isn't lent asks for credentials too, so the answer says
     // nothing of which are.
-    let Some(file) = found.filter(|file| authorized(&headers, &file.credentials)) else {
+    let Some(file) = found.filter(|file| {
+        authorized(&headers, &file.credentials) && file.still.as_ref().is_none_or(|still| still())
+    }) else {
         return (
             StatusCode::PROXY_AUTHENTICATION_REQUIRED,
             [(

@@ -60,7 +60,8 @@ pub struct VideoShape {
 #[derive(Debug, Clone)]
 pub struct VideoProbe {
     pub shape: VideoShape,
-    /// Its streams, as a library file's are read.
+    /// Its streams, as a library file's are read, the picture's size as
+    /// shown.
     pub report: ProbeReport,
     /// The video stream's bits a second, or the whole file's where the
     /// container doesn't say.
@@ -106,17 +107,21 @@ impl VideoProbe {
             .iter()
             .find_map(|key| ratio(stream[*key].as_str()?));
         let bit_rate = number(&stream["bit_rate"]).or_else(|| number(&json["format"]["bit_rate"]));
-        let report = ProbeReport::from_ffprobe_json(json.clone())
+        let mut report = ProbeReport::from_ffprobe_json(json.clone())
             .map_err(|e| EncodeError::Failed(e.to_string()))?;
         let video = report
             .video
-            .as_ref()
+            .as_mut()
             .ok_or_else(|| EncodeError::Failed("no video stream".into()))?;
-        let turned = rotation.rem_euclid(180) == 90;
+        // As shown: ffmpeg turns a picture upright before any filter, so a
+        // transcode sizes it by these.
+        if rotation.rem_euclid(180) == 90 {
+            std::mem::swap(&mut video.width, &mut video.height);
+        }
         let transfer = stream["color_transfer"].as_str().unwrap_or_default();
         let shape = VideoShape {
-            width: if turned { video.height } else { video.width },
-            height: if turned { video.width } else { video.height },
+            width: video.width,
+            height: video.height,
             hdr: matches!(transfer, "smpte2084" | "arib-std-b67"),
             seconds: report.duration_ms.unwrap_or(0) as f64 / 1000.0,
         };
@@ -465,6 +470,7 @@ mod tests {
         assert_eq!(probe.frame_rate, Some(30.0));
         assert_eq!(probe.bit_rate, Some(7_877_232));
         let video = probe.report.video.as_ref().expect("video");
+        assert_eq!((video.width, video.height), (1080, 1920), "as shown");
         assert_eq!(
             video.dovi_profile,
             Some(noflex_core::DolbyVisionProfile::Profile8)

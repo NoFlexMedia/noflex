@@ -30,6 +30,7 @@ pub use service::{
 pub use transfer::{PhotoTransferMutation, PhotoTransferQuery};
 mod albums;
 mod organize;
+mod playback;
 mod privacy;
 mod sharing;
 mod social;
@@ -37,6 +38,7 @@ mod social;
 pub use albums::{PhotoAlbumsMutation, PhotoAlbumsQuery};
 pub use organize::PhotoOrganizeMutation;
 use organize::{PhotoScopeInput, scope_of};
+pub use playback::PhotoPlaybackMutation;
 pub use privacy::PhotoPrivacyMutation;
 pub(crate) use sharing::JwtLinkTokens;
 pub use sharing::{PhotoSharingMutation, PhotoSharingQuery, shared_photo_token_target};

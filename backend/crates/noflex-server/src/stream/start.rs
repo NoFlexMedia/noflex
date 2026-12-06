@@ -27,34 +27,45 @@ use serde::Deserialize;
 use time::OffsetDateTime;
 
 use super::{
-    ActiveSession, DetachedStart, LadderStep, PlaybackJobTarget, ServerPlaybackSessions, even,
-    pick_encoder, pick_ladder, sidecar_codec, subtitle_tracks, within,
+    ActiveSession, DetachedStart, Held, LadderStep, PlaybackJobTarget, ServerPlaybackSessions,
+    even, photo::PhotoStart, pick_encoder, pick_ladder, sidecar_codec, subtitle_tracks, within,
 };
 
 /// A start settled up to its route: what plays, for whom, and how the
-/// decision fell. [`ServerPlaybackSessions::prepare_start`] builds it.
-struct PreparedStart {
-    user: UserId,
-    login: Option<SessionId>,
-    work: WorkId,
-    media: MediaFile,
-    probe: ProbeReport,
+/// decision fell. [`ServerPlaybackSessions::prepare_start`] builds it, and
+/// `prepare_photo` for a photo's video.
+pub(super) struct PreparedStart {
+    pub(super) user: UserId,
+    pub(super) login: Option<SessionId>,
+    pub(super) work: WorkId,
+    pub(super) media: MediaFile,
+    pub(super) probe: ProbeReport,
     /// The client's, with the user's bitrate cap applied.
-    capabilities: ClientCapabilities,
-    policy: UserRestrictions,
-    burn_source: Option<SubtitleBurnSource>,
-    decision: PlaybackDecision,
+    pub(super) capabilities: ClientCapabilities,
+    pub(super) policy: UserRestrictions,
+    pub(super) burn_source: Option<SubtitleBurnSource>,
+    pub(super) decision: PlaybackDecision,
     /// The whole ladder the file is offered at, best first.
-    ladder: Vec<LadderStep>,
+    pub(super) ladder: Vec<LadderStep>,
     /// The rungs up to the quality asked for, best first.
-    steps: Vec<LadderStep>,
-    subtitles: Vec<SubtitleDelivery>,
+    pub(super) steps: Vec<LadderStep>,
+    pub(super) subtitles: Vec<SubtitleDelivery>,
     /// Where playback starts, when past the beginning.
-    start_offset_ms: Option<i64>,
+    pub(super) start_offset_ms: Option<i64>,
     /// Whether the client asked for every rung at once.
-    adaptive: bool,
+    pub(super) adaptive: bool,
     /// The session as it registers, before a route fills in how it plays.
-    active: ActiveSession,
+    pub(super) active: ActiveSession,
+    /// A photo's video, which is lent to ffmpeg rather than read from disk.
+    pub(super) photo: Option<PhotoStart>,
+}
+
+/// What a start settles from a file's probe and the client: the decision,
+/// the whole ladder, and the rungs up to the quality asked for.
+pub(super) struct Settled {
+    pub decision: PlaybackDecision,
+    pub ladder: Vec<LadderStep>,
+    pub steps: Vec<LadderStep>,
 }
 
 /// A transcode that started, as its session reports it.
@@ -72,7 +83,7 @@ struct StartedJob {
 
 /// What every run of one transcode shares; [`Self::request`] adds the rest.
 struct RunTemplate {
-    input: PathBuf,
+    input: TranscodeInput,
     reasons: TranscodeReasons,
     vaapi_device: Option<PathBuf>,
     hw_decode: Option<HwAccel>,
@@ -88,13 +99,8 @@ impl RunTemplate {
         encoder: Encoder,
         ladder: LadderEntry,
     ) -> TranscodeRequest {
-        let mut request = TranscodeRequest::new(
-            TranscodeInput::File(self.input.clone()),
-            "index.m3u8",
-            plan,
-            encoder,
-            ladder,
-        );
+        let mut request =
+            TranscodeRequest::new(self.input.clone(), "index.m3u8", plan, encoder, ladder);
         request.reasons = self.reasons;
         request.vaapi_device = self.vaapi_device.clone();
         request.hw_decode = self.hw_decode;
@@ -198,32 +204,17 @@ impl ServerPlaybackSessions {
                     .ok_or(PlaybackError::AudioNotFound)
             })
             .transpose()?;
-        let options = DecideOptions {
-            audio_stream,
-            ..self.decide_options(burn_source.is_some())
-        };
-        let mut decision = decide(&probe, &capabilities, &options);
-        let ladder = self.ladder_for(
+        let Settled {
+            decision,
+            ladder,
+            steps,
+        } = self.settle(
             &probe,
-            &decision,
             &capabilities,
-            &options,
-            policy.max_stream_bitrate_bps,
+            audio_stream,
+            burn_source.is_some(),
+            &policy,
         );
-        // Up to the quality asked for: a pinned one is its bitrate as the limit.
-        let steps = within(&ladder, capabilities.max_bitrate_bps);
-        if let PlaybackRoute::Transcoding { plan, .. } = &mut decision.route
-            && let VideoPlan::Encode {
-                width,
-                height,
-                profile,
-                ..
-            } = &mut plan.video
-            && let Some(top) = steps.first()
-        {
-            (*width, *height) = (top.width, top.height);
-            *profile = top.rung.cap_profile(*profile);
-        }
         let subtitles = if burn_source.is_some() {
             Vec::new()
         } else {
@@ -246,6 +237,8 @@ impl ServerPlaybackSessions {
             stopped: false,
             decision: PlaybackDecisionInfo::new(&probe, &decision, Encoder::Software264, None),
             job: None,
+            photo: None,
+            hold: None,
         };
         Ok(PreparedStart {
             user,
@@ -263,7 +256,52 @@ impl ServerPlaybackSessions {
             start_offset_ms: start_position_ms.filter(|ms| *ms > 0),
             adaptive,
             active,
+            photo: None,
         })
+    }
+
+    /// How `probe` plays for `capabilities` (the user's bitrate cap applied)
+    /// under `policy`: the decision, with an encode sized to the top rung
+    /// asked for, and the ladder.
+    pub(super) fn settle(
+        &self,
+        probe: &ProbeReport,
+        capabilities: &ClientCapabilities,
+        audio_stream: Option<usize>,
+        burn_subtitle: bool,
+        policy: &UserRestrictions,
+    ) -> Settled {
+        let options = DecideOptions {
+            audio_stream,
+            ..self.decide_options(burn_subtitle)
+        };
+        let mut decision = decide(probe, capabilities, &options);
+        let ladder = self.ladder_for(
+            probe,
+            &decision,
+            capabilities,
+            &options,
+            policy.max_stream_bitrate_bps,
+        );
+        // Up to the quality asked for: a pinned one is its bitrate as the limit.
+        let steps = within(&ladder, capabilities.max_bitrate_bps);
+        if let PlaybackRoute::Transcoding { plan, .. } = &mut decision.route
+            && let VideoPlan::Encode {
+                width,
+                height,
+                profile,
+                ..
+            } = &mut plan.video
+            && let Some(top) = steps.first()
+        {
+            (*width, *height) = (top.width, top.height);
+            *profile = top.rung.cap_profile(*profile);
+        }
+        Settled {
+            decision,
+            ladder,
+            steps,
+        }
     }
 
     /// Where burned-in subtitle track `index` of `media` comes from. A bad
@@ -324,17 +362,28 @@ impl ServerPlaybackSessions {
             .await)
     }
 
-    /// Play the file itself.
-    async fn start_direct(&self, start: &PreparedStart) -> Result<PlaybackSession, PlaybackError> {
+    /// Play the file itself: a photo's from the photos' own route, which
+    /// asks the photo access rules on every range and leaves out where it
+    /// was taken for anyone the owner doesn't show it to.
+    pub(super) async fn start_direct(
+        &self,
+        start: &PreparedStart,
+    ) -> Result<PlaybackSession, PlaybackError> {
         let media = start.media.id;
-        let token = self.media_token(start.user, start.login, &format!("file:{media}"))?;
+        let url = match &start.photo {
+            Some(photo) => {
+                let work = photo.work.to_string();
+                let token =
+                    self.media_token(start.user, start.login, &super::photo_token_target(&work))?;
+                format!("/photos/assets/{work}/files/{media}?token={token}")
+            }
+            None => {
+                let token = self.media_token(start.user, start.login, &format!("file:{media}"))?;
+                format!("/stream/{media}/file?token={token}")
+            }
+        };
         Ok(self
-            .register_untranscoded(
-                start,
-                start.active.clone(),
-                format!("/stream/{media}/file?token={token}"),
-                None,
-            )
+            .register_untranscoded(start, start.active.clone(), url, None)
             .await)
     }
 
@@ -366,7 +415,7 @@ impl ServerPlaybackSessions {
 
     /// Transcode by `plan` under a slot of the user's concurrent-transcode
     /// limit, which the job keeps once it starts.
-    async fn start_transcode(
+    pub(super) async fn start_transcode(
         &self,
         start: &PreparedStart,
         plan: &TranscodePlan,
@@ -375,8 +424,28 @@ impl ServerPlaybackSessions {
         let reservation = self
             .reserve_transcode(start.user, start.policy.max_concurrent_transcodes)
             .await?;
+        // A photo's video is lent to ffmpeg for as long as the session lasts.
+        let (input, hold, target) = match &start.photo {
+            Some(photo) => {
+                let lease = self.lend_photo(photo, start.media.id).await?;
+                let input = lease.transcode_input();
+                (
+                    input,
+                    Some(Held::new(lease)),
+                    PlaybackJobTarget::Photo {
+                        work: photo.work,
+                        viewer: photo.viewer,
+                    },
+                )
+            }
+            None => (
+                TranscodeInput::File(PathBuf::from(&start.media.path)),
+                None,
+                PlaybackJobTarget::Work(start.work),
+            ),
+        };
         let template = RunTemplate {
-            input: PathBuf::from(&start.media.path),
+            input,
             reasons,
             vaapi_device: self.vaapi_device.clone(),
             hw_decode: start
@@ -398,8 +467,12 @@ impl ServerPlaybackSessions {
                 duration_secs: ms as f64 / 1000.0,
                 segment_secs: SegmentConfig::default().duration_secs,
             });
+        // A window (a link's trim) is one run from its start.
+        let windowed = start.photo.as_ref().is_some_and(|p| p.window.is_some());
         let started = match (plan.video, grid) {
-            (VideoPlan::Encode { codec, .. }, Some(grid)) if !start.steps.is_empty() => {
+            (VideoPlan::Encode { codec, .. }, Some(grid))
+                if !start.steps.is_empty() && !windowed =>
+            {
                 self.start_on_grid(start, &template, plan, codec, grid)
                     .await
             }
@@ -407,7 +480,7 @@ impl ServerPlaybackSessions {
         };
         let started = started.map_err(|e| e.context("transcode job start failed"))?;
         let job = started.handle.id.clone();
-        reservation.into_job(job.clone(), PlaybackJobTarget::Work(start.work));
+        reservation.into_job(job.clone(), target);
 
         let mut decision = start.decision.clone();
         if let Some(audio) = started.audio
@@ -419,8 +492,12 @@ impl ServerPlaybackSessions {
         active.decision =
             PlaybackDecisionInfo::new(&start.probe, &decision, started.encoder, started.encoded);
         active.job = Some(job.clone());
+        active.hold = hold;
         let decision = active.decision.clone();
         self.register(job.clone(), active).await;
+        if let Some(photo) = &start.photo {
+            self.watch_photo(photo, &started.handle);
+        }
         let token = self.media_token(start.user, start.login, &format!("job:{job}"))?;
         Ok(PlaybackSession {
             session_id: ID::from(job.clone()),
@@ -570,11 +647,19 @@ impl ServerPlaybackSessions {
             }
         };
         let mut request = template.request(*plan, encoder, ladder);
-        let start_offset_ms = match (start.start_offset_ms, &plan.video) {
-            (Some(ms), VideoPlan::Copy { .. }) => Some(snap_to_keyframe(&start.media, ms).await),
-            (offset, _) => offset,
+        let start_offset_ms = match (start.start_offset_ms, &plan.video, &start.photo) {
+            (Some(ms), VideoPlan::Copy { .. }, None) => {
+                Some(snap_to_keyframe(&start.media, ms).await)
+            }
+            (offset, ..) => offset,
         };
         request.start_secs = start_offset_ms.map(|ms| ms as f64 / 1000.0);
+        // A link's viewer sees the trimmed span alone, its start as zero.
+        if let Some((from, to)) = start.photo.as_ref().and_then(|p| p.window) {
+            let at = from + request.start_secs.unwrap_or(0.0);
+            request.start_secs = Some(at);
+            request.duration_secs = to.map(|to| (to - at).max(0.0));
+        }
         request.variant = HlsVariant::for_plan(
             &start.probe,
             plan,

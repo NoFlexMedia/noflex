@@ -369,8 +369,11 @@ fn located_clip(dir: &std::path::Path) -> Option<Vec<u8>> {
     Some(std::fs::read(&out).expect("clip"))
 }
 
+/// A public link's video plays through the stream stack
+/// (`photo_streams.rs`); its own route shows the poster and, where the link
+/// allows, saves it without where it was taken.
 #[tokio::test]
-async fn a_public_link_plays_a_video_without_where_it_was_taken() {
+async fn a_public_link_saves_a_video_without_where_it_was_taken() {
     let f = fixture().await;
     let Some(clip) = located_clip(f.dir.path()) else {
         return;
@@ -457,39 +460,12 @@ async fn a_public_link_plays_a_video_without_where_it_was_taken() {
         StatusCode::OK,
         "a video's poster shows"
     );
-    let played = get(&f, &url(video, "video"), None).await;
-    assert_eq!(played.status(), StatusCode::OK);
-    assert_eq!(played.headers()[header::CONTENT_TYPE], "video/mp4");
-    assert_eq!(played.headers()[header::CACHE_CONTROL], "no-store");
-    let mp4 = to_bytes(played.into_body(), usize::MAX)
-        .await
-        .expect("body");
-    assert!(mp4.windows(4).any(|w| w == b"moov"), "an MP4");
-    assert!(
-        !mp4.windows(8).any(|w| w == b"+37.7749"),
-        "nothing of where it was taken"
-    );
-    let probe = f.dir.path().join("played.mp4");
-    std::fs::write(&probe, &mp4).expect("write");
-    let probed = std::process::Command::new("ffprobe")
-        .args(["-v", "error", "-show_entries", "format_tags:stream_tags"])
-        .args(["-show_entries", "stream=codec_type", "-of", "json"])
-        .arg(&probe)
-        .output()
-        .expect("ffprobe");
-    let probed = String::from_utf8_lossy(&probed.stdout);
-    assert!(
-        probed.contains("\"video\"") && probed.contains("\"audio\""),
-        "{probed}"
-    );
-    assert!(!probed.contains("location"), "{probed}");
-
     for (uri, why) in [
-        (url(still, "video"), "a photo has no video"),
+        (url(video, "video"), "a video plays through a session"),
         (url(video, "download"), "downloads aren't allowed"),
         (url(video, "original"), "never the original"),
         (
-            format!("/photos/shared/{}/{video}/video", link.id),
+            format!("/photos/shared/{}/{video}/thumb", link.id),
             "no token",
         ),
     ] {
@@ -511,15 +487,34 @@ async fn a_public_link_plays_a_video_without_where_it_was_taken() {
         disposition.starts_with("attachment; filename=\"video-") && disposition.ends_with(".mp4\""),
         "{disposition}"
     );
-    let saved = to_bytes(saved.into_body(), usize::MAX).await.expect("body");
-    assert!(!saved.windows(8).any(|w| w == b"+37.7749"));
+    assert_eq!(saved.headers()[header::CACHE_CONTROL], "no-store");
+    let mp4 = to_bytes(saved.into_body(), usize::MAX).await.expect("body");
+    assert!(mp4.windows(4).any(|w| w == b"moov"), "an MP4");
+    assert!(
+        !mp4.windows(8).any(|w| w == b"+37.7749"),
+        "nothing of where it was taken"
+    );
+    let probe = f.dir.path().join("saved.mp4");
+    std::fs::write(&probe, &mp4).expect("write");
+    let probed = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "format_tags:stream_tags"])
+        .args(["-show_entries", "stream=codec_type", "-of", "json"])
+        .arg(&probe)
+        .output()
+        .expect("ffprobe");
+    let probed = String::from_utf8_lossy(&probed.stdout);
+    assert!(
+        probed.contains("\"video\"") && probed.contains("\"audio\""),
+        "{probed}"
+    );
+    assert!(!probed.contains("location"), "{probed}");
 
     link.expires_at = Some(now - Duration::minutes(1));
     f.store.update_share_link(&link).await.expect("expire");
     assert_eq!(
-        get(&f, &url(video, "video"), None).await.status(),
+        get(&f, &url(video, "download"), None).await.status(),
         StatusCode::NOT_FOUND,
-        "an expired link plays nothing"
+        "an expired link saves nothing"
     );
 }
 

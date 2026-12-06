@@ -3788,6 +3788,26 @@ type Mutation {
 	"""
 	markPhotoAlbumSeen(id: ID!): PhotoAlbum!
 	"""
+	Play the caller's photo video `workId`, or with `motion` its motion
+	photo's or Live Photo's clip, as `startPlaybackSession` plays a
+	title's file: the original where the client decodes it, otherwise
+	remuxed or transcoded live. A locked video plays only from a session
+	holding its Locked Folder open (code `LOCKED_FOLDER_LOCKED`), and
+	stops when it locks. End it with `stopPlaybackSession`.
+	"""
+	startPhotoPlayback(workId: ID!, motion: Boolean! = false, capabilities: ClientCapabilities!, startPositionMs: Int, adaptive: Boolean! = false): PlaybackSession!
+	"""
+	Play video `workId` of the public link whose pictures `token` signs
+	(`PublicPhotoShare.token`), to anyone holding it: as a stream the
+	server writes without the video's metadata, remuxed where the client
+	decodes it, and cut to its owner's trim.
+	"""
+	startSharedPhotoPlayback(token: String!, workId: ID!, capabilities: ClientCapabilities!, startPositionMs: Int, adaptive: Boolean! = false): PlaybackSession!
+	"""
+	End a session `startSharedPhotoPlayback` started with `token`.
+	"""
+	stopSharedPhotoPlayback(token: String!, sessionId: ID!): Boolean!
+	"""
 	Save how one of the caller's photos is edited, replacing any edit it
 	had; the original is never changed. A still's Edited picture is made
 	in the background (`edit.state` is `PENDING` until it is), and its
@@ -4480,9 +4500,9 @@ type PhotoAsset {
 	"""
 	For a still, a screen-sized picture for viewing, about 2048 px on its
 	long edge, of the edit if it's edited, AVIF when the request accepts
-	it and JPEG otherwise; null until it can be shown. For a video, a
-	stream a browser plays: its AV1 copy once made, the original until
-	then. Honours byte ranges.
+	it and JPEG otherwise; null until it can be shown. For a video, the
+	file it's kept as, honouring byte ranges; players start
+	`startPhotoPlayback`, which transcodes for one that can't play it.
 	"""
 	previewUrl: String
 	"""
@@ -4497,8 +4517,9 @@ type PhotoAsset {
 	"""
 	originalPreviewUrl: String
 	"""
-	The clip of a motion photo or Live Photo, to play; null when it has
-	none. Honours byte ranges.
+	The clip of a motion photo or Live Photo as it's kept; null when it
+	has none. Honours byte ranges; players start `startPhotoPlayback`
+	with `motion`.
 	"""
 	motionUrl: String
 	"""
@@ -6331,6 +6352,11 @@ type PublicPhotoShare {
 	The album's comments, oldest first, when its owner chose to show them.
 	"""
 	comments: [SharedComment!]!
+	"""
+	What its pictures' URLs are signed with, which also plays its videos
+	(`startSharedPhotoPlayback`).
+	"""
+	token: String!
 }
 
 type Query {
@@ -7649,12 +7675,8 @@ type SharedPhoto {
 	"""
 	previewUrl: String
 	"""
-	A video to play, as MP4 without its metadata; null for a photo.
-	"""
-	videoUrl: String
-	"""
-	The preview, or a video as it plays, to save; null unless the link
-	allows downloads.
+	The preview, or a video remuxed without its metadata and cut to its
+	trim, to save; null unless the link allows downloads.
 	"""
 	downloadUrl: String
 }

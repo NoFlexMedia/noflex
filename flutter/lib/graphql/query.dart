@@ -367,6 +367,10 @@ class Pager<T> {
   final loading = signal(false);
   final error = signal<Exception?>(null);
   final hasMore = signal(true);
+
+  /// Counts refreshes that have landed, so a list can tell new results from
+  /// more of the same.
+  final refreshes = signal(0);
   String? _cursor;
   int _generation = 0;
 
@@ -398,6 +402,7 @@ class Pager<T> {
       batch(() {
         items.value = replace ? page : [...items.value, ...page];
         hasMore.value = next != null;
+        if (replace) refreshes.value++;
       });
     } on Exception catch (cause) {
       if (generation == _generation) error.value = cause;

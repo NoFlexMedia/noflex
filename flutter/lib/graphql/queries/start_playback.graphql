@@ -5,7 +5,6 @@ mutation StartPlayback($media: ID!, $capabilities: ClientCapabilities!, $subtitl
     progressToken
     route
     url
-    fileUrl
     jobId
     startPositionMs
     adaptive

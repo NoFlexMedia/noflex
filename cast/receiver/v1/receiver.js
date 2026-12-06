@@ -64,7 +64,7 @@ const offset = () => (loaded && loaded.offsetMs ? loaded.offsetMs / 1000 : 0);
 const length = () => (loaded && loaded.durationMs ? loaded.durationMs / 1000 : player.getDurationSec() || 0);
 
 const CODEC = { H264: "H.264", H265: "HEVC", AV1: "AV1", VP9: "VP9", AAC: "AAC", AC3: "AC-3", EAC3: "E-AC-3", OPUS: "Opus", FLAC: "FLAC", TRUEHD: "TrueHD", DTS: "DTS" };
-const RANGE = { HDR10: "HDR10", HDR10_PLUS: "HDR10+", HLG: "HLG", DOVI: "Dolby Vision", DOVI_WITH_HDR10: "Dolby Vision", DOVI_WITH_SDR: "Dolby Vision", DOVI_WITH_HLG: "Dolby Vision" };
+const RANGE = { HDR10: "HDR10", HDR10_PLUS: "HDR10+", HLG: "HLG", DOVI: "Dolby Vision", DOVI_WITH_HDR10: "Dolby Vision", DOVI_WITH_SDR: "Dolby Vision", DOVI_WITH_HLG: "Dolby Vision", DOVI_WITH_EL: "Dolby Vision" };
 
 /** The 16:9 frame a picture fits, as lib/ts/quality.ts frameLabel names it: 3840×1600 scope is 4K. */
 function frame(width, height) {
@@ -113,6 +113,7 @@ function drawTime() {
   $("position").textContent = timecode(now);
   $("duration").textContent = timecode(total);
   $("played").style.width = total ? `${Math.min(100, (now / total) * 100)}%` : "0";
+  placeBubble(now);
   const video = $("media");
   const ranges = video.buffered;
   const end = ranges.length ? offset() + ranges.end(ranges.length - 1) : 0;
@@ -359,13 +360,59 @@ function finishProgress(load, natural = false) {
   }
 }
 
+// ---- the seek bubble ----------------------------------------------------------
+// The playhead grows into a pill counting a run of the viewer's skips here, as on the
+// web and the TV. A sender's seeks don't count. The rule and the label are
+// lib/ts/player.ts's (skipRun, skipLabel), copied, as this script isn't bundled with it.
+
+const SKIP_RUN_MS = 1200;
+// receiver.css's .bubble.settling: the label's fade (--t-fast), then the shrink (--t).
+const SETTLE_MS = 140 + 240;
+let run = null;
+let runTimer;
+let settleTimer;
+
+function skipLabel(total) {
+  if (!total) return "0";
+  const size = Math.abs(total);
+  return (total > 0 ? "+" : "\u2212") + (size >= 60 ? timecode(size) : String(size));
+}
+
+/** Where the bubble sits, in source seconds. */
+function placeBubble(at) {
+  const total = length();
+  $("bubble").style.setProperty("--at", total ? String(Math.min(100, Math.max(0, (at / total) * 100))) : "0");
+}
+
+function countSkip(seconds, target) {
+  const now = Date.now();
+  run = run && now - run.at < SKIP_RUN_MS ? { total: run.total + seconds, at: now } : { total: seconds, at: now };
+  const bubble = $("bubble");
+  const label = $("bubble-label");
+  label.textContent = skipLabel(run.total);
+  bubble.style.setProperty("--label", `${label.offsetWidth}px`);
+  bubble.classList.remove("settling");
+  bubble.classList.add("on");
+  placeBubble(offset() + target);
+  clearTimeout(runTimer);
+  clearTimeout(settleTimer);
+  runTimer = setTimeout(() => {
+    run = null;
+    bubble.classList.replace("on", "settling");
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    settleTimer = setTimeout(() => bubble.classList.remove("settling"), still ? 0 : SETTLE_MS);
+  }, SKIP_RUN_MS);
+}
+
 // ---- steering from the device itself ----------------------------------------
 
+/** The viewer's own skips, from the D-pad or the touch buttons. */
 function seekBy(seconds) {
   const now = player.getCurrentTimeSec() || 0;
   const target = Math.max(0, now + seconds);
   if (loaded) loaded.zeroSeek = target === 0;
   player.seek(target);
+  countSkip(seconds, target);
   pulse(seconds > 0 ? $("forward").querySelector("path").getAttribute("d") : $("back").querySelector("path").getAttribute("d"));
   showChrome();
 }

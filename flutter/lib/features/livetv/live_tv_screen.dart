@@ -64,20 +64,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     body: SignalBuilder(
       builder: (context) {
         final live = _controller.live;
-        if (live.waiting.value) {
-          return GridView.builder(
-            physics: const NeverScrollableScrollPhysics(),
-            padding: EdgeInsets.fromLTRB(context.gutter, 6, context.gutter, 32),
-            gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-              maxCrossAxisExtent: 360,
-              crossAxisSpacing: 12,
-              mainAxisSpacing: 12,
-              mainAxisExtent: MediaQuery.textScalerOf(context).scale(142),
-            ),
-            itemCount: 12,
-            itemBuilder: (_, _) => const NfSkeleton(),
-          );
-        }
+        if (live.waiting.value) return const _LiveSkeleton();
         if (live.data.value == null) {
           return NfState.error(
             title: 'Live TV is off the air',
@@ -332,4 +319,125 @@ class _Promise extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// Live TV while it loads, laid out as the guide it opens on: the count, the
+/// tabs, then the guide's channels and programmes, or a phone's list of them.
+class _LiveSkeleton extends StatelessWidget {
+  const _LiveSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    final gutter = context.gutter;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(gutter, 2, gutter, 8),
+          child: const Align(
+            alignment: Alignment.centerLeft,
+            child: NfSkeleton(width: 120, height: 13, radius: NfRadii.xs),
+          ),
+        ),
+        SizedBox(
+          height: 52,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(gutter, 6, gutter, 8),
+            child: const Row(
+              children: [
+                NfSkeleton(width: 78, radius: NfRadii.pill),
+                SizedBox(width: 8),
+                NfSkeleton(width: 112, radius: NfRadii.pill),
+                SizedBox(width: 8),
+                NfSkeleton(width: 70, radius: NfRadii.pill),
+              ],
+            ),
+          ),
+        ),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // As GuideView decides.
+              if (constraints.maxWidth < 600) {
+                return ListView.separated(
+                  physics: const NeverScrollableScrollPhysics(),
+                  padding: EdgeInsets.fromLTRB(gutter, 6, gutter, 32),
+                  itemCount: 6,
+                  separatorBuilder: (_, _) => const SizedBox(height: 10),
+                  itemBuilder: (_, _) =>
+                      const NfSkeleton(height: 132, radius: NfRadii.l),
+                );
+              }
+              final roomy = constraints.maxWidth >= 760;
+              final rowHeight = roomy ? 70.0 : 62.0;
+              return Padding(
+                padding: EdgeInsets.fromLTRB(gutter / 2, 4, gutter / 2, 12),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: NfColors.bgRaised,
+                    borderRadius: BorderRadius.circular(NfRadii.l),
+                    border: Border.all(color: NfColors.line),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(NfRadii.l),
+                    child: ListView(
+                      physics: const NeverScrollableScrollPhysics(),
+                      children: [
+                        const SizedBox(height: 46),
+                        const Divider(height: 1),
+                        for (var i = 0; i < 8; i++)
+                          SizedBox(
+                            height: rowHeight,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                              child: Row(
+                                children: [
+                                  SizedBox(
+                                    width: (roomy ? 208.0 : 132.0) - 20,
+                                    child: const Row(
+                                      children: [
+                                        NfSkeleton(
+                                          width: 36,
+                                          height: 36,
+                                          radius: NfRadii.s,
+                                        ),
+                                        SizedBox(width: 10),
+                                        Expanded(
+                                          child: NfSkeleton(
+                                            height: 12,
+                                            radius: NfRadii.xs,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 20),
+                                  // Programmes of uneven lengths.
+                                  for (final flex
+                                      in i.isEven ? [3, 5, 2] : [5, 2, 4])
+                                    Expanded(
+                                      flex: flex,
+                                      child: const Padding(
+                                        padding: EdgeInsets.only(right: 4),
+                                        child: NfSkeleton(radius: NfRadii.s),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
 }

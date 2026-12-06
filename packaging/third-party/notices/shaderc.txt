@@ -1,3 +1,0 @@
-Copyright © Google LLC and the Shaderc contributors.
-
-Available under the Apache License 2.0.

@@ -22,8 +22,10 @@ use crate::{
 /// Dynamic-range type of a video stream; mirrors Jellyfin's
 /// `VideoRangeType`. The `DoviWith*` variants are Dolby Vision streams
 /// whose base layer is independently presentable as the named range
-/// (profile 8.x, 7, 9), so a client without Dolby Vision can still
-/// play the base layer untouched.
+/// (profile 8.x, 9), so a client without Dolby Vision can still play
+/// the base layer untouched. `DoviWithEl` is profile 7, whose HDR10
+/// base layer carries an enhancement layer: few decoders take it, so a
+/// client reports it apart from profile 8's `DoviWithHdr10`.
 #[derive(Enum, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum VideoRange {
     Sdr,
@@ -37,6 +39,7 @@ pub enum VideoRange {
     #[graphql(name = "DOVI_WITH_HDR10")]
     DoviWithHdr10,
     DoviWithHlg,
+    DoviWithEl,
 }
 
 impl VideoRange {
@@ -46,6 +49,7 @@ impl VideoRange {
         let transfer = video.transfer.unwrap_or(HdrTransfer::Sdr);
         match video.dovi_profile {
             Some(DolbyVisionProfile::Profile5) => VideoRange::Dovi,
+            Some(DolbyVisionProfile::Profile7) => VideoRange::DoviWithEl,
             Some(_) => match transfer {
                 HdrTransfer::Pq => VideoRange::DoviWithHdr10,
                 HdrTransfer::Hlg => VideoRange::DoviWithHlg,
@@ -64,6 +68,25 @@ impl VideoRange {
         !matches!(self, VideoRange::Sdr | VideoRange::DoviWithSdr)
     }
 
+    /// Whether a stream of this range carries Dolby Vision.
+    pub fn is_dovi(self) -> bool {
+        self.dovi_over_hls() || self == VideoRange::DoviWithEl
+    }
+
+    /// Whether a stream copied into HLS segments keeps its Dolby Vision as
+    /// this range. HLS has no signalling for profile 7's enhancement layer
+    /// (`dvh1.07` isn't a codec string players accept), so `DoviWithEl`
+    /// goes out as its HDR10 base layer.
+    pub fn dovi_over_hls(self) -> bool {
+        matches!(
+            self,
+            VideoRange::Dovi
+                | VideoRange::DoviWithSdr
+                | VideoRange::DoviWithHdr10
+                | VideoRange::DoviWithHlg
+        )
+    }
+
     /// The range the client actually presents when handed this stream
     /// untouched, given the ranges it declared (SDR is always implied).
     /// Dolby Vision streams fall back to their base layer; profile 5
@@ -76,12 +99,23 @@ impl VideoRange {
             VideoRange::DoviWithSdr => Some(VideoRange::Sdr),
             VideoRange::DoviWithHdr10 => Some(VideoRange::Hdr10),
             VideoRange::DoviWithHlg => Some(VideoRange::Hlg),
+            VideoRange::DoviWithEl => Some(VideoRange::Hdr10),
             _ => None,
         };
         if has(self) {
             Some(self)
         } else {
             fallback.filter(|r| has(*r))
+        }
+    }
+
+    /// [`Self::delivered`] for a stream copied into HLS segments, which
+    /// can't carry profile 7's enhancement layer ([`Self::dovi_over_hls`]):
+    /// `DoviWithEl` presents its HDR10 base whatever the client decodes.
+    pub fn delivered_over_hls(self, supported: &[VideoRange]) -> Option<VideoRange> {
+        match self.delivered(supported)? {
+            VideoRange::DoviWithEl => VideoRange::Hdr10.delivered(supported),
+            range => Some(range),
         }
     }
 }
@@ -338,10 +372,14 @@ pub enum VideoPlan {
     /// The source has no video stream.
     None,
     /// Stream-copy; `range` is what the client will present (a Dolby
-    /// Vision source may present as its base layer).
+    /// Vision source may present as its base layer) and `source` the
+    /// stream's own. A Dolby Vision source presented as anything else has
+    /// its Dolby Vision stripped, so a decoder that has it doesn't take
+    /// the copy for Dolby Vision.
     Copy {
         codec: VideoCodec,
         range: VideoRange,
+        source: VideoRange,
     },
     /// Re-encode to 8-bit SDR; `tonemap` maps an HDR source down first.
     /// `profile` is the most capable one the client decodes for `codec`.
@@ -450,7 +488,7 @@ pub fn decide(
     } else {
         let mut best: Option<TranscodeReasons> = None;
         for profile in &caps.direct_play {
-            let mut r = video_issues(video, &profile.video_codecs, caps)
+            let mut r = video_issues(video, &profile.video_codecs, caps, false)
                 | audio_issues(audio, &profile.audio_codecs, caps)
                 | bitrate_bit
                 | chosen_bit;
@@ -495,7 +533,7 @@ pub fn decide(
             .filter(|c| container.carries_audio(*c))
             .collect();
         let v_issues = match video {
-            Some(_) => video_issues(video, &video_ok, caps) | burn_bit | bitrate_bit,
+            Some(_) => video_issues(video, &video_ok, caps, true) | burn_bit | bitrate_bit,
             None => TranscodeReasons::empty(),
         };
         let a_issues = audio_issues(audio, &audio_ok, caps)
@@ -638,10 +676,12 @@ fn plan_video(
         let ranges = caps
             .video_support(v.codec)
             .map_or(&[][..], |s| &s.video_ranges);
-        let range = VideoRange::of(v).delivered(ranges)?;
+        let source = VideoRange::of(v);
+        let range = source.delivered_over_hls(ranges)?;
         return Some(VideoPlan::Copy {
             codec: v.codec,
             range,
+            source,
         });
     }
     let codec = opts
@@ -762,12 +802,13 @@ fn encode_size(v: &VideoStreamProbe, codec: VideoCodec, caps: &ClientCapabilitie
 }
 
 /// Everything about `video` that keeps it from being presented as-is
-/// when the delivery accepts `allowed` codecs. Empty when there is no
-/// video.
+/// when the delivery accepts `allowed` codecs: the file itself, or a copy
+/// into HLS segments when `hls`. Empty when there is no video.
 fn video_issues(
     video: Option<&VideoStreamProbe>,
     allowed: &[VideoCodec],
     caps: &ClientCapabilities,
+    hls: bool,
 ) -> TranscodeReasons {
     let Some(v) = video else {
         return TranscodeReasons::empty();
@@ -806,7 +847,12 @@ fn video_issues(
         r |= TranscodeReasons::PixelFormatNotSupported;
     }
     let ranges = support.map_or(&[][..], |s| &s.video_ranges);
-    if VideoRange::of(v).delivered(ranges).is_none() {
+    let delivered = if hls {
+        VideoRange::of(v).delivered_over_hls(ranges)
+    } else {
+        VideoRange::of(v).delivered(ranges)
+    };
+    if delivered.is_none() {
         r |= TranscodeReasons::VideoRangeTypeNotSupported;
     }
     r
@@ -1086,7 +1132,8 @@ mod tests {
             plan.video,
             VideoPlan::Copy {
                 codec: VideoCodec::H264,
-                range: VideoRange::Sdr
+                range: VideoRange::Sdr,
+                ..
             }
         ));
         assert!(matches!(
@@ -1149,7 +1196,8 @@ mod tests {
             plan.video,
             VideoPlan::Copy {
                 codec: VideoCodec::H265,
-                range: VideoRange::Hdr10
+                range: VideoRange::Hdr10,
+                ..
             }
         ));
         assert_eq!(
@@ -1177,8 +1225,62 @@ mod tests {
             plan.video,
             VideoPlan::Copy {
                 range: VideoRange::Hdr10,
+                source: VideoRange::DoviWithHdr10,
                 ..
             }
+        ));
+        caps.video_codecs[1]
+            .video_ranges
+            .push(VideoRange::DoviWithHdr10);
+        let (plan, _) = transcoding(&decide_default(&p, &caps));
+        assert!(matches!(
+            plan.video,
+            VideoPlan::Copy {
+                range: VideoRange::DoviWithHdr10,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn dovi_profile7_is_reported_apart_and_streams_as_hdr10() {
+        let mut v = hevc_hdr10_4k();
+        v.dovi_profile = Some(DolbyVisionProfile::Profile7);
+        assert_eq!(VideoRange::of(&v), VideoRange::DoviWithEl);
+        let p = probe("matroska", v, audio("aac", 2));
+        let mut caps = hdr_browser();
+        caps.direct_play.clear();
+        caps.video_codecs[1]
+            .video_ranges
+            .push(VideoRange::DoviWithHdr10);
+        let (plan, _) = transcoding(&decide_default(&p, &caps));
+        assert!(matches!(
+            plan.video,
+            VideoPlan::Copy {
+                range: VideoRange::Hdr10,
+                source: VideoRange::DoviWithEl,
+                ..
+            }
+        ));
+
+        // Even a client that decodes profile 7 gets its HDR10 base over HLS.
+        caps.video_codecs[1]
+            .video_ranges
+            .push(VideoRange::DoviWithEl);
+        let (plan, _) = transcoding(&decide_default(&p, &caps));
+        assert!(matches!(
+            plan.video,
+            VideoPlan::Copy {
+                range: VideoRange::Hdr10,
+                ..
+            }
+        ));
+
+        caps.video_codecs[1].video_ranges.clear();
+        let (plan, _) = transcoding(&decide_default(&p, &caps));
+        assert!(matches!(
+            plan.video,
+            VideoPlan::Encode { tonemap: true, .. }
         ));
     }
 
@@ -1218,6 +1320,14 @@ mod tests {
             Some(VideoRange::DoviWithHdr10)
         );
         assert_eq!(VideoRange::Dovi.delivered(&[VideoRange::Hdr10]), None);
+        assert_eq!(
+            VideoRange::DoviWithEl.delivered(&[VideoRange::Hdr10]),
+            Some(VideoRange::Hdr10)
+        );
+        assert_eq!(
+            VideoRange::DoviWithEl.delivered(&[VideoRange::Hdr10, VideoRange::DoviWithEl]),
+            Some(VideoRange::DoviWithEl)
+        );
     }
 
     #[test]

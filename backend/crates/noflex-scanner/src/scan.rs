@@ -138,6 +138,8 @@ impl<'a> ScanRun<'a> {
                     .map(|(vf, _)| vf.path.clone())
                     .collect(),
             );
+            // Writes stay serial, in walk order. They and ffprobe's start-up bound a
+            // cold scan, not the walk: about 5 ms a file, a quarter of it the FTS indexes.
             for (vf, classified) in files.into_iter().zip(classified) {
                 if stop.is_cancelled() {
                     stopped = true;

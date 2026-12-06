@@ -12,7 +12,7 @@ use noflex_core::{AudioCodec, DolbyVisionProfile, VideoCodec, VideoProfile};
 
 use crate::{
     decision::{AudioPlan, TranscodePlan, VideoPlan, VideoRange},
-    probe::ProbeReport,
+    probe::{ProbeReport, VideoStreamProbe},
 };
 
 /// HLS `VIDEO-RANGE` attribute values (RFC 8216bis §4.4.6.2).
@@ -67,30 +67,10 @@ impl HlsVariant {
         let mut resolution = None;
         let mut bandwidth = 0_u64;
         match (plan.video, probe.video.as_ref()) {
-            (VideoPlan::Copy { codec, range }, Some(v)) => {
-                // Copying a Dolby Vision stream to a client without it
-                // presents the base layer, so only the base codec is
-                // announced.
-                if let Some(s) = video_codec_string(codec, v.profile, v.level, v.bit_depth) {
-                    codecs.push(s);
-                }
-                if matches!(
-                    range,
-                    VideoRange::Dovi
-                        | VideoRange::DoviWithHdr10
-                        | VideoRange::DoviWithHlg
-                        | VideoRange::DoviWithSdr
-                ) && let Some(profile) = v.dovi_profile
-                {
-                    let dv = dovi_codec_string(codec, profile, v.level);
-                    if range == VideoRange::Dovi {
-                        // Profile 5 has no compatible base layer to fall back on.
-                        codecs.clear();
-                        codecs.push(dv);
-                    } else {
-                        supplemental = Some(dv);
-                    }
-                }
+            (VideoPlan::Copy { range, .. }, Some(v)) => {
+                let (codec, dovi) = copied_video_codecs(v, range);
+                codecs.extend(codec);
+                supplemental = dovi;
                 video_range = Some(match range {
                     VideoRange::Sdr | VideoRange::DoviWithSdr => HlsVideoRange::Sdr,
                     VideoRange::Hlg | VideoRange::DoviWithHlg => HlsVideoRange::Hlg,
@@ -137,6 +117,28 @@ impl HlsVariant {
             video_range,
             path: path.into(),
         }
+    }
+}
+
+/// The `CODECS` entry and `SUPPLEMENTAL-CODECS` of a stream copied as
+/// `range`. Copied to a client without Dolby Vision it presents the base
+/// layer, so only the base codec is announced; profile 5 has no compatible
+/// base layer, so it's announced as Dolby Vision alone.
+pub fn copied_video_codecs(
+    video: &VideoStreamProbe,
+    range: VideoRange,
+) -> (Option<String>, Option<String>) {
+    let base = video_codec_string(video.codec, video.profile, video.level, video.bit_depth);
+    match video.dovi_profile {
+        Some(profile) if range.dovi_over_hls() => {
+            let dovi = dovi_codec_string(video.codec, profile, video.level);
+            if range == VideoRange::Dovi {
+                (Some(dovi), None)
+            } else {
+                (base, Some(dovi))
+            }
+        }
+        _ => (base, None),
     }
 }
 
@@ -520,6 +522,7 @@ mod tests {
             video: VideoPlan::Copy {
                 codec: VideoCodec::H265,
                 range: VideoRange::Hdr10,
+                source: VideoRange::Hdr10,
             },
             audio: AudioPlan::Copy {
                 codec: AudioCodec::Eac3,
@@ -545,6 +548,7 @@ mod tests {
             video: VideoPlan::Copy {
                 codec: VideoCodec::H265,
                 range: VideoRange::DoviWithHdr10,
+                source: VideoRange::DoviWithHdr10,
             },
             audio: AudioPlan::None,
         };
@@ -554,9 +558,33 @@ mod tests {
         plan.video = VideoPlan::Copy {
             codec: VideoCodec::H265,
             range: VideoRange::Hdr10,
+            source: VideoRange::DoviWithHdr10,
         };
         let v = HlsVariant::for_plan(&p, &plan, None, None, "index.m3u8");
         assert_eq!(v.supplemental_codecs, None);
+    }
+
+    #[test]
+    fn profile_7_copy_announces_only_its_hdr10_base() {
+        let mut p = probe(VideoCodec::H265, VideoProfile::HevcMain10, 153.0, 10);
+        p.video.as_mut().unwrap().dovi_profile = Some(DolbyVisionProfile::Profile7);
+        // `decide` never copies with `DoviWithEl`; a playlist still never says
+        // `dvh1.07` if something does.
+        for range in [VideoRange::Hdr10, VideoRange::DoviWithEl] {
+            let plan = TranscodePlan {
+                segment_container: HlsSegmentContainer::Fmp4,
+                video: VideoPlan::Copy {
+                    codec: VideoCodec::H265,
+                    range,
+                    source: VideoRange::DoviWithEl,
+                },
+                audio: AudioPlan::None,
+            };
+            let v = HlsVariant::for_plan(&p, &plan, None, None, "index.m3u8");
+            assert_eq!(v.codecs, "hvc1.2.4.L153.B0");
+            assert_eq!(v.supplemental_codecs, None);
+            assert_eq!(v.video_range, Some(HlsVideoRange::Pq));
+        }
     }
 
     #[test]

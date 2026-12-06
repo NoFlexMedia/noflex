@@ -624,23 +624,33 @@ class _TranscodingSectionState extends State<TranscodingSection> {
                         )
                       : null,
                 ),
-              for (final mark in viewer.marks)
-                _audienceRow(
-                  icon: PhosphorIconsRegular.bookmarkSimple,
-                  title: 'Marked ${mark.work.title}',
-                  detail: mark.device == null
-                      ? 'For all their devices'
-                      : 'For ${mark.device!.name}',
-                  action: NfButton(
-                    label: 'Unmark',
-                    style: NfButtonStyle.ghost,
-                    size: NfButtonSize.small,
-                    onPressed: () => unawaited(_unmark(version, mark)),
-                  ),
-                ),
+              for (final mark in viewer.marks) _markRow(version, mark),
             ],
           ),
       ],
+    );
+  }
+
+  Widget _markRow(
+    String version,
+    GOptimizedVersionDetailData_optimizedVersion_marks mark,
+  ) {
+    final work = mark.work;
+    final series = work.kind == GWorkKind.SEASON ? work.seriesTitle : null;
+    final title = series == null ? work.title : '$series · ${work.title}';
+    return _audienceRow(
+      icon: PhosphorIconsRegular.bookmarkSimple,
+      title: 'Marked $title',
+      detail: mark.device == null
+          ? 'For all their devices'
+          : 'For ${mark.device!.name}',
+      action: NfButton(
+        label: 'Unmark',
+        semanticLabel: series == null ? null : 'Unmark $title',
+        style: NfButtonStyle.ghost,
+        size: NfButtonSize.small,
+        onPressed: () => unawaited(_unmark(version, mark)),
+      ),
     );
   }
 

@@ -55,13 +55,38 @@ export const baselineIn = (fontSize: number, lineHeight: number) => (lineHeight 
 export const ease = { out: "cubic-bezier(0.16, 1, 0.3, 1)", inOut: "cubic-bezier(0.65, 0, 0.35, 1)", spring: "cubic-bezier(0.34, 1.56, 0.64, 1)" } as const;
 export const duration = { fast: 140, base: 240, slow: 520 } as const;
 
+/**
+ * The lights going down as anything starts playing, and up again after (the web's and
+ * the app's too). Starting, the page fades to the black of the video plane behind the
+ * canvas, then the player's controls come up into it. Leaving, a black veil covers the
+ * video and controls, the player goes, and the veil lifts off the page.
+ */
+export const theater = {
+  dim: { duration: 700, easing: ease.inOut },
+  /** When the controls come up, into the dim, and how. */
+  controlsAfter: 450,
+  controlsIn: { duration: duration.base, easing: ease.out },
+  out: { duration: duration.base, easing: ease.inOut },
+  up: { duration: duration.slow, easing: ease.out },
+} as const;
+
 export const motion = {
   out: { duration: duration.base, easing: ease.out },
   spring: { duration: duration.slow, easing: ease.spring },
   fast: { duration: duration.fast, easing: ease.out },
 } as const;
 
-export const SCREEN = { width: 1920, height: 1080 } as const;
+/**
+ * The design space, 16:9, fitted to whatever the panel is, so sizes are 90% of what
+ * they'd be in 1080p's: at 1920×1080, Home's hero hid all but the top of Continue watching.
+ */
+export const SCREEN = { width: 2133, height: 1200 } as const;
+/**
+ * The rows a screen composed top to bottom lays out in, centred on the screen: those
+ * outside the app's pages (Connect, Login, Profiles), whose few parts would otherwise
+ * crowd the top.
+ */
+export const STAGE = { height: 1080, y: (SCREEN.height - 1080) / 2 } as const;
 /** Width of the collapsed navigation, which the page sits beside. */
 export const NAV_WIDTH = 112;
 export const NAV_OPEN_WIDTH = 400;
@@ -73,7 +98,7 @@ export const NAV_FADE = 28;
 export const PAGE_X = NAV_WIDTH + NAV_FADE + 28;
 export const PAGE_WIDTH = SCREEN.width - PAGE_X;
 
-/** Which way a gradient's colors run, first to last. */
+/** Which way a gradient's colors run, first to last. The shader's π/2 runs right to left, so name a way, never an angle. */
 export const toward = { down: 0, up: Math.PI, right: -Math.PI / 2 } as const;
 
 /** A linear gradient's shader props, its colors evenly spread unless given stops. */

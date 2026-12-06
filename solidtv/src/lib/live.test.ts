@@ -10,6 +10,7 @@ vi.mock("$lib/tokens.js", () => ({
   refreshAccessToken: async (stale?: string | null) => { tokens.refreshedFrom.push(stale); tokens.access = "second"; },
 }));
 
+import { DEVICE_COMMANDS, SERVER_ACTIVITY_UPDATES } from "$lib/graphql/documents.js";
 import { subscribe } from "$lib/live.js";
 
 /** The server's end of a `graphql-transport-ws` socket, enough of a browser WebSocket for `graphql-ws`. */
@@ -71,8 +72,8 @@ describe("subscriptions", () => {
     const commands: any[] = [];
     const live: boolean[] = [];
     const stops = [
-      subscribe("subscription A { serverActivity { playing } }", {}, (data) => activity.push(data), (value) => live.push(value)),
-      subscribe("subscription B($device: ID!) { deviceCommands(device: $device) { kind } }", { device: "tv" }, (data) => commands.push(data)),
+      subscribe(SERVER_ACTIVITY_UPDATES, {}, (data) => activity.push(data), (value) => live.push(value)),
+      subscribe(DEVICE_COMMANDS, { device: "tv" }, (data) => commands.push(data)),
     ];
 
     const socket = await accepted(0, 2);
@@ -99,7 +100,7 @@ describe("subscriptions", () => {
   it("don't count a subscription the server rejects, and ask again later", async () => {
     const data: any[] = [];
     const live: boolean[] = [];
-    const stop = subscribe("subscription B($device: ID!) { deviceCommands(device: $device) { kind } }", { device: "not-a-uuid" }, (value) => data.push(value), (value) => live.push(value));
+    const stop = subscribe(DEVICE_COMMANDS, { device: "not-a-uuid" }, (value) => data.push(value), (value) => live.push(value));
     const socket = await accepted(0, 1);
     const [first] = socket.subscriptions();
     socket.push({ id: first.id, type: "next", payload: { data: null, errors: [{ message: "Failed to parse \"UUID\"" }] } });
@@ -115,7 +116,7 @@ describe("subscriptions", () => {
 
   it("take a fresh token when the server refuses the socket", async () => {
     const live: boolean[] = [];
-    const stop = subscribe("subscription A { serverActivity { playing } }", {}, () => {}, (value) => live.push(value));
+    const stop = subscribe(SERVER_ACTIVITY_UPDATES, {}, () => {}, (value) => live.push(value));
     (await opened(0)).drop(4403, "Forbidden");
 
     const socket = await accepted(1, 1);

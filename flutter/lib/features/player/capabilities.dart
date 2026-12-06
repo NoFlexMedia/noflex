@@ -8,7 +8,6 @@ import 'package:built_collection/built_collection.dart';
 
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import 'decoders.dart';
-import 'player_engine.dart';
 
 const _videoCodecs = {
   'h264': GVideoCodec.H264,
@@ -55,18 +54,10 @@ List<GVideoCodec> transcodeCodecs(DecoderProfile profile) => [
   GVideoCodec.H264,
 ];
 
-/// [tsFirst] asks for MPEG-TS segments ahead of fragmented MP4 for what the
-/// server encodes, where libmpv can't seek fMP4 ([seeksFragmentedHls]). The
-/// server takes the first of equally good profiles, and fMP4 stays listed for
-/// what TS can't carry and for optimized versions. That libmpv's FFmpeg has no
-/// Opus parser, which Opus in TS needs; and the server would rather copy audio
-/// into fMP4 than encode it into TS, so its streams leave Opus out altogether.
 GClientCapabilities buildCapabilities(
   DecoderProfile profile, {
   int? maxBitrateBps,
-  bool? tsFirst,
 }) {
-  final ts = tsFirst ?? !seeksFragmentedHls;
   final audio = [
     for (final entry in _audioCodecs.entries)
       if (profile.audioDecoders.isEmpty ||
@@ -90,8 +81,7 @@ GClientCapabilities buildCapabilities(
     for (final codec in audio)
       if (codec != GAudioCodec.TRUEHD &&
           codec != GAudioCodec.DTS &&
-          codec != GAudioCodec.PCM &&
-          !(ts && codec == GAudioCodec.OPUS))
+          codec != GAudioCodec.PCM)
         codec,
   ];
   GHlsProfile hls(
@@ -134,11 +124,6 @@ GClientCapabilities buildCapabilities(
         direct('wav', const [], [GAudioCodec.PCM]),
       ])
       ..hls.replace([
-        if (ts)
-          hls(GHlsSegmentContainer.TS, [
-            for (final codec in encoded)
-              if (codec == GVideoCodec.H264 || codec == GVideoCodec.H265) codec,
-          ], hlsAudio),
         hls(GHlsSegmentContainer.FMP4, encoded, hlsAudio),
         hls(
           GHlsSegmentContainer.TS,

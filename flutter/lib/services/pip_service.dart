@@ -75,7 +75,8 @@ class PipService {
   ({PipState state, DateTime at})? _told;
 
   /// Leaving the app goes to picture-in-picture only while something plays.
-  /// The state's `canPause` and `canSeek` put those buttons in the window.
+  /// The state's `canPause` and `canSeek` put those buttons in the window, and
+  /// its `step` is what the skip buttons say.
   void update(PipState state) {
     if (!supported) return;
     _state = state;
@@ -122,6 +123,7 @@ class PipService {
       'height': video?.height.round(),
       'canPause': _state.canPause,
       'canSeek': _state.canSeek,
+      'step': _state.step,
       'box': _boxInPixels(),
     };
     // The box is a list, which a map's == doesn't look inside.
@@ -169,6 +171,7 @@ class PipState {
     this.video,
     this.canPause = false,
     this.canSeek = false,
+    this.step = 10,
     this.live = false,
     this.positionMs = 0,
     this.durationMs = 0,
@@ -179,6 +182,9 @@ class PipState {
   final Size? video;
   final bool canPause;
   final bool canSeek;
+
+  /// Seconds a skip button moves by: the viewer's step.
+  final int step;
   final bool live;
   final int positionMs;
   final int durationMs;
@@ -188,6 +194,7 @@ class PipState {
     'playing': playing,
     'canPause': canPause,
     'canSeek': canSeek,
+    'step': step,
     'live': live,
     'position': positionMs,
     'duration': durationMs,
@@ -207,6 +214,7 @@ bool pipNeedsTelling(PipState told, DateTime at, PipState next, DateTime now) {
   if (told.playing != next.playing ||
       told.canPause != next.canPause ||
       told.canSeek != next.canSeek ||
+      told.step != next.step ||
       told.live != next.live ||
       told.durationMs != next.durationMs ||
       told.title != next.title) {

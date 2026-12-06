@@ -15,6 +15,7 @@ import 'package:noflex/features/player/playback_service.dart';
 import 'package:noflex/features/player/player_controller.dart';
 import 'package:noflex/features/player/player_engine.dart';
 import 'package:noflex/features/player/quality.dart';
+import 'package:noflex/features/player/seek_run.dart';
 import 'package:noflex/features/player/video_surface.dart';
 import 'package:noflex/graphql/__generated__/schema.schema.gql.dart';
 import 'package:noflex/graphql/queries/__generated__/mark_played.req.gql.dart';
@@ -344,6 +345,37 @@ void main() {
     expect(controller.restarting.value, 30 * _minute);
     await tester.pump(const Duration(milliseconds: 400));
     expect(service.restarts, [30 * _minute]);
+    controller.dispose();
+  });
+
+  testWidgets('skips by the step run up a total, and other seeks don’t', (
+    tester,
+  ) async {
+    final controller = await play(tester, _direct());
+    engine
+      ..lasts(100 * _minute)
+      ..reaches(8000);
+    service.skipStep.value = 5;
+
+    // As picture-in-picture's buttons and the scrubber seek.
+    controller
+      ..skip(-1000)
+      ..seekTo(7000);
+    expect(controller.seekRun.value, isNull);
+
+    // Every press counts, though the seek stops at the start.
+    controller
+      ..skipByStep(forward: false)
+      ..skipByStep(forward: false);
+    expect(controller.position.value, 0);
+    expect(controller.seekRun.value, -10);
+    controller.skipByStep(forward: true);
+    expect(controller.seekRun.value, -5);
+
+    await tester.pump(SeekRun.hold);
+    expect(controller.seekRun.value, isNull);
+    controller.skipByStep(forward: true);
+    expect(controller.seekRun.value, 5);
     controller.dispose();
   });
 

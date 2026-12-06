@@ -68,7 +68,12 @@ function findTarget(): Element | null {
 export async function nameTarget(): Promise<boolean> {
   for (let waited = 0; ; waited += 20) {
     const target = findTarget();
-    if (target || waited >= 120) return give(art(target));
+    if (target || waited >= 120) {
+      // A rail rebuilt on Back is rolling in: the poster would land in a half-faded slot.
+      const slot = target?.closest<HTMLElement>(".stagger > *");
+      if (slot) slot.style.animation = "none";
+      return give(art(target));
+    }
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }

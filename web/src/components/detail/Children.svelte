@@ -10,6 +10,7 @@
   import { failure, fetchQuery, nextPage } from "$lib/graphql.js";
   import { byIndex, player, playWork } from "$lib/playback.svelte.js";
   import Artwork from "$components/Artwork.svelte";
+  import PosterSkeleton from "$components/PosterSkeleton.svelte";
   import WorkCard from "$components/WorkCard.svelte";
   import Segmented from "$components/ui/Segmented.svelte";
 
@@ -89,7 +90,7 @@
   </div>
 
   {#if seasons.length > 1}
-    <div class="seasons" role="radiogroup" aria-label="Season">
+    <div class="seasons stagger" role="radiogroup" aria-label="Season">
       {#each seasons as item, index (item.id)}
         {@const stats = seasonStats[item.id]}
         <button class="season" role="radio" aria-checked={item.id === season} class:on={item.id === season} style:--i={index} onclick={() => (season = item.id)}>
@@ -114,7 +115,20 @@
   {/if}
 
   {#if listLoading && !rows.length}
-    <div class={view === "tiles" && isEpisodes ? "tiles" : "episodes"} aria-hidden="true">{#each Array(view === "tiles" ? 8 : 4) as _}<div class="skeleton" style:aspect-ratio={view === "tiles" ? "16 / 12" : null} style:height={view === "tiles" ? null : "118px"}></div>{/each}</div>
+    <!-- The shape of what's coming: an artist's albums as posters, an album's tracks as rows, episodes as the chosen view. -->
+    {#if asGrid}
+      <div class="poster-grid" aria-hidden="true"><PosterSkeleton count={12} /></div>
+    {:else if isTracks}
+      <div class="tracks" aria-hidden="true">{#each Array(8) as _}<div class="skeleton track-skel"></div>{/each}</div>
+    {:else}
+      {#if view === "tiles"}
+        <div class="tiles" aria-hidden="true">{#each Array(8) as _}<div class="tile"><div class="skeleton thumb-skel"></div><div class="skeleton line-skel"></div></div>{/each}</div>
+      {:else}
+        <div class="episodes" aria-hidden="true">
+          {#each Array(4) as _}<div class="episode"><div class="skeleton thumb-skel"></div><div class="text"><div class="skeleton line-skel"></div><div class="skeleton line-skel short"></div><div class="skeleton line-skel long"></div></div></div>{/each}
+        </div>
+      {/if}
+    {/if}
   {:else if listError && !rows.length}
     <p class="empty-note">Couldn’t load this {work.kind.toLowerCase()}: {listError}</p>
   {:else if !rows.length}
@@ -184,7 +198,7 @@
      scrolls, so it clips: its padding has to clear the 5px ring plus the
      3px hover lift. */
   .seasons { display: grid; grid-auto-flow: column; grid-auto-columns: clamp(104px, 11vw, 132px); gap: 14px; overflow-x: auto; padding: 10px 8px 14px; margin: -10px -8px 6px; scroll-snap-type: x proximity; scrollbar-width: none; }
-  .season { display: grid; gap: 3px; text-align: left; scroll-snap-align: start; animation: fade-up var(--t-slow) var(--ease-out) both; animation-delay: calc(var(--i) * 40ms); }
+  .season { display: grid; gap: 3px; text-align: left; scroll-snap-align: start; }
   .season-art { position: relative; display: block; border-radius: var(--r); overflow: hidden; outline: 2px solid transparent; outline-offset: 3px; transition: transform var(--t) var(--ease-out), outline-color var(--t), box-shadow var(--t), filter var(--t); filter: saturate(0.75) brightness(0.8); }
   .season:hover .season-art { transform: translateY(-3px); filter: none; }
   .season.on .season-art { outline-color: var(--accent); filter: none; box-shadow: 0 14px 30px -14px rgb(212 255 90 / 0.4); }
@@ -241,6 +255,11 @@
   .desc { color: var(--text-2); font-size: 0.9rem; }
   .watched .thumb :global(img) { filter: saturate(0.6) brightness(0.8); }
   .tracks { display: grid; max-width: 880px; }
+  .track-skel { height: 40px; margin: 4px 0; border-radius: 10px; }
+  .thumb-skel { aspect-ratio: 16 / 9; }
+  .line-skel { height: 13px; width: 70%; margin: 2px 0; border-radius: 5px; }
+  .line-skel.short { width: 30%; }
+  .line-skel.long { width: 90%; height: 30px; }
   .track { display: grid; grid-template-columns: 40px 1fr auto; align-items: center; gap: 14px; width: 100%; padding: 10px 14px; border-radius: 12px; text-align: left; transition: background var(--t); }
   .track:hover { background: var(--surface-2); }
   .num { display: grid; place-items: center; color: var(--text-3); font-variant-numeric: tabular-nums; }

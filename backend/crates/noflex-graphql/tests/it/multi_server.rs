@@ -399,8 +399,82 @@ async fn an_episode_names_its_series_but_never_local_ids() {
         })
     );
     assert_eq!(
+        series_ids(season).await,
+        json!({ "seriesTitle": "Show", "seriesExternalIds": [] })
+    );
+    assert_eq!(
         series_ids(series).await,
         json!({ "seriesTitle": null, "seriesExternalIds": [] })
+    );
+}
+
+#[tokio::test]
+async fn seasons_and_episodes_name_the_series_to_go_to() {
+    let server = Server::start().await;
+    let series = server
+        .work(WorkKind::Series, "Show", None, vec![], None, None)
+        .await;
+    let season = server
+        .work(
+            WorkKind::Season,
+            "Season",
+            Some(series),
+            vec![],
+            Some(1),
+            None,
+        )
+        .await;
+    let episode = server
+        .work(
+            WorkKind::Episode,
+            "Episode",
+            Some(season),
+            vec![],
+            Some(1),
+            Some(2),
+        )
+        .await;
+    // Filed straight under its series, with no season between.
+    let loose = server
+        .work(
+            WorkKind::Episode,
+            "Special",
+            Some(series),
+            vec![],
+            None,
+            Some(1),
+        )
+        .await;
+    let ids = |work: WorkId| {
+        let server = &server;
+        async move {
+            server
+                .run(
+                    Some(server.admin),
+                    r#"query($id: ID!) { work(id: $id) { parentId seriesId } }"#,
+                    json!({ "id": work.to_string() }),
+                )
+                .await["work"]
+                .clone()
+        }
+    };
+
+    let (series_id, season_id) = (series.to_string(), season.to_string());
+    assert_eq!(
+        ids(episode).await,
+        json!({ "parentId": season_id, "seriesId": series_id })
+    );
+    assert_eq!(
+        ids(loose).await,
+        json!({ "parentId": series_id, "seriesId": series_id })
+    );
+    assert_eq!(
+        ids(season).await,
+        json!({ "parentId": series_id, "seriesId": series_id })
+    );
+    assert_eq!(
+        ids(series).await,
+        json!({ "parentId": null, "seriesId": null })
     );
 }
 

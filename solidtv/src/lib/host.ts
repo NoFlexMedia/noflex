@@ -44,6 +44,11 @@ export interface Host {
    * there's a handler; null stops. Hosts that can't take a connection have none.
    */
   awaitSetUp?(handler: SetUpHandler | null): void;
+  /**
+   * Hear what the viewer says, through the system's own voice input: the words, or null
+   * when they said nothing or backed out. Hosts that can't listen have none.
+   */
+  listen?(prompt: string): Promise<string | null>;
 }
 
 // Private windows and blocked site data throw on access.
@@ -56,6 +61,9 @@ const webStorage: HostStorage = {
 const TARGET_NAMES: Record<string, string> = { tizen: "Samsung TV", webos: "LG TV", android: "Android TV", firebolt: "RDK TV" };
 
 const declaredGlobal = (name: string): any => (globalThis as any)[name];
+
+// Android plays through the host's ExoPlayer, an APK from before it through the WebView.
+const exoPlayer = __TARGET__ === "android" && !!declaredGlobal("NoFlexHost")?.playerLoad;
 
 function targetDeviceName(): string {
   if (__TARGET__ === "browser") return browserDeviceName(navigator);
@@ -103,16 +111,39 @@ function awaitSetUpAndroid(handler: SetUpHandler | null): void {
   native.awaitSetUp(handler ? host.clientName : null);
 }
 
+// One listen at a time: the system's voice input covers the app until it answers,
+// through `noflexHeard`. See hosts/android/AGENTS.md.
+let heard: ((text: string | null) => void) | undefined;
+function hear(text: string | null): void {
+  const waiting = heard;
+  heard = undefined;
+  waiting?.(text?.trim() || null);
+}
+function listenAndroid(prompt: string): Promise<string | null> {
+  hear(null);
+  (globalThis as any).noflexHeard = hear;
+  return new Promise((resolve) => {
+    heard = resolve;
+    declaredGlobal("NoFlexHost").listen(prompt);
+  });
+}
+
 export const host: Host = {
   clientName: "NoFlex TV",
   deviceName: targetDeviceName,
   storage: webStorage,
-  capabilities: () => import("$lib/player/capabilities.js").then(({ clientCapabilities }) => clientCapabilities()),
-  createPlayer: () => import("$lib/player/html.js").then(({ HtmlVideoPlayer }) => new HtmlVideoPlayer()),
+  capabilities: exoPlayer
+    ? () => import("$lib/player/android.js").then(({ nativeCapabilities }) => nativeCapabilities())
+    : () => import("$lib/player/capabilities.js").then(({ clientCapabilities }) => clientCapabilities()),
+  createPlayer: exoPlayer
+    ? () => import("$lib/player/exoplayer.js").then(({ ExoVideoPlayer }) => new ExoVideoPlayer())
+    : () => import("$lib/player/html.js").then(({ HtmlVideoPlayer }) => new HtmlVideoPlayer()),
   exit: exitTarget(),
   ready: readyTarget,
   keepAwake: __TARGET__ === "android" ? (on) => declaredGlobal("NoFlexHost")?.keepAwake(on) : undefined,
   awaitSetUp: __TARGET__ === "android" ? awaitSetUpAndroid : undefined,
+  // An APK from before the host could listen, or a box with no voice input, can't.
+  listen: __TARGET__ === "android" && declaredGlobal("NoFlexHost")?.canListen?.() ? listenAndroid : undefined,
 };
 
 export function configureHost(overrides: Partial<Host>): void { Object.assign(host, overrides); }

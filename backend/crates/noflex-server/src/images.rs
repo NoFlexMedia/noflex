@@ -311,7 +311,10 @@ async fn render_resize(
 /// [`image::DynamicImage::resize_to_fill`] that keeps the top edge rather than
 /// the middle: across, it still takes the centre.
 fn fill_from_top(img: &image::DynamicImage, w: u32, h: u32) -> image::DynamicImage {
-    let (width, height) = (u64::from(img.width().max(1)), u64::from(img.height().max(1)));
+    let (width, height) = (
+        u64::from(img.width().max(1)),
+        u64::from(img.height().max(1)),
+    );
     let (w64, h64) = (u64::from(w), u64::from(h));
     // The largest box of the target's shape inside the source.
     let (crop_w, crop_h) = if width * h64 > height * w64 {

@@ -11,19 +11,13 @@ import 'package:media_kit/media_kit.dart' as mk show SubtitleTrack;
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import 'trusted_roots.dart';
 import 'video_surface.dart';
 
 /// libmpv's GL output can't get a context under the Android emulator's EGL
 /// translation, so test devices build with `mediacodec_embed`; see "Test
 /// devices" in `flutter/AGENTS.md`.
 const androidVo = String.fromEnvironment('NOFLEX_ANDROID_VO');
-
-/// libmpv can seek an HLS stream of fragmented MP4. Android's bundles FFmpeg
-/// 6.0, whose HLS demuxer re-reads the init section on a seek: the mp4 demuxer
-/// under it then keeps the fragments it had parsed, and either reuses the wrong
-/// one's headers or carries on from where it had read to, so a seek reads to
-/// the end or lands seconds late. MPEG-TS segments seek.
-bool get seeksFragmentedHls => !Platform.isAndroid;
 
 /// libmpv's demuxer cache, which also bounds when its input rate says anything
 /// of the connection.
@@ -111,6 +105,14 @@ class MediaKitEngine implements PlayerEngine {
 
   @override
   Future<void> open(Media media) async {
+    // Before anything opens: mpv checks HTTPS certificates against these.
+    final roots = await trustedRoots();
+    if (roots != null) await _native.setProperty('tls-ca-file', roots);
+    // media_kit asks Android for OpenSL ES, which our libmpv doesn't have: it
+    // has AudioTrack (passthrough, and mpv-build's timing work) and AAudio.
+    if (Platform.isAndroid) {
+      await _native.setProperty('ao', 'audiotrack,aaudio');
+    }
     await _player.open(media);
     await WakelockPlus.enable();
   }

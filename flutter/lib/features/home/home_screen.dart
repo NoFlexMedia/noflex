@@ -19,6 +19,7 @@ import '../../widgets/artwork.dart';
 import '../../widgets/nf_button.dart';
 import '../../widgets/nf_state.dart';
 import '../../widgets/rail.dart';
+import '../../widgets/rollout.dart';
 import '../../widgets/work_card.dart';
 import '../admin/admin_controller.dart';
 import '../admin/admin_screen.dart';
@@ -112,54 +113,59 @@ class HomeScreen extends SignalWidget {
     ];
     return RefreshIndicator(
       onRefresh: () async => home.refresh(),
-      child: CustomScrollView(
-        slivers: [
-          if (featured.isNotEmpty)
-            SliverToBoxAdapter(child: _Hero(items: featured)),
-          if (home.unreachable.value.isNotEmpty)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  context.gutter,
-                  20,
-                  context.gutter,
-                  0,
+      child: Rollout(
+        child: CustomScrollView(
+          slivers: [
+            if (featured.isNotEmpty)
+              SliverToBoxAdapter(child: _Hero(items: featured)),
+            if (home.unreachable.value.isNotEmpty)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    context.gutter,
+                    20,
+                    context.gutter,
+                    0,
+                  ),
+                  child: Text(
+                    '${home.unreachable.value.join(', ')} can’t be reached right now.',
+                    style: NfType.small,
+                  ),
                 ),
-                child: Text(
-                  '${home.unreachable.value.join(', ')} can’t be reached right now.',
-                  style: NfType.small,
+              ),
+            if (continuing.isNotEmpty)
+              SliverToBoxAdapter(
+                child: Rail(
+                  title: 'Continue watching',
+                  items: continuing,
+                  wide: true,
                 ),
               ),
-            ),
-          if (continuing.isNotEmpty)
-            SliverToBoxAdapter(
-              child: Rail(
-                title: 'Continue watching',
-                items: continuing,
-                wide: true,
+            if (shelves.recentlyAdded.isNotEmpty)
+              SliverToBoxAdapter(
+                child: Rail(
+                  title: 'Recently added',
+                  items: shelves.recentlyAdded,
+                ),
               ),
-            ),
-          if (shelves.recentlyAdded.isNotEmpty)
-            SliverToBoxAdapter(
-              child: Rail(
-                title: 'Recently added',
-                items: shelves.recentlyAdded,
+            if (shelves.recommendations.isNotEmpty)
+              SliverToBoxAdapter(
+                child: Rail(
+                  title: 'Recommended',
+                  eyebrow: 'Because of what you watch',
+                  items: shelves.recommendations,
+                ),
               ),
-            ),
-          if (shelves.recommendations.isNotEmpty)
-            SliverToBoxAdapter(
-              child: Rail(
-                title: 'Recommended',
-                eyebrow: 'Because of what you watch',
-                items: shelves.recommendations,
+            if (shelves.recentlyPlayed.isNotEmpty)
+              SliverToBoxAdapter(
+                child: Rail(
+                  title: 'Watch again',
+                  items: shelves.recentlyPlayed,
+                ),
               ),
-            ),
-          if (shelves.recentlyPlayed.isNotEmpty)
-            SliverToBoxAdapter(
-              child: Rail(title: 'Watch again', items: shelves.recentlyPlayed),
-            ),
-          const SliverToBoxAdapter(child: SizedBox(height: 40)),
-        ],
+            const SliverToBoxAdapter(child: SizedBox(height: 40)),
+          ],
+        ),
       ),
     );
   }
@@ -172,7 +178,40 @@ class _HomeSkeleton extends StatelessWidget {
   Widget build(BuildContext context) => ListView(
     physics: const NeverScrollableScrollPhysics(),
     children: [
-      NfSkeleton(height: MediaQuery.sizeOf(context).height * 0.45, radius: 0),
+      SizedBox(
+        height: _Hero.heightIn(context),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            const NfSkeleton(radius: 0),
+            // The slide's words, where they'll be.
+            Positioned(
+              left: context.gutter,
+              bottom: 40,
+              child: const Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  NfSkeleton(width: 84, height: 11, radius: NfRadii.xs),
+                  SizedBox(height: 12),
+                  NfSkeleton(width: 280, height: 36, radius: NfRadii.s),
+                  SizedBox(height: 12),
+                  NfSkeleton(width: 180, height: 14, radius: NfRadii.xs),
+                  SizedBox(height: 12),
+                  NfSkeleton(width: 320, height: 14, radius: NfRadii.xs),
+                  SizedBox(height: 20),
+                  Row(
+                    children: [
+                      NfSkeleton(width: 112, height: 50, radius: NfRadii.pill),
+                      SizedBox(width: 10),
+                      NfSkeleton(width: 136, height: 50, radius: NfRadii.pill),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
       const RailSkeleton(),
       const RailSkeleton(),
     ],
@@ -184,6 +223,9 @@ class _HomeSkeleton extends StatelessWidget {
 class _Hero extends StatefulWidget {
   const _Hero({required this.items});
   final List<WorkSummary> items;
+
+  static double heightIn(BuildContext context) =>
+      (MediaQuery.sizeOf(context).height * 0.62).clamp(380.0, 640.0);
 
   @override
   State<_Hero> createState() => _HeroState();
@@ -226,10 +268,8 @@ class _HeroState extends State<_Hero> {
 
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
-    final height = (size.height * 0.62).clamp(380.0, 640.0);
     return SizedBox(
-      height: height,
+      height: _Hero.heightIn(context),
       child: Stack(
         fit: StackFit.expand,
         children: [

@@ -86,6 +86,7 @@ final class VideoSurface {
     host.removeFromSuperview()
   }
 
+  /// On only while the version playing is HDR, so an SDR picture isn't dimmed.
   var hdr = false {
     didSet {
       if #available(iOS 17, *) {

@@ -98,6 +98,7 @@ const _ranges = {
   'DOVI_WITH_SDR': 'DV · SDR',
   'DOVI_WITH_HDR10': 'DV · HDR10',
   'DOVI_WITH_HLG': 'DV · HLG',
+  'DOVI_WITH_EL': 'DV · HDR10 + EL',
 };
 
 String rangeLabel(String? value) =>

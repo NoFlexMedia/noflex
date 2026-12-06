@@ -4,15 +4,66 @@
     "android": [
       {
         "name": "mpv",
-        "version": "78d4374",
+        "version": "0.42.0",
         "files": [
           "mpv.txt",
           "LGPL-2.1.txt"
         ]
       },
       {
+        "name": "libplacebo",
+        "version": "7.387.0",
+        "files": [
+          "libplacebo.txt",
+          "LGPL-2.1.txt"
+        ]
+      },
+      {
+        "name": "fast_float",
+        "version": "8.2.2",
+        "files": [
+          "fast_float.txt"
+        ]
+      },
+      {
+        "name": "glad",
+        "version": "2.0.8",
+        "files": [
+          "glad.txt"
+        ]
+      },
+      {
+        "name": "libass",
+        "version": "0.17.5",
+        "files": [
+          "libass.txt"
+        ]
+      },
+      {
+        "name": "FreeType",
+        "version": "2.14.3",
+        "files": [
+          "freetype.txt"
+        ]
+      },
+      {
+        "name": "HarfBuzz",
+        "version": "15.2.0",
+        "files": [
+          "harfbuzz.txt"
+        ]
+      },
+      {
+        "name": "GNU FriBidi",
+        "version": "1.0.18",
+        "files": [
+          "fribidi.txt",
+          "LGPL-2.1.txt"
+        ]
+      },
+      {
         "name": "FFmpeg",
-        "version": "6.0",
+        "version": "9.0.3",
         "files": [
           "ffmpeg.txt",
           "LGPL-3.0.txt",
@@ -20,54 +71,32 @@
         ]
       },
       {
-        "name": "libass",
-        "version": "0.17.1",
-        "files": [
-          "libass.txt"
-        ]
-      },
-      {
-        "name": "FreeType",
-        "version": "2.13.0",
-        "files": [
-          "freetype.txt"
-        ]
-      },
-      {
-        "name": "GNU FriBidi",
-        "version": "1.0.12",
-        "files": [
-          "fribidi.txt",
-          "LGPL-2.1.txt"
-        ]
-      },
-      {
-        "name": "HarfBuzz",
-        "version": "7.2.0",
-        "files": [
-          "harfbuzz.txt"
-        ]
-      },
-      {
-        "name": "Mbed TLS",
-        "version": "3.4.0",
-        "files": [
-          "mbedtls.txt",
-          "Apache-2.0.txt"
-        ]
-      },
-      {
         "name": "dav1d",
-        "version": "1.2.0",
+        "version": "1.5.5",
         "files": [
           "dav1d.txt"
         ]
       },
       {
         "name": "libxml2",
-        "version": "2.10.3",
+        "version": "2.15.4",
         "files": [
           "libxml2.txt"
+        ]
+      },
+      {
+        "name": "OpenSSL",
+        "version": "3.6.5",
+        "files": [
+          "openssl.txt",
+          "Apache-2.0.txt"
+        ]
+      },
+      {
+        "name": "libdovi",
+        "version": "3.4.0",
+        "files": [
+          "libdovi.txt"
         ]
       },
       {
@@ -86,18 +115,32 @@
       },
       {
         "name": "mpv",
-        "version": "0.41.0",
+        "version": "0.42.0",
         "files": [
           "mpv.txt",
           "LGPL-2.1.txt"
         ]
       },
       {
-        "name": "FFmpeg",
-        "version": "8.0.1",
+        "name": "libplacebo",
+        "version": "7.387.0",
         "files": [
-          "ffmpeg-lgpl2.txt",
+          "libplacebo.txt",
           "LGPL-2.1.txt"
+        ]
+      },
+      {
+        "name": "fast_float",
+        "version": "8.2.2",
+        "files": [
+          "fast_float.txt"
+        ]
+      },
+      {
+        "name": "glad",
+        "version": "2.0.8",
+        "files": [
+          "glad.txt"
         ]
       },
       {
@@ -109,178 +152,24 @@
       },
       {
         "name": "FreeType",
-        "version": "2.12.1",
+        "version": "2.14.3",
         "files": [
           "freetype.txt"
         ]
       },
       {
-        "name": "GNU FriBidi",
-        "version": "1.0.12",
-        "files": [
-          "fribidi.txt",
-          "LGPL-2.1.txt"
-        ]
-      },
-      {
         "name": "HarfBuzz",
-        "version": "8.1.1",
+        "version": "15.2.0",
         "files": [
           "harfbuzz.txt"
         ]
       },
       {
-        "name": "libunibreak",
-        "version": "6.1",
+        "name": "GNU FriBidi",
+        "version": "1.0.18",
         "files": [
-          "libunibreak.txt"
-        ]
-      },
-      {
-        "name": "libbluray",
-        "version": "1.4.0",
-        "files": [
-          "libbluray.txt",
+          "fribidi.txt",
           "LGPL-2.1.txt"
-        ]
-      },
-      {
-        "name": "libudfread",
-        "files": [
-          "libudfread.txt",
-          "LGPL-2.1.txt"
-        ]
-      },
-      {
-        "name": "OpenSSL",
-        "version": "3.3.5",
-        "files": [
-          "openssl.txt",
-          "Apache-2.0.txt"
-        ]
-      },
-      {
-        "name": "dav1d",
-        "version": "1.5.3",
-        "files": [
-          "dav1d.txt"
-        ]
-      },
-      {
-        "name": "uavs3d",
-        "version": "1.2.1",
-        "files": [
-          "uavs3d.txt"
-        ]
-      },
-      {
-        "name": "libdovi",
-        "version": "3.3.2",
-        "files": [
-          "libdovi.txt"
-        ]
-      },
-      {
-        "name": "uchardet",
-        "version": "0.0.8",
-        "files": [
-          "uchardet.txt",
-          "LGPL-2.1.txt"
-        ]
-      },
-      {
-        "name": "Little CMS",
-        "version": "2.17",
-        "files": [
-          "lcms2.txt"
-        ]
-      },
-      {
-        "name": "libplacebo",
-        "version": "7.351.0",
-        "files": [
-          "libplacebo.txt",
-          "LGPL-2.1.txt"
-        ]
-      },
-      {
-        "name": "fast_float",
-        "version": "1bf7010",
-        "files": [
-          "fast_float.txt"
-        ]
-      },
-      {
-        "name": "glad",
-        "version": "73db193",
-        "files": [
-          "glad.txt"
-        ]
-      },
-      {
-        "name": "Vulkan-Headers",
-        "version": "cacef30",
-        "files": [
-          "vulkan-headers.txt"
-        ]
-      },
-      {
-        "name": "MoltenVK",
-        "version": "1.4.1",
-        "files": [
-          "moltenvk.txt"
-        ]
-      },
-      {
-        "name": "SPIRV-Cross",
-        "version": "adec7ac",
-        "files": [
-          "spirv-cross.txt",
-          "Apache-2.0.txt"
-        ]
-      },
-      {
-        "name": "SPIRV-Tools",
-        "version": "262bdab",
-        "files": [
-          "spirv-tools.txt",
-          "Apache-2.0.txt"
-        ]
-      },
-      {
-        "name": "SPIRV-Headers",
-        "version": "b824a46",
-        "files": [
-          "spirv-headers.txt"
-        ]
-      },
-      {
-        "name": "Vulkan-Headers",
-        "version": "6aefb8e",
-        "files": [
-          "vulkan-headers.txt"
-        ]
-      },
-      {
-        "name": "cereal",
-        "version": "a56bad8",
-        "files": [
-          "cereal.txt"
-        ]
-      },
-      {
-        "name": "Shaderc",
-        "version": "2025.5",
-        "files": [
-          "shaderc.txt",
-          "Apache-2.0.txt"
-        ]
-      },
-      {
-        "name": "glslang",
-        "version": "7a47e25",
-        "files": [
-          "glslang.txt"
         ]
       },
       {
@@ -288,6 +177,35 @@
         "version": "2.0.0",
         "files": [
           "spatialaudiobridge.txt"
+        ]
+      },
+      {
+        "name": "FFmpeg",
+        "version": "9.0.3",
+        "files": [
+          "ffmpeg-lgpl2.txt",
+          "LGPL-2.1.txt"
+        ]
+      },
+      {
+        "name": "dav1d",
+        "version": "1.5.5",
+        "files": [
+          "dav1d.txt"
+        ]
+      },
+      {
+        "name": "libxml2",
+        "version": "2.15.4",
+        "files": [
+          "libxml2.txt"
+        ]
+      },
+      {
+        "name": "libdovi",
+        "version": "3.4.0",
+        "files": [
+          "libdovi.txt"
         ]
       }
     ],
@@ -299,10 +217,107 @@
         ]
       },
       {
-        "name": "mimalloc",
-        "version": "2.1.2",
+        "name": "mpv",
+        "version": "0.42.0",
         "files": [
-          "mimalloc.txt"
+          "mpv.txt",
+          "LGPL-2.1.txt"
+        ]
+      },
+      {
+        "name": "libplacebo",
+        "version": "7.387.0",
+        "files": [
+          "libplacebo.txt",
+          "LGPL-2.1.txt"
+        ]
+      },
+      {
+        "name": "fast_float",
+        "version": "8.2.2",
+        "files": [
+          "fast_float.txt"
+        ]
+      },
+      {
+        "name": "glad",
+        "version": "2.0.8",
+        "files": [
+          "glad.txt"
+        ]
+      },
+      {
+        "name": "libass",
+        "version": "0.17.5",
+        "files": [
+          "libass.txt"
+        ]
+      },
+      {
+        "name": "FreeType",
+        "version": "2.14.3",
+        "files": [
+          "freetype.txt"
+        ]
+      },
+      {
+        "name": "HarfBuzz",
+        "version": "15.2.0",
+        "files": [
+          "harfbuzz.txt"
+        ]
+      },
+      {
+        "name": "GNU FriBidi",
+        "version": "1.0.18",
+        "files": [
+          "fribidi.txt",
+          "LGPL-2.1.txt"
+        ]
+      },
+      {
+        "name": "FFmpeg",
+        "version": "9.0.3",
+        "files": [
+          "ffmpeg.txt",
+          "LGPL-3.0.txt",
+          "GPL-3.0.txt"
+        ]
+      },
+      {
+        "name": "dav1d",
+        "version": "1.5.5",
+        "files": [
+          "dav1d.txt"
+        ]
+      },
+      {
+        "name": "libxml2",
+        "version": "2.15.4",
+        "files": [
+          "libxml2.txt"
+        ]
+      },
+      {
+        "name": "OpenSSL",
+        "version": "3.6.5",
+        "files": [
+          "openssl.txt",
+          "Apache-2.0.txt"
+        ]
+      },
+      {
+        "name": "zlib",
+        "version": "1.3.2",
+        "files": [
+          "zlib.txt"
+        ]
+      },
+      {
+        "name": "nv-codec-headers",
+        "version": "12.1.14.1",
+        "files": [
+          "ffnvcodec.txt"
         ]
       }
     ],
@@ -315,193 +330,105 @@
       },
       {
         "name": "mpv",
-        "version": "0.36.0",
+        "version": "0.42.0",
         "files": [
           "mpv.txt",
-          "LGPL-2.1.txt"
-        ]
-      },
-      {
-        "name": "FFmpeg",
-        "version": "6.0",
-        "files": [
-          "ffmpeg.txt",
-          "LGPL-3.0.txt",
-          "GPL-3.0.txt"
-        ]
-      },
-      {
-        "name": "libass",
-        "version": "0.17.1",
-        "files": [
-          "libass.txt"
-        ]
-      },
-      {
-        "name": "FreeType",
-        "version": "2.13.2",
-        "files": [
-          "freetype.txt"
-        ]
-      },
-      {
-        "name": "GNU FriBidi",
-        "version": "1.0.13",
-        "files": [
-          "fribidi.txt",
-          "LGPL-2.1.txt"
-        ]
-      },
-      {
-        "name": "HarfBuzz",
-        "version": "8.1.1",
-        "files": [
-          "harfbuzz.txt"
-        ]
-      },
-      {
-        "name": "Mbed TLS",
-        "version": "3.4.1",
-        "files": [
-          "mbedtls.txt",
-          "Apache-2.0.txt"
-        ]
-      },
-      {
-        "name": "dav1d",
-        "version": "1.2.1",
-        "files": [
-          "dav1d.txt"
-        ]
-      },
-      {
-        "name": "libpng",
-        "version": "1.6.40",
-        "files": [
-          "libpng.txt"
-        ]
-      },
-      {
-        "name": "uchardet",
-        "version": "0.0.8",
-        "files": [
-          "uchardet.txt",
-          "LGPL-2.1.txt"
-        ]
-      },
-      {
-        "name": "libxml2",
-        "version": "2.11.5",
-        "files": [
-          "libxml2.txt"
-        ]
-      }
-    ],
-    "windows": [
-      {
-        "name": "Inter",
-        "files": [
-          "inter.txt"
-        ]
-      },
-      {
-        "name": "mpv",
-        "version": "0.39.0-179-g0f78584",
-        "files": [
-          "mpv.txt",
-          "LGPL-2.1.txt"
-        ]
-      },
-      {
-        "name": "FFmpeg",
-        "files": [
-          "ffmpeg.txt",
-          "LGPL-3.0.txt",
-          "GPL-3.0.txt"
-        ]
-      },
-      {
-        "name": "libass",
-        "files": [
-          "libass.txt"
-        ]
-      },
-      {
-        "name": "FreeType",
-        "files": [
-          "freetype.txt"
-        ]
-      },
-      {
-        "name": "GNU FriBidi",
-        "files": [
-          "fribidi.txt",
-          "LGPL-2.1.txt"
-        ]
-      },
-      {
-        "name": "HarfBuzz",
-        "files": [
-          "harfbuzz.txt"
-        ]
-      },
-      {
-        "name": "Fontconfig",
-        "files": [
-          "fontconfig.txt"
-        ]
-      },
-      {
-        "name": "Expat",
-        "files": [
-          "expat.txt"
-        ]
-      },
-      {
-        "name": "libunibreak",
-        "files": [
-          "libunibreak.txt"
-        ]
-      },
-      {
-        "name": "GNU libiconv",
-        "files": [
-          "libiconv.txt",
           "LGPL-2.1.txt"
         ]
       },
       {
         "name": "libplacebo",
+        "version": "7.387.0",
         "files": [
           "libplacebo.txt",
           "LGPL-2.1.txt"
         ]
       },
       {
-        "name": "Shaderc",
+        "name": "fast_float",
+        "version": "8.2.2",
         "files": [
-          "shaderc.txt",
-          "Apache-2.0.txt"
+          "fast_float.txt"
         ]
       },
       {
-        "name": "glslang",
+        "name": "glad",
+        "version": "2.0.8",
         "files": [
-          "glslang.txt"
+          "glad.txt"
         ]
       },
       {
-        "name": "SPIRV-Tools",
+        "name": "libass",
+        "version": "0.17.5",
         "files": [
-          "spirv-tools.txt",
-          "Apache-2.0.txt"
+          "libass.txt"
         ]
       },
       {
-        "name": "SPIRV-Cross",
+        "name": "FreeType",
+        "version": "2.14.3",
         "files": [
-          "spirv-cross.txt",
-          "Apache-2.0.txt"
+          "freetype.txt"
+        ]
+      },
+      {
+        "name": "HarfBuzz",
+        "version": "15.2.0",
+        "files": [
+          "harfbuzz.txt"
+        ]
+      },
+      {
+        "name": "GNU FriBidi",
+        "version": "1.0.18",
+        "files": [
+          "fribidi.txt",
+          "LGPL-2.1.txt"
+        ]
+      },
+      {
+        "name": "FFmpeg",
+        "version": "9.0.3",
+        "files": [
+          "ffmpeg-lgpl2.txt",
+          "LGPL-2.1.txt"
+        ]
+      },
+      {
+        "name": "dav1d",
+        "version": "1.5.5",
+        "files": [
+          "dav1d.txt"
+        ]
+      },
+      {
+        "name": "libxml2",
+        "version": "2.15.4",
+        "files": [
+          "libxml2.txt"
+        ]
+      },
+      {
+        "name": "libdovi",
+        "version": "3.4.0",
+        "files": [
+          "libdovi.txt"
+        ]
+      }
+    ],
+    "windows": [
+      {
+        "name": "ANGLE",
+        "version": "2.1.18844",
+        "files": [
+          "angle.txt"
+        ]
+      },
+      {
+        "name": "SwiftShader",
+        "files": [
+          "swiftshader.txt"
         ]
       },
       {
@@ -511,147 +438,125 @@
         ]
       },
       {
-        "name": "Little CMS",
-        "files": [
-          "lcms2.txt"
-        ]
-      },
-      {
-        "name": "libjpeg-turbo",
-        "files": [
-          "libjpeg-turbo.txt"
-        ]
-      },
-      {
-        "name": "libpng",
-        "files": [
-          "libpng.txt"
-        ]
-      },
-      {
         "name": "zlib",
+        "version": "1.2.12",
         "files": [
           "zlib.txt"
         ]
       },
       {
-        "name": "uchardet",
+        "name": "Inter",
         "files": [
-          "uchardet.txt",
+          "inter.txt"
+        ]
+      },
+      {
+        "name": "mpv",
+        "version": "0.42.0",
+        "files": [
+          "mpv.txt",
           "LGPL-2.1.txt"
         ]
       },
       {
-        "name": "libarchive",
+        "name": "libplacebo",
+        "version": "7.387.0",
         "files": [
-          "libarchive.txt"
-        ]
-      },
-      {
-        "name": "XZ Utils",
-        "files": [
-          "xz.txt"
-        ]
-      },
-      {
-        "name": "Zstandard",
-        "files": [
-          "zstd.txt"
-        ]
-      },
-      {
-        "name": "bzip2",
-        "files": [
-          "bzip2.txt"
-        ]
-      },
-      {
-        "name": "libxml2",
-        "files": [
-          "libxml2.txt"
-        ]
-      },
-      {
-        "name": "OpenSSL",
-        "files": [
-          "openssl.txt",
-          "Apache-2.0.txt"
-        ]
-      },
-      {
-        "name": "libssh",
-        "files": [
-          "libssh.txt",
+          "libplacebo.txt",
           "LGPL-2.1.txt"
-        ]
-      },
-      {
-        "name": "libjxl",
-        "files": [
-          "libjxl.txt"
-        ]
-      },
-      {
-        "name": "Highway",
-        "files": [
-          "highway.txt"
-        ]
-      },
-      {
-        "name": "Brotli",
-        "files": [
-          "brotli.txt"
-        ]
-      },
-      {
-        "name": "libbluray",
-        "version": "1.3.4",
-        "files": [
-          "libbluray.txt",
-          "LGPL-2.1.txt"
-        ]
-      },
-      {
-        "name": "libudfread",
-        "files": [
-          "libudfread.txt",
-          "LGPL-2.1.txt"
-        ]
-      },
-      {
-        "name": "zimg",
-        "files": [
-          "zimg.txt"
-        ]
-      },
-      {
-        "name": "libdovi",
-        "files": [
-          "libdovi.txt"
-        ]
-      },
-      {
-        "name": "xxHash",
-        "files": [
-          "xxhash.txt"
         ]
       },
       {
         "name": "fast_float",
+        "version": "8.2.2",
         "files": [
           "fast_float.txt"
         ]
       },
       {
+        "name": "glad",
+        "version": "2.0.8",
+        "files": [
+          "glad.txt"
+        ]
+      },
+      {
+        "name": "libass",
+        "version": "0.17.5",
+        "files": [
+          "libass.txt"
+        ]
+      },
+      {
+        "name": "FreeType",
+        "version": "2.14.3",
+        "files": [
+          "freetype.txt"
+        ]
+      },
+      {
+        "name": "HarfBuzz",
+        "version": "15.2.0",
+        "files": [
+          "harfbuzz.txt"
+        ]
+      },
+      {
+        "name": "GNU FriBidi",
+        "version": "1.0.18",
+        "files": [
+          "fribidi.txt",
+          "LGPL-2.1.txt"
+        ]
+      },
+      {
+        "name": "FFmpeg",
+        "version": "9.0.3",
+        "files": [
+          "ffmpeg-lgpl2.txt",
+          "LGPL-2.1.txt"
+        ]
+      },
+      {
         "name": "dav1d",
+        "version": "1.5.5",
         "files": [
           "dav1d.txt"
         ]
       },
       {
-        "name": "ANGLE",
+        "name": "libxml2",
+        "version": "2.15.4",
         "files": [
-          "angle.txt"
+          "libxml2.txt"
+        ]
+      },
+      {
+        "name": "zlib",
+        "version": "1.3.2",
+        "files": [
+          "zlib.txt"
+        ]
+      },
+      {
+        "name": "GNU libiconv",
+        "version": "1.19.1",
+        "files": [
+          "libiconv.txt",
+          "LGPL-2.1.txt"
+        ]
+      },
+      {
+        "name": "nv-codec-headers",
+        "version": "12.1.14.1",
+        "files": [
+          "ffnvcodec.txt"
+        ]
+      },
+      {
+        "name": "winpthreads",
+        "files": [
+          "winpthreads.txt"
         ]
       }
     ]

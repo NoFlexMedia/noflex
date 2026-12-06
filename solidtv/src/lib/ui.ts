@@ -17,10 +17,12 @@ export const ui = reactive({
 });
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
+/** How long a toast stays, as on the web and in the app. */
+const TOAST_MS = { info: 4200, error: 7000 } as const;
 export function toast(message: string, kind: ToastKind = "info"): void {
   clearTimeout(toastTimer);
   ui.toast = { message, kind, key: Date.now() };
-  toastTimer = setTimeout(() => { ui.toast = null; }, kind === "error" ? 6000 : 3500);
+  toastTimer = setTimeout(() => { ui.toast = null; }, kind === "error" ? TOAST_MS.error : TOAST_MS.info);
 }
 
 /** Run a user-triggered action; failures surface as a toast, and resolve false. */

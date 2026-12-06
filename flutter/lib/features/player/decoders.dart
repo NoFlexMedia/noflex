@@ -82,8 +82,8 @@ class DecoderProfile {
   /// frames would say nothing about a film. The other codecs cost less.
   final DecodeCeiling softwareCeiling;
 
-  /// libmpv's audio decoders by codec name. The bundles differ: Windows has no
-  /// TrueHD, for one.
+  /// libmpv's audio decoders by codec name, as this build of it says: a
+  /// system's libmpv on Linux, or an older one, can lack some.
   final Set<String> audioDecoders;
 
   /// libmpv's name for what it used, such as `mediacodec-copy`.

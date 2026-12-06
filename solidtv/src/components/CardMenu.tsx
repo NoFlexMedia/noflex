@@ -97,6 +97,9 @@ function Menu(props: Opened) {
       list.push({ value: "smart", label: SMART_MARK_LABEL, hint: marks().device ? `For your devices: ${marks().deviceState}` : undefined, on: marks().device });
       list.push({ value: "smart-here", label: SMART_HERE_LABEL, hint: marks().here ? `For this TV: ${marks().hereState}` : undefined, on: marks().here });
     }
+    // Up from an episode or a season: an episode in a season has a parent that isn't its show.
+    if (work.kind === "EPISODE" && work.parentId && work.parentId !== work.seriesId) list.push({ value: "season", label: "Go to season" });
+    if ((work.kind === "EPISODE" || work.kind === "SEASON") && work.seriesId) list.push({ value: "show", label: "Go to show" });
     list.push({ value: "title", label: "Go to title" });
     // A tick only where a choice is on, not on whichever row was picked last.
     return list.map((choice) => ({ ...choice, on: choice.on ?? false }));
@@ -143,6 +146,8 @@ function Menu(props: Opened) {
         void marksReady.then((now) => toggleSmartMark(work.id, value === "smart-here", now));
         return;
       case "title": close(); navigate(`/works/${work.id}`); return;
+      case "season": close(); navigate(`/works/${work.parentId}`); return;
+      case "show": close(); navigate(`/works/${work.seriesId}`); return;
     }
   };
 

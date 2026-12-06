@@ -96,6 +96,7 @@
   }
 
   async function leave(room) {
+    // Leave the room's URL before the list drops it, or the invite effect above joins it again.
     if (await attempt(() => leaveRoom.mutate({ id: room.id }), "You left the room")) { goto("?", { replaceState: true }); refetch(rooms); }
   }
 
@@ -164,7 +165,7 @@
     <section class="section">
       <div class="section-head"><h2>{focused ? "Other rooms" : "Open rooms"}</h2>{#if others.length}<span class="faint">{others.length}</span>{/if}</div>
       {#if $rooms.fetching && !$rooms.data}
-        <div class="grid">{#each Array(3) as _}<div class="skeleton" style:height="240px"></div>{/each}</div>
+        <div class="grid" aria-hidden="true">{#each Array(3) as _}<div class="room"><div class="skeleton thumb-skel"></div><div class="meta"><div><div class="skeleton line-skel"></div><div class="skeleton line-skel short"></div></div></div></div>{/each}</div>
       {:else if failure($rooms) && !$rooms.data}
         <State kind="error" title="Rooms are unavailable" message={failure($rooms)} action={() => refetch(rooms)} />
       {:else if !others.length}
@@ -232,5 +233,8 @@
   .meta > div:first-child { display: grid; min-width: 0; }
   .meta strong { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .meta small { color: var(--text-3); font-size: 0.8rem; }
+  .thumb-skel { aspect-ratio: 16 / 9; border-radius: 0; }
+  .line-skel { width: 160px; height: 14px; margin: 3px 0; border-radius: 5px; }
+  .line-skel.short { width: 240px; max-width: 100%; height: 11px; }
   @media (max-width: 860px) { .lobby { grid-template-columns: 1fr; } .stage .art { aspect-ratio: 16 / 9; } }
 </style>

@@ -167,7 +167,7 @@ pub(crate) async fn mint_session(
         .data::<Arc<noflex_auth::JwtConfig>>()
         .map_err(|_| async_graphql::Error::new("auth not configured"))?;
     let now = OffsetDateTime::now_utc();
-    let refresh_token = noflex_auth::generate_refresh_token();
+    let refresh_token = noflex_auth::generate_refresh_token().map_err(gql_err)?;
     let session = noflex_storage::domain::Session {
         id: SessionId::new(),
         user_id: user.id,
@@ -269,7 +269,7 @@ impl PresentedRefreshToken {
             hash,
             now,
         } = self;
-        let new_refresh = noflex_auth::generate_refresh_token();
+        let new_refresh = noflex_auth::generate_refresh_token().map_err(gql_err)?;
         let rotated = storage
             .rotate_refresh_token(
                 session.id,

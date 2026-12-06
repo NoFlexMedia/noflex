@@ -13,19 +13,29 @@ Each project directory has an `AGENTS.md` for its stack, commands, and conventio
 - [`cast/AGENTS.md`](cast/AGENTS.md) — the Google Cast receiver and how senders drive it.
 - [`lib/AGENTS.md`](lib/AGENTS.md) — source shared between clients.
 - [`site/AGENTS.md`](site/AGENTS.md) — noflex.dev: marketing, legal and support pages, and the Cast receiver's host.
-- [`packaging/AGENTS.md`](packaging/AGENTS.md) — release packaging and the pinned ffmpeg build; `darwin/` (iOS libmpv) and `third-party/` (what the apps ship) have their own.
+- [`packaging/AGENTS.md`](packaging/AGENTS.md) — release packaging and the pinned ffmpeg build; `libmpv/` (the apps' libmpv) and `third-party/` (what the apps ship) have their own.
+
+### What goes where
+
+- **`AGENTS.md`** holds what someone needs before changing a directory and can't get from reading the code in front of them: invariants, rules that reach across files, and hard-won gotchas whose cost is high. If a fact matters only to one function or file, it belongs there instead.
+- **Code comments** hold the minutia: why a constant has its value, the platform bug a workaround dodges, the measurement behind a threshold, the case a branch exists for. Put the comment on the code it explains, so whoever changes that code reads it.
+- **[`DESIGN.md`](DESIGN.md)** holds the design language: principles, tokens, and the interactions every client shares.
+- **Commit messages** hold history: what changed and why at the time. Neither `AGENTS.md` nor a comment says what used to be.
 
 ### Writing an `AGENTS.md`
 
-[`backend/AGENTS.md`](backend/AGENTS.md) is the model.
-
-- State how things are, in the present tense. Rules are imperatives; facts are plain sentences. No plans, status, or open questions: a real limitation is one line of fact.
-- Bullets over prose: one rule or fact per bullet. A heading gets a sentence or two of lead-in at most.
+- Short bullets, one rule or fact each. A heading gets a sentence of lead-in at most.
 - Lead with the rule and name the exact symbol, file, or command. Add the reason in a clause when it isn't obvious.
-- Record what the code can't tell the reader: invariants, constraints, gotchas. Keep a measurement only where it justifies a rule or a threshold.
-- A settled decision gets a line, not its history.
-- Put each fact in the deepest directory it concerns, and link to it from elsewhere rather than repeating it. A parent names its children's `AGENTS.md` files in its layout.
-- Reach for `###` subheadings, tables, and code blocks when they make a section easier to scan.
+- Present tense. Rules are imperatives; facts are plain sentences. No plans, status, or open questions.
+- Put each fact in the deepest directory it concerns, and link to it rather than repeating it. A parent names its children's `AGENTS.md` files in its layout.
+- Prune as you add. If a bullet only restates the code, or a comment there already says it, delete it.
+
+### Writing a code comment
+
+- Say **why**, never what: the constraint, the failure it prevents, the measurement behind a number. If the code already says it, write nothing.
+- Be concrete and short: `// Intel's driver crashes on 10-bit AV1 at 256x144, so probe at 640x360.` beats a paragraph.
+- Present tense, about the code as it is. No history ("we used to", "switched from"), no names, no TODO prose.
+- Doc comments on public items state the caller's contract (see [`backend/AGENTS.md`](backend/AGENTS.md#code-style)).
 
 ## Layout
 
@@ -50,19 +60,9 @@ Each project directory has an `AGENTS.md` for its stack, commands, and conventio
 - **Self-hosted.** No cloud services in core paths; optional plugins may reach the internet.
 - **Complete hardware and codec support.** Aim for full hardware acceleration on the server and every client. Prioritize open codecs like AV1: treat them as first-class, never as a fallback.
 
-## Design language
+## Design
 
-NoFlex has one design language, and every client designs around it rather than around its platform's look. These principles are the bar for new UI; the web client is the reference where the clients differ.
-
-- **As close as is practical.** Clients don't have to match pixel for pixel. Where a platform has an easy, native-ish way to get the effect (a Material ripple, predictive back, iOS swipe), take it rather than bending over backwards to reproduce the web's. Native touches sit on top of our tokens and components; they don't replace them with a stock Material or Cupertino look.
-- **One set of tokens.** `web/src/app.css` is canonical: dark only, one accent, Inter, Phosphor, shared radii, easings, and durations. Clients port it (`flutter/lib/theme.dart`) instead of inventing values.
-- **Phosphor for icons.** Simple Icons fills in brand marks Phosphor lacks, and only to name a viewer's own devices and browsers (`lib/ts/device.ts`). Brand marks are solid and single-color: use Phosphor's `fill` weight for its own logos beside them, and an outline for anything generic. A wordmark (Samsung, LG) is unreadable at icon size, so show a plain icon and the name. Builds for iOS, macOS and tvOS draw no Apple mark, Safari's included, as App Review rejects them.
-- **One product.** Destinations, terms, and structure carry across clients. Adapt to the room and input available, not to a different idea of the app.
-- **Artwork leads.** Chrome stays dark and quiet so posters and backdrops carry the color, as with the page tint sampled from artwork (`--ambient`).
-- **Everything answers.** Controls respond the moment they're touched: a press sinks, a hover lifts, an indicator springs into place, a poster carries into its detail page. See `WorkCard` and `.tabs .indicator`.
-- **Motion is quick and purposeful.** It shows where something came from or that an input landed, and never makes the viewer wait. Default to `--ease-out`, keep `--ease-spring` for moments of physical response, and honor reduced-motion settings.
-- **Loading rarely looks like loading.** Paint from cache first and preload on intent. Delay progress indicators so instant work shows none (`NavProgress`). Hold the content's shape with skeletons, and let artwork resolve in from a placeholder (`Artwork`).
-- **Every state is designed.** Empty and failed states say what happened and offer the next step (`State`, `NfState`). User-triggered failures surface as toasts.
+Read [`DESIGN.md`](DESIGN.md) before building UI in any client: one design language for every client, `web/src/app.css` as the canonical tokens, and the shared moments (theater dim, poster morph, rollout, seek bubble) each client implements.
 
 ## Conventions
 
@@ -72,7 +72,7 @@ NoFlex has one design language, and every client designs around it rather than a
 - Shell scripts pass `shfmt --indent 2` and `shellcheck`, justfiles `just --fmt` (`just check tasks`).
 - License is AGPL-3.0-only. Every source file starts with an SPDX header (`// SPDX-License-Identifier: AGPL-3.0-only`, or the file type's comment equivalent).
 - Contributions come in under [`CLA.md`](CLA.md), which is what lets the apps ship on app stores. Code from elsewhere goes in a commit of its own, keeps its notice, and names its source and license in the message.
-- Comments explain **why**, not what. Keep them minimal.
+- Comments explain **why**, not what (see [Writing a code comment](#writing-a-code-comment)).
 - No back-compat shims for hypothetical changes. Pre-1.0, breaking changes land cleanly.
 - Test behavior that can break in a way that matters. Never test trivial or framework behavior; match the surrounding code's test conventions.
 - Commit to the current branch in small, logical commits: `area: imperative summary`, then a wrapped prose body explaining why.

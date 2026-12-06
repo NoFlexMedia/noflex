@@ -90,7 +90,9 @@ pub async fn decode_output(
 }
 
 /// Input options decoding keyframes alone, a fraction of the work for a
-/// frame that only has to land near its time.
+/// frame that only has to land near its time. `-discard nokey` still decodes
+/// every frame: a 4K AV1 trickplay sheet took 1,650 s of CPU with it, 7 s
+/// with this and VAAPI decode.
 const KEYFRAMES_ONLY: [&str; 2] = ["-skip_frame", "nokey"];
 
 /// What ffmpeg logs, at `error`, for an output no frame reached.

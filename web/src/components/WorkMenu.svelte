@@ -15,11 +15,13 @@
   import Heart from "phosphor-svelte/lib/Heart";
   import Info from "phosphor-svelte/lib/Info";
   import Link from "phosphor-svelte/lib/Link";
+  import ListNumbers from "phosphor-svelte/lib/ListNumbers";
   import Play from "phosphor-svelte/lib/Play";
   import Plus from "phosphor-svelte/lib/Plus";
   import Sparkle from "phosphor-svelte/lib/Sparkle";
+  import Television from "phosphor-svelte/lib/Television";
   import { goto } from "$app/navigation";
-  import { CollectionMenuStore, PlaylistMenuStore, SmartMarksForWorkStore } from "$houdini";
+  import { CollectionMenuStore, PlaylistMenuStore, SmartMarksForWorkStore, WorkCrumbStore } from "$houdini";
   import { runtime, timecode } from "$format";
   import { deviceId } from "$lib/device.js";
   import { bytes } from "$lib/format.js";
@@ -40,6 +42,7 @@
     isContainer,
     MARKABLE_KINDS,
     markState,
+    placeOf,
     playTitle,
     resumeAt,
     RESUME_AFTER_MS,
@@ -76,7 +79,8 @@
   // A linked server's title is played and opened from its card; marks, lists and
   // copies would land on this server, which doesn't know it.
   let elsewhere = $derived(!!work?.server);
-  let href = $derived(work ? (work.server ? `/works/${work.id}?server=${work.server.id}` : `/works/${work.id}`) : "");
+  const pageOf = (id) => (work.server ? `/works/${id}?server=${work.server.id}` : `/works/${id}`);
+  let href = $derived(work ? pageOf(work.id) : "");
   let container = $derived(isContainer(work));
   let resumeMs = $derived(resumeAt(work?.userData));
   let manageable = $derived(app.viewer?.isAdmin && !servers.active && !elsewhere);
@@ -98,6 +102,12 @@
   let workMarks = $derived($marks.variables?.work === work?.id ? $marks.data?.mySmartTranscodeMarks ?? [] : []);
   let markForDevices = $derived(workMarks.find((mark) => !mark.device));
   let markForHere = $derived(workMarks.find((mark) => mark.device?.id === thisDevice));
+
+  // Shelves leave out where a title sits, to stay lean; read it when the menu opens.
+  const crumb = new WorkCrumbStore();
+  let unplaced = $derived(["SEASON", "EPISODE"].includes(work?.kind) && work.seriesId === undefined);
+  $effect(() => { if (workMenu.open && unplaced && !elsewhere) fetchQuery(crumb, { id: work.id }); });
+  let place = $derived(placeOf(!unplaced ? work : $crumb.data?.work?.id === work?.id ? $crumb.data.work : null));
 
   let versions = $state(null);
   const playlists = new PlaylistMenuStore();
@@ -232,6 +242,8 @@
     list.push({ icon: Link, label: "Copy link", run: () => copyLink(new URL(href, location.origin).href) });
     list.push({ sep: true });
     list.push({ icon: Info, label: "Go to title", run: goToTitle });
+    if (place.season) list.push({ icon: ListNumbers, label: "Go to season", run: () => goto(pageOf(place.season)) });
+    if (place.show) list.push({ icon: Television, label: "Go to show", run: () => goto(pageOf(place.show)) });
     return list;
   });
 

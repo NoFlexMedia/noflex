@@ -98,7 +98,7 @@ class NavService {
       contentNavigatorKey.currentState ?? rootNavigatorKey.currentState!;
 
   Future<T?> push<T>(Widget page, {String? place}) => _content.push(
-    MaterialPageRoute<T>(
+    _ContentRoute<T>(
       settings: RouteSettings(
         arguments: place == null ? null : _PlaceTag(place),
       ),
@@ -115,15 +115,36 @@ class NavService {
       _content.popUntil((route) => route.isFirst || _placeOf(route) == place);
       return;
     }
+    final still = _still;
     unawaited(
       _content.pushAndRemoveUntil<void>(
         PageRouteBuilder(
           settings: RouteSettings(arguments: _PlaceTag(place)),
-          transitionDuration: NfMotion.fast,
-          reverseTransitionDuration: NfMotion.fast,
+          transitionDuration: still ? Duration.zero : NfMotion.destination,
+          reverseTransitionDuration: still
+              ? Duration.zero
+              : NfMotion.destination,
           pageBuilder: (_, _, _) => page,
-          transitionsBuilder: (_, animation, _, child) =>
-              FadeTransition(opacity: animation, child: child),
+          transitionsBuilder: (_, animation, _, child) {
+            final arriving = CurvedAnimation(
+              parent: animation,
+              curve: NfMotion.easeOut,
+            );
+            return FadeTransition(
+              opacity: arriving,
+              child: AnimatedBuilder(
+                animation: arriving,
+                builder: (_, child) => Transform.translate(
+                  offset: Offset(
+                    0,
+                    NfMotion.destinationRise * (1 - arriving.value),
+                  ),
+                  child: child,
+                ),
+                child: child,
+              ),
+            );
+          },
         ),
         (route) => route.isFirst,
       ),
@@ -132,27 +153,12 @@ class NavService {
 
   /// Above the shell, for the player and other full-window surfaces.
   Future<T?> pushFullWindow<T>(Widget page) =>
-      rootNavigatorKey.currentState!.push(fullWindowRoute<T>(page));
-
-  PageRoute<T> fullWindowRoute<T>(Widget page) {
-    final still = WidgetsBinding
-        .instance
-        .platformDispatcher
-        .accessibilityFeatures
-        .disableAnimations;
-    return PageRouteBuilder<T>(
-      opaque: true,
-      transitionDuration: still ? Duration.zero : NfMotion.base,
-      reverseTransitionDuration: still ? Duration.zero : NfMotion.fast,
-      pageBuilder: (_, _, _) => page,
-      transitionsBuilder: (_, animation, _, child) =>
-          FadeTransition(opacity: animation, child: child),
-    );
-  }
+      rootNavigatorKey.currentState!.push(FullWindowRoute<T>(page));
 
   /// A bottom sheet on a phone, a centered dialog once there's room.
   Future<T?> openSheet<T>(WidgetBuilder builder, {bool wide = false}) {
     final context = rootNavigatorKey.currentContext!;
+    final still = _still;
     if (context.windowClass.isCompact) {
       return showModalBottomSheet<T>(
         context: context,
@@ -160,33 +166,98 @@ class NavService {
         isScrollControlled: true,
         useSafeArea: true,
         backgroundColor: NfColors.bgRaised,
-        barrierColor: const Color(0xB8030406),
+        barrierColor: _scrim,
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(NfRadii.xl)),
         ),
+        sheetAnimationStyle: still
+            ? AnimationStyle.noAnimation
+            : AnimationStyle(
+                duration: NfMotion.sheetIn,
+                reverseDuration: NfMotion.sheetOut,
+                curve: NfMotion.easeOut,
+                // Running backwards: easing out in time, on the way down too.
+                reverseCurve: const FlippedCurve(NfMotion.easeOut),
+              ),
         builder: builder,
       );
     }
-    return showDialog<T>(
-      context: context,
-      useRootNavigator: true,
-      barrierColor: const Color(0xB8030406),
-      builder: (context) => Dialog(
-        backgroundColor: NfColors.bgRaised,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(NfRadii.l),
-          side: const BorderSide(color: NfColors.lineStrong),
-        ),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: wide ? 640 : 460,
-            maxHeight: 640,
+    return rootNavigatorKey.currentState!.push(
+      _DialogRoute<T>(
+        still: still,
+        barrierLabel: MaterialLocalizations.of(context)
+            .modalBarrierDismissLabel,
+        builder: (context) => SafeArea(
+          child: Dialog(
+            backgroundColor: NfColors.bgRaised,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(NfRadii.l),
+              side: const BorderSide(color: NfColors.lineStrong),
+            ),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: wide ? 640 : 460,
+                maxHeight: 640,
+              ),
+              child: builder(context),
+            ),
           ),
-          child: builder(context),
         ),
       ),
     );
   }
+
+  static bool get _still => WidgetsBinding
+      .instance
+      .platformDispatcher
+      .accessibilityFeatures
+      .disableAnimations;
+}
+
+const _scrim = Color(0xB8030406);
+
+/// A centered dialog that grows into place from just smaller as it fades in,
+/// as the web's does, and shrinks a little less as it goes.
+class _DialogRoute<T> extends RawDialogRoute<T> {
+  _DialogRoute({
+    required WidgetBuilder builder,
+    required bool still,
+    required super.barrierLabel,
+  }) : _still = still,
+       super(
+         pageBuilder: (context, _, _) => builder(context),
+         barrierColor: _scrim,
+         transitionDuration: still ? Duration.zero : NfMotion.dialogIn,
+         transitionBuilder: _transition,
+       );
+
+  final bool _still;
+
+  @override
+  Duration get reverseTransitionDuration =>
+      _still ? Duration.zero : NfMotion.dialogOut;
+
+  static Widget _transition(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) => AnimatedBuilder(
+    animation: animation,
+    builder: (context, child) {
+      final leaving = animation.status == AnimationStatus.reverse;
+      // Backwards in time on the way out, so flipped to ease out there too.
+      final shown = leaving
+          ? const FlippedCurve(NfMotion.easeOut).transform(animation.value)
+          : NfMotion.easeOut.transform(animation.value);
+      final from = leaving ? 0.97 : 0.96;
+      return Opacity(
+        opacity: shown,
+        child: Transform.scale(scale: from + (1 - from) * shown, child: child),
+      );
+    },
+    child: child,
+  );
 }
 
 class _PlaceObserver extends NavigatorObserver {
@@ -237,5 +308,158 @@ class _PlaceObserver extends NavigatorObserver {
     final index = oldRoute == null ? -1 : _routes.indexOf(oldRoute);
     if (index >= 0 && newRoute != null) _routes[index] = newRoute;
     _sync();
+  }
+}
+
+/// A surface over the whole window, the full player's among them.
+///
+/// The player arriving from a page is a theater's lights going down: the page
+/// dims to black, then the player comes up out of it. [lightsUp] is the
+/// reverse. To and from the mini player it's a quick fade instead, as the
+/// picture flies between them.
+class FullWindowRoute<T> extends PageRoute<T> {
+  FullWindowRoute(this.page, {bool theater = false}) : _lightsDown = theater;
+
+  final Widget page;
+  final bool _lightsDown;
+  var _lightsUp = false;
+
+  static bool get _still => WidgetsBinding
+      .instance
+      .platformDispatcher
+      .accessibilityFeatures
+      .disableAnimations;
+
+  static final _up = NfMotion.theaterOut + NfMotion.theaterUp;
+
+  /// Where on the way out the player has gone to black and the page starts
+  /// coming back.
+  static final _dark = NfMotion.theaterUp.inMicroseconds / _up.inMicroseconds;
+
+  static final _pageDown = NfMotion.easeInOut;
+  static final _playerIn = Interval(
+    NfMotion.theaterControlsAfter.inMicroseconds /
+        NfMotion.theaterDim.inMicroseconds,
+    (NfMotion.theaterControlsAfter + NfMotion.theaterControlsIn)
+            .inMicroseconds /
+        NfMotion.theaterDim.inMicroseconds,
+    curve: NfMotion.easeOut,
+  );
+  // Running backwards, so each is flipped to play forwards in time.
+  static final _playerOut = Interval(
+    _dark,
+    1,
+    curve: const FlippedCurve(NfMotion.easeInOut),
+  );
+  static final _pageUp = Interval(
+    0,
+    _dark,
+    curve: const FlippedCurve(NfMotion.easeOut),
+  );
+
+  @override
+  Duration get transitionDuration => _still
+      ? Duration.zero
+      : _lightsDown
+      ? NfMotion.theaterDim
+      : NfMotion.base;
+
+  @override
+  Duration get reverseTransitionDuration =>
+      _still ? Duration.zero : NfMotion.fast;
+
+  @override
+  bool get opaque => true;
+
+  @override
+  bool get maintainState => true;
+
+  @override
+  Color? get barrierColor => null;
+
+  @override
+  String? get barrierLabel => null;
+
+  /// Pops with the lights coming back up on the page beneath. Completes once
+  /// the player has gone to black, when it can let go of what it showed.
+  Future<void> lightsUp() {
+    final animation = this.animation!;
+    if (!_still) {
+      _lightsUp = true;
+      controller!.reverseDuration = _up;
+    }
+    navigator!.pop();
+    final dark = Completer<void>();
+    void check() {
+      if (animation.value > _dark && !animation.isDismissed) return;
+      animation.removeListener(check);
+      if (!dark.isCompleted) dark.complete();
+    }
+
+    animation.addListener(check);
+    check();
+    // Should the route be taken away before it gets there.
+    unawaited(completed.whenComplete(() => check()));
+    return dark.future;
+  }
+
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) => page;
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) => AnimatedBuilder(
+    animation: animation,
+    // One shape throughout, as leaving can switch to the lights coming up
+    // after the page has been built.
+    builder: (context, child) {
+      final t = animation.value;
+      final (dark, shown) = switch (animation.status) {
+        AnimationStatus.forward when _lightsDown => (
+          _pageDown.transform(t),
+          _playerIn.transform(t),
+        ),
+        AnimationStatus.reverse when _lightsUp => (
+          _pageUp.transform(t),
+          _playerOut.transform(t),
+        ),
+        _ => (0.0, t),
+      };
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          Opacity(
+            opacity: dark,
+            child: const ColoredBox(color: Colors.black),
+          ),
+          Opacity(opacity: shown, child: child),
+        ],
+      );
+    },
+    child: child,
+  );
+}
+
+/// A page in the shell. Android's back gesture is caught by each page's
+/// predictive-back transition, which asks only whether its route is on top of
+/// its own navigator; under a sheet, a dialog or the player on the root one,
+/// the page would take the gesture and go back under them. So it lets the
+/// gesture go unless the shell is on top, and the root navigator takes it.
+class _ContentRoute<T> extends MaterialPageRoute<T> {
+  _ContentRoute({required super.builder, super.settings});
+
+  @override
+  bool get popGestureEnabled {
+    if (!super.popGestureEnabled) return false;
+    final shell = ModalRoute.of(navigator!.context);
+    return shell == null || shell.isCurrent;
   }
 }

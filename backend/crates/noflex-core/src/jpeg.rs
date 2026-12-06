@@ -3,7 +3,8 @@
 // The JPEGs the server encodes itself, rather than through ffmpeg: zenjpeg,
 // a Rust port of jpegli's encoder, which `docs/IMAGE_ENCODING.md` measured
 // within a point of C++ jpegli and at 80–90% of the `image` crate's bytes
-// for the same SSIMULACRA2, as fast.
+// for the same SSIMULACRA2, as fast. Not the `jpegli` crate: its C++ build
+// breaks `cargo zigbuild`'s link.
 
 use zenjpeg::encoder::{ChromaSubsampling, EncoderConfig, PixelLayout, Unstoppable};
 

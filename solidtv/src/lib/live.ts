@@ -3,11 +3,14 @@
 // GraphQL subscriptions over one shared `graphql-transport-ws` socket, through
 // `graphql-ws` as on the web. The token rides in `connection_init`, because a
 // browser's WebSocket can't set headers. Only the hosts with a WebSocket can
-// use it; NativeScript's runtime has none.
+// use it; NativeScript's runtime has none. Not urql's `subscriptionExchange`: the
+// retries, refusal handling and `onLive` are the TV's own, and nothing here is cached.
 
+import { stringifyDocument } from "@urql/core";
 import { createClient, type Client } from "graphql-ws";
 import { authHeaders, currentAccessToken, graphqlUrl, refreshAccessToken } from "$lib/tokens.js";
-import type { Document, Vars } from "$lib/graphql.js";
+import type { Document } from "$lib/graphql.js";
+import type { ResultOf, VariablesOf } from "$lib/graphql/tada.js";
 
 // The server closes a refused `connection_init` with 4403 (Forbidden).
 const REFUSED = 4403;
@@ -74,7 +77,7 @@ export function resetLive(): void { client?.terminate(); }
  * `onLive` hears whether events are arriving, for a caller that fills the gaps some other way: true from the
  * subscription's first event on a socket, so one the server refuses never counts, false once that socket closes.
  */
-export function subscribe(document: Document, variables: Vars, onData: (data: any) => void, onLive?: (live: boolean) => void): () => void {
+export function subscribe<D extends Document>(document: D, variables: VariablesOf<D>, onData: (data: ResultOf<D>) => void, onLive?: (live: boolean) => void): () => void {
   let stopped = false;
   let failures = 0;
   let live = false;
@@ -95,13 +98,13 @@ export function subscribe(document: Document, variables: Vars, onData: (data: an
 
   function start(): void {
     if (stopped) return;
-    dispose = shared().subscribe({ query: document, variables }, {
+    dispose = shared().subscribe({ query: stringifyDocument(document), variables }, {
       // Only data counts: a subscription the server rejects answers with errors alone, then ends.
       next: (value) => {
         if (!value.data) return;
         failures = 0;
         setLive(true);
-        onData(value.data);
+        onData(value.data as ResultOf<D>);
       },
       // The server ends these only when it refuses one or is going away: try again in a while.
       complete: () => {

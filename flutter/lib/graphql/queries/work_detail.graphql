@@ -15,6 +15,7 @@ query WorkDetail($id: ID!) {
     lockedFields
     addedAt
     seriesTitle
+    seriesId
     credits { personId name role character photo { url } }
     tags(namespaces: ["parental", "genre"]) { id namespace display }
     userData { played positionMs playCount rating favorite lastPlayed }

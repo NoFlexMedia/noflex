@@ -5,9 +5,13 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.software.leanback" android:required="true" />
 
-    <!-- How the app tells Google TV from Android TV for the viewer's device list. -->
+    <!-- How the app tells Google TV from Android TV for the viewer's device list, and
+         whether the box has voice input for Search. -->
     <queries>
         <package android:name="com.google.android.apps.tv.launcherx" />
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
     </queries>
     <uses-permission android:name="android.permission.INTERNET" />
 

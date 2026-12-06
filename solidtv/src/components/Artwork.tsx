@@ -54,6 +54,14 @@ interface ArtworkProps extends NodeProps {
   width: number;
   height: number;
   rounded?: number;
+  /** Its picture has drawn. */
+  onLoaded?: () => void;
+}
+
+/** The URL `Artwork` shows for `work` at this size, so a flight can carry the same texture. */
+export function artworkSrc(work: ArtworkProps["work"], kind: ArtKind, width: number, height: number): string | undefined {
+  const url = pickImage(latest(work).images, kind);
+  return url ? sized(url, width, height) : undefined;
 }
 
 export default function Artwork(props: ArtworkProps) {
@@ -89,7 +97,7 @@ export default function Artwork(props: ArtworkProps) {
           // The renderer only loads what it would draw, so this can't start at 0.
           alpha={loaded() ? 1 : 0.001}
           transition={{ alpha: { duration: duration.slow, easing: ease.out } }}
-          onEvent={{ loaded: () => setLoaded(true), failed: () => setFailed(true) }}
+          onEvent={{ loaded: () => { setLoaded(true); props.onLoaded?.(); }, failed: () => setFailed(true) }}
         />
       </Show>
       <Show when={src() && !failed() ? stage() : null}>

@@ -7,7 +7,7 @@
 import { createSignal } from "solid-js";
 import { timecode, versionLabel } from "$format";
 import { MARK_FOR_SMART_TRANSCODING, MARK_PLAYED, MARK_UNPLAYED, MEDIA_FILES, SET_FAVORITE, SMART_MARKS_FOR_WORK, UNMARK_FOR_SMART_TRANSCODING, WORK_DETAIL } from "$lib/graphql/documents.js";
-import { cached, request } from "$lib/graphql.js";
+import { lookup, request } from "$lib/graphql.js";
 import { fetchChildren, playableHere, subtitleFor } from "$lib/playback.js";
 import { thisDeviceId } from "$lib/session.js";
 import type { Edition, MediaFile, SmartMarkState, UserData, Work } from "$lib/types.js";
@@ -38,10 +38,10 @@ export const upNextLabel = (next: UpNext) => `${next.resume ? "Resume" : next.re
 
 /** Every episode of a series or season, in order: what `pickUpNext` chooses from. */
 export async function episodesOf(work: Work): Promise<Work[]> {
-  const children = await fetchChildren(work.libraryId, work.id);
+  const children = await fetchChildren(work.libraryId, work.id, lookup);
   const seasons = children.filter((child) => child.kind === "SEASON");
   if (!seasons.length) return children;
-  const groups = await Promise.all(seasons.map((season) => fetchChildren(work.libraryId, season.id)));
+  const groups = await Promise.all(seasons.map((season) => fetchChildren(work.libraryId, season.id, lookup)));
   return groups.reduce((all, group) => all.concat(group), [] as Work[]);
 }
 
@@ -52,10 +52,10 @@ export const fileLabel = (file: MediaFile) => versionLabel(file.probe) ?? file.p
 
 /** A title's editions, each with its versions best for this TV first, as its page lists them. */
 export async function versionsOf(work: Work): Promise<{ edition: Edition; files: MediaFile[] }[]> {
-  const detail = cached<{ editions: Edition[] }>(WORK_DETAIL, { id: work.id }) ?? await request<{ editions: Edition[] }>(WORK_DETAIL, { id: work.id });
+  const detail = await lookup(WORK_DETAIL, { id: work.id });
   const here = await playableHere().catch(() => null);
   return Promise.all((detail.editions ?? []).map(async (edition) => {
-    const media = await request<{ mediaFiles: MediaFile[] }>(MEDIA_FILES, { edition: edition.id, bestFor: here });
+    const media = await lookup(MEDIA_FILES, { edition: edition.id, bestFor: here });
     return { edition, files: media.mediaFiles };
   }));
 }
@@ -101,7 +101,7 @@ const markState = (mark?: { state: SmartMarkState; progress: number }) => (!mark
 
 export async function loadSmartMarks(workId: string): Promise<SmartMarks> {
   const me = thisDeviceId();
-  const data = await request<{ mySmartTranscodeMarks: { device?: { id: string } | null; state: SmartMarkState; progress: number }[]; myDevices: { smartTranscode: boolean }[] }>(SMART_MARKS_FOR_WORK, { work: workId });
+  const data = await request(SMART_MARKS_FOR_WORK, { work: workId });
   return {
     device: data.mySmartTranscodeMarks.some((mark) => !mark.device),
     here: data.mySmartTranscodeMarks.some((mark) => mark.device?.id === me),

@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Third-party code the apps ship that their package managers don't track: the
-# libraries media_kit downloads prebuilt for each platform, and the bundled font.
-# Kept by reading each build, not generated from it; packaging/AGENTS.md says how.
+# Third-party code the apps ship that their package managers don't track: each
+# platform's libmpv, Windows' ANGLE, and the bundled font. Kept by reading each
+# build, not generated from it; AGENTS.md here says how.
 # `cargo xtask third-party sync` turns it into flutter/assets/licenses/.
 
-# The media_kit commit this describes, as flutter/pubspec.lock resolves it.
-media_kit = "c533e446755f51cf53c7e57aea873f2aa5355f81"
+# The libmpv-builds release this describes, as packaging/libmpv/prebuilt.lock
+# pins it.
+libmpv = "0.42.0-r3"
 
 # Full license texts that notices refer to.
 [text."LGPL-2.1"]
@@ -36,11 +37,23 @@ license = "LGPL-2.1-or-later"
 notice = "mpv.txt"
 texts = ["LGPL-2.1"]
 
-[library.ffmpeg]
-name = "FFmpeg"
-license = "LGPL-3.0-or-later"
-notice = "ffmpeg.txt"
-texts = ["LGPL-3.0", "GPL-3.0"]
+[library.libplacebo]
+name = "libplacebo"
+license = "LGPL-2.1-or-later"
+notice = "libplacebo.txt"
+texts = ["LGPL-2.1"]
+
+# libplacebo's vendored trees that reach the library; its Vulkan-Headers, jinja
+# and markupsafe only build it.
+[library.fast_float]
+name = "fast_float"
+license = "MIT OR Apache-2.0 OR BSL-1.0"
+files = ["LICENSE-MIT"]
+
+[library.glad]
+name = "glad"
+license = "MIT"
+files = ["LICENSE"]
 
 [library.libass]
 name = "libass"
@@ -52,248 +65,16 @@ name = "FreeType"
 license = "FTL"
 files = ["LICENSE.TXT", "docs/FTL.TXT"]
 
-[library.fribidi]
-name = "GNU FriBidi"
-license = "LGPL-2.1-or-later"
-notice = "fribidi.txt"
-texts = ["LGPL-2.1"]
-
 [library.harfbuzz]
 name = "HarfBuzz"
 license = "MIT-Modern-Variant"
 files = ["COPYING"]
 
-[library.mbedtls]
-name = "Mbed TLS"
-license = "Apache-2.0"
-notice = "mbedtls.txt"
-texts = ["Apache-2.0"]
-
-[library.dav1d]
-name = "dav1d"
-license = "BSD-2-Clause"
-files = ["COPYING"]
-
-[library.libpng]
-name = "libpng"
-license = "libpng-2.0"
-files = ["LICENSE"]
-
-[library.uchardet]
-name = "uchardet"
+[library.fribidi]
+name = "GNU FriBidi"
 license = "LGPL-2.1-or-later"
-notice = "uchardet.txt"
+notice = "fribidi.txt"
 texts = ["LGPL-2.1"]
-
-[library.libxml2]
-name = "libxml2"
-license = "MIT"
-files = ["Copyright"]
-
-[library.mimalloc]
-name = "mimalloc"
-license = "MIT"
-files = ["LICENSE"]
-
-[library.inter]
-name = "Inter"
-license = "OFL-1.1"
-notice = "inter.txt"
-
-[library.fontconfig]
-name = "Fontconfig"
-license = "HPND-sell-variant"
-license_urls = ["https://gitlab.freedesktop.org/fontconfig/fontconfig/-/raw/main/COPYING"]
-
-[library.expat]
-name = "Expat"
-license = "MIT"
-license_urls = ["https://raw.githubusercontent.com/libexpat/libexpat/master/expat/COPYING"]
-
-[library.libunibreak]
-name = "libunibreak"
-license = "Zlib"
-license_urls = ["https://raw.githubusercontent.com/adah1972/libunibreak/master/LICENCE"]
-
-[library.libiconv]
-name = "GNU libiconv"
-license = "LGPL-2.1-or-later"
-notice = "libiconv.txt"
-texts = ["LGPL-2.1"]
-
-[library.libplacebo]
-name = "libplacebo"
-license = "LGPL-2.1-or-later"
-notice = "libplacebo.txt"
-texts = ["LGPL-2.1"]
-
-[library.shaderc]
-name = "Shaderc"
-license = "Apache-2.0"
-notice = "shaderc.txt"
-texts = ["Apache-2.0"]
-
-[library.glslang]
-name = "glslang"
-license = "BSD-3-Clause AND Apache-2.0 AND MIT"
-license_urls = ["https://raw.githubusercontent.com/KhronosGroup/glslang/main/LICENSE.txt"]
-
-[library.spirv-tools]
-name = "SPIRV-Tools"
-license = "Apache-2.0"
-notice = "spirv-tools.txt"
-texts = ["Apache-2.0"]
-
-[library.spirv-cross]
-name = "SPIRV-Cross"
-license = "Apache-2.0"
-notice = "spirv-cross.txt"
-texts = ["Apache-2.0"]
-
-[library.vulkan-loader]
-name = "Vulkan Loader"
-license = "Apache-2.0"
-license_urls = ["https://raw.githubusercontent.com/KhronosGroup/Vulkan-Loader/main/LICENSE.txt"]
-
-[library.lcms2]
-name = "Little CMS"
-license = "MIT"
-license_urls = ["https://raw.githubusercontent.com/mm2/Little-CMS/master/LICENSE"]
-
-[library.libjpeg-turbo]
-name = "libjpeg-turbo"
-license = "IJG AND BSD-3-Clause AND Zlib"
-license_urls = ["https://raw.githubusercontent.com/libjpeg-turbo/libjpeg-turbo/main/LICENSE.md"]
-
-[library.zlib]
-name = "zlib"
-license = "Zlib"
-license_urls = ["https://raw.githubusercontent.com/madler/zlib/master/LICENSE"]
-
-[library.libarchive]
-name = "libarchive"
-license = "BSD-2-Clause"
-license_urls = ["https://raw.githubusercontent.com/libarchive/libarchive/master/COPYING"]
-
-[library.xz]
-name = "XZ Utils"
-license = "0BSD"
-license_urls = ["https://raw.githubusercontent.com/tukaani-project/xz/master/COPYING.0BSD"]
-
-[library.zstd]
-name = "Zstandard"
-license = "BSD-3-Clause"
-license_urls = ["https://raw.githubusercontent.com/facebook/zstd/dev/LICENSE"]
-
-[library.bzip2]
-name = "bzip2"
-license = "bzip2-1.0.6"
-license_urls = ["https://gitlab.com/bzip2/bzip2/-/raw/master/COPYING"]
-
-[library.openssl]
-name = "OpenSSL"
-license = "Apache-2.0"
-notice = "openssl.txt"
-texts = ["Apache-2.0"]
-
-[library.libssh]
-name = "libssh"
-license = "LGPL-2.1-only"
-notice = "libssh.txt"
-texts = ["LGPL-2.1"]
-
-[library.libjxl]
-name = "libjxl"
-license = "BSD-3-Clause"
-license_urls = [
-  "https://raw.githubusercontent.com/libjxl/libjxl/main/LICENSE",
-  "https://raw.githubusercontent.com/libjxl/libjxl/main/PATENTS",
-]
-
-[library.highway]
-name = "Highway"
-license = "Apache-2.0 OR BSD-3-Clause"
-license_urls = ["https://raw.githubusercontent.com/google/highway/master/LICENSE"]
-
-[library.brotli]
-name = "Brotli"
-license = "MIT"
-license_urls = ["https://raw.githubusercontent.com/google/brotli/master/LICENSE"]
-
-[library.libbluray]
-name = "libbluray"
-license = "LGPL-2.1-or-later"
-notice = "libbluray.txt"
-texts = ["LGPL-2.1"]
-
-[library.libudfread]
-name = "libudfread"
-license = "LGPL-2.1-or-later"
-notice = "libudfread.txt"
-texts = ["LGPL-2.1"]
-
-[library.zimg]
-name = "zimg"
-license = "WTFPL"
-license_urls = ["https://raw.githubusercontent.com/sekrit-twc/zimg/master/COPYING"]
-
-[library.libdovi]
-name = "libdovi"
-license = "MIT"
-license_urls = ["https://raw.githubusercontent.com/quietvoid/dovi_tool/main/LICENSE"]
-
-[library.xxhash]
-name = "xxHash"
-license = "BSD-2-Clause"
-license_urls = ["https://raw.githubusercontent.com/Cyan4973/xxHash/dev/LICENSE"]
-
-[library.fast_float]
-name = "fast_float"
-license = "MIT OR Apache-2.0 OR BSL-1.0"
-license_urls = ["https://raw.githubusercontent.com/fastfloat/fast_float/main/LICENSE-MIT"]
-
-[library.angle]
-name = "ANGLE"
-license = "BSD-3-Clause"
-license_urls = ["https://raw.githubusercontent.com/google/angle/main/LICENSE"]
-
-# iOS's FFmpeg is built without --enable-version3 as well, so it keeps FFmpeg's
-# own LGPL-2.1-or-later rather than macOS's LGPL-3.0.
-[library.ffmpeg-lgpl2]
-name = "FFmpeg"
-license = "LGPL-2.1-or-later"
-notice = "ffmpeg-lgpl2.txt"
-texts = ["LGPL-2.1"]
-
-[library.moltenvk]
-name = "MoltenVK"
-license = "Apache-2.0"
-files = ["LICENSE"]
-
-[library.cereal]
-name = "cereal"
-license = "BSD-3-Clause"
-files = ["LICENSE"]
-
-[library.vulkan-headers]
-name = "Vulkan-Headers"
-license = "Apache-2.0 OR MIT"
-files = ["LICENSE.md"]
-
-[library.spirv-headers]
-name = "SPIRV-Headers"
-license = "MIT"
-files = ["LICENSE"]
-
-[library.glad]
-name = "glad"
-license = "MIT"
-files = ["LICENSE"]
-
-[library.uavs3d]
-name = "uavs3d"
-license = "BSD-3-Clause"
-files = ["COPYING"]
 
 # Its Rust core's crates and the Rust standard library are in its notices. The
 # dca crate ports FFmpeg's LGPL-2.1-or-later DTS decoder, which makes that
@@ -303,10 +84,88 @@ name = "SpatialAudioBridge"
 license = "Apache-2.0 AND LGPL-3.0-or-later AND MIT"
 files = ["LICENSE", "Sources/SpatialAudioBridge/Resources/ThirdPartyNotices.txt"]
 
-# What each platform's build carries. `source` is the build's own scripts and
-# patches; each library's `url` and `sha256` pin the source it was built from,
-# which a release publishes beside its builds. A library without them was built
-# from a branch head, and its exact source can't be named.
+# Where FFmpeg links OpenSSL (Android and Linux), it's built with
+# --enable-version3, which makes it LGPL-3.0-or-later.
+[library.ffmpeg]
+name = "FFmpeg"
+license = "LGPL-3.0-or-later"
+notice = "ffmpeg.txt"
+texts = ["LGPL-3.0", "GPL-3.0"]
+
+# Elsewhere it keeps FFmpeg's own LGPL-2.1-or-later.
+[library.ffmpeg-lgpl2]
+name = "FFmpeg"
+license = "LGPL-2.1-or-later"
+notice = "ffmpeg-lgpl2.txt"
+texts = ["LGPL-2.1"]
+
+[library.dav1d]
+name = "dav1d"
+license = "BSD-2-Clause"
+files = ["COPYING"]
+
+[library.libxml2]
+name = "libxml2"
+license = "MIT"
+files = ["Copyright"]
+
+[library.openssl]
+name = "OpenSSL"
+license = "Apache-2.0"
+notice = "openssl.txt"
+texts = ["Apache-2.0"]
+
+[library.zlib]
+name = "zlib"
+license = "Zlib"
+files = ["LICENSE"]
+
+[library.libiconv]
+name = "GNU libiconv"
+license = "LGPL-2.1-or-later"
+notice = "libiconv.txt"
+texts = ["LGPL-2.1"]
+
+[library.libdovi]
+name = "libdovi"
+license = "MIT"
+files = ["LICENSE"]
+
+# Each header carries its own MIT notice; the archive has no license file.
+[library.ffnvcodec]
+name = "nv-codec-headers"
+license = "MIT"
+notice = "ffnvcodec.txt"
+
+[library.winpthreads]
+name = "winpthreads"
+license = "MIT AND BSD-3-Clause"
+license_urls = ["https://raw.githubusercontent.com/mingw-w64/mingw-w64/master/mingw-w64-libraries/winpthreads/COPYING"]
+
+[library.angle]
+name = "ANGLE"
+license = "BSD-3-Clause"
+license_urls = ["https://raw.githubusercontent.com/google/angle/main/LICENSE"]
+
+[library.swiftshader]
+name = "SwiftShader"
+license = "Apache-2.0"
+license_urls = ["https://raw.githubusercontent.com/google/swiftshader/master/LICENSE.txt"]
+
+[library.vulkan-loader]
+name = "Vulkan Loader"
+license = "Apache-2.0"
+license_urls = ["https://raw.githubusercontent.com/KhronosGroup/Vulkan-Loader/main/LICENSE.txt"]
+
+[library.inter]
+name = "Inter"
+license = "OFL-1.1"
+notice = "inter.txt"
+
+# What each platform's build carries. `source` is the build's own source; each
+# library's `url` and `sha256` pin the source it was built from, which a
+# release publishes beside its builds. A library without them can't be pinned,
+# and its build says why.
 
 # Everywhere: bundled with the app itself.
 [build.app]
@@ -315,103 +174,129 @@ platforms = ["android", "ios", "macos", "windows", "linux"]
 [[build.app.library]]
 id = "inter"
 
-# libmpv-darwin-build v0.7.2, video-default flavor: media_kit_libs_macos_video.
-# The frameworks are those its Package.swift lists; versions, URLs and hashes
-# are its packages.lock.nix.
-[build.darwin]
-platforms = ["macos"]
-source = { url = "https://github.com/media-kit/libmpv-darwin-build/archive/refs/tags/v0.7.2.tar.gz", sha256 = "f5fa68ce2e04772c7a5fc0cec63544b23d90bcfd571731fa78398221ad5b8c1f" }
+# Every platform's libmpv is a libmpv-builds 0.42.0-r3 asset: mpv with
+# -Dgpl=false, linked against ffmpeg-builds' static LGPL FFmpeg SDK
+# (sdk-9.0.3-r2) and the libraries it holds, which differ by platform. Each
+# platform's notices/*/SOURCE.txt in its asset names them. `source` is the
+# release's libmpv-corresponding-source.tar.gz: libmpv-builds' scripts and
+# patches, ffmpeg-builds' at the SDK's tag (FFmpeg's patches among them), and
+# every library at the tag built. Each `url` is that tag's release tarball, or
+# GitHub's archive of it where there's none; their files match the trees built.
 
-[[build.darwin.library]]
+# libmpv-android.aar: libmpv.so for each ABI. Beside it ships media_kit's helper
+# library, built from noflex_libmpv_android's copy of media_kit's MIT source,
+# whose license Flutter's registry shows with media_kit's.
+[build.android]
+platforms = ["android"]
+source = { url = "https://github.com/GodTamIt/libmpv-builds/releases/download/0.42.0-r3/libmpv-corresponding-source.tar.gz", sha256 = "cd77f2acf89b97dce636ab954c4fffc22eb74de45682e44e8f276a4935d4f8f3" }
+
+[[build.android.library]]
 id = "mpv"
-version = "0.36.0"
-url = "https://github.com/mpv-player/mpv/archive/refs/tags/v0.36.0.tar.gz"
-sha256 = "29abc44f8ebee013bb2f9fe14d80b30db19b534c679056e4851ceadf5a5e8bf6"
+version = "0.42.0"
+url = "https://github.com/mpv-player/mpv/archive/refs/tags/v0.42.0.tar.gz"
+sha256 = "bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd"
 
-[[build.darwin.library]]
-id = "ffmpeg"
-version = "6.0"
-url = "https://ffmpeg.org/releases/ffmpeg-6.0.tar.xz"
-sha256 = "57be87c22d9b49c112b6d24bc67d42508660e6b718b3db89c44e47e289137082"
+[[build.android.library]]
+id = "libplacebo"
+version = "7.387.0"
+url = "https://github.com/haasn/libplacebo/archive/refs/tags/v7.387.0.tar.gz"
+sha256 = "f9e62d3774a9c4cfd198ec3abaa88294aaade2e31c04d5ab02bcf4abc98b1df5"
 
-[[build.darwin.library]]
+[[build.android.library]]
+id = "fast_float"
+version = "8.2.2"
+url = "https://github.com/fastfloat/fast_float/archive/refs/tags/v8.2.2.tar.gz"
+sha256 = "e64b5fff88e04959154adbd5fb83331d91f2e04ac06454671cdfcbdff172b158"
+
+[[build.android.library]]
+id = "glad"
+version = "2.0.8"
+url = "https://github.com/Dav1dde/glad/archive/73db193f853e2ee079bf3ca8a64aa2eaf6459043.tar.gz"
+sha256 = "33dbeae44d8315ece57e14eba4b1b4a02ac5406d1c4f49cd20048c91522a6b9a"
+
+[[build.android.library]]
 id = "libass"
-version = "0.17.1"
-url = "https://github.com/libass/libass/releases/download/0.17.1/libass-0.17.1.tar.xz"
-sha256 = "f0da0bbfba476c16ae3e1cfd862256d30915911f7abaa1b16ce62ee653192784"
+version = "0.17.5"
+url = "https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz"
+sha256 = "2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc"
 
-[[build.darwin.library]]
+[[build.android.library]]
 id = "freetype"
-version = "2.13.2"
-url = "https://downloads.sourceforge.net/project/freetype/freetype2/2.13.2/freetype-2.13.2.tar.xz"
-sha256 = "12991c4e55c506dd7f9b765933e62fd2be2e06d421505d7950a132e4f1bb484d"
+version = "2.14.3"
+url = "https://downloads.sourceforge.net/project/freetype/freetype2/2.14.3/freetype-2.14.3.tar.xz"
+sha256 = "36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f"
 
-[[build.darwin.library]]
-id = "fribidi"
-version = "1.0.13"
-url = "https://github.com/fribidi/fribidi/releases/download/v1.0.13/fribidi-1.0.13.tar.xz"
-sha256 = "7fa16c80c81bd622f7b198d31356da139cc318a63fc7761217af4130903f54a2"
-
-[[build.darwin.library]]
+[[build.android.library]]
 id = "harfbuzz"
-version = "8.1.1"
-url = "https://github.com/harfbuzz/harfbuzz/archive/8.1.1.tar.gz"
-sha256 = "b16e6bc0fc7e6a218583f40c7d201771f2e3072f85ef6e9217b36c1dc6b2aa25"
+version = "15.2.0"
+url = "https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz"
+sha256 = "e2ec49090744383cdbe7df808c1cedaafba06a97be8dc4211fe546ba585f12cb"
 
-[[build.darwin.library]]
-id = "mbedtls"
-version = "3.4.1"
-url = "https://github.com/Mbed-TLS/mbedtls/archive/refs/tags/v3.4.1.tar.gz"
-sha256 = "a420fcf7103e54e775c383e3751729b8fb2dcd087f6165befd13f28315f754f5"
+[[build.android.library]]
+id = "fribidi"
+version = "1.0.18"
+url = "https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz"
+sha256 = "1de5e8073d035388b71d0b2d452b1da1f8caeea8a7702997b401fe1b6250727f"
 
-[[build.darwin.library]]
+[[build.android.library]]
+id = "ffmpeg"
+version = "9.0.3"
+url = "https://ffmpeg.org/releases/ffmpeg-9.0.3.tar.xz"
+sha256 = "ca9648b3add91f598ae8fecdddc18d8e58adc210efff22fd14a3ed39664aa7da"
+
+[[build.android.library]]
 id = "dav1d"
-version = "1.2.1"
-url = "https://code.videolan.org/videolan/dav1d/-/archive/1.2.1/dav1d-1.2.1.tar.bz2"
-sha256 = "a4003623cdc0109dec3aac8435520aa3fb12c4d69454fa227f2658cdb6dab5fa"
+version = "1.5.5"
+url = "https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz"
+sha256 = "ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e"
 
-[[build.darwin.library]]
-id = "libpng"
-version = "1.6.40"
-url = "https://github.com/pnggroup/libpng/archive/v1.6.40.tar.gz"
-sha256 = "62d25af25e636454b005c93cae51ddcd5383c40fa14aa3dae8f6576feb5692c2"
-
-[[build.darwin.library]]
-id = "uchardet"
-version = "0.0.8"
-url = "https://www.freedesktop.org/software/uchardet/releases/uchardet-0.0.8.tar.xz"
-sha256 = "e97a60cfc00a1c147a674b097bb1422abd9fa78a2d9ce3f3fdcc2e78a34ac5f0"
-
-[[build.darwin.library]]
+[[build.android.library]]
 id = "libxml2"
-version = "2.11.5"
-url = "https://download.gnome.org/sources/libxml2/2.11/libxml2-2.11.5.tar.xz"
-sha256 = "3727b078c360ec69fa869de14bd6f75d7ee8d36987b071e6928d4720a28df3a6"
+version = "2.15.4"
+url = "https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz"
+sha256 = "98087fd181d9070724f3fbc65c7377db03038eb92bd882374daff44940138821"
 
-# edde746/mpv-build at packaging/darwin/mpv-build.pin, built by packaging/darwin
-# with GPL off: mpv -Dgpl=false, FFmpeg without --enable-gpl or
-# --enable-version3. One Mpv.framework, holding what `pkg-config --static --libs
-# mpv` links. Our own patches are in packaging/darwin/patches. mpv-build compiles
-# mpv, FFmpeg, libass and SpatialAudioBridge itself and fetches the rest as
-# prebuilt zips; each is listed at the upstream source versions.json says it was
-# built from, as that version's release tarball where there is one, or the
-# commit's archive for a vendored tree. LuaJIT is fetched but not linked, as Lua
-# is off; zlib, libxml2, libiconv and ICU are the SDK's.
+[[build.android.library]]
+id = "openssl"
+version = "3.6.5"
+url = "https://github.com/openssl/openssl/releases/download/openssl-3.6.5/openssl-3.6.5.tar.gz"
+sha256 = "a2157c2830efdec3788939b00c9b0638306d3f0bbb76dc4832ee503bb397df98"
+
+[[build.android.library]]
+id = "libdovi"
+version = "3.4.0"
+url = "https://github.com/quietvoid/dovi_tool/archive/refs/tags/libdovi-3.4.0.tar.gz"
+sha256 = "8eac4d1c3134f53e8eb216db6450307a737425844113e480d1e9713c142a9fa2"
+
+# libmpv-ios.zip: one Mpv.framework, with mpv's AVFoundation outputs and
+# SpatialAudioBridge, which only iOS links.
 [build.ios]
 platforms = ["ios"]
-source = { url = "https://github.com/edde746/mpv-build/archive/101582ab6a0d162e57e8eac29dd00eadf42a18c3.tar.gz", sha256 = "dc8de056e9e9a1695b4a114514ad8c0af0913c83c6e828ec0dd260472c824afd" }
+source = { url = "https://github.com/GodTamIt/libmpv-builds/releases/download/0.42.0-r3/libmpv-corresponding-source.tar.gz", sha256 = "cd77f2acf89b97dce636ab954c4fffc22eb74de45682e44e8f276a4935d4f8f3" }
 
 [[build.ios.library]]
 id = "mpv"
-version = "0.41.0"
-url = "https://github.com/mpv-player/mpv/archive/refs/tags/v0.41.0.tar.gz"
-sha256 = "ee21092a5ee427353392360929dc64645c54479aefdb5babc5cfbb5fad626209"
+version = "0.42.0"
+url = "https://github.com/mpv-player/mpv/archive/refs/tags/v0.42.0.tar.gz"
+sha256 = "bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd"
 
 [[build.ios.library]]
-id = "ffmpeg-lgpl2"
-version = "8.0.1"
-url = "https://ffmpeg.org/releases/ffmpeg-8.0.1.tar.xz"
-sha256 = "05ee0b03119b45c0bdb4df654b96802e909e0a752f72e4fe3794f487229e5a41"
+id = "libplacebo"
+version = "7.387.0"
+url = "https://github.com/haasn/libplacebo/archive/refs/tags/v7.387.0.tar.gz"
+sha256 = "f9e62d3774a9c4cfd198ec3abaa88294aaade2e31c04d5ab02bcf4abc98b1df5"
+
+[[build.ios.library]]
+id = "fast_float"
+version = "8.2.2"
+url = "https://github.com/fastfloat/fast_float/archive/refs/tags/v8.2.2.tar.gz"
+sha256 = "e64b5fff88e04959154adbd5fb83331d91f2e04ac06454671cdfcbdff172b158"
+
+[[build.ios.library]]
+id = "glad"
+version = "2.0.8"
+url = "https://github.com/Dav1dde/glad/archive/73db193f853e2ee079bf3ca8a64aa2eaf6459043.tar.gz"
+sha256 = "33dbeae44d8315ece57e14eba4b1b4a02ac5406d1c4f49cd20048c91522a6b9a"
 
 [[build.ios.library]]
 id = "libass"
@@ -421,357 +306,335 @@ sha256 = "2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc"
 
 [[build.ios.library]]
 id = "freetype"
-version = "2.12.1"
-url = "https://downloads.sourceforge.net/project/freetype/freetype2/2.12.1/freetype-2.12.1.tar.xz"
-sha256 = "4766f20157cc4cf0cd292f80bf917f92d1c439b243ac3018debf6b9140c41a7f"
-
-[[build.ios.library]]
-id = "fribidi"
-version = "1.0.12"
-url = "https://github.com/fribidi/fribidi/releases/download/v1.0.12/fribidi-1.0.12.tar.xz"
-sha256 = "0cd233f97fc8c67bb3ac27ce8440def5d3ffacf516765b91c2cc654498293495"
+version = "2.14.3"
+url = "https://downloads.sourceforge.net/project/freetype/freetype2/2.14.3/freetype-2.14.3.tar.xz"
+sha256 = "36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f"
 
 [[build.ios.library]]
 id = "harfbuzz"
-version = "8.1.1"
-url = "https://github.com/harfbuzz/harfbuzz/archive/8.1.1.tar.gz"
-sha256 = "b16e6bc0fc7e6a218583f40c7d201771f2e3072f85ef6e9217b36c1dc6b2aa25"
+version = "15.2.0"
+url = "https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz"
+sha256 = "e2ec49090744383cdbe7df808c1cedaafba06a97be8dc4211fe546ba585f12cb"
 
 [[build.ios.library]]
-id = "libunibreak"
-version = "6.1"
-url = "https://github.com/adah1972/libunibreak/releases/download/libunibreak_6_1/libunibreak-6.1.tar.gz"
-sha256 = "cc4de0099cf7ff05005ceabff4afed4c582a736abc38033e70fdac86335ce93f"
-
-[[build.ios.library]]
-id = "libbluray"
-version = "1.4.0"
-url = "https://download.videolan.org/pub/videolan/libbluray/1.4.0/libbluray-1.4.0.tar.xz"
-sha256 = "77937baf07eadda4b2b311cf3af4c50269d2ea3165041f5843d96476c4c92777"
-
-# Vendored in libbluray as contrib/libudfread, at c3cd5cb; its release tarball
-# carries that tree.
-[[build.ios.library]]
-id = "libudfread"
-
-[[build.ios.library]]
-id = "openssl"
-version = "3.3.5"
-url = "https://github.com/openssl/openssl/releases/download/openssl-3.3.5/openssl-3.3.5.tar.gz"
-sha256 = "9d62c00a5a6903740c8703f0e006257f429d565d3b91ac1a9bd4a4c700002e01"
-
-[[build.ios.library]]
-id = "dav1d"
-version = "1.5.3"
-url = "https://downloads.videolan.org/pub/videolan/dav1d/1.5.3/dav1d-1.5.3.tar.xz"
-sha256 = "732010aa5ef461fa93355ed2c6c5fedb48ddc4b74e697eaabe8907eaeb943011"
-
-[[build.ios.library]]
-id = "uavs3d"
-version = "1.2.1"
-url = "https://github.com/uavs3/uavs3d/archive/0e20d2c291853f196c68922a264bcd8471d75b68.tar.gz"
-sha256 = "1c1eb778b6080bc01493180ea7ae671c6444ce3aa760b5d021ba882eb0f9e3a0"
-
-[[build.ios.library]]
-id = "libdovi"
-version = "3.3.2"
-url = "https://github.com/quietvoid/dovi_tool/archive/refs/tags/libdovi-3.3.2.tar.gz"
-sha256 = "8ccb1922d7dbb57bc4f2c15c10b90c462f7a5f292efe317c116db923728dd3f1"
-
-[[build.ios.library]]
-id = "uchardet"
-version = "0.0.8"
-url = "https://www.freedesktop.org/software/uchardet/releases/uchardet-0.0.8.tar.xz"
-sha256 = "e97a60cfc00a1c147a674b097bb1422abd9fa78a2d9ce3f3fdcc2e78a34ac5f0"
-
-[[build.ios.library]]
-id = "lcms2"
-version = "2.17"
-url = "https://github.com/mm2/Little-CMS/releases/download/lcms2.17/lcms2-2.17.tar.gz"
-sha256 = "d11af569e42a1baa1650d20ad61d12e41af4fead4aa7964a01f93b08b53ab074"
-
-[[build.ios.library]]
-id = "libplacebo"
-version = "7.351.0"
-url = "https://github.com/haasn/libplacebo/archive/refs/tags/v7.351.0.tar.gz"
-sha256 = "716954501d9b76e6906fddda66febc5886493d0673dd265ec1e6e52f4e5cd7c6"
-
-# libplacebo's vendored trees.
-[[build.ios.library]]
-id = "fast_float"
-version = "1bf7010"
-url = "https://github.com/fastfloat/fast_float/archive/1bf70101536d37fa9954cc4f03fd0903d045a9f3.tar.gz"
-sha256 = "95c7730f3db8bfb8568e26387bed5df5284158c408d2c6411ed8ad4f5a6dc9ae"
-
-[[build.ios.library]]
-id = "glad"
-version = "73db193"
-url = "https://github.com/Dav1dde/glad/archive/73db193f853e2ee079bf3ca8a64aa2eaf6459043.tar.gz"
-sha256 = "33dbeae44d8315ece57e14eba4b1b4a02ac5406d1c4f49cd20048c91522a6b9a"
-
-[[build.ios.library]]
-id = "vulkan-headers"
-version = "cacef30"
-url = "https://github.com/KhronosGroup/Vulkan-Headers/archive/cacef3039d277c448c89336290ec3937270b0996.tar.gz"
-sha256 = "400dc4bc49438f24ab9e90e6e587d9b1621a236f05eba80f6c048d7a1a96d353"
-
-[[build.ios.library]]
-id = "moltenvk"
-version = "1.4.1"
-url = "https://github.com/KhronosGroup/MoltenVK/archive/refs/tags/v1.4.1.tar.gz"
-sha256 = "9985f141902a17de818e264d17c1ce334b748e499ee02fcb4703e4dc0038f89c"
-
-# MoltenVK's vendored trees, and shaderc's, which share SPIRV-Tools and
-# SPIRV-Headers at the same commits.
-[[build.ios.library]]
-id = "spirv-cross"
-version = "adec7ac"
-url = "https://github.com/KhronosGroup/SPIRV-Cross/archive/adec7acbf41a988713cdb85f93f26c8ca5ea863e.tar.gz"
-sha256 = "1bed78fb2c43c877058c21bf1d9bfa2332df935960c6901bb141f4ef34cd9f03"
-
-[[build.ios.library]]
-id = "spirv-tools"
-version = "262bdab"
-url = "https://github.com/KhronosGroup/SPIRV-Tools/archive/262bdab48146c937467f826699a40da0fdfc0f1a.tar.gz"
-sha256 = "8f830936b057003be77e90d37068ff6066eb87a1bab0033f8f2f5feaa966ce56"
-
-[[build.ios.library]]
-id = "spirv-headers"
-version = "b824a46"
-url = "https://github.com/KhronosGroup/SPIRV-Headers/archive/b824a462d4256d720bebb40e78b9eb8f78bbb305.tar.gz"
-sha256 = "c693867f10a7760ef1bcf85419d51783586768cc2c601d03841bc6a8b2554b9c"
-
-[[build.ios.library]]
-id = "vulkan-headers"
-version = "6aefb8e"
-url = "https://github.com/KhronosGroup/Vulkan-Headers/archive/6aefb8eb95c8e170d0805fd0f2d02832ec1e099a.tar.gz"
-sha256 = "f7e54b9e95a3da54802d62ce7b4995cbad03ae2e4325c26377ea4ec04d0429f1"
-
-[[build.ios.library]]
-id = "cereal"
-version = "a56bad8"
-url = "https://github.com/USCiLab/cereal/archive/a56bad8bbb770ee266e930c95d37fff2a5be7fea.tar.gz"
-sha256 = "12e10fb541270632f6683286ce8c7e8c321fe4addb53fa91ed498b95c1758f93"
-
-[[build.ios.library]]
-id = "shaderc"
-version = "2025.5"
-url = "https://github.com/google/shaderc/archive/refs/tags/v2025.5.tar.gz"
-sha256 = "fca5041b1fdea6daba167b63e04e55e5059fab40828342126169336643445447"
-
-[[build.ios.library]]
-id = "glslang"
-version = "7a47e25"
-url = "https://github.com/KhronosGroup/glslang/archive/7a47e2531cb334982b2a2dd8513dca0a3de4373d.tar.gz"
-sha256 = "272d2725b140e09e85b96eecdc59c2e00c1a14cda2301767e1bf3c363a44b931"
+id = "fribidi"
+version = "1.0.18"
+url = "https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz"
+sha256 = "1de5e8073d035388b71d0b2d452b1da1f8caeea8a7702997b401fe1b6250727f"
 
 [[build.ios.library]]
 id = "spatialaudiobridge"
 version = "2.0.0"
-url = "https://github.com/kristofferR/SpatialAudioBridge/archive/f0d376a8de4ef3dccb21ad66f45dad734f6b8809.tar.gz"
-sha256 = "9f3a566ea1d92dcd1e38ade13d985a19e2bc43715c045016c084a564d0bbfba9"
+url = "https://github.com/kristofferR/SpatialAudioBridge/archive/refs/tags/2.0.0.tar.gz"
+sha256 = "b40e9b540e2c90e1843748f584fe5a116e1209e6f8fb9173de48f566e53528e0"
 
-# libmpv-android-video-build v1.1.7, default flavor: media_kit_libs_android_video.
-# One libmpv.so, holding mpv's dependency tree from include/depinfo.sh. The build
-# clones tags; these are the same versions as release tarballs where there are
-# some, since GitLab's generated archives don't hash the same for ever.
-[build.android]
-platforms = ["android"]
-source = { url = "https://github.com/media-kit/libmpv-android-video-build/archive/refs/tags/v1.1.7.tar.gz", sha256 = "6624ea32232f7a8d6d07ab7a7bc7b42c16f85fc50c4e3ecfd174b52636d9252a" }
+[[build.ios.library]]
+id = "ffmpeg-lgpl2"
+version = "9.0.3"
+url = "https://ffmpeg.org/releases/ffmpeg-9.0.3.tar.xz"
+sha256 = "ca9648b3add91f598ae8fecdddc18d8e58adc210efff22fd14a3ed39664aa7da"
 
-[[build.android.library]]
-id = "mpv"
-version = "78d4374"
-url = "https://github.com/mpv-player/mpv/archive/78d43740f52db817d98bcf24fb30a76ab6fa13ff.tar.gz"
-sha256 = "678889728708141e97d283b2a7ef9953aa3102127a4c2aacefaf1adcb211915d"
-
-[[build.android.library]]
-id = "ffmpeg"
-version = "6.0"
-url = "https://ffmpeg.org/releases/ffmpeg-6.0.tar.xz"
-sha256 = "57be87c22d9b49c112b6d24bc67d42508660e6b718b3db89c44e47e289137082"
-
-[[build.android.library]]
-id = "libass"
-version = "0.17.1"
-url = "https://github.com/libass/libass/releases/download/0.17.1/libass-0.17.1.tar.xz"
-sha256 = "f0da0bbfba476c16ae3e1cfd862256d30915911f7abaa1b16ce62ee653192784"
-
-[[build.android.library]]
-id = "freetype"
-version = "2.13.0"
-url = "https://downloads.sourceforge.net/project/freetype/freetype2/2.13.0/freetype-2.13.0.tar.xz"
-sha256 = "5ee23abd047636c24b2d43c6625dcafc66661d1aca64dec9e0d05df29592624c"
-
-[[build.android.library]]
-id = "fribidi"
-version = "1.0.12"
-url = "https://github.com/fribidi/fribidi/releases/download/v1.0.12/fribidi-1.0.12.tar.xz"
-sha256 = "0cd233f97fc8c67bb3ac27ce8440def5d3ffacf516765b91c2cc654498293495"
-
-[[build.android.library]]
-id = "harfbuzz"
-version = "7.2.0"
-url = "https://github.com/harfbuzz/harfbuzz/archive/7.2.0.tar.gz"
-sha256 = "a58446480a2216b0f01f897c635e18e75faf3d40a3b8ee953ce72cf77c9118ac"
-
-[[build.android.library]]
-id = "mbedtls"
-version = "3.4.0"
-url = "https://github.com/Mbed-TLS/mbedtls/archive/refs/tags/v3.4.0.tar.gz"
-sha256 = "1b899f355022e8d02c4d313196a0a16af86c5a692456fa99d302915b8cf0320a"
-
-[[build.android.library]]
+[[build.ios.library]]
 id = "dav1d"
-version = "1.2.0"
-url = "https://code.videolan.org/videolan/dav1d/-/archive/1.2.0/dav1d-1.2.0.tar.bz2"
-sha256 = "05cedc43127e00a86c68b8a49a5f68e2dc22b9baa10b1e12a5e3bc5b37876a6b"
+version = "1.5.5"
+url = "https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz"
+sha256 = "ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e"
 
-[[build.android.library]]
+[[build.ios.library]]
 id = "libxml2"
-version = "2.10.3"
-url = "https://download.gnome.org/sources/libxml2/2.10/libxml2-2.10.3.tar.xz"
-sha256 = "5d2cc3d78bec3dbe212a9d7fa629ada25a7da928af432c93060ff5c17ee28a9c"
+version = "2.15.4"
+url = "https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz"
+sha256 = "98087fd181d9070724f3fbc65c7377db03038eb92bd882374daff44940138821"
 
-# media_kit_libs_linux: the system's libmpv, which the app doesn't ship, and
-# mimalloc linked in statically from its CMakeLists.txt.
-[build.linux]
-platforms = ["linux"]
+[[build.ios.library]]
+id = "libdovi"
+version = "3.4.0"
+url = "https://github.com/quietvoid/dovi_tool/archive/refs/tags/libdovi-3.4.0.tar.gz"
+sha256 = "8eac4d1c3134f53e8eb216db6450307a737425844113e480d1e9713c142a9fa2"
 
-[[build.linux.library]]
-id = "mimalloc"
-version = "2.1.2"
-url = "https://github.com/microsoft/mimalloc/archive/refs/tags/v2.1.2.tar.gz"
-sha256 = "2b1bff6f717f9725c70bf8d79e4786da13de8a270059e4ba0bdd262ae7be46eb"
+# libmpv-macos.zip: one universal Mpv.framework.
+[build.macos]
+platforms = ["macos"]
+source = { url = "https://github.com/GodTamIt/libmpv-builds/releases/download/0.42.0-r3/libmpv-corresponding-source.tar.gz", sha256 = "cd77f2acf89b97dce636ab954c4fffc22eb74de45682e44e8f276a4935d4f8f3" }
 
-# libmpv-win32-video-cmake 20241021: media_kit_libs_windows_video, with ANGLE
-# beside it. One DLL; its libraries were read from the DLL itself (mpv's list of
-# enabled features, and what each links), as the build doesn't say. Most build
-# from a branch head, so only mpv and libbluray can be pinned. libarchive is
-# configured with LZO, which is GPL, but none of it is in the DLL.
+[[build.macos.library]]
+id = "mpv"
+version = "0.42.0"
+url = "https://github.com/mpv-player/mpv/archive/refs/tags/v0.42.0.tar.gz"
+sha256 = "bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd"
+
+[[build.macos.library]]
+id = "libplacebo"
+version = "7.387.0"
+url = "https://github.com/haasn/libplacebo/archive/refs/tags/v7.387.0.tar.gz"
+sha256 = "f9e62d3774a9c4cfd198ec3abaa88294aaade2e31c04d5ab02bcf4abc98b1df5"
+
+[[build.macos.library]]
+id = "fast_float"
+version = "8.2.2"
+url = "https://github.com/fastfloat/fast_float/archive/refs/tags/v8.2.2.tar.gz"
+sha256 = "e64b5fff88e04959154adbd5fb83331d91f2e04ac06454671cdfcbdff172b158"
+
+[[build.macos.library]]
+id = "glad"
+version = "2.0.8"
+url = "https://github.com/Dav1dde/glad/archive/73db193f853e2ee079bf3ca8a64aa2eaf6459043.tar.gz"
+sha256 = "33dbeae44d8315ece57e14eba4b1b4a02ac5406d1c4f49cd20048c91522a6b9a"
+
+[[build.macos.library]]
+id = "libass"
+version = "0.17.5"
+url = "https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz"
+sha256 = "2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc"
+
+[[build.macos.library]]
+id = "freetype"
+version = "2.14.3"
+url = "https://downloads.sourceforge.net/project/freetype/freetype2/2.14.3/freetype-2.14.3.tar.xz"
+sha256 = "36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f"
+
+[[build.macos.library]]
+id = "harfbuzz"
+version = "15.2.0"
+url = "https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz"
+sha256 = "e2ec49090744383cdbe7df808c1cedaafba06a97be8dc4211fe546ba585f12cb"
+
+[[build.macos.library]]
+id = "fribidi"
+version = "1.0.18"
+url = "https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz"
+sha256 = "1de5e8073d035388b71d0b2d452b1da1f8caeea8a7702997b401fe1b6250727f"
+
+[[build.macos.library]]
+id = "ffmpeg-lgpl2"
+version = "9.0.3"
+url = "https://ffmpeg.org/releases/ffmpeg-9.0.3.tar.xz"
+sha256 = "ca9648b3add91f598ae8fecdddc18d8e58adc210efff22fd14a3ed39664aa7da"
+
+[[build.macos.library]]
+id = "dav1d"
+version = "1.5.5"
+url = "https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz"
+sha256 = "ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e"
+
+[[build.macos.library]]
+id = "libxml2"
+version = "2.15.4"
+url = "https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz"
+sha256 = "98087fd181d9070724f3fbc65c7377db03038eb92bd882374daff44940138821"
+
+[[build.macos.library]]
+id = "libdovi"
+version = "3.4.0"
+url = "https://github.com/quietvoid/dovi_tool/archive/refs/tags/libdovi-3.4.0.tar.gz"
+sha256 = "8eac4d1c3134f53e8eb216db6450307a737425844113e480d1e9713c142a9fa2"
+
+# libmpv-windows-{x86_64,arm64}.zip: libmpv-2.dll. libiconv, nv-codec-headers
+# and winpthreads (from the MSYS2 toolchain, linked statically, so it can't be
+# pinned) are in the x86_64 DLL only.
 [build.windows]
 platforms = ["windows"]
-source = { url = "https://github.com/media-kit/libmpv-win32-video-cmake/archive/refs/tags/20241021.tar.gz", sha256 = "453e7eb90c706ed044577c844af191a1a292a2c70b5c6ead832492c9525204c1" }
+source = { url = "https://github.com/GodTamIt/libmpv-builds/releases/download/0.42.0-r3/libmpv-corresponding-source.tar.gz", sha256 = "cd77f2acf89b97dce636ab954c4fffc22eb74de45682e44e8f276a4935d4f8f3" }
 
 [[build.windows.library]]
 id = "mpv"
-version = "0.39.0-179-g0f78584"
-url = "https://github.com/mpv-player/mpv/archive/0f7858451817c5fd5ebdb74a807a7c997662c390.tar.gz"
-sha256 = "ddaf6302020b57e3363108b1518cd5d0103a9034db97c73e77ccf03e362a5565"
-
-[[build.windows.library]]
-id = "ffmpeg"
-
-[[build.windows.library]]
-id = "libass"
-
-[[build.windows.library]]
-id = "freetype"
-
-[[build.windows.library]]
-id = "fribidi"
-
-[[build.windows.library]]
-id = "harfbuzz"
-
-[[build.windows.library]]
-id = "fontconfig"
-
-[[build.windows.library]]
-id = "expat"
-
-[[build.windows.library]]
-id = "libunibreak"
-
-[[build.windows.library]]
-id = "libiconv"
+version = "0.42.0"
+url = "https://github.com/mpv-player/mpv/archive/refs/tags/v0.42.0.tar.gz"
+sha256 = "bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd"
 
 [[build.windows.library]]
 id = "libplacebo"
-
-[[build.windows.library]]
-id = "shaderc"
-
-[[build.windows.library]]
-id = "glslang"
-
-[[build.windows.library]]
-id = "spirv-tools"
-
-[[build.windows.library]]
-id = "spirv-cross"
-
-[[build.windows.library]]
-id = "vulkan-loader"
-
-[[build.windows.library]]
-id = "lcms2"
-
-[[build.windows.library]]
-id = "libjpeg-turbo"
-
-[[build.windows.library]]
-id = "libpng"
-
-[[build.windows.library]]
-id = "zlib"
-
-[[build.windows.library]]
-id = "uchardet"
-
-[[build.windows.library]]
-id = "libarchive"
-
-[[build.windows.library]]
-id = "xz"
-
-[[build.windows.library]]
-id = "zstd"
-
-[[build.windows.library]]
-id = "bzip2"
-
-[[build.windows.library]]
-id = "libxml2"
-
-[[build.windows.library]]
-id = "openssl"
-
-[[build.windows.library]]
-id = "libssh"
-
-[[build.windows.library]]
-id = "libjxl"
-
-[[build.windows.library]]
-id = "highway"
-
-[[build.windows.library]]
-id = "brotli"
-
-[[build.windows.library]]
-id = "libbluray"
-version = "1.3.4"
-url = "https://download.videolan.org/pub/videolan/libbluray/1.3.4/libbluray-1.3.4.tar.bz2"
-sha256 = "478ffd68a0f5dde8ef6ca989b7f035b5a0a22c599142e5cd3ff7b03bbebe5f2b"
-
-[[build.windows.library]]
-id = "libudfread"
-
-[[build.windows.library]]
-id = "zimg"
-
-[[build.windows.library]]
-id = "libdovi"
-
-[[build.windows.library]]
-id = "xxhash"
+version = "7.387.0"
+url = "https://github.com/haasn/libplacebo/archive/refs/tags/v7.387.0.tar.gz"
+sha256 = "f9e62d3774a9c4cfd198ec3abaa88294aaade2e31c04d5ab02bcf4abc98b1df5"
 
 [[build.windows.library]]
 id = "fast_float"
+version = "8.2.2"
+url = "https://github.com/fastfloat/fast_float/archive/refs/tags/v8.2.2.tar.gz"
+sha256 = "e64b5fff88e04959154adbd5fb83331d91f2e04ac06454671cdfcbdff172b158"
+
+[[build.windows.library]]
+id = "glad"
+version = "2.0.8"
+url = "https://github.com/Dav1dde/glad/archive/73db193f853e2ee079bf3ca8a64aa2eaf6459043.tar.gz"
+sha256 = "33dbeae44d8315ece57e14eba4b1b4a02ac5406d1c4f49cd20048c91522a6b9a"
+
+[[build.windows.library]]
+id = "libass"
+version = "0.17.5"
+url = "https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz"
+sha256 = "2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc"
+
+[[build.windows.library]]
+id = "freetype"
+version = "2.14.3"
+url = "https://downloads.sourceforge.net/project/freetype/freetype2/2.14.3/freetype-2.14.3.tar.xz"
+sha256 = "36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f"
+
+[[build.windows.library]]
+id = "harfbuzz"
+version = "15.2.0"
+url = "https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz"
+sha256 = "e2ec49090744383cdbe7df808c1cedaafba06a97be8dc4211fe546ba585f12cb"
+
+[[build.windows.library]]
+id = "fribidi"
+version = "1.0.18"
+url = "https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz"
+sha256 = "1de5e8073d035388b71d0b2d452b1da1f8caeea8a7702997b401fe1b6250727f"
+
+[[build.windows.library]]
+id = "ffmpeg-lgpl2"
+version = "9.0.3"
+url = "https://ffmpeg.org/releases/ffmpeg-9.0.3.tar.xz"
+sha256 = "ca9648b3add91f598ae8fecdddc18d8e58adc210efff22fd14a3ed39664aa7da"
 
 [[build.windows.library]]
 id = "dav1d"
+version = "1.5.5"
+url = "https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz"
+sha256 = "ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e"
 
 [[build.windows.library]]
+id = "libxml2"
+version = "2.15.4"
+url = "https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz"
+sha256 = "98087fd181d9070724f3fbc65c7377db03038eb92bd882374daff44940138821"
+
+[[build.windows.library]]
+id = "zlib"
+version = "1.3.2"
+url = "https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.xz"
+sha256 = "d7a0654783a4da529d1bb793b7ad9c3318020af77667bcae35f95d0e42a792f3"
+
+# Built from its git tag with gnulib at the commit the corresponding source
+# names, which the release tarball's own copy of gnulib may not match.
+[[build.windows.library]]
+id = "libiconv"
+version = "1.19.1"
+url = "https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.19.1.tar.gz"
+sha256 = "9a06844846d664d7122161700c10a64480d7c7bcead3091925a785b38c91edab"
+
+[[build.windows.library]]
+id = "ffnvcodec"
+version = "12.1.14.1"
+url = "https://github.com/FFmpeg/nv-codec-headers/releases/download/n12.1.14.1/nv-codec-headers-12.1.14.1.tar.gz"
+sha256 = "043e46265517855f13bcb98b3a225b2761b2a83983b1645fa1d05876f1c3a781"
+
+[[build.windows.library]]
+id = "winpthreads"
+
+# libmpv-linux-{x86_64,arm64}.tar.gz: libmpv.so.2, bundled into the app's lib/.
+# The system supplies the rest it loads (glibc, libstdc++, Fontconfig, ALSA,
+# PulseAudio, VA-API, libdrm). nv-codec-headers is in the x86_64 build only.
+[build.linux]
+platforms = ["linux"]
+source = { url = "https://github.com/GodTamIt/libmpv-builds/releases/download/0.42.0-r3/libmpv-corresponding-source.tar.gz", sha256 = "cd77f2acf89b97dce636ab954c4fffc22eb74de45682e44e8f276a4935d4f8f3" }
+
+[[build.linux.library]]
+id = "mpv"
+version = "0.42.0"
+url = "https://github.com/mpv-player/mpv/archive/refs/tags/v0.42.0.tar.gz"
+sha256 = "bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd"
+
+[[build.linux.library]]
+id = "libplacebo"
+version = "7.387.0"
+url = "https://github.com/haasn/libplacebo/archive/refs/tags/v7.387.0.tar.gz"
+sha256 = "f9e62d3774a9c4cfd198ec3abaa88294aaade2e31c04d5ab02bcf4abc98b1df5"
+
+[[build.linux.library]]
+id = "fast_float"
+version = "8.2.2"
+url = "https://github.com/fastfloat/fast_float/archive/refs/tags/v8.2.2.tar.gz"
+sha256 = "e64b5fff88e04959154adbd5fb83331d91f2e04ac06454671cdfcbdff172b158"
+
+[[build.linux.library]]
+id = "glad"
+version = "2.0.8"
+url = "https://github.com/Dav1dde/glad/archive/73db193f853e2ee079bf3ca8a64aa2eaf6459043.tar.gz"
+sha256 = "33dbeae44d8315ece57e14eba4b1b4a02ac5406d1c4f49cd20048c91522a6b9a"
+
+[[build.linux.library]]
+id = "libass"
+version = "0.17.5"
+url = "https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz"
+sha256 = "2dca25c0e0c837ddf00b52011b3f82cac1e4ddd3ad018227806b0c2288864acc"
+
+[[build.linux.library]]
+id = "freetype"
+version = "2.14.3"
+url = "https://downloads.sourceforge.net/project/freetype/freetype2/2.14.3/freetype-2.14.3.tar.xz"
+sha256 = "36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f"
+
+[[build.linux.library]]
+id = "harfbuzz"
+version = "15.2.0"
+url = "https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz"
+sha256 = "e2ec49090744383cdbe7df808c1cedaafba06a97be8dc4211fe546ba585f12cb"
+
+[[build.linux.library]]
+id = "fribidi"
+version = "1.0.18"
+url = "https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz"
+sha256 = "1de5e8073d035388b71d0b2d452b1da1f8caeea8a7702997b401fe1b6250727f"
+
+[[build.linux.library]]
+id = "ffmpeg"
+version = "9.0.3"
+url = "https://ffmpeg.org/releases/ffmpeg-9.0.3.tar.xz"
+sha256 = "ca9648b3add91f598ae8fecdddc18d8e58adc210efff22fd14a3ed39664aa7da"
+
+[[build.linux.library]]
+id = "dav1d"
+version = "1.5.5"
+url = "https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz"
+sha256 = "ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e"
+
+[[build.linux.library]]
+id = "libxml2"
+version = "2.15.4"
+url = "https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz"
+sha256 = "98087fd181d9070724f3fbc65c7377db03038eb92bd882374daff44940138821"
+
+[[build.linux.library]]
+id = "openssl"
+version = "3.6.5"
+url = "https://github.com/openssl/openssl/releases/download/openssl-3.6.5/openssl-3.6.5.tar.gz"
+sha256 = "a2157c2830efdec3788939b00c9b0638306d3f0bbb76dc4832ee503bb397df98"
+
+[[build.linux.library]]
+id = "zlib"
+version = "1.3.2"
+url = "https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.xz"
+sha256 = "d7a0654783a4da529d1bb793b7ad9c3318020af77667bcae35f95d0e42a792f3"
+
+[[build.linux.library]]
+id = "ffnvcodec"
+version = "12.1.14.1"
+url = "https://github.com/FFmpeg/nv-codec-headers/releases/download/n12.1.14.1/nv-codec-headers-12.1.14.1.tar.gz"
+sha256 = "043e46265517855f13bcb98b3a225b2761b2a83983b1645fa1d05876f1c3a781"
+
+# Windows: media_kit's ANGLE, which media_kit_video draws with, from
+# alexmercerind/flutter-windows-ANGLE-OpenGL-ES v1.0.1's ANGLE.7z, a hand build
+# whose exact source can't be named. Its libGLESv2.dll reports ANGLE 2.1.18844
+# at 2693b03eba82; vk_swiftshader.dll and vulkan-1.dll are ANGLE's SwiftShader
+# and Vulkan loader, and zlib.dll reports 1.2.12. Its d3dcompiler_47.dll is
+# Microsoft's own, and isn't listed.
+[build.angle]
+platforms = ["windows"]
+
+[[build.angle.library]]
 id = "angle"
+version = "2.1.18844"
+
+[[build.angle.library]]
+id = "swiftshader"
+
+[[build.angle.library]]
+id = "vulkan-loader"
+
+[[build.angle.library]]
+id = "zlib"
+version = "1.2.12"

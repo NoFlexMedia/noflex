@@ -4,6 +4,7 @@ import { Column } from "@solidtv/solid/primitives";
 import { createEffect, createSignal, For, Show } from "solid-js";
 import { COLLECTIONS } from "$lib/graphql/documents.js";
 import { request } from "$lib/graphql.js";
+import type { ResultOf } from "$lib/graphql/tada.js";
 import { app } from "$lib/session.js";
 import type { Connection, Work } from "$lib/types.js";
 import { PAGE_WIDTH, SCREEN } from "../theme.js";
@@ -23,7 +24,7 @@ export default function Collections() {
     const found: Shelf[] = [];
     let after: string | null = null;
     do {
-      const data: { collections: Connection<Shelf> } = await request(COLLECTIONS, { library, after });
+      const data: ResultOf<typeof COLLECTIONS> = await request(COLLECTIONS, { library, after });
       found.push(...data.collections.nodes);
       after = data.collections.pageInfo?.hasNextPage ? data.collections.pageInfo.endCursor ?? null : null;
     } while (after);

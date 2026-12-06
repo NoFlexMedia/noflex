@@ -120,16 +120,16 @@
     position: relative;
     border-radius: var(--r);
     transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateZ(0);
-    transition: transform 500ms var(--ease-out), box-shadow 400ms var(--ease-out), scale 220ms var(--ease-spring);
+    transition: transform var(--t-lift) var(--ease-out), box-shadow 400ms var(--ease-out), scale var(--t-release) var(--ease-spring);
     box-shadow: 0 1px 0 rgb(255 255 255 / 0.05) inset, 0 8px 22px -14px rgb(0 0 0 / 0.9);
     will-change: transform;
   }
   .frame :global(.art) { outline: 1px solid rgb(255 255 255 / 0.06); outline-offset: -1px; }
-  .frame:global([data-tilting]) { transition: transform 120ms linear, box-shadow 400ms var(--ease-out), scale 220ms var(--ease-spring); }
+  .frame:global([data-tilting]) { transition: transform 120ms linear, box-shadow 400ms var(--ease-out), scale var(--t-release) var(--ease-spring); }
   /* A press sinks the poster; `scale` composes with the tilt transform. */
-  .hit:active .frame { scale: 0.965; transition-duration: 500ms, 400ms, 90ms; }
+  .hit:active .frame { scale: var(--press); transition-duration: var(--t-lift), 400ms, var(--t-press); }
   .hit:hover .frame, .hit:focus-visible .frame { box-shadow: 0 1px 0 rgb(255 255 255 / 0.08) inset, 0 26px 44px -18px rgb(0 0 0 / 0.95); }
-  .hit:hover .frame:not(:global([data-tilting])) { transform: translateY(-4px); }
+  .hit:hover .frame:not(:global([data-tilting])) { transform: translateY(var(--lift)); }
   .hit:focus-visible .frame { outline: 2px solid var(--focus); outline-offset: 3px; }
   .glare { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; background: radial-gradient(circle at var(--gx, 50%) var(--gy, 0%), rgb(255 255 255 / 0.22), transparent 55%); mix-blend-mode: soft-light; transition: opacity 300ms var(--ease-out); }
   .frame:global([data-tilting]) .glare { opacity: 1; }

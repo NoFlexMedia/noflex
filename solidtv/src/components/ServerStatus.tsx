@@ -83,7 +83,7 @@ export default function ServerStatus(props: NodeProps & { open: Accessor<boolean
   // An answer landing once pushes have resumed may be older than them.
   const tick = () => {
     if (player.current) return;
-    request<{ serverActivity: Activity }>(SERVER_ACTIVITY).then(
+    request(SERVER_ACTIVITY).then(
       (data) => { if (!live()) show(data.serverActivity); },
       () => { if (!live() && !player.current) setUnreachable(true); },
     );

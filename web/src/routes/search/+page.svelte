@@ -14,6 +14,7 @@
   import { titleCase } from "$format";
   import { failure, fetchQuery, nextPage } from "$lib/graphql.js";
   import { attempt } from "$lib/ui.svelte.js";
+  import PosterSkeleton from "$components/PosterSkeleton.svelte";
   import State from "$components/State.svelte";
   import WorkCard from "$components/WorkCard.svelte";
 
@@ -148,7 +149,8 @@
       <div class="examples">{#each EXAMPLES as example}<button class="chip outline" onclick={() => (text = example)}>{example}</button>{/each}</div>
     </section>
   {:else if loading && !results.length}
-    <div class="poster-grid" aria-busy="true">{#each Array(12) as _}<div class="skeleton" style:aspect-ratio="2 / 3"></div>{/each}</div>
+    <div class="summary" aria-hidden="true"><div class="skeleton summary-skel"></div></div>
+    <div class="poster-grid" aria-busy="true"><PosterSkeleton count={12} /></div>
   {:else if searched && !results.length}
     <State icon={MagnifyingGlass} title="No close matches" message="Try fewer words, switch to “Meaning”, or clear the type filters." />
   {:else if results.length}
@@ -190,6 +192,7 @@
   .examples .chip:hover { border-color: var(--text-3); color: var(--text); }
   .summary { display: flex; align-items: baseline; gap: 10px; margin-bottom: 18px; }
   .summary h2 { font-size: 1.1rem; }
+  .summary-skel { width: 180px; height: 18px; margin: 2px 0 3px; border-radius: 6px; }
   .stale { opacity: 0.6; transition: opacity var(--t); }
   .hit { display: grid; gap: 4px; }
   .why { padding: 0 2px; font-size: 0.74rem; color: var(--accent); opacity: 0.8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -30,16 +30,13 @@ struct ModelFile {
     sha256: String,
 }
 
+/// `packaging/onnxruntime.toml`: a NuGet package, and each target's runtime
+/// identifier in it.
 #[derive(Debug, Deserialize)]
 struct RuntimePin {
-    base_url: String,
-    target: std::collections::BTreeMap<String, RuntimeAsset>,
-}
-
-#[derive(Debug, Deserialize)]
-struct RuntimeAsset {
-    asset: String,
+    url: String,
     sha256: String,
+    target: std::collections::BTreeMap<String, String>,
 }
 
 /// Downloads the pinned embedding model into `assets`.
@@ -60,48 +57,58 @@ pub fn model_fetch(root: &Path, assets: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Unpacks the pinned ONNX Runtime's shared libraries into `out/lib`, keeping its
-/// license. The Windows archive also holds import libraries and half a gigabyte
-/// of debug symbols, which nothing loads.
+/// Unpacks the pinned ONNX Runtime's shared libraries for `target` into
+/// `out/lib`, keeping its license. The package's import libraries and the other
+/// platforms' builds stay behind.
 fn runtime_fetch(root: &Path, target: &str, cache: &Path, out: &Path) -> Result<()> {
     let pin: RuntimePin = read_toml(&root.join("packaging/onnxruntime.toml"))?;
-    let asset = pin
+    let rid = pin
         .target
         .get(target)
         .with_context(|| format!("no ONNX Runtime pinned for `{target}`"))?;
-    let archive = cache.join(&asset.asset);
-    fetch(
-        &format!("{}/{}", pin.base_url, asset.asset),
-        &asset.sha256,
-        &archive,
-    )?;
+    let name = pin
+        .url
+        .rsplit('/')
+        .next()
+        .context("the ONNX Runtime url has no file name")?;
+    let archive = cache.join(name);
+    fetch(&pin.url, &pin.sha256, &archive)?;
     let unpacked = cache.join("onnxruntime-unpacked");
     let _ = std::fs::remove_dir_all(&unpacked);
     std::fs::create_dir_all(&unpacked)?;
-    let status = Command::new("tar")
-        .arg("xf")
-        .arg(&archive)
-        .arg("--strip-components=1")
-        .arg("-C")
-        .arg(&unpacked)
-        .status()
-        .context("run tar")?;
-    if !status.success() {
-        bail!("could not unpack {}", archive.display());
-    }
+    unzip(&archive, &unpacked)?;
     std::fs::create_dir_all(out.join("lib"))?;
-    for entry in std::fs::read_dir(unpacked.join("lib"))? {
+    let native = unpacked.join("runtimes").join(rid).join("native");
+    for entry in std::fs::read_dir(&native).with_context(|| format!("read {}", native.display()))? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let shared = name.contains(".so") || name.ends_with(".dylib") || name.ends_with(".dll");
         if entry.file_type()?.is_dir() || !shared {
             continue;
         }
-        let dest = out.join("lib").join(entry.file_name());
-        let _ = std::fs::remove_file(&dest);
-        run_cp(&entry.path(), &dest)?;
+        std::fs::copy(entry.path(), out.join("lib").join(entry.file_name()))?;
     }
-    run_cp(&unpacked.join("LICENSE"), &out.join("LICENSE"))?;
+    std::fs::copy(unpacked.join("LICENSE"), out.join("LICENSE"))?;
+    let _ = std::fs::remove_dir_all(&unpacked);
+    Ok(())
+}
+
+/// Unpacks a zip with the host's own tool: Windows' and macOS's `tar` are bsdtar,
+/// which reads zips, and GNU tar can't, so Linux takes `unzip`.
+fn unzip(archive: &Path, into: &Path) -> Result<()> {
+    let mut command = if cfg!(target_os = "linux") {
+        let mut unzip = Command::new("unzip");
+        unzip.args(["-q", "-o"]).arg(archive).arg("-d").arg(into);
+        unzip
+    } else {
+        let mut tar = Command::new("tar");
+        tar.arg("-xf").arg(archive).arg("-C").arg(into);
+        tar
+    };
+    let status = command.status().context("run unzip")?;
+    if !status.success() {
+        bail!("could not unpack {}", archive.display());
+    }
     Ok(())
 }
 

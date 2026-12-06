@@ -129,6 +129,7 @@ fn arb_range() -> impl Strategy<Value = VideoRange> {
         Just(VideoRange::Dovi),
         Just(VideoRange::DoviWithHdr10),
         Just(VideoRange::DoviWithSdr),
+        Just(VideoRange::DoviWithEl),
     ]
 }
 
@@ -429,11 +430,13 @@ proptest! {
     #[test]
     fn copied_video_is_presentable(probe in arb_probe_report(), client in arb_client_caps()) {
         if let PlaybackRoute::Transcoding { plan, .. } = decide(&probe, &client, &opts()).route
-            && let (VideoPlan::Copy { codec, range }, Some(v)) = (plan.video, probe.video.as_ref())
+            && let (VideoPlan::Copy { codec, range, source }, Some(v)) = (plan.video, probe.video.as_ref())
         {
             prop_assert_eq!(codec, v.codec);
+            prop_assert_eq!(source, VideoRange::of(v));
             let ranges = client.video_support(codec).map(|s| s.video_ranges.clone()).unwrap_or_default();
-            prop_assert_eq!(VideoRange::of(v).delivered(&ranges), Some(range));
+            prop_assert_eq!(VideoRange::of(v).delivered_over_hls(&ranges), Some(range));
+            prop_assert_ne!(range, VideoRange::DoviWithEl);
             if let Some(max) = client.max_height {
                 prop_assert!(v.height <= max);
             }

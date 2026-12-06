@@ -12,7 +12,7 @@ import { app, changeServer, checkDeviceCode, leaveSignIn, removeProfile, request
 import { host } from "$lib/host.js";
 import { serverOrigin } from "$lib/tokens.js";
 import { attempt } from "$lib/ui.js";
-import { color, radius, SCREEN, type, weight } from "../theme.js";
+import { color, radius, SCREEN, STAGE, type, weight } from "../theme.js";
 import BrandMark from "$components/BrandMark.js";
 import Button from "$components/Button.js";
 import Keyboard, { KEYBOARD_HEIGHT, KEYBOARD_WIDTH } from "$components/Keyboard.js";
@@ -191,7 +191,7 @@ function PasswordSignIn(props: { onCode: () => void }) {
         ref={(node: ElementNode) => { keyboard = node; }}
         autofocus
         x={SCREEN.width - KEYBOARD_WIDTH - 120}
-        y={(SCREEN.height - KEYBOARD_HEIGHT) / 2}
+        y={(STAGE.height - KEYBOARD_HEIGHT) / 2}
         value={active() === "username" ? username() : password()}
         onChange={(value) => (active() === "username" ? setUsername(value) : setPassword(value))}
         onCaret={setCaret}
@@ -208,7 +208,7 @@ function PasswordSignIn(props: { onCode: () => void }) {
 export default function Login() {
   const [usePassword, setUsePassword] = createSignal(false);
   return (
-    <view width={SCREEN.width} height={SCREEN.height} forwardFocus={0} onBack={() => leaveSignIn()}>
+    <view y={STAGE.y} width={SCREEN.width} height={STAGE.height} forwardFocus={0} onBack={() => leaveSignIn()}>
       <Show when={usePassword()} fallback={<CodeSignIn onPassword={() => setUsePassword(true)} />}>
         <PasswordSignIn onCode={() => setUsePassword(false)} />
       </Show>

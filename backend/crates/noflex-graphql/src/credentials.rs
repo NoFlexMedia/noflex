@@ -53,13 +53,13 @@ const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 /// Collision rerolls before giving up on a fresh code.
 const CODE_CREATE_ATTEMPTS: u32 = 5;
 
-fn generate_code() -> String {
+fn generate_code() -> Result<String, noflex_auth::AuthError> {
     // OS randomness arrives hex-encoded (the refresh-token generator);
     // decode pairs back to bytes and reject the 248..=255 tail so the
     // alphabet index stays unbiased (248 = 8 * CODE_ALPHABET.len()).
     let mut code = String::with_capacity(CODE_LEN);
     while code.len() < CODE_LEN {
-        for pair in noflex_auth::generate_refresh_token()
+        for pair in noflex_auth::generate_refresh_token()?
             .into_bytes()
             .as_chunks::<2>()
             .0
@@ -80,7 +80,7 @@ fn generate_code() -> String {
             }
         }
     }
-    code
+    Ok(code)
 }
 
 #[derive(Default)]
@@ -116,7 +116,7 @@ impl CredentialsMutation {
             return Err(async_graphql::Error::new("name is required"));
         }
         let storage = storage(ctx)?;
-        let key = noflex_auth::generate_api_key();
+        let key = noflex_auth::generate_api_key().map_err(gql_err)?;
         let key_hash = noflex_auth::hash_api_key(&key);
         let api_key = storage
             .create_api_key(principal.user_id, &name, &key_hash)
@@ -162,7 +162,7 @@ impl CredentialsMutation {
         for attempt in 0..CODE_CREATE_ATTEMPTS {
             let code = DeviceCode {
                 id: DeviceCodeId::new(),
-                code: generate_code(),
+                code: generate_code().map_err(gql_err)?,
                 user_id: None,
                 client: client.clone(),
                 device: device.clone(),

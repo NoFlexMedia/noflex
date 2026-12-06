@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Windows' libmpv: libmpv-builds' DLL at packaging/libmpv/prebuilt.lock, in
+# place of media_kit's (FFmpeg 7.1), with media_kit's ANGLE as before. Named
+# media_kit_libs_windows_video so the app's dependency_overrides swap it in and
+# media_kit_video links what it puts in the build directory unchanged.
+name: media_kit_libs_windows_video
+description: "NoFlex's libmpv for Windows, from libmpv-builds, with media_kit's ANGLE."
+version: 1.0.11
+publish_to: 'none'
+
+environment:
+  sdk: ^3.13.0
+  flutter: ^3.47.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      windows:
+        pluginClass: MediaKitLibsWindowsVideoPluginCApi

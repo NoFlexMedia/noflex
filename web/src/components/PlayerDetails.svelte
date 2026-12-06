@@ -11,6 +11,7 @@
   import Artwork from "$components/Artwork.svelte";
   import Face, { searchFor } from "$components/detail/Face.svelte";
   import Tabs from "$components/ui/Tabs.svelte";
+  import PosterSkeleton from "$components/PosterSkeleton.svelte";
   import WorkCard from "$components/WorkCard.svelte";
 
   /**
@@ -189,10 +190,10 @@
           {:else if !episodes.length}
             <p class="empty-note note">Nothing else in this season yet.</p>
           {:else}
-            <ol class="rows">
+            <ol class="rows stagger">
               {#each episodes as item, index (item.id)}
                 {@const here = item.id === work.id}
-                <li>
+                <li style:--i={index}>
                   <button class="row" class:here class:watched={item.userData?.played} aria-current={here ? "true" : undefined} disabled={here || player.preparing === item.id} onclick={() => onplay(item)}>
                     <span class="thumb">
                       <Artwork work={item} kind="thumb" width={140} fallback={series} />
@@ -217,11 +218,11 @@
 
       {#if stops.length}
         <BitsTabs.Content value="chapters" class="tab-body">
-          <ol class="rows">
+          <ol class="rows stagger">
             {#each stops as stop, index (stop.positionMs)}
               {@const here = index === playingStop}
               {@const tile = thumbAt?.(stop.positionMs / 1000)}
-              <li>
+              <li style:--i={index}>
                 <button class="row" class:here aria-current={here ? "true" : undefined} onclick={() => onseek(stop)}>
                   <span class="thumb frame">
                     {#if tile}<span class="tile" style:width="{tile.w}px" style:height="{tile.h}px" style:background-image="url({tile.url})" style:background-position="-{tile.x}px -{tile.y}px" style:--k={Math.max(THUMB_W / tile.w, THUMB_H / tile.h)}></span>{/if}
@@ -263,7 +264,7 @@
           {:else if alike || alikeFailed}
             <p class="empty-note note">{alikeFailed ? "Couldn’t find titles like this one." : "Nothing like it in your libraries yet."}</p>
           {:else}
-            <div class="alike" aria-busy="true">{#each Array(6) as _}<div class="skeleton" style:aspect-ratio="2 / 3"></div>{/each}</div>
+            <div class="alike" aria-busy="true"><PosterSkeleton count={6} /></div>
           {/if}
         </BitsTabs.Content>
       {/if}

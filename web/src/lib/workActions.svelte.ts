@@ -71,6 +71,16 @@ export async function setWatched(work: any, played: boolean, message = played ? 
   return after;
 }
 
+/**
+ * The season and show an episode or a season belongs to, for Go to season and
+ * Go to show. An episode filed straight under its show has no season.
+ */
+export function placeOf(work: any): { season: string | null; show: string | null } {
+  const show = (["SEASON", "EPISODE"].includes(work?.kind) && work.seriesId) || null;
+  const season = work?.kind === "EPISODE" && show && work.parentId && work.parentId !== show ? work.parentId : null;
+  return { season, show };
+}
+
 /** Play a card's title on whichever server it came from. */
 export async function playTitle(work: any, options: PlayOptions = {}): Promise<void> {
   if (work.server) activateServer(work.server.id);

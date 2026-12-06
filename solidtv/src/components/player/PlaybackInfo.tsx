@@ -40,7 +40,8 @@ export default function PlaybackInfo(props: NodeProps & { playback: Playback; qu
     const live = stats();
     const list: [string, string][] = [["Mode", decision ? PLAN_LABELS[decision.plan] ?? decision.plan : props.live ? "Live transcode" : "—"]];
     if (decision) {
-      if (decision.reasons.length) list.push(["Why", decision.reasons.map((reason) => reason.description).join(" ")]);
+      // A reason a row, as the web lists them: run together they read as one sentence.
+      decision.reasons.forEach((reason, index) => list.push([index ? "" : "Why", reason.description]));
       list.push(["Container", flow(decision.source.container ?? "?", decision.target.container ?? "?")]);
       list.push(["Video", flow(videoText(decision.source), videoText(decision.target))]);
       list.push(["Audio", flow(audioText(decision.source), audioText(decision.target))]);
@@ -50,6 +51,8 @@ export default function PlaybackInfo(props: NodeProps & { playback: Playback; qu
     if (props.quality) list.push(["Quality", props.quality]);
     if (live) {
       list.push(["Decoded", live.width ? `${live.width}×${live.height}` : "—"]);
+      // Says whether Dolby Vision reached a Dolby Vision decoder.
+      if (live.decoder) list.push(["Decoder", [live.decoder, live.codec].filter(Boolean).join(" · ")]);
       if (live.droppedFrames != null) list.push(["Dropped", `${live.droppedFrames}${live.totalFrames != null ? ` / ${live.totalFrames}` : ""}`]);
       list.push(["Buffer", `${ahead().toFixed(1)} s`]);
       if (live.bandwidthBps) list.push(["Bandwidth", `${rate(live.bandwidthBps)}${live.streamBitrateBps ? ` (stream ${rate(live.streamBitrateBps)})` : ""}`]);

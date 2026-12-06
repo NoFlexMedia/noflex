@@ -306,7 +306,7 @@ fn hevc_dolby_vision_profile_8_mp4() {
                 "color_space": "bt2020nc",
                 "side_data_list": [
                     {
-                        "side_data_type": "Dolby Vision configuration",
+                        "side_data_type": "DOVI configuration record",
                         "dv_version_major": 1,
                         "dv_version_minor": 0,
                         "dv_profile": 8,

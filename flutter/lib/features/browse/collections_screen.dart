@@ -31,6 +31,7 @@ import '../../widgets/nf_field.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
 import '../../widgets/rail.dart';
+import '../../widgets/rollout.dart';
 import '../../widgets/work_card.dart';
 import '../../widgets/work_grid.dart';
 import '../player/playback_service.dart';
@@ -395,9 +396,51 @@ class _Loading extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListView(
     physics: const NeverScrollableScrollPhysics(),
-    children: const [RailSkeleton(), RailSkeleton()],
+    children: const [_ShelfSkeleton(), _ShelfSkeleton()],
   );
 }
+
+/// A shelf while it loads, laid out as [_ShelfRow] is.
+class _ShelfSkeleton extends StatelessWidget {
+  const _ShelfSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    final gutter = context.gutter;
+    final cardWidth = _shelfCardWidth(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(gutter, 7, gutter, 7),
+            child: const NfSkeleton(width: 220, height: 20, radius: NfRadii.xs),
+          ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(gutter, 4, gutter, 12),
+            child: const NfSkeleton(width: 160, height: 12, radius: NfRadii.xs),
+          ),
+          SizedBox(
+            height: cardWidth * 3 / 2 + 46,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              physics: const NeverScrollableScrollPhysics(),
+              padding: EdgeInsets.symmetric(horizontal: gutter),
+              itemCount: 12,
+              separatorBuilder: (_, _) => const SizedBox(width: 12),
+              itemBuilder: (_, _) =>
+                  SizedBox(width: cardWidth, child: const PosterSkeleton()),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+double _shelfCardWidth(BuildContext context) =>
+    (MediaQuery.sizeOf(context).width * 0.34).clamp(116.0, 176.0);
 
 class _ShelfList extends StatelessWidget {
   const _ShelfList({
@@ -430,28 +473,38 @@ class _ShelfList extends StatelessWidget {
         return _Message(empty);
       }
       final hasMore = pager.hasMore.value;
-      return ListView.builder(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.only(bottom: 32),
-        itemCount: shelves.length + (hasMore ? 1 : 0),
-        itemBuilder: (_, index) {
-          if (index < shelves.length) {
-            return _ShelfRow(shelf: shelves[index], onDelete: onDelete);
-          }
-          // Failing to load more leaves a button, not a loop of retries.
-          if (failure != null) {
-            return Padding(
-              padding: const EdgeInsets.all(24),
-              child: Center(
-                child: NfButton(label: 'Load more', onPressed: pager.loadMore),
-              ),
+      return Rollout(
+        key: ValueKey(pager.refreshes.value),
+        length: shelves.length,
+        child: ListView.builder(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.only(bottom: 32),
+          itemCount: shelves.length + (hasMore ? 1 : 0),
+          itemBuilder: (_, index) {
+            if (index < shelves.length) {
+              return RolloutItem(
+                index: index,
+                child: _ShelfRow(shelf: shelves[index], onDelete: onDelete),
+              );
+            }
+            // Failing to load more leaves a button, not a loop of retries.
+            if (failure != null) {
+              return Padding(
+                padding: const EdgeInsets.all(24),
+                child: Center(
+                  child: NfButton(
+                    label: 'Load more',
+                    onPressed: pager.loadMore,
+                  ),
+                ),
+              );
+            }
+            WidgetsBinding.instance.addPostFrameCallback(
+              (_) => unawaited(pager.loadMore()),
             );
-          }
-          WidgetsBinding.instance.addPostFrameCallback(
-            (_) => unawaited(pager.loadMore()),
-          );
-          return const RailSkeleton();
-        },
+            return const _ShelfSkeleton();
+          },
+        ),
       );
     },
   );
@@ -468,8 +521,7 @@ class _ShelfRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final gutter = context.gutter;
-    final width = MediaQuery.sizeOf(context).width;
-    final cardWidth = (width * 0.34).clamp(116.0, 176.0);
+    final cardWidth = _shelfCardWidth(context);
     final first = shelf.works.firstOrNull;
     return Padding(
       padding: const EdgeInsets.only(top: 24),

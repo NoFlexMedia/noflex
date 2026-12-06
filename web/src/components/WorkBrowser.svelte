@@ -7,6 +7,7 @@
   import { attempt } from "$lib/ui.svelte.js";
   import { failure, nextPage, refetch } from "$lib/graphql.js";
   import FilterBar from "$components/filters/FilterBar.svelte";
+  import PosterSkeleton from "$components/PosterSkeleton.svelte";
   import State from "$components/State.svelte";
   import WorkCard from "$components/WorkCard.svelte";
   import Select from "$components/ui/Select.svelte";
@@ -89,7 +90,7 @@
   {:else if error && !items.length}
     <State kind="error" title="Couldn’t open this page" message={error} action={() => refetch(works)} />
   {:else if loading && !items.length}
-    <div class="poster-grid" aria-busy="true">{#each Array(18) as _}<div class="skeleton" style:aspect-ratio="2 / 3"></div>{/each}</div>
+    <div class="poster-grid" aria-busy="true"><PosterSkeleton count={18} /></div>
   {:else if !items.length}
     <State icon={FunnelSimple} title={filtered ? "Nothing matches these filters" : emptyTitle} message={filtered ? "Loosen a filter or two." : emptyMessage}>
       {#if filtered}<button class="btn sm" onclick={clearAll}>Clear filters</button>{/if}

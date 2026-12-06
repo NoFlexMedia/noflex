@@ -86,7 +86,13 @@ export default function Nav(props: NodeProps & { onPicked: () => void }) {
   const pick = (entry: Entry) => {
     if (entry.action) entry.action();
     else if (location.pathname === entry.href) props.onPicked();
-    else navigate(entry.href);
+    else {
+      navigate(entry.href);
+      // The nav closes as the page takes focus, which waits on its data where it isn't
+      // cached: until then the open nav reads as the app stuck. Focus goes to the page
+      // (its skeleton) once it has drawn, unless the page has already taken it.
+      setTimeout(() => { if (open()) props.onPicked(); }, 0);
+    }
     return true;
   };
 

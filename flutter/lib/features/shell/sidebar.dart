@@ -34,7 +34,6 @@ import 'server_status.dart';
 
 const _insetX = 12.0;
 const _itemRadius = 11.0;
-const _navMotion = Duration(milliseconds: 280);
 const _linkedLibrariesEvery = Duration(minutes: 5);
 
 /// Icons sit on the collapsed strip's axis: half its width, less the padding.
@@ -185,7 +184,7 @@ class _SidebarState extends State<Sidebar> {
       return AnimatedContainer(
         duration: MediaQuery.disableAnimationsOf(context)
             ? Duration.zero
-            : _navMotion,
+            : NfMotion.nav,
         curve: NfMotion.easeOut,
         width: collapsed ? NfSpacing.railWidth : NfSpacing.sidebarWidth,
         clipBehavior: Clip.hardEdge,

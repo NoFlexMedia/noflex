@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -108,30 +109,11 @@ class Artwork extends StatelessWidget {
               final seen? => sizedImage(absolute, imageWidthStep(seen * ratio)),
               null => null,
             };
-            return CachedNetworkImage(
-              imageUrl: sized,
-              cacheKey: imageCacheKey(sized),
-              errorListener: forgetOnError(imageCacheKey(sized)),
+            return _NetworkArt(
+              url: sized,
+              preview: preview,
               fit: fit,
-              width: double.infinity,
-              height: double.infinity,
-              fadeInDuration: NfMotion.base,
-              // Crossing a step while resizing shouldn't blank the picture.
-              useOldImageOnUrlChange: true,
-              placeholder: (_, _) => preview == null
-                  ? const SizedBox.shrink()
-                  : Image(
-                      image: CachedNetworkImageProvider(
-                        preview,
-                        cacheKey: imageCacheKey(preview),
-                        errorListener: forgetOnError(imageCacheKey(preview)),
-                      ),
-                      fit: fit,
-                      width: double.infinity,
-                      height: double.infinity,
-                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                    ),
-              errorWidget: (_, _, _) => fallback,
+              fallback: fallback,
             );
           },
         ),
@@ -146,4 +128,106 @@ class Artwork extends StatelessWidget {
     'PHOTO' => PhosphorIconsRegular.image,
     _ => PhosphorIconsRegular.filmStrip,
   };
+}
+
+/// A picture from the server, resolving in from its placeholder: it fades in
+/// and settles from a touch larger, as on the web. One already at hand is
+/// simply there.
+class _NetworkArt extends StatefulWidget {
+  const _NetworkArt({
+    required this.url,
+    required this.preview,
+    required this.fit,
+    required this.fallback,
+  });
+
+  final String url;
+
+  /// The same picture at a size already drawn, shown until this one arrives.
+  final String? preview;
+  final BoxFit fit;
+  final Widget fallback;
+
+  @override
+  State<_NetworkArt> createState() => _NetworkArtState();
+}
+
+class _NetworkArtState extends State<_NetworkArt>
+    with SingleTickerProviderStateMixin {
+  late final _settle = AnimationController(
+    vsync: this,
+    duration: NfMotion.artworkSettle,
+    value: 1,
+  );
+  late final _scale = _settle.drive(
+    Tween<double>(
+      begin: NfMotion.artworkScale,
+      end: 1,
+    ).chain(CurveTween(curve: NfMotion.easeOut)),
+  );
+
+  /// Whether the placeholder showed: the picture is arriving, not at hand.
+  var _waited = false;
+  var _settled = false;
+
+  @override
+  void dispose() {
+    _settle.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final still = MediaQuery.disableAnimationsOf(context);
+    final preview = widget.preview;
+    return CachedNetworkImage(
+      imageUrl: widget.url,
+      cacheKey: imageCacheKey(widget.url),
+      errorListener: forgetOnError(imageCacheKey(widget.url)),
+      fit: widget.fit,
+      width: double.infinity,
+      height: double.infinity,
+      fadeInDuration: still ? Duration.zero : NfMotion.slow,
+      fadeInCurve: NfMotion.easeOut,
+      // Outlasting the fade in, so a preview under it doesn't dip.
+      fadeOutDuration: still ? Duration.zero : NfMotion.artworkSettle,
+      // Crossing a step while resizing shouldn't blank the picture.
+      useOldImageOnUrlChange: true,
+      imageBuilder: (context, image) {
+        // Over a preview of itself it only sharpens, so it stays put.
+        if (!_settled && _waited && preview == null && !still) {
+          // Nothing listens yet, so this is safe mid-build.
+          _settle.value = 0;
+          unawaited(_settle.forward());
+        }
+        _settled = true;
+        return ScaleTransition(
+          scale: _scale,
+          child: Image(
+            image: image,
+            fit: widget.fit,
+            width: double.infinity,
+            height: double.infinity,
+          ),
+        );
+      },
+      placeholder: (_, _) {
+        _waited = true;
+        return preview == null
+            ? const SizedBox.shrink()
+            : Image(
+                image: CachedNetworkImageProvider(
+                  preview,
+                  cacheKey: imageCacheKey(preview),
+                  errorListener: forgetOnError(imageCacheKey(preview)),
+                ),
+                fit: widget.fit,
+                width: double.infinity,
+                height: double.infinity,
+                errorBuilder: (_, _, _) => const SizedBox.shrink(),
+              );
+      },
+      errorWidget: (_, _, _) => widget.fallback,
+    );
+  }
 }

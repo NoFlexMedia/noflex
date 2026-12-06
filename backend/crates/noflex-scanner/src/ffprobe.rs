@@ -230,48 +230,83 @@ fn resolve_timeout() -> Duration {
 /// How far back from the target to look for a keyframe. Real-world GOPs
 /// are a few seconds; a stream with none in this window just isn't snapped.
 const KEYFRAME_LOOKBACK_SECS: f64 = 30.0;
+/// A playback start waits on the lookup, and a file without an index can
+/// make ffprobe's seek read it from the beginning. Past this the start goes
+/// unsnapped, which only holds its first picture back to the next keyframe.
+const KEYFRAME_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Source time (seconds) of the last video keyframe at or before `secs`,
-/// or `None` when the window before it has none. A stream-copy seek can
-/// only start on a keyframe, so this is where such a transcode really
-/// begins. Reads only the window before `secs`, not the whole file.
+/// Time of the last video keyframe at or before `secs`, or `None` when
+/// the window before it has none. Both count from the container's start,
+/// as ffmpeg's `-ss` does. A stream-copy seek can only start on a keyframe,
+/// so this is where such a transcode really begins. Reads only the window
+/// before `secs`, not the whole file, and gives up after
+/// [`KEYFRAME_TIMEOUT`].
 pub async fn keyframe_at_or_before(
     path: &Path,
     secs: f64,
     binary: Option<&str>,
 ) -> Result<Option<f64>, ProbeError> {
     let binary = resolve_binary(binary);
-    let from = (secs - KEYFRAME_LOOKBACK_SECS).max(0.0);
-    let mut cmd = Command::new(&binary);
-    cmd.args(["-v", "error", "-protocol_whitelist", "file"])
-        .args(["-select_streams", "v:0", "-skip_frame", "nokey"])
-        .args(["-show_entries", "frame=pts_time", "-of", "csv=p=0"])
-        .arg("-read_intervals")
-        .arg(format!("{from}%{}", secs + 0.001))
+    let lookup = async {
+        // Frame timestamps are the container's own, and an MPEG-TS starts
+        // wherever its clock stood, often well past zero.
+        let start = ffprobe_csv(&binary, path, &["-show_entries", "format=start_time"])
+            .await?
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|start| start.is_finite())
+            .unwrap_or(0.0);
+        let target = start + secs;
+        let window = format!(
+            "{}%{}",
+            (target - KEYFRAME_LOOKBACK_SECS).max(0.0),
+            target + 0.001
+        );
+        let frames = ffprobe_csv(
+            &binary,
+            path,
+            &[
+                "-select_streams",
+                "v:0",
+                "-skip_frame",
+                "nokey",
+                "-show_entries",
+                "frame=pts_time",
+                "-read_intervals",
+                &window,
+            ],
+        )
+        .await?;
+        Ok(last_at_or_before(&frames, target).map(|keyframe| (keyframe - start).max(0.0)))
+    };
+    tokio::time::timeout(KEYFRAME_TIMEOUT, lookup)
+        .await
+        .unwrap_or(Err(ProbeError::Timeout {
+            secs: KEYFRAME_TIMEOUT.as_secs(),
+        }))
+}
+
+/// ffprobe's `csv=p=0` output for `args` on `path`.
+async fn ffprobe_csv(binary: &str, path: &Path, args: &[&str]) -> Result<String, ProbeError> {
+    let output = Command::new(binary)
+        .args(["-v", "error", "-protocol_whitelist", "file"])
+        .args(args)
+        .args(["-of", "csv=p=0"])
         .arg(format!("file:{}", path.display()))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .kill_on_drop(true);
-    let output = match tokio::time::timeout(resolve_timeout(), cmd.output()).await {
-        Ok(Ok(out)) => out,
-        Ok(Err(err)) => return Err(ProbeError::Io(err)),
-        Err(_) => {
-            return Err(ProbeError::Timeout {
-                secs: resolve_timeout().as_secs(),
-            });
-        }
-    };
+        .kill_on_drop(true)
+        .output()
+        .await?;
     if !output.status.success() {
         return Err(ProbeError::Parse(format!(
             "ffprobe exited with status {}",
             output.status
         )));
     }
-    Ok(last_at_or_before(
-        &String::from_utf8_lossy(&output.stdout),
-        secs,
-    ))
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// The largest timestamp in ffprobe's one-per-line output that is
@@ -430,6 +465,30 @@ mod tests {
         }
         drop(lock);
         assert!(r.video.is_none());
+    }
+
+    #[tokio::test]
+    async fn keyframe_counts_from_the_container_start() {
+        // An MPEG-TS starting at 1.462 s with a keyframe every 10 s.
+        let (bin, argv_log) = write_mock_ffprobe(
+            "case \"$*\" in *format=start_time*) echo 1.462000 ;; \
+             *) printf '1.483000,\\n11.483000\\n21.483000\\n' ;; esac",
+        );
+        let keyframe =
+            keyframe_at_or_before(Path::new("/data/x.ts"), 25.0, Some(&bin.to_string_lossy()))
+                .await
+                .expect("lookup")
+                .expect("a keyframe");
+        assert!((keyframe - 20.021).abs() < 1e-9, "{keyframe}");
+        // The window ends at 25 s past the start, not at 25 s.
+        let args = std::fs::read_to_string(&argv_log).unwrap();
+        let window = args
+            .lines()
+            .skip_while(|arg| *arg != "-read_intervals")
+            .nth(1)
+            .unwrap();
+        let end: f64 = window.split_once('%').unwrap().1.parse().unwrap();
+        assert!((end - 26.463).abs() < 1e-9, "{window}");
     }
 
     #[tokio::test]

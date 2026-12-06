@@ -172,10 +172,12 @@ impl CreditSearch {
 
     /// Starts the search for a file `runtime_ms` long from `keyframes`: every
     /// keyframe from [`CreditSearch::window_start_ms`] measured into
-    /// `raster`, in order of time.
+    /// `raster`, in order of time. Decoded keyframes can overrun the stored
+    /// runtime; only frames in `0..runtime_ms` can place a credits edge.
     pub fn new(raster: &Raster, keyframes: &[(i64, FrameStats)], runtime_ms: i64) -> Self {
         let looks: Vec<(i64, Look)> = keyframes
             .iter()
+            .filter(|&&(at_ms, _)| (0..runtime_ms).contains(&at_ms))
             .map(|&(at_ms, stats)| (at_ms, raster.look(stats)))
             .collect();
         Self {
@@ -241,11 +243,11 @@ struct Run {
     text: bool,
     /// Where its start may really be: from the picture keyframe before it
     /// to its second keyframe, within [`REFINE_MS`]. A run that starts the
-    /// keyframes has none.
+    /// keyframes or has no time between the span's endpoints has none.
     start_span: Option<Span>,
     /// Where its end may really be: from its last keyframe to the picture
     /// keyframe after it, within [`REFINE_MS`]. A run that ends the keyframes
-    /// has none.
+    /// or has no time between the span's endpoints has none.
     end_span: Option<Span>,
 }
 
@@ -274,14 +276,18 @@ impl Run {
                 start_ms,
                 end_ms: after.unwrap_or(runtime_ms),
                 text: cards.iter().any(|k| k.1 == Look::Text),
-                start_span: before.map(|before| Span {
-                    start_ms: before,
-                    end_ms: second_ms.min(before + REFINE_MS),
-                }),
-                end_span: after.map(|after| Span {
-                    start_ms: last_ms.max(after - REFINE_MS),
-                    end_ms: after,
-                }),
+                start_span: before
+                    .map(|before| Span {
+                        start_ms: before,
+                        end_ms: second_ms.min(before + REFINE_MS),
+                    })
+                    .filter(|span| span.start_ms < span.end_ms),
+                end_span: after
+                    .map(|after| Span {
+                        start_ms: last_ms.max(after - REFINE_MS),
+                        end_ms: after,
+                    })
+                    .filter(|span| span.start_ms < span.end_ms),
             });
         }
         runs
@@ -477,6 +483,50 @@ mod tests {
         assert_eq!(first.end_span, span(130_000, 140_000));
         // The last keyframe's run reaches the end, with nothing to refine.
         assert_eq!((runs[1].end_ms, runs[1].end_span), (155_000, None));
+    }
+
+    #[test]
+    fn keyframes_at_or_after_runtime_do_not_displace_credits() {
+        let mut raster = Raster::new(W, H);
+        let picture = raster.measure(&[120; W * H]);
+        let text = raster.measure(&card(4));
+        let runtime_ms = 160_000;
+        let search = CreditSearch::new(
+            &raster,
+            &[
+                (120_000, picture),
+                (125_000, text),
+                (140_000, text),
+                (150_000, picture),
+                (runtime_ms, text),
+                (166_548, picture),
+                (170_000, text),
+            ],
+            runtime_ms,
+        );
+        assert_eq!(
+            search.spans(),
+            [
+                Span {
+                    start_ms: 120_000,
+                    end_ms: 140_000,
+                },
+                Span {
+                    start_ms: 140_000,
+                    end_ms: 150_000,
+                },
+            ]
+        );
+        assert_eq!(search.credits(&raster, &[]), [(125_000, runtime_ms)]);
+    }
+
+    #[test]
+    fn duplicate_keyframe_times_leave_no_refinement_spans() {
+        use Look::*;
+        let frames = [(100_000, Picture), (100_000, Text), (100_000, Picture)];
+        let runs = Run::find(&frames, 120_000);
+        assert_eq!(runs.len(), 1);
+        assert_eq!((runs[0].start_span, runs[0].end_span), (None, None));
     }
 
     #[test]

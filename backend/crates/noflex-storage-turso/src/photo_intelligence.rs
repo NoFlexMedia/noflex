@@ -45,7 +45,13 @@ impl PhotoIntelligenceStorage for TursoStore {
 
     async fn record_photo_analysis(&self, record: &AnalysisRecord) -> StorageResult<()> {
         // Serial: it replaces detections other writes may be pointing at.
-        transact!(self, Lane::Serial, |conn| repo::record(conn, record))
+        let library = transact!(self, Lane::Serial, |conn| repo::record(conn, record))?;
+        if let Some((slot, vector)) = &record.semantic {
+            self.photo_vectors
+                .recorded(library, &slot.model, record.work_id, vector)
+                .await;
+        }
+        Ok(())
     }
 
     async fn prune_photo_vectors(&self) -> StorageResult<u64> {
@@ -60,7 +66,9 @@ impl PhotoIntelligenceStorage for TursoStore {
         limit: u32,
     ) -> StorageResult<Vec<(WorkId, f32)>> {
         let (_schema, conn) = self.reader().await?;
-        repo::nearest(&conn, library, namespace, vector, limit).await
+        self.photo_vectors
+            .nearest(&conn, library, namespace, vector, limit)
+            .await
     }
 
     async fn photo_search_lists(
@@ -69,7 +77,14 @@ impl PhotoIntelligenceStorage for TursoStore {
         query: &PhotoSearchQuery,
     ) -> StorageResult<PhotoSearchLists> {
         let (_schema, conn) = self.reader().await?;
-        repo::search_lists(&conn, library, query).await
+        let mut lists = repo::search_lists(&conn, library, query).await?;
+        if let Some((namespace, vector)) = &query.vector {
+            lists.semantic = self
+                .photo_vectors
+                .nearest(&conn, library, namespace, vector, query.limit)
+                .await?;
+        }
+        Ok(lists)
     }
 
     async fn photo_assets_in(

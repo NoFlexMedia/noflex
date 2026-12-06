@@ -37,7 +37,7 @@ const ANALYSABLE: &str = "a.trashed_at IS NULL AND a.locked = 0";
 /// What search, people, places and duplicates list: [`ANALYSABLE`] photos
 /// other than a burst's frames behind its cover, which stand for the burst
 /// as the timeline shows it. The frames are still analysed and clustered.
-const LISTED: &str = "a.trashed_at IS NULL AND a.locked = 0 AND NOT EXISTS \
+pub(crate) const LISTED: &str = "a.trashed_at IS NULL AND a.locked = 0 AND NOT EXISTS \
      (SELECT 1 FROM works w WHERE w.id = a.work_id AND w.parent_id IS NOT NULL)";
 
 const LABEL_SOURCE: &str = "photos:labels";
@@ -72,7 +72,7 @@ fn int_at(row: &Row, index: usize) -> StorageResult<i64> {
     col_int(&row.get_value(index).map_err(map_turso)?)
 }
 
-fn encode(vector: &[f32]) -> StorageResult<Value> {
+pub(crate) fn encode(vector: &[f32]) -> StorageResult<Value> {
     if !vector.iter().all(|value| value.is_finite()) {
         return Err(StorageError::InvalidInput(
             "a vector holds a non-finite value".into(),
@@ -522,7 +522,8 @@ pub(crate) async fn forget_places(conn: &Connection, work: WorkId) -> StorageRes
     Ok(())
 }
 
-pub(crate) async fn record(conn: &Connection, record: &AnalysisRecord) -> StorageResult<()> {
+/// Returns the photo's library.
+pub(crate) async fn record(conn: &Connection, record: &AnalysisRecord) -> StorageResult<LibraryId> {
     let work = record.work_id;
     let library = library_of(conn, work).await?;
     // Places found for where the photo was before it was moved meanwhile are
@@ -623,7 +624,7 @@ pub(crate) async fn record(conn: &Connection, record: &AnalysisRecord) -> Storag
         .await
         .map_err(map_turso)?;
     }
-    Ok(())
+    Ok(library)
 }
 
 pub(crate) async fn prune_vectors(conn: &Connection) -> StorageResult<u64> {
@@ -648,47 +649,6 @@ pub(crate) async fn prune_vectors(conn: &Connection) -> StorageResult<u64> {
 
 // ---- Search ------------------------------------------------------------
 
-pub(crate) async fn nearest(
-    conn: &Connection,
-    library: LibraryId,
-    namespace: &str,
-    vector: &[f32],
-    limit: u32,
-) -> StorageResult<Vec<(WorkId, f32)>> {
-    // The engine scores every stored vector in place; a library of a few
-    // hundred thousand photos is a scan of that many rows.
-    let mut rows = conn
-        .query(
-            &format!(
-                "SELECT e.target_id, vector_distance_cos(e.vector_blob, ?2) AS distance \
-                 FROM embeddings e JOIN photo_assets a ON a.work_id = e.target_id \
-                 WHERE e.target_kind = 'photo' AND e.namespace = ?1 AND e.dimensions = ?3 \
-                 AND a.library_id = ?4 AND {LISTED} ORDER BY distance ASC LIMIT ?5"
-            ),
-            vec![
-                Value::Text(namespace.to_string()),
-                encode(vector)?,
-                Value::Integer(vector.len() as i64),
-                library_value(library),
-                Value::Integer(i64::from(limit.max(1))),
-            ],
-        )
-        .await
-        .map_err(map_turso)?;
-    let mut out = Vec::new();
-    while let Some(row) = rows.next().await.map_err(map_turso)? {
-        let distance = match row.get_value(1).map_err(map_turso)? {
-            Value::Real(distance) => distance,
-            _ => continue,
-        };
-        out.push((
-            WorkId::from_uuid(uuid_at(&row, 0)?),
-            (1.0 - distance) as f32,
-        ));
-    }
-    Ok(out)
-}
-
 async fn work_ids(conn: &Connection, sql: &str, params: Vec<Value>) -> StorageResult<Vec<WorkId>> {
     let mut rows = conn.query(sql, params).await.map_err(map_turso)?;
     let mut out = Vec::new();
@@ -711,10 +671,8 @@ pub(crate) async fn search_lists(
     query: &PhotoSearchQuery,
 ) -> StorageResult<PhotoSearchLists> {
     let limit = Value::Integer(i64::from(query.limit.max(1)));
+    // The semantic list is the caller's, from the library's vector index.
     let mut lists = PhotoSearchLists::default();
-    if let Some((namespace, vector)) = &query.vector {
-        lists.semantic = nearest(conn, library, namespace, vector, query.limit).await?;
-    }
     if !query.words.is_empty() {
         // The index is consulted only with its match alone in a subquery.
         lists.text = work_ids(
@@ -837,28 +795,27 @@ pub(crate) async fn assets_in(
     library: LibraryId,
     ids: &[WorkId],
 ) -> StorageResult<Vec<PhotoAsset>> {
-    if ids.is_empty() {
-        return Ok(Vec::new());
+    // By id alone: beside `library_id`, Turso reads the whole library
+    // through its index rather than look each id up.
+    let mut by_id: HashMap<WorkId, PhotoAsset> = HashMap::with_capacity(ids.len());
+    for chunk in ids.chunks(500) {
+        let placeholders = (1..=chunk.len())
+            .map(|i| format!("?{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let found = assets(
+            conn,
+            &format!("a.work_id IN ({placeholders}) AND {LISTED}"),
+            chunk.iter().map(|work| id(work.into_uuid())).collect(),
+        )
+        .await?;
+        by_id.extend(
+            found
+                .into_iter()
+                .filter(|asset| asset.library_id == library)
+                .map(|asset| (asset.work_id, asset)),
+        );
     }
-    let mut params = vec![library_value(library)];
-    let placeholders = ids
-        .iter()
-        .map(|work| {
-            params.push(id(work.into_uuid()));
-            format!("?{}", params.len())
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    let found = assets(
-        conn,
-        &format!("a.library_id = ?1 AND {LISTED} AND a.work_id IN ({placeholders})"),
-        params,
-    )
-    .await?;
-    let mut by_id: HashMap<WorkId, PhotoAsset> = found
-        .into_iter()
-        .map(|asset| (asset.work_id, asset))
-        .collect();
     Ok(ids.iter().filter_map(|work| by_id.remove(work)).collect())
 }
 

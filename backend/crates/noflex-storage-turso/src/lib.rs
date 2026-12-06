@@ -100,6 +100,7 @@ macro_rules! transact {
 // After `transact!`, which they use.
 mod photo_intelligence;
 mod photo_privacy;
+mod photo_vectors;
 
 #[derive(Clone, Debug)]
 pub struct TursoOptions {
@@ -136,6 +137,7 @@ pub struct TursoStore {
     busy_timeout: Duration,
     /// Whether the database was opened with a key, which a backup keeps.
     encrypted: bool,
+    photo_vectors: photo_vectors::PhotoVectors,
 }
 
 impl TursoStore {
@@ -166,6 +168,7 @@ impl TursoStore {
             },
             busy_timeout: options.busy_timeout,
             encrypted: options.encryption_key.is_some(),
+            photo_vectors: photo_vectors::PhotoVectors::default(),
         })
     }
 
@@ -649,6 +652,7 @@ impl Storage for TursoStore {
         // Held as a migration holds it, so no query sees a table half emptied.
         let _schema = self.gates.schema.write().await;
         let conn = self.writers.acquire().await?;
+        self.photo_vectors.clear();
         repo::erasure::erase_all(&conn).await
     }
     async fn finish_server_reset(&self) -> StorageResult<()> {

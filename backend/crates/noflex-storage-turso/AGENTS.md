@@ -12,6 +12,7 @@ The Turso implementation of `Storage`, with its migrations in `migrations/`. The
 - **Turso consults an FTS index only for a single-table query.** A join, an `OR` across two indexes, or a `LIMIT` beside a multi-key `ORDER BY` silently falls back to a scan scoring 0; put each `fts_match` alone in a subquery (`repo/search.rs`).
 - Build query strings with `LexicalQuery`, never from raw input, which is query syntax.
 - **`TursoOptions::encryption_key` encrypts every page, the MVCC log and the FTS indexes (AEGIS-256).** A database is made encrypted or not and opens only with its key. `VACUUM INTO` writes plaintext, so `backup_to` checkpoints under the schema gate and copies the sealed file instead.
+- **Photos' semantic search is an in-memory int8 index per library and model** (`photo_vectors.rs`), as Turso has no dense vector index: it ranks every vector by its codes, and the database scores the best few hundred exactly and drops what isn't listed. A write recording a photo's vector hands it to the index after committing; a photo deleted any other way is dropped when a search comes across it.
 
 ## Derived and guarded data
 

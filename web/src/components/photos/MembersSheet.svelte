@@ -2,7 +2,7 @@
 <script>
   import UserPlus from "phosphor-svelte/lib/UserPlus";
   import X from "phosphor-svelte/lib/X";
-  import { AddPhotoAlbumMemberStore, RemovePhotoAlbumMemberStore, SetPhotoAlbumMemberRoleStore } from "$houdini";
+  import { AddPhotoAlbumMemberStore, RemovePhotoAlbumMemberStore, SetPhotoAlbumMemberRoleStore, SetPhotoAlbumShareLocationStore } from "$houdini";
   import { request } from "$lib/graphql.js";
   import { attempt, confirmAction } from "$lib/ui.svelte.js";
   import Dialog from "$components/ui/Dialog.svelte";
@@ -36,6 +36,14 @@
 
   async function setRole(member, next) {
     if (await attempt(() => request(new SetPhotoAlbumMemberRoleStore(), { id: album.id, userId: member.userId, role: next }))) onchanged?.();
+  }
+
+  async function setLocation(share) {
+    const done = await attempt(
+      () => request(new SetPhotoAlbumShareLocationStore(), { id: album.id, shareLocation: share }),
+      share ? "Members see where these were taken" : "Location is left out for members",
+    );
+    if (done) onchanged?.();
   }
 
   async function remove(member) {
@@ -74,6 +82,14 @@
     {/each}
   </ul>
   {#if !album?.members?.length}<p class="none">{owner ? "Nobody else yet." : "Only you and its owner."}</p>{/if}
+  {#if owner}
+    <label class="toggle">
+      <input type="checkbox" class="switch" checked={album?.shareLocation ?? false} onchange={(event) => setLocation(event.currentTarget.checked)} />
+      <span><strong>Include location</strong><small>Members see where photos were taken, on the map and in what they download. Off, it’s left out of everything they get.</small></span>
+    </label>
+  {:else if album && !album.shareLocation}
+    <p class="none">Its owner shares these without where they were taken.</p>
+  {/if}
 </Dialog>
 
 <style>
@@ -85,5 +101,9 @@
   .who strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .who small { color: var(--text-3); font-size: 0.8rem; }
   .role { flex: none; width: 128px; }
+  .toggle { display: flex; align-items: center; gap: 12px; margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); cursor: pointer; }
+  .toggle span { display: grid; gap: 2px; }
+  .toggle strong { font-size: 0.9rem; font-weight: 600; }
+  .toggle small { color: var(--text-3); font-size: 0.8rem; }
   .none { color: var(--text-3); font-size: 0.88rem; margin-top: 8px; }
 </style>

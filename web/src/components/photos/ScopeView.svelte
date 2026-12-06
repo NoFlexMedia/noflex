@@ -111,7 +111,7 @@
   /** Save the picked photos as one zip, streamed from the server. */
   async function downloadAll() {
     busy = true;
-    await attempt(() => downloadPhotos({ workIds: chosen.map((tile) => tile.workId) }));
+    await attempt(() => downloadPhotos({ workIds: chosen.map((tile) => tile.workId) }, { others: chosen.some((tile) => !own(tile)) }));
     busy = false;
   }
 
@@ -119,7 +119,11 @@
    * A month or a day as a zip. The server reads a month of the viewer's own
    * timeline itself; anywhere else it's the month's photos as loaded.
    */
-  const downloadGroup = (what) => attempt(() => downloadPhotos(kind === "timeline" && what.month ? { month: what.month } : { workIds: what.workIds }));
+  const downloadGroup = (what) => {
+    const ids = new Set(what.workIds);
+    const others = timeline.assets.some((tile) => ids.has(tile.workId) && !own(tile));
+    return attempt(() => downloadPhotos(kind === "timeline" && what.month ? { month: what.month } : { workIds: what.workIds }, { others }));
+  };
 
   let actions = $derived.by(() => {
     const list = [];

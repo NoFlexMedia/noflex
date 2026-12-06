@@ -5,7 +5,7 @@
   import LinkSimple from "phosphor-svelte/lib/LinkSimple";
   import LockSimple from "phosphor-svelte/lib/LockSimple";
   import Trash from "phosphor-svelte/lib/Trash";
-  import { DeletePhotoShareLinkStore, LeavePartnerShareStore, SetPartnerSharePeopleStore, SetPartnerShareInTimelineStore, SharePhotoLibraryStore, StopSharingPhotoLibraryStore } from "$houdini";
+  import { DeletePhotoShareLinkStore, LeavePartnerShareStore, SetPartnerSharePeopleStore, SetPartnerShareInTimelineStore, SetPartnerShareLocationStore, SharePhotoLibraryStore, StopSharingPhotoLibraryStore } from "$houdini";
   import { failure, refetch, request } from "$lib/graphql.js";
   import { app } from "$lib/session.svelte.js";
   import { attempt, confirmAction, toast } from "$lib/ui.svelte.js";
@@ -30,14 +30,19 @@
   let fromDate = $state("");
   let onlyPeople = $state(false);
   let people = $state([]);
+  let withLocation = $state(false);
   let busy = $state(false);
   async function share(event) {
     event.preventDefault();
     busy = true;
     const since = fromDate ? new Date(`${fromDate}T00:00:00`).toISOString() : null;
-    const done = await attempt(() => request(new SharePhotoLibraryStore(), { username: partner.trim(), since, people: onlyPeople ? people : [] }), "Your library is shared");
+    const done = await attempt(() => request(new SharePhotoLibraryStore(), { username: partner.trim(), since, people: onlyPeople ? people : [], shareLocation: withLocation }), "Your library is shared");
     busy = false;
-    if (done) { partner = ""; fromDate = ""; onlyPeople = false; people = []; reload(); }
+    if (done) { partner = ""; fromDate = ""; onlyPeople = false; people = []; withLocation = false; reload(); }
+  }
+  async function setLocation(share) {
+    const done = await attempt(() => request(new SetPartnerShareLocationStore(), { shareLocation: share }), share ? "They see where your photos were taken" : "Location is left out for them");
+    if (done) reload();
   }
   // Who an existing share is limited to, changed in place.
   let editingPeople = $state(false);
@@ -91,7 +96,8 @@
       {#if outgoing}
         <div class="row-line">
           <span class="avatar" aria-hidden="true">{(outgoing.partner?.name ?? "?").slice(0, 1).toUpperCase()}</span>
-          <div class="grow"><strong>{outgoing.partner?.name ?? "Someone"}</strong><small>{outgoing.peopleOnly ? `Sees photos of ${namesOf(outgoing)}` : "Sees your photos"}{outgoing.since ? ` you took from ${date(outgoing.since)}` : ""}{outgoing.inTimeline ? " · in their timeline" : ""}</small></div>
+          <div class="grow"><strong>{outgoing.partner?.name ?? "Someone"}</strong><small>{outgoing.peopleOnly ? `Sees photos of ${namesOf(outgoing)}` : "Sees your photos"}{outgoing.since ? ` you took from ${date(outgoing.since)}` : ""}{outgoing.inTimeline ? " · in their timeline" : ""}{outgoing.shareLocation ? " · with location" : ""}</small></div>
+          <label class="check" title="They see where photos were taken, on the map and in what they download"><input type="checkbox" class="switch" checked={outgoing.shareLocation} onchange={(event) => setLocation(event.currentTarget.checked)} />Include location</label>
           <button class="btn sm" type="button" onclick={startEditing} aria-expanded={editingPeople}>Choose people</button>
           <button class="btn sm danger" type="button" onclick={stop}>Stop sharing</button>
         </div>
@@ -108,6 +114,7 @@
           <label class="field">From<input type="date" bind:value={fromDate} /><small>Empty shares all of it</small></label>
           <button class="btn primary" disabled={busy || !partner.trim() || (onlyPeople && !people.length)}>Share</button>
           <label class="check only"><input type="checkbox" class="switch" bind:checked={onlyPeople} />Only photos of certain people</label>
+          <label class="check only"><input type="checkbox" class="switch" bind:checked={withLocation} />Include location<small>They see where photos were taken; off, it’s left out of everything they get</small></label>
           {#if onlyPeople}<div class="people-edit"><PeoplePicker bind:selected={people} /></div>{/if}
         </form>
       {:else}
@@ -116,7 +123,7 @@
       {#each incoming as share (share.ownerId)}
         <div class="row-line">
           <span class="avatar" aria-hidden="true">{(share.owner?.name ?? "?").slice(0, 1).toUpperCase()}</span>
-          <div class="grow"><a href={`/photos/partners/${share.ownerId}`}><strong>{share.owner?.name ?? "Someone"}</strong></a><small>Shares {share.since ? `what they took from ${date(share.since)}` : "their library"} with you</small></div>
+          <div class="grow"><a href={`/photos/partners/${share.ownerId}`}><strong>{share.owner?.name ?? "Someone"}</strong></a><small>Shares {share.since ? `what they took from ${date(share.since)}` : "their library"} with you{share.shareLocation ? "" : ", without where photos were taken"}</small></div>
           <label class="check"><input type="checkbox" class="switch" checked={share.inTimeline} onchange={(event) => merge(share, event.currentTarget.checked)} />In my timeline</label>
           <a class="btn sm" href={`/photos/partners/${share.ownerId}`}>View</a>
           <button class="btn sm ghost" type="button" onclick={() => leave(share)}>Remove</button>

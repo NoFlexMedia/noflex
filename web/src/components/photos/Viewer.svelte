@@ -32,7 +32,7 @@
   import { attempt } from "$lib/ui.svelte.js";
   import Menu from "$components/ui/Menu.svelte";
   import MenuItem from "$components/ui/MenuItem.svelte";
-  import { downloadPhotos } from "./download.js";
+  import { downloadFile, downloadPhotos } from "./download.js";
   import Editor from "./editor/Editor.svelte";
   import PanoramaView from "./PanoramaView.svelte";
   import LikeButton from "./social/LikeButton.svelte";
@@ -158,14 +158,8 @@
     return { url: copy.url, name: `${stem(detail.fileName)}.${extension}`, label: "Download kept copy" };
   });
   const stem = (name) => (name || "photo").replace(/\.[^.]+$/, "");
-  function save(url, name) {
-    const link = document.createElement("a");
-    link.href = mediaUrl(url);
-    link.download = name;
-    document.body.append(link);
-    link.click();
-    link.remove();
-  }
+  /** Save one of its files, after asking what to leave out of it. */
+  const save = (url, name) => attempt(() => downloadFile(url, name, { others: detail?.ownerId !== app.viewer?.id }));
 
   // An edit's picture is made just after it's saved; ask again until it is.
   let following = 0;
@@ -315,7 +309,7 @@
         {#if kept}<MenuItem icon={DownloadSimple} onSelect={() => save(kept.url, kept.name)}>{kept.label}</MenuItem>{/if}
       </Menu>
     {:else if kept}
-      <a class="icon-btn" href={mediaUrl(kept.url)} download={kept.name} aria-label={kept.label} title={kept.label}><DownloadSimple /></a>
+      <button class="icon-btn" type="button" aria-label={kept.label} title={kept.label} onclick={() => save(kept.url, kept.name)}><DownloadSimple /></button>
     {/if}
     <button class="icon-btn" type="button" aria-label="Details" aria-pressed={showInfo} class:on={showInfo} onclick={() => { showInfo = !showInfo; showComments = false; }}><Info /></button>
     <Menu width={250} portal={element ?? undefined}>
@@ -326,7 +320,7 @@
       {#if pickedFrame}
         <MenuItem icon={DownloadSimple} onSelect={() => save(pickedFrame.url, `${stem(detail.fileName)}-frame-${topShot.indexOf(pickedFrame) + 1}.jpg`)}>Download this frame</MenuItem>
       {/if}
-      <MenuItem icon={FileZip} onSelect={() => attempt(() => downloadPhotos({ workIds: [id] }))}>Download as zip</MenuItem>
+      <MenuItem icon={FileZip} onSelect={() => attempt(() => downloadPhotos({ workIds: [id] }, { others: detail?.ownerId !== app.viewer?.id }))}>Download as zip</MenuItem>
       {#if onmove}
         <MenuItem icon={locked ? LockSimpleOpen : LockSimple} onSelect={() => onmove(id)}>{locked ? "Move out of Locked Folder" : "Move to Locked Folder"}</MenuItem>
       {/if}
@@ -409,7 +403,7 @@
             {#if detail.edit}
               <div><dt>Edited</dt><dd>{new Date(detail.edit.savedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}{#if detail.edit.state === "PENDING"} · saving…{:else if detail.edit.state === "FAILED"} · couldn’t be made{/if}</dd></div>
             {/if}
-            {#if raw}<div><dt>RAW</dt><dd><a href={mediaUrl(raw.url)} download>{bytes(raw.sizeBytes)} · download</a></dd></div>{/if}
+            {#if raw}<div><dt>RAW</dt><dd><button class="link" type="button" onclick={() => save(raw.url, "")}>{bytes(raw.sizeBytes)} · download</button></dd></div>{/if}
             {#if frames.length}<div><dt>Frames</dt><dd>{frames.length} more {frames.length === 1 ? "shot" : "shots"} of the moment</dd></div>{/if}
             <div>
               <dt>Kept as</dt>
@@ -484,6 +478,8 @@
   .place { display: block; }
   .coords { display: block; margin-top: 2px; font-size: 0.8rem; color: var(--text-3); }
   .name { overflow-wrap: anywhere; }
+  .link { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+  .link:hover { color: var(--accent); }
   .skeleton.line { height: 38px; border-radius: 8px; }
   @media (hover: none) { .nav { opacity: 0.8; } }
   @media (max-width: 759px) {

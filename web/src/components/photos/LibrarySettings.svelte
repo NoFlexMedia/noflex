@@ -7,6 +7,7 @@
   import Dialog from "$components/ui/Dialog.svelte";
   import Segmented from "$components/ui/Segmented.svelte";
   import EncryptionChoice from "./EncryptionChoice.svelte";
+  import { downloadPhotos } from "./download.js";
 
   /** `library` is `PhotoLibraryFields`, `policy` the viewer's `PhotoPolicy`; `onsaved(library)` follows a save. */
   let { open = $bindable(false), library, policy, onsaved } = $props();
@@ -77,6 +78,12 @@
     open = false;
   }
 
+  // The export asks what to leave out in a step of its own, in place of this sheet.
+  function exportAll() {
+    open = false;
+    void attempt(() => downloadPhotos({ library: true }));
+  }
+
   let used = $derived(library ? library.usage.storedBytes + library.usage.reservedBytes : 0);
 </script>
 
@@ -116,6 +123,13 @@
         {:else if library.encrypted !== form.encrypted}
           <small class="note">Saving {form.encrypted ? "encrypts" : "decrypts"} every photo already here, in the background.</small>
         {/if}
+        </fieldset>
+        <fieldset>
+        <legend>Backup</legend>
+        <div class="export">
+          <span><strong>Export your library</strong><small>Every photo and video as one zip, with your albums, edits and favorites, laid out like Google Takeout so it imports back here or elsewhere.</small></span>
+          <button class="btn" type="button" onclick={exportAll}>Export</button>
+        </div>
       </fieldset>
     </form>
   {/if}
@@ -140,6 +154,10 @@
   .toggle span { display: grid; }
   .toggle strong { font-size: 0.9rem; font-weight: 600; }
   .toggle small { color: var(--text-3); font-size: 0.8rem; }
+  .export { display: flex; align-items: center; gap: 14px; }
+  .export span { display: grid; gap: 2px; flex: 1; }
+  .export strong { font-size: 0.9rem; font-weight: 600; }
+  .export small { color: var(--text-3); font-size: 0.8rem; }
   .suffix { position: relative; display: block; }
   .suffix span { position: absolute; right: 13px; top: 50%; translate: 0 -50%; color: var(--text-3); font-size: 0.84rem; pointer-events: none; }
   .suffix input { padding-right: 52px !important; }

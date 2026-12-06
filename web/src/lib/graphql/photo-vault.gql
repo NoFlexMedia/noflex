@@ -50,8 +50,8 @@ mutation MovePhotosOutOfLockedFolder($workIds: [ID!]!) {
   movePhotosOutOfLockedFolder(workIds: $workIds)
 }
 
-mutation PreparePhotoDownload($workIds: [ID!], $month: String) {
-  preparePhotoDownload(workIds: $workIds, month: $month) { url fileName count }
+mutation PreparePhotoDownload($workIds: [ID!], $month: String, $library: Boolean! = false, $strip: PhotoStrip) {
+  preparePhotoDownload(workIds: $workIds, month: $month, library: $library, strip: $strip) { url fileName count }
 }
 
 query PhotoImports @cache(policy: NetworkOnly) {

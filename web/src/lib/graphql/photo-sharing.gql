@@ -33,6 +33,7 @@ fragment PartnerShareFields on PartnerShare {
   inTimeline
   createdAt
   peopleOnly
+  shareLocation
   people { id name kind cover { id box { x y width height } asset { workId thumbUrl thumbhash aspectRatio } } }
   owner { id name }
   partner { id name }
@@ -48,6 +49,7 @@ query PhotoAlbumPage($id: ID!) @cache(policy: CacheAndNetwork) {
     createdAt
     coverWorkId
     fidelity
+    shareLocation
     members { albumId userId name role addedAt }
     links { ...PhotoShareLinkFields }
   }
@@ -135,8 +137,8 @@ mutation RemovePhotoAlbumMember($id: ID!, $userId: ID!) {
   removePhotoAlbumMember(id: $id, userId: $userId) { albumId userId }
 }
 
-mutation SharePhotoLibrary($username: String!, $since: DateTime, $people: [ID!]!) {
-  sharePhotoLibrary(username: $username, since: $since, people: $people) { ...PartnerShareFields }
+mutation SharePhotoLibrary($username: String!, $since: DateTime, $people: [ID!]!, $shareLocation: Boolean) {
+  sharePhotoLibrary(username: $username, since: $since, people: $people, shareLocation: $shareLocation) { ...PartnerShareFields }
 }
 
 mutation SetPartnerSharePeople($people: [ID!]!) {
@@ -149,6 +151,14 @@ mutation StopSharingPhotoLibrary {
 
 mutation LeavePartnerShare($ownerId: ID!) {
   leavePartnerShare(ownerId: $ownerId) { ownerId partnerId }
+}
+
+mutation SetPartnerShareLocation($shareLocation: Boolean!) {
+  setPartnerShareLocation(shareLocation: $shareLocation) { ...PartnerShareFields }
+}
+
+mutation SetPhotoAlbumShareLocation($id: ID!, $shareLocation: Boolean!) {
+  setPhotoAlbumShareLocation(id: $id, shareLocation: $shareLocation) { id shareLocation }
 }
 
 mutation SetPartnerShareInTimeline($ownerId: ID!, $inTimeline: Boolean!) {

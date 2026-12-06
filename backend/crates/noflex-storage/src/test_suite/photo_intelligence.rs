@@ -1023,6 +1023,8 @@ pub(super) async fn photo_analysis_progress_counts<S: Storage + ?Sized>(store: &
             ("semantic", 0, 0, 3)
         ]
     );
+}
+
 /// Where a photo was found to be goes with its location: moved or cleared,
 /// its places go and are found again, and places found for where it was
 /// before aren't written over the move.

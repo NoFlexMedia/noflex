@@ -316,7 +316,7 @@ pub(super) async fn photo_edits_save_render_and_revert<S: Storage + ?Sized>(stor
     assert!(third.revision > second.revision, "revisions never repeat");
     assert!(
         store
-            .record_photo_edit_render(work, first.revision, false, &stale)
+            .record_photo_edit_render(work, first.revision, SealedUnder::Library, &stale)
             .await
             .is_ok_and(|recorded| !recorded),
         "an old render isn't this edit's"

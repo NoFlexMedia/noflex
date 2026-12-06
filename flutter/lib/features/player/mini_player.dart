@@ -253,6 +253,7 @@ class _FloatingCardState extends State<_FloatingCard> {
   /// Touch has no hover, so a first tap shows the controls for a while.
   final _revealed = signal(false);
   Timer? _conceal;
+  ScrollNotificationObserverState? _scrollObserver;
 
   /// The width a pinch started from.
   double _pinchFrom = 0;
@@ -263,9 +264,38 @@ class _FloatingCardState extends State<_FloatingCard> {
   PlaybackService get _service => getIt<PlaybackService>();
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final observer = ScrollNotificationObserver.maybeOf(context);
+    if (observer == _scrollObserver) return;
+    _scrollObserver?.removeListener(_onScroll);
+    _scrollObserver = observer;
+    observer?.addListener(_onScroll);
+  }
+
+  @override
   void dispose() {
+    _scrollObserver?.removeListener(_onScroll);
     _conceal?.cancel();
     super.dispose();
+  }
+
+  void _onScroll(ScrollNotification notification) {
+    // The observer also sends updates without a delta when dimensions change.
+    if (notification is OverscrollNotification ||
+        (notification is ScrollUpdateNotification &&
+            (notification.scrollDelta ?? 0) != 0)) {
+      _dismissControls();
+    }
+  }
+
+  void _dismissControls() {
+    _conceal?.cancel();
+    _conceal = null;
+    batch(() {
+      _revealed.value = false;
+      _hover.value = false;
+    });
   }
 
   void _reveal() {
@@ -343,38 +373,43 @@ class _FloatingCardState extends State<_FloatingCard> {
                   child: MouseRegion(
                     hitTestBehavior: HitTestBehavior.deferToChild,
                     onEnter: (_) => _hover.value = true,
+                    onHover: (_) => _hover.value = true,
                     onExit: (_) => _hover.value = false,
-                    child: Stack(
-                      children: [
-                        Positioned.fill(
-                          left: _grip,
-                          top: _grip,
-                          right: _grip,
-                          bottom: _grip,
-                          child: _card(
-                            start: miniStartWidth(
-                              window: screen.width,
+                    child: TapRegion(
+                      onTapOutside: (_) => _dismissControls(),
+                      child: Stack(
+                        children: [
+                          Positioned.fill(
+                            left: _grip,
+                            top: _grip,
+                            right: _grip,
+                            bottom: _grip,
+                            child: _card(
+                              start: miniStartWidth(
+                                window: screen.width,
+                                compact: compact,
+                              ),
+                              card: card,
+                              origin: origin,
+                              area: area,
+                              bounds: constraints.biggest,
+                              fit: fit,
                               compact: compact,
+                              controls: controls,
                             ),
-                            card: card,
-                            origin: origin,
-                            area: area,
-                            bounds: constraints.biggest,
+                          ),
+                          // A mouse has no pinch. Touch resizes the way the
+                          // system's own picture-in-picture does.
+                          _handle(
+                            place.corner,
+                            card,
                             fit: fit,
                             compact: compact,
-                            controls: controls,
+                            visible:
+                                _hover.value && held == null && away == null,
                           ),
-                        ),
-                        // A mouse has no pinch. Touch resizes the way the
-                        // system's own picture-in-picture does.
-                        _handle(
-                          place.corner,
-                          card,
-                          fit: fit,
-                          compact: compact,
-                          visible: _hover.value && held == null && away == null,
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),

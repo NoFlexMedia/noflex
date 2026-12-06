@@ -514,12 +514,23 @@
   let miniRevealTimer;
   let revealingTap = false;
   $effect(() => {
-    if (mini) return () => {
-      clearTimeout(miniRevealTimer);
-      miniHovered = miniRevealed = revealingTap = false;
+    if (!mini) return;
+    const dismissOutside = (event) => {
+      if (!event.composedPath().includes(root)) dismissMini();
+    };
+    const kinds = ["pointerdown", "scroll"];
+    for (const kind of kinds) window.addEventListener(kind, dismissOutside, { capture: true, passive: true });
+    return () => {
+      for (const kind of kinds) window.removeEventListener(kind, dismissOutside, { capture: true });
+      dismissMini();
+      revealingTap = false;
       gesture = shift = null;
     };
   });
+  function dismissMini() {
+    clearTimeout(miniRevealTimer);
+    miniHovered = miniRevealed = false;
+  }
   function revealMini() {
     miniRevealed = true;
     clearTimeout(miniRevealTimer);
@@ -552,6 +563,7 @@
     (fromExpand ? button : event.currentTarget).setPointerCapture(event.pointerId);
   }
   function miniMove(event) {
+    if (!gesture && event.pointerType !== "touch") miniHovered = true;
     if (gesture?.id !== event.pointerId) return;
     const dx = event.clientX - gesture.x;
     const dy = event.clientY - gesture.y;

@@ -739,6 +739,7 @@
 
   // A downloaded subtitle joins the file's tracks; the session lists it for
   // delivery only once restarted.
+  // A session lists its subtitle tracks when it starts, so a downloaded one needs a new session.
   async function useDownloadedSubtitle(index, tracks) {
     subtitleTracks = tracks.map((track, i) => ({ ...track, index: i }));
     subtitleIndex = index;

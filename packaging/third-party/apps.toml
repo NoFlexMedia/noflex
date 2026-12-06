@@ -2,7 +2,7 @@
 #
 # Third-party code the apps ship that their package managers don't track: the
 # libraries media_kit downloads prebuilt for each platform, and the bundled font.
-# Kept by reading each build, not generated from it; packaging/AGENTS.md says how.
+# Kept by reading each build, not generated from it; AGENTS.md here says how.
 # `cargo xtask third-party sync` turns it into flutter/assets/licenses/.
 
 # The media_kit commit this describes, as flutter/pubspec.lock resolves it.

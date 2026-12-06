@@ -223,6 +223,7 @@ export async function playWork(work: any, options: PlayOptions = {}): Promise<bo
   }
 }
 
+/** End playback at once. The player's `close()` brings the lights up first, then calls this. */
 export function closePlayer(): void {
   player.current = null;
   player.mini = false;

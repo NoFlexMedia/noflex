@@ -96,6 +96,7 @@
   }
 
   async function leave(room) {
+    // Leave the room's URL before the list drops it, or the invite effect above joins it again.
     if (await attempt(() => leaveRoom.mutate({ id: room.id }), "You left the room")) { goto("?", { replaceState: true }); refetch(rooms); }
   }
 

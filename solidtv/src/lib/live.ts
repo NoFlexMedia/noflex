@@ -3,7 +3,8 @@
 // GraphQL subscriptions over one shared `graphql-transport-ws` socket, through
 // `graphql-ws` as on the web. The token rides in `connection_init`, because a
 // browser's WebSocket can't set headers. Only the hosts with a WebSocket can
-// use it; NativeScript's runtime has none.
+// use it; NativeScript's runtime has none. Not urql's `subscriptionExchange`: the
+// retries, refusal handling and `onLive` are the TV's own, and nothing here is cached.
 
 import { stringifyDocument } from "@urql/core";
 import { createClient, type Client } from "graphql-ws";

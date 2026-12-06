@@ -4,6 +4,7 @@
 // (cast/AGENTS.md), so the site carries it at /cast/receiver/, copied as is,
 // with the web client's codec probe bundled beside each version as `codecs.js`
 // for it to run on the device.
+// Anything this reads from outside site/ must be in flake.nix's `site` fileset too.
 
 import { cpSync, readdirSync } from "node:fs";
 import { build } from "vite";

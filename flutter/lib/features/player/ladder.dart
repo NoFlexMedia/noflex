@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // Moving along an adaptive session's ladder, which libmpv can't do itself:
-// FFmpeg's HLS demuxer plays whichever variant it's given and never switches.
+// FFmpeg's HLS demuxer plays whichever variant it's given and never switches,
+// and handed a master it fetches every variant's first segment to probe them.
 // The player opens one variant's playlist and this says when another would
 // play better. Moving between the original and the ladder is AutoQuality's.
 

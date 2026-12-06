@@ -258,6 +258,7 @@ public class MainActivity extends Activity {
             });
         }
 
+        /** A <video> in a WebView doesn't hold off the screensaver, so the page asks. */
         @JavascriptInterface
         public void keepAwake(boolean on) {
             runOnUiThread(() -> {

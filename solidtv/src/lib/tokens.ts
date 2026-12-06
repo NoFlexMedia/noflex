@@ -41,6 +41,8 @@ export class SessionExpiredError extends Error {
 }
 
 const SERVER_KEY = "noflex.server";
+// Shared by every tab of the `browser` target, which hold the same refresh token and
+// trip the server's reuse detection: the web's tab locks aren't ported.
 const ACCOUNTS_KEY = "noflex.accounts";
 const ACTIVE_KEY = "noflex.active";
 

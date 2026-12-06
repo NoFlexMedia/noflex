@@ -686,6 +686,8 @@ pub trait Storage: Send + Sync + 'static {
         &self,
         media: MediaFileId,
     ) -> StorageResult<Vec<OptimizedVersion>>;
+    /// Every version with its full index and probe, so costly: for counts,
+    /// read [`Self::optimized_version_stats`].
     async fn list_optimized_versions(&self) -> StorageResult<Vec<OptimizedVersion>>;
     /// One page for showing: what needs a look first (running, failed, queued,
     /// ready), then the newest. Rows change places

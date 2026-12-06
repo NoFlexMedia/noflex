@@ -98,7 +98,7 @@ export const NAV_FADE = 28;
 export const PAGE_X = NAV_WIDTH + NAV_FADE + 28;
 export const PAGE_WIDTH = SCREEN.width - PAGE_X;
 
-/** Which way a gradient's colors run, first to last. */
+/** Which way a gradient's colors run, first to last. The shader's π/2 runs right to left, so name a way, never an angle. */
 export const toward = { down: 0, up: Math.PI, right: -Math.PI / 2 } as const;
 
 /** A linear gradient's shader props, its colors evenly spread unless given stops. */

@@ -147,6 +147,7 @@ jobs:
           mkdir -p dist/release
           mv "dist/noflex-$TARGET.tar.zst" "dist/release/noflex-$VERSION-server-$TARGET.tar.zst"
           nix develop .#no-flutter --command packaging/linux/package.sh "dist/noflex-$TARGET" "$VERSION" dist/release
+      # Stay on Inno Setup 6: 7's compiler labels its installers non-commercial.
       - name: Install Inno Setup
         if: runner.os == 'Windows'
         run: |

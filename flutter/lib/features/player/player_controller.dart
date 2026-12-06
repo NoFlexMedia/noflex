@@ -194,7 +194,8 @@ class PlayerController {
   bool get _ending => _phase == _Phase.closing || _disposed;
 
   /// The open stream may still be replaced: it isn't finished and the player
-  /// isn't closing.
+  /// isn't closing. A restart or quality move landing after that would start a
+  /// server session nobody stops.
   bool get _replaceable => !_ending && _opened?.finished == false;
 
   /// The watch room playing here, if any.
@@ -372,6 +373,7 @@ class PlayerController {
 
   Future<void> _open(ActivePlayback next) async {
     final opened = _opened = _Opened(next);
+    // One sync per room, kept across restarts so its sequence numbers carry on.
     if (next.room?.id != _room?.room.id) {
       _room?.dispose();
       _room = switch (next.room) {

@@ -77,7 +77,8 @@ enum Exit {
     /// An erasure was recorded, which the next start carries out.
     Restart,
     /// An administrator asked, to apply changed settings: the config files
-    /// are read again.
+    /// are read again. Logging isn't set up again, so `log.*` takes a real
+    /// restart.
     Reload,
 }
 

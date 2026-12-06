@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // Renders Inter into the MSDF atlases in public/fonts, which are committed: the
-// renderer draws SDF text only, and they change only with the character set.
+// renderer draws SDF text only, and they change only with the character set. Inter's
+// cv11, ss01 and ss03 aren't applied: msdf-bmfont-xml can't select stylistic sets.
 
 import { createRequire } from "node:module";
 import { promisify } from "node:util";

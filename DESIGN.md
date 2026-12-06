@@ -1,0 +1,134 @@
+# Design
+
+NoFlex has one design language across the web client, the app (phones, tablets, foldables, desktops), the TV app, the Cast receiver and the site. This file is the bar for new UI: the big ideas first, then the moments that carry them. Where clients differ, the web client is the reference.
+
+## Principles
+
+### One product, everywhere
+
+- **Every client is the same product.** Destinations, terms, structure, and the moments below carry across clients. A viewer moving from the TV to their phone should find the same app, adapted to the room and the input, not a different idea of it.
+- **Match the feel, not the pixels.** A client gets as close as is practical. Where a platform has an easy, native way to the same effect, take it rather than rebuilding the web's by hand.
+- **Diverge only for what's native or what doesn't translate.** Keep a platform's own UX where its people expect it: Android's predictive back and picture-in-picture window, the Material ripple, iOS's swipe back and system PiP, Google's own Cast button, tvOS handing Back to the system. Drop or reshape what would be strange or impractical there: hover means nothing on a phone, a pointer means nothing on a TV (focus does the job), and a TV's old engines can't hold rich motion. Native touches sit on top of our tokens and components; they never swap them for a stock Material or Cupertino look.
+
+### Artwork leads, chrome stays quiet
+
+- **Dark only, one accent.** Posters, backdrops and video carry the colour; the interface around them is near-black and quiet. The accent (lime) marks the primary action and what's selected, and little else.
+- **Tint from the artwork, nothing invented.** A page takes its ambient tint from its title's artwork (`--ambient`), so colour always comes from the content.
+- **Clean.** Every element earns its place: few borders, no decorative bars, no ornament for its own sake. Hierarchy comes from type, spacing and the artwork.
+
+### Not generic
+
+NoFlex must never look like a template or something generated. Avoid:
+
+- Gradient text, purple-to-blue gradients, glassmorphism stacked on glassmorphism, glowing orbs and blobs, decorative noise or hatching.
+- Sparkles, "magic" and "AI" flourishes; emoji standing in for icons.
+- Cards inside cards, grids of identical feature tiles, everything centred, everything rounded to the same pill.
+- Filler copy. Words are plain, specific and short, in sentence case, with real punctuation (’ · – …). Say what happened and what to do next; never cheerlead.
+
+### Everything answers
+
+- **Controls respond the moment they're touched.** A press sinks, a hover lifts, an indicator springs into place, a poster carries into the page it opens, a skip shows how far it went. A viewer should never wonder whether an input landed.
+- **Rich micro-interactions, all of them purposeful.** Each one shows where something came from, where it went, or that an input landed. None of them makes the viewer wait.
+
+### Motion is quick and purposeful
+
+- **Ease out by default; spring for physical response** (a press, a toast arriving, the seek bubble). Durations, easings, the rollout's step and the rise are shared tokens, never local values.
+- **Honour reduced motion everywhere.** What rolls in is simply there; what grows simply appears.
+- **The TV moves less.** Old TV engines can't hold the frame rate, so rich motion there is gated (`richMotion()`), and nothing animates for decoration: no shimmer on skeletons, no spinning rings while something loads.
+
+### Loading rarely looks like loading
+
+- Paint from cache first, and preload on intent (a hover, a focus).
+- Delay progress indicators so instant work shows none.
+- Hold the content's shape with skeletons drawn in the real layout's geometry (posters as posters, rails as rails), never a bare slab or one shape for every page.
+- Let artwork resolve in from a placeholder rather than pop.
+- A spinner is for something underway rather than arriving: a busy button, a channel starting, buffering, the next page of a list.
+
+### Every state is designed
+
+- Empty and failed states say what happened and offer the next step.
+- Failures the viewer caused surface as toasts; status the server knows is pushed live, never left stale.
+- A confirmation that destroys or forgets something starts on the safe choice.
+
+## Tokens
+
+`web/src/app.css` is canonical. Every other client ports it rather than inventing values, and a value changes in `web/` first.
+
+| Client | Tokens |
+| --- | --- |
+| Web | `web/src/app.css` |
+| App | `flutter/lib/theme.dart`, motion in `NfMotion` |
+| TV | `solidtv/src/theme.ts`, motion in `solidtv/src/lib/motion.ts` |
+| Cast receiver | `cast/receiver/v1/receiver.css`, in `vh` |
+| Site | `site/src/app.css`, with the same shared classes |
+
+- **Type is Inter**, scaled up for ten feet on the TV.
+- **Icons are Phosphor.** Simple Icons fills in brand marks Phosphor lacks, only to name a viewer's own devices and browsers. Brand marks are solid and single-colour: Phosphor's `fill` weight for its own logos beside them, an outline for anything generic. A wordmark (Samsung, LG) is unreadable at icon size, so show a plain icon and the name. Builds for Apple platforms draw no Apple mark, Safari's included, as App Review rejects them.
+- **Motion tokens:** `--ease-out` for nearly everything, `--ease-spring` for moments of physical response, the `--t-*` durations, and the rollout's `--stagger-step` (28 ms), `--stagger-cap` (14) and `--rise`.
+
+## Moments
+
+The signature interactions every client has. Each names the pieces that build it, so a change lands in all of them.
+
+### Theater dim
+
+Playback starts and ends in the dark, like a cinema's lights. Going in, the page dims to black before the picture fades up into it; leaving, the picture fades to black before the page comes back. Moving to the next episode keeps the lights down. Moving between the full player and the mini player keeps the quick fade the picture flies through, without a dim.
+
+| Client | Built by |
+| --- | --- |
+| Web | `theater` in `Player.svelte`; stop only through the player's `close()` |
+| App | `FullWindowRoute(theater:)`, `lightsUp` |
+| TV | `theater` in `theme.ts`, `player.veiled` |
+
+### Poster morph
+
+A poster flies between its card and the title page it opens, both ways: Home → title and back, and from every grid, rail and search result. It carries the image the card already shows, so nothing reloads mid-flight, and lands on the other side's poster. With nowhere to land it fades in place. Both ends hide their own poster while it flies, so what moves is the poster itself and never a copy over it. Nothing heavy draws under a flight, so it never stutters into a jump.
+
+| Client | Built by |
+| --- | --- |
+| Web | view transitions; `lib/transition.ts` hands out names, `data-morph` marks what may morph |
+| App | `PosterHero`, tagged per card |
+| TV | `lib/morph.ts`, drawn by `Morph` in `Shell` |
+
+### Rollout
+
+When a screen of posters first appears (a rail, a grid, a season's episodes, a title's chapters), its items roll out: each fades up a short rise, one stagger step after the one before, capped so a long list doesn't keep the viewer waiting. Items a lazy list builds later by scrolling just appear. New content (another season) rolls out again. A card a poster is flying back to is already settled, so the poster lands on something solid.
+
+| Client | Built by |
+| --- | --- |
+| Web | `.stagger` on the container, `style:--i` on each item |
+| App | `Rollout` and `RolloutItem` |
+| TV | `rollIn` |
+
+### Press, hover and focus
+
+- A press sinks on a spring and springs back on release; a scroll taking over the gesture lifts it again.
+- On the web a hover lifts a card and reveals its menu (also a right click); on touch a long press opens that menu as a bottom sheet; on a TV focus lifts it and holding OK opens it.
+- On the TV, **white means focused and nothing else**; the primary action rests in the accent.
+- Tabs and segmented controls move one indicator that springs to the new choice.
+
+### The player
+
+- **Controls fade in and out quickly** and get out of the way: they hide on their own while playing, and touching a control keeps them up.
+- **Touch drives the player from the middle.** A tap shows or hides the controls rather than pausing; a second tap on one half skips, and each further tap adds another step.
+- **The seek bubble.** A skip by the viewer's step (N) grows the playhead dot into a bubble with the run's signed total, so a viewer always sees how far they've gone: with N = 5, back, back, back, forward, forward, forward, forward, back reads −5, −10, −15, −10, −5, 0, +5, 0. It springs out of the dot, follows the playhead, holds while the presses keep coming, and settles back into the dot a moment after they stop.
+- **A phone held upright gets a page, not a picture**: the picture at the top, its details and tabs (episodes, chapters, cast, more like this) scrolling beneath. Turned sideways, it's the full-screen player.
+- **Leaving keeps it playing small.** The mini player is a floating card that stays wherever it's let go, holds its nearest corner, and snaps flush to an edge it's dropped near, and closes when thrown off one. Play or pause sits at its top left, close at its top right, and anywhere else expands it.
+- **What isn't reached for mid-film sits in Settings** (quality, speed, the blurred background, playback info), keeping the transport to what's used while watching.
+- **Skip intro and Up next float outside the controls**, so they show while the controls are hidden and one press takes them.
+- **Subtitles sit in the picture**, not in the letterbox, and lift clear of the controls while they show.
+- **The bars are never dead black**: the area the picture leaves is filled with its blurred artwork.
+
+### Arrivals and departures
+
+- Toasts rise in on the spring and drift out.
+- Sheets ease in on the shared curve; a pick acts and closes at once.
+- Pages fade in as the route changes, rising a little unless a poster is in flight.
+
+## Per client
+
+- **Web** is the reference. Hover and keyboard are first-class; layouts work at phone width, where submenus open in place as a page of the same menu.
+- **App** follows the web's design and motion with native route transitions, the Material ripple alongside our press, the system's back gestures and picture-in-picture, and layouts that adapt by width: more room shows more cards, not bigger ones; folds never split content; tabletop posture puts the picture above the controls.
+- **TV** is ten-foot: larger type, focus in place of hover, D-pad paths that never wander, and restraint for the renderer (see *The TV moves less*). What a remote is bad at (typing an address, approving a sign-in) is handed to a phone or a browser by QR code.
+- **Cast receiver** is our own player, not Google's: the NoFlex look over the video, artwork while loading, a spinner only after a delay.
+- **Site** may move more than the app (scroll-driven 3D, demos that loop once in view), but every motion honours reduced motion and every page reads without JavaScript.

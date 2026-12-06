@@ -24,7 +24,7 @@ async fn conformance() {
 }
 ```
 
-[`backend/AGENTS.md`](backend/AGENTS.md) has the full recipe.
+[`backend/crates/noflex-storage/AGENTS.md`](backend/crates/noflex-storage/AGENTS.md) has the full recipe.
 
 ## Plugin API
 

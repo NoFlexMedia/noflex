@@ -24,6 +24,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     partner_sees_the_library_from_the_shared_date(store).await;
     share_links_show_only_their_photos(store).await;
     grants_are_checked_as_they_are_written(store).await;
+    purging_a_burst_cover_brings_out_its_frames(store).await;
 }
 
 fn now() -> OffsetDateTime {
@@ -56,6 +57,18 @@ async fn land<S: Storage + ?Sized>(
     seed: u8,
     taken_at: OffsetDateTime,
 ) -> PhotoAsset {
+    land_shaped(store, owner, library, seed, taken_at, |_| {}).await
+}
+
+/// [`land`], shaped by `shape` before it lands.
+async fn land_shaped<S: Storage + ?Sized>(
+    store: &S,
+    owner: UserId,
+    library: LibraryId,
+    seed: u8,
+    taken_at: OffsetDateTime,
+    shape: impl FnOnce(&mut crate::photos::NewPhotoAsset),
+) -> PhotoAsset {
     let upload = make_upload(library, seed, 100);
     store
         .begin_photo_upload(&upload, None)
@@ -65,6 +78,7 @@ async fn land<S: Storage + ?Sized>(
     new.asset.taken_at = taken_at;
     new.asset.taken_offset_minutes = None;
     new.asset.taken_month = crate::photo_sharing::month_of(taken_at, None);
+    shape(&mut new);
     store
         .commit_photo_upload(upload.id, &new)
         .await
@@ -1133,5 +1147,71 @@ async fn grants_are_checked_as_they_are_written<S: Storage + ?Sized>(store: &S) 
     assert_eq!(
         scope_ids(store, owner, PhotoScope::Album(album.id)).await,
         vec![mine.work_id]
+    );
+}
+
+/// A burst whose cover is purged comes out from behind it, under a cover of
+/// what's left, and a frame left alone stands on its own.
+async fn purging_a_burst_cover_brings_out_its_frames<S: Storage + ?Sized>(store: &S) {
+    let (owner, library) = photographer(store, "burst-purger", false).await;
+    let at = datetime!(2026-04-02 9:30 UTC);
+    let mut frames = Vec::new();
+    for n in 0..3u8 {
+        frames.push(
+            land_shaped(
+                store,
+                owner,
+                library,
+                51 + n,
+                at + Duration::seconds(i64::from(n)),
+                |new| {
+                    new.asset.burst_id = Some("BURST20260402093000000".into());
+                    new.asset.burst_pick = n == 1;
+                },
+            )
+            .await
+            .work_id,
+        );
+    }
+    let (first, picked, last) = (frames[0], frames[1], frames[2]);
+    assert_eq!(
+        scope_ids(store, owner, PhotoScope::Timeline).await,
+        vec![picked]
+    );
+
+    let purge = |work: WorkId| async move {
+        store
+            .change_photo_assets(owner, &[work], &PhotoChange::Trash(now()))
+            .await
+            .expect("trash");
+        store
+            .purge_trashed_photos(&TrashPurge::Owner {
+                owner,
+                works: Some(vec![work]),
+            })
+            .await
+            .expect("purge")
+    };
+    assert_eq!(purge(picked).await, vec![picked]);
+    assert_eq!(
+        scope_ids(store, owner, PhotoScope::Timeline).await,
+        vec![first],
+        "the earliest frame left stands for the burst"
+    );
+    assert_eq!(
+        store
+            .photo_burst(first)
+            .await
+            .expect("burst")
+            .iter()
+            .map(|a| a.work_id)
+            .collect::<Vec<_>>(),
+        vec![first, last]
+    );
+    assert_eq!(purge(first).await, vec![first]);
+    assert_eq!(
+        scope_ids(store, owner, PhotoScope::Timeline).await,
+        vec![last],
+        "the last frame stands alone"
     );
 }

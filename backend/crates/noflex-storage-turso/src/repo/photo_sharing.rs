@@ -490,10 +490,19 @@ pub(crate) async fn purge_trashed(
             }
         };
     let queued = Value::Text(dt_to_text(OffsetDateTime::now_utc())?);
+    let mut behind = Vec::new();
     for chunk in doomed.chunks(CHUNK) {
         let mut params: Vec<Value> = chunk.iter().map(|w| id(w.into_uuid())).collect();
-        params.push(queued.clone());
         let ids = placeholders(1, chunk.len());
+        behind.extend(
+            work_ids(
+                conn,
+                &format!("SELECT id FROM works WHERE parent_id IN ({ids})"),
+                params.clone(),
+            )
+            .await?,
+        );
+        params.push(queued.clone());
         let at = chunk.len() + 1;
         conn.execute(
             &format!(
@@ -514,7 +523,33 @@ pub(crate) async fn purge_trashed(
         .await
         .map_err(map_turso)?;
     }
+    behind.retain(|frame| !doomed.contains(frame));
+    elect_new_covers(conn, &behind).await?;
     Ok(doomed)
+}
+
+/// Bring `frames`, whose burst's cover is gone, out from behind it: each
+/// burst is grouped again under a cover of what's left of it, or a lone frame
+/// stands on its own.
+async fn elect_new_covers(conn: &Connection, frames: &[WorkId]) -> StorageResult<()> {
+    let mut regrouped = std::collections::HashSet::new();
+    for frame in frames {
+        conn.execute(
+            "UPDATE works SET parent_id = NULL, root_id = id WHERE id = ?1",
+            vec![id(frame.into_uuid())],
+        )
+        .await
+        .map_err(map_turso)?;
+    }
+    for frame in frames {
+        let Some(asset) = super::photos::get_asset(conn, *frame).await? else {
+            continue;
+        };
+        if regrouped.insert((asset.library_id, asset.burst_id.clone(), asset.locked)) {
+            super::photo_saver::regroup_burst(conn, &asset).await?;
+        }
+    }
+    Ok(())
 }
 
 // ---- Albums ------------------------------------------------------------

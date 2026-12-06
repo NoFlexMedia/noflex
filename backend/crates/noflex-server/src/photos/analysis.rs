@@ -25,7 +25,7 @@ use std::{
 
 use async_trait::async_trait;
 use image::RgbImage;
-use noflex_core::{LibraryId, PhotoDetectionId, WorkId};
+use noflex_core::{PhotoDetectionId, WorkId};
 use noflex_graphql::{
     AnalysisModel, PhotoAnalysisKind, PhotoAnalysisModel, PhotoAnalysisModels, PhotoModelError,
     PhotoModelState,
@@ -56,9 +56,6 @@ const BATCH: u32 = 16;
 const IDLE_POLL: Duration = Duration::from_secs(20);
 /// How long a photo whose model failed to run waits before it's tried again.
 const RETRY_AFTER: Duration = Duration::from_secs(30 * 60);
-/// How often the people and pets are regrouped while photos keep arriving;
-/// otherwise whenever the queue drains.
-const RECLUSTER_EVERY: Duration = Duration::from_secs(60 * 60);
 /// Bumped when the label rules change, so photos are labelled again.
 const LABEL_RULES: u32 = 1;
 const PHASH_MODEL: &str = "phash-dct-1";
@@ -235,15 +232,10 @@ impl PhotoAnalysisWorker {
 
     pub fn spawn(self: Arc<Self>) {
         tokio::spawn(async move {
-            let mut last_recluster = Instant::now();
             let mut models = self.models.subscribe();
             loop {
                 self.want_models().await;
-                let (analysed, touched) = self.run_until_drained().await;
-                if !touched.is_empty() || last_recluster.elapsed() >= RECLUSTER_EVERY {
-                    self.people.recluster_all(&self.task).await;
-                    last_recluster = Instant::now();
-                }
+                let analysed = self.run_until_drained().await;
                 if analysed == 0 {
                     if let Err(error) = self.ingest.storage().prune_photo_vectors().await {
                         tracing::warn!(%error, "photos: pruning vectors failed");
@@ -445,14 +437,12 @@ impl PhotoAnalysisWorker {
             .insert(work, Instant::now() + RETRY_AFTER);
     }
 
-    /// Analyse until nothing is left, returning how many photos were and the
-    /// libraries whose faces or pets changed.
-    async fn run_until_drained(&self) -> (usize, HashSet<LibraryId>) {
+    /// Analyse until nothing is left, returning how many photos were.
+    async fn run_until_drained(&self) -> usize {
         let slots = self.slots();
         let wanted = slots.all();
         let storage = self.ingest.storage().clone();
         let mut gate = self.pressure.gate();
-        let mut touched = HashSet::new();
         let mut analysed = 0;
         let mut run = None;
         // Each batch is read from past the last, so a batch of photos put off
@@ -492,8 +482,9 @@ impl PhotoAnalysisWorker {
                             || record.pets.as_ref().is_some_and(|(_, p)| !p.is_empty());
                         match storage.record_photo_analysis(&record).await {
                             Ok(()) => {
+                                // The people worker places them, in its own time.
                                 if people {
-                                    touched.insert(item.asset.library_id);
+                                    self.people.wake();
                                 }
                                 tracing::debug!(
                                     slots = ?item.slots,
@@ -518,13 +509,8 @@ impl PhotoAnalysisWorker {
                 guard.finished(ok);
                 analysed += 1;
             }
-            // New faces and pets join who they look like at once; finding
-            // new people waits for the queue to drain.
-            for library in &touched {
-                self.people.assign_new(*library).await;
-            }
         }
-        (analysed, touched)
+        analysed
     }
 
     /// The picture every slot reads, upright and no larger than a preview,

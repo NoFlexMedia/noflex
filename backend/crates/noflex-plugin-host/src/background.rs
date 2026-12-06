@@ -41,6 +41,8 @@ pub enum BackgroundTaskKind {
     /// Reading people's photos for search, faces, pets, text, labels and
     /// places. Never names a photo: they're their owners' alone.
     PhotoAnalysis,
+    /// Grouping the faces and animals analysis finds into people and pets.
+    PhotoPeople,
     /// Clearing photo uploads abandoned part way.
     PhotoUploads,
     /// Deleting photos trashed long enough ago.

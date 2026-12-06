@@ -681,6 +681,10 @@ enum BackgroundTaskKind {
 	"""
 	PHOTO_ANALYSIS
 	"""
+	Grouping the faces and animals analysis finds into people and pets.
+	"""
+	PHOTO_PEOPLE
+	"""
 	Clearing photo uploads abandoned part way.
 	"""
 	PHOTO_UPLOADS

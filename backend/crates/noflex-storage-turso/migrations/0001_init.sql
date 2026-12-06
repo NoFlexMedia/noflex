@@ -1569,16 +1569,20 @@ CREATE TABLE IF NOT EXISTS photo_analysis (
 -- A person or pet: the faces or animals taken to be one. `confirmed` once
 -- the owner has named, merged, split or hidden it, after which clustering
 -- adds to it but never dissolves it. The cover is a detection, cleared by
--- hand as detections go.
+-- hand as detections go. `centroid` is the sum of its members' vectors, so
+-- new members are added in without reading the rest; null when a change by
+-- hand, or a member analysed again, means it has to be worked out again.
 CREATE TABLE IF NOT EXISTS photo_clusters (
-    id           BLOB PRIMARY KEY,
-    library_id   BLOB NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
-    kind         TEXT NOT NULL CHECK (kind IN ('face', 'pet')),
-    name         TEXT,
-    cover_id     BLOB,
-    hidden       INTEGER NOT NULL DEFAULT 0,
-    confirmed    INTEGER NOT NULL DEFAULT 0,
-    created_at   TEXT NOT NULL
+    id              BLOB PRIMARY KEY,
+    library_id      BLOB NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    kind            TEXT NOT NULL CHECK (kind IN ('face', 'pet')),
+    name            TEXT,
+    cover_id        BLOB,
+    hidden          INTEGER NOT NULL DEFAULT 0,
+    confirmed       INTEGER NOT NULL DEFAULT 0,
+    created_at      TEXT NOT NULL,
+    centroid        BLOB,
+    centroid_count  INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS photo_clusters_library ON photo_clusters(library_id, kind);
@@ -1586,7 +1590,9 @@ CREATE INDEX IF NOT EXISTS photo_clusters_library ON photo_clusters(library_id, 
 -- A face or pet found in a photo. The box and landmarks are fractions of the
 -- upright picture's sides; its vector is in `embeddings` under
 -- target_kind 'detection'. `by_user` when the owner put it where it is,
--- which nothing automatic undoes.
+-- which nothing automatic undoes. `considered` once a clustering pass has
+-- looked at it: one left in no cluster is looked at again only beside a new
+-- detection near it, or by a full pass.
 CREATE TABLE IF NOT EXISTS photo_detections (
     id         BLOB PRIMARY KEY,
     work_id    BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
@@ -1601,12 +1607,24 @@ CREATE TABLE IF NOT EXISTS photo_detections (
     quality    REAL NOT NULL,
     label      TEXT,
     cluster_id BLOB REFERENCES photo_clusters(id) ON DELETE SET NULL,
-    by_user    INTEGER NOT NULL DEFAULT 0
+    by_user    INTEGER NOT NULL DEFAULT 0,
+    considered INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS photo_detections_work ON photo_detections(work_id);
 CREATE INDEX IF NOT EXISTS photo_detections_cluster ON photo_detections(cluster_id);
 CREATE INDEX IF NOT EXISTS photo_detections_library ON photo_detections(library_id, kind);
+
+-- When a library's people or pets were last regrouped from scratch, and how
+-- many detections were in no cluster right after, so the next full pass
+-- comes a day later or once that many more have gathered.
+CREATE TABLE IF NOT EXISTS photo_clustering (
+    library_id BLOB NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL CHECK (kind IN ('face', 'pet')),
+    full_at    TEXT NOT NULL,
+    unplaced   INTEGER NOT NULL,
+    PRIMARY KEY (library_id, kind)
+);
 
 -- "Not this person": a detection is never put back in a cluster its owner
 -- took it out of.

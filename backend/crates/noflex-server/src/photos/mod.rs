@@ -12,6 +12,7 @@
 
 mod analysis;
 mod avif;
+mod cluster_worker;
 mod convert;
 mod derive;
 mod edit;

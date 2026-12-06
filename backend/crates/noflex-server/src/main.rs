@@ -687,6 +687,10 @@ async fn run(
         noflex_server::photos::face_model(),
         noflex_server::photos::pet_model(),
     ));
+    photo_people.clone().spawn(
+        pressure.clone(),
+        task(noflex_plugin_host::BackgroundTaskKind::PhotoPeople),
+    );
     // Built before the schema, which asks it which models are in place.
     let photo_analysis = Arc::new(
         noflex_server::photos::PhotoAnalysisWorker::new(

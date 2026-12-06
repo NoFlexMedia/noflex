@@ -418,6 +418,10 @@ async fn replace_detections(
         )
         .await?;
     }
+    // Their faces came back with new vectors, and the ones not found again
+    // are gone from them.
+    let carried: Vec<uuid::Uuid> = old.iter().filter_map(|d| d.cluster).collect();
+    super::photo_clustering::clear_centroids(conn, &carried).await?;
     Ok(())
 }
 
@@ -888,8 +892,12 @@ pub(crate) async fn libraries_unclustered(
 ) -> StorageResult<Vec<LibraryId>> {
     let mut rows = conn
         .query(
-            "SELECT DISTINCT library_id FROM photo_detections \
-             WHERE kind = ?1 AND cluster_id IS NULL AND by_user = 0",
+            &format!(
+                "SELECT DISTINCT d.library_id FROM photo_detections d \
+                 JOIN photo_assets a ON a.work_id = d.work_id \
+                 WHERE d.kind = ?1 AND d.cluster_id IS NULL AND d.by_user = 0 \
+                 AND d.considered = 0 AND {ANALYSABLE}"
+            ),
             vec![Value::Text(kind.as_str().into())],
         )
         .await
@@ -989,23 +997,49 @@ async fn drop_empty_clusters(
     Ok(())
 }
 
+/// The cluster `detection` is in, if any.
+async fn cluster_of(conn: &Connection, detection: uuid::Uuid) -> StorageResult<Option<uuid::Uuid>> {
+    let mut rows = conn
+        .query(
+            "SELECT cluster_id FROM photo_detections WHERE id = ?1",
+            vec![id(detection)],
+        )
+        .await
+        .map_err(map_turso)?;
+    match rows.next().await.map_err(map_turso)? {
+        Some(row) => opt_uuid_at(&row, 0),
+        None => Ok(None),
+    }
+}
+
 pub(crate) async fn apply_plan(
     conn: &Connection,
     library: LibraryId,
     kind: DetectionKind,
     plan: &ClusterPlan,
 ) -> StorageResult<()> {
+    let mut touched = HashSet::new();
+    let mut created = HashSet::new();
     for (cluster, members) in &plan.create {
         create_cluster(conn, library, kind, *cluster, false).await?;
+        created.insert(cluster.into_uuid());
         for detection in members {
+            touched.extend(cluster_of(conn, detection.into_uuid()).await?);
             auto_assign(conn, library, kind, *detection, *cluster).await?;
         }
     }
     for (detection, cluster) in &plan.assign {
-        if cluster_row(conn, library, *cluster).await?.0 == kind {
+        // Merged away by hand since the plan was made.
+        let Ok((of_kind, _)) = cluster_row(conn, library, *cluster).await else {
+            continue;
+        };
+        if of_kind == kind {
+            touched.extend(cluster_of(conn, detection.into_uuid()).await?);
+            touched.insert(cluster.into_uuid());
             auto_assign(conn, library, kind, *detection, *cluster).await?;
         }
     }
+    super::photo_clustering::settle_plan(conn, library, kind, plan, &touched, &created).await?;
     drop_empty_clusters(conn, library, kind).await
 }
 
@@ -1281,6 +1315,7 @@ pub(crate) async fn merge_clusters(
     )
     .await
     .map_err(map_turso)?;
+    super::photo_clustering::clear_centroids(conn, &[target.into_uuid()]).await?;
     require_cluster(conn, library, target).await
 }
 
@@ -1306,6 +1341,12 @@ pub(crate) async fn split_cluster(
         kind = Some(detection.kind);
     }
     let kind = kind.ok_or_else(|| StorageError::InvalidInput("nothing to split off".into()))?;
+    let mut left = HashSet::new();
+    for member in members {
+        left.extend(cluster_of(conn, member.into_uuid()).await?);
+    }
+    let left: Vec<uuid::Uuid> = left.into_iter().collect();
+    super::photo_clustering::clear_centroids(conn, &left).await?;
     let cluster = PhotoClusterId::new();
     create_cluster(conn, library, kind, cluster, true).await?;
     for member in members {
@@ -1363,6 +1404,7 @@ pub(crate) async fn reject_detection(
         )
         .await
         .map_err(map_turso)?;
+        super::photo_clustering::clear_centroids(conn, &[cluster.into_uuid()]).await?;
     }
     conn.execute(
         "UPDATE photo_detections SET cluster_id = NULL, by_user = 1 WHERE id = ?1",
@@ -1404,6 +1446,13 @@ pub(crate) async fn assign_detection(
     )
     .await
     .map_err(map_turso)?;
+    let changed: Vec<uuid::Uuid> = found
+        .cluster_id
+        .map(PhotoClusterId::into_uuid)
+        .into_iter()
+        .chain([cluster.into_uuid()])
+        .collect();
+    super::photo_clustering::clear_centroids(conn, &changed).await?;
     require_detection(conn, library, detection).await
 }
 

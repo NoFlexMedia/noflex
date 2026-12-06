@@ -19,6 +19,7 @@ pub(crate) mod media_files;
 pub(crate) mod media_streams;
 pub(crate) mod multi_server;
 pub(crate) mod optimized_versions;
+pub(crate) mod photo_clustering;
 pub(crate) mod photo_devices;
 pub(crate) mod photo_duplicates;
 pub(crate) mod photo_edits;

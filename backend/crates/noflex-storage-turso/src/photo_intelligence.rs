@@ -8,9 +8,10 @@ use noflex_core::{LibraryId, PhotoClusterId, PhotoDetectionId, TagId, WorkId};
 use noflex_storage::{
     PhotoIntelligenceStorage, StorageError, StorageResult,
     photo_intelligence::{
-        AnalysisRecord, AnalysisSlot, ClusterPlan, DetectionKind, DetectionVector, DuplicatePair,
-        PendingAnalysis, PhotoCluster, PhotoDetection, PhotoMapPoint, PhotoPlace, PhotoSearchLists,
-        PhotoSearchQuery, SlotProgress,
+        AnalysisRecord, AnalysisSlot, ClusterCentroid, ClusterPlan, ClusteringState, DetectionKind,
+        DetectionPool, DetectionVector, DuplicatePair, PendingAnalysis, PhotoCluster,
+        PhotoDetection, PhotoMapPoint, PhotoPlace, PhotoSearchLists, PhotoSearchQuery,
+        SlotProgress,
     },
     photos::PhotoAsset,
 };
@@ -112,6 +113,41 @@ impl PhotoIntelligenceStorage for TursoStore {
     ) -> StorageResult<Vec<LibraryId>> {
         let (_schema, conn) = self.reader().await?;
         repo::libraries_unclustered(&conn, kind).await
+    }
+
+    async fn photo_detection_vector_page(
+        &self,
+        library: LibraryId,
+        kind: DetectionKind,
+        namespace: &str,
+        pool: DetectionPool,
+        after: Option<PhotoDetectionId>,
+        limit: u32,
+    ) -> StorageResult<Vec<DetectionVector>> {
+        let (_schema, conn) = self.reader().await?;
+        crate::repo::photo_clustering::page(&conn, library, kind, namespace, pool, after, limit)
+            .await
+    }
+
+    async fn refresh_photo_cluster_centroids(
+        &self,
+        library: LibraryId,
+        kind: DetectionKind,
+        namespace: &str,
+    ) -> StorageResult<Vec<ClusterCentroid>> {
+        // Every change to a cluster's members writes its row, so one made
+        // while this reads them conflicts with its write and it runs again.
+        transact!(self, Lane::Concurrent, |conn| {
+            crate::repo::photo_clustering::refresh_centroids(conn, library, kind, namespace)
+        })
+    }
+
+    async fn photo_clustering_states(
+        &self,
+        kind: DetectionKind,
+    ) -> StorageResult<Vec<ClusteringState>> {
+        let (_schema, conn) = self.reader().await?;
+        crate::repo::photo_clustering::states(&conn, kind).await
     }
 
     async fn apply_photo_cluster_plan(

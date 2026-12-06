@@ -312,6 +312,7 @@ pub(super) async fn photo_intelligence_stays_in_its_library<S: Storage + ?Sized>
             &ClusterPlan {
                 create: vec![(my_person, vec![mine_face, their_face])],
                 assign: Vec::new(),
+                ..ClusterPlan::default()
             },
         )
         .await
@@ -435,6 +436,7 @@ pub(super) async fn photo_corrections_stand<S: Storage + ?Sized>(store: &S) {
             &ClusterPlan {
                 create: vec![(person, faces.clone())],
                 assign: Vec::new(),
+                ..ClusterPlan::default()
             },
         )
         .await
@@ -459,6 +461,7 @@ pub(super) async fn photo_corrections_stand<S: Storage + ?Sized>(store: &S) {
             &ClusterPlan {
                 create: Vec::new(),
                 assign: vec![(faces[1], person)],
+                ..ClusterPlan::default()
             },
         )
         .await
@@ -586,6 +589,7 @@ pub(super) async fn analyse_alike<S: Storage + ?Sized>(
             &ClusterPlan {
                 create: vec![(person, faces)],
                 assign: Vec::new(),
+                ..ClusterPlan::default()
             },
         )
         .await
@@ -832,6 +836,7 @@ pub(super) async fn partner_share_limited_to_people<S: Storage + ?Sized>(store: 
                     (bo, vec![face_of(works[1]).await]),
                 ],
                 assign: Vec::new(),
+                ..ClusterPlan::default()
             },
         )
         .await
@@ -849,6 +854,7 @@ pub(super) async fn partner_share_limited_to_people<S: Storage + ?Sized>(store: 
             &ClusterPlan {
                 create: vec![(their_person, vec![their_face])],
                 assign: Vec::new(),
+                ..ClusterPlan::default()
             },
         )
         .await
@@ -1139,6 +1145,7 @@ pub(super) async fn corrections_skip_hidden_photos<S: Storage + ?Sized>(store: &
             &ClusterPlan {
                 create: vec![(person, vec![kept])],
                 assign: Vec::new(),
+                ..ClusterPlan::default()
             },
         )
         .await

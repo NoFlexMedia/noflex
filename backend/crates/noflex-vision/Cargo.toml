@@ -11,6 +11,8 @@ description = "What Photos' models see: preparing pictures for them, reading the
 noflex-core = { workspace = true }
 async-trait = { workspace = true }
 image = { workspace = true }
+instant-distance = { workspace = true }
+rayon = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]

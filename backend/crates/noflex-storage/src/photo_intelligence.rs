@@ -257,6 +257,57 @@ pub struct ClusterPlan {
     pub create: Vec<(PhotoClusterId, Vec<PhotoDetectionId>)>,
     /// Detections to move into an existing cluster.
     pub assign: Vec<(PhotoDetectionId, PhotoClusterId)>,
+    /// Detections the pass looked at, which no pass but a full one looks at
+    /// again unless something new comes near them.
+    pub considered: Vec<PhotoDetectionId>,
+    /// Clusters' centroids as the pass leaves them. Each is written only if
+    /// the cluster's centroid is still the one the pass read; a cluster
+    /// that gains or loses a detection without one here is left to
+    /// [`PhotoIntelligenceStorage::refresh_photo_cluster_centroids`].
+    pub centroids: Vec<ClusterCentroid>,
+    /// Set for a pass over every detection.
+    pub full: Option<FullPass>,
+}
+
+/// A clustering pass over every detection of a kind in a library.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FullPass {
+    /// The last detection it read, in id order: those after it came since,
+    /// and are still new.
+    pub through: PhotoDetectionId,
+    pub at: OffsetDateTime,
+}
+
+/// A cluster's centroid, kept as the sum of its members' vectors so a new
+/// member is added in without reading the others.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClusterCentroid {
+    pub cluster: PhotoClusterId,
+    pub sum: Vec<f32>,
+    pub members: u32,
+}
+
+/// Which of a library's detections a page reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetectionPool {
+    /// In no cluster and placed by no one, and not yet considered by a
+    /// clustering pass.
+    New,
+    /// In no cluster and placed by no one, considered already: what no
+    /// group took.
+    Unplaced,
+}
+
+/// Where a library's people or pets stand with regrouping from scratch.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClusteringState {
+    pub library: LibraryId,
+    /// When they were last regrouped from scratch.
+    pub full_at: Option<OffsetDateTime>,
+    /// Detections in no cluster and placed by no one now.
+    pub unplaced: u32,
+    /// As many as there were right after that.
+    pub unplaced_at_full: u32,
 }
 
 /// Where one photo was taken, as the gazetteer names it.
@@ -454,15 +505,47 @@ pub trait PhotoIntelligenceStorage: Send + Sync {
         namespace: &str,
     ) -> StorageResult<Vec<DetectionVector>>;
 
-    /// Libraries with detections of `kind` in no cluster.
+    /// Libraries with detections of `kind` no clustering pass has
+    /// considered yet ([`DetectionPool::New`]).
     async fn photo_libraries_unclustered(
         &self,
         kind: DetectionKind,
     ) -> StorageResult<Vec<LibraryId>>;
 
+    /// Up to `limit` of `library`'s detections of `kind` in `pool`, with
+    /// their vectors under `namespace`, in id order after `after`. Trashed
+    /// and locked photos' are left out.
+    async fn photo_detection_vector_page(
+        &self,
+        library: LibraryId,
+        kind: DetectionKind,
+        namespace: &str,
+        pool: DetectionPool,
+        after: Option<PhotoDetectionId>,
+        limit: u32,
+    ) -> StorageResult<Vec<DetectionVector>>;
+
+    /// Every cluster of `kind` in `library` with its centroid under
+    /// `namespace`, worked out again first for those whose members changed
+    /// by hand, or whose centroid was found by another model.
+    async fn refresh_photo_cluster_centroids(
+        &self,
+        library: LibraryId,
+        kind: DetectionKind,
+        namespace: &str,
+    ) -> StorageResult<Vec<ClusterCentroid>>;
+
+    /// Every library with detections of `kind`, and how regrouping them
+    /// from scratch stands.
+    async fn photo_clustering_states(
+        &self,
+        kind: DetectionKind,
+    ) -> StorageResult<Vec<ClusteringState>>;
+
     /// Carry out a clustering pass's plan. Detections placed by their owner,
     /// and confirmed clusters, are left as they are whatever it says; an
-    /// unconfirmed cluster left with nothing in it goes.
+    /// unconfirmed cluster left with nothing in it goes. A full pass marks
+    /// every detection it read considered and records when it ran.
     async fn apply_photo_cluster_plan(
         &self,
         library: LibraryId,

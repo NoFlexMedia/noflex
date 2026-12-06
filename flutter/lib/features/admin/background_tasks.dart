@@ -17,6 +17,7 @@ const taskLabels = {
   'PHOTO_OPTIMIZE': 'Storage saver',
   'PHOTO_EDITS': 'Photo edits',
   'PHOTO_ANALYSIS': 'Photos',
+  'PHOTO_PEOPLE': 'People and pets',
   'PHOTO_UPLOADS': 'Unfinished uploads',
   'PHOTO_TRASH': 'Photos trash',
   'PHOTO_ENCRYPTION': 'Photos encryption',
@@ -45,6 +46,9 @@ const taskAbout = {
   'PHOTO_EDITS': 'Renders photos as they were edited.',
   'PHOTO_ANALYSIS':
       'Reads people’s photos for search, faces, pets, text and places.',
+  'PHOTO_PEOPLE':
+      'Groups the faces and animals found in people’s photos into people '
+      'and pets.',
   'PHOTO_UPLOADS':
       'Clears photo uploads left unfinished for too long, freeing what '
       'they reserved.',

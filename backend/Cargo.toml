@@ -119,6 +119,9 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 # jpegli's encoder in Rust; docs/IMAGE_ENCODING.md measured it against C++ jpegli.
 zenjpeg = { version = "0.8", default-features = false }
 rusty-chromaprint = "0.3"
+# Neighbours for regrouping a library's faces from scratch (HNSW).
+instant-distance = "0.6"
+rayon = "1"
 
 # WASM plugin runtime (host side). Pins to WASIp3-capable wasmtime — the
 # `component-model-async` + `p3` feature combo lights up native WASI 0.3

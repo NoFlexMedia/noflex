@@ -107,6 +107,7 @@ async fn people_places_and_search_answer_only_their_owner() {
             &ClusterPlan {
                 create: vec![(person, vec![face])],
                 assign: Vec::new(),
+                ..ClusterPlan::default()
             },
         )
         .await

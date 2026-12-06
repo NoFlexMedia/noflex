@@ -366,15 +366,18 @@ impl PhotoSharingMutation {
         }
         let user = access::user(ctx)?;
         let storage = storage(ctx)?;
+        let not_sharing =
+            || async_graphql::Error::new("you aren't sharing your library with anyone");
         let Some(share) = storage.partner_share_of(user).await.map_err(gql_err)? else {
-            return Err(async_graphql::Error::new(
-                "you aren't sharing your library with anyone",
-            ));
+            return Err(not_sharing());
         };
+        // Storage checks the share is still this partner's as it writes: one
+        // stopped or replaced since the read above stays so.
         storage
-            .set_partner_share(&PartnerShare { people, ..share })
+            .set_partner_share_people(user, share.partner_id, &people)
             .await
-            .map_err(gql_err)
+            .map_err(gql_err)?
+            .ok_or_else(not_sharing)
     }
 
     /// Stop sharing the caller's library, returning what they shared.

@@ -8813,7 +8813,8 @@ type Work {
 	credits: [Credit!]!
 	"""
 	This work's tags in the given namespaces (`genre`, `parental`, `studio`,
-	…), ordered by namespace then name.
+	…), ordered by namespace then name. A photo's places and labels are
+	never among them.
 	"""
 	tags(namespaces: [String!]!): [Tag!]!
 	"""

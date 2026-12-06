@@ -7,9 +7,9 @@ use noflex_core::{
     AlbumCommentId, AlbumId, ApiKeyId, ChannelId, CollectionId, DeviceCodeId, DeviceId,
     DownloadedSubtitleId, EditionId, EmbeddingTarget, EpgProgramId, ExportJobId, ExternalIdKind,
     ImageKind, InviteId, LibraryId, LinkedServerId, LiveTvSourceId, MediaFileId,
-    OptimizedVersionId, PhotoFolderId, PhotoImportId, PlaySessionId, PlayTarget, PlaylistId,
-    RecordingId, RecordingScheduleId, Segment, SegmentSource, SessionId, ShareLinkId, TagId,
-    TagTarget, UserId, WatchRoomId, WorkId, WorkKind,
+    OptimizedVersionId, PhotoClusterId, PhotoFolderId, PhotoImportId, PlaySessionId, PlayTarget,
+    PlaylistId, RecordingId, RecordingScheduleId, Segment, SegmentSource, SessionId, ShareLinkId,
+    TagId, TagTarget, UserId, WatchRoomId, WorkId, WorkKind,
 };
 use time::OffsetDateTime;
 use tokio::io::AsyncWrite;
@@ -797,8 +797,11 @@ pub trait Storage: crate::PhotoIntelligenceStorage + Send + Sync + 'static {
         viewer: UserId,
     ) -> StorageResult<Option<PhotoAsset>>;
     /// Add those of `works` that are in `by`'s own library and not trashed,
-    /// and record that `by` added them. Returns the ones newly added. The
-    /// caller checks `by` may add to the album.
+    /// and record that `by` added them. Returns the ones newly added. `by`
+    /// is checked as it writes: the album's owner or a contributor may add;
+    /// a viewer is [`StorageError::Conflict`](crate::StorageError::Conflict),
+    /// anyone else, or a missing album,
+    /// [`StorageError::NotFound`](crate::StorageError::NotFound).
     async fn add_photo_album_items(
         &self,
         album: AlbumId,
@@ -806,13 +809,17 @@ pub trait Storage: crate::PhotoIntelligenceStorage + Send + Sync + 'static {
         works: &[WorkId],
         at: OffsetDateTime,
     ) -> StorageResult<Vec<WorkId>>;
-    /// Take `works` out of `album`, only those `added_by` added when it's
-    /// given. Returns the ones taken out.
+    /// Take `works` out of `album` for `by`, checked as it writes: its owner
+    /// takes out any, a contributor only those they added, a viewer none
+    /// ([`StorageError::Conflict`](crate::StorageError::Conflict)), and anyone
+    /// else finds no album
+    /// ([`StorageError::NotFound`](crate::StorageError::NotFound)). Returns the
+    /// ones taken out.
     async fn remove_photo_album_items(
         &self,
         album: AlbumId,
+        by: UserId,
         works: &[WorkId],
-        added_by: Option<UserId>,
     ) -> StorageResult<Vec<WorkId>>;
     async fn photo_album_members(&self, album: AlbumId) -> StorageResult<Vec<AlbumMember>>;
     /// Give `member.user_id` the album with `member.role`, or change their
@@ -919,6 +926,16 @@ pub trait Storage: crate::PhotoIntelligenceStorage + Send + Sync + 'static {
     /// [`StorageError::InvalidInput`](crate::StorageError::InvalidInput), an
     /// unknown user [`StorageError::NotFound`](crate::StorageError::NotFound).
     async fn set_partner_share(&self, share: &PartnerShare) -> StorageResult<PartnerShare>;
+    /// Limit what `owner` shares with `partner` to `people`, or with none to
+    /// the whole library again, returning the share as it now stands. Applies
+    /// only while `owner` still shares with `partner`, so a change made from
+    /// a stale read never brings back a share stopped or replaced meanwhile.
+    async fn set_partner_share_people(
+        &self,
+        owner: UserId,
+        partner: UserId,
+        people: &[PhotoClusterId],
+    ) -> StorageResult<Option<PartnerShare>>;
     /// What `owner` shares, if anything.
     async fn partner_share_of(&self, owner: UserId) -> StorageResult<Option<PartnerShare>>;
     /// What partners share with `partner`.

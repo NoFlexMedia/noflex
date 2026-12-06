@@ -230,6 +230,7 @@ async fn a_photos_place_reaches_only_its_owner() {
                     display: "Reykjavik".into(),
                 },
             ]),
+            labels: Some(vec![("church".into(), "Church".into())]),
             ..AnalysisRecord::default()
         })
         .await
@@ -251,6 +252,13 @@ async fn a_photos_place_reaches_only_its_owner() {
     let theirs = run(&schema, &friend, &read).await.expect("friend");
     assert_eq!(theirs["photoAsset"]["workId"], id.to_string());
     assert!(theirs["photoAsset"]["place"].is_null());
+    // Nor through the photo's work, which they reach as well.
+    let tags = format!(
+        r#"{{ work(id: "{id}") {{ id tags(namespaces: ["place", "photo_label"]) {{ slug }} }} }}"#
+    );
+    let theirs = run(&schema, &friend, &tags).await.expect("friend's tags");
+    assert_eq!(theirs["work"]["id"], id.to_string(), "they reach the work");
+    assert_eq!(theirs["work"]["tags"], serde_json::json!([]));
 }
 
 /// A server with only some of the models in place.

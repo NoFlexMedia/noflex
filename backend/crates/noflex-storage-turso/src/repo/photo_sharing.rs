@@ -855,8 +855,26 @@ async fn touch_album(conn: &Connection, album: AlbumId, at: OffsetDateTime) -> S
     Ok(())
 }
 
+/// Whether `user` may change `album`'s items as it stands now, and whose
+/// they may take out: `None` for any, as its owner.
+async fn album_editor(
+    conn: &Connection,
+    album: AlbumId,
+    user: UserId,
+) -> StorageResult<Option<UserId>> {
+    match album_access(conn, album, user).await? {
+        Some(AlbumAccess::Owner) => Ok(None),
+        Some(AlbumAccess::Contributor) => Ok(Some(user)),
+        Some(AlbumAccess::Viewer) => Err(StorageError::Conflict(
+            "you can see this album but not change it".into(),
+        )),
+        None => Err(StorageError::NotFound),
+    }
+}
+
 /// Must run in a serial transaction: items reference works a purge could be
-/// deleting.
+/// deleting, and `by`'s role is checked against a concurrent removal or
+/// downgrade.
 pub(crate) async fn add_album_items(
     conn: &Connection,
     album: AlbumId,
@@ -864,9 +882,7 @@ pub(crate) async fn add_album_items(
     works: &[WorkId],
     at: OffsetDateTime,
 ) -> StorageResult<Vec<WorkId>> {
-    if get_album(conn, album).await?.is_none() {
-        return Err(StorageError::NotFound);
-    }
+    album_editor(conn, album, by).await?;
     let mut added = Vec::new();
     for chunk in works.chunks(CHUNK) {
         let mut params = vec![id(album.into_uuid()), id(by.into_uuid())];
@@ -910,12 +926,15 @@ pub(crate) async fn add_album_items(
     Ok(added)
 }
 
+/// Must run in a serial transaction: `by`'s role is checked against a
+/// concurrent removal or downgrade.
 pub(crate) async fn remove_album_items(
     conn: &Connection,
     album: AlbumId,
+    by: UserId,
     works: &[WorkId],
-    added_by: Option<UserId>,
 ) -> StorageResult<Vec<WorkId>> {
+    let added_by = album_editor(conn, album, by).await?;
     let mut removed = Vec::new();
     for chunk in works.chunks(CHUNK) {
         let mut params = vec![
@@ -1274,6 +1293,30 @@ pub(crate) async fn set_partner_share(
     partner_share_of(conn, share.owner_id)
         .await?
         .ok_or(StorageError::NotFound)
+}
+
+/// Must run in a serial transaction: it rewrites the share it reads.
+pub(crate) async fn set_partner_share_people(
+    conn: &Connection,
+    owner: UserId,
+    partner: UserId,
+    people: &[PhotoClusterId],
+) -> StorageResult<Option<PartnerShare>> {
+    let Some(share) = partner_share_of(conn, owner)
+        .await?
+        .filter(|share| share.partner_id == partner)
+    else {
+        return Ok(None);
+    };
+    set_partner_share(
+        conn,
+        &PartnerShare {
+            people: people.to_vec(),
+            ..share
+        },
+    )
+    .await
+    .map(Some)
 }
 
 pub(crate) async fn delete_partner_share(

@@ -443,7 +443,7 @@ async fn a_photos_likes_and_comments_follow_the_photo<S: Storage + ?Sized>(store
     assert!(present().await);
 
     store
-        .remove_photo_album_items(album, &[photo], None)
+        .remove_photo_album_items(album, owner, &[photo])
         .await
         .expect("take out");
     assert!(!present().await, "out of the album, out of view");

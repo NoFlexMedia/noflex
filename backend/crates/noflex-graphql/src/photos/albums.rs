@@ -272,6 +272,7 @@ impl PhotoAlbumsMutation {
                 "you can see this album but not add to it",
             ));
         }
+        // Checked again as it's written, against a removal or downgrade since.
         storage
             .add_photo_album_items(album.id, user, &work_ids, OffsetDateTime::now_utc())
             .await
@@ -299,17 +300,15 @@ impl PhotoAlbumsMutation {
         let user = access::user(ctx)?;
         let storage = storage(ctx)?;
         let (album, access) = album_for(storage, id, user).await?;
-        let added_by = match access {
-            AlbumAccess::Owner => None,
-            AlbumAccess::Contributor => Some(user),
-            AlbumAccess::Viewer => {
-                return Err(async_graphql::Error::new(
-                    "you can see this album but not change it",
-                ));
-            }
-        };
+        if access == AlbumAccess::Viewer {
+            return Err(async_graphql::Error::new(
+                "you can see this album but not change it",
+            ));
+        }
+        // Checked again as it's written, against a removal or downgrade since;
+        // a contributor takes out only what they added.
         storage
-            .remove_photo_album_items(album.id, &work_ids, added_by)
+            .remove_photo_album_items(album.id, user, &work_ids)
             .await
             .map_err(gql_err)?;
         if album.fidelity.is_some() {

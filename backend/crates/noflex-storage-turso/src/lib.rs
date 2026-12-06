@@ -10,9 +10,9 @@ use async_trait::async_trait;
 use noflex_core::{
     AlbumCommentId, AlbumId, ApiKeyId, ChannelId, CollectionId, DeviceCodeId, EditionId,
     EmbeddingTarget, EpgProgramId, ExportJobId, ExternalIdKind, ImageKind, LibraryId,
-    LiveTvSourceId, MediaFileId, PhotoFolderId, PhotoImportId, PlayTarget, PlaylistId, RecordingId,
-    RecordingScheduleId, Segment, SegmentSource, SessionId, ShareLinkId, TagId, TagTarget, UserId,
-    WatchRoomId, WorkId, WorkKind,
+    LiveTvSourceId, MediaFileId, PhotoClusterId, PhotoFolderId, PhotoImportId, PlayTarget,
+    PlaylistId, RecordingId, RecordingScheduleId, Segment, SegmentSource, SessionId, ShareLinkId,
+    TagId, TagTarget, UserId, WatchRoomId, WorkId, WorkKind,
 };
 use noflex_storage::{
     domain::{
@@ -997,11 +997,11 @@ impl Storage for TursoStore {
     async fn remove_photo_album_items(
         &self,
         album: AlbumId,
+        by: UserId,
         works: &[WorkId],
-        added_by: Option<UserId>,
     ) -> StorageResult<Vec<WorkId>> {
-        transact!(self, Lane::Concurrent, |conn| {
-            repo::photo_sharing::remove_album_items(conn, album, works, added_by)
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_sharing::remove_album_items(conn, album, by, works)
         })
     }
     async fn photo_album_members(&self, album: AlbumId) -> StorageResult<Vec<AlbumMember>> {
@@ -1114,6 +1114,16 @@ impl Storage for TursoStore {
     async fn set_partner_share(&self, share: &PartnerShare) -> StorageResult<PartnerShare> {
         transact!(self, Lane::Serial, |conn| {
             repo::photo_sharing::set_partner_share(conn, share)
+        })
+    }
+    async fn set_partner_share_people(
+        &self,
+        owner: UserId,
+        partner: UserId,
+        people: &[PhotoClusterId],
+    ) -> StorageResult<Option<PartnerShare>> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_sharing::set_partner_share_people(conn, owner, partner, people)
         })
     }
     async fn partner_share_of(&self, owner: UserId) -> StorageResult<Option<PartnerShare>> {

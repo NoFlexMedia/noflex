@@ -2633,7 +2633,8 @@ impl Work {
     }
 
     /// This work's tags in the given namespaces (`genre`, `parental`, `studio`,
-    /// …), ordered by namespace then name.
+    /// …), ordered by namespace then name. A photo's places and labels are
+    /// never among them.
     #[graphql(complexity = 5)]
     async fn tags(
         &self,
@@ -2645,7 +2646,13 @@ impl Work {
             .tags_for_target(TagTarget::Work(self.id))
             .await
             .map_err(|e| async_graphql::Error::new(e.to_string()))?;
-        tags.retain(|tag| namespaces.contains(&tag.namespace));
+        // A photo's places and labels are read through its own library, by
+        // its owner: anyone it's shared with reaches its work too.
+        tags.retain(|tag| {
+            namespaces.contains(&tag.namespace)
+                && !crate::photo_intelligence::PHOTO_TAG_NAMESPACES
+                    .contains(&tag.namespace.as_str())
+        });
         tags.sort_by(|a, b| (&a.namespace, &a.display).cmp(&(&b.namespace, &b.display)));
         Ok(tags)
     }

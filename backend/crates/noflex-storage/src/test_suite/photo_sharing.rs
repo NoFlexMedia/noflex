@@ -23,6 +23,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     album_members_see_its_items_and_nothing_else(store).await;
     partner_sees_the_library_from_the_shared_date(store).await;
     share_links_show_only_their_photos(store).await;
+    grants_are_checked_as_they_are_written(store).await;
 }
 
 fn now() -> OffsetDateTime {
@@ -420,12 +421,13 @@ async fn album_members_see_its_items_and_nothing_else<S: Storage + ?Sized>(store
         "a contributor adds their own photos, not the owner's"
     );
     assert!(
-        store
-            .add_photo_album_items(album.id, viewer, &[private.work_id], at)
-            .await
-            .expect("viewer adds")
-            .is_empty(),
-        "nobody adds a photo of someone else's"
+        matches!(
+            store
+                .add_photo_album_items(album.id, viewer, &[private.work_id], at)
+                .await,
+            Err(crate::StorageError::Conflict(_))
+        ),
+        "a viewer adds nothing"
     );
 
     for (user, access) in [
@@ -571,13 +573,14 @@ async fn album_members_see_its_items_and_nothing_else<S: Storage + ?Sized>(store
     );
 
     // Taking an item out takes it from members.
-    assert_eq!(
-        store
-            .remove_photo_album_items(album.id, &[added.work_id], Some(viewer))
-            .await
-            .expect("not theirs"),
-        Vec::<WorkId>::new(),
-        "a member takes out only what they added"
+    assert!(
+        matches!(
+            store
+                .remove_photo_album_items(album.id, viewer, &[added.work_id])
+                .await,
+            Err(crate::StorageError::Conflict(_))
+        ),
+        "a viewer takes out nothing"
     );
     // A contributor who leaves takes what they added, and loses the rest.
     let left = store
@@ -967,4 +970,168 @@ async fn share_links_show_only_their_photos<S: Storage + ?Sized>(store: &S) {
     for user in [owner, member] {
         store.delete_user(user).await.expect("delete");
     }
+}
+
+/// A grant is checked as it's written: a change made from an earlier read
+/// can't undo a share stopped or replaced since, nor add to an album or take
+/// from it for someone removed or made a viewer since.
+async fn grants_are_checked_as_they_are_written<S: Storage + ?Sized>(store: &S) {
+    let (owner, library) = photographer(store, "commit-owner", false).await;
+    let (first, _) = photographer(store, "commit-first", false).await;
+    let (second, _) = photographer(store, "commit-second", false).await;
+    let (contributor, contributor_library) = photographer(store, "commit-contributor", false).await;
+    let at = now();
+    let share = |partner| PartnerShare {
+        owner_id: owner,
+        partner_id: partner,
+        since: None,
+        in_timeline: false,
+        created_at: at,
+        people: Vec::new(),
+    };
+
+    // Who a share is limited to, changed from a read made before it stopped.
+    store.set_partner_share(&share(first)).await.expect("share");
+    store
+        .delete_partner_share(owner, first)
+        .await
+        .expect("stop");
+    assert!(
+        store
+            .set_partner_share_people(owner, first, &[])
+            .await
+            .expect("people")
+            .is_none()
+    );
+    assert!(
+        store
+            .partner_share_of(owner)
+            .await
+            .expect("share")
+            .is_none(),
+        "a stopped share stays stopped"
+    );
+    // Or before it went to someone else.
+    let since = datetime!(2026-01-01 0:00 UTC);
+    store
+        .set_partner_share(&PartnerShare {
+            since: Some(since),
+            ..share(second)
+        })
+        .await
+        .expect("replace");
+    assert!(
+        store
+            .set_partner_share_people(owner, first, &[])
+            .await
+            .expect("people")
+            .is_none()
+    );
+    let shared = store
+        .partner_share_of(owner)
+        .await
+        .expect("share")
+        .expect("there");
+    assert_eq!(
+        (shared.partner_id, shared.since),
+        (second, Some(since)),
+        "a replaced share stays replaced"
+    );
+    store
+        .set_partner_share_in_timeline(owner, second, true)
+        .await
+        .expect("timeline");
+    let changed = store
+        .set_partner_share_people(owner, second, &[])
+        .await
+        .expect("people")
+        .expect("still theirs");
+    assert_eq!(
+        (changed.partner_id, changed.since, changed.in_timeline),
+        (second, Some(since), true),
+        "the rest of the share stays"
+    );
+
+    let mine = land(store, owner, library, 41, at).await;
+    let theirs = land(store, contributor, contributor_library, 42, at).await;
+    let album = PhotoAlbum {
+        id: AlbumId::new(),
+        owner_id: owner,
+        title: "Checked".into(),
+        description: None,
+        cover_work_id: None,
+        fidelity: None,
+        created_at: at,
+        updated_at: at,
+        item_count: 0,
+        member_count: 0,
+    };
+    store.create_photo_album(&album).await.expect("album");
+    store
+        .add_photo_album_items(album.id, owner, &[mine.work_id], at)
+        .await
+        .expect("mine");
+    let member = |role| AlbumMember {
+        album_id: album.id,
+        user_id: contributor,
+        role,
+        added_at: at,
+    };
+    store
+        .set_photo_album_member(&member(AlbumRole::Contributor))
+        .await
+        .expect("contributor");
+    // Taken off the album after they were checked as a contributor.
+    store
+        .remove_photo_album_member(album.id, contributor, at)
+        .await
+        .expect("removed");
+    assert!(matches!(
+        store
+            .add_photo_album_items(album.id, contributor, &[theirs.work_id], at)
+            .await,
+        Err(crate::StorageError::NotFound)
+    ));
+    // Or made a viewer.
+    store
+        .set_photo_album_member(&member(AlbumRole::Viewer))
+        .await
+        .expect("viewer");
+    assert!(matches!(
+        store
+            .add_photo_album_items(album.id, contributor, &[theirs.work_id], at)
+            .await,
+        Err(crate::StorageError::Conflict(_))
+    ));
+    assert!(matches!(
+        store
+            .remove_photo_album_items(album.id, contributor, &[mine.work_id])
+            .await,
+        Err(crate::StorageError::Conflict(_))
+    ));
+    assert_eq!(
+        scope_ids(store, owner, PhotoScope::Album(album.id)).await,
+        vec![mine.work_id],
+        "nothing of theirs landed"
+    );
+    // A contributor again, they take out only what they added.
+    store
+        .set_photo_album_member(&member(AlbumRole::Contributor))
+        .await
+        .expect("contributor again");
+    store
+        .add_photo_album_items(album.id, contributor, &[theirs.work_id], at)
+        .await
+        .expect("theirs");
+    assert_eq!(
+        store
+            .remove_photo_album_items(album.id, contributor, &[mine.work_id, theirs.work_id])
+            .await
+            .expect("take out"),
+        vec![theirs.work_id]
+    );
+    assert_eq!(
+        scope_ids(store, owner, PhotoScope::Album(album.id)).await,
+        vec![mine.work_id]
+    );
 }

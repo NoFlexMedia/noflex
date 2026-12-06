@@ -509,6 +509,22 @@
   let place = $state(readPlace());
   let shift = $state(null);
   let gesture = null;
+  let miniHovered = $state(false);
+  let miniRevealed = $state(false);
+  let miniRevealTimer;
+  let revealingTap = false;
+  $effect(() => {
+    if (mini) return () => {
+      clearTimeout(miniRevealTimer);
+      miniHovered = miniRevealed = revealingTap = false;
+      gesture = shift = null;
+    };
+  });
+  function revealMini() {
+    miniRevealed = true;
+    clearTimeout(miniRevealTimer);
+    miniRevealTimer = setTimeout(() => (miniRevealed = false), 2600);
+  }
   function readPlace() {
     try {
       const saved = JSON.parse(localStorage.getItem(PLACE_KEY) ?? "null");
@@ -524,16 +540,23 @@
   const clampWidth = (width) => Math.round(Math.max(innerWidth < 760 ? 160 : 240, Math.min(width, 720, innerWidth * 0.6)));
 
   function miniDown(event) {
-    if (event.button !== 0 || event.target.closest(".mini-btn")) return;
+    if (event.button !== 0 || gesture) return;
+    revealingTap = false;
+    if (event.pointerType === "touch" && miniRevealed) revealMini();
+    const button = event.target.closest(".mini-btn");
+    const fromExpand = button?.classList.contains("expand");
+    if (button && !fromExpand) return;
     const kind = event.target.closest(".grip") ? "resize" : "move";
-    gesture = { kind, x: event.clientX, y: event.clientY, width: root.offsetWidth, moved: false };
-    event.currentTarget.setPointerCapture(event.pointerId);
+    gesture = { kind, fromExpand, id: event.pointerId, x: event.clientX, y: event.clientY, width: root.offsetWidth, moved: false };
+    // Keep the native click on the button; a drag transfers capture to the card.
+    (fromExpand ? button : event.currentTarget).setPointerCapture(event.pointerId);
   }
   function miniMove(event) {
-    if (!gesture) return;
+    if (gesture?.id !== event.pointerId) return;
     const dx = event.clientX - gesture.x;
     const dy = event.clientY - gesture.y;
     if (!gesture.moved && Math.hypot(dx, dy) < 6) return;
+    if (!gesture.moved && gesture.fromExpand) event.currentTarget.setPointerCapture(event.pointerId);
     gesture.moved = true;
     if (gesture.kind === "resize") {
       // Away from the anchored corner grows it, along whichever axis moved further.
@@ -543,14 +566,31 @@
     }
     else shift = { x: dx, y: dy };
   }
-  function miniUp() {
+  function miniUp(event) {
+    if (gesture?.id !== event.pointerId) return;
     const done = gesture;
     gesture = null;
-    if (!done) return;
-    if (!done.moved) { if (done.kind !== "resize") resize(false); return; }
+    if (!done.moved) {
+      if (done.kind === "resize" || done.fromExpand) return;
+      if (event.pointerType === "touch" && !miniRevealed) {
+        revealingTap = true;
+        revealMini();
+      } else resize(false);
+      return;
+    }
     if (done.kind === "move") settle();
   }
-  function miniCancel() { gesture = null; shift = null; }
+  function miniCancel(event) {
+    if (gesture?.id !== event.pointerId) return;
+    gesture = null;
+    shift = null;
+  }
+  function miniClick(event) {
+    // Touch can send its click to a button that only appeared on pointerup.
+    if ((!revealingTap && !gesture) || !event.detail) return;
+    revealingTap = false;
+    event.stopPropagation();
+  }
   // Let go anywhere, and it stays there, held by its nearest corner so a
   // narrower window keeps it near the same edges. Close to an edge, it sits
   // against it; the CSS keeps it inside the window.
@@ -1265,7 +1305,9 @@
     {#if waiting && !error}<div class="center waiting"><span class="loader"></span></div>{/if}
     {#if flash}{#key flash.key}<div class="center flash" class:back={flash.side < 0} class:ahead={flash.side > 0} aria-hidden="true"><span><flash.icon size={34} weight={flash.icon === Play || flash.icon === Pause ? "fill" : undefined} /></span></div>{/key}{/if}
 
-    {#if error}
+    {#if error && mini}
+      <div class="center mini-error" role="alert"><WarningCircle size={22} /><span class="sr-only">{error}</span></div>
+    {:else if error}
       <div class="center error" role="alert">
         <WarningCircle size={30} />
         <p>{error}</p>
@@ -1276,11 +1318,13 @@
     {#if pageMode && !live}<span class="line-progress" aria-hidden="true" style:width="{duration ? (current / duration) * 100 : 0}%"></span>{/if}
     {#if mini}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="mini-ui" onpointerdown={miniDown} onpointermove={miniMove} onpointerup={miniUp} onpointercancel={miniCancel}>
+      <div class="mini-ui" class:revealed={miniHovered || miniRevealed}
+        onpointerenter={(event) => { if (event.pointerType !== "touch") miniHovered = true; }}
+        onpointerleave={(event) => { if (event.pointerType !== "touch") miniHovered = false; }}
+        onpointerdown={miniDown} onpointermove={miniMove} onpointerup={miniUp} onpointercancel={miniCancel} onclickcapture={miniClick}>
         {#if !live}<span class="mini-progress" style:width="{duration ? (current / duration) * 100 : 0}%"></span>{/if}
         <span class="grip" aria-hidden="true"></span>
-        <!-- A click anywhere but the buttons expands; this is the keyboard's way. -->
-        <button class="sr-only" onclick={() => resize(false)}>Expand player</button>
+        <button class="mini-btn expand" aria-label="Expand player" onclick={() => resize(false)}><CornersOut size={22} /></button>
         <div class="mini-text"><strong>{playback.title}</strong>{#if playback.subtitle}<small>{playback.subtitle}</small>{/if}</div>
         {#if !isGuest}<button class="mini-btn play" aria-label={paused ? "Play" : "Pause"} onclick={toggle}>{#if paused}<Play size={18} weight="fill" />{:else}<Pause size={18} weight="fill" />{/if}</button>{/if}
         <button class="mini-btn close" aria-label="Close player" onclick={close}><X size={18} /></button>
@@ -1596,12 +1640,17 @@
   .mini-ui { position: absolute; inset: 0; z-index: 3; cursor: grab; }
   .mini-ui::before { content: ""; position: absolute; inset: 0; background: linear-gradient(rgb(0 0 0 / 0.55), transparent 38%, transparent 52%, rgb(0 0 0 / 0.75)); }
   .mini-ui::before, .mini-btn, .mini-ui .mini-text, .grip { opacity: 0; transition: opacity var(--t) var(--ease-out); }
-  .player.mini:hover :is(.mini-ui::before, .mini-btn, .mini-text, .grip), .mini-ui:focus-within :is(.mini-btn, .mini-text) { opacity: 1; }
-  .player.mini:hover .mini-ui::before, .mini-ui:focus-within::before { opacity: 1; }
+  .mini-ui:is(.revealed, :has(:focus-visible))::before, .mini-ui:is(.revealed, :has(:focus-visible)) :is(.mini-btn, .mini-text), .mini-ui.revealed .grip { opacity: 1; }
+  .mini-ui:is(.revealed, :has(:focus-visible)) .mini-btn { pointer-events: auto; }
+  .mini .waiting .loader { width: 22px; height: 22px; border-width: 2px; }
+  .mini-error { color: var(--danger); }
+  .mini:has(.mini-ui.revealed, .mini-ui :focus-visible) :is(.waiting, .mini-error) { translate: -42px 0; }
   /* Over the grip, whose enlarged hit area reaches under Play on a phone's small card. */
-  .mini-btn { position: absolute; z-index: 3; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: #fff; background: rgb(0 0 0 / 0.35); cursor: pointer; transition: opacity var(--t) var(--ease-out), background var(--t), transform var(--t-fast) var(--ease-out); }
+  .mini-btn { position: absolute; z-index: 3; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: #fff; background: rgb(0 0 0 / 0.35); cursor: pointer; pointer-events: none; transition: opacity var(--t) var(--ease-out), background var(--t), transform var(--t-fast) var(--ease-out); }
   .mini-btn:hover { background: rgb(255 255 255 / 0.2); }
   .mini-btn:active { transform: scale(0.9); }
+  .mini-btn.expand { top: 50%; left: 50%; translate: -50% -50%; width: 44px; height: 44px; background: rgb(0 0 0 / 0.45); }
+  .mini-btn.expand:hover { background: rgb(0 0 0 / 0.6); }
   .mini-btn.play { top: 14px; left: 14px; }
   .mini-btn.close { top: 14px; right: 14px; }
   .mini-ui .mini-text { position: absolute; left: 14px; right: 14px; bottom: 12px; display: grid; pointer-events: none; }
@@ -1615,7 +1664,6 @@
   [data-corner="bl"] .grip { top: 4px; right: 4px; border-width: 2px 2px 0 0; border-top-right-radius: 6px; cursor: nesw-resize; }
   [data-corner="tr"] .grip { bottom: 4px; left: 4px; border-width: 0 0 2px 2px; border-bottom-left-radius: 6px; cursor: nesw-resize; }
   [data-corner="tl"] .grip { bottom: 4px; right: 4px; border-width: 0 2px 2px 0; border-bottom-right-radius: 6px; cursor: nwse-resize; }
-  @media (hover: none) { .mini-ui::before, .mini-btn, .mini-ui .mini-text, .grip { opacity: 1; } }
 
   /* A phone's card is smaller, clears the navigation bar, and sits nearer the edges. */
   @media (max-width: 759px) {

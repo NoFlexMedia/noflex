@@ -248,6 +248,7 @@ class _FloatingCardState extends State<_FloatingCard> {
   /// Where it's sliding off to, once thrown away.
   final _away = signal<Offset?>(null);
   final _hover = signal(false);
+  final _focused = signal(false);
 
   /// Touch has no hover, so a first tap shows the controls for a while.
   final _revealed = signal(false);
@@ -317,7 +318,9 @@ class _FloatingCardState extends State<_FloatingCard> {
                   : miniOrigin(place, card, area));
           final moving = held != null || _resized.value != null;
           final controls =
-              (_hover.value || _revealed.value) && held == null && away == null;
+              (_hover.value || _revealed.value || _focused.value) &&
+              held == null &&
+              away == null;
           return Stack(
             children: [
               AnimatedPositioned(
@@ -437,12 +440,12 @@ class _FloatingCardState extends State<_FloatingCard> {
           onPointerDown: (_) => _fingers++,
           onPointerUp: (_) => _lifted(settle),
           onPointerCancel: (_) => _lifted(settle),
-          child: Semantics(
-            button: true,
-            label: 'Expand player',
-            onTap: _service.expand,
+          child: Focus(
+            canRequestFocus: false,
+            onFocusChange: (focused) => _focused.value = focused,
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
+              excludeFromSemantics: true,
               onTapUp: (details) {
                 if (details.kind == PointerDeviceKind.touch &&
                     !_revealed.value) {
@@ -472,24 +475,36 @@ class _FloatingCardState extends State<_FloatingCard> {
                   settle(details.velocity.pixelsPerSecond);
                 }
               },
-              // As Android's own window does: between where it starts and as
-              // big as it gets.
-              onDoubleTap: () {
-                final largest = fit(double.infinity);
-                final width = card.width < (start + largest) / 2
-                    ? largest
-                    : fit(start);
-                unawaited(
-                  _service.rememberMiniPlace(width: width, compact: compact),
-                );
-              },
+              // When the picture is bare, double-tap resizes it like Android's
+              // window. With controls up, a button tap should resolve at once.
+              onDoubleTap: controls
+                  ? null
+                  : () {
+                      final largest = fit(double.infinity);
+                      final width = card.width < (start + largest) / 2
+                          ? largest
+                          : fit(start);
+                      unawaited(
+                        _service.rememberMiniPlace(
+                          width: width,
+                          compact: compact,
+                        ),
+                      );
+                    },
               child: Stack(
                 fit: StackFit.expand,
                 children: [
                   if (!native)
                     PlayerPicture(player: widget.player, radius: NfRadii.m),
-                  _MiniStatus(player: widget.player),
-                  _CardControls(player: widget.player, visible: controls),
+                  Transform.translate(
+                    offset: controls ? const Offset(-42, 0) : Offset.zero,
+                    child: _MiniStatus(player: widget.player),
+                  ),
+                  _CardControls(
+                    player: widget.player,
+                    visible: controls,
+                    expand: _service.expand,
+                  ),
                   Align(
                     alignment: Alignment.bottomCenter,
                     child: _Progress(player: widget.player, thickness: 3),
@@ -624,55 +639,86 @@ class _GripPainter extends CustomPainter {
 }
 
 class _CardControls extends SignalWidget {
-  const _CardControls({required this.player, required this.visible});
+  const _CardControls({
+    required this.player,
+    required this.visible,
+    required this.expand,
+  });
 
   final PlayerController player;
   final bool visible;
+  final VoidCallback expand;
 
   @override
   Widget build(BuildContext context) {
     final failed = player.error.value.isNotEmpty;
-    return IgnorePointer(
-      ignoring: !visible,
-      child: AnimatedOpacity(
-        opacity: visible ? 1 : 0,
-        duration: controlsFade,
-        curve: NfMotion.easeOut,
-        // Play or pause at the top left, close at the top right; a tap anywhere
-        // else reaches the card and expands it, so the shade lets taps by.
-        child: Stack(
-          children: [
-            const Positioned.fill(
-              child: IgnorePointer(child: ColoredBox(color: Color(0x73000000))),
-            ),
-            // Guests follow the host.
-            if (!failed && !player.isGuest.value)
-              Positioned(
-                left: 8,
-                top: 8,
+    return AnimatedOpacity(
+      opacity: visible ? 1 : 0,
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : controlsFade,
+      curve: NfMotion.easeOut,
+      // Keep Expand available to assistive technology before a touch or hover.
+      alwaysIncludeSemantics: true,
+      child: Stack(
+        children: [
+          const Positioned.fill(
+            child: IgnorePointer(child: ColoredBox(color: Color(0x73000000))),
+          ),
+          Center(
+            child: Semantics(
+              onTap: expand,
+              child: IgnorePointer(
+                ignoring: !visible,
                 child: NfIconButton(
-                  icon: player.playing.value
-                      ? PhosphorIconsFill.pause
-                      : PhosphorIconsFill.play,
-                  label: player.playing.value ? 'Pause' : 'Play',
-                  size: 34,
-                  iconSize: 18,
-                  onPressed: player.toggle,
+                  icon: PhosphorIconsRegular.cornersOut,
+                  label: 'Expand player',
+                  iconSize: 22,
+                  background: Colors.black38,
+                  onPressed: expand,
                 ),
               ),
-            Positioned(
-              right: 8,
-              top: 8,
-              child: NfIconButton(
-                icon: PhosphorIconsRegular.x,
-                label: 'Close player',
-                size: 34,
-                iconSize: 18,
-                onPressed: () => unawaited(player.close()),
+            ),
+          ),
+          Positioned.fill(
+            child: IgnorePointer(
+              ignoring: !visible,
+              child: ExcludeSemantics(
+                excluding: !visible,
+                child: Stack(
+                  children: [
+                    // Guests follow the host.
+                    if (!failed && !player.isGuest.value)
+                      Positioned(
+                        left: 8,
+                        top: 8,
+                        child: NfIconButton(
+                          icon: player.playing.value
+                              ? PhosphorIconsFill.pause
+                              : PhosphorIconsFill.play,
+                          label: player.playing.value ? 'Pause' : 'Play',
+                          size: 34,
+                          iconSize: 18,
+                          onPressed: player.toggle,
+                        ),
+                      ),
+                    Positioned(
+                      right: 8,
+                      top: 8,
+                      child: NfIconButton(
+                        icon: PhosphorIconsRegular.x,
+                        label: 'Close player',
+                        size: 34,
+                        iconSize: 18,
+                        onPressed: () => unawaited(player.close()),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

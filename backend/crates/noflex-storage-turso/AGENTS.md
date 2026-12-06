@@ -7,6 +7,11 @@ The Turso implementation of `Storage`, with its migrations in `migrations/`. The
 - **Turso runs in MVCC mode; every write is a `transact!` on a `Lane`** (`src/transaction.rs`). `Lane::Concurrent` is the default: a write-write conflict reruns the whole operation, so it must touch nothing but the database.
 - **Deletes of referenced rows and checks spanning rows go on `Lane::Serial`.** MVCC catches only write-write conflicts: an insert referencing a row a concurrent transaction deletes commits dangling, foreign keys notwithstanding. `Storage::begin` is serial.
 
+## Query plans
+
+- **Beside `library_id`, Turso reads `photo_assets` through its `(library_id, locked, checksum)` unique index** and filters the whole library: name `photo_assets_timeline` with `INDEXED BY` for a time range, and look ids up with no `library_id` beside them, checking it after (`repo/photo_intelligence.rs` `assets_in`).
+- **An `IN` list on a column after the first of an index is a scan** (`embeddings.target_id`): look each id up alone.
+
 ## Lexical search
 
 - **Turso consults an FTS index only for a single-table query.** A join, an `OR` across two indexes, or a `LIMIT` beside a multi-key `ORDER BY` silently falls back to a scan scoring 0; put each `fts_match` alone in a subquery (`repo/search.rs`).

@@ -134,9 +134,7 @@ pub(crate) async fn pair_by_picture(
     for band in bands(hash) {
         let mut rows = conn
             .query(
-                "SELECT b.work_id, h.phash FROM photo_hash_bands b \
-                 JOIN photo_hashes h ON h.work_id = b.work_id \
-                 WHERE b.library_id = ?1 AND b.band = ?2",
+                "SELECT work_id, phash FROM photo_hash_bands WHERE library_id = ?1 AND band = ?2",
                 vec![id(library.into_uuid()), Value::Integer(band)],
             )
             .await
@@ -153,11 +151,13 @@ pub(crate) async fn pair_by_picture(
         }
         drop(rows);
         conn.execute(
-            "INSERT INTO photo_hash_bands (library_id, band, work_id) VALUES (?1, ?2, ?3)",
+            "INSERT INTO photo_hash_bands (library_id, band, work_id, phash) \
+             VALUES (?1, ?2, ?3, ?4)",
             vec![
                 id(library.into_uuid()),
                 Value::Integer(band),
                 id(work.into_uuid()),
+                Value::Integer(hash as i64),
             ],
         )
         .await
@@ -170,15 +170,11 @@ pub(crate) async fn pair_by_picture(
 /// [`DUPLICATE_MOMENT`] of it whose semantic vectors, under the model its
 /// own is from, are close. A photo with no vector has no such pairs.
 pub(crate) async fn pair_by_moment(conn: &Connection, work: WorkId) -> StorageResult<()> {
+    // Each by its own key: joined, Turso reads every vector under the model.
     let mut rows = conn
         .query(
-            "SELECT a.library_id, a.taken_at, e.namespace, e.vector_blob FROM photo_assets a \
-             JOIN embeddings e ON e.target_kind = ?2 AND e.target_id = a.work_id \
-             WHERE a.work_id = ?1",
-            vec![
-                id(work.into_uuid()),
-                Value::Text(PHOTO_EMBEDDING_TARGET.into()),
-            ],
+            "SELECT library_id, taken_at FROM photo_assets WHERE work_id = ?1",
+            vec![id(work.into_uuid())],
         )
         .await
         .map_err(map_turso)?;
@@ -189,15 +185,31 @@ pub(crate) async fn pair_by_moment(conn: &Connection, work: WorkId) -> StorageRe
         &row.get_value(0).map_err(map_turso)?,
     )?)?);
     let taken = text_to_dt(col_text(&row.get_value(1).map_err(map_turso)?)?)?;
-    let namespace = col_text(&row.get_value(2).map_err(map_turso)?)?.to_string();
-    let vector =
-        super::photo_intelligence::decode(col_blob(&row.get_value(3).map_err(map_turso)?)?);
     drop(rows);
-    // The window first, by the library's time index, then each photo's
-    // vector by its own: joined, Turso reads every vector under the model.
     let mut rows = conn
         .query(
-            "SELECT work_id FROM photo_assets \
+            "SELECT namespace, vector_blob FROM embeddings \
+             WHERE target_kind = ?1 AND target_id = ?2",
+            vec![
+                Value::Text(PHOTO_EMBEDDING_TARGET.into()),
+                id(work.into_uuid()),
+            ],
+        )
+        .await
+        .map_err(map_turso)?;
+    let Some(row) = rows.next().await.map_err(map_turso)? else {
+        return Ok(());
+    };
+    let namespace = col_text(&row.get_value(0).map_err(map_turso)?)?.to_string();
+    let vector =
+        super::photo_intelligence::decode(col_blob(&row.get_value(1).map_err(map_turso)?)?);
+    drop(rows);
+    // The window by the library's time index, then each photo's vector.
+    let mut rows = conn
+        .query(
+            // Left to choose, Turso reads the library through its checksum
+            // index and filters it by time.
+            "SELECT work_id FROM photo_assets INDEXED BY photo_assets_timeline \
              WHERE library_id = ?1 AND taken_at >= ?2 AND taken_at <= ?3 AND work_id != ?4",
             vec![
                 id(library.into_uuid()),

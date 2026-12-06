@@ -1660,13 +1660,15 @@ CREATE TABLE IF NOT EXISTS photo_duplicate_dismissals (
     PRIMARY KEY (work_a, work_b)
 );
 
--- Each byte of a perceptual hash, as `byte * 256 + value`. Hashes at most six
--- bits apart share at least two of their eight bytes, so a photo's
--- look-alikes are found among those sharing one, not by comparing them all.
+-- Each byte of a perceptual hash, as `byte * 256 + value`, beside the hash.
+-- Hashes at most six bits apart share at least two of their eight bytes, so
+-- a photo's look-alikes are found among those sharing one, not by comparing
+-- them all.
 CREATE TABLE IF NOT EXISTS photo_hash_bands (
     library_id BLOB NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
     band       INTEGER NOT NULL,
     work_id    BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+    phash      INTEGER NOT NULL,
     PRIMARY KEY (library_id, band, work_id)
 );
 

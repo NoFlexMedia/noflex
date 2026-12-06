@@ -10,8 +10,10 @@
    * `photoAnalysis` kinds): not set up on this server, still going through
    * the viewer's photos, or unable to read some. Says nothing once they've
    * all been read, so an empty page means there's nothing to find.
+   * `unavailable` says none of `kinds` can run here; with `quiet`, the page
+   * says so itself and the note leaves it out.
    */
-  let { kinds } = $props();
+  let { kinds, unavailable = $bindable(false), quiet = false } = $props();
 
   const NAMES = { SEMANTIC: "Searching by what’s in a photo", FACES: "Finding faces", PETS: "Finding pets", TEXT: "Reading text", LABELS: "Labelling photos", PLACES: "Naming places", DUPLICATES: "Finding duplicates" };
 
@@ -24,17 +26,22 @@
   let shown = $derived((rows ?? []).filter((row) => kinds.includes(row.kind)));
   let missing = $derived(shown.filter((row) => !row.available));
   let running = $derived(shown.filter((row) => row.available));
+  $effect(() => { unavailable = shown.length > 0 && !running.length; });
+  let saying = $derived(quiet && unavailable ? [] : missing);
   let pending = $derived(Math.max(0, ...running.map((row) => row.pending)));
   let total = $derived(Math.max(0, ...running.map((row) => row.analysed + row.failed + row.pending)));
   let failed = $derived(Math.max(0, ...running.map((row) => row.failed)));
-  const list = (names) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1).toLowerCase()}`);
+  const list = (names) => {
+    const [first, ...rest] = names.map((name, i) => (i ? name.toLowerCase() : name));
+    return rest.length ? `${[first, ...rest.slice(0, -1)].join(", ")} and ${rest.at(-1)}` : first;
+  };
   const count = (n) => n.toLocaleString();
 </script>
 
-{#if missing.length || pending || failed}
+{#if saying.length || pending || failed}
   <div class="note" role="status">
-    {#if missing.length}
-      <p><Warning size={16} /><span>{list(missing.map((row) => NAMES[row.kind]))} {missing.length === 1 ? "isn’t" : "aren’t"} set up on this server: {missing.length === 1 ? "its model isn’t" : "their models aren’t"} installed. An administrator can see what’s missing under Settings → Photos.</span></p>
+    {#if saying.length}
+      <p><Warning size={16} /><span>{list(saying.map((row) => NAMES[row.kind]))} {saying.length === 1 ? "isn’t" : "aren’t"} set up on this server: {saying.length === 1 ? "its model isn’t" : "their models aren’t"} installed. An administrator can see what’s missing under Administration → Photos.</span></p>
     {/if}
     {#if pending}
       <p><Hourglass size={16} /><span>Still going through your photos: {count(total - pending)} of {count(total)} read. More turns up as it goes.</span></p>

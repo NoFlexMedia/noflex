@@ -16,6 +16,7 @@
   let people = $derived(result.data?.people ?? []);
   let pets = $derived(result.data?.pets ?? []);
   let showHidden = $state(false);
+  let unavailable = $state(false);
 
   // Merging: pick two or more of one kind; they become the first named one.
   let selecting = $state(false);
@@ -55,8 +56,12 @@
   {:else if !result.data}
     <div class="skeleton faces" aria-busy="true"></div>
   {:else if !people.length && !pets.length}
-    <State icon={UsersThree} title="No one yet" message="Faces and pets appear here once the server has read your photos, grouped by who they are. Name someone to find them by name in search." />
-    <div class="note"><AnalysisNote kinds={["FACES", "PETS"]} /></div>
+    {#if unavailable}
+      <State icon={UsersThree} title="People & pets aren’t set up here" message="This server doesn’t have the models that find faces and pets in photos yet. An administrator can see what’s missing under Administration → Photos." />
+    {:else}
+      <State icon={UsersThree} title="No one yet" message="Faces and pets appear here once the server has read your photos, grouped by who they are. Name someone to find them by name in search." />
+    {/if}
+    <div class="note"><AnalysisNote kinds={["FACES", "PETS"]} bind:unavailable quiet /></div>
   {:else}
     <AnalysisNote kinds={["FACES", "PETS"]} />
     <div class="bar">

@@ -337,6 +337,9 @@ class _AlbumsPageState extends State<AlbumsPage> {
       builder: (context) {
         final gutter = context.gutter;
         final albums = _albums.value;
+        // Without a library of their own there's nothing to fill an album
+        // with: only what others share.
+        final own = getIt<PhotosService>().library.value != null;
         final newAlbum = NfButton(
           label: 'New album',
           style: NfButtonStyle.primary,
@@ -355,6 +358,14 @@ class _AlbumsPageState extends State<AlbumsPage> {
           return const CardGridSkeleton();
         }
         if (albums.isEmpty) {
+          if (!own) {
+            return const NfState(
+              icon: PhosphorIconsRegular.squaresFour,
+              title: 'No albums yet',
+              message:
+                  'Albums people on this server share with you show up here.',
+            );
+          }
           return NfState(
             icon: PhosphorIconsRegular.squaresFour,
             title: 'No albums yet',
@@ -389,7 +400,7 @@ class _AlbumsPageState extends State<AlbumsPage> {
                       style: NfType.small,
                     ),
                   ),
-                  newAlbum,
+                  if (own) newAlbum,
                 ],
               ),
               if (mine.isNotEmpty) ...[

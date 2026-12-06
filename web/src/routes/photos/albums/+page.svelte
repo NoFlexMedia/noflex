@@ -5,6 +5,7 @@
   import { goto } from "$app/navigation";
   import { CreatePhotoAlbumStore } from "$houdini";
   import { failure, refetch, request } from "$lib/graphql.js";
+  import { app } from "$lib/session.svelte.js";
   import { attempt } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
   import AlbumCard from "$components/photos/AlbumCard.svelte";
@@ -18,6 +19,8 @@
   let error = $derived(failure(result));
   let mine = $derived(albums?.filter((album) => album.access === "OWNER") ?? []);
   let shared = $derived(albums?.filter((album) => album.access !== "OWNER") ?? []);
+  // Without a library of their own there's nothing to fill an album with: only what others share.
+  let own = $derived(!!app.photos.libraryId);
 
   let creating = $state(false);
   let title = $state("");
@@ -35,16 +38,20 @@
 
 <div class="page">
   <PhotosHeader title="Albums" back="phone" subtitle={albums ? `${albums.length} ${albums.length === 1 ? "album" : "albums"}` : null}>
-    {#snippet actions()}<button class="btn primary" type="button" onclick={() => (creating = true)}><Plus size={18} />New album</button>{/snippet}
+    {#snippet actions()}{#if own}<button class="btn primary" type="button" onclick={() => (creating = true)}><Plus size={18} />New album</button>{/if}{/snippet}
   </PhotosHeader>
   {#if error && !albums}
     <State kind="error" title="Albums couldn’t load" message={error} action={() => refetch(store)} />
   {:else if !albums}
     <div class="grid" aria-busy="true">{#each Array(6) as _}<div class="skeleton tile"></div>{/each}</div>
   {:else if !albums.length}
-    <State icon={SquaresFour} title="No albums yet" message="Gather photos for a trip or a person, then share the album with people on this server or by link.">
-      <button class="btn sm" type="button" onclick={() => (creating = true)}><Plus size={16} />New album</button>
-    </State>
+    {#if own}
+      <State icon={SquaresFour} title="No albums yet" message="Gather photos for a trip or a person, then share the album with people on this server or by link.">
+        <button class="btn sm" type="button" onclick={() => (creating = true)}><Plus size={16} />New album</button>
+      </State>
+    {:else}
+      <State icon={SquaresFour} title="No albums yet" message="Albums people on this server share with you show up here." />
+    {/if}
   {:else}
     {#if mine.length}<section><h2>Yours</h2><div class="grid stagger">{#each mine as album, i (album.id)}<div style:--i={i}><AlbumCard {album} onchanged={() => refetch(store)} /></div>{/each}</div></section>{/if}
     {#if shared.length}<section><h2>Shared with you</h2><div class="grid stagger">{#each shared as album, i (album.id)}<div style:--i={i}><AlbumCard {album} onchanged={() => refetch(store)} /></div>{/each}</div></section>{/if}

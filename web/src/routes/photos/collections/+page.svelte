@@ -124,7 +124,7 @@
         {#each albumList as album, index (album.id)}<li style:--i={index}><AlbumCard {album} /></li>{/each}
       </ul>
     {:else}
-      <p class="quiet">No albums yet. Gather photos for a trip or a person from the timeline.</p>
+      <p class="quiet">{own ? "No albums yet. Gather photos for a trip or a person from the timeline." : "No albums yet. Ones shared with you show up here."}</p>
     {/if}
   </section>
 

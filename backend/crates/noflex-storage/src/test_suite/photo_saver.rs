@@ -21,6 +21,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     captures_that_arrive_apart_are_put_together(store).await;
     cut_out_clips_get_a_copy_to_play(store).await;
     originals_stay_while_only_they_hold_the_capture(store).await;
+    a_clip_kept_only_as_its_copy_joins_its_still(store).await;
 }
 
 /// Record `work`'s pictures as made, with `extracted` cut out of it.
@@ -807,3 +808,66 @@ async fn originals_stay_while_only_they_hold_the_capture<S: Storage + ?Sized>(st
     store.delete_user(owner).await.expect("delete");
 }
 
+/// A Live Photo's clip whose original the storage saver discarded before
+/// its still arrived is taken in as the optimized copy that's left.
+async fn a_clip_kept_only_as_its_copy_joins_its_still<S: Storage + ?Sized>(store: &S) {
+    let (owner, library) = library_for(store, "photo-copied-clip-owner").await;
+    let mut clip = new_asset(owner, library, 95, None);
+    clip.asset.media = PhotoMedia::Video;
+    clip.asset.content_id = Some("DDDD-4".into());
+    clip.mime = "video/quicktime".into();
+    land(store, &clip).await;
+    let original = store.photo_files(clip.work.id).await.expect("files")[0].clone();
+    let copy = PhotoFile {
+        mime: "video/mp4".into(),
+        verified: true,
+        ..copy_of(&original, 400)
+    };
+    store
+        .record_photo_optimization(clip.work.id, &Optimization::Made(vec![copy.clone()]))
+        .await
+        .expect("record");
+    derive(store, clip.work.id, Vec::new()).await;
+    let past = OffsetDateTime::now_utc() + Duration::days(60);
+    assert_eq!(
+        store
+            .discard_photo_originals(clip.work.id, past)
+            .await
+            .expect("discard")
+            .len(),
+        1
+    );
+
+    let mut still = new_asset(owner, library, 96, None);
+    still.asset.content_id = Some("DDDD-4".into());
+    assert_eq!(
+        land(store, &still).await,
+        PhotoCommit::Landed {
+            work: still.work.id,
+            absorbed: vec![clip.work.id]
+        }
+    );
+    let motion: Vec<_> = store
+        .photo_files(still.work.id)
+        .await
+        .expect("files")
+        .into_iter()
+        .filter(|f| f.role == PhotoFileRole::Motion)
+        .map(|f| (f.media_file_id, f.origin, f.path))
+        .collect();
+    assert_eq!(
+        motion,
+        vec![(copy.media_file_id, PhotoFileOrigin::Optimized, copy.path)],
+        "the copy is the clip now"
+    );
+    assert_eq!(
+        store
+            .photo_usage(library)
+            .await
+            .expect("usage")
+            .stored_bytes,
+        1000 + 400,
+        "and counts as kept"
+    );
+    store.delete_user(owner).await.expect("delete");
+}

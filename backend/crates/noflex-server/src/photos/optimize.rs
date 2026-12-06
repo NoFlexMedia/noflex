@@ -188,14 +188,14 @@ impl Optimizer {
                 .await
             {
                 Ok(()) => settled += 1,
-                // Taken into another asset while its copies were made.
+                // Taken into another asset while its copies were made, or
+                // gone. Only what was just made goes: copies made before
+                // may have gone with it into the asset that took it in.
                 Err(noflex_storage::StorageError::NotFound) => {
-                    if let Err(error) = self
-                        .ingest
-                        .remove_made(asset.library_id, asset.work_id)
-                        .await
-                    {
-                        tracing::warn!(work = %asset.work_id, %error, "photos: clearing a gone asset's copies failed");
+                    if let Optimization::Made(files) = &outcome {
+                        for file in files {
+                            let _ = tokio::fs::remove_file(&file.path).await;
+                        }
                     }
                 }
                 Err(error) => {

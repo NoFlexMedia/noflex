@@ -13,8 +13,8 @@ use axum::{
 use noflex_core::{MediaFileId, WorkId};
 use noflex_server::photos::{Deriver, Ingest, Optimizer, PhotoKeys};
 use noflex_storage::{
-    PhotoDerivativeKind, PhotoFidelity, PhotoFileOrigin, PhotoFileRole, PhotoImageFormat,
-    PhotoMedia, PhotoScope, PhotoUpload, UploadStart,
+    Derivation, Optimization, PhotoDerivativeKind, PhotoFidelity, PhotoFile, PhotoFileOrigin,
+    PhotoFileRole, PhotoImageFormat, PhotoMedia, PhotoScope, PhotoUpload, UploadStart,
 };
 use sha2::{Digest as _, Sha256};
 use time::{Duration, OffsetDateTime};
@@ -551,6 +551,95 @@ async fn a_live_photos_still_and_clip_pair_whichever_comes_first() {
     assert_eq!(month.len(), 3);
     let shown = month.iter().find(|a| a.work_id == cover).expect("cover");
     assert_eq!(shown.burst_count, 2);
+}
+
+/// A Live Photo's clip that came first and lost its original to the
+/// storage saver joins its still as its optimized copy, which is all there
+/// is of it now.
+#[tokio::test]
+async fn a_clip_kept_only_as_its_copy_joins_its_still() {
+    let f = fixture().await;
+    let ingest = ingest(&f).await;
+    let (_, clip) = upload(&f, "IMG_0003.MOV", &live_clip("CCCC-0003")).await;
+    let original = f.store.photo_files(clip).await.expect("files")[0].clone();
+
+    // In the optimizer's place, as its fake clip isn't one ffmpeg reads.
+    let id = MediaFileId::new();
+    let path = ingest.made_path(f.library, clip, &format!("optimized-{id}"), false);
+    let made = b"an AV1 copy of the clip".to_vec();
+    let key = ingest.data_key(f.library).await.expect("key");
+    ingest
+        .seal(
+            &key,
+            path.clone(),
+            id.into_uuid().as_bytes().to_vec(),
+            made.clone(),
+        )
+        .await
+        .expect("seal");
+    let copy = PhotoFile {
+        media_file_id: id,
+        origin: PhotoFileOrigin::Optimized,
+        source_id: Some(original.media_file_id),
+        mime: "video/mp4".into(),
+        size_bytes: made.len() as u64,
+        path: path.to_string_lossy().into_owned(),
+        checksum: None,
+        verified: true,
+        ..original.clone()
+    };
+    f.store
+        .record_photo_optimization(clip, &Optimization::Made(vec![copy]))
+        .await
+        .expect("record");
+    f.store
+        .record_photo_derivation(
+            clip,
+            &Derivation::Made {
+                thumbhash: vec![1],
+                derivatives: Vec::new(),
+                extracted: Vec::new(),
+                size: None,
+            },
+        )
+        .await
+        .expect("derive");
+    let later = OffsetDateTime::now_utc() + Duration::days(60);
+    assert_eq!(
+        f.store
+            .discard_photo_originals(clip, later)
+            .await
+            .expect("discard")
+            .len(),
+        1
+    );
+
+    let (_, still) = upload(&f, "IMG_0003.JPG", &live_still("CCCC-0003")).await;
+    assert!(
+        f.store
+            .get_photo_asset(clip)
+            .await
+            .expect("asset")
+            .is_none()
+    );
+    assert!(
+        f.store
+            .photo_files(still)
+            .await
+            .expect("files")
+            .iter()
+            .any(|file| file.media_file_id == id && file.role == PhotoFileRole::Motion),
+        "the copy is the still's clip now"
+    );
+    assert!(path.exists(), "and its file stays where it was");
+    let motion = get(&f, &format!("/photos/assets/{still}/motion"), None).await;
+    assert_eq!(motion.status(), StatusCode::OK);
+    assert_eq!(
+        to_bytes(motion.into_body(), usize::MAX)
+            .await
+            .expect("body"),
+        made.as_slice()
+    );
 }
 
 /// `jpeg` with `tiff` as its EXIF.

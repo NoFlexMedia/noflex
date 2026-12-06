@@ -622,26 +622,25 @@ pub(crate) async fn absorb_partners(
     }
     let edition = new.edition.id;
     for (part, role) in &parts {
-        let uploads = files_where(
+        // Its optimized copy comes too: once the storage saver has
+        // discarded the part's upload, the copy is all there is of it.
+        let files = files_where(
             conn,
-            "f.work_id = ?1 AND f.origin = 'upload' AND f.role = 'primary'",
+            "f.work_id = ?1 AND f.origin IN ('upload', 'optimized') AND f.role = 'primary'",
             vec![id(part.into_uuid())],
         )
         .await?;
-        for upload in uploads {
+        for file in files {
             conn.execute(
                 "UPDATE media_files SET edition_id = ?2 WHERE id = ?1",
-                vec![
-                    id(upload.media_file_id.into_uuid()),
-                    id(edition.into_uuid()),
-                ],
+                vec![id(file.media_file_id.into_uuid()), id(edition.into_uuid())],
             )
             .await
             .map_err(map_turso)?;
             conn.execute(
                 "UPDATE photo_files SET work_id = ?2, role = ?3 WHERE media_file_id = ?1",
                 vec![
-                    id(upload.media_file_id.into_uuid()),
+                    id(file.media_file_id.into_uuid()),
                     id(asset.work_id.into_uuid()),
                     Value::Text(role_to_text(*role).to_string()),
                 ],

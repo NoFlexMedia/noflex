@@ -250,8 +250,14 @@ impl Ingest {
         )
     }
 
-    /// Remove every file made from `work`'s, which is gone.
-    pub async fn remove_made(&self, library: LibraryId, work: WorkId) -> std::io::Result<()> {
+    /// Remove every file made from `work`'s, which is gone, but `keep`:
+    /// files another asset took over with it.
+    async fn remove_made(
+        &self,
+        library: LibraryId,
+        work: WorkId,
+        keep: &[PathBuf],
+    ) -> std::io::Result<()> {
         let dir = self.root.join(library.to_string()).join("derived");
         let mut entries = match tokio::fs::read_dir(&dir).await {
             Ok(entries) => entries,
@@ -260,7 +266,9 @@ impl Ingest {
         };
         let prefix = format!("{work}-");
         while let Some(entry) = entries.next_entry().await? {
-            if entry.file_name().to_string_lossy().starts_with(&prefix) {
+            if entry.file_name().to_string_lossy().starts_with(&prefix)
+                && !keep.contains(&entry.path())
+            {
                 tokio::fs::remove_file(entry.path()).await?;
             }
         }
@@ -401,12 +409,11 @@ impl Ingest {
         new.asset.original_discard_at = Some(self.discard_at(&library));
         match self.storage.commit_photo_upload(upload.id, &new).await {
             Ok(commit) => {
-                if let PhotoCommit::Landed { absorbed, .. } = &commit {
-                    for work in absorbed {
-                        if let Err(error) = self.remove_made(upload.library_id, *work).await {
-                            tracing::warn!(%work, %error, "photos: clearing a paired asset's pictures failed");
-                        }
-                    }
+                if let PhotoCommit::Landed { work, absorbed } = &commit
+                    && !absorbed.is_empty()
+                {
+                    self.clear_absorbed(upload.library_id, *work, absorbed)
+                        .await;
                 }
                 self.wake();
                 Ok(commit.work())
@@ -418,6 +425,24 @@ impl Ingest {
                     return Err(IngestError::Duplicate);
                 }
                 Err(error.into())
+            }
+        }
+    }
+
+    /// Remove what was made from the parts `work` took in, except the
+    /// optimized copies that came with them, which stay where they were.
+    async fn clear_absorbed(&self, library: LibraryId, work: WorkId, absorbed: &[WorkId]) {
+        let keep: Vec<PathBuf> = match self.storage.photo_files(work).await {
+            Ok(files) => files.into_iter().map(|f| PathBuf::from(f.path)).collect(),
+            // Better a few stray pictures than a copy that's all of a clip.
+            Err(error) => {
+                tracing::warn!(%work, %error, "photos: listing a paired asset's files failed");
+                return;
+            }
+        };
+        for part in absorbed {
+            if let Err(error) = self.remove_made(library, *part, &keep).await {
+                tracing::warn!(work = %part, %error, "photos: clearing a paired asset's pictures failed");
             }
         }
     }

@@ -754,7 +754,8 @@ impl PhotoAnalysisWorker {
         let mut out = Vec::new();
         for face in found.iter().filter(|face| face.embeddable()) {
             let aligned = faces::align(picture, face);
-            let vector = faces::embed(runner, &slots.path(files::FACE), &aligned).await?;
+            let vector =
+                faces::embed(runner, &slots.path(files::FACE), &faces::KPRPE, &aligned).await?;
             out.push(NewDetection {
                 id: PhotoDetectionId::new(),
                 kind: DetectionKind::Face,

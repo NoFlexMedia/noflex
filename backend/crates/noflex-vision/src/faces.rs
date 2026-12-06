@@ -203,24 +203,44 @@ pub fn align(picture: &RgbImage, face: &Face) -> RgbImage {
     })
 }
 
+/// What a face model calls its input and output, and how it wants the
+/// aligned crop's pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Embedder {
+    /// The graph's input, `[batch, 3, 112, 112]`.
+    pub input: &'static str,
+    /// The graph's vector, before it's scaled to unit length.
+    pub output: &'static str,
+    pub normalize: Normalize,
+}
+
+/// (pixel − 127.5) / 127.5, RGB, as ArcFace-style models are trained.
+const HALF: Normalize = Normalize {
+    scale: 1.0 / 127.5,
+    mean: [1.0; 3],
+    std: [1.0; 3],
+    bgr: false,
+};
+
+/// CVLface KP-RPE ViT-B with its DFA aligner, OpenKiwi's export.
+pub const KPRPE: Embedder = Embedder {
+    input: "data",
+    output: "embedding",
+    normalize: HALF,
+};
+
 /// The face model's unit vector for an aligned crop.
 pub async fn embed(
     runner: &dyn Runner,
     model: &Path,
+    embedder: &Embedder,
     aligned: &RgbImage,
 ) -> Result<Vec<f32>, VisionError> {
-    // (pixel − 127.5) / 127.5, as the face model was trained.
-    let input = preprocess::to_tensor(
-        aligned,
-        Normalize {
-            scale: 1.0 / 127.5,
-            mean: [1.0; 3],
-            std: [1.0; 3],
-            bgr: false,
-        },
-    );
-    let outputs = runner.run(model, vec![("data".into(), input)]).await?;
-    let vector = output(&outputs, "embedding")?;
+    let input = preprocess::to_tensor(aligned, embedder.normalize);
+    let outputs = runner
+        .run(model, vec![(embedder.input.into(), input)])
+        .await?;
+    let vector = output(&outputs, embedder.output)?;
     Ok(normalize(vector.as_f32().unwrap_or_default().to_vec()))
 }
 

@@ -92,6 +92,7 @@ async fn main() {
             let vector = faces::embed(
                 &host,
                 &model("kprpe-vitb-dfa/kprpe-vitb-dfa.onnx"),
+                &faces::KPRPE,
                 &aligned,
             )
             .await

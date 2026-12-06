@@ -978,6 +978,20 @@ pub(super) async fn a_restore_lands_only_on_the_side_it_was_sealed_for<S: Storag
         .commit_photo_upload(upload.id, &new)
         .await
         .expect("commit");
+    // Only a derived original is due to go.
+    store
+        .record_photo_derivation(
+            work,
+            SealedUnder::Library,
+            &Derivation::Made {
+                thumbhash: vec![1],
+                derivatives: Vec::new(),
+                extracted: Vec::new(),
+                size: None,
+            },
+        )
+        .await
+        .expect("derived");
     let original = store.photo_files(work).await.expect("files")[0].clone();
     let copy = PhotoFile {
         media_file_id: MediaFileId::new(),

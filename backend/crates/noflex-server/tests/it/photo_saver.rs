@@ -589,12 +589,17 @@ async fn a_clip_kept_only_as_its_copy_joins_its_still() {
         ..original.clone()
     };
     f.store
-        .record_photo_optimization(clip, &Optimization::Made(vec![copy]))
+        .record_photo_optimization(
+            clip,
+            noflex_storage::SealedUnder::Library,
+            &Optimization::Made(vec![copy]),
+        )
         .await
         .expect("record");
     f.store
         .record_photo_derivation(
             clip,
+            noflex_storage::SealedUnder::Library,
             &Derivation::Made {
                 thumbhash: vec![1],
                 derivatives: Vec::new(),

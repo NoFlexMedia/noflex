@@ -1565,12 +1565,17 @@ async fn importing_a_discarded_original_brings_it_back() {
         ..original
     };
     f.store
-        .record_photo_optimization(work, &Optimization::Made(vec![copy]))
+        .record_photo_optimization(
+            work,
+            noflex_storage::SealedUnder::Library,
+            &Optimization::Made(vec![copy]),
+        )
         .await
         .expect("record");
     f.store
         .record_photo_derivation(
             work,
+            noflex_storage::SealedUnder::Library,
             &Derivation::Made {
                 thumbhash: vec![1],
                 derivatives: Vec::new(),

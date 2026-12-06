@@ -30,6 +30,7 @@ async fn derive(store: &(impl Storage + ?Sized), work: WorkId, extracted: Vec<Ph
     store
         .record_photo_derivation(
             work,
+            SealedUnder::Library,
             &Derivation::Made {
                 thumbhash: vec![1, 2, 3],
                 derivatives: Vec::new(),
@@ -769,7 +770,11 @@ async fn originals_stay_while_only_they_hold_the_capture<S: Storage + ?Sized>(st
             ..copy_of(&original, 100)
         };
         store
-            .record_photo_optimization(new.work.id, &Optimization::Made(vec![copy]))
+            .record_photo_optimization(
+                new.work.id,
+                SealedUnder::Library,
+                &Optimization::Made(vec![copy]),
+            )
             .await
             .expect("record");
         (new.work.id, original)
@@ -853,7 +858,11 @@ async fn a_clip_kept_only_as_its_copy_joins_its_still<S: Storage + ?Sized>(store
         ..copy_of(&original, 400)
     };
     store
-        .record_photo_optimization(clip.work.id, &Optimization::Made(vec![copy.clone()]))
+        .record_photo_optimization(
+            clip.work.id,
+            SealedUnder::Library,
+            &Optimization::Made(vec![copy.clone()]),
+        )
         .await
         .expect("record");
     derive(store, clip.work.id, Vec::new()).await;

@@ -8,6 +8,7 @@ use time::{Duration, OffsetDateTime};
 
 use super::{asset_from, checksum, make_photo_library, make_upload, make_user};
 use crate::{
+    photo_locked::SealedUnder,
     photo_saver::{Optimization, PhotoFile, PhotoFileOrigin, PhotoHeldOriginal},
     photos::{NewPhotoAsset, PhotoFidelity, PhotoMedia},
     store::Storage,
@@ -124,8 +125,22 @@ pub(super) async fn originals_held_are_the_exact_files_kept<S: Storage + ?Sized>
         checksum: None,
         ..upload
     };
+    // Only a derived original is due to go.
     store
-        .record_photo_optimization(work, &Optimization::Made(vec![copy]))
+        .record_photo_derivation(
+            work,
+            SealedUnder::Library,
+            &crate::photos::Derivation::Made {
+                thumbhash: vec![1],
+                derivatives: Vec::new(),
+                extracted: Vec::new(),
+                size: None,
+            },
+        )
+        .await
+        .expect("derived");
+    store
+        .record_photo_optimization(work, SealedUnder::Library, &Optimization::Made(vec![copy]))
         .await
         .expect("record");
     store

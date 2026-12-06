@@ -61,9 +61,11 @@ String sizedImage(
 }
 
 /// The token changes hourly while the picture doesn't, so it stays out of the
-/// disk cache's key.
-String imageCacheKey(String url) =>
-    url.replaceFirst(RegExp(r'[?&]token=[^&]*'), '');
+/// disk cache's key. Everything else stays in, a photo's version `v`
+/// included, so a picture made again is fetched again.
+String imageCacheKey(String url) => url
+    .replaceFirst(RegExp(r'\?token=[^&]*&'), '?')
+    .replaceFirst(RegExp(r'[?&]token=[^&]*'), '');
 
 /// For a picture's `errorListener`: one that fails to load leaves the disk
 /// cache, so the next look downloads it again. A file cut short (the app

@@ -65,8 +65,7 @@ Future<void> forgetCachedPictures(Iterable<RemotePhoto> photos) async {
     if (thumb == null) continue;
     final absolute = tokens.absolute(thumb);
     final key = imageCacheKey(absolute);
-    // A preview's address is its thumbnail's, but for the last part.
-    final previewKey = key.replaceFirst(RegExp(r'/thumb$'), '/preview');
+    final previewKey = previewCacheKey(key);
     for (final each in {key, previewKey}) {
       await CachedNetworkImageProvider(
         absolute,
@@ -77,6 +76,12 @@ Future<void> forgetCachedPictures(Iterable<RemotePhoto> photos) async {
     }
   }
 }
+
+/// The cache key of the preview whose thumbnail is kept under [thumbKey]:
+/// the same address but for its last part, and the same version, as a
+/// photo's pictures share one.
+String previewCacheKey(String thumbKey) =>
+    thumbKey.replaceFirst(RegExp(r'/thumb(?=\?|$)'), '/preview');
 
 /// Days until a trashed photo is deleted for good.
 int daysLeftInTrash(DateTime trashedAt, [DateTime? now]) {

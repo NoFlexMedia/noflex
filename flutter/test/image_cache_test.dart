@@ -7,6 +7,7 @@ import 'package:file/memory.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:noflex/features/photos/photo_tile.dart';
 import 'package:noflex/utils/images.dart';
 
 /// A cache holding one picture that never reached the disk: the file is there
@@ -64,6 +65,38 @@ void main() {
     });
 
     expect(cache.removed, [key]);
+  });
+
+  test('a cache key leaves out the token and keeps a photo\'s version', () {
+    const base = 'https://media.test/photos/assets/1';
+    expect(
+      imageCacheKey('$base/thumb?v=ab12&token=x.y-z'),
+      '$base/thumb?v=ab12',
+    );
+    expect(
+      imageCacheKey('$base/thumb?token=x.y-z&v=ab12'),
+      '$base/thumb?v=ab12',
+    );
+    expect(imageCacheKey('$base/thumb?token=x.y-z'), '$base/thumb');
+    expect(
+      imageCacheKey('https://media.test/image/1?w=120&token=abc'),
+      'https://media.test/image/1?w=120',
+    );
+    expect(
+      imageCacheKey('$base/thumb?v=ab12&token=x'),
+      isNot(imageCacheKey('$base/thumb?v=cd34&token=x')),
+      reason: 'a picture made again is fetched again',
+    );
+  });
+
+  test('a preview\'s key is its thumbnail\'s, version and all', () {
+    const base = 'https://media.test/photos/assets/1';
+    expect(previewCacheKey('$base/thumb?v=ab12'), '$base/preview?v=ab12');
+    expect(previewCacheKey('$base/thumb'), '$base/preview');
+    expect(
+      previewCacheKey('$base/edited/2/thumb?v=ab12'),
+      '$base/edited/2/preview?v=ab12',
+    );
   });
 
   test('every network picture heals its cache on failure', () {

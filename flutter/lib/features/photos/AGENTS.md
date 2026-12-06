@@ -20,7 +20,7 @@ The web's `PhotosNav`: Photos, Albums, Sharing, Favorites, Archive, Trash and th
 - As months above the screen settle from estimated to real heights, `PhotoTimeline` moves the scroll by the difference, so the month at the top of the screen holds still.
 - Pictures are made just after a photo lands and nothing announces them, so a month with photos lacking thumbnails reads itself again a few times (`_followPending`), as the web does.
 - ThumbHashes decode in Dart (`thumbhash.dart`, a port of the web's) into a cached `ThumbHashImage` per hash.
-- `/photos/assets/...` URLs come signed in `thumbUrl`, `previewUrl` and `originalUrl`. Load them through `photoImage`, which keeps the token out of the disk cache's key.
+- `/photos/assets/...` URLs come signed in `thumbUrl`, `previewUrl` and `originalUrl`. Load them through `photoImage`, which keeps the token out of the disk cache's key and the owner's version `v` in it, so a picture made again is fetched again. All of a photo's URLs share one `v`, which is how `previewCacheKey` finds a preview's key from its thumbnail's.
 - **On a phone, device photos the library lacks are merged into their months** with a "not backed up" badge (`mergeTimeline`); one the library has by `deviceAssetId` shows once, as the library's.
 
 - **Within a month photos are grouped by day** (`DayHeading`), each day justified on its own, in the zone it was taken in when the camera said (`dayKeyOf`). A month not read yet estimates a day heading for every six photos.

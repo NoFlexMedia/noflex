@@ -145,7 +145,7 @@
     if (ok && (await attempt(() => request(new RemovePhotoAlbumMemberStore(), { id: album.id, userId: app.viewer.id }), "You left the album"))) goto("/photos/albums");
   }
 
-  onDestroy(() => { clearTimeout(landedTimer); clearTimeout(seenTimer); });
+  onDestroy(() => clearTimeout(seenTimer));
 </script>
 
 <svelte:head><title>{album?.title ?? "Album"} · Photos · NoFlex</title></svelte:head>

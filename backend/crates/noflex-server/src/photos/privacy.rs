@@ -81,10 +81,10 @@ pub(super) async fn level_for(
     Ok(asked.max(required))
 }
 
-/// A sealed file's path and what's left out of it.
+/// A stored file's path and what's left out of it.
 type PlanKey = (String, StripLevel);
 
-/// Plans made lately, by sealed file and level, so a video played a range
+/// Plans made lately, by stored file and level, so a video played a range
 /// at a time reads its header once rather than per request.
 #[derive(Default)]
 pub struct Plans {
@@ -102,7 +102,7 @@ struct Made {
 const PLANS_KEPT: usize = 256;
 
 impl Plans {
-    /// `reader` (the sealed file at `path`) with `level` left out, or why
+    /// `reader` (the file at `path`) with `level` left out, or why
     /// it can't be. Blocking: it reads the file's metadata.
     pub(super) fn clean(
         &self,
@@ -155,7 +155,7 @@ pub(super) struct Opened {
     pub reader: Reader,
     pub mime: String,
     pub keep: Keep,
-    /// The sealed file's path, which names its bytes.
+    /// The file's path, which names its bytes.
     pub path: String,
     /// The photo file it is, when it's one (not an edit's picture).
     pub file: Option<PhotoFile>,

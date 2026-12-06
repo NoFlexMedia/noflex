@@ -413,7 +413,7 @@ pub(super) struct Item {
 
 /// Where an entry's bytes come from.
 pub(super) enum Source {
-    /// A sealed file, with what to leave out of it.
+    /// A library's file, sealed or plain, with what to leave out of it.
     Sealed {
         key: FileKey,
         path: PathBuf,
@@ -425,7 +425,7 @@ pub(super) enum Source {
 }
 
 impl Item {
-    /// The sealed file at `path`, `size` bytes of plaintext under `key` and
+    /// The file at `path`, `size` bytes of plaintext opened with `key` as
     /// `file_id`, which must be under the photos folder.
     pub(super) fn sealed(
         vault: &PhotoVault,

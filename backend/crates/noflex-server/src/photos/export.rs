@@ -78,7 +78,7 @@ struct Companion {
 /// sidecar, then a `metadata.json` per album.
 ///
 /// # Errors
-/// Reading the store or a sealed file failed.
+/// Reading the store or a file failed.
 pub(super) async fn export_items(
     vault: &PhotoVault,
     principal: Principal,

@@ -951,8 +951,9 @@ pub(super) async fn nothing_is_recorded_under_a_key_the_asset_left<S: Storage + 
     store.delete_user(owner.id).await.expect("delete");
 }
 
-/// An original sent again lands only on the side of the Locked Folder its
-/// upload was sealed for: moved across since the upload began, it's refused.
+/// An original sent again is matched by its bytes alone, and lands only on
+/// the side of the Locked Folder its upload was sealed for: moved across
+/// since the upload began, it's refused.
 pub(super) async fn a_restore_lands_only_on_the_side_it_was_sealed_for<S: Storage + ?Sized>(
     store: &S,
 ) {
@@ -1008,6 +1009,18 @@ pub(super) async fn a_restore_lands_only_on_the_side_it_was_sealed_for<S: Storag
             .len(),
         1
     );
+    // Another photo a phone gave the same id restores nothing: its bytes
+    // aren't the asset's.
+    let mut stranger = make_upload(library.id, 81, 100);
+    stranger.device_asset_id = Some("device-80".into());
+    let UploadStart::New(stranger) = store
+        .begin_photo_upload(&stranger, None)
+        .await
+        .expect("begin")
+    else {
+        panic!("another photo is new");
+    };
+    assert_eq!(stranger.restores, None);
     let mut again = make_upload(library.id, 80, 100);
     again.device_asset_id = None;
     let UploadStart::New(started) = store.begin_photo_upload(&again, None).await.expect("begin")

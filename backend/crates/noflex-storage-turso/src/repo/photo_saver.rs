@@ -379,8 +379,9 @@ pub(crate) async fn set_fidelity(
 }
 
 /// The asset whose discarded original `upload` would bring back: one with
-/// its checksum or its device's id for it that keeps no original, when its
-/// owner may keep originals.
+/// its checksum that keeps no original, when its owner may keep originals.
+/// Never by the device's id for it alone: phones reuse those, and a photo
+/// edited in place keeps its id, so the bytes may be another photo's.
 pub(crate) async fn restorable(
     conn: &Connection,
     upload: &PhotoUpload,
@@ -393,15 +394,13 @@ pub(crate) async fn restorable(
     // asset's files are: in the Locked Folder or out.
     let found = assets_where(
         conn,
-        "library_id = ?1 AND (checksum = ?2 OR (?3 IS NOT NULL AND device_asset_id = ?3)) \
-         AND locked = ?4 \
+        "library_id = ?1 AND checksum = ?2 AND locked = ?3 \
          AND NOT EXISTS (SELECT 1 FROM photo_files f WHERE f.work_id = photo_assets.work_id \
              AND f.role = 'primary' AND f.origin = 'upload') \
          ORDER BY work_id LIMIT 1",
         vec![
             id(upload.library_id.into_uuid()),
             checksum_blob(&upload.checksum)?,
-            opt_text(upload.device_asset_id.clone()),
             Value::Integer(i64::from(upload.locked)),
         ],
     )
@@ -433,6 +432,11 @@ pub(crate) async fn restore_original(
     // Sealed for the side of the Locked Folder the asset was on when the
     // upload began; on the other it's under a key the asset no longer has.
     match super::photos::get_asset(conn, work).await? {
+        Some(asset) if asset.checksum != pending.checksum => {
+            return Err(StorageError::InvalidInput(
+                "a restored original must be the bytes the asset was uploaded as".into(),
+            ));
+        }
         Some(asset) if asset.locked == pending.locked => {}
         Some(_) => {
             return Err(StorageError::Conflict(

@@ -502,7 +502,7 @@ pub trait Storage: crate::PhotoIntelligenceStorage + Send + Sync + 'static {
     /// Content the library has only as an optimized copy, its original
     /// discarded, is started anyway when the owner may keep originals: the
     /// upload [`restores`](PhotoUpload::restores) that asset, matched by
-    /// checksum or by the device's id for it.
+    /// checksum alone: a device's id for it can be another photo's.
     ///
     /// An upload outside the Locked Folder never matches what's in it, an
     /// asset or an upload, so it can't tell what the folder holds; it's a

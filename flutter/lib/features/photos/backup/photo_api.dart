@@ -20,6 +20,7 @@ class GraphqlPhotoUploadApi implements PhotoUploadApi {
     this._tokens, {
     this.fidelity,
     this.locked = false,
+    this.moveIn,
   });
 
   final GraphqlService _graphql;
@@ -31,8 +32,15 @@ class GraphqlPhotoUploadApi implements PhotoUploadApi {
   /// Straight into the Locked Folder, which must be unlocked meanwhile.
   final bool locked;
 
+  /// For [locked]: move in a photo the library has out in Photos, which the
+  /// server finds by checksum rather than receive it again.
+  final Future<void> Function(String workId)? moveIn;
+
   @override
   Future<Set<String>> checksumsPresent(List<String> checksums) async {
+    // What it answers is ordinary Photos, which says nothing of what the
+    // Locked Folder has: beginning each one asks the right side.
+    if (locked) return const {};
     final data = await _graphql.run(
       GPhotoChecksumsPresentReq(
         (b) => b
@@ -62,6 +70,10 @@ class GraphqlPhotoUploadApi implements PhotoUploadApi {
       final start = data.beginPhotoUpload;
       final url = start.url;
       if (start.status == GPhotoUploadStatus.EXISTING || url == null) {
+        final existing = start.existing;
+        if (locked && existing != null && !existing.locked) {
+          await moveIn?.call(existing.workId);
+        }
         return const UploadExisting();
       }
       return UploadSend(

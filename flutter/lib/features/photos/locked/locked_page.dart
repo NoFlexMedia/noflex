@@ -92,6 +92,7 @@ class _LockedFolderPageState extends State<LockedFolderPage> {
       getIt<GraphqlService>(),
       getIt<TokenStore>(),
       locked: true,
+      moveIn: _moveInFound,
     ),
     transport: HttpTransport(),
     hasher: sha256OfFile,
@@ -99,6 +100,22 @@ class _LockedFolderPageState extends State<LockedFolderPage> {
       if (status == UploadStatus.done) unawaited(_folder.loadPhotos());
     },
   );
+
+  /// A file added here that's already out in Photos: that photo comes in.
+  Future<void> _moveInFound(String workId) async {
+    final moved = (await _folder.moveIn([workId])).toSet();
+    final main = getIt<PhotosService>().main;
+    // What this device drew of it before stays on its disk otherwise.
+    unawaited(
+      forgetCachedPictures([
+        for (final month in main.months.value)
+          for (final photo in month.assets ?? const <RemotePhoto>[])
+            if (moved.contains(photo.workId)) photo,
+      ]),
+    );
+    main.drop(moved);
+    getIt<PhotosService>().landed();
+  }
 
   Future<void> _add() async {
     // The system's picker hides the app; that mustn't lock it meanwhile.

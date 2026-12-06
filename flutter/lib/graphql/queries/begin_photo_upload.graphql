@@ -1,4 +1,4 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 mutation BeginPhotoUpload($input: BeginPhotoUploadInput!) {
-  beginPhotoUpload(input: $input) { status uploadId url existing { workId takenMonth } }
+  beginPhotoUpload(input: $input) { status uploadId url existing { workId takenMonth locked } }
 }

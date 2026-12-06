@@ -38,8 +38,9 @@ use noflex_core::{MediaFileId, WorkId};
 use noflex_plugin_host::{BackgroundStep, BackgroundTaskHandle};
 use noflex_storage::{
     PhotoDerivativeKind, PhotoFile, PhotoFileOrigin, PhotoFileRole, PhotoImageFormat, PhotoMedia,
-    PhotoUpload, Storage,
+    PhotoUpload, Storage, photo_versions::photo_url_version,
 };
+use serde::Deserialize;
 use time::OffsetDateTime;
 
 use super::{
@@ -468,6 +469,7 @@ async fn asset_file(
     Path((work_id, file)): Path<(String, String)>,
     Query(query): Query<TokenQuery>,
     Query(strip): Query<StripQuery>,
+    Query(version): Query<VersionQuery>,
     headers: HeaderMap,
 ) -> Response {
     serve_asset_file(
@@ -475,7 +477,7 @@ async fn asset_file(
         principal,
         &work_id,
         AssetFile::parse(&file),
-        (query, strip),
+        (query, strip, version),
         headers,
     )
     .await
@@ -487,12 +489,14 @@ async fn listed_file(
     Path((work_id, file_id)): Path<(String, String)>,
     Query(query): Query<TokenQuery>,
     Query(strip): Query<StripQuery>,
+    Query(version): Query<VersionQuery>,
     headers: HeaderMap,
 ) -> Response {
     let file = uuid::Uuid::parse_str(&file_id)
         .ok()
         .map(|id| AssetFile::Listed(MediaFileId::from_uuid(id)));
-    serve_asset_file(state, principal, &work_id, file, (query, strip), headers).await
+    let queries = (query, strip, version);
+    serve_asset_file(state, principal, &work_id, file, queries, headers).await
 }
 
 async fn edited_file(
@@ -501,6 +505,7 @@ async fn edited_file(
     Path((work_id, rendition, picture)): Path<(String, String, String)>,
     Query(query): Query<TokenQuery>,
     Query(strip): Query<StripQuery>,
+    Query(version): Query<VersionQuery>,
     headers: HeaderMap,
 ) -> Response {
     let kind = match picture.as_str() {
@@ -513,17 +518,19 @@ async fn edited_file(
         .ok()
         .zip(kind)
         .map(|(id, kind)| AssetFile::Edited(MediaFileId::from_uuid(id), kind));
-    serve_asset_file(state, principal, &work_id, file, (query, strip), headers).await
+    let queries = (query, strip, version);
+    serve_asset_file(state, principal, &work_id, file, queries, headers).await
 }
 
 /// Serve `file` of `work_id`, leaving out of its bytes what `strip` asks and
-/// what the caller's share holds back.
+/// what the caller's share holds back, kept for good when its owner asks
+/// with the version it's at.
 async fn serve_asset_file(
     state: PhotoRouteState,
     principal: Principal,
     work_id: &str,
     file: Option<AssetFile>,
-    (query, strip): (TokenQuery, StripQuery),
+    (query, strip, version): (TokenQuery, StripQuery, VersionQuery),
     headers: HeaderMap,
 ) -> Response {
     let (principal, _) = match byte_route_principal(
@@ -544,7 +551,8 @@ async fn serve_asset_file(
     };
     let avif = accepts_avif(&headers);
     match open_asset_file(&state, principal, work, file, avif).await {
-        Ok((opened, asset, key)) => {
+        Ok((mut opened, asset, key)) => {
+            opened.keep = owners_keep(&state, principal, &asset, opened.keep, version.v).await;
             let level = if file.carries_metadata() {
                 match level_for(
                     state.storage.as_ref(),
@@ -759,6 +767,44 @@ pub(super) async fn open_picture(
     Ok((reader, made.format, made.path))
 }
 
+/// The version an owner's URL names (`?v=`).
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct VersionQuery {
+    v: Option<String>,
+}
+
+/// [`Keep::Versioned`] when `principal` owns `asset` and `asked` for the
+/// version its files are at now; `keep` otherwise. Anyone else keeps a copy
+/// only while asking again finds they may still see it.
+async fn owners_keep(
+    state: &PhotoRouteState,
+    principal: Principal,
+    asset: &noflex_storage::PhotoAsset,
+    keep: Keep,
+    asked: Option<String>,
+) -> Keep {
+    let (Some(asked), Keep::Revalidated { etag }) = (asked, &keep) else {
+        return keep;
+    };
+    if asset.locked || asset.owner_id != principal.user_id {
+        return keep;
+    }
+    match state.storage.photo_stored_paths(&[asset.work_id]).await {
+        Ok(paths) => {
+            let now = photo_url_version(paths.iter().map(|(_, path)| path.as_str()));
+            if now.as_deref() == Some(asked.as_str()) {
+                Keep::Versioned { etag: etag.clone() }
+            } else {
+                keep
+            }
+        }
+        Err(error) => {
+            tracing::warn!(work = %asset.work_id, %error, "photos: reading an asset's version failed");
+            keep
+        }
+    }
+}
+
 /// How a client may keep a photo's file it's served.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Keep {
@@ -768,6 +814,9 @@ pub(super) enum Keep {
     /// request is authorized afresh before `304` says it may, so a share
     /// taken back or a link deleted stops a kept copy being shown.
     Revalidated { etag: String },
+    /// For good: its owner's URL names the version it's at, so it serves
+    /// these bytes for as long as it's current.
+    Versioned { etag: String },
 }
 
 impl Keep {
@@ -814,14 +863,19 @@ pub(super) fn serve_plaintext(
     request: &HeaderMap,
 ) -> Response {
     let mut headers = HeaderMap::new();
+    let versioned = matches!(keep, Keep::Versioned { .. });
     match keep {
         Keep::Never => {
             headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         }
-        Keep::Revalidated { etag } => {
+        Keep::Revalidated { etag } | Keep::Versioned { etag } => {
             headers.insert(
                 header::CACHE_CONTROL,
-                HeaderValue::from_static("private, no-cache"),
+                HeaderValue::from_static(if versioned {
+                    "private, max-age=31536000, immutable"
+                } else {
+                    "private, no-cache"
+                }),
             );
             if let Ok(value) = HeaderValue::from_str(&etag) {
                 headers.insert(header::ETAG, value);

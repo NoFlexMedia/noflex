@@ -579,6 +579,10 @@ pub trait Storage:
         kind: PhotoDerivativeKind,
         format: PhotoImageFormat,
     ) -> StorageResult<Option<PhotoDerivative>>;
+    /// Every path `works`' files and pictures are stored at, each with its
+    /// work, in no particular order: what an owner's URLs are versioned by
+    /// ([`photo_url_version`](crate::photo_versions::photo_url_version)).
+    async fn photo_stored_paths(&self, works: &[WorkId]) -> StorageResult<Vec<(WorkId, String)>>;
     /// Keep a picture made when it was first asked for, `sealed` under its
     /// asset's key, replacing any of the same kind and format and queueing
     /// its file for removal. An asset whose files aren't under that key any

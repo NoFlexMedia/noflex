@@ -818,3 +818,76 @@ async fn a_burst_shows_only_the_frames_its_viewer_may_see() {
         "the album shares the cover, not the frames"
     );
 }
+
+/// Only its owner's URLs carry the version that lets a client keep what
+/// they serve for good; a member's are asked after each time, so taking the
+/// album back stops a kept copy being shown.
+#[tokio::test]
+async fn only_an_owners_photo_urls_are_versioned() {
+    let w = world().await;
+    let work = land(
+        w.store.as_ref(),
+        w.library,
+        1,
+        datetime!(2026-04-01 10:00 UTC),
+    )
+    .await;
+    w.store
+        .record_photo_derivation(
+            work,
+            noflex_storage::SealedUnder::Plain,
+            &noflex_storage::Derivation::Made {
+                thumbhash: vec![1],
+                derivatives: Vec::new(),
+                extracted: Vec::new(),
+                size: None,
+            },
+        )
+        .await
+        .expect("pictures");
+    let made = run(
+        &w.schema,
+        &w.owner,
+        format!(
+            r#"mutation {{ createPhotoAlbum(input: {{ title: "Shared", workIds: ["{work}"] }}) {{ id }} }}"#
+        ),
+    )
+    .await
+    .expect("album");
+    let album = made["createPhotoAlbum"]["id"].as_str().unwrap().to_string();
+    run(
+        &w.schema,
+        &w.owner,
+        format!(r#"mutation {{ addPhotoAlbumMember(id: "{album}", username: "friend", role: VIEWER) {{ role }} }}"#),
+    )
+    .await
+    .expect("member");
+    async fn urls(w: &World, who: &User, work: noflex_core::WorkId) -> [String; 4] {
+        let query = format!(
+            r#"{{ photoAsset(workId: "{work}") {{ thumbUrl previewUrl posterUrl originalUrl }} }}"#
+        );
+        let asset = run(&w.schema, who, query).await.expect("asset");
+        ["thumbUrl", "previewUrl", "posterUrl", "originalUrl"].map(|field| {
+            asset["photoAsset"][field]
+                .as_str()
+                .expect(field)
+                .to_string()
+        })
+    }
+    let owners = urls(&w, &w.owner, work).await;
+    let version = owners[0]
+        .split_once("?v=")
+        .and_then(|(_, rest)| rest.split('&').next())
+        .expect("a version")
+        .to_string();
+    for url in &owners {
+        assert!(
+            url.ends_with(&format!("?v={version}"))
+                || url.contains(&format!("?v={version}&token=")),
+            "one version for all, ahead of any token: {url}"
+        );
+    }
+    for url in urls(&w, &w.friend, work).await {
+        assert!(!url.contains("v="), "a member's isn't versioned: {url}");
+    }
+}

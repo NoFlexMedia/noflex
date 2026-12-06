@@ -74,7 +74,12 @@ impl PhotoFile {
 impl PhotoFile {
     /// Where to fetch it, signed for the caller. Honours byte ranges.
     async fn url(&self, ctx: &async_graphql::Context<'_>) -> async_graphql::Result<String> {
-        crate::photos::signed_photo_url(ctx, self.work_id, &format!("files/{}", self.media_file_id))
+        crate::photos::signed_photo_url(
+            ctx,
+            self.work_id,
+            &format!("files/{}", self.media_file_id),
+            None,
+        )
     }
 }
 

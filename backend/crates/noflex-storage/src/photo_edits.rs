@@ -285,6 +285,7 @@ impl PhotoEdit {
                 ctx,
                 self.work_id,
                 &rendition_file(rendition.media_file_id, "full"),
+                None,
             )
             .map(Some),
             None => Ok(None),
@@ -300,8 +301,13 @@ impl PhotoEdit {
         if self.recipe.trim.is_none() {
             return Ok(None);
         }
-        crate::photos::signed_photo_url(ctx, self.work_id, &format!("trimmed/{}", self.revision))
-            .map(Some)
+        crate::photos::signed_photo_url(
+            ctx,
+            self.work_id,
+            &format!("trimmed/{}", self.revision),
+            None,
+        )
+        .map(Some)
     }
 }
 

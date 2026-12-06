@@ -23,6 +23,7 @@ pub mod photo_privacy;
 pub mod photo_saver;
 pub mod photo_sharing;
 pub mod photo_social;
+pub mod photo_versions;
 pub mod photos;
 pub mod query;
 pub mod search;

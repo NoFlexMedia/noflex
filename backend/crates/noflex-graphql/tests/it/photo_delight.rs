@@ -138,10 +138,11 @@ async fn an_edit_shows_in_place_of_the_original_until_reverted() {
     assert_eq!(asset["edit"]["recipe"]["filter"], "warm");
     assert!(asset["edit"]["editedUrl"].is_null(), "nothing made yet");
     assert_eq!(
-        asset["thumbUrl"],
+        unversioned(&asset["thumbUrl"]),
         format!("/photos/assets/{work}/thumb"),
         "the original shows until the edit's picture is made"
     );
+    let before = asset["thumbUrl"].clone();
 
     let refused = run(&schema, &owner, save(r#"{ adjustments: { exposure: 2 } }"#))
         .await
@@ -221,19 +222,33 @@ async fn an_edit_shows_in_place_of_the_original_until_reverted() {
     let asset = &shown["photoAsset"];
     assert_eq!(asset["edit"]["state"], "READY");
     assert_eq!(
-        asset["thumbUrl"],
+        unversioned(&asset["thumbUrl"]),
         format!("/photos/assets/{work}/edited/{rendition}/thumb")
     );
     assert_eq!(
-        asset["previewUrl"],
+        unversioned(&asset["previewUrl"]),
         format!("/photos/assets/{work}/edited/{rendition}/preview")
     );
+    let version = |url: &serde_json::Value| {
+        url.as_str()
+            .unwrap()
+            .split_once("?v=")
+            .unwrap()
+            .1
+            .to_string()
+    };
+    assert_ne!(
+        version(&asset["thumbUrl"]),
+        version(&before),
+        "the owner's URLs name what they serve, so a new picture is a new version"
+    );
+    assert_eq!(version(&asset["thumbUrl"]), version(&asset["previewUrl"]));
     assert_eq!(
         asset["posterUrl"], asset["previewUrl"],
         "a still's poster is its preview"
     );
     assert_eq!(
-        asset["originalPreviewUrl"],
+        unversioned(&asset["originalPreviewUrl"]),
         format!("/photos/assets/{work}/preview"),
         "the editor starts from the original"
     );
@@ -261,7 +276,10 @@ async fn an_edit_shows_in_place_of_the_original_until_reverted() {
     .expect("revert");
     let asset = &reverted["revertPhotoEdit"];
     assert!(asset["edit"].is_null());
-    assert_eq!(asset["thumbUrl"], format!("/photos/assets/{work}/thumb"));
+    assert_eq!(
+        unversioned(&asset["thumbUrl"]),
+        format!("/photos/assets/{work}/thumb")
+    );
     assert_eq!(asset["aspectRatio"], 0.75, "back as it was taken");
     let files = store.photo_asset_files(work).await.expect("files");
     assert_eq!((files.media.len(), files.derivatives.len()), (1, 0));
@@ -407,4 +425,12 @@ async fn memories_look_back_and_can_be_hidden() {
         tomorrow["photoMemories"][0]["id"], "on-this-day:2026-12-06",
         "hidden for the day it was for"
     );
+}
+
+/// `url` without the version its owner's copy carries.
+fn unversioned(url: &serde_json::Value) -> String {
+    let url = url.as_str().expect("a URL");
+    url.split_once("?v=")
+        .map_or(url, |(path, _)| path)
+        .to_string()
 }

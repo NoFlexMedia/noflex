@@ -207,18 +207,21 @@ pub(super) async fn serve_cleaned(
 /// from before a share stopped showing location is never shown again for
 /// one without it.
 fn cleaned_keep(keep: Keep, level: StripLevel) -> Keep {
+    let tag = |etag: String| {
+        format!(
+            "\"{}-{}\"",
+            etag.trim_matches('"'),
+            match level {
+                StripLevel::Location => "nolocation",
+                StripLevel::All => "bare",
+            }
+        )
+    };
     match keep {
         Keep::Never => Keep::Never,
-        Keep::Revalidated { etag } => Keep::Revalidated {
-            etag: format!(
-                "\"{}-{}\"",
-                etag.trim_matches('"'),
-                match level {
-                    StripLevel::Location => "nolocation",
-                    StripLevel::All => "bare",
-                }
-            ),
-        },
+        Keep::Revalidated { etag } => Keep::Revalidated { etag: tag(etag) },
+        // Only an owner's, who is never held back more than the URL asks.
+        Keep::Versioned { etag } => Keep::Versioned { etag: tag(etag) },
     }
 }
 

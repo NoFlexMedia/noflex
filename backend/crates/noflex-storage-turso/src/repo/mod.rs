@@ -29,6 +29,7 @@ pub(crate) mod photo_privacy;
 pub(crate) mod photo_saver;
 pub(crate) mod photo_sharing;
 pub(crate) mod photo_social;
+pub(crate) mod photo_versions;
 pub(crate) mod photos;
 pub(crate) mod play_sessions;
 pub(crate) mod playlists;

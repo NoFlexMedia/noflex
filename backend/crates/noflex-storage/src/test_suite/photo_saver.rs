@@ -12,7 +12,10 @@ use crate::{
     photo_locked::SealedUnder,
     photo_saver::{Optimization, PhotoCommit, PhotoFile, PhotoFileOrigin, PhotoFileRole},
     photo_sharing::PhotoScope,
-    photos::{Derivation, NewPhotoAsset, PhotoFidelity, PhotoMedia, PhotoPolicy, UploadStart},
+    photos::{
+        Derivation, NewPhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoFidelity, PhotoMedia,
+        PhotoPolicy, UploadStart,
+    },
     store::Storage,
 };
 
@@ -24,6 +27,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     originals_stay_while_only_they_hold_the_capture(store).await;
     a_clip_kept_only_as_its_copy_joins_its_still(store).await;
     a_discarded_clip_is_still_had(store).await;
+    stored_paths_name_every_file_and_picture(store).await;
 }
 
 /// Record `work`'s pictures as made, with `extracted` cut out of it.
@@ -1018,5 +1022,77 @@ async fn a_discarded_clip_is_still_had<S: Storage + ?Sized>(store: &S) {
             .is_empty(),
         "nothing outside the Locked Folder counts inside it"
     );
+    store.delete_user(owner).await.expect("delete");
+}
+
+/// Every path an asset's files and pictures are at, for the versions its
+/// owner's URLs carry, for many assets at once.
+async fn stored_paths_name_every_file_and_picture<S: Storage + ?Sized>(store: &S) {
+    let (owner, library) = library_for(store, "photo-stored-paths-owner").await;
+    let one = new_asset(owner, library, 99, None);
+    let other = new_asset(owner, library, 100, None);
+    land(store, &one).await;
+    land(store, &other).await;
+    let picture = |work: WorkId, kind: PhotoDerivativeKind, format, path: &str| PhotoDerivative {
+        work_id: work,
+        kind,
+        format,
+        path: path.into(),
+        width: 640,
+        height: 480,
+        size_bytes: 10,
+    };
+    use crate::photo_saver::PhotoImageFormat::{Avif, Jpeg};
+    store
+        .record_photo_derivation(
+            one.work.id,
+            SealedUnder::Plain,
+            &Derivation::Made {
+                thumbhash: vec![1],
+                derivatives: vec![
+                    picture(
+                        one.work.id,
+                        PhotoDerivativeKind::Thumb,
+                        Avif,
+                        "/d/one-thumb.avif",
+                    ),
+                    picture(
+                        one.work.id,
+                        PhotoDerivativeKind::Thumb,
+                        Jpeg,
+                        "/d/one-thumb.jpeg",
+                    ),
+                ],
+                extracted: Vec::new(),
+                size: None,
+            },
+        )
+        .await
+        .expect("derive");
+    let paths_of = |works: Vec<WorkId>| async move {
+        let mut paths = store.photo_stored_paths(&works).await.expect("paths");
+        paths.sort_by_key(|(work, path)| (work.into_uuid(), path.clone()));
+        paths
+    };
+    let file_path = |work: WorkId| async move {
+        store.photo_files(work).await.expect("files")[0]
+            .path
+            .clone()
+    };
+    let mut expected = vec![
+        (one.work.id, "/d/one-thumb.avif".to_string()),
+        (one.work.id, "/d/one-thumb.jpeg".to_string()),
+        (one.work.id, file_path(one.work.id).await),
+        (other.work.id, file_path(other.work.id).await),
+    ];
+    expected.sort_by_key(|(work, path)| (work.into_uuid(), path.clone()));
+    assert_eq!(paths_of(vec![one.work.id, other.work.id]).await, expected);
+    assert!(
+        paths_of(vec![other.work.id])
+            .await
+            .iter()
+            .all(|(work, _)| *work == other.work.id)
+    );
+    assert!(paths_of(Vec::new()).await.is_empty());
     store.delete_user(owner).await.expect("delete");
 }

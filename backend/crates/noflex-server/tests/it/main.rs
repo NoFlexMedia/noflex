@@ -21,6 +21,7 @@ mod library_watchers;
 mod live_tv_dvr;
 mod movie_art;
 mod optimize;
+mod photo_caching;
 mod photo_edits;
 mod photo_gain_maps;
 mod photo_inputs;

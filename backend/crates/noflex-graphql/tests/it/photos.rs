@@ -505,9 +505,12 @@ async fn the_timeline_lays_out_months_then_fills_them() {
         "turned a quarter, as it's shown"
     );
     assert!(photo["thumbUrl"].is_null(), "no thumbnail until it's made");
-    assert_eq!(
-        photo["originalUrl"],
-        format!("/photos/assets/{older}/original")
+    assert!(
+        photo["originalUrl"]
+            .as_str()
+            .is_some_and(|url| url.starts_with(&format!("/photos/assets/{older}/original?v="))),
+        "its owner's URL names the version it's at: {}",
+        photo["originalUrl"]
     );
 
     store
@@ -536,9 +539,12 @@ async fn the_timeline_lays_out_months_then_fills_them() {
             .as_str()
             .is_some_and(|name| !name.is_empty())
     );
-    assert_eq!(
-        made["photoAsset"]["thumbUrl"],
-        format!("/photos/assets/{newer}/thumb")
+    assert!(
+        made["photoAsset"]["thumbUrl"]
+            .as_str()
+            .is_some_and(|url| url.starts_with(&format!("/photos/assets/{newer}/thumb?v="))),
+        "{}",
+        made["photoAsset"]["thumbUrl"]
     );
     assert!(
         run(

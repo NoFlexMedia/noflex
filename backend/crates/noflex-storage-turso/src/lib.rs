@@ -905,6 +905,10 @@ impl Storage for TursoStore {
         let (_schema, conn) = self.reader().await?;
         repo::photos::derivative(&conn, work, kind, format).await
     }
+    async fn photo_stored_paths(&self, works: &[WorkId]) -> StorageResult<Vec<(WorkId, String)>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_versions::stored_paths(&conn, works).await
+    }
     async fn record_photo_derivative(
         &self,
         derivative: &PhotoDerivative,

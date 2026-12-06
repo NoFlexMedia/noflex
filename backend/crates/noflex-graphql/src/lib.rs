@@ -1036,6 +1036,10 @@ pub fn build_schema(ctx: SchemaContext) -> NoflexSchema {
                 noflex_storage::domain::LibraryLoader::new(storage.clone()),
                 tokio::spawn,
             ))
+            .data(DataLoader::new(
+                noflex_storage::photo_versions::PhotoVersionLoader::new(storage.clone()),
+                tokio::spawn,
+            ))
             .data(storage);
     }
     if let Some(wake) = ctx.smart_transcode_wake {

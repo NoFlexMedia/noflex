@@ -146,7 +146,7 @@ impl PhotoAsset {
         &self,
         ctx: &async_graphql::Context<'_>,
     ) -> async_graphql::Result<Option<String>> {
-        self.shown(ctx, "thumb")
+        self.shown(ctx, "thumb").await
     }
 
     /// For a still, a screen-sized picture for viewing, about 2048 px on its
@@ -159,8 +159,8 @@ impl PhotoAsset {
         ctx: &async_graphql::Context<'_>,
     ) -> async_graphql::Result<Option<String>> {
         match self.media {
-            PhotoMedia::Video => self.signed(ctx, "video").map(Some),
-            PhotoMedia::Still => self.shown(ctx, "preview"),
+            PhotoMedia::Video => self.signed(ctx, "video").await.map(Some),
+            PhotoMedia::Still => self.shown(ctx, "preview").await,
         }
     }
 
@@ -173,8 +173,8 @@ impl PhotoAsset {
     ) -> async_graphql::Result<Option<String>> {
         match self.media {
             PhotoMedia::Video if self.thumbhash.is_none() => Ok(None),
-            PhotoMedia::Video => self.signed(ctx, "preview").map(Some),
-            PhotoMedia::Still => self.shown(ctx, "preview"),
+            PhotoMedia::Video => self.signed(ctx, "preview").await.map(Some),
+            PhotoMedia::Still => self.shown(ctx, "preview").await,
         }
     }
 
@@ -187,7 +187,7 @@ impl PhotoAsset {
         if self.media == PhotoMedia::Video || self.thumbhash.is_none() {
             return Ok(None);
         }
-        self.signed(ctx, "preview").map(Some)
+        self.signed(ctx, "preview").await.map(Some)
     }
 
     /// The clip of a motion photo or Live Photo, to play; null when it has
@@ -199,7 +199,7 @@ impl PhotoAsset {
         if !self.has_motion {
             return Ok(None);
         }
-        self.signed(ctx, "motion").map(Some)
+        self.signed(ctx, "motion").await.map(Some)
     }
 
     /// Every file it's kept as: the original while it's kept, its optimized
@@ -297,18 +297,20 @@ impl PhotoAsset {
         if !self.has_original {
             return Ok(None);
         }
-        self.signed(ctx, "original").map(Some)
+        self.signed(ctx, "original").await.map(Some)
     }
 }
 
 impl PhotoAsset {
-    /// `/photos/assets/{id}/{file}`, signed for the caller.
-    fn signed(
+    /// `/photos/assets/{id}/{file}`, signed for the caller, and versioned
+    /// when it's the owner's so it's kept for good.
+    async fn signed(
         &self,
         ctx: &async_graphql::Context<'_>,
         file: &str,
     ) -> async_graphql::Result<String> {
-        signed_photo_url(ctx, self.work_id, file)
+        let version = crate::photo_versions::owner_version(ctx, self).await?;
+        signed_photo_url(ctx, self.work_id, file, version.as_deref())
     }
 
     /// The picture an edit made, once one has.
@@ -318,38 +320,44 @@ impl PhotoAsset {
 
     /// `picture` (`thumb` or `preview`) as shown: the edit's when one is
     /// made, else the original's once that's made.
-    fn shown(
+    async fn shown(
         &self,
         ctx: &async_graphql::Context<'_>,
         picture: &str,
     ) -> async_graphql::Result<Option<String>> {
         if let Some(rendition) = self.rendition() {
             let file = crate::photo_edits::rendition_file(rendition.media_file_id, picture);
-            return self.signed(ctx, &file).map(Some);
+            return self.signed(ctx, &file).await.map(Some);
         }
         if self.thumbhash.is_none() {
             return Ok(None);
         }
-        self.signed(ctx, picture).map(Some)
+        self.signed(ctx, picture).await.map(Some)
     }
 }
 
-/// `/photos/assets/{work}/{file}`, signed for the caller.
+/// `/photos/assets/{work}/{file}`, signed for the caller, with `version`
+/// ahead of the token, which a client leaves out of its cache's key.
 pub(crate) fn signed_photo_url(
     ctx: &async_graphql::Context<'_>,
     work: noflex_core::WorkId,
     file: &str,
+    version: Option<&str>,
 ) -> async_graphql::Result<String> {
-    let path = format!("/photos/assets/{work}/{file}");
+    let mut url = format!("/photos/assets/{work}/{file}");
+    if let Some(version) = version {
+        url = format!("{url}?v={version}");
+    }
     let user = crate::access::request_user(ctx)?;
     let Some(signer) = ctx.data_opt::<std::sync::Arc<dyn crate::MediaUrlSigner>>() else {
-        return Ok(path);
+        return Ok(url);
     };
     let token = signer
         .sign_photo_token(user.user_id, crate::access::caller_session(ctx), work)
         .map_err(async_graphql::Error::new)?;
+    let joint = if version.is_some() { '&' } else { '?' };
     Ok(format!(
-        "{path}?token={}",
+        "{url}{joint}token={}",
         crate::domain::percent_encode(&token)
     ))
 }

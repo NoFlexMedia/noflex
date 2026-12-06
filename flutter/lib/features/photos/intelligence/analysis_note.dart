@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // What the server's models can't do yet for what a page shows, as the web's
-// `AnalysisNote.svelte`: not set up on this server, still going through the
+// `AnalysisNote.svelte`: not set up on this server, downloading its model,
+// still going through the
 // viewer's photos, or unable to read some. It says nothing once they've all
 // been read, so an empty page means there's nothing to find.
 
@@ -32,10 +33,14 @@ class AnalysisRow {
     this.analysed = 0,
     this.failed = 0,
     this.pending = 0,
+    this.downloading = false,
   });
 
   final String kind;
   final bool available;
+
+  /// It can't run yet because the server is downloading its model.
+  final bool downloading;
   final int analysed;
   final int failed;
   final int pending;
@@ -46,6 +51,7 @@ class AnalysisRow {
 class AnalysisSummary {
   const AnalysisSummary({
     this.missing = const [],
+    this.fetching = const [],
     this.pending = 0,
     this.total = 0,
     this.failed = 0,
@@ -54,6 +60,9 @@ class AnalysisSummary {
 
   /// Kinds that can't run on this server, to name.
   final List<String> missing;
+
+  /// Kinds whose models the server is downloading, to name.
+  final List<String> fetching;
 
   /// Photos still to read, of [total], by the furthest behind.
   final int pending;
@@ -65,7 +74,8 @@ class AnalysisSummary {
   /// None of the kinds asked about can run here.
   final bool unavailable;
 
-  bool get says => missing.isNotEmpty || pending > 0 || failed > 0;
+  bool get says =>
+      missing.isNotEmpty || fetching.isNotEmpty || pending > 0 || failed > 0;
 }
 
 /// The note for [kinds] from [rows]. With [quiet], the page says itself
@@ -83,7 +93,11 @@ AnalysisSummary summarizeAnalysis(
     for (final row in shown)
       if (row.available) row,
   ];
-  final unavailable = shown.isNotEmpty && running.isEmpty;
+  // A model on its way isn't "not set up".
+  final unavailable =
+      shown.isNotEmpty &&
+      running.isEmpty &&
+      !shown.any((row) => row.downloading);
   int most(int Function(AnalysisRow row) of) =>
       running.fold(0, (most, row) => of(row) > most ? of(row) : most);
   return AnalysisSummary(
@@ -91,8 +105,12 @@ AnalysisSummary summarizeAnalysis(
         ? const []
         : [
             for (final row in shown)
-              if (!row.available) row.kind,
+              if (!row.available && !row.downloading) row.kind,
           ],
+    fetching: [
+      for (final row in shown)
+        if (!row.available && row.downloading) row.kind,
+    ],
     pending: most((row) => row.pending),
     total: most((row) => row.analysed + row.failed + row.pending),
     failed: most((row) => row.failed),
@@ -127,7 +145,18 @@ List<({String text, bool pending})> analysisLines(AnalysisSummary summary) {
   final count = NumberFormat.decimalPattern();
   final missing = summary.missing;
   final one = missing.length == 1;
+  final fetching = summary.fetching;
+  final oneFetching = fetching.length == 1;
   return [
+    if (fetching.isNotEmpty)
+      (
+        pending: false,
+        text:
+            '${_list(fetching)} ${oneFetching ? 'is' : 'are'} getting ready: '
+            'the server is downloading '
+            '${oneFetching ? 'its model' : 'their models'}. Your photos are '
+            'gone through once ${oneFetching ? 'it’s' : 'they’re'} here.',
+      ),
     if (missing.isNotEmpty)
       (
         pending: false,
@@ -172,6 +201,7 @@ Future<List<AnalysisRow>?> loadAnalysis() async {
           analysed: row.analysed,
           failed: row.failed,
           pending: row.pending,
+          downloading: row.downloading,
         ),
     ];
   } on Object {

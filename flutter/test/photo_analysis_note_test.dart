@@ -35,6 +35,21 @@ void main() {
     expect(lines(summary).single, startsWith('Finding pets isn’t set up'));
   });
 
+  test('a model on its way is getting ready, not missing', () {
+    final summary = summarizeAnalysis(
+      [
+        const AnalysisRow(kind: 'FACES', available: false, downloading: true),
+        const AnalysisRow(kind: 'PETS', available: false),
+      ],
+      peopleKinds,
+      quiet: true,
+    );
+    expect(summary.unavailable, isFalse, reason: 'People isn’t “not set up”');
+    expect(summary.fetching, ['FACES']);
+    expect(summary.missing, ['PETS']);
+    expect(lines(summary).first, startsWith('Finding faces is getting ready'));
+  });
+
   test('none of them set up: the page says so, unless asked to leave it', () {
     const rows = [
       AnalysisRow(kind: 'FACES', available: false),

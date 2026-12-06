@@ -35,6 +35,10 @@ const _grip = 12.0;
 const _margin = 16.0;
 const _revealFor = Duration(milliseconds: 2600);
 
+/// How fast the players' controls come and go on a tap, full or mini: quick
+/// enough that the tap seems to do it.
+const controlsFade = Duration(milliseconds: 100);
+
 /// The picture, the same texture or native layer wherever it's drawn. [radius]
 /// is the corners it's drawn with, for the flight between the full player and
 /// the mini one.
@@ -632,7 +636,8 @@ class _CardControls extends SignalWidget {
       ignoring: !visible,
       child: AnimatedOpacity(
         opacity: visible ? 1 : 0,
-        duration: NfMotion.fast,
+        duration: controlsFade,
+        curve: NfMotion.easeOut,
         // Play or pause at the top left, close at the top right; a tap anywhere
         // else reaches the card and expands it, so the shade lets taps by.
         child: Stack(

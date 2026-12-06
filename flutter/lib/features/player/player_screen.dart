@@ -364,7 +364,8 @@ class _Chrome extends SignalWidget {
       ignoring: !visible,
       child: AnimatedOpacity(
         opacity: visible ? 1 : 0,
-        duration: NfMotion.base,
+        duration: controlsFade,
+        curve: NfMotion.easeOut,
         // The shade under the controls lets taps through to the picture's
         // gestures, so a tap anywhere but a control hides them again.
         child: Stack(
@@ -1498,7 +1499,8 @@ class _UprightChrome extends SignalWidget {
       ignoring: !visible,
       child: AnimatedOpacity(
         opacity: visible ? 1 : 0,
-        duration: NfMotion.base,
+        duration: controlsFade,
+        curve: NfMotion.easeOut,
         // As the full screen's: the shade doesn't take the taps that hide it.
         child: Stack(
           fit: StackFit.expand,

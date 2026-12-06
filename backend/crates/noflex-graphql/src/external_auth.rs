@@ -57,6 +57,8 @@ pub enum ExternalAuthError {
     #[error("internal error")]
     Storage(#[from] StorageError),
     #[error("internal error")]
+    Auth(#[from] noflex_auth::AuthError),
+    #[error("internal error")]
     Internal(String),
 }
 
@@ -119,6 +121,7 @@ impl ClientError for ExternalAuthError {
     fn into_client_error(self) -> async_graphql::Error {
         match self {
             Self::Storage(source) => internal(format_args!("external auth: {source}")),
+            Self::Auth(source) => internal(format_args!("external auth: {source}")),
             Self::Internal(detail) => internal(format_args!("external auth: {detail}")),
             other => async_graphql::Error::new(other.to_string()),
         }

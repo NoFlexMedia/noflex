@@ -137,7 +137,8 @@ impl People {
                 }
             };
         let (_, settings) = self.of(kind);
-        // DBSCAN compares every pair: seconds for ten thousand faces.
+        // DBSCAN compares every pair: a quarter of a minute for ten thousand
+        // faces, four times that for twice as many.
         let plan = tokio::task::spawn_blocking(move || {
             cluster::recluster(&members, &confirmed, &settings)
         })

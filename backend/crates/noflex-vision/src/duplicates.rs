@@ -48,6 +48,11 @@ impl Sets {
     }
 }
 
+/// The lowest byte `a` and `b` have alike.
+fn first_shared_byte(a: u64, b: u64) -> Option<usize> {
+    (0..8).find(|byte| (a ^ b) >> (byte * 8) & 0xFF == 0)
+}
+
 /// Groups of two or more. `hashes` and `timeline` (in the order taken, each
 /// with the seconds it was taken at) may name different photos; a pair in
 /// `dismissed`, either way round, is never joined directly. `window` is how
@@ -92,14 +97,16 @@ pub fn group<K: Copy + Eq + Hash>(
                 .push(i);
         }
     }
-    let mut compared = HashSet::new();
-    for bucket in by_byte.values() {
+    for (&(byte, _), bucket) in &by_byte {
         for (n, &i) in bucket.iter().enumerate() {
             for &j in &bucket[n + 1..] {
-                if !compared.insert((i.min(j), i.max(j))) {
+                let ((a, ha), (b, hb)) = (hashed[i], hashed[j]);
+                // A pair is compared in the bucket of the first byte they
+                // share only, rather than remembering every pair compared,
+                // which in a large library is billions.
+                if first_shared_byte(ha, hb) != Some(byte) {
                     continue;
                 }
-                let ((a, ha), (b, hb)) = (hashed[i], hashed[j]);
                 if a != b && phash::distance(ha, hb) <= SAME_BITS && allowed(a, b, &keys) {
                     exact.join(a, b);
                 }

@@ -68,5 +68,31 @@ pub fn normalize(mut vector: Vec<f32>) -> Vec<f32> {
 
 /// The cosine of two unit vectors.
 pub fn dot(a: &[f32], b: &[f32]) -> f32 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
+    // Eight running sums the compiler can keep in one vector register; a
+    // single one is summed in order, a value at a time, several times
+    // slower. Clustering and duplicates spend their time here.
+    let len = a.len().min(b.len());
+    let (a, a_tail) = a[..len].as_chunks::<8>();
+    let (b, b_tail) = b[..len].as_chunks::<8>();
+    let mut lanes = [0.0f32; 8];
+    for (x, y) in a.iter().zip(b) {
+        for lane in 0..8 {
+            lanes[lane] += x[lane] * y[lane];
+        }
+    }
+    lanes.iter().sum::<f32>() + a_tail.iter().zip(b_tail).map(|(x, y)| x * y).sum::<f32>()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dot_sums_every_pair_whatever_the_length() {
+        let a: Vec<f32> = (1..=13).map(|v| v as f32).collect();
+        let b: Vec<f32> = (1..=13).map(|v| 0.5 * v as f32).collect();
+        let naive: f32 = a.iter().zip(&b).map(|(x, y)| x * y).sum();
+        assert_eq!(dot(&a, &b), naive);
+        assert_eq!(dot(&a[..10], &b), dot(&a[..10], &b[..10]));
+    }
 }

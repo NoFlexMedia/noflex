@@ -73,17 +73,17 @@ impl<D, C> Plan<D, C> {
     }
 }
 
-/// Each cluster's mean direction.
-fn centroids<D, C: Copy + Eq + Hash>(members: &[Member<D, C>]) -> HashMap<C, Vec<f32>> {
+/// Each cluster's mean direction, from its members' vectors.
+fn centroids<'a, C: Copy + Eq + Hash>(
+    members: impl Iterator<Item = (C, &'a [f32])>,
+) -> HashMap<C, Vec<f32>> {
     let mut sums: HashMap<C, Vec<f32>> = HashMap::new();
-    for member in members {
-        if let Some(cluster) = member.cluster {
-            let sum = sums
-                .entry(cluster)
-                .or_insert_with(|| vec![0.0; member.vector.len()]);
-            for (total, value) in sum.iter_mut().zip(&member.vector) {
-                *total += value;
-            }
+    for (cluster, vector) in members {
+        let sum = sums
+            .entry(cluster)
+            .or_insert_with(|| vec![0.0; vector.len()]);
+        for (total, value) in sum.iter_mut().zip(vector) {
+            *total += value;
         }
     }
     sums.into_iter()
@@ -120,7 +120,11 @@ pub fn assign_new<D: Copy, C: Copy + Eq + Hash>(
     members: &[Member<D, C>],
     settings: &Settings,
 ) -> Plan<D, C> {
-    let centroids = centroids(members);
+    let centroids = centroids(
+        members
+            .iter()
+            .filter_map(|m| m.cluster.map(|c| (c, m.vector.as_slice()))),
+    );
     Plan {
         create: Vec::new(),
         assign: members
@@ -135,33 +139,38 @@ pub fn assign_new<D: Copy, C: Copy + Eq + Hash>(
 
 /// DBSCAN's groups among `points`, by index; whatever is left is noise.
 pub fn dbscan(points: &[&[f32]], settings: &Settings) -> Vec<Vec<usize>> {
-    let neighbours: Vec<Vec<usize>> = (0..points.len())
-        .map(|i| {
-            (0..points.len())
-                .filter(|&j| dot(points[i], points[j]) >= settings.neighbour)
-                .collect()
-        })
-        .collect();
+    // Found as each point is looked at rather than kept for all of them: one
+    // person in a fifth of a library's faces is that many squared entries.
+    let neighbours = |i: usize| -> Vec<usize> {
+        (0..points.len())
+            .filter(|&j| dot(points[i], points[j]) >= settings.neighbour)
+            .collect()
+    };
     let mut group_of: Vec<Option<usize>> = vec![None; points.len()];
     let mut groups = Vec::new();
     for start in 0..points.len() {
-        if group_of[start].is_some() || neighbours[start].len() < settings.min_points {
+        if group_of[start].is_some() {
+            continue;
+        }
+        let around = neighbours(start);
+        if around.len() < settings.min_points {
             continue;
         }
         let group = groups.len();
         let mut members = Vec::new();
-        let mut queue = vec![start];
+        let mut queue = vec![(start, Some(around))];
         group_of[start] = Some(group);
-        while let Some(point) = queue.pop() {
+        while let Some((point, around)) = queue.pop() {
             members.push(point);
+            let around = around.unwrap_or_else(|| neighbours(point));
             // Only a core point spreads the group; a border point joins it.
-            if neighbours[point].len() < settings.min_points {
+            if around.len() < settings.min_points {
                 continue;
             }
-            for &next in &neighbours[point] {
+            for next in around {
                 if group_of[next].is_none() {
                     group_of[next] = Some(group);
-                    queue.push(next);
+                    queue.push((next, None));
                 }
             }
         }
@@ -183,11 +192,12 @@ pub fn recluster<D: Copy + Eq + Hash, C: Copy + Eq + Hash>(
         .collect();
     let vectors: Vec<&[f32]> = candidates.iter().map(|m| m.vector.as_slice()).collect();
     let groups = dbscan(&vectors, settings);
-    let kept: Vec<&Member<D, C>> = members
-        .iter()
-        .filter(|member| !free(member, confirmed))
-        .copied_ref();
-    let confirmed_centroids = centroids(&kept.into_iter().cloned().collect::<Vec<_>>());
+    let confirmed_centroids = centroids(
+        members
+            .iter()
+            .filter(|member| !free(member, confirmed))
+            .filter_map(|m| m.cluster.map(|c| (c, m.vector.as_slice()))),
+    );
     let mut plan = Plan::default();
     let mut placed: HashMap<D, C> = HashMap::new();
     let mut claimed: HashSet<C> = HashSet::new();
@@ -240,16 +250,19 @@ pub fn recluster<D: Copy + Eq + Hash, C: Copy + Eq + Hash>(
     // Everything else free joins its nearest cluster as it now stands, or
     // stays where it is.
     let grouped: HashSet<D> = plan.create.iter().flatten().copied().collect();
-    let settled: Vec<Member<D, C>> = members
-        .iter()
-        .filter(|member| !grouped.contains(&member.id))
-        .map(|member| Member {
-            cluster: placed.get(&member.id).copied().or(member.cluster),
-            ..member.clone()
-        })
-        .collect();
-    let all_centroids = centroids(&settled);
-    for member in &settled {
+    let settled = || {
+        members
+            .iter()
+            .filter(|member| !grouped.contains(&member.id))
+    };
+    let all_centroids = centroids(settled().filter_map(|m| {
+        placed
+            .get(&m.id)
+            .copied()
+            .or(m.cluster)
+            .map(|c| (c, m.vector.as_slice()))
+    }));
+    for member in settled() {
         if !free(member, confirmed) || placed.contains_key(&member.id) {
             continue;
         }
@@ -260,16 +273,6 @@ pub fn recluster<D: Copy + Eq + Hash, C: Copy + Eq + Hash>(
         }
     }
     plan
-}
-
-trait CopiedRef<'a, T: 'a> {
-    fn copied_ref(self) -> Vec<&'a T>;
-}
-
-impl<'a, T: 'a, I: Iterator<Item = &'a T>> CopiedRef<'a, T> for I {
-    fn copied_ref(self) -> Vec<&'a T> {
-        self.collect()
-    }
 }
 
 #[cfg(test)]

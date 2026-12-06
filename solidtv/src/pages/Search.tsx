@@ -3,11 +3,13 @@
 import { useSearchParams } from "@solidjs/router";
 import { Row } from "@solidtv/solid/primitives";
 import { createEffect, createSignal, on, Show } from "solid-js";
+import type { ElementNode } from "@solidtv/solid";
 import { SEARCH } from "$lib/graphql/documents.js";
 import { host } from "$lib/host.js";
 import { request } from "$lib/graphql.js";
 import type { Work } from "$lib/types.js";
 import { color, PAGE_WIDTH, PAGE_X, SCREEN, type, weight } from "../theme.js";
+import Button from "$components/Button.js";
 import Keyboard, { KEYBOARD_WIDTH } from "$components/Keyboard.js";
 import State from "$components/State.js";
 import TextField from "$components/TextField.js";
@@ -17,6 +19,11 @@ import WorkGrid from "$components/WorkGrid.js";
 const DEBOUNCE_MS = 300;
 const RESULTS_X = KEYBOARD_WIDTH + 48;
 const RESULTS_WIDTH = PAGE_WIDTH - RESULTS_X;
+const FIELD_Y = 56;
+const FIELD_HEIGHT = 88;
+// Button's own size="lg" square.
+const MIC = 76;
+const MIC_GAP = 16;
 
 export default function Search() {
   // Cast & Crew arrives with a name, for that person's filmography.
@@ -59,16 +66,21 @@ export default function Search() {
     const words = await host.listen!("Search NoFlex");
     if (words) setText(words);
   });
+  let keys: ElementNode | undefined;
+  let mic: ElementNode | undefined;
 
   return (
-    <view x={PAGE_X} width={PAGE_WIDTH} height={SCREEN.height} forwardFocus={0}>
-      <Row autofocus y={180} width={PAGE_WIDTH} height={SCREEN.height - 180} scroll="none" gap={48}>
-        <Keyboard autofocus value={text()} onChange={setText} onCaret={setCaret} onVoice={listen} />
+    <view x={PAGE_X} width={PAGE_WIDTH} height={SCREEN.height} forwardFocus={0} onUp={() => (mic ? (mic.setFocus(), true) : false)}>
+      <Row ref={(node: ElementNode) => { keys = node; }} autofocus y={180} width={PAGE_WIDTH} height={SCREEN.height - 180} scroll="none" gap={48}>
+        <Keyboard autofocus value={text()} onChange={setText} onCaret={setCaret} />
         <Show when={results().length}>
           <WorkGrid y={-124} items={results()} columns={Math.floor(RESULTS_WIDTH / (POSTER.width + 36))} />
         </Show>
       </Row>
-      <TextField y={56} width={KEYBOARD_WIDTH} height={88} fontSize={type.lead} icon="magnifying-glass" value={text()} caret={caret()} placeholder="Search titles, people, moods" active skipFocus />
+      <TextField y={FIELD_Y} width={listen ? KEYBOARD_WIDTH - MIC - MIC_GAP : KEYBOARD_WIDTH} height={FIELD_HEIGHT} fontSize={type.lead} icon="magnifying-glass" value={text()} caret={caret()} placeholder="Search titles, people, moods" active skipFocus />
+      <Show when={listen}>
+        <Button ref={(node: ElementNode) => { mic = node; }} x={KEYBOARD_WIDTH - MIC} y={FIELD_Y + (FIELD_HEIGHT - MIC) / 2} size="lg" icon="microphone" onEnter={() => { listen!(); return true; }} onDown={() => { keys?.setFocus(); return true; }} />
+      </Show>
       <Show when={text() && searched() && !results().length}>
         <view x={RESULTS_X} width={RESULTS_WIDTH} height={SCREEN.height} skipFocus>
           <State areaWidth={RESULTS_WIDTH} kind={error() ? "error" : "empty"} icon="magnifying-glass" title={error() ? "Search is out of reach" : "Nothing matched"} message={error() || `No titles match “${text()}”.`} />

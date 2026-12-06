@@ -168,9 +168,10 @@ public class MainActivity extends Activity {
         return true;
     }
 
-    // Google TV also offers its speech service's own recognizer, so an open intent asks
-    // which; its voice search's is the one the rest of the system uses.
-    private static final String GOOGLE_TV_VOICE = "com.google.android.katniss";
+    // Google TV offers two recognizers, so an open intent asks which. Speech Services by Google
+    // is the system's default recognizer and draws the current voice typing; Google TV's voice
+    // search (com.google.android.katniss) draws an older one.
+    private static final String GOOGLE_SPEECH = "com.google.android.tts";
 
     private Intent listenIntent(String prompt) {
         Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -178,7 +179,7 @@ public class MainActivity extends Activity {
                 .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 .putExtra(RecognizerIntent.EXTRA_PROMPT, prompt);
         for (ResolveInfo found : getPackageManager().queryIntentActivities(intent, 0)) {
-            if (GOOGLE_TV_VOICE.equals(found.activityInfo.packageName)) return intent.setPackage(GOOGLE_TV_VOICE);
+            if (GOOGLE_SPEECH.equals(found.activityInfo.packageName)) return intent.setPackage(GOOGLE_SPEECH);
         }
         return intent;
     }

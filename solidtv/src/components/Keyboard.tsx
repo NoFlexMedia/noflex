@@ -69,8 +69,6 @@ interface KeyboardProps extends NodeProps {
    * row keeps its space while empty, so the keys don't move as it changes.
    */
   shortcuts?: string[];
-  /** Dictation, where the host can listen: a key beside Backspace. */
-  onVoice?: () => void;
 }
 
 export default function Keyboard(props: KeyboardProps) {
@@ -169,11 +167,8 @@ export default function Keyboard(props: KeyboardProps) {
         <Key icon="caret-right" onEnter={() => { move(1); return true; }} />
         <Key label="Space" span={2} onEnter={() => { type_(" "); return true; }} />
         <Key icon="backspace" onEnter={() => { erase(); return true; }} />
-        <Show when={props.onVoice}>
-          <Key icon="microphone" onEnter={() => { props.onVoice?.(); return true; }} />
-        </Show>
-        <Show when={props.onSubmit} fallback={<Key label="Clear" span={props.onVoice ? 2 : 3} onEnter={() => { edit("", 0); return true; }} />}>
-          <Key label={props.submitLabel ?? "Done"} span={props.onVoice ? 2 : 3} active onEnter={() => { props.onSubmit?.(); return true; }} />
+        <Show when={props.onSubmit} fallback={<Key label="Clear" span={3} onEnter={() => { edit("", 0); return true; }} />}>
+          <Key label={props.submitLabel ?? "Done"} span={3} active onEnter={() => { props.onSubmit?.(); return true; }} />
         </Show>
       </KeyRow>
     </Column>

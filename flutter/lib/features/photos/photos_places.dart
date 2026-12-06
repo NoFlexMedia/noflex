@@ -1,37 +1,36 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// Photos' own places, as the web's `PhotosNav.svelte`: a strip of them over
-// the page once there's room, and on a phone Photos and Library, as Google
-// Photos has, with Library leading to the rest. Places other tracks add
-// (search, people, places, duplicates) join the same list.
+// Photos' own places, grouped as Google Photos groups them: Photos (the
+// timeline), Collections (people and pets, places, albums, favorites and the
+// utilities), and Sharing. With the sidebar open they're under Photos in it,
+// each opening in place; otherwise a switch over the page goes between
+// Photos and Collections, a hub leading to the rest.
 
 import 'dart:async';
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
 import '../../layout/window.dart';
+import '../../services/nav_service.dart';
 import '../../services/toast_service.dart';
 import '../../theme.dart';
 import '../../widgets/nf_button.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
-import '../browse/work_browser.dart';
 import 'albums_page.dart';
 import 'intelligence/duplicates_page.dart';
 import 'intelligence/people_page.dart';
 import 'intelligence/places_page.dart';
-import 'intelligence/search_page.dart';
 import 'locked/locked_page.dart';
 import 'photo_actions.dart' as act;
+import 'photos_header.dart';
 import 'photos_service.dart';
 import 'scope_view.dart';
 import 'scoped_timeline.dart';
 import 'sharing_page.dart';
-import 'takeout.dart';
 
 enum PhotosPlace {
   timeline('Photos', PhosphorIconsRegular.images),
@@ -41,41 +40,57 @@ enum PhotosPlace {
   sharing('Sharing', PhosphorIconsRegular.usersThree),
   favorites('Favorites', PhosphorIconsRegular.heart),
   archive('Archive', PhosphorIconsRegular.archive),
+  locked('Locked Folder', PhosphorIconsRegular.lockSimple),
   trash('Trash', PhosphorIconsRegular.trash),
   duplicates('Duplicates', PhosphorIconsRegular.copy),
-  locked('Locked Folder', PhosphorIconsRegular.lockSimple),
 
-  /// Reached from the search box, not the strip.
-  search('Search', PhosphorIconsRegular.magnifyingGlass);
+  /// The hub of everything but the timeline, where there's no sidebar to
+  /// list it.
+  collections('Collections', PhosphorIconsRegular.cardsThree);
 
   const PhotosPlace(this.label, this.icon);
   final String label;
   final IconData icon;
 
-  /// Places that open as a page of their own rather than in the strip: the
+  /// Places that open as a page of their own rather than in place: the
   /// Locked Folder locks when it's left, which a page makes plain.
   bool get pushes => this == locked;
+
+  /// Under Photos in the sidebar, in Google Photos' order.
+  static const inSidebar = [
+    people,
+    places,
+    albums,
+    sharing,
+    favorites,
+    archive,
+    locked,
+    trash,
+    duplicates,
+  ];
 }
 
-/// The page for [place]; [pushed] gives it a bar with a way back.
-Widget pageFor(PhotosPlace place, {bool pushed = false}) => switch (place) {
+/// Whether Photos' places are listed under Photos in the sidebar, rather
+/// than switched between over the page.
+bool photosInSidebar(BuildContext context) =>
+    MediaQuery.sizeOf(context).width >= sidebarMinWidth &&
+    !getIt<NavService>().sidebarCollapsed.value;
+
+/// The page for [place], with its bar: a way back when it's pushed.
+Widget pageFor(PhotosPlace place) => switch (place) {
   PhotosPlace.timeline => const SizedBox.shrink(),
-  PhotosPlace.search => PhotoSearchPage(
-    initial: getIt<PhotosService>().searchQuery.value,
-    pushed: pushed,
-  ),
-  PhotosPlace.people => PeoplePage(pushed: pushed),
-  PhotosPlace.places => PlacesPage(pushed: pushed),
-  PhotosPlace.duplicates => DuplicatesPage(pushed: pushed),
-  PhotosPlace.albums => AlbumsPage(pushed: pushed),
-  PhotosPlace.sharing => SharingPage(pushed: pushed),
-  PhotosPlace.favorites => ScopePage(
-    key: const ValueKey('favorites'),
+  PhotosPlace.collections => const CollectionsHub(),
+  PhotosPlace.people => const PeoplePage(),
+  PhotosPlace.places => const PlacesPage(),
+  PhotosPlace.duplicates => const DuplicatesPage(),
+  PhotosPlace.albums => const AlbumsPage(),
+  PhotosPlace.sharing => const SharingPage(),
+  PhotosPlace.favorites => const ScopePage(
+    key: ValueKey('favorites'),
     kind: ScopeKind.favorites,
     scope: PhotoScope.favorites,
     title: 'Favorites',
-    pushed: pushed,
-    empty: const (
+    empty: (
       icon: PhosphorIconsRegular.heart,
       title: 'No favorites yet',
       message:
@@ -83,14 +98,13 @@ Widget pageFor(PhotosPlace place, {bool pushed = false}) => switch (place) {
           'favorite them together.',
     ),
   ),
-  PhotosPlace.archive => ScopePage(
-    key: const ValueKey('archive'),
+  PhotosPlace.archive => const ScopePage(
+    key: ValueKey('archive'),
     kind: ScopeKind.archive,
     scope: PhotoScope.archive,
     title: 'Archive',
     subtitle: 'Kept out of your timeline',
-    pushed: pushed,
-    empty: const (
+    empty: (
       icon: PhosphorIconsRegular.archive,
       title: 'Nothing archived',
       message:
@@ -98,19 +112,28 @@ Widget pageFor(PhotosPlace place, {bool pushed = false}) => switch (place) {
           'deleting them. They stay in albums and searches.',
     ),
   ),
-  PhotosPlace.trash => TrashPage(pushed: pushed),
+  PhotosPlace.trash => const TrashPage(),
   PhotosPlace.locked => const LockedFolderPage(),
 };
 
+/// [place] as a page over the current one, with a way back.
 void openPlace(PhotosPlace place) {
-  if (place.pushes) {
-    unawaited(pushPhotosPage(pageFor(place)));
-  } else if (place != PhotosPlace.timeline) {
-    unawaited(pushPhotosPage(pageFor(place, pushed: true)));
+  if (place == PhotosPlace.timeline) return;
+  unawaited(pushPhotosPage(pageFor(place)));
+}
+
+/// [place] from the sidebar or the hub: in place where the sidebar lists
+/// Photos' places, over the page otherwise.
+void goToPlace(BuildContext context, PhotosPlace place) {
+  if (place.pushes || !photosInSidebar(context)) {
+    openPlace(place);
+  } else {
+    getIt<PhotosService>().place.value = place;
   }
 }
 
-/// The viewer's library: its places, and the one open.
+/// The viewer's library: the place open in it, under the switch where
+/// there's no sidebar to list its places.
 class PhotosHome extends SignalWidget {
   const PhotosHome({super.key, required this.timeline});
 
@@ -121,123 +144,52 @@ class PhotosHome extends SignalWidget {
   Widget build(BuildContext context) {
     final photos = getIt<PhotosService>();
     final place = photos.place.value;
-    final compact = context.windowClass.isCompact;
-    final gutter = context.gutter;
+    final sidebar = photosInSidebar(context);
     final onTimeline = place == PhotosPlace.timeline;
-    final strip = SingleChildScrollView(
-      // A mouse drags it along too, to reach what's past the search box.
-      primary: false,
-      scrollDirection: Axis.horizontal,
-      padding: EdgeInsets.fromLTRB(gutter, 12, gutter, 4),
-      child: Row(
-        children: [
-          if (compact) ...[
-            _Place(
-              label: 'Photos',
-              selected: onTimeline,
-              onTap: () => photos.place.value = PhotosPlace.timeline,
-            ),
-            _Place(
-              label: 'Library',
-              selected: !onTimeline,
-              onTap: () => photos.place.value = PhotosPlace.albums,
-            ),
-          ] else
-            for (final each in PhotosPlace.values)
-              if (each != PhotosPlace.search)
-                _Place(
-                  label: each.label,
-                  selected: each == place,
-                  onTap: () =>
-                      each.pushes ? openPlace(each) : photos.place.value = each,
-                ),
-        ],
+    final hub = !onTimeline && (!sidebar || place == PhotosPlace.collections);
+    final body = onTimeline
+        ? timeline
+        : hub
+        ? const CollectionsHub()
+        : pageFor(place);
+    final content = AnimatedSwitcher(
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : NfMotion.fast,
+      child: KeyedSubtree(
+        key: ValueKey(
+          onTimeline
+              ? 'timeline'
+              : hub
+              ? 'collections'
+              : place,
+        ),
+        child: body,
       ),
     );
-    // With room, the search box sits beside the places, as on the web.
-    final search = PhotoSearchField(
-      key: ValueKey(
-        place == PhotosPlace.search ? photos.searchQuery.value : '',
-      ),
-      initial: place == PhotosPlace.search ? photos.searchQuery.value : '',
-      onSubmitted: (text) {
-        if (text.trim().isEmpty) return;
-        batch(() {
-          photos.searchQuery.value = text.trim();
-          photos.place.value = PhotosPlace.search;
-        });
-      },
-    );
-    final draggable = ScrollConfiguration(
-      // A mouse drags it along too.
-      behavior: ScrollConfiguration.of(context)
-          .copyWith(dragDevices: PointerDeviceKind.values.toSet()),
-      child: strip,
-    );
-    // With room for every place and the search box, it sits beside them,
-    // as on the web; narrower, above them, so no place is cut off.
-    const searchWidth = 300.0;
-    final placesWidth =
-        gutter * 2 +
-        [
-          for (final each in PhotosPlace.values)
-            if (each != PhotosPlace.search)
-              NfChoiceChip.widthOf(context, each.label) + _Place.spacing,
-        ].fold(0.0, (sum, width) => sum + width);
-    final Widget bar = compact
-        ? strip
-        : LayoutBuilder(
-            builder: (context, constraints) =>
-                constraints.maxWidth >= placesWidth + searchWidth + gutter
-                ? Row(
-                    children: [
-                      Expanded(child: draggable),
-                      Padding(
-                        padding: EdgeInsets.fromLTRB(0, 12, gutter, 4),
-                        child: SizedBox(width: searchWidth, child: search),
-                      ),
-                    ],
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Padding(
-                        padding: EdgeInsets.fromLTRB(gutter, 12, gutter, 0),
-                        child: search,
-                      ),
-                      draggable,
-                    ],
-                  ),
-          );
-    final Widget body;
-    if (onTimeline) {
-      body = timeline;
-    } else if (compact) {
-      body = const LibraryPage();
-    } else {
-      body = KeyedSubtree(key: ValueKey(place), child: pageFor(place));
-    }
+    if (sidebar) return content;
+    final gutter = context.gutter;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        bar,
-        Expanded(
-          child: AnimatedSwitcher(
-            duration: MediaQuery.disableAnimationsOf(context)
-                ? Duration.zero
-                : NfMotion.fast,
-            child: KeyedSubtree(
-              key: ValueKey(
-                onTimeline
-                    ? 'timeline'
-                    : compact
-                    ? 'library'
-                    : place,
+        Padding(
+          padding: EdgeInsets.fromLTRB(gutter, 12, gutter, 4),
+          child: Row(
+            children: [
+              _Place(
+                label: 'Photos',
+                selected: onTimeline,
+                onTap: () => photos.place.value = PhotosPlace.timeline,
               ),
-              child: body,
-            ),
+              _Place(
+                label: 'Collections',
+                selected: !onTimeline,
+                onTap: () => photos.place.value = PhotosPlace.collections,
+              ),
+            ],
           ),
         ),
+        Expanded(child: content),
       ],
     );
   }
@@ -254,20 +206,45 @@ class _Place extends StatelessWidget {
   final bool selected;
   final VoidCallback onTap;
 
-  /// The gap after each.
-  static const spacing = 6.0;
-
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(right: spacing),
+    padding: const EdgeInsets.only(right: 6),
     child: NfChoiceChip(label: label, selected: selected, onTap: onTap),
   );
 }
 
-/// On a phone: everything in the library beside the timeline, as Google
-/// Photos' Library tab.
-class LibraryPage extends StatelessWidget {
-  const LibraryPage({super.key});
+/// Everything in the library beside the timeline, as Google Photos'
+/// Collections: the people and pets in it first, then the rest.
+class CollectionsHub extends StatefulWidget {
+  const CollectionsHub({super.key});
+
+  @override
+  State<CollectionsHub> createState() => _CollectionsHubState();
+}
+
+class _CollectionsHubState extends State<CollectionsHub> {
+  /// Null until read, and when they couldn't be: the hub lists People &
+  /// pets as a plain entry then.
+  final _faces = signal<List<Cluster>?>(null);
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    try {
+      final found = await loadPeople();
+      if (!mounted) return;
+      _faces.value = [
+        for (final cluster in [...found.people, ...found.pets])
+          if (!cluster.hidden) cluster,
+      ];
+    } on Exception {
+      // The entry below still leads to them.
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -276,43 +253,107 @@ class LibraryPage extends StatelessWidget {
       icon: place.icon,
       title: place.label,
       detail: detail,
-      onTap: () => openPlace(place),
+      onTap: () => goToPlace(context, place),
     );
     return ListView(
       padding: EdgeInsets.fromLTRB(gutter, 12, gutter, 120),
       children: [
-        PhotoSearchField(
-          onSubmitted: (text) {
-            if (text.trim().isEmpty) return;
-            unawaited(
-              pushPhotosPage(
-                PhotoSearchPage(initial: text.trim(), pushed: true),
-              ),
-            );
+        const PhotosHeader(title: 'Collections'),
+        const SizedBox(height: 18),
+        SignalBuilder(
+          builder: (context) => switch (_faces.value) {
+            final faces? when faces.isNotEmpty => _Faces(
+              faces: faces,
+              onAll: () => goToPlace(context, PhotosPlace.people),
+            ),
+            _ => entry(PhotosPlace.people, 'Everyone recognized, by face'),
           },
         ),
-        const SizedBox(height: 14),
-        entry(PhotosPlace.people, 'Everyone recognized, by face'),
         entry(PhotosPlace.places, 'Where your photos were taken'),
         entry(PhotosPlace.albums, 'Yours, and ones shared with you'),
-        entry(PhotosPlace.sharing, 'Your partner, and your links'),
         entry(PhotosPlace.favorites, 'Photos you’ve hearted'),
+        entry(PhotosPlace.sharing, 'Your partner, and your links'),
+        const SizedBox(height: 18),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Text('UTILITIES', style: NfType.eyebrow),
+        ),
+        const SizedBox(height: 6),
         entry(PhotosPlace.archive, 'Kept out of your timeline'),
+        entry(PhotosPlace.locked, 'Behind a passphrase'),
         entry(PhotosPlace.trash, 'Deleted for good after 30 days'),
         entry(PhotosPlace.duplicates, 'Look-alikes to tidy away'),
-        entry(PhotosPlace.locked, 'Behind a passphrase'),
-        const SizedBox(height: 18),
-        Text('BRING IN', style: NfType.eyebrow),
-        const SizedBox(height: 8),
-        _Entry(
-          icon: PhosphorIconsRegular.fileZip,
-          title: 'Google Takeout',
-          detail: 'Your Google Photos library, with its albums',
-          onTap: () => unawaited(openTakeoutImport()),
-        ),
       ],
     );
   }
+}
+
+/// The people and pets in the library, a face each, as Google Photos leads
+/// its Collections.
+class _Faces extends StatelessWidget {
+  const _Faces({required this.faces, required this.onAll});
+
+  final List<Cluster> faces;
+  final VoidCallback onAll;
+
+  static const _size = 72.0;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 10),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(PhotosPlace.people.label, style: NfType.sectionTitle),
+            ),
+            NfButton(
+              label: 'See all',
+              size: NfButtonSize.small,
+              style: NfButtonStyle.ghost,
+              onPressed: onAll,
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: _size + 28,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: faces.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 12),
+            itemBuilder: (context, index) {
+              final cluster = faces[index];
+              return InkWell(
+                borderRadius: BorderRadius.circular(NfRadii.m),
+                onTap: () =>
+                    unawaited(pushPhotosPage(PersonPage(id: cluster.id))),
+                child: SizedBox(
+                  width: _size + 8,
+                  child: Column(
+                    children: [
+                      clusterFace(cluster, size: _size),
+                      const SizedBox(height: 6),
+                      Text(
+                        cluster.name ?? '',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: NfType.caption,
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 class _Entry extends StatelessWidget {
@@ -381,7 +422,6 @@ class ScopePage extends StatefulWidget {
     this.subtitle,
     this.actions,
     this.ownerName,
-    this.pushed = false,
   });
 
   final ScopeKind kind;
@@ -393,9 +433,6 @@ class ScopePage extends StatefulWidget {
   /// Beside the heading, given how many photos there are.
   final List<Widget> Function(ScopedTimeline timeline)? actions;
   final String? Function(String ownerId)? ownerName;
-
-  /// Opened as a page of its own, with a bar to go back.
-  final bool pushed;
 
   @override
   State<ScopePage> createState() => _ScopePageState();
@@ -449,12 +486,11 @@ class _ScopePageState extends State<ScopePage> {
           );
         }
         final head = _ScopeHeading(
-          title: widget.pushed ? null : widget.title,
           subtitle: widget.subtitle,
           total: _timeline.total.value,
           actions: widget.actions?.call(_timeline) ?? const [],
         );
-        final extent = widget.pushed ? 64.0 : 92.0;
+        const extent = 64.0;
         if (_timeline.months.value.isEmpty) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -478,9 +514,8 @@ class _ScopePageState extends State<ScopePage> {
         );
       },
     );
-    if (!widget.pushed) return body;
     return Scaffold(
-      appBar: NfPageBar(title: widget.title),
+      appBar: PhotosBar(title: widget.title),
       body: body,
     );
   }
@@ -488,13 +523,11 @@ class _ScopePageState extends State<ScopePage> {
 
 class _ScopeHeading extends StatelessWidget {
   const _ScopeHeading({
-    required this.title,
     required this.subtitle,
     required this.total,
     required this.actions,
   });
 
-  final String? title;
   final String? subtitle;
   final int total;
   final List<Widget> actions;
@@ -507,25 +540,16 @@ class _ScopeHeading extends StatelessWidget {
       '$total ${total == 1 ? 'item' : 'items'}',
     ].join(' · ');
     return Padding(
-      padding: EdgeInsets.fromLTRB(gutter, title == null ? 8 : 16, gutter, 12),
+      padding: EdgeInsets.fromLTRB(gutter, 8, gutter, 12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (title != null) ...[
-                  Text(title!, style: NfType.pageTitle, maxLines: 1),
-                  const SizedBox(height: 4),
-                ],
-                Text(
-                  line,
-                  style: NfType.small,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
+            child: Text(
+              line,
+              style: NfType.small,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
             ),
           ),
           ...actions,
@@ -537,8 +561,7 @@ class _ScopeHeading extends StatelessWidget {
 
 /// The trash: what's in it, the days each has left, and emptying it.
 class TrashPage extends StatelessWidget {
-  const TrashPage({super.key, this.pushed = false});
-  final bool pushed;
+  const TrashPage({super.key});
 
   Future<void> _empty(ScopedTimeline timeline) async {
     final total = timeline.total.value;
@@ -565,7 +588,6 @@ class TrashPage extends StatelessWidget {
     scope: PhotoScope.trash,
     title: 'Trash',
     subtitle: 'Deleted for good 30 days after they go in',
-    pushed: pushed,
     empty: const (
       icon: PhosphorIconsRegular.trash,
       title: 'The trash is empty',

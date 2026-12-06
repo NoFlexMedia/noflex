@@ -22,7 +22,6 @@ import '../../../theme.dart';
 import '../../../widgets/nf_button.dart';
 import '../../../widgets/nf_field.dart';
 import '../../../widgets/nf_state.dart';
-import '../../browse/work_browser.dart';
 import '../backup/hashing.dart';
 import '../backup/photo_api.dart';
 import '../backup/transports.dart';
@@ -32,6 +31,7 @@ import '../photo_models.dart';
 import '../photo_saving.dart';
 import '../photo_tile.dart';
 import '../photo_viewer.dart';
+import '../photos_header.dart';
 import '../photos_service.dart';
 import '../selection_bar.dart';
 import '../upload_tray.dart';
@@ -199,7 +199,7 @@ class _LockedFolderPageState extends State<LockedFolderPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: const NfPageBar(title: 'Locked Folder'),
+    appBar: const PhotosBar(title: 'Locked Folder', uploads: false),
     body: Stack(
       children: [
         Positioned.fill(

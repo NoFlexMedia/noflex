@@ -21,6 +21,7 @@ import '../browse/browse_screen.dart';
 import '../downloads/downloads_screen.dart';
 import '../home/home_screen.dart';
 import '../photos/photos_screen.dart';
+import '../photos/upload_tray.dart';
 import '../player/mini_player.dart';
 import '../search/search_screen.dart';
 import 'sidebar.dart';
@@ -97,9 +98,10 @@ class AppShell extends SignalWidget {
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     final compact = WindowClass.ofWidth(width).isCompact;
+    final nav = getIt<NavService>();
     final navigationWidth = compact
         ? 0.0
-        : width < sidebarMinWidth || getIt<NavService>().sidebarCollapsed.value
+        : width < sidebarMinWidth || nav.sidebarCollapsed.value
         ? NfSpacing.railWidth
         : NfSpacing.sidebarWidth;
     return Scaffold(
@@ -125,6 +127,14 @@ class AppShell extends SignalWidget {
               ),
             ],
           ),
+          // Uploads' progress, under whichever Photos page started them.
+          if (nav.tab.value == ShellTab.photos && nav.place.value == null)
+            Positioned(
+              left: navigationWidth,
+              right: 0,
+              bottom: 0,
+              child: const UploadTray(),
+            ),
           // Over the content, beside the navigation, and clear of the remote's
           // bar. On a phone the remote's bar sits above the bottom navigation
           // instead, below all of this.

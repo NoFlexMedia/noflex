@@ -18,20 +18,17 @@ import '../../theme.dart';
 import '../../utils/format.dart';
 import '../../widgets/nf_button.dart';
 import '../../widgets/nf_field.dart';
-import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
 import 'backup/backup_screen.dart';
 import 'backup/backup_service.dart';
 import 'backup/device_library.dart';
 import 'encryption_choice.dart';
-import 'library_settings_sheet.dart';
 import 'memories/memories.dart';
 import 'scope_view.dart';
-import 'takeout.dart';
+import 'photos_header.dart';
 import 'photos_places.dart';
 import 'photos_service.dart';
 import 'upload_from_device.dart';
-import 'upload_tray.dart';
 
 const _headerExtent = 92.0;
 
@@ -64,17 +61,8 @@ class _PhotosScreenState extends State<PhotosScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(
-      bottom: false,
-      child: Stack(
-        children: [
-          const Positioned.fill(child: _Body()),
-          const Positioned(left: 0, right: 0, bottom: 0, child: UploadTray()),
-        ],
-      ),
-    ),
-  );
+  Widget build(BuildContext context) =>
+      Scaffold(body: SafeArea(bottom: false, child: _Body()));
 }
 
 class _Body extends SignalWidget {
@@ -208,29 +196,6 @@ class _TimelinePlaceState extends State<_TimelinePlace> {
 
 void _openBackup() => unawaited(getIt<NavService>().push(const BackupScreen()));
 
-/// Photos and videos, or a Google Takeout.
-Future<void> _upload() async {
-  final choice = await pickOption<String>(
-    title: 'Upload',
-    options: [
-      NfOption(
-        'files',
-        hasCameraRoll ? 'From this device…' : 'Photos and videos…',
-        detail: hasCameraRoll ? 'Photos and videos on this phone' : null,
-        leading: const Icon(PhosphorIconsRegular.cloudArrowUp, size: 20),
-      ),
-      const NfOption(
-        'takeout',
-        'From Google Takeout…',
-        detail: 'Your Google Photos library, with its albums',
-        leading: Icon(PhosphorIconsRegular.fileZip, size: 20),
-      ),
-    ],
-  );
-  if (choice == 'files') await uploadFromDevice();
-  if (choice == 'takeout') await openTakeoutImport();
-}
-
 class _Header extends SignalWidget {
   const _Header();
 
@@ -239,49 +204,14 @@ class _Header extends SignalWidget {
     final photos = getIt<PhotosService>();
     final library = photos.library.value!;
     final used = library.usage.storedBytes + library.usage.reservedBytes;
-    final total = photos.total.value;
     final quota = library.quotaBytes;
-    final compact = context.windowClass.isCompact;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Photos', style: NfType.pageTitle),
-              const SizedBox(height: 4),
-              Text(
-                '${countOf(total, 'photo or video', 'photos and videos')} · '
-                '${used > 0 ? bytes(used) : '0 B'}'
-                '${quota != null ? ' of ${bytes(quota)}' : ''}',
-                style: NfType.small,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
-          ),
-        ),
-        if (hasCameraRoll) const _BackupChip(),
-        compact
-            ? NfIconButton(
-                icon: PhosphorIconsRegular.uploadSimple,
-                label: 'Upload',
-                onPressed: () => unawaited(_upload()),
-              )
-            : NfButton(
-                label: 'Upload',
-                style: NfButtonStyle.primary,
-                icon: const Icon(PhosphorIconsRegular.uploadSimple),
-                onPressed: () => unawaited(_upload()),
-              ),
-        const SizedBox(width: 4),
-        NfIconButton(
-          icon: PhosphorIconsRegular.gearSix,
-          label: 'Photos settings',
-          onPressed: () => unawaited(openLibrarySettings()),
-        ),
-      ],
+    return PhotosHeader(
+      title: 'Photos',
+      subtitle:
+          '${countOf(photos.total.value, 'photo or video', 'photos and videos')} · '
+          '${used > 0 ? bytes(used) : '0 B'}'
+          '${quota != null ? ' of ${bytes(quota)}' : ''}',
+      actions: [if (hasCameraRoll) const _BackupChip()],
     );
   }
 }

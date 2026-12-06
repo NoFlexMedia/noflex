@@ -23,11 +23,11 @@ import '../../../services/nav_service.dart';
 import '../../../theme.dart';
 import '../../../widgets/nf_press.dart';
 import '../../../widgets/nf_state.dart';
-import '../../browse/work_browser.dart';
 import '../albums_page.dart' show ThumbSquare;
 import '../photo_cards.dart';
 import '../photo_models.dart';
 import '../photo_set.dart';
+import '../photos_header.dart';
 import '../scope_view.dart';
 import 'places_map.dart';
 
@@ -66,8 +66,7 @@ List<({Place country, List<({Place city, Place? region})> cities})> countriesOf(
 }
 
 class PlacesPage extends StatefulWidget {
-  const PlacesPage({super.key, this.pushed = false});
-  final bool pushed;
+  const PlacesPage({super.key});
 
   @override
   State<PlacesPage> createState() => _PlacesPageState();
@@ -247,9 +246,8 @@ class _PlacesPageState extends State<PlacesPage> {
         );
       },
     );
-    if (!widget.pushed) return body;
     return Scaffold(
-      appBar: const NfPageBar(title: 'Places'),
+      appBar: const PhotosBar(title: 'Places'),
       body: body,
     );
   }
@@ -554,7 +552,7 @@ class _PlacePageState extends State<PlacePage> {
         .where((place) => place.tagId == widget.id)
         .firstOrNull;
     return Scaffold(
-      appBar: NfPageBar(title: place?.name ?? 'Place'),
+      appBar: PhotosBar(title: place?.name ?? 'Place'),
       body: SignalBuilder(
         builder: (context) {
           final gutter = context.gutter;

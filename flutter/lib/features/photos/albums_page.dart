@@ -27,7 +27,6 @@ import '../../widgets/nf_field.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_press.dart';
 import '../../widgets/nf_state.dart';
-import '../browse/work_browser.dart';
 import 'album_menu.dart';
 import 'album_sheets.dart';
 import 'backup/device_library.dart';
@@ -36,6 +35,7 @@ import 'link_sheet.dart';
 import 'photo_actions.dart' as act;
 import 'photo_set.dart';
 import 'photo_tile.dart';
+import 'photos_header.dart';
 import 'photos_service.dart';
 import 'scope_view.dart';
 import 'scoped_timeline.dart';
@@ -43,7 +43,6 @@ import 'social/album_panel.dart';
 import 'social/album_social.dart';
 import 'social/photo_thread.dart';
 import 'thumbhash.dart';
-import 'upload_tray.dart';
 
 /// A square picture: its ThumbHash, the thumbnail over it.
 class ThumbSquare extends StatelessWidget {
@@ -293,8 +292,7 @@ class AlbumGrid extends StatelessWidget {
 }
 
 class AlbumsPage extends StatefulWidget {
-  const AlbumsPage({super.key, this.pushed = false});
-  final bool pushed;
+  const AlbumsPage({super.key});
 
   @override
   State<AlbumsPage> createState() => _AlbumsPageState();
@@ -412,9 +410,8 @@ class _AlbumsPageState extends State<AlbumsPage> {
         );
       },
     );
-    if (!widget.pushed) return body;
     return Scaffold(
-      appBar: const NfPageBar(title: 'Albums'),
+      appBar: const PhotosBar(title: 'Albums'),
       body: body,
     );
   }
@@ -780,8 +777,9 @@ class _AlbumPageState extends State<AlbumPage> {
     builder: (context) {
       final album = _album.value;
       return Scaffold(
-        appBar: NfPageBar(
+        appBar: PhotosBar(
           title: album?.title ?? 'Album',
+          addsPhotos: album != null && album.access != GAlbumAccess.VIEWER,
           actions: album == null
               ? null
               : [
@@ -810,23 +808,15 @@ class _AlbumPageState extends State<AlbumPage> {
                     on: _panel.value && _wide(context),
                     onPressed: _togglePanel,
                   ),
-                  NfIconButton(
-                    icon: PhosphorIconsRegular.dotsThreeVertical,
-                    label: 'More',
-                    onPressed: () => unawaited(
-                      _more(album, compact: context.windowClass.isCompact),
-                    ),
-                  ),
-                  const SizedBox(width: 4),
                 ],
+          onMore: album == null
+              ? null
+              : () => unawaited(
+                  _more(album, compact: context.windowClass.isCompact),
+                ),
         ),
-        body: Stack(
-          children: [
-            Positioned.fill(child: _content(context, album)),
-            // What's being uploaded into it, and anything that didn't join.
-            const Positioned(left: 0, right: 0, bottom: 0, child: UploadTray()),
-          ],
-        ),
+        // What's being uploaded into it shows in the shell's tray.
+        body: _content(context, album),
       );
     },
   );

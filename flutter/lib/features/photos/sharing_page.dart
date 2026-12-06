@@ -34,11 +34,11 @@ import '../../widgets/nf_field.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
 import '../account/account_widgets.dart';
-import '../browse/work_browser.dart';
 import 'albums_page.dart';
 import 'intelligence/people_picker.dart';
 import 'link_sheet.dart';
 import 'photo_actions.dart' as act;
+import 'photos_header.dart';
 import 'photos_places.dart';
 import 'photos_service.dart';
 import 'scope_view.dart';
@@ -47,8 +47,7 @@ import 'scoped_timeline.dart';
 String _date(DateTime at) => DateFormat.yMMMd().format(at.toLocal());
 
 class SharingPage extends StatefulWidget {
-  const SharingPage({super.key, this.pushed = false});
-  final bool pushed;
+  const SharingPage({super.key});
 
   @override
   State<SharingPage> createState() => _SharingPageState();
@@ -525,9 +524,8 @@ class _SharingPageState extends State<SharingPage> {
         );
       },
     );
-    if (!widget.pushed) return body;
     return Scaffold(
-      appBar: const NfPageBar(title: 'Sharing'),
+      appBar: const PhotosBar(title: 'Sharing'),
       body: body,
     );
   }
@@ -668,7 +666,6 @@ class PartnerPage extends StatelessWidget {
         ? 'Shared with you'
         : 'Shared from ${_date(since!)}',
     ownerName: (_) => name,
-    pushed: true,
     empty: const (
       icon: PhosphorIconsRegular.usersThree,
       title: 'Nothing shared here',

@@ -106,7 +106,24 @@ class NavService {
   /// Bumped when a tab is re-selected, for its root to scroll home.
   final reselected = signal(0);
 
+  /// Whether Search looks through Photos rather than the server's media:
+  /// it does when entered from Photos, until the viewer clears it.
+  final searchPhotos = signal(false);
+
+  /// Bumped when something asks for Search, for its box to take focus.
+  final searchAsked = signal(0);
+
+  /// Search, in Photos when [photos], ready to type in.
+  void openSearch({required bool photos}) {
+    selectTab(ShellTab.search);
+    searchPhotos.value = photos;
+    searchAsked.value++;
+  }
+
   void selectTab(ShellTab next) {
+    if (next == ShellTab.search && tab.value != ShellTab.search) {
+      searchPhotos.value = tab.value == ShellTab.photos;
+    }
     if (tab.value == next) {
       contentNavigatorKey.currentState?.popUntil((route) => route.isFirst);
       reselected.value++;

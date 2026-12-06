@@ -32,10 +32,10 @@ import '../../../widgets/nf_field.dart';
 import '../../../widgets/nf_overlays.dart';
 import '../../../widgets/nf_press.dart';
 import '../../../widgets/nf_state.dart';
-import '../../browse/work_browser.dart';
 import '../photo_cards.dart';
 import '../photo_models.dart';
 import '../photo_set.dart';
+import '../photos_header.dart';
 import '../scope_view.dart';
 import '../selection_bar.dart';
 import 'analysis_note.dart';
@@ -287,8 +287,7 @@ class _RenameClusterState extends State<_RenameCluster> {
 }
 
 class PeoplePage extends StatefulWidget {
-  const PeoplePage({super.key, this.pushed = false});
-  final bool pushed;
+  const PeoplePage({super.key});
 
   @override
   State<PeoplePage> createState() => _PeoplePageState();
@@ -559,9 +558,8 @@ class _PeoplePageState extends State<PeoplePage> {
         );
       },
     );
-    if (!widget.pushed) return body;
     return Scaffold(
-      appBar: const NfPageBar(title: 'People & pets'),
+      appBar: const PhotosBar(title: 'People & pets'),
       body: body,
     );
   }
@@ -856,7 +854,7 @@ class _PersonPageState extends State<PersonPage> {
     builder: (context) {
       final cluster = _cluster.value;
       return Scaffold(
-        appBar: NfPageBar(title: _pet ? 'Pet' : 'Person'),
+        appBar: PhotosBar(title: _pet ? 'Pet' : 'Person'),
         body: () {
           if (cluster == null) {
             if (_error.value case final error?) {

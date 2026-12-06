@@ -29,6 +29,8 @@ import '../browse/category_screen.dart';
 import '../browse/collections_screen.dart';
 import '../browse/library_screen.dart';
 import '../livetv/live_tv_screen.dart';
+import '../photos/photos_places.dart';
+import '../photos/photos_service.dart';
 import '../rooms/watch_rooms_screen.dart';
 import 'server_status.dart';
 
@@ -216,10 +218,9 @@ class _SidebarState extends State<Sidebar> {
                     ),
                     // The viewer's own photos, apart from the server's media.
                     if (session.photosAvailable.value)
-                      tabItem(
-                        ShellTab.photos,
-                        'Photos',
-                        PhosphorIconsRegular.images,
+                      _PhotosGroup(
+                        collapsed: collapsed,
+                        active: onTab(ShellTab.photos),
                       ),
                     for (final category in categories)
                       if (session.categories.value[category.value]
@@ -481,6 +482,72 @@ class _SidebarNote extends StatelessWidget {
   );
 }
 
+/// Photos, and while it's open its own places under it, as Google Photos
+/// lists them. Collapsed, only Photos shows: its page has a switch to the
+/// rest then.
+class _PhotosGroup extends SignalWidget {
+  const _PhotosGroup({required this.collapsed, required this.active});
+
+  final bool collapsed;
+
+  /// Photos is the tab on show, with no other place over it.
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final nav = getIt<NavService>();
+    final photos = getIt<PhotosService>();
+    final place = photos.place.value;
+    final open = active && !collapsed;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _SidebarItem(
+          label: 'Photos',
+          icon: PhosphorIconsRegular.images,
+          collapsed: collapsed,
+          selected:
+              active &&
+              (collapsed ||
+                  place == PhotosPlace.timeline ||
+                  place == PhotosPlace.collections),
+          onTap: () {
+            nav.selectTab(ShellTab.photos);
+            photos.place.value = PhotosPlace.timeline;
+          },
+        ),
+        AnimatedSize(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : NfMotion.base,
+          curve: NfMotion.easeOut,
+          alignment: Alignment.topCenter,
+          child: open
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final each in PhotosPlace.inSidebar)
+                      _SidebarItem(
+                        label: each.label,
+                        icon: each.icon,
+                        collapsed: false,
+                        nested: true,
+                        selected: place == each,
+                        onTap: () {
+                          nav.selectTab(ShellTab.photos);
+                          goToPlace(context, each);
+                        },
+                      ),
+                    const SizedBox(height: 4),
+                  ],
+                )
+              : const SizedBox(width: double.infinity),
+        ),
+      ],
+    );
+  }
+}
+
 class _SidebarItem extends StatelessWidget {
   const _SidebarItem({
     required this.label,
@@ -488,6 +555,7 @@ class _SidebarItem extends StatelessWidget {
     required this.onTap,
     required this.selected,
     required this.collapsed,
+    this.nested = false,
   });
 
   final String label;
@@ -495,6 +563,9 @@ class _SidebarItem extends StatelessWidget {
   final VoidCallback onTap;
   final bool selected;
   final bool collapsed;
+
+  /// One of a destination's own places, indented under it.
+  final bool nested;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -522,16 +593,16 @@ class _SidebarItem extends StatelessWidget {
                 onTap: onTap,
                 hoverColor: NfColors.surface2,
                 child: SizedBox(
-                  height: 40,
+                  height: nested ? 34 : 40,
                   child: Row(
                     children: [
-                      const SizedBox(width: _iconInset),
+                      SizedBox(width: _iconInset + (nested ? 22 : 0)),
                       Icon(
                         icon,
-                        size: 19,
+                        size: nested ? 16 : 19,
                         color: selected ? NfColors.accent : NfColors.text2,
                       ),
-                      const SizedBox(width: 12),
+                      SizedBox(width: nested ? 10 : 12),
                       Expanded(
                         child: AnimatedOpacity(
                           opacity: collapsed ? 0 : 1,
@@ -542,7 +613,7 @@ class _SidebarItem extends StatelessWidget {
                             softWrap: false,
                             overflow: TextOverflow.ellipsis,
                             style: nfText(
-                              13.8,
+                              nested ? 13 : 13.8,
                               weight: 550,
                               color: selected ? NfColors.text : NfColors.text2,
                             ),
@@ -557,8 +628,8 @@ class _SidebarItem extends StatelessWidget {
             if (selected)
               Positioned(
                 left: -_insetX,
-                top: 10,
-                bottom: 10,
+                top: nested ? 8 : 10,
+                bottom: nested ? 8 : 10,
                 width: 3,
                 child: TweenAnimationBuilder<double>(
                   tween: Tween(begin: 0, end: 1),

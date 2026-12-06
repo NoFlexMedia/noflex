@@ -22,8 +22,8 @@ import '../../../services/toast_service.dart';
 import '../../../theme.dart';
 import '../../../widgets/nf_button.dart';
 import '../../../widgets/nf_state.dart';
-import '../../browse/work_browser.dart';
 import '../photo_models.dart';
+import '../photos_header.dart';
 import '../photos_service.dart';
 import 'photo_grid.dart';
 
@@ -40,8 +40,7 @@ String largestOf(List<({String workId, int width, int height})> photos) =>
         .workId;
 
 class DuplicatesPage extends StatefulWidget {
-  const DuplicatesPage({super.key, this.pushed = false});
-  final bool pushed;
+  const DuplicatesPage({super.key});
 
   @override
   State<DuplicatesPage> createState() => _DuplicatesPageState();
@@ -168,9 +167,8 @@ class _DuplicatesPageState extends State<DuplicatesPage> {
         );
       },
     );
-    if (!widget.pushed) return body;
     return Scaffold(
-      appBar: const NfPageBar(title: 'Duplicates'),
+      appBar: const PhotosBar(title: 'Duplicates'),
       body: body,
     );
   }

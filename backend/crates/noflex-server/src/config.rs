@@ -64,6 +64,32 @@ pub struct Config {
     pub external_auth: ExternalAuthConfig,
     #[serde(default)]
     pub photos: PhotosConfig,
+    #[serde(default)]
+    pub models: ModelsConfig,
+}
+
+/// The pinned models Photos and the search plugins run, downloaded into
+/// `pinned/` in the models directory when first needed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModelsConfig {
+    /// Download a model the first time something needs it. Off, only an
+    /// administrator's request downloads one; models placed in
+    /// `plugin.assets_dir` are used either way.
+    pub download: bool,
+    /// A base URL serving `<dir>/<file>` as the assets folder lays them
+    /// out, fetched in place of each pin's host. Hashes are checked all
+    /// the same.
+    pub mirror: Option<String>,
+}
+
+impl Default for ModelsConfig {
+    fn default() -> Self {
+        Self {
+            download: true,
+            mirror: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -415,6 +441,7 @@ impl Default for Config {
             },
             external_auth: ExternalAuthConfig::default(),
             photos: PhotosConfig::default(),
+            models: ModelsConfig::default(),
         }
     }
 }
@@ -556,6 +583,13 @@ impl Config {
             .unwrap_or_else(|| self.data_dir.join("photos"))
     }
 
+    /// Where the models the server pins download: their own folder in the
+    /// models directory, apart from administrators' own.
+    pub fn pinned_models_dir(&self) -> PathBuf {
+        self.models_dir()
+            .join(noflex_plugin_host::model_store::PINNED_FOLDER)
+    }
+
     /// Live TV recordings, always under `data_dir`.
     pub fn recordings_dir(&self) -> PathBuf {
         self.data_dir.join("recordings")
@@ -583,6 +617,16 @@ impl Config {
                     "{source:?} isn't a source's slug: lowercase letters, digits and hyphens"
                 ),
             });
+        }
+        if let Some(mirror) = &self.models.mirror {
+            let fine = reqwest::Url::parse(mirror)
+                .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host());
+            if !fine {
+                return Err(ConfigError::Invalid {
+                    field: "models.mirror",
+                    reason: format!("{mirror:?} isn't an http or https URL"),
+                });
+            }
         }
         for rung in &self.transcoder.ladder {
             let matches = match rung.video_codec {
@@ -692,6 +736,8 @@ pub const ENV_KEYS: &[(&str, &str)] = &[
     ),
     ("PLUGIN_ASSETS_DIR", "plugin.assets_dir"),
     ("PLUGIN_MODELS_DIR", "plugin.models_dir"),
+    ("MODELS_DOWNLOAD", "models.download"),
+    ("MODELS_MIRROR", "models.mirror"),
     ("SEARCH_DEVICE", "search.device"),
     ("INFERENCE_PACKS_DIR", "inference.packs_dir"),
     ("SEARCH_THREADS", "search.threads"),

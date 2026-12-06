@@ -55,7 +55,7 @@ local_urls = ["http://192.168.1.10:28793", "https://nas.lan"]
 
 | Key                        | Default                          | Description                                                                                                                                                                               |
 | -------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `data_dir`                 | `~/.local/share/noflex` on Linux | The database (`noflex.db`) and the key it's encrypted with (`database.key`), the session signing key (`jwt.key`), `server.id`, and `optimized/`, `recordings/` and `downloads/`.                                                           |
+| `data_dir`                 | `~/.local/share/noflex` on Linux | The database (`noflex.db`) and the key it's encrypted with (`database.key`), the session signing key (`jwt.key`), `server.id`, and `optimized/`, `recordings/`, `downloads/` and `models/`, administrators' models and the [models](#models) the server downloaded. |
 | `cache_dir`                | `~/.cache/noflex` on Linux       | Parent of the caches below, which the server rebuilds as needed. Not worth backing up.                                                                                                    |
 | `cache.transcode_dir`      | `transcode/` under `cache_dir`   | Transcode output. When set, it also holds offline copies, which otherwise go in `downloads/` under `data_dir`.                                                                            |
 | `cache.image_dir`          | `image/` under `cache_dir`       | Downloaded artwork, thumbnails, trickplay and channel logos.                                                                                                                              |
@@ -156,8 +156,8 @@ Each user an administrator allows can keep their own Photos library, private to 
 | Key                  | Default                      | Description                                                                                                                                                                                                                                                                                    |
 | -------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `plugin.search_path` | the tiers below              | Folders searched in order for `.wasm` plugins; later ones shadow earlier ones. The default is a release bundle's `plugins/`, `/etc/noflex/plugins`, `/var/lib/noflex/plugins` and `$XDG_CONFIG_HOME/noflex/plugins` (on Windows, the bundle's, `%ProgramData%\NoFlex\plugins` and the user's). |
-| `plugin.assets_dir`  | a release bundle's `assets/` | Folder served to plugins through the `host-assets.read-file` import, such as the built-in embedding model. Unset, the import reports `unavailable`. `just server model-fetch <dir>` downloads the model.                                                                                       |
-| `plugin.models_dir`  | `models/` under `data_dir`   | Embedding models an administrator adds from Administration → Indexing, downloaded from Hugging Face or copied in by hand: one folder per model, holding an ONNX graph and its `tokenizer.json`. Plugins read it as assets under `models/`.                                                     |
+| `plugin.assets_dir`  | a release bundle's `assets/` | Folder of files plugins read through `host-assets`, and of [models](#models) placed by hand, each in a folder named for its pin. A pinned model is used from here when its hashes match, and otherwise downloaded. `just server model-fetch <dir>` fills one with every pinned model.                |
+| `plugin.models_dir`  | `models/` under `data_dir`   | Embedding models an administrator adds from Administration → Indexing, downloaded from Hugging Face or copied in by hand: one folder per model, holding an ONNX graph and its `tokenizer.json`. Plugins read it as assets under `models/`. The server's own [models](#models) download into `pinned/` in it.      |
 
 ### `plugin.overrides.<id>`
 
@@ -234,6 +234,17 @@ rating_sources = ["imdb", "metacritic", "tmdb"] # default: ["imdb", "tmdb", "tvd
 - The default is community scores, since a critics' aggregate or a share of positive reviews measures something else.
 - Changes apply to every title at the next start. A rating set by hand from a title's admin sheet is locked and stays.
 - Each entry must be a slug: lowercase letters, digits and hyphens.
+
+## Models
+
+Photos' models and the works' search model are pinned by hash in [`packaging/photo-models.toml`](../packaging/photo-models.toml) and [`packaging/model.toml`](../packaging/model.toml), and the server downloads each into `pinned/` in `plugin.models_dir` (`models/` under `data_dir`) the first time it's needed: Photos' once anyone has a Photos library, the search model when the `local-embeddings` plugin first asks for it. A model already in `plugin.assets_dir` with matching hashes is used instead. [`DEPLOYMENT.md`](DEPLOYMENT.md#photos-models) says what's sent and how to place them by hand.
+
+| Key               | Default | Variable                 | Description                                                                                                                                                                                                  |
+| ----------------- | ------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `models.download` | `true`  | `NOFLEX_MODELS_DOWNLOAD` | Download a model the first time it's needed. Off, a model downloads only when an administrator asks under Administration → Photos → Models, and placed models are used either way.                          |
+| `models.mirror`   | unset   | `NOFLEX_MODELS_MIRROR`   | An `http` or `https` base URL to download from in place of each pin's host, serving `<mirror>/<dir>/<file>` as an assets folder lays them out. Hashes are checked all the same, so it needn't be trusted. |
+
+A model whose license doesn't allow redistributing it (Photos' face model) downloads only once an administrator accepts its terms in that list, whatever `models.download` says.
 
 ## Search
 

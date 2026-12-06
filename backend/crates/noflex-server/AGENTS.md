@@ -71,14 +71,21 @@ The `noflex` binary: config, wiring, HTTP routes, and the background workers. Se
 ### Photo analysis
 
 - **Every model fills a slot and names the model in it** (`src/photos/analysis.rs`): `semantic`, `faces`, `pets`, `ocr`, `labels`, `places`, `hash`. A slot's model is its pinned dirs' names (`yunet+kprpe-vitb-dfa`), and a photo is analysed in a slot until `photo_analysis` names that model, so a new pin reanalyses that slot alone. Bump `LABEL_RULES` when label heuristics change; the gazetteer's model is its contents' hash.
-- **Models are read from `plugin.assets_dir`**, laid out as `cargo xtask model-fetch` does; a slot whose files are missing waits until they're there. Nothing is downloaded at run time.
-- **The worker is the schema's `PhotoAnalysisModels`**: `photoAnalysis` (an owner's progress per slot) and `photoAnalysisModels` (administrators: the model in each slot, or the files it's missing) read the slots as the worker finds them, so build it before the schema. A slot that can't run counts nothing pending, so clients can tell "not here" from "still reading".
+- **Models come from `ModelStore`** (`src/models/`), as `<dir>/<file>` the way `cargo xtask model-fetch` lays them out; a slot whose models aren't in place waits, and `photoAnalysis` says `downloading` while they come. The worker asks for them once any Photos library exists, never before, so a server that never uses Photos downloads nothing.
+- **The worker is the schema's `PhotoAnalysisModels`**: `photoAnalysis` (an owner's progress per slot) reads the slots as the worker finds them, and `photoAnalysisModels` (administrators, a query and a subscription) each pinned model as `ModelStore` has it, so build it before the schema. A slot that can't run counts nothing pending, so clients can tell "not here" from "still reading".
 - **The worker reads the sealed preview through `Ingest`**, as the byte routes do, and decodes it in memory: upright, 2048 px, and never on disk in the clear. Places need no pixels.
 - Newest uploads first, one photo at a time at the background gate. On a desktop CPU (8 threads) a photo takes 0.5–1.7 s with every model: about a day per 100,000 photos, which is why it yields.
 - **`serverActivity` never names a photo**: the sweep reports counts only.
 - `People` (`src/photos/people.rs`) puts new faces and pets with their nearest cluster after each batch and reruns DBSCAN when the queue drains and hourly. Its thresholds were measured on a test set (KP-RPE: 0.37–0.84 within a person, under 0.2 between people); retune them with the `analyse` example when a face or pet pin changes.
 - **The map is served from this server** (`src/photos/map.rs`): `/photos/map/{*path}` answers any signed-in user from `cache_dir/maptiles`, or asks the `map-tiles` plugin once and keeps the answer as long as it says, trimmed to 2 GB. Clients never reach the map's host; `photoMap` is null without a map plugin or while it's off.
 - **Analysis reads the JPEG preview when one was kept**, otherwise the photo decoded as the deriver decodes it (`Pictures::upright`), under `Ingest::work_key`.
+
+## Models
+
+- **Pinned models are downloaded when first needed, never bundled** (`src/models/`): Photos' once a Photos library exists, and any pinned file a plugin reads through `host-assets` or `host-inference` (`PluginAssets`), which answers `unavailable` while it comes. The pins are `packaging/photo-models.toml` and `packaging/model.toml`, compiled in by `build.rs`.
+- **A model is in place in `plugin.assets_dir/<dir>/` when every file hashes to its pin**, checked once a process and again only when the files change, or in `pinned/<dir>/` in the models directory (`plugin.models_dir`, which `model_store` lists without it) when every file carries a `.<file>.sha256` stamp of its pin. A download goes to `.<file>.part`, resumes with a range, hashes as it streams, and is renamed and stamped only on a match.
+- **One task per model**, whoever asks: `ModelStore::ask` moves it out of `Missing` under the lock. Nothing awaits a download but tests (`settled`); callers carry on without the model, and `subscribe` wakes the analysis worker when one lands.
+- **Model downloads are the server's one egress of its own**, besides an administrator's embeddings endpoint: only to `PINNED_HOSTS` (and redirects within them) or `models.mirror`, with a generic `User-Agent` and no body, cookie or query of ours. A model pinned `redistribute = false` downloads only after an administrator accepts its terms (`server_settings.enabled_models`), whatever `models.download` says.
 
 ## Erasure
 

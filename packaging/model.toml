@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# The embedding model, read by `cargo xtask model-fetch`. See
-# `backend/plugins/noflex-embeddings-local/README.md` for why this export. Apache-2.0,
-# as google/embeddinggemma-2 is. Pinned to a revision because it's a community
-# upload: a new revision gets measured before it gets here.
+# The embedding model, read by `cargo xtask model-fetch`, the flake, and the
+# server, which compiles it in and downloads it on first use when the assets
+# don't have it. See `backend/plugins/noflex-embeddings-local/README.md` for why
+# this export. Pinned to a revision because it's a community upload: a new
+# revision gets measured before it gets here.
 
+license = "Apache-2.0"
+source = "https://huggingface.co/google/embeddinggemma-2"
 base_url = "https://huggingface.co/arankays/embeddinggemma-2-text-int8-cw-onnx/resolve/88aed926c26344fa2ffed5f44d016fb36e2fcce3"
 dir = "embeddinggemma-2"
 

@@ -255,15 +255,36 @@ async fn run(
         log_buffer.clone(),
         metrics.clone(),
     );
+    // Pinned models, found in the assets or downloaded when first needed.
+    let models = Arc::new(
+        noflex_server::models::ModelStore::new(
+            cfg.plugin.assets_dir.clone(),
+            cfg.pinned_models_dir(),
+            noflex_server::models::ModelSettings {
+                download: cfg.models.download,
+                mirror: cfg.models.mirror.clone(),
+            },
+        )
+        .context("build the model downloader")?
+        .with_storage(
+            storage.clone(),
+            storage
+                .enabled_models()
+                .await
+                .context("read the models administrators enabled")?,
+        ),
+    );
     let plugin_registry = Arc::new(
         PluginRegistry::new_with_config(engine.clone(), plugin_engine_cfg.clone())
             .map_err(|e| anyhow::anyhow!("init plugin registry: {e}"))?
             // Storage for `host-library` lookups and background-task state.
             .with_storage(storage.clone())
-            // Assets root for `host-assets.read-file` (model weights).
-            .with_assets_dir(cfg.plugin.assets_dir.clone())
             // Administrators' own models, served to plugins under `models/`.
             .with_models_dir(Some(cfg.models_dir()))
+            // Model weights for `host-assets` and `host-inference`.
+            .with_assets(Some(Arc::new(noflex_server::models::PluginAssets(
+                models.clone(),
+            ))))
             // Fan domain events out to notifier plugins.
             .with_event_bus(event_bus.clone())
             // `[plugin.overrides.<id>] disabled = true` keeps a plugin from loading.
@@ -671,7 +692,7 @@ async fn run(
             photo_ingest.clone(),
             ffmpeg_path.clone(),
             plugin_engine_cfg.inference.clone(),
-            cfg.plugin.assets_dir.clone(),
+            models.clone(),
             photo_people,
         )
         .with_pressure(pressure.clone())

@@ -37,6 +37,7 @@ use crate::{
         self, AdminStatusService, IndexScanRun, LibraryIndexStatus, LogEntry, LogFilter,
         PluginEventEntry, PluginEventRecord, SearchIndexStatus,
     },
+    photo_analysis::{self, PhotoAnalysisModel, PhotoModelState},
     playback,
     playback_session::{ActiveStream, PlaybackSessionService},
 };
@@ -199,6 +200,7 @@ pub(crate) struct LiveFeeds {
     scanners: Arc<Feed<Vec<LibraryIndexStatus>>>,
     search: Arc<Feed<SearchIndexStatus>>,
     versions: Arc<Feed<VersionDigest>>,
+    photo_models: Arc<Feed<Vec<PhotoAnalysisModel>>>,
 }
 
 /// What the server is busy with, for the status indicator in every
@@ -507,6 +509,29 @@ pub(crate) fn search_index_feed(
         .woken_by(events.as_deref(), |e| {
             matches!(e, DomainEvent::ScanCompleted { .. })
         })
+    }))
+}
+
+/// Body of the `photoAnalysisModels` subscription.
+pub(crate) fn photo_models_feed(
+    ctx: &Context<'_>,
+) -> async_graphql::Result<Live<Vec<PhotoAnalysisModel>>> {
+    access::require_admin(ctx)?;
+    let source = photo_analysis::source(ctx);
+    Ok(feeds(ctx)?.photo_models.subscribe(|| {
+        Reader::new(
+            move || {
+                let models = source.as_ref().map(|s| s.pinned()).unwrap_or_default();
+                async move { Some(models) }
+            },
+            // A download's bytes move every second.
+            |models| {
+                let downloading = models
+                    .iter()
+                    .any(|m| m.state == PhotoModelState::Downloading);
+                Duration::from_secs(if downloading { 1 } else { 5 })
+            },
+        )
     }))
 }
 

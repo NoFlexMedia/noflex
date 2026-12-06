@@ -1,15 +1,18 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Photos' models and gazetteer, read by `cargo xtask model-fetch` and the
-# flake's `photos-models`. Each `[[model]]` fills one slot of the photo
+# Photos' models and gazetteer, read by `cargo xtask model-fetch`, the flake,
+# and the server, which compiles them in and downloads each model the first
+# time Photos needs it (`noflex-server/src/models/`), so only the gazetteer
+# ships in release bundles. Each `[[model]]` fills one slot of the photo
 # analysis worker (`noflex-server/src/photos/analysis.rs`) and lands in
 # `<assets>/<dir>/` under each file's basename; the dir is the slot's model
 # name, so changing a pin's dir reanalyses every photo in that slot. Pinned
 # to revisions, as these are community exports: measure a new one with
 # `cargo run -p noflex-vision --example analyse` before it lands here.
 #
-# `redistribute = false` marks weights whose terms don't allow shipping them
-# in a release bundle; an operator fetches them with `model-fetch`.
+# `redistribute = false` marks weights whose terms don't allow shipping them:
+# the server downloads them only once an administrator accepts their terms,
+# and an operator can fetch them with `model-fetch`.
 
 # SigLIP 2 base patch-16 at 224 px, Apache-2.0. The image tower is the fp32
 # export: its int8 one keeps 0.83 cosine with it and loses the ranking. The

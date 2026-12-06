@@ -6,6 +6,6 @@ The guest holds the tokenizer and the model's conventions (text lowercased, padd
 
 ## Model files
 
-`cargo xtask model-fetch <dir>` fetches them with every other pinned model, checking the hashes in `packaging/photo-models.toml`; point `[plugin] assets_dir` at the same directory. Without them a photo search ranks by text, places, people and dates alone.
+The server downloads them with the image tower, checking the hashes in `packaging/photo-models.toml`, the first time Photos needs them; a call before then answers `unavailable` and starts the download. `cargo xtask model-fetch <dir>` fetches them for a server that can't, with `[plugin] assets_dir` pointed at the same directory. Without them a photo search ranks by text, places, people and dates alone.
 
 The text tower is the int8 export from `onnx-community/siglip2-base-patch16-224-ONNX`: on a set of test photos it ranks exactly as the fp32 one does, at 283 MB instead of 1.1 GB. The image tower stays fp32, as its int8 export loses the ranking.

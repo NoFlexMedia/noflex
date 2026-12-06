@@ -4,13 +4,13 @@ The first-party local embedding provider, plugin id `local-embeddings`. It embed
 
 ## Provisioning the built-in model
 
-A release bundle includes it. From source:
+A release bundle includes it. Without one, the server downloads it into `data_dir/models/` the first time the plugin reads it, checking each file against the hashes pinned in `packaging/model.toml`; until it's there every `embed` call fails with an `unavailable` plugin error and search stays lexical. For a server that can't download it:
 
 ```sh
 cargo xtask model-fetch <assets_dir>
 ```
 
-This verifies each file against the hashes pinned in `packaging/model.toml`. Set `[plugin] assets_dir` to the same directory. Without the files every `embed` call fails with a plugin error and search stays lexical; dropping them in takes effect on the next call. The model unloads after 15 idle minutes and reloads in about a second.
+Set `[plugin] assets_dir` to the same directory; dropping the files in takes effect on the next call. The model unloads after 15 idle minutes and reloads in about a second.
 
 ## Your own model
 

@@ -36,6 +36,11 @@ const TOKENIZER_FILE: &str = "tokenizer.json";
 /// How deep a folder is searched for ONNX graphs.
 const MAX_DEPTH: usize = 3;
 
+/// The folder the server downloads the models it pins into (Photos' and the
+/// built-in embedding model), kept out of the listing: they aren't an
+/// administrator's to choose or delete.
+pub const PINNED_FOLDER: &str = "pinned";
+
 /// A folder in the models directory.
 #[derive(Debug, Clone, PartialEq, Eq, SimpleObject)]
 pub struct ModelFolder {
@@ -647,7 +652,9 @@ fn check_revision(revision: &str) -> Result<&str, ModelStoreError> {
 pub fn check_folder_name(name: &str) -> Result<(), ModelStoreError> {
     let mut components = Path::new(name).components();
     match (components.next(), components.next()) {
-        (Some(Component::Normal(_)), None) if !name.starts_with('.') && !name.contains('\\') => {
+        (Some(Component::Normal(_)), None)
+            if !name.starts_with('.') && !name.contains('\\') && name != PINNED_FOLDER =>
+        {
             Ok(())
         }
         _ => Err(ModelStoreError::BadInput(format!("no folder `{name}`"))),
@@ -728,7 +735,7 @@ fn scan_folders(dir: &Path) -> std::io::Result<Vec<ModelFolder>> {
         let Some(name) = entry.file_name().to_str().map(str::to_string) else {
             continue;
         };
-        if name.starts_with('.') || !entry.file_type()?.is_dir() {
+        if name.starts_with('.') || name == PINNED_FOLDER || !entry.file_type()?.is_dir() {
             continue;
         }
         let root = entry.path();
@@ -803,7 +810,7 @@ mod tests {
     #[test]
     fn folder_names_are_one_plain_component() {
         assert!(check_folder_name("BAAI--bge-small-en-v1.5--5c38ec7").is_ok());
-        for bad in ["", ".", "..", "a/b", ".hidden", "/abs"] {
+        for bad in ["", ".", "..", "a/b", ".hidden", "/abs", PINNED_FOLDER] {
             assert!(check_folder_name(bad).is_err(), "{bad}");
         }
         assert_eq!(
@@ -867,6 +874,9 @@ mod tests {
         .unwrap();
         std::fs::create_dir(dir.path().join(".staging.partial")).unwrap();
         std::fs::write(dir.path().join("stray.onnx"), b"").unwrap();
+        let pinned = dir.path().join(PINNED_FOLDER).join("siglip2");
+        std::fs::create_dir_all(&pinned).unwrap();
+        std::fs::write(pinned.join("vision.onnx"), b"graph").unwrap();
 
         let folders = scan_folders(dir.path()).unwrap();
         assert_eq!(folders.len(), 1);

@@ -6,7 +6,8 @@
 //! Each model fills a slot and names the model in it; a photo is analysed in
 //! a slot until the row in `photo_analysis` names that slot's current model,
 //! so dropping in a new model reanalyses everything for it alone. A slot
-//! whose files aren't in the assets directory is skipped until they are.
+//! whose models aren't in place ([`ModelStore`]) is skipped until they are;
+//! once a Photos library exists, the worker asks for them.
 //! Newest uploads go first, one photo at a time, at the background gate.
 //!
 //! Previews are sealed like everything in a library, so the worker opens
@@ -25,7 +26,10 @@ use std::{
 use async_trait::async_trait;
 use image::RgbImage;
 use noflex_core::{LibraryId, PhotoDetectionId, WorkId};
-use noflex_graphql::{AnalysisModel, PhotoAnalysisKind, PhotoAnalysisModels};
+use noflex_graphql::{
+    AnalysisModel, PhotoAnalysisKind, PhotoAnalysisModel, PhotoAnalysisModels, PhotoModelError,
+    PhotoModelState,
+};
 use noflex_photos::places::Gazetteer;
 use noflex_plugin_host::{
     BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, Inference, PressureHandle,
@@ -43,6 +47,7 @@ use noflex_vision::{
 };
 
 use super::{Ingest, PREVIEW_EDGE, derive::Pictures, people::People};
+use crate::models::{ModelState, ModelStore};
 
 /// Photos taken from the queue at a time.
 const BATCH: u32 = 16;
@@ -58,7 +63,7 @@ const RECLUSTER_EVERY: Duration = Duration::from_secs(60 * 60);
 const LABEL_RULES: u32 = 1;
 const PHASH_MODEL: &str = "phash-dct-1";
 
-/// The asset files each slot runs, relative to the assets directory.
+/// The files each slot runs, as `<pinned dir>/<file>`.
 pub(crate) mod files {
     pub const SIGLIP: &str = "siglip2-base-p16-224/vision_model.onnx";
     pub const YUNET: &str = "yunet/face_detection_yunet_2023mar.onnx";
@@ -107,10 +112,32 @@ impl Runner for InferenceRunner {
     }
 }
 
-/// The slots whose files are in place, with the gazetteer and OCR
-/// dictionary they need, read once.
+/// The files each kind of analysis needs.
+fn needs(kind: PhotoAnalysisKind) -> &'static [&'static str] {
+    match kind {
+        PhotoAnalysisKind::Semantic => &[files::SIGLIP],
+        PhotoAnalysisKind::Faces => &[files::YUNET, files::FACE],
+        PhotoAnalysisKind::Pets => &[files::RFDETR, files::PET],
+        PhotoAnalysisKind::Text => &[
+            files::OCR_DETECT,
+            files::OCR_RECOGNIZE,
+            files::OCR_DICTIONARY,
+        ],
+        PhotoAnalysisKind::Labels => &[files::RFDETR],
+        PhotoAnalysisKind::Places => &[files::PLACES],
+        PhotoAnalysisKind::Duplicates => &[],
+    }
+}
+
+/// The pinned dir a file of [`files`] is in.
+fn dir_of(file: &str) -> &str {
+    file.split('/').next().unwrap_or(file)
+}
+
+/// The slots whose files are in place, where those files are, and the
+/// gazetteer and OCR dictionary they need, read once.
 struct Slots {
-    assets: PathBuf,
+    paths: HashMap<&'static str, PathBuf>,
     semantic: Option<AnalysisSlot>,
     faces: Option<AnalysisSlot>,
     pets: Option<AnalysisSlot>,
@@ -138,7 +165,10 @@ impl Slots {
     }
 
     fn path(&self, file: &str) -> PathBuf {
-        self.assets.join(file)
+        self.paths
+            .get(file)
+            .cloned()
+            .unwrap_or_else(|| PathBuf::from(file))
     }
 }
 
@@ -155,7 +185,9 @@ pub struct PhotoAnalysisWorker {
     ingest: Arc<Ingest>,
     pictures: Pictures,
     runner: Arc<InferenceRunner>,
-    assets: Option<PathBuf>,
+    models: Arc<ModelStore>,
+    /// Set once a Photos library exists, from when the models are wanted.
+    needed: std::sync::atomic::AtomicBool,
     pressure: PressureHandle,
     task: BackgroundTaskHandle,
     people: Arc<People>,
@@ -165,22 +197,22 @@ pub struct PhotoAnalysisWorker {
 }
 
 impl PhotoAnalysisWorker {
-    /// `assets` is the directory `cargo xtask model-fetch` fills, the
-    /// plugins' assets directory; without one nothing but hashes runs.
-    /// `ffmpeg` decodes what the server can't in process, where no JPEG
-    /// preview was kept.
+    /// `models` finds and downloads what each slot runs; until they're in
+    /// place nothing but hashes runs. `ffmpeg` decodes what the server
+    /// can't in process, where no JPEG preview was kept.
     pub fn new(
         ingest: Arc<Ingest>,
         ffmpeg: PathBuf,
         inference: Arc<Inference>,
-        assets: Option<PathBuf>,
+        models: Arc<ModelStore>,
         people: Arc<People>,
     ) -> Self {
         Self {
             pictures: Pictures::new(ingest.clone(), ffmpeg),
             ingest,
             runner: Arc::new(InferenceRunner(inference)),
-            assets,
+            models,
+            needed: std::sync::atomic::AtomicBool::new(false),
             pressure: PressureHandle::unmonitored(),
             task: BackgroundTaskHandle::unlisted(BackgroundTaskKind::PhotoAnalysis),
             people,
@@ -204,7 +236,9 @@ impl PhotoAnalysisWorker {
     pub fn spawn(self: Arc<Self>) {
         tokio::spawn(async move {
             let mut last_recluster = Instant::now();
+            let mut models = self.models.subscribe();
             loop {
+                self.want_models().await;
                 let (analysed, touched) = self.run_until_drained().await;
                 if !touched.is_empty() || last_recluster.elapsed() >= RECLUSTER_EVERY {
                     self.people.recluster_all(&self.task).await;
@@ -214,36 +248,66 @@ impl PhotoAnalysisWorker {
                     if let Err(error) = self.ingest.storage().prune_photo_vectors().await {
                         tracing::warn!(%error, "photos: pruning vectors failed");
                     }
-                    tokio::time::sleep(IDLE_POLL).await;
+                    // A model coming into place starts its slot at once.
+                    tokio::select! {
+                        () = tokio::time::sleep(IDLE_POLL) => {}
+                        _ = models.changed() => {}
+                    }
                 }
             }
         });
     }
 
+    /// Ask for every slot's models once anyone has a Photos library.
+    async fn want_models(&self) {
+        use std::sync::atomic::Ordering;
+        if !self.needed.load(Ordering::Relaxed) {
+            let libraries = self.ingest.storage().list_libraries().await;
+            let any = libraries.is_ok_and(|libraries| {
+                libraries
+                    .iter()
+                    .any(|library| library.kind == noflex_storage::domain::LibraryKind::Photos)
+            });
+            if !any {
+                return;
+            }
+            self.needed.store(true, Ordering::Relaxed);
+        }
+        self.models.want_photos();
+    }
+
     fn slots(&self) -> Slots {
-        let assets = self.assets.clone().unwrap_or_default();
-        let present = |paths: &[&str]| {
-            self.assets.is_some() && paths.iter().all(|path| assets.join(path).is_file())
+        let mut paths = HashMap::new();
+        let mut present = |names: &[&'static str]| {
+            let found: Option<Vec<_>> = names
+                .iter()
+                .map(|name| self.models.path(name).map(|path| (*name, path)))
+                .collect();
+            found.map(|found| paths.extend(found)).is_some()
         };
         let slot = |name: &str, model: String| AnalysisSlot {
             slot: name.to_string(),
             model,
         };
-        let ocr = present(&[
-            files::OCR_DETECT,
-            files::OCR_RECOGNIZE,
-            files::OCR_DICTIONARY,
-        ]);
-        let places = self.gazetteer(&assets).map(|(model, _)| model);
+        let semantic = present(needs(PhotoAnalysisKind::Semantic));
+        let faces = present(needs(PhotoAnalysisKind::Faces));
+        let pets = present(needs(PhotoAnalysisKind::Pets));
+        let ocr = present(needs(PhotoAnalysisKind::Text));
+        let labels = present(needs(PhotoAnalysisKind::Labels));
+        let places = present(needs(PhotoAnalysisKind::Places))
+            .then(|| {
+                self.gazetteer(&paths[files::PLACES])
+                    .map(|(model, _)| model)
+            })
+            .flatten();
         Slots {
-            semantic: present(&[files::SIGLIP])
-                .then(|| slot("semantic", model_of(&[files::SIGLIP]))),
-            faces: present(&[files::YUNET, files::FACE]).then(|| slot("faces", face_model())),
-            pets: present(&[files::RFDETR, files::PET]).then(|| slot("pets", pet_model())),
+            semantic: semantic.then(|| slot("semantic", model_of(&[files::SIGLIP]))),
+            faces: faces.then(|| slot("faces", face_model())),
+            pets: pets.then(|| slot("pets", pet_model())),
             ocr: ocr.then(|| slot("ocr", model_of(&[files::OCR_DETECT, files::OCR_RECOGNIZE]))),
             // Labels read the text too, for documents, so they're relabelled
             // when OCR comes or goes.
-            labels: present(&[files::RFDETR]).then(|| {
+            labels: labels.then(|| {
                 let mut model = model_of(&[files::RFDETR]);
                 if ocr {
                     model.push_str("+ocr");
@@ -252,66 +316,96 @@ impl PhotoAnalysisWorker {
             }),
             places: places.map(|model| slot(PLACES_SLOT, model)),
             hash: slot("hash", PHASH_MODEL.to_string()),
-            assets,
+            paths,
         }
     }
 
-    /// Each slot's model, or the files it's missing, for `photoAnalysis`.
+    /// Each slot's model, and whether one it needs is downloading, for
+    /// `photoAnalysis`.
     fn models(&self) -> Vec<AnalysisModel> {
         let slots = self.slots();
-        let row = |kind, slot: &Option<AnalysisSlot>, needs: &[&str]| AnalysisModel {
-            kind,
-            model: slot.as_ref().map(|slot| slot.model.clone()),
-            missing: match slot {
-                Some(_) => Vec::new(),
-                None => needs
-                    .iter()
-                    .filter(|path| self.assets.is_none() || !slots.path(path).is_file())
-                    .map(|path| (*path).to_string())
-                    .collect(),
-            },
-        };
-        vec![
-            row(
-                PhotoAnalysisKind::Semantic,
-                &slots.semantic,
-                &[files::SIGLIP],
-            ),
-            row(
-                PhotoAnalysisKind::Faces,
-                &slots.faces,
-                &[files::YUNET, files::FACE],
-            ),
-            row(
-                PhotoAnalysisKind::Pets,
-                &slots.pets,
-                &[files::RFDETR, files::PET],
-            ),
-            row(
-                PhotoAnalysisKind::Text,
-                &slots.ocr,
-                &[
-                    files::OCR_DETECT,
-                    files::OCR_RECOGNIZE,
-                    files::OCR_DICTIONARY,
-                ],
-            ),
-            row(PhotoAnalysisKind::Labels, &slots.labels, &[files::RFDETR]),
-            row(PhotoAnalysisKind::Places, &slots.places, &[files::PLACES]),
-            row(
-                PhotoAnalysisKind::Duplicates,
-                &Some(slots.hash.clone()),
-                &[],
-            ),
-        ]
+        let downloading: HashSet<String> = self
+            .models
+            .statuses()
+            .into_iter()
+            .filter(|status| {
+                matches!(
+                    status.state,
+                    ModelState::Checking | ModelState::Downloading { .. }
+                )
+            })
+            .map(|status| status.model.dir.clone())
+            .collect();
+        PhotoAnalysisKind::ALL
+            .into_iter()
+            .map(|kind| {
+                let slot = match kind {
+                    PhotoAnalysisKind::Semantic => &slots.semantic,
+                    PhotoAnalysisKind::Faces => &slots.faces,
+                    PhotoAnalysisKind::Pets => &slots.pets,
+                    PhotoAnalysisKind::Text => &slots.ocr,
+                    PhotoAnalysisKind::Labels => &slots.labels,
+                    PhotoAnalysisKind::Places => &slots.places,
+                    PhotoAnalysisKind::Duplicates => &Some(slots.hash.clone()),
+                };
+                AnalysisModel {
+                    kind,
+                    model: slot.as_ref().map(|slot| slot.model.clone()),
+                    downloading: slot.is_none()
+                        && needs(kind)
+                            .iter()
+                            .any(|file| downloading.contains(dir_of(file))),
+                }
+            })
+            .collect()
     }
 
-    fn gazetteer(&self, assets: &Path) -> Option<(String, Arc<Gazetteer>)> {
+    /// Photos' pinned models as they stand, for `photoAnalysisModels`.
+    fn pinned(&self) -> Vec<PhotoAnalysisModel> {
+        self.models
+            .statuses()
+            .into_iter()
+            .filter(|status| status.model.slot.is_some())
+            .map(|status| {
+                let model = status.model;
+                let (state, bytes, total, error) = match status.state {
+                    ModelState::Ready(_) => (PhotoModelState::Ready, 0, None, None),
+                    ModelState::Downloading { bytes, total } => {
+                        (PhotoModelState::Downloading, bytes, total, None)
+                    }
+                    ModelState::Checking => (PhotoModelState::Downloading, 0, None, None),
+                    ModelState::Failed(error) => (PhotoModelState::Failed, 0, None, Some(error)),
+                    ModelState::Missing if status.automatic => {
+                        (PhotoModelState::NotDownloaded, 0, None, None)
+                    }
+                    ModelState::Missing => (PhotoModelState::Disabled, 0, None, None),
+                };
+                PhotoAnalysisModel {
+                    name: model.dir.clone(),
+                    kinds: PhotoAnalysisKind::ALL
+                        .into_iter()
+                        .filter(|kind| needs(*kind).iter().any(|file| dir_of(file) == model.dir))
+                        .collect(),
+                    license: model.license.clone(),
+                    source: model.source.clone(),
+                    needs_acceptance: !model.redistribute,
+                    accepted: status.accepted,
+                    state,
+                    downloaded_bytes: bytes,
+                    total_bytes: total,
+                    error,
+                    downloadable: model.fetchable(),
+                }
+            })
+            .collect()
+    }
+
+    /// The gazetteer at `path`, with the model name its contents give it.
+    fn gazetteer(&self, path: &Path) -> Option<(String, Arc<Gazetteer>)> {
         self.loaded
             .gazetteer
             .get_or_init(|| {
-                let path = assets.join(files::PLACES);
-                let text = std::fs::read_to_string(&path).ok()?;
+                let text = std::fs::read_to_string(path).ok()?;
                 use sha2::Digest as _;
                 let digest = sha2::Sha256::digest(text.as_bytes());
                 let model = format!(
@@ -521,7 +615,7 @@ impl PhotoAnalysisWorker {
             ..AnalysisRecord::default()
         };
         if let Some(slot) = wants(&slots.places) {
-            record.places = Some(self.places(asset, &slots.assets));
+            record.places = Some(self.places(asset, &slots.path(files::PLACES)));
             record.located = asset.location;
             record.slots.push((slot, SlotOutcome::Analysed));
         }
@@ -684,8 +778,8 @@ impl PhotoAnalysisWorker {
         Ok(out)
     }
 
-    fn places(&self, asset: &PhotoAsset, assets: &Path) -> Vec<PlaceTag> {
-        let Some((_, gazetteer)) = self.gazetteer(assets) else {
+    fn places(&self, asset: &PhotoAsset, gazetteer: &Path) -> Vec<PlaceTag> {
+        let Some((_, gazetteer)) = self.gazetteer(gazetteer) else {
             return Vec::new();
         };
         let Some(location) = asset.location else {
@@ -705,9 +799,25 @@ impl PhotoAnalysisWorker {
     }
 }
 
+#[async_trait]
 impl PhotoAnalysisModels for PhotoAnalysisWorker {
     fn models(&self) -> Vec<AnalysisModel> {
         PhotoAnalysisWorker::models(self)
+    }
+
+    fn pinned(&self) -> Vec<PhotoAnalysisModel> {
+        PhotoAnalysisWorker::pinned(self)
+    }
+
+    async fn download(&self, name: &str) -> Result<(), PhotoModelError> {
+        if !self.pinned().iter().any(|model| model.name == name) {
+            return Err(PhotoModelError::NotFound);
+        }
+        self.models.download_now(name).await.map_err(|e| match e {
+            crate::models::ModelError::Unknown => PhotoModelError::NotFound,
+            crate::models::ModelError::NotDownloadable => PhotoModelError::NotDownloadable,
+            crate::models::ModelError::Storage(e) => PhotoModelError::Storage(e),
+        })
     }
 }
 

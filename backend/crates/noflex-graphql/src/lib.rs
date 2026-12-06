@@ -41,7 +41,10 @@ mod photo_intelligence;
 mod photo_saver;
 pub mod photos;
 pub use metadata::MetadataSearch;
-pub use photo_analysis::{AnalysisModel, PhotoAnalysisKind, PhotoAnalysisModels};
+pub use photo_analysis::{
+    AnalysisModel, PhotoAnalysisKind, PhotoAnalysisModel, PhotoAnalysisModels, PhotoModelError,
+    PhotoModelState,
+};
 pub use photos::shared_photo_token_target;
 mod access;
 pub mod admin_status;
@@ -198,6 +201,7 @@ pub struct Mutation(
     photos::edits::PhotoEditsMutation,
     photos::memories::PhotoMemoriesMutation,
     photo_intelligence::PhotoIntelligenceMutation,
+    photo_analysis::PhotoAnalysisMutation,
 );
 
 pub struct Subscription;
@@ -1875,6 +1879,15 @@ impl Subscription {
         ctx: &Context<'_>,
     ) -> async_graphql::Result<live::Live<Vec<admin_status::LibraryIndexStatus>>> {
         live::scanner_status_feed(ctx)
+    }
+
+    /// Photos' pinned models now, and again whenever one changes, a
+    /// download's progress included. Administrator only.
+    async fn photo_analysis_models(
+        &self,
+        ctx: &Context<'_>,
+    ) -> async_graphql::Result<live::Live<Vec<photo_analysis::PhotoAnalysisModel>>> {
+        live::photo_models_feed(ctx)
     }
 
     /// Vector-index coverage now, and again whenever it changes.

@@ -2,15 +2,19 @@
 
 //! What Photos' models can do on this server, and how far they've got: an
 //! owner's own progress, so an empty People page can say whether faces
-//! are still being found or can't be here at all, and the models an
-//! administrator has in place.
+//! are still being found or can't be here at all, and each pinned model as
+//! an administrator has it, downloading or not.
 
 use std::sync::Arc;
 
-use async_graphql::{Context, Enum, Object, SimpleObject};
-use noflex_storage::{Storage, photo_intelligence::AnalysisSlot};
+use async_graphql::{Context, Enum, ErrorExtensions, Object, SimpleObject};
+use async_trait::async_trait;
+use noflex_storage::{Storage, error::StorageError, photo_intelligence::AnalysisSlot};
 
-use crate::{access, error::gql_err};
+use crate::{
+    access,
+    error::{ClientError, gql_err},
+};
 
 /// One kind of analysis, as the server runs it in a slot of its own.
 #[derive(Enum, Copy, Clone, Debug, PartialEq, Eq)]
@@ -62,15 +66,88 @@ pub struct AnalysisModel {
     pub kind: PhotoAnalysisKind,
     /// What it runs, or `None` when it can't run here.
     pub model: Option<String>,
-    /// Files it needs that aren't in the assets directory, relative to it.
-    pub missing: Vec<String>,
+    /// Whether a model it needs is on its way.
+    pub downloading: bool,
+}
+
+/// Where one of Photos' pinned models stands on this server.
+#[derive(Enum, Copy, Clone, Debug, PartialEq, Eq)]
+pub enum PhotoModelState {
+    /// Not here yet; it downloads when Photos first needs it.
+    NotDownloaded,
+    Downloading,
+    Ready,
+    /// Its download failed; `error` says why. It's tried again later, or
+    /// when an administrator asks.
+    Failed,
+    /// Not here, and it won't download by itself: downloading is off
+    /// (`models.download`), or its terms wait for an administrator to
+    /// accept them.
+    Disabled,
+}
+
+/// One of Photos' pinned models. Administrator only.
+#[derive(SimpleObject, Debug, Clone, PartialEq, Eq)]
+pub struct PhotoAnalysisModel {
+    /// The pinned directory, which names the model.
+    pub name: String,
+    /// What it's used for.
+    pub kinds: Vec<PhotoAnalysisKind>,
+    /// Its license, as pinned.
+    pub license: String,
+    /// Where it comes from, for people to read.
+    pub source: String,
+    /// Whether its terms keep it from downloading until an administrator
+    /// accepts them (`downloadPhotoAnalysisModel`).
+    pub needs_acceptance: bool,
+    /// Whether an administrator accepted them.
+    pub accepted: bool,
+    pub state: PhotoModelState,
+    /// Bytes downloaded so far, while `DOWNLOADING`.
+    pub downloaded_bytes: u64,
+    /// The model's size while `DOWNLOADING`, when its host said.
+    pub total_bytes: Option<u64>,
+    /// Why the last download failed, while `FAILED`.
+    pub error: Option<String>,
+    /// Whether the server can download it; a gazetteer comes only with
+    /// the server's assets.
+    pub downloadable: bool,
+}
+
+/// Why `downloadPhotoAnalysisModel` was refused.
+#[derive(Debug, thiserror::Error)]
+pub enum PhotoModelError {
+    #[error("no model is pinned by that name")]
+    NotFound,
+    #[error("that model comes only with the server's assets")]
+    NotDownloadable,
+    #[error(transparent)]
+    Storage(#[from] StorageError),
+}
+
+impl ClientError for PhotoModelError {
+    fn into_client_error(self) -> async_graphql::Error {
+        match self {
+            Self::NotFound => async_graphql::Error::new(self.to_string())
+                .extend_with(|_, e| e.set("code", "NOT_FOUND")),
+            Self::NotDownloadable => async_graphql::Error::new(self.to_string())
+                .extend_with(|_, e| e.set("code", "NOT_DOWNLOADABLE")),
+            Self::Storage(e) => e.into_client_error(),
+        }
+    }
 }
 
 /// Which of Photos' models the server has in place, as its worker sees
 /// them; the server implements it.
+#[async_trait]
 pub trait PhotoAnalysisModels: Send + Sync {
     /// Every kind, in [`PhotoAnalysisKind::ALL`]'s order.
     fn models(&self) -> Vec<AnalysisModel>;
+    /// Every pinned model Photos runs, in pin order.
+    fn pinned(&self) -> Vec<PhotoAnalysisModel>;
+    /// Download `name` now, accepting its terms where they need that, or
+    /// try a failed download again.
+    async fn download(&self, name: &str) -> Result<(), PhotoModelError>;
 }
 
 /// How far one kind of analysis has got through the caller's library.
@@ -86,18 +163,13 @@ pub struct PhotoAnalysisProgress {
     pub failed: u64,
     /// Photos still to go through, those just uploaded included.
     pub pending: u64,
+    /// Whether it can't run yet because its model is downloading.
+    pub downloading: bool,
 }
 
-/// One kind of analysis as the server has it. Administrator only.
-#[derive(SimpleObject)]
-pub struct PhotoAnalysisModel {
-    pub kind: PhotoAnalysisKind,
-    pub available: bool,
-    /// The model in place, by the pinned directories it runs from.
-    pub model: Option<String>,
-    /// Files it needs that aren't in the plugins' assets directory,
-    /// relative to it: what `cargo xtask model-fetch` or the bundle adds.
-    pub missing: Vec<String>,
+/// The server's worker, or `None` on a server without one.
+pub(crate) fn source(ctx: &Context<'_>) -> Option<Arc<dyn PhotoAnalysisModels>> {
+    ctx.data_opt::<Arc<dyn PhotoAnalysisModels>>().cloned()
 }
 
 fn models(ctx: &Context<'_>) -> Vec<AnalysisModel> {
@@ -109,7 +181,7 @@ fn models(ctx: &Context<'_>) -> Vec<AnalysisModel> {
             .map(|kind| AnalysisModel {
                 kind,
                 model: None,
-                missing: Vec::new(),
+                downloading: false,
             })
             .collect(),
     }
@@ -157,26 +229,44 @@ impl PhotoAnalysisQuery {
                     analysed: counts.map_or(0, |p| p.analysed),
                     failed: counts.map_or(0, |p| p.failed),
                     pending: counts.map_or(0, |p| p.pending),
+                    downloading: m.downloading,
                 }
             })
             .collect())
     }
 
-    /// The models Photos runs on this server, and what each that can't run
-    /// is missing. Administrator only.
+    /// The models Photos runs, each as it stands on this server: what
+    /// `photoAnalysisModels` subscribes to. Administrator only.
     async fn photo_analysis_models(
         &self,
         ctx: &Context<'_>,
     ) -> async_graphql::Result<Vec<PhotoAnalysisModel>> {
         access::require_admin(ctx)?;
-        Ok(models(ctx)
+        Ok(source(ctx).map(|s| s.pinned()).unwrap_or_default())
+    }
+}
+
+#[derive(Default)]
+pub struct PhotoAnalysisMutation;
+
+#[Object]
+impl PhotoAnalysisMutation {
+    /// Download one of Photos' models now, whether or not anything needs
+    /// it yet or `models.download` is on, or try a failed download again.
+    /// For a model whose terms need it, this accepts them for the server.
+    /// Administrator only.
+    async fn download_photo_analysis_model(
+        &self,
+        ctx: &Context<'_>,
+        name: String,
+    ) -> async_graphql::Result<PhotoAnalysisModel> {
+        access::require_admin(ctx)?;
+        let source = source(ctx).ok_or_else(|| PhotoModelError::NotFound.into_client_error())?;
+        source.download(&name).await.map_err(gql_err)?;
+        source
+            .pinned()
             .into_iter()
-            .map(|m| PhotoAnalysisModel {
-                kind: m.kind,
-                available: m.model.is_some(),
-                model: m.model,
-                missing: m.missing,
-            })
-            .collect())
+            .find(|model| model.name == name)
+            .ok_or_else(|| PhotoModelError::NotFound.into_client_error())
     }
 }

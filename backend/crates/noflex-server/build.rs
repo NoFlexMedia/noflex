@@ -12,6 +12,7 @@ const FALLBACK: &str = r#"<!-- SPDX-License-Identifier: AGPL-3.0-only -->
 
 fn main() {
     println!("cargo:rerun-if-env-changed=NOFLEX_WEB_DIR");
+    model_pins();
 
     let manifest_dir =
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest directory"));
@@ -98,6 +99,30 @@ fn main() {
     generated.push_str("];\n");
 
     fs::write(output.join("web_assets.rs"), generated).expect("write embedded web module");
+}
+
+/// The model pins in `packaging/`, copied beside the build for
+/// `src/models/catalog.rs` to include. `NOFLEX_MODEL_PINS` names the folder
+/// holding them when the source tree has no `packaging/` (Nix builds
+/// `backend/` alone).
+fn model_pins() {
+    println!("cargo:rerun-if-env-changed=NOFLEX_MODEL_PINS");
+    let manifest_dir =
+        PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest directory"));
+    let pins = env::var_os("NOFLEX_MODEL_PINS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| manifest_dir.join("../../../packaging"));
+    let output = PathBuf::from(env::var_os("OUT_DIR").expect("build output directory"));
+    for name in ["photo-models.toml", "model.toml"] {
+        let pin = pins.join(name);
+        println!("cargo:rerun-if-changed={}", pin.display());
+        fs::copy(&pin, output.join(name)).unwrap_or_else(|e| {
+            panic!(
+                "read the model pin {}: {e}; set NOFLEX_MODEL_PINS to the folder holding it",
+                pin.display()
+            )
+        });
+    }
 }
 
 fn collect_assets(

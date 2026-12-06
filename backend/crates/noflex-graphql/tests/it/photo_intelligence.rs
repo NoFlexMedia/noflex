@@ -261,9 +261,14 @@ async fn a_photos_place_reaches_only_its_owner() {
     assert_eq!(theirs["work"]["tags"], serde_json::json!([]));
 }
 
-/// A server with only some of the models in place.
-struct SomeModels;
+/// A server with only some of the models in place, and the face model
+/// downloading.
+#[derive(Default)]
+struct SomeModels {
+    asked: std::sync::Mutex<Vec<String>>,
+}
 
+#[async_trait::async_trait]
 impl noflex_graphql::PhotoAnalysisModels for SomeModels {
     fn models(&self) -> Vec<noflex_graphql::AnalysisModel> {
         use noflex_graphql::PhotoAnalysisKind;
@@ -276,12 +281,33 @@ impl noflex_graphql::PhotoAnalysisModels for SomeModels {
                     PhotoAnalysisKind::Duplicates => Some("test-phash".into()),
                     _ => None,
                 },
-                missing: match kind {
-                    PhotoAnalysisKind::Faces => vec!["kprpe-vitb-dfa/kprpe-vitb-dfa.onnx".into()],
-                    _ => Vec::new(),
-                },
+                downloading: kind == PhotoAnalysisKind::Faces,
             })
             .collect()
+    }
+
+    fn pinned(&self) -> Vec<noflex_graphql::PhotoAnalysisModel> {
+        vec![noflex_graphql::PhotoAnalysisModel {
+            name: "kprpe-vitb-dfa".into(),
+            kinds: vec![noflex_graphql::PhotoAnalysisKind::Faces],
+            license: "research only".into(),
+            source: "https://example.com".into(),
+            needs_acceptance: true,
+            accepted: !self.asked.lock().unwrap().is_empty(),
+            state: noflex_graphql::PhotoModelState::Downloading,
+            downloaded_bytes: 10,
+            total_bytes: Some(40),
+            error: None,
+            downloadable: true,
+        }]
+    }
+
+    async fn download(&self, name: &str) -> Result<(), noflex_graphql::PhotoModelError> {
+        if name != "kprpe-vitb-dfa" {
+            return Err(noflex_graphql::PhotoModelError::NotFound);
+        }
+        self.asked.lock().unwrap().push(name.into());
+        Ok(())
     }
 }
 
@@ -292,9 +318,9 @@ async fn an_owner_sees_how_far_analysis_has_got_and_an_admin_which_models_run() 
     let admin = user("admin", true);
     store.upsert_user(&admin).await.expect("admin");
     let mut context = SchemaContext::new(store.clone() as Arc<dyn Storage>);
-    context.photo_analysis = Some(Arc::new(SomeModels));
+    context.photo_analysis = Some(Arc::new(SomeModels::default()));
     let schema = build_schema(context);
-    let read = "{ photoAnalysis { kind available analysed failed pending } }";
+    let read = "{ photoAnalysis { kind available analysed failed pending downloading } }";
     assert_eq!(
         run(&schema, &admin, read).await.expect("no library")["photoAnalysis"],
         serde_json::json!([])
@@ -341,11 +367,11 @@ async fn an_owner_sees_how_far_analysis_has_got_and_an_admin_which_models_run() 
     };
     assert_eq!(
         kind("SEMANTIC"),
-        serde_json::json!({ "kind": "SEMANTIC", "available": true, "analysed": 1, "failed": 0, "pending": 1 })
+        serde_json::json!({ "kind": "SEMANTIC", "available": true, "analysed": 1, "failed": 0, "pending": 1, "downloading": false })
     );
     assert_eq!(
         kind("FACES"),
-        serde_json::json!({ "kind": "FACES", "available": false, "analysed": 0, "failed": 0, "pending": 0 }),
+        serde_json::json!({ "kind": "FACES", "available": false, "analysed": 0, "failed": 0, "pending": 0, "downloading": true }),
         "a model that can't run has nothing waiting for it"
     );
     assert_eq!(kind("DUPLICATES")["pending"], 2);
@@ -353,22 +379,48 @@ async fn an_owner_sees_how_far_analysis_has_got_and_an_admin_which_models_run() 
     let models = run(
         &schema,
         &admin,
-        "{ photoAnalysisModels { kind available model missing } }",
+        "{ photoAnalysisModels { name kinds state downloadedBytes totalBytes needsAcceptance accepted } }",
     )
     .await
     .expect("models")["photoAnalysisModels"]
         .clone();
-    assert_eq!(models[0]["model"], "test-siglip");
     assert_eq!(
-        models[1],
-        serde_json::json!({ "kind": "FACES", "available": false, "model": null, "missing": ["kprpe-vitb-dfa/kprpe-vitb-dfa.onnx"] })
+        models,
+        serde_json::json!([{ "name": "kprpe-vitb-dfa", "kinds": ["FACES"], "state": "DOWNLOADING", "downloadedBytes": 10, "totalBytes": 40, "needsAcceptance": true, "accepted": false }])
+    );
+    let accepted = run(
+        &schema,
+        &admin,
+        r#"mutation { downloadPhotoAnalysisModel(name: "kprpe-vitb-dfa") { accepted } }"#,
+    )
+    .await
+    .expect("download");
+    assert_eq!(accepted["downloadPhotoAnalysisModel"]["accepted"], true);
+    assert!(
+        run(
+            &schema,
+            &admin,
+            r#"mutation { downloadPhotoAnalysisModel(name: "nope") { name } }"#,
+        )
+        .await
+        .is_err()
     );
     let owner = user("owner", false);
     store.upsert_user(&owner).await.expect("owner");
     assert!(
-        run(&schema, &owner, "{ photoAnalysisModels { kind } }")
+        run(&schema, &owner, "{ photoAnalysisModels { name } }")
             .await
             .is_err(),
+        "administrators only"
+    );
+    assert!(
+        run(
+            &schema,
+            &owner,
+            r#"mutation { downloadPhotoAnalysisModel(name: "kprpe-vitb-dfa") { name } }"#,
+        )
+        .await
+        .is_err(),
         "administrators only"
     );
 }

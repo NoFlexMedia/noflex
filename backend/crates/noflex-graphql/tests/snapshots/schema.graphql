@@ -3796,6 +3796,13 @@ type Mutation {
 	duplicates of each other again. Returns what was trashed.
 	"""
 	resolvePhotoDuplicates(keep: [ID!]!, trash: [ID!]!): [PhotoAsset!]!
+	"""
+	Download one of Photos' models now, whether or not anything needs
+	it yet or `models.download` is on, or try a failed download again.
+	For a model whose terms need it, this accepts them for the server.
+	Administrator only.
+	"""
+	downloadPhotoAnalysisModel(name: String!): PhotoAnalysisModel!
 }
 
 type NetworkInterface {
@@ -4220,20 +4227,52 @@ enum PhotoAnalysisKind {
 }
 
 """
-One kind of analysis as the server has it. Administrator only.
+One of Photos' pinned models. Administrator only.
 """
 type PhotoAnalysisModel {
-	kind: PhotoAnalysisKind!
-	available: Boolean!
 	"""
-	The model in place, by the pinned directories it runs from.
+	The pinned directory, which names the model.
 	"""
-	model: String
+	name: String!
 	"""
-	Files it needs that aren't in the plugins' assets directory,
-	relative to it: what `cargo xtask model-fetch` or the bundle adds.
+	What it's used for.
 	"""
-	missing: [String!]!
+	kinds: [PhotoAnalysisKind!]!
+	"""
+	Its license, as pinned.
+	"""
+	license: String!
+	"""
+	Where it comes from, for people to read.
+	"""
+	source: String!
+	"""
+	Whether its terms keep it from downloading until an administrator
+	accepts them (`downloadPhotoAnalysisModel`).
+	"""
+	needsAcceptance: Boolean!
+	"""
+	Whether an administrator accepted them.
+	"""
+	accepted: Boolean!
+	state: PhotoModelState!
+	"""
+	Bytes downloaded so far, while `DOWNLOADING`.
+	"""
+	downloadedBytes: Int!
+	"""
+	The model's size while `DOWNLOADING`, when its host said.
+	"""
+	totalBytes: Int
+	"""
+	Why the last download failed, while `FAILED`.
+	"""
+	error: String
+	"""
+	Whether the server can download it; a gazetteer comes only with
+	the server's assets.
+	"""
+	downloadable: Boolean!
 }
 
 """
@@ -4258,6 +4297,10 @@ type PhotoAnalysisProgress {
 	Photos still to go through, those just uploaded included.
 	"""
 	pending: Int!
+	"""
+	Whether it can't run yet because its model is downloading.
+	"""
+	downloading: Boolean!
 }
 
 """
@@ -4993,6 +5036,29 @@ enum PhotoMemoryKind {
 	ON_THIS_DAY
 	YEARS_AGO
 	RECENT_HIGHLIGHTS
+}
+
+"""
+Where one of Photos' pinned models stands on this server.
+"""
+enum PhotoModelState {
+	"""
+	Not here yet; it downloads when Photos first needs it.
+	"""
+	NOT_DOWNLOADED
+	DOWNLOADING
+	READY
+	"""
+	Its download failed; `error` says why. It's tried again later, or
+	when an administrator asks.
+	"""
+	FAILED
+	"""
+	Not here, and it won't download by itself: downloading is off
+	(`models.download`), or its terms wait for an administrator to
+	accept them.
+	"""
+	DISABLED
 }
 
 """
@@ -6722,8 +6788,8 @@ type Query {
 	"""
 	photoAnalysis: [PhotoAnalysisProgress!]!
 	"""
-	The models Photos runs on this server, and what each that can't run
-	is missing. Administrator only.
+	The models Photos runs, each as it stands on this server: what
+	`photoAnalysisModels` subscribes to. Administrator only.
 	"""
 	photoAnalysisModels: [PhotoAnalysisModel!]!
 }
@@ -7809,6 +7875,11 @@ type Subscription {
 	Administrator only.
 	"""
 	scannerStatus: [LibraryIndexStatus!]!
+	"""
+	Photos' pinned models now, and again whenever one changes, a
+	download's progress included. Administrator only.
+	"""
+	photoAnalysisModels: [PhotoAnalysisModel!]!
 	"""
 	Vector-index coverage now, and again whenever it changes.
 	Administrator only.

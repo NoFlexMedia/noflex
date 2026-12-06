@@ -281,6 +281,35 @@ So:
 
 Rerun this before changing `VIDEO_CRF` or its neighbours, and when SVT-AV1 moves a minor version: make the originals from Xiph's sequences with x265 and x264 at phones' bit rates, encode each with the server's own arguments (`video::copy_args`), take every 10th frame of both as PNG through `scale=flags=accurate_rnd+full_chroma_int,format=rgb24`, and score them with `ssimulacra2`.
 
+### Phones' own video
+
+The Xiph originals above are x265's, which is more efficient than a phone's hardware encoder, so the same check was run on real camera originals, measured 2026-12-06. Fourteen clips published online with their camera metadata intact: Apple's QuickTime make, model and software keys with Core Media's handlers, Android's manufacturer, model and capture rate with MediaMuxer's handlers, and Samsung's `smta` atoms. Each was cut to 5–12 s of whole GOPs by stream copy and encoded with the server's arguments at preset 6, without the bit-rate cap. Size is the copy's video against the original's over the same frames; CPU is seconds a second of video.
+
+| Device, codec           | Picture          | Scene                      | Mb/s | Bits a pixel | CRF 20 | CRF 24 | CRF 24, grain 8 |
+| ----------------------- | ---------------- | -------------------------- | ---- | ------------ | ------ | ------ | --------------- |
+| iPhone 12, H.264        | 1080p30          | Fast ride, indoor          | 14.8 | 0.24         | 54%    | 42%    | 39%             |
+| iPhone 12 Pro Max, HEVC | 4K30 HLG         | Low light, stage           | 38.8 | 0.16         | 45%    | 37%    | 34%             |
+| iPhone 17 Pro Max, HEVC | 1080p30 HLG      | Low light, exhibit         | 14.9 | 0.24         | 56%    | 44%    | 40%             |
+| Pixel 7a, HEVC          | 4K60             | Daylight, zoomed, grass    | 64.2 | 0.13         | 49%    | 39%    | 33%             |
+| Galaxy S24 Ultra, HEVC  | 1080p30          | Indoor, close up           | 13.4 | 0.22         | 41%    | 30%    | 25%             |
+| Samsung, H.264          | 1080p30          | Dim indoor                 | 16.8 | 0.27         | 49%    | 35%    | 25%             |
+| Pixel 9, HEVC           | 1080p slow-mo    | Dusk, tree                 | 8.1  | 0.13         | 148%   | 115%   | 107%            |
+| iPhone 11, HEVC         | 4K24             | Indoor, people             | 13.7 | 0.07         | 157%   | 125%   | 115%            |
+| iPhone 13, HEVC         | 4K24 HLG         | Daylight, city view        | 20.2 | 0.10         | 162%   | 126%   | 118%            |
+| iPhone 8 Plus, HEVC     | 1080p30          | Low light, concert         | 7.7  | 0.12         | 167%   | 132%   | 107%            |
+| Pixel 7 Pro, HEVC       | 1080p30          | Daylight, branches, pan    | 19.9 | 0.32         | 253%   | 199%   | 194%            |
+| iPhone 12 Pro, HEVC     | 1080p60 DV 8.4   | Daylight, train            | 13.5 | 0.11         | 292%   | 236%   | 224%            |
+| Pixel 6 Pro, HEVC       | 4K30             | Daylight, waterfall        | 42.4 | 0.17         | 318%   | 264%   | 250%            |
+| Galaxy A25, HEVC        | 4K30             | Daylight, white water      | 27.8 | 0.11         | 683%   | 569%   | 543%            |
+
+- **Six of fourteen stand in at today's CRF 20**, at 41–56% of their originals, and the same six at CRF 24 or with grain: the rest are 107% and up at every setting. Geometric means are 120% at CRF 20, 95% at CRF 24 and 85% with grain.
+- **What a phone already smoothed shrinks.** Low light under the phone's noise reduction, digital zoom and close ups go to half; water, foliage and fine texture cost more than the original, as do the phones' leanest defaults (iPhone 1080p30 at 7.7 Mb/s, a Pixel's slow motion at 8 Mb/s). Codec and bit rate alone don't decide it: the 0.32 bits a pixel of branches doubles, the 0.13 of zoomed grass halves.
+- **The six at CRF 20 score VMAF 95.6–99.7** (NEG 91.8–99.0, the 4K model at 4K) against their originals, and side-by-side 1:1 crops of the low-light and close-up clips show no difference by eye.
+- **Film grain** (`film-grain=8`, SVT-AV1's own denoise) takes 3–28% off on top of CRF 24, most on noisy and Samsung clips, for 2.3 times the CPU (median), and moves no clip across two thirds. It isn't used.
+- **CPU at preset 6**, CRF 20: 5–7 s a second of 1080p30, 11 s of 1080p60, 15–29 s of 4K24–30 and 34 s of 4K60.
+
+`VIDEO_CRF` stays at 20: a higher CRF or grain would shrink the copies that already stand in without letting another one do so.
+
 ## Rerunning
 
 Rerun before changing a `JPEG_QUALITY` or `PICTURE_QUALITY`, the JPEG encoder, the storage saver's settings or thresholds (`STILL_CRF` and its neighbours in `noflex-server/src/photos/encode.rs`, `jpeg_copy.rs` and `saver.rs`), and when SVT-AV1 moves a minor version.

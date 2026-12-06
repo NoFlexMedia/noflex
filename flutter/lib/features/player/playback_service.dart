@@ -134,6 +134,7 @@ class ActivePlayback {
     this.quality = QualityChoice.original,
     this.leftOriginal = false,
     this.qualities = const [],
+    this.sealed = false,
   });
 
   final WorkSummary? work;
@@ -171,6 +172,9 @@ class ActivePlayback {
   /// The first session's ladder. Later ones are asked with a limit, and what a
   /// session offers depends on it.
   final List<StreamQuality> qualities;
+
+  /// From the Locked Folder: it stops when the folder locks.
+  final bool sealed;
 
   String get url => localPath ?? session!.url;
 
@@ -216,6 +220,7 @@ class ActivePlayback {
     qualities: qualities.isNotEmpty
         ? qualities
         : (session ?? this.session)?.qualities ?? const [],
+    sealed: sealed,
   );
 }
 
@@ -846,8 +851,22 @@ class PlaybackService {
 
   /// Play a file served whole at [url], with no session or progress to
   /// keep: a video in the viewer's Photos library.
-  Future<void> playFile({required String url, required String title}) =>
-      _show(ActivePlayback(title: title, subtitle: '', localPath: url));
+  /// Play a file with no session. A [sealed] one (the Locked Folder's) stops
+  /// with [closeSealed].
+  Future<void> playFile({
+    required String url,
+    required String title,
+    bool sealed = false,
+  }) => _show(
+    ActivePlayback(title: title, subtitle: '', localPath: url, sealed: sealed),
+  );
+
+  /// Stop what's playing, full window or mini, when it's from the Locked
+  /// Folder: locking it mustn't leave its video playing from the buffer.
+  Future<void> closeSealed() async {
+    if (current.value?.sealed != true) return;
+    await player.value?.close();
+  }
 
   /// Play a recording-free live channel.
   Future<void> playLive({

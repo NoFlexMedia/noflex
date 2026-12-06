@@ -78,6 +78,7 @@ The web's `PhotosNav`: Photos, Albums, Sharing, Favorites, Archive, Trash and th
 - **Its pictures never reach the disk cache.** `photoImage(url, sealed: true)` draws from memory only (`NetworkImage`), and locking evicts them (`forgetSealedImages`). Moving photos in takes whatever the timeline had cached of them out of the disk cache too (`forgetCachedPictures`).
 - On Android the window is `FLAG_SECURE` while its page is open (`dev.noflex.app/secure` on `MainActivity`): no screenshots, recordings or app-switcher preview. iOS has no such flag.
 - Adding photos straight in uploads them with `locked: true` from its own queue, which goes with the page.
+- Locking also stops a video of it in the app's player, full window or mini (`ActivePlayback.sealed`), and every lock starts a new lifetime: an unlock or a read answered after it is dropped, and an unlock the server granted meanwhile is locked again.
 
 ## Takeout
 

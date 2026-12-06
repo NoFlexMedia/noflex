@@ -32,6 +32,7 @@ import 'backup/device_library.dart';
 import 'capture_state.dart';
 import 'clip_view.dart';
 import 'editor/editor_page.dart';
+import 'locked/locked_folder.dart';
 import 'panorama_view.dart';
 import 'photo_details.dart';
 import 'photo_models.dart';
@@ -982,9 +983,13 @@ class _PageState extends State<_Page> with SingleTickerProviderStateMixin {
         url = await originalPathOf(assetOf(item));
     }
     if (url == null) return;
+    final sealed = item is RemotePhoto && item.locked;
+    // Locked while its details were read: nothing of it may play now.
+    if (sealed && !getIt<LockedFolderService>().unlocked.value) return;
     await getIt<PlaybackService>().playFile(
       url: url,
       title: DateFormat.yMMMd().format(takenLocal(item)),
+      sealed: sealed,
     );
   }
 

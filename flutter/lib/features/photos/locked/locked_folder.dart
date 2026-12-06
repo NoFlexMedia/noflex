@@ -22,6 +22,7 @@ import '../../../graphql/queries/__generated__/reset_locked_folder.req.gql.dart'
 import '../../../graphql/queries/__generated__/set_up_locked_folder.req.gql.dart';
 import '../../../graphql/queries/__generated__/unlock_locked_folder.req.gql.dart';
 import '../../../services/graphql.dart';
+import '../../player/playback_service.dart';
 import '../photo_actions.dart' as act;
 import '../photo_models.dart';
 import '../photo_tile.dart';
@@ -39,6 +40,7 @@ abstract interface class LockedFolderApi {
   Future<LockedState> unlock(String passphrase);
   Future<LockedState> lock();
   Future<LockedState> change(String current, String next);
+
   /// Delete the folder; `password` is the account's, which an account
   /// that only signs in through a provider doesn't have.
   Future<LockedState> reset(String confirmation, String password);
@@ -134,13 +136,26 @@ Future<void> setScreenSecure(bool secure) async {
   }
 }
 
+/// Stop a Locked Folder video playing in the app's player, full window or
+/// mini.
+void _stopSealedPlayback() {
+  if (getIt.isRegistered<PlaybackService>()) {
+    unawaited(getIt<PlaybackService>().closeSealed());
+  }
+}
+
 class LockedFolderService {
-  LockedFolderService({LockedFolderApi? api, DateTime Function()? clock})
-    : _api = api ?? GraphqlLockedFolderApi(),
-      _clock = clock ?? DateTime.now;
+  LockedFolderService({
+    LockedFolderApi? api,
+    DateTime Function()? clock,
+    void Function()? stopPlayback,
+  }) : _api = api ?? GraphqlLockedFolderApi(),
+       _clock = clock ?? DateTime.now,
+       _stopPlayback = stopPlayback ?? _stopSealedPlayback;
 
   final LockedFolderApi _api;
   final DateTime Function() _clock;
+  final void Function() _stopPlayback;
 
   final folder = signal<LockedState?>(null);
 
@@ -165,6 +180,11 @@ class LockedFolderService {
   Timer? _ticker;
   AppLifecycleListener? _lifecycle;
   var _holding = 0;
+
+  /// Moves on with every lock. An unlock or a read that started before one
+  /// is stale when it answers: what it brings must not open the folder
+  /// again, here or on the server.
+  var _lifetime = 0;
 
   /// Lock whenever the app leaves the screen, unless it's [holdOpen] for a
   /// picker of the system's own.
@@ -209,28 +229,44 @@ class LockedFolderService {
     if (!unlocked.value) _forget();
   }
 
-  /// Drop what was shown: its list, and its pictures from memory.
+  /// Drop what was shown: its list, its pictures from memory, and a video
+  /// of it still playing.
   void _forget() {
     _ticker?.cancel();
     _ticker = null;
     photos.value = null;
     forgetSealedImages();
+    _stopPlayback();
+  }
+
+  /// [state], unless a lock came since [lifetime] began: then the server
+  /// is told to lock again, as an unlock it answered after the lock would
+  /// have opened it once more.
+  void _settle(int lifetime, LockedState state) {
+    if (lifetime == _lifetime) {
+      _set(state);
+    } else if (state.unlockedUntil != null) {
+      unawaited(_api.lock().then<void>((_) {}, onError: (Object _) {}));
+    }
   }
 
   Future<void> load() async {
+    final lifetime = _lifetime;
     try {
-      _set(await _api.state());
-      if (unlocked.value) await loadPhotos();
+      _settle(lifetime, await _api.state());
+      if (lifetime == _lifetime && unlocked.value) await loadPhotos();
     } on Exception catch (cause) {
-      error.value = cause.toString();
+      if (lifetime == _lifetime) error.value = cause.toString();
     }
   }
 
   Future<void> loadPhotos() async {
+    final lifetime = _lifetime;
     try {
       final list = await _api.photos();
-      if (unlocked.value) photos.value = list;
+      if (lifetime == _lifetime && unlocked.value) photos.value = list;
     } on Exception {
+      if (lifetime != _lifetime) return;
       // Locked meanwhile: the clock says so on its next tick.
       folder.value = (setUp: folder.value?.setUp ?? true, unlockedUntil: null);
       _forget();
@@ -238,21 +274,25 @@ class LockedFolderService {
   }
 
   Future<void> setUp(String passphrase) async {
-    _set(await _api.setUp(passphrase));
-    photos.value = const [];
+    final lifetime = _lifetime;
+    _settle(lifetime, await _api.setUp(passphrase));
+    if (lifetime == _lifetime) photos.value = const [];
   }
 
   Future<void> unlock(String passphrase) async {
-    _set(await _api.unlock(passphrase));
-    await loadPhotos();
+    final lifetime = _lifetime;
+    _settle(lifetime, await _api.unlock(passphrase));
+    if (lifetime == _lifetime) await loadPhotos();
   }
 
   Future<void> lockNow() async {
     // Forget at once, whatever the server says and however long it takes.
+    _lifetime++;
     _forget();
     final setUp = folder.value?.setUp ?? true;
     folder.value = (setUp: setUp, unlockedUntil: null);
-    _set(await _api.lock());
+    final lifetime = _lifetime;
+    _settle(lifetime, await _api.lock());
   }
 
   Future<void> change(String current, String next) async =>

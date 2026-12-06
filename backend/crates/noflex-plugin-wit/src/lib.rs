@@ -5,8 +5,8 @@
 // both `wasmtime::component::bindgen!` against the same `wit/` directory.
 //
 // This crate intentionally contains almost no Rust — just stable constants
-// for the package name, version, and on-disk path that downstream crates use
-// to locate the WIT files at build time.
+// for the package name and version. Its build-time path stays out of them, so
+// the crate compiles the same in every checkout and the build cache can share it.
 
 /// The WIT package name plugins target.
 pub const PACKAGE: &str = "noflex:plugin";
@@ -23,15 +23,3 @@ pub const API_MAJOR: u32 = 0;
 
 /// Minor component of [`VERSION`].
 pub const API_MINOR: u32 = 4;
-
-/// Absolute path (resolved at compile time) of this crate's `wit/` directory.
-///
-/// Downstream code generators wire this in like:
-///
-/// ```ignore
-/// wasmtime::component::bindgen!({
-///     path: noflex_plugin_wit::WIT_DIR,
-///     world: "plugin",
-/// });
-/// ```
-pub const WIT_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/wit");

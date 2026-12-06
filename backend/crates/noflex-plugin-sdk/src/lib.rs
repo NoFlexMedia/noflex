@@ -17,7 +17,7 @@ pub mod pace;
 mod shared;
 pub mod singleflight;
 
-pub use noflex_plugin_wit::{API_MAJOR, API_MINOR, PACKAGE, VERSION, WIT_DIR};
+pub use noflex_plugin_wit::{API_MAJOR, API_MINOR, PACKAGE, VERSION};
 pub use shared::Shared;
 
 // Plugins call `wit_bindgen::generate!` directly with the relative WIT

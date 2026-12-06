@@ -24,6 +24,7 @@ mod optimize;
 mod photo_caching;
 mod photo_edits;
 mod photo_gain_maps;
+mod photo_heic;
 mod photo_inputs;
 mod photo_motion;
 mod photo_people;

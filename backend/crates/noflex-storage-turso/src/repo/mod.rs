@@ -25,6 +25,7 @@ pub(crate) mod photo_encryption;
 pub(crate) mod photo_imports;
 pub(crate) mod photo_intelligence;
 pub(crate) mod photo_locked;
+pub(crate) mod photo_privacy;
 pub(crate) mod photo_saver;
 pub(crate) mod photo_sharing;
 pub(crate) mod photo_social;

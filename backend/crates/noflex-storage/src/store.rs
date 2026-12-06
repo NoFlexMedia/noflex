@@ -72,7 +72,9 @@ pub struct ExportJobCancellation {
 ///
 /// `dyn Storage` is the canonical way the rest of the server consumes this.
 #[async_trait]
-pub trait Storage: crate::PhotoIntelligenceStorage + Send + Sync + 'static {
+pub trait Storage:
+    crate::PhotoIntelligenceStorage + crate::PhotoPrivacyStorage + Send + Sync + 'static
+{
     // ---- Lifecycle ------------------------------------------------------
     async fn migrate(&self) -> StorageResult<()>;
     async fn health(&self) -> StorageResult<HealthReport>;

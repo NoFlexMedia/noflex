@@ -316,13 +316,16 @@ impl PhotoSharingMutation {
     /// the photos with one of them in. Replaces any partner they had. Their
     /// partner sees it under Sharing and chooses whether it joins their
     /// timeline; it stays the caller's, on the caller's quota. Trashed and
-    /// archived photos aren't shared.
+    /// archived photos aren't shared. `shareLocation` says whether they see
+    /// where photos were taken; left out, a new partner doesn't and the same
+    /// partner keeps what they had.
     async fn share_photo_library(
         &self,
         ctx: &Context<'_>,
         username: String,
         since: Option<OffsetDateTime>,
         #[graphql(default)] people: Vec<PhotoClusterId>,
+        share_location: Option<bool>,
     ) -> async_graphql::Result<PartnerShare> {
         if people.len() > MAX_SHARED_PEOPLE {
             return Err(async_graphql::Error::new(format!(
@@ -338,7 +341,7 @@ impl PhotoSharingMutation {
                 "share your library with someone else",
             ));
         }
-        storage
+        let share = storage
             .set_partner_share(&PartnerShare {
                 owner_id: user,
                 partner_id: partner.id,
@@ -348,7 +351,15 @@ impl PhotoSharingMutation {
                 people,
             })
             .await
-            .map_err(gql_err)
+            .map_err(gql_err)?;
+        match share_location {
+            Some(shown) => storage
+                .set_partner_share_location(user, partner.id, shown)
+                .await
+                .map_err(gql_err)?
+                .ok_or_else(|| async_graphql::Error::new("the share changed meanwhile")),
+            None => Ok(share),
+        }
     }
 
     /// Change who the caller's partner share is limited to: their own people

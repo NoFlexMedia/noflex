@@ -108,6 +108,29 @@ impl PhotoAsset {
         })
     }
 
+    /// Where it was taken. Its owner always sees it; an album's member or a
+    /// partner only when the album or the share shows location, and
+    /// otherwise gets it, and its files, without.
+    async fn location(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<PhotoLocation>> {
+        let Some(location) = self.location else {
+            return Ok(None);
+        };
+        let Ok(viewer) = crate::access::request_user(ctx) else {
+            return Ok(None);
+        };
+        if viewer.user_id == self.owner_id {
+            return Ok(Some(location));
+        }
+        let shown = crate::domain::complex_storage(ctx)?
+            .photo_location_shown(viewer.user_id, self.work_id)
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        Ok(shown.then_some(location))
+    }
+
     /// Whose library it's in.
     async fn owner(
         &self,
@@ -437,6 +460,9 @@ pub struct PhotoAsset {
     /// The offset from UTC the camera recorded, in minutes; null when it
     /// recorded none and `takenAt` assumed one.
     pub taken_offset_minutes: Option<i32>,
+    /// Where it was taken. Read as `location`, which shows it only to its
+    /// owner and to whomever it's shared with location.
+    #[graphql(skip)]
     pub location: Option<PhotoLocation>,
     /// Pixels as stored, before `orientation`.
     pub width: Option<u32>,

@@ -35,6 +35,7 @@ use crate::{
 mod photo_devices;
 mod photo_encryption;
 mod photo_intelligence;
+mod photo_privacy;
 mod photo_saver;
 mod photo_sharing;
 mod photo_social;
@@ -214,6 +215,7 @@ where
     photo_vault::a_restore_lands_only_on_the_side_it_was_sealed_for(store).await;
     photo_vault::photo_imports_round_trip(store).await;
     photo_sharing::run(store).await;
+    photo_privacy::run(store).await;
     photo_saver::run(store).await;
     photo_devices::originals_held_are_the_exact_files_kept(store).await;
     photo_encryption::run(store).await;

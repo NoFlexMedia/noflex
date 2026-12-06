@@ -172,6 +172,14 @@ impl PhotoAlbum {
         PhotoPerson::of(ctx, self.owner_id).await
     }
 
+    /// Whether its members see where its photos were taken. Off, they get
+    /// them, and their originals and downloads, without location.
+    async fn share_location(&self, ctx: &Context<'_>) -> async_graphql::Result<bool> {
+        Ok(complex_storage(ctx)?
+            .photo_album_shares_location(self.id)
+            .await?)
+    }
+
     /// What the reader may do with it.
     async fn access(&self, ctx: &Context<'_>) -> async_graphql::Result<Option<AlbumAccess>> {
         let user = request_user(ctx)?;
@@ -370,6 +378,14 @@ pub struct PartnerShare {
 
 #[ComplexObject]
 impl PartnerShare {
+    /// Whether the partner sees where the photos were taken. Off, they get
+    /// them, and their originals and downloads, without location.
+    async fn share_location(&self, ctx: &Context<'_>) -> async_graphql::Result<bool> {
+        Ok(complex_storage(ctx)?
+            .partner_share_shows_location(self.owner_id)
+            .await?)
+    }
+
     /// Whether only photos of chosen people are shared.
     async fn people_only(&self) -> bool {
         !self.people.is_empty()

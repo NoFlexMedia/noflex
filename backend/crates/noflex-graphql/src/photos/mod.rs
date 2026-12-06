@@ -29,11 +29,13 @@ pub use service::{
 pub use transfer::{PhotoTransferMutation, PhotoTransferQuery};
 mod albums;
 mod organize;
+mod privacy;
 mod sharing;
 mod social;
 
 pub use albums::{PhotoAlbumsMutation, PhotoAlbumsQuery};
 pub use organize::PhotoOrganizeMutation;
+pub use privacy::PhotoPrivacyMutation;
 use organize::{PhotoScopeInput, scope_of};
 pub(crate) use sharing::JwtLinkTokens;
 pub use sharing::{PhotoSharingMutation, PhotoSharingQuery, shared_photo_token_target};

@@ -1359,7 +1359,10 @@ CREATE TABLE IF NOT EXISTS albums (
     cover_work_id BLOB REFERENCES works(id) ON DELETE SET NULL,
     fidelity      TEXT,
     created_at    TEXT NOT NULL,
-    updated_at    TEXT NOT NULL
+    updated_at    TEXT NOT NULL,
+    -- Whether members see where its photos were taken. Off, they get them,
+    -- and their originals and downloads, without it.
+    share_location INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS albums_owner ON albums(owner_id, updated_at);
@@ -1416,7 +1419,9 @@ CREATE TABLE IF NOT EXISTS partner_shares (
     -- Only photos with someone in `partner_share_people` in them.
     people_only INTEGER NOT NULL DEFAULT 0,
     in_timeline INTEGER NOT NULL DEFAULT 0,
-    created_at  TEXT NOT NULL
+    created_at  TEXT NOT NULL,
+    -- Whether the partner sees where photos were taken, as album members do.
+    share_location INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS partner_shares_partner ON partner_shares(partner_id);

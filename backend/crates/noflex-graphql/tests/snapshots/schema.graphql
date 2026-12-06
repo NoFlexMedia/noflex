@@ -3696,9 +3696,11 @@ type Mutation {
 	the photos with one of them in. Replaces any partner they had. Their
 	partner sees it under Sharing and chooses whether it joins their
 	timeline; it stays the caller's, on the caller's quota. Trashed and
-	archived photos aren't shared.
+	archived photos aren't shared. `shareLocation` says whether they see
+	where photos were taken; left out, a new partner doesn't and the same
+	partner keeps what they had.
 	"""
-	sharePhotoLibrary(username: String!, since: DateTime, people: [ID!]! = []): PartnerShare!
+	sharePhotoLibrary(username: String!, since: DateTime, people: [ID!]! = [], shareLocation: Boolean): PartnerShare!
 	"""
 	Change who the caller's partner share is limited to: their own people
 	or pets, or with none, the whole library again. Their partner's choice
@@ -3731,6 +3733,17 @@ type Mutation {
 	Delete a link, which stops it opening at once. Returns it as it was.
 	"""
 	deletePhotoShareLink(id: ID!): ShareLink
+	"""
+	Whether an album's members see where its photos were taken, in their
+	details and in the files they open or download. Off by default.
+	Owner only.
+	"""
+	setPhotoAlbumShareLocation(id: ID!, shareLocation: Boolean!): PhotoAlbum!
+	"""
+	Whether the caller's partner sees where their photos were taken, in
+	their details and in the files they open or download. Off by default.
+	"""
+	setPartnerShareLocation(shareLocation: Boolean!): PartnerShare!
 	"""
 	Like an album the caller owns or is a member of, or one of its photos
 	(`workId`), or take the like back. Returns who likes it now.
@@ -4049,6 +4062,11 @@ type PartnerShare {
 	inTimeline: Boolean!
 	createdAt: DateTime!
 	"""
+	Whether the partner sees where the photos were taken. Off, they get
+	them, and their originals and downloads, without location.
+	"""
+	shareLocation: Boolean!
+	"""
 	Whether only photos of chosen people are shared.
 	"""
 	peopleOnly: Boolean!
@@ -4164,6 +4182,11 @@ type PhotoAlbum {
 	Who it belongs to.
 	"""
 	owner: PhotoPerson
+	"""
+	Whether its members see where its photos were taken. Off, they get
+	them, and their originals and downloads, without location.
+	"""
+	shareLocation: Boolean!
 	"""
 	What the reader may do with it.
 	"""
@@ -4336,7 +4359,6 @@ type PhotoAsset {
 	recorded none and `takenAt` assumed one.
 	"""
 	takenOffsetMinutes: Int
-	location: PhotoLocation
 	"""
 	Pixels as stored, before `orientation`.
 	"""
@@ -4421,6 +4443,12 @@ type PhotoAsset {
 	Width over height as shown upright, edited if it is, when known.
 	"""
 	aspectRatio: Float
+	"""
+	Where it was taken. Its owner always sees it; an album's member or a
+	partner only when the album or the share shows location, and
+	otherwise gets it, and its files, without.
+	"""
+	location: PhotoLocation
 	"""
 	Whose library it's in.
 	"""

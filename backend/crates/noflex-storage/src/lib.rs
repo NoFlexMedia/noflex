@@ -19,6 +19,7 @@ pub mod photo_encryption;
 pub mod photo_imports;
 pub mod photo_intelligence;
 pub mod photo_locked;
+pub mod photo_privacy;
 pub mod photo_saver;
 pub mod photo_sharing;
 pub mod photo_social;
@@ -51,6 +52,7 @@ pub use photo_imports::{
 };
 pub use photo_intelligence::PhotoIntelligenceStorage;
 pub use photo_locked::{PhotoAssetFiles, ResealedFile, SealedUnder};
+pub use photo_privacy::PhotoPrivacyStorage;
 pub use photo_saver::{
     Optimization, PhotoCommit, PhotoFile, PhotoFileOrigin, PhotoFileRole, PhotoImageFormat,
 };

@@ -1288,6 +1288,10 @@ pub(crate) async fn set_partner_share(
         Some(before) if same_partner => (before.in_timeline, before.created_at),
         _ => (false, share.created_at),
     };
+    // A new partner starts without where photos were taken, whatever the
+    // last one was shown.
+    let share_location =
+        same_partner && super::photo_privacy::partner_shares_location(conn, share.owner_id).await?;
     conn.execute(
         "DELETE FROM partner_shares WHERE owner_id = ?1",
         vec![id(share.owner_id.into_uuid())],
@@ -1296,8 +1300,8 @@ pub(crate) async fn set_partner_share(
     .map_err(map_turso)?;
     conn.execute(
         &format!(
-            "INSERT INTO partner_shares ({PARTNER_COLUMNS}, people_only) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)"
+            "INSERT INTO partner_shares ({PARTNER_COLUMNS}, people_only, share_location) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
         ),
         vec![
             id(share.owner_id.into_uuid()),
@@ -1306,6 +1310,7 @@ pub(crate) async fn set_partner_share(
             Value::Integer(i64::from(in_timeline)),
             Value::Text(dt_to_text(created_at)?),
             Value::Integer(i64::from(!share.people.is_empty())),
+            Value::Integer(i64::from(share_location)),
         ],
     )
     .await

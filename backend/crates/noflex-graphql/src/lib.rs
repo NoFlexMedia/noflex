@@ -197,6 +197,7 @@ pub struct Mutation(
     photos::PhotoOrganizeMutation,
     photos::PhotoAlbumsMutation,
     photos::PhotoSharingMutation,
+    photos::PhotoPrivacyMutation,
     photos::PhotoSocialMutation,
     photos::edits::PhotoEditsMutation,
     photos::memories::PhotoMemoriesMutation,

@@ -76,7 +76,7 @@ async fn album_for(
     Ok((found, access))
 }
 
-async fn owned_album(
+pub(super) async fn owned_album(
     storage: &Arc<dyn Storage>,
     album: AlbumId,
     user: UserId,

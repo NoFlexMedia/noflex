@@ -97,8 +97,9 @@ macro_rules! transact {
     }};
 }
 
-// After `transact!`, which it uses.
+// After `transact!`, which they use.
 mod photo_intelligence;
+mod photo_privacy;
 
 #[derive(Clone, Debug)]
 pub struct TursoOptions {

@@ -4,6 +4,7 @@ import { useSearchParams } from "@solidjs/router";
 import { Row } from "@solidtv/solid/primitives";
 import { createEffect, createSignal, on, Show } from "solid-js";
 import { SEARCH } from "$lib/graphql/documents.js";
+import { host } from "$lib/host.js";
 import { request } from "$lib/graphql.js";
 import type { Work } from "$lib/types.js";
 import { color, PAGE_WIDTH, PAGE_X, SCREEN, type, weight } from "../theme.js";
@@ -45,7 +46,7 @@ export default function Search() {
         // A name from Cast & Crew wants exact words: a filmography, not its nearest neighbours.
         const data = await request(SEARCH, { text: value, mode: value === params.q ? "LEXICAL" : "HYBRID" });
         if (run !== ticket) return;
-        setResults(data.search.edges.map((edge: { node: { work: Work } }) => edge.node.work).filter(Boolean));
+        setResults(data.search.edges.flatMap((edge) => (edge.node.work ? [edge.node.work] : [])));
         setError("");
       } catch (cause) {
         if (run === ticket) setError(cause instanceof Error ? cause.message : String(cause));
@@ -54,10 +55,15 @@ export default function Search() {
     }, DEBOUNCE_MS);
   }));
 
+  const listen = host.listen && (async () => {
+    const words = await host.listen!("Search NoFlex");
+    if (words) setText(words);
+  });
+
   return (
     <view x={PAGE_X} width={PAGE_WIDTH} height={SCREEN.height} forwardFocus={0}>
       <Row autofocus y={180} width={PAGE_WIDTH} height={SCREEN.height - 180} scroll="none" gap={48}>
-        <Keyboard autofocus value={text()} onChange={setText} onCaret={setCaret} />
+        <Keyboard autofocus value={text()} onChange={setText} onCaret={setCaret} onVoice={listen} />
         <Show when={results().length}>
           <WorkGrid y={-124} items={results()} columns={Math.floor(RESULTS_WIDTH / (POSTER.width + 36))} />
         </Show>
@@ -69,7 +75,7 @@ export default function Search() {
         </view>
       </Show>
       <Show when={!text()}>
-        <text x={RESULTS_X} y={80} fontSize={type.lead} fontWeight={weight.semibold} color={color.text3}>Results show up here as you type.</text>
+        <text x={RESULTS_X} y={80} fontSize={type.lead} fontWeight={weight.semibold} color={color.text3}>{listen ? "Results show up here as you type or speak." : "Results show up here as you type."}</text>
       </Show>
     </view>
   );

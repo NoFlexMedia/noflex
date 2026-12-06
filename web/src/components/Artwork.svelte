@@ -34,11 +34,22 @@
   let url = $derived(pickImage(work?.images, kind) ?? pickImage(fallback?.images, kind === "thumb" ? "backdrop" : kind));
   let ratio = $derived(RATIO[kind]);
   let anchor = $derived(ANCHOR[kind]);
-  let loaded = $state(false);
-  let failed = $state(false);
+  let src = $derived(url ? sized(url, width, ratio ? width * ratio : undefined, anchor) : null);
+  // Kept by the src they're about, so a new image starts over without an effect to reset them.
+  let loadedSrc = $state(null);
+  let failedSrc = $state(null);
+  let cachedSrc = $state(null);
+  let loaded = $derived(!!src && loadedSrc === src);
+  let failed = $derived(!!src && failedSrc === src);
   let h = $derived(hue(work?.title));
 
-  $effect(() => { url; loaded = false; failed = false; });
+  /**
+   * An image the browser already holds (a page rebuilt on Back) paints at once:
+   * resolving in again would land a poster morph on a blank placeholder.
+   */
+  function cached(img) {
+    if (img.complete && img.naturalWidth) loadedSrc = cachedSrc = img.getAttribute("src");
+  }
   // Backdrops and logos sit behind or beside a poster that already says so. A linked
   // server's title can't be followed from here, so it just shows what it has.
   let indexing = $derived((kind === "poster" || kind === "thumb") && !work?.server ? work?.indexing : null);
@@ -46,18 +57,19 @@
   $effect(() => { if (indexing && workId) return watchIndexing(workId); });
 </script>
 
-<div class="art {kind}" class:rounded class:loaded style:--h={h}>
+<div class="art {kind}" class:rounded class:loaded class:cached={loaded && cachedSrc === src} style:--h={h}>
   {#if url && !failed}
     <img
-      src={sized(url, width, ratio ? width * ratio : undefined, anchor)}
+      {src}
       srcset={srcset(url, width, ratio, anchor)}
       sizes="{width}px"
       alt=""
       loading={eager ? "eager" : "lazy"}
       fetchpriority={eager ? "high" : "auto"}
       decoding="async"
-      onload={() => (loaded = true)}
-      onerror={() => (failed = true)}
+      onload={(event) => (loadedSrc = event.currentTarget.getAttribute("src"))}
+      onerror={(event) => (failedSrc = event.currentTarget.getAttribute("src"))}
+      {@attach cached}
     />
   {/if}
   {#if !url || failed || !loaded}
@@ -107,6 +119,7 @@
   /* A photo back taller than its box, from a server that doesn't crop it, still shows the face. */
   .photo img { object-position: top; }
   .loaded img { opacity: 1; transform: none; filter: none; }
+  .cached img { transition: none; }
   .fallback {
     position: absolute;
     inset: 0;

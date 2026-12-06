@@ -1,66 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// What the client reads from the API. Generated types would need a codegen step
-// on every target's build; `graphql.test.ts` holds the documents to the schema.
+// What the client reads from the API. The shapes the documents fetch come from
+// them, typed from the schema by gql.tada; the rest are what the app builds from
+// answers, or narrower views of them that hand-built values fill in.
 
+import type { BOOTSTRAP, CATEGORY_WORKS, MEDIA_FILES, WORK_CRUMB, WORK_DETAIL } from "$lib/graphql/documents.js";
+import type { ResultOf, VariablesOf } from "$lib/graphql/tada.js";
 import type { StreamQuality } from "$quality";
 
-export interface Image { kind: string; url: string }
-export interface UserData { played: boolean; positionMs?: number | null; favorite?: boolean | null }
-export type IndexingStage = "ADDING" | "FINDING_DETAILS";
-
-export interface Work {
-  indexing?: IndexingStage | null;
-  id: string;
-  kind: string;
-  parentId?: string | null;
-  libraryId: string;
-  title: string;
-  year?: number | null;
-  communityRating?: number | null;
-  indexNumber?: number | null;
-  indexEnd?: number | null;
-  parentIndex?: number | null;
-  runtimeMs?: number | null;
-  images?: Image[] | null;
-  userData?: UserData | null;
-  overview?: string | null;
-  tagline?: string | null;
-  seriesTitle?: string | null;
-  tags?: { id: string; namespace: string; display: string }[] | null;
-  credits?: { personId: string; name: string; role: string; character?: string | null; photo?: { url: string } | null }[] | null;
-  /** Each source's, on its own scale: `display` then `outOf` ("7.8" "/10", "87%"). */
-  ratings?: { source: string; name: string; display: string; outOf?: string | null }[] | null;
-}
-export interface Edition {
-  id: string;
-  workId: string;
-  name?: string | null;
-  runtimeMs?: number | null;
-  segments?: Segment[] | null;
-  chapters?: { positionMs: number; title?: string | null }[] | null;
-  trickplay?: Trickplay | null;
-}
-export type SegmentKind = "RECAP" | "INTRO" | "CREDITS" | "PREVIEW";
-export interface Segment {
-  kind: SegmentKind;
-  source: "MANUAL" | "CHAPTER" | "AUDIO" | "VIDEO";
-  startMs: number;
-  endMs: number;
-}
-export interface Trickplay {
-  chapterCues?: { positionMs: number; title?: string | null }[] | null;
-  intervalMs: number;
-  thumbWidth: number;
-  thumbHeight: number;
-  tileColumns: number;
-  tileRows: number;
-  sheets: { index: number; tileCount: number; url: string }[];
-}
-export interface SubtitleTrack { language?: string | null; codec?: string | null; default?: boolean | null; forced?: boolean | null; title?: string | null; srtCompatible?: boolean | null }
-export interface MediaFile { id: string; editionId: string; partIndex: number; path: string; sizeBytes?: number | null; container?: string | null; probe?: any; subtitleTracks?: SubtitleTrack[] | null }
-export interface Library { id: string; name: string; kind: string }
-export interface Viewer { id: string; name: string; username: string; avatarUrl?: string | null; isAdmin: boolean; hasPin: boolean }
+type DetailWork = NonNullable<ResultOf<typeof WORK_DETAIL>["work"]>;
+/** A work as a card shows it, with whatever else the page it came from asked for. */
+export type Work = NonNullable<ResultOf<typeof WORK_CRUMB>["work"]> & Partial<Pick<DetailWork, "overview" | "tagline" | "tags" | "credits" | "ratings">> & { seriesTitle?: string | null };
+export type Image = Work["images"][number];
+export type UserData = NonNullable<Work["userData"]>;
+export type IndexingStage = NonNullable<Work["indexing"]>;
+export type Edition = ResultOf<typeof WORK_DETAIL>["editions"][number];
+export type Segment = Edition["segments"][number];
+export type SegmentKind = Segment["kind"];
+export type Trickplay = NonNullable<Edition["trickplay"]>;
+export type MediaFile = ResultOf<typeof MEDIA_FILES>["mediaFiles"][number];
+export type SubtitleTrack = MediaFile["subtitleTracks"][number];
+export type ContentCategory = VariablesOf<typeof CATEGORY_WORKS>["category"];
+export type Library = ResultOf<typeof BOOTSTRAP>["libraries"][number];
+export type Viewer = ResultOf<typeof BOOTSTRAP>["viewer"];
 /** Someone signed in on this TV, as "Who's watching?" draws them. */
 export interface Profile {
   id: string;

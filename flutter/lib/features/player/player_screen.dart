@@ -7,6 +7,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
+import 'dart:ui' show lerpDouble;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
@@ -34,6 +35,8 @@ import '../../services/watch_state.dart';
 import '../../widgets/artwork.dart';
 import '../../widgets/nf_state.dart';
 import '../../widgets/person_photo.dart';
+import '../../widgets/rail.dart';
+import '../../widgets/rollout.dart';
 import '../../widgets/work_card.dart';
 import '../detail/work_menu.dart';
 import 'now_playing.dart';
@@ -41,6 +44,7 @@ import 'mini_player.dart';
 import 'playback_service.dart';
 import 'player_controller.dart';
 import 'quality.dart';
+import 'seek_run.dart';
 import 'stops.dart';
 
 bool get _isDesktop =>
@@ -100,13 +104,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(_service.leave());
       },
+      // Clear, so the upright page pulled down shows the app under it; the
+      // picture's own layouts are black.
       child: Scaffold(
-        backgroundColor: Colors.black,
+        backgroundColor: Colors.transparent,
         body: SignalBuilder(
           builder: (context) {
-            // Gone while this route fades out after playback ends.
+            // Gone once this route has gone to black as playback ends.
             final player = _service.player.value;
-            if (player == null) return const SizedBox.expand();
+            if (player == null) {
+              return const SizedBox.expand(
+                child: ColoredBox(color: Colors.black),
+              );
+            }
             final size = MediaQuery.sizeOf(context);
             final upright =
                 !tabletop &&
@@ -120,23 +130,32 @@ class _PlayerScreenState extends State<PlayerScreen> {
               onKeyEvent: (_, event) => player.onKey(event),
               child: upright
                   ? _Upright(player: player)
-                  : tabletop
-                  ? Column(
-                      children: [
-                        SizedBox(
-                          height: fold.bounds.top,
-                          child: _Picture(player: player, chrome: false),
-                        ),
-                        SizedBox(height: fold.bounds.height),
-                        Expanded(
-                          child: ColoredBox(
-                            color: NfColors.bg,
-                            child: _Chrome(player: player, docked: true),
-                          ),
-                        ),
-                      ],
-                    )
-                  : _Picture(player: player, chrome: true),
+                  : ColoredBox(
+                      color: Colors.black,
+                      child: tabletop
+                          ? Column(
+                              children: [
+                                SizedBox(
+                                  height: fold.bounds.top,
+                                  child: _Picture(
+                                    player: player,
+                                    chrome: false,
+                                  ),
+                                ),
+                                SizedBox(height: fold.bounds.height),
+                                Expanded(
+                                  child: ColoredBox(
+                                    color: NfColors.bg,
+                                    child: _Chrome(
+                                      player: player,
+                                      docked: true,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            )
+                          : _Picture(player: player, chrome: true),
+                    ),
             );
           },
         ),
@@ -200,10 +219,13 @@ class _Backdrop extends SignalWidget {
 }
 
 /// Tap for chrome; on touch, double-tap a side to skip. Desktop clicks toggle
-/// playback the way every desktop player does.
+/// playback the way every desktop player does. With [onPull], dragging the
+/// picture down pulls the page with it.
 class _Gestures extends StatelessWidget {
-  const _Gestures({required this.player});
+  const _Gestures({required this.player, this.onPull, this.onPullEnd});
   final PlayerController player;
+  final void Function(double dy)? onPull;
+  final void Function(double velocity)? onPullEnd;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -216,8 +238,7 @@ class _Gestures extends StatelessWidget {
           return;
         }
         final back = details.localPosition.dx < constraints.maxWidth / 2;
-        final step = getIt<PlaybackService>().skipStep.value * 1000;
-        player.skip(back ? -step : step);
+        player.skipByStep(forward: !back);
         player.pulse(
           back
               ? PhosphorIconsRegular.arrowCounterClockwise
@@ -225,6 +246,13 @@ class _Gestures extends StatelessWidget {
         );
       },
       onDoubleTap: () {},
+      onVerticalDragUpdate: onPull == null
+          ? null
+          : (details) => onPull!(details.delta.dy),
+      onVerticalDragEnd: onPullEnd == null
+          ? null
+          : (details) => onPullEnd!(details.velocity.pixelsPerSecond.dy),
+      onVerticalDragCancel: onPullEnd == null ? null : () => onPullEnd!(0),
     ),
   );
 }
@@ -339,39 +367,52 @@ class _Chrome extends SignalWidget {
       ignoring: !visible,
       child: AnimatedOpacity(
         opacity: visible ? 1 : 0,
-        duration: NfMotion.base,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: docked
-                ? null
-                : const LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    stops: [0, 0.22, 0.62, 1],
-                    colors: [
-                      Color(0xB3000000),
-                      Colors.transparent,
-                      Colors.transparent,
-                      Color(0xD9000000),
-                    ],
-                  ),
-          ),
-          child: SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              child: Column(
-                children: [
-                  _TopBar(player: player, current: current),
-                  Expanded(
-                    child: Center(child: _Transport(player: player)),
-                  ),
-                  _SkipAndNext(player: player),
-                  _Scrubber(player: player, current: current),
-                  _BottomBar(player: player, current: current),
-                ],
+        duration: controlsFade,
+        curve: NfMotion.easeOut,
+        // The shade under the controls lets taps through to the picture's
+        // gestures, so a tap anywhere but a control hides them again.
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: docked
+                      ? null
+                      : const LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          stops: [0, 0.22, 0.62, 1],
+                          colors: [
+                            Color(0xB3000000),
+                            Colors.transparent,
+                            Colors.transparent,
+                            Color(0xD9000000),
+                          ],
+                        ),
+                ),
               ),
             ),
-          ),
+            SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                child: Column(
+                  children: [
+                    _TopBar(player: player, current: current),
+                    Expanded(
+                      child: Center(child: _Transport(player: player)),
+                    ),
+                    _SkipAndNext(player: player),
+                    _Scrubber(player: player, current: current),
+                    _BottomBar(player: player, current: current),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -463,7 +504,7 @@ class _Transport extends SignalWidget {
             ),
             label: 'Back $step seconds',
             size: compact ? 48 : 56,
-            onPressed: () => player.skip(-step * 1000),
+            onPressed: () => player.skipByStep(forward: false),
           ),
         SizedBox(width: compact ? 22 : 18),
         NfIconButton(
@@ -486,7 +527,7 @@ class _Transport extends SignalWidget {
             ),
             label: 'Forward $step seconds',
             size: compact ? 48 : 56,
-            onPressed: () => player.skip(step * 1000),
+            onPressed: () => player.skipByStep(forward: true),
           ),
       ],
     );
@@ -643,16 +684,13 @@ class _Scrubber extends SignalWidget {
                           ),
                         ),
                       ),
-                      Positioned(
-                        left: fraction(position) * constraints.maxWidth - 7,
-                        child: Container(
-                          width: 14,
-                          height: 14,
-                          decoration: const BoxDecoration(
-                            color: NfColors.accent,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
+                      _Playhead(
+                        x: fraction(position) * constraints.maxWidth,
+                        track: constraints.maxWidth,
+                        label: switch (player.seekRun.value) {
+                          final total? => seekRunLabel(total),
+                          null => null,
+                        },
                       ),
                     ],
                   ),
@@ -662,6 +700,142 @@ class _Scrubber extends SignalWidget {
           ],
         );
       },
+    );
+  }
+}
+
+const _dot = 14.0;
+const _bubbleHeight = _dot * 2;
+const _bubblePadding = 8.0;
+
+/// The scrubber's dot, which grows into a bubble holding a run of skips'
+/// total ([PlayerController.seekRun]) and shrinks back once the run ends. It's
+/// the dot itself rather than a tooltip, so it rides the playhead.
+class _Playhead extends StatefulWidget {
+  const _Playhead({required this.x, required this.track, required this.label});
+
+  /// The playhead's centre along the track.
+  final double x;
+  final double track;
+
+  /// A run's total, or null for the dot.
+  final String? label;
+
+  @override
+  State<_Playhead> createState() => _PlayheadState();
+}
+
+class _PlayheadState extends State<_Playhead>
+    with SingleTickerProviderStateMixin {
+  late final _grow = AnimationController(
+    vsync: this,
+    // The spring settles in its first 41%, so it gets the long duration.
+    duration: NfMotion.slow,
+    reverseDuration: NfMotion.base,
+    value: widget.label == null ? 0 : 1,
+  );
+
+  // Shrinking, the label fades in the first 40% and the pill holds its size
+  // for the first quarter, so the text is gone before the pill closes on it.
+  late final _size = CurvedAnimation(
+    parent: _grow,
+    curve: NfMotion.spring,
+    reverseCurve: Interval(0, 0.75, curve: NfMotion.easeOut.flipped),
+  );
+  late final _ink = CurvedAnimation(
+    parent: _grow,
+    curve: const Interval(0.1, 0.35),
+    reverseCurve: const Interval(0.6, 1),
+  );
+
+  /// What the bubble says, kept while it shrinks after the run.
+  late String _shown = widget.label ?? '';
+
+  /// Counts runs, so a new one's width starts at its own label rather than
+  /// springing from the last run's.
+  var _runs = 0;
+
+  @override
+  void didUpdateWidget(_Playhead old) {
+    super.didUpdateWidget(old);
+    final label = widget.label;
+    if (label != null) _shown = label;
+    if ((label == null) == (old.label == null)) return;
+    if (label != null && _grow.isDismissed) _runs++;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _grow.value = label == null ? 0 : 1;
+    } else if (label == null) {
+      _grow.reverse();
+    } else {
+      _grow.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _size.dispose();
+    _ink.dispose();
+    _grow.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final still = MediaQuery.disableAnimationsOf(context);
+    final style = nfText(
+      12,
+      weight: 600,
+      color: NfColors.bg,
+      height: 1,
+      features: NfType.tabular,
+    );
+    final text = TextPainter(
+      text: TextSpan(text: _shown, style: style),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final pill = max(_bubbleHeight, text.width + _bubblePadding * 2);
+    text.dispose();
+    // The pill's width springs to a new label's rather than jumping.
+    return TweenAnimationBuilder<double>(
+      key: ValueKey(_runs),
+      tween: Tween(end: pill),
+      duration: still ? Duration.zero : NfMotion.slow,
+      curve: NfMotion.spring,
+      builder: (context, pill, _) => AnimatedBuilder(
+        animation: _grow,
+        builder: (context, _) {
+          final t = _size.value;
+          final settled = t.clamp(0.0, 1.0);
+          final width = lerpDouble(_dot, pill, t)!;
+          final height = lerpDouble(_dot, _bubbleHeight, t)!;
+          // The dot hangs past the ends of the track; the bubble stays on it.
+          final free = widget.x - width / 2;
+          final inside = free.clamp(0.0, max(0.0, widget.track - width));
+          return Positioned(
+            left: lerpDouble(free, inside, settled),
+            child: Container(
+              width: width,
+              height: height,
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                // The dot is the accent; the bubble is white, as on the web.
+                color: Color.lerp(NfColors.accent, NfColors.text, settled),
+                borderRadius: BorderRadius.circular(NfRadii.pill),
+              ),
+              alignment: Alignment.center,
+              child: OverflowBox(
+                maxWidth: double.infinity,
+                child: Opacity(
+                  opacity: _ink.value.clamp(0.0, 1.0),
+                  child: Text(_shown, style: style, softWrap: false),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 }
@@ -834,12 +1008,12 @@ class _BottomBar extends SignalWidget {
             NfIconButton(
               glyph: SkipGlyph(seconds: step, forward: false),
               label: 'Back $step seconds',
-              onPressed: () => player.skip(-step * 1000),
+              onPressed: () => player.skipByStep(forward: false),
             ),
             NfIconButton(
               glyph: SkipGlyph(seconds: step, forward: true),
               label: 'Forward $step seconds',
-              onPressed: () => player.skip(step * 1000),
+              onPressed: () => player.skipByStep(forward: true),
             ),
           ],
         ],
@@ -1275,8 +1449,17 @@ class _Upright extends StatefulWidget {
   State<_Upright> createState() => _UprightState();
 }
 
-class _UprightState extends State<_Upright> {
+/// How far the page is pulled down, or how fast it's thrown, to go to the mini
+/// player when it's let go.
+const _pullAway = 0.22;
+const _flingAway = 900.0;
+
+class _UprightState extends State<_Upright>
+    with SingleTickerProviderStateMixin {
   NowPlaying? _now;
+
+  /// How far the picture has pulled the page down, in logical pixels.
+  late final _pull = AnimationController.unbounded(vsync: this);
   final _tab = signal<_UprightTab?>(null);
   final _scroll = ScrollController();
   final _barKey = GlobalKey();
@@ -1295,7 +1478,46 @@ class _UprightState extends State<_Upright> {
     _now?.dispose();
     _tab.dispose();
     _scroll.dispose();
+    _pull.dispose();
     super.dispose();
+  }
+
+  /// The route's first entry, which is the one that hides everything under
+  /// it. It's made see-through while the page is pulled so the app shows
+  /// above, as the framework does during a route's own transition.
+  OverlayEntry? get _entry {
+    final entries = ModalRoute.of(context)?.overlayEntries;
+    return entries == null || entries.isEmpty ? null : entries.first;
+  }
+
+  void _pullBy(double dy) {
+    if (_pull.value == 0 && dy > 0) _entry?.opaque = false;
+    _pull.value = max(0, _pull.value + dy);
+  }
+
+  void _letGo(double velocity) {
+    final height = MediaQuery.sizeOf(context).height;
+    final pulled = _pull.value;
+    if (pulled <= 0) return;
+    if (velocity > _flingAway ||
+        (pulled > height * _pullAway && velocity > -_flingAway)) {
+      // The route fades out from where it was let go, and the picture flies
+      // to the mini player from there.
+      unawaited(getIt<PlaybackService>().leave());
+      return;
+    }
+    final still = MediaQuery.disableAnimationsOf(context);
+    _pull
+        .animateTo(
+          0,
+          duration: still ? Duration.zero : NfMotion.base,
+          curve: NfMotion.easeOut,
+        )
+        .whenCompleteOrCancel(() {
+          if (!mounted || _pull.value != 0) return;
+          final route = ModalRoute.of(context);
+          if (route != null && route.isCurrent) _entry?.opaque = route.opaque;
+        });
   }
 
   @override
@@ -1306,7 +1528,7 @@ class _UprightState extends State<_Upright> {
         final current = getIt<PlaybackService>().current.value;
         if (current == null) return const SizedBox.expand();
         final now = _nowFor(current.work);
-        return ColoredBox(
+        final page = ColoredBox(
           color: NfColors.bg,
           child: Stack(
             children: [
@@ -1318,7 +1540,11 @@ class _UprightState extends State<_Upright> {
                       bottom: false,
                       child: AspectRatio(
                         aspectRatio: 16 / 9,
-                        child: _UprightPicture(player: player),
+                        child: _UprightPicture(
+                          player: player,
+                          onPull: _pullBy,
+                          onPullEnd: _letGo,
+                        ),
                       ),
                     ),
                   ),
@@ -1355,14 +1581,24 @@ class _UprightState extends State<_Upright> {
             ],
           ),
         );
+        // Pulled down by its picture, the page follows the finger, and the
+        // app shows above it.
+        return AnimatedBuilder(
+          animation: _pull,
+          builder: (context, child) =>
+              Transform.translate(offset: Offset(0, _pull.value), child: child),
+          child: page,
+        );
       },
     );
   }
 }
 
 class _UprightPicture extends StatelessWidget {
-  const _UprightPicture({required this.player});
+  const _UprightPicture({required this.player, this.onPull, this.onPullEnd});
   final PlayerController player;
+  final void Function(double dy)? onPull;
+  final void Function(double velocity)? onPullEnd;
 
   @override
   Widget build(BuildContext context) => Stack(
@@ -1370,7 +1606,7 @@ class _UprightPicture extends StatelessWidget {
     children: [
       const _Backdrop(),
       PlayerPicture(player: player, fill: Colors.transparent),
-      _Gestures(player: player),
+      _Gestures(player: player, onPull: onPull, onPullEnd: onPullEnd),
       _Status(player: player),
       _Flash(player: player),
       _UprightChrome(player: player),
@@ -1399,89 +1635,95 @@ class _UprightChrome extends SignalWidget {
       ignoring: !visible,
       child: AnimatedOpacity(
         opacity: visible ? 1 : 0,
-        duration: NfMotion.base,
-        child: ColoredBox(
-          color: const Color(0x73000000),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    NfIconButton(
-                      icon: PhosphorIconsRegular.caretDown,
-                      label: service.keepMini.value
-                          ? 'Minimize player'
-                          : 'Close player',
-                      size: 40,
-                      onPressed: () => unawaited(service.leave()),
-                    ),
-                    const Spacer(),
-                    Semantics(
-                      label: 'Playback info',
-                      child: NfChoiceChip(
-                        label: player.routeLabel.value,
-                        selected: player.infoOpen.value,
-                        onTap: player.toggleInfo,
+        duration: controlsFade,
+        curve: NfMotion.easeOut,
+        // As the full screen's: the shade doesn't take the taps that hide it.
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            const IgnorePointer(child: ColoredBox(color: Color(0x73000000))),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      NfIconButton(
+                        icon: PhosphorIconsRegular.caretDown,
+                        label: service.keepMini.value
+                            ? 'Minimize player'
+                            : 'Close player',
+                        size: 40,
+                        onPressed: () => unawaited(service.leave()),
                       ),
-                    ),
-                    if (!_isDesktop) _RotationLock(player: player),
-                    NfIconButton(
-                      icon: PhosphorIconsRegular.gear,
-                      label: 'Settings',
-                      size: 40,
-                      onPressed: () => _openSettings(player),
-                    ),
-                  ],
-                ),
-                Expanded(
-                  child: Center(
-                    child: _Transport(player: player, compact: true),
-                  ),
-                ),
-                Row(
-                  children: [
-                    const SizedBox(width: 10),
-                    if (!current.live)
-                      Text(
-                        '${timecode(position)} / ${timecode(length)}',
-                        style: nfText(
-                          12,
-                          weight: 550,
-                          color: NfColors.text2,
-                          features: NfType.tabular,
+                      const Spacer(),
+                      Semantics(
+                        label: 'Playback info',
+                        child: NfChoiceChip(
+                          label: player.routeLabel.value,
+                          selected: player.infoOpen.value,
+                          onTap: player.toggleInfo,
                         ),
                       ),
-                    const Spacer(),
-                    if (audio.length > 1)
+                      if (!_isDesktop) _RotationLock(player: player),
                       NfIconButton(
-                        icon: PhosphorIconsRegular.translate,
-                        label: 'Audio track',
+                        icon: PhosphorIconsRegular.gear,
+                        label: 'Settings',
                         size: 40,
-                        onPressed: () => _chooseAudio(player, audio),
+                        onPressed: () => _openSettings(player),
                       ),
-                    if (hasSubtitles)
-                      NfIconButton(
-                        icon: player.subtitleIndex.value != null
-                            ? PhosphorIconsFill.subtitles
-                            : PhosphorIconsRegular.subtitles,
-                        label: 'Subtitles',
-                        size: 40,
-                        onPressed: () => _chooseSubtitles(player, current),
-                      ),
-                    NfIconButton(
-                      icon: PhosphorIconsRegular.cornersOut,
-                      label: 'Fullscreen',
-                      size: 40,
-                      onPressed: _isDesktop
-                          ? player.toggleFullscreen
-                          : () => unawaited(player.turn(Orientation.landscape)),
+                    ],
+                  ),
+                  Expanded(
+                    child: Center(
+                      child: _Transport(player: player, compact: true),
                     ),
-                  ],
-                ),
-              ],
+                  ),
+                  Row(
+                    children: [
+                      const SizedBox(width: 10),
+                      if (!current.live)
+                        Text(
+                          '${timecode(position)} / ${timecode(length)}',
+                          style: nfText(
+                            12,
+                            weight: 550,
+                            color: NfColors.text2,
+                            features: NfType.tabular,
+                          ),
+                        ),
+                      const Spacer(),
+                      if (audio.length > 1)
+                        NfIconButton(
+                          icon: PhosphorIconsRegular.translate,
+                          label: 'Audio track',
+                          size: 40,
+                          onPressed: () => _chooseAudio(player, audio),
+                        ),
+                      if (hasSubtitles)
+                        NfIconButton(
+                          icon: player.subtitleIndex.value != null
+                              ? PhosphorIconsFill.subtitles
+                              : PhosphorIconsRegular.subtitles,
+                          label: 'Subtitles',
+                          size: 40,
+                          onPressed: () => _chooseSubtitles(player, current),
+                        ),
+                      NfIconButton(
+                        icon: PhosphorIconsRegular.cornersOut,
+                        label: 'Fullscreen',
+                        size: 40,
+                        onPressed: _isDesktop
+                            ? player.toggleFullscreen
+                            : () =>
+                                  unawaited(player.turn(Orientation.landscape)),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
+          ],
         ),
       ),
     );
@@ -1716,23 +1958,103 @@ class _UprightTabBar extends SliverPersistentHeaderDelegate {
             role: SemanticsRole.tabBar,
             container: true,
             explicitChildNodes: true,
-            child: Row(
-              children: [
-                for (final (tab, label) in tabs)
-                  _UprightTabButton(
-                    label: label,
-                    selected: tab == chosen,
-                    onTap: () => onChoose(tab),
-                  ),
-              ],
+            child: _UprightTabRow(
+              tabs: tabs,
+              chosen: chosen,
+              onChoose: onChoose,
             ),
           ),
         ),
       );
 }
 
+/// The tabs, with one accent bar that springs across to the chosen one, as
+/// the web's tab indicator does.
+class _UprightTabRow extends StatefulWidget {
+  const _UprightTabRow({
+    required this.tabs,
+    required this.chosen,
+    required this.onChoose,
+  });
+
+  final List<(_UprightTab, String)> tabs;
+  final _UprightTab chosen;
+  final ValueChanged<_UprightTab> onChoose;
+
+  @override
+  State<_UprightTabRow> createState() => _UprightTabRowState();
+}
+
+class _UprightTabRowState extends State<_UprightTabRow> {
+  final _row = GlobalKey();
+  final _keys = <_UprightTab, GlobalKey>{};
+
+  /// The chosen tab's left edge and width, once laid out.
+  final _bar = signal<(double, double)?>(null);
+
+  /// The first placement doesn't slide in from nowhere.
+  var _placed = false;
+
+  void _measure() {
+    if (!mounted) return;
+    final row = _row.currentContext?.findRenderObject() as RenderBox?;
+    final tab =
+        _keys[widget.chosen]?.currentContext?.findRenderObject() as RenderBox?;
+    if (row == null || tab == null || !tab.hasSize) return;
+    final left = tab.localToGlobal(Offset.zero, ancestor: row).dx;
+    _placed = _bar.peek() != null;
+    _bar.value = (left, tab.size.width);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // A tab's width only shows after layout.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
+    final still = MediaQuery.disableAnimationsOf(context);
+    return Stack(
+      key: _row,
+      children: [
+        Row(
+          children: [
+            for (final (tab, label) in widget.tabs)
+              _UprightTabButton(
+                key: _keys.putIfAbsent(tab, GlobalKey.new),
+                label: label,
+                selected: tab == widget.chosen,
+                onTap: () => widget.onChoose(tab),
+              ),
+          ],
+        ),
+        SignalBuilder(
+          builder: (_) {
+            final bar = _bar.value;
+            if (bar == null) return const SizedBox.shrink();
+            final (left, width) = bar;
+            return AnimatedPositioned(
+              duration: still || !_placed ? Duration.zero : NfMotion.slow,
+              curve: NfMotion.spring,
+              // Inside the button's own padding, under its label.
+              left: left + 10,
+              width: width - 20,
+              bottom: 0,
+              height: 2,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: NfColors.accent,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
 class _UprightTabButton extends StatelessWidget {
   const _UprightTabButton({
+    super.key,
     required this.label,
     required this.selected,
     required this.onTap,
@@ -1773,14 +2095,8 @@ class _UprightTabButton extends StatelessWidget {
                     ),
                   ),
                 ),
-                AnimatedContainer(
-                  duration: duration,
-                  height: 2,
-                  decoration: BoxDecoration(
-                    color: selected ? NfColors.accent : Colors.transparent,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
+                // Where the row's sliding bar runs.
+                const SizedBox(height: 2),
               ],
             ),
           ),
@@ -1824,12 +2140,26 @@ class _UprightEpisodes extends SignalWidget {
           const SizedBox(height: 8),
         ],
         if (loading && episodes.isEmpty)
-          const NfSkeletonRows(count: 3, height: 74)
+          const _UprightRowSkeletons()
         else if (episodes.isEmpty)
           const _UprightNote('Nothing else in this season yet.')
         else
-          for (final episode in episodes)
-            _UprightEpisode(episode: episode, playing: episode.id == playingId),
+          Rollout(
+            key: ValueKey(now?.season.value?.id),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (index, episode) in episodes.indexed)
+                  RolloutItem(
+                    index: index,
+                    child: _UprightEpisode(
+                      episode: episode,
+                      playing: episode.id == playingId,
+                    ),
+                  ),
+              ],
+            ),
+          ),
       ],
     );
   }
@@ -1853,23 +2183,30 @@ class _UprightStops extends SignalWidget {
     final edition = current.edition;
     final scenes = edition?.chapters.isEmpty ?? true;
     final here = stopAt(stops, player.position.value);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final (index, stop) in stops.indexed)
-          _UprightRow(
-            playing: index == here,
-            onTap: () => player.seekTo(stop.positionMs),
-            thumb: _StopFrame(
-              tile: tileAt(edition?.trickplay, stop.positionMs),
-              server: current.server?.origin,
+    return Rollout(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (index, stop) in stops.indexed)
+            RolloutItem(
+              index: index,
+              child: _UprightRow(
+                playing: index == here,
+                onTap: () => player.seekTo(stop.positionMs),
+                thumb: _StopFrame(
+                  tile: tileAt(edition?.trickplay, stop.positionMs),
+                  server: current.server?.origin,
+                ),
+                title:
+                    stop.title ??
+                    '${scenes ? 'Scene' : 'Chapter'} ${index + 1}',
+                caption: index == here
+                    ? 'Now · ${timecode(stop.positionMs)}'
+                    : timecode(stop.positionMs),
+              ),
             ),
-            title: stop.title ?? '${scenes ? 'Scene' : 'Chapter'} ${index + 1}',
-            caption: index == here
-                ? 'Now · ${timecode(stop.positionMs)}'
-                : timecode(stop.positionMs),
-          ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -1978,13 +2315,16 @@ class _UprightSimilar extends SignalWidget {
     const across = 3;
     final cards = <Widget>[
       if (similar == null)
-        for (var i = 0; i < across * 2; i++)
-          const AspectRatio(aspectRatio: 2 / 3, child: NfSkeleton())
+        for (var i = 0; i < across * 2; i++) const PosterSkeleton()
       else
-        for (final work in similar) WorkCard(work: work),
+        for (final (index, work) in similar.indexed)
+          RolloutItem(
+            index: index,
+            child: WorkCard(work: work),
+          ),
     ];
     // Rows as tall as their captions, which a grid's fixed cells can't be.
-    return Padding(
+    final grid = Padding(
       padding: const EdgeInsets.only(top: 6),
       child: Column(
         spacing: 18,
@@ -2003,7 +2343,45 @@ class _UprightSimilar extends SignalWidget {
         ],
       ),
     );
+    return similar == null ? grid : Rollout(child: grid);
   }
+}
+
+/// Rows of a tab while they load, in [_UprightRow]'s shape.
+class _UprightRowSkeletons extends StatelessWidget {
+  const _UprightRowSkeletons();
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      for (var i = 0; i < 3; i++)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 7),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 132,
+                child: AspectRatio(aspectRatio: 16 / 9, child: NfSkeleton()),
+              ),
+              SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    FractionallySizedBox(
+                      widthFactor: 0.6,
+                      child: NfSkeleton(height: 14, radius: NfRadii.xs),
+                    ),
+                    SizedBox(height: 8),
+                    NfSkeleton(width: 64, height: 11, radius: NfRadii.xs),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+    ],
+  );
 }
 
 class _UprightNote extends StatelessWidget {

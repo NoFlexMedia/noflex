@@ -71,6 +71,7 @@ class WorkSummary {
     required this.libraryId,
     required this.title,
     this.parentId,
+    this.seriesId,
     this.year,
     this.communityRating,
     this.indexNumber,
@@ -90,6 +91,7 @@ class WorkSummary {
   factory WorkSummary.fromCard(
     GWorkCard card, {
     String? seriesTitle,
+    String? seriesId,
     String? overview,
     List<ExternalId> seriesExternalIds = const [],
     ServerRef? server,
@@ -97,6 +99,7 @@ class WorkSummary {
     id: card.id,
     kind: card.kind.name,
     parentId: card.parentId,
+    seriesId: seriesId,
     libraryId: card.libraryId,
     title: card.title,
     year: card.year,
@@ -154,6 +157,10 @@ class WorkSummary {
   /// The `WorkKind` name; a string so a work can sit in the offline manifest.
   final String kind;
   final String? parentId;
+
+  /// The show a season or an episode belongs to. Cards leave it out, as it
+  /// costs the server a lookup for each; `placeOf` reads it when needed.
+  final String? seriesId;
   final String libraryId;
   final String title;
   final int? year;
@@ -184,6 +191,7 @@ class WorkSummary {
     libraryId: libraryId,
     title: answer?.title ?? title,
     parentId: parentId,
+    seriesId: seriesId,
     year: answer?.year ?? year,
     communityRating: answer?.communityRating ?? communityRating,
     indexNumber: indexNumber,
@@ -230,6 +238,7 @@ class WorkSummary {
     id: id,
     kind: kind,
     parentId: parentId,
+    seriesId: seriesId,
     libraryId: libraryId,
     title: title,
     year: year,

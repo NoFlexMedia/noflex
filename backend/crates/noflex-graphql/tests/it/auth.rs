@@ -378,7 +378,7 @@ async fn replayed_refresh_token_revokes_the_session() {
     let sid = session_of(&jwt, &token);
 
     // The legitimate client rotated a minute ago and holds `current`.
-    let current = noflex_auth::generate_refresh_token();
+    let current = noflex_auth::generate_refresh_token().unwrap();
     let rotated_at = time::OffsetDateTime::now_utc() - time::Duration::minutes(1);
     assert!(
         store

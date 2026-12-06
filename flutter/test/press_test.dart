@@ -2,8 +2,8 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:noflex/theme.dart';
 import 'package:noflex/widgets/nf_button.dart';
-import 'package:noflex/widgets/nf_press.dart';
 
 double _targetScale(WidgetTester tester) =>
     tester.widget<AnimatedScale>(find.byType(AnimatedScale)).scale;
@@ -24,7 +24,7 @@ void main() {
     await tester.pump();
     expect(_targetScale(tester), lessThan(1));
 
-    await tester.pump(Press.sink);
+    await tester.pump(NfMotion.pressDown);
     expect(_targetScale(tester), 1);
   });
 
@@ -49,7 +49,7 @@ void main() {
     expect(_targetScale(tester), lessThan(1));
 
     await gesture.moveBy(const Offset(0, -80));
-    await tester.pump(Press.sink);
+    await tester.pump(NfMotion.pressDown);
     expect(_targetScale(tester), 1);
 
     await gesture.up();

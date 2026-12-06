@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // Mpv.xcframework: libmpv, FFmpeg and their libraries in one dynamic
-// framework, built LGPL by packaging/darwin. It isn't committed:
-// packaging/darwin/fetch-mpv-framework.sh puts this tree's build here, the
-// libmpv-ios release CI publishes for it or a local build.
+// framework, from the libmpv-builds release packaging/libmpv/prebuilt.lock pins.
+// It isn't committed: packaging/libmpv/fetch.sh ios puts it here.
 //
 // It needs iOS 15, as the app and the framework do, but says 12.0:
 // media_kit_video declares iOS 9 and links this package's Mpv product, and

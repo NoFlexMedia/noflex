@@ -44,6 +44,12 @@ impl ClientError for StorageError {
     }
 }
 
+impl ClientError for noflex_auth::AuthError {
+    fn into_client_error(self) -> async_graphql::Error {
+        internal(self)
+    }
+}
+
 impl ClientError for anyhow::Error {
     fn into_client_error(self) -> async_graphql::Error {
         internal(format!("{self:#}"))

@@ -7,15 +7,18 @@
 
 set -euo pipefail
 
-bundle=$(cygpath -w "$1")
+# Absolute, since iscc reads relative paths from the script's directory.
+bundle=$(cygpath -w "$(cd "$1" && pwd)")
 version=$2
 mkdir -p "$3"
-out=$(cygpath -w "$3")
+out=$(cygpath -w "$(cd "$3" && pwd)")
 script=$(cygpath -w "$(dirname "$0")/noflex.iss")
-iscc=$(command -v iscc || true)
+# A per-user install first: it's where release.yml puts the version it pins, and
+# GitHub's runners also have an older one on PATH.
+iscc=
 for candidate in "$(cygpath -u "$LOCALAPPDATA")/Programs/Inno Setup 6/ISCC.exe" \
-  "/c/Program Files (x86)/Inno Setup 6/ISCC.exe"; do
-  if [ -z "$iscc" ] && [ -f "$candidate" ]; then
+  "$(command -v iscc || true)" "/c/Program Files (x86)/Inno Setup 6/ISCC.exe"; do
+  if [ -z "$iscc" ] && [ -n "$candidate" ] && [ -f "$candidate" ]; then
     iscc=$candidate
   fi
 done

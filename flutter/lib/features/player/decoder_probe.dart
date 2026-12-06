@@ -29,8 +29,9 @@ const _ladder = [
   (height: 2160, depth: 10, pixels: pixels2160p),
 ];
 
-/// 4K 10-bit AV1 with a film's detail and grain, for timing software: its
-/// frames, played this many times over so threads have time to fill.
+/// 4K 10-bit AV1 with a film's detail and grain (black frames decode for free),
+/// for timing software: its frames, played this many times over so threads
+/// have time to fill.
 const _speedClip = 'av1-speed-2160-10';
 const _speedFrames = 12;
 const _speedPlays = 4;
@@ -113,6 +114,7 @@ class DecoderProbeService {
       await native.setProperty('sid', 'no');
       await native.setProperty('hwdec', 'auto-copy');
       await native.setProperty('hwdec-codecs', 'all');
+      // Claim only the audio this build decodes: Windows' has no TrueHD.
       audio = _audioDecoders(await native.getProperty('decoder-list'));
       for (final codec in measuredCodecs) {
         for (final step in _ladder) {

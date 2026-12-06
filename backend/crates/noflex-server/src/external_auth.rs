@@ -143,7 +143,7 @@ impl ServerExternalAuth {
             return Err(ExternalAuthError::ProviderRejected);
         }
 
-        let exchange = noflex_auth::generate_refresh_token();
+        let exchange = noflex_auth::generate_refresh_token()?;
         {
             let mut exchanges = lock(&self.exchanges)?;
             sweep(&mut exchanges, |value| value.expires_at);
@@ -198,8 +198,8 @@ impl ServerExternalAuth {
         let plugin = self.auth_plugin(provider)?;
         // Refuse before dispatching so a flood can't drive plugin calls.
         drop(self.pending_slot()?);
-        let state = noflex_auth::generate_refresh_token();
-        let verifier = noflex_auth::generate_refresh_token();
+        let state = noflex_auth::generate_refresh_token()?;
+        let verifier = noflex_auth::generate_refresh_token()?;
         let challenge = base64url(&Sha256::digest(verifier.as_bytes()));
         let authorization_url = plugin
             .call_external_auth_start(callback_uri.clone(), state.clone(), challenge)

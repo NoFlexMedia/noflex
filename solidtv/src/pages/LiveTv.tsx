@@ -15,7 +15,7 @@ import { app } from "$lib/session.js";
 import { color, motion, PAGE_WIDTH, radius, type, weight } from "../theme.js";
 import Icon from "$components/Icon.js";
 import Page from "$components/Page.js";
-import Skeleton from "$components/Skeleton.js";
+import { GridSkeleton } from "$components/Skeleton.js";
 import State from "$components/State.js";
 
 interface Channel { id: string; name: string; number?: string | null; logoUrl?: string | null; group?: string | null; enabled: boolean }
@@ -63,7 +63,7 @@ function ChannelCard(props: NodeProps & { channel: Channel; program?: Program; n
 }
 
 export default function LiveTv() {
-  const channels = createQuery<{ liveTvChannels: { nodes: Channel[] } }>(LIVE_CHANNELS);
+  const channels = createQuery(LIVE_CHANNELS);
   const list = createMemo(() => channels.data()?.liveTvChannels.nodes.filter((channel) => channel.enabled) ?? []);
   const [onNow, setOnNow] = createSignal(new Map<string, Program>());
   const [now, setNow] = createSignal(Date.now());
@@ -74,7 +74,7 @@ export default function LiveTv() {
     const start = new Date(Date.now()).toISOString();
     const end = new Date(Date.now() + MINUTE).toISOString();
     try {
-      const data = await request<{ liveTvGuide: { nodes: Program[] } }>(LIVE_GUIDE, { channelIds: ids, start, end });
+      const data = await request(LIVE_GUIDE, { channelIds: ids, start, end });
       setOnNow(new Map(data.liveTvGuide.nodes.map((program) => [program.channelId, program])));
     } catch { /* cards say there's no guide */ }
   };
@@ -86,7 +86,7 @@ export default function LiveTv() {
   return (
     <Page title="Live TV">
       <Show when={channels.data()} fallback={
-        <Show when={channels.error()} fallback={<Skeleton y={0} />}>
+        <Show when={channels.error()} fallback={<GridSkeleton columns={3} card={CARD} gap={GAP} rows={3} captions={false} />}>
           <State areaWidth={PAGE_WIDTH} autofocus kind="error" title="Live TV is out of reach" message={channels.error()} action={() => void channels.refetch()} />
         </Show>
       }>

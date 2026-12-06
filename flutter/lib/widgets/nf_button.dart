@@ -167,7 +167,7 @@ class NfIconButton extends StatelessWidget {
       enabled: onPressed != null,
       excludeSemantics: true,
       child: NfPressable(
-        scale: 0.92,
+        scale: NfMotion.pressScaleSmall,
         builder: (context, onPress) => Opacity(
           opacity: onPressed == null ? 0.4 : 1,
           child: Material(

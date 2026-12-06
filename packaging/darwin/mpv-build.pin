@@ -1,7 +1,0 @@
-# SPDX-License-Identifier: AGPL-3.0-only
-#
-# The mpv-build commit the iOS libmpv is built from: mpv v0.41.0, FFmpeg n8.0.1,
-# libass 0.17.5. Moving it: change the commit, rebuild, review the driver diff
-# and versions.json, and update packaging/third-party/apps.toml's [build.ios].
-repository=https://github.com/edde746/mpv-build
-commit=101582ab6a0d162e57e8eac29dd00eadf42a18c3

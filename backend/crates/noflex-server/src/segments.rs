@@ -55,6 +55,7 @@ const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 /// Decoding twelve minutes of audio takes seconds even from a 4K remux;
 /// past this the read is stuck.
 const DECODE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// How long a failed pass leaves its edition alone; the other pass isn't held up.
 const FAILURE_BACKOFF: Duration = Duration::from_secs(24 * 60 * 60);
 /// Frames are measured this small: the smallest credits stay a few pixels
 /// tall, and a frame is 130 KB.

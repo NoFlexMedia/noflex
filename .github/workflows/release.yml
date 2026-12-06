@@ -147,6 +147,7 @@ jobs:
           mkdir -p dist/release
           mv "dist/noflex-$TARGET.tar.zst" "dist/release/noflex-$VERSION-server-$TARGET.tar.zst"
           nix develop .#no-flutter --command packaging/linux/package.sh "dist/noflex-$TARGET" "$VERSION" dist/release
+      # Stay on Inno Setup 6: 7's compiler labels its installers non-commercial.
       - name: Install Inno Setup
         if: runner.os == 'Windows'
         run: |
@@ -298,11 +299,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Older than this and the app links libmpv.so.1, which current
-          # distributions no longer ship.
+          # The release libmpv-builds' Linux libmpv is built on, so the app
+          # asks no newer glibc than it does.
           - { target: linux, os: ubuntu-24.04 }
           - { target: windows, os: windows-latest }
-          - { target: macos, os: macos-15 }
+          # connectivity_plus needs the macOS 26 SDK.
+          - { target: macos, os: macos-26 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -316,9 +318,14 @@ jobs:
         if: matrix.target == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev libsecret-1-dev libepoxy-dev
+          # libmpv.so.2's own libraries too, which linking the app checks for.
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev libepoxy-dev \
+            libva2 libva-drm2 libdrm2 libdisplay-info1 libfontconfig1 libasound2t64 libpulse0
       - run: packaging/flutter/build.sh ${{ matrix.target }}
         shell: bash
+        env:
+          # macOS's checks the provenance of the libmpv it fetches.
+          GH_TOKEN: ${{ github.token }}
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}
@@ -326,21 +333,8 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-  # iOS's libmpv: the libmpv-ios release for this tree, built and published
-  # first if it isn't yet.
-  libmpv-ios:
-    needs: check
-    uses: ./.github/workflows/ios.yml
-    with:
-      release: true
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
-
   ios:
-    needs: [check, libmpv-ios]
-    # The Xcode that builds its libmpv, or newer.
+    needs: check
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -350,21 +344,10 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
-      # Run by hand off main, nothing is published: use this run's build.
-      - uses: actions/download-artifact@v8
-        if: needs.libmpv-ios.outputs.published != 'true'
-        with:
-          name: libmpv-ios
-          path: dist/libmpv-ios
       - name: Install the framework
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ -f dist/libmpv-ios/Mpv.xcframework.zip ]; then
-            packaging/darwin/fetch-mpv-framework.sh dist/libmpv-ios/Mpv.xcframework.zip
-          else
-            packaging/darwin/fetch-mpv-framework.sh
-          fi
+        run: packaging/libmpv/fetch.sh ios
       - run: packaging/flutter/build.sh ios
       - uses: actions/upload-artifact@v7
         with:

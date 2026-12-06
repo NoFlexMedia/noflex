@@ -39,6 +39,8 @@ enum _Act {
   room,
   smart,
   open,
+  season,
+  show,
 }
 
 Future<void> openWorkMenu(WorkSummary work) async {
@@ -46,10 +48,12 @@ Future<void> openWorkMenu(WorkSummary work) async {
   final resumeMs = !watch.played ? watch.positionMs ?? 0 : 0;
   final playable = !work.isContainer;
   final downloads = getIt<DownloadsService>();
+  final placing = lookUpPlace(work);
   final downloadable =
       playable &&
       downloads.itemsFor(work.id).isEmpty &&
       await _downloadsAllowed(work);
+  final place = await placing;
   Icon icon(IconData data) => Icon(data, size: 18);
   final line = [
     work.subtitle,
@@ -134,6 +138,18 @@ Future<void> openWorkMenu(WorkSummary work) async {
         'Go to title',
         leading: icon(PhosphorIconsRegular.arrowRight),
       ),
+      if (place.season != null)
+        NfOption(
+          _Act.season,
+          'Go to season',
+          leading: icon(PhosphorIconsRegular.listNumbers),
+        ),
+      if (place.show != null)
+        NfOption(
+          _Act.show,
+          'Go to show',
+          leading: icon(PhosphorIconsRegular.television),
+        ),
     ],
   );
   final playback = getIt<PlaybackService>();
@@ -170,6 +186,10 @@ Future<void> openWorkMenu(WorkSummary work) async {
       await _smartTranscoding(work);
     case _Act.open:
       openWork(work);
+    case _Act.season:
+      openWorkById(place.season!, server: work.server);
+    case _Act.show:
+      openWorkById(place.show!, server: work.server);
   }
 }
 

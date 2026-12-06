@@ -42,6 +42,7 @@ import 'playback_position.dart';
 import 'playback_service.dart';
 import 'player_engine.dart';
 import 'quality.dart';
+import 'seek_run.dart';
 import 'video_surface.dart';
 import 'watch_room_sync.dart';
 
@@ -87,10 +88,6 @@ class _Opened {
 
   /// The stream's playlist covers the whole title, so every seek is native.
   bool wholeTitle = false;
-
-  /// Playing the HLS form of a ready file, where [PlayerController._open] has
-  /// the rule on seeks.
-  bool readyHls = false;
 
   /// Where on an adaptive session's ladder libmpv is playing; see ladder.dart.
   LadderSteps? ladder;
@@ -198,7 +195,8 @@ class PlayerController {
   bool get _ending => _phase == _Phase.closing || _disposed;
 
   /// The open stream may still be replaced: it isn't finished and the player
-  /// isn't closing.
+  /// isn't closing. A restart or quality move landing after that would start a
+  /// server session nobody stops.
   bool get _replaceable => !_ending && _opened?.finished == false;
 
   /// The watch room playing here, if any.
@@ -208,6 +206,7 @@ class PlayerController {
   Timer? _countdownTimer;
   Timer? _restartTimer;
   Timer? _flashTimer;
+  Timer? _runTimer;
   Timer? _statsTimer;
   Timer? _hwCheck;
   Timer? _qualityTimer;
@@ -241,6 +240,11 @@ class PlayerController {
   final nextUp = signal<WorkSummary?>(null);
   final countdown = signal<int?>(null);
   final flash = signal<IconData?>(null);
+
+  /// The total of a run of skips by the viewer's step, in seconds, while the
+  /// scrubber's playhead shows it.
+  final seekRun = signal<int?>(null);
+  final _run = SeekRun();
   final audioTracks = signal<List<AudioTrack>>(const []);
   final embeddedSubtitles = signal<List<mk.SubtitleTrack>>(const []);
   final subtitleIndex = signal<int?>(null);
@@ -376,6 +380,7 @@ class PlayerController {
 
   Future<void> _open(ActivePlayback next) async {
     final opened = _opened = _Opened(next);
+    // One sync per room, kept across restarts so its sequence numbers carry on.
     if (next.room?.id != _room?.room.id) {
       _room?.dispose();
       _room = switch (next.room) {
@@ -461,16 +466,9 @@ class PlayerController {
     // A linear transcode already starts at the resume point; everything else
     // seeks to it.
     final local = next.resumeMs - next.offsetMs;
-    // Android's libmpv can't seek in the HLS form of a ready file
-    // ([seeksFragmentedHls]). The file itself seeks, but having no index
-    // it opens by walking every fragment, which over a real connection takes far
-    // longer than HLS does. So it's only worth it for what HLS can't do.
-    final file = seeksFragmentedHls ? null : next.session?.fileUrl;
-    final openFile = file != null && local > 1000;
-    opened.readyHls = file != null && !openFile;
     await _engine.open(
       Media(
-        openFile ? file : variant.value?.uri.toString() ?? next.url,
+        variant.value?.uri.toString() ?? next.url,
         start: !next.live && local > 1000
             ? Duration(milliseconds: local)
             : null,
@@ -692,6 +690,10 @@ class PlayerController {
     _service.closed();
   }
 
+  /// Holds the last picture, silently, once playback has ended but the player
+  /// is still on its way off screen.
+  void freeze() => unawaited(_engine.pause());
+
   /// Ends what's playing so another title can take its place.
   Future<void> handOver() async {
     cancelCountdown();
@@ -815,6 +817,25 @@ class PlayerController {
 
   void skip(int deltaMs) => seekTo(_sourceTime + deltaMs);
 
+  /// A skip by the viewer's step, from a button, a key or a double tap: only
+  /// these count toward [seekRun]. Scrubbing, chapters, a remote and the
+  /// picture-in-picture window seek without it.
+  void skipByStep({required bool forward}) {
+    final current = _current;
+    if (current == null || isGuest.value || current.live) return;
+    final step = _service.skipStep.value * (forward ? 1 : -1);
+    skip(step * 1000);
+    seekRun.value = _run.add(step);
+    _runTimer?.cancel();
+    _runTimer = Timer(SeekRun.hold, _endRun);
+  }
+
+  void _endRun() {
+    _runTimer?.cancel();
+    _run.end();
+    seekRun.value = null;
+  }
+
   /// Within what's buffered a seek is native. Before a transcode's offset or
   /// past its buffer, a new session starting at the target beats waiting for
   /// ffmpeg to get there.
@@ -823,17 +844,14 @@ class PlayerController {
     final opened = _opened!;
     final limit = duration.value > 0 ? duration.value : ms;
     final target = ms.clamp(0, limit);
-    final from = _reached;
     position.value = target;
     _requested = target;
     _reached = target;
     _landingUntil = null;
     final local = target - current.offsetMs;
     final buffered = local >= 0 && local <= _engine.state.buffer.inMilliseconds;
-    final reachable = current.transcoding
-        ? buffered || (local >= 0 && opened.wholeTitle)
-        // Ahead into what's already here is the only seek its HLS form can do.
-        : !opened.readyHls || (buffered && target >= from);
+    final reachable =
+        !current.transcoding || buffered || (local >= 0 && opened.wholeTitle);
     if (reachable) {
       _restartTimer?.cancel();
       if (restarting.value == null) {
@@ -854,8 +872,7 @@ class PlayerController {
   }
 
   /// Debounced so a run of skips or a drag opens one session, not several.
-  /// A ready file on Android reopens in its other form, unless [newSession].
-  void _restartAt(int target, {bool newSession = false}) {
+  void _restartAt(int target) {
     batch(() {
       restarting.value = target;
       waiting.value = true;
@@ -864,12 +881,6 @@ class PlayerController {
     _restartTimer = Timer(const Duration(milliseconds: 350), () async {
       if (!_replaceable) return;
       _heartbeatTimer?.cancel();
-      if (!newSession && _opened!.readyHls) {
-        // The session's fine; this file just has to be opened the other way.
-        await _engine.pause();
-        _service.current.value = _current?.copyWith(resumeMs: target);
-        return;
-      }
       final ok = await _service.restart(positionMs: target);
       if (!ok) {
         batch(() {
@@ -895,12 +906,13 @@ class PlayerController {
   void retry() {
     final at = _sourceTime;
     error.value = '';
-    // What was lost is the session, so the other form of its file won't do.
-    _restartAt(at, newSession: true);
+    _restartAt(at);
   }
 
   void startScrub(int ms) {
     if (isGuest.value) return;
+    // The playhead follows the finger now, not a run's total.
+    _endRun();
     scrubTarget.value = ms;
     scrubbing.value = true;
     showChrome();
@@ -921,7 +933,10 @@ class PlayerController {
     chromeVisible.value = true;
     _idle?.cancel();
     _idle = Timer(_chromeIdle, () {
-      if (_engine.state.playing && !scrubbing.value && !infoOpen.value) {
+      // The scrubber stays up until a run's bubble has settled back.
+      if (seekRun.value != null) {
+        showChrome();
+      } else if (_engine.state.playing && !scrubbing.value && !infoOpen.value) {
         chromeVisible.value = false;
       }
     });
@@ -1342,10 +1357,10 @@ class PlayerController {
       action = toggle;
     } else if (key == LogicalKeyboardKey.arrowLeft ||
         key == LogicalKeyboardKey.keyJ) {
-      action = () => skip(-_service.skipStep.value * 1000);
+      action = () => skipByStep(forward: false);
     } else if (key == LogicalKeyboardKey.arrowRight ||
         key == LogicalKeyboardKey.keyL) {
-      action = () => skip(_service.skipStep.value * 1000);
+      action = () => skipByStep(forward: true);
     } else if (key == LogicalKeyboardKey.arrowUp) {
       action = () => unawaited(setVolume(volume.value + 5));
     } else if (key == LogicalKeyboardKey.arrowDown) {
@@ -1390,6 +1405,7 @@ class PlayerController {
       _countdownTimer,
       _restartTimer,
       _flashTimer,
+      _runTimer,
       _statsTimer,
       _hwCheck,
       _qualityTimer,

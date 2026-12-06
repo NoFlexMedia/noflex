@@ -14,6 +14,8 @@ use noflex_storage::{
     error::StorageResult,
     store::ExportJobLease,
 };
+use noflex_transcoder::probe::ProbeReport;
+use serde::Deserialize;
 use time::{Duration, OffsetDateTime};
 use tokio::{
     io::{AsyncBufReadExt, BufReader, Lines},
@@ -136,6 +138,12 @@ impl DownloadWorker {
             .arg("copy");
         if job.format == ExportFormat::Mp4 {
             command.arg("-movflags").arg("+faststart");
+            if carries_dovi(&media_file.probe.0) {
+                // ffmpeg's MP4 muxer drops the Dolby Vision configuration
+                // box otherwise, and the copy plays as its base layer, or
+                // not at all for profile 5. Matroska keeps it regardless.
+                command.arg("-strict").arg("unofficial");
+            }
         }
         command
             .arg("-progress")
@@ -334,6 +342,14 @@ impl DownloadWorker {
     }
 }
 
+/// Whether a stored probe has a Dolby Vision video stream.
+fn carries_dovi(probe: &serde_json::Value) -> bool {
+    ProbeReport::deserialize(probe)
+        .ok()
+        .and_then(|probe| probe.video)
+        .is_some_and(|video| video.dovi_profile.is_some())
+}
+
 async fn next_progress_line(
     stderr: &mut Option<Lines<BufReader<ChildStderr>>>,
 ) -> std::io::Result<Option<String>> {
@@ -379,5 +395,30 @@ mod tests {
             Some(0.5)
         );
         assert_eq!(parse_progress("progress=continue", Some(10_000)), None);
+    }
+
+    #[test]
+    fn dolby_vision_is_read_from_the_stored_probe() {
+        let stored = |side_data: serde_json::Value| {
+            let report = ProbeReport::from_ffprobe_json(serde_json::json!({
+                "streams": [{
+                    "index": 0,
+                    "codec_type": "video",
+                    "codec_name": "hevc",
+                    "width": 3840,
+                    "height": 2160,
+                    "color_transfer": "smpte2084",
+                    "side_data_list": side_data,
+                }],
+                "format": {"format_name": "matroska,webm"},
+            }))
+            .expect("probe");
+            serde_json::to_value(report).expect("serialize")
+        };
+        assert!(carries_dovi(&stored(serde_json::json!([{
+            "side_data_type": "DOVI configuration record",
+            "dv_profile": 8,
+        }]))));
+        assert!(!carries_dovi(&stored(serde_json::json!([]))));
     }
 }

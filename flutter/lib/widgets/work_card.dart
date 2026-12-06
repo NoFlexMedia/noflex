@@ -21,8 +21,18 @@ import '../utils/format.dart';
 import '../utils/images.dart';
 import 'nf_press.dart';
 import 'poster_flight.dart';
+import 'rollout.dart';
 
-void openWork(WorkSummary work, {PosterFlight? flight}) {
+void openWork(WorkSummary work, {PosterFlight? flight}) =>
+    openWorkById(work.id, server: work.server, seed: work, flight: flight);
+
+/// A title's page from no more than its id, such as an episode's show.
+void openWorkById(
+  String id, {
+  ServerRef? server,
+  WorkSummary? seed,
+  PosterFlight? flight,
+}) {
   // From the full player, leaving it as its own back button does: to the mini
   // player, unless the viewer would rather it closed.
   final playback = getIt<PlaybackService>();
@@ -31,9 +41,9 @@ void openWork(WorkSummary work, {PosterFlight? flight}) {
   unawaited(
     getIt<NavService>().push(
       WorkDetailScreen(
-        workId: work.id,
-        server: work.server,
-        seed: work,
+        workId: id,
+        server: server,
+        seed: seed,
         flight: covering ? null : flight,
       ),
     ),
@@ -146,9 +156,13 @@ class _WorkCardState extends State<WorkCard> {
         builder: (_) {
           final hovered = _hovered.value;
           return AnimatedContainer(
-            duration: still ? Duration.zero : const Duration(milliseconds: 400),
+            duration: still ? Duration.zero : NfMotion.cardLift,
             curve: NfMotion.easeOut,
-            transform: Matrix4.translationValues(0, hovered ? -4 : 0, 0),
+            transform: Matrix4.translationValues(
+              0,
+              hovered ? -NfMotion.cardLiftBy : 0,
+              0,
+            ),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(NfRadii.m),
               boxShadow: [
@@ -181,12 +195,15 @@ class _WorkCardState extends State<WorkCard> {
       },
       excludeSemantics: true,
       child: InkWell(
-        onTap: () => openWork(
-          work,
-          flight: _flies
-              ? PosterFlight(tag: _posterTag, width: context.size!.width)
-              : null,
-        ),
+        onTap: () {
+          Rollout.settle(context);
+          openWork(
+            work,
+            flight: _flies
+                ? PosterFlight(tag: _posterTag, width: context.size!.width)
+                : null,
+          );
+        },
         // The title's actions without opening it: a long press on touch,
         // a right click with a pointer.
         onLongPress: () => openWorkMenu(work),
@@ -341,7 +358,7 @@ class _CornerButton extends StatelessWidget {
   Widget build(BuildContext context) => Tooltip(
     message: label,
     child: NfPressable(
-      scale: 0.9,
+      scale: NfMotion.pressScaleSmall,
       builder: (context, onPress) => Material(
         color: const Color(0xB3000000),
         shape: const CircleBorder(),
@@ -368,7 +385,7 @@ class _QuickPlay extends SignalWidget {
     final playback = getIt<PlaybackService>();
     final busy = playback.preparing.value == work.id;
     return NfPressable(
-      scale: 0.9,
+      scale: NfMotion.pressScaleSmall,
       builder: (context, onPress) => Material(
         color: const Color(0xB3000000),
         shape: const CircleBorder(),

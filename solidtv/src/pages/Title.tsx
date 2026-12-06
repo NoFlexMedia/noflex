@@ -5,7 +5,7 @@
 
 import { useNavigate, useParams } from "@solidjs/router";
 import { Column, Row } from "@solidtv/solid/primitives";
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from "solid-js";
 import { hasFocus, type ElementNode, type NodeProps } from "@solidtv/solid";
 import { audioFormat, codecName, dynamicRange, levelName, probedCodec, profileName, runtime, techBadges, titleCase } from "$format";
 import { canMarkUnwatched, canSmartMark, editionLabel, favoriteLabel, fileLabel, loadSmartMarks, markedEpisodes, markWatched, NO_MARKS, offersResume, pickUpNext, playLabel, RESTART_LABEL, resumeMsOf, setFavorite, smartMarkTip, toggleSmartMark, UNWATCHED_LABEL, upNextLabel, WATCHED_LABEL, type SmartMarks, type UpNext } from "$lib/actions.js";
@@ -17,11 +17,13 @@ import { latest } from "$lib/indexing.js";
 import { pickImage, sized } from "$lib/images.js";
 import type { ClientCapabilities } from "$codecs";
 import { fetchChildren, isPlayable, playableHere, player, playWork, subtitleFor } from "$lib/playback.js";
+import { arriving, hidden, offerTitle, rectOf } from "$lib/morph.js";
+import { fadeIn } from "$lib/motion.js";
 import { revealInRow } from "$lib/rows.js";
 import { app } from "$lib/session.js";
 import { mediaUrl } from "$lib/tokens.js";
 import { audioChoices, preferredAudio, preferredSubtitle, subtitleChoices } from "$tracks";
-import type { Edition, MediaFile, Work } from "$lib/types.js";
+import type { Work } from "$lib/types.js";
 import { ui } from "$lib/ui.js";
 import { chapterStops } from "$player";
 import { setUserData, userDataOf } from "$lib/watch.js";
@@ -31,12 +33,16 @@ import Button, { labelWidth } from "$components/Button.js";
 import ChapterRail, { CHAPTER_HEIGHT } from "$components/player/ChapterRail.js";
 import Rail, { railHeight } from "$components/Rail.js";
 import Sheet from "$components/Sheet.js";
-import Skeleton from "$components/Skeleton.js";
+import { RailSkeleton, TitleSkeleton } from "$components/Skeleton.js";
 import State from "$components/State.js";
-import Artwork from "$components/Artwork.js";
+import Artwork, { artworkSrc } from "$components/Artwork.js";
 
 const HERO_HEIGHT = 760;
 const POSTER_WIDTH = 340;
+/** The hero's art and text block: a poster's height, from its top. */
+const HERO_TOP = 72;
+const HERO_ART = 510;
+const HERO_BUTTONS_Y = 596;
 const INFO_X = POSTER_WIDTH + 60;
 const INFO_WIDTH = PAGE_WIDTH - INFO_X - 64;
 const PROGRESS_WIDTH = 220;
@@ -50,7 +56,6 @@ const RING_INSET = 20;
 const FACT_WIDTH = (PAGE_WIDTH - 64) / 3;
 const FACE_TINTS = [0x5a688cff, 0x7a5a8cff, 0x5a8c7aff, 0x8c7a5aff, 0x8c5a68ff, 0x5a7a8cff];
 const CREW_ROLES = ["Director", "Writer", "Producer", "Composer"];
-const MARK_ROW = 64 + 24;
 
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part.charAt(0)).join("").toUpperCase();
 const tintOf = (name: string) => FACE_TINTS[name.split("").reduce((sum, char) => sum + char.charCodeAt(0), 0) % FACE_TINTS.length];
@@ -117,17 +122,48 @@ function CastCard(props: NodeProps & { name: string; detail?: string; photo?: st
 }
 type SheetKind = "version" | "edition" | "audio" | "subtitle";
 
+/**
+ * The season picked on each series' page this session, so Back from one of its episodes
+ * (or anywhere) opens on it rather than on the first. Remembered as the viewer goes, not
+ * worked out from where they came back from.
+ */
+const pickedSeason = new Map<string, string>();
+
+/** Kinds whose page lists what's under them (`Children`). */
+const hasChildren = (work: Work) => ["SERIES", "SEASON", "ARTIST", "ALBUM"].includes(work.kind);
+
+/**
+ * The space `Children` will take, held while it loads, so what's below moves once if
+ * at all: a series' seasons and its first season's episodes, a season's episodes, an
+ * artist's albums, an album's tracks.
+ */
+function ChildrenSkeleton(props: { kind: string }) {
+  return (
+    <>
+      <Show when={props.kind === "SERIES" || props.kind === "ARTIST"}>
+        <RailSkeleton height={railHeight()} />
+      </Show>
+      <Show when={props.kind === "SERIES" || props.kind === "SEASON" || props.kind === "ALBUM"}>
+        <RailSkeleton height={railHeight(true)} wide />
+      </Show>
+    </>
+  );
+}
+
 function Children(props: {
   work: Work;
   /** Counts marks that took episodes with them, or changed one (`markedEpisodes`), wherever they were made. */
   marked: number;
-  onMark: (target: Work, played: boolean) => Promise<unknown>;
   onUpNext: (next: UpNext | null) => void;
 }) {
   const navigate = useNavigate();
   const [top, setTop] = createSignal<Work[]>([]);
+  // Until the first answer, a rail's shape holds the space the first rail will take.
+  const [arrived, setArrived] = createSignal(false);
   const [seasonId, setSeasonId] = createSignal<string | null>(null);
   const [episodes, setEpisodes] = createSignal<Work[]>([]);
+  // The season whose episodes are on screen, so a season still loading holds their space.
+  const [episodesOf, setEpisodesOf] = createSignal<string | null>(null);
 
   // Rereads after a mark: the server marked each episode, which overrides set
   // before it (a finished episode, say) would hide.
@@ -141,8 +177,10 @@ function Children(props: {
       if (stale) return;
       reread(children);
       setTop(children);
+      setArrived(true);
       const seasons = children.filter((child) => child.kind === "SEASON");
-      if (!marked || !seasons.some((season) => season.id === seasonId())) setSeasonId(seasons[0]?.id ?? null);
+      const picked = pickedSeason.get(props.work.id);
+      if (!marked || !seasons.some((season) => season.id === seasonId())) setSeasonId(seasons.some((season) => season.id === picked) ? picked! : seasons[0]?.id ?? null);
       if (props.work.kind !== "SERIES" && props.work.kind !== "SEASON") return;
       // The episode to start from: in progress first, then the first unwatched, else the very first.
       const groups = seasons.length ? await Promise.all(seasons.map((season) => fetchChildren(props.work.libraryId, season.id))) : [children];
@@ -152,7 +190,8 @@ function Children(props: {
       // Back from an episode returns to it, in its own season.
       const back = sought();
       const from = seasons.length && back ? groups.findIndex((group) => group.some((item) => `work:${item.id}` === back)) : -1;
-      if (from > 0) setSeasonId(seasons[from]!.id);
+      // The episode Back is returning to wins over the season picked last.
+      if (from >= 0) { setSeasonId(seasons[from]!.id); pickedSeason.set(props.work.id, seasons[from]!.id); }
       props.onUpNext(pickUpNext(all));
     })().catch(() => {});
   }));
@@ -161,7 +200,7 @@ function Children(props: {
     if (!id) { setEpisodes([]); return; }
     let stale = false;
     onCleanup(() => { stale = true; });
-    fetchChildren(props.work.libraryId, id).then((list) => { if (!stale) { reread(list); setEpisodes(list); } }).catch(() => {});
+    fetchChildren(props.work.libraryId, id).then((list) => { if (!stale) batch(() => { reread(list); setEpisodes(list); setEpisodesOf(id); }); }).catch(() => {});
   }));
 
   const seasons = () => top().filter((child) => child.kind === "SEASON");
@@ -170,37 +209,24 @@ function Children(props: {
   const flatTitle = () => (props.work.kind === "ARTIST" ? "Albums" : props.work.kind === "ALBUM" ? "Tracks" : "Episodes");
   const pickSeason = (season: Work) => {
     if (season.id === seasonId()) navigate(`/works/${season.id}`);
-    else setSeasonId(season.id);
-  };
-  const season = () => seasons().find((item) => item.id === seasonId());
-  // Judged by the episodes on screen.
-  const seasonWatched = () => episodes().length > 0 && episodes().every((item) => userDataOf(item)?.played);
-  const [marking, setMarking] = createSignal(false);
-  const markSeason = () => {
-    const chosen = season();
-    if (!chosen || marking() || !episodes().length) return true;
-    setMarking(true);
-    void props.onMark(chosen, !seasonWatched()).finally(() => setMarking(false));
-    return true;
+    else { setSeasonId(season.id); pickedSeason.set(props.work.id, season.id); }
   };
 
   return (
     <>
+      <Show when={!arrived()}>
+        <ChildrenSkeleton kind={props.work.kind} />
+      </Show>
       <Show when={seasons().length}>
         <Rail title="Seasons" items={seasons()} height={railHeight()} onChosen={pickSeason} />
       </Show>
-      <Show when={season() && episodes().length}>
-        <view width={PAGE_WIDTH} height={MARK_ROW} forwardFocus={0}>
-          <Button
-            icon={seasonWatched() ? "check-circle" : "check"}
-            busy={marking()}
-            label={`Mark ${season()!.title} as ${seasonWatched() ? "unwatched" : "watched"}`}
-            onEnter={markSeason}
-          />
-        </view>
+      {/* A season is marked from its card's menu (hold OK), like any title. */}
+      <Show when={arrived() && seasonId() && episodesOf() === null}>
+        <RailSkeleton height={railHeight(true)} wide />
       </Show>
-      <Show when={episodes().length}>
-        <Rail title={seasons().find((season) => season.id === seasonId())?.title ?? "Episodes"} items={episodes()} wide height={railHeight(true)} />
+      {/* Keyed by season: another season's episodes roll out afresh, as on the web. */}
+      <Show when={episodes().length ? episodesOf() : null} keyed>
+        {(_season: string) => <Rail title={seasons().find((season) => season.id === seasonId())?.title ?? "Episodes"} items={episodes()} wide height={railHeight(true)} />}
       </Show>
       <Show when={flat().length}>
         <Rail title={flatTitle()} items={flat()} wide={flatIsEpisodes()} height={railHeight(flatIsEpisodes())} />
@@ -212,7 +238,7 @@ function Children(props: {
 export default function Title() {
   const params = useParams();
   const navigate = useNavigate();
-  const detail = createQuery<{ work: Work; editions: Edition[] }>(WORK_DETAIL, () => ({ id: params.id }));
+  const detail = createQuery(WORK_DETAIL, () => (params.id ? { id: params.id } : null));
   const work = () => detail.data()?.work;
   const editions = () => detail.data()?.editions ?? [];
 
@@ -224,7 +250,11 @@ export default function Title() {
   // Undefined while this TV is still being asked; null when it couldn't say, and the server's order stands.
   const [here, setHere] = createSignal<ClientCapabilities | null | undefined>(undefined);
   void playableHere().then((capabilities) => setHere(capabilities), () => setHere(null));
-  const media = createQuery<{ mediaFiles: MediaFile[] }>(MEDIA_FILES, () => (editionId() && here() !== undefined ? { edition: editionId(), bestFor: here() } : null));
+  const media = createQuery(MEDIA_FILES, () => {
+    const edition = editionId();
+    const capabilities = here();
+    return edition && capabilities !== undefined ? { edition, bestFor: capabilities } : null;
+  });
   const files = () => media.data()?.mediaFiles ?? [];
   const [mediaId, setMediaId] = createSignal<string | null>(null);
   createEffect(() => { if (!files().some((file) => file.id === mediaId())) setMediaId(files()[0]?.id ?? null); });
@@ -252,11 +282,43 @@ export default function Title() {
     if (wasIndexing && !indexing) void detail.refetch();
     wasIndexing = indexing;
   });
-  const parent = createQuery<{ work: Work }>(WORK_CRUMB, () => (work()?.parentId ? { id: work()!.parentId } : null));
-  const heroArt = () => pickImage(work()?.images, "backdrop") ?? pickImage(parent.data()?.work.images, "backdrop");
+  const parent = createQuery(WORK_CRUMB, () => {
+    const id = work()?.parentId;
+    return id ? { id } : null;
+  });
+  // An episode is in a season when its parent isn't its show (Work.seriesId).
+  const seasonOf = () => { const current = work(); return current?.kind === "EPISODE" && current.parentId && current.parentId !== current.seriesId ? current.parentId : null; };
+  const showOf = () => { const current = work(); return (current?.kind === "EPISODE" || current?.kind === "SEASON") ? current.seriesId ?? null : null; };
+  const heroArt = () => pickImage(work()?.images, "backdrop") ?? pickImage(parent.data()?.work?.images, "backdrop");
   createEffect(() => { ui.backdrop = heroArt(); });
   onMount(() => { ui.backdropDim = true; });
   onCleanup(() => { ui.backdropDim = false; });
+
+  // The poster a card's flight lands on, and Back's leaves from (`lib/morph.ts`).
+  let poster: ElementNode | undefined;
+  const [posterDrawn, setPosterDrawn] = createSignal(false);
+  const posterKind = () => (work()?.kind === "EPISODE" ? "thumb" : "poster");
+  // An episode's still is short: it stands on the same line as the text beside it, as a poster does.
+  const posterHeight = () => (work()?.kind === "EPISODE" ? 191 : HERO_ART);
+  // On the id itself: the cache hands over a new work whenever anything about it changes.
+  const workId = createMemo(() => work()?.id);
+  createEffect(on(workId, (id) => {
+    setPosterDrawn(false);
+    if (!id) return;
+    // Once laid out: it's placed a frame after it's created.
+    let release: (() => void) | undefined;
+    const timer = setTimeout(() => {
+      const current = work();
+      if (!current || current.id !== id) return;
+      release = offerTitle(
+        id,
+        () => (poster ? rectOf(poster) : null),
+        () => artworkSrc(current, posterKind(), POSTER_WIDTH, posterHeight()),
+        posterDrawn,
+      );
+    }, 32);
+    onCleanup(() => { clearTimeout(timer); release?.(); });
+  }));
 
   const known = createMemo(() => (work() ? userDataOf(work()!) : null));
   const resumeMs = () => resumeMsOf(known());
@@ -361,7 +423,7 @@ export default function Title() {
     <view x={PAGE_X} width={PAGE_WIDTH} height={SCREEN.height} forwardFocus={0}>
       {/* Keyed by id: fresh data for the same title updates the page in place rather than rebuilding it under the viewer's focus. */}
       <Show when={work()?.id} keyed fallback={
-        <Show when={detail.error()} fallback={<Skeleton y={140} />}>
+        <Show when={detail.error()} fallback={<TitleSkeleton top={HERO_TOP} poster={{ width: POSTER_WIDTH, height: HERO_ART }} infoX={INFO_X} buttonsY={HERO_BUTTONS_Y} heroHeight={HERO_HEIGHT} />}>
           <State areaWidth={PAGE_WIDTH} autofocus kind="error" title="This title is out of reach" message={detail.error()} action={() => void detail.refetch()} />
         </Show>
       }>
@@ -369,7 +431,7 @@ export default function Title() {
           <>
             <Column autofocus width={PAGE_WIDTH} height={SCREEN.height * 2} scroll="always" gap={8}>
               <view width={PAGE_WIDTH} height={HERO_HEIGHT} forwardFocus={0}>
-                <Row x={INFO_X} y={596} width={INFO_WIDTH} height={80} gap={18} scroll="auto" onLeft={focusedIndex} onRight={focusedIndex}>
+                <Row x={INFO_X} y={HERO_BUTTONS_Y} width={INFO_WIDTH} height={80} gap={18} scroll="auto" onLeft={focusedIndex} onRight={focusedIndex}>
                   <Show when={canPlay()}>
                     <Button
                       size="lg"
@@ -403,6 +465,13 @@ export default function Title() {
                     <Button size="lg" icon="sparkle" kind={marks().device ? "primary" : "glass"} onFocused={tipFor(markTip(false))} onEnter={() => toggleMark(false)} />
                     <Button size="lg" icon="television" kind={marks().here ? "primary" : "glass"} onFocused={tipFor(markTip(true))} onEnter={() => toggleMark(true)} />
                   </Show>
+                  {/* Up to the season or the show, as the card's menu offers too. */}
+                  <Show when={seasonOf()}>
+                    {(id) => <Button size="lg" icon="list-numbers" onFocused={tipFor(parent.data()?.work?.title ? `Go to ${parent.data()!.work!.title}` : "Go to season")} onEnter={() => { navigate(`/works/${id()}`); return true; }} />}
+                  </Show>
+                  <Show when={showOf()}>
+                    {(id) => <Button size="lg" icon="television-simple" onFocused={tipFor(work()!.kind === "SEASON" && parent.data()?.work?.title ? `Go to ${parent.data()!.work!.title}` : "Go to show")} onEnter={() => { navigate(`/works/${id()}`); return true; }} />}
+                  </Show>
                   <Show when={editions().length > 1}>
                     <Button size="lg" icon="stack" label={edition()?.name || "Edition"} onEnter={() => { setSheet("edition"); return true; }} />
                   </Show>
@@ -416,8 +485,8 @@ export default function Title() {
                     <Button size="lg" icon="subtitles" label="Subtitles" onEnter={() => { setSheet("subtitle"); return true; }} />
                   </Show>
                 </Row>
-                <Artwork work={work()!} kind={work()!.kind === "EPISODE" ? "thumb" : "poster"} y={72} width={POSTER_WIDTH} height={work()!.kind === "EPISODE" ? 191 : 510} skipFocus />
-                <view x={INFO_X} y={72} width={INFO_WIDTH} height={510} display="flex" flexDirection="column" justifyContent="flexEnd" gap={14} skipFocus>
+                <Artwork ref={(node: ElementNode) => { poster = node; }} work={work()!} kind={posterKind()} y={HERO_TOP + HERO_ART - posterHeight()} width={POSTER_WIDTH} height={posterHeight()} alpha={hidden(work()!.id, "title") ? 0.001 : 1} onLoaded={() => setPosterDrawn(true)} skipFocus />
+                <view x={INFO_X} y={HERO_TOP} width={INFO_WIDTH} height={HERO_ART} display="flex" flexDirection="column" justifyContent="flexEnd" gap={14} skipFocus>
                   <text fontSize={22} fontWeight={weight.semibold} letterSpacing={3} color={color.text3}>{titleCase(work()!.kind).toUpperCase()}</text>
                   <text width={INFO_WIDTH} contain="width" maxLines={2} lineHeight={84} fontSize={72} fontWeight={weight.bold}>{work()!.title}</text>
                   <view width={INFO_WIDTH} height={36} display="flex" gap={14} alignItems="center">
@@ -447,15 +516,19 @@ export default function Title() {
                 </Show>
                 <text x={INFO_X} y={704} fontSize={22} color={color.text2}>{tip()}</text>
               </view>
-              <Children work={work()!} marked={markedEpisodes()} onMark={markWatched} onUpNext={setUpNext} />
+              <Show when={arriving(work()!.id) && hasChildren(work()!)}>
+                <ChildrenSkeleton kind={work()!.kind} />
+              </Show>
+              <Show when={!arriving(work()!.id)}>
+              <Children work={work()!} marked={markedEpisodes()} onUpNext={setUpNext} />
               <Show when={stops().length}>
                 <view width={PAGE_WIDTH} height={SECTION_HEAD + CHAPTER_HEIGHT + 40} forwardFocus={1}>
                   <text height={56} lineHeight={56} fontSize={type.lead} fontWeight={weight.semibold}>Chapters</text>
-                  <ChapterRail y={SECTION_HEAD} width={PAGE_WIDTH - 64} stops={stops()} trick={edition()?.trickplay} onChosen={(stop) => { if (work()) void playWork(work()!, { ...options(), positionMs: stop.positionMs }); }} />
+                  <ChapterRail y={SECTION_HEAD} width={PAGE_WIDTH - 64} rollout stops={stops()} trick={edition()?.trickplay} onChosen={(stop) => { if (work()) void playWork(work()!, { ...options(), positionMs: stop.positionMs }); }} />
                 </view>
               </Show>
               <Show when={credits().length}>
-                <view width={PAGE_WIDTH} height={SECTION_HEAD + (crew().length ? 90 : 0) + CAST_HEIGHT + 40} forwardFocus={crew().length ? 2 : 1}>
+                <view ref={fadeIn} width={PAGE_WIDTH} height={SECTION_HEAD + (crew().length ? 90 : 0) + CAST_HEIGHT + 40} forwardFocus={crew().length ? 2 : 1}>
                   <text height={56} lineHeight={56} fontSize={type.lead} fontWeight={weight.semibold}>Cast & Crew</text>
                   <Show when={crew().length}>
                     <view y={SECTION_HEAD - 6} width={PAGE_WIDTH - 64} height={70} display="flex" gap={56} skipFocus>
@@ -478,7 +551,7 @@ export default function Title() {
               </Show>
               {/* Focusable with nothing to do: the column only scrolls to what can take focus. So it says it has it. */}
               <Show when={facts().length}>
-                <view width={PAGE_WIDTH} height={SECTION_HEAD + Math.ceil(facts().length / 3) * FACT_ROW + 200} onEnter={() => true} onFocusChanged={setFactsFocused}>
+                <view ref={fadeIn} width={PAGE_WIDTH} height={SECTION_HEAD + Math.ceil(facts().length / 3) * FACT_ROW + 200} onEnter={() => true} onFocusChanged={setFactsFocused}>
                   <view x={-28} y={0} width={PAGE_WIDTH - 36} height={SECTION_HEAD + Math.ceil(facts().length / 3) * FACT_ROW + 52} borderRadius={radius.l} border={{ width: 3, color: color.light }} alpha={factsFocused() ? 1 : 0} transition={{ alpha: motion.fast }} skipFocus />
                   <text y={RING_INSET} height={56} lineHeight={56} fontSize={type.lead} fontWeight={weight.semibold}>Technical details</text>
                   <For each={facts()}>
@@ -490,6 +563,7 @@ export default function Title() {
                     )}
                   </For>
                 </view>
+              </Show>
               </Show>
             </Column>
             <Show when={work()!.kind === "PHOTO"}>

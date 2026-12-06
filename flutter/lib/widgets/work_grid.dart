@@ -6,9 +6,10 @@ import 'package:signals_flutter/signals_flutter.dart';
 import '../graphql/query.dart';
 import '../layout/window.dart';
 import '../models/work.dart';
-import '../theme.dart';
 import 'nf_button.dart';
 import 'nf_state.dart';
+import 'rail.dart';
+import 'rollout.dart';
 import 'work_card.dart';
 
 /// A paged poster grid as a sliver, loading more as it nears the end.
@@ -45,17 +46,7 @@ class SliverWorkGrid extends StatelessWidget {
                     constraints.crossAxisExtent,
                   ),
                   itemCount: columns * 3,
-                  itemBuilder: (_, _) => const Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(child: NfSkeleton()),
-                      SizedBox(height: 10),
-                      NfSkeleton(height: 12, width: 96, radius: NfRadii.xs),
-                      SizedBox(height: 8),
-                      NfSkeleton(height: 10, width: 60, radius: NfRadii.xs),
-                      SizedBox(height: 6),
-                    ],
-                  ),
+                  itemBuilder: (_, _) => const PosterSkeleton(),
                 );
               },
             ),
@@ -78,47 +69,55 @@ class SliverWorkGrid extends StatelessWidget {
             child: NfState(title: emptyTitle, message: emptyMessage),
           );
         }
-        return SliverPadding(
-          padding: EdgeInsets.fromLTRB(gutter, 8, gutter, 32),
-          sliver: SliverMainAxisGroup(
-            slivers: [
-              SliverLayoutBuilder(
-                builder: (context, constraints) {
-                  final columns = posterColumns(constraints.crossAxisExtent);
-                  return SliverGrid.builder(
-                    gridDelegate: _gridDelegate(
-                      columns,
-                      constraints.crossAxisExtent,
-                    ),
-                    itemCount: items.length,
-                    itemBuilder: (context, index) {
-                      // Failing rebuilds this, so asking again from here would
-                      // retry for as long as the failure lasts. The button does.
-                      if (failure == null &&
-                          index >= items.length - columns * 3 &&
-                          pager.hasMore.value) {
-                        WidgetsBinding.instance.addPostFrameCallback(
-                          (_) => pager.loadMore(),
+        // New results roll out afresh; a page appended rolls out on its own.
+        return Rollout(
+          key: ValueKey(pager.refreshes.value),
+          length: items.length,
+          child: SliverPadding(
+            padding: EdgeInsets.fromLTRB(gutter, 8, gutter, 32),
+            sliver: SliverMainAxisGroup(
+              slivers: [
+                SliverLayoutBuilder(
+                  builder: (context, constraints) {
+                    final columns = posterColumns(constraints.crossAxisExtent);
+                    return SliverGrid.builder(
+                      gridDelegate: _gridDelegate(
+                        columns,
+                        constraints.crossAxisExtent,
+                      ),
+                      itemCount: items.length,
+                      itemBuilder: (context, index) {
+                        // Failing rebuilds this, so asking again from here would
+                        // retry for as long as the failure lasts. The button does.
+                        if (failure == null &&
+                            index >= items.length - columns * 3 &&
+                            pager.hasMore.value) {
+                          WidgetsBinding.instance.addPostFrameCallback(
+                            (_) => pager.loadMore(),
+                          );
+                        }
+                        return RolloutItem(
+                          index: index,
+                          child: WorkCard(work: items[index]),
                         );
-                      }
-                      return WorkCard(work: items[index]);
-                    },
-                  );
-                },
-              ),
-              if (failure != null)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 20),
-                    child: Center(
-                      child: NfButton(
-                        label: 'Load more',
-                        onPressed: pager.loadMore,
+                      },
+                    );
+                  },
+                ),
+                if (failure != null)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 20),
+                      child: Center(
+                        child: NfButton(
+                          label: 'Load more',
+                          onPressed: pager.loadMore,
+                        ),
                       ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         );
       },

@@ -7,7 +7,7 @@ import { host } from "$lib/host.js";
 import { connect } from "$lib/session.js";
 import { addressShortcuts } from "$lib/shortcuts.js";
 import { attempt } from "$lib/ui.js";
-import { color, SCREEN, type, weight } from "../theme.js";
+import { color, SCREEN, STAGE, type, weight } from "../theme.js";
 import BrandMark from "$components/BrandMark.js";
 import Keyboard, { KEYBOARD_HEIGHT, KEYBOARD_WIDTH, SHORTCUTS_HEIGHT } from "$components/Keyboard.js";
 import TextField from "$components/TextField.js";
@@ -28,7 +28,7 @@ export default function Connect() {
   };
 
   return (
-    <view width={SCREEN.width} height={SCREEN.height} forwardFocus={4}>
+    <view y={STAGE.y} width={SCREEN.width} height={STAGE.height} forwardFocus={4}>
       <BrandMark x={LEFT} y={200} size={96} />
       <text x={LEFT} y={330} fontSize={type.heading} fontWeight={weight.bold}>Find your server</text>
       <text x={LEFT} y={416} width={FIELD} contain="width" lineHeight={42} fontSize={type.body} color={color.text2}>The address you use to reach NoFlex from a browser. The port is 28793 unless you say otherwise.</text>
@@ -39,7 +39,7 @@ export default function Connect() {
       <Keyboard
         autofocus
         x={SCREEN.width - KEYBOARD_WIDTH - 120}
-        y={(SCREEN.height - KEYBOARD_HEIGHT - SHORTCUTS_HEIGHT) / 2}
+        y={(STAGE.height - KEYBOARD_HEIGHT - SHORTCUTS_HEIGHT) / 2}
         value={address()}
         onChange={setAddress}
         onCaret={setCaret}

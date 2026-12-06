@@ -1,3 +1,0 @@
-Copyright © Petri Hintukainen and the libudfread contributors, VideoLAN.
-
-Available under the GNU Lesser General Public License, version 2.1 or later.

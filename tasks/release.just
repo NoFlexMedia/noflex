@@ -19,14 +19,6 @@ linux-packages bundle version out:
 app target:
     packaging/flutter/build.sh {{ target }}
 
-# Build the iOS app's libmpv from the pinned mpv-build, LGPL, check it in the Simulator, and have the app link it. CI publishes the same from main; this is for changing packaging/darwin. Needs a Mac with Xcode.
-[working-directory('..')]
-libmpv-ios:
-    packaging/darwin/build-libmpv.sh
-    packaging/darwin/package-mpv-framework.sh
-    packaging/darwin/check-mpv-framework.sh
-    packaging/darwin/fetch-mpv-framework.sh dist/libmpv-ios/Mpv.xcframework.zip
-
 # Download the ffmpeg build packaging/ffmpeg/prebuilt.lock pins for a target into OUT.
 [working-directory('../backend')]
 ffmpeg-fetch target out:

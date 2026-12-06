@@ -2655,19 +2655,50 @@ impl Work {
             .unwrap_or_default())
     }
 
-    /// Title of the series this episode belongs to, for showing an episode
-    /// away from its series. Null for anything but an episode.
+    /// Title of the series this season or episode belongs to, for showing it
+    /// away from its series. Null for other works or when no series is found.
     #[graphql(complexity = 2)]
     async fn series_title(
         &self,
         ctx: &async_graphql::Context<'_>,
     ) -> async_graphql::Result<Option<String>> {
         crate::access::request_user(ctx)?;
-        let series = self
-            .series_of_episode(complex_storage(ctx)?.as_ref())
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        let series = match (self.kind, self.parent_id) {
+            (WorkKind::Season, Some(parent)) => load_visible_work(ctx, parent)
+                .await?
+                .filter(|parent| parent.kind == WorkKind::Series),
+            _ => self
+                .series_of_episode(complex_storage(ctx)?.as_ref())
+                .await
+                .map_err(|e| async_graphql::Error::new(e.to_string()))?,
+        };
         Ok(series.map(|series| series.title))
+    }
+
+    /// The series a season or an episode belongs to, for going to it from
+    /// either. An episode whose `parentId` differs from this is in a
+    /// season; one filed straight under its series has the two the same.
+    /// Null for anything else, or an episode with no series above it.
+    #[graphql(complexity = 2)]
+    async fn series_id(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<WorkId>> {
+        crate::access::request_user(ctx)?;
+        match (self.kind, self.parent_id) {
+            (WorkKind::Season, parent) => Ok(parent),
+            (WorkKind::Episode, Some(parent)) => {
+                let parent = complex_storage(ctx)?
+                    .get_work(parent)
+                    .await
+                    .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+                Ok(parent.and_then(|parent| match parent.kind {
+                    WorkKind::Series => Some(parent.id),
+                    _ => parent.parent_id,
+                }))
+            }
+            _ => Ok(None),
+        }
     }
 
     /// What the server is still doing to this newly found work; null once

@@ -5,6 +5,7 @@
 
 import { createEffect, createSignal, Index, on } from "solid-js";
 import { ambientColor, sized } from "$lib/images.js";
+import { settled } from "$lib/morph.js";
 import { ui } from "$lib/ui.js";
 import { AMBIENT, color, duration, ease, gradient, SCREEN, toward } from "../theme.js";
 
@@ -18,7 +19,11 @@ export default function Backdrop() {
   const [front, setFront] = createSignal(0);
   const [loaded, setLoaded] = createSignal(-1);
 
-  createEffect(on(() => ui.backdrop, (url) => {
+  // A crossfade is two screens of art under four of scrim: a TV's GPU can't also fly a
+  // poster over it, so a change waits for the flight to land (`lib/morph.ts`).
+  const wanted = () => (settled() ? ui.backdrop : undefined);
+  createEffect(on(wanted, (url) => {
+    if (url === undefined) return;
     const src = url ? sized(url, WIDTH, HEIGHT) : null;
     if (src === layers()[front()]) return;
     const next = front() === 0 ? 1 : 0;

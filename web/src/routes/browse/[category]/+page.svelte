@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
+  import RailSkeleton from "$components/RailSkeleton.svelte";
   import Sparkle from "phosphor-svelte/lib/Sparkle";
   import { CategoryShelvesStore } from "$houdini";
   import { failure, refetch } from "$lib/graphql.js";
@@ -55,7 +56,7 @@
     {#if failure($shelves) && !own}
       <State kind="error" title="Couldn’t open this page" message={failure($shelves)} action={() => refetch(shelves)} />
     {:else if !own}
-      <div class="rails" aria-busy="true">{#each [0, 1, 2] as _}<div class="skeleton shelf-skel"></div>{/each}</div>
+      <div class="rails" aria-busy="true">{#each [0, 1, 2] as _}<RailSkeleton />{/each}</div>
     {:else if empty}
       <State icon={Sparkle} title="Nothing here yet" message="Check back after the next scan." />
     {:else}
@@ -72,7 +73,6 @@
 
 <style>
   .rails { display: grid; gap: 28px; min-width: 0; }
-  .shelf-skel { height: 300px; border-radius: var(--r-l); }
   .away { font-size: 0.86rem; color: var(--text-3); }
   .all { margin-top: 28px; }
 </style>

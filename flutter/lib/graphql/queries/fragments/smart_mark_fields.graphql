@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 fragment SmartMarkFields on SmartTranscodeMark {
-  work { id title }
+  work { id kind title seriesTitle }
   device { id name }
   markedAt
   state

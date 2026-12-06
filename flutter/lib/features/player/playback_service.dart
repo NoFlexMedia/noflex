@@ -73,7 +73,6 @@ class SessionInfo {
     this.progressToken,
     required this.route,
     required this.url,
-    this.fileUrl,
     this.startPositionMs = 0,
     this.decision,
     this.subtitles = const [],
@@ -85,9 +84,6 @@ class SessionInfo {
   final String? progressToken;
   final GPlaybackRouteKind route;
   final String url;
-
-  /// The whole file behind [url], when that's a ready version.
-  final String? fileUrl;
 
   /// Source position of the stream's time zero: a transcode's start offset.
   final int startPositionMs;
@@ -268,6 +264,7 @@ const skipSteps = [5, 10, 15, 30];
 const _backdropKey = 'noflex.playerBackdrop';
 const _keepMiniKey = 'noflex.miniPlayer';
 const _miniCornerKey = 'noflex.miniCorner';
+const _miniInsetKey = 'noflex.miniInset';
 const _miniWidthKey = 'noflex.miniWidth';
 const _miniCompactWidthKey = 'noflex.miniCompactWidth';
 
@@ -297,6 +294,7 @@ class PlaybackService {
           video: playing.videoSize.value,
           canPause: !guest && !failed,
           canSeek: !guest && !failed && !live,
+          step: skipStep.value,
           live: live,
           positionMs: ios ? playing.position.value : 0,
           durationMs: ios ? playing.duration.value : 0,
@@ -305,15 +303,18 @@ class PlaybackService {
       );
     });
     pip
+      // The window's skips aren't the viewer's on-screen ones, so they seek
+      // without growing the seek bubble.
       ..onAction = (action) {
         final playing = player.peek();
+        final step = skipStep.peek() * 1000;
         switch (action) {
           case PipAction.back:
-            playing?.skip(-10000);
+            playing?.skip(-step);
           case PipAction.toggle:
             playing?.toggle();
           case PipAction.forward:
-            playing?.skip(10000);
+            playing?.skip(step);
         }
       }
       // Putting the window away stops the sound with it; a guest leaves the
@@ -356,14 +357,17 @@ class PlaybackService {
 
   /// Where the floating mini player sits, and how wide it is. Per device:
   /// they're about this screen.
-  final miniCorner = signal(MiniCorner.bottomRight);
+  final miniPlace = signal(const MiniPlace(MiniCorner.bottomRight));
   final miniWidth = signal(miniDefaultWidth);
 
   /// A phone's card is sized apart from a wider window's, so unfolding a
   /// foldable doesn't carry one over to the other. Null until it's resized.
   final miniCompactWidth = signal<double?>(null);
 
-  PageRoute<void>? _fullRoute;
+  FullWindowRoute<void>? _fullRoute;
+
+  /// Playback ending in the full player, until it's gone to black.
+  Future<void>? _ending;
   void Function()? _stopWatchingShell;
 
   /// The id of the work a session is being opened for.
@@ -387,8 +391,8 @@ class PlaybackService {
   /// Whether recaps and intros skip themselves on this device.
   final autoSkip = signal(false);
 
-  /// Seconds the skip buttons, double taps and arrow keys move by on this
-  /// device. Picture-in-picture's buttons stay at 10: their icons say so.
+  /// Seconds the skip buttons, double taps, arrow keys and picture-in-picture's
+  /// buttons move by on this device.
   final skipStep = signal(10);
 
   /// Whether the title's art, blurred, fills the bars around the picture on
@@ -407,7 +411,13 @@ class PlaybackService {
     skipStep.value = skipSteps.contains(step) ? step! : 10;
     backdrop.value = prefs.getBool(_backdropKey) ?? true;
     keepMini.value = prefs.getBool(_keepMiniKey) ?? true;
-    miniCorner.value = MiniCorner.parse(prefs.getString(_miniCornerKey));
+    final inset = prefs.getStringList(_miniInsetKey)?.map(double.tryParse);
+    miniPlace.value = MiniPlace(
+      MiniCorner.parse(prefs.getString(_miniCornerKey)),
+      inset != null && inset.length == 2 && !inset.contains(null)
+          ? Offset(inset.first!, inset.last!)
+          : Offset.zero,
+    );
     miniWidth.value = prefs.getDouble(_miniWidthKey) ?? miniDefaultWidth;
     miniCompactWidth.value = prefs.getDouble(_miniCompactWidthKey);
   }
@@ -419,17 +429,23 @@ class PlaybackService {
   }
 
   Future<void> rememberMiniPlace({
-    MiniCorner? corner,
+    MiniPlace? place,
     double? width,
     bool compact = false,
   }) async {
     batch(() {
-      if (corner != null) miniCorner.value = corner;
+      if (place != null) miniPlace.value = place;
       if (width != null && compact) miniCompactWidth.value = width;
       if (width != null && !compact) miniWidth.value = width;
     });
     final prefs = await SharedPreferences.getInstance();
-    if (corner != null) await prefs.setString(_miniCornerKey, corner.name);
+    if (place != null) {
+      await prefs.setString(_miniCornerKey, place.corner.name);
+      await prefs.setStringList(_miniInsetKey, [
+        '${place.inset.dx}',
+        '${place.inset.dy}',
+      ]);
+    }
     if (width != null) {
       await prefs.setDouble(
         compact ? _miniCompactWidthKey : _miniWidthKey,
@@ -506,10 +522,6 @@ class PlaybackService {
       progressToken: session.progressToken,
       route: session.route,
       url: _absolute(session.url, server),
-      fileUrl: switch (session.fileUrl) {
-        final file? => _absolute(file, server),
-        null => null,
-      },
       startPositionMs: session.startPositionMs,
       decision: session.decision,
       adaptive: session.adaptive,
@@ -900,12 +912,13 @@ class PlaybackService {
   }
 
   Future<void> _show(ActivePlayback next) async {
+    if (_ending case final ending?) await ending;
     final playing = player.value;
     if (playing == null) {
       current.value = next;
       player.value = PlayerController();
       _watchShell();
-      _pushFull();
+      _pushFull(theater: true);
       return;
     }
     // Another title in place of one still playing ends that one first, as moving
@@ -960,10 +973,10 @@ class PlaybackService {
     _pushFull();
   }
 
-  void _pushFull() {
-    final route = getIt<NavService>().fullWindowRoute<void>(
-      const PlayerScreen(),
-    );
+  /// The full player, with the lights going down on the page under it when
+  /// [theater], or flying the picture up from the mini player.
+  void _pushFull({bool theater = false}) {
+    final route = FullWindowRoute<void>(const PlayerScreen(), theater: theater);
     _fullRoute = route;
     unawaited(rootNavigatorKey.currentState!.push(route));
     // The mini player stays under the full one until it's covered, so the
@@ -1092,9 +1105,27 @@ class PlaybackService {
   }
 
   void closed() {
-    final playing = player.value;
     final route = _fullRoute;
+    // Ending in the full player brings the lights up on the page beneath, and
+    // the player holds on to its picture until it's gone to black.
+    if (route != null && route.isCurrent) {
+      _fullRoute = null;
+      _ending = route.lightsUp().whenComplete(() {
+        _ending = null;
+        player.value?.freeze();
+        // Tearing the player down and reloading Home can each hold up a
+        // frame, so they wait for the lights to be all the way up.
+        _release(after: route.completed);
+      });
+      return;
+    }
     _fullRoute = null;
+    _release();
+    if (route != null) _dismiss(route);
+  }
+
+  void _release({Future<void>? after}) {
+    final playing = player.value;
     _stopWatchingShell?.call();
     _stopWatchingShell = null;
     batch(() {
@@ -1102,8 +1133,12 @@ class PlaybackService {
       player.value = null;
       minimized.value = false;
     });
-    if (route != null) _dismiss(route);
-    if (playing != null) unawaited(_disposeAfterFrame(playing));
+    unawaited(_tidy(playing, after));
+  }
+
+  Future<void> _tidy(PlayerController? playing, Future<void>? after) async {
+    await after;
+    if (playing != null) await _disposeAfterFrame(playing);
     if (getIt<SessionService>().phase.value == AppPhase.app) {
       getIt<HomeService>().refresh();
       unawaited(getIt<DownloadsService>().reconcile());

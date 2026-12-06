@@ -299,7 +299,8 @@ fn parse_video_stream(raw: &serde_json::Value) -> Result<VideoStreamProbe, Probe
                         side_data.max_fall = Some(max_fall);
                     }
                 }
-                "Dolby Vision configuration" | "Dolby Vision RPU" => {
+                // ffprobe's name for the container's `dvcC`/`dvvC` record.
+                "DOVI configuration record" => {
                     if let Some(p) = entry
                         .get("dv_profile")
                         .and_then(parse_int_as_u64)
@@ -1012,7 +1013,7 @@ mod tests {
                     "index": 0,
                     "side_data_list": [
                         {
-                            "side_data_type": "Dolby Vision configuration",
+                            "side_data_type": "DOVI configuration record",
                             "dv_version_major": 1,
                             "dv_version_minor": 0,
                             "dv_profile": 8,

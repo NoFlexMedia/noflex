@@ -59,13 +59,14 @@
   <h3 class="heading">Marked to watch next</h3>
   <ul class="marks stagger">
     {#each list as mark, index (`${mark.work.id}-${mark.device?.id ?? "all"}`)}
+      {@const title = mark.work.kind === "SEASON" && mark.work.seriesTitle ? `${mark.work.seriesTitle} · ${mark.work.title}` : mark.work.title}
       {@const [label, tone, detail] = STATES[mark.state] ?? [mark.state, "", ""]}
       {@const done = mark.state === "READY" || mark.state === "NOT_NEEDED"}
       <li class="panel mark" style:--i={index}>
         <span class="icon" class:ready={done} class:failed={tone === "danger"}>{#if tone === "danger"}<WarningCircle size={19} />{:else if done}<Check size={19} />{:else}<Sparkle size={19} />{/if}</span>
         <div class="body">
           <div class="title-row">
-            <a class="title" href="/works/{mark.work.id}">{mark.work.title}{#if mark.work.kind === "EPISODE" && subtitleFor(mark.work)}<small> {subtitleFor(mark.work)}</small>{/if}</a>
+            <a class="title" href="/works/{mark.work.id}">{title}{#if mark.work.kind === "EPISODE" && subtitleFor(mark.work)}<small> {subtitleFor(mark.work)}</small>{/if}</a>
             <span class="chip {tone}">{#if mark.state === "PREPARING"}<span class="dot on"></span>{/if}{label}</span>
           </div>
           <p>{mark.device ? `For ${mark.device.name} only` : "For your devices with smart transcoding on"} · marked {ago(mark.markedAt)}</p>
@@ -77,7 +78,7 @@
             </div>
           {/if}
         </div>
-        <button class="btn ghost sm" onclick={() => remove(mark)} aria-label="Unmark {mark.work.title}">Unmark</button>
+        <button class="btn ghost sm" onclick={() => remove(mark)} aria-label="Unmark {title}">Unmark</button>
       </li>
     {/each}
   </ul>

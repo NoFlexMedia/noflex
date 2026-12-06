@@ -15,12 +15,14 @@
   import DownloadSimple from "phosphor-svelte/lib/DownloadSimple";
   import Info from "phosphor-svelte/lib/Info";
   import Link from "phosphor-svelte/lib/Link";
+  import ListNumbers from "phosphor-svelte/lib/ListNumbers";
   import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
   import PencilSimple from "phosphor-svelte/lib/PencilSimple";
   import Play from "phosphor-svelte/lib/Play";
   import Plus from "phosphor-svelte/lib/Plus";
   import SpeakerHigh from "phosphor-svelte/lib/SpeakerHigh";
   import Star from "phosphor-svelte/lib/Star";
+  import Television from "phosphor-svelte/lib/Television";
   import ArrowCounterClockwise from "phosphor-svelte/lib/ArrowCounterClockwise";
   import {
     CachePolicy,
@@ -55,6 +57,7 @@
     MARKABLE_KINDS,
     markState,
     onlyParts,
+    placeOf,
     resumeAt,
     RESUME_AFTER_MS,
     setWatched,
@@ -180,6 +183,7 @@
   let duration = $derived(edition?.runtimeMs ?? work?.runtimeMs ?? 0);
   let progress = $derived(duration && resumeMs ? Math.min(1, resumeMs / duration) : 0);
   let crumbs = $derived([grandparentWork, parentWork].filter(Boolean));
+  let place = $derived(placeOf(work));
   let backdropWork = $derived(pickImage(work?.images, "backdrop") ? work : crumbs.findLast((item) => pickImage(item.images, "backdrop")) ?? work);
 
   // For a show or season, the episode to start from: in progress first,
@@ -252,8 +256,14 @@
 {#if $detail.fetching && !$detail.data}
   <div class="page detail">
     <div class="layout" aria-hidden="true">
-      <div class="poster skeleton"></div>
-      <div class="stack"><div class="skeleton" style:height="18px" style:width="120px"></div><div class="skeleton" style:height="52px" style:width="min(520px, 80%)"></div><div class="skeleton" style:height="88px" style:width="min(640px, 90%)"></div></div>
+      <div class="poster-col"><div class="poster skeleton"></div></div>
+      <div class="info">
+        <div class="skeleton bar eyebrow-skel"></div>
+        <div class="skeleton bar title-skel"></div>
+        <div class="skeleton bar meta-skel"></div>
+        <div class="skeleton bar overview-skel"></div>
+        <div class="actions"><div class="skeleton play-skel"></div>{#each [0, 1, 2] as _}<div class="skeleton lg-icon"></div>{/each}</div>
+      </div>
     </div>
   </div>
 {:else if failure($detail) && !work}
@@ -377,6 +387,11 @@
               {/if}
             {/if}
             <MenuItem icon={Link} onSelect={() => copyLink(location.href)}>Copy link</MenuItem>
+            {#if place.show}
+              <div class="nf-menu-sep"></div>
+              {#if place.season}<MenuItem icon={ListNumbers} href="/works/{place.season}">Go to season</MenuItem>{/if}
+              <MenuItem icon={Television} href="/works/{place.show}">Go to show</MenuItem>
+            {/if}
             {#if manageable}
               <div class="nf-menu-sep"></div>
               <MenuItem icon={PencilSimple} onSelect={() => (adminOpen = true)}>Edit, identify & manage…</MenuItem>
@@ -479,6 +494,13 @@
   .poster { border-radius: var(--r-l); box-shadow: 0 40px 80px -30px rgb(0 0 0 / 0.95), 0 0 0 1px rgb(255 255 255 / 0.06); transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); transition: transform 600ms var(--ease-out); }
   .poster:global([data-tilting]) { transition: transform 120ms linear; }
   .poster.skeleton { aspect-ratio: 2 / 3; }
+  .skeleton.bar { border-radius: 8px; }
+  .eyebrow-skel { width: 90px; height: 13px; }
+  .title-skel { width: min(520px, 80%); height: clamp(2.2rem, 4.8vw, 4rem); }
+  .meta-skel { width: 220px; height: 16px; }
+  .overview-skel { width: min(640px, 90%); height: 78px; }
+  .play-skel { width: 168px; height: 50px; border-radius: 999px; }
+  .skeleton.lg-icon { border-radius: 50%; }
   .poster :global(.art) { border-radius: var(--r-l); }
   .info { display: grid; gap: 14px; max-width: 860px; }
   .unconfirmed { color: var(--warning); }
@@ -542,5 +564,6 @@
     .detail { padding-top: calc(var(--topbar-h) + 16px); }
     .play { flex: 1; }
     .play-wrap { flex: 1 1 100%; }
+    .play-skel { flex: 1 1 100%; }
   }
 </style>

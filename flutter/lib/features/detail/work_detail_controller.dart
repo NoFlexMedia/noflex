@@ -115,6 +115,7 @@ class WorkDetailController {
     return WorkSummary.fromCard(
       data,
       seriesTitle: data.seriesTitle,
+      seriesId: data.seriesId,
       overview: data.overview,
       server: server,
     );
@@ -332,6 +333,7 @@ class WorkDetailController {
         : WorkSummary.fromCard(
             work,
             seriesTitle: work.seriesTitle,
+            seriesId: work.seriesId,
             server: server,
           );
   }

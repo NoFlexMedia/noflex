@@ -21,6 +21,7 @@ import '../../graphql/queries/__generated__/set_favorite.req.gql.dart';
 import '../../graphql/queries/__generated__/smart_marks_for_work.data.gql.dart';
 import '../../graphql/queries/__generated__/smart_marks_for_work.req.gql.dart';
 import '../../graphql/queries/__generated__/unmark_for_smart_transcoding.req.gql.dart';
+import '../../graphql/queries/__generated__/work_crumb.req.gql.dart';
 import '../../models/work.dart';
 import '../../services/graphql.dart';
 import '../../services/nav_service.dart';
@@ -75,6 +76,49 @@ Future<List<List<WorkSummary>>> episodeGroups(WorkSummary container) async {
       ),
     ),
   );
+}
+
+/// The season and show an episode or a season sits in, for Go to season and Go
+/// to show. An episode filed straight under its show has no season to go to.
+typedef Place = ({String? season, String? show});
+
+Place placeOf(WorkSummary work) {
+  final show = work.kind == 'SEASON' || work.isEpisode ? work.seriesId : null;
+  final parent = work.parentId;
+  return (
+    season: work.isEpisode && show != null && parent != show ? parent : null,
+    show: show,
+  );
+}
+
+/// [placeOf], first reading the show when [work] came from a card, which
+/// leaves it out. Nowhere when that fails: the menu goes on without it.
+Future<Place> lookUpPlace(WorkSummary work) async {
+  if (work.seriesId != null || (work.kind != 'SEASON' && !work.isEpisode)) {
+    return placeOf(work);
+  }
+  try {
+    final data = await getIt<GraphqlService>().run(
+      GWorkCrumbReq(
+        (b) => b
+          ..fetchPolicy = FetchPolicy.CacheFirst
+          ..vars.id = work.id,
+      ),
+      server: work.server,
+    );
+    final found = data.work;
+    return found == null
+        ? placeOf(work)
+        : placeOf(
+            WorkSummary.fromCard(
+              found,
+              seriesId: found.seriesId,
+              server: work.server,
+            ),
+          );
+  } on Exception {
+    return placeOf(work);
+  }
 }
 
 /// Watched or started: either way, marking it unwatched starts it over.

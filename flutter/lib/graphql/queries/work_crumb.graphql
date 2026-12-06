@@ -2,5 +2,5 @@
 #import 'fragments/work_card.graphql'
 
 query WorkCrumb($id: ID!) {
-  work(id: $id) { ...WorkCard seriesTitle }
+  work(id: $id) { ...WorkCard seriesTitle seriesId }
 }

@@ -236,31 +236,11 @@ void main() {
       },
     );
 
-    test('asks for TS segments first where libmpv can\'t seek fMP4', () {
-      final first = buildCapabilities(desktop, tsFirst: true).hls.first;
-      expect(first.segmentContainer, GHlsSegmentContainer.TS);
-      // TS carries what's encoded but AV1; fMP4 stays for the rest.
-      expect(first.videoCodecs, [GVideoCodec.H265, GVideoCodec.H264]);
-      expect(first.audioCodecs, contains(GAudioCodec.EAC3));
-      // Not in TS there, so not in fMP4 either, or fMP4 would win by copying it.
-      for (final profile in buildCapabilities(desktop, tsFirst: true).hls) {
-        expect(profile.audioCodecs, isNot(contains(GAudioCodec.OPUS)));
-      }
-      expect(
-        buildCapabilities(desktop, tsFirst: false).hls.first.audioCodecs,
-        contains(GAudioCodec.OPUS),
-      );
-      expect(
-        buildCapabilities(
-          desktop,
-          tsFirst: true,
-        ).hls.map((p) => p.segmentContainer),
-        contains(GHlsSegmentContainer.FMP4),
-      );
-      expect(
-        buildCapabilities(desktop, tsFirst: false).hls.first.segmentContainer,
-        GHlsSegmentContainer.FMP4,
-      );
+    test('asks for fragmented MP4 first, Opus included', () {
+      final first = buildCapabilities(desktop).hls.first;
+      expect(first.segmentContainer, GHlsSegmentContainer.FMP4);
+      expect(first.videoCodecs, transcodeCodecs(desktop));
+      expect(first.audioCodecs, contains(GAudioCodec.OPUS));
     });
 
     test('only claims audio this build of libmpv can decode', () {

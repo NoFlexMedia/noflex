@@ -34,7 +34,7 @@
   import { siAirplayvideo } from "simple-icons";
   import { CachePolicy, ControlWatchRoomStore, MarkPlayedStore, MediaFilesStore, ReportProgressStore, StopPlaybackStore, WatchRoomEventsStore, WatchRoomStore } from "$houdini";
   import { reportOnExit } from "$lib/api.js";
-  import { chapterStops, PLAN_LABELS, SUBTITLE_PLACES, subtitleBottom, subtitlePlace, TRANSCODE_REACH } from "$player";
+  import { chapterStops, PLAN_LABELS, SKIP_RUN_MS, skipLabel, skipRun, SUBTITLE_PLACES, subtitleBottom, subtitlePlace, TRANSCODE_REACH } from "$player";
   import { codecName, languageName, levelName, profileName, timecode } from "$format";
   import { audioChoices, subtitleLabel } from "$tracks";
   import { mediaUrl } from "$lib/tokens.js";
@@ -46,7 +46,7 @@
   import { reportSoon } from "$lib/receiver.svelte.js";
   import { app } from "$lib/session.svelte.js";
   import { transport } from "$lib/transport.svelte.js";
-  import { poll, prefersReducedMotion, toast } from "$lib/ui.svelte.js";
+  import { motionMs, poll, prefersReducedMotion, toast } from "$lib/ui.svelte.js";
   import Artwork from "$components/Artwork.svelte";
   import PlayerDetails from "$components/PlayerDetails.svelte";
   import SkipIcon from "$components/SkipIcon.svelte";
@@ -382,10 +382,57 @@
   }
 
   async function close() {
+    if (closing) return;
+    closing = true;
     if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
-    await finish();
-    closePlayer();
+    const leaving = player.current;
+    const finished = finish();
+    await lightsUp();
+    await finished;
+    if (player.current === leaving) { closePlayer(); return; }
+    // Another title started while the lights came up: it takes the screen as any start does.
+    closing = false;
+    if (video) { video.volume = volume; video.muted = muted; }
+    theater = prefersReducedMotion() ? null : "down";
   }
+
+  // ---- theater: the page dims as playback starts and comes back as it ends
+  /** "down" while the page dims and the picture fades in from black, "up" for the reverse. */
+  let theater = $state(prefersReducedMotion() ? null : "down");
+  let curtain = $state();
+  let closing = false;
+  let resizing = false;
+
+  /** The picture and sound fade to black, then the page fades back in. */
+  async function lightsUp() {
+    if (prefersReducedMotion()) return;
+    theater = "up";
+    await tick();
+    fadeOutSound(parseFloat(getComputedStyle(root).getPropertyValue("--theater-out")) || 240);
+    // Small, the page never dimmed: the card fades and that's all.
+    const last = mini ? root : curtain;
+    await Promise.all(last.getAnimations().map((animation) => animation.finished)).catch(() => {});
+  }
+  function fadeOutSound(ms) {
+    if (!video) return;
+    const from = video.volume;
+    const start = performance.now();
+    const step = (now) => {
+      const done = Math.min(1, (now - start) / ms);
+      if (closing) video.volume = from * (1 - done);
+      if (closing && done < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+  // A title started from the page while one plays small takes the screen as a fresh start does.
+  let wasMini = player.mini;
+  $effect(() => {
+    const small = mini;
+    untrack(() => {
+      if (wasMini && !small && !resizing && !prefersReducedMotion()) theater = "down";
+      wasMini = small;
+    });
+  });
 
   async function playNext() {
     const target = next;
@@ -446,40 +493,82 @@
       stripOpen = false;
       searchingSubtitles = false;
     }
+    // The mini player's own morph carries it; a curtain mid-dim would be caught in its snapshot.
+    if (theater === "down") theater = null;
+    resizing = true;
     const apply = async () => { player.mini = small; await tick(); };
     if (document.startViewTransition && !prefersReducedMotion()) await document.startViewTransition(apply).updateCallbackDone.catch(() => {});
     else await apply();
+    resizing = false;
     if (small) root?.blur();
     else root?.focus();
   }
 
-  // ---- mini player: drag to a corner, resize from the inner one
+  // ---- mini player: drag it anywhere, resize from the corner facing the window's middle
   const PLACE_KEY = "noflex.miniPlayer.place";
   let place = $state(readPlace());
   let shift = $state(null);
   let gesture = null;
+  let miniHovered = $state(false);
+  let miniRevealed = $state(false);
+  let miniRevealTimer;
+  let revealingTap = false;
+  $effect(() => {
+    if (!mini) return;
+    const dismissOutside = (event) => {
+      if (!event.composedPath().includes(root)) dismissMini();
+    };
+    const kinds = ["pointerdown", "scroll"];
+    for (const kind of kinds) window.addEventListener(kind, dismissOutside, { capture: true, passive: true });
+    return () => {
+      for (const kind of kinds) window.removeEventListener(kind, dismissOutside, { capture: true });
+      dismissMini();
+      revealingTap = false;
+      gesture = shift = null;
+    };
+  });
+  function dismissMini() {
+    clearTimeout(miniRevealTimer);
+    miniHovered = miniRevealed = false;
+  }
+  function revealMini() {
+    miniRevealed = true;
+    clearTimeout(miniRevealTimer);
+    miniRevealTimer = setTimeout(() => (miniRevealed = false), 2600);
+  }
   function readPlace() {
     try {
       const saved = JSON.parse(localStorage.getItem(PLACE_KEY) ?? "null");
-      if (/^[tb][lr]$/.test(saved?.corner) && Number.isFinite(saved?.width)) return saved;
+      if (/^[tb][lr]$/.test(saved?.corner) && Number.isFinite(saved?.width)) {
+        return { x: 0, y: 0, ...saved };
+      }
     } catch { /* unreadable: the default */ }
-    return { corner: "br", width: 400 };
+    // Held by its nearest corner, `x` and `y` in from that corner's edges.
+    return { corner: "br", width: 400, x: 0, y: 0 };
   }
   $effect(() => { try { localStorage.setItem(PLACE_KEY, JSON.stringify(place)); } catch { /* storage unavailable */ } });
   // Matches the card's CSS clamp: a phone (below the sidebar's breakpoint) allows a smaller card.
   const clampWidth = (width) => Math.round(Math.max(innerWidth < 760 ? 160 : 240, Math.min(width, 720, innerWidth * 0.6)));
 
   function miniDown(event) {
-    if (event.button !== 0 || event.target.closest(".mini-btn")) return;
+    if (event.button !== 0 || gesture) return;
+    revealingTap = false;
+    if (event.pointerType === "touch" && miniRevealed) revealMini();
+    const button = event.target.closest(".mini-btn");
+    const fromExpand = button?.classList.contains("expand");
+    if (button && !fromExpand) return;
     const kind = event.target.closest(".grip") ? "resize" : "move";
-    gesture = { kind, x: event.clientX, y: event.clientY, width: root.offsetWidth, moved: false };
-    event.currentTarget.setPointerCapture(event.pointerId);
+    gesture = { kind, fromExpand, id: event.pointerId, x: event.clientX, y: event.clientY, width: root.offsetWidth, moved: false };
+    // Keep the native click on the button; a drag transfers capture to the card.
+    (fromExpand ? button : event.currentTarget).setPointerCapture(event.pointerId);
   }
   function miniMove(event) {
-    if (!gesture) return;
+    if (!gesture && event.pointerType !== "touch") miniHovered = true;
+    if (gesture?.id !== event.pointerId) return;
     const dx = event.clientX - gesture.x;
     const dy = event.clientY - gesture.y;
     if (!gesture.moved && Math.hypot(dx, dy) < 6) return;
+    if (!gesture.moved && gesture.fromExpand) event.currentTarget.setPointerCapture(event.pointerId);
     gesture.moved = true;
     if (gesture.kind === "resize") {
       // Away from the anchored corner grows it, along whichever axis moved further.
@@ -489,21 +578,46 @@
     }
     else shift = { x: dx, y: dy };
   }
-  function miniUp() {
+  function miniUp(event) {
+    if (gesture?.id !== event.pointerId) return;
     const done = gesture;
     gesture = null;
-    if (!done) return;
-    if (!done.moved) { if (done.kind !== "resize") resize(false); return; }
-    if (done.kind === "move") snap();
+    if (!done.moved) {
+      if (done.kind === "resize" || done.fromExpand) return;
+      if (event.pointerType === "touch" && !miniRevealed) {
+        revealingTap = true;
+        revealMini();
+      } else resize(false);
+      return;
+    }
+    if (done.kind === "move") settle();
   }
-  function miniCancel() { gesture = null; shift = null; }
-  // Let go anywhere, and it settles into the nearest corner.
-  async function snap() {
+  function miniCancel(event) {
+    if (gesture?.id !== event.pointerId) return;
+    gesture = null;
+    shift = null;
+  }
+  function miniClick(event) {
+    // Touch can send its click to a button that only appeared on pointerup.
+    if ((!revealingTap && !gesture) || !event.detail) return;
+    revealingTap = false;
+    event.stopPropagation();
+  }
+  // Let go anywhere, and it stays there, held by its nearest corner so a
+  // narrower window keeps it near the same edges. Close to an edge, it sits
+  // against it; the CSS keeps it inside the window.
+  async function settle() {
     const before = root.getBoundingClientRect();
     const vertical = before.top + before.height / 2 < innerHeight / 2 ? "t" : "b";
     const horizontal = before.left + before.width / 2 < innerWidth / 2 ? "l" : "r";
-    place.corner = vertical + horizontal;
+    Object.assign(place, { corner: vertical + horizontal, x: 0, y: 0 });
     shift = null;
+    await tick();
+    // Against the corner, to measure in from.
+    const home = root.getBoundingClientRect();
+    const inset = (d) => (d < 24 ? 0 : Math.round(d));
+    place.x = inset(horizontal === "l" ? before.left - home.left : home.right - before.right);
+    place.y = inset(vertical === "t" ? before.top - home.top : home.bottom - before.bottom);
     await tick();
     if (prefersReducedMotion()) return;
     const after = root.getBoundingClientRect();
@@ -599,12 +713,43 @@
       if (!(await restartSession(burned, Math.round(target * 1000)))) { restarting = null; waiting = false; }
     }, 350);
   }
+  /** The viewer's own skips, which the seek bubble counts; a seek from anywhere else goes through `seekTo`. */
   function skip(seconds, feedback = true) {
+    if (!video || isGuest || live) return;
     seekTo(mediaTime() + seconds);
+    countSkip(seconds);
     if (feedback) pulse(seconds > 0 ? ArrowClockwise : ArrowCounterClockwise);
   }
-  /** `side` puts it over the half that was tapped (-1 left, 1 right); `text` goes under the icon. */
-  function pulse(icon, side = 0, text = null) { flash = { icon, key: Date.now(), side, text }; }
+  /** `side` puts it over the half that was tapped (-1 left, 1 right). */
+  function pulse(icon, side = 0) { flash = { icon, key: Date.now(), side }; }
+
+  // ---- the seek bubble ------------------------------------------------------
+  // The playhead dot grows into a pill showing a run of skips' total, and
+  // shrinks back once the run has held still for SKIP_RUN_MS.
+  // The label's fade (--t-fast) and then the pill's shrink (--t).
+  const SETTLE_MS = 140 + 240;
+  let run = null;
+  let runTimer, settleTimer;
+  let runLabel = $state("");
+  let running = $state(false);
+  let settling = $state(false);
+  let labelWidth = $state(0);
+  function countSkip(seconds) {
+    run = skipRun(run, seconds, performance.now());
+    runLabel = skipLabel(run.total);
+    running = true;
+    settling = false;
+    clearTimeout(runTimer);
+    clearTimeout(settleTimer);
+    runTimer = setTimeout(() => {
+      run = null;
+      running = false;
+      settling = true;
+      settleTimer = setTimeout(() => (settling = false), motionMs(SETTLE_MS));
+    }, SKIP_RUN_MS);
+    // The scrubber has to be up for the bubble to be seen; the idle timer outlasts the run.
+    showChrome();
+  }
   function skipSegment() {
     if (offer?.kind !== "skip") return;
     seekTo(offer.segment.endMs / 1000);
@@ -647,16 +792,15 @@
     const side = event.clientX - rect.left < rect.width / 2 ? -1 : 1;
     const streak = taps && taps.side === side && event.timeStamp - taps.at < (taps.total ? 2 * TAP_GAP : TAP_GAP);
     if (!streak || live || isGuest) {
-      taps = { side, at: event.timeStamp, total: 0, chrome: chromeVisible };
+      taps = { side, at: event.timeStamp, total: 0 };
       if (chromeVisible) hideChrome(); else showChrome();
       return;
     }
-    // The streak's first tap was for skipping, not for the controls.
-    if (!taps.total) { if (taps.chrome) showChrome(); else hideChrome(); }
+    // The streak's first tap was for skipping, not for the controls, which the skip brings up for the bubble.
     taps.at = event.timeStamp;
     taps.total += skipStep;
     skip(side * skipStep, false);
-    pulse(side < 0 ? ArrowCounterClockwise : ArrowClockwise, side, `${taps.total} s`);
+    pulse(side < 0 ? ArrowCounterClockwise : ArrowClockwise, side);
   }
   function rootPointerMove(event) {
     if (event.pointerType !== "touch") showChrome();
@@ -677,6 +821,7 @@
 
   // A downloaded subtitle joins the file's tracks; the session lists it for
   // delivery only once restarted.
+  // A session lists its subtitle tracks when it starts, so a downloaded one needs a new session.
   async function useDownloadedSubtitle(index, tracks) {
     subtitleTracks = tracks.map((track, i) => ({ ...track, index: i }));
     subtitleIndex = index;
@@ -869,7 +1014,7 @@
     showChrome();
   }
   function scrubKey(event) {
-    if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); event.stopPropagation(); skip(event.key === "ArrowLeft" ? -5 : 5); }
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); event.stopPropagation(); skip(event.key === "ArrowLeft" ? -skipStep : skipStep); }
   }
 
   function sprite(time) {
@@ -1012,6 +1157,7 @@
     return () => {
       document.removeEventListener("fullscreenchange", onFullscreen);
       clearTimeout(idleTimer); clearInterval(heartbeat); clearInterval(countdownTimer); clearTimeout(restartTimer);
+      clearTimeout(runTimer); clearTimeout(settleTimer);
       finish();
     };
   });
@@ -1111,15 +1257,21 @@
 </Menu>
 {/snippet}
 
+{#if theater && !mini}<div class="theater {theater}" bind:this={curtain} aria-hidden="true" onanimationend={() => { if (theater === "down") theater = null; }}></div>{/if}
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <div
   class="player"
   class:idle={!chromeVisible && !mini}
   class:mini
+  class:entering={theater === "down"}
+  class:leaving={theater === "up"}
+  inert={theater === "up"}
   class:upright={pageMode}
   bind:this={root}
   data-corner={mini ? place.corner : undefined}
   style:--mini-w="{place.width}px"
+  style:--mini-x="{place.x}px"
+  style:--mini-y="{place.y}px"
   style:translate={shift ? `${shift.x}px ${shift.y}px` : undefined}
   role={mini ? "region" : "dialog"}
   aria-modal={mini ? undefined : "true"}
@@ -1163,9 +1315,11 @@
     {/if}
 
     {#if waiting && !error}<div class="center waiting"><span class="loader"></span></div>{/if}
-    {#if flash}{#key flash.key}<div class="center flash" class:back={flash.side < 0} class:ahead={flash.side > 0} aria-hidden="true"><span><flash.icon size={34} weight={flash.icon === Play || flash.icon === Pause ? "fill" : undefined} />{#if flash.text}<small class="tabular">{flash.text}</small>{/if}</span></div>{/key}{/if}
+    {#if flash}{#key flash.key}<div class="center flash" class:back={flash.side < 0} class:ahead={flash.side > 0} aria-hidden="true"><span><flash.icon size={34} weight={flash.icon === Play || flash.icon === Pause ? "fill" : undefined} /></span></div>{/key}{/if}
 
-    {#if error}
+    {#if error && mini}
+      <div class="center mini-error" role="alert"><WarningCircle size={22} /><span class="sr-only">{error}</span></div>
+    {:else if error}
       <div class="center error" role="alert">
         <WarningCircle size={30} />
         <p>{error}</p>
@@ -1176,12 +1330,15 @@
     {#if pageMode && !live}<span class="line-progress" aria-hidden="true" style:width="{duration ? (current / duration) * 100 : 0}%"></span>{/if}
     {#if mini}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="mini-ui" onpointerdown={miniDown} onpointermove={miniMove} onpointerup={miniUp} onpointercancel={miniCancel}>
+      <div class="mini-ui" class:revealed={miniHovered || miniRevealed}
+        onpointerenter={(event) => { if (event.pointerType !== "touch") miniHovered = true; }}
+        onpointerleave={(event) => { if (event.pointerType !== "touch") miniHovered = false; }}
+        onpointerdown={miniDown} onpointermove={miniMove} onpointerup={miniUp} onpointercancel={miniCancel} onclickcapture={miniClick}>
         {#if !live}<span class="mini-progress" style:width="{duration ? (current / duration) * 100 : 0}%"></span>{/if}
         <span class="grip" aria-hidden="true"></span>
-        <button class="mini-btn expand" aria-label="Expand player" onclick={() => resize(false)}><CornersOut size={18} /></button>
+        <button class="mini-btn expand" aria-label="Expand player" onclick={() => resize(false)}><CornersOut size={22} /></button>
         <div class="mini-text"><strong>{playback.title}</strong>{#if playback.subtitle}<small>{playback.subtitle}</small>{/if}</div>
-        {#if !isGuest}<button class="mini-btn play" aria-label={paused ? "Play" : "Pause"} onclick={toggle}>{#if paused}<Play size={24} weight="fill" />{:else}<Pause size={24} weight="fill" />{/if}</button>{/if}
+        {#if !isGuest}<button class="mini-btn play" aria-label={paused ? "Play" : "Pause"} onclick={toggle}>{#if paused}<Play size={18} weight="fill" />{:else}<Pause size={18} weight="fill" />{/if}</button>{/if}
         <button class="mini-btn close" aria-label="Close player" onclick={close}><X size={18} /></button>
       </div>
     {:else}
@@ -1239,7 +1396,7 @@
             <span class="played" style:width="{duration ? (current / duration) * 100 : 0}%"></span>
             {#each chapters as chapter}{#if duration && chapter.positionMs > 0}<span class="tick" style:left="{(chapter.positionMs / 1000 / duration) * 100}%"></span>{/if}{/each}
             {#if duration}{#each segments as segment (`${segment.kind}${segment.startMs}`)}<span class="segment-zone" style:left="{(segment.startMs / 1000 / duration) * 100}%" style:width="{((segment.endMs - segment.startMs) / 1000 / duration) * 100}%"></span>{/each}{/if}
-            <span class="knob" style:left="{duration ? (current / duration) * 100 : 0}%"></span>
+            <span class="knob" class:bubble={running} class:settling style:--at={duration ? (current / duration) * 100 : 0} style:--label="{labelWidth}px" aria-hidden="true"><span class="label tabular" bind:offsetWidth={labelWidth}>{runLabel}</span></span>
           </div>
           {#if hover}
             <div class="preview" style:left="clamp(90px, {hover.x}%, calc(100% - 90px))">
@@ -1313,13 +1470,23 @@
   .player :global(.skip-steps) { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; }
   .player :global(.skip-steps .nf-menu-item) { justify-content: center; font-variant-numeric: tabular-nums; }
   .player :global(.skip-steps .nf-menu-item[data-state="checked"]) { color: var(--accent); background: var(--surface-2); }
-  .player { position: fixed; inset: 0; z-index: 70; background: #000; color: #fff; outline: none; animation: player-in 420ms var(--ease-out); overflow: hidden; overscroll-behavior: contain; view-transition-name: nf-player; }
+  .player { position: fixed; inset: 0; z-index: 70; background: #000; color: #fff; outline: none; overflow: hidden; overscroll-behavior: contain; view-transition-name: nf-player; }
+  /* Firefox's visible viewport can resize before the fixed box catches up to its toolbar. */
+  .player:not(.mini, :fullscreen) { bottom: auto; height: 100dvh; }
+  /* Lights down: the page dims to black under a curtain, then the picture and its
+     controls fade in over it. Lights up runs the other way, the picture first. */
+  .theater { position: fixed; inset: 0; z-index: 70; background: #000; pointer-events: none; }
+  .theater.down { animation: theater-show var(--theater-dim) var(--ease-in-out) both; }
+  .theater.up { animation: theater-hide var(--theater-up) var(--ease-out) var(--theater-out) both; }
+  .player.entering { animation: theater-show var(--theater-controls-in) var(--ease-out) var(--theater-controls-after) both; }
+  .player.leaving { animation: theater-hide var(--theater-out) var(--ease-in-out) both; }
+  @keyframes theater-show { from { opacity: 0; } }
+  @keyframes theater-hide { to { opacity: 0; } }
   /* Full size, the page beneath holds still: a drag on the player would otherwise
      scroll it, and on a phone move the browser's toolbar and the player with it. */
-  :global(html:has(.player:not(.mini))) { overflow: hidden; }
+  :global(html:has(.player:not(.mini, .leaving))) { overflow: hidden; }
   :global(::view-transition-group(nf-player)) { animation-duration: 340ms; animation-timing-function: var(--ease-out); }
   :global(::view-transition-old(nf-player)), :global(::view-transition-new(nf-player)) { height: 100%; object-fit: cover; }
-  @keyframes player-in { from { opacity: 0; transform: scale(1.02); } }
   .player.idle { cursor: none; }
   .stage { position: absolute; inset: 0; overflow: hidden; }
   .poster-bg { position: absolute; inset: 0; opacity: 0.25; filter: blur(30px) saturate(1.2); transform: scale(1.1); }
@@ -1352,7 +1519,6 @@
   .center { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; pointer-events: none; }
   .loader { width: 54px; height: 54px; border-radius: 50%; border: 3px solid rgb(255 255 255 / 0.15); border-top-color: #fff; animation: spin 0.9s linear infinite; }
   .flash span { display: grid; place-content: center; justify-items: center; gap: 2px; width: 84px; height: 84px; border-radius: 50%; background: rgb(0 0 0 / 0.45); backdrop-filter: blur(8px); animation: flash 600ms var(--ease-out) forwards; }
-  .flash small { font-size: 0.76rem; font-weight: 650; }
   .flash.back { justify-items: start; padding-left: 12%; }
   .flash.ahead { justify-items: end; padding-right: 12%; }
   @keyframes flash { 0% { opacity: 0; transform: scale(0.7); } 25% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(1.25); } }
@@ -1367,8 +1533,20 @@
   .played { background: var(--accent); }
   .segment-zone { background: rgb(255 255 255 / 0.18); border-radius: 0; }
   .tick { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1.5px; background: rgb(0 0 0 / 0.65); }
-  .knob { position: absolute; top: 50%; width: 15px; height: 15px; margin: -7.5px 0 0 -7.5px; border-radius: 50%; background: #fff; box-shadow: 0 2px 8px rgb(0 0 0 / 0.5); transform: scale(0); transition: transform 200ms var(--ease-spring); }
+  /* The rail is a container so the bubble can clamp to it by its own animated width. */
+  .rail { container-type: inline-size; }
+  .knob { position: absolute; top: 50%; left: calc(var(--at) * 1%); width: 15px; height: 15px; translate: -50% -50%; overflow: hidden; border-radius: 99px; background: #fff; box-shadow: 0 2px 8px rgb(0 0 0 / 0.5); transform: scale(0); transition: transform 200ms var(--ease-spring); }
   .scrub.active .knob, .scrub:focus-visible .knob { transform: scale(1); }
+  /* The seek bubble: the knob grown round a run of skips' total, on the spring, then the label
+     fades and it shrinks back on the ease-out. Centred on the playhead, it stays on the rail. */
+  .scrub .knob.bubble { width: calc(var(--label) + 20px); height: 30px; transform: scale(1); transition: width var(--t-slow) var(--ease-spring), height var(--t-slow) var(--ease-spring), transform var(--t-slow) var(--ease-spring); }
+  .knob:is(.bubble, .settling) { translate: clamp(calc(var(--at) * -1cqw), -50%, calc((100 - var(--at)) * 1cqw - 100%)) -50%; }
+  .knob.settling { transition: width var(--t) var(--ease-out) var(--t-fast), height var(--t) var(--ease-out) var(--t-fast), transform var(--t) var(--ease-out) var(--t-fast); }
+  .knob .label { position: absolute; top: 50%; left: 50%; translate: -50% -50%; color: var(--bg); font-size: 0.78rem; font-weight: 600; line-height: 1; white-space: nowrap; opacity: 0; transition: opacity var(--t-fast) var(--ease-out); }
+  .knob.bubble .label { opacity: 1; transition-delay: 60ms; }
+  @media (prefers-reduced-motion: reduce) {
+    .knob, .knob .label { transition-delay: 0s !important; }
+  }
   .preview { position: absolute; bottom: 30px; translate: -50% 0; display: grid; justify-items: center; gap: 6px; pointer-events: none; animation: pop-in 140ms var(--ease-out); }
   .sprite { display: block; border-radius: 10px; background-repeat: no-repeat; box-shadow: 0 0 0 2px rgb(255 255 255 / 0.9), var(--shadow-3); }
   .preview small { font-size: 0.78rem; color: rgb(255 255 255 / 0.8); max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1459,28 +1637,38 @@
   .details { position: relative; padding-bottom: max(24px, env(safe-area-inset-bottom)); }
   .details .up-next, .details .info { position: static; width: auto; max-height: none; margin: 12px 12px 0; }
 
-  /* Mini player: a card in a corner of the window. */
-  .player.mini { inset: auto; z-index: 60; border-radius: var(--r); box-shadow: var(--shadow-3), 0 0 0 1px var(--line-strong); animation: none; touch-action: none; width: clamp(240px, var(--mini-w), min(720px, 60vw)); aspect-ratio: 16 / 9; }
-  .player[data-corner^="t"] { top: calc(var(--topbar-h) + 12px); }
-  .player[data-corner^="b"] { bottom: 20px; }
-  .player[data-corner$="l"] { left: calc(var(--nav-w) + 20px); }
-  .player[data-corner$="r"] { right: 20px; }
+  /* Mini player: a card anywhere in the window, placed from its nearest corner
+     and kept between the edges however the window changes. */
+  .player.mini {
+    --edge-t: calc(var(--topbar-h) + 12px); --edge-b: 20px; --edge-l: calc(var(--nav-w) + 20px); --edge-r: 20px;
+    --card-w: clamp(240px, var(--mini-w), min(720px, 60vw));
+    --dx: clamp(0px, var(--mini-x), max(0px, 100vw - var(--edge-l) - var(--edge-r) - var(--card-w)));
+    --dy: clamp(0px, var(--mini-y), max(0px, 100dvh - var(--edge-t) - var(--edge-b) - var(--card-w) * 9 / 16));
+    inset: auto; z-index: 60; border-radius: var(--r); box-shadow: var(--shadow-3), 0 0 0 1px var(--line-strong); touch-action: none; width: var(--card-w); aspect-ratio: 16 / 9;
+  }
+  .player[data-corner^="t"] { top: calc(var(--edge-t) + var(--dy)); }
+  .player[data-corner^="b"] { bottom: calc(var(--edge-b) + var(--dy)); }
+  .player[data-corner$="l"] { left: calc(var(--edge-l) + var(--dx)); }
+  .player[data-corner$="r"] { right: calc(var(--edge-r) + var(--dx)); }
   .mini .poster-bg { display: none; }
   .mini-ui { position: absolute; inset: 0; z-index: 3; cursor: grab; }
-  .mini-ui::before { content: ""; position: absolute; inset: 0; background: linear-gradient(rgb(0 0 0 / 0.55), transparent 38%, transparent 52%, rgb(0 0 0 / 0.75)); }
+  .mini-ui::before { content: ""; position: absolute; inset: 0; background: rgb(0 0 0 / 0.45); }
   .mini-ui::before, .mini-btn, .mini-ui .mini-text, .grip { opacity: 0; transition: opacity var(--t) var(--ease-out); }
-  .player.mini:hover :is(.mini-ui::before, .mini-btn, .mini-text, .grip), .mini-ui:focus-within :is(.mini-btn, .mini-text) { opacity: 1; }
-  .player.mini:hover .mini-ui::before, .mini-ui:focus-within::before { opacity: 1; }
-  /* Over the grip, whose enlarged hit area reaches under Expand on a phone's small card. */
-  .mini-btn { position: absolute; z-index: 3; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: #fff; background: rgb(0 0 0 / 0.35); cursor: pointer; transition: opacity var(--t) var(--ease-out), background var(--t), transform var(--t-fast) var(--ease-out); }
-  .mini-btn:hover { background: rgb(255 255 255 / 0.2); }
+  .mini-ui:is(.revealed, :has(:focus-visible))::before, .mini-ui:is(.revealed, :has(:focus-visible)) :is(.mini-btn, .mini-text), .mini-ui.revealed .grip { opacity: 1; }
+  .mini-ui:is(.revealed, :has(:focus-visible)) .mini-btn { pointer-events: auto; }
+  .mini .waiting .loader { width: 22px; height: 22px; border-width: 2px; }
+  .mini-error { color: var(--danger); }
+  /* Beside the centred Expand button rather than under it. */
+  .mini:has(.mini-ui.revealed, .mini-ui :focus-visible) :is(.waiting, .mini-error) { translate: -42px 0; }
+  /* Over the grip, whose enlarged hit area reaches under Play on a phone's small card. */
+  .mini-btn { position: absolute; z-index: 3; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: #fff; cursor: pointer; pointer-events: none; transition: opacity var(--t) var(--ease-out), transform var(--t-fast) var(--ease-out); }
   .mini-btn:active { transform: scale(0.9); }
-  .mini-btn.expand { top: 14px; left: 14px; }
+  .mini-btn.expand { top: 50%; left: 50%; translate: -50% -50%; width: 44px; height: 44px; }
+  .mini-btn.play { top: 14px; left: 14px; }
   .mini-btn.close { top: 14px; right: 14px; }
-  .mini-btn.play { top: 50%; left: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; }
-  .mini-ui .mini-text { position: absolute; left: 14px; right: 14px; bottom: 12px; display: grid; pointer-events: none; }
+  .mini-ui .mini-text { position: absolute; left: 14px; right: 14px; bottom: 12px; display: grid; text-shadow: 0 0 2px #000, 0 1px 3px #000; pointer-events: none; }
   .mini-text strong { font-size: 0.86rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .mini-text small { color: rgb(255 255 255 / 0.65); font-size: 0.74rem; }
+  .mini-text small { color: var(--text); font-size: 0.74rem; }
   .mini-progress { position: absolute; z-index: 1; left: 0; bottom: 0; height: 3px; background: var(--accent); pointer-events: none; }
   /* The corner that points into the window resizes. */
   .grip { position: absolute; z-index: 2; width: 14px; height: 14px; border: 0 solid rgb(255 255 255 / 0.85); }
@@ -1489,18 +1677,12 @@
   [data-corner="bl"] .grip { top: 4px; right: 4px; border-width: 2px 2px 0 0; border-top-right-radius: 6px; cursor: nesw-resize; }
   [data-corner="tr"] .grip { bottom: 4px; left: 4px; border-width: 0 0 2px 2px; border-bottom-left-radius: 6px; cursor: nesw-resize; }
   [data-corner="tl"] .grip { bottom: 4px; right: 4px; border-width: 0 2px 2px 0; border-bottom-right-radius: 6px; cursor: nwse-resize; }
-  @media (hover: none) { .mini-ui::before, .mini-btn, .mini-ui .mini-text, .grip { opacity: 1; } }
 
   /* A phone's card is smaller, clears the navigation bar, and sits nearer the edges. */
   @media (max-width: 759px) {
-    .player.mini { width: clamp(160px, var(--mini-w), 60vw); }
-    .player[data-corner^="t"] { top: calc(var(--topbar-h) + 8px); }
-    .player[data-corner^="b"] { bottom: calc(76px + env(safe-area-inset-bottom)); }
-    .player[data-corner$="l"] { left: 12px; }
-    .player[data-corner$="r"] { right: 12px; }
-    .mini-btn.expand { top: 8px; left: 8px; }
+    .player.mini { --card-w: clamp(160px, var(--mini-w), 60vw); --edge-t: calc(var(--topbar-h) + 8px); --edge-b: calc(76px + env(safe-area-inset-bottom)); --edge-l: 12px; --edge-r: 12px; }
+    .mini-btn.play { top: 8px; left: 8px; }
     .mini-btn.close { top: 8px; right: 8px; }
-    .mini-btn.play { width: 44px; height: 44px; margin: -22px 0 0 -22px; }
     .mini-ui .mini-text { left: 10px; right: 10px; bottom: 8px; }
     .mini-text small { display: none; }
   }

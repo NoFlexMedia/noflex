@@ -1,4 +1,3 @@
-# This tree's libmpv, from packaging/darwin/fetch-mpv-framework.sh, and the
-# build it is.
+# This tree's libmpv, from packaging/libmpv/fetch.sh ios, and the build it is.
 /ios/media_kit_libs_ios_video/Mpv.xcframework/
-/ios/media_kit_libs_ios_video/Mpv.xcframework.key
+/ios/media_kit_libs_ios_video/Mpv.xcframework.sha256

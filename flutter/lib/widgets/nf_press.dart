@@ -10,8 +10,6 @@ import '../theme.dart';
 /// Whether a control is held. Feed it `InkWell.onHighlightChanged`, which a
 /// scroll taking over the gesture also ends.
 final class Press {
-  static const sink = Duration(milliseconds: 90);
-
   final down = signal(false);
   final _held = Stopwatch();
   Timer? _release;
@@ -26,7 +24,7 @@ final class Press {
       return;
     }
     // A quick tap lifts within a frame of landing, which would show nothing.
-    final left = sink - _held.elapsed;
+    final left = NfMotion.pressDown - _held.elapsed;
     if (left <= Duration.zero) {
       down.value = false;
     } else {
@@ -43,7 +41,7 @@ class NfSink extends StatelessWidget {
     super.key,
     required this.press,
     required this.child,
-    this.scale = 0.965,
+    this.scale = NfMotion.pressScale,
   });
 
   final Press press;
@@ -61,9 +59,11 @@ class NfSink extends StatelessWidget {
           duration: still
               ? Duration.zero
               : down
-              ? Press.sink
-              : const Duration(milliseconds: 220),
-          curve: down ? NfMotion.easeOut : NfMotion.spring,
+              ? NfMotion.pressDown
+              : NfMotion.pressUp,
+          // Both ways, as on the web: it overshoots a touch going down too,
+          // which is what makes it feel physical.
+          curve: NfMotion.spring,
           child: child,
         );
       },
@@ -74,7 +74,11 @@ class NfSink extends StatelessWidget {
 /// A control that sinks as a whole. [builder] gets what its `InkWell` should
 /// call for `onHighlightChanged`.
 class NfPressable extends StatefulWidget {
-  const NfPressable({super.key, required this.builder, this.scale = 0.965});
+  const NfPressable({
+    super.key,
+    required this.builder,
+    this.scale = NfMotion.pressScale,
+  });
 
   final double scale;
   final Widget Function(BuildContext context, ValueChanged<bool> onPress)

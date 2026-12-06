@@ -18,6 +18,7 @@
   --r-l: 1.8vh;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-spring: linear(0, 0.06 2.4%, 0.24 5.2%, 0.86 13%, 1.04 17.6%, 1.09 21%, 1.07 25.4%, 1.01 33%, 0.99 41%, 1);
+  --t-fast: 140ms;
   --t: 240ms;
   --t-slow: 520ms;
   --gutter: 6vh;
@@ -77,6 +78,17 @@ h1 { margin: 0; font-size: 5vh; font-weight: 650; letter-spacing: -0.02em; line-
 #played { background: var(--accent); transition: width 900ms linear; }
 body.seeking #played { transition: none; }
 
+/* The seek bubble: the playhead, hidden at rest as the web's knob is, grown round a
+   run of skips' total on the spring. Settling, the label fades and then it shrinks
+   back on the ease-out. Centred on the playhead, it stays on the rail. */
+.track { position: relative; }
+.bubble { --dot: 2vh; --pad: 1.2vh; position: absolute; top: 50%; left: calc(var(--at, 0) * 1%); width: var(--dot); height: var(--dot); translate: -50% -50%; overflow: hidden; border-radius: 99vh; background: var(--text); box-shadow: 0 0.3vh 1vh rgb(0 0 0 / 0.5); transform: scale(0); transition: transform var(--t) var(--ease-out); }
+.bubble:is(.on, .settling) { left: clamp(calc(var(--label) / 2 + var(--pad)), calc(var(--at, 0) * 1%), calc(100% - var(--label) / 2 - var(--pad))); }
+.bubble.on { width: calc(var(--label) + var(--pad) * 2); height: calc(var(--dot) * 2); transform: scale(1); transition: width var(--t-slow) var(--ease-spring), height var(--t-slow) var(--ease-spring), transform var(--t-slow) var(--ease-spring); }
+.bubble.settling { transition: width var(--t) var(--ease-out) var(--t-fast), height var(--t) var(--ease-out) var(--t-fast), transform var(--t) var(--ease-out) var(--t-fast); }
+.bubble span { position: absolute; top: 50%; left: 50%; translate: -50% -50%; color: var(--bg); font-size: 2vh; font-weight: 600; line-height: 1; white-space: nowrap; opacity: 0; transition: opacity var(--t-fast) var(--ease-out); }
+.bubble.on span { opacity: 1; transition-delay: 60ms; }
+
 /* Smart displays get buttons; a TV is steered from the sender or its remote. */
 .touch { display: none; justify-content: center; align-items: center; gap: 5vh; }
 body.touchscreen .touch { display: flex; }
@@ -98,4 +110,5 @@ body.stats-on .stats { opacity: 1; transform: none; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
+  .bubble, .bubble span { transition-delay: 0s !important; }
 }

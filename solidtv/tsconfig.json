@@ -25,7 +25,14 @@
       "$tracks": ["../lib/ts/tracks.ts"],
       "$player": ["../lib/ts/player.ts"],
       "$refresh": ["../lib/ts/refresh.ts"]
-    }
+    },
+    "plugins": [
+      {
+        "name": "gql.tada/ts-plugin",
+        "schema": "../backend/crates/noflex-graphql/tests/snapshots/schema.graphql",
+        "tadaOutputLocation": "./src/lib/graphql/graphql-env.d.ts"
+      }
+    ]
   },
   "include": ["src", "vite.config.ts"]
 }

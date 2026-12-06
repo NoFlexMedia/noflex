@@ -11,7 +11,7 @@
 //     plugin under `plugins/`.
 //   - `plugin-dev <name>` — same as plugin-build, then symlinks the
 //     output into `$XDG_CONFIG_HOME/noflex/plugins/` so the running
-//     server picks it up via hot-reload.
+//     server picks it up via hot-reload (a copy where Windows refuses).
 //   - `ffmpeg-fetch <target> <out>` — download the ffmpeg build the lock pins.
 //   - `ffmpeg-verify <target> <dir>` — check an ffmpeg has what we require.
 //   - `ffmpeg-lock [<tag> | --check]` — pin an ffmpeg-builds release.
@@ -257,22 +257,43 @@ fn plugin_dev(names: &[String]) -> Result<()> {
         let wasm = plugin.output_wasm()?;
         let dest = user_dir.join(format!("{}.wasm", plugin.plugin_id));
         let _ = std::fs::remove_file(&dest);
-        std::os::unix::fs::symlink(&wasm, &dest)
-            .with_context(|| format!("symlink {} -> {}", wasm.display(), dest.display()))?;
-        println!("==> linked {} -> {}", dest.display(), wasm.display());
+        link_or_copy(&wasm, &dest)?;
     }
     Ok(())
 }
 
-fn user_plugin_dir() -> Result<PathBuf> {
-    if let Ok(xdg) = env::var("XDG_CONFIG_HOME") {
-        return Ok(PathBuf::from(xdg).join("noflex").join("plugins"));
+/// Symlinks `dest` to `wasm`, so a rebuild reaches the server without rerunning
+/// this. Windows lets only an administrator or Developer Mode make symlinks, so
+/// there a refused one falls back to a copy, which the next `plugin-dev` refreshes.
+fn link_or_copy(wasm: &Path, dest: &Path) -> Result<()> {
+    #[cfg(unix)]
+    let linked = std::os::unix::fs::symlink(wasm, dest);
+    #[cfg(windows)]
+    let linked = std::os::windows::fs::symlink_file(wasm, dest);
+    match linked {
+        Ok(()) => println!("==> linked {} -> {}", dest.display(), wasm.display()),
+        Err(_) if cfg!(windows) => {
+            std::fs::copy(wasm, dest)
+                .with_context(|| format!("copy {} to {}", wasm.display(), dest.display()))?;
+            println!("==> copied {} to {}", wasm.display(), dest.display());
+        }
+        Err(e) => {
+            return Err(e)
+                .with_context(|| format!("symlink {} -> {}", wasm.display(), dest.display()));
+        }
     }
-    let home = env::var("HOME").context("HOME unset; cannot resolve user plugin dir")?;
-    Ok(PathBuf::from(home)
-        .join(".config")
-        .join("noflex")
-        .join("plugins"))
+    Ok(())
+}
+
+/// The user tier of the server's plugin search path: `$XDG_CONFIG_HOME/noflex/plugins`, or
+/// `.config/noflex/plugins` in the home directory, on every platform, as
+/// `user_config_dir` in `noflex-server/src/config.rs` resolves it.
+fn user_plugin_dir() -> Result<PathBuf> {
+    let config = env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| directories::UserDirs::new().map(|u| u.home_dir().join(".config")))
+        .context("no XDG_CONFIG_HOME or home directory to put the plugin in")?;
+    Ok(config.join("noflex").join("plugins"))
 }
 
 #[derive(Debug)]

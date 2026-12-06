@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+# RFC 9116 recommends Expires less than a year out: renew it each year.
 Contact: https://github.com/NoFlexMedia/noflex/security/advisories/new
 Expires: 2027-11-11T00:00:00.000Z
 Preferred-Languages: en

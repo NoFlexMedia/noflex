@@ -10,10 +10,16 @@ import { makeEventListener } from "@solid-primitives/event-listener";
 import { activeElement, type ElementNode } from "@solidtv/solid";
 import { createComputed, createEffect, on, type ParentProps } from "solid-js";
 import { arrive, leaveBack, noteFocus, setNavigation, settle } from "$lib/focus.js";
+import { flight, launchBack, setMorphRoot } from "$lib/morph.js";
+import { richMotion } from "$lib/motion.js";
 import { ui } from "$lib/ui.js";
-import { SCREEN } from "../theme.js";
+import { ease, SCREEN } from "../theme.js";
 import CardMenu from "$components/CardMenu.js";
+import Morph from "$components/Morph.js";
 import Nav from "$components/Nav.js";
+
+const ENTER = { duration: 260, easing: ease.out };
+const ENTER_RISE = 12;
 
 // The routes `index.tsx` keeps alive, which come back with their own focus.
 const KEPT_ALIVE = /^\/(browse\/[^/]+)?$/;
@@ -66,6 +72,17 @@ export default function Shell(props: ParentProps) {
   // Each page brings its own art, if it has any. Ahead of effects, or this would
   // clear what a page with its data already cached has just set.
   createComputed(on(() => location.pathname, () => { ui.backdrop = null; }, { defer: true }));
+  // The web's page change: the new page fades in, settling up from just below.
+  createEffect(on(() => location.pathname, () => {
+    if (!page || !richMotion()) return;
+    // A poster in flight measures where it lands as the page stands: it only fades.
+    const rise = flight() ? 0 : ENTER_RISE;
+    // Never quite 0: the renderer doesn't load or lay out what it wouldn't draw, so the
+    // new page's text and art would only start once the fade was under way.
+    page.alpha = 0.001;
+    page.y = rise;
+    page.animate({ alpha: 1, y: 0 }, ENTER).start();
+  }, { defer: true }));
 
   const inNav = () => !!nav?.states.has("$focus");
   const atDestination = () => location.pathname.indexOf("/works/") !== 0 && !/\/all$/.test(location.pathname);
@@ -91,15 +108,17 @@ export default function Shell(props: ParentProps) {
     }
     if (atDestination()) return openNav();
     backing = true;
+    if (location.pathname.indexOf("/works/") === 0) launchBack();
     leaveBack((path) => KEPT_ALIVE.test(path));
     navigate(-1);
     return true;
   }
 
   return (
-    <view width={SCREEN.width} height={SCREEN.height} forwardFocus={1} onBack={back} onLeft={openNav} onRight={closeNav}>
+    <view ref={setMorphRoot} width={SCREEN.width} height={SCREEN.height} forwardFocus={1} onBack={back} onLeft={openNav} onRight={closeNav}>
       <Nav ref={(node: ElementNode) => { nav = node; }} onPicked={() => page?.setFocus()} />
       <view ref={(node: ElementNode) => { page = node; }} width={SCREEN.width} height={SCREEN.height} forwardFocus={0} children={props.children} />
+      <Morph />
       <CardMenu />
     </view>
   );

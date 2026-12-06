@@ -12,12 +12,13 @@
   import { goto } from "$app/navigation";
   import { Dialog } from "bits-ui";
   import { fade, scale } from "svelte/transition";
-  import { cubicOut } from "svelte/easing";
+  import { expoOut } from "svelte/easing";
   import { graphql } from "$houdini";
   import { fetchQuery } from "$lib/graphql.js";
   import { subtitleFor } from "$lib/playback.svelte.js";
   import { connectedServers, servers } from "$lib/servers.svelte.js";
   import { app } from "$lib/session.svelte.js";
+  import { motionMs } from "$lib/ui.svelte.js";
   import { titleCase } from "$format";
   import Artwork from "$components/Artwork.svelte";
 
@@ -85,12 +86,12 @@
 <Dialog.Root bind:open>
   <Dialog.Portal>
     <Dialog.Overlay forceMount>
-      {#snippet child({ props, open })}{#if open}<div {...props} class="overlay" transition:fade={{ duration: 160 }}></div>{/if}{/snippet}
+      {#snippet child({ props, open })}{#if open}<div {...props} class="overlay" transition:fade={{ duration: motionMs(200) }}></div>{/if}{/snippet}
     </Dialog.Overlay>
     <Dialog.Content forceMount>
       {#snippet child({ props, open })}
         {#if open}
-          <div {...props} class="palette" transition:scale={{ start: 0.97, duration: 200, easing: cubicOut }}>
+          <div {...props} class="palette" in:scale={{ start: 0.96, duration: motionMs(280), easing: expoOut }} out:scale={{ start: 0.97, duration: motionMs(160), easing: expoOut }}>
             <Dialog.Title class="sr-only">Search and jump</Dialog.Title>
             <div class="input">
               <MagnifyingGlass size={20} />

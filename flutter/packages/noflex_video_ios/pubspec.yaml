@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# The iOS app's libmpv: the LGPL Mpv.xcframework packaging/darwin builds from
-# mpv-build, in place of media_kit's. Named media_kit_libs_ios_video so the
+# The iOS app's libmpv: libmpv-builds' LGPL Mpv.xcframework (packaging/libmpv),
+# in place of media_kit's. Named media_kit_libs_ios_video so the
 # app's dependency_overrides can swap it in and media_kit_video, which links
 # that package's Mpv product by name, links this one unchanged.
 name: media_kit_libs_ios_video

@@ -19,7 +19,7 @@ import Button from "$components/Button.js";
 import HandOff from "$components/HandOff.js";
 import Icon from "$components/Icon.js";
 import Rail, { railHeight } from "$components/Rail.js";
-import Skeleton from "$components/Skeleton.js";
+import { HomeSkeleton } from "$components/Skeleton.js";
 import State from "$components/State.js";
 
 const TOP_LEVEL = ["MOVIE", "SERIES", "ALBUM", "AUDIO_BOOK"];
@@ -27,18 +27,11 @@ const DWELL = 9000;
 const HERO_HEIGHT = 760;
 const STACK_TOP = 120;
 const STACK_BOTTOM = 572;
+const HERO_BUTTONS_Y = 596;
 // Libraries are added and scanned in a browser; an empty Home follows along.
 const EMPTY_POLL_MS = 10_000;
 /** The least time between two reads of an empty Home as a scan fills it. */
 const FILL_MS = 4000;
-
-interface HomeData {
-  contentCategories: { category: string; workCount: number }[];
-  continueWatching: { nodes: Work[] };
-  recentlyAdded: { nodes: Work[] };
-  recentlyPlayed: { nodes: Work[] };
-  recommendations: { nodes: Work[] };
-}
 
 export function resumeLabel(work: Work, known = userDataOf(work)): string {
   if (known && !known.played && (known.positionMs ?? 0) > 60_000) {
@@ -65,7 +58,7 @@ function Hero(props: { items: Work[] }) {
 
   return (
     <view width={PAGE_WIDTH} height={HERO_HEIGHT} forwardFocus={0} onFocusChanged={setHolding}>
-      <Row y={596} width={1000} height={80} gap={20} scroll="none">
+      <Row y={HERO_BUTTONS_Y} width={1000} height={80} gap={20} scroll="none">
         <Button
           size="lg"
           kind="primary"
@@ -99,7 +92,7 @@ function Hero(props: { items: Work[] }) {
 }
 
 export default function Home(props: { isAlive?: () => boolean }) {
-  const home = createQuery<HomeData>(HOME);
+  const home = createQuery(HOME);
   const data = home.data;
 
   // Back from the player: Continue watching has moved on. Kept alive, so a title played
@@ -135,7 +128,7 @@ export default function Home(props: { isAlive?: () => boolean }) {
     let found = "";
     let filled = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const stop = subscribe(SERVER_ACTIVITY_UPDATES, {}, (data: { serverActivity: { scans: { libraryId: string; run: { added: number } | null }[] } }) => {
+    const stop = subscribe(SERVER_ACTIVITY_UPDATES, {}, (data) => {
       const now = data.serverActivity.scans.map((scan) => `${scan.libraryId}:${scan.run?.added ?? 0}`).join();
       if (now === found) return;
       found = now;
@@ -172,7 +165,7 @@ export default function Home(props: { isAlive?: () => boolean }) {
   return (
     <view x={PAGE_X} width={PAGE_WIDTH} height={SCREEN.height} forwardFocus={0}>
       <Show when={data()} fallback={
-        <Show when={home.error()} fallback={<Skeleton y={140} />}>
+        <Show when={home.error()} fallback={<HomeSkeleton heroHeight={HERO_HEIGHT} textBottom={STACK_BOTTOM} buttonsY={HERO_BUTTONS_Y} />}>
           <State areaWidth={PAGE_WIDTH} autofocus kind="error" title="Home is out of reach" message={home.error()} action={() => void home.refetch()} />
         </Show>
       }>

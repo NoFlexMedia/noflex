@@ -17,3 +17,7 @@ export const appWidth = windowed ? width / scale : SCREEN.width;
 export const appHeight = windowed ? height / scale : SCREEN.height;
 export const originX = (appWidth - SCREEN.width) / 2;
 export const originY = (appHeight - SCREEN.height) / 2;
+/** Device pixels per window pixel: the canvas never draws more pixels than the panel has. */
+export const physicalRatio = scale >= 1 ? 1 : (windowed && window.devicePixelRatio) || 1;
+/** Device pixels per design pixel, which is all the detail an image can show. */
+export const pixelRatio = scale * physicalRatio;

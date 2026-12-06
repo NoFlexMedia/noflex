@@ -5,6 +5,7 @@ fragment WorkCard on Work {
   id
   kind
   parentId
+  seriesId
   libraryId
   title
   year

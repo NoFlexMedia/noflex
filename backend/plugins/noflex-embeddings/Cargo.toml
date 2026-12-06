@@ -19,7 +19,7 @@ wit-bindgen = { version = "0.63", default-features = false, features = ["macros"
 # wasi libc++). The pure-Rust backend needs neither.
 tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
 # Named only to implement its `custom` backend; see `.cargo/config.toml`.
-getrandom = "0.3"
+getrandom = "0.4"
 
 # Keep debug info in the released `.wasm` so trap backtraces include
 # the source-level function names and (with WASMTIME_BACKTRACE_DETAILS=1)

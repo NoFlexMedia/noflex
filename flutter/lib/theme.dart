@@ -51,6 +51,62 @@ abstract final class NfMotion {
   static const fast = Duration(milliseconds: 140);
   static const base = Duration(milliseconds: 240);
   static const slow = Duration(milliseconds: 520);
+
+  /// `--nav-t`: the sidebar collapsing and expanding.
+  static const nav = Duration(milliseconds: 280);
+
+  /// The rollout: each item of a list fades up [rise] into place over [slow],
+  /// [staggerStep] after the one before, waiting no more than [staggerCap]
+  /// steps.
+  static const staggerStep = Duration(milliseconds: 28);
+  static const staggerCap = 14;
+  static const rise = 10.0;
+
+  /// Playback starting: the page dims to black over [theaterDim], and the
+  /// player fades in from black [theaterControlsAfter] in, over
+  /// [theaterControlsIn].
+  static const theaterDim = Duration(milliseconds: 700);
+  static const theaterControlsAfter = Duration(milliseconds: 450);
+  static const theaterControlsIn = base;
+
+  /// Playback ending: the player fades to black over [theaterOut], then the
+  /// page comes back up over [theaterUp].
+  static const theaterOut = base;
+  static const theaterUp = slow;
+
+  /// A destination from the navigation fades in and rises [destinationRise].
+  static const destination = Duration(milliseconds: 260);
+  static const destinationRise = 8.0;
+
+  /// Toasts spring up [toastRise] and drop [toastFall] as they go.
+  static const toastIn = Duration(milliseconds: 380);
+  static const toastOut = Duration(milliseconds: 180);
+  static const toastReflow = Duration(milliseconds: 260);
+  static const toastRise = 24.0;
+  static const toastFall = 10.0;
+  static const toastLife = Duration(milliseconds: 4200);
+  static const toastErrorLife = Duration(milliseconds: 7000);
+
+  static const sheetIn = Duration(milliseconds: 360);
+  static const sheetOut = Duration(milliseconds: 220);
+  static const dialogIn = Duration(milliseconds: 280);
+  static const dialogOut = Duration(milliseconds: 160);
+
+  /// A card lifting under a pointer.
+  static const cardLift = Duration(milliseconds: 500);
+  static const cardLiftBy = 4.0;
+
+  /// A press sinks over [pressDown] and springs back over [pressUp]; small icon
+  /// buttons sink further.
+  static const pressDown = Duration(milliseconds: 90);
+  static const pressUp = Duration(milliseconds: 220);
+  static const pressScale = 0.965;
+  static const pressScaleSmall = 0.92;
+
+  /// Artwork arriving fades in over [slow] and settles from [artworkScale]
+  /// over [artworkSettle].
+  static const artworkSettle = Duration(milliseconds: 900);
+  static const artworkScale = 1.04;
 }
 
 /// `--ease-spring`, stop for stop.

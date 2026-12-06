@@ -3,7 +3,8 @@
 // Opening and closing sessions, ported from web/src/lib/playback.svelte.ts.
 
 import { CHILD_PAGE, MEDIA_FILES, START_LIVE, START_PLAYBACK, STOP_PLAYBACK, WORK_DETAIL } from "$lib/graphql/documents.js";
-import { cached, request } from "$lib/graphql.js";
+import { lookup, request } from "$lib/graphql.js";
+import type { ResultOf } from "$lib/graphql/tada.js";
 import type { ClientCapabilities } from "$codecs";
 import { decodeChoice, encodeChoice, sessionQuality, startingChoice, type QualityChoice } from "$quality";
 import { host } from "$lib/host.js";
@@ -12,7 +13,7 @@ import { changeSetting, settings } from "$lib/settings.js";
 import { reactive } from "$lib/state.js";
 import { playbackUrl } from "$lib/tokens.js";
 import { isImageSubtitle, preferredAudio, preferredSubtitle } from "$tracks";
-import type { Connection, Edition, MediaFile, PlaybackSession, SubtitleTrack, Work } from "$lib/types.js";
+import type { Edition, PlaybackSession, SubtitleTrack, Work } from "$lib/types.js";
 import { toast } from "$lib/ui.js";
 import { userDataOf } from "$lib/watch.js";
 
@@ -37,7 +38,8 @@ export interface Playback extends PlaybackSession {
   leftOriginal?: boolean;
 }
 
-export const player = reactive({ current: null as Playback | null, preparing: null as string | null });
+/** `veiled`: leaving, a black veil over the video and controls, then lifting off the page (`theater`). */
+export const player = reactive({ current: null as Playback | null, preparing: null as string | null, veiled: false });
 
 /** The last stream's bandwidth estimate, so the next one starts at a quality it can hold. */
 export const measured: { bandwidthBps: number | null } = { bandwidthBps: null };
@@ -84,10 +86,6 @@ export function stopSession(sessionId: string | null | undefined): Promise<void>
 
 export interface PlayOptions { editionId?: string; mediaFileId?: string; audioStream?: number | null; subtitleIndex?: number | null; fromStart?: boolean; positionMs?: number }
 
-async function loadOrCached<Data>(document: string, variables: Record<string, unknown>): Promise<Data> {
-  return cached<Data>(document, variables) ?? request<Data>(document, variables);
-}
-
 /**
  * Resolve a work down to a media file, open a session, hand it to the player.
  * Unless told otherwise that's the first edition, since a cut is the viewer's to
@@ -97,11 +95,11 @@ export async function playWork(work: Work, options: PlayOptions = {}): Promise<b
   if (player.preparing) return false;
   player.preparing = work.id;
   try {
-    const detail = await loadOrCached<{ work: Work; editions: Edition[] }>(WORK_DETAIL, { id: work.id });
+    const detail = await lookup(WORK_DETAIL, { id: work.id });
     const editions = detail.editions ?? [];
     const edition = editions.find((item) => item.id === options.editionId) ?? editions[0];
     if (!edition) throw new Error(`“${work.title}” has nothing playable attached yet.`);
-    const media = await loadOrCached<{ mediaFiles: MediaFile[] }>(MEDIA_FILES, { edition: edition.id, bestFor: options.mediaFileId ? null : await playableHere() });
+    const media = await lookup(MEDIA_FILES, { edition: edition.id, bestFor: options.mediaFileId ? null : await playableHere() });
     const file = media.mediaFiles.find((item) => item.id === options.mediaFileId) ?? media.mediaFiles[0];
     if (!file) throw new Error("This edition has no media files on disk.");
     const audioStream = options.audioStream !== undefined ? options.audioStream : preferredAudio(file.probe?.audio, app.playbackPrefs);
@@ -189,12 +187,15 @@ export function subtitleFor(work: Work | null | undefined): string {
 
 export const byIndex = (a: Work, b: Work) => (a.parentIndex ?? 0) - (b.parentIndex ?? 0) || (a.indexNumber ?? 1e9) - (b.indexNumber ?? 1e9) || String(a.title).localeCompare(String(b.title));
 
-/** Every direct child of `parentId`, in index order. Pages through because the complexity budget caps a page at 60 cards. */
-export async function fetchChildren(libraryId: string, parentId: string): Promise<Work[]> {
+/**
+ * Every direct child of `parentId`, in index order. Pages through because the complexity budget caps a page at 60 cards.
+ * `read` is `lookup` where playing wants the cache's copy, else the table's policy.
+ */
+export async function fetchChildren(libraryId: string, parentId: string, read: typeof lookup = request): Promise<Work[]> {
   const items: Work[] = [];
   let cursor: string | null = null;
   do {
-    const data: { works: Connection<Work> } = await request(CHILD_PAGE, { library: libraryId, parent: parentId, after: cursor });
+    const data: ResultOf<typeof CHILD_PAGE> = await read(CHILD_PAGE, { library: libraryId, parent: parentId, after: cursor });
     items.push(...data.works.nodes);
     cursor = data.works.pageInfo?.hasNextPage ? data.works.pageInfo.endCursor ?? null : null;
   } while (cursor);
@@ -205,7 +206,7 @@ export async function fetchChildren(libraryId: string, parentId: string): Promis
 export async function nextSibling(work: Work): Promise<Work | null> {
   if (!work.parentId || ["EPISODE", "TRACK"].indexOf(work.kind) < 0) return null;
   try {
-    const siblings = await fetchChildren(work.libraryId, work.parentId);
+    const siblings = await fetchChildren(work.libraryId, work.parentId, lookup);
     const index = siblings.findIndex((item) => item.id === work.id);
     return index >= 0 ? siblings[index + 1] ?? null : null;
   } catch {

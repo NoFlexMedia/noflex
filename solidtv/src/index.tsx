@@ -5,13 +5,14 @@ import type { RendererMain } from "@solidtv/renderer";
 import { FocusStackProvider } from "@solidtv/solid/primitives";
 import { HashRouter, KeepAliveRoute } from "@solidtv/solid/primitives/router";
 import { Route } from "@solidjs/router";
-import { Rounded, RoundedWithBorder, RoundedWithBorderAndShadow, RoundedWithShadow, LinearGradient, RadialGradient, HolePunch, RadialProgress } from "@solidtv/renderer/shaders";
+import { Rounded, RoundedWithBorder, RoundedWithBorderAndShadow, RoundedWithShadow, RadialGradient, HolePunch, RadialProgress } from "@solidtv/renderer/shaders";
 import { fonts } from "./fonts.js";
 import { color, ease, SCREEN, type as typeScale } from "./theme.js";
+import { DitheredLinearGradient } from "$lib/dither.js";
 import { host } from "$lib/host.js";
 import { player } from "$lib/playback.js";
 import { start } from "$lib/session.js";
-import { appHeight, appWidth, scale } from "$lib/viewport.js";
+import { appHeight, appWidth, physicalRatio, scale } from "$lib/viewport.js";
 import App from "$components/App.js";
 import Shell from "$components/Shell.js";
 import Account from "$pages/Account.js";
@@ -45,13 +46,18 @@ Config.fontSettings.color = color.text;
 Config.fontWeightAlias = { 400: "", regular: "", semibold: 600, bold: 700 };
 // A press a handler took stays with the app; tvOS gives the rest to the system.
 Config.preventDefaultOnHandledKeys = __TARGET__ === "nativescript";
+// Android's WebView sends a held key as a stream of key-downs that all say `repeat`
+// false, so a hold never reads as one (`WorkCard`'s menu). Its key-up always arrives,
+// which makes any key-down without one since a repeat: the window only has to outlast
+// the system's first repeat, up to 1.5 s with Accessibility's longest touch & hold delay.
+if (__TARGET__ === "android") Config.inferKeyRepeat = 2000;
 
 // Never draws more pixels than the panel has.
 Config.rendererOptions = {
   appWidth,
   appHeight,
   deviceLogicalPixelRatio: scale,
-  devicePhysicalPixelRatio: scale >= 1 ? 1 : (typeof window !== "undefined" && window.devicePixelRatio) || 1,
+  devicePhysicalPixelRatio: physicalRatio,
   // 0: the canvas clears to transparent, which is how the video shows through it.
   clearColor: 0,
   textureMemory: { criticalThreshold: 200e6, targetThresholdLevel: 0.8 },
@@ -82,7 +88,7 @@ requestAnimationFrame(() => {
     renderer.registerShaderType("roundedWithShadow", RoundedWithShadow);
     renderer.registerShaderType("roundedWithBorderWithShadow", RoundedWithBorderAndShadow);
     renderer.registerShaderType("radialGradient", RadialGradient);
-    renderer.registerShaderType("linearGradient", LinearGradient);
+    renderer.registerShaderType("linearGradient", DitheredLinearGradient);
     renderer.registerShaderType("holePunch", HolePunch);
     renderer.registerShaderType("radialProgress", RadialProgress);
     void start();

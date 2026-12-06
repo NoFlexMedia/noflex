@@ -78,4 +78,17 @@ void main() {
       isTrue,
     );
   });
+
+  test('a new skip step reaches iOS while the window is up', () {
+    const fifteen = PipState(
+      playing: true,
+      canPause: true,
+      canSeek: true,
+      step: 15,
+      positionMs: 60000,
+      durationMs: 5400000,
+    );
+    expect(pipNeedsTelling(playing, at, fifteen, at), isTrue);
+    expect(fifteen.toIos()['step'], 15);
+  });
 }

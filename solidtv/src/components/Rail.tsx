@@ -17,7 +17,8 @@ export default function Rail(props: NodeProps & { title: string; items: Work[]; 
       <text height={56} lineHeight={56} fontSize={type.lead} fontWeight={weight.semibold}>{props.title}</text>
       <Row y={HEADING} width={PAGE_WIDTH - GUTTER} height={props.wide ? WIDE.total : POSTER.total} gap={32} scroll="auto">
         {/* Index, not For: a refetch hands over new objects, and For would rebuild the card holding focus. */}
-        <Index each={props.items}>{(work) => <WorkCard work={work()} wide={props.wide} onChosen={props.onChosen} />}</Index>
+        {/* The web's rollout: each card as the rail first appears; a refetch keeps its cards. */}
+        <Index each={props.items}>{(work, index) => <WorkCard work={work()} wide={props.wide} onChosen={props.onChosen} rollout={index} />}</Index>
       </Row>
     </view>
   );

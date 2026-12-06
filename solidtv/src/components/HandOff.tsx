@@ -37,7 +37,7 @@ interface HandOffProps extends NodeProps {
 export default function HandOff(props: HandOffProps) {
   const local = () => isLoopback(props.url);
   return (
-    <view {...props} x={((props.areaWidth ?? SCREEN.width) - WIDTH) / 2} y={190} width={WIDTH} height={700} forwardFocus={0}>
+    <view {...props} x={((props.areaWidth ?? SCREEN.width) - WIDTH) / 2} y={(SCREEN.height - 700) / 2} width={WIDTH} height={700} forwardFocus={0}>
       <Row y={620} width={TEXT} height={80} gap={20} scroll="none">{props.children}</Row>
       <view width={TEXT} height={590} display="flex" flexDirection="column" gap={20} skipFocus>
         <text fontSize={type.caption} fontWeight={weight.semibold} color={color.text3} letterSpacing={3}>{props.eyebrow}</text>

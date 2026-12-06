@@ -18,6 +18,9 @@ use crate::download::{fetch, read_toml, sha256};
 
 const RECORD: &str = "packaging/third-party/apps.toml";
 const NOTICES: &str = "packaging/third-party/notices";
+const LIBMPV_LOCK: &str = "packaging/libmpv/prebuilt.lock";
+const LIBMPV_RELEASES: &str = "https://github.com/GodTamIt/libmpv-builds/releases/download/";
+const LIBMPV_SOURCE: &str = "libmpv-corresponding-source.tar.gz";
 const ASSETS: &str = "flutter/assets/licenses";
 const MANIFEST: &str = "manifest.json";
 const PLATFORMS: &[&str] = &["android", "ios", "macos", "windows", "linux"];
@@ -27,7 +30,7 @@ const APP_STORE: &[&str] = &["ios", "macos"];
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Record {
-    media_kit: String,
+    libmpv: String,
     text: BTreeMap<String, Pinned>,
     library: BTreeMap<String, Library>,
     build: BTreeMap<String, Build>,
@@ -70,6 +73,18 @@ struct Entry {
     version: Option<String>,
     url: Option<String>,
     sha256: Option<String>,
+}
+
+/// What the record needs of the libmpv-builds release the apps pin.
+#[derive(Debug, Deserialize)]
+struct LibmpvLock {
+    tag: String,
+    assets: BTreeMap<String, Asset>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Asset {
+    sha256: String,
 }
 
 impl Entry {
@@ -164,13 +179,27 @@ impl Record {
                 }
             }
         }
-        match media_kit_pin(root) {
-            Ok(pin) if pin == self.media_kit => {}
-            Ok(pin) => problems.push(format!(
-                "flutter/pubspec.lock pins media_kit {pin}, but {RECORD} describes {}; \
-                 read its builds again (packaging/AGENTS.md)",
-                self.media_kit
+        match read_toml::<LibmpvLock>(&root.join(LIBMPV_LOCK)) {
+            Ok(lock) if lock.tag != self.libmpv => problems.push(format!(
+                "{LIBMPV_LOCK} pins libmpv-builds {}, but {RECORD} describes {}; \
+                 read its release again (packaging/third-party/AGENTS.md)",
+                lock.tag, self.libmpv
             )),
+            Ok(lock) => {
+                // A build of libmpv offers the pinned release's source, not an older one's.
+                let url = format!("{LIBMPV_RELEASES}{}/{LIBMPV_SOURCE}", lock.tag);
+                let sha = lock.assets.get(LIBMPV_SOURCE).map(|asset| &asset.sha256);
+                for (build_id, build) in &self.build {
+                    if let Some(source) = &build.source
+                        && source.url.starts_with(LIBMPV_RELEASES)
+                        && (source.url != url || Some(&source.sha256) != sha)
+                    {
+                        problems.push(format!(
+                            "build.{build_id}: its source isn't {LIBMPV_LOCK}'s {LIBMPV_SOURCE}"
+                        ));
+                    }
+                }
+            }
             Err(error) => problems.push(format!("{error:#}")),
         }
         if !problems.is_empty() {
@@ -224,20 +253,6 @@ fn is_gpl(expression: &str) -> bool {
     expression
         .split(|c: char| c.is_whitespace() || c == '(' || c == ')')
         .any(|token| token.starts_with("GPL-") || token.starts_with("AGPL-"))
-}
-
-/// The media_kit commit `flutter/pubspec.lock` resolves.
-fn media_kit_pin(root: &Path) -> Result<String> {
-    let path = root.join("flutter/pubspec.lock");
-    let lock =
-        std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
-    lock.lines()
-        .skip_while(|line| *line != "  media_kit:")
-        .skip(1)
-        .take_while(|line| line.starts_with("    "))
-        .find_map(|line| line.trim().strip_prefix("resolved-ref: "))
-        .map(|pin| pin.trim_matches('"').to_string())
-        .context("flutter/pubspec.lock resolves no media_kit commit")
 }
 
 /// The record matches the app, and the assets match the record. Needs no network,
@@ -324,7 +339,7 @@ pub fn sync(root: &Path) -> Result<()> {
     check(root)
 }
 
-/// Gathers each build's scripts and every pinned library source into `out`, with
+/// Gathers each build's own source and every pinned library source into `out`, with
 /// a README naming what each file is and what couldn't be pinned.
 pub fn source(root: &Path, out: &Path) -> Result<()> {
     let record = Record::load(root)?;
@@ -353,23 +368,29 @@ pub fn source(root: &Path, out: &Path) -> Result<()> {
     }
     record.validate(root)?;
     std::fs::create_dir_all(out)?;
+    let mut gathered = Gathered {
+        cache: &cache,
+        out,
+        names: BTreeMap::new(),
+    };
     let mut readme = format!(
         "The source of the third-party libraries NoFlex's apps ship, as {RECORD} records\n\
-         them for this release. Each build's own scripts and patches are build-<name>.*.\n"
+         them for this release. Each build lists its own source first: its scripts and\n\
+         patches, or the whole corresponding source its release publishes.\n"
     );
     for (build_id, build) in &record.build {
         readme += &format!("\n{build_id} ({}):\n", build.platforms.join(", "));
         if let Some(pinned) = &build.source {
-            let name = format!("build-{build_id}.{}", extension(&pinned.url));
-            copy_pinned(&cache, &pinned.url, &pinned.sha256, &out.join(&name))?;
-            readme += &format!("  {name}  its build scripts, from {}\n", pinned.url);
+            let name = format!("build-{}", file_name(&pinned.url));
+            let name = gathered.copy(&pinned.url, &pinned.sha256, name)?;
+            readme += &format!("  {name}  its build's source, from {}\n", pinned.url);
         }
         for entry in &build.library {
             let library = &record.library[&entry.id];
             match (entry.pinned(), &entry.version) {
                 (Some((url, sha)), Some(version)) => {
                     let name = format!("{}-{version}.{}", entry.id, extension(url));
-                    copy_pinned(&cache, url, sha, &out.join(&name))?;
+                    let name = gathered.copy(url, sha, name)?;
                     readme += &format!("  {name}  {}, from {url}\n", library.name);
                 }
                 _ => {
@@ -386,12 +407,30 @@ pub fn source(root: &Path, out: &Path) -> Result<()> {
     Ok(())
 }
 
-fn copy_pinned(cache: &Path, url: &str, sha: &str, dest: &Path) -> Result<()> {
-    let archive = fetch_source(cache, url, sha)?;
-    if !dest.is_file() {
-        std::fs::copy(&archive, dest).with_context(|| format!("copy to {}", dest.display()))?;
+/// Pinned archives copied into `out`, each once: builds from one release share its
+/// source, and libraries can share a tarball.
+struct Gathered<'a> {
+    cache: &'a Path,
+    out: &'a Path,
+    /// Each url gathered, and the name it's under.
+    names: BTreeMap<String, String>,
+}
+
+impl Gathered<'_> {
+    /// Copies `url` in as `name`, or returns the name an earlier copy of it took.
+    fn copy(&mut self, url: &str, sha: &str, name: String) -> Result<String> {
+        if let Some(name) = self.names.get(url) {
+            return Ok(name.clone());
+        }
+        let archive = fetch_source(self.cache, url, sha)?;
+        let dest = self.out.join(&name);
+        if !dest.is_file() {
+            std::fs::copy(&archive, &dest)
+                .with_context(|| format!("copy to {}", dest.display()))?;
+        }
+        self.names.insert(url.to_string(), name.clone());
+        Ok(name)
     }
-    Ok(())
 }
 
 fn fetch_source(cache: &Path, url: &str, sha: &str) -> Result<PathBuf> {

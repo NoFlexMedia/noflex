@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // What's playing, kept small while the viewer browses: a card floating over the
-// content, in a corner it can be dragged to, sized by its handle or a pinch, and
+// content, anywhere it's dragged to, sized by its handle or a pinch, and
 // thrown off a side to put it away. It draws the full player's own controller,
 // so minimizing and expanding leave the stream alone, and the picture flies
 // between them.
@@ -34,6 +34,10 @@ const _pictureTag = 'noflex.player.picture';
 const _grip = 12.0;
 const _margin = 16.0;
 const _revealFor = Duration(milliseconds: 2600);
+
+/// How fast the players' controls come and go on a tap, full or mini: quick
+/// enough that the tap seems to do it.
+const controlsFade = Duration(milliseconds: 100);
 
 /// The picture, the same texture or native layer wherever it's drawn. [radius]
 /// is the corners it's drawn with, for the flight between the full player and
@@ -235,8 +239,7 @@ class _FloatingCard extends StatefulWidget {
 }
 
 class _FloatingCardState extends State<_FloatingCard> {
-  /// Where the card's centre is while it's held, before it settles into a
-  /// corner.
+  /// Where the card's centre is while it's held, before it's let go.
   final _held = signal<Offset?>(null);
 
   /// Its width while it's being resized, by the handle or a pinch.
@@ -245,10 +248,12 @@ class _FloatingCardState extends State<_FloatingCard> {
   /// Where it's sliding off to, once thrown away.
   final _away = signal<Offset?>(null);
   final _hover = signal(false);
+  final _focused = signal(false);
 
   /// Touch has no hover, so a first tap shows the controls for a while.
   final _revealed = signal(false);
   Timer? _conceal;
+  ScrollNotificationObserverState? _scrollObserver;
 
   /// The width a pinch started from.
   double _pinchFrom = 0;
@@ -259,9 +264,38 @@ class _FloatingCardState extends State<_FloatingCard> {
   PlaybackService get _service => getIt<PlaybackService>();
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final observer = ScrollNotificationObserver.maybeOf(context);
+    if (observer == _scrollObserver) return;
+    _scrollObserver?.removeListener(_onScroll);
+    _scrollObserver = observer;
+    observer?.addListener(_onScroll);
+  }
+
+  @override
   void dispose() {
+    _scrollObserver?.removeListener(_onScroll);
     _conceal?.cancel();
     super.dispose();
+  }
+
+  void _onScroll(ScrollNotification notification) {
+    // The observer also sends updates without a delta when dimensions change.
+    if (notification is OverscrollNotification ||
+        (notification is ScrollUpdateNotification &&
+            (notification.scrollDelta ?? 0) != 0)) {
+      _dismissControls();
+    }
+  }
+
+  void _dismissControls() {
+    _conceal?.cancel();
+    _conceal = null;
+    batch(() {
+      _revealed.value = false;
+      _hover.value = false;
+    });
   }
 
   void _reveal() {
@@ -298,7 +332,7 @@ class _FloatingCardState extends State<_FloatingCard> {
       );
       return SignalBuilder(
         builder: (context) {
-          final corner = _service.miniCorner.value;
+          final place = _service.miniPlace.value;
           final stored = compact
               ? _service.miniCompactWidth.value ??
                     miniStartWidth(window: screen.width, compact: true)
@@ -311,10 +345,12 @@ class _FloatingCardState extends State<_FloatingCard> {
               away ??
               (held != null
                   ? held - card.center(Offset.zero)
-                  : miniOrigin(corner, card, area));
+                  : miniOrigin(place, card, area));
           final moving = held != null || _resized.value != null;
           final controls =
-              (_hover.value || _revealed.value) && held == null && away == null;
+              (_hover.value || _revealed.value || _focused.value) &&
+              held == null &&
+              away == null;
           return Stack(
             children: [
               AnimatedPositioned(
@@ -337,38 +373,43 @@ class _FloatingCardState extends State<_FloatingCard> {
                   child: MouseRegion(
                     hitTestBehavior: HitTestBehavior.deferToChild,
                     onEnter: (_) => _hover.value = true,
+                    onHover: (_) => _hover.value = true,
                     onExit: (_) => _hover.value = false,
-                    child: Stack(
-                      children: [
-                        Positioned.fill(
-                          left: _grip,
-                          top: _grip,
-                          right: _grip,
-                          bottom: _grip,
-                          child: _card(
-                            start: miniStartWidth(
-                              window: screen.width,
+                    child: TapRegion(
+                      onTapOutside: (_) => _dismissControls(),
+                      child: Stack(
+                        children: [
+                          Positioned.fill(
+                            left: _grip,
+                            top: _grip,
+                            right: _grip,
+                            bottom: _grip,
+                            child: _card(
+                              start: miniStartWidth(
+                                window: screen.width,
+                                compact: compact,
+                              ),
+                              card: card,
+                              origin: origin,
+                              area: area,
+                              bounds: constraints.biggest,
+                              fit: fit,
                               compact: compact,
+                              controls: controls,
                             ),
-                            card: card,
-                            origin: origin,
-                            area: area,
-                            bounds: constraints.biggest,
+                          ),
+                          // A mouse has no pinch. Touch resizes the way the
+                          // system's own picture-in-picture does.
+                          _handle(
+                            place.corner,
+                            card,
                             fit: fit,
                             compact: compact,
-                            controls: controls,
+                            visible:
+                                _hover.value && held == null && away == null,
                           ),
-                        ),
-                        // A mouse has no pinch. Touch resizes the way the
-                        // system's own picture-in-picture does.
-                        _handle(
-                          corner,
-                          card,
-                          fit: fit,
-                          compact: compact,
-                          visible: _hover.value && held == null && away == null,
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -414,7 +455,7 @@ class _FloatingCardState extends State<_FloatingCard> {
               : Offset(at.dx, bounds.height + _grip * 2);
         } else {
           unawaited(
-            _service.rememberMiniPlace(corner: nearestCorner(landing, area)),
+            _service.rememberMiniPlace(place: placeMini(landing, card, area)),
           );
         }
       });
@@ -434,59 +475,78 @@ class _FloatingCardState extends State<_FloatingCard> {
           onPointerDown: (_) => _fingers++,
           onPointerUp: (_) => _lifted(settle),
           onPointerCancel: (_) => _lifted(settle),
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTapUp: (details) {
-              if (details.kind == PointerDeviceKind.touch && !_revealed.value) {
-                _reveal();
-              } else {
-                _service.expand();
-              }
-            },
-            // One finger (or the mouse) moves it; two pinch it bigger or
-            // smaller about where they are.
-            onScaleStart: (_) {
-              _pinchFrom = card.width;
-              _held.value ??= origin + card.center(Offset.zero);
-            },
-            onScaleUpdate: (details) => batch(() {
-              final center = _held.value;
-              if (center == null) return;
-              _held.value = center + details.focalPointDelta;
-              if (details.pointerCount > 1) {
-                _resized.value = fit(_pinchFrom * details.scale);
-              }
-            }),
-            // One finger of a pinch lifting starts the gesture over with the
-            // other, so it's still held.
-            onScaleEnd: (details) {
-              if (details.pointerCount == 0) {
-                settle(details.velocity.pixelsPerSecond);
-              }
-            },
-            // As Android's own window does: between where it starts and as
-            // big as it gets.
-            onDoubleTap: () {
-              final largest = fit(double.infinity);
-              final width = card.width < (start + largest) / 2
-                  ? largest
-                  : fit(start);
-              unawaited(
-                _service.rememberMiniPlace(width: width, compact: compact),
-              );
-            },
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (!native)
-                  PlayerPicture(player: widget.player, radius: NfRadii.m),
-                _MiniStatus(player: widget.player),
-                _CardControls(player: widget.player, visible: controls),
-                Align(
-                  alignment: Alignment.bottomCenter,
-                  child: _Progress(player: widget.player, thickness: 3),
-                ),
-              ],
+          child: Focus(
+            canRequestFocus: false,
+            onFocusChange: (focused) => _focused.value = focused,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              excludeFromSemantics: true,
+              onTapUp: (details) {
+                if (details.kind == PointerDeviceKind.touch &&
+                    !_revealed.value) {
+                  _reveal();
+                } else {
+                  _service.expand();
+                }
+              },
+              // One finger (or the mouse) moves it; two pinch it bigger or
+              // smaller about where they are.
+              onScaleStart: (_) {
+                _pinchFrom = card.width;
+                _held.value ??= origin + card.center(Offset.zero);
+              },
+              onScaleUpdate: (details) => batch(() {
+                final center = _held.value;
+                if (center == null) return;
+                _held.value = center + details.focalPointDelta;
+                if (details.pointerCount > 1) {
+                  _resized.value = fit(_pinchFrom * details.scale);
+                }
+              }),
+              // One finger of a pinch lifting starts the gesture over with the
+              // other, so it's still held.
+              onScaleEnd: (details) {
+                if (details.pointerCount == 0) {
+                  settle(details.velocity.pixelsPerSecond);
+                }
+              },
+              // When the picture is bare, double-tap resizes it like Android's
+              // window. With controls up, a button tap should resolve at once.
+              onDoubleTap: controls
+                  ? null
+                  : () {
+                      final largest = fit(double.infinity);
+                      final width = card.width < (start + largest) / 2
+                          ? largest
+                          : fit(start);
+                      unawaited(
+                        _service.rememberMiniPlace(
+                          width: width,
+                          compact: compact,
+                        ),
+                      );
+                    },
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (!native)
+                    PlayerPicture(player: widget.player, radius: NfRadii.m),
+                  // Beside the centred Expand button, not under it.
+                  Transform.translate(
+                    offset: controls ? const Offset(-42, 0) : Offset.zero,
+                    child: _MiniStatus(player: widget.player),
+                  ),
+                  _CardControls(
+                    player: widget.player,
+                    visible: controls,
+                    expand: _service.expand,
+                  ),
+                  Align(
+                    alignment: Alignment.bottomCenter,
+                    child: _Progress(player: widget.player, thickness: 3),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -615,64 +675,90 @@ class _GripPainter extends CustomPainter {
 }
 
 class _CardControls extends SignalWidget {
-  const _CardControls({required this.player, required this.visible});
+  const _CardControls({
+    required this.player,
+    required this.visible,
+    required this.expand,
+  });
 
   final PlayerController player;
   final bool visible;
+  final VoidCallback expand;
 
   @override
   Widget build(BuildContext context) {
-    final service = getIt<PlaybackService>();
     final failed = player.error.value.isNotEmpty;
-    return IgnorePointer(
-      ignoring: !visible,
-      child: AnimatedOpacity(
-        opacity: visible ? 1 : 0,
-        duration: NfMotion.fast,
-        child: ColoredBox(
-          color: const Color(0x73000000),
-          child: Stack(
-            children: [
-              Positioned(
-                left: 8,
-                top: 8,
-                child: NfIconButton(
-                  icon: PhosphorIconsRegular.arrowsOutSimple,
-                  label: 'Expand player',
-                  size: 34,
-                  iconSize: 18,
-                  onPressed: service.expand,
-                ),
-              ),
-              Positioned(
-                right: 8,
-                top: 8,
-                child: NfIconButton(
-                  icon: PhosphorIconsRegular.x,
-                  label: 'Close player',
-                  size: 34,
-                  iconSize: 18,
-                  onPressed: () => unawaited(player.close()),
-                ),
-              ),
-              // Guests follow the host.
-              if (!failed && !player.isGuest.value)
-                Center(
-                  child: NfIconButton(
-                    icon: player.playing.value
-                        ? PhosphorIconsFill.pause
-                        : PhosphorIconsFill.play,
-                    label: player.playing.value ? 'Pause' : 'Play',
-                    size: 48,
-                    iconSize: 22,
-                    background: const Color(0x33FFFFFF),
-                    onPressed: player.toggle,
-                  ),
-                ),
-            ],
+    final controls = AnimatedOpacity(
+      opacity: visible ? 1 : 0,
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : controlsFade,
+      curve: NfMotion.easeOut,
+      // Keep Expand available to assistive technology before a touch or hover.
+      alwaysIncludeSemantics: true,
+      child: Stack(
+        children: [
+          const Positioned.fill(
+            child: IgnorePointer(child: ColoredBox(color: Color(0x73000000))),
           ),
-        ),
+          Center(
+            child: Semantics(
+              onTap: expand,
+              child: IgnorePointer(
+                ignoring: !visible,
+                child: NfIconButton(
+                  icon: PhosphorIconsRegular.cornersOut,
+                  label: 'Expand player',
+                  iconSize: 22,
+                  onPressed: expand,
+                ),
+              ),
+            ),
+          ),
+          Positioned.fill(
+            child: IgnorePointer(
+              ignoring: !visible,
+              child: ExcludeSemantics(
+                excluding: !visible,
+                child: Stack(
+                  children: [
+                    // Guests follow the host.
+                    if (!failed && !player.isGuest.value)
+                      Positioned(
+                        left: 8,
+                        top: 8,
+                        child: NfIconButton(
+                          icon: player.playing.value
+                              ? PhosphorIconsFill.pause
+                              : PhosphorIconsFill.play,
+                          label: player.playing.value ? 'Pause' : 'Play',
+                          size: 34,
+                          iconSize: 18,
+                          onPressed: player.toggle,
+                        ),
+                      ),
+                    Positioned(
+                      right: 8,
+                      top: 8,
+                      child: NfIconButton(
+                        icon: PhosphorIconsRegular.x,
+                        label: 'Close player',
+                        size: 34,
+                        iconSize: 18,
+                        onPressed: () => unawaited(player.close()),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
+    );
+    return Theme(
+      data: Theme.of(context).copyWith(hoverColor: Colors.transparent),
+      child: controls,
     );
   }
 }

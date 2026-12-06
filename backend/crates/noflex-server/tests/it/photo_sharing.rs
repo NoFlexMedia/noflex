@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use axum::{
     body::{Body, to_bytes},
-    http::{Request, StatusCode, header},
+    http::{HeaderValue, Request, StatusCode, header},
 };
 use noflex_core::{AlbumId, SessionId, ShareLinkId, UserId, WorkId};
 use noflex_plugin_host::{BackgroundTaskHandle, BackgroundTaskKind};
@@ -42,6 +42,38 @@ async fn get(
         .oneshot(request.body(Body::empty()).expect("request"))
         .await
         .expect("response")
+}
+
+/// `uri` asked again for a copy kept as `etag`: `304` only while `who`
+/// may still see it.
+async fn revalidate(
+    f: &Fixture,
+    uri: &str,
+    who: Option<&noflex_storage::domain::User>,
+    etag: &HeaderValue,
+) -> StatusCode {
+    let mut request = Request::builder()
+        .method("GET")
+        .uri(uri)
+        .header(header::IF_NONE_MATCH, etag);
+    if let Some(who) = who {
+        request = request.header(header::AUTHORIZATION, bearer(who));
+    }
+    f.app
+        .clone()
+        .oneshot(request.body(Body::empty()).expect("request"))
+        .await
+        .expect("response")
+        .status()
+}
+
+/// A copy a viewer may keep only by asking again, and what it's named by.
+fn kept_until_asked(response: &axum::response::Response) -> HeaderValue {
+    assert_eq!(
+        response.headers()[header::CACHE_CONTROL],
+        "private, no-cache"
+    );
+    response.headers()[header::ETAG].clone()
 }
 
 /// Upload `seed`'s photo as the owner and make its pictures.
@@ -147,7 +179,13 @@ async fn album_members_open_its_photos_by_signed_url_and_lose_them_on_leaving() 
     )
     .expect("token");
     let signed = format!("{thumb}?token={token}");
-    assert_eq!(get(&f, &signed, None).await.status(), StatusCode::OK);
+    let served = get(&f, &signed, None).await;
+    assert_eq!(served.status(), StatusCode::OK);
+    let etag = kept_until_asked(&served);
+    assert_eq!(
+        revalidate(&f, &signed, None, &etag).await,
+        StatusCode::NOT_MODIFIED
+    );
     assert_eq!(
         get(&f, &thumb, Some(&f.admin)).await.status(),
         StatusCode::NOT_FOUND,
@@ -158,6 +196,11 @@ async fn album_members_open_its_photos_by_signed_url_and_lose_them_on_leaving() 
         .await
         .expect("remove");
     assert_eq!(get(&f, &signed, None).await.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        revalidate(&f, &signed, None, &etag).await,
+        StatusCode::NOT_FOUND,
+        "a kept copy isn't confirmed once its share is taken back"
+    );
 }
 
 #[tokio::test]
@@ -189,6 +232,11 @@ async fn a_public_link_serves_only_its_pictures_without_their_place() {
     let served = get(&f, &url(shown, "thumb"), None).await;
     assert_eq!(served.status(), StatusCode::OK);
     assert_eq!(served.headers()[header::CONTENT_TYPE], "image/jpeg");
+    let etag = kept_until_asked(&served);
+    assert_eq!(
+        revalidate(&f, &url(shown, "thumb"), None, &etag).await,
+        StatusCode::NOT_MODIFIED
+    );
     assert_eq!(served.headers()["x-robots-tag"], "noindex");
     let jpeg = to_bytes(served.into_body(), usize::MAX)
         .await
@@ -293,6 +341,11 @@ async fn a_public_link_serves_only_its_pictures_without_their_place() {
     assert_eq!(
         get(&f, &url(shown, "thumb"), None).await.status(),
         StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        revalidate(&f, &url(shown, "thumb"), None, &etag).await,
+        StatusCode::NOT_FOUND,
+        "a kept copy isn't confirmed once its link is gone"
     );
 }
 

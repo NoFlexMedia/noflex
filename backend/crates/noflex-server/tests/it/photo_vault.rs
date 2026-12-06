@@ -374,11 +374,15 @@ async fn a_locked_photo_shows_only_in_the_unlocked_folder() {
         "only a session that has it unlocked may ask"
     );
 
-    // Its bytes come only to the session that unlocked it.
+    // Its bytes come only to the session that unlocked it, and nothing
+    // keeps them.
     let original = format!("/photos/assets/{secret}/original");
     let (status, body) = f.get(f.owner, &original).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, secret_bytes);
+    let served = f.send(f.owner, "GET", &original, Vec::new()).await;
+    assert_eq!(served.headers()[header::CACHE_CONTROL], "no-store");
+    assert!(served.headers().get(header::ETAG).is_none());
     assert_eq!(f.get(f.elsewhere, &original).await.0, StatusCode::FORBIDDEN);
     assert_eq!(f.get(f.admin, &original).await.0, StatusCode::NOT_FOUND);
     assert_eq!(
@@ -449,6 +453,8 @@ async fn a_locked_photo_shows_only_in_the_unlocked_folder() {
     f.data(f.owner, "mutation { lockLockedFolder { setUp } }")
         .await;
     assert_eq!(f.get(f.elsewhere, &original).await.1, secret_bytes);
+    let served = f.send(f.elsewhere, "GET", &original, Vec::new()).await;
+    assert_eq!(served.headers()[header::CACHE_CONTROL], "private, no-cache");
     for path in &after {
         assert!(!Path::new(path).exists());
     }

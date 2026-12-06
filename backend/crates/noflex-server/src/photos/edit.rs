@@ -382,7 +382,14 @@ pub(super) async fn open_edited(
     rendition: MediaFileId,
     kind: Option<PhotoDerivativeKind>,
     avif: bool,
-) -> Result<(noflex_crypto::DecryptingReader<std::fs::File>, &'static str), StatusCode> {
+) -> Result<
+    (
+        noflex_crypto::DecryptingReader<std::fs::File>,
+        &'static str,
+        String,
+    ),
+    StatusCode,
+> {
     let internal = |error: noflex_storage::StorageError| {
         tracing::error!(%error, "photos: reading an edit failed");
         StatusCode::INTERNAL_SERVER_ERROR
@@ -433,13 +440,13 @@ pub(super) async fn open_edited(
     };
     let reader = state
         .ingest
-        .open_sealed(key, PathBuf::from(path), file_id)
+        .open_sealed(key, PathBuf::from(&path), file_id)
         .await
         .map_err(|error| {
             tracing::error!(work = %asset.work_id, %error, "photos: opening an edit's file failed");
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
-    Ok((reader, mime))
+    Ok((reader, mime, path))
 }
 
 /// `recipe` applied to `source`, the original upright, by the formulas in

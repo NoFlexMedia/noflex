@@ -31,7 +31,10 @@ use axum::{
 use base64::Engine as _;
 use noflex_crypto::SecretKey;
 
-use super::{ingest::Ingest, routes::serve_sealed};
+use super::{
+    ingest::Ingest,
+    routes::{Keep, serve_sealed},
+};
 
 #[derive(Clone)]
 struct Lent {
@@ -198,7 +201,7 @@ async fn serve(
             .into_response();
     };
     match ingest.open_sealed(&file.key, file.path, file.file_id).await {
-        Ok(reader) => serve_sealed(reader, file.mime, "no-store", headers.get(header::RANGE)),
+        Ok(reader) => serve_sealed(reader, file.mime, Keep::Never, &headers),
         Err(error) => {
             tracing::warn!(%error, "photos: opening a lent file failed");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()

@@ -603,8 +603,8 @@ async fn serve_asset_file(
     };
     let avif = accepts_avif(&headers);
     match open_asset_file(&state, principal, work, file, avif).await {
-        Ok((reader, mime, cache)) => {
-            let mut response = serve_sealed(reader, &mime, cache, headers.get(header::RANGE));
+        Ok((reader, mime, keep)) => {
+            let mut response = serve_sealed(reader, &mime, keep, &headers);
             if matches!(file, AssetFile::Made(_) | AssetFile::Edited(_, Some(_))) {
                 response
                     .headers_mut()
@@ -616,15 +616,11 @@ async fn serve_asset_file(
     }
 }
 
-type Opened = (
-    noflex_crypto::DecryptingReader<std::fs::File>,
-    String,
-    &'static str,
-);
+type Opened = (noflex_crypto::DecryptingReader<std::fs::File>, String, Keep);
 
-/// An asset's file opened for reading, its type, and how long a client may
-/// keep it: made pictures are remade only when they change, which gives them
-/// a new URL anyway.
+/// An asset's file opened for reading, its type, and how a client may keep
+/// it: a locked photo's not at all, anything else only while asking again
+/// finds the viewer may still see it.
 async fn open_asset_file(
     state: &PhotoRouteState,
     principal: Principal,
@@ -675,14 +671,21 @@ async fn open_asset_file(
         Err(IngestError::Locked) => return Err(StatusCode::FORBIDDEN),
         Err(error) => return Err(opening(error)),
     };
+    let keep = |path: &str| {
+        if asset.locked {
+            Keep::Never
+        } else {
+            Keep::file(path)
+        }
+    };
     if let AssetFile::Made(kind) = file {
-        let (reader, format) = open_picture(state, &asset, &key, kind, avif).await?;
-        return Ok((reader, format.mime().to_string(), "private, max-age=604800"));
+        let (reader, format, path) = open_picture(state, &asset, &key, kind, avif).await?;
+        return Ok((reader, format.mime().to_string(), keep(&path)));
     }
     if let AssetFile::Edited(rendition, kind) = file {
-        let (reader, mime) =
+        let (reader, mime, path) =
             super::edit::open_edited(state, &asset, &key, rendition, kind, avif).await?;
-        return Ok((reader, mime.to_string(), "private, max-age=604800"));
+        return Ok((reader, mime.to_string(), keep(&path)));
     }
     let files = state.storage.photo_files(work).await.map_err(internal)?;
     let pick = |role: PhotoFileRole, origins: &[PhotoFileOrigin]| -> Option<&PhotoFile> {
@@ -713,13 +716,13 @@ async fn open_asset_file(
         .open_file(&key, chosen)
         .await
         .map_err(opening)?;
-    Ok((reader, chosen.mime.clone(), "private, max-age=86400"))
+    Ok((reader, chosen.mime.clone(), keep(&chosen.path)))
 }
 
 /// `asset`'s thumbnail or preview, sealed under `key`, in the format asked
-/// for, and the format it's in. A preview not made ahead is made now.
-/// Pictures carry none of the photo's metadata, so a public link serves
-/// them too.
+/// for, the format it's in, and its sealed file's path. A preview not made
+/// ahead is made now. Pictures carry none of the photo's metadata, so a
+/// public link serves them too.
 pub(super) async fn open_picture(
     state: &PhotoRouteState,
     asset: &noflex_storage::PhotoAsset,
@@ -730,6 +733,7 @@ pub(super) async fn open_picture(
     (
         noflex_crypto::DecryptingReader<std::fs::File>,
         PhotoImageFormat,
+        String,
     ),
     StatusCode,
 > {
@@ -781,7 +785,7 @@ pub(super) async fn open_picture(
         .ingest
         .open_sealed(
             key,
-            made.path.into(),
+            made.path.clone().into(),
             super::ingest::derivative_file_id(asset.work_id, kind, made.format),
         )
         .await
@@ -789,24 +793,76 @@ pub(super) async fn open_picture(
             tracing::error!(work = %asset.work_id, %error, "photos: opening a picture failed");
             StatusCode::INTERNAL_SERVER_ERROR
         })?;
-    Ok((reader, made.format))
+    Ok((reader, made.format, made.path))
 }
 
-/// Serve a sealed file's plaintext, honouring a single byte range.
+/// How a client may keep a sealed file it's served.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Keep {
+    /// Not at all: a Locked Folder's bytes, and what ffmpeg reads.
+    Never,
+    /// Only until it next shows it, when it asks again with `etag`: the
+    /// request is authorized afresh before `304` says it may, so a share
+    /// taken back or a link deleted stops a kept copy being shown.
+    Revalidated { etag: String },
+}
+
+impl Keep {
+    /// [`Keep::Revalidated`], named by the sealed file at `path`. A sealed
+    /// file is never written again in place, so its path names its bytes.
+    pub(super) fn file(path: &str) -> Self {
+        use sha2::Digest as _;
+        let digest = sha2::Sha256::digest(path.as_bytes());
+        Self::Revalidated {
+            etag: format!("\"{}\"", hex::encode(&digest[..16])),
+        }
+    }
+}
+
+/// Whether `request`'s `If-None-Match` names `etag`.
+fn not_modified(request: &HeaderMap, etag: &str) -> bool {
+    request
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(|tag| tag.trim().trim_start_matches("W/"))
+        .any(|tag| tag == etag || tag == "*")
+}
+
+/// Serve a sealed file's plaintext, honouring a single byte range and, for
+/// a file kept by revalidation, `If-None-Match`.
 pub(super) fn serve_sealed(
     mut reader: noflex_crypto::DecryptingReader<std::fs::File>,
     mime: &str,
-    cache: &'static str,
-    range: Option<&HeaderValue>,
+    keep: Keep,
+    request: &HeaderMap,
 ) -> Response {
     let size = reader.len();
     let mut headers = HeaderMap::new();
+    match keep {
+        Keep::Never => {
+            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        }
+        Keep::Revalidated { etag } => {
+            headers.insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, no-cache"),
+            );
+            if let Ok(value) = HeaderValue::from_str(&etag) {
+                headers.insert(header::ETAG, value);
+            }
+            if not_modified(request, &etag) {
+                return (StatusCode::NOT_MODIFIED, headers).into_response();
+            }
+        }
+    }
     headers.insert(
         header::CONTENT_TYPE,
         HeaderValue::from_str(mime).unwrap_or(HeaderValue::from_static("application/octet-stream")),
     );
     headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    let range = request.get(header::RANGE);
     let (status, start, length) = match parse_range(range.and_then(|r| r.to_str().ok()), size) {
         RangeParse::Full => (StatusCode::OK, 0, size),
         RangeParse::Unsatisfiable => {

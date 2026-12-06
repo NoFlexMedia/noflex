@@ -26,7 +26,7 @@ use noflex_graphql::shared_photo_token_target;
 use noflex_storage::{PhotoDerivativeKind, PhotoImageFormat};
 use time::OffsetDateTime;
 
-use super::routes::{PhotoRouteState, accepts_avif, open_picture, serve_sealed};
+use super::routes::{Keep, PhotoRouteState, accepts_avif, open_picture, serve_sealed};
 use crate::stream::TokenQuery;
 
 pub fn shared_routes(state: PhotoRouteState) -> Router {
@@ -43,13 +43,9 @@ async fn shared_file(
 ) -> Response {
     let avif = accepts_avif(&headers);
     match open(&state, &link, &work, &file, query.token.as_deref(), avif).await {
-        Ok((reader, format, download)) => {
-            let mut response = serve_sealed(
-                reader,
-                format.mime(),
-                "private, max-age=3600",
-                headers.get(header::RANGE),
-            );
+        // Kept only until shown again, when the link is read afresh.
+        Ok((reader, format, path, download)) => {
+            let mut response = serve_sealed(reader, format.mime(), Keep::file(&path), &headers);
             let out = response.headers_mut();
             out.insert(
                 header::X_CONTENT_TYPE_OPTIONS,
@@ -70,7 +66,8 @@ async fn shared_file(
     }
 }
 
-/// The picture asked for, and the name to save it as when it's a download.
+/// The picture asked for, its format and sealed file's path, and the name
+/// to save it as when it's a download.
 async fn open(
     state: &PhotoRouteState,
     link: &str,
@@ -82,6 +79,7 @@ async fn open(
     (
         noflex_crypto::DecryptingReader<std::fs::File>,
         PhotoImageFormat,
+        String,
         Option<String>,
     ),
     (),
@@ -137,7 +135,7 @@ async fn open(
         .map_err(
             |error| tracing::warn!(%work, %error, "photos: a shared picture's key is out of reach"),
         )?;
-    let (reader, format) = open_picture(state, &asset, &key, kind, avif && !download)
+    let (reader, format, path) = open_picture(state, &asset, &key, kind, avif && !download)
         .await
         .map_err(drop)?;
     let name = download.then(|| {
@@ -150,5 +148,5 @@ async fn open(
             &work.to_string()[..8]
         )
     });
-    Ok((reader, format, name))
+    Ok((reader, format, path, name))
 }

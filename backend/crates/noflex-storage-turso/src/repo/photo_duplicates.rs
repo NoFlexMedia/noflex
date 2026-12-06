@@ -193,34 +193,51 @@ pub(crate) async fn pair_by_moment(conn: &Connection, work: WorkId) -> StorageRe
     let vector =
         super::photo_intelligence::decode(col_blob(&row.get_value(3).map_err(map_turso)?)?);
     drop(rows);
+    // The window first, by the library's time index, then each photo's
+    // vector by its own: joined, Turso reads every vector under the model.
     let mut rows = conn
         .query(
-            "SELECT a.work_id, e.vector_blob FROM photo_assets a \
-             JOIN embeddings e ON e.target_kind = ?5 AND e.target_id = a.work_id \
-             WHERE a.library_id = ?1 AND a.taken_at >= ?2 AND a.taken_at <= ?3 \
-             AND a.work_id != ?4 AND e.namespace = ?6",
+            "SELECT work_id FROM photo_assets \
+             WHERE library_id = ?1 AND taken_at >= ?2 AND taken_at <= ?3 AND work_id != ?4",
             vec![
                 id(library.into_uuid()),
                 Value::Text(dt_to_text(taken - DUPLICATE_MOMENT)?),
                 Value::Text(dt_to_text(taken + DUPLICATE_MOMENT)?),
                 id(work.into_uuid()),
-                Value::Text(PHOTO_EMBEDDING_TARGET.into()),
-                Value::Text(namespace),
             ],
         )
         .await
         .map_err(map_turso)?;
-    let mut alike = Vec::new();
+    let mut window = Vec::new();
     while let Some(row) = rows.next().await.map_err(map_turso)? {
+        window.push(work_at(&row, 0)?);
+    }
+    drop(rows);
+    let mut alike = Vec::new();
+    for other in window {
+        let mut rows = conn
+            .query(
+                "SELECT vector_blob FROM embeddings \
+                 WHERE target_kind = ?1 AND target_id = ?2 AND namespace = ?3",
+                vec![
+                    Value::Text(PHOTO_EMBEDDING_TARGET.into()),
+                    id(other.into_uuid()),
+                    Value::Text(namespace.clone()),
+                ],
+            )
+            .await
+            .map_err(map_turso)?;
+        let Some(row) = rows.next().await.map_err(map_turso)? else {
+            continue;
+        };
         let theirs =
-            super::photo_intelligence::decode(col_blob(&row.get_value(1).map_err(map_turso)?)?);
+            super::photo_intelligence::decode(col_blob(&row.get_value(0).map_err(map_turso)?)?);
         if theirs.len() == vector.len()
             && theirs.iter().zip(&vector).map(|(a, b)| a * b).sum::<f32>() >= DUPLICATE_COSINE
         {
-            alike.push(work_at(&row, 0)?);
+            alike.push(other);
         }
     }
-    drop(rows);
     replace_pairs(conn, library, work, Alike::Moment, &alike).await
 }
 

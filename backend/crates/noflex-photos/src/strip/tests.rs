@@ -244,6 +244,20 @@ fn a_jpeg_keeps_only_what_shows_it() {
     assert!(contains(&out, b"not really a profile"));
 }
 
+/// A copy's XMP keeps what describes the photo and nothing of where the
+/// original's parts lay.
+#[test]
+fn a_copy_s_xmp_leaves_out_the_original_s_layout() {
+    let packet = xmp_packet();
+    let out = without_layout(packet.as_bytes()).expect("xml");
+    let xmp = Xmp::parse(&out);
+    assert!(xmp.directory.is_empty());
+    assert_eq!(xmp.get(HDRGM_NS, "Version"), None);
+    assert_eq!(xmp.get(PHOTOSHOP_NS, "City"), Some("Paris"));
+    assert!(contains(&out, b"2024-07-04T21:15:30"));
+    assert_eq!(without_layout(b"not xml <"), None);
+}
+
 /// An MP4 whose header says where it was recorded, as Android and
 /// QuickTime do, and keeps a timed track of places in its media data.
 fn clip() -> Vec<u8> {

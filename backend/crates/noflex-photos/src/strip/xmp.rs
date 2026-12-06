@@ -88,15 +88,35 @@ fn is_location(ns: &str, name: &str) -> bool {
     }
 }
 
-/// Whether a property survives `level`.
-fn keeps(level: StripLevel, ns: &str, name: &str) -> bool {
-    match level {
-        StripLevel::Location => !is_location(ns, name),
-        StripLevel::All => {
-            KEPT_NAMESPACES.contains(&ns)
-                || KEPT_PROPERTIES.iter().any(|&(n, p)| n == ns && p == name)
-        }
+/// What a rewrite leaves out: a [`StripLevel`]'s, or only what says where
+/// the file's own parts lie.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Strip(StripLevel),
+    Layout,
+}
+
+/// Whether a property survives `mode`.
+fn keeps(mode: Mode, ns: &str, name: &str) -> bool {
+    let kept = || {
+        KEPT_NAMESPACES.contains(&ns) || KEPT_PROPERTIES.iter().any(|&(n, p)| n == ns && p == name)
+    };
+    match mode {
+        Mode::Strip(StripLevel::Location) => !is_location(ns, name),
+        Mode::Strip(StripLevel::All) => kept(),
+        // What `All` keeps describes the file's parts, but for the
+        // panorama, which describes the picture. The orientation goes too:
+        // a copy's pixels are upright.
+        Mode::Layout => !kept() || ns == GPANO,
     }
+}
+
+/// `packet` without what says where a file's parts lie and how they apply
+/// (a container directory, a motion photo's clip, a gain map's XMP), for a
+/// file made from the one it describes, whose parts lie elsewhere or are
+/// described otherwise. `None` when it isn't XML.
+pub fn without_layout(packet: &[u8]) -> Option<Vec<u8>> {
+    filter(packet, Mode::Layout)
 }
 
 /// The smallest packet that says nothing.
@@ -107,7 +127,7 @@ const EMPTY: &[u8] = b"<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"/>";
 /// one, as its properties can't be told apart; `None` only when even that
 /// doesn't fit.
 pub(super) fn rewrite(packet: &[u8], level: StripLevel) -> Option<Vec<u8>> {
-    let rewritten = filter(packet, level).filter(|out| out.len() <= packet.len());
+    let rewritten = filter(packet, Mode::Strip(level)).filter(|out| out.len() <= packet.len());
     let out = match rewritten {
         Some(out) => out,
         None if EMPTY.len() <= packet.len() => EMPTY.to_vec(),
@@ -151,12 +171,7 @@ enum Judged {
     },
 }
 
-fn judge(
-    ns: Option<&str>,
-    element: &BytesStart<'_>,
-    level: StripLevel,
-    inside_kept: bool,
-) -> Judged {
+fn judge(ns: Option<&str>, element: &BytesStart<'_>, mode: Mode, inside_kept: bool) -> Judged {
     if inside_kept {
         return Judged::Keep { whole: true };
     }
@@ -164,9 +179,9 @@ fn judge(
         None | Some(RDF) | Some(META) => Judged::Keep { whole: false },
         Some(ns) => {
             let name = element.local_name().as_ref().to_string();
-            if keeps(level, ns, &name) {
+            if keeps(mode, ns, &name) {
                 Judged::Keep {
-                    whole: level == StripLevel::All,
+                    whole: mode == Mode::Strip(StripLevel::All),
                 }
             } else {
                 Judged::Drop
@@ -175,13 +190,13 @@ fn judge(
     }
 }
 
-/// `element` with only the attributes `level` keeps: namespace
+/// `element` with only the attributes `mode` keeps: namespace
 /// declarations, RDF's own, and properties written as attributes that
 /// survive. Inside a kept property, all of them.
 fn attributes<'a>(
     reader: &NsReader<&[u8]>,
     element: &BytesStart<'a>,
-    level: StripLevel,
+    mode: Mode,
     whole: bool,
 ) -> Option<BytesStart<'static>> {
     let name = element.name().as_ref().to_string();
@@ -194,8 +209,8 @@ fn attributes<'a>(
             match namespace(&ns).as_deref() {
                 None | Some(RDF) => true,
                 // The toolkit that wrote it.
-                Some(META) => level == StripLevel::Location,
-                Some(ns) => keeps(level, ns, local.as_ref()),
+                Some(META) => mode != Mode::Strip(StripLevel::All),
+                Some(ns) => keeps(mode, ns, local.as_ref()),
             }
         };
         if !kept {
@@ -211,8 +226,8 @@ fn attributes<'a>(
     Some(out)
 }
 
-/// `packet` without what `level` drops, or `None` if it isn't XML.
-fn filter(packet: &[u8], level: StripLevel) -> Option<Vec<u8>> {
+/// `packet` without what `mode` drops, or `None` if it isn't XML.
+fn filter(packet: &[u8], mode: Mode) -> Option<Vec<u8>> {
     let mut reader = NsReader::from_reader(packet);
     reader.config_mut().check_end_names = true;
     let mut writer = Writer::new(Vec::with_capacity(packet.len()));
@@ -235,17 +250,17 @@ fn filter(packet: &[u8], level: StripLevel) -> Option<Vec<u8>> {
         let inside_kept = open.last().copied().unwrap_or(false);
         match event {
             Event::Eof => break,
-            Event::Start(element) => match judge(ns.as_deref(), &element, level, inside_kept) {
+            Event::Start(element) => match judge(ns.as_deref(), &element, mode, inside_kept) {
                 Judged::Drop => dropping = 1,
                 Judged::Keep { whole } => {
-                    let written = attributes(&reader, &element, level, inside_kept || whole)?;
+                    let written = attributes(&reader, &element, mode, inside_kept || whole)?;
                     writer.write_event(Event::Start(written)).ok()?;
                     open.push(inside_kept || whole);
                 }
             },
             Event::Empty(element) => {
-                if let Judged::Keep { whole } = judge(ns.as_deref(), &element, level, inside_kept) {
-                    let written = attributes(&reader, &element, level, inside_kept || whole)?;
+                if let Judged::Keep { whole } = judge(ns.as_deref(), &element, mode, inside_kept) {
+                    let written = attributes(&reader, &element, mode, inside_kept || whole)?;
                     writer.write_event(Event::Empty(written)).ok()?;
                 }
             }

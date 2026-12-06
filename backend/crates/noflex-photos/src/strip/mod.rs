@@ -35,6 +35,8 @@ mod xmp;
 
 use std::io::{Read, Seek, SeekFrom};
 
+pub use xmp::without_layout;
+
 use crate::{formats::Container, source::Source};
 
 /// How much a cleaned file leaves out.

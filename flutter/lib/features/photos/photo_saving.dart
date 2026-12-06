@@ -41,19 +41,23 @@ String get _saveTitle => hasCameraRoll ? 'Save to phone' : 'Download';
 String get _saveAction => hasCameraRoll ? 'Save' : 'Download';
 
 /// Save [photos]: to the gallery on a phone, to Downloads on a computer,
-/// where more than one go as a zip.
-Future<void> savePhotos(List<RemotePhoto> photos) async {
+/// where more than one go as a zip. [title] heads the download step, for
+/// photos with a name of their own, as an album's.
+Future<void> savePhotos(List<RemotePhoto> photos, {String? title}) async {
   if (photos.isEmpty) return;
   if (!hasCameraRoll && photos.length > 1) {
     await saveZip(
       workIds: [for (final photo in photos) photo.workId],
       othersIncluded: _othersIn(photos),
+      title: title,
     );
     return;
   }
   final strip = await askWhatToRemove(
     kind: PhotoSaveKind.download,
-    title: photos.length == 1 ? _saveTitle : 'Save ${photos.length} to phone',
+    title:
+        title ??
+        (photos.length == 1 ? _saveTitle : 'Save ${photos.length} to phone'),
     action: _saveAction,
     othersIncluded: _othersIn(photos),
   );
@@ -176,12 +180,15 @@ Future<void> saveZip({
   List<String>? workIds,
   String? month,
   bool othersIncluded = false,
+  String? title,
 }) async {
   final strip = await askWhatToRemove(
     kind: PhotoSaveKind.download,
-    title: workIds == null
-        ? 'Download this month'
-        : 'Download ${workIds.length} as a zip',
+    title:
+        title ??
+        (workIds == null
+            ? 'Download this month'
+            : 'Download ${workIds.length} as a zip'),
     action: 'Download',
     othersIncluded: othersIncluded,
   );

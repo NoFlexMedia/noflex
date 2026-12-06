@@ -328,7 +328,7 @@ class _CornerButtons extends SignalWidget {
           duration: still ? Duration.zero : NfMotion.fast,
           child: IgnorePointer(
             ignoring: !revealed.value,
-            child: _CornerButton(
+            child: CardCornerButton(
               icon: PhosphorIconsBold.dotsThreeVertical,
               label: 'More actions',
               onTap: () => openWorkMenu(work),
@@ -344,8 +344,10 @@ class _CornerButtons extends SignalWidget {
   }
 }
 
-class _CornerButton extends StatelessWidget {
-  const _CornerButton({
+/// A round button over a card's corner, as its ⋮ and quick play are.
+class CardCornerButton extends StatelessWidget {
+  const CardCornerButton({
+    super.key,
     required this.icon,
     required this.label,
     required this.onTap,

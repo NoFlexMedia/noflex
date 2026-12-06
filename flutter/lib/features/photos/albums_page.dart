@@ -8,15 +8,14 @@ import 'dart:async';
 
 import 'package:ferry/ferry.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
-import '../../graphql/queries/__generated__/delete_photo_album.req.gql.dart';
 import '../../graphql/queries/__generated__/photo_album_page.req.gql.dart';
 import '../../graphql/queries/__generated__/photo_albums.req.gql.dart';
-import '../../graphql/queries/__generated__/remove_photo_album_member.req.gql.dart';
 import '../../layout/window.dart';
 import '../../services/graphql.dart';
 import '../../services/nav_service.dart';
@@ -29,10 +28,13 @@ import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_press.dart';
 import '../../widgets/nf_state.dart';
 import '../browse/work_browser.dart';
+import 'album_menu.dart';
 import 'album_sheets.dart';
 import 'backup/device_library.dart';
+import 'photo_cards.dart';
 import 'link_sheet.dart';
 import 'photo_actions.dart' as act;
+import 'photo_set.dart';
 import 'photo_tile.dart';
 import 'photos_service.dart';
 import 'scope_view.dart';
@@ -41,7 +43,6 @@ import 'social/album_panel.dart';
 import 'social/album_social.dart';
 import 'social/photo_thread.dart';
 import 'thumbhash.dart';
-import 'upload_from_device.dart';
 import 'upload_tray.dart';
 
 /// A square picture: its ThumbHash, the thumbnail over it.
@@ -104,77 +105,117 @@ class AlbumCover extends StatelessWidget {
   );
 }
 
-class AlbumCard extends StatelessWidget {
-  const AlbumCard({super.key, required this.album, required this.onOpen});
+class AlbumCard extends StatefulWidget {
+  const AlbumCard({
+    super.key,
+    required this.album,
+    required this.onOpen,
+    this.onMenu,
+  });
 
   final act.AlbumSummary album;
   final VoidCallback onOpen;
 
+  /// The album's actions without opening it.
+  final VoidCallback? onMenu;
+
+  @override
+  State<AlbumCard> createState() => _AlbumCardState();
+}
+
+class _AlbumCardState extends State<AlbumCard> {
+  final _reveal = CardReveal();
+
   @override
   Widget build(BuildContext context) {
+    final AlbumCard(:album, :onOpen, :onMenu) = widget;
     final shared = album.memberCount > 0 || !album.owned;
     return Semantics(
       button: true,
       label: album.title,
+      customSemanticsActions: {
+        const CustomSemanticsAction(label: 'More actions'): ?onMenu,
+      },
       child: NfPressable(
         builder: (context, onPress) => InkWell(
           onTap: onOpen,
+          // Its actions without opening it: a long press on touch, a right
+          // click with a pointer, as a poster's.
+          onLongPress: onMenu,
+          onSecondaryTap: onMenu,
           onHighlightChanged: onPress,
+          onHover: (hovering) => _reveal.hovered.value = hovering,
+          onFocusChange: (focused) => _reveal.focused.value = focused,
+          // The lift says it instead, as a poster's.
+          hoverColor: Colors.transparent,
           borderRadius: BorderRadius.circular(NfRadii.m),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              AspectRatio(
-                aspectRatio: 1,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    AlbumCover(album: album),
-                    if (_fresh(album) case final fresh?)
-                      Positioned(
-                        left: 8,
-                        top: 8,
-                        child: Tooltip(
-                          message: 'New since you last looked',
-                          child: Container(
-                            height: 22,
-                            padding: const EdgeInsets.symmetric(horizontal: 9),
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: NfColors.accent,
-                              borderRadius: BorderRadius.circular(NfRadii.pill),
-                            ),
-                            child: Text(
-                              fresh,
-                              style: nfText(
-                                11.5,
-                                weight: 700,
-                                color: NfColors.accentInk,
+              CardLift(
+                reveal: _reveal,
+                child: AspectRatio(
+                  aspectRatio: 1,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      AlbumCover(album: album),
+                      if (_fresh(album) case final fresh?)
+                        Positioned(
+                          left: 8,
+                          top: 8,
+                          child: Tooltip(
+                            message: 'New since you last looked',
+                            child: Container(
+                              height: 22,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                              ),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: NfColors.accent,
+                                borderRadius: BorderRadius.circular(
+                                  NfRadii.pill,
+                                ),
+                              ),
+                              child: Text(
+                                fresh,
+                                style: nfText(
+                                  11.5,
+                                  weight: 700,
+                                  color: NfColors.accentInk,
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                    if (shared)
-                      Positioned(
-                        right: 8,
-                        bottom: 8,
-                        child: Container(
-                          width: 26,
-                          height: 26,
-                          decoration: const BoxDecoration(
-                            color: Color(0x80000000),
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(
-                            PhosphorIconsRegular.usersThree,
-                            size: 14,
-                            color: Colors.white,
-                            semanticLabel: 'Shared',
+                      if (shared)
+                        Positioned(
+                          right: 8,
+                          bottom: 8,
+                          child: Container(
+                            width: 26,
+                            height: 26,
+                            decoration: const BoxDecoration(
+                              color: Color(0x80000000),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              PhosphorIconsRegular.usersThree,
+                              size: 14,
+                              color: Colors.white,
+                              semanticLabel: 'Shared',
+                            ),
                           ),
                         ),
-                      ),
-                  ],
+                      if (onMenu != null)
+                        Positioned(
+                          right: 8,
+                          top: 8,
+                          child: CardMenuButton(reveal: _reveal, onTap: onMenu),
+                        ),
+                    ],
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
@@ -214,6 +255,12 @@ class AlbumGrid extends StatelessWidget {
   final List<act.AlbumSummary> albums;
   final VoidCallback onChanged;
 
+  void _open(act.AlbumSummary album) => unawaited(
+    getIt<NavService>()
+        .push<void>(AlbumPage(id: album.id))
+        .then((_) => onChanged()),
+  );
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
@@ -229,10 +276,13 @@ class AlbumGrid extends StatelessWidget {
               width: width,
               child: AlbumCard(
                 album: album,
-                onOpen: () => unawaited(
-                  getIt<NavService>()
-                      .push<void>(AlbumPage(id: album.id))
-                      .then((_) => onChanged()),
+                onOpen: () => _open(album),
+                onMenu: () => unawaited(
+                  openAlbumMenu(
+                    album,
+                    onOpen: () => _open(album),
+                    onChanged: onChanged,
+                  ),
                 ),
               ),
             ),
@@ -305,10 +355,7 @@ class _AlbumsPageState extends State<AlbumsPage> {
               retry: () => unawaited(_load()),
             );
           }
-          return Padding(
-            padding: EdgeInsets.all(gutter),
-            child: const NfSkeleton(height: 220),
-          );
+          return const CardGridSkeleton();
         }
         if (albums.isEmpty) {
           return NfState(
@@ -619,38 +666,10 @@ class _AlbumPageState extends State<AlbumPage> {
     return 'Someone';
   }
 
-  Future<void> _addPhotos(AlbumPageData album) async {
-    // Uploads land in the uploader's own library, so it takes one.
-    if (getIt<SessionService>().photoLibraryId.value != null) {
-      final from = await pickOption<String>(
-        title: 'Add photos',
-        options: [
-          const NfOption(
-            'library',
-            'From your photos',
-            leading: Icon(PhosphorIconsRegular.images, size: 20),
-          ),
-          NfOption(
-            'device',
-            hasCameraRoll ? 'From this device…' : 'From this computer…',
-            detail: 'Uploaded to your library, and added here',
-            leading: const Icon(PhosphorIconsRegular.uploadSimple, size: 20),
-          ),
-        ],
-      );
-      if (from == null) return;
-      if (from == 'device') {
-        await uploadFromDevice(albumId: album.id, albumTitle: album.title);
-        return;
-      }
-    }
-    await getIt<NavService>().push<void>(
-      AddToAlbumPage(
-        album: act.AlbumSummary.fromCard(album),
-        onAdded: () => unawaited(_reload()),
-      ),
-    );
-  }
+  Future<void> _addPhotos(AlbumPageData album) => addPhotosTo(
+    act.AlbumSummary.fromCard(album),
+    onAdded: () => unawaited(_reload()),
+  );
 
   void _openMembers(AlbumPageData album) => unawaited(
     openMembersSheet(
@@ -687,6 +706,12 @@ class _AlbumPageState extends State<AlbumPage> {
               leading: Icon(PhosphorIconsRegular.linkSimple, size: 20),
             ),
         ],
+        if (album.itemCount > 0)
+          NfOption(
+            'download',
+            hasCameraRoll ? 'Save to phone' : 'Download',
+            leading: const Icon(PhosphorIconsRegular.downloadSimple, size: 20),
+          ),
         if (owner) ...const [
           NfOption(
             'edit',
@@ -729,6 +754,8 @@ class _AlbumPageState extends State<AlbumPage> {
         if (await openAlbumFidelity(album) ?? false) unawaited(_load());
       case 'edit':
         if (await openAlbumEdit(album) ?? false) unawaited(_load());
+      case 'download':
+        await downloadAlbum(act.AlbumSummary.fromCard(album));
       case 'delete':
         await _delete(album);
       case 'leave':
@@ -737,47 +764,15 @@ class _AlbumPageState extends State<AlbumPage> {
   }
 
   Future<void> _delete(AlbumPageData album) async {
-    final ok = await confirmAction(
-      title: 'Delete “${album.title}”?',
-      message:
-          'The album goes for everyone it’s shared with, with its links. The '
-          'photos stay in their owners’ libraries.',
-      confirmLabel: 'Delete album',
-      danger: true,
-    );
-    if (!ok) return;
-    final done = await getIt<ToastService>().attempt(
-      () => getIt<GraphqlService>().run(
-        GDeletePhotoAlbumReq((b) => b.vars.id = album.id),
-      ),
-      success: 'Album deleted',
-    );
-    if (done != null && mounted) Navigator.of(context).pop();
+    if (await deleteAlbum(album.id, album.title) && mounted) {
+      Navigator.of(context).pop();
+    }
   }
 
   Future<void> _leave(AlbumPageData album) async {
-    final me = getIt<SessionService>().viewer.value?.id;
-    if (me == null) return;
-    final ok = await confirmAction(
-      title: 'Leave “${album.title}”?',
-      message:
-          'You stop seeing it, and any photos you added leave it. They stay '
-          'in your library.',
-      confirmLabel: 'Leave',
-      danger: true,
-    );
-    if (!ok) return;
-    final done = await getIt<ToastService>().attempt(
-      () => getIt<GraphqlService>().run(
-        GRemovePhotoAlbumMemberReq(
-          (b) => b.vars
-            ..id = album.id
-            ..userId = me,
-        ),
-      ),
-      success: 'You left the album',
-    );
-    if (done != null && mounted) Navigator.of(context).pop();
+    if (await leaveAlbum(album.id, album.title) && mounted) {
+      Navigator.of(context).pop();
+    }
   }
 
   @override
@@ -877,7 +872,7 @@ class _AlbumPageState extends State<AlbumPage> {
           message: 'It was deleted, or it isn’t shared with you any more.',
         );
       }
-      return const Center(child: CircularProgressIndicator());
+      return const PhotoGridSkeleton(top: 44);
     }
     final gutter = context.gutter;
     final owner = album.access == GAlbumAccess.OWNER;

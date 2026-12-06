@@ -94,6 +94,7 @@ The web's `PhotosNav`: Photos, Albums, Sharing, Favorites, Archive, Trash and th
 - **`RESUME` means `HEAD` the URL for `Upload-Offset`**, then `PUT` with `Content-Range: bytes {offset}-*/{size}`. The server skips bytes before its offset that are sent again, so sending the whole file is also correct, only slower.
 - `PHOTO_QUOTA_EXCEEDED` halts the whole queue (`halted`) until it's retried.
 - Files picked on desktop, and files shared from another app, go through `PhotosService.uploads` in process (`HttpTransport`).
+- **On a phone, Upload opens `DevicePickerPage`** (`device_picker.dart`), a grid of the gallery through `photo_manager`, not the system's pickers: those hand over copies, which on iOS can't reach the camera roll's originals and on Android lose GPS without `ACCESS_MEDIA_LOCATION`. Picked assets are read as backup reads them (`deviceUploadSources`), a Live Photo's clip beside its still.
 - **An upload can be bound for an album** (`add(..., albumId:)`, "Add photos" → "From this device" on an album you can add to). The album is fixed on the item; once it's in the library the queue itself adds it, batched per album a moment after a burst, wherever the viewer is by then, and `PhotosService.albumGained` tells the album's page to read again. `EXISTING` adds the library's copy (its `workId`), so an album-bound item skips the pre-check. The server's 201 names the new `workId`. A failed add is the item's `albumError`, apart from a failed upload, and Retry adds it again without sending it.
 
 ## Camera-roll backup

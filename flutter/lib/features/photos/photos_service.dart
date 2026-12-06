@@ -6,6 +6,7 @@
 import 'dart:async';
 
 import 'package:ferry/ferry.dart';
+import 'package:photo_manager/photo_manager.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
@@ -20,6 +21,7 @@ import '../../services/graphql.dart';
 import '../../services/session.dart';
 import '../../services/tokens.dart';
 import 'backup/backup_service.dart';
+import 'backup/device_library.dart';
 import 'backup/hashing.dart';
 import 'backup/photo_api.dart';
 import 'backup/transports.dart';
@@ -115,6 +117,18 @@ class PhotosService {
         ),
     ], albumId: albumId);
     return paths.length - readable.length;
+  }
+
+  /// Queue photos and videos chosen in this device's gallery, read as
+  /// backup reads them, into [albumId] once they land when given.
+  Future<void> uploadDevicePhotos(
+    List<AssetEntity> assets, {
+    String? albumId,
+  }) async {
+    final (:stills, :clips) = await deviceUploadSources(assets);
+    uploads
+      ..add(stills, albumId: albumId)
+      ..add(clips);
   }
 
   Timer? _landed;

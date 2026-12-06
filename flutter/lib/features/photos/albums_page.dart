@@ -30,15 +30,19 @@ import '../../widgets/nf_press.dart';
 import '../../widgets/nf_state.dart';
 import '../browse/work_browser.dart';
 import 'album_sheets.dart';
+import 'backup/device_library.dart';
 import 'link_sheet.dart';
 import 'photo_actions.dart' as act;
 import 'photo_tile.dart';
+import 'photos_service.dart';
 import 'scope_view.dart';
 import 'scoped_timeline.dart';
 import 'social/album_panel.dart';
 import 'social/album_social.dart';
 import 'social/photo_thread.dart';
 import 'thumbhash.dart';
+import 'upload_from_device.dart';
+import 'upload_tray.dart';
 
 /// A square picture: its ThumbHash, the thumbnail over it.
 class ThumbSquare extends StatelessWidget {
@@ -477,6 +481,7 @@ class _AlbumPageState extends State<AlbumPage> {
     return _unreadAtOpen.value + newSince(feed, _countedFrom.value, me);
   });
   late final void Function() _stopSeeing;
+  late final void Function() _stopGaining;
   Timer? _seen;
 
   @override
@@ -495,11 +500,22 @@ class _AlbumPageState extends State<AlbumPage> {
         }
       });
     });
+    // Uploads sent into it join it whenever they land.
+    final opened = DateTime.now();
+    _stopGaining = effect(() {
+      final gained = getIt<PhotosService>().albumGained.value;
+      if (gained != null &&
+          gained.albumId == widget.id &&
+          gained.at.isAfter(opened)) {
+        untracked(() => unawaited(_reload()));
+      }
+    });
   }
 
   @override
   void dispose() {
     _stopSeeing();
+    _stopGaining();
     _seen?.cancel();
     _controller?.dispose();
     _social.dispose();
@@ -604,6 +620,30 @@ class _AlbumPageState extends State<AlbumPage> {
   }
 
   Future<void> _addPhotos(AlbumPageData album) async {
+    // Uploads land in the uploader's own library, so it takes one.
+    if (getIt<SessionService>().photoLibraryId.value != null) {
+      final from = await pickOption<String>(
+        title: 'Add photos',
+        options: [
+          const NfOption(
+            'library',
+            'From your photos',
+            leading: Icon(PhosphorIconsRegular.images, size: 20),
+          ),
+          NfOption(
+            'device',
+            hasCameraRoll ? 'From this device…' : 'From this computer…',
+            detail: 'Uploaded to your library, and added here',
+            leading: const Icon(PhosphorIconsRegular.uploadSimple, size: 20),
+          ),
+        ],
+      );
+      if (from == null) return;
+      if (from == 'device') {
+        await uploadFromDevice(albumId: album.id, albumTitle: album.title);
+        return;
+      }
+    }
     await getIt<NavService>().push<void>(
       AddToAlbumPage(
         album: act.AlbumSummary.fromCard(album),
@@ -785,32 +825,41 @@ class _AlbumPageState extends State<AlbumPage> {
                   const SizedBox(width: 4),
                 ],
         ),
-        body: album != null && _panel.value && _wide(context)
-            ? Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(child: _body(context, album)),
-                  Container(
-                    width: 380,
-                    margin: const EdgeInsets.fromLTRB(0, 8, 16, 16),
-                    padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
-                    decoration: BoxDecoration(
-                      color: NfColors.surface,
-                      borderRadius: BorderRadius.circular(NfRadii.l),
-                      border: Border.all(color: NfColors.line),
-                    ),
-                    child: AlbumPanel(
-                      social: _social,
-                      since: _since,
-                      onOpen: (workId) => _controller?.openById(workId),
-                    ),
-                  ),
-                ],
-              )
-            : _body(context, album),
+        body: Stack(
+          children: [
+            Positioned.fill(child: _content(context, album)),
+            // What's being uploaded into it, and anything that didn't join.
+            const Positioned(left: 0, right: 0, bottom: 0, child: UploadTray()),
+          ],
+        ),
       );
     },
   );
+
+  Widget _content(BuildContext context, AlbumPageData? album) =>
+      album != null && _panel.value && _wide(context)
+      ? Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(child: _body(context, album)),
+            Container(
+              width: 380,
+              margin: const EdgeInsets.fromLTRB(0, 8, 16, 16),
+              padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
+              decoration: BoxDecoration(
+                color: NfColors.surface,
+                borderRadius: BorderRadius.circular(NfRadii.l),
+                border: Border.all(color: NfColors.line),
+              ),
+              child: AlbumPanel(
+                social: _social,
+                since: _since,
+                onOpen: (workId) => _controller?.openById(workId),
+              ),
+            ),
+          ],
+        )
+      : _body(context, album);
 
   Widget _body(BuildContext context, AlbumPageData? album) {
     if (album == null) {
@@ -868,8 +917,8 @@ class _AlbumPageState extends State<AlbumPage> {
               icon: PhosphorIconsRegular.imagesSquare,
               title: 'Nothing in it yet',
               message: canAdd
-                  ? 'Add photos from your timeline. They stay in your '
-                        'library, on your storage.'
+                  ? 'Add photos from your timeline, or upload some straight '
+                        'in. They stay in your library, on your storage.'
                   : 'Its owner hasn’t added anything yet.',
               actionLabel: canAdd ? 'Add photos' : null,
               onAction: canAdd ? () => unawaited(_addPhotos(album)) : null,

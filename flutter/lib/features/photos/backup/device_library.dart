@@ -216,3 +216,26 @@ UploadSource liveClipSourceOf(AssetEntity asset, BackupEntry? entry) {
     resolve: () => liveClipPathOf(asset),
   );
 }
+
+/// What sending [assets] on purpose puts in the queue: each original, as
+/// backup reads it, and an iOS Live Photo's clip beside its still. The
+/// server pairs a clip with its still, so the clips are apart: an album
+/// takes only the stills.
+Future<({List<UploadSource> stills, List<UploadSource> clips})>
+deviceUploadSources(List<AssetEntity> assets) async {
+  final untimed = await addedNotTaken();
+  return (
+    stills: [
+      for (final asset in assets)
+        uploadSourceOf(
+          asset,
+          null,
+          knowsWhenTaken: !untimed.contains(asset.id),
+        ),
+    ],
+    clips: [
+      for (final asset in assets)
+        if (hasLiveClip(asset)) liveClipSourceOf(asset, null),
+    ],
+  );
+}

@@ -4,9 +4,7 @@
 // says an administrator hasn't turned Photos on for them.
 
 import 'dart:async';
-import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
@@ -25,13 +23,13 @@ import '../../widgets/nf_state.dart';
 import 'backup/backup_screen.dart';
 import 'backup/backup_service.dart';
 import 'backup/device_library.dart';
-import 'backup/upload_queue.dart';
 import 'library_settings_sheet.dart';
 import 'memories/memories.dart';
 import 'scope_view.dart';
 import 'takeout.dart';
 import 'photos_places.dart';
 import 'photos_service.dart';
+import 'upload_from_device.dart';
 import 'upload_tray.dart';
 
 const _headerExtent = 92.0;
@@ -186,12 +184,12 @@ class _TimelinePlaceState extends State<_TimelinePlace> {
                 icon: PhosphorIconsRegular.images,
                 title: 'Nothing here yet',
                 message: hasCameraRoll
-                    ? 'Back up this phone’s photos and videos, or upload them '
-                          'from the web.'
+                    ? 'Back up this phone’s photos and videos, or upload a '
+                          'few with Upload.'
                     : 'Upload photos and videos from this computer. Your phone '
                           'can back up here too, from the NoFlex app.',
                 actionLabel: hasCameraRoll ? 'Set up backup' : 'Upload',
-                onAction: hasCameraRoll ? _openBackup : _pickFiles,
+                onAction: hasCameraRoll ? _openBackup : uploadFromDevice,
               ),
             ),
           ],
@@ -209,44 +207,18 @@ class _TimelinePlaceState extends State<_TimelinePlace> {
 
 void _openBackup() => unawaited(getIt<NavService>().push(const BackupScreen()));
 
-Future<void> _pickFiles() async {
-  final picked = await FilePicker.pickFiles(
-    // By extension: no MIME type names RAW formats.
-    type: FileType.custom,
-    allowedExtensions: photoExtensions.toList(),
-    dialogTitle: 'Upload photos and videos',
-  );
-  final paths = [
-    for (final file in picked)
-      if (file.path != null) file.path!,
-  ];
-  if (paths.isEmpty) return;
-  final ignored = getIt<PhotosService>().uploadFiles(paths);
-  final toasts = getIt<ToastService>();
-  if (ignored == paths.length) {
-    toasts.show(
-      'None of those are photos or videos NoFlex reads.',
-      kind: ToastKind.error,
-    );
-  } else if (ignored > 0) {
-    toasts.show(
-      'Left out ${countOf(ignored, 'file')} that '
-      '${ignored == 1 ? 'isn’t a photo or video' : 'aren’t photos or videos'}.',
-    );
-  }
-}
-
 /// Photos and videos, or a Google Takeout.
 Future<void> _upload() async {
   final choice = await pickOption<String>(
     title: 'Upload',
-    options: const [
+    options: [
       NfOption(
         'files',
-        'Photos and videos…',
-        leading: Icon(PhosphorIconsRegular.cloudArrowUp, size: 20),
+        hasCameraRoll ? 'From this device…' : 'Photos and videos…',
+        detail: hasCameraRoll ? 'Photos and videos on this phone' : null,
+        leading: const Icon(PhosphorIconsRegular.cloudArrowUp, size: 20),
       ),
-      NfOption(
+      const NfOption(
         'takeout',
         'From Google Takeout…',
         detail: 'Your Google Photos library, with its albums',
@@ -254,7 +226,7 @@ Future<void> _upload() async {
       ),
     ],
   );
-  if (choice == 'files') await _pickFiles();
+  if (choice == 'files') await uploadFromDevice();
   if (choice == 'takeout') await openTakeoutImport();
 }
 
@@ -290,19 +262,18 @@ class _Header extends SignalWidget {
           ),
         ),
         if (hasCameraRoll) const _BackupChip(),
-        if (!Platform.isIOS && !Platform.isAndroid)
-          compact
-              ? NfIconButton(
-                  icon: PhosphorIconsRegular.uploadSimple,
-                  label: 'Upload',
-                  onPressed: () => unawaited(_upload()),
-                )
-              : NfButton(
-                  label: 'Upload',
-                  style: NfButtonStyle.primary,
-                  icon: const Icon(PhosphorIconsRegular.uploadSimple),
-                  onPressed: () => unawaited(_upload()),
-                ),
+        compact
+            ? NfIconButton(
+                icon: PhosphorIconsRegular.uploadSimple,
+                label: 'Upload',
+                onPressed: () => unawaited(_upload()),
+              )
+            : NfButton(
+                label: 'Upload',
+                style: NfButtonStyle.primary,
+                icon: const Icon(PhosphorIconsRegular.uploadSimple),
+                onPressed: () => unawaited(_upload()),
+              ),
         const SizedBox(width: 4),
         NfIconButton(
           icon: PhosphorIconsRegular.gearSix,

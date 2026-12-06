@@ -96,6 +96,7 @@ class PhotoTile extends StatelessWidget {
     this.selected = false,
     this.onPick,
     this.owner,
+    this.markLocal = true,
   });
 
   final PhotoItem item;
@@ -110,6 +111,10 @@ class PhotoTile extends StatelessWidget {
 
   /// Whoever shared it, when it isn't the viewer's.
   final String? owner;
+
+  /// Mark a device photo as not backed up; a picker of the device's own
+  /// doesn't know.
+  final bool markLocal;
 
   @override
   Widget build(BuildContext context) {
@@ -161,7 +166,7 @@ class PhotoTile extends StatelessWidget {
       selected: selected,
       label:
           '${item.isVideo ? 'Video' : 'Photo'}'
-          '${item is LocalPhoto ? ', not backed up' : ''}'
+          '${item is LocalPhoto && markLocal ? ', not backed up' : ''}'
           '${owner != null ? ', shared by $owner' : ''}',
       child: NfPressable(
         scale: 0.97,
@@ -216,7 +221,7 @@ class PhotoTile extends StatelessWidget {
                         alignment: Alignment.bottomLeft,
                         color: NfColors.danger,
                       ),
-                    if (item is LocalPhoto)
+                    if (item is LocalPhoto && markLocal)
                       const _Badge(
                         icon: PhosphorIconsBold.cloudSlash,
                         alignment: Alignment.bottomRight,

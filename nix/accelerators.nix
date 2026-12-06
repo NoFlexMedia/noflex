@@ -22,8 +22,9 @@ let
       buildInputs = [ pkgs.stdenv.cc.cc.lib pkgs.zlib pkgs.ocl-icd pkgs.level-zero ];
       # Opened by name at runtime rather than linked: Dawn's Vulkan loader,
       # OpenVINO's OpenCL and Level Zero, each of which finds the drivers
-      # NixOS puts under /run/opengl-driver.
-      runtimeDependencies = [ pkgs.vulkan-loader pkgs.ocl-icd pkgs.level-zero ];
+      # NixOS puts under /run/opengl-driver. `runtimeDependencies` reaches
+      # only executables, and these are libraries.
+      appendRunpaths = map (pkg: "${lib.getLib pkg}/lib") [ pkgs.vulkan-loader pkgs.ocl-icd pkgs.level-zero ];
       # The NVIDIA driver's, which autoAddDriverRunpath points at.
       autoPatchelfIgnoreMissingDeps = [ "libcuda.so.1" "libnvidia-ml.so.1" ];
       unpackPhase = "unzip -q $src";

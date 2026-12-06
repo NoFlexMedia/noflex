@@ -98,7 +98,7 @@ A binary linked in the Nix shell runs only where that Nix store exists, so Linux
 
 Linux and macOS bundles ship ONNX Runtime's CPU build, which runs everywhere, and the WebGPU accelerator pack (`onnxruntime/accelerators/webgpu/`), which drives any GPU with a Vulkan or Metal driver. Windows bundles ship the DirectML build of ONNX Runtime (1.24, the last Microsoft published) with `DirectML.dll` beside the server, which drives any vendor's GPU. Vendors' own packs, NVIDIA TensorRT for RTX and Intel OpenVINO, download from Administration → Acceleration; see [`CONFIGURATION.md`](CONFIGURATION.md#accelerators). All are pinned in `packaging/accelerators.toml` and `packaging/onnxruntime.toml`.
 
-What has run on real hardware: TensorRT for RTX and WebGPU on an RTX 4090 under Linux, both as downloads and as the NixOS module's packs. Intel's GPU and NPU, AMD, Windows' DirectML and macOS's Core ML and WebGPU haven't. The Acceleration tab shows where each kind of model actually loaded.
+What has run on real hardware: TensorRT for RTX and WebGPU on an RTX 4090 under Linux, both as downloads and as the NixOS module's packs. Measured there with the built-in model, against 8 threads of a Threadripper PRO 5955WX, as the server runs it: a batch of 8 works at 256 tokens took 1019 ms on the CPU, 42 ms on WebGPU and 17 ms on TensorRT for RTX; a search query 22, 10.5 and 2 ms. TensorRT's first load compiles the model for the card, 13 s against WebGPU's 2. Intel's GPU and NPU, AMD, Windows' DirectML and macOS's Core ML and WebGPU haven't. The Acceleration tab shows where each kind of model actually loaded.
 
 ## Client apps
 

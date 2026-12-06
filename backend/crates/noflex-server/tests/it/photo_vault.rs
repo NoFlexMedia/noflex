@@ -126,6 +126,7 @@ async fn fixture() -> Fixture {
                 default_fidelity: PhotoFidelity::Optimized,
                 original_grace_days: None,
                 pregenerate_previews: true,
+                encrypted: true,
                 created_at: OffsetDateTime::now_utc(),
             },
         )
@@ -1567,7 +1568,7 @@ async fn importing_a_discarded_original_brings_it_back() {
     f.store
         .record_photo_optimization(
             work,
-            noflex_storage::SealedUnder::Library,
+            noflex_storage::SealedUnder::Plain,
             &Optimization::Made(vec![copy]),
         )
         .await
@@ -1575,7 +1576,7 @@ async fn importing_a_discarded_original_brings_it_back() {
     f.store
         .record_photo_derivation(
             work,
-            noflex_storage::SealedUnder::Library,
+            noflex_storage::SealedUnder::Plain,
             &Derivation::Made {
                 thumbhash: vec![1],
                 derivatives: Vec::new(),

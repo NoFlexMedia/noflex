@@ -563,7 +563,7 @@ impl PhotoAnalysisWorker {
                 );
                 let reader = self
                     .ingest
-                    .open_sealed(&key, kept.path.into(), file_id)
+                    .open_at(&key, kept.path.into(), file_id)
                     .await
                     .map_err(|e| e.to_string())?;
                 tokio::task::spawn_blocking(move || {

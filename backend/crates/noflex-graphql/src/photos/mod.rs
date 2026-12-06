@@ -40,6 +40,7 @@ pub use sharing::{PhotoSharingMutation, PhotoSharingQuery, shared_photo_token_ta
 pub(crate) use social::activity_stream as album_activity_stream;
 pub use social::{AlbumBus, PhotoSocialMutation, PhotoSocialQuery, SharedComment};
 pub(crate) mod edits;
+pub(crate) mod encryption;
 pub(crate) mod memories;
 
 /// The longest name a Photos library can have, in characters.
@@ -84,6 +85,10 @@ pub struct PhotoPolicyInput {
     pub quota_bytes: Option<u64>,
     pub allow_original: bool,
     pub allow_pregenerated_previews: bool,
+    /// The user's library must be encrypted on disk; setting it encrypts
+    /// one that isn't.
+    #[graphql(default)]
+    pub require_encryption: bool,
 }
 
 #[derive(InputObject)]
@@ -93,6 +98,9 @@ pub struct PhotoLibrarySettingsInput {
     /// default. At most `maxOriginalGraceDays`.
     pub original_grace_days: Option<u32>,
     pub pregenerate_previews: bool,
+    /// Whether its files are encrypted on disk; null leaves it. A change
+    /// converts every file in the background (`conversion`).
+    pub encrypted: Option<bool>,
 }
 
 /// The largest file an upload takes, in bytes.
@@ -324,6 +332,7 @@ impl PhotosMutation {
             quota_bytes: input.quota_bytes,
             allow_original: input.allow_original,
             allow_pregenerated_previews: input.allow_pregenerated_previews,
+            require_encryption: input.require_encryption,
         };
         let storage = storage(ctx)?;
         match storage.set_photo_policy(&policy).await {
@@ -332,7 +341,10 @@ impl PhotosMutation {
             Err(e) => return Err(gql_err(e)),
         }
         // Taking away originals makes everything optimized from now.
-        if let Some(library) = storage.photo_library_of(user_id).await.map_err(gql_err)? {
+        if let Some(mut library) = storage.photo_library_of(user_id).await.map_err(gql_err)? {
+            if policy.require_encryption {
+                encryption::set(ctx, storage, &mut library, true).await?;
+            }
             storage
                 .refresh_photo_fidelity(
                     library.library_id,
@@ -346,11 +358,14 @@ impl PhotosMutation {
 
     /// Create the caller's own Photos library, private to them,
     /// administrators included. Needs an administrator's permission, which
-    /// administrators always have. A user has one at most.
+    /// administrators always have. A user has one at most. `encrypted`
+    /// says whether its files are encrypted on disk, unless an
+    /// administrator requires it.
     async fn create_photo_library(
         &self,
         ctx: &Context<'_>,
         name: String,
+        #[graphql(default = true)] encrypted: bool,
     ) -> async_graphql::Result<PhotoLibrary> {
         let caller = access::request_user(ctx)?;
         let storage = storage(ctx)?;
@@ -368,6 +383,7 @@ impl PhotosMutation {
                 "an administrator hasn't let you create a Photos library",
             ));
         }
+        encryption::check_allowed(storage, caller.user_id, encrypted).await?;
         let library = Library {
             id: LibraryId::new(),
             name,
@@ -385,6 +401,7 @@ impl PhotosMutation {
             default_fidelity: PhotoFidelity::default(),
             original_grace_days: None,
             pregenerate_previews: true,
+            encrypted,
             created_at: OffsetDateTime::now_utc(),
         };
         match storage.create_photo_library(&library, &photos).await {
@@ -462,6 +479,8 @@ impl PhotosMutation {
             taken_at_hint: input.taken_at,
             created_at: OffsetDateTime::now_utc(),
             locked: input.locked,
+            // Uploads while the library converts arrive as it's becoming.
+            sealed: library.encrypted,
             restores: None,
         };
         let started = storage
@@ -556,6 +575,9 @@ impl PhotosMutation {
             .update_photo_library(&photos)
             .await
             .map_err(gql_err)?;
+        if let Some(encrypted) = input.encrypted {
+            encryption::set(ctx, storage, &mut photos, encrypted).await?;
+        }
         storage
             .refresh_photo_fidelity(
                 photos.library_id,

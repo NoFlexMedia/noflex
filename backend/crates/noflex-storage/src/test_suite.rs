@@ -33,6 +33,7 @@ use crate::{
 };
 
 mod photo_devices;
+mod photo_encryption;
 mod photo_intelligence;
 mod photo_saver;
 mod photo_sharing;
@@ -215,6 +216,7 @@ where
     photo_sharing::run(store).await;
     photo_saver::run(store).await;
     photo_devices::originals_held_are_the_exact_files_kept(store).await;
+    photo_encryption::run(store).await;
     photo_social::run(store).await;
     photo_edits::photo_edits_save_render_and_revert(store).await;
     photo_edits::photo_timeline_between_ranges_and_memory_dismissals(store).await;
@@ -12706,6 +12708,7 @@ fn make_photo_library(owner: UserId, name: &str) -> (Library, PhotoLibrary) {
         default_fidelity: PhotoFidelity::Optimized,
         original_grace_days: None,
         pregenerate_previews: true,
+        encrypted: true,
         created_at: OffsetDateTime::now_utc()
             .replace_nanosecond(0)
             .expect("whole second"),
@@ -12900,6 +12903,7 @@ async fn photo_library_is_one_per_owner_and_goes_with_them<S: Storage + ?Sized>(
         default_fidelity: PhotoFidelity::Original,
         original_grace_days: Some(7),
         pregenerate_previews: false,
+        encrypted: false,
         ..photos.clone()
     };
     store.update_photo_library(&updated).await.expect("update");
@@ -12961,6 +12965,7 @@ async fn photo_policy_round_trip<S: Storage + ?Sized>(store: &S) {
         quota_bytes: Some(50 * 1024 * 1024 * 1024),
         allow_original: false,
         allow_pregenerated_previews: false,
+        require_encryption: true,
     };
     store.set_photo_policy(&policy).await.expect("set");
     assert_eq!(
@@ -13007,14 +13012,14 @@ async fn photo_library_key_is_set_once<S: Storage + ?Sized>(store: &S) {
     );
     assert_eq!(
         store
-            .init_photo_library_key(library.id, b"first")
+            .init_photo_library_key(library.id, b"first", &[1; 32])
             .await
             .expect("set"),
         b"first"
     );
     assert_eq!(
         store
-            .init_photo_library_key(library.id, b"second")
+            .init_photo_library_key(library.id, b"second", &[2; 32])
             .await
             .expect("kept"),
         b"first",
@@ -13022,7 +13027,9 @@ async fn photo_library_key_is_set_once<S: Storage + ?Sized>(store: &S) {
     );
     assert!(store.photos_key_in_use().await.expect("any"));
     assert!(matches!(
-        store.init_photo_library_key(LibraryId::new(), b"x").await,
+        store
+            .init_photo_library_key(LibraryId::new(), b"x", &[3; 32])
+            .await,
         Err(StorageError::NotFound)
     ));
     store.delete_user(owner.id).await.expect("delete");
@@ -13046,6 +13053,7 @@ fn make_upload(library: LibraryId, seed: u8, size_bytes: u64) -> PhotoUpload {
             .replace_nanosecond(0)
             .expect("whole second"),
         locked: false,
+        sealed: true,
         restores: None,
     }
 }
@@ -13415,7 +13423,7 @@ async fn photo_timeline_and_derivations<S: Storage + ?Sized>(store: &S) {
     store
         .record_photo_derivation(
             landed[0].work.id,
-            SealedUnder::Library,
+            SealedUnder::Plain,
             &Derivation::Made {
                 thumbhash: vec![1, 2, 3],
                 derivatives: vec![thumb.clone()],
@@ -13428,7 +13436,7 @@ async fn photo_timeline_and_derivations<S: Storage + ?Sized>(store: &S) {
     store
         .record_photo_derivation(
             landed[2].work.id,
-            SealedUnder::Library,
+            SealedUnder::Plain,
             &Derivation::Unreadable,
         )
         .await
@@ -13461,7 +13469,7 @@ async fn photo_timeline_and_derivations<S: Storage + ?Sized>(store: &S) {
     );
     assert!(matches!(
         store
-            .record_photo_derivation(WorkId::new(), SealedUnder::Library, &Derivation::Unreadable)
+            .record_photo_derivation(WorkId::new(), SealedUnder::Plain, &Derivation::Unreadable)
             .await,
         Err(StorageError::NotFound)
     ));

@@ -118,34 +118,93 @@ impl PhotoKeys {
     /// The key file or the library's row couldn't be read or written, or the
     /// stored key doesn't open under the server's key.
     pub async fn data_key(&self, library: LibraryId) -> Result<SecretKey, PhotoKeyError> {
-        if let Some(key) = self
-            .opened
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .get(&library)
-        {
-            return Ok(key.clone());
+        if let Some(key) = self.cached(library) {
+            return Ok(key);
         }
-        // Names what's wrapped and whose, so a wrapped key opens only in
-        // its own library's row.
-        let context = [
-            b"noflex photos library key\0".as_slice(),
-            library.into_uuid().as_bytes(),
-        ]
-        .concat();
         let kek = self.kek()?;
         let wrapped = match self.storage.photo_library_key(library).await? {
             Some(wrapped) => wrapped,
             None => {
-                let fresh = wrap_key(&kek, &SecretKey::generate()?, &context)?;
-                self.storage.init_photo_library_key(library, &fresh).await?
+                let fresh = SecretKey::generate()?;
+                let wrapped = wrap_key(&kek, &fresh, &library_context(library))?;
+                self.storage
+                    .init_photo_library_key(library, &wrapped, &fresh.check_value())
+                    .await?
             }
         };
-        let key = unwrap_key(&kek, &wrapped, &context)?;
+        self.unwrap(library, &kek, &wrapped)
+    }
+
+    /// `library`'s data key if it has one, for opening what's sealed in a
+    /// library that isn't encrypted any more. Never makes one.
+    ///
+    /// # Errors
+    /// As [`data_key`](Self::data_key).
+    pub async fn existing_data_key(
+        &self,
+        library: LibraryId,
+    ) -> Result<Option<SecretKey>, PhotoKeyError> {
+        if let Some(key) = self.cached(library) {
+            return Ok(Some(key));
+        }
+        let Some(wrapped) = self.storage.photo_library_key(library).await? else {
+            return Ok(None);
+        };
+        let kek = self.kek()?;
+        self.unwrap(library, &kek, &wrapped).map(Some)
+    }
+
+    /// Forget `library`'s data key, once nothing in it is sealed under it;
+    /// returns whether it did.
+    ///
+    /// # Errors
+    /// The library's row couldn't be read or written.
+    pub async fn release(&self, library: LibraryId) -> Result<bool, PhotoKeyError> {
+        // Dropped first so nothing takes it from here meanwhile; anything that
+        // took it before records under its check value, which the store then
+        // refuses.
+        self.forget(library);
+        let released = self.storage.release_photo_library_key(library).await?;
+        self.forget(library);
+        Ok(released)
+    }
+
+    fn forget(&self, library: LibraryId) {
+        self.opened
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&library);
+    }
+
+    fn cached(&self, library: LibraryId) -> Option<SecretKey> {
+        self.opened
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&library)
+            .cloned()
+    }
+
+    fn unwrap(
+        &self,
+        library: LibraryId,
+        kek: &SecretKey,
+        wrapped: &[u8],
+    ) -> Result<SecretKey, PhotoKeyError> {
+        let key = unwrap_key(kek, wrapped, &library_context(library))?;
         self.opened
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .insert(library, key.clone());
         Ok(key)
     }
+}
+
+/// Names what's wrapped and whose, so a wrapped key opens only in its own
+/// library's row.
+fn library_context(library: LibraryId) -> Vec<u8> {
+    [
+        b"noflex photos library key\0".as_slice(),
+        library.into_uuid().as_bytes(),
+    ]
+    .concat()
 }

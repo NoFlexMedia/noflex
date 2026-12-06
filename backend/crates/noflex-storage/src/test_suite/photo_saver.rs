@@ -30,7 +30,7 @@ async fn derive(store: &(impl Storage + ?Sized), work: WorkId, extracted: Vec<Ph
     store
         .record_photo_derivation(
             work,
-            SealedUnder::Library,
+            SealedUnder::Plain,
             &Derivation::Made {
                 thumbhash: vec![1, 2, 3],
                 derivatives: Vec::new(),
@@ -66,6 +66,7 @@ async fn land(store: &(impl Storage + ?Sized), new: &NewPhotoAsset) -> PhotoComm
         taken_at_hint: None,
         created_at: OffsetDateTime::now_utc(),
         locked: false,
+        sealed: true,
         restores: None,
     };
     assert!(matches!(
@@ -296,7 +297,7 @@ async fn cut_out_clips_get_a_copy_to_play<S: Storage + ?Sized>(store: &S) {
         "a still kept as its original has no copy to make"
     );
     store
-        .record_photo_optimization(work, SealedUnder::Library, &Optimization::Made(Vec::new()))
+        .record_photo_optimization(work, SealedUnder::Plain, &Optimization::Made(Vec::new()))
         .await
         .expect("record");
 
@@ -318,7 +319,7 @@ async fn cut_out_clips_get_a_copy_to_play<S: Storage + ?Sized>(store: &S) {
     store
         .record_photo_derivation(
             work,
-            SealedUnder::Library,
+            SealedUnder::Plain,
             &Derivation::Made {
                 thumbhash: vec![1, 2, 3],
                 derivatives: Vec::new(),
@@ -342,7 +343,7 @@ async fn cut_out_clips_get_a_copy_to_play<S: Storage + ?Sized>(store: &S) {
         ..copy_of(&clip, 150)
     };
     store
-        .record_photo_optimization(work, SealedUnder::Library, &Optimization::Made(vec![copy]))
+        .record_photo_optimization(work, SealedUnder::Plain, &Optimization::Made(vec![copy]))
         .await
         .expect("record");
     assert!(!listed(
@@ -395,7 +396,7 @@ async fn originals_go_after_their_grace_and_come_back_on_upload<S: Storage + ?Si
     store
         .record_photo_optimization(
             work,
-            SealedUnder::Library,
+            SealedUnder::Plain,
             &Optimization::Made(vec![copy.clone()]),
         )
         .await
@@ -539,7 +540,7 @@ async fn originals_go_after_their_grace_and_come_back_on_upload<S: Storage + ?Si
     store
         .record_photo_optimization(
             other.work.id,
-            SealedUnder::Library,
+            SealedUnder::Plain,
             &Optimization::Made(vec![other_copy]),
         )
         .await
@@ -772,7 +773,7 @@ async fn originals_stay_while_only_they_hold_the_capture<S: Storage + ?Sized>(st
         store
             .record_photo_optimization(
                 new.work.id,
-                SealedUnder::Library,
+                SealedUnder::Plain,
                 &Optimization::Made(vec![copy]),
             )
             .await
@@ -885,7 +886,7 @@ async fn a_clip_kept_only_as_its_copy_joins_its_still<S: Storage + ?Sized>(store
     store
         .record_photo_optimization(
             clip.work.id,
-            SealedUnder::Library,
+            SealedUnder::Plain,
             &Optimization::Made(vec![copy.clone()]),
         )
         .await

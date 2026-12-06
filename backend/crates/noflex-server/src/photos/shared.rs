@@ -91,11 +91,7 @@ async fn shared_file(
 /// What a link serves of one of its photos or videos.
 enum Shared {
     /// A picture, its format and its sealed file's path.
-    Picture(
-        Box<noflex_crypto::DecryptingReader<std::fs::File>>,
-        PhotoImageFormat,
-        String,
-    ),
+    Picture(Box<super::files::Reader>, PhotoImageFormat, String),
     Video(axum::body::Body),
 }
 

@@ -7,7 +7,7 @@ use std::{
 };
 
 use noflex_core::{EditionId, LibraryId, MediaFileId, MetadataStatus, UserId, WorkId, WorkKind};
-use noflex_crypto::{DecryptingReader, SecretKey};
+use noflex_crypto::SecretKey;
 use noflex_photos::{
     CaptureTime,
     formats::{Container, MediaKind, SNIFF_LEN},
@@ -15,12 +15,13 @@ use noflex_photos::{
 use noflex_storage::{
     Edition, MediaFile, NewPhotoAsset, PhotoAsset, PhotoCommit, PhotoDerivativeKind, PhotoFile,
     PhotoFileOrigin, PhotoFileRole, PhotoImageFormat, PhotoLibrary, PhotoLocation, PhotoMedia,
-    PhotoUpload, SealedUnder, Storage, StorageError, Work,
+    PhotoUpload, Storage, StorageError, Work,
 };
 use sha2::{Digest as _, Sha256};
 use time::{OffsetDateTime, UtcOffset};
 
 use super::{
+    files::{FileForm, FileKey, Reader, form_of, place},
     keys::{PhotoKeyError, PhotoKeys},
     loopback::{Lease, Loopback},
     unlocks::Unlocks,
@@ -142,11 +143,11 @@ impl Ingest {
         OffsetDateTime::now_utc() + time::Duration::days(i64::from(days))
     }
 
-    /// Lend `file`, sealed under `key`, to ffmpeg over the loopback
+    /// Lend `file`, opened with `key`, to ffmpeg over the loopback
     /// interface.
     pub async fn lend(
         self: &Arc<Self>,
-        key: &SecretKey,
+        key: &FileKey,
         file: &PhotoFile,
     ) -> Result<Lease, IngestError> {
         let ingest = self.clone();
@@ -179,14 +180,85 @@ impl Ingest {
         Ok(loopback.lend_bytes(bytes, mime)?)
     }
 
-    /// The key every file of `asset` is sealed under, for the server's own
-    /// work: its library's, or for a locked asset its Locked Folder's while
-    /// some session has it open. `None` while that folder is shut.
-    pub async fn work_key(&self, asset: &PhotoAsset) -> Result<Option<SecretKey>, IngestError> {
+    /// What opens every file of `asset` and writes new ones, for the
+    /// server's own work: its library's key, or for a locked asset its
+    /// Locked Folder's while some session has it open. `None` while that
+    /// folder is shut.
+    pub async fn work_key(&self, asset: &PhotoAsset) -> Result<Option<FileKey>, IngestError> {
         if asset.locked {
-            return Ok(self.unlocks.any_key(asset.library_id));
+            return Ok(self.unlocks.any_key(asset.library_id).map(FileKey::folder));
         }
-        Ok(Some(self.keys.data_key(asset.library_id).await?))
+        Ok(Some(self.library_key(asset.library_id).await?))
+    }
+
+    /// What opens the files of `library` outside its Locked Folder and
+    /// writes new ones as its setting says: sealed under its data key, made
+    /// now if it has none, or plain, with the key it still has, if any, for
+    /// what's still sealed.
+    pub async fn library_key(&self, library: LibraryId) -> Result<FileKey, IngestError> {
+        let setting = self
+            .storage
+            .get_photo_library(library)
+            .await?
+            .ok_or(IngestError::NotFound)?;
+        if setting.encrypted {
+            Ok(FileKey::library(self.keys.data_key(library).await?))
+        } else {
+            Ok(FileKey::plain(self.keys.existing_data_key(library).await?))
+        }
+    }
+
+    /// What `upload`'s bytes are written with as they arrive, as `user` in
+    /// `session` may: as it began, sealed or not, whatever its library says
+    /// since; for the Locked Folder, under its key while that session has
+    /// it unlocked.
+    ///
+    /// # Errors
+    /// [`IngestError::Locked`] for the Locked Folder without an unlock.
+    pub async fn upload_key(
+        &self,
+        upload: &PhotoUpload,
+        user: UserId,
+        session: Option<noflex_core::SessionId>,
+    ) -> Result<FileKey, IngestError> {
+        if upload.locked {
+            return self
+                .unlocks
+                .key(user, session, upload.library_id)
+                .map(FileKey::folder)
+                .ok_or(IngestError::Locked);
+        }
+        self.key_writing(upload.library_id, upload_form(upload))
+            .await
+    }
+
+    /// What writes a file of `library` outside its Locked Folder as `form`
+    /// says, whatever the library's setting: for carrying on with one begun
+    /// before it changed.
+    pub async fn key_writing(
+        &self,
+        library: LibraryId,
+        form: FileForm,
+    ) -> Result<FileKey, IngestError> {
+        match form {
+            FileForm::Sealed => Ok(FileKey::library(self.keys.data_key(library).await?)),
+            FileForm::Plain => Ok(FileKey::plain(None)),
+            FileForm::Locked => Err(IngestError::Locked),
+        }
+    }
+
+    /// How `library` keeps a new file outside its Locked Folder.
+    pub async fn library_form(&self, library: LibraryId) -> Result<FileForm, IngestError> {
+        let setting = self
+            .storage
+            .get_photo_library(library)
+            .await?
+            .ok_or(IngestError::NotFound)?;
+        Ok(if setting.encrypted {
+            FileForm::Sealed
+        } else {
+            FileForm::Plain
+        })
     }
 
     /// The Locked Folders open now.
@@ -198,9 +270,9 @@ impl Ingest {
         &self.keys
     }
 
-    /// The key `asset`'s files are sealed under, as `user` in `session` may
-    /// open them: its library's, or for a locked asset its Locked Folder's
-    /// while that session has it unlocked.
+    /// What opens `asset`'s files as `user` in `session` may: its
+    /// library's key, or for a locked asset its Locked Folder's while that
+    /// session has it unlocked.
     ///
     /// # Errors
     /// [`IngestError::Locked`] for a locked asset without an unlock.
@@ -209,14 +281,15 @@ impl Ingest {
         asset: &PhotoAsset,
         user: noflex_core::UserId,
         session: Option<noflex_core::SessionId>,
-    ) -> Result<SecretKey, IngestError> {
+    ) -> Result<FileKey, IngestError> {
         if asset.locked {
             return self
                 .unlocks
                 .key(user, session, asset.library_id)
+                .map(FileKey::folder)
                 .ok_or(IngestError::Locked);
         }
-        Ok(self.keys.data_key(asset.library_id).await?)
+        self.library_key(asset.library_id).await
     }
 
     /// Notified each time an upload lands, for whatever processes new
@@ -244,28 +317,48 @@ impl Ingest {
         self.keys.data_key(library).await
     }
 
-    /// Where a Takeout archive is sealed while an import reads it.
-    pub fn import_path(&self, import: noflex_core::PhotoImportId, position: u32) -> PathBuf {
-        self.root
-            .join(".imports")
-            .join(format!("{import}-{position}"))
+    /// Where a Takeout archive is kept, as `form` says, while an import
+    /// reads it.
+    pub fn import_path(
+        &self,
+        import: noflex_core::PhotoImportId,
+        position: u32,
+        form: FileForm,
+    ) -> PathBuf {
+        place(
+            self.root
+                .join(".imports")
+                .join(format!("{import}-{position}")),
+            form,
+        )
     }
 
-    /// Where an upload's sealed bytes gather until it lands. Under the
-    /// photos folder, so landing is a rename.
-    pub fn upload_path(&self, upload: MediaFileId) -> PathBuf {
-        self.root.join(".uploads").join(upload.to_string())
+    /// Where an upload's bytes gather, kept as `form` says, until it lands.
+    /// Under the photos folder, so landing is a rename.
+    pub fn upload_path(&self, upload: MediaFileId, form: FileForm) -> PathBuf {
+        place(self.root.join(".uploads").join(upload.to_string()), form)
     }
 
-    /// Where a file made from `work`'s is kept, locked or not: `tag` says
+    /// Where `upload`'s bytes gather until it lands.
+    pub fn staged_path(&self, upload: &PhotoUpload) -> PathBuf {
+        self.upload_path(upload.id, upload_form(upload))
+    }
+
+    /// Where a file made from `work`'s is kept, as `form` says: `tag` says
     /// what it is. Every one starts with the work's id, so they go with it.
-    pub fn made_path(&self, library: LibraryId, work: WorkId, tag: &str, locked: bool) -> PathBuf {
-        sealed_path(
+    pub fn made_path(
+        &self,
+        library: LibraryId,
+        work: WorkId,
+        tag: &str,
+        form: FileForm,
+    ) -> PathBuf {
+        place(
             self.root
                 .join(library.to_string())
                 .join("derived")
                 .join(format!("{work}-{tag}")),
-            locked,
+            form,
         )
     }
 
@@ -294,21 +387,25 @@ impl Ingest {
         Ok(())
     }
 
-    fn asset_path(&self, library: LibraryId, year: i32, file: MediaFileId) -> PathBuf {
+    /// Where an upload lands, named with its kind's extension so a plain
+    /// one opens as itself.
+    fn asset_path(&self, library: LibraryId, year: i32, file: MediaFileId, ext: &str) -> PathBuf {
         self.root
             .join(library.to_string())
             .join(year.to_string())
-            .join(file.to_string())
+            .join(format!("{file}.{ext}"))
     }
 
     /// Forget `upload` and whatever of it arrived.
     pub async fn abandon(&self, upload: MediaFileId) -> Result<(), IngestError> {
         let forgotten = self.storage.delete_photo_upload(upload).await?;
-        match tokio::fs::remove_file(self.upload_path(upload)).await {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                return Err(error.into());
+        for form in [FileForm::Plain, FileForm::Sealed, FileForm::Locked] {
+            match tokio::fs::remove_file(self.upload_path(upload, form)).await {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(error.into());
+                }
+                _ => {}
             }
-            _ => {}
         }
         // Landing moves the file into the library before it commits, so a
         // stop between the two leaves it there. A commit takes the upload's
@@ -322,6 +419,9 @@ impl Ingest {
     /// Remove the file `upload` would have landed as, under whichever
     /// year it was taken in.
     async fn remove_landed(&self, upload: &PhotoUpload) -> std::io::Result<()> {
+        let Some(format) = noflex_photos::formats::format_of(&upload.file_name) else {
+            return Ok(());
+        };
         let dir = self.root.join(upload.library_id.to_string());
         let mut years = match tokio::fs::read_dir(&dir).await {
             Ok(entries) => entries,
@@ -337,9 +437,11 @@ impl Ingest {
             {
                 continue;
             }
-            for locked in [false, true] {
-                let path = sealed_path(year.path().join(upload.id.to_string()), locked);
-                match tokio::fs::remove_file(&path).await {
+            let landed = year
+                .path()
+                .join(format!("{}.{}", upload.id, format.extension));
+            for form in [FileForm::Plain, FileForm::Sealed, FileForm::Locked] {
+                match tokio::fs::remove_file(place(landed.clone(), form)).await {
                     Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                         return Err(error);
                     }
@@ -350,9 +452,9 @@ impl Ingest {
         Ok(())
     }
 
-    /// Remove sealed upload files no upload owns any more: an account or
-    /// library deleted mid-upload takes the row and leaves the file. Files
-    /// touched in the last hour are left, in case their row is being made.
+    /// Remove upload files no upload owns any more: an account or library
+    /// deleted mid-upload takes the row and leaves the file. Files touched
+    /// in the last hour are left, in case their row is being made.
     pub async fn remove_orphaned_uploads(&self) -> Result<(), IngestError> {
         let mut entries = match tokio::fs::read_dir(self.root.join(".uploads")).await {
             Ok(entries) => entries,
@@ -364,7 +466,7 @@ impl Ingest {
             let Some(id) = entry
                 .file_name()
                 .to_str()
-                .and_then(|name| uuid::Uuid::parse_str(name).ok())
+                .and_then(|name| uuid::Uuid::parse_str(FileForm::strip(name)).ok())
                 .map(MediaFileId::from_uuid)
             else {
                 continue;
@@ -377,25 +479,26 @@ impl Ingest {
         Ok(())
     }
 
-    /// Land `upload`, whose bytes have all arrived and are sealed in
-    /// [`upload_path`](Self::upload_path): check they're what was declared,
-    /// read what they say, move them into the library and record the asset.
+    /// Land `upload`, whose bytes have all arrived in
+    /// [`staged_path`](Self::staged_path), written with `key`: check they're
+    /// what was declared, read what they say, move them into the library as
+    /// they're kept and record the asset.
     ///
     /// # Errors
     /// A file that isn't what was declared is abandoned
     /// ([`IngestError::ChecksumMismatch`]), as is one whose bytes aren't
     /// the kind of file its name says ([`IngestError::Mislabeled`]) and one
     /// the library got meanwhile ([`IngestError::Duplicate`]).
-    pub async fn land(&self, upload: &PhotoUpload, key: &SecretKey) -> Result<WorkId, IngestError> {
+    pub async fn land(&self, upload: &PhotoUpload, key: &FileKey) -> Result<WorkId, IngestError> {
         let format = noflex_photos::formats::format_of(&upload.file_name)
             .ok_or(IngestError::UnknownFormat)?;
         let key = key.clone();
-        let temp = self.upload_path(upload.id);
+        let temp = self.staged_path(upload);
         let kind = format.kind;
         let (checksum, metadata, container) = {
             let temp = temp.clone();
             let id = upload.id;
-            tokio::task::spawn_blocking(move || read_sealed(&temp, &key, id, kind))
+            tokio::task::spawn_blocking(move || read_upload(&temp, &key, id, kind))
                 .await
                 .map_err(std::io::Error::other)??
         };
@@ -418,9 +521,9 @@ impl Ingest {
         let (taken_at, offset) =
             resolve_taken_at(metadata.taken_at, upload.taken_at_hint, upload.created_at);
         let local_year = taken_at.to_offset(offset.unwrap_or(UtcOffset::UTC)).year();
-        let path = sealed_path(
-            self.asset_path(upload.library_id, local_year, upload.id),
-            upload.locked,
+        let path = place(
+            self.asset_path(upload.library_id, local_year, upload.id, format.extension),
+            form_of(&temp),
         );
         if let Some(dir) = path.parent() {
             tokio::fs::create_dir_all(dir).await?;
@@ -511,13 +614,9 @@ impl Ingest {
         }
     }
 
-    /// Open `file`, sealed under `key`, for reading as its plaintext.
-    pub async fn open_file(
-        &self,
-        key: &SecretKey,
-        file: &PhotoFile,
-    ) -> Result<DecryptingReader<std::fs::File>, IngestError> {
-        self.open_sealed(
+    /// Open `file` with `key` for reading as its plaintext.
+    pub async fn open_file(&self, key: &FileKey, file: &PhotoFile) -> Result<Reader, IngestError> {
+        self.open_at(
             key,
             PathBuf::from(&file.path),
             media_file_id(file.media_file_id),
@@ -525,13 +624,9 @@ impl Ingest {
         .await
     }
 
-    /// The whole plaintext of `file`, sealed under `key`, read off the async
+    /// The whole plaintext of `file`, opened with `key`, read off the async
     /// threads.
-    pub async fn read_file(
-        &self,
-        key: &SecretKey,
-        file: &PhotoFile,
-    ) -> Result<Vec<u8>, IngestError> {
+    pub async fn read_file(&self, key: &FileKey, file: &PhotoFile) -> Result<Vec<u8>, IngestError> {
         let reader = self.open_file(key, file).await?;
         tokio::task::spawn_blocking(move || {
             let mut reader = reader;
@@ -543,47 +638,40 @@ impl Ingest {
         .map_err(IngestError::from)
     }
 
-    /// Open the file of `media`, sealed under `key`, for reading as its
-    /// plaintext.
-    pub async fn open(
-        &self,
-        key: &SecretKey,
-        media: &MediaFile,
-    ) -> Result<DecryptingReader<std::fs::File>, IngestError> {
-        self.open_sealed(key, PathBuf::from(&media.path), media_file_id(media.id))
+    /// Open the file of `media` with `key` for reading as its plaintext.
+    pub async fn open(&self, key: &FileKey, media: &MediaFile) -> Result<Reader, IngestError> {
+        self.open_at(key, PathBuf::from(&media.path), media_file_id(media.id))
             .await
     }
 
-    /// Open the sealed file at `path`, named `file_id`, under `key`.
-    pub async fn open_sealed(
+    /// Open the file at `path`, named `file_id`, with `key`, sealed or not
+    /// as its name says.
+    pub async fn open_at(
         &self,
-        key: &SecretKey,
+        key: &FileKey,
         path: PathBuf,
         file_id: Vec<u8>,
-    ) -> Result<DecryptingReader<std::fs::File>, IngestError> {
+    ) -> Result<Reader, IngestError> {
         if !path.starts_with(&self.root) {
             return Err(IngestError::NotFound);
         }
         let key = key.clone();
-        tokio::task::spawn_blocking(move || {
-            let file = std::fs::File::open(&path)?;
-            Ok(DecryptingReader::new(&key, &file_id, file)?)
-        })
-        .await
-        .map_err(std::io::Error::other)?
+        tokio::task::spawn_blocking(move || Ok(key.open(&path, &file_id)?))
+            .await
+            .map_err(std::io::Error::other)?
     }
 
-    /// Where a new picture made from `work` is kept, for a locked asset or
-    /// not, and the id its key is derived from, which no file shares. Each
-    /// call names a new file, so two makings of one picture never write over
-    /// each other, nor over one recorded.
+    /// Where a new picture made from `work` is kept, as `form` says, and
+    /// the id its key is derived from, which no file shares. Each call names
+    /// a new file, so two makings of one picture never write over each
+    /// other, nor over one recorded.
     pub fn derived(
         &self,
         library: LibraryId,
         work: WorkId,
         kind: PhotoDerivativeKind,
         format: PhotoImageFormat,
-        locked: bool,
+        form: FileForm,
     ) -> (PathBuf, Vec<u8>) {
         (
             self.made_path(
@@ -595,29 +683,29 @@ impl Ingest {
                     uuid::Uuid::now_v7().simple(),
                     format.extension()
                 ),
-                locked,
+                form,
             ),
             derivative_file_id(work, kind, format),
         )
     }
 
-    /// Seal `bytes` under `key` to `path` as `file_id`, replacing what's
-    /// there all at once.
-    pub async fn seal(
+    /// Write `bytes` with `key` to `path`, named as `key` writes, as
+    /// `file_id`, replacing what's there all at once.
+    pub async fn store(
         &self,
-        key: &SecretKey,
+        key: &FileKey,
         path: PathBuf,
         file_id: Vec<u8>,
         bytes: Vec<u8>,
     ) -> Result<(), IngestError> {
-        self.seal_from(key, path, file_id, std::io::Cursor::new(bytes))
+        self.store_from(key, path, file_id, std::io::Cursor::new(bytes))
             .await
     }
 
-    /// [`seal`](Self::seal) what `reader` reads, a chunk at a time.
-    pub async fn seal_from(
+    /// [`store`](Self::store) what `reader` reads, a chunk at a time.
+    pub async fn store_from(
         &self,
-        key: &SecretKey,
+        key: &FileKey,
         path: PathBuf,
         file_id: Vec<u8>,
         mut reader: impl std::io::Read + Send + 'static,
@@ -628,9 +716,11 @@ impl Ingest {
                 .parent()
                 .ok_or_else(|| std::io::Error::other("no folder"))?;
             std::fs::create_dir_all(dir)?;
-            let temp = dir.join(format!(".{}.tmp", uuid::Uuid::now_v7()));
-            let written = std::fs::File::create(&temp).and_then(|file| {
-                let mut writer = noflex_crypto::EncryptingWriter::new(&key, &file_id, file)?;
+            let temp = place(
+                dir.join(format!(".{}.tmp", uuid::Uuid::now_v7())),
+                form_of(&path),
+            );
+            let written = key.create(&temp, &file_id).and_then(|mut writer| {
                 std::io::copy(&mut reader, &mut writer)?;
                 writer.finish()?.sync_all()
             });
@@ -646,18 +736,19 @@ impl Ingest {
         .map_err(std::io::Error::other)?
     }
 
-    /// Seal the file at `from`, under `from_key`, again at `to` under
-    /// `to_key`, as the same `file_id`. The plaintext passes through memory a
-    /// segment at a time and never reaches the disk; `to` appears whole or
-    /// not at all, and `from` is left for the caller to remove.
-    pub async fn reseal(
+    /// Write the file at `from`, opened with `from_key`, again at `to` with
+    /// `to_key`, as the same `file_id`, returning its plaintext's SHA-256.
+    /// The plaintext passes through memory a chunk at a time and never
+    /// reaches the disk unless `to` is plain; `to` appears whole or not at
+    /// all, and `from` is left for the caller to remove.
+    pub async fn rewrite(
         &self,
-        from_key: &SecretKey,
+        from_key: &FileKey,
         from: PathBuf,
-        to_key: &SecretKey,
+        to_key: &FileKey,
         to: PathBuf,
         file_id: Vec<u8>,
-    ) -> Result<(), IngestError> {
+    ) -> Result<[u8; 32], IngestError> {
         if !from.starts_with(&self.root) || !to.starts_with(&self.root) {
             return Err(IngestError::NotFound);
         }
@@ -667,17 +758,19 @@ impl Ingest {
                 .parent()
                 .ok_or_else(|| std::io::Error::other("no folder"))?;
             std::fs::create_dir_all(dir)?;
-            let temp = dir.join(format!(".{}.tmp", uuid::Uuid::now_v7()));
-            let written = std::fs::File::open(&from)
-                .and_then(|source| DecryptingReader::new(&from_key, &file_id, source))
-                .and_then(|mut reader| {
-                    let file = std::fs::File::create(&temp)?;
-                    let mut writer = noflex_crypto::EncryptingWriter::new(&to_key, &file_id, file)?;
-                    std::io::copy(&mut reader, &mut writer)?;
-                    writer.finish()?.sync_all()
-                });
-            match written.and_then(|()| std::fs::rename(&temp, &to)) {
-                Ok(()) => Ok(()),
+            let temp = place(
+                dir.join(format!(".{}.tmp", uuid::Uuid::now_v7())),
+                form_of(&to),
+            );
+            let written = from_key.open(&from, &file_id).and_then(|mut reader| {
+                let mut writer = Hashing::new(to_key.create(&temp, &file_id)?);
+                std::io::copy(&mut reader, &mut writer)?;
+                let (writer, hash) = writer.finish();
+                writer.finish()?.sync_all()?;
+                Ok(hash)
+            });
+            match written.and_then(|hash| std::fs::rename(&temp, &to).map(|()| hash)) {
+                Ok(hash) => Ok(hash),
                 Err(error) => {
                     let _ = std::fs::remove_file(&temp);
                     Err(error.into())
@@ -686,6 +779,48 @@ impl Ingest {
         })
         .await
         .map_err(std::io::Error::other)?
+    }
+}
+
+/// Hashes what's written through it.
+struct Hashing<W> {
+    inner: W,
+    hasher: Sha256,
+}
+
+impl<W: std::io::Write> Hashing<W> {
+    fn new(inner: W) -> Self {
+        Self {
+            inner,
+            hasher: Sha256::new(),
+        }
+    }
+
+    fn finish(self) -> (W, [u8; 32]) {
+        (self.inner, self.hasher.finalize().into())
+    }
+}
+
+impl<W: std::io::Write> std::io::Write for Hashing<W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let n = self.inner.write(bytes)?;
+        self.hasher.update(&bytes[..n]);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// How `upload`'s bytes are kept as they arrive.
+pub fn upload_form(upload: &PhotoUpload) -> FileForm {
+    if upload.locked {
+        FileForm::Locked
+    } else if upload.sealed {
+        FileForm::Sealed
+    } else {
+        FileForm::Plain
     }
 }
 
@@ -712,68 +847,58 @@ pub fn derivative_file_id(
     format!("{work}:{}:{}", kind_name(kind), format.extension()).into_bytes()
 }
 
-/// Where a sealed file is kept for a locked asset or not: a locked one's
-/// name ends `.locked`, so moving it in or out never writes over the copy
-/// it leaves.
-pub fn sealed_path(path: PathBuf, locked: bool) -> PathBuf {
+/// Where a file moving into the Locked Folder or out of it, or converting,
+/// is written again as `form` keeps it: beside where it is, under a name no
+/// file has had, with its extension last. So a move racing it never writes
+/// over or removes the copy it makes, and the removal of a path an earlier
+/// move left, still queued, never takes it.
+pub fn moved_path(path: &Path, form: FileForm) -> PathBuf {
     let text = path.to_string_lossy();
-    match (locked, text.strip_suffix(LOCKED_SUFFIX)) {
-        (true, None) => PathBuf::from(format!("{text}{LOCKED_SUFFIX}")),
-        (false, Some(plain)) => PathBuf::from(plain),
-        _ => path,
-    }
-}
-
-const LOCKED_SUFFIX: &str = ".locked";
-
-/// Where a file moving into the Locked Folder or out of it is sealed again:
-/// beside where it is, under a name no file has had. So a move racing it
-/// never writes over or removes the copy it makes, and the removal of a
-/// path an earlier move left, still queued, never takes it.
-pub fn moved_path(path: &Path, locked: bool) -> PathBuf {
-    let text = path.to_string_lossy();
-    let base = text.strip_suffix(LOCKED_SUFFIX).unwrap_or(&text);
+    let plain = FileForm::strip(&text);
+    let (dir, name) = plain.rsplit_once('/').unwrap_or(("", plain));
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((stem, ext))
+            if !stem.is_empty()
+                && (1..=5).contains(&ext.len())
+                && ext.bytes().all(|b| b.is_ascii_alphanumeric()) =>
+        {
+            (stem, Some(ext))
+        }
+        _ => (name, None),
+    };
     // A file that moved before carries that move's mark; it takes this one's.
-    let base = match base.rsplit_once(MOVE_MARK) {
+    let stem = match stem.rsplit_once(MOVE_MARK) {
         Some((stem, mark)) if mark.len() == 32 && mark.bytes().all(|b| b.is_ascii_hexdigit()) => {
             stem
         }
-        _ => base,
+        _ => stem,
     };
-    sealed_path(
-        PathBuf::from(format!(
-            "{base}{MOVE_MARK}{}",
-            uuid::Uuid::now_v7().simple()
-        )),
-        locked,
-    )
+    let mark = uuid::Uuid::now_v7().simple();
+    let name = match ext {
+        Some(ext) => format!("{stem}{MOVE_MARK}{mark}.{ext}"),
+        None => format!("{stem}{MOVE_MARK}{mark}"),
+    };
+    let moved = if plain.contains('/') {
+        format!("{dir}/{name}")
+    } else {
+        name
+    };
+    place(PathBuf::from(moved), form)
 }
 
 const MOVE_MARK: char = '~';
 
-/// The key that files sealed under `key`, for an asset on the `locked` side
-/// of its Locked Folder, are recorded as being under; the store records
-/// them only while the asset's own files still are.
-pub fn sealed_under(locked: bool, key: &SecretKey) -> SealedUnder {
-    if locked {
-        SealedUnder::Folder(key.check_value())
-    } else {
-        SealedUnder::Library
-    }
-}
-
-/// The sealed upload at `path`'s SHA-256, what it says of itself, and the
+/// The upload at `path`'s SHA-256, what it says of itself, and the
 /// container its first bytes say it is. It's read a chunk at a time; of a
 /// still, at most [`MAX_METADATA_BYTES`] is kept, or its first
 /// [`METADATA_HEAD_BYTES`].
-fn read_sealed(
+fn read_upload(
     path: &Path,
-    key: &SecretKey,
+    key: &FileKey,
     id: MediaFileId,
     kind: MediaKind,
 ) -> std::io::Result<(String, noflex_photos::StillMetadata, Option<Container>)> {
-    let mut reader =
-        DecryptingReader::new(key, id.into_uuid().as_bytes(), std::fs::File::open(path)?)?;
+    let mut reader = key.open(path, id.into_uuid().as_bytes())?;
     let still = kind == MediaKind::Still;
     let whole = still && reader.len() <= MAX_METADATA_BYTES;
     let keep = match (still, whole) {
@@ -1004,6 +1129,21 @@ mod tests {
     use time::macros::{datetime, offset};
 
     use super::*;
+
+    #[test]
+    fn a_moved_file_keeps_its_extension_last() {
+        let moved = moved_path(Path::new("/p/l/2024/abc.jpg.sealed"), FileForm::Plain);
+        let text = moved.to_string_lossy();
+        assert!(text.starts_with("/p/l/2024/abc~"), "{text}");
+        assert!(text.ends_with(".jpg"), "{text}");
+        let again = moved_path(&moved, FileForm::Locked);
+        let again = again.to_string_lossy();
+        assert!(again.ends_with(".jpg.locked"), "{again}");
+        assert_eq!(again.matches('~').count(), 1, "one mark: {again}");
+        assert_ne!(again.replace(".locked", ""), text);
+        let bare = moved_path(Path::new("/p/derived/w-thumb"), FileForm::Sealed);
+        assert!(bare.to_string_lossy().ends_with(".sealed"));
+    }
 
     #[test]
     fn places_a_photo_in_time() {

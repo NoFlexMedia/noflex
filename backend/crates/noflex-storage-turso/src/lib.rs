@@ -28,6 +28,7 @@ use noflex_storage::{
     },
     error::{StorageError, StorageResult},
     photo_edits::{EditRender, PhotoEdit, PhotoEditRecipe},
+    photo_encryption::PhotoConversion,
     photo_imports::{
         AttachedPhotoFolder, ImportedPhotoDetails, PhotoImport, PhotoImportArchive,
         PhotoImportState,
@@ -816,9 +817,10 @@ impl Storage for TursoStore {
         &self,
         library: LibraryId,
         wrapped: &[u8],
+        key_check: &[u8; 32],
     ) -> StorageResult<Vec<u8>> {
         transact!(self, Lane::Concurrent, |conn| {
-            repo::photos::init_library_key(conn, library, wrapped)
+            repo::photos::init_library_key(conn, library, wrapped, key_check)
         })
     }
     async fn photos_key_in_use(&self) -> StorageResult<bool> {
@@ -1270,6 +1272,37 @@ impl Storage for TursoStore {
         transact!(self, Lane::Serial, |conn| repo::photo_locked::move_asset(
             conn, work, to, files
         ))
+    }
+    async fn photo_libraries_to_convert(&self) -> StorageResult<Vec<LibraryId>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_encryption::libraries_to_convert(&conn).await
+    }
+    async fn photo_assets_to_convert(
+        &self,
+        library: LibraryId,
+        limit: u32,
+    ) -> StorageResult<Vec<PhotoAsset>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_encryption::assets_to_convert(&conn, library, limit).await
+    }
+    async fn photo_conversion(&self, library: LibraryId) -> StorageResult<PhotoConversion> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_encryption::conversion(&conn, library).await
+    }
+    async fn convert_photo_asset(
+        &self,
+        work: WorkId,
+        to: SealedUnder,
+        files: &[ResealedFile],
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_encryption::convert_asset(conn, work, to, files)
+        })
+    }
+    async fn release_photo_library_key(&self, library: LibraryId) -> StorageResult<bool> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::photo_encryption::release_key(conn, library)
+        })
     }
     async fn queue_photo_file_removals(&self, paths: &[String]) -> StorageResult<()> {
         transact!(self, Lane::Concurrent, |conn| {

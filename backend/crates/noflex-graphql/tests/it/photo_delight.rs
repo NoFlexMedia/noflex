@@ -31,6 +31,7 @@ async fn land_video(store: &dyn Storage, library: LibraryId) -> WorkId {
         taken_at_hint: None,
         created_at: OffsetDateTime::now_utc(),
         locked: false,
+        sealed: true,
         restores: None,
     };
     store
@@ -111,7 +112,7 @@ async fn an_edit_shows_in_place_of_the_original_until_reverted() {
     store
         .record_photo_derivation(
             work,
-            noflex_storage::SealedUnder::Library,
+            noflex_storage::SealedUnder::Plain,
             &Derivation::Made {
                 thumbhash: vec![1, 1],
                 derivatives: Vec::new(),
@@ -189,7 +190,7 @@ async fn an_edit_shows_in_place_of_the_original_until_reverted() {
             .record_photo_edit_render(
                 work,
                 edit.revision,
-                noflex_storage::SealedUnder::Library,
+                noflex_storage::SealedUnder::Plain,
                 &EditRender::Made {
                     edition,
                     media_file,

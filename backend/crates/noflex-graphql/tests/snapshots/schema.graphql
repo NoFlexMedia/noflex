@@ -608,6 +608,10 @@ enum BackgroundStep {
 	"""
 	EMPTYING_TRASH
 	"""
+	Writing a library's photos again, encrypted or not.
+	"""
+	CONVERTING_PHOTOS
+	"""
 	Removing a deleted account's activity and files.
 	"""
 	PURGING_ACCOUNTS
@@ -684,6 +688,11 @@ enum BackgroundTaskKind {
 	Deleting photos trashed long enough ago.
 	"""
 	PHOTO_TRASH
+	"""
+	Encrypting or decrypting a Photos library's files on disk after its
+	owner changed whether they're encrypted.
+	"""
+	PHOTO_ENCRYPTION
 	"""
 	Removing what deleted accounts left behind: their activity and
 	files on disk.
@@ -3503,9 +3512,11 @@ type Mutation {
 	"""
 	Create the caller's own Photos library, private to them,
 	administrators included. Needs an administrator's permission, which
-	administrators always have. A user has one at most.
+	administrators always have. A user has one at most. `encrypted`
+	says whether its files are encrypted on disk, unless an
+	administrator requires it.
 	"""
-	createPhotoLibrary(name: String!): PhotoLibrary!
+	createPhotoLibrary(name: String!, encrypted: Boolean! = true): PhotoLibrary!
 	"""
 	Start sending a photo or video to the caller's library. A file the
 	library has already, or is already receiving, isn't sent twice. One
@@ -4527,6 +4538,20 @@ type PhotoClusterMerge {
 }
 
 """
+How far a library's files are from how its setting says they're kept.
+"""
+type PhotoConversion {
+	"""
+	Files outside the Locked Folder.
+	"""
+	total: Int!
+	"""
+	Those still to convert.
+	"""
+	remaining: Int!
+}
+
+"""
 The area of the picture an edit keeps, as shares of the straightened
 frame, from its top-left corner.
 """
@@ -4905,6 +4930,11 @@ type PhotoLibrary {
 	policy allows it.
 	"""
 	pregeneratePreviews: Boolean!
+	"""
+	Whether its files are encrypted on disk. Changing it converts the
+	library's files in the background, one photo at a time.
+	"""
+	encrypted: Boolean!
 	createdAt: DateTime!
 	"""
 	The most days `originalGraceDays` may be, and what applies while it's
@@ -4921,6 +4951,12 @@ type PhotoLibrary {
 	"""
 	quotaBytes: Int
 	"""
+	How far its files are from being kept as `encrypted` says, while
+	some still aren't: they're converted in the background, a photo at a
+	time. Null once every one is.
+	"""
+	conversion: PhotoConversion
+	"""
 	The library itself: its name and the folders it's kept in.
 	"""
 	library: Library
@@ -4934,6 +4970,11 @@ input PhotoLibrarySettingsInput {
 	"""
 	originalGraceDays: Int
 	pregeneratePreviews: Boolean!
+	"""
+	Whether its files are encrypted on disk; null leaves it. A change
+	converts every file in the background (`conversion`).
+	"""
+	encrypted: Boolean
 }
 
 """
@@ -5147,6 +5188,11 @@ type PhotoPolicy {
 	when first asked for, which spends less disk and more waiting.
 	"""
 	allowPregeneratedPreviews: Boolean!
+	"""
+	Whether the user's library must be encrypted on disk: they can't
+	turn it off, and setting it encrypts a library that isn't.
+	"""
+	requireEncryption: Boolean!
 }
 
 input PhotoPolicyInput {
@@ -5157,6 +5203,11 @@ input PhotoPolicyInput {
 	quotaBytes: Int
 	allowOriginal: Boolean!
 	allowPregeneratedPreviews: Boolean!
+	"""
+	The user's library must be encrypted on disk; setting it encrypts
+	one that isn't.
+	"""
+	requireEncryption: Boolean! = false
 }
 
 """
@@ -8513,6 +8564,15 @@ type UserPhotoUsage {
 	"""
 	canCreateLibrary: Boolean!
 	allowOriginal: Boolean!
+	"""
+	Whether their library's files are encrypted on disk; null without
+	one.
+	"""
+	encrypted: Boolean
+	"""
+	Whether they must be.
+	"""
+	requireEncryption: Boolean!
 }
 
 """

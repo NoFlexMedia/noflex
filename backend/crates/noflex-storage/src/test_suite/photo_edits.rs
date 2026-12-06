@@ -167,7 +167,7 @@ pub(super) async fn photo_edits_save_render_and_revert<S: Storage + ?Sized>(stor
     let (made, rendition) = rendered(work, 50);
     assert!(
         store
-            .record_photo_edit_render(work, first.revision, SealedUnder::Library, &made)
+            .record_photo_edit_render(work, first.revision, SealedUnder::Plain, &made)
             .await
             .expect("record")
     );
@@ -233,14 +233,14 @@ pub(super) async fn photo_edits_save_render_and_revert<S: Storage + ?Sized>(stor
     let (stale, _) = rendered(work, 60);
     assert!(
         !store
-            .record_photo_edit_render(work, first.revision, SealedUnder::Library, &stale)
+            .record_photo_edit_render(work, first.revision, SealedUnder::Plain, &stale)
             .await
             .expect("stale")
     );
     let (newer, newer_id) = rendered(work, 70);
     assert!(
         store
-            .record_photo_edit_render(work, second.revision, SealedUnder::Library, &newer)
+            .record_photo_edit_render(work, second.revision, SealedUnder::Plain, &newer)
             .await
             .expect("newer")
     );
@@ -300,7 +300,7 @@ pub(super) async fn photo_edits_save_render_and_revert<S: Storage + ?Sized>(stor
     );
     assert!(
         store
-            .record_photo_edit_render(work, second.revision, SealedUnder::Library, &newer)
+            .record_photo_edit_render(work, second.revision, SealedUnder::Plain, &newer)
             .await
             .is_ok_and(|recorded| !recorded),
         "nothing to record onto once reverted"
@@ -316,7 +316,7 @@ pub(super) async fn photo_edits_save_render_and_revert<S: Storage + ?Sized>(stor
     assert!(third.revision > second.revision, "revisions never repeat");
     assert!(
         store
-            .record_photo_edit_render(work, first.revision, SealedUnder::Library, &stale)
+            .record_photo_edit_render(work, first.revision, SealedUnder::Plain, &stale)
             .await
             .is_ok_and(|recorded| !recorded),
         "an old render isn't this edit's"
@@ -325,7 +325,7 @@ pub(super) async fn photo_edits_save_render_and_revert<S: Storage + ?Sized>(stor
         .record_photo_edit_render(
             work,
             third.revision,
-            SealedUnder::Library,
+            SealedUnder::Plain,
             &EditRender::Unreadable,
         )
         .await
@@ -356,7 +356,7 @@ pub(super) async fn photo_edits_save_render_and_revert<S: Storage + ?Sized>(stor
         .save_photo_edit(hidden, &recipe, OffsetDateTime::now_utc())
         .await
         .expect("before locking");
-    let moves = moves_of(store, hidden).await;
+    let moves = moves_of(store, hidden, FOLDER).await;
     set_up_folder(store, library.id).await;
     store
         .move_photo_asset(hidden, FOLDER, &moves)
@@ -376,7 +376,7 @@ pub(super) async fn photo_edits_save_render_and_revert<S: Storage + ?Sized>(stor
     let (made, _) = rendered(hidden, 30);
     assert!(
         !store
-            .record_photo_edit_render(hidden, pending.revision, SealedUnder::Library, &made)
+            .record_photo_edit_render(hidden, pending.revision, SealedUnder::Plain, &made)
             .await
             .expect("made unlocked"),
         "sealed under the key it left"

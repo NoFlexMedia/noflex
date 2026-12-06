@@ -129,7 +129,7 @@ pub(super) async fn originals_held_are_the_exact_files_kept<S: Storage + ?Sized>
     store
         .record_photo_derivation(
             work,
-            SealedUnder::Library,
+            SealedUnder::Plain,
             &crate::photos::Derivation::Made {
                 thumbhash: vec![1],
                 derivatives: Vec::new(),
@@ -140,7 +140,7 @@ pub(super) async fn originals_held_are_the_exact_files_kept<S: Storage + ?Sized>
         .await
         .expect("derived");
     store
-        .record_photo_optimization(work, SealedUnder::Library, &Optimization::Made(vec![copy]))
+        .record_photo_optimization(work, SealedUnder::Plain, &Optimization::Made(vec![copy]))
         .await
         .expect("record");
     store

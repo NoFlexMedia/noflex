@@ -12,12 +12,12 @@
 
 use std::{io::Read as _, sync::Arc};
 
-use noflex_crypto::{DecryptingReader, SecretKey};
 use noflex_photos::{formats::Container, source::Seekable};
 use noflex_storage::{PhotoAsset, PhotoFile};
 
 use super::{
     encode::{self, EncodeError, Feed, StillInput},
+    files::{FileKey, Reader},
     ingest::{Ingest, IngestError},
 };
 
@@ -74,7 +74,7 @@ pub fn optimizable(asset: &PhotoAsset, upload: &PhotoFile) -> bool {
 /// A sealed still to read.
 pub struct Still {
     ingest: Arc<Ingest>,
-    key: SecretKey,
+    key: FileKey,
     file: PhotoFile,
     /// What its first bytes say it is.
     pub container: Option<Container>,
@@ -87,7 +87,7 @@ impl Still {
     /// The file can't be opened or read.
     pub async fn open(
         ingest: &Arc<Ingest>,
-        key: &SecretKey,
+        key: &FileKey,
         file: &PhotoFile,
     ) -> Result<Self, IngestError> {
         let reader = ingest.open_file(key, file).await?;
@@ -111,7 +111,7 @@ impl Still {
     }
 
     /// Its plaintext, read as it's decrypted.
-    pub async fn reader(&self) -> Result<DecryptingReader<std::fs::File>, IngestError> {
+    pub async fn reader(&self) -> Result<Reader, IngestError> {
         self.ingest.open_file(&self.key, &self.file).await
     }
 

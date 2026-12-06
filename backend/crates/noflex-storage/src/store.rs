@@ -478,14 +478,16 @@ pub trait Storage: crate::PhotoIntelligenceStorage + Send + Sync + 'static {
     /// The data key of `library`'s Photos library, as wrapped, if one has
     /// been set.
     async fn photo_library_key(&self, library: LibraryId) -> StorageResult<Option<Vec<u8>>>;
-    /// Set `library`'s wrapped data key unless one already is, and return
-    /// whichever is now stored: two callers racing to set one both get the
-    /// winner's. An unknown library is
+    /// Set `library`'s wrapped data key, whose check value is `key_check`
+    /// ([`SealedUnder::Library`] names it by that), unless one already is,
+    /// and return whichever is now stored: two callers racing to set one
+    /// both get the winner's. An unknown library is
     /// [`StorageError::NotFound`](crate::StorageError::NotFound).
     async fn init_photo_library_key(
         &self,
         library: LibraryId,
         wrapped: &[u8],
+        key_check: &[u8; 32],
     ) -> StorageResult<Vec<u8>>;
     /// Whether anything depends on the server's Photos key: a library's
     /// data key, wrapped under it, or a Locked Folder, whose passphrase is
@@ -625,6 +627,41 @@ pub trait Storage: crate::PhotoIntelligenceStorage + Send + Sync + 'static {
         library: LibraryId,
         checksums: &[String],
     ) -> StorageResult<Vec<crate::photo_saver::PhotoHeldOriginal>>;
+
+    // ---- Photos: encryption on disk ---------------------------------------
+    /// Libraries with files kept otherwise than their setting says, uploads
+    /// or imports under way that will land so, or a data key they no longer
+    /// need.
+    async fn photo_libraries_to_convert(&self) -> StorageResult<Vec<LibraryId>>;
+    /// Up to `limit` assets of `library`, outside its Locked Folder, with a
+    /// file kept otherwise than the library's setting says.
+    async fn photo_assets_to_convert(
+        &self,
+        library: LibraryId,
+        limit: u32,
+    ) -> StorageResult<Vec<PhotoAsset>>;
+    /// How many of `library`'s files outside its Locked Folder there are,
+    /// and how many are kept otherwise than its setting says.
+    async fn photo_conversion(
+        &self,
+        library: LibraryId,
+    ) -> StorageResult<crate::photo_encryption::PhotoConversion>;
+    /// Put `work`'s files, written again `to` a form at new paths, in place
+    /// of its own: `files` maps each of its paths to the new one, and every
+    /// old path is queued for removal. `files` that aren't exactly its own
+    /// are [`StorageError::Conflict`](crate::StorageError::Conflict), as are
+    /// a `work` in the Locked Folder and a data key that isn't the one `to`
+    /// names (released since).
+    async fn convert_photo_asset(
+        &self,
+        work: WorkId,
+        to: SealedUnder,
+        files: &[ResealedFile],
+    ) -> StorageResult<()>;
+    /// Forget `library`'s data key, returning whether it did: only once the
+    /// library isn't encrypted and nothing is sealed under the key, no file
+    /// outside its Locked Folder and no upload or import under way.
+    async fn release_photo_library_key(&self, library: LibraryId) -> StorageResult<bool>;
 
     // ---- Photos: locked folder and imports -------------------------------
     /// `library`'s Locked Folder key as its owner's passphrase wraps it,

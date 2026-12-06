@@ -45,6 +45,9 @@ pub enum BackgroundTaskKind {
     PhotoUploads,
     /// Deleting photos trashed long enough ago.
     PhotoTrash,
+    /// Encrypting or decrypting a Photos library's files on disk after its
+    /// owner changed whether they're encrypted.
+    PhotoEncryption,
     /// Removing what deleted accounts left behind: their activity and
     /// files on disk.
     AccountPurge,
@@ -88,6 +91,8 @@ pub enum BackgroundStep {
     ClearingUploads,
     /// Deleting expired photos from the trash.
     EmptyingTrash,
+    /// Writing a library's photos again, encrypted or not.
+    ConvertingPhotos,
     /// Removing a deleted account's activity and files.
     PurgingAccounts,
 }

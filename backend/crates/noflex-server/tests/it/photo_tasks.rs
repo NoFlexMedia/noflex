@@ -62,9 +62,9 @@ async fn abandoning_an_upload_removes_a_file_it_moved_but_never_committed() {
     let upload = begin(&f, &noise_png(), None).await;
     let year = root.join(f.library.to_string()).join("2026");
     std::fs::create_dir_all(&year).expect("dir");
-    let moved = year.join(upload.id.to_string());
+    let moved = year.join(format!("{}.png.sealed", upload.id));
     std::fs::write(&moved, b"sealed bytes").expect("moved");
-    let landed = year.join(MediaFileId::new().to_string());
+    let landed = year.join(format!("{}.png.sealed", MediaFileId::new()));
     std::fs::write(&landed, b"another photo").expect("landed");
 
     let task = BackgroundTasks::default().register(BackgroundTaskKind::PhotoUploads);

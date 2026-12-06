@@ -93,7 +93,7 @@ async fn library_with<S: Storage + ?Sized>(
         store
             .record_photo_derivation(
                 new.work.id,
-                SealedUnder::Library,
+                SealedUnder::Plain,
                 &Derivation::Made {
                     thumbhash: vec![1, 2, 3],
                     derivatives: vec![PhotoDerivative {

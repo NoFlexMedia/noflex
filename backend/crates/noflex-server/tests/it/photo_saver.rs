@@ -24,7 +24,7 @@ use super::photos::{Fixture, fixture, noise_png, send};
 
 /// Whether the ffmpeg on hand encodes AV1 with SVT-AV1, which the storage
 /// saver needs.
-fn writes_avif() -> bool {
+pub(super) fn writes_avif() -> bool {
     let ok = std::process::Command::new("ffmpeg")
         .args(["-hide_banner", "-h", "encoder=libsvtav1"])
         .output()
@@ -62,6 +62,7 @@ pub(super) async fn upload(f: &Fixture, name: &str, bytes: &[u8]) -> (PhotoUploa
         taken_at_hint: Some(time::macros::datetime!(2026-08-01 12:00 UTC)),
         created_at: OffsetDateTime::now_utc(),
         locked: false,
+        sealed: true,
         restores: None,
     };
     let started = match f
@@ -411,7 +412,7 @@ fn atom(kind: &[u8], body: &[u8]) -> Vec<u8> {
 
 /// A Live Photo's clip as an iPhone writes it: QuickTime with keyed
 /// metadata naming its ContentIdentifier.
-fn live_clip(content_id: &str) -> Vec<u8> {
+pub(super) fn live_clip(content_id: &str) -> Vec<u8> {
     let key = "com.apple.quicktime.content.identifier";
     let mut keys = vec![0u8; 4];
     keys.extend_from_slice(&1u32.to_be_bytes());
@@ -432,7 +433,7 @@ fn live_clip(content_id: &str) -> Vec<u8> {
 }
 
 /// A JPEG whose EXIF maker note is Apple's, naming its ContentIdentifier.
-fn live_still(content_id: &str) -> Vec<u8> {
+pub(super) fn live_still(content_id: &str) -> Vec<u8> {
     let mut note = b"Apple iOS\0\0\x01MM".to_vec();
     note.extend_from_slice(&1u16.to_be_bytes());
     let value = [content_id.as_bytes(), b"\0"].concat();
@@ -559,11 +560,11 @@ async fn a_clip_kept_only_as_its_copy_joins_its_still() {
 
     // In the optimizer's place, as its fake clip isn't one ffmpeg reads.
     let id = MediaFileId::new();
-    let path = ingest.made_path(f.library, clip, &format!("optimized-{id}"), false);
+    let key = ingest.library_key(f.library).await.expect("key");
+    let path = ingest.made_path(f.library, clip, &format!("optimized-{id}"), key.writes());
     let made = b"an AV1 copy of the clip".to_vec();
-    let key = ingest.data_key(f.library).await.expect("key");
     ingest
-        .seal(
+        .store(
             &key,
             path.clone(),
             id.into_uuid().as_bytes().to_vec(),
@@ -583,17 +584,13 @@ async fn a_clip_kept_only_as_its_copy_joins_its_still() {
         ..original.clone()
     };
     f.store
-        .record_photo_optimization(
-            clip,
-            noflex_storage::SealedUnder::Library,
-            &Optimization::Made(vec![copy]),
-        )
+        .record_photo_optimization(clip, key.sealed_under(), &Optimization::Made(vec![copy]))
         .await
         .expect("record");
     f.store
         .record_photo_derivation(
             clip,
-            noflex_storage::SealedUnder::Library,
+            key.sealed_under(),
             &Derivation::Made {
                 thumbhash: vec![1],
                 derivatives: Vec::new(),

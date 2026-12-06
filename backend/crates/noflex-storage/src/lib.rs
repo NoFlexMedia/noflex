@@ -15,6 +15,7 @@ pub mod domain;
 pub mod error;
 pub mod indexing;
 pub mod photo_edits;
+pub mod photo_encryption;
 pub mod photo_imports;
 pub mod photo_intelligence;
 pub mod photo_locked;
@@ -43,6 +44,7 @@ pub use photo_edits::{
     EditRender, PhotoAdjustments, PhotoCrop, PhotoEdit, PhotoEditRecipe, PhotoEditState,
     PhotoRendition, PhotoTrim, rendition_file,
 };
+pub use photo_encryption::{FileForm, PhotoConversion};
 pub use photo_imports::{
     AttachedPhotoFolder, ImportedPhotoDetails, PhotoImport, PhotoImportArchive, PhotoImportSource,
     PhotoImportState,

@@ -107,6 +107,7 @@ pub(crate) async fn upload(
         taken_at_hint: Some(time::macros::datetime!(2026-08-01 12:00 UTC)),
         created_at: OffsetDateTime::now_utc(),
         locked: false,
+        sealed: true,
         restores: None,
     };
     let UploadStart::New(started) = f

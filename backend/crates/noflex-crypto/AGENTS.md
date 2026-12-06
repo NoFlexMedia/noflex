@@ -1,6 +1,6 @@
 # noflex-crypto
 
-Encryption at rest for Photos: key files, wrapped keys, and the sealed file format. `noflex-server/src/photos/` is the caller; its rules for what gets sealed and under which key are in its own `AGENTS.md`.
+Encryption at rest for Photos: key files, wrapped keys, and the sealed file format. `noflex-server/src/photos/` is the caller; its rules for what gets sealed and under which key are in its own `AGENTS.md`. A library may keep its files plain, so the server decides whether a file is sealed by its name, never by looking for this format's header.
 
 ## The sealed file format (`src/stream.rs`)
 

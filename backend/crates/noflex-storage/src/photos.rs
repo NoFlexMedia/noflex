@@ -25,6 +25,10 @@ pub struct PhotoPolicy {
     /// Whether previews may be made ahead of time. Without it they're made
     /// when first asked for, which spends less disk and more waiting.
     pub allow_pregenerated_previews: bool,
+    /// Whether the user's library must be encrypted on disk: they can't
+    /// turn it off, and setting it encrypts a library that isn't.
+    #[serde(default)]
+    pub require_encryption: bool,
 }
 
 impl PhotoPolicy {
@@ -36,6 +40,7 @@ impl PhotoPolicy {
             quota_bytes: None,
             allow_original: true,
             allow_pregenerated_previews: true,
+            require_encryption: false,
         }
     }
 }
@@ -66,6 +71,9 @@ pub struct PhotoLibrary {
     /// Whether previews are made ahead of time, when the owner's photo
     /// policy allows it.
     pub pregenerate_previews: bool,
+    /// Whether its files are encrypted on disk. Changing it converts the
+    /// library's files in the background, one photo at a time.
+    pub encrypted: bool,
     pub created_at: OffsetDateTime,
 }
 
@@ -372,6 +380,20 @@ impl PhotoLibrary {
             .and_then(|policy| policy.quota_bytes))
     }
 
+    /// How far its files are from being kept as `encrypted` says, while
+    /// some still aren't: they're converted in the background, a photo at a
+    /// time. Null once every one is.
+    async fn conversion(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<crate::photo_encryption::PhotoConversion>> {
+        let conversion = crate::domain::complex_storage(ctx)?
+            .photo_conversion(self.library_id)
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        Ok((conversion.remaining > 0).then_some(conversion))
+    }
+
     /// The library itself: its name and the folders it's kept in.
     async fn library(
         &self,
@@ -574,6 +596,9 @@ pub struct PhotoUpload {
     pub created_at: OffsetDateTime,
     /// Bound for the Locked Folder, and sealed under its key as it arrives.
     pub locked: bool,
+    /// Its bytes are sealed as they arrive: always for the Locked Folder,
+    /// else as the library was when it began. It lands as it's kept.
+    pub sealed: bool,
     /// The asset whose discarded original this upload brings back, set by
     /// [`Storage::begin_photo_upload`](crate::Storage::begin_photo_upload).
     pub restores: Option<noflex_core::WorkId>,

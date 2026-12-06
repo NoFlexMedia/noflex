@@ -21,8 +21,8 @@ use crate::{
     error::map_turso,
 };
 
-const LIBRARY_COLUMNS: &str =
-    "library_id, owner_id, default_fidelity, original_grace_days, pregenerate_previews, created_at";
+const LIBRARY_COLUMNS: &str = "library_id, owner_id, default_fidelity, original_grace_days, \
+     pregenerate_previews, created_at, encrypted";
 
 pub(crate) fn id(uuid: uuid::Uuid) -> Value {
     Value::Blob(uuid_to_blob(uuid))
@@ -51,7 +51,8 @@ pub(crate) async fn get_policy(
 ) -> StorageResult<Option<PhotoPolicy>> {
     let mut rows = conn
         .query(
-            "SELECT can_create_library, quota_bytes, allow_original, allow_pregenerated_previews \
+            "SELECT can_create_library, quota_bytes, allow_original, allow_pregenerated_previews, \
+                 require_encryption \
              FROM user_photo_policies WHERE user_id = ?1",
             vec![id(user.into_uuid())],
         )
@@ -72,6 +73,7 @@ pub(crate) async fn get_policy(
             .transpose()?,
         allow_original: col_int(&get(2)?)? != 0,
         allow_pregenerated_previews: col_int(&get(3)?)? != 0,
+        require_encryption: col_int(&get(4)?)? != 0,
     }))
 }
 
@@ -86,19 +88,22 @@ pub(crate) async fn set_policy(conn: &Connection, policy: &PhotoPolicy) -> Stora
     let changed = conn
         .execute(
             "INSERT INTO user_photo_policies \
-                 (user_id, can_create_library, quota_bytes, allow_original, allow_pregenerated_previews) \
-             SELECT id, ?2, ?3, ?4, ?5 FROM users WHERE id = ?1 \
+                 (user_id, can_create_library, quota_bytes, allow_original, \
+                  allow_pregenerated_previews, require_encryption) \
+             SELECT id, ?2, ?3, ?4, ?5, ?6 FROM users WHERE id = ?1 \
              ON CONFLICT(user_id) DO UPDATE SET \
                  can_create_library = excluded.can_create_library, \
                  quota_bytes = excluded.quota_bytes, \
                  allow_original = excluded.allow_original, \
-                 allow_pregenerated_previews = excluded.allow_pregenerated_previews",
+                 allow_pregenerated_previews = excluded.allow_pregenerated_previews, \
+                 require_encryption = excluded.require_encryption",
             vec![
                 id(policy.user_id.into_uuid()),
                 Value::Integer(i64::from(policy.can_create_library)),
                 quota.map_or(Value::Null, Value::Integer),
                 Value::Integer(i64::from(policy.allow_original)),
                 Value::Integer(i64::from(policy.allow_pregenerated_previews)),
+                Value::Integer(i64::from(policy.require_encryption)),
             ],
         )
         .await
@@ -152,7 +157,9 @@ pub(crate) async fn create_library(
     drop(rows);
     crate::repo::libraries::upsert(conn, library).await?;
     conn.execute(
-        &format!("INSERT INTO photo_libraries ({LIBRARY_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"),
+        &format!(
+            "INSERT INTO photo_libraries ({LIBRARY_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
+        ),
         vec![
             id(library.id.into_uuid()),
             owner,
@@ -160,6 +167,7 @@ pub(crate) async fn create_library(
             grace_days(photos),
             Value::Integer(i64::from(photos.pregenerate_previews)),
             Value::Text(dt_to_text(photos.created_at)?),
+            Value::Integer(i64::from(photos.encrypted)),
         ],
     )
     .await
@@ -181,6 +189,7 @@ fn library_from_row(row: &Row) -> StorageResult<PhotoLibrary> {
             .transpose()?,
         pregenerate_previews: col_int(&get(4)?)? != 0,
         created_at: text_to_dt(col_text(&get(5)?)?)?,
+        encrypted: col_int(&get(6)?)? != 0,
     })
 }
 
@@ -220,13 +229,14 @@ pub(crate) async fn update_library(conn: &Connection, photos: &PhotoLibrary) -> 
     let changed = conn
         .execute(
             "UPDATE photo_libraries SET default_fidelity = ?2, original_grace_days = ?3, \
-                 pregenerate_previews = ?4 \
+                 pregenerate_previews = ?4, encrypted = ?5 \
              WHERE library_id = ?1",
             vec![
                 id(photos.library_id.into_uuid()),
                 Value::Text(fidelity_to_text(photos.default_fidelity).to_string()),
                 grace_days(photos),
                 Value::Integer(i64::from(photos.pregenerate_previews)),
+                Value::Integer(i64::from(photos.encrypted)),
             ],
         )
         .await
@@ -296,11 +306,16 @@ pub(crate) async fn init_library_key(
     conn: &Connection,
     library: LibraryId,
     wrapped: &[u8],
+    key_check: &[u8; 32],
 ) -> StorageResult<Vec<u8>> {
     conn.execute(
-        "UPDATE photo_libraries SET wrapped_key = ?2 \
+        "UPDATE photo_libraries SET wrapped_key = ?2, key_check = ?3 \
          WHERE library_id = ?1 AND wrapped_key IS NULL",
-        vec![id(library.into_uuid()), Value::Blob(wrapped.to_vec())],
+        vec![
+            id(library.into_uuid()),
+            Value::Blob(wrapped.to_vec()),
+            Value::Blob(key_check.to_vec()),
+        ],
     )
     .await
     .map_err(map_turso)?;
@@ -410,7 +425,7 @@ pub(crate) async fn usage(conn: &Connection, library: LibraryId) -> StorageResul
 }
 
 const UPLOAD_COLUMNS: &str = "id, library_id, file_name, size_bytes, checksum, device_asset_id, \
-     fidelity, taken_at_hint, created_at, locked, restores";
+     fidelity, taken_at_hint, created_at, locked, restores, sealed";
 
 fn upload_from_row(row: &Row) -> StorageResult<PhotoUpload> {
     let get = |index| row.get_value(index).map_err(map_turso);
@@ -431,6 +446,7 @@ fn upload_from_row(row: &Row) -> StorageResult<PhotoUpload> {
         restores: col_blob_opt(&get(10)?)?
             .map(|b| blob_to_uuid(b.as_slice()).map(WorkId::from_uuid))
             .transpose()?,
+        sealed: col_int(&get(11)?)? != 0,
     })
 }
 
@@ -574,7 +590,7 @@ pub(crate) async fn begin_upload(
     conn.execute(
         &format!(
             "INSERT INTO photo_uploads ({UPLOAD_COLUMNS}) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
         ),
         vec![
             id(upload.id.into_uuid()),
@@ -588,12 +604,14 @@ pub(crate) async fn begin_upload(
             Value::Text(dt_to_text(upload.created_at)?),
             Value::Integer(i64::from(upload.locked)),
             restores.map_or(Value::Null, |work| id(work.into_uuid())),
+            Value::Integer(i64::from(upload.sealed || upload.locked)),
         ],
     )
     .await
     .map_err(map_turso)?;
     Ok(UploadStart::New(PhotoUpload {
         restores,
+        sealed: upload.sealed || upload.locked,
         ..upload.clone()
     }))
 }

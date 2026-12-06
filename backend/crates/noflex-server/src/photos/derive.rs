@@ -29,7 +29,6 @@ use image::{
     DynamicImage, ImageReader, Limits, RgbImage, imageops::FilterType, metadata::Orientation,
 };
 use noflex_core::{LibraryId, MediaFileId};
-use noflex_crypto::SecretKey;
 use noflex_plugin_host::{
     BackgroundGate, BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, PressureHandle,
     RunGuard,
@@ -41,7 +40,8 @@ use noflex_storage::{
 
 use super::{
     encode,
-    ingest::{Ingest, IngestError, sealed_under},
+    files::FileKey,
+    ingest::{Ingest, IngestError},
     still::{self, Still},
 };
 
@@ -105,7 +105,7 @@ impl Pictures {
     async fn source(
         &self,
         asset: &PhotoAsset,
-        key: &SecretKey,
+        key: &FileKey,
     ) -> Result<(DynamicImage, Option<(PhotoFile, Still)>), DeriveError> {
         let files = self.ingest.storage().photo_files(asset.work_id).await?;
         let primary = |origin| {
@@ -149,7 +149,7 @@ impl Pictures {
     pub(crate) async fn upright(
         &self,
         asset: &PhotoAsset,
-        key: &SecretKey,
+        key: &FileKey,
     ) -> Result<DynamicImage, DeriveError> {
         Ok(self.source(asset, key).await?.0)
     }
@@ -195,7 +195,7 @@ impl Pictures {
     async fn keep(
         &self,
         asset: &PhotoAsset,
-        key: &SecretKey,
+        key: &FileKey,
         picture: Arc<RgbImage>,
         kind: PhotoDerivativeKind,
         format: PhotoImageFormat,
@@ -204,9 +204,9 @@ impl Pictures {
         let bytes = self.encode(picture, kind, format).await?;
         let (path, file_id) =
             self.ingest
-                .derived(asset.library_id, asset.work_id, kind, format, asset.locked);
+                .derived(asset.library_id, asset.work_id, kind, format, key.writes());
         let size_bytes = bytes.len() as u64;
-        self.ingest.seal(key, path.clone(), file_id, bytes).await?;
+        self.ingest.store(key, path.clone(), file_id, bytes).await?;
         Ok(PhotoDerivative {
             work_id: asset.work_id,
             kind,
@@ -223,7 +223,7 @@ impl Pictures {
     pub async fn on_demand(
         &self,
         asset: &PhotoAsset,
-        key: &SecretKey,
+        key: &FileKey,
         kind: PhotoDerivativeKind,
         format: PhotoImageFormat,
     ) -> Result<PhotoDerivative, DeriveError> {
@@ -238,7 +238,7 @@ impl Pictures {
         let made = self
             .keep(asset, key, Arc::new(picture), kind, format)
             .await?;
-        let sealed = sealed_under(asset.locked, key);
+        let sealed = key.sealed_under();
         if let Err(error) = self
             .ingest
             .storage()
@@ -258,7 +258,7 @@ impl Pictures {
     async fn extract(
         &self,
         asset: &PhotoAsset,
-        key: &SecretKey,
+        key: &FileKey,
         original: &PhotoFile,
         still: &Still,
     ) -> Result<Vec<PhotoFile>, DeriveError> {
@@ -293,17 +293,23 @@ impl Pictures {
                 PhotoFileRole::Motion => "motion",
                 _ => "frame",
             };
-            let path = self.ingest.made_path(
-                asset.library_id,
-                asset.work_id,
-                &format!("{tag}-{id}"),
-                asset.locked,
-            );
+            let mime = part.mime.clone().unwrap_or_else(|| match role {
+                PhotoFileRole::Motion => "video/mp4".into(),
+                _ => "image/jpeg".into(),
+            });
+            // Named as what it is, so a plain one opens as itself.
+            let name = match noflex_photos::formats::format_of_mime(&mime) {
+                Some(format) => format!("{tag}-{id}.{}", format.extension),
+                None => format!("{tag}-{id}"),
+            };
+            let path = self
+                .ingest
+                .made_path(asset.library_id, asset.work_id, &name, key.writes());
             // Cut out a range at a time: a clip can be hundreds of megabytes.
             let mut reader = still.reader().await?;
             std::io::Seek::seek(&mut reader, std::io::SeekFrom::Start(part.range.start))?;
             self.ingest
-                .seal_from(
+                .store_from(
                     key,
                     path.clone(),
                     super::ingest::media_file_id(id),
@@ -333,10 +339,7 @@ impl Pictures {
                 role,
                 origin: PhotoFileOrigin::Extracted,
                 source_id: Some(original.media_file_id),
-                mime: part.mime.clone().unwrap_or_else(|| match role {
-                    PhotoFileRole::Motion => "video/mp4".into(),
-                    _ => "image/jpeg".into(),
-                }),
+                mime,
                 width: size.map(|s| s.0),
                 height: size.map(|s| s.1),
                 size_bytes: length,
@@ -411,7 +414,7 @@ impl Deriver {
 
     async fn run_with(&self, mut gated: Option<(&RunGuard<'_>, &mut BackgroundGate)>) -> usize {
         let storage = self.ingest.storage().clone();
-        let mut batches: Vec<(Vec<PhotoAsset>, Option<SecretKey>)> = Vec::new();
+        let mut batches: Vec<(Vec<PhotoAsset>, Option<FileKey>)> = Vec::new();
         match storage.photo_assets_to_derive(BATCH).await {
             Ok(batch) => batches.push((batch, None)),
             Err(error) => tracing::warn!(%error, "photos: listing what needs pictures failed"),
@@ -423,7 +426,7 @@ impl Deriver {
                 continue;
             };
             match storage.locked_photo_assets_to_derive(library, BATCH).await {
-                Ok(batch) => batches.push((batch, Some(key))),
+                Ok(batch) => batches.push((batch, Some(FileKey::folder(key)))),
                 Err(error) => {
                     tracing::warn!(%error, "photos: listing locked photos to picture failed");
                 }
@@ -445,7 +448,7 @@ impl Deriver {
                 }
                 let key = match &key {
                     Some(key) => key.clone(),
-                    None => match self.ingest.data_key(asset.library_id).await {
+                    None => match self.ingest.library_key(asset.library_id).await {
                         Ok(key) => key,
                         Err(error) => {
                             tracing::warn!(work = %asset.work_id, %error, "photos: no key for pictures");
@@ -473,7 +476,7 @@ impl Deriver {
 
     /// Make and record `asset`'s pictures, sealed under `key`, returning
     /// whether it's settled.
-    async fn settle(&self, asset: &PhotoAsset, key: &SecretKey, pregenerate: bool) -> bool {
+    async fn settle(&self, asset: &PhotoAsset, key: &FileKey, pregenerate: bool) -> bool {
         let storage = self.ingest.storage();
         let outcome = match self.derive(asset, key, pregenerate).await {
             Ok(derivation) => derivation,
@@ -486,7 +489,7 @@ impl Deriver {
                 return false;
             }
         };
-        let sealed = sealed_under(asset.locked, key);
+        let sealed = key.sealed_under();
         match storage
             .record_photo_derivation(asset.work_id, sealed, &outcome)
             .await
@@ -539,7 +542,7 @@ impl Deriver {
     async fn derive(
         &self,
         asset: &PhotoAsset,
-        key: &SecretKey,
+        key: &FileKey,
         pregenerate: bool,
     ) -> Result<Derivation, DeriveError> {
         let (picture, original) = self.pictures.source(asset, key).await?;
@@ -689,7 +692,7 @@ enum InProcess {
 
 /// A JPEG, PNG or WebP of up to [`still::IN_PROCESS_PIXELS`] upright, read
 /// as it's decrypted.
-async fn decode_in_process(reader: noflex_crypto::DecryptingReader<std::fs::File>) -> InProcess {
+async fn decode_in_process(reader: super::files::Reader) -> InProcess {
     tokio::task::spawn_blocking(move || {
         let mut limits = Limits::default();
         limits.max_image_width = Some(MAX_SIDE);

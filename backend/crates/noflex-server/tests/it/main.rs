@@ -25,6 +25,7 @@ mod photo_edits;
 mod photo_gain_maps;
 mod photo_inputs;
 mod photo_motion;
+mod photo_plain;
 mod photo_raw;
 mod photo_saver;
 mod photo_sharing;

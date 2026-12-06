@@ -177,7 +177,7 @@ async fn an_ultra_hdr_photo_s_copy_keeps_its_gain_map_turned_with_it() {
         .expect("an optimized copy");
     assert_eq!((copy.width, copy.height), (Some(480), Some(640)), "upright");
 
-    let key = ingest.data_key(f.library).await.expect("key");
+    let key = ingest.library_key(f.library).await.expect("key");
     let avif = ingest.read_file(&key, &copy).await.expect("read");
     let found = gainmap::find(&mut avif.as_slice()).expect("the copy has a gain map");
     assert_eq!(found.metadata, metadata());
@@ -402,7 +402,7 @@ async fn a_motion_photo_too_large_to_hold_whole_keeps_its_clip() {
     Deriver::new(ingest.clone(), "ffmpeg".into())
         .run_once()
         .await;
-    let key = ingest.data_key(f.library).await.expect("key");
+    let key = ingest.library_key(f.library).await.expect("key");
     let motion = |files: &[noflex_storage::PhotoFile]| {
         files
             .iter()

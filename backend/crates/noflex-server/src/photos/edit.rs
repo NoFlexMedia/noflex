@@ -69,7 +69,6 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use axum::http::StatusCode;
 use image::{DynamicImage, RgbImage};
 use noflex_core::{EditionId, MediaFileId, WorkId};
-use noflex_crypto::SecretKey;
 use noflex_plugin_host::{
     BackgroundGate, BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, PressureHandle,
     RunGuard,
@@ -84,7 +83,8 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::{
     derive::{self, DeriveError, Pictures},
-    ingest::{Ingest, derivative_file_id, media_file_id, sealed_under},
+    files::{FileKey, Reader},
+    ingest::{Ingest, derivative_file_id, media_file_id},
     routes::PhotoRouteState,
     still::Still,
 };
@@ -218,12 +218,7 @@ impl EditRenderer {
             }
         };
         match storage
-            .record_photo_edit_render(
-                edit.work_id,
-                edit.revision,
-                sealed_under(asset.locked, &key),
-                &render,
-            )
+            .record_photo_edit_render(edit.work_id, edit.revision, key.sealed_under(), &render)
             .await
         {
             Ok(true) => true,
@@ -257,7 +252,7 @@ impl EditRenderer {
         &self,
         edit: &PhotoEdit,
         asset: &PhotoAsset,
-        key: &SecretKey,
+        key: &FileKey,
     ) -> Result<EditRender, DeriveError> {
         let files = self.ingest.storage().photo_files(asset.work_id).await?;
         let primary = |origin| {
@@ -294,10 +289,10 @@ impl EditRenderer {
         .map_err(|e| DeriveError::Ingest(std::io::Error::other(e).into()))??;
 
         let id = MediaFileId::new();
-        let path = self.made_path(asset, &format!("edited-{id}.jpg"));
+        let path = self.made_path(asset, key, &format!("edited-{id}.jpg"));
         let size_bytes = full.len() as u64;
         self.ingest
-            .seal(key, path.clone(), media_file_id(id), full)
+            .store(key, path.clone(), media_file_id(id), full)
             .await?;
         let mut derivatives = Vec::with_capacity(4);
         for (kind, picture) in [
@@ -318,11 +313,14 @@ impl EditRenderer {
                     PhotoDerivativeKind::Thumb => "thumb",
                     _ => "preview",
                 };
-                let made_at =
-                    self.made_path(asset, &format!("edited-{id}-{name}.{}", format.extension()));
+                let made_at = self.made_path(
+                    asset,
+                    key,
+                    &format!("edited-{id}-{name}.{}", format.extension()),
+                );
                 let size_bytes = bytes.len() as u64;
                 self.ingest
-                    .seal(
+                    .store(
                         key,
                         made_at.clone(),
                         derivative_file_id(asset.work_id, kind, format),
@@ -369,31 +367,24 @@ impl EditRenderer {
     }
 
     /// Where a file of `asset`'s edit is kept: among what's made from its
-    /// work, for the Locked Folder or not.
-    fn made_path(&self, asset: &PhotoAsset, tag: &str) -> PathBuf {
+    /// work, as `key` writes it.
+    fn made_path(&self, asset: &PhotoAsset, key: &FileKey, tag: &str) -> PathBuf {
         self.ingest
-            .made_path(asset.library_id, asset.work_id, tag, asset.locked)
+            .made_path(asset.library_id, asset.work_id, tag, key.writes())
     }
 }
 
-/// The picture `asset`'s edit made, sealed under `key`, while `rendition` is
+/// The picture `asset`'s edit made, opened with `key`, while `rendition` is
 /// the one shown: `None` the full-size JPEG, else a thumbnail or preview of
 /// it, AVIF when `avif` and one is made. Returns it opened, with its type.
 pub(super) async fn open_edited(
     state: &PhotoRouteState,
     asset: &PhotoAsset,
-    key: &SecretKey,
+    key: &FileKey,
     rendition: MediaFileId,
     kind: Option<PhotoDerivativeKind>,
     avif: bool,
-) -> Result<
-    (
-        noflex_crypto::DecryptingReader<std::fs::File>,
-        &'static str,
-        String,
-    ),
-    StatusCode,
-> {
+) -> Result<(Reader, &'static str, String), StatusCode> {
     let internal = |error: noflex_storage::StorageError| {
         tracing::error!(%error, "photos: reading an edit failed");
         StatusCode::INTERNAL_SERVER_ERROR
@@ -444,7 +435,7 @@ pub(super) async fn open_edited(
     };
     let reader = state
         .ingest
-        .open_sealed(key, PathBuf::from(&path), file_id)
+        .open_at(key, PathBuf::from(&path), file_id)
         .await
         .map_err(|error| {
             tracing::error!(work = %asset.work_id, %error, "photos: opening an edit's file failed");

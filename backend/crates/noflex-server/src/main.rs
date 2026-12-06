@@ -659,6 +659,7 @@ async fn run(
         .with_context(|| format!("create optimized dir {}", optimized_dir.display()))?;
     let smart_transcode_wake = Arc::new(tokio::sync::Notify::new());
     let (photo_edit_wake, photo_edits_woken) = noflex_graphql::PhotoEditWake::channel();
+    let photo_conversion_wake = noflex_graphql::PhotoConversionWake::default();
     let erasure = Arc::new(Erasure::default());
     let _purge_worker = Arc::new(noflex_server::erasure::PurgeWorker {
         storage: storage.clone(),
@@ -744,6 +745,7 @@ async fn run(
         background_tasks: Some(background_tasks.clone()),
         erasure: Some(erasure.clone()),
         photo_edit_wake: Some(photo_edit_wake),
+        photo_conversion_wake: Some(photo_conversion_wake.clone()),
         storage_locations: Some(Arc::new(ServerStorageLocations::new(
             cfg.clone(),
             reload.clone(),
@@ -805,6 +807,14 @@ async fn run(
         .with_task(task(noflex_plugin_host::BackgroundTaskKind::PhotoEdits))
         .spawn();
     photo_analysis.clone().spawn();
+    Arc::new(
+        noflex_server::photos::Converter::new(photo_ingest.clone(), photo_conversion_wake)
+            .with_pressure(pressure.clone())
+            .with_task(task(
+                noflex_plugin_host::BackgroundTaskKind::PhotoEncryption,
+            )),
+    )
+    .spawn();
     noflex_server::photos::spawn_upload_sweeper(
         photo_ingest.clone(),
         std::time::Duration::from_secs(u64::from(cfg.photos.abandon_upload_hours) * 60 * 60),

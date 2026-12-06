@@ -17,11 +17,11 @@ use axum::{
 };
 use noflex_auth::Principal;
 use noflex_core::WorkId;
-use noflex_crypto::SecretKey;
 use noflex_storage::{PhotoFile, PhotoFileOrigin, PhotoFileRole, PhotoMedia, PhotoTrim};
 use tokio::io::AsyncReadExt as _;
 
 use super::{
+    files::FileKey,
     ingest::{Ingest, IngestError},
     routes::PhotoRouteState,
 };
@@ -100,7 +100,7 @@ async fn trim_of(
     principal: Principal,
     work: WorkId,
     revision: i64,
-) -> Result<(SecretKey, PhotoFile, PhotoTrim, String), StatusCode> {
+) -> Result<(FileKey, PhotoFile, PhotoTrim, String), StatusCode> {
     let internal = |error: noflex_storage::StorageError| {
         tracing::error!(%error, "photos: reading a trim failed");
         StatusCode::INTERNAL_SERVER_ERROR
@@ -177,7 +177,7 @@ pub(super) enum Metadata {
 /// is dropped.
 pub(super) async fn cut(
     ingest: Arc<Ingest>,
-    key: &SecretKey,
+    key: &FileKey,
     source: &PhotoFile,
     trim: Option<PhotoTrim>,
     metadata: Metadata,

@@ -22,7 +22,8 @@ use noflex_storage::{PhotoAssetFiles, ResealedFile, StorageError};
 use time::OffsetDateTime;
 
 use super::{
-    ingest::{derivative_file_id, media_file_id, moved_path, sealed_under},
+    files::{FileForm, FileKey},
+    ingest::{derivative_file_id, media_file_id, moved_path},
     vault::{PhotoVault, storage_error},
 };
 
@@ -206,8 +207,9 @@ impl PhotoVault {
         self.hold_open(caller, key)
     }
 
-    /// Move each of `works` into the Locked Folder or out, sealing its
-    /// files again under the other key at new paths. The database takes the
+    /// Move each of `works` into the Locked Folder or out, writing its
+    /// files again at new paths: sealed under the folder's key going in, as
+    /// the library keeps its files coming out. The database takes the
     /// new paths and queues the old for removal in one step, so a crash
     /// leaves either copy, never neither and never both for long. Each move
     /// writes paths of its own, so one that loses a race removes only its
@@ -222,10 +224,11 @@ impl PhotoVault {
             .ingest
             .unlocks()
             .key(caller.user, caller.session, caller.library)
+            .map(FileKey::folder)
             .ok_or(PhotoVaultError::Locked)?;
         let library_key = self
             .ingest
-            .data_key(caller.library)
+            .library_key(caller.library)
             .await
             .map_err(PhotoVaultError::internal)?;
         let (from_key, to_key) = if locked {
@@ -233,7 +236,7 @@ impl PhotoVault {
         } else {
             (&folder_key, &library_key)
         };
-        let to = sealed_under(locked, to_key);
+        let to = to_key.sealed_under();
         let mut moved = Vec::with_capacity(works.len());
         for &work in works {
             let Some(asset) = self
@@ -252,13 +255,13 @@ impl PhotoVault {
                 .photo_asset_files(work)
                 .await
                 .map_err(storage_error)?;
-            let plan = reseal_plan(&files, locked);
+            let plan = reseal_plan(&files, to_key.writes());
             let mut made = Vec::with_capacity(plan.len());
             let mut failed = None;
             for (file, file_id) in &plan {
                 match self
                     .ingest
-                    .reseal(
+                    .rewrite(
                         from_key,
                         PathBuf::from(&file.from),
                         to_key,
@@ -267,7 +270,7 @@ impl PhotoVault {
                     )
                     .await
                 {
-                    Ok(()) => made.push(file.to.clone()),
+                    Ok(_) => made.push(file.to.clone()),
                     Err(error) => {
                         failed = Some(error);
                         break;
@@ -302,11 +305,11 @@ impl PhotoVault {
     }
 }
 
-/// Where each of an asset's files goes on moving, and the id its key is
-/// derived from.
-fn reseal_plan(files: &PhotoAssetFiles, locked: bool) -> Vec<(ResealedFile, Vec<u8>)> {
+/// Where each of an asset's files goes on moving or converting, written
+/// as `form` keeps it, and the id its key is derived from.
+pub(super) fn reseal_plan(files: &PhotoAssetFiles, form: FileForm) -> Vec<(ResealedFile, Vec<u8>)> {
     let to = |path: &str| {
-        moved_path(Path::new(path), locked)
+        moved_path(Path::new(path), form)
             .to_string_lossy()
             .into_owned()
     };
@@ -366,7 +369,12 @@ mod tests {
     }
 
     fn destinations(files: &PhotoAssetFiles, locked: bool) -> Vec<String> {
-        reseal_plan(files, locked)
+        let form = if locked {
+            FileForm::Locked
+        } else {
+            FileForm::Sealed
+        };
+        reseal_plan(files, form)
             .into_iter()
             .map(|(file, _)| file.to)
             .collect()
@@ -388,13 +396,14 @@ mod tests {
         let moved = files(&winner[0], &winner[1]);
         let back = destinations(&moved, false);
         for path in &back {
-            assert!(!path.ends_with(".locked"), "{path}");
+            assert!(path.ends_with(".sealed"), "{path}");
             assert!(seen.insert(path.clone()), "{path} written twice");
         }
         // Moving across again and again doesn't grow the name.
         let again = destinations(&files(&back[0], &back[1]), true);
         assert_eq!(again[0].len(), winner[0].len());
         assert!(again[0].starts_with("/p/lib/2024/one~"));
-        assert!(again[1].starts_with("/p/lib/derived/w-thumb-a.jpg~"));
+        assert!(again[1].starts_with("/p/lib/derived/w-thumb-a~"));
+        assert!(again[1].ends_with(".jpg.locked"));
     }
 }

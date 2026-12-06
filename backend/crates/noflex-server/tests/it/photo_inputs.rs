@@ -27,6 +27,7 @@ async fn upload(f: &Fixture, name: &str, bytes: Vec<u8>) -> (MediaFileId, Status
         taken_at_hint: None,
         created_at: OffsetDateTime::now_utc(),
         locked: false,
+        sealed: true,
         restores: None,
     };
     f.store

@@ -18,7 +18,7 @@
 
 use std::{
     collections::HashSet,
-    io::{Read as _, Seek as _, SeekFrom, Write as _},
+    io::SeekFrom,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -35,7 +35,6 @@ use axum::{
 use futures::StreamExt as _;
 use noflex_auth::{JwtConfig, Principal, auth_middleware};
 use noflex_core::{MediaFileId, WorkId};
-use noflex_crypto::{EncryptingWriter, HEADER_LEN, SecretKey};
 use noflex_plugin_host::{BackgroundStep, BackgroundTaskHandle};
 use noflex_storage::{
     PhotoDerivativeKind, PhotoFile, PhotoFileOrigin, PhotoFileRole, PhotoImageFormat, PhotoMedia,
@@ -45,6 +44,7 @@ use time::OffsetDateTime;
 
 use super::{
     derive::Pictures,
+    files::{FileKey, Reader, Sink, arrived_so_far},
     ingest::{Ingest, IngestError},
 };
 use crate::{
@@ -185,21 +185,12 @@ async fn owned_upload(
     Ok((upload, principal))
 }
 
-/// How many plaintext bytes of `upload` are on disk in whole segments, by
-/// the file's length: what a client is told to carry on from. Opening it
-/// ([`Sink::open`]) can find fewer, should the last not authenticate.
-async fn arrived(ingest: &Ingest, upload: MediaFileId) -> std::io::Result<u64> {
-    sealed_so_far(&ingest.upload_path(upload)).await
-}
-
-/// How many plaintext bytes the sealed stream at `path` holds in whole
-/// segments, by its length.
-pub(super) async fn sealed_so_far(path: &std::path::Path) -> std::io::Result<u64> {
-    match tokio::fs::metadata(path).await {
-        Ok(meta) => Ok(noflex_crypto::resume_point(meta.len()).map_or(0, |(_, offset, _)| offset)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
-        Err(error) => Err(error),
-    }
+/// How many bytes of `upload` are on disk to carry on after, by the
+/// file's length: what a client is told to carry on from. Opening it
+/// ([`Sink::open`]) can find fewer, should a sealed file's last segment not
+/// authenticate.
+async fn arrived(ingest: &Ingest, upload: &PhotoUpload) -> std::io::Result<u64> {
+    arrived_so_far(&ingest.staged_path(upload)).await
 }
 
 pub(super) fn offset_headers(offset: u64, size: u64) -> HeaderMap {
@@ -220,7 +211,7 @@ async fn head_upload(
         Ok((upload, _)) => upload,
         Err(status) => return status.into_response(),
     };
-    match arrived(&state.ingest, upload.id).await {
+    match arrived(&state.ingest, &upload).await {
         Ok(offset) => (
             StatusCode::NO_CONTENT,
             offset_headers(offset, upload.size_bytes),
@@ -334,78 +325,6 @@ fn ingest_failure(upload: &PhotoUpload, error: IngestError) -> Response {
     }
 }
 
-/// An upload's sealed file, open for carrying on.
-pub(super) struct Sink {
-    writer: EncryptingWriter<std::fs::File>,
-}
-
-impl Sink {
-    /// Open the sealed file at `path` to carry on after its last whole
-    /// segment that authenticates, cutting away what follows, or start it
-    /// afresh; and say how many plaintext bytes it holds.
-    pub(super) fn open(
-        path: &std::path::Path,
-        key: &SecretKey,
-        file_id: &[u8],
-    ) -> std::io::Result<(Self, u64)> {
-        let existing = match std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(path)
-        {
-            Ok(mut file) => noflex_crypto::resume_point_in(key, file_id, &mut file)?
-                .filter(|(segments, _, _)| *segments > 0)
-                .map(|point| (file, point)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error),
-        };
-        let Some((mut file, (segments, offset, keep))) = existing else {
-            if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir)?;
-            }
-            let file = std::fs::File::create(path)?;
-            let writer = EncryptingWriter::new(key, file_id, file)?;
-            return Ok((Self { writer }, 0));
-        };
-        let mut header = [0u8; HEADER_LEN];
-        file.seek(SeekFrom::Start(0))?;
-        file.read_exact(&mut header)?;
-        file.set_len(keep)?;
-        file.seek(SeekFrom::End(0))?;
-        let writer = EncryptingWriter::resume(key, file_id, &header, segments, file)?;
-        Ok((Self { writer }, offset))
-    }
-
-    pub(super) async fn write(mut self, batch: Vec<u8>) -> std::io::Result<Self> {
-        tokio::task::spawn_blocking(move || {
-            self.writer.write_all(&batch)?;
-            Ok(self)
-        })
-        .await
-        .map_err(std::io::Error::other)?
-    }
-
-    pub(super) async fn finish(self) -> std::io::Result<()> {
-        tokio::task::spawn_blocking(move || self.writer.finish()?.sync_all())
-            .await
-            .map_err(std::io::Error::other)?
-    }
-
-    /// Make what's sealed so far durable, and say how far that is.
-    pub(super) async fn pause(self) -> std::io::Result<u64> {
-        let sealed = self.writer.sealed_len();
-        tokio::task::spawn_blocking(move || {
-            let mut writer = self.writer;
-            writer.flush()?;
-            // The writer's unsealed tail is dropped: the client sends it again.
-            Ok::<_, std::io::Error>(())
-        })
-        .await
-        .map_err(std::io::Error::other)??;
-        Ok(sealed)
-    }
-}
-
 async fn receive(
     state: &PhotoRouteState,
     upload: &PhotoUpload,
@@ -418,31 +337,25 @@ async fn receive(
     let start = content_start(headers, size).map_err(|status| {
         Failure::Status(status, "Content-Range must be bytes {start}-*/{size}")
     })?;
-    let offset = arrived(ingest, upload.id).await?;
+    let offset = arrived(ingest, upload).await?;
     if start > offset {
         return Ok((StatusCode::CONFLICT, offset_headers(offset, size)).into_response());
     }
     // An upload bound for the Locked Folder is sealed under its key, which
     // only a session that has it unlocked holds.
-    let key = if upload.locked {
-        ingest
-            .unlocks()
-            .key(principal.user_id, principal.session_id, upload.library_id)
-            .ok_or(Failure::Ingest(IngestError::Locked))?
-    } else {
-        ingest
-            .data_key(upload.library_id)
-            .await
-            .map_err(|e| Failure::Ingest(e.into()))?
-    };
-    let path = ingest.upload_path(upload.id);
+    let key = ingest
+        .upload_key(upload, principal.user_id, principal.session_id)
+        .await
+        .map_err(Failure::Ingest)?;
+    let path = ingest.staged_path(upload);
     let (mut sink, offset) = {
         let (path, key, id) = (path.clone(), key.clone(), upload.id);
         tokio::task::spawn_blocking(move || Sink::open(&path, &key, id.into_uuid().as_bytes()))
             .await
             .map_err(std::io::Error::other)??
     };
-    // The last segment by length didn't authenticate, so it's sent again.
+    // A sealed file's last segment by length didn't authenticate, so it's
+    // sent again.
     if start > offset {
         return Ok((StatusCode::CONFLICT, offset_headers(offset, size)).into_response());
     }
@@ -629,7 +542,7 @@ async fn serve_asset_file(
     }
 }
 
-type Opened = (noflex_crypto::DecryptingReader<std::fs::File>, String, Keep);
+type Opened = (Reader, String, Keep);
 
 /// An asset's file opened for reading, its type, and how a client may keep
 /// it: a locked photo's not at all, anything else only while asking again
@@ -732,24 +645,17 @@ async fn open_asset_file(
     Ok((reader, chosen.mime.clone(), keep(&chosen.path)))
 }
 
-/// `asset`'s thumbnail or preview, sealed under `key`, in the format asked
-/// for, the format it's in, and its sealed file's path. A preview not made
-/// ahead is made now. Pictures carry none of the photo's metadata, so a
-/// public link serves them too.
+/// `asset`'s thumbnail or preview, opened with `key`, in the format asked
+/// for, the format it's in, and its file's path. A preview not made ahead
+/// is made now. Pictures carry none of the photo's metadata, so a public
+/// link serves them too.
 pub(super) async fn open_picture(
     state: &PhotoRouteState,
     asset: &noflex_storage::PhotoAsset,
-    key: &noflex_crypto::SecretKey,
+    key: &FileKey,
     kind: PhotoDerivativeKind,
     avif: bool,
-) -> Result<
-    (
-        noflex_crypto::DecryptingReader<std::fs::File>,
-        PhotoImageFormat,
-        String,
-    ),
-    StatusCode,
-> {
+) -> Result<(Reader, PhotoImageFormat, String), StatusCode> {
     let internal = |error: noflex_storage::StorageError| {
         tracing::error!(%error, "photos: reading an asset failed");
         StatusCode::INTERNAL_SERVER_ERROR
@@ -796,7 +702,7 @@ pub(super) async fn open_picture(
     };
     let reader = state
         .ingest
-        .open_sealed(
+        .open_at(
             key,
             made.path.clone().into(),
             super::ingest::derivative_file_id(asset.work_id, kind, made.format),
@@ -809,7 +715,7 @@ pub(super) async fn open_picture(
     Ok((reader, made.format, made.path))
 }
 
-/// How a client may keep a sealed file it's served.
+/// How a client may keep a photo's file it's served.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Keep {
     /// Not at all: a Locked Folder's bytes, and what ffmpeg reads.
@@ -821,8 +727,8 @@ pub(super) enum Keep {
 }
 
 impl Keep {
-    /// [`Keep::Revalidated`], named by the sealed file at `path`. A sealed
-    /// file is never written again in place, so its path names its bytes.
+    /// [`Keep::Revalidated`], named by the file at `path`. A file is never
+    /// written again in place, so its path names its bytes.
     pub(super) fn file(path: &str) -> Self {
         use sha2::Digest as _;
         let digest = sha2::Sha256::digest(path.as_bytes());
@@ -843,10 +749,10 @@ fn not_modified(request: &HeaderMap, etag: &str) -> bool {
         .any(|tag| tag == etag || tag == "*")
 }
 
-/// Serve a sealed file's plaintext, honouring a single byte range and, for
-/// a file kept by revalidation, `If-None-Match`.
+/// Serve a photo's file as its plaintext, sealed or not, honouring a single
+/// byte range and, for a file kept by revalidation, `If-None-Match`.
 pub(super) fn serve_sealed(
-    reader: noflex_crypto::DecryptingReader<std::fs::File>,
+    reader: Reader,
     mime: &str,
     keep: Keep,
     request: &HeaderMap,
@@ -927,7 +833,7 @@ pub(super) fn serve_plaintext(
                     }
                 }
                 Err(error) => {
-                    tracing::error!(%error, "photos: reading a sealed file failed");
+                    tracing::error!(%error, "photos: reading a photo's file failed");
                     let _ = tx.blocking_send(Err(error));
                     return;
                 }

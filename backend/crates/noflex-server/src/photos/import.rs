@@ -28,7 +28,6 @@ use axum::{
 use futures::StreamExt as _;
 use noflex_auth::Principal;
 use noflex_core::{MediaFileId, PhotoImportId, WorkId};
-use noflex_crypto::{DecryptingReader, EncryptingWriter, SecretKey};
 use noflex_graphql::photos::{PhotoCaller, PhotoVaultError};
 use noflex_photos::takeout::{Sidecar, TakeoutJson, pair_sidecars, parse_json};
 use noflex_plugin_host::{BackgroundGate, BackgroundStep, PressureHandle};
@@ -40,8 +39,9 @@ use sha2::{Digest as _, Sha256};
 use time::OffsetDateTime;
 
 use super::{
+    files::{FileKey, Reader, Sink, arrived_so_far, form_of},
     ingest::IngestError,
-    routes::{BATCH, Sink, content_start, offset_headers, sealed_so_far},
+    routes::{BATCH, content_start, offset_headers},
     vault::{PhotoVault, storage_error},
 };
 use crate::{
@@ -140,7 +140,7 @@ pub(super) async fn head_archive(
         Ok(found) => found,
         Err(status) => return status.into_response(),
     };
-    match sealed_so_far(FsPath::new(&archive.path)).await {
+    match arrived_so_far(FsPath::new(&archive.path)).await {
         Ok(offset) => (
             StatusCode::NO_CONTENT,
             offset_headers(offset, archive.size_bytes),
@@ -224,11 +224,14 @@ async fn receive_archive(
             .into_response());
     };
     let path = PathBuf::from(&archive.path);
-    let offset = sealed_so_far(&path).await?;
+    let offset = arrived_so_far(&path).await?;
     if start > offset {
         return Ok((StatusCode::CONFLICT, offset_headers(offset, size)).into_response());
     }
-    let key = vault.ingest.data_key(import.library_id).await?;
+    let key = vault
+        .ingest
+        .key_writing(import.library_id, form_of(&path))
+        .await?;
     let file_id = archive_file_id(import.id, archive.position);
     let (mut sink, offset) = {
         let (path, key, file_id) = (path.clone(), key.clone(), file_id.clone());
@@ -288,11 +291,11 @@ async fn receive_archive(
     Ok(StatusCode::CREATED.into_response())
 }
 
-/// Whether every archive of `import` is sealed whole.
+/// Whether every archive of `import` is whole.
 async fn all_archives_arrived(
     vault: &PhotoVault,
     import: &PhotoImport,
-    key: &SecretKey,
+    key: &FileKey,
 ) -> Result<bool, IngestError> {
     for archive in vault.storage.photo_import_archives(import.id).await? {
         let (path, key, id) = (
@@ -300,14 +303,10 @@ async fn all_archives_arrived(
             key.clone(),
             archive_file_id(import.id, archive.position),
         );
-        // A file cut short has no last segment, and won't open.
-        let whole = tokio::task::spawn_blocking(move || {
-            std::fs::File::open(&path)
-                .and_then(|file| DecryptingReader::new(&key, &id, file))
-                .map(|reader| reader.len())
-        })
-        .await
-        .map_err(std::io::Error::other)?;
+        // A sealed file cut short has no last segment, and won't open.
+        let whole = tokio::task::spawn_blocking(move || key.open(&path, &id).map(|r| r.len()))
+            .await
+            .map_err(std::io::Error::other)?;
         if whole.ok() != Some(archive.size_bytes) {
             return Ok(false);
         }
@@ -342,7 +341,7 @@ struct Found {
     size: u64,
 }
 
-type Archives = Vec<zip::ZipArchive<DecryptingReader<std::fs::File>>>;
+type Archives = Vec<zip::ZipArchive<Reader>>;
 
 /// What a folder's files come to: its photos with their sidecars, and the
 /// album it is, if it's one. `read_json` reads a small JSON file.
@@ -524,7 +523,8 @@ fn plan_tree(root: &FsPath) -> std::io::Result<Vec<Item>> {
     Ok(items)
 }
 
-/// Seal `reader` to `path` as upload `id`, returning its SHA-256 and size.
+/// Write `reader` to `path` with `key` as upload `id`, returning its
+/// SHA-256 and size.
 ///
 /// # Errors
 /// [`std::io::ErrorKind::QuotaExceeded`] once more than `room` bytes come,
@@ -533,15 +533,14 @@ fn plan_tree(root: &FsPath) -> std::io::Result<Vec<Item>> {
 fn seal_and_hash(
     reader: &mut impl Read,
     path: &FsPath,
-    key: &SecretKey,
+    key: &FileKey,
     id: MediaFileId,
     room: Option<u64>,
 ) -> std::io::Result<(String, u64)> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let file = std::fs::File::create(path)?;
-    let mut writer = EncryptingWriter::new(key, id.into_uuid().as_bytes(), file)?;
+    let mut writer = key.create(path, id.into_uuid().as_bytes())?;
     let mut hasher = Sha256::new();
     let mut size = 0u64;
     let mut buffer = vec![0u8; 1 << 20];
@@ -580,7 +579,7 @@ enum Outcome {
 struct Run<'a> {
     vault: &'a PhotoVault,
     import: PhotoImport,
-    key: SecretKey,
+    key: FileKey,
     quota: Option<u64>,
     last_report: Instant,
     /// Held back between files while the host is under pressure.
@@ -623,7 +622,7 @@ impl Run<'_> {
         let ingest = &self.vault.ingest;
         let storage = &self.vault.storage;
         let discard = || async {
-            let _ = tokio::fs::remove_file(ingest.upload_path(id)).await;
+            let _ = tokio::fs::remove_file(ingest.upload_path(id, self.key.writes())).await;
         };
         if size == 0 {
             discard().await;
@@ -640,6 +639,7 @@ impl Run<'_> {
             taken_at_hint: item.sidecar.as_ref().and_then(|s| s.taken_at),
             created_at: OffsetDateTime::now_utc(),
             locked: false,
+            sealed: self.key.writes().sealed(),
             restores: None,
         };
         let work = match storage.begin_photo_upload(&upload, self.quota).await {
@@ -727,6 +727,12 @@ impl PhotoVault {
                 "an archive is 1 byte to 64 GiB".into(),
             ));
         }
+        // Archives are kept as the library keeps its files as they begin.
+        let form = self
+            .ingest
+            .library_form(caller.library)
+            .await
+            .map_err(|error| PhotoVaultError::Internal(Box::new(error)))?;
         let import = PhotoImport {
             id: PhotoImportId::new(),
             library_id: caller.library,
@@ -751,7 +757,7 @@ impl PhotoVault {
                 size_bytes: *size,
                 path: self
                     .ingest
-                    .import_path(import.id, position as u32)
+                    .import_path(import.id, position as u32, form)
                     .to_string_lossy()
                     .into_owned(),
             })
@@ -872,7 +878,7 @@ impl PhotoVault {
         let guard = self.imports_task.start();
         guard.step(BackgroundStep::ListingPhotos, None);
         import.state = PhotoImportState::Running;
-        let key = match self.ingest.data_key(import.library_id).await {
+        let key = match self.ingest.library_key(import.library_id).await {
             Ok(key) => key,
             Err(error) => {
                 tracing::error!(import = %import.id, %error, "photos: no key for an import");
@@ -987,7 +993,8 @@ impl PhotoVault {
                 guard.admit(gate).await;
             }
             let id = MediaFileId::new();
-            let path = self.ingest.upload_path(id);
+            let path = self.ingest.upload_path(id, run.key.writes());
+            let staged = path.clone();
             let key = run.key.clone();
             let origin = item.origin.clone();
             let room = run.room().await;
@@ -1008,12 +1015,12 @@ impl PhotoVault {
             let outcome = match sealed {
                 Ok((checksum, size)) => run.land(id, checksum, size, &item).await,
                 Err(error) if error.kind() == std::io::ErrorKind::QuotaExceeded => {
-                    let _ = tokio::fs::remove_file(self.ingest.upload_path(id)).await;
+                    let _ = tokio::fs::remove_file(&staged).await;
                     Outcome::Full("the library reached its quota".into())
                 }
                 Err(error) => {
                     tracing::info!(import = %run.import.id, name = item.name, %error, "photos: an imported file couldn't be read");
-                    let _ = tokio::fs::remove_file(self.ingest.upload_path(id)).await;
+                    let _ = tokio::fs::remove_file(&staged).await;
                     Outcome::Failed
                 }
             };
@@ -1049,9 +1056,10 @@ impl PhotoVault {
         let opened = tokio::task::spawn_blocking(move || {
             let mut opened: Archives = Vec::with_capacity(archives.len());
             for archive in &archives {
-                let file = std::fs::File::open(&archive.path)?;
-                let reader =
-                    DecryptingReader::new(&key, &archive_file_id(import, archive.position), file)?;
+                let reader = key.open(
+                    FsPath::new(&archive.path),
+                    &archive_file_id(import, archive.position),
+                )?;
                 let zip = zip::ZipArchive::new(reader).map_err(|error| {
                     std::io::Error::other(format!("{} isn't a zip: {error}", archive.file_name))
                 })?;
@@ -1200,8 +1208,8 @@ mod tests {
     #[test]
     fn sealing_stops_once_past_the_room_left() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("sealed");
-        let key = SecretKey::generate().expect("key");
+        let path = dir.path().join("upload.sealed");
+        let key = FileKey::library(noflex_crypto::SecretKey::generate().expect("key"));
         let mut inflating = std::io::repeat(0).take(10 << 20);
         let error = seal_and_hash(
             &mut inflating,

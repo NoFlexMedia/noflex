@@ -57,14 +57,23 @@ pub(super) async fn set_up_folder<S: Storage + ?Sized>(store: &S, library: Libra
 }
 
 /// Where each of `work`'s files is sealed "again" on moving, as the server
-/// would: a new path for each.
-pub(super) async fn moves_of<S: Storage + ?Sized>(store: &S, work: WorkId) -> Vec<ResealedFile> {
+/// would: a new path for each, named as `to` keeps it.
+pub(super) async fn moves_of<S: Storage + ?Sized>(
+    store: &S,
+    work: WorkId,
+    to: SealedUnder,
+) -> Vec<ResealedFile> {
     let files = store.photo_asset_files(work).await.expect("files");
     files
         .paths()
         .map(|from| ResealedFile {
             from: from.to_string(),
-            to: format!("{from}~{}", uuid::Uuid::now_v7().simple()),
+            to: format!(
+                "{}~{}{}",
+                crate::photo_encryption::FileForm::strip(from),
+                uuid::Uuid::now_v7().simple(),
+                to.form().suffix()
+            ),
         })
         .collect()
 }
@@ -72,7 +81,6 @@ pub(super) async fn moves_of<S: Storage + ?Sized>(store: &S, work: WorkId) -> Ve
 /// Move `work` into its library's Locked Folder, set up under [`FOLDER`],
 /// or out of it.
 async fn move_in<S: Storage + ?Sized>(store: &S, work: WorkId, locked: bool) -> Vec<ResealedFile> {
-    let moves = moves_of(store, work).await;
     let to = if locked {
         let library = store
             .get_photo_asset(work)
@@ -83,8 +91,9 @@ async fn move_in<S: Storage + ?Sized>(store: &S, work: WorkId, locked: bool) -> 
         set_up_folder(store, library).await;
         FOLDER
     } else {
-        SealedUnder::Library
+        SealedUnder::Plain
     };
+    let moves = moves_of(store, work, to).await;
     store
         .move_photo_asset(work, to, &moves)
         .await
@@ -113,7 +122,7 @@ pub(super) async fn locked_photos_are_hidden_everywhere<S: Storage + ?Sized>(sto
     store
         .record_photo_derivation(
             hidden.work.id,
-            SealedUnder::Library,
+            SealedUnder::Plain,
             &Derivation::Made {
                 thumbhash: vec![9],
                 derivatives: vec![PhotoDerivative {
@@ -681,7 +690,7 @@ pub(super) async fn uploads_dont_reach_into_the_locked_folder<S: Storage + ?Size
         .await
         .expect("lands beside the locked one");
     // Moving either copy across would leave two of it on one side.
-    let moves = moves_of(store, twin.work.id).await;
+    let moves = moves_of(store, twin.work.id, FOLDER).await;
     assert!(matches!(
         store.move_photo_asset(twin.work.id, FOLDER, &moves).await,
         Err(StorageError::Conflict(_))
@@ -880,7 +889,7 @@ pub(super) async fn nothing_is_recorded_under_a_key_the_asset_left<S: Storage + 
 
     // Made under the library's key, then moved into the folder.
     move_in(store, work, true).await;
-    refused(SealedUnder::Library).await;
+    refused(SealedUnder::Plain).await;
 
     // Made under the folder's key; meanwhile moved out, the folder reset and
     // set up again under another key, and moved back in.
@@ -892,7 +901,7 @@ pub(super) async fn nothing_is_recorded_under_a_key_the_asset_left<S: Storage + 
             .expect("reset"),
         0
     );
-    let moves = moves_of(store, work).await;
+    let moves = moves_of(store, work, FOLDER).await;
     assert!(
         matches!(
             store.move_photo_asset(work, FOLDER, &moves).await,
@@ -982,7 +991,7 @@ pub(super) async fn a_restore_lands_only_on_the_side_it_was_sealed_for<S: Storag
     store
         .record_photo_derivation(
             work,
-            SealedUnder::Library,
+            SealedUnder::Plain,
             &Derivation::Made {
                 thumbhash: vec![1],
                 derivatives: Vec::new(),
@@ -1005,7 +1014,7 @@ pub(super) async fn a_restore_lands_only_on_the_side_it_was_sealed_for<S: Storag
     store
         .record_photo_optimization(
             work,
-            SealedUnder::Library,
+            SealedUnder::Plain,
             &Optimization::Made(vec![copy.clone()]),
         )
         .await

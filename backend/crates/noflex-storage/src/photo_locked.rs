@@ -4,8 +4,8 @@
 
 use crate::{domain::MediaFile, photos::PhotoDerivative};
 
-/// Every sealed file an asset keeps: its media files and the pictures made
-/// from them.
+/// Every file an asset keeps: its media files and the pictures made from
+/// them.
 #[derive(Debug, Clone, Default)]
 pub struct PhotoAssetFiles {
     pub media: Vec<MediaFile>,
@@ -22,14 +22,18 @@ impl PhotoAssetFiles {
     }
 }
 
-/// The key the sealed files a write records were sealed under. The store
-/// records them only while their asset's files are still under that key,
-/// so nothing it keeps is sealed under a key the asset left or a Locked
-/// Folder reset retired.
+/// How the files a write records are kept: plain, or sealed under which
+/// key. The store records them only while that still holds for their
+/// asset, so nothing it keeps is sealed under a key the asset left, a
+/// library released or a Locked Folder reset retired.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SealedUnder {
-    /// The library's data key: the asset is out of the Locked Folder.
-    Library,
+    /// Not sealed: the asset is out of the Locked Folder.
+    Plain,
+    /// The library's data key, named by its check value (as given to
+    /// [`init_photo_library_key`](crate::Storage::init_photo_library_key)):
+    /// the asset is out of the Locked Folder.
+    Library([u8; 32]),
     /// A Locked Folder's key, named by its check value (as given to
     /// [`create_photo_locked_folder`](crate::Storage::create_photo_locked_folder)):
     /// the asset is in that folder.
@@ -40,9 +44,19 @@ impl SealedUnder {
     pub fn locked(self) -> bool {
         matches!(self, Self::Folder(_))
     }
+
+    /// How files kept so are named.
+    pub fn form(self) -> crate::photo_encryption::FileForm {
+        use crate::photo_encryption::FileForm;
+        match self {
+            Self::Plain => FileForm::Plain,
+            Self::Library(_) => FileForm::Sealed,
+            Self::Folder(_) => FileForm::Locked,
+        }
+    }
 }
 
-/// A sealed file sealed again, under another key, at a new path.
+/// A file written again, under another key or none, at a new path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResealedFile {
     pub from: String,

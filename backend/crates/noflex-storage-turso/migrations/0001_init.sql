@@ -624,7 +624,9 @@ CREATE TABLE IF NOT EXISTS user_photo_policies (
     can_create_library          INTEGER NOT NULL,
     quota_bytes                 INTEGER,
     allow_original              INTEGER NOT NULL,
-    allow_pregenerated_previews INTEGER NOT NULL
+    allow_pregenerated_previews INTEGER NOT NULL,
+    -- The user's library must be encrypted on disk.
+    require_encryption          INTEGER NOT NULL DEFAULT 0
 );
 
 -- A user's own Photos library: the `libraries` subtype that makes a library
@@ -640,9 +642,16 @@ CREATE TABLE IF NOT EXISTS photo_libraries (
     original_grace_days  INTEGER,
     pregenerate_previews INTEGER NOT NULL,
     created_at           TEXT NOT NULL,
-    -- The library's data key, wrapped under the server's photos.key. Set
-    -- once, the first time something is stored, and never replaced.
-    wrapped_key          BLOB
+    -- Whether its files are sealed on disk. A file's own path says how it's
+    -- kept (`.sealed`, `.locked`, or plain), so a library converting after
+    -- this changes is read a file at a time.
+    encrypted            INTEGER NOT NULL DEFAULT 1,
+    -- The library's data key, wrapped under the server's photos.key, and
+    -- its check value (`SecretKey::check_value`). Set the first time
+    -- something is sealed, and cleared only once nothing is: a library
+    -- that isn't encrypted needs no key.
+    wrapped_key          BLOB,
+    key_check            BLOB
 );
 
 -- A photo or video in a Photos library: the `works` subtype carrying what
@@ -755,6 +764,9 @@ CREATE TABLE IF NOT EXISTS photo_uploads (
     created_at      TEXT NOT NULL,
     -- Bound for the Locked Folder: sealed under its key as it arrives.
     locked          INTEGER NOT NULL DEFAULT 0,
+    -- Sealed as it arrives: always for the Locked Folder, else as the
+    -- library was when the upload began.
+    sealed          INTEGER NOT NULL DEFAULT 1,
     -- The asset whose discarded original this brings back, if it does.
     restores        BLOB REFERENCES works(id) ON DELETE CASCADE,
     UNIQUE (library_id, locked, checksum)

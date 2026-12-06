@@ -92,7 +92,7 @@ pub use erasure::Erasure;
 pub use external_auth::{ExternalAuthChallenge, ExternalAuthError, ExternalAuthService};
 pub use live_tv::{LiveTvService, LiveTvServiceError};
 pub use local_urls::{LocalUrlSettings, local_url_error};
-pub use photos::edits::PhotoEditWake;
+pub use photos::{edits::PhotoEditWake, encryption::PhotoConversionWake};
 pub use playback_session::{
     ActiveStream, ActiveStreamRecord, PlaybackError, PlaybackProgress, PlaybackRouteKind,
     PlaybackSession, PlaybackSessionService, PlaybackStart, PlaybackState, SmartDownloadFile,
@@ -983,6 +983,9 @@ pub struct SchemaContext {
     /// Wakes the server's photo edit renderer. Absent → saved edits wait for
     /// its next round.
     pub photo_edit_wake: Option<PhotoEditWake>,
+    /// Wakes the server's Photos converter when a library's encryption
+    /// changes. Absent → it finds out on its next round.
+    pub photo_conversion_wake: Option<PhotoConversionWake>,
     /// Which of Photos' models the server has. Absent → none.
     pub photo_analysis: Option<Arc<dyn PhotoAnalysisModels>>,
 }
@@ -1038,6 +1041,9 @@ pub fn build_schema(ctx: SchemaContext) -> NoflexSchema {
         builder = builder.data(wake);
     }
     if let Some(wake) = ctx.photo_edit_wake {
+        builder = builder.data(wake);
+    }
+    if let Some(wake) = ctx.photo_conversion_wake {
         builder = builder.data(wake);
     }
     if let Some(detection) = ctx.segment_detection {

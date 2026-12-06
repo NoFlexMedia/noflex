@@ -23,6 +23,11 @@ pub struct UserPhotoUsage {
     /// Whether they may create a library, or already could.
     pub can_create_library: bool,
     pub allow_original: bool,
+    /// Whether their library's files are encrypted on disk; null without
+    /// one.
+    pub encrypted: Option<bool>,
+    /// Whether they must be.
+    pub require_encryption: bool,
 }
 
 #[derive(Default)]
@@ -55,6 +60,8 @@ impl PhotoAdminQuery {
                 .unwrap_or_else(|| noflex_storage::photos::PhotoPolicy::default_for(user.id));
             rows.push(UserPhotoUsage {
                 has_library: library.is_some(),
+                encrypted: library.as_ref().map(|library| library.encrypted),
+                require_encryption: policy.require_encryption,
                 usage,
                 quota_bytes: policy.quota_bytes,
                 can_create_library: user.is_admin || policy.can_create_library,

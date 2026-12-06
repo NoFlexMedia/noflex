@@ -10,6 +10,7 @@ use noflex_storage::{
     domain::MediaFile,
     error::{StorageError, StorageResult},
     photo_edits::EditRender,
+    photo_encryption::FileForm,
     photo_locked::{PhotoAssetFiles, ResealedFile, SealedUnder},
     photo_saver::Optimization,
     photos::{Derivation, PhotoAsset, PhotoDerivative, PhotoDerivativeKind},
@@ -118,7 +119,7 @@ async fn folder_key_is(
     }
 }
 
-/// `work`, as long as its files are still under the key `sealed` names:
+/// `work`, as long as its files are still kept as `sealed` says:
 /// otherwise [`StorageError::Conflict`], or [`StorageError::NotFound`] when
 /// it's gone. A Locked Folder's key and an asset's side of it change only
 /// in serial transactions, so this holds for whichever transaction reads it.
@@ -131,7 +132,11 @@ pub(crate) async fn sealed_asset(
         .await?
         .ok_or(StorageError::NotFound)?;
     let holds = match sealed {
-        SealedUnder::Library => !asset.locked,
+        SealedUnder::Plain => !asset.locked,
+        SealedUnder::Library(check) => {
+            !asset.locked
+                && super::photo_encryption::library_key_is(conn, asset.library_id, &check).await?
+        }
         SealedUnder::Folder(check) => {
             asset.locked && folder_key_is(conn, asset.library_id, &check).await?
         }
@@ -342,13 +347,17 @@ pub(crate) async fn move_asset(
         }));
     }
     // Sealed under a key the folder no longer has, if it was reset (and set
-    // up again) meanwhile. Moving out needs no check: its files opened under
-    // the folder's key, or there would be nothing to move.
-    if let SealedUnder::Folder(check) = to
-        && !folder_key_is(conn, asset.library_id, &check).await?
-    {
+    // up again) meanwhile, or the library's, if it was released.
+    let key_held = match to {
+        SealedUnder::Folder(check) => folder_key_is(conn, asset.library_id, &check).await?,
+        SealedUnder::Library(check) => {
+            super::photo_encryption::library_key_is(conn, asset.library_id, &check).await?
+        }
+        SealedUnder::Plain => true,
+    };
+    if !key_held {
         return Err(StorageError::Conflict(
-            "the Locked Folder was reset while it was moving".into(),
+            "its key was replaced while it was moving".into(),
         ));
     }
     if super::photos::asset_with_checksum(conn, asset.library_id, &asset.checksum, locked)
@@ -360,6 +369,30 @@ pub(crate) async fn move_asset(
         } else {
             "the library has this photo already".into()
         }));
+    }
+    republish(conn, work, to, files).await?;
+    conn.execute(
+        "UPDATE photo_assets SET locked = ?2 WHERE work_id = ?1",
+        vec![id(work.into_uuid()), Value::Integer(i64::from(locked))],
+    )
+    .await
+    .map_err(map_turso)?;
+    Ok(())
+}
+
+/// Put `files`' new paths, each named as `to` keeps it, in place of
+/// `work`'s, which must be exactly the ones they name, and queue the old
+/// ones for removal. A file mapped to its own path stays.
+pub(crate) async fn republish(
+    conn: &Connection,
+    work: WorkId,
+    to: SealedUnder,
+    files: &[ResealedFile],
+) -> StorageResult<()> {
+    if files.iter().any(|file| FileForm::of(&file.to) != to.form()) {
+        return Err(StorageError::InvalidInput(
+            "a file's new path doesn't say how it's kept".into(),
+        ));
     }
     let current = asset_files(conn, work).await?;
     let moves: HashMap<&str, &str> = files
@@ -397,13 +430,12 @@ pub(crate) async fn move_asset(
         .await
         .map_err(map_turso)?;
     }
-    conn.execute(
-        "UPDATE photo_assets SET locked = ?2 WHERE work_id = ?1",
-        vec![id(work.into_uuid()), Value::Integer(i64::from(locked))],
-    )
-    .await
-    .map_err(map_turso)?;
-    let old: Vec<String> = current.paths().map(str::to_string).collect();
+    // A file a conversion found kept as it should be keeps its path.
+    let old: Vec<String> = current
+        .paths()
+        .filter(|path| moves[path] != *path)
+        .map(str::to_string)
+        .collect();
     queue_removals(conn, &old).await
 }
 

@@ -27,11 +27,11 @@ use axum::{
 };
 use noflex_auth::Principal;
 use noflex_core::{SessionId, UserId, WorkId};
-use noflex_crypto::{DecryptingReader, SecretKey};
 use noflex_storage::MediaFile;
 use time::{OffsetDateTime, UtcOffset};
 
 use super::{
+    files::{FileKey, Reader},
     ingest::{IngestError, media_file_id},
     vault::PhotoVault,
 };
@@ -398,7 +398,7 @@ struct Item {
     modified: OffsetDateTime,
     /// Its plaintext length, as recorded.
     size: u64,
-    key: SecretKey,
+    key: FileKey,
     path: PathBuf,
     file_id: Vec<u8>,
 }
@@ -409,7 +409,7 @@ impl Item {
         vault: &PhotoVault,
         name: String,
         modified: OffsetDateTime,
-        key: &SecretKey,
+        key: &FileKey,
         media: &MediaFile,
     ) -> Result<Self, IngestError> {
         let path = PathBuf::from(&media.path);
@@ -426,8 +426,8 @@ impl Item {
         })
     }
 
-    fn open(&self) -> io::Result<DecryptingReader<std::fs::File>> {
-        DecryptingReader::new(&self.key, &self.file_id, std::fs::File::open(&self.path)?)
+    fn open(&self) -> io::Result<Reader> {
+        self.key.open(&self.path, &self.file_id)
     }
 }
 

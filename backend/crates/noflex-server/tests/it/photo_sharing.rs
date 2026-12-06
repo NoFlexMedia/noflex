@@ -390,6 +390,7 @@ async fn a_public_link_plays_a_video_without_where_it_was_taken() {
         taken_at_hint: None,
         created_at: OffsetDateTime::now_utc(),
         locked: false,
+        sealed: true,
         restores: None,
     };
     let upload = match f

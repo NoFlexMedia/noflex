@@ -30,9 +30,9 @@ use axum::{
     routing::get,
 };
 use base64::Engine as _;
-use noflex_crypto::SecretKey;
 
 use super::{
+    files::FileKey,
     ingest::Ingest,
     routes::{Keep, serve_plaintext, serve_sealed},
 };
@@ -47,8 +47,9 @@ struct Lent {
 
 #[derive(Clone)]
 enum Lendable {
-    Sealed {
-        key: SecretKey,
+    /// A file of a library, sealed or not.
+    File {
+        key: FileKey,
         path: PathBuf,
         file_id: Vec<u8>,
     },
@@ -131,15 +132,15 @@ impl Loopback {
         Ok(Self { address, lent })
     }
 
-    /// Lend the sealed file at `path`, named `file_id`, sealed under `key`.
+    /// Lend the file at `path`, named `file_id`, opened with `key`.
     pub fn lend(
         &self,
-        key: SecretKey,
+        key: FileKey,
         path: PathBuf,
         file_id: Vec<u8>,
         mime: &'static str,
     ) -> std::io::Result<Lease> {
-        self.lend_file(Lendable::Sealed { key, path, file_id }, mime)
+        self.lend_file(Lendable::File { key, path, file_id }, mime)
     }
 
     /// Lend `bytes`, which are in memory already, for as long as the lease
@@ -219,15 +220,13 @@ async fn serve(
             .into_response();
     };
     match file.file {
-        Lendable::Sealed { key, path, file_id } => {
-            match ingest.open_sealed(&key, path, file_id).await {
-                Ok(reader) => serve_sealed(reader, file.mime, Keep::Never, &headers),
-                Err(error) => {
-                    tracing::warn!(%error, "photos: opening a lent file failed");
-                    StatusCode::INTERNAL_SERVER_ERROR.into_response()
-                }
+        Lendable::File { key, path, file_id } => match ingest.open_at(&key, path, file_id).await {
+            Ok(reader) => serve_sealed(reader, file.mime, Keep::Never, &headers),
+            Err(error) => {
+                tracing::warn!(%error, "photos: opening a lent file failed");
+                StatusCode::INTERNAL_SERVER_ERROR.into_response()
             }
-        }
+        },
         Lendable::Memory(bytes) => {
             let size = bytes.len() as u64;
             serve_plaintext(

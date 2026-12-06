@@ -24,7 +24,6 @@
 use std::{io::Write as _, sync::Arc, time::Duration};
 
 use noflex_core::MediaFileId;
-use noflex_crypto::SecretKey;
 use noflex_plugin_host::{
     BackgroundGate, BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, PressureHandle,
     RunGuard,
@@ -36,7 +35,8 @@ use time::OffsetDateTime;
 
 use super::{
     avif, encode,
-    ingest::{Ingest, IngestError, sealed_under},
+    files::FileKey,
+    ingest::{Ingest, IngestError},
     still::{self, Still},
 };
 
@@ -173,11 +173,7 @@ impl Optimizer {
             let outcome = self.optimize(&asset, &key).await;
             let ok = matches!(outcome, Optimization::Made(_));
             match storage
-                .record_photo_optimization(
-                    asset.work_id,
-                    sealed_under(asset.locked, &key),
-                    &outcome,
-                )
+                .record_photo_optimization(asset.work_id, key.sealed_under(), &outcome)
                 .await
             {
                 Ok(()) => settled += 1,
@@ -213,7 +209,7 @@ impl Optimizer {
     }
 
     /// Make whatever copies `asset` lacks.
-    async fn optimize(&self, asset: &PhotoAsset, key: &SecretKey) -> Optimization {
+    async fn optimize(&self, asset: &PhotoAsset, key: &FileKey) -> Optimization {
         let files = match self.ingest.storage().photo_files(asset.work_id).await {
             Ok(files) => files,
             Err(error) => {
@@ -281,7 +277,7 @@ impl Optimizer {
     async fn still(
         &self,
         asset: &PhotoAsset,
-        key: &SecretKey,
+        key: &FileKey,
         upload: &PhotoFile,
     ) -> Result<PhotoFile, OptimizeError> {
         let still = Still::open(&self.ingest, key, upload).await?;
@@ -298,12 +294,12 @@ impl Optimizer {
         let path = self.ingest.made_path(
             asset.library_id,
             asset.work_id,
-            &format!("optimized-{id}"),
-            asset.locked,
+            &format!("optimized-{id}.avif"),
+            key.writes(),
         );
         let size_bytes = avif.len() as u64;
         self.ingest
-            .seal(key, path.clone(), super::ingest::media_file_id(id), avif)
+            .store(key, path.clone(), super::ingest::media_file_id(id), avif)
             .await?;
         Ok(copy_of(
             upload,
@@ -318,7 +314,7 @@ impl Optimizer {
     async fn video(
         &self,
         asset: &PhotoAsset,
-        key: &SecretKey,
+        key: &FileKey,
         upload: &PhotoFile,
     ) -> Result<PhotoFile, OptimizeError> {
         let lease = self.ingest.lend(key, upload).await?;
@@ -327,19 +323,16 @@ impl Optimizer {
         let path = self.ingest.made_path(
             asset.library_id,
             asset.work_id,
-            &format!("optimized-{id}"),
-            asset.locked,
+            &format!("optimized-{id}.mp4"),
+            key.writes(),
         );
         let dir = path
             .parent()
             .ok_or_else(|| std::io::Error::other("no folder"))?
             .to_path_buf();
         tokio::fs::create_dir_all(&dir).await?;
-        let temp = dir.join(format!(".{}.tmp", uuid::Uuid::now_v7()));
-
-        let file = std::fs::File::create(&temp)?;
-        let mut writer =
-            noflex_crypto::EncryptingWriter::new(key, id.into_uuid().as_bytes(), file)?;
+        let temp = key.place(dir.join(format!(".{}.tmp", uuid::Uuid::now_v7())));
+        let mut writer = key.create(&temp, id.into_uuid().as_bytes())?;
         let mut size_bytes = 0u64;
         let encoded = encode::video_av1(self.ingest.ffmpeg(), &lease, |chunk| {
             size_bytes += chunk.len() as u64;
@@ -441,7 +434,7 @@ impl Optimizer {
     async fn verify(
         &self,
         asset: &PhotoAsset,
-        key: &SecretKey,
+        key: &FileKey,
         copy: &PhotoFile,
     ) -> Result<(), OptimizeError> {
         let expected = copy.width.zip(copy.height);

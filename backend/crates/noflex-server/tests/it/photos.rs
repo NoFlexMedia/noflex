@@ -111,6 +111,7 @@ pub(crate) async fn fixture() -> Fixture {
                 default_fidelity: PhotoFidelity::Optimized,
                 original_grace_days: None,
                 pregenerate_previews: true,
+                encrypted: true,
                 created_at: now,
             },
         )
@@ -168,6 +169,7 @@ pub(crate) async fn begin(f: &Fixture, bytes: &[u8], checksum: Option<String>) -
         taken_at_hint: Some(time::macros::datetime!(2026-08-01 12:00 UTC)),
         created_at: OffsetDateTime::now_utc(),
         locked: false,
+        sealed: true,
         restores: None,
     };
     match f
@@ -378,7 +380,7 @@ async fn an_upload_torn_past_its_segments_carries_on_from_the_last_that_opens() 
         .path()
         .join("photos")
         .join(".uploads")
-        .join(upload.id.to_string());
+        .join(format!("{}.sealed", upload.id));
     let mut file = std::fs::OpenOptions::new()
         .append(true)
         .open(&path)
@@ -568,6 +570,7 @@ async fn landed_photos_get_a_thumbnail_a_preview_and_a_hash() {
         taken_at_hint: None,
         created_at: OffsetDateTime::now_utc(),
         locked: false,
+        sealed: true,
         restores: None,
     };
     f.store
@@ -619,6 +622,7 @@ async fn pictures_only_ffmpeg_reads_are_decoded_from_memory() {
         taken_at_hint: None,
         created_at: OffsetDateTime::now_utc(),
         locked: false,
+        sealed: true,
         restores: None,
     };
     f.store

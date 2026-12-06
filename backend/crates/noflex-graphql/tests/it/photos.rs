@@ -343,6 +343,7 @@ pub(crate) async fn land_in_burst(
         taken_at_hint: None,
         created_at: taken,
         locked: false,
+        sealed: true,
         restores: None,
     };
     store
@@ -512,7 +513,7 @@ async fn the_timeline_lays_out_months_then_fills_them() {
     store
         .record_photo_derivation(
             newer,
-            noflex_storage::SealedUnder::Library,
+            noflex_storage::SealedUnder::Plain,
             &noflex_storage::Derivation::Made {
                 thumbhash: vec![9, 9],
                 derivatives: Vec::new(),
@@ -638,4 +639,59 @@ async fn a_device_learns_which_of_its_photos_its_own_library_has() {
         .await
         .is_err()
     );
+}
+
+#[tokio::test]
+async fn an_owner_chooses_encryption_unless_an_administrator_requires_it() {
+    let (schema, admin, member) = schema().await;
+    let policy = |require: bool| {
+        format!(
+            r#"mutation {{ setPhotoPolicy(userId: "{}", input: {{ canCreateLibrary: true,
+                allowOriginal: true, allowPregeneratedPreviews: true,
+                requireEncryption: {require} }}) {{ requireEncryption }} }}"#,
+            member.id.into_uuid()
+        )
+    };
+    run(&schema, &admin, policy(true)).await.expect("require");
+    let plain = r#"mutation { createPhotoLibrary(name: "Roll", encrypted: false) { encrypted } }"#;
+    let refused = run(&schema, &member, plain).await.expect_err("required");
+    assert!(refused.contains("encrypted"), "{refused}");
+
+    run(&schema, &admin, policy(false)).await.expect("relax");
+    let created = run(&schema, &member, plain).await.expect("create");
+    assert_eq!(created["createPhotoLibrary"]["encrypted"], false);
+    let read = run(
+        &schema,
+        &member,
+        "{ photoLibrary { encrypted conversion { total remaining } } }",
+    )
+    .await
+    .expect("read");
+    assert_eq!(read["photoLibrary"]["encrypted"], false);
+    assert!(
+        read["photoLibrary"]["conversion"].is_null(),
+        "nothing to convert"
+    );
+
+    // Requiring it encrypts the library, and it can't be turned off.
+    let set = run(&schema, &admin, policy(true)).await.expect("require");
+    assert_eq!(set["setPhotoPolicy"]["requireEncryption"], true);
+    let read = run(&schema, &member, "{ photoLibrary { encrypted } }")
+        .await
+        .expect("read");
+    assert_eq!(read["photoLibrary"]["encrypted"], true);
+    let off = r#"mutation { updatePhotoLibrary(input: { defaultFidelity: OPTIMIZED,
+        pregeneratePreviews: true, encrypted: false }) { encrypted } }"#;
+    let refused = run(&schema, &member, off).await.expect_err("required");
+    assert!(refused.contains("encrypted"), "{refused}");
+
+    // Created without saying, a library is encrypted.
+    let created = run(
+        &schema,
+        &admin,
+        r#"mutation { createPhotoLibrary(name: "Admin's") { encrypted } }"#,
+    )
+    .await
+    .expect("create");
+    assert_eq!(created["createPhotoLibrary"]["encrypted"], true);
 }

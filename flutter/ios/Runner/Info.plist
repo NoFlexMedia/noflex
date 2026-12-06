@@ -66,6 +66,8 @@
 				</array>
 			</dict>
 		</dict>
+		<key>NSPhotoLibraryAddUsageDescription</key>
+		<string>NoFlex saves the photos and videos you choose from your library to this iPhone.</string>
 		<key>NSPhotoLibraryUsageDescription</key>
 		<string>NoFlex backs up your photos and videos to your own server, and can free up space by removing the ones already backed up.</string>
 		<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>

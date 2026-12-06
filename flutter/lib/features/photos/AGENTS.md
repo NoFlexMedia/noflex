@@ -66,7 +66,7 @@ The web's `PhotosNav`: Photos, Albums, Sharing, Favorites, Archive, Trash and th
 
 ## Saving
 
-- On a phone, saving puts each original in the gallery (`photo_manager`'s editor; iOS is asked for add-only access). On a computer it goes to Downloads, or `~/Downloads` where the desktop names no user folders; several go as one zip the server streams (`preparePhotoDownload`), as does a month from its heading.
+- On a phone, saving puts each original in the gallery (`photo_manager`'s editor; iOS is asked for add-only access, `NSPhotoLibraryAddUsageDescription`). On a computer it goes to Downloads, or `~/Downloads` where the desktop names no user folders; several go as one zip the server streams (`preparePhotoDownload`), as does a month from its heading.
 - Public links are made and copied here; they open on the web (`/s/{token}`), so the app has no viewer for them.
 
 ## Locked Folder
@@ -106,7 +106,7 @@ The web's `PhotosNav`: Photos, Albums, Sharing, Favorites, Archive, Trash and th
 - **Each task is named for its account** (`photo:{account}:{key}`): the downloader's records outlive the app and every profile on the phone shares them. What's still going isn't sent twice (`reconcileUploadRecords`); a finished record proves nothing, since it keeps no HTTP status and the server answers 202 to an upload cut short, so the checksum check decides what landed.
 - Switching profile disposes of the queue, and its work in flight stops before reaching the server again. Dropping an album from backup drops what it had waiting (`UploadQueue.retain`).
 - Wi-Fi only and charging only pause the queue in the app (charging through the `dev.noflex.app/power` channel), and become the background task's constraints.
-- **The headless run is `runPhotoBackupOnce`** (`backup_background.dart`), under `dev.noflex.app.photoBackup`: a periodic WorkManager task on Android, a `BGProcessingTask` on iOS that asks for the next after each run. It follows `background_sync.dart`'s rules: it stands down while the foreground stamp is fresh, and reads the tokens itself. It hashes, checks, begins and hands transfers to the system, then exits.
+- **The headless run is `runPhotoBackupOnce`** (`backup_background.dart`), under `dev.noflex.app.photoBackup`: a periodic WorkManager task on Android, a `BGProcessingTask` on iOS that asks for the next after each run. It follows `background_sync.dart`'s rules: it stands down while the foreground stamp is fresh, and reads the tokens itself. It hashes, checks, begins and hands transfers to the system, then exits. Its engine is a second one, whose plugins `AppDelegate` registers through `WorkmanagerPlugin.setPluginRegistrantCallback`, and iOS asks for the next run even after one fails (`runThenReschedule`).
 - WorkManager has one dispatcher per process: `services/background_work.dart` tells the smart sync and the backup apart by identifier.
 - **Free up space asks the library just before deleting** (`photoOriginalsHeld`, `free_up.dart`): a device copy goes only when the library keeps its current bytes exactly, by checksum, a Live Photo's clip as well as its still, outside the trash and the Locked Folder. The index only picks what to ask about. The prompt says plainly which the library keeps only as storage-saver copies once their originals go, and it asks once more after the viewer agrees. Then `PhotoManager.editor.deleteWithIds`; the system confirms too.
 

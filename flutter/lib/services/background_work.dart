@@ -30,9 +30,12 @@ void backgroundDispatcher() {
       // The OS only allows so long, and a stuck plugin call must not use it up.
       switch (task) {
         case photoBackupTask:
-          await runPhotoBackupOnce().timeout(const Duration(minutes: 5));
-          // iOS runs a processing task once; ask for the next.
-          if (Platform.isIOS) await _rescheduleBackup();
+          // iOS runs a processing task once; ask for the next however this
+          // run went, or one failure stops backup until the app is opened.
+          await runThenReschedule(
+            () => runPhotoBackupOnce().timeout(const Duration(minutes: 5)),
+            Platform.isIOS ? _rescheduleBackup : null,
+          );
         default:
           await runSmartSyncOnce().timeout(const Duration(minutes: 5));
       }
@@ -43,6 +46,20 @@ void backgroundDispatcher() {
     // period comes regardless.
     return true;
   });
+}
+
+/// [run], then [reschedule] whether or not it failed; [run]'s error still
+/// reaches the caller.
+@visibleForTesting
+Future<void> runThenReschedule(
+  Future<void> Function() run,
+  Future<void> Function()? reschedule,
+) async {
+  try {
+    await run();
+  } finally {
+    if (reschedule != null) await reschedule();
+  }
 }
 
 Future<void> _rescheduleBackup() async {

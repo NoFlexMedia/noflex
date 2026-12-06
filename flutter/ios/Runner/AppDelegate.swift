@@ -18,6 +18,12 @@ import workmanager_apple
     // Camera-roll backup; must match the Info.plist identifier and
     // schedulePhotoBackup, which asks again after each run.
     WorkmanagerPlugin.registerBGProcessingTask(withIdentifier: "dev.noflex.app.photoBackup")
+    // Background tasks run in an engine of their own, which has no plugins
+    // until they're registered with it: shared_preferences, path_provider,
+    // photo_manager and background_downloader all answer from native code.
+    WorkmanagerPlugin.setPluginRegistrantCallback { registry in
+      GeneratedPluginRegistrant.register(with: registry)
+    }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 

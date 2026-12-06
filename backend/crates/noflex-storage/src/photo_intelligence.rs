@@ -373,12 +373,14 @@ pub struct DuplicateGroup {
 #[async_trait]
 pub trait PhotoIntelligenceStorage: Send + Sync {
     /// Up to `limit` stills with a preview that `slots` haven't all analysed
-    /// with their current model, most recently uploaded first. Trashed
-    /// photos wait until they're restored.
+    /// with their current model, most recently uploaded first, from just
+    /// after `after` when it's given, so a pass can step past those it's
+    /// putting off. Trashed photos wait until they're restored.
     async fn photo_analysis_pending(
         &self,
         slots: &[AnalysisSlot],
         limit: u32,
+        after: Option<WorkId>,
     ) -> StorageResult<Vec<PendingAnalysis>>;
 
     /// How far each of `slots` has got through `library`'s stills, in the

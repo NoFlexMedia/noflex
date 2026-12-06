@@ -152,7 +152,7 @@ pub(super) async fn photo_analysis_follows_the_model<S: Storage + ?Sized>(store:
     let work = works[0];
     let slots = [slot("semantic", SEMANTIC)];
     let pending = store
-        .photo_analysis_pending(&slots, 1000)
+        .photo_analysis_pending(&slots, 1000, None)
         .await
         .expect("pending");
     let mine = pending
@@ -165,12 +165,12 @@ pub(super) async fn photo_analysis_follows_the_model<S: Storage + ?Sized>(store:
         .await
         .expect("record");
     let pending = store
-        .photo_analysis_pending(&slots, 1000)
+        .photo_analysis_pending(&slots, 1000, None)
         .await
         .expect("pending");
     assert!(pending.iter().all(|p| p.asset.work_id != work), "analysed");
     let pending = store
-        .photo_analysis_pending(&[slot("semantic", "a-newer-model")], 1000)
+        .photo_analysis_pending(&[slot("semantic", "a-newer-model")], 1000, None)
         .await
         .expect("pending");
     assert!(
@@ -667,7 +667,7 @@ pub(super) async fn locked_is_left_out<S: Storage + ?Sized>(
     let only_kept = vec![kept];
     assert!(
         store
-            .photo_analysis_pending(&[slot("semantic", "another-model")], 1000)
+            .photo_analysis_pending(&[slot("semantic", "another-model")], 1000, None)
             .await
             .expect("pending")
             .iter()
@@ -1049,7 +1049,7 @@ pub(super) async fn places_follow_the_location<S: Storage + ?Sized>(store: &S) {
     };
     let pending = || async {
         store
-            .photo_analysis_pending(std::slice::from_ref(&places), 1000)
+            .photo_analysis_pending(std::slice::from_ref(&places), 1000, None)
             .await
             .expect("pending")
             .iter()
@@ -1160,4 +1160,28 @@ pub(super) async fn corrections_skip_hidden_photos<S: Storage + ?Sized>(store: &
         Err(StorageError::NotFound)
     ));
     store.delete_user(owner).await.expect("delete");
+}
+
+/// The analysis queue reads on from where a pass got to, past photos it's
+/// putting off.
+pub(super) async fn analysis_queue_reads_on<S: Storage + ?Sized>(store: &S) {
+    let (library, works) = library_with_photos(store, "analysis-paged", &[181, 182, 183]).await;
+    let slots = [slot("semantic", "paged-model")];
+    let mut newest_first = works.clone();
+    newest_first.sort_by_key(|work| std::cmp::Reverse(work.into_uuid()));
+    let after = store
+        .photo_analysis_pending(&slots, 1000, Some(newest_first[0]))
+        .await
+        .expect("pending");
+    assert!(
+        after
+            .iter()
+            .all(|p| p.asset.work_id.into_uuid() < newest_first[0].into_uuid())
+    );
+    let ids: Vec<WorkId> = after.iter().map(|p| p.asset.work_id).collect();
+    assert!(ids.contains(&newest_first[1]) && ids.contains(&newest_first[2]));
+    store
+        .delete_user(super::owner_of(store, library).await)
+        .await
+        .expect("delete");
 }

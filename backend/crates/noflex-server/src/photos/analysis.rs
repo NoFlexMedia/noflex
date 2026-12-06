@@ -361,20 +361,27 @@ impl PhotoAnalysisWorker {
         let mut touched = HashSet::new();
         let mut analysed = 0;
         let mut run = None;
+        // Each batch is read from past the last, so a batch of photos put off
+        // after failing doesn't hide the older ones behind it.
+        let mut after = None;
         loop {
-            let pending = match storage.photo_analysis_pending(&wanted, BATCH).await {
+            let pending = match storage.photo_analysis_pending(&wanted, BATCH, after).await {
                 Ok(pending) => pending,
                 Err(error) => {
                     tracing::warn!(%error, "photos: listing what to analyse failed");
                     break;
                 }
             };
+            let Some(last) = pending.last() else {
+                break;
+            };
+            after = Some(last.asset.work_id);
             let pending: Vec<_> = pending
                 .into_iter()
                 .filter(|item| !self.parked(item.asset.work_id))
                 .collect();
             if pending.is_empty() {
-                break;
+                continue;
             }
             let guard = run.get_or_insert_with(|| {
                 let guard = self.task.start();

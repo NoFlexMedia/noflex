@@ -29,9 +29,10 @@ impl PhotoIntelligenceStorage for TursoStore {
         &self,
         slots: &[AnalysisSlot],
         limit: u32,
+        after: Option<WorkId>,
     ) -> StorageResult<Vec<PendingAnalysis>> {
         let (_schema, conn) = self.reader().await?;
-        repo::pending(&conn, slots, limit).await
+        repo::pending(&conn, slots, limit, after).await
     }
 
     async fn photo_analysis_progress(

@@ -126,6 +126,7 @@ pub(crate) async fn pending(
     conn: &Connection,
     slots: &[AnalysisSlot],
     limit: u32,
+    after: Option<WorkId>,
 ) -> StorageResult<Vec<PendingAnalysis>> {
     if slots.is_empty() {
         return Ok(Vec::new());
@@ -145,12 +146,15 @@ pub(crate) async fn pending(
         })
         .collect::<Vec<_>>()
         .join(" OR ");
+    params.push(after.map_or(Value::Null, |work| id(work.into_uuid())));
+    let after_param = params.len();
     params.push(Value::Integer(i64::from(limit.max(1))));
     // Ids are UUIDv7, so the newest upload sorts first.
     let found = assets(
         conn,
         &format!(
             "a.derived = 1 AND a.media = 'still' AND {ANALYSABLE} AND ({missing}) \
+             AND (?{after_param} IS NULL OR a.work_id < ?{after_param}) \
              ORDER BY a.work_id DESC LIMIT ?{}",
             params.len()
         ),

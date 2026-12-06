@@ -226,6 +226,7 @@ where
     photo_intelligence::photo_analysis_progress_counts(store).await;
     photo_intelligence::places_follow_the_location(store).await;
     photo_intelligence::corrections_skip_hidden_photos(store).await;
+    photo_intelligence::analysis_queue_reads_on(store).await;
     episodes_are_rated_as_their_series(store).await;
     batch_work_reads_preserve_order_and_access(store).await;
     watch_room_lifecycle(store).await;

@@ -23,6 +23,10 @@ export default defineConfig({
         // Photos' bytes; `/photos` itself is an app route.
         "/photos/uploads",
         "/photos/assets",
+        "/photos/downloads",
+        "/photos/imports",
+        "/photos/map",
+        "/photos/shared",
       ].map((path) => [path, { target: "http://127.0.0.1:28793", ws: path === "/graphql" }]),
     ),
   },

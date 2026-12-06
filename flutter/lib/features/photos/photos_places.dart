@@ -13,6 +13,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
+import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../layout/window.dart';
 import '../../services/nav_service.dart';
 import '../../services/toast_service.dart';
@@ -363,12 +364,18 @@ class _Faces extends StatelessWidget {
                     children: [
                       clusterFace(cluster, size: _size),
                       const SizedBox(height: 6),
+                      // As the web's hub: who isn't named yet says so.
                       Text(
-                        cluster.name ?? '',
+                        cluster.name ??
+                            (cluster.kind == GDetectionKind.PET
+                                ? 'Pet'
+                                : 'Add a name'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
-                        style: NfType.caption,
+                        style: cluster.name == null
+                            ? NfType.caption
+                            : nfText(12.5, weight: 600),
                       ),
                     ],
                   ),

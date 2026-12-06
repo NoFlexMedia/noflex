@@ -12,6 +12,7 @@
   import State from "$components/State.svelte";
   import AlbumCard from "$components/photos/AlbumCard.svelte";
   import PeoplePicker from "$components/photos/PeoplePicker.svelte";
+  import PhotosHeader from "$components/photos/PhotosHeader.svelte";
 
   let { data } = $props();
   let store = $derived(data.sharing);
@@ -85,7 +86,7 @@
 <svelte:head><title>Sharing · Photos · NoFlex</title></svelte:head>
 
 <div class="page">
-  <header class="page-head"><div><h1>Sharing</h1><p>Your partner, albums shared with you, and your links</p></div></header>
+  <PhotosHeader title="Sharing" back="phone" subtitle="Your partner, albums shared with you, and your links" />
   {#if error && !sharing}
     <State kind="error" title="Sharing couldn’t load" message={error} action={reload} />
   {:else if !sharing}

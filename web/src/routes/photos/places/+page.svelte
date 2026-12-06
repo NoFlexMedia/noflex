@@ -7,6 +7,7 @@
   import { pushState, replaceState } from "$app/navigation";
   import { page } from "$app/state";
   import State from "$components/State.svelte";
+  import PhotosHeader from "$components/photos/PhotosHeader.svelte";
   import PlacesMap from "$components/photos/PlacesMap.svelte";
   import Viewer from "$components/photos/Viewer.svelte";
 
@@ -48,6 +49,7 @@
 <svelte:head><title>Places · Photos · NoFlex</title></svelte:head>
 
 <div class="page">
+  <PhotosHeader title="Places" back="phone" subtitle={countries.length ? `${countries.length} ${countries.length === 1 ? "country" : "countries"} · ${places.filter((place) => place.level === 2).length} places` : null} />
   {#if error && !result.data}
     <State kind="error" title="Places couldn’t load" message={error} action={() => refetch(store)} />
   {:else if !result.data}

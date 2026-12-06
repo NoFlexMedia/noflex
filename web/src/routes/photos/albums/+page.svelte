@@ -8,6 +8,7 @@
   import { attempt } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
   import AlbumCard from "$components/photos/AlbumCard.svelte";
+  import PhotosHeader from "$components/photos/PhotosHeader.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
 
   let { data } = $props();
@@ -33,10 +34,9 @@
 <svelte:head><title>Albums · Photos · NoFlex</title></svelte:head>
 
 <div class="page">
-  <header class="page-head">
-    <div><h1>Albums</h1>{#if albums}<p>{albums.length} {albums.length === 1 ? "album" : "albums"}</p>{/if}</div>
-    <div class="actions"><button class="btn primary" type="button" onclick={() => (creating = true)}><Plus size={18} />New album</button></div>
-  </header>
+  <PhotosHeader title="Albums" back="phone" subtitle={albums ? `${albums.length} ${albums.length === 1 ? "album" : "albums"}` : null}>
+    {#snippet actions()}<button class="btn primary" type="button" onclick={() => (creating = true)}><Plus size={18} />New album</button>{/snippet}
+  </PhotosHeader>
   {#if error && !albums}
     <State kind="error" title="Albums couldn’t load" message={error} action={() => refetch(store)} />
   {:else if !albums}

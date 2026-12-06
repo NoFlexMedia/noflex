@@ -1,7 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
-  import ArrowLeft from "phosphor-svelte/lib/ArrowLeft";
-  import DotsThreeVertical from "phosphor-svelte/lib/DotsThreeVertical";
   import FileZip from "phosphor-svelte/lib/FileZip";
   import Key from "phosphor-svelte/lib/Key";
   import LockSimple from "phosphor-svelte/lib/LockSimple";
@@ -11,7 +9,6 @@
   import { pushState, replaceState } from "$app/navigation";
   import { page } from "$app/state";
   import {
-    ChangeLockedFolderPassphraseStore,
     LockLockedFolderStore,
     LockedPhotosStore,
     MovePhotosOutOfLockedFolderStore,
@@ -25,12 +22,12 @@
   import { ACCEPT, uploads } from "$lib/photos/upload.svelte.js";
   import { attempt, toast } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
+  import PassphraseDialog from "$components/photos/PassphraseDialog.svelte";
+  import PhotosHeader from "$components/photos/PhotosHeader.svelte";
   import Tile from "$components/photos/Tile.svelte";
-  import UploadTray from "$components/photos/UploadTray.svelte";
   import Viewer from "$components/photos/Viewer.svelte";
   import { downloadPhotos } from "$components/photos/download.js";
   import Dialog from "$components/ui/Dialog.svelte";
-  import Menu from "$components/ui/Menu.svelte";
   import MenuItem from "$components/ui/MenuItem.svelte";
 
   const RESET_PHRASE = "delete my locked photos";
@@ -132,22 +129,6 @@
 
   // ---- Changing the passphrase, and starting over ----
   let changeOpen = $state(false);
-  let change = $state({ current: "", next: "", again: "" });
-  let changeError = $state("");
-  async function savePassphrase(event) {
-    event.preventDefault();
-    if (change.next.length < MIN_CHARS) { changeError = `Use at least ${MIN_CHARS} characters.`; return; }
-    if (change.next !== change.again) { changeError = "The new ones don’t match."; return; }
-    changeError = "";
-    try {
-      await request(new ChangeLockedFolderPassphraseStore(), { current: change.current, new: change.next });
-      changeOpen = false;
-      toast("Passphrase changed", "success");
-    } catch (cause) {
-      changeError = cause instanceof Error ? cause.message : String(cause);
-    }
-  }
-  $effect(() => { if (changeOpen) { change = { current: "", next: "", again: "" }; changeError = ""; } });
 
   let resetOpen = $state(false);
   let typed = $state("");
@@ -202,8 +183,19 @@
 
 <input class="picker" type="file" multiple accept={ACCEPT} bind:this={picker} onchange={add} tabindex="-1" aria-hidden="true" />
 
+{#snippet clock()}{assets?.length ?? 0} {assets?.length === 1 ? "item" : "items"} · locks in <span class="clock">{remaining}</span>{/snippet}
+{#snippet openActions()}
+  <button class="btn" type="button" onclick={() => picker.click()}><UploadSimple size={18} />Add</button>
+  <button class="btn primary" type="button" onclick={lockNow}><LockSimple size={18} />Lock now</button>
+{/snippet}
+{#snippet openMenu()}
+  <MenuItem icon={FileZip} disabled={!assets?.length} onSelect={() => attempt(() => downloadPhotos({ workIds: assets.map((a) => a.workId) }))}>Download all as zip</MenuItem>
+  <MenuItem icon={Key} onSelect={() => (changeOpen = true)}>Change passphrase…</MenuItem>
+  <MenuItem icon={Trash} danger onSelect={() => (resetOpen = true)}>Delete Locked Folder…</MenuItem>
+{/snippet}
+
 <div class="page">
-  <a class="back" href="/photos"><ArrowLeft size={16} />Photos</a>
+  <PhotosHeader back title="Locked Folder" subtitle={folder?.setUp && unlocked ? clock : null} actions={folder?.setUp && unlocked ? openActions : null} menu={folder?.setUp && unlocked ? openMenu : null} />
   {#if error}
     <State kind="error" title="The Locked Folder couldn’t load" message={error} action={load} />
   {:else if !folder}
@@ -211,7 +203,6 @@
   {:else if !folder.setUp}
     <section class="intro fade-up">
       <span class="glyph"><LockSimple size={28} /></span>
-      <h1>Locked Folder</h1>
       <p>Photos you move here are sealed under a passphrase only you know. They leave your timeline, search and everywhere else, and show only here, while you’ve unlocked it.</p>
       <p class="warn"><strong>Nobody can recover the passphrase</strong>, administrators included. Forget it and the only way back in is to delete everything in the folder.</p>
       <form class="form" onsubmit={setUp}>
@@ -225,7 +216,6 @@
   {:else if !unlocked}
     <section class="intro fade-up">
       <span class="glyph"><LockSimple size={28} /></span>
-      <h1>Locked Folder</h1>
       <p>Enter your passphrase to see what’s in it. It stays unlocked on this device for ten minutes, or until you leave.</p>
       <form class="form" onsubmit={unlock}>
         <!-- svelte-ignore a11y_autofocus -->
@@ -236,22 +226,6 @@
       <button class="link" type="button" onclick={() => (resetOpen = true)}>Forgot your passphrase?</button>
     </section>
   {:else}
-    <header class="page-head">
-      <div>
-        <h1>Locked Folder</h1>
-        <p>{assets?.length ?? 0} {assets?.length === 1 ? "item" : "items"} · locks in <span class="clock">{remaining}</span></p>
-      </div>
-      <div class="actions">
-        <button class="btn" type="button" onclick={() => picker.click()}><UploadSimple size={18} />Add</button>
-        <button class="btn primary" type="button" onclick={lockNow}><LockSimple size={18} />Lock now</button>
-        <Menu width={240}>
-          {#snippet trigger(props)}<button {...props} class="icon-btn" type="button" aria-label="More"><DotsThreeVertical /></button>{/snippet}
-          <MenuItem icon={FileZip} disabled={!assets?.length} onSelect={() => attempt(() => downloadPhotos({ workIds: assets.map((a) => a.workId) }))}>Download all as zip</MenuItem>
-          <MenuItem icon={Key} onSelect={() => (changeOpen = true)}>Change passphrase…</MenuItem>
-          <MenuItem icon={Trash} danger onSelect={() => (resetOpen = true)}>Delete Locked Folder…</MenuItem>
-        </Menu>
-      </div>
-    </header>
     {#if assets && !assets.length}
       <State icon={LockSimple} title="Nothing locked away yet" message="Add photos here, or open one in your timeline and choose Move to Locked Folder.">
         <button class="btn sm" type="button" onclick={() => picker.click()}><UploadSimple size={16} />Add</button>
@@ -276,20 +250,8 @@
   <Viewer {assets} id={viewing} locked onclose={closePhoto} onstep={stepTo} onmove={moveOut} />
 {/if}
 
-<UploadTray />
 
-<Dialog bind:open={changeOpen} title="Change passphrase" description="What’s in the folder stays as it is." width={420}>
-  <form id="change-passphrase" class="form" onsubmit={savePassphrase}>
-    <label class="field">Current passphrase<input type="password" autocomplete="current-password" bind:value={change.current} required /></label>
-    <label class="field">New passphrase<input type="password" autocomplete="new-password" bind:value={change.next} minlength={MIN_CHARS} required /></label>
-    <label class="field">New passphrase again<input type="password" autocomplete="new-password" bind:value={change.again} required /></label>
-    {#if changeError}<p class="error" role="alert">{changeError}</p>{/if}
-  </form>
-  {#snippet footer()}
-    <button class="btn ghost" onclick={() => (changeOpen = false)}>Cancel</button>
-    <button class="btn primary" form="change-passphrase">Change</button>
-  {/snippet}
-</Dialog>
+<PassphraseDialog bind:open={changeOpen} />
 
 <Dialog bind:open={resetOpen} title="Delete Locked Folder" description="Everything in it is deleted for good, and you set it up again with a new passphrase." width={440}>
   <form id="reset-folder" class="form" onsubmit={reset}>
@@ -306,12 +268,9 @@
 
 <style>
   .picker { display: none; }
-  .back { display: inline-flex; align-items: center; gap: 6px; color: var(--text-3); font-size: 0.86rem; font-weight: 600; margin-bottom: 14px; }
-  .back:hover { color: var(--text); }
   .skeleton.head { height: 64px; width: 280px; border-radius: 12px; }
   .intro { display: grid; justify-items: start; gap: 14px; max-width: 520px; margin: clamp(16px, 6vh, 72px) auto 0; }
   .intro .glyph { display: grid; place-items: center; width: 60px; height: 60px; border-radius: 18px; background: var(--accent-soft); color: var(--accent); }
-  .intro h1 { font-size: clamp(1.8rem, 3vw, 2.4rem); }
   .intro p { color: var(--text-2); line-height: 1.55; }
   .intro .warn { padding: 12px 14px; border-radius: var(--r); background: var(--danger-soft); color: var(--text); font-size: 0.92rem; }
   .intro small { color: var(--text-3); line-height: 1.5; }

@@ -5,6 +5,7 @@
   import Broadcast from "phosphor-svelte/lib/Broadcast";
   import CardsThree from "phosphor-svelte/lib/CardsThree";
   import FilmStrip from "phosphor-svelte/lib/FilmStrip";
+  import GearSix from "phosphor-svelte/lib/GearSix";
   import House from "phosphor-svelte/lib/House";
   import ImageIcon from "phosphor-svelte/lib/ImageIcon";
   import Images from "phosphor-svelte/lib/Images";
@@ -14,10 +15,12 @@
   import Stack from "phosphor-svelte/lib/Stack";
   import Television from "phosphor-svelte/lib/Television";
   import { page } from "$app/state";
+  import { LinkPreview } from "bits-ui";
+  import { inPhotos, isHere, placesFor, SETTINGS_HREF } from "$lib/photos/nav.js";
   import { availableCategories } from "$lib/categories.js";
   import { connectedServers, loadServerLibraries, servers } from "$lib/servers.svelte.js";
   import { app } from "$lib/session.svelte.js";
-  import { poll } from "$lib/ui.svelte.js";
+  import { poll, sidebar } from "$lib/ui.svelte.js";
   import BrandMark from "$components/BrandMark.svelte";
   import ServerStatus from "$components/ServerStatus.svelte";
   import Tip from "$components/ui/Tip.svelte";
@@ -61,17 +64,70 @@
     return [...own, ...linked];
   });
   const isActive = (href) => (href === "/" ? page.url.pathname === "/" : page.url.pathname.startsWith(href.split("?")[0]));
+
+  // While in Photos its entry opens onto Photos' own places, Google Photos'
+  // sidebar inside this one; the rail shows them in a flyout instead.
+  let inside = $derived(inPhotos(page.url.pathname));
+  let photoPlaces = $derived(placesFor(!!app.photos.libraryId));
+  let photosHere = $derived(page.url.pathname === "/photos" || page.url.pathname === "/photos/search");
 </script>
 
 {#snippet item(entry)}
   <Tip text={entry.tip ?? entry.label} side="right" contentClass="rail-tip">
     {#snippet children(props)}
-      <a {...props} href={entry.href} class="item" data-sveltekit-preload-data={entry.noPreload ? "off" : undefined} aria-current={isActive(entry.href) ? "page" : undefined}>
+      <a {...props} href={entry.href} class="item" data-sveltekit-preload-data={entry.noPreload ? "off" : undefined} aria-current={(entry.current ?? isActive(entry.href)) ? "page" : undefined} data-within={entry.within ? "" : undefined}>
         <span class="glyph"><entry.icon size={19} /></span>
         <span class="label">{entry.label}</span>
       </a>
     {/snippet}
   </Tip>
+{/snippet}
+
+{#snippet photosGroup(entry)}
+  <div class="group" class:inside>
+    {#if sidebar.collapsed}
+      <LinkPreview.Root openDelay={150} closeDelay={200}>
+        <LinkPreview.Trigger>
+          {#snippet child({ props })}
+            <a {...props} href={entry.href} class="item" aria-current={photosHere ? "page" : undefined} data-within={inside && !photosHere ? "" : undefined}>
+              <span class="glyph"><entry.icon size={19} /></span>
+              <span class="label">{entry.label}</span>
+            </a>
+          {/snippet}
+        </LinkPreview.Trigger>
+        <LinkPreview.Portal>
+          <LinkPreview.Content class="nf-menu photos-flyout" side="right" align="start" sideOffset={10}>
+            <a class="nf-menu-item" href={entry.href} aria-current={photosHere ? "page" : undefined}><entry.icon size={17} /><span>Photos</span></a>
+            <div class="nf-menu-sep"></div>
+            {#each photoPlaces as place (place.href)}
+              <a class="nf-menu-item" href={place.href} aria-current={isHere(place.href, page.url.pathname) ? "page" : undefined}><place.icon size={17} /><span>{place.label}</span></a>
+            {/each}
+            <div class="nf-menu-sep"></div>
+            <a class="nf-menu-item" href={SETTINGS_HREF}><GearSix size={17} /><span>Photos settings</span></a>
+          </LinkPreview.Content>
+        </LinkPreview.Portal>
+      </LinkPreview.Root>
+    {:else}
+      {@render item({ ...entry, current: photosHere, within: inside && !photosHere })}
+      {#if inside}
+        <Tip text="Photos settings" side="right">
+          {#snippet children(props)}
+            <a {...props} class="gear" href={SETTINGS_HREF} aria-label="Photos settings"><GearSix size={16} /></a>
+          {/snippet}
+        </Tip>
+      {/if}
+    {/if}
+    <div class="sub" aria-hidden={!inside || sidebar.collapsed}>
+      <div class="sub-inner">
+        {#each photoPlaces as place (place.href)}
+          <a href={place.href} class="item sub-item" tabindex={inside && !sidebar.collapsed ? undefined : -1} aria-current={isHere(place.href, page.url.pathname) ? "page" : undefined} data-sveltekit-preload-data="hover">
+            <span class="glyph"><place.icon size={16} /></span>
+            <span class="label">{place.label}</span>
+          </a>
+        {/each}
+      </div>
+    </div>
+  </div>
 {/snippet}
 
 <aside class="sidebar" aria-label="Primary">
@@ -80,7 +136,9 @@
     <span class="wordmark">NoFlex</span>
   </a>
   <nav>
-    {#each [...primary, ...photos, ...categories, ...secondary] as entry (entry.href)}{@render item(entry)}{/each}
+    {#each [...primary, ...photos, ...categories, ...secondary] as entry (entry.href)}
+      {#if entry.href === "/photos"}{@render photosGroup(entry)}{:else}{@render item(entry)}{/if}
+    {/each}
     {#if app.showLibraries}
       {#each libraryGroups as group (group.key)}
         <p class="heading"><span class="label" title={group.heading}>{group.heading}</span></p>
@@ -113,7 +171,18 @@
   .item[aria-current="page"] { background: var(--surface-3); color: var(--text); }
   .item[aria-current="page"]::before { content: ""; position: absolute; left: -12px; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0; background: var(--accent); animation: grow 300ms var(--ease-spring); }
   @keyframes grow { from { transform: scaleY(0); } }
-  .item[aria-current="page"] .glyph { color: var(--accent); }
+  .item[aria-current="page"] .glyph, .item[data-within] .glyph { color: var(--accent); }
+  .item[data-within] { color: var(--text); }
+  /* Photos' places, under its entry while in Photos. The rows open by height, from nothing. */
+  .group { position: relative; display: grid; }
+  .gear { position: absolute; right: 6px; top: 6px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--text-3); transition: background var(--t), color var(--t), opacity 180ms var(--ease-out) 90ms; }
+  .gear:hover { background: var(--surface-3); color: var(--text); }
+  .sub { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--t-slow) var(--ease-out), opacity var(--t) var(--ease-out); }
+  .inside .sub { grid-template-rows: 1fr; opacity: 1; }
+  .sub-inner { display: grid; gap: 1px; min-height: 0; overflow: hidden; padding-top: 2px; }
+  .sub-item { height: 34px; padding-left: calc(var(--inset) + 14px); font-size: 0.86rem; font-weight: 520; }
+  .sub-item[aria-current="page"]::before { top: 8px; bottom: 8px; }
+  .sub-item .glyph { opacity: 0.85; }
   .glyph { display: grid; flex: none; transition: transform var(--t) var(--ease-spring); }
   .item:active .glyph { transform: scale(0.88); }
   .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -123,6 +192,12 @@
 
   :global(:root[data-sidebar="collapsed"]) .label, :global(:root[data-sidebar="collapsed"]) .wordmark { opacity: 0; transition-duration: 110ms; transition-delay: 0ms; }
   :global(:root[data-sidebar="collapsed"]) .heading::after { opacity: 1; }
+  :global(:root[data-sidebar="collapsed"]) .sub { grid-template-rows: 0fr; opacity: 0; }
+  :global(:root[data-sidebar="collapsed"]) .gear { opacity: 0; pointer-events: none; transition-delay: 0ms; }
+  :global(.photos-flyout) { --menu-w: 220px; max-height: min(var(--bits-link-preview-content-available-height, 80vh), 600px); }
+  :global(.photos-flyout a[aria-current="page"]) { background: var(--surface-3); color: var(--text); }
+  :global(.photos-flyout a[aria-current="page"] svg) { color: var(--accent); }
+  :global(.photos-flyout a:hover) { background: var(--surface-2); color: var(--text); }
   @media (max-width: 759px) { .sidebar { display: none; } }
-  @media (prefers-reduced-motion: reduce) { .label, .wordmark, .heading::after { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .label, .wordmark, .heading::after, .sub, .gear { transition: none; } }
 </style>

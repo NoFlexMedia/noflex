@@ -8,6 +8,7 @@
   import State from "$components/State.svelte";
   import AnalysisNote from "$components/photos/AnalysisNote.svelte";
   import ClusterCard from "$components/photos/ClusterCard.svelte";
+  import PhotosHeader from "$components/photos/PhotosHeader.svelte";
 
   let { data } = $props();
   let store = $derived(data.people);
@@ -46,11 +47,27 @@
     await refetch(store);
   }
   function cancel() { selecting = false; picked = []; }
+
+  const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  let summary = $derived(result.data ? [count(people.filter((c) => !c.hidden).length, "person", "people"), count(pets.filter((c) => !c.hidden).length, "pet", "pets")].join(" · ") : null);
 </script>
 
 <svelte:head><title>People & pets · Photos · NoFlex</title></svelte:head>
 
 <div class="page">
+  <PhotosHeader title="People & pets" back="phone" subtitle={people.length || pets.length ? summary : null}>
+    {#snippet actions()}
+      {#if people.length || pets.length}
+        {#if selecting}
+          <span class="hint">{picked.length < 2 ? "Pick everyone who’s the same person or pet" : `${picked.length} picked`}</span>
+          <button class="btn sm" type="button" onclick={cancel}>Cancel</button>
+          <button class="btn sm primary" type="button" disabled={picked.length < 2 || merging} onclick={mergePicked}><ArrowsMerge size={16} />Merge</button>
+        {:else}
+          <button class="btn sm" type="button" onclick={() => (selecting = true)}><ArrowsMerge size={16} />Merge</button>
+        {/if}
+      {/if}
+    {/snippet}
+  </PhotosHeader>
   {#if error && !result.data}
     <State kind="error" title="People couldn’t load" message={error} action={() => refetch(store)} />
   {:else if !result.data}
@@ -64,15 +81,6 @@
     <div class="note"><AnalysisNote kinds={["FACES", "PETS"]} bind:unavailable quiet /></div>
   {:else}
     <AnalysisNote kinds={["FACES", "PETS"]} />
-    <div class="bar">
-      {#if selecting}
-        <span class="hint">{picked.length < 2 ? "Pick everyone who’s the same person or pet" : `${picked.length} picked`}</span>
-        <button class="btn sm" type="button" onclick={cancel}>Cancel</button>
-        <button class="btn sm primary" type="button" disabled={picked.length < 2 || merging} onclick={mergePicked}><ArrowsMerge size={16} />Merge</button>
-      {:else}
-        <button class="btn sm" type="button" onclick={() => (selecting = true)}><ArrowsMerge size={16} />Merge</button>
-      {/if}
-    </div>
     {#each [["People", people], ["Pets", pets]] as [heading, clusters] (heading)}
       {@const shown = clusters.filter((c) => !c.hidden)}
       {#if shown.length}
@@ -103,8 +111,7 @@
 </div>
 
 <style>
-  .bar { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin: -6px 0 6px; flex-wrap: wrap; }
-  .hint { color: var(--text-2); font-size: 0.9rem; margin-right: auto; }
+  .hint { color: var(--text-2); font-size: 0.9rem; }
   section { margin-bottom: 28px; }
   h2 { font-size: 1.15rem; margin-bottom: 10px; }
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 6px; }

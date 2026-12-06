@@ -2,6 +2,7 @@
 <script>
   import { Timeline } from "$lib/photos/timeline.svelte.js";
   import State from "$components/State.svelte";
+  import PhotosHeader from "./PhotosHeader.svelte";
   import ScopeView from "./ScopeView.svelte";
 
   /**
@@ -9,6 +10,7 @@
    * state. `kind` and `scope` as `ScopeView` and `Timeline` take them;
    * `empty` is `{ icon, title, message }`; `actions` sits beside the
    * heading. `timeline` is bindable, for a page acting on all of it.
+   * Favorites is in the sidebar; the rest are under another page.
    */
   let { kind, scope, title, subtitle = null, empty, actions = null, ownerName = null, timeline = $bindable(null) } = $props();
 
@@ -18,20 +20,18 @@
   let error = $state("");
   let loaded = $derived(timeline.loaded);
   let total = $derived(timeline.months.reduce((sum, month) => sum + month.count, 0));
+  let back = $derived(kind === "favorites" ? "phone" : true);
+  let line = $derived([subtitle, loaded ? `${total} ${total === 1 ? "item" : "items"}` : null].filter(Boolean).join(" · "));
 
   $effect(() => {
     timeline.refresh().catch((cause) => { error = cause.message; });
   });
 </script>
 
+{#snippet pageActions()}{@render actions(total)}{/snippet}
+
 <div class="page">
-  <header class="page-head">
-    <div>
-      <h1>{title}</h1>
-      {#if subtitle || loaded}<p>{subtitle ?? ""}{subtitle && loaded ? " · " : ""}{loaded ? `${total} ${total === 1 ? "item" : "items"}` : ""}</p>{/if}
-    </div>
-    {#if actions}<div class="actions">{@render actions(total)}</div>{/if}
-  </header>
+  <PhotosHeader {title} subtitle={line || null} {back} actions={actions ? pageActions : null} />
   {#if error && !loaded}
     <State kind="error" title="This couldn’t load" message={error} action={() => { error = ""; timeline.refresh().catch((cause) => (error = cause.message)); }} />
   {:else if !loaded}

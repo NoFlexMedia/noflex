@@ -21,9 +21,9 @@
   import EncryptionChoice from "$components/photos/EncryptionChoice.svelte";
   import LibrarySettings from "$components/photos/LibrarySettings.svelte";
   import Memories from "$components/photos/Memories.svelte";
+  import PhotosHeader from "$components/photos/PhotosHeader.svelte";
   import ScopeView from "$components/photos/ScopeView.svelte";
   import TakeoutImport from "$components/photos/TakeoutImport.svelte";
-  import UploadTray from "$components/photos/UploadTray.svelte";
   import Menu from "$components/ui/Menu.svelte";
   import MenuItem from "$components/ui/MenuItem.svelte";
 
@@ -150,22 +150,17 @@
       </State>
     {/if}
   {:else}
-    <header class="page-head">
-      <div>
-        <h1>Photos</h1>
-        <p>{total} {total === 1 ? "photo or video" : "photos and videos"} · {used ? bytes(used) : "0 B"}{#if library.quotaBytes != null}{` of ${bytes(library.quotaBytes)}`}{/if}</p>
-      </div>
-      <div class="actions">
+    <PhotosHeader title="Photos" subtitle={`${total} ${total === 1 ? "photo or video" : "photos and videos"} · ${used ? bytes(used) : "0 B"}${library.quotaBytes != null ? ` of ${bytes(library.quotaBytes)}` : ""}`}>
+      {#snippet actions()}
         <Menu width={230}>
           {#snippet trigger(props)}<button {...props} class="btn primary"><UploadSimple size={18} />Upload</button>{/snippet}
           <MenuItem icon={CloudArrowUp} onSelect={() => filePicker.click()}>Photos and videos…</MenuItem>
           <MenuItem icon={FolderSimplePlus} onSelect={() => folderPicker.click()}>A whole folder…</MenuItem>
           <MenuItem icon={FileZip} onSelect={() => (takeoutOpen = true)}>From Google Takeout…</MenuItem>
         </Menu>
-        <a class="icon-btn" href="/photos/locked" aria-label="Locked Folder"><LockSimple /></a>
         <button class="icon-btn" type="button" aria-label="Photos settings" onclick={() => (settingsOpen = true)}><GearSix /></button>
-      </div>
-    </header>
+      {/snippet}
+    </PhotosHeader>
 
     {#if timeline.loaded && !timeline.months.length}
       <State icon={Images} title="Nothing here yet" message="Drop photos and videos anywhere on this page, or upload a folder of them. Your phone can back up here too, from the NoFlex app.">
@@ -182,7 +177,6 @@
   <div class="drop" aria-hidden="true"><div><CloudArrowUp size={40} /><strong>Drop to upload</strong><span>Photos, videos and whole folders</span></div></div>
 {/if}
 
-<UploadTray />
 <LibrarySettings bind:open={settingsOpen} {library} {policy} onsaved={() => refetch(home)} />
 <TakeoutImport bind:open={takeoutOpen} onimported={() => refetch(home)} />
 

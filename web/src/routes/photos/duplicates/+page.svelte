@@ -7,6 +7,7 @@
   import { attempt } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
   import AssetGrid from "$components/photos/AssetGrid.svelte";
+  import PhotosHeader from "$components/photos/PhotosHeader.svelte";
 
   let { data } = $props();
   let store = $derived(data.duplicates);
@@ -50,6 +51,7 @@
 <svelte:head><title>Duplicates · Photos · NoFlex</title></svelte:head>
 
 <div class="page">
+  <PhotosHeader title="Duplicates" back subtitle={groups.length ? "Pick what to keep in each group; the rest go to the trash." : null} />
   {#if error && !result.data}
     <State kind="error" title="Duplicates couldn’t load" message={error} action={() => refetch(store)} />
   {:else if !result.data}
@@ -57,7 +59,6 @@
   {:else if !groups.length}
     <State icon={Copy} title="No duplicates" message="Photos uploaded twice, or one moment shot several times, show up here to tidy away." />
   {:else}
-    <p class="lead">Pick what to keep in each group; the rest go to the trash.</p>
     {#each groups as group (keyOf(group))}
       {@const keep = kept(group)}
       <section class="group">
@@ -78,7 +79,6 @@
 </div>
 
 <style>
-  .lead { color: var(--text-2); margin: -6px 0 18px; }
   .group { margin-bottom: 26px; padding: 14px; border-radius: var(--r-lg); background: var(--surface); border: 1px solid var(--line); }
   .group header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
   .group header span { color: var(--text-3); font-size: 0.86rem; }

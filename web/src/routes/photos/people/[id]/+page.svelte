@@ -13,6 +13,7 @@
   import State from "$components/State.svelte";
   import AssetGrid from "$components/photos/AssetGrid.svelte";
   import FaceCover from "$components/photos/FaceCover.svelte";
+  import PhotosHeader from "$components/photos/PhotosHeader.svelte";
   import Viewer from "$components/photos/Viewer.svelte";
 
   let { data } = $props();
@@ -103,13 +104,15 @@
       <a class="btn sm" href="/photos/people"><ArrowLeft size={16} />People & pets</a>
     </State>
   {:else}
-    <header class="who">
-      <FaceCover cover={cluster.cover} kind={cluster.kind} size={88} />
-      <form onsubmit={saveName}>
-        <input class="name" bind:value={name} onblur={saveName} maxlength="100" placeholder={pet ? "Name this pet" : "Add a name"} aria-label="Name" />
-        <p>{cluster.assetCount} {cluster.assetCount === 1 ? "photo" : "photos"}{cluster.hidden ? " · hidden from People" : ""}</p>
-      </form>
-      <div class="actions">
+    <PhotosHeader back subtitle={`${cluster.assetCount} ${cluster.assetCount === 1 ? "photo" : "photos"}${cluster.hidden ? " · hidden from People" : ""}`}>
+      {#snippet cover()}<FaceCover cover={cluster.cover} kind={cluster.kind} size={72} />{/snippet}
+      {#snippet heading()}
+        <form onsubmit={saveName}>
+          <h1 class="sr-only">{cluster.name ?? (pet ? "Pet" : "Person")}</h1>
+          <input class="name" bind:value={name} onblur={saveName} maxlength="100" placeholder={pet ? "Name this pet" : "Add a name"} aria-label="Name" />
+        </form>
+      {/snippet}
+      {#snippet actions()}
         {#if selecting}
           <button class="btn sm" type="button" onclick={() => { selecting = false; selected = new Set(); }}>Cancel</button>
           <button class="btn sm primary" type="button" disabled={!selected.size || removing} onclick={removePicked}>
@@ -121,8 +124,8 @@
             {#if cluster.hidden}<Eye size={16} />Show{:else}<EyeSlash size={16} />Hide{/if}
           </button>
         {/if}
-      </div>
-    </header>
+      {/snippet}
+    </PhotosHeader>
     {#if selecting}<p class="hint">Pick the photos {cluster.name ?? (pet ? "this pet" : "this person")} isn’t in. They won’t be put back.</p>{/if}
     <AssetGrid {assets} onopen={open} selected={selecting ? selected : null} ontoggle={toggle} />
     {#if assets.length < total && !ended}
@@ -139,14 +142,10 @@
 {/if}
 
 <style>
-  .who { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin-bottom: 20px; }
-  .who form { flex: 1; min-width: 200px; }
-  .name { width: 100%; max-width: 420px; padding: 2px 6px; margin-left: -6px; border: 1px solid transparent; border-radius: var(--r); background: none; color: var(--text); font: inherit; font-size: clamp(1.5rem, 2.6vw, 2.1rem); font-weight: 700; transition: border-color var(--t) var(--ease-out), background var(--t) var(--ease-out); }
+  .name { width: 100%; max-width: 420px; padding: 2px 6px; margin-left: -6px; border: 1px solid transparent; border-radius: var(--r); background: none; color: var(--text); font: inherit; font-size: clamp(1.9rem, 3.2vw, 2.7rem); font-weight: 650; letter-spacing: -0.022em; line-height: 1.15; transition: border-color var(--t) var(--ease-out), background var(--t) var(--ease-out); }
   .name:hover { border-color: var(--line); }
   .name:focus { outline: none; border-color: rgb(165 220 255 / 0.6); background: rgb(255 255 255 / 0.04); }
   .name::placeholder { color: var(--text-3); }
-  .who p { color: var(--text-2); margin-top: 4px; }
-  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
   .hint { color: var(--text-2); margin: -8px 0 14px; }
   .skeleton.head { height: 88px; width: 320px; border-radius: 44px; }
   .more { display: grid; justify-items: center; gap: 10px; margin-top: 20px; color: var(--text-3); font-size: 0.88rem; }

@@ -9,6 +9,7 @@
   import { attempt } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
   import AssetGrid from "$components/photos/AssetGrid.svelte";
+  import PhotosHeader from "$components/photos/PhotosHeader.svelte";
   import Viewer from "$components/photos/Viewer.svelte";
 
   let { data } = $props();
@@ -61,12 +62,7 @@
       <a class="btn sm" href="/photos/places"><ArrowLeft size={16} />Places</a>
     </State>
   {:else}
-    <header class="page-head">
-      <div>
-        <h1>{place?.name ?? "Place"}</h1>
-        <p>{trail.length ? `${trail.join(" · ")} · ` : ""}{total.toLocaleString()} {total === 1 ? "photo" : "photos"}</p>
-      </div>
-    </header>
+    <PhotosHeader back title={place?.name ?? "Place"} subtitle={`${trail.length ? `${trail.join(" · ")} · ` : ""}${total.toLocaleString()} ${total === 1 ? "photo" : "photos"}`} />
     <AssetGrid {assets} onopen={open} />
     {#if assets.length < total && !ended}
       <div class="more">

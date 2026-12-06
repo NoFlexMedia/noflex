@@ -1,7 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import ChatsCircle from "phosphor-svelte/lib/ChatsCircle";
-  import DotsThree from "phosphor-svelte/lib/DotsThree";
   import HardDrives from "phosphor-svelte/lib/HardDrives";
   import ImagesSquare from "phosphor-svelte/lib/ImagesSquare";
   import LinkSimple from "phosphor-svelte/lib/LinkSimple";
@@ -21,17 +20,17 @@
   import { Timeline } from "$lib/photos/timeline.svelte.js";
   import { ACCEPT, uploads } from "$lib/photos/upload.svelte.js";
   import { app } from "$lib/session.svelte.js";
+  import { mediaUrl } from "$lib/tokens.js";
   import { attempt, confirmAction, toast } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
   import AlbumFidelity from "$components/photos/AlbumFidelity.svelte";
   import LinkSheet from "$components/photos/LinkSheet.svelte";
   import MembersSheet from "$components/photos/MembersSheet.svelte";
+  import PhotosHeader from "$components/photos/PhotosHeader.svelte";
   import ScopeView from "$components/photos/ScopeView.svelte";
-  import UploadTray from "$components/photos/UploadTray.svelte";
   import AlbumPanel from "$components/photos/social/AlbumPanel.svelte";
   import LikeButton from "$components/photos/social/LikeButton.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
-  import Menu from "$components/ui/Menu.svelte";
   import MenuItem from "$components/ui/MenuItem.svelte";
 
   let { data } = $props();
@@ -163,13 +162,10 @@
   {:else if !album}
     <div class="stack" aria-busy="true"><div class="skeleton head"></div><div class="skeleton grid"></div></div>
   {:else}
-    <header class="page-head">
-      <div>
-        <h1>{album.title}</h1>
-        <p>{album.itemCount} {album.itemCount === 1 ? "item" : "items"}{owner ? "" : ` · ${album.owner?.name ?? "Someone"}’s`}{album.memberCount ? ` · shared with ${album.memberCount}` : ""}</p>
-        {#if album.description}<p class="description">{album.description}</p>{/if}
-      </div>
-      <div class="actions">
+    <PhotosHeader back title={album.title} subtitle={`${album.itemCount} ${album.itemCount === 1 ? "item" : "items"}${owner ? "" : ` · ${album.owner?.name ?? "Someone"}’s`}${album.memberCount ? ` · shared with ${album.memberCount}` : ""}`}>
+      {#snippet cover()}{#if album.cover?.thumbUrl}<img class="album-cover" src={mediaUrl(album.cover.thumbUrl)} alt="" />{/if}{/snippet}
+      {#snippet details()}{#if album.description}<p class="description">{album.description}</p>{/if}{/snippet}
+      {#snippet actions()}
         {#if canAdd}
           <a class="btn primary" href={`/photos?addTo=${album.id}`}><Plus size={18} />Add photos</a>
           {#if app.photos.libraryId}<button class="icon-btn solid" type="button" aria-label="Upload into this album" title="Upload into this album" onclick={() => picker.click()}><UploadSimple /></button>{/if}
@@ -181,18 +177,17 @@
           <ChatsCircle />
           {#if unseen}<span class="unseen">{unseen > 99 ? "99+" : unseen}</span>{/if}
         </button>
-        <Menu width={220}>
-          {#snippet trigger(props)}<button {...props} class="icon-btn solid" aria-label="More"><DotsThree weight="bold" /></button>{/snippet}
-          {#if owner}
-            <MenuItem icon={PencilSimple} onSelect={startEdit}>Rename or describe…</MenuItem>
-            <MenuItem icon={HardDrives} onSelect={() => (fidelityOpen = true)}>Keep photos as…</MenuItem>
-            <MenuItem icon={Trash} danger onSelect={remove}>Delete album</MenuItem>
-          {:else}
-            <MenuItem icon={SignOut} danger onSelect={leave}>Leave album</MenuItem>
-          {/if}
-        </Menu>
-      </div>
-    </header>
+      {/snippet}
+      {#snippet menu()}
+        {#if owner}
+          <MenuItem icon={PencilSimple} onSelect={startEdit}>Rename or describe…</MenuItem>
+          <MenuItem icon={HardDrives} onSelect={() => (fidelityOpen = true)}>Keep photos as…</MenuItem>
+          <MenuItem icon={Trash} danger onSelect={remove}>Delete album</MenuItem>
+        {:else}
+          <MenuItem icon={SignOut} danger onSelect={leave}>Leave album</MenuItem>
+        {/if}
+      {/snippet}
+    </PhotosHeader>
     {#if timeline?.loaded && !timeline.months.length}
       <State icon={ImagesSquare} title="Nothing in it yet" message={canAdd ? "Add photos from your timeline, or upload some straight in. They stay in your library, on your storage." : "Its owner hasn’t added anything yet."}>
         {#if canAdd}<a class="btn sm" href={`/photos?addTo=${album.id}`}><Plus size={16} />Add photos</a>{/if}
@@ -232,11 +227,11 @@
   {/snippet}
 </Dialog>
 
-<UploadTray />
-
 <style>
   .picker { display: none; }
   .description { white-space: pre-line; max-width: 70ch; }
+  .album-cover { width: 64px; height: 64px; border-radius: var(--r); object-fit: cover; background: var(--surface-2); }
+  @media (max-width: 759px) { .album-cover { display: none; } }
   .skeleton.head { height: 64px; width: 280px; border-radius: 12px; }
   .skeleton.grid { height: 60vh; border-radius: 12px; }
   .form { display: grid; gap: 16px; }

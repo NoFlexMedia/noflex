@@ -255,34 +255,45 @@ class _CollectionsHubState extends State<CollectionsHub> {
       detail: detail,
       onTap: () => goToPlace(context, place),
     );
+    // Gutters per row, not on the list: the face strip scrolls edge to edge.
+    Widget inset(Widget child) => Padding(
+      padding: EdgeInsets.symmetric(horizontal: gutter),
+      child: child,
+    );
     return ListView(
-      padding: EdgeInsets.fromLTRB(gutter, 12, gutter, 120),
+      padding: const EdgeInsets.fromLTRB(0, 12, 0, 120),
       children: [
-        const PhotosHeader(title: 'Collections'),
+        inset(const PhotosHeader(title: 'Collections')),
         const SizedBox(height: 18),
         SignalBuilder(
           builder: (context) => switch (_faces.value) {
             final faces? when faces.isNotEmpty => _Faces(
               faces: faces,
+              gutter: gutter,
               onAll: () => goToPlace(context, PhotosPlace.people),
             ),
-            _ => entry(PhotosPlace.people, 'Everyone recognized, by face'),
+            _ => inset(
+              entry(PhotosPlace.people, 'Everyone recognized, by face'),
+            ),
           },
         ),
-        entry(PhotosPlace.places, 'Where your photos were taken'),
-        entry(PhotosPlace.albums, 'Yours, and ones shared with you'),
-        entry(PhotosPlace.favorites, 'Photos you’ve hearted'),
-        entry(PhotosPlace.sharing, 'Your partner, and your links'),
-        const SizedBox(height: 18),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          child: Text('UTILITIES', style: NfType.eyebrow),
-        ),
-        const SizedBox(height: 6),
-        entry(PhotosPlace.archive, 'Kept out of your timeline'),
-        entry(PhotosPlace.locked, 'Behind a passphrase'),
-        entry(PhotosPlace.trash, 'Deleted for good after 30 days'),
-        entry(PhotosPlace.duplicates, 'Look-alikes to tidy away'),
+        for (final row in [
+          entry(PhotosPlace.places, 'Where your photos were taken'),
+          entry(PhotosPlace.albums, 'Yours, and ones shared with you'),
+          entry(PhotosPlace.favorites, 'Photos you’ve hearted'),
+          entry(PhotosPlace.sharing, 'Your partner, and your links'),
+          const SizedBox(height: 18),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Text('UTILITIES', style: NfType.eyebrow),
+          ),
+          const SizedBox(height: 6),
+          entry(PhotosPlace.archive, 'Kept out of your timeline'),
+          entry(PhotosPlace.locked, 'Behind a passphrase'),
+          entry(PhotosPlace.trash, 'Deleted for good after 30 days'),
+          entry(PhotosPlace.duplicates, 'Look-alikes to tidy away'),
+        ])
+          inset(row),
       ],
     );
   }
@@ -291,9 +302,17 @@ class _CollectionsHubState extends State<CollectionsHub> {
 /// The people and pets in the library, a face each, as Google Photos leads
 /// its Collections.
 class _Faces extends StatelessWidget {
-  const _Faces({required this.faces, required this.onAll});
+  const _Faces({
+    required this.faces,
+    required this.gutter,
+    required this.onAll,
+  });
 
   final List<Cluster> faces;
+
+  /// The page's margin: the heading keeps to it, and the strip starts at it
+  /// but scrolls past it to the screen's edges.
+  final double gutter;
   final VoidCallback onAll;
 
   static const _size = 72.0;
@@ -304,25 +323,32 @@ class _Faces extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(PhotosPlace.people.label, style: NfType.sectionTitle),
-            ),
-            NfButton(
-              label: 'See all',
-              size: NfButtonSize.small,
-              style: NfButtonStyle.ghost,
-              onPressed: onAll,
-            ),
-          ],
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: gutter),
+          child: Row(
+            children: [
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  PhotosPlace.people.label,
+                  style: NfType.sectionTitle,
+                ),
+              ),
+              NfButton(
+                label: 'See all',
+                size: NfButtonSize.small,
+                style: NfButtonStyle.ghost,
+                onPressed: onAll,
+              ),
+            ],
+          ),
         ),
         const SizedBox(height: 10),
         SizedBox(
           height: _size + 28,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
+            padding: EdgeInsets.symmetric(horizontal: gutter),
             itemCount: faces.length,
             separatorBuilder: (_, _) => const SizedBox(width: 12),
             itemBuilder: (context, index) {

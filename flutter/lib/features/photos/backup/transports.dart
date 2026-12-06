@@ -87,9 +87,15 @@ class HttpTransport implements UploadTransport {
 /// finishes with the app suspended; carrying on from an offset goes in
 /// process, since a background upload can only send a whole file.
 class BackgroundTransport implements UploadTransport {
-  BackgroundTransport({required this.wifiOnly, HttpTransport? fallback})
-    : _fallback = fallback ?? HttpTransport();
+  BackgroundTransport({
+    required this.account,
+    required this.wifiOnly,
+    HttpTransport? fallback,
+  }) : _fallback = fallback ?? HttpTransport();
 
+  /// Whose library this sends to. The downloader's records outlive the app
+  /// and are shared by every profile on the phone, so each task names it.
+  final String account;
   final bool Function() wifiOnly;
   final HttpTransport _fallback;
   final _waiting = <String, Completer<SendResult>>{};
@@ -99,7 +105,15 @@ class BackgroundTransport implements UploadTransport {
   @override
   int get concurrency => 4;
 
-  static String taskIdOf(String key) => 'photo:$key';
+  /// The downloader's task for [key], sent to [account]'s library.
+  static String taskIdOf(String account, String key) => 'photo:$account:$key';
+
+  /// The key of [taskId] when it's one of [account]'s; null for another
+  /// profile's.
+  static String? keyOf(String account, String taskId) {
+    final prefix = 'photo:$account:';
+    return taskId.startsWith(prefix) ? taskId.substring(prefix.length) : null;
+  }
 
   /// Status from the downloader, for the group this owns.
   void onStatus(TaskStatusUpdate update) {
@@ -133,8 +147,14 @@ class BackgroundTransport implements UploadTransport {
   ) {
     switch (status) {
       case TaskStatus.complete:
+        // The downloader calls any 2xx complete, and the server answers an
+        // upload that stopped short with 202: without the code, it's only
+        // where the server stands that says.
         return code == null
-            ? const SendResult(SendOutcome.landed)
+            ? const SendResult(
+                SendOutcome.stoppedShort,
+                message: 'The server didn’t say whether all of it arrived.',
+              )
             : _fromStatus(code, body ?? '');
       case TaskStatus.failed:
       case TaskStatus.notFound:
@@ -179,7 +199,7 @@ class BackgroundTransport implements UploadTransport {
         onProgress: onProgress,
       );
     }
-    final id = taskIdOf(key);
+    final id = taskIdOf(account, key);
     final done = Completer<SendResult>();
     _waiting[id] = done;
     _progress[id] = onProgress;
@@ -215,3 +235,41 @@ UploadTask photoUploadTask({
   requiresWiFi: wifiOnly,
   retries: 2,
 );
+
+/// What the downloader's records say of [account]'s uploads: the keys still
+/// going, which mustn't be sent twice, and the finished tasks, whose records
+/// can go. Other profiles' records are left for them. A finished record says
+/// nothing of whether the file landed: it keeps no HTTP status, and the
+/// server answers 202 to an upload cut short. Asking the library by
+/// checksum decides that.
+({Set<String> going, List<String> finished}) uploadRecordsOf(
+  String account,
+  Iterable<({String taskId, TaskStatus status})> records,
+) {
+  final going = <String>{};
+  final finished = <String>[];
+  for (final record in records) {
+    final key = BackgroundTransport.keyOf(account, record.taskId);
+    if (key == null) continue;
+    if (record.status.isFinalState) {
+      finished.add(record.taskId);
+    } else {
+      going.add(key);
+    }
+  }
+  return (going: going, finished: finished);
+}
+
+/// [uploadRecordsOf] the downloader's own records, removing the finished.
+Future<Set<String>> reconcileUploadRecords(String account) async {
+  final database = FileDownloader().database;
+  final records = await database.allRecords(group: photoUploadGroup);
+  final (:going, :finished) = uploadRecordsOf(account, [
+    for (final record in records)
+      (taskId: record.taskId, status: record.status),
+  ]);
+  for (final taskId in finished) {
+    await database.deleteRecordWithId(taskId);
+  }
+  return going;
+}

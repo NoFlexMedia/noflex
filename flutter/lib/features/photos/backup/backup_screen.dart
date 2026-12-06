@@ -22,6 +22,7 @@ import '../../account/account_widgets.dart';
 import '../../browse/work_browser.dart';
 import 'backup_service.dart';
 import 'device_library.dart';
+import 'free_up.dart';
 import 'upload_queue.dart';
 
 class BackupScreen extends StatefulWidget {
@@ -341,19 +342,7 @@ class _FreeUpSpace extends SignalWidget {
             onPressed: ids.isEmpty
                 ? null
                 : () async {
-                    final sure = await confirmAction(
-                      title: 'Free up ${size > 0 ? bytes(size) : 'space'}?',
-                      message:
-                          '${ids.length} ${ids.length == 1 ? 'photo or video' : 'photos and videos'} '
-                          'will be removed from this phone. They stay in your '
-                          'NoFlex library, and you can still see them here.',
-                      confirmLabel: 'Remove from phone',
-                      danger: true,
-                    );
-                    if (!sure) return;
-                    final gone = await getIt<ToastService>().attempt(
-                      backup.freeUpSpace,
-                    );
+                    final gone = await deleteDeviceCopies(ids);
                     if (gone != null && gone > 0) {
                       getIt<ToastService>().show(
                         'Removed $gone from this phone',
@@ -366,4 +355,32 @@ class _FreeUpSpace extends SignalWidget {
       ),
     );
   }
+}
+
+/// Delete the device's copies of [deviceIds] that the library keeps exactly
+/// as they are here, once it has said so just now and the viewer agrees.
+/// Returns how many went; null when nothing did.
+Future<int?> deleteDeviceCopies(List<String> deviceIds) async {
+  final backup = getIt<PhotoBackupService>();
+  final toasts = getIt<ToastService>();
+  final checked = await toasts.attempt(() => backup.checkDeletion(deviceIds));
+  if (checked == null) return null;
+  if (checked.ids.isEmpty) {
+    toasts.show(
+      'Nothing was removed: your library doesn’t have '
+      '${deviceIds.length == 1 ? 'it' : 'these'} as '
+      '${deviceIds.length == 1 ? 'it is' : 'they are'} on this phone.',
+      kind: ToastKind.error,
+    );
+    return null;
+  }
+  final (:title, :message) = deviceDeletionPrompt(checked);
+  final sure = await confirmAction(
+    title: title,
+    message: message,
+    confirmLabel: 'Remove from phone',
+    danger: true,
+  );
+  if (!sure) return null;
+  return toasts.attempt(() => backup.delete(checked));
 }

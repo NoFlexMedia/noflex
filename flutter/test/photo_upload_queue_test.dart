@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -33,6 +34,27 @@ class FakeApi implements PhotoUploadApi {
 
   @override
   Future<int> offset(String url) async => serverOffset;
+}
+
+/// [FakeApi], with `begin` answering only once [gate] completes.
+class _GatedApi implements PhotoUploadApi {
+  _GatedApi(this.inner, this.gate);
+  final FakeApi inner;
+  final Future<void> gate;
+
+  @override
+  Future<Set<String>> checksumsPresent(List<String> checksums) =>
+      inner.checksumsPresent(checksums);
+
+  @override
+  Future<UploadStart> begin(UploadItem item) async {
+    final start = await inner.begin(item);
+    await gate;
+    return start;
+  }
+
+  @override
+  Future<int> offset(String url) => inner.offset(url);
 }
 
 class FakeTransport implements UploadTransport {
@@ -210,6 +232,40 @@ void main() {
     expect(statusOf('a'), UploadStatus.done);
   });
 
+  test('deselecting an album drops what it had waiting', () async {
+    queue.paused.value = true;
+    queue.add([source('a', '1'), source('b', '2'), source('c', '3')]);
+    await settle();
+    expect(statusOf('a'), UploadStatus.waiting);
+    queue.retain({'a', 'c'});
+    expect(queue.items.value.map((item) => item.source.key), ['a', 'c']);
+    queue.paused.value = false;
+    await settle();
+    expect(transport.sends.map((send) => send.$1), unorderedEquals(['a', 'c']));
+  });
+
+  test('a disposed queue doesn’t reach the server again', () async {
+    final beginning = Completer<void>();
+    final gated = UploadQueue(
+      api: _GatedApi(api, beginning.future),
+      transport: transport,
+      hasher: (path) async => File(path).readAsStringSync(),
+      onFinished: (source, status) => finished[source.key] = status,
+    );
+    gated.add([source('a', '1')]);
+    for (var i = 0; i < 20 && api.began.isEmpty; i++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(api.began, ['a']);
+    // Switched profile while it was beginning: what it began goes no further.
+    gated.dispose();
+    beginning.complete();
+    await pumpEventQueue();
+    expect(transport.sends, isEmpty);
+    expect(finished, isEmpty);
+    expect(gated.add([source('b', '2')]), 0);
+  });
+
   group('backup index', () {
     test('what a device asset needs', () {
       expect(backupNeedOf(null, modifiedMs: 1), BackupNeed.hash);
@@ -221,15 +277,26 @@ void main() {
         backupNeedOf(hashed.copyWith(backedUp: true), modifiedMs: 1),
         BackupNeed.none,
       );
-      // Found by its device id, never hashed here.
-      const found = BackupEntry(modifiedMs: 1, backedUp: true);
-      expect(backupNeedOf(found, modifiedMs: 1), BackupNeed.none);
+    });
+
+    test('only a hashed file can be backed up', () {
+      final index = BackupIndex(File('${dir.path}/index/backup.json'));
+      // A device id the library knows says nothing of which revision, or
+      // which phone, its copy came from.
+      index.markBackedUp('known-by-id');
+      expect(index.entries['known-by-id'], isNull);
+      index.hashed('a', modifiedMs: 1, sha256: 's', size: 3, fileName: 'a');
+      index.markBackedUp('a');
+      expect(backupNeedOf(index.entries['a'], modifiedMs: 1), BackupNeed.none);
+      // Edited since: the library's copy is of the old bytes.
+      expect(backupNeedOf(index.entries['a'], modifiedMs: 2), BackupNeed.hash);
     });
 
     test('survives a restart', () async {
       final index = BackupIndex(File('${dir.path}/index/backup.json'));
       index.hashed('a', modifiedMs: 7, sha256: 's', size: 9, fileName: 'a.jpg');
-      index.markBackedUp('b', modifiedMs: 8);
+      index.hashed('b', modifiedMs: 8, sha256: 't', size: 4, fileName: 'b.jpg');
+      index.markBackedUp('b');
       await index.save();
       final again = BackupIndex(index.file);
       await again.load();

@@ -8,8 +8,10 @@ import 'package:http/http.dart' as http;
 import '../../../graphql/__generated__/schema.schema.gql.dart';
 import '../../../graphql/queries/__generated__/begin_photo_upload.req.gql.dart';
 import '../../../graphql/queries/__generated__/photo_checksums_present.req.gql.dart';
+import '../../../graphql/queries/__generated__/photo_originals_held.req.gql.dart';
 import '../../../services/graphql.dart';
 import '../../../services/tokens.dart';
+import 'free_up.dart';
 import 'upload_queue.dart';
 
 class GraphqlPhotoUploadApi implements PhotoUploadApi {
@@ -86,4 +88,34 @@ Future<int> uploadOffset(String url) async {
     throw Exception('The server lost this upload (${response.statusCode}).');
   }
   return int.tryParse(response.headers['upload-offset'] ?? '') ?? 0;
+}
+
+/// Which of [checksums] the library keeps right now exactly as uploaded, and
+/// how; asked just before the device deletes its own copies.
+Future<Map<String, HeldOriginal>> originalsHeld(
+  GraphqlService graphql,
+  List<String> checksums,
+) async {
+  final held = <String, HeldOriginal>{};
+  for (var start = 0; start < checksums.length; start += 1000) {
+    final data = await graphql.run(
+      GPhotoOriginalsHeldReq(
+        (b) => b
+          ..fetchPolicy = FetchPolicy.NoCache
+          ..vars.checksums.replace(
+            checksums.sublist(
+              start,
+              start + 1000 < checksums.length ? start + 1000 : checksums.length,
+            ),
+          ),
+      ),
+    );
+    for (final original in data.photoOriginalsHeld) {
+      held[original.checksum] = (
+        optimized: original.fidelity == GPhotoFidelity.OPTIMIZED,
+        discardAt: original.originalDiscardAt,
+      );
+    }
+  }
+  return held;
 }

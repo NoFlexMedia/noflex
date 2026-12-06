@@ -19,6 +19,7 @@ import '../../widgets/nf_button.dart';
 import '../../widgets/nf_overlays.dart';
 import '../browse/work_browser.dart';
 import 'album_sheets.dart';
+import 'backup/backup_screen.dart';
 import 'backup/backup_service.dart';
 import 'backup/device_library.dart';
 import 'edit_sheet.dart';
@@ -320,10 +321,8 @@ class ScopeController {
   Future<void> deleteFromDevice(List<RemotePhoto> picked) async {
     final ids = _onDevice(picked);
     if (ids.isEmpty) return;
-    final gone = await getIt<ToastService>().attempt(
-      () => getIt<PhotoBackupService>().deleteFromDevice(ids),
-    );
-    if (gone == null) return;
+    final gone = await deleteDeviceCopies(ids);
+    if (gone == null || gone == 0) return;
     getIt<ToastService>().show(
       gone == 1
           ? 'Deleted from this phone; it’s still in your library'

@@ -252,6 +252,11 @@ class UploadQueue {
   bool _hashing = false;
   int _sending = 0;
 
+  /// Its owner let it go (signed out, or switched profile): what's still in
+  /// flight stops at its next step, before reaching the server again or
+  /// reporting back.
+  bool _disposed = false;
+
   late final void Function() _stopPause;
 
   UploadItem? _item(int id) {
@@ -270,6 +275,7 @@ class UploadQueue {
   /// Queue [sources], leaving out any already queued and still going.
   /// Returns how many were added.
   int add(Iterable<UploadSource> sources) {
+    if (_disposed) return 0;
     final queued = {
       for (final item in items.value)
         if (item.active || item.status == UploadStatus.done) item.source.key,
@@ -307,6 +313,19 @@ class UploadQueue {
     }
     unawaited(_hashNext());
     return added.length;
+  }
+
+  /// Drop what's waiting whose key isn't in [keys], as when backup no longer
+  /// covers an album. What's being sent carries on.
+  void retain(Set<String> keys) {
+    final kept = [
+      for (final item in items.value)
+        if (!item.active ||
+            item.status == UploadStatus.sending ||
+            keys.contains(item.source.key))
+          item,
+    ];
+    if (kept.length != items.value.length) items.value = kept;
   }
 
   /// Stop everything not yet sent. What's half sent resumes if added again.
@@ -364,7 +383,7 @@ class UploadQueue {
     if (_hashing) return;
     _hashing = true;
     try {
-      while (_hashQueue.isNotEmpty) {
+      while (_hashQueue.isNotEmpty && !_disposed) {
         final id = _hashQueue.removeAt(0);
         final item = _item(id);
         if (item == null || item.status != UploadStatus.hashing) continue;
@@ -384,7 +403,7 @@ class UploadQueue {
         } on Object catch (cause) {
           failure = 'Couldn’t read the file: $cause';
         }
-        if (_item(id)?.status != UploadStatus.hashing) continue;
+        if (_disposed || _item(id)?.status != UploadStatus.hashing) continue;
         if (sha256 == null) {
           _set(
             id,
@@ -420,7 +439,7 @@ class UploadQueue {
 
   /// Leave out what the library already has, then send the rest.
   Future<void> _check() async {
-    while (_checkQueue.isNotEmpty) {
+    while (_checkQueue.isNotEmpty && !_disposed) {
       final take = _checkQueue.length < checkBatch
           ? _checkQueue.length
           : checkBatch;
@@ -435,6 +454,7 @@ class UploadQueue {
       } on Object {
         // Beginning each one finds the ones it has anyway.
       }
+      if (_disposed) return;
       decideAfterCheck(ids, present);
     }
     _pump();
@@ -473,7 +493,7 @@ class UploadQueue {
   }
 
   void _pump() {
-    if (halted.value != null || paused.value) return;
+    if (_disposed || halted.value != null || paused.value) return;
     while (_sending < transport.concurrency) {
       UploadItem? next;
       for (final item in items.value) {
@@ -500,6 +520,7 @@ class UploadQueue {
     final UploadStart start;
     try {
       start = await api.begin(item);
+      if (_disposed) return;
     } on QuotaExceeded catch (cause) {
       batch(() {
         halted.value = cause.message;
@@ -533,6 +554,7 @@ class UploadQueue {
       // A connection that drops mid-file picks up where the server stopped,
       // a few times over.
       for (var attempt = 0; ; attempt++) {
+        if (_disposed) return;
         final result = await transport.send(
           key: source.key,
           url: url,
@@ -541,6 +563,7 @@ class UploadQueue {
           offset: offset,
           onProgress: (sent) => _set(id, (item) => item.copyWith(sent: sent)),
         );
+        if (_disposed) return;
         switch (result.outcome) {
           case SendOutcome.landed:
             _finish(id, UploadStatus.done);
@@ -570,7 +593,7 @@ class UploadQueue {
 
   void _finish(int id, UploadStatus status) {
     final item = _item(id);
-    if (item == null) return;
+    if (item == null || _disposed) return;
     _set(id, (item) => item.copyWith(status: status, sent: item.size));
     onFinished?.call(item.source, status);
   }
@@ -580,7 +603,12 @@ class UploadQueue {
     (item) => item.copyWith(status: UploadStatus.failed, error: error),
   );
 
-  void dispose() => _stopPause();
+  void dispose() {
+    _disposed = true;
+    _hashQueue.clear();
+    _checkQueue.clear();
+    _stopPause();
+  }
 }
 
 /// Progress across the queue, for a status line.

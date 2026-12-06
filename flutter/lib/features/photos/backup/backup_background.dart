@@ -10,13 +10,11 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:background_downloader/background_downloader.dart';
-import 'package:ferry/ferry.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
 
-import '../../../graphql/queries/__generated__/photo_device_assets_present.req.gql.dart';
 import '../../../services/background_work.dart';
 import '../../../services/graphql.dart';
 import '../../../services/tokens.dart';
@@ -66,39 +64,6 @@ Future<void> schedulePhotoBackup(BackupSettings settings) async {
   }
 }
 
-/// Mark what the library already has by device id, so a reinstalled phone
-/// doesn't hash its whole camera roll again.
-Future<void> rememberKnownDevices(
-  GraphqlService graphql,
-  BackupIndex index,
-  List<AssetEntity> unknown,
-) async {
-  for (var start = 0; start < unknown.length; start += 1000) {
-    final slice = unknown.sublist(
-      start,
-      start + 1000 < unknown.length ? start + 1000 : unknown.length,
-    );
-    try {
-      final data = await graphql.run(
-        GPhotoDeviceAssetsPresentReq(
-          (b) => b
-            ..fetchPolicy = FetchPolicy.NoCache
-            ..vars.ids.replace([for (final asset in slice) asset.id]),
-        ),
-      );
-      final present = data.photoDeviceAssetsPresent.toSet();
-      for (final asset in slice) {
-        if (present.contains(asset.id)) {
-          index.markBackedUp(asset.id, modifiedMs: modifiedMsOf(asset));
-        }
-      }
-    } on Exception {
-      // Hashing finds them as well, only slower.
-      return;
-    }
-  }
-}
-
 Future<void> runPhotoBackupOnce() async {
   final prefs = await SharedPreferences.getInstance();
   await prefs.reload();
@@ -125,32 +90,12 @@ Future<void> runPhotoBackupOnce() async {
   await index.load();
   final deadline = DateTime.now().add(_runBudget);
   try {
-    final going = <String>{};
-    for (final record in await FileDownloader().database.allRecords(
-      group: photoUploadGroup,
-    )) {
-      final id = record.taskId.replaceFirst('photo:', '');
-      final result = BackgroundTransport.resultOf(
-        record.status,
-        record.exception,
-        null,
-        null,
-      );
-      if (result == null) {
-        going.add(id);
-      } else if (result.outcome == SendOutcome.landed ||
-          result.outcome == SendOutcome.alreadyHas) {
-        index.markBackedUp(id);
-      }
-    }
+    // What finished meanwhile is found by its checksum below, like the rest.
+    final going = await reconcileUploadRecords(account.userId);
 
     final graphql = GraphqlService(tokens);
     final api = GraphqlPhotoUploadApi(graphql, tokens);
     final assets = await deviceAssets(settings.albumIds);
-    await rememberKnownDevices(graphql, index, [
-      for (final asset in assets)
-        if (!index.entries.containsKey(asset.id)) asset,
-    ]);
 
     final untimed = await addedNotTaken();
     // Hash what's new, then ask the library about all of it at once.
@@ -234,7 +179,7 @@ Future<void> runPhotoBackupOnce() async {
             // what it already has.
             await FileDownloader().enqueue(
               photoUploadTask(
-                id: BackgroundTransport.taskIdOf(key),
+                id: BackgroundTransport.taskIdOf(account.userId, key),
                 url: url,
                 path: path,
                 wifiOnly: settings.wifiOnly,

@@ -24,6 +24,7 @@ import 'backup_background.dart';
 import 'backup_index.dart';
 import 'backup_settings.dart';
 import 'device_library.dart';
+import 'free_up.dart';
 import 'hashing.dart';
 import 'photo_api.dart';
 import 'power.dart';
@@ -70,6 +71,7 @@ class PhotoBackupService {
   void Function()? _stopFollowing;
   void Function()? _stopPausing;
   bool _started = false;
+  bool _scanAgain = false;
 
   PhotosService get _photos => getIt<PhotosService>();
 
@@ -109,8 +111,8 @@ class PhotoBackupService {
     _index = index;
     settings.value = loaded;
     access.value = await deviceAccess();
-    await _syncWithDownloader();
-    _follow();
+    if (_account != accountId) return;
+    _follow(accountId, index);
     await scan();
   }
 
@@ -133,9 +135,12 @@ class PhotoBackupService {
     });
   }
 
-  /// The queue sends only while the device is where the viewer said.
-  void _follow() {
+  /// The queue sends only while the device is where the viewer said. It's
+  /// [account]'s: switching profile disposes of it, and what it had in
+  /// flight stops there.
+  void _follow(String account, BackupIndex index) {
     final transport = BackgroundTransport(
+      account: account,
       wifiOnly: () => settings.value.wifiOnly,
     );
     _transport = transport;
@@ -143,8 +148,8 @@ class PhotoBackupService {
       api: GraphqlPhotoUploadApi(getIt<GraphqlService>(), getIt<TokenStore>()),
       transport: transport,
       hasher: sha256OfFile,
-      onHashed: _hashed,
-      onFinished: _finished,
+      onHashed: (item) => _hashed(index, item),
+      onFinished: (source, status) => _finished(index, source, status),
     );
     queue.value = next;
     _stopPausing = effect(() {
@@ -159,10 +164,10 @@ class PhotoBackupService {
     unawaited(isCharging().then((value) => charging.value = value));
   }
 
-  void _hashed(UploadItem item) {
+  void _hashed(BackupIndex index, UploadItem item) {
     final asset = _assets[item.source.key];
     if (asset == null || item.sha256 == null) return;
-    _index?.hashed(
+    index.hashed(
       item.source.key,
       modifiedMs: modifiedMsOf(asset),
       sha256: item.sha256!,
@@ -172,10 +177,10 @@ class PhotoBackupService {
     _saveLater();
   }
 
-  void _finished(UploadSource source, UploadStatus status) {
+  void _finished(BackupIndex index, UploadSource source, UploadStatus status) {
     final id = source.deviceAssetId;
     if (id == null) return;
-    _index?.markBackedUp(id);
+    index.markBackedUp(id);
     _saveLater();
     if (status == UploadStatus.done) _photos.landed();
     _rescanSoon();
@@ -196,61 +201,31 @@ class PhotoBackupService {
     _rescan = Timer(const Duration(seconds: 3), () => unawaited(scan()));
   }
 
-  /// Transfers carry on without the app, so the index can be behind: what
-  /// finished landed, and what's still going isn't sent twice.
-  Future<Set<String>> _syncWithDownloader() async {
-    final index = _index;
-    if (index == null) return const {};
-    final records = await FileDownloader().database.allRecords(
-      group: photoUploadGroup,
-    );
-    final going = <String>{};
-    for (final record in records) {
-      final id = record.taskId.startsWith('photo:')
-          ? record.taskId.substring('photo:'.length)
-          : null;
-      if (id == null) continue;
-      final result = BackgroundTransport.resultOf(
-        record.status,
-        record.exception,
-        null,
-        null,
-      );
-      if (result == null) {
-        going.add(id);
-        continue;
-      }
-      if (result.outcome == SendOutcome.landed ||
-          result.outcome == SendOutcome.alreadyHas) {
-        index.markBackedUp(id);
-      }
-      await FileDownloader().database.deleteRecordWithId(record.taskId);
-    }
-    _saveLater();
-    return going;
-  }
-
   /// Look over the device again: what the library lacks goes on the
   /// timeline, and into the queue while backup is on.
   Future<void> scan() async {
     final index = _index;
     final account = _account;
-    if (index == null || account == null || scanning.value) return;
-    access.value = await deviceAccess();
-    if (access.value == DeviceAccess.none) {
-      local.value = const [];
+    if (index == null || account == null) return;
+    // A change mid-look (an album dropped, say) looks again after.
+    if (scanning.value) {
+      _scanAgain = true;
       return;
     }
     scanning.value = true;
     try {
-      final going = await _syncWithDownloader();
-      final assets = await deviceAssets(settings.value.albumIds);
-      if (_account != account) return;
-      await rememberKnownDevices(getIt<GraphqlService>(), index, [
-        for (final asset in assets)
-          if (!index.entries.containsKey(asset.id)) asset,
-      ]);
+      access.value = await deviceAccess();
+      if (access.value == DeviceAccess.none) {
+        local.value = const [];
+        return;
+      }
+      // Transfers carry on without the app: what's still going isn't sent
+      // twice, and what finished is found by its checksum like the rest.
+      final going = await reconcileUploadRecords(account);
+      final albumIds = settings.value.albumIds;
+      final assets = await deviceAssets(albumIds);
       final untimed = await addedNotTaken();
+      if (_account != account) return;
       final onlyHere = <LocalPhoto>[];
       final sources = <UploadSource>[];
       final onDevice = <String>[];
@@ -276,7 +251,7 @@ class PhotoBackupService {
         }
         if (need == BackupNeed.none) {
           // Freeing up space takes the clip too, so only once it's safe.
-          if (clipSafe) {
+          if (clipSafe && entry?.sha256 != null) {
             onDevice.add(asset.id);
             bytes += entry?.size ?? 0;
           }
@@ -297,11 +272,20 @@ class PhotoBackupService {
         local.value = onlyHere;
         backedUp.value = (ids: onDevice, bytes: bytes);
       });
-      if (settings.value.enabled) queue.value?.add(sources);
+      if (settings.value.enabled && settings.value.albumIds == albumIds) {
+        // What an album no longer backed up had waiting goes with it.
+        queue.value
+          ?..retain({for (final source in sources) source.key, ...going})
+          ..add(sources);
+      }
       // Their counts on the backup page, when it's been opened.
       if (albums.value.isNotEmpty) albums.value = await deviceAlbums();
     } finally {
       scanning.value = false;
+    }
+    if (_scanAgain) {
+      _scanAgain = false;
+      await scan();
     }
   }
 
@@ -336,25 +320,50 @@ class PhotoBackupService {
     await scan();
   }
 
-  /// Remove from the device what the library already has. The system asks
-  /// the viewer to confirm; returns how many went.
-  Future<int> freeUpSpace() async {
-    final ids = backedUp.value.ids;
-    if (ids.isEmpty) return 0;
-    final gone = await PhotoManager.editor.deleteWithIds(ids);
-    await scan();
-    return gone.length;
+  /// Ask the library, now, which of [deviceIds] it keeps exactly as they
+  /// are on this device: each file by its checksum, a Live Photo's clip as
+  /// well as its still. Only those may be deleted.
+  Future<DeviceDeletion> checkDeletion(List<String> deviceIds) async {
+    final index = _index;
+    if (index == null) return planDeviceDeletion(const [], const {});
+    final copies = <DeviceCopy>[];
+    for (final id in deviceIds) {
+      final asset = await AssetEntity.fromId(id);
+      if (asset == null) continue;
+      // The index's checksum stands for the file only as it was when hashed.
+      final modifiedMs = modifiedMsOf(asset);
+      String? current(String key) {
+        final entry = index.entries[key];
+        return entry?.modifiedMs == modifiedMs ? entry?.sha256 : null;
+      }
+
+      copies.add((
+        id: id,
+        checksums: [
+          current(id),
+          if (hasLiveClip(asset)) current(liveClipKey(id)),
+        ],
+        bytes: index.entries[id]?.size ?? 0,
+      ));
+    }
+    return _ask(copies);
   }
 
-  /// Remove device copies the library has, of [deviceIds]; anything it
-  /// doesn't have stays. The system asks the viewer to confirm; returns how
-  /// many went.
-  Future<int> deleteFromDevice(List<String> deviceIds) async {
-    final have = backedUp.value.ids.toSet();
-    final ids = [
-      for (final id in deviceIds)
-        if (have.contains(id)) id,
-    ];
+  Future<DeviceDeletion> _ask(List<DeviceCopy> copies) async {
+    final checksums = {for (final copy in copies) ...copy.checksums.nonNulls}
+        .toList();
+    final held = checksums.isEmpty
+        ? const <String, HeldOriginal>{}
+        : await originalsHeld(getIt<GraphqlService>(), checksums);
+    return planDeviceDeletion(copies, held);
+  }
+
+  /// Delete [checked]'s device copies, asking the library once more first,
+  /// so nothing goes that it stopped keeping since. The system asks the
+  /// viewer to confirm too; returns how many went.
+  Future<int> delete(DeviceDeletion checked) async {
+    final now = await _ask(checked.copies);
+    final ids = now.ids.toSet().intersection(checked.ids.toSet()).toList();
     if (ids.isEmpty) return 0;
     final gone = await PhotoManager.editor.deleteWithIds(ids);
     await scan();

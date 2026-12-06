@@ -35,7 +35,8 @@ class BackupEntry {
   final int size;
   final String fileName;
 
-  /// The library has it, sent from here or found there.
+  /// The library had these bytes ([sha256]) when last asked, sent from here
+  /// or found there. Freeing up space asks again before deleting anything.
   final bool backedUp;
 
   BackupEntry copyWith({bool? backedUp}) => BackupEntry(
@@ -128,11 +129,13 @@ class BackupIndex {
     );
   }
 
-  void markBackedUp(String id, {int? modifiedMs}) {
+  /// The library had [id]'s bytes, by their checksum, when last asked. Only
+  /// a hashed entry can be: a device id matching says nothing of which
+  /// revision of the file, or even which phone, the library's copy came from.
+  void markBackedUp(String id) {
     final entry = entries[id];
-    entries[id] = entry == null
-        ? BackupEntry(modifiedMs: modifiedMs ?? 0, backedUp: true)
-        : entry.copyWith(backedUp: true);
+    if (entry?.sha256 == null) return;
+    entries[id] = entry!.copyWith(backedUp: true);
   }
 
   /// Forget what the device no longer has.

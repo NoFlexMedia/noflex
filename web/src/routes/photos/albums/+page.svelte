@@ -46,8 +46,8 @@
       <button class="btn sm" type="button" onclick={() => (creating = true)}><Plus size={16} />New album</button>
     </State>
   {:else}
-    {#if mine.length}<section><h2>Yours</h2><div class="grid stagger">{#each mine as album, i (album.id)}<div style:--i={i}><AlbumCard {album} /></div>{/each}</div></section>{/if}
-    {#if shared.length}<section><h2>Shared with you</h2><div class="grid stagger">{#each shared as album, i (album.id)}<div style:--i={i}><AlbumCard {album} /></div>{/each}</div></section>{/if}
+    {#if mine.length}<section><h2>Yours</h2><div class="grid stagger">{#each mine as album, i (album.id)}<div style:--i={i}><AlbumCard {album} onchanged={() => refetch(store)} /></div>{/each}</div></section>{/if}
+    {#if shared.length}<section><h2>Shared with you</h2><div class="grid stagger">{#each shared as album, i (album.id)}<div style:--i={i}><AlbumCard {album} onchanged={() => refetch(store)} /></div>{/each}</div></section>{/if}
   {/if}
 </div>
 

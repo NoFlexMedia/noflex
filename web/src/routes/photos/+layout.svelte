@@ -4,6 +4,7 @@
   import { page } from "$app/state";
   import { MediaQuery } from "svelte/reactivity";
   import { COLLECTIONS, TIMELINE, track } from "$lib/photos/nav.js";
+  import CardMenu from "$components/photos/CardMenu.svelte";
   import DownloadStep from "$components/photos/DownloadStep.svelte";
   import UploadTray from "$components/photos/UploadTray.svelte";
   import Segmented from "$components/ui/Segmented.svelte";
@@ -24,6 +25,7 @@
 {@render children()}
 <UploadTray />
 <DownloadStep />
+<CardMenu />
 
 <style>
   .roots { display: flex; justify-content: center; padding: calc(var(--topbar-h) + 8px) var(--gutter) 0; }

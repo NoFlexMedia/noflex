@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Phones' videos, end to end: what they're probed as, the frame standing
-//! for them, which get an AV1 copy, what the copy keeps, and when it stands
-//! in for the original.
+//! for them, which get an AV1 copy, what the copy keeps, and that it's kept
+//! only to stand in for the original.
 //!
 //! The clips are made here with the ffmpeg on hand, as phones write them:
 //! an iPhone's portrait 10-bit HLG HEVC in QuickTime, stored landscape and
@@ -58,6 +58,12 @@ fn encoders() -> bool {
 /// and where it was taken in Apple's keys, and `extra` options; `None`
 /// without the encoders.
 pub(crate) fn phone_clip(dir: &std::path::Path, extra: &[&str], name: &str) -> Option<Vec<u8>> {
+    phone_clip_as(dir, extra, name, "")
+}
+
+/// [`phone_clip`], encoded with `x265` parameters too (`lossless=1`, as
+/// one recorded generously).
+fn phone_clip_as(dir: &std::path::Path, extra: &[&str], name: &str, x265: &str) -> Option<Vec<u8>> {
     if !encoders() {
         return None;
     }
@@ -80,7 +86,9 @@ pub(crate) fn phone_clip(dir: &std::path::Path, extra: &[&str], name: &str) -> O
         "-c:v",
         "libx265",
         "-x265-params",
-        "log-level=error:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc",
+        &format!(
+            "log-level=error:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc{x265}"
+        ),
         "-color_primaries",
         "bt2020",
         "-color_trc",
@@ -208,12 +216,11 @@ async fn stored_codecs(f: &Fixture, file: &PhotoFile) -> Option<String> {
 }
 
 /// An iPhone's HLG HEVC: its true size upright, a poster frame the right
-/// way up and tone-mapped, codecs browsers are asked about, and a copy for
-/// the browsers that can't play HEVC that keeps its HDR, its upright
-/// picture, frame rate, audio and Apple's keys. It stands in for the
-/// original only if it's much smaller.
+/// way up and tone-mapped, and codecs browsers are asked about. At a
+/// phone's bits a pixel it gets no copy, which couldn't stand in for it:
+/// a browser that can't play HEVC has it transcoded live.
 #[tokio::test]
-async fn an_iphone_hlg_clip_is_probed_pictured_and_copied() {
+async fn an_iphone_hlg_clip_is_probed_pictured_and_kept() {
     let f = fixture().await;
     let Some(clip) = phone_clip(f.dir.path(), &[], "IMG_0001.MOV") else {
         return;
@@ -252,11 +259,56 @@ async fn an_iphone_hlg_clip_is_probed_pictured_and_copied() {
         stored_codecs(&f, original).await.as_deref(),
         Some("hvc1.2.4.L60.B0,mp4a.40.2")
     );
+    let media = f
+        .store
+        .media_file_by_id(original.media_file_id)
+        .await
+        .expect("media")
+        .expect("there");
+    assert_eq!(
+        (
+            media.probe.0["video"]["width"].as_u64(),
+            media.probe.0["video"]["height"].as_u64()
+        ),
+        (Some(180), Some(320)),
+        "probed as shown, which a transcode sizes it by"
+    );
 
     let optimizer = Optimizer::new(ingest.clone());
     assert_eq!(optimizer.optimize_once().await, 1);
     let all = files(&f, work).await;
-    let copy = primary(&all, PhotoFileOrigin::Optimized).expect("a copy for browsers");
+    assert!(
+        primary(&all, PhotoFileOrigin::Optimized).is_none(),
+        "{all:?}"
+    );
+    let later = OffsetDateTime::now_utc() + Duration::days(31);
+    assert_eq!(optimizer.discard_due(later).await, 0);
+    assert!(primary(&files(&f, work).await, PhotoFileOrigin::Upload).is_some());
+}
+
+/// HEVC recorded generously gets a copy that keeps its HDR, its upright
+/// picture, frame rate, audio and Apple's keys, and that copy stands in
+/// for the original once the grace period is over.
+#[tokio::test]
+async fn generous_hevc_is_copied_keeping_its_hdr() {
+    let f = fixture().await;
+    let Some(clip) = phone_clip_as(f.dir.path(), &[], "IMG_0002.MOV", ":lossless=1") else {
+        return;
+    };
+    let ingest = ingest(&f).await;
+    let (_, work) = upload(&f, "IMG_0002.MOV", &clip).await;
+    Deriver::new(ingest.clone(), "ffmpeg".into())
+        .run_once()
+        .await;
+    let optimizer = Optimizer::new(ingest.clone());
+    assert_eq!(optimizer.optimize_once().await, 1);
+    let all = files(&f, work).await;
+    let original = primary(&all, PhotoFileOrigin::Upload).expect("the original");
+    let copy = primary(&all, PhotoFileOrigin::Optimized).expect("a copy");
+    assert!(
+        copy.size_bytes * 3 <= original.size_bytes * 2,
+        "kept only to stand in"
+    );
     assert_eq!((copy.width, copy.height), (Some(180), Some(320)));
     assert!(
         stored_codecs(&f, copy)
@@ -292,13 +344,9 @@ async fn an_iphone_hlg_clip_is_probed_pictured_and_copied() {
         "2026-07-04T18:30:12+0200"
     );
 
-    // The grace period over, the original goes only for a copy at most two
-    // thirds of its size.
-    let stands_in = copy.size_bytes * 3 <= original.size_bytes * 2;
     let later = OffsetDateTime::now_utc() + Duration::days(31);
-    assert_eq!(optimizer.discard_due(later).await, usize::from(stands_in));
-    let all = files(&f, work).await;
-    assert_eq!(primary(&all, PhotoFileOrigin::Upload).is_none(), stands_in);
+    assert_eq!(optimizer.discard_due(later).await, 1);
+    assert!(primary(&files(&f, work).await, PhotoFileOrigin::Upload).is_none());
 }
 
 /// Video every browser plays gets a copy only when it would save space:

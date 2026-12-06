@@ -829,9 +829,9 @@ pub(crate) async fn mark_verified(conn: &Connection, file: MediaFileId) -> Stora
 
 /// Whether the optimized copy `o` stands in for the upload whose media file
 /// is `u_id`: a still's always, a video's only when it's at most two thirds
-/// of its size. A video copy made for browsers that can't play the original
-/// (a phone's HEVC) isn't otherwise worth what re-encoding loses
-/// (`docs/IMAGE_ENCODING.md#optimized-videos`).
+/// of its size, as a larger one isn't worth what re-encoding loses
+/// (`docs/IMAGE_ENCODING.md#optimized-videos`). The optimizer keeps no other
+/// video copy.
 macro_rules! replaces {
     ($o:literal, $u_id:literal) => {
         concat!(

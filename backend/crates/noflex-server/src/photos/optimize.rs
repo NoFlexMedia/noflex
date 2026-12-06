@@ -11,10 +11,11 @@
 //!   size or compressed about as far, one with transparency, one too large
 //!   to decode safely, and one whose copy saves too little. Why is
 //!   recorded ([`Optimization::Kept`]).
-//! - Every video gets an AV1 copy, which is also what browsers play, and so
-//!   does every motion clip, a Live Photo's or one cut out of a motion
-//!   photo, whose HEVC browsers mostly can't. A clip cut out of its still
-//!   keeps its copy whatever its size, as that replaces nothing.
+//! - A video kept optimized, or a Live Photo's clip, gets an AV1 copy only
+//!   where one may stand in for it ([`video::VideoProbe::copy`]), and keeps
+//!   it only at two thirds of the original's size or less. Nothing is
+//!   copied for browsers: one that can't play a video has it transcoded
+//!   live. Every video is probed, so the stream stack can choose.
 //! - Once an asset's `original_discard_at` passes, each copy is decoded
 //!   whole and its size checked before the upload it stands for goes.
 //! - An original goes only when its copies keep the whole capture: an
@@ -238,9 +239,6 @@ impl Optimizer {
             .filter(|f| (f.origin == PhotoFileOrigin::Upload || cut_clip(f)) && !copied(f))
         {
             let video = upload.mime.starts_with("video/");
-            // A copy only some browsers need is kept whatever its size: it
-            // replaces nothing.
-            let mut for_browsers = cut_clip(upload);
             let mut accept = None;
             let copy = match (upload.role, asset.media) {
                 (PhotoFileRole::Primary, PhotoMedia::Still) if optimized => {
@@ -257,14 +255,14 @@ impl Optimizer {
                         Err(error) => Err(error),
                     }
                 }
+                // A clip cut out of its still has no copy: it would replace
+                // nothing.
                 (PhotoFileRole::Primary, PhotoMedia::Video) | (PhotoFileRole::Motion, _)
                     if video =>
                 {
-                    match self.video(asset, key, upload).await {
-                        Ok(Some((copy, browsers))) => {
-                            for_browsers |= browsers;
-                            Ok(copy)
-                        }
+                    let wanted = optimized && upload.origin == PhotoFileOrigin::Upload;
+                    match self.video(asset, key, upload, wanted).await {
+                        Ok(Some(copy)) => Ok(copy),
                         Ok(None) => continue,
                         Err(error) => Err(error),
                     }
@@ -281,11 +279,7 @@ impl Optimizer {
                     let _ = tokio::fs::remove_file(&copy.path).await;
                 }
                 // A copy no smaller saves nothing; the upload stays as it is.
-                Ok(copy)
-                    if accept.is_none()
-                        && copy.size_bytes >= upload.size_bytes
-                        && !for_browsers =>
-                {
+                Ok(copy) if accept.is_none() && copy.size_bytes >= upload.size_bytes => {
                     tracing::info!(work = %asset.work_id, file = %upload.media_file_id, "photos: an optimized copy came out larger, so the original is kept");
                     let _ = tokio::fs::remove_file(&copy.path).await;
                 }
@@ -399,25 +393,26 @@ impl Optimizer {
         })
     }
 
-    /// `upload`'s AV1 copy, if it gets one ([`video::VideoProbe::copy`]),
-    /// and whether it's made for browsers that can't play the upload, which
-    /// keeps it whatever its size.
+    /// Probe `upload` for the stream stack, and when a copy is `wanted`,
+    /// its AV1 copy if it gets one ([`video::VideoProbe::copy`]) and it
+    /// comes out small enough to stand in for it.
     async fn video(
         &self,
         asset: &PhotoAsset,
         key: &FileKey,
         upload: &PhotoFile,
-    ) -> Result<Option<(PhotoFile, bool)>, OptimizeError> {
+        wanted: bool,
+    ) -> Result<Option<PhotoFile>, OptimizeError> {
         let lease = self.ingest.lend(key, upload).await?;
         let probe = video::probe_video(self.ingest.ffprobe(), &lease).await?;
         self.keep_probe(asset, upload.media_file_id, &probe).await;
-        let for_browsers = match probe.copy() {
-            video::CopyPlan::Keep(why) => {
-                tracing::info!(work = %asset.work_id, file = %upload.media_file_id, why, "photos: a video keeps its original, uncopied");
-                return Ok(None);
-            }
-            video::CopyPlan::Copy { for_browsers } => for_browsers,
-        };
+        if !wanted {
+            return Ok(None);
+        }
+        if let video::CopyPlan::Keep(why) = probe.copy() {
+            tracing::info!(work = %asset.work_id, file = %upload.media_file_id, why, "photos: a video keeps its original, uncopied");
+            return Ok(None);
+        }
         let shape = probe.shape;
         let id = MediaFileId::new();
         let path = self.ingest.made_path(
@@ -448,6 +443,11 @@ impl Optimizer {
             let _ = std::fs::remove_file(&temp);
             return Err(error);
         }
+        if !shrinks(size_bytes, upload.size_bytes) {
+            tracing::info!(work = %asset.work_id, file = %upload.media_file_id, size_bytes, "photos: a video's copy came out too large to stand in, so the original is kept");
+            let _ = tokio::fs::remove_file(&path).await;
+            return Ok(None);
+        }
         let copy = copy_of(
             upload,
             id,
@@ -456,7 +456,7 @@ impl Optimizer {
             size_bytes,
             path,
         );
-        Ok(Some((copy, for_browsers)))
+        Ok(Some(copy))
     }
 
     /// Keep what the video copies among `files` were probed as.
@@ -645,15 +645,21 @@ fn copy_of(
 }
 
 /// Whether `copy` stands in for the upload it was made from, which then
-/// goes: a still's always, a video's only when it's at most two thirds of
-/// its size, as the store judges it too. A video's copy made for browsers
-/// alone stays beside its original, unverified.
+/// goes: a still's always, a video's only when [`shrinks`] says so, as the
+/// store judges it too.
 fn stands_in(copy: &PhotoFile, files: &[PhotoFile]) -> bool {
     !copy.mime.starts_with("video/")
         || files
             .iter()
             .find(|u| Some(u.media_file_id) == copy.source_id)
-            .is_some_and(|u| copy.size_bytes * 3 <= u.size_bytes * 2)
+            .is_some_and(|u| shrinks(copy.size_bytes, u.size_bytes))
+}
+
+/// Whether a video's copy of `copy` bytes is worth what re-encoding an
+/// original of `original` bytes loses: two thirds of its size or less
+/// (`replaces!` in the store's `photo_saver.rs`).
+fn shrinks(copy: u64, original: u64) -> bool {
+    copy.saturating_mul(3) <= original.saturating_mul(2)
 }
 
 /// A still's size as shown, orientation applied.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! What a motion photo carries, end to end: its clip cut out and copied to
-//! AV1 for browsers.
+//! What a motion photo carries, end to end: its clip cut out, probed for
+//! the stream stack, and kept as it is.
 
 use std::sync::Arc;
 
@@ -137,10 +137,11 @@ pub(crate) async fn upload(
     WorkId::from_uuid(uuid::Uuid::parse_str(body["workId"].as_str().expect("id")).expect("uuid"))
 }
 
-/// A motion photo's clip is cut out as it is, and copied to AV1 for
-/// browsers even when the photo is kept as its original.
+/// A motion photo's clip is cut out as it is and probed, so the stream
+/// stack can choose how it plays, and gets no copy: one would replace
+/// nothing, and a browser that can't play it has it transcoded live.
 #[tokio::test]
-async fn a_motion_photos_clip_is_copied_for_browsers() {
+async fn a_motion_photos_clip_is_cut_out_and_never_copied() {
     let f = fixture().await;
     let Some(clip) = phone_clip(f.dir.path()) else {
         return;
@@ -172,21 +173,20 @@ async fn a_motion_photos_clip_is_copied_for_browsers() {
 
     assert_eq!(optimizer.optimize_once().await, 1);
     let files = f.store.photo_files(work).await.expect("files");
-    let copy = files
-        .iter()
-        .find(|f| f.role == PhotoFileRole::Motion && f.origin == PhotoFileOrigin::Optimized)
-        .expect("the clip is copied");
-    assert_eq!(copy.source_id, Some(cut.media_file_id));
-    assert_eq!(copy.mime, "video/mp4");
     assert!(
-        files.iter().any(|f| f.media_file_id == cut.media_file_id),
-        "the clip as cut is kept"
+        files.iter().all(|f| f.origin != PhotoFileOrigin::Optimized),
+        "nothing is copied: {files:?}"
     );
+    let probed = f
+        .store
+        .media_file_by_id(cut.media_file_id)
+        .await
+        .expect("media")
+        .expect("there");
     assert!(
-        files
-            .iter()
-            .all(|f| f.role != PhotoFileRole::Primary || f.origin == PhotoFileOrigin::Upload),
-        "a photo kept as its original gets no copy of itself"
+        probed.probe.0["codecs"].as_str().is_some(),
+        "the clip is probed: {:?}",
+        probed.probe.0
     );
 
     let motion = f
@@ -206,8 +206,5 @@ async fn a_motion_photos_clip_is_copied_for_browsers() {
     let played = to_bytes(motion.into_body(), usize::MAX)
         .await
         .expect("body");
-    assert!(
-        played.windows(4).any(|w| w == b"av01"),
-        "the clip played is the AV1 copy"
-    );
+    assert_eq!(played.len(), clip.len(), "the clip as it was cut out");
 }

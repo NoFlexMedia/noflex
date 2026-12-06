@@ -7,11 +7,12 @@
 //! ([`ProbeReport`]), and the report is kept in its file's `probe_json` with
 //! the RFC 6381 codecs a browser is asked about ([`VideoProbe::stored`]).
 //!
-//! A copy is made where browsers need one or it may save space
-//! ([`VideoProbe::copy`], `docs/IMAGE_ENCODING.md#optimized-videos`): always
-//! of HEVC, never of AV1, and of anything else only from [`COPY_FROM_BPP`]
-//! bits a pixel. It stands in for its original only when it's much smaller,
-//! which a phone's HEVC, at about 0.1 bits a pixel, seldom allows.
+//! A copy is made only where it may save space ([`VideoProbe::copy`],
+//! `docs/IMAGE_ENCODING.md#optimized-videos`): never of AV1, and of anything
+//! else only from [`COPY_FROM_BPP`] bits a pixel. It's kept only when it's
+//! much smaller, which a phone's HEVC, at about 0.1 bits a pixel, seldom
+//! allows. Browsers that can't play a video are sent it transcoded live by
+//! the stream stack, never a copy made for them.
 
 use std::{path::Path, process::Stdio, time::Duration};
 
@@ -34,10 +35,12 @@ pub const VIDEO_PRESET: u8 = 6;
 const VIDEO_TUNE: u8 = 0;
 /// Seconds between the copy's keyframes, so a seek decodes at most this much.
 const KEYFRAME_SECONDS: u8 = 2;
-/// Bits a pixel a source browsers play needs before its copy is worth
-/// making: below it, no H.264 measured came out at two thirds of its size.
+/// Bits a pixel a source needs before its copy is worth making: below it,
+/// no H.264 measured, and no phone's HEVC, came out at two thirds of its
+/// size.
 pub const COPY_FROM_BPP: f64 = 0.3;
-/// The most a copy's video spends, against its source's bits a second.
+/// The most a copy's video spends, against its source's bits a second, so
+/// a hard clip isn't encoded far past its original only to be thrown away.
 pub const CAP_OF_SOURCE: f64 = 0.8;
 /// The copy's Opus, per channel, when its audio isn't AAC.
 const OPUS_BPS_PER_CHANNEL: u32 = 80_000;
@@ -76,9 +79,8 @@ pub struct VideoProbe {
 /// Whether a video gets a copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CopyPlan {
-    /// An AV1 copy, `for_browsers` when some browsers can't play the
-    /// original and it's made for them whether or not it saves space.
-    Copy { for_browsers: bool },
+    /// An AV1 copy, kept if it comes out small enough to stand in.
+    Copy,
     /// None, for this reason: the original is kept as it is.
     Keep(&'static str),
 }
@@ -146,22 +148,17 @@ impl VideoProbe {
     }
 
     /// Whether to make a copy. AV1 has none: a copy would be the same codec
-    /// at a lower quality. Anything browsers can't all play (HEVC) has one,
-    /// which they play. Anything else has one only from [`COPY_FROM_BPP`]
-    /// bits a pixel up, as below it a copy at [`VIDEO_CRF`] saves little.
+    /// at a lower quality. Anything else has one only from [`COPY_FROM_BPP`]
+    /// bits a pixel up, as below it a copy at [`VIDEO_CRF`] saves too little
+    /// to stand in for it. Whether a browser plays it doesn't count: the
+    /// stream stack transcodes for one that can't.
     pub fn copy(&self) -> CopyPlan {
-        let codec = self.report.video.as_ref().map(|v| v.codec);
-        let for_browsers = !matches!(
-            codec,
-            Some(VideoCodec::H264 | VideoCodec::Av1 | VideoCodec::Vp9 | VideoCodec::Vp8)
-        );
-        match codec {
+        match self.report.video.as_ref().map(|v| v.codec) {
             Some(VideoCodec::Av1) => CopyPlan::Keep("already AV1"),
-            _ if for_browsers => CopyPlan::Copy { for_browsers },
             _ if self.bits_per_pixel().is_some_and(|bpp| bpp < COPY_FROM_BPP) => {
                 CopyPlan::Keep("already few bits a pixel")
             }
-            _ => CopyPlan::Copy { for_browsers },
+            _ => CopyPlan::Copy,
         }
     }
 
@@ -524,9 +521,8 @@ mod tests {
         assert!(!args.contains("use_metadata_tags"), "{args}");
     }
 
-    /// Phones' HEVC is copied for browsers that can't play it whatever its
-    /// bits; anything they all play only when a copy would save space, and
-    /// AV1 never.
+    /// Only what a copy may stand in for is copied, whichever browsers play
+    /// it, and AV1 never.
     #[test]
     fn copies_by_codec_and_bits_a_pixel() {
         let with = |codec: &str, profile: &str, bit_rate: u64| {
@@ -539,18 +535,14 @@ mod tests {
         // 1080p30 at 12 Mb/s is 0.19 bits a pixel; at 40, 0.64.
         assert_eq!(
             with("hevc", "Main 10", 12_000_000),
-            CopyPlan::Copy { for_browsers: true }
+            CopyPlan::Keep("already few bits a pixel")
         );
+        assert_eq!(with("hevc", "Main 10", 40_000_000), CopyPlan::Copy);
         assert_eq!(
             with("h264", "High", 12_000_000),
             CopyPlan::Keep("already few bits a pixel")
         );
-        assert_eq!(
-            with("h264", "High", 40_000_000),
-            CopyPlan::Copy {
-                for_browsers: false
-            }
-        );
+        assert_eq!(with("h264", "High", 40_000_000), CopyPlan::Copy);
         assert_eq!(
             with("av1", "Main", 40_000_000),
             CopyPlan::Keep("already AV1")

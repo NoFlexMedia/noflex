@@ -225,7 +225,8 @@ fn decode_with_ffmpeg(dir: &std::path::Path, bytes: &[u8]) -> image::RgbImage {
 }
 
 /// A Live Photo's still and clip, sent apart, become one capture by their
-/// ContentIdentifier, and the clip's HEVC gets a copy browsers play.
+/// ContentIdentifier, and the clip's HEVC, at a phone's bits a pixel, is
+/// probed and kept as it is.
 #[tokio::test]
 async fn a_live_photo_s_heic_and_mov_pair_up() {
     if !ffmpeg_reads_heif() {
@@ -263,8 +264,23 @@ async fn a_live_photo_s_heic_and_mov_pair_up() {
     assert!(
         files
             .iter()
-            .any(|f| f.role == PhotoFileRole::Motion && f.origin == PhotoFileOrigin::Optimized),
-        "the clip is copied for browsers: {files:?}"
+            .all(|f| f.role != PhotoFileRole::Motion || f.origin == PhotoFileOrigin::Upload),
+        "the clip has no copy: {files:?}"
+    );
+    let clip = files
+        .iter()
+        .find(|f| f.role == PhotoFileRole::Motion)
+        .expect("the clip");
+    let probed = f
+        .store
+        .media_file_by_id(clip.media_file_id)
+        .await
+        .expect("media")
+        .expect("there");
+    assert!(
+        probed.probe.0["codecs"]
+            .as_str()
+            .is_some_and(|c| c.starts_with("hvc1."))
     );
 }
 

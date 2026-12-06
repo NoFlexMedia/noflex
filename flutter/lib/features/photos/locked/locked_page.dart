@@ -92,6 +92,7 @@ class _LockedFolderPageState extends State<LockedFolderPage> {
       getIt<GraphqlService>(),
       getIt<TokenStore>(),
       locked: true,
+      restore: true,
       moveIn: _moveInFound,
     ),
     transport: HttpTransport(),

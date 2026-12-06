@@ -3,6 +3,7 @@
 // The queue's server, over GraphQL and the signed byte route.
 
 import 'package:ferry/ferry.dart';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../../../graphql/__generated__/schema.schema.gql.dart';
@@ -21,6 +22,7 @@ class GraphqlPhotoUploadApi implements PhotoUploadApi {
     this._tokens, {
     this.fidelity,
     this.locked = false,
+    this.restore = false,
     this.moveIn,
   });
 
@@ -33,22 +35,30 @@ class GraphqlPhotoUploadApi implements PhotoUploadApi {
   /// Straight into the Locked Folder, which must be unlocked meanwhile.
   final bool locked;
 
+  /// Sent on purpose rather than backed up: a photo the library keeps only
+  /// as its storage-saver copy goes again, bringing its original back.
+  /// Backup leaves it off, so it doesn't undo the storage saver.
+  final bool restore;
+
   /// For [locked]: move in a photo the library has out in Photos, which the
   /// server finds by checksum rather than receive it again.
   final Future<void> Function(String workId)? moveIn;
 
-  @override
-  Future<Set<String>> checksumsPresent(List<String> checksums) async {
-    // What it answers is ordinary Photos, which says nothing of what the
-    // Locked Folder has: beginning each one asks the right side.
-    if (locked) return const {};
-    final data = await _graphql.run(
+  /// The question [checksumsPresent] asks: of the Locked Folder when
+  /// sending there, where only what's in the folder counts.
+  @visibleForTesting
+  GPhotoChecksumsPresentReq checksumsRequest(List<String> checksums) =>
       GPhotoChecksumsPresentReq(
         (b) => b
           ..fetchPolicy = FetchPolicy.NoCache
-          ..vars.checksums.replace(checksums),
-      ),
-    );
+          ..vars.checksums.replace(checksums)
+          ..vars.locked = locked
+          ..vars.restore = restore,
+      );
+
+  @override
+  Future<Set<String>> checksumsPresent(List<String> checksums) async {
+    final data = await _graphql.run(checksumsRequest(checksums));
     return data.photoChecksumsPresent.toSet();
   }
 

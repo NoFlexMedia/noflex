@@ -78,7 +78,7 @@ The web's `PhotosNav`: Photos, Albums, Sharing, Favorites, Archive, Trash and th
 - **It locks itself**: when the server's ten minutes run out, when the app is hidden (`AppLifecycleListener.onHide`), when its page is left, and when another tab is chosen. Locking forgets its photos at once, before the server answers. A system picker it opens itself (adding photos) runs inside `holdOpen`, or picking would lock it.
 - **Its pictures never reach the disk cache.** `photoImage(url, sealed: true)` draws from memory only (`NetworkImage`), and locking evicts them (`forgetSealedImages`). Moving photos in takes whatever the timeline had cached of them out of the disk cache too (`forgetCachedPictures`).
 - On Android the window is `FLAG_SECURE` while its page is open (`dev.noflex.app/secure` on `MainActivity`): no screenshots, recordings or app-switcher preview. iOS has no such flag.
-- Adding photos straight in uploads them with `locked: true` from its own queue, which goes with the page. It skips the checksum preflight, which answers only for ordinary Photos; a file `beginPhotoUpload` finds out in Photos is moved in instead.
+- Adding photos straight in uploads them with `locked: true` from its own queue, which goes with the page. Its checksum pre-check asks with `locked: true` too, where only what's in the folder counts; a file `beginPhotoUpload` finds out in Photos is moved in instead.
 - Locking also stops a video of it in the app's player, full window or mini (`ActivePlayback.sealed`), and every lock starts a new lifetime: an unlock or a read answered after it is dropped, and an unlock the server granted meanwhile is locked again.
 
 ## Takeout
@@ -90,6 +90,7 @@ The web's `PhotosNav`: Photos, Albums, Sharing, Favorites, Archive, Trash and th
 `backup/upload_queue.dart` is the web's `upload.svelte.ts`, with the server, the transfer and the hashing as seams; tests drive it with fakes.
 
 - Each file is hashed (SHA-256 in an isolate), checked in batches of 500 with `photoChecksumsPresent`, then begun (`beginPhotoUpload`) and sent as one `PUT` of the whole file to the signed URL with `Content-Type: application/octet-stream`.
+- **The pre-check's `restore` is for deliberate uploads only**: picked, shared and Locked Folder uploads pass it, so a photo the library keeps only as its storage-saver copy goes again and gets its original back (`RESTORE`). Camera-roll backup leaves it off, or it would undo every discard the storage saver made.
 - **`RESUME` means `HEAD` the URL for `Upload-Offset`**, then `PUT` with `Content-Range: bytes {offset}-*/{size}`. The server skips bytes before its offset that are sent again, so sending the whole file is also correct, only slower.
 - `PHOTO_QUOTA_EXCEEDED` halts the whole queue (`halted`) until it's retried.
 - Files picked on desktop, and files shared from another app, go through `PhotosService.uploads` in process (`HttpTransport`).

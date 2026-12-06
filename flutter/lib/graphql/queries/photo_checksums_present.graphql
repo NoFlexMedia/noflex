@@ -1,4 +1,4 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-query PhotoChecksumsPresent($checksums: [String!]!) {
-  photoChecksumsPresent(checksums: $checksums)
+query PhotoChecksumsPresent($checksums: [String!]!, $locked: Boolean!, $restore: Boolean!) {
+  photoChecksumsPresent(checksums: $checksums, locked: $locked, restore: $restore)
 }

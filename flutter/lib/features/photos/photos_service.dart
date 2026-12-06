@@ -82,9 +82,10 @@ class PhotosService {
   UploadQueue? _uploads;
 
   /// Files picked on this device or shared to the app from another, sent
-  /// from the app itself.
+  /// from the app itself. They're sent on purpose, so one the library keeps
+  /// only as its storage-saver copy goes again, bringing its original back.
   UploadQueue get uploads => _uploads ??= UploadQueue(
-    api: GraphqlPhotoUploadApi(_graphql, getIt<TokenStore>()),
+    api: GraphqlPhotoUploadApi(_graphql, getIt<TokenStore>(), restore: true),
     transport: HttpTransport(),
     hasher: sha256OfFile,
     onFinished: (_, status) {

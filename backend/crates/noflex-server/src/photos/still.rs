@@ -28,8 +28,7 @@ use super::{
 /// gets no pictures and keeps its original.
 pub const MAX_DECODE_PIXELS: u64 = 150_000_000;
 /// The most of a still's bytes ffmpeg is handed: an image pipe holds the
-/// whole picture as one packet. It's the size whose metadata is read at
-/// upload too ([`super::ingest`]'s `MAX_METADATA_BYTES`).
+/// whole picture as one packet.
 pub const MAX_DECODE_BYTES: u64 = 256 << 20;
 /// The most pixels decoded in this process: 120 MB of RGB. Larger stills
 /// go to ffmpeg, whose memory goes when it exits and which can decode a

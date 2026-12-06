@@ -30,9 +30,12 @@ use super::{
 /// doesn't say.
 pub const DEFAULT_GRACE_DAYS: u32 = 30;
 
-/// Stills up to this size are read whole for their metadata; past it a
-/// "still" is something no camera makes, and is kept without.
-const MAX_METADATA_BYTES: u64 = 256 << 20;
+/// Stills up to this size are read whole for their metadata, as a motion
+/// photo's parts count back from its end; a phone's are well under it.
+const MAX_METADATA_BYTES: u64 = 64 << 20;
+/// How much of a larger still is kept for its metadata: what cameras write
+/// before the picture (`noflex_photos::read_still_head`).
+const METADATA_HEAD_BYTES: usize = 16 << 20;
 
 /// The widest offset from UTC anywhere uses.
 const MAX_OFFSET_MINUTES: i64 = 14 * 60;
@@ -746,10 +749,10 @@ pub fn sealed_under(locked: bool, key: &SecretKey) -> SealedUnder {
     }
 }
 
-/// The SHA-256 of an upload's plaintext, as hex, and what it says about
-/// itself: a still read whole, a clip's header.
 /// The sealed upload at `path`'s SHA-256, what it says of itself, and the
-/// container its first bytes say it is.
+/// container its first bytes say it is. It's read a chunk at a time; of a
+/// still, at most [`MAX_METADATA_BYTES`] is kept, or its first
+/// [`METADATA_HEAD_BYTES`].
 fn read_sealed(
     path: &Path,
     key: &SecretKey,
@@ -758,8 +761,14 @@ fn read_sealed(
 ) -> std::io::Result<(String, noflex_photos::StillMetadata, Option<Container>)> {
     let mut reader =
         DecryptingReader::new(key, id.into_uuid().as_bytes(), std::fs::File::open(path)?)?;
-    let keep = kind == MediaKind::Still && reader.len() <= MAX_METADATA_BYTES;
-    let mut kept = Vec::with_capacity(if keep { reader.len() as usize } else { 0 });
+    let still = kind == MediaKind::Still;
+    let whole = still && reader.len() <= MAX_METADATA_BYTES;
+    let keep = match (still, whole) {
+        (true, true) => reader.len() as usize,
+        (true, false) => METADATA_HEAD_BYTES,
+        (false, _) => 0,
+    };
+    let mut kept = Vec::with_capacity(keep);
     let mut head = Vec::with_capacity(SNIFF_LEN);
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 1 << 20];
@@ -771,12 +780,13 @@ fn read_sealed(
         hasher.update(&buffer[..n]);
         let wanted = SNIFF_LEN.saturating_sub(head.len()).min(n);
         head.extend_from_slice(&buffer[..wanted]);
-        if keep {
-            kept.extend_from_slice(&buffer[..n]);
-        }
+        let wanted = keep.saturating_sub(kept.len()).min(n);
+        kept.extend_from_slice(&buffer[..wanted]);
     }
-    let metadata = if keep {
+    let metadata = if whole {
         noflex_photos::read_still(&kept)
+    } else if still {
+        noflex_photos::read_still_head(&kept)
     } else if kind == MediaKind::Video {
         let clip = noflex_photos::read_clip(&mut reader);
         noflex_photos::StillMetadata {

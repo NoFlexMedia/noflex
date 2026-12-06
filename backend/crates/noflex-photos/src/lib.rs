@@ -155,6 +155,17 @@ impl StillMetadata {
 /// left out rather than failing the whole: a photo with damaged EXIF still
 /// has a size, and one with no XMP is still a photo.
 pub fn read_still(bytes: &[u8]) -> StillMetadata {
+    read(bytes, true)
+}
+
+/// [`read_still`] of a file too large to hold whole, from `head`, its
+/// first bytes: what cameras write before the picture (size, EXIF, XMP),
+/// without the parts carried after it, whose places count from the end.
+pub fn read_still_head(head: &[u8]) -> StillMetadata {
+    read(head, false)
+}
+
+fn read(bytes: &[u8], whole: bool) -> StillMetadata {
     let mut meta = StillMetadata::default();
     if let Ok(size) = imagesize::blob_size(bytes) {
         meta.width = u32::try_from(size.width).ok();
@@ -181,7 +192,9 @@ pub fn read_still(bytes: &[u8]) -> StillMetadata {
     if meta.taken_at.is_none() {
         meta.taken_at = packet.date_created();
     }
-    meta.components = container::components(bytes, &packet);
+    if whole {
+        meta.components = container::components(bytes, &packet);
+    }
     meta.has_gain_map = packet.has_gain_map()
         || meta
             .components
@@ -261,6 +274,13 @@ mod tests {
         let range = motion.range.start as usize..motion.range.end as usize;
         assert_eq!(&file[range], clip.as_slice());
         assert!(!meta.has_gain_map);
+
+        // Its head alone says the same of it, but nothing of its parts,
+        // whose places count back from an end it hasn't got.
+        let head = read_still_head(&file[..file.len() - clip.len() / 2]);
+        assert_eq!(head.taken_at, meta.taken_at);
+        assert_eq!(head.display_size(), meta.display_size());
+        assert!(head.components.is_empty());
     }
 
     #[test]

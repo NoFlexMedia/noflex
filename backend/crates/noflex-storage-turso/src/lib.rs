@@ -1480,6 +1480,15 @@ impl Storage for TursoStore {
             repo::photo_saver::mark_verified(conn, file)
         })
     }
+    async fn record_photo_file_probe(
+        &self,
+        file: MediaFileId,
+        probe: &serde_json::Value,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::photo_video::record_probe(conn, file, probe)
+        })
+    }
     async fn photo_originals_due(
         &self,
         now: OffsetDateTime,

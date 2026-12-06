@@ -4820,6 +4820,12 @@ type PhotoFile {
 	Where to fetch it, signed for the caller. Honours byte ranges.
 	"""
 	url: String!
+	"""
+	A video's codecs as RFC 6381 names them (`hvc1.2.4.L153.B0,mp4a.40.2`),
+	for asking a browser whether it plays the file; null for a still, and
+	for a video until it's been probed or when a codec has no such name.
+	"""
+	codecs: String
 }
 
 """

@@ -81,6 +81,23 @@ impl PhotoFile {
             None,
         )
     }
+
+    /// A video's codecs as RFC 6381 names them (`hvc1.2.4.L153.B0,mp4a.40.2`),
+    /// for asking a browser whether it plays the file; null for a still, and
+    /// for a video until it's been probed or when a codec has no such name.
+    async fn codecs(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<String>> {
+        if !self.mime.starts_with("video/") {
+            return Ok(None);
+        }
+        let media = crate::domain::complex_storage(ctx)?
+            .media_file_by_id(self.media_file_id)
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        Ok(media.and_then(|m| Some(m.probe.0.get("codecs")?.as_str()?.to_string())))
+    }
 }
 
 /// The two encodings a made picture comes in: AVIF for whatever asks for it,

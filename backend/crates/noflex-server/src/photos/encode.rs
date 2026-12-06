@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! ffmpeg for Photos: AV1 encodes of stills and videos, frames of videos,
-//! and checking that a copy decodes.
+//! ffmpeg for Photos: AV1 encodes of stills, checking that a copy decodes,
+//! and how ffmpeg reads a user's stills and videos ([`super::video`] has the
+//! rest of a video's).
 //!
 //! The pinned ffmpeg's SVT-AV1 does the encoding (`docs/IMAGE_ENCODING.md`
 //! says why it isn't linked in process). Plaintext never touches disk, and
@@ -25,7 +26,7 @@ use noflex_photos::{
     avif::{Av1Image, Nclx},
     formats::Container,
 };
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::io::AsyncWriteExt as _;
 
 use super::loopback::Lease;
 
@@ -39,12 +40,8 @@ pub const STILL_MAX_PIXELS: u32 = 16_000_000;
 pub const THUMB_CRF: u8 = 30;
 pub const PREVIEW_CRF: u8 = 24;
 pub const PICTURE_PRESET: u8 = 8;
-/// The optimized copy of a video.
-pub const VIDEO_CRF: u8 = 30;
-pub const VIDEO_PRESET: u8 = 8;
 
 const STILL_TIMEOUT: Duration = Duration::from_secs(300);
-const VIDEO_TIMEOUT: Duration = Duration::from_secs(6 * 60 * 60);
 /// How much of a still is read ahead of ffmpeg at a time.
 const FEED_CHUNK: usize = 1 << 20;
 
@@ -459,172 +456,6 @@ pub async fn decodes_whole(
         )));
     }
     Ok(())
-}
-
-/// What ffprobe says of a video's picture.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct VideoShape {
-    /// As shown, rotation applied.
-    pub width: u32,
-    pub height: u32,
-    pub hdr: bool,
-    pub seconds: f64,
-}
-
-/// Probe the video `lease` lends.
-pub async fn probe_video(ffprobe: &Path, lease: &Lease) -> Result<VideoShape, EncodeError> {
-    let mut args: Vec<String> = [
-        "-v",
-        "error",
-        "-select_streams",
-        "v:0",
-        "-show_entries",
-        "stream=width,height,color_transfer:stream_side_data=rotation:format=duration",
-        "-of",
-        "json",
-    ]
-    .iter()
-    .map(|s| (*s).to_string())
-    .collect();
-    args.extend(video_input(lease));
-    let mut command = crate::subprocess::background_command(ffprobe);
-    lease.hand_to(&mut command);
-    command.args(&args).stdin(Stdio::null()).kill_on_drop(true);
-    let output = tokio::time::timeout(STILL_TIMEOUT, command.output())
-        .await
-        .map_err(|_| EncodeError::Timeout)??;
-    if !output.status.success() {
-        return Err(EncodeError::Failed(
-            String::from_utf8_lossy(&output.stderr).trim().to_string(),
-        ));
-    }
-    let json: serde_json::Value =
-        serde_json::from_slice(&output.stdout).map_err(|e| EncodeError::Failed(e.to_string()))?;
-    let stream = &json["streams"][0];
-    let side = |n: &str| stream[n].as_u64().and_then(|v| u32::try_from(v).ok());
-    let (Some(width), Some(height)) = (side("width"), side("height")) else {
-        return Err(EncodeError::Failed("no video stream".into()));
-    };
-    let rotation = stream["side_data_list"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find_map(|d| d["rotation"].as_i64())
-        .unwrap_or(0);
-    let turned = rotation.rem_euclid(180) == 90;
-    let transfer = stream["color_transfer"].as_str().unwrap_or_default();
-    Ok(VideoShape {
-        width: if turned { height } else { width },
-        height: if turned { width } else { height },
-        hdr: matches!(transfer, "smpte2084" | "arib-std-b67"),
-        seconds: json["format"]["duration"]
-            .as_str()
-            .and_then(|d| d.parse().ok())
-            .unwrap_or(0.0),
-    })
-}
-
-/// A frame of the video `lease` lends to stand for it, upright, SDR, no
-/// larger than `edge` on its long side.
-pub async fn poster_frame(
-    ffmpeg: &Path,
-    lease: &Lease,
-    shape: VideoShape,
-    edge: u32,
-) -> Result<RgbImage, EncodeError> {
-    let scale = (f64::from(edge) / f64::from(shape.width.max(shape.height))).min(1.0);
-    let width = ((f64::from(shape.width) * scale / 2.0).round() as u32).max(1) * 2;
-    let height = ((f64::from(shape.height) * scale / 2.0).round() as u32).max(1) * 2;
-    let at = if shape.seconds > 2.0 { "1" } else { "0" };
-    let mut args: Vec<String> = vec!["-ss".into(), at.into()];
-    args.extend(video_input(lease));
-    args.extend(["-frames:v".into(), "1".into(), "-vf".into()]);
-    args.push(format!(
-        "{},{}",
-        crate::subprocess::sdr_scale(shape.hdr, width, height),
-        crate::subprocess::TO_RGB
-    ));
-    args.extend(
-        crate::subprocess::FRAME_TO_STDOUT
-            .iter()
-            .map(|s| (*s).to_string()),
-    );
-    let stdout = run(ffmpeg, &args, Input::Nothing, Some(lease), STILL_TIMEOUT).await?;
-    crate::subprocess::frame(&stdout)
-        .map_err(|e| EncodeError::Failed(e.to_string()))?
-        .ok_or_else(|| EncodeError::Failed("no frame".into()))
-}
-
-/// Encode the video `lease` lends as AV1 and Opus in fragmented MP4, handing
-/// each piece of it to `sink` as it comes. Its colour tags, rotation and
-/// metadata (when and where) carry over.
-pub async fn video_av1(
-    ffmpeg: &Path,
-    lease: &Lease,
-    mut sink: impl FnMut(&[u8]) -> std::io::Result<()>,
-) -> Result<(), EncodeError> {
-    let mut command = crate::subprocess::background_command(ffmpeg);
-    lease.hand_to(&mut command);
-    command
-        .args(["-nostdin", "-hide_banner", "-loglevel", "error"])
-        .args(video_input(lease))
-        .args(["-map", "0:v:0", "-map", "0:a:0?", "-map_metadata", "0"])
-        .args(["-c:v", "libsvtav1", "-pix_fmt", "yuv420p10le"])
-        .args(["-preset", &VIDEO_PRESET.to_string()])
-        .args(["-crf", &VIDEO_CRF.to_string()])
-        .args(["-g", "120", "-c:a", "libopus", "-b:a", "128k"])
-        .args(["-movflags", "+frag_keyframe+empty_moov+default_base_moof"])
-        .args(["-f", "mp4", "pipe:1"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let mut child = command
-        .spawn()
-        .map_err(|e| EncodeError::Failed(format!("didn't start: {e}")))?;
-    let mut stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| EncodeError::Failed("no stdout".into()))?;
-    let mut stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| EncodeError::Failed("no stderr".into()))?;
-    let errors = tokio::spawn(async move {
-        let mut text = String::new();
-        let _ = stderr.read_to_string(&mut text).await;
-        text
-    });
-    let copy = async {
-        let mut buffer = vec![0u8; 1 << 20];
-        loop {
-            let n = stdout.read(&mut buffer).await?;
-            if n == 0 {
-                break;
-            }
-            sink(&buffer[..n])?;
-        }
-        child.wait().await
-    };
-    let status = tokio::time::timeout(VIDEO_TIMEOUT, copy)
-        .await
-        .map_err(|_| EncodeError::Timeout)??;
-    if !status.success() {
-        return Err(EncodeError::Failed(
-            errors.await.unwrap_or_default().trim().to_string(),
-        ));
-    }
-    Ok(())
-}
-
-/// Decode all of the video `lease` lends, so a copy that breaks part way
-/// is caught before its original goes.
-pub async fn decodes(ffmpeg: &Path, lease: &Lease) -> Result<(), EncodeError> {
-    let mut args = video_input(lease);
-    args.extend(["-f".into(), "null".into(), "-".into()]);
-    run(ffmpeg, &args, Input::Nothing, Some(lease), VIDEO_TIMEOUT)
-        .await
-        .map(|_| ())
 }
 
 #[cfg(test)]

@@ -1073,6 +1073,14 @@ pub trait Storage:
     ) -> StorageResult<()>;
     /// Mark the optimized copy `file` as decoded and matching its original.
     async fn mark_photo_file_verified(&self, file: MediaFileId) -> StorageResult<()>;
+    /// Keep what ffprobe said of the photo video `file` as its `probe_json`:
+    /// the transcoder's report of its streams, with the RFC 6381 `codecs` a
+    /// browser is asked about. Nothing happens when `file` is gone.
+    async fn record_photo_file_probe(
+        &self,
+        file: MediaFileId,
+        probe: &serde_json::Value,
+    ) -> StorageResult<()>;
     /// Up to `limit` optimized assets whose grace period ended by `now` and
     /// that still keep an upload with an optimized copy; a locked one only
     /// from `open_locked`, as for

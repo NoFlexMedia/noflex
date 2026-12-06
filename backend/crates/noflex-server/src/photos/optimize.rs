@@ -38,6 +38,7 @@ use super::{
     files::FileKey,
     ingest::{Ingest, IngestError},
     still::{self, Still},
+    video,
 };
 
 /// Assets taken from the queue at a time.
@@ -176,7 +177,12 @@ impl Optimizer {
                 .record_photo_optimization(asset.work_id, key.sealed_under(), &outcome)
                 .await
             {
-                Ok(()) => settled += 1,
+                Ok(()) => {
+                    settled += 1;
+                    if let Optimization::Made(files) = &outcome {
+                        self.probe_copies(&asset, &key, files).await;
+                    }
+                }
                 // Moved into or out of the Locked Folder meanwhile, or its
                 // folder reset: what was made is under a key the asset left,
                 // and is made again under the new one.
@@ -233,6 +239,9 @@ impl Optimizer {
             .filter(|f| (f.origin == PhotoFileOrigin::Upload || cut_clip(f)) && !copied(f))
         {
             let video = upload.mime.starts_with("video/");
+            // A copy only some browsers need is kept whatever its size: it
+            // replaces nothing.
+            let mut for_browsers = cut_clip(upload);
             let copy = match (upload.role, asset.media) {
                 // A RAW's sensor data has no copy ffmpeg could make: it reads
                 // only the thumbnail in front of it. An animation's copy
@@ -250,13 +259,23 @@ impl Optimizer {
                     }
                     self.still(asset, key, upload).await
                 }
-                (PhotoFileRole::Primary, PhotoMedia::Video) => self.video(asset, key, upload).await,
-                (PhotoFileRole::Motion, _) if video => self.video(asset, key, upload).await,
+                (PhotoFileRole::Primary, PhotoMedia::Video) | (PhotoFileRole::Motion, _)
+                    if video =>
+                {
+                    match self.video(asset, key, upload).await {
+                        Ok(Some((copy, browsers))) => {
+                            for_browsers |= browsers;
+                            Ok(copy)
+                        }
+                        Ok(None) => continue,
+                        Err(error) => Err(error),
+                    }
+                }
                 _ => continue,
             };
             match copy {
                 // A copy no smaller saves nothing; the upload stays as it is.
-                Ok(copy) if copy.size_bytes >= upload.size_bytes && !cut_clip(upload) => {
+                Ok(copy) if copy.size_bytes >= upload.size_bytes && !for_browsers => {
                     tracing::info!(work = %asset.work_id, file = %upload.media_file_id, "photos: an optimized copy came out larger, so the original is kept");
                     let _ = tokio::fs::remove_file(&copy.path).await;
                 }
@@ -311,14 +330,26 @@ impl Optimizer {
         ))
     }
 
+    /// `upload`'s AV1 copy, if it gets one ([`video::VideoProbe::copy`]),
+    /// and whether it's made for browsers that can't play the upload, which
+    /// keeps it whatever its size.
     async fn video(
         &self,
         asset: &PhotoAsset,
         key: &FileKey,
         upload: &PhotoFile,
-    ) -> Result<PhotoFile, OptimizeError> {
+    ) -> Result<Option<(PhotoFile, bool)>, OptimizeError> {
         let lease = self.ingest.lend(key, upload).await?;
-        let shape = encode::probe_video(self.ingest.ffprobe(), &lease).await?;
+        let probe = video::probe_video(self.ingest.ffprobe(), &lease).await?;
+        self.keep_probe(asset, upload.media_file_id, &probe).await;
+        let for_browsers = match probe.copy() {
+            video::CopyPlan::Keep(why) => {
+                tracing::info!(work = %asset.work_id, file = %upload.media_file_id, why, "photos: a video keeps its original, uncopied");
+                return Ok(None);
+            }
+            video::CopyPlan::Copy { for_browsers } => for_browsers,
+        };
+        let shape = probe.shape;
         let id = MediaFileId::new();
         let path = self.ingest.made_path(
             asset.library_id,
@@ -334,7 +365,7 @@ impl Optimizer {
         let temp = key.place(dir.join(format!(".{}.tmp", uuid::Uuid::now_v7())));
         let mut writer = key.create(&temp, id.into_uuid().as_bytes())?;
         let mut size_bytes = 0u64;
-        let encoded = encode::video_av1(self.ingest.ffmpeg(), &lease, |chunk| {
+        let encoded = video::video_av1(self.ingest.ffmpeg(), &lease, &probe, |chunk| {
             size_bytes += chunk.len() as u64;
             writer.write_all(chunk)
         })
@@ -348,14 +379,46 @@ impl Optimizer {
             let _ = std::fs::remove_file(&temp);
             return Err(error);
         }
-        Ok(copy_of(
+        let copy = copy_of(
             upload,
             id,
             "video/mp4",
             (shape.width, shape.height),
             size_bytes,
             path,
-        ))
+        );
+        Ok(Some((copy, for_browsers)))
+    }
+
+    /// Keep what the video copies among `files` were probed as.
+    async fn probe_copies(&self, asset: &PhotoAsset, key: &FileKey, files: &[PhotoFile]) {
+        for file in files.iter().filter(|f| f.mime.starts_with("video/")) {
+            let probed = match self.ingest.lend(key, file).await {
+                Ok(lease) => video::probe_video(self.ingest.ffprobe(), &lease)
+                    .await
+                    .map_err(|e| e.to_string()),
+                Err(error) => Err(error.to_string()),
+            };
+            match probed {
+                Ok(probe) => self.keep_probe(asset, file.media_file_id, &probe).await,
+                Err(error) => {
+                    tracing::warn!(work = %asset.work_id, %error, "photos: probing a video's copy failed");
+                }
+            }
+        }
+    }
+
+    /// Keep what `file` was probed as, for browsers to be asked whether
+    /// they play it. Losing it costs only that.
+    async fn keep_probe(&self, asset: &PhotoAsset, file: MediaFileId, probe: &video::VideoProbe) {
+        if let Err(error) = self
+            .ingest
+            .storage()
+            .record_photo_file_probe(file, &probe.stored())
+            .await
+        {
+            tracing::warn!(work = %asset.work_id, %error, "photos: keeping a video's probe failed");
+        }
     }
 
     async fn discard_with(
@@ -412,7 +475,10 @@ impl Optimizer {
         };
         let files = storage.photo_files(asset.work_id).await?;
         for copy in files.iter().filter(|f| {
-            f.origin == PhotoFileOrigin::Optimized && f.source_id.is_some() && !f.verified
+            f.origin == PhotoFileOrigin::Optimized
+                && f.source_id.is_some()
+                && !f.verified
+                && stands_in(f, &files)
         }) {
             self.verify(asset, &key, copy).await?;
             storage.mark_photo_file_verified(copy.media_file_id).await?;
@@ -456,9 +522,9 @@ impl Optimizer {
             size
         } else {
             let lease = self.ingest.lend(key, copy).await?;
-            let shape = encode::probe_video(self.ingest.ffprobe(), &lease).await?;
-            encode::decodes(self.ingest.ffmpeg(), &lease).await?;
-            (shape.width, shape.height)
+            let probe = video::probe_video(self.ingest.ffprobe(), &lease).await?;
+            video::decodes(self.ingest.ffmpeg(), &lease).await?;
+            (probe.shape.width, probe.shape.height)
         };
         if expected != Some(size) {
             return Err(OptimizeError::Mismatch(format!(
@@ -492,6 +558,18 @@ fn copy_of(
         checksum: None,
         verified: false,
     }
+}
+
+/// Whether `copy` stands in for the upload it was made from, which then
+/// goes: a still's always, a video's only when it's at most two thirds of
+/// its size, as the store judges it too. A video's copy made for browsers
+/// alone stays beside its original, unverified.
+fn stands_in(copy: &PhotoFile, files: &[PhotoFile]) -> bool {
+    !copy.mime.starts_with("video/")
+        || files
+            .iter()
+            .find(|u| Some(u.media_file_id) == copy.source_id)
+            .is_some_and(|u| copy.size_bytes * 3 <= u.size_bytes * 2)
 }
 
 /// A still's size as shown, orientation applied.

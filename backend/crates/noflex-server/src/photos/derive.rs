@@ -43,6 +43,7 @@ use super::{
     files::FileKey,
     ingest::{Ingest, IngestError},
     still::{self, Still},
+    video,
 };
 
 /// Thumbnails' long edge, for grids at twice their size on dense screens.
@@ -100,13 +101,10 @@ impl Pictures {
         Self { ingest, ffmpeg }
     }
 
-    /// `asset` as one upright picture no larger than a preview, and the
-    /// original when it's a still whose original is kept.
-    async fn source(
-        &self,
-        asset: &PhotoAsset,
-        key: &FileKey,
-    ) -> Result<(DynamicImage, Option<(PhotoFile, Still)>), DeriveError> {
+    /// `asset` as one upright picture no larger than a preview, the original
+    /// when it's a still whose original is kept, and a video's file and what
+    /// it was probed as.
+    async fn source(&self, asset: &PhotoAsset, key: &FileKey) -> Result<Source, DeriveError> {
         let files = self.ingest.storage().photo_files(asset.work_id).await?;
         let primary = |origin| {
             files
@@ -119,13 +117,17 @@ impl Pictures {
             .ok_or_else(|| DeriveError::Unreadable("no file to make pictures from".into()))?;
         if asset.media == PhotoMedia::Video {
             let lease = self.ingest.lend(key, &source).await?;
-            let shape = encode::probe_video(self.ingest.ffprobe(), &lease)
+            let probe = video::probe_video(self.ingest.ffprobe(), &lease)
                 .await
                 .map_err(|e| DeriveError::Unreadable(e.to_string()))?;
-            let frame = encode::poster_frame(&self.ffmpeg, &lease, shape, PREVIEW_EDGE)
+            let frame = video::poster_frame(&self.ffmpeg, &lease, probe.shape, PREVIEW_EDGE)
                 .await
                 .map_err(|e| DeriveError::Unreadable(e.to_string()))?;
-            return Ok((DynamicImage::ImageRgb8(frame), None));
+            return Ok(Source {
+                picture: DynamicImage::ImageRgb8(frame),
+                original: None,
+                video: Some((source, probe)),
+            });
         }
         let still = Still::open(&self.ingest, key, &source).await?;
         let embedded = match noflex_photos::formats::is_raw(&source.mime) {
@@ -140,7 +142,11 @@ impl Pictures {
             None => decode(&self.ffmpeg, &still, stored_size(asset), PREVIEW_EDGE).await?,
         };
         let original = (source.origin == PhotoFileOrigin::Upload).then_some((source, still));
-        Ok((picture, original))
+        Ok(Source {
+            picture,
+            original,
+            video: None,
+        })
     }
 
     /// `asset` as one upright picture, decoded from its upload or its
@@ -151,7 +157,7 @@ impl Pictures {
         asset: &PhotoAsset,
         key: &FileKey,
     ) -> Result<DynamicImage, DeriveError> {
-        Ok(self.source(asset, key).await?.0)
+        Ok(self.source(asset, key).await?.picture)
     }
 
     /// Encode `picture` as `format` for `kind`.
@@ -227,7 +233,7 @@ impl Pictures {
         kind: PhotoDerivativeKind,
         format: PhotoImageFormat,
     ) -> Result<PhotoDerivative, DeriveError> {
-        let (picture, _) = self.source(asset, key).await?;
+        let picture = self.source(asset, key).await?.picture;
         let rendered = tokio::task::spawn_blocking(move || render(picture))
             .await
             .map_err(joined)?;
@@ -350,6 +356,16 @@ impl Pictures {
         }
         Ok(made)
     }
+}
+
+/// What a photo's or video's pictures are made from.
+struct Source {
+    /// Upright, no larger than a preview.
+    picture: DynamicImage,
+    /// A still's original, while it's kept.
+    original: Option<(PhotoFile, Still)>,
+    /// A video's file, and what it was probed as.
+    video: Option<(PhotoFile, video::VideoProbe)>,
 }
 
 /// Makes pictures for whatever lacks them, woken by each upload that lands
@@ -545,12 +561,29 @@ impl Deriver {
         key: &FileKey,
         pregenerate: bool,
     ) -> Result<Derivation, DeriveError> {
-        let (picture, original) = self.pictures.source(asset, key).await?;
+        let Source {
+            picture,
+            original,
+            video,
+        } = self.pictures.source(asset, key).await?;
         let (width, height) = (picture.width(), picture.height());
+        if let Some((file, probe)) = &video {
+            // What browsers are asked whether they play it.
+            if let Err(error) = self
+                .ingest
+                .storage()
+                .record_photo_file_probe(file.media_file_id, &probe.stored())
+                .await
+            {
+                tracing::warn!(work = %asset.work_id, %error, "photos: keeping a video's probe failed");
+            }
+        }
         // A video's upload doesn't say its size, nor does a RAW whose
-        // header imagesize can't read (CR3, RAF): the picture shown does.
-        let size = match asset.media {
-            PhotoMedia::Video => Some((width, height)),
+        // header imagesize can't read (CR3, RAF): the video's probe, or the
+        // picture shown, does.
+        let size = match (&video, asset.media) {
+            (Some((_, probe)), _) => Some((probe.shape.width, probe.shape.height)),
+            (None, PhotoMedia::Video) => Some((width, height)),
             _ if asset.width.is_none() => Some(
                 match noflex_photos::Orientation::new(asset.orientation)
                     .is_some_and(|o| o.swaps_axes())

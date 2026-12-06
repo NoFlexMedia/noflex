@@ -806,17 +806,42 @@ pub(crate) async fn mark_verified(conn: &Connection, file: MediaFileId) -> Stora
     Ok(())
 }
 
-/// Optimized, past its discard date, and still keeping an upload that has a
-/// copy, with nothing of the capture only in its original: not an
-/// animation, whose copy is one frame, and with its parts cut out, so a
-/// motion photo's clip and Top Shot's frames outlive it.
-const DUE: &str = "fidelity = 'optimized' AND original_discard_at IS NOT NULL \
+/// Whether the optimized copy `o` stands in for the upload whose media file
+/// is `u_id`: a still's always, a video's only when it's at most two thirds
+/// of its size. A video copy made for browsers that can't play the original
+/// (a phone's HEVC) isn't otherwise worth what re-encoding loses
+/// (`docs/IMAGE_ENCODING.md#optimized-videos`).
+macro_rules! replaces {
+    ($o:literal, $u_id:literal) => {
+        concat!(
+            "(",
+            $o,
+            ".mime NOT LIKE 'video/%' OR (SELECT size_bytes FROM media_files \
+             WHERE id = ",
+            $o,
+            ".media_file_id) * 3 <= (SELECT size_bytes FROM media_files \
+             WHERE id = ",
+            $u_id,
+            ") * 2)"
+        )
+    };
+}
+
+/// Optimized, past its discard date, and still keeping an upload with a
+/// copy that stands in for it, with nothing of the capture only in its
+/// original: not an animation, whose copy is one frame, and with its parts
+/// cut out, so a motion photo's clip and Top Shot's frames outlive it.
+const DUE: &str = concat!(
+    "fidelity = 'optimized' AND original_discard_at IS NOT NULL \
      AND original_discard_at <= ?1 AND is_animated = 0 AND parts_unread = 0 AND derived = 1 \
      AND (has_motion = 0 OR EXISTS (SELECT 1 FROM photo_files m \
          WHERE m.work_id = photo_assets.work_id AND m.role = 'motion')) \
      AND EXISTS (SELECT 1 FROM photo_files u JOIN photo_files o ON o.source_id = u.media_file_id \
          WHERE u.work_id = photo_assets.work_id AND u.origin = 'upload' \
-             AND o.origin = 'optimized')";
+             AND o.origin = 'optimized' AND ",
+    replaces!("o", "u.media_file_id"),
+    ")"
+);
 
 pub(crate) async fn originals_due(
     conn: &Connection,
@@ -856,8 +881,13 @@ pub(crate) async fn discard_originals(
     }
     let gone = files_where(
         conn,
-        "f.work_id = ?1 AND f.origin = 'upload' AND EXISTS (SELECT 1 FROM photo_files o \
-             WHERE o.source_id = f.media_file_id AND o.origin = 'optimized' AND o.verified = 1)",
+        concat!(
+            "f.work_id = ?1 AND f.origin = 'upload' AND EXISTS (SELECT 1 FROM photo_files o \
+             WHERE o.source_id = f.media_file_id AND o.origin = 'optimized' AND o.verified = 1 \
+                 AND ",
+            replaces!("o", "f.media_file_id"),
+            ")"
+        ),
         vec![id(work.into_uuid())],
     )
     .await?;

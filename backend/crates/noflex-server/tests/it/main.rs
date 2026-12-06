@@ -34,6 +34,7 @@ mod photo_saver;
 mod photo_sharing;
 mod photo_tasks;
 mod photo_vault;
+mod photo_videos;
 mod photos;
 mod plugin_lifecycle;
 mod plugin_links;

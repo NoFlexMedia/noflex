@@ -25,8 +25,10 @@ import '../../../widgets/nf_press.dart';
 import '../../../widgets/nf_state.dart';
 import '../../browse/work_browser.dart';
 import '../albums_page.dart' show ThumbSquare;
+import '../photo_cards.dart';
 import '../photo_models.dart';
-import 'photo_grid.dart';
+import '../photo_set.dart';
+import '../scope_view.dart';
 import 'places_map.dart';
 
 typedef Place = GPhotoPlacesData_photoPlaces;
@@ -71,15 +73,30 @@ class PlacesPage extends StatefulWidget {
   State<PlacesPage> createState() => _PlacesPageState();
 }
 
+/// Wide enough for the map and the photos side by side.
+const _sideBySide = 900.0;
+
 class _PlacesPageState extends State<PlacesPage> {
   final _places = signal<List<Place>?>(null);
   final _map = signal<GPhotoMapViewData?>(null);
   final _error = signal<String?>(null);
 
+  /// The dot picked on the map: its photos, and whether they're read yet.
+  final _picked = signal<List<String>?>(null);
+  final _reading = signal(false);
+  late final _dot = PhotoSet(onChanged: () => unawaited(_reloadMap()));
+  var _pickedAt = 0;
+
   @override
   void initState() {
     super.initState();
     unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _dot.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -95,13 +112,42 @@ class _PlacesPageState extends State<PlacesPage> {
     } on Exception catch (cause) {
       _error.value = cause.toString();
     }
+    await _reloadMap();
+  }
+
+  Future<void> _reloadMap() async {
     try {
-      _map.value = await graphql.run(
+      final map = await getIt<GraphqlService>().run(
         GPhotoMapViewReq((b) => b..fetchPolicy = FetchPolicy.NetworkOnly),
       );
+      if (mounted) _map.value = map;
     } on Exception {
       // Without the map, the list is all there is.
     }
+  }
+
+  /// Show the photos under a dot, read a few at a time.
+  Future<void> _pick(List<String> ids) async {
+    final at = ++_pickedAt;
+    batch(() {
+      _picked.value = ids;
+      _reading.value = true;
+    });
+    final photos = await readPhotos(ids);
+    if (!mounted || at != _pickedAt) return;
+    batch(() {
+      _dot.show(photos);
+      _reading.value = false;
+    });
+  }
+
+  void _clear() {
+    _pickedAt++;
+    batch(() {
+      _picked.value = null;
+      _reading.value = false;
+      _dot.controller.selection.clear();
+    });
   }
 
   void _open(Place place) => unawaited(
@@ -125,8 +171,8 @@ class _PlacesPageState extends State<PlacesPage> {
             );
           }
           return Padding(
-            padding: EdgeInsets.all(gutter),
-            child: const NfSkeleton(height: 260),
+            padding: EdgeInsets.fromLTRB(gutter, 12, gutter, 0),
+            child: const NfSkeleton(height: 360),
           );
         }
         if (places.isEmpty) {
@@ -139,88 +185,65 @@ class _PlacesPageState extends State<PlacesPage> {
                 'camera app is allowed to use location.',
           );
         }
-        final map = _map.value;
-        final compact = context.windowClass.isCompact;
-        return RefreshIndicator(
-          onRefresh: _load,
-          child: ListView(
-            padding: EdgeInsets.fromLTRB(gutter, 12, gutter, 48),
-            children: [
-              if (map?.photoMap case final style?
-                  when map!.photoMapPoints.isNotEmpty) ...[
-                SizedBox(
-                  height: compact ? 360 : 480,
-                  child: PlacesMap(
-                    styleUrl: style.styleUrl,
-                    attribution: style.attribution,
-                    points: [
-                      for (final point in map.photoMapPoints)
-                        (
-                          workId: point.workId,
-                          latitude: point.latitude,
-                          longitude: point.longitude,
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 26),
-              ],
-              for (final (:country, :cities) in countriesOf(places)) ...[
-                InkWell(
-                  onTap: () => _open(country),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Text.rich(
-                      TextSpan(
-                        children: [
-                          TextSpan(text: '${country.name}  '),
-                          TextSpan(
-                            text: '${country.assetCount}',
-                            style: NfType.caption,
-                          ),
-                        ],
-                      ),
-                      style: NfType.sectionTitle,
+        final data = _map.value;
+        final style = data?.photoMap;
+        final picked = _picked.value;
+        if (style == null || data!.photoMapPoints.isEmpty) {
+          return _PlaceList(places: places, onOpen: _open, onRefresh: _load);
+        }
+        final map = PlacesMap(
+          styleUrl: style.styleUrl,
+          attribution: style.attribution,
+          points: [
+            for (final point in data.photoMapPoints)
+              (
+                workId: point.workId,
+                latitude: point.latitude,
+                longitude: point.longitude,
+              ),
+          ],
+          selected: picked?.toSet(),
+          onSelect: (ids) => unawaited(_pick(ids)),
+        );
+        // With nothing picked, the places beside the map; a dot picked,
+        // just its photos.
+        final pane = picked == null
+            ? _PlaceList(places: places, onOpen: _open, onRefresh: _load)
+            : _DotPhotos(
+                set: _dot,
+                count: picked.length,
+                reading: _reading.value,
+                onClear: _clear,
+              );
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.maxWidth >= _sideBySide) {
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    flex: 11,
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(gutter, 12, 0, gutter),
+                      child: map,
                     ),
                   ),
+                  Expanded(flex: 9, child: pane),
+                ],
+              );
+            }
+            final height = (constraints.maxHeight * 0.42).clamp(220.0, 420.0);
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: EdgeInsets.fromLTRB(gutter, 8, gutter, 4),
+                  child: SizedBox(height: height, child: map),
                 ),
-                const SizedBox(height: 10),
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final columns = compact
-                        ? 2
-                        : (constraints.maxWidth / 194).floor().clamp(2, 8);
-                    final gap = compact ? 10.0 : 14.0;
-                    final width =
-                        (constraints.maxWidth - gap * (columns - 1)) / columns;
-                    return Wrap(
-                      spacing: gap,
-                      runSpacing: 16,
-                      children: [
-                        for (final (:city, :region) in cities)
-                          SizedBox(
-                            width: width,
-                            child: _PlaceCard(
-                              place: city,
-                              detail:
-                                  '${region == null ? '' : '${region.name} · '}'
-                                  '${city.assetCount} '
-                                  '${city.assetCount == 1 ? 'photo' : 'photos'}',
-                              onTap: () => _open(city),
-                            ),
-                          ),
-                      ],
-                    );
-                  },
-                ),
-                const SizedBox(height: 30),
+                Expanded(child: pane),
               ],
-              Text(
-                'Place names from GeoNames, CC BY 4.0.',
-                style: NfType.caption,
-              ),
-            ],
-          ),
+            );
+          },
         );
       },
     );
@@ -232,7 +255,176 @@ class _PlacesPageState extends State<PlacesPage> {
   }
 }
 
-class _PlaceCard extends StatelessWidget {
+/// Countries, each with its cities as cards.
+class _PlaceList extends StatelessWidget {
+  const _PlaceList({
+    required this.places,
+    required this.onOpen,
+    required this.onRefresh,
+  });
+
+  final List<Place> places;
+  final void Function(Place place) onOpen;
+  final Future<void> Function() onRefresh;
+
+  @override
+  Widget build(BuildContext context) {
+    final gutter = context.gutter;
+    return RefreshIndicator(
+      onRefresh: onRefresh,
+      child: ListView(
+        padding: EdgeInsets.fromLTRB(gutter, 16, gutter, 48),
+        children: [
+          for (final (:country, :cities) in countriesOf(places)) ...[
+            NfSectionHead(
+              country.name,
+              onTap: () => onOpen(country),
+              trailing: Text(
+                '${country.assetCount} '
+                '${country.assetCount == 1 ? 'photo' : 'photos'}',
+                style: NfType.caption,
+              ),
+            ),
+            const SizedBox(height: 12),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final columns = (constraints.maxWidth / 190).floor().clamp(
+                  2,
+                  8,
+                );
+                const gap = 14.0;
+                final width =
+                    (constraints.maxWidth - gap * (columns - 1)) / columns;
+                return Wrap(
+                  spacing: gap,
+                  runSpacing: 20,
+                  children: [
+                    for (final (:city, :region) in cities)
+                      SizedBox(
+                        width: width,
+                        child: _PlaceCard(
+                          place: city,
+                          detail:
+                              '${region == null ? '' : '${region.name} · '}'
+                              '${city.assetCount} '
+                              '${city.assetCount == 1 ? 'photo' : 'photos'}',
+                          onTap: () => onOpen(city),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: 30),
+          ],
+          Text('Place names from GeoNames, CC BY 4.0.', style: NfType.caption),
+        ],
+      ),
+    );
+  }
+}
+
+/// The photos under the dot picked on the map, as the timeline shows them,
+/// under a chip that puts the places back.
+class _DotPhotos extends StatelessWidget {
+  const _DotPhotos({
+    required this.set,
+    required this.count,
+    required this.reading,
+    required this.onClear,
+  });
+
+  final PhotoSet set;
+  final int count;
+  final bool reading;
+  final VoidCallback onClear;
+
+  static const _extent = 60.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final gutter = context.gutter;
+    final head = Padding(
+      padding: EdgeInsets.fromLTRB(gutter, 12, gutter, 8),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: _FilterChip(
+          label: '$count ${count == 1 ? 'photo' : 'photos'} here',
+          onClear: onClear,
+        ),
+      ),
+    );
+    if (reading) {
+      return Stack(
+        children: [
+          const Positioned.fill(child: PhotoGridSkeleton(top: _extent - 12)),
+          head,
+        ],
+      );
+    }
+    return ScopeView(
+      controller: set.controller,
+      header: head,
+      headerExtent: _extent,
+    );
+  }
+}
+
+/// What the photos are filtered to, and a way to stop.
+class _FilterChip extends StatelessWidget {
+  const _FilterChip({required this.label, required this.onClear});
+
+  final String label;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    label: '$label. Show all places',
+    excludeSemantics: true,
+    child: NfPressable(
+      builder: (context, onPress) => Material(
+        color: NfColors.text,
+        shape: const StadiumBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onClear,
+          onHighlightChanged: onPress,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  PhosphorIconsFill.mapPin,
+                  size: 14,
+                  color: Color(0xFF0B0C0F),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: nfText(
+                    13,
+                    weight: 600,
+                    color: const Color(0xFF0B0C0F),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                const Icon(
+                  PhosphorIconsBold.x,
+                  size: 13,
+                  color: Color(0xFF0B0C0F),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _PlaceCard extends StatefulWidget {
   const _PlaceCard({
     required this.place,
     required this.detail,
@@ -244,39 +436,53 @@ class _PlaceCard extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    label: '${place.name}, $detail',
-    excludeSemantics: true,
-    child: NfPressable(
-      builder: (context, onPress) => InkWell(
-        onTap: onTap,
-        onHighlightChanged: onPress,
-        borderRadius: BorderRadius.circular(NfRadii.l),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            AspectRatio(
-              aspectRatio: 4 / 3,
-              child: ThumbSquare(
-                thumbUrl: place.cover?.thumbUrl,
-                thumbhash: place.cover?.thumbhash,
-                radius: NfRadii.l,
+  State<_PlaceCard> createState() => _PlaceCardState();
+}
+
+class _PlaceCardState extends State<_PlaceCard> {
+  final _reveal = CardReveal();
+
+  @override
+  Widget build(BuildContext context) {
+    final _PlaceCard(:place, :detail, :onTap) = widget;
+    return Semantics(
+      button: true,
+      label: '${place.name}, $detail',
+      excludeSemantics: true,
+      child: NfPressable(
+        builder: (context, onPress) => InkWell(
+          onTap: onTap,
+          onHighlightChanged: onPress,
+          onHover: (hovering) => _reveal.hovered.value = hovering,
+          hoverColor: Colors.transparent,
+          borderRadius: BorderRadius.circular(NfRadii.m),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              CardLift(
+                reveal: _reveal,
+                child: AspectRatio(
+                  aspectRatio: 4 / 3,
+                  child: ThumbSquare(
+                    thumbUrl: place.cover?.thumbUrl,
+                    thumbhash: place.cover?.thumbhash,
+                  ),
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              place.name,
-              style: NfType.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            Text(detail, style: NfType.caption, maxLines: 1),
-          ],
+              const SizedBox(height: 8),
+              Text(
+                place.name,
+                style: NfType.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              Text(detail, style: NfType.caption, maxLines: 1),
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// One place's photos, newest first.
@@ -290,16 +496,20 @@ class PlacePage extends StatefulWidget {
 }
 
 class _PlacePageState extends State<PlacePage> {
-  final _photos = signal<List<PhotoItem>?>(null);
+  late final _set = PhotoSet(onChanged: () => unawaited(_load()));
+  final _loaded = signal(false);
   final _error = signal<String?>(null);
-  late final ReadonlySignal<List<PhotoItem>> _shown = computed(
-    () => _photos.value ?? const [],
-  );
 
   @override
   void initState() {
     super.initState();
     unawaited(_load());
+  }
+
+  @override
+  void dispose() {
+    _set.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -311,11 +521,16 @@ class _PlacePageState extends State<PlacePage> {
             ..vars.id = widget.id,
         ),
       );
-      _photos.value = [
-        for (final tile in data.photoPlaceAssets) RemotePhoto.fromTile(tile),
-      ];
+      if (!mounted) return;
+      batch(() {
+        _set.show([
+          for (final tile in data.photoPlaceAssets) RemotePhoto.fromTile(tile),
+        ]);
+        _loaded.value = true;
+        _error.value = null;
+      });
     } on Exception catch (cause) {
-      _error.value = cause.toString();
+      if (mounted) _error.value = cause.toString();
     }
   }
 
@@ -331,6 +546,8 @@ class _PlacePageState extends State<PlacePage> {
     return names;
   }
 
+  static const _extent = 44.0;
+
   @override
   Widget build(BuildContext context) {
     final place = widget.places
@@ -341,8 +558,7 @@ class _PlacePageState extends State<PlacePage> {
       body: SignalBuilder(
         builder: (context) {
           final gutter = context.gutter;
-          final photos = _photos.value;
-          if (photos == null) {
+          if (!_loaded.value) {
             if (_error.value case final error?) {
               return NfState.error(
                 title: 'This place couldn’t load',
@@ -350,9 +566,10 @@ class _PlacePageState extends State<PlacePage> {
                 retry: () => unawaited(_load()),
               );
             }
-            return const Center(child: CircularProgressIndicator());
+            return const PhotoGridSkeleton(top: _extent);
           }
-          if (photos.isEmpty) {
+          final total = _set.timeline.total.value;
+          if (total == 0) {
             return const NfState(
               icon: PhosphorIconsRegular.mapPin,
               title: 'No photos here',
@@ -360,28 +577,19 @@ class _PlacePageState extends State<PlacePage> {
             );
           }
           final trail = _trail;
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: EdgeInsets.fromLTRB(gutter, 4, gutter, 12),
-                child: Text(
-                  '${trail.isEmpty ? '' : '${trail.join(' · ')} · '}'
-                  '${photos.length} ${photos.length == 1 ? 'photo' : 'photos'}',
-                  style: NfType.small,
-                ),
+          return ScopeView(
+            controller: _set.controller,
+            headerExtent: _extent,
+            header: Padding(
+              padding: EdgeInsets.fromLTRB(gutter, 4, gutter, 12),
+              child: Text(
+                '${trail.isEmpty ? '' : '${trail.join(' · ')} · '}'
+                '$total ${total == 1 ? 'photo' : 'photos'}',
+                style: NfType.small,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
-              Expanded(
-                child: PhotoGrid(
-                  photos: [
-                    for (final item in photos)
-                      if (item is RemotePhoto) item,
-                  ],
-                  padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 48),
-                  onOpen: (photo) => openListViewer(_shown, photo),
-                ),
-              ),
-            ],
+            ),
           );
         },
       ),

@@ -7,8 +7,8 @@
 // it at every zoom, which this draws itself (water, land, boundaries, roads
 // and place names, in the style's colours) rather than
 // bringing a map library in for one page. Photos are dots, gathered into
-// counted clusters where they crowd; a cluster zooms in, a dot opens its
-// photos.
+// counted clusters where they crowd. Tapping a dot or a cluster picks its
+// photos, for the page to show beside the map; only the viewer zooms it.
 
 import 'dart:async';
 import 'dart:collection';
@@ -27,10 +27,7 @@ import '../../../di.dart';
 import '../../../services/tokens.dart';
 import '../../../theme.dart';
 import '../../../widgets/nf_button.dart';
-import '../photo_details.dart';
-import '../photo_models.dart';
 import 'mvt.dart';
-import 'photo_grid.dart';
 
 typedef MapPoint = ({String workId, double latitude, double longitude});
 
@@ -74,17 +71,34 @@ List<({Offset at, List<int> members})> clusterPoints(
   return clusters;
 }
 
+/// A dot's radius, by how many photos it gathers.
+double _radius(int count) => count == 1
+    ? 8.0
+    : count < 10
+    ? 16.0
+    : count < 100
+    ? 22.0
+    : 28.0;
+
 class PlacesMap extends StatefulWidget {
   const PlacesMap({
     super.key,
     required this.styleUrl,
     required this.attribution,
     required this.points,
+    this.selected,
+    this.onSelect,
   });
 
   final String styleUrl;
   final String attribution;
   final List<MapPoint> points;
+
+  /// The photos picked, whose dots stand out while the rest step back.
+  final Set<String>? selected;
+
+  /// A dot or a cluster tapped: the photos under it.
+  final void Function(List<String> workIds)? onSelect;
 
   @override
   State<PlacesMap> createState() => _PlacesMapState();
@@ -117,10 +131,7 @@ class _PlacesMapState extends State<PlacesMap> {
   final _queue = Queue<String>();
   var _inFlight = 0;
   final _client = HttpClient();
-  late final List<Offset> _world = [
-    for (final point in widget.points)
-      mercator(point.latitude, point.longitude),
-  ];
+  late List<Offset> _world = _project(widget.points);
   Size _size = Size.zero;
   var _fitted = false;
   double _startZoom = 1;
@@ -130,6 +141,19 @@ class _PlacesMapState extends State<PlacesMap> {
   void initState() {
     super.initState();
     unawaited(_loadStyle());
+  }
+
+  static List<Offset> _project(List<MapPoint> points) => [
+    for (final point in points) mercator(point.latitude, point.longitude),
+  ];
+
+  @override
+  void didUpdateWidget(PlacesMap old) {
+    super.didUpdateWidget(old);
+    // Read again after a change: the view stays where the viewer left it.
+    if (!identical(old.points, widget.points)) {
+      _world = _project(widget.points);
+    }
   }
 
   @override
@@ -353,36 +377,15 @@ class _PlacesMapState extends State<PlacesMap> {
   // ---- Touch ----
 
   void _tap(Offset at) {
-    final hits = _clusters()
-        .where((cluster) => (cluster.at - at).distance <= 24)
-        .toList();
+    final hits = [
+      for (final cluster in _clusters())
+        if ((cluster.at - at).distance <= _radius(cluster.members.length) + 8)
+          cluster,
+    ]..sort((a, b) => (a.at - at).distance.compareTo((b.at - at).distance));
     if (hits.isEmpty) return;
-    final cluster = hits.first;
-    if (cluster.members.length > 1 && _zoom.value < _maxZoom - 1) {
-      final world = _world[cluster.members.first];
-      batch(() {
-        _center.value = world;
-        _zoom.value = math.min(_maxZoom, _zoom.value + 2);
-      });
-      return;
-    }
-    unawaited(
-      _openPhotos([
-        for (final member in cluster.members) widget.points[member].workId,
-      ]),
-    );
-  }
-
-  Future<void> _openPhotos(List<String> ids) async {
-    final details = await Future.wait([
-      for (final id in ids.take(60)) photoDetails.read(id),
+    widget.onSelect?.call([
+      for (final member in hits.first.members) widget.points[member].workId,
     ]);
-    final photos = <PhotoItem>[
-      for (final detail in details)
-        if (detail != null) RemotePhoto.fromTile(detail),
-    ];
-    if (photos.isEmpty || !mounted) return;
-    openListViewer(signal(photos), photos.first);
   }
 
   List<({Offset at, List<int> members})> _clusters() =>
@@ -497,6 +500,7 @@ class _PlacesMapState extends State<PlacesMap> {
 
   Widget _paint(BuildContext context) {
     _arrived.value;
+    final selected = widget.selected;
     final sources = _sources.value;
     final zoom = _zoom.value;
     _center.value;
@@ -548,7 +552,17 @@ class _PlacesMapState extends State<PlacesMap> {
         raster: rasterTiles,
         vector: vectorTiles,
         clusters: [
-          for (final cluster in clusters) (cluster.at, cluster.members.length),
+          for (final cluster in clusters)
+            (
+              cluster.at,
+              cluster.members.length,
+              selected == null
+                  ? null
+                  : cluster.members.any(
+                      (member) =>
+                          selected.contains(widget.points[member].workId),
+                    ),
+            ),
         ],
         label: _label,
       ),
@@ -736,7 +750,10 @@ class _MapPainter extends CustomPainter {
   /// Each tile's place on screen, the part of it to draw (null: all of
   /// it), and the tile.
   final List<(Rect, Rect?, _VectorTile)> vector;
-  final List<(Offset, int)> clusters;
+
+  /// Where each is, how many it holds, and whether it's picked (null with
+  /// nothing picked).
+  final List<(Offset, int, bool?)> clusters;
   final TextPainter Function(String text, _LabelKind kind) label;
 
   double _width(List<double> at) {
@@ -819,19 +836,33 @@ class _MapPainter extends CustomPainter {
     for (final (at, painter) in labels) {
       painter.paint(canvas, at);
     }
-    final ring = Paint()
-      ..color = const Color(0xFF0B0C10)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 3;
-    final fill = Paint()..color = NfColors.accent;
-    for (final (at, count) in clusters) {
-      final radius = count == 1
-          ? 8.0
-          : count < 10
-          ? 16.0
-          : count < 100
-          ? 22.0
-          : 28.0;
+    const ink = Color(0xFF0B0C10);
+    // Picked ones last, over the rest.
+    final ordered = [
+      for (final cluster in clusters)
+        if (cluster.$3 != true) cluster,
+      for (final cluster in clusters)
+        if (cluster.$3 == true) cluster,
+    ];
+    for (final (at, count, picked) in ordered) {
+      final radius = _radius(count);
+      final dim = picked == false;
+      // Stepped back but opaque, so the map's names don't show through.
+      final fill = Paint()
+        ..color = dim
+            ? Color.lerp(NfColors.accent, const Color(0xFFC9CCC2), 0.7)!
+            : NfColors.accent;
+      final ring = Paint()
+        ..color = picked == true ? Colors.white : ink
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = picked == true ? 4 : 3;
+      if (picked == true) {
+        canvas.drawCircle(
+          at,
+          radius + 6,
+          Paint()..color = NfColors.accent.withValues(alpha: 0.3),
+        );
+      }
       canvas
         ..drawCircle(at, radius, fill)
         ..drawCircle(at, radius, ring);
@@ -839,7 +870,11 @@ class _MapPainter extends CustomPainter {
         final text = TextPainter(
           text: TextSpan(
             text: count > 999 ? '${count ~/ 1000}k' : '$count',
-            style: nfText(12.5, weight: 700, color: const Color(0xFF0B0C10)),
+            style: nfText(
+              12.5,
+              weight: 700,
+              color: dim ? const Color(0xFF55584F) : ink,
+            ),
           ),
           textDirection: TextDirection.ltr,
         )..layout();

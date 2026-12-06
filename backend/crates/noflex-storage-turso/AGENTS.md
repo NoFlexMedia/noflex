@@ -9,8 +9,13 @@ The Turso implementation of `Storage`, with its migrations in `migrations/`. The
 
 ## Query plans
 
-- **Beside `library_id`, Turso reads `photo_assets` through its `(library_id, locked, checksum)` unique index** and filters the whole library: name `photo_assets_timeline` with `INDEXED BY` for a time range, and look ids up with no `library_id` beside them, checking it after (`repo/photo_intelligence.rs` `assets_in`).
+- **Beside `library_id`, Turso reads `photo_assets` through its `(library_id, locked, checksum)` unique index** and filters the whole library: name `photo_assets_timeline` with `INDEXED BY` for a time range or a newest-first page, and look ids up with no `library_id` beside them, checking it after (`repo/photo_intelligence.rs` `assets_in`), or as `+library_id` where it must stay in the SQL (`refresh_fidelity`).
+- **`photo_assets_timeline` ends with `work_id`**, so `ORDER BY taken_at DESC, work_id DESC` reads in order and stops at the `LIMIT`. Turso's sorter (`USE TEMP B-TREE FOR ORDER BY`) is slow: never sort a whole library or set for one page.
+- **A page of a place's or a person's photos is `member_page`**: down the timeline while the set is large next to the page's end, else each of its photos looked up from the set (`CROSS JOIN` keeps that join order) and ordered in Rust.
+- **A correlated subquery in a grouped `SELECT` runs for every row, not every group**: the per-place cover that did so made Places quadratic. Aggregate in one pass and merge in Rust (`places`, `cluster_summary`).
+- **Turso picks between two single-column indexes blindly** (`photo_detections` by cluster or by work inside an `EXISTS`): name the one that's selective with `INDEXED BY`.
 - **An `IN` list on a column after the first of an index is a scan** (`embeddings.target_id`): look each id up alone.
+- Check a new Photos read's plan with `EXPLAIN QUERY PLAN` against a library of tens of thousands of photos; `photo_scale_tests.rs` bounds Places and people at a thousand.
 
 ## Lexical search
 

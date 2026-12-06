@@ -1109,17 +1109,8 @@ pub(crate) async fn clusters(
     let mut rows = conn
         .query(
             &format!(
-                "SELECT c.id, c.kind, c.name, c.hidden, c.confirmed, \
-                 (SELECT COUNT(DISTINCT d.work_id) FROM photo_detections d \
-                     JOIN photo_assets a ON a.work_id = d.work_id \
-                     WHERE d.cluster_id = c.id AND {LISTED}) AS photos, \
-                 COALESCE((SELECT d.id FROM photo_detections d JOIN photo_assets a ON a.work_id = d.work_id \
-                     WHERE d.id = c.cover_id AND d.cluster_id = c.id AND {LISTED}), \
-                     (SELECT d.id FROM photo_detections d JOIN photo_assets a ON a.work_id = d.work_id \
-                     WHERE d.cluster_id = c.id AND {LISTED} \
-                     ORDER BY d.quality DESC, d.id LIMIT 1)) AS cover \
-                 FROM photo_clusters c WHERE {clause} \
-                 ORDER BY (c.name IS NULL), photos DESC, c.id"
+                "SELECT c.id, c.kind, c.name, c.hidden, c.confirmed, c.cover_id \
+                 FROM photo_clusters c WHERE {clause}"
             ),
             params,
         )
@@ -1134,13 +1125,13 @@ pub(crate) async fn clusters(
             col_text_opt(&row.get_value(2).map_err(map_turso)?)?,
             int_at(&row, 3)? != 0,
             int_at(&row, 4)? != 0,
-            u32::try_from(int_at(&row, 5)?).unwrap_or(u32::MAX),
-            opt_uuid_at(&row, 6)?,
+            opt_uuid_at(&row, 5)?,
         ));
     }
     drop(rows);
     let mut out = Vec::with_capacity(found.len());
-    for (cluster, kind, name, hidden, confirmed, asset_count, cover) in found {
+    for (cluster, kind, name, hidden, confirmed, chosen) in found {
+        let (asset_count, cover) = cluster_summary(conn, cluster, chosen).await?;
         // A cluster whose every photo is in the trash isn't shown.
         if asset_count == 0 {
             continue;
@@ -1163,7 +1154,59 @@ pub(crate) async fn clusters(
             cover,
         });
     }
+    out.sort_by(|a, b| {
+        (
+            a.name.is_none(),
+            std::cmp::Reverse(a.asset_count),
+            a.id.into_uuid(),
+        )
+            .cmp(&(
+                b.name.is_none(),
+                std::cmp::Reverse(b.asset_count),
+                b.id.into_uuid(),
+            ))
+    });
     Ok(out)
+}
+
+/// How many listed photos `cluster` is in, and the detection standing for
+/// it: `chosen` while it's listed, else its best. One read of its members,
+/// as picking the best in SQL sorts them all.
+async fn cluster_summary(
+    conn: &Connection,
+    cluster: PhotoClusterId,
+    chosen: Option<uuid::Uuid>,
+) -> StorageResult<(u32, Option<uuid::Uuid>)> {
+    let mut rows = conn
+        .query(
+            &format!(
+                "SELECT d.id, d.work_id, d.quality FROM photo_detections d \
+                 JOIN photo_assets a ON a.work_id = d.work_id \
+                 WHERE d.cluster_id = ?1 AND {LISTED}"
+            ),
+            vec![id(cluster.into_uuid())],
+        )
+        .await
+        .map_err(map_turso)?;
+    let mut works = HashSet::new();
+    let mut best: Option<(f32, uuid::Uuid)> = None;
+    let mut chosen_listed = false;
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        let detection = uuid_at(&row, 0)?;
+        works.insert(uuid_at(&row, 1)?);
+        let quality = real_at(&row, 2)?;
+        chosen_listed |= chosen == Some(detection);
+        // Highest quality first, then the lowest id.
+        if best.is_none_or(|(q, d)| quality > q || (quality == q && detection < d)) {
+            best = Some((quality, detection));
+        }
+    }
+    let cover = if chosen_listed {
+        chosen
+    } else {
+        best.map(|(_, detection)| detection)
+    };
+    Ok((u32::try_from(works.len()).unwrap_or(u32::MAX), cover))
 }
 
 pub(crate) async fn cluster(
@@ -1184,21 +1227,157 @@ pub(crate) async fn cluster_assets(
     limit: u32,
     offset: u32,
 ) -> StorageResult<Vec<PhotoAsset>> {
-    assets(
-        conn,
-        &format!(
-            "a.library_id = ?1 AND {LISTED} AND a.work_id IN \
-             (SELECT d.work_id FROM photo_detections d WHERE d.cluster_id = ?2 AND d.library_id = ?1) \
-             ORDER BY a.taken_at DESC, a.work_id DESC LIMIT ?3 OFFSET ?4"
-        ),
-        vec![
-            library_value(library),
-            id(cluster.into_uuid()),
-            Value::Integer(i64::from(limit.max(1))),
-            Value::Integer(i64::from(offset)),
-        ],
-    )
-    .await
+    member_page(conn, library, Members::Cluster(cluster), limit, offset).await
+}
+
+// ---- Pages of a place's or a person's photos ---------------------------
+
+/// Whose photos a page lists.
+#[derive(Clone, Copy)]
+enum Members {
+    Place(TagId),
+    Cluster(PhotoClusterId),
+}
+
+/// How many times a page's end a set's photos must number before the page
+/// is read down the timeline rather than from the set. Down the timeline a
+/// page reads about its end over the set's share of the library; from the
+/// set, every one of its photos.
+const DENSE: u32 = 20;
+
+impl Members {
+    fn key(self) -> Value {
+        match self {
+            Self::Place(tag) => id(tag.into_uuid()),
+            Self::Cluster(cluster) => id(cluster.into_uuid()),
+        }
+    }
+
+    /// How many of its photos there are up to `?2`, in any library, given
+    /// its key as `?1`.
+    fn count_sql(self) -> &'static str {
+        match self {
+            Self::Place(_) => {
+                "SELECT COUNT(*) FROM (SELECT 1 FROM tag_assignments \
+                 WHERE tag_id = ?1 AND target_kind = 'work' LIMIT ?2)"
+            }
+            Self::Cluster(_) => {
+                "SELECT COUNT(*) FROM (SELECT 1 FROM photo_detections \
+                 WHERE cluster_id = ?1 LIMIT ?2)"
+            }
+        }
+    }
+
+    /// Its photos `a`, each looked up by id from the set, given its key as
+    /// `?1`. A photo may come more than once.
+    fn source_sql(self) -> &'static str {
+        match self {
+            Self::Place(_) => {
+                "tag_assignments ta CROSS JOIN photo_assets a \
+                 WHERE ta.tag_id = ?1 AND ta.target_kind = 'work' AND a.work_id = ta.target_id"
+            }
+            Self::Cluster(_) => {
+                "photo_detections d CROSS JOIN photo_assets a \
+                 WHERE d.cluster_id = ?1 AND a.work_id = d.work_id"
+            }
+        }
+    }
+
+    /// Whether photo `a` is one of them, given its key as `?1`.
+    fn holds_sql(self) -> &'static str {
+        match self {
+            Self::Place(_) => {
+                "EXISTS (SELECT 1 FROM tag_assignments ta \
+                 WHERE ta.tag_id = ?1 AND ta.target_kind = 'work' AND ta.target_id = a.work_id)"
+            }
+            // Turso would otherwise read the cluster's every detection for
+            // each photo.
+            Self::Cluster(_) => {
+                "EXISTS (SELECT 1 FROM photo_detections d INDEXED BY photo_detections_work \
+                 WHERE d.work_id = a.work_id AND d.cluster_id = ?1)"
+            }
+        }
+    }
+}
+
+/// A page of `members`' listed photos in `library`, newest first.
+///
+/// Beside `library_id`, Turso reads the whole library and sorts it for any
+/// page. A set with many photos is read down `photo_assets_timeline`,
+/// which stops at the page's end; a smaller one has each of its photos
+/// looked up (the `CROSS JOIN` keeps that order) and ordered here.
+async fn member_page(
+    conn: &Connection,
+    library: LibraryId,
+    members: Members,
+    limit: u32,
+    offset: u32,
+) -> StorageResult<Vec<PhotoAsset>> {
+    let limit = limit.max(1);
+    let cap = offset.saturating_add(limit).saturating_mul(DENSE);
+    let mut rows = conn
+        .query(
+            members.count_sql(),
+            vec![members.key(), Value::Integer(i64::from(cap) + 1)],
+        )
+        .await
+        .map_err(map_turso)?;
+    let count = match rows.next().await.map_err(map_turso)? {
+        Some(row) => int_at(&row, 0)?,
+        None => 0,
+    };
+    drop(rows);
+    let mut page = Vec::with_capacity(limit as usize);
+    if count > i64::from(cap) {
+        let mut rows = conn
+            .query(
+                &format!(
+                    "SELECT a.work_id FROM photo_assets a INDEXED BY photo_assets_timeline \
+                     WHERE a.library_id = ?2 AND {LISTED} AND {} \
+                     ORDER BY a.taken_at DESC, a.work_id DESC LIMIT ?3 OFFSET ?4",
+                    members.holds_sql()
+                ),
+                vec![
+                    members.key(),
+                    library_value(library),
+                    Value::Integer(i64::from(limit)),
+                    Value::Integer(i64::from(offset)),
+                ],
+            )
+            .await
+            .map_err(map_turso)?;
+        while let Some(row) = rows.next().await.map_err(map_turso)? {
+            page.push(WorkId::from_uuid(uuid_at(&row, 0)?));
+        }
+    } else {
+        let mut rows = conn
+            .query(
+                &format!(
+                    "SELECT a.taken_at, a.work_id FROM {} AND a.library_id = ?2 AND {LISTED}",
+                    members.source_sql()
+                ),
+                vec![members.key(), library_value(library)],
+            )
+            .await
+            .map_err(map_turso)?;
+        let mut listed = Vec::new();
+        while let Some(row) = rows.next().await.map_err(map_turso)? {
+            listed.push((
+                col_text(&row.get_value(0).map_err(map_turso)?)?.to_string(),
+                uuid_at(&row, 1)?,
+            ));
+        }
+        listed.sort_unstable_by(|a, b| b.cmp(a));
+        listed.dedup();
+        page.extend(
+            listed
+                .into_iter()
+                .skip(offset as usize)
+                .take(limit as usize)
+                .map(|(_, work)| WorkId::from_uuid(work)),
+        );
+    }
+    assets_in(conn, library, &page).await
 }
 
 pub(crate) async fn detections_of(
@@ -1470,44 +1649,97 @@ fn place_level(slug: &str) -> u32 {
     }
 }
 
+/// Every place `library`'s listed photos were taken at, the most photos
+/// first, countries before regions before towns.
+///
+/// Two reads, each one pass, merged here: the library's listed photos down
+/// its timeline, and every place's photos from its own tag. Joined in SQL,
+/// Turso looks a photo up once for each of its places and reads the
+/// library again for each place's cover.
 pub(crate) async fn places(
     conn: &Connection,
     library: LibraryId,
 ) -> StorageResult<Vec<PhotoPlace>> {
+    let mut taken: HashMap<uuid::Uuid, String> = HashMap::new();
     let mut rows = conn
         .query(
             &format!(
-                "SELECT t.id, t.display, t.parent_id, t.slug, COUNT(*) AS photos, \
-                 (SELECT a2.work_id FROM photo_assets a2 \
-                     JOIN tag_assignments ta2 ON ta2.target_kind = 'work' AND ta2.target_id = a2.work_id \
-                     WHERE ta2.tag_id = t.id AND a2.library_id = ?1 AND a2.trashed_at IS NULL AND a2.locked = 0 \
-                     ORDER BY a2.taken_at DESC LIMIT 1) AS cover \
-                 FROM tags t \
-                 JOIN tag_assignments ta ON ta.tag_id = t.id AND ta.target_kind = 'work' \
-                 JOIN photo_assets a ON a.work_id = ta.target_id \
-                 WHERE t.namespace = ?2 AND a.library_id = ?1 AND {LISTED} \
-                 GROUP BY t.id ORDER BY photos DESC, t.display"
+                "SELECT a.work_id, a.taken_at FROM photo_assets a \
+                 INDEXED BY photo_assets_timeline WHERE a.library_id = ?1 AND {LISTED}"
             ),
-            vec![
-                library_value(library),
-                Value::Text(PLACE_TAG_NAMESPACE.into()),
-            ],
+            vec![library_value(library)],
         )
         .await
         .map_err(map_turso)?;
-    let mut out = Vec::new();
     while let Some(row) = rows.next().await.map_err(map_turso)? {
-        let slug = col_text(&row.get_value(3).map_err(map_turso)?)?.to_string();
-        out.push(PhotoPlace {
-            tag_id: TagId::from_uuid(uuid_at(&row, 0)?),
-            name: col_text(&row.get_value(1).map_err(map_turso)?)?.to_string(),
-            parent_id: opt_uuid_at(&row, 2)?.map(TagId::from_uuid),
-            level: place_level(&slug),
-            asset_count: u32::try_from(int_at(&row, 4)?).unwrap_or(u32::MAX),
-            cover_id: WorkId::from_uuid(uuid_at(&row, 5)?),
-        });
+        taken.insert(
+            uuid_at(&row, 0)?,
+            col_text(&row.get_value(1).map_err(map_turso)?)?.to_string(),
+        );
     }
-    out.sort_by_key(|place| place.level);
+    drop(rows);
+    // Each place's count and newest photo, which covers it as its page
+    // opens: newest by time, then by id.
+    let mut found: HashMap<uuid::Uuid, (u32, (&str, uuid::Uuid))> = HashMap::new();
+    let mut rows = conn
+        .query(
+            "SELECT tag_id, target_id FROM tag_assignments \
+             WHERE tag_id IN (SELECT id FROM tags WHERE namespace = ?1) AND target_kind = 'work'",
+            vec![Value::Text(PLACE_TAG_NAMESPACE.into())],
+        )
+        .await
+        .map_err(map_turso)?;
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        let work = uuid_at(&row, 1)?;
+        let Some(at) = taken.get(&work) else {
+            continue;
+        };
+        let newest = (at.as_str(), work);
+        let place = found.entry(uuid_at(&row, 0)?).or_insert((0, newest));
+        place.0 += 1;
+        place.1 = place.1.max(newest);
+    }
+    drop(rows);
+    let tags: Vec<uuid::Uuid> = found.keys().copied().collect();
+    let mut out = Vec::with_capacity(tags.len());
+    for chunk in tags.chunks(500) {
+        let placeholders = (1..=chunk.len())
+            .map(|i| format!("?{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut rows = conn
+            .query(
+                &format!(
+                    "SELECT id, display, parent_id, slug FROM tags WHERE id IN ({placeholders})"
+                ),
+                chunk.iter().map(|tag| id(*tag)).collect::<Vec<_>>(),
+            )
+            .await
+            .map_err(map_turso)?;
+        while let Some(row) = rows.next().await.map_err(map_turso)? {
+            let tag = uuid_at(&row, 0)?;
+            let Some(&(asset_count, (_, cover))) = found.get(&tag) else {
+                continue;
+            };
+            let slug = row.get_value(3).map_err(map_turso)?;
+            let level = place_level(col_text(&slug)?);
+            out.push(PhotoPlace {
+                tag_id: TagId::from_uuid(tag),
+                name: col_text(&row.get_value(1).map_err(map_turso)?)?.to_string(),
+                parent_id: opt_uuid_at(&row, 2)?.map(TagId::from_uuid),
+                level,
+                asset_count,
+                cover_id: WorkId::from_uuid(cover),
+            });
+        }
+    }
+    out.sort_by(|a, b| {
+        (a.level, std::cmp::Reverse(a.asset_count), &a.name).cmp(&(
+            b.level,
+            std::cmp::Reverse(b.asset_count),
+            &b.name,
+        ))
+    });
     Ok(out)
 }
 
@@ -1547,23 +1779,21 @@ pub(crate) async fn place_assets(
     limit: u32,
     offset: u32,
 ) -> StorageResult<Vec<PhotoAsset>> {
-    assets(
-        conn,
-        &format!(
-            "a.library_id = ?1 AND {LISTED} AND a.work_id IN \
-             (SELECT ta.target_id FROM tag_assignments ta JOIN tags t ON t.id = ta.tag_id \
-              WHERE ta.target_kind = 'work' AND ta.tag_id = ?2 AND t.namespace = ?3) \
-             ORDER BY a.taken_at DESC, a.work_id DESC LIMIT ?4 OFFSET ?5"
-        ),
-        vec![
-            library_value(library),
-            id(place.into_uuid()),
-            Value::Text(PLACE_TAG_NAMESPACE.into()),
-            Value::Integer(i64::from(limit.max(1))),
-            Value::Integer(i64::from(offset)),
-        ],
-    )
-    .await
+    let mut rows = conn
+        .query(
+            "SELECT 1 FROM tags WHERE id = ?1 AND namespace = ?2",
+            vec![
+                id(place.into_uuid()),
+                Value::Text(PLACE_TAG_NAMESPACE.into()),
+            ],
+        )
+        .await
+        .map_err(map_turso)?;
+    if rows.next().await.map_err(map_turso)?.is_none() {
+        return Ok(Vec::new());
+    }
+    drop(rows);
+    member_page(conn, library, Members::Place(place), limit, offset).await
 }
 
 pub(crate) async fn map_points(
@@ -1575,8 +1805,9 @@ pub(crate) async fn map_points(
         .query(
             &format!(
                 "SELECT a.work_id, a.latitude, a.longitude FROM photo_assets a \
+                 INDEXED BY photo_assets_timeline \
                  WHERE a.library_id = ?1 AND {LISTED} AND a.latitude IS NOT NULL \
-                 AND a.longitude IS NOT NULL ORDER BY a.taken_at DESC LIMIT ?2"
+                 AND a.longitude IS NOT NULL ORDER BY a.taken_at DESC, a.work_id DESC LIMIT ?2"
             ),
             vec![
                 library_value(library),

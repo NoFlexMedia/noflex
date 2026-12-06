@@ -100,6 +100,8 @@ macro_rules! transact {
 // After `transact!`, which they use.
 mod photo_intelligence;
 mod photo_privacy;
+#[cfg(test)]
+mod photo_scale_tests;
 mod photo_vectors;
 
 #[derive(Clone, Debug)]

@@ -723,8 +723,10 @@ CREATE TABLE IF NOT EXISTS photo_assets (
     UNIQUE (library_id, locked, checksum)
 );
 
+-- With `work_id`, a page newest first (`taken_at DESC, work_id DESC`) is
+-- read in its order and stops at its end, sorting nothing.
 CREATE INDEX IF NOT EXISTS photo_assets_timeline
-    ON photo_assets(library_id, taken_at);
+    ON photo_assets(library_id, taken_at, work_id);
 
 CREATE INDEX IF NOT EXISTS photo_assets_underived
     ON photo_assets(derived);

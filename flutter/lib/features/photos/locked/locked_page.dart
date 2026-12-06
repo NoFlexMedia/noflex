@@ -169,79 +169,84 @@ class _LockedFolderPageState extends State<LockedFolderPage> {
     ];
   }
 
-  Future<void> _more() async {
+  /// The open folder's own actions, behind the bar's overflow.
+  List<PhotosMenuItem> _more() {
     final photos = _folder.photos.value ?? const <RemotePhoto>[];
-    await runFromMenu('Locked Folder', [
+    return [
       if (photos.isNotEmpty)
-        PhotoAction(
-          key: 'zip',
-          label: 'Save all',
-          icon: PhosphorIconsRegular.fileZip,
-          run: () => savePhotos(photos),
+        PhotosMenuItem(
+          'Save all',
+          PhosphorIconsRegular.fileZip,
+          () => unawaited(savePhotos(photos)),
         ),
-      PhotoAction(
-        key: 'passphrase',
-        label: 'Change passphrase…',
-        icon: PhosphorIconsRegular.key,
-        run: openChangePassphrase,
+      PhotosMenuItem(
+        'Change passphrase…',
+        PhosphorIconsRegular.key,
+        () => unawaited(openChangePassphrase()),
       ),
-      PhotoAction(
-        key: 'reset',
-        label: 'Delete Locked Folder…',
-        icon: PhosphorIconsRegular.trash,
+      PhotosMenuItem(
+        'Delete Locked Folder…',
+        PhosphorIconsRegular.trash,
+        () => unawaited(_reset()),
         danger: true,
-        run: _reset,
       ),
-    ]);
+    ];
   }
 
   Future<void> _reset() => openResetLockedFolder();
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: const PhotosBar(title: 'Locked Folder', uploads: false),
-    body: Stack(
-      children: [
-        Positioned.fill(
-          child: SignalBuilder(
-            builder: (context) {
-              final folder = _folder.folder.value;
-              final error = _folder.error.value;
-              if (folder == null) {
-                if (error != null) {
-                  return NfState.error(
-                    title: 'The Locked Folder couldn’t load',
-                    message: error,
-                    retry: () => unawaited(_folder.load()),
-                  );
+  Widget build(BuildContext context) => SignalBuilder(
+    builder: (context) => Scaffold(
+      appBar: PhotosBar(
+        title: 'Locked Folder',
+        uploads: false,
+        more: (_folder.folder.value?.setUp ?? false) && _folder.unlocked.value
+            ? _more()
+            : const [],
+      ),
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: SignalBuilder(
+              builder: (context) {
+                final folder = _folder.folder.value;
+                final error = _folder.error.value;
+                if (folder == null) {
+                  if (error != null) {
+                    return NfState.error(
+                      title: 'The Locked Folder couldn’t load',
+                      message: error,
+                      retry: () => unawaited(_folder.load()),
+                    );
+                  }
+                  return const Center(child: CircularProgressIndicator());
                 }
-                return const Center(child: CircularProgressIndicator());
-              }
-              if (!folder.setUp) return const _SetUp();
-              if (!_folder.unlocked.value) {
-                return _Unlock(onForgot: () => unawaited(_reset()));
-              }
-              return _Open(
-                items: _items,
-                onAdd: () => unawaited(_add()),
-                onMore: () => unawaited(_more()),
-                actions: _viewerActions,
-              );
-            },
+                if (!folder.setUp) return const _SetUp();
+                if (!_folder.unlocked.value) {
+                  return _Unlock(onForgot: () => unawaited(_reset()));
+                }
+                return _Open(
+                  items: _items,
+                  onAdd: () => unawaited(_add()),
+                  actions: _viewerActions,
+                );
+              },
+            ),
           ),
-        ),
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: 0,
-          child: SignalBuilder(
-            builder: (context) => switch (_shownQueue.value) {
-              final queue? => UploadTray(queue: queue),
-              null => const SizedBox.shrink(),
-            },
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: SignalBuilder(
+              builder: (context) => switch (_shownQueue.value) {
+                final queue? => UploadTray(queue: queue),
+                null => const SizedBox.shrink(),
+              },
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     ),
   );
 }
@@ -331,8 +336,6 @@ class _SetUpState extends State<_SetUp> {
   @override
   Widget build(BuildContext context) => _Intro(
     children: [
-      Text('Locked Folder', style: NfType.display),
-      const SizedBox(height: 10),
       Text(
         'Photos you move here are sealed under a passphrase only you know. '
         'They leave your timeline, search and everywhere else, and show only '
@@ -436,8 +439,6 @@ class _UnlockState extends State<_Unlock> {
   @override
   Widget build(BuildContext context) => _Intro(
     children: [
-      Text('Locked Folder', style: NfType.display),
-      const SizedBox(height: 10),
       Text(
         'Enter your passphrase to see what’s in it. It stays unlocked here '
         'for ten minutes, until you leave it, or until NoFlex goes to the '
@@ -492,13 +493,11 @@ class _Open extends SignalWidget {
   const _Open({
     required this.items,
     required this.onAdd,
-    required this.onMore,
     required this.actions,
   });
 
   final ReadonlySignal<List<PhotoItem>> items;
   final VoidCallback onAdd;
-  final VoidCallback onMore;
   final ViewerActions actions;
 
   @override
@@ -534,11 +533,6 @@ class _Open extends SignalWidget {
             icon: const Icon(PhosphorIconsRegular.lockSimple, size: 16),
             onPressed: () =>
                 unawaited(getIt<ToastService>().attempt(folder.lockNow)),
-          ),
-          NfIconButton(
-            icon: PhosphorIconsRegular.dotsThreeVertical,
-            label: 'More',
-            onPressed: onMore,
           ),
         ],
       ),

@@ -31,7 +31,10 @@
 
   let root = $state();
   let width = $state(0);
-  /** How far the page has scrolled into the timeline, and the window's height. */
+  /**
+   * How far the page has scrolled into the timeline, measured from under the
+   * fixed top bar, which covers what's above it; and the window's height.
+   */
   let offset = $state(0);
   let viewport = $state(800);
 
@@ -92,9 +95,10 @@
   // Months above the screen growing or shrinking as they're read mustn't
   // move what's on it: the month at the top of the screen stays put.
   let anchor = null;
+  const covered = () => parseFloat(getComputedStyle(root).getPropertyValue("--topbar-h")) || 0;
   function measure() {
     if (!root) return;
-    offset = -root.getBoundingClientRect().top;
+    offset = covered() - root.getBoundingClientRect().top;
     viewport = window.innerHeight;
     const at = blocks.findLast((block) => block.top <= Math.max(0, offset));
     anchor = at ? { month: at.month.month, top: at.top } : null;
@@ -122,7 +126,7 @@
   });
 
   function jump(top) {
-    window.scrollTo({ top: root.getBoundingClientRect().top + window.scrollY + top });
+    window.scrollTo({ top: root.getBoundingClientRect().top + window.scrollY + top - covered() });
   }
 
   function pick(asset, range) {

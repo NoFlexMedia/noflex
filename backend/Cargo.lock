@@ -3307,6 +3307,7 @@ dependencies = [
  "hex",
  "image",
  "libc",
+ "moxcms",
  "noflex-auth",
  "noflex-core",
  "noflex-crypto",

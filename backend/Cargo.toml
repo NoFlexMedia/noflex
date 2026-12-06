@@ -116,6 +116,8 @@ sysinfo = { version = "0.40", default-features = false, features = ["system", "n
 # Media processing
 base64 = "0.23"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "pnm", "webp"] }
+# ICC profiles, to bring a photo's pictures into sRGB; the one `image` uses.
+moxcms = "0.8"
 # jpegli's encoder in Rust; docs/IMAGE_ENCODING.md measured it against C++ jpegli.
 zenjpeg = { version = "0.8", default-features = false }
 rusty-chromaprint = "0.3"

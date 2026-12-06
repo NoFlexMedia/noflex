@@ -13,6 +13,7 @@
 mod analysis;
 mod avif;
 mod cluster_worker;
+mod colour;
 mod convert;
 mod derive;
 mod edit;

@@ -39,7 +39,7 @@ use noflex_storage::{
 };
 
 use super::{
-    encode,
+    colour, encode,
     files::FileKey,
     ingest::{Ingest, IngestError},
     still::{self, Still},
@@ -636,15 +636,43 @@ fn stored_size(asset: &PhotoAsset) -> Option<(u32, u32)> {
     asset.width.zip(asset.height)
 }
 
-/// `still` upright, no larger than `edge` a side unless it's decoded in
-/// process: there if it can be, else by ffmpeg. `size` is its pixels as
-/// stored, where its upload said, which bounds what it costs to decode.
+/// `still` upright and in sRGB ([`colour`]), no larger than `edge` a side
+/// unless it's decoded in process: there if it can be, else by ffmpeg.
+/// `size` is its pixels as stored, where its upload said, which bounds what
+/// it costs to decode.
 pub(super) async fn decode(
     ffmpeg: &std::path::Path,
     still: &Still,
     size: Option<(u32, u32)>,
     edge: u32,
 ) -> Result<DynamicImage, DeriveError> {
+    let (picture, icc) = decode_as_stored(ffmpeg, still, size, edge).await?;
+    let icc = match icc {
+        Some(icc) => Some(icc),
+        // What ffmpeg decodes, a HEIF's or a large JPEG's, says its profile
+        // in a box or segment that's read here.
+        None => still
+            .read_with(|source| noflex_photos::Embedded::read_from(source).icc)
+            .await
+            .ok()
+            .flatten(),
+    };
+    Ok(match icc {
+        Some(icc) => tokio::task::spawn_blocking(move || colour::to_srgb(picture, &icc))
+            .await
+            .map_err(joined)?,
+        None => picture,
+    })
+}
+
+/// [`decode`]'s pixels as the still stores them, and the colour profile
+/// its decoder read, where it read one.
+async fn decode_as_stored(
+    ffmpeg: &std::path::Path,
+    still: &Still,
+    size: Option<(u32, u32)>,
+    edge: u32,
+) -> Result<(DynamicImage, Option<Vec<u8>>), DeriveError> {
     use noflex_photos::formats::Container;
     let unreadable = |why: &str| DeriveError::Unreadable(why.to_string());
     let mut size = size;
@@ -655,7 +683,7 @@ pub(super) async fn decode(
         Some(Container::Jpeg | Container::Png | Container::Webp)
     ) {
         match decode_in_process(still.reader().await?).await {
-            InProcess::Decoded(picture) => return Ok(picture),
+            InProcess::Decoded(picture, icc) => return Ok((picture, icc)),
             InProcess::TooLarge(width, height) => size = Some((width, height)),
             InProcess::Unreadable => {}
         }
@@ -686,7 +714,7 @@ pub(super) async fn decode(
         .input(&decoder)
         .await
         .map_err(|_| unreadable("not a picture ffmpeg is handed"))?;
-    decode_input(ffmpeg, input, edge).await
+    Ok((decode_input(ffmpeg, input, edge).await?, None))
 }
 
 /// How many halvings (`-lowres`, at most 3) a JPEG of `size` is decoded
@@ -717,7 +745,8 @@ async fn decode_raw_preview(bytes: &[u8]) -> Option<DynamicImage> {
 
 /// What reading a picture in process came to.
 enum InProcess {
-    Decoded(DynamicImage),
+    /// Upright, with the colour profile it carries.
+    Decoded(DynamicImage, Option<Vec<u8>>),
     /// Past [`still::IN_PROCESS_PIXELS`]: this size as stored.
     TooLarge(u32, u32),
     Unreadable,
@@ -746,10 +775,13 @@ async fn decode_in_process(reader: super::files::Reader) -> InProcess {
         }
         let orientation =
             image::ImageDecoder::orientation(&mut decoder).unwrap_or(Orientation::NoTransforms);
+        let icc = image::ImageDecoder::icc_profile(&mut decoder)
+            .ok()
+            .flatten();
         match DynamicImage::from_decoder(decoder) {
             Ok(mut picture) => {
                 picture.apply_orientation(orientation);
-                InProcess::Decoded(picture)
+                InProcess::Decoded(picture, icc)
             }
             Err(_) => InProcess::Unreadable,
         }

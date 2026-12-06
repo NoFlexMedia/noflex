@@ -6,6 +6,9 @@
 use async_graphql::{Enum, SimpleObject};
 use noflex_core::{MediaFileId, WorkId};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+
+use crate::photos::PhotoFidelity;
 
 /// What a file of a photo or video holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
@@ -127,4 +130,17 @@ pub enum Optimization {
     Made(Vec<PhotoFile>),
     /// They couldn't be made; the asset isn't tried again.
     Failed,
+}
+
+/// A file a library keeps exactly as it was uploaded, outside the Locked
+/// Folder and the trash: what a device checks before deleting its own copy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, SimpleObject)]
+pub struct PhotoHeldOriginal {
+    /// Its SHA-256, hex.
+    pub checksum: String,
+    /// How the photo it's part of is kept: `OPTIMIZED` keeps only the
+    /// storage saver's copy once `originalDiscardAt` passes.
+    pub fidelity: PhotoFidelity,
+    /// When the original goes; null while it's kept for good.
+    pub original_discard_at: Option<OffsetDateTime>,
 }

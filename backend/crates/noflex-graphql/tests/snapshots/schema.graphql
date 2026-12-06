@@ -4675,6 +4675,26 @@ enum PhotoFileRole {
 }
 
 """
+A file a library keeps exactly as it was uploaded, outside the Locked
+Folder and the trash: what a device checks before deleting its own copy.
+"""
+type PhotoHeldOriginal {
+	"""
+	Its SHA-256, hex.
+	"""
+	checksum: String!
+	"""
+	How the photo it's part of is kept: `OPTIMIZED` keeps only the
+	storage saver's copy once `originalDiscardAt` passes.
+	"""
+	fidelity: PhotoFidelity!
+	"""
+	When the original goes; null while it's kept for good.
+	"""
+	originalDiscardAt: DateTime
+}
+
+"""
 An import into a Photos library, and how it's going.
 """
 type PhotoImport {
@@ -6513,6 +6533,15 @@ type Query {
 	without a library.
 	"""
 	photoDeviceAssetsPresent(deviceAssetIds: [String!]!): [String!]!
+	"""
+	Which of `checksums` (SHA-256, hex) the caller's library keeps right
+	now exactly as uploaded, outside the Locked Folder and the trash, and
+	how each is kept. A device asks just before deleting its own copies:
+	one absent here may not be safe to delete, and an `OPTIMIZED` one
+	keeps only the storage saver's copy once its original goes. At most
+	1000 a call. Empty without a library.
+	"""
+	photoOriginalsHeld(checksums: [String!]!): [PhotoHeldOriginal!]!
 	"""
 	The albums the caller owns or is a member of, most recently changed
 	first. Its photos are `photoTimeline(scope: {album})`.

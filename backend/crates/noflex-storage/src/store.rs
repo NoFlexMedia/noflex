@@ -600,6 +600,14 @@ pub trait Storage: crate::PhotoIntelligenceStorage + Send + Sync + 'static {
         library: LibraryId,
         device_asset_ids: &[String],
     ) -> StorageResult<Vec<String>>;
+    /// Which of `checksums` (SHA-256, hex) `library` keeps right now as the
+    /// exact file uploaded, outside the Locked Folder and the trash, each
+    /// once, with how it's kept. Where two photos hold one, `ORIGINAL` wins.
+    async fn photo_originals_held(
+        &self,
+        library: LibraryId,
+        checksums: &[String],
+    ) -> StorageResult<Vec<crate::photo_saver::PhotoHeldOriginal>>;
 
     // ---- Photos: locked folder and imports -------------------------------
     /// `library`'s Locked Folder key as its owner's passphrase wraps it,

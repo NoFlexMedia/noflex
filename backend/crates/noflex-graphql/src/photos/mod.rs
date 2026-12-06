@@ -99,11 +99,11 @@ pub struct PhotoLibrarySettingsInput {
 const MAX_UPLOAD_BYTES: u64 = 64 << 30;
 
 /// The most checksums one `photoChecksumsPresent` asks about.
-const MAX_CHECKSUMS: usize = 1000;
+pub(crate) const MAX_CHECKSUMS: usize = 1000;
 
 const QUOTA_EXCEEDED: &str = "PHOTO_QUOTA_EXCEEDED";
 
-fn is_checksum(text: &str) -> bool {
+pub(crate) fn is_checksum(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 

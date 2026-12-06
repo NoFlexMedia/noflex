@@ -31,6 +31,7 @@ use crate::{
     store::{Storage, atomic},
 };
 
+mod photo_devices;
 mod photo_intelligence;
 mod photo_saver;
 mod photo_sharing;
@@ -209,6 +210,7 @@ where
     photo_vault::photo_imports_round_trip(store).await;
     photo_sharing::run(store).await;
     photo_saver::run(store).await;
+    photo_devices::originals_held_are_the_exact_files_kept(store).await;
     photo_social::run(store).await;
     photo_edits::photo_edits_save_render_and_revert(store).await;
     photo_edits::photo_timeline_between_ranges_and_memory_dismissals(store).await;

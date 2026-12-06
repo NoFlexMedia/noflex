@@ -166,3 +166,13 @@ query AdminPhotoUsage @cache(policy: NetworkOnly) {
 mutation SetPhotoAlbumFidelity($id: ID!, $fidelity: PhotoFidelity) {
   setPhotoAlbumFidelity(id: $id, fidelity: $fidelity) { id fidelity }
 }
+
+mutation StartPhotoPlayback($work: ID!, $motion: Boolean!, $capabilities: ClientCapabilities!) {
+  startPhotoPlayback(workId: $work, motion: $motion, capabilities: $capabilities) {
+    sessionId
+    route
+    url
+    jobId
+    startPositionMs
+  }
+}

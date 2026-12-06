@@ -18,6 +18,7 @@ import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/child_page.req.gql.dart';
 import '../../graphql/queries/__generated__/media_files.req.gql.dart';
 import '../../graphql/queries/__generated__/start_live_channel.req.gql.dart';
+import '../../graphql/queries/__generated__/start_photo_playback.req.gql.dart';
 import '../../graphql/queries/__generated__/start_playback.data.gql.dart';
 import '../../graphql/queries/__generated__/start_playback.req.gql.dart';
 import '../../graphql/queries/__generated__/stop_playback.req.gql.dart';
@@ -849,10 +850,48 @@ class PlaybackService {
     return true;
   }
 
-  /// Play a file served whole at [url], with no session or progress to
-  /// keep: a video in the viewer's Photos library.
-  /// Play a file with no session. A [sealed] one (the Locked Folder's) stops
-  /// with [closeSealed].
+  /// Play the photo video [workId] of the viewer's Photos, or one shared
+  /// with them, through a session as a title's file plays: the original
+  /// where this device decodes it, which libmpv nearly always does,
+  /// otherwise a stream transcoded live. It keeps no progress. A [sealed]
+  /// one (the Locked Folder's) stops with [closeSealed], and its session
+  /// when the folder locks.
+  Future<void> playPhoto({
+    required String workId,
+    required String title,
+    bool sealed = false,
+  }) async {
+    final decoders = await _decoders.ready();
+    final data = await _graphql.run(
+      GStartPhotoPlaybackReq(
+        (b) => b.vars
+          ..work = workId
+          ..capabilities.replace(
+            buildCapabilities(
+              decoders,
+              maxBitrateBps: sessionQuality(quality.value, null).maxBitrateBps,
+            ),
+          ),
+      ),
+    );
+    final session = data.startPhotoPlayback;
+    await _show(
+      ActivePlayback(
+        title: title,
+        subtitle: '',
+        session: SessionInfo(
+          sessionId: session.sessionId,
+          route: session.route,
+          url: _absolute(session.url, null),
+          startPositionMs: session.startPositionMs,
+        ),
+        sealed: sealed,
+      ),
+    );
+  }
+
+  /// Play a file with no session, from this device. A [sealed] one (the
+  /// Locked Folder's) stops with [closeSealed].
   Future<void> playFile({
     required String url,
     required String title,

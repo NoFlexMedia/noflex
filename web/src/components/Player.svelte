@@ -37,6 +37,7 @@
   import { chapterStops, PLAN_LABELS, SKIP_RUN_MS, skipLabel, skipRun, SUBTITLE_PLACES, subtitleBottom, subtitlePlace, TRANSCODE_REACH } from "$player";
   import { codecName, languageName, levelName, profileName, timecode } from "$format";
   import { audioChoices, subtitleLabel } from "$tracks";
+  import { hlsOptions } from "$lib/hls.js";
   import { mediaUrl } from "$lib/tokens.js";
   import { request, writeUserData } from "$lib/graphql.js";
   import { onReconnect } from "$lib/live.js";
@@ -285,20 +286,10 @@
           else error = "Adaptive streaming isn’t supported in this browser.";
           return;
         }
-        const retry = { maxNumRetry: 8, retryDelayMs: 500, maxRetryDelayMs: 3000, shouldRetry: (config, count) => count < config.maxNumRetry };
-        const policy = { default: { maxTimeToFirstByteMs: 15_000, maxLoadTimeMs: 30_000, timeoutRetry: retry, errorRetry: retry } };
-        // The server encodes a segment when it's asked for, and holds the request for up to 45 s.
-        const fragments = { default: { maxTimeToFirstByteMs: 50_000, maxLoadTimeMs: 120_000, timeoutRetry: retry, errorRetry: retry } };
         // A linear transcode's playlist grows as it encodes, which hls.js would take for a
         // live stream and join at the edge; its time zero is the offset, so this is where to start.
         const start = Math.max(0, (playback.resumeMs ?? 0) / 1000 - offset);
-        hls = new Hls({
-          enableWorker: false, backBufferLength: 60, maxBufferLength: 30,
-          manifestLoadPolicy: policy, playlistLoadPolicy: policy, fragLoadPolicy: fragments,
-          // A ladder starts as high as the last stream held, or at the top: Auto tries the best first.
-          abrEwmaDefaultEstimate: measured.bandwidthBps ?? 50_000_000,
-          ...(live ? {} : { startPosition: start }),
-        });
+        hls = new Hls(hlsOptions(live ? undefined : start));
         hls.loadSource(url);
         hls.attachMedia(video);
         // AirPlay sends the target to fetch the stream itself, and Safari offers that for a

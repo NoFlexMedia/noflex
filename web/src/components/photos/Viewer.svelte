@@ -28,7 +28,7 @@
   import { app } from "$lib/session.svelte.js";
   import { Thread } from "$lib/photos/social.svelte.js";
   import { thumbhash } from "$lib/photos/thumbhash.js";
-  import { playable } from "$lib/photos/playable.js";
+  import { attachStream, startPhotoStream, stopPhotoStream } from "$lib/photos/stream.js";
   import { modal } from "$lib/modal.js";
   import { mediaUrl } from "$lib/tokens.js";
   import { attempt } from "$lib/ui.svelte.js";
@@ -135,12 +135,62 @@
   // Only its owner edits a photo, and not in the Locked Folder.
   let editable = $derived(Boolean(detail && !locked && detail.ownerId === app.viewer?.id && (isVideo || detail.originalPreviewUrl)));
   let trim = $derived(isVideo ? detail?.edit?.recipe?.trim ?? null : null);
-  // Of a video's files, the one this browser plays: phones' HEVC isn't
-  // everywhere, nor the AV1 copy made for browsers that lack it.
-  let video = $derived(isVideo && detail ? playable(detail.files, "PRIMARY") : null);
-  let motionSrc = $derived(detail?.motionUrl ? mediaUrl(playable(detail.files, "MOTION").file?.url ?? detail.motionUrl) : null);
-  // The kept span as a media fragment, which the browser starts and stops at.
-  let videoSrc = $derived(video?.file ? mediaUrl(video.file.url) + (trim ? `#t=${trim.startMs / 1000}${trim.endMs != null ? `,${trim.endMs / 1000}` : ""}` : "") : null);
+  // A video plays through a session, as a title does: the file itself where
+  // this browser decodes it, a stream transcoded live for it where it doesn't.
+  let videoWork = $derived(isVideo && detail ? detail.workId : null);
+  let stream = $state(null);
+  let streamFailed = $state("");
+  let player = $state(null);
+  $effect(() => {
+    const work = videoWork;
+    stream = null;
+    streamFailed = "";
+    if (!work) return;
+    let live = true;
+    let opened = null;
+    startPhotoStream(work)
+      .then((started) => { if (live) stream = opened = started; else stopPhotoStream(started); })
+      .catch((cause) => { if (live) streamFailed = unplayable(cause); });
+    return () => { live = false; stopPhotoStream(opened); };
+  });
+  // From the kept span's start; `keepInTrim` holds it to its end.
+  $effect(() => {
+    if (!player || !stream) return;
+    return attachStream(player, stream, (why) => (streamFailed = why), untrack(() => (trim ? trim.startMs / 1000 : 0)));
+  });
+  const unplayable = (cause) =>
+    cause?.message?.includes("Locked Folder") ? "Unlock the Locked Folder to play this video." : "This video can't be played here. Download it to watch it.";
+  function directFailed(event) {
+    if (stream?.route === "DIRECT" && event.currentTarget.getAttribute("src")) streamFailed = "This browser can't play this video. Download it to watch it.";
+  }
+  // A motion photo's clip opens its session once the photo has been shown a
+  // moment, so holding it plays at once even where it's transcoded.
+  let motionWork = $derived(detail?.motionUrl ? detail.workId : null);
+  let motionStream = $state(null);
+  let motionVideo = $state(null);
+  $effect(() => {
+    const work = motionWork;
+    motionStream = null;
+    if (!work) return;
+    let live = true;
+    let opened = null;
+    const soon = setTimeout(() => {
+      startPhotoStream(work, { motion: true })
+        .then((started) => { if (live) motionStream = opened = started; else stopPhotoStream(started); })
+        .catch(() => {});
+    }, 250);
+    return () => { live = false; clearTimeout(soon); stopPhotoStream(opened); };
+  });
+  $effect(() => {
+    if (!motionVideo || !motionStream) return;
+    return attachStream(motionVideo, motionStream, () => (motionStream = null));
+  });
+  $effect(() => {
+    const clip = motionVideo;
+    if (!clip) return;
+    if (playing) { clip.currentTime = 0; clip.play().catch(() => {}); }
+    else clip.pause();
+  });
   function keepInTrim(event) {
     if (!trim) return;
     const player = event.currentTarget;
@@ -369,14 +419,14 @@
         <p class="error" role="alert">{error}</p>
       {:else if shown}
         {#if isVideo && detail}
-          <!-- svelte-ignore a11y_media_has_caption -->
-          {#if videoSrc}
-            <video src={videoSrc} poster={detail.posterUrl ?? shown.thumbUrl ? mediaUrl(detail.posterUrl ?? shown.thumbUrl) : undefined} controls autoplay playsinline ontimeupdate={keepInTrim} onplay={keepInTrim}></video>
-          {:else}
+          {#if streamFailed}
             <figure class="unplayable">
               {#if detail.posterUrl ?? shown.thumbUrl}<img src={mediaUrl(detail.posterUrl ?? shown.thumbUrl)} alt="" draggable="false" />{/if}
-              <figcaption>{video?.copyToCome ? "This browser can't play this video's format. A copy it can play is being made." : "This browser can't play this video. Download it to watch it."}</figcaption>
+              <figcaption>{streamFailed}</figcaption>
             </figure>
+          {:else}
+            <!-- svelte-ignore a11y_media_has_caption -->
+            <video bind:this={player} poster={detail.posterUrl ?? shown.thumbUrl ? mediaUrl(detail.posterUrl ?? shown.thumbUrl) : undefined} controls autoplay playsinline ontimeupdate={keepInTrim} onplay={keepInTrim} onerror={directFailed}></video>
           {/if}
         {:else if panorama}
           <PanoramaView src={mediaUrl(sphereSource(detail))} label={detail.fileName || "Panorama"} />
@@ -394,9 +444,9 @@
             {:else if pickedFrame}
               <img class="other-frame" src={mediaUrl(pickedFrame.url)} alt="" draggable="false" />
             {/if}
-            {#if playing}
+            {#if motionStream}
               <!-- svelte-ignore a11y_media_has_caption -->
-              <video class="motion" src={motionSrc} autoplay muted playsinline loop={motionOn} onended={() => (holding = false)}></video>
+              <video class="motion" class:shown={playing} bind:this={motionVideo} autoplay={playing} muted playsinline preload="auto" loop={motionOn} onended={() => (holding = false)}></video>
             {/if}
           </div>
         {/if}
@@ -500,7 +550,8 @@
   .unplayable { position: absolute; inset: 0; margin: 0; display: flex; justify-content: center; }
   .unplayable img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   .unplayable figcaption { position: absolute; bottom: 12px; max-width: calc(100% - 24px); padding: 8px 12px; border-radius: var(--r); background: var(--bg); box-shadow: var(--shadow-2); color: var(--text); font-size: 0.875rem; text-align: center; }
-  .frame video.motion { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; object-fit: contain; animation: motion-in 160ms var(--ease-out); }
+  .frame video.motion { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; object-fit: contain; opacity: 0; transition: opacity 160ms var(--ease-out); }
+  .frame video.motion.shown { opacity: 1; }
   @keyframes motion-in { from { opacity: 0; } }
   .tag { padding: 3px 8px; border-radius: 6px; background: rgb(255 255 255 / 0.14); color: #fff; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; }
   .burst { position: absolute; bottom: 14px; left: 50%; translate: -50% 0; display: flex; gap: 6px; max-width: calc(100% - 24px); padding: 6px; overflow-x: auto; border-radius: 12px; background: rgb(0 0 0 / 0.45); backdrop-filter: blur(10px); }

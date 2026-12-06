@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+mutation StartPhotoPlayback($work: ID!, $motion: Boolean! = false, $capabilities: ClientCapabilities!, $start: Int) {
+  startPhotoPlayback(workId: $work, motion: $motion, capabilities: $capabilities, startPositionMs: $start) {
+    sessionId
+    route
+    url
+    startPositionMs
+  }
+}

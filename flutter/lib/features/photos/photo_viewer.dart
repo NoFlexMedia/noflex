@@ -22,6 +22,7 @@ import 'package:signals_flutter/signals_flutter.dart';
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../layout/window.dart';
+import '../../services/toast_service.dart';
 import '../../services/nav_service.dart';
 import '../../services/session.dart';
 import '../../services/tokens.dart';
@@ -36,7 +37,6 @@ import 'locked/locked_folder.dart';
 import 'panorama_view.dart';
 import 'photo_details.dart';
 import 'photo_models.dart';
-import 'photo_saving.dart';
 import 'photo_tile.dart';
 import 'selection_bar.dart';
 import 'social/album_social.dart';
@@ -968,29 +968,32 @@ class _PageState extends State<_Page> with SingleTickerProviderStateMixin {
 
   Future<void> _play() async {
     final item = widget.item;
-    final String? url;
+    final title = DateFormat.yMMMd().format(takenLocal(item));
+    final playback = getIt<PlaybackService>();
     switch (item) {
       case RemotePhoto(:final workId):
         final detail = _detail?.value ?? await photoDetails.read(workId);
+        final sealed = item.locked;
+        // Locked while its details were read: nothing of it may play now.
+        if (sealed && !getIt<LockedFolderService>().unlocked.value) return;
         // A trimmed video plays as its trimmed cut.
-        final source = detail == null
-            ? null
-            : detail.edit?.trimmedUrl ??
-                  detail.originalUrl ??
-                  optimizedCopyOf(detail)?.url;
-        url = source == null ? null : getIt<TokenStore>().absolute(source);
+        if (detail?.edit?.trimmedUrl case final trimmed?) {
+          await playback.playFile(
+            url: getIt<TokenStore>().absolute(trimmed),
+            title: title,
+            sealed: sealed,
+          );
+          return;
+        }
+        await getIt<ToastService>().attempt(
+          () =>
+              playback.playPhoto(workId: workId, title: title, sealed: sealed),
+        );
       case LocalPhoto():
-        url = await originalPathOf(assetOf(item));
+        final path = await originalPathOf(assetOf(item));
+        if (path == null) return;
+        await playback.playFile(url: path, title: title);
     }
-    if (url == null) return;
-    final sealed = item is RemotePhoto && item.locked;
-    // Locked while its details were read: nothing of it may play now.
-    if (sealed && !getIt<LockedFolderService>().unlocked.value) return;
-    await getIt<PlaybackService>().playFile(
-      url: url,
-      title: DateFormat.yMMMd().format(takenLocal(item)),
-      sealed: sealed,
-    );
   }
 
   @override

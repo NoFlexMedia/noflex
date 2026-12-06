@@ -12,6 +12,7 @@
   import { request } from "$lib/graphql.js";
   import { modal } from "$lib/modal.js";
   import { justify } from "$lib/photos/layout.js";
+  import { attachStream, startPhotoStream, stopPhotoStream } from "$lib/photos/stream.js";
   import { thumbhash } from "$lib/photos/thumbhash.js";
   import BrandMark from "$components/BrandMark.svelte";
   import State from "$components/State.svelte";
@@ -68,6 +69,31 @@
     else if (event.key === "ArrowLeft") viewing = Math.max(0, viewing - 1);
   }
   const when = (value) => new Date(value).toLocaleDateString(undefined, { dateStyle: "long" });
+
+  // A video plays through a session the link opens: a stream the server
+  // writes without where it was taken, as the browser decodes it.
+  let isVideo = $derived(item?.media === "VIDEO" && Boolean(item.previewUrl));
+  let videoWork = $derived(isVideo ? item.id : null);
+  let stream = $state(null);
+  let streamFailed = $state("");
+  let player = $state(null);
+  $effect(() => {
+    const work = videoWork;
+    const shareToken = share?.token;
+    stream = null;
+    streamFailed = "";
+    if (!work || !shareToken) return;
+    let live = true;
+    let opened = null;
+    startPhotoStream(work, { share: shareToken })
+      .then((started) => { if (live) stream = opened = started; else stopPhotoStream(started); })
+      .catch(() => { if (live) streamFailed = "This video can’t be played right now."; });
+    return () => { live = false; stopPhotoStream(opened); };
+  });
+  $effect(() => {
+    if (!player || !stream) return;
+    return attachStream(player, stream, (why) => (streamFailed = why));
+  });
 </script>
 
 <svelte:window onkeydown={keydown} />
@@ -155,13 +181,17 @@
     <div class="bar">
       <button class="icon-btn" type="button" aria-label="Back" onclick={() => (viewing = -1)}><ArrowLeft /></button>
       <span class="spacer"></span>
-      {#if item.downloadUrl}<a class="icon-btn" href={item.downloadUrl} download aria-label={item.videoUrl ? "Save the video" : "Save"}><DownloadSimple /></a>{/if}
+      {#if item.downloadUrl}<a class="icon-btn" href={item.downloadUrl} download aria-label={isVideo ? "Save the video" : "Save"}><DownloadSimple /></a>{/if}
     </div>
     <div class="stage">
-      {#if item.videoUrl}
-        <!-- Remuxed as it's sent, so it plays from the start and seeks within what's arrived. -->
+      {#if isVideo && streamFailed}
+        <figure class="unplayable">
+          <img src={item.previewUrl ?? item.thumbUrl} alt="" draggable="false" />
+          <figcaption>{streamFailed}</figcaption>
+        </figure>
+      {:else if isVideo}
         <!-- svelte-ignore a11y_media_has_caption -->
-        <video src={item.videoUrl} poster={item.previewUrl ?? item.thumbUrl ?? undefined} controls autoplay playsinline></video>
+        <video bind:this={player} poster={item.previewUrl ?? item.thumbUrl ?? undefined} controls autoplay playsinline></video>
       {:else}
         {#if item.thumbhash}<canvas use:thumbhash={item.thumbhash} aria-hidden="true"></canvas>{/if}
         {#if item.thumbUrl}<img src={item.thumbUrl} alt="" draggable="false" />{/if}
@@ -216,6 +246,8 @@
   .stage { position: absolute; inset: 0; }
   .stage canvas, .stage img, .stage video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   .stage video { z-index: 1; }
+  .unplayable { position: absolute; inset: 0; margin: 0; display: flex; justify-content: center; }
+  .unplayable figcaption { position: absolute; bottom: 12px; max-width: calc(100% - 24px); padding: 8px 12px; border-radius: var(--r); background: var(--bg); box-shadow: var(--shadow-2); color: var(--text); font-size: 0.875rem; text-align: center; }
   .preview { opacity: 0; transition: opacity 200ms var(--ease-out); }
   .preview.loaded { opacity: 1; }
   .nav { position: absolute; z-index: 2; top: 50%; translate: 0 -50%; width: 46px; height: 46px; background: rgb(0 0 0 / 0.35); color: #fff; }

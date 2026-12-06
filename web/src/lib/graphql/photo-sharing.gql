@@ -72,7 +72,8 @@ query PublicPhotoShare($token: String!, $password: String) @cache(policy: Networ
     ownerName
     expiresAt
     allowDownload
-    items { id media takenAt aspectRatio thumbhash thumbUrl previewUrl videoUrl downloadUrl }
+    token
+    items { id media takenAt aspectRatio thumbhash thumbUrl previewUrl downloadUrl }
     comments { photoId authorName body at }
   }
 }
@@ -175,4 +176,18 @@ mutation UpdatePhotoShareLink($id: ID!, $input: UpdatePhotoShareLinkInput!) {
 
 mutation DeletePhotoShareLink($id: ID!) {
   deletePhotoShareLink(id: $id) { id }
+}
+
+mutation StartSharedPhotoPlayback($token: String!, $work: ID!, $capabilities: ClientCapabilities!) {
+  startSharedPhotoPlayback(token: $token, workId: $work, capabilities: $capabilities) {
+    sessionId
+    route
+    url
+    jobId
+    startPositionMs
+  }
+}
+
+mutation StopSharedPhotoPlayback($token: String!, $session: ID!) {
+  stopSharedPhotoPlayback(token: $token, sessionId: $session)
 }

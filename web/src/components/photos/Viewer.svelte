@@ -304,7 +304,7 @@
       {#if can.includes("trash")}<button class="icon-btn" type="button" aria-label="Move to trash" title="Move to trash" onclick={() => onaction?.("trash", tile, detail)}><Trash /></button>{/if}
     {/if}
     {#if detail?.edit?.editedUrl || detail?.edit?.trimmedUrl}
-      <Menu width={240} portal={element}>
+      <Menu width={240} portal={element ?? undefined}>
         {#snippet trigger(props)}<button {...props} class="icon-btn" type="button" aria-label="Download"><DownloadSimple /></button>{/snippet}
         {#if detail.edit.editedUrl}
           <MenuItem icon={DownloadSimple} onSelect={() => save(detail.edit.editedUrl, `${stem(detail.fileName)}-edited.jpg`)}>Download edited</MenuItem>
@@ -318,7 +318,7 @@
       <a class="icon-btn" href={mediaUrl(kept.url)} download={kept.name} aria-label={kept.label} title={kept.label}><DownloadSimple /></a>
     {/if}
     <button class="icon-btn" type="button" aria-label="Details" aria-pressed={showInfo} class:on={showInfo} onclick={() => { showInfo = !showInfo; showComments = false; }}><Info /></button>
-    <Menu width={250} portal={element}>
+    <Menu width={250} portal={element ?? undefined}>
       {#snippet trigger(props)}<button {...props} class="icon-btn" type="button" aria-label="More"><DotsThreeVertical /></button>{/snippet}
       {#if thread && tile && actions(tile).includes("favorite")}
         <MenuItem icon={Heart} onSelect={() => onaction?.("favorite", tile, detail)}>{tile.favorite ? "Remove from favorites" : "Add to favorites"}</MenuItem>

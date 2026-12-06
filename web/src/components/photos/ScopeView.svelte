@@ -252,7 +252,7 @@
 
 <AlbumPicker bind:open={picking} ids={picked ?? mine.map((tile) => tile.workId)} ondone={() => { if (!picked) selection.clear(); onchanged?.(); }} />
 <LinkSheet bind:open={linking} ids={mine.map((tile) => tile.workId)} onchanged={() => selection.clear()} />
-<UnlockDialog bind:open={unlockOpen} portal={viewerElement} reason="Unlock it to move this photo there." onunlocked={() => { const id = pendingMove; pendingMove = null; if (id) void finishMove(id); }} />
+<UnlockDialog bind:open={unlockOpen} portal={viewerElement ?? undefined} reason="Unlock it to move this photo there." onunlocked={() => { const id = pendingMove; pendingMove = null; if (id) void finishMove(id); }} />
 <EditDialog bind:open={editOpen} assets={editing} location={editLocation} onsaved={(changed) => { timeline.apply(changed, belongs); void timeline.refresh(); }} />
 
 <style>

@@ -20,6 +20,7 @@
   import { playWork } from "$lib/playback.svelte.js";
   import { app } from "$lib/session.svelte.js";
   import { attempt, confirmAction } from "$lib/ui.svelte.js";
+  import PosterSkeleton from "$components/PosterSkeleton.svelte";
   import State from "$components/State.svelte";
   import WorkCard from "$components/WorkCard.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
@@ -137,7 +138,7 @@
 
 {#snippet shelves(list, query, emptyTitle, emptyMessage)}
   {#if query.loading}
-    {#each [0, 1] as _}<div class="shelf" aria-hidden="true"><div class="skeleton" style:height="22px" style:width="220px"></div><div class="row-cards">{#each Array(6) as _}<div class="skeleton" style:aspect-ratio="2 / 3"></div>{/each}</div></div>{/each}
+    {#each [0, 1] as _}<div class="shelf" aria-hidden="true"><header><div><div class="skeleton head-skel"></div><div class="skeleton sub-skel"></div></div></header><div class="row-cards"><PosterSkeleton count={6} /></div></div>{/each}
   {:else if query.error && !query.data}
     <State kind="error" title="Couldn’t load these lists" message={query.error} action={query.retry} />
   {:else if !list.length}
@@ -222,6 +223,8 @@
   .shelf h2 { font-size: 1.2rem; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
   .synced { height: 22px; font-size: 0.72rem; }
   .shelf p { color: var(--text-3); font-size: 0.88rem; margin-top: 2px; }
+  .head-skel { width: 220px; height: 22px; border-radius: 8px; }
+  .sub-skel { width: 140px; height: 13px; margin-top: 9px; border-radius: 5px; }
   .row-cards { display: grid; grid-auto-flow: column; grid-auto-columns: clamp(130px, 13vw, 170px); gap: 16px; overflow-x: auto; padding: 6px 2px 12px; scrollbar-width: none; }
   .entry { position: relative; }
   .remove { position: absolute; top: -6px; right: -6px; z-index: 2; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: #23262d; border: 1px solid var(--line-strong); color: var(--text-2); opacity: 0; transform: scale(0.7); transition: opacity var(--t), transform 300ms var(--ease-spring), background var(--t); }

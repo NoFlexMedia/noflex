@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:signals_flutter/signals_flutter.dart';
 
+import '../theme.dart';
 import 'tokens.dart';
 
 enum ToastKind { info, success, error }
@@ -15,12 +16,25 @@ class Toast {
     this.kind, {
     this.actionLabel,
     this.action,
+    this.leaving = false,
   });
   final int id;
   final String message;
   final ToastKind kind;
   final String? actionLabel;
   final void Function()? action;
+
+  /// On its way out: still drawn while it fades and the others close up.
+  final bool leaving;
+
+  Toast _leave() => Toast(
+    id,
+    message,
+    kind,
+    actionLabel: actionLabel,
+    action: action,
+    leaving: true,
+  );
 }
 
 class ToastService {
@@ -42,15 +56,24 @@ class ToastService {
     );
     toasts.value = [...toasts.value, toast];
     Timer(
-      Duration(seconds: kind == ToastKind.error ? 6 : 4),
+      kind == ToastKind.error ? NfMotion.toastErrorLife : NfMotion.toastLife,
       () => dismiss(toast.id),
     );
   }
 
-  void dismiss(int id) => toasts.value = [
-    for (final toast in toasts.value)
-      if (toast.id != id) toast,
-  ];
+  void dismiss(int id) {
+    if (!toasts.value.any((toast) => toast.id == id && !toast.leaving)) return;
+    toasts.value = [
+      for (final toast in toasts.value) toast.id == id ? toast._leave() : toast,
+    ];
+    Timer(
+      NfMotion.toastOut + NfMotion.toastReflow,
+      () => toasts.value = [
+        for (final toast in toasts.value)
+          if (toast.id != id) toast,
+      ],
+    );
+  }
 
   /// Run a user-triggered action: failures surface as a toast, success can
   /// confirm with one. Returns the result, or null when it failed.

@@ -3,6 +3,7 @@
 // Down from the controls: the title's chapters as pictures to jump to.
 
 import { Row } from "@solidtv/solid/primitives";
+import { fadeIn, rollIn } from "$lib/motion.js";
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import type { ElementNode, NodeProps } from "@solidtv/solid";
 import { timecode } from "$format";
@@ -18,7 +19,7 @@ export const CHAPTER_THUMB = 180;
 export const CHAPTER_HEIGHT = CHAPTER_THUMB + 76;
 const RING = 6;
 
-function ChapterCard(props: NodeProps & { stop: Stop; label: string; trick?: Trickplay | null; current: boolean; onFocused: () => void; onChosen: () => void }) {
+function ChapterCard(props: NodeProps & { stop: Stop; label: string; trick?: Trickplay | null; current: boolean; rollout?: number; onFocused: () => void; onChosen: () => void }) {
   const [focused, setFocused] = createSignal(false);
   // Made once: each is a tile of a sheet the renderer only loads while this is on screen.
   const texture = thumbAt(props.trick, props.stop.positionMs);
@@ -28,7 +29,7 @@ function ChapterCard(props: NodeProps & { stop: Stop; label: string; trick?: Tri
   return (
     <view
       {...props}
-      ref={(element: ElementNode) => { node = element; }}
+      ref={(element: ElementNode) => { node = element; if (props.rollout !== undefined) rollIn(element, props.rollout); }}
       width={CHAPTER_WIDTH}
       height={CHAPTER_HEIGHT}
       scale={focused() ? 1.05 : 1}
@@ -45,7 +46,7 @@ function ChapterCard(props: NodeProps & { stop: Stop; label: string; trick?: Tri
     >
       <view width={CHAPTER_WIDTH} height={CHAPTER_THUMB} borderRadius={radius.m} color={color.surface3}>
         <Show when={texture} fallback={<Icon name="film-strip" size={48} x={(CHAPTER_WIDTH - 48) / 2} y={(CHAPTER_THUMB - 48) / 2} color={color.text3} />}>
-          <view width={CHAPTER_WIDTH} height={CHAPTER_THUMB} borderRadius={radius.m} texture={texture!} />
+          <view ref={fadeIn} width={CHAPTER_WIDTH} height={CHAPTER_THUMB} borderRadius={radius.m} texture={texture!} />
         </Show>
       </view>
       <view x={-RING} y={-RING} width={CHAPTER_WIDTH + RING * 2} height={CHAPTER_THUMB + RING * 2} color={color.clear} borderRadius={radius.m + RING} border={{ width: 4, color: focused() ? color.focus : props.current ? color.accent : color.clear }} />
@@ -55,7 +56,8 @@ function ChapterCard(props: NodeProps & { stop: Stop; label: string; trick?: Tri
   );
 }
 
-export default function ChapterRail(props: NodeProps & { width: number; stops: Stop[]; scenes?: boolean; trick?: Trickplay | null; playhead?: number; takeFocus?: boolean; onFocused?: (stop: Stop) => void; onChosen: (stop: Stop) => void }) {
+/** `rollout`: its chapters roll out as it appears (a title page's, as on the web). */
+export default function ChapterRail(props: NodeProps & { width: number; stops: Stop[]; scenes?: boolean; trick?: Trickplay | null; playhead?: number; takeFocus?: boolean; rollout?: boolean; onFocused?: (stop: Stop) => void; onChosen: (stop: Stop) => void }) {
   const current = () => {
     let found = 0;
     props.stops.forEach((stop, index) => { if (stop.positionMs <= (props.playhead ?? 0) * 1000) found = index; });
@@ -75,6 +77,7 @@ export default function ChapterRail(props: NodeProps & { width: number; stops: S
               label={stop.title || `${props.scenes ? "Scene" : "Chapter"} ${index() + 1}`}
               trick={props.trick}
               current={props.playhead !== undefined && index() === current()}
+              rollout={props.rollout ? index() : undefined}
               onFocused={() => props.onFocused?.(stop)}
               onChosen={() => props.onChosen(stop)}
             />

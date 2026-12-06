@@ -14,7 +14,7 @@ import { addProfile, app, chooseProfile, PinRefused, rejoin } from "$lib/session
 import { serverOrigin } from "$lib/tokens.js";
 import type { Profile } from "$lib/types.js";
 import { attempt } from "$lib/ui.js";
-import { color, motion, SCREEN, type, weight } from "../theme.js";
+import { color, motion, SCREEN, STAGE, type, weight } from "../theme.js";
 import Avatar from "$components/Avatar.js";
 import BrandMark from "$components/BrandMark.js";
 import Icon from "$components/Icon.js";
@@ -36,7 +36,8 @@ function Tile(props: NodeProps & { label: string; caption?: string; badge?: Icon
     <view {...props} width={TILE.width} height={TILE.height} scale={focused() ? 1.08 : 1} transition={{ scale: motion.spring }} onFocusChanged={setFocused}>
       {/* White means focused: a ring, since the picture is the tile. */}
       <view x={INSET - RING} y={DISC_Y - RING} width={TILE.disc + RING * 2} height={TILE.disc + RING * 2} borderRadius={TILE.disc / 2 + RING} color={color.light} alpha={focused() ? 1 : 0} transition={{ alpha: motion.fast }} />
-      <view x={INSET} y={DISC_Y} width={TILE.disc} height={TILE.disc} children={props.children} />
+      {/* Opaque, or the ring shows white through a disc tinted with a surface (Add someone, a signed-out profile). */}
+      <view x={INSET} y={DISC_Y} width={TILE.disc} height={TILE.disc} borderRadius={TILE.disc / 2} color={color.bg} children={props.children} />
       <Show when={props.badge}>
         <view x={INSET + TILE.disc - BADGE + 4} y={DISC_Y + TILE.disc - BADGE + 4} width={BADGE} height={BADGE} borderRadius={BADGE / 2} color={color.bgRaised} border={{ width: 2, color: color.lineStrong }}>
           <Icon name={props.badge!} size={32} x={(BADGE - 32) / 2} y={(BADGE - 32) / 2} color={color.text} />
@@ -109,7 +110,7 @@ export default function Profiles() {
   };
 
   return (
-    <view width={SCREEN.width} height={SCREEN.height} forwardFocus={0}>
+    <view y={STAGE.y} width={SCREEN.width} height={STAGE.height} forwardFocus={0}>
       <Show
         when={asking()}
         keyed

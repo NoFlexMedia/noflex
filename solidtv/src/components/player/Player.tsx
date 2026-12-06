@@ -12,21 +12,22 @@ import { MARK_PLAYED, REPORT_PROGRESS } from "$lib/graphql/documents.js";
 import { request } from "$lib/graphql.js";
 import { host } from "$lib/host.js";
 import { pickImage, sized } from "$lib/images.js";
-import { closePlayer, isAudioOnly, measured, nextSibling, type Playback, playWork, rememberQuality, restartSession, type SessionChange, stopSession } from "$lib/playback.js";
+import { closePlayer, isAudioOnly, measured, nextSibling, type Playback, player, playWork, rememberQuality, restartSession, type SessionChange, stopSession } from "$lib/playback.js";
 import { clearTransport, reportNow, setTransport, type Transport } from "$lib/remote.js";
 import { chapterStops, PLAN_LABELS, subtitleBottom, subtitlePlace, TRANSCODE_REACH, type Stop } from "$player";
 import { thumbAt } from "$lib/player/trickplay.js";
 import type { AudioTrack, PlayerStats, VideoPlayer } from "$lib/player/types.js";
 import { cueAt, parseVtt, type Cue } from "$lib/player/vtt.js";
 import { app } from "$lib/session.js";
-import { CAPTION_BACKGROUNDS, CAPTION_SIZES, changeSetting, settings } from "$lib/settings.js";
+import { CAPTION_BACKGROUNDS, CAPTION_SIZES, changeSetting, settings, SKIP_STEPS } from "$lib/settings.js";
 import { audioChoices, type Choice, isImageSubtitle, subtitleChoices } from "$tracks";
 import type { StreamSummary, Work } from "$lib/types.js";
 import { poll, toast } from "$lib/ui.js";
 import { AutoQuality, decodeChoice, encodeChoice, frameLabel, megabits, ORIGINAL, sameChoice, type QualityChoice } from "$quality";
 import { autoSkips, offerAt } from "$segments";
 import { setUserData } from "$lib/watch.js";
-import { color, gradient, GUTTER, motion, radius, SCREEN, toward, type, weight } from "../../theme.js";
+import { fadeIn, richMotion } from "$lib/motion.js";
+import { color, gradient, GUTTER, motion, radius, SCREEN, theater, toward, type, weight } from "../../theme.js";
 import Artwork from "$components/Artwork.js";
 import Button, { labelWidth } from "$components/Button.js";
 import Icon from "$components/Icon.js";
@@ -84,8 +85,8 @@ export default function Player(props: { playback: Playback }) {
   const [countdown, setCountdown] = createSignal<number | null>(null);
   const [tracks, setTracks] = createSignal<AudioTrack[]>([]);
   const [audioTrack, setAudioTrack] = createSignal(-1);
-  const [sheet, setSheet] = createSignal<"audio" | "subtitle" | "settings" | "speed" | "quality" | null>(null);
-  // The settings row last opened, so Back from Quality or Speed lands on it.
+  const [sheet, setSheet] = createSignal<"audio" | "subtitle" | "settings" | "speed" | "skip" | "quality" | null>(null);
+  // The settings row last opened, so Back from Quality, Speed or Skip by lands on it.
   const [settingsRow, setSettingsRow] = createSignal("quality");
   let settingsButton: ElementNode | undefined;
   const [info, setInfo] = createSignal(false);
@@ -203,8 +204,14 @@ export default function Player(props: { playback: Playback }) {
   async function close(): Promise<void> {
     if (closing) return;
     closing = true;
+    // The lights come up: the video and controls go to black before the page returns.
+    if (richMotion()) {
+      player.veiled = true;
+      await new Promise((resolve) => setTimeout(resolve, theater.out.duration));
+    }
     await finish();
     closePlayer();
+    player.veiled = false;
   }
 
   async function playNext(): Promise<void> {
@@ -573,12 +580,13 @@ export default function Player(props: { playback: Playback }) {
   const settingsChoices = (): SheetChoice[] => [
     ...(canPickQuality() ? [{ value: "quality", label: "Quality", hint: qualityName(), more: true, on: false }] : []),
     ...(!live() ? [{ value: "speed", label: "Speed", hint: rate() === 1 ? "Normal" : `${rate()}×`, more: true, on: false }] : []),
+    ...(!live() ? [{ value: "skip", label: "Skip by", hint: `${settings.skipStep} seconds`, more: true, on: false }] : []),
     ...(backdropArt() ? [{ value: "backdrop", label: "Blurred background", hint: "The title's art where the picture leaves bars", on: settings.playerBackdrop }] : []),
     { value: "info", label: "Playback info", on: info() },
   ];
   const pickSetting = (value: string) => {
     setSettingsRow(value);
-    if (value === "quality" || value === "speed") { setSheet(value); return; }
+    if (value === "quality" || value === "speed" || value === "skip") { setSheet(value); return; }
     if (value === "backdrop") changeSetting("playerBackdrop", !settings.playerBackdrop);
     else if (value === "info") setInfo(!info());
     setSheet(null);
@@ -630,7 +638,11 @@ export default function Player(props: { playback: Playback }) {
 
   return (
     <view
-      ref={(node: ElementNode) => { root = node; }}
+      ref={(node: ElementNode) => {
+        root = node;
+        // The controls come up once the lights are going down (App dims the page).
+        fadeIn(node, { ...theater.controlsIn, delay: theater.controlsAfter });
+      }}
       width={SCREEN.width}
       height={SCREEN.height}
       zIndex={120}
@@ -811,6 +823,9 @@ export default function Player(props: { playback: Playback }) {
       </Show>
       <Show when={sheet() === "speed"}>
         <Sheet title="Speed" choices={SPEEDS.map((value) => ({ value: String(value), label: value === 1 ? "Normal" : `${value}×` }))} value={String(rate())} returnTo={settingsButton} onPick={(value) => { pickSpeed(value); setSheet(null); showChrome(); }} onClose={() => setSheet("settings")} />
+      </Show>
+      <Show when={sheet() === "skip"}>
+        <Sheet title="Skip by" subtitle="Each press of Left or Right, and the skip buttons" choices={SKIP_STEPS.map((seconds) => ({ value: String(seconds), label: `${seconds} seconds` }))} value={String(settings.skipStep)} returnTo={settingsButton} onPick={(value) => { changeSetting("skipStep", Number(value)); setSheet(null); showChrome(); }} onClose={() => setSheet("settings")} />
       </Show>
     </view>
   );

@@ -8,12 +8,16 @@ package dev.noflex.tv;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
+import android.speech.RecognizerIntent;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -26,6 +30,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.window.OnBackInvokedDispatcher;
 import androidx.webkit.WebViewAssetLoader;
+import java.util.ArrayList;
 import org.json.JSONObject;
 
 public class MainActivity extends Activity {
@@ -34,6 +39,7 @@ public class MainActivity extends Activity {
     // The page asks to be found while it waits to be set up; the TV is only found while in front.
     private String setUpClient;
     private boolean resumed;
+    private static final int LISTEN = 1;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
@@ -135,6 +141,34 @@ public class MainActivity extends Activity {
         return true;
     }
 
+    // Google TV also offers its speech service's own recognizer, so an open intent asks
+    // which; its voice search's is the one the rest of the system uses.
+    private static final String GOOGLE_TV_VOICE = "com.google.android.katniss";
+
+    private Intent listenIntent(String prompt) {
+        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
+                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                .putExtra(RecognizerIntent.EXTRA_PROMPT, prompt);
+        for (ResolveInfo found : getPackageManager().queryIntentActivities(intent, 0)) {
+            if (GOOGLE_TV_VOICE.equals(found.activityInfo.packageName)) return intent.setPackage(GOOGLE_TV_VOICE);
+        }
+        return intent;
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != LISTEN) return;
+        ArrayList<String> results = resultCode == RESULT_OK && data != null
+                ? data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) : null;
+        heard(results == null || results.isEmpty() ? null : results.get(0));
+    }
+
+    private void heard(String text) {
+        webView.evaluateJavascript("window.noflexHeard&&window.noflexHeard(" + (text == null ? "null" : JSONObject.quote(text)) + ")", null);
+    }
+
     @Override
     protected void onPause() {
         super.onPause();
@@ -204,6 +238,24 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setUpReply(int id, String json) {
             setUp.answer(id, json);
+        }
+
+        /** Whether the box has voice input: Google TV and Android TV do, Fire TV doesn't. */
+        @JavascriptInterface
+        public boolean canListen() {
+            return listenIntent("").resolveActivity(getPackageManager()) != null;
+        }
+
+        /** The system's voice input, answered through `window.noflexHeard`, with null if it can't start. */
+        @JavascriptInterface
+        public void listen(String prompt) {
+            runOnUiThread(() -> {
+                try {
+                    startActivityForResult(listenIntent(prompt), LISTEN);
+                } catch (ActivityNotFoundException | SecurityException none) {
+                    heard(null);
+                }
+            });
         }
 
         @JavascriptInterface

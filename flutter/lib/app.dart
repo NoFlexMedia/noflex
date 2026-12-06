@@ -45,7 +45,9 @@ class _AppFrame extends SignalWidget {
   Widget build(BuildContext context) {
     final session = getIt<SessionService>();
     return AnimatedSwitcher(
-      duration: NfMotion.base,
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : NfMotion.base,
       child: KeyedSubtree(
         key: ValueKey((session.phase.value, session.welcome.value)),
         child: switch (session.phase.value) {

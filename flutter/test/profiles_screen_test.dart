@@ -84,7 +84,7 @@ void main() {
     await tester.pump();
     expect(tokens.hasSession, isFalse);
     expect(getIt<ToastService>().toasts.value.single.kind, ToastKind.error);
-    // The toast's timer, which the test would otherwise leave running.
-    await tester.pump(const Duration(seconds: 7));
+    // The toast's timers, which the test would otherwise leave running.
+    await tester.pump(const Duration(seconds: 8));
   });
 }

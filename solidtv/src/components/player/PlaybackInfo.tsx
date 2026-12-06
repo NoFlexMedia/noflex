@@ -40,7 +40,8 @@ export default function PlaybackInfo(props: NodeProps & { playback: Playback; qu
     const live = stats();
     const list: [string, string][] = [["Mode", decision ? PLAN_LABELS[decision.plan] ?? decision.plan : props.live ? "Live transcode" : "—"]];
     if (decision) {
-      if (decision.reasons.length) list.push(["Why", decision.reasons.map((reason) => reason.description).join(" ")]);
+      // A reason a row, as the web lists them: run together they read as one sentence.
+      decision.reasons.forEach((reason, index) => list.push([index ? "" : "Why", reason.description]));
       list.push(["Container", flow(decision.source.container ?? "?", decision.target.container ?? "?")]);
       list.push(["Video", flow(videoText(decision.source), videoText(decision.target))]);
       list.push(["Audio", flow(audioText(decision.source), audioText(decision.target))]);

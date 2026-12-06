@@ -1,17 +1,17 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script module>
-  // Transition factories keyed off the node's variant class.
+  // Transition factories keyed off the node's variant class. expoOut is --ease-out.
   function variant_in(node) {
-    if (node.classList.contains("bottom")) return fly(node, { y: 80, duration: 360, easing: cubicOut, opacity: 0 });
+    if (node.classList.contains("bottom")) return fly(node, { y: 80, duration: motionMs(360), easing: expoOut, opacity: 0 });
     return node.classList.contains("sheet")
-      ? fly(node, { x: 48, duration: 360, easing: cubicOut, opacity: 0 })
-      : scale(node, { start: 0.96, duration: 280, easing: cubicOut, opacity: 0 });
+      ? fly(node, { x: 48, duration: motionMs(360), easing: expoOut, opacity: 0 })
+      : scale(node, { start: 0.96, duration: motionMs(280), easing: expoOut, opacity: 0 });
   }
   function variant_out(node) {
-    if (node.classList.contains("bottom")) return fly(node, { y: 80, duration: 220, easing: cubicOut, opacity: 0 });
+    if (node.classList.contains("bottom")) return fly(node, { y: 80, duration: motionMs(220), easing: expoOut, opacity: 0 });
     return node.classList.contains("sheet")
-      ? fly(node, { x: 48, duration: 220, easing: cubicOut, opacity: 0 })
-      : scale(node, { start: 0.97, duration: 160, easing: cubicOut, opacity: 0 });
+      ? fly(node, { x: 48, duration: motionMs(220), easing: expoOut, opacity: 0 })
+      : scale(node, { start: 0.97, duration: motionMs(160), easing: expoOut, opacity: 0 });
   }
 </script>
 
@@ -19,7 +19,8 @@
   import X from "phosphor-svelte/lib/X";
   import { Dialog } from "bits-ui";
   import { fade, fly, scale } from "svelte/transition";
-  import { cubicOut } from "svelte/easing";
+  import { expoOut } from "svelte/easing";
+  import { motionMs } from "$lib/ui.svelte.js";
 
   /**
    * `variant`: "center" (default), "sheet" (slides in from the right) or
@@ -38,7 +39,7 @@
   <Dialog.Portal to={portal}>
     <Dialog.Overlay forceMount>
       {#snippet child({ props, open })}
-        {#if open}<div {...props} class="overlay" transition:fade={{ duration: 200 }}></div>{/if}
+        {#if open}<div {...props} class="overlay" transition:fade={{ duration: motionMs(200) }}></div>{/if}
       {/snippet}
     </Dialog.Overlay>
     <Dialog.Content forceMount>

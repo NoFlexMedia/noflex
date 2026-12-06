@@ -45,7 +45,7 @@ async function refresh(): Promise<void> {
   const turn = ids.slice(offset, offset + BATCH);
   offset += BATCH;
   if (!turn.length) return;
-  const data = await request<{ worksById: Work[] }>(WORKS_BY_ID, { ids: turn }).catch(() => null);
+  const data = await request(WORKS_BY_ID, { ids: turn }).catch(() => null);
   if (!data) return;
   for (const id of turn) {
     const work = data.worksById.find((item) => item.id === id);

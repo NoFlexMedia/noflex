@@ -6,8 +6,9 @@ import { useFocusManager, useMouse } from "@solidtv/solid/primitives";
 import { clearKeepAliveRoute } from "@solidtv/solid/primitives/router";
 import type { KeyMap } from "@solidtv/solid";
 import { originX, originY } from "$lib/viewport.js";
-import { SCREEN } from "../theme.js";
+import { SCREEN, theater } from "../theme.js";
 import { host } from "$lib/host.js";
+import { richMotion } from "$lib/motion.js";
 import { closePlayer, player } from "$lib/playback.js";
 import { startRemote } from "$lib/remote.js";
 import { startSetUpReceiver } from "$lib/setUp.js";
@@ -89,7 +90,8 @@ export default function App(props: ParentProps) {
     // Returning false too, so tvOS's system takes the press where there's no `exit`.
     <view x={originX} y={originY} width={SCREEN.width} height={SCREEN.height} onBack={() => { host.exit?.(); return false; }}>
       {/* Hidden rather than unmounted under the player: Back lands on the same card. */}
-      <view width={SCREEN.width} height={SCREEN.height} alpha={player.current ? 0 : 1} forwardFocus={1}>
+      {/* Back at once on leaving: the veil over it lifts instead. */}
+      <view width={SCREEN.width} height={SCREEN.height} transition={richMotion() && player.current ? { alpha: theater.dim } : undefined} alpha={player.current ? 0 : 1} forwardFocus={1}>
         <Backdrop />
         <Switch>
           <Match when={app.phase === "app"}>{props.children}</Match>
@@ -98,7 +100,7 @@ export default function App(props: ParentProps) {
           <Match when={app.phase === "auth"}><Login /></Match>
           <Match when={app.phase === "setup"}><Setup /></Match>
           <Match when={app.phase === "error"}>
-            <State autofocus kind="error" title="The server is out of reach" message={app.error} action={start} />
+            <State autofocus kind="error" title="The server is out of reach" message={app.error} action={start} alternative={{ label: "Change server", action: changeServer }} />
           </Match>
           <Match when={app.phase === "boot"}>
             <BrandMark x={SCREEN.width / 2 - 56} y={SCREEN.height / 2 - 56} size={112} />
@@ -106,6 +108,8 @@ export default function App(props: ParentProps) {
         </Switch>
       </view>
       <Show when={player.current}>{(current) => <Player playback={current()} />}</Show>
+      {/* Leaving playback: over the video and the controls, then lifting off the page. On the quad, for its zIndex to draw over text. */}
+      <view width={SCREEN.width} height={SCREEN.height} zIndex={130} color={0x000000ff} transition={{ alpha: player.veiled ? theater.out : theater.up }} alpha={player.veiled ? 1 : 0} skipFocus />
       <Toaster />
     </view>
   );

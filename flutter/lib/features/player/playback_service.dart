@@ -360,7 +360,10 @@ class PlaybackService {
   /// foldable doesn't carry one over to the other. Null until it's resized.
   final miniCompactWidth = signal<double?>(null);
 
-  PageRoute<void>? _fullRoute;
+  FullWindowRoute<void>? _fullRoute;
+
+  /// Playback ending in the full player, until it's gone to black.
+  Future<void>? _ending;
   void Function()? _stopWatchingShell;
 
   /// The id of the work a session is being opened for.
@@ -905,12 +908,13 @@ class PlaybackService {
   }
 
   Future<void> _show(ActivePlayback next) async {
+    if (_ending case final ending?) await ending;
     final playing = player.value;
     if (playing == null) {
       current.value = next;
       player.value = PlayerController();
       _watchShell();
-      _pushFull();
+      _pushFull(theater: true);
       return;
     }
     // Another title in place of one still playing ends that one first, as moving
@@ -965,10 +969,10 @@ class PlaybackService {
     _pushFull();
   }
 
-  void _pushFull() {
-    final route = getIt<NavService>().fullWindowRoute<void>(
-      const PlayerScreen(),
-    );
+  /// The full player, with the lights going down on the page under it when
+  /// [theater], or flying the picture up from the mini player.
+  void _pushFull({bool theater = false}) {
+    final route = FullWindowRoute<void>(const PlayerScreen(), theater: theater);
     _fullRoute = route;
     unawaited(rootNavigatorKey.currentState!.push(route));
     // The mini player stays under the full one until it's covered, so the
@@ -1097,9 +1101,27 @@ class PlaybackService {
   }
 
   void closed() {
-    final playing = player.value;
     final route = _fullRoute;
+    // Ending in the full player brings the lights up on the page beneath, and
+    // the player holds on to its picture until it's gone to black.
+    if (route != null && route.isCurrent) {
+      _fullRoute = null;
+      _ending = route.lightsUp().whenComplete(() {
+        _ending = null;
+        player.value?.freeze();
+        // Tearing the player down and reloading Home can each hold up a
+        // frame, so they wait for the lights to be all the way up.
+        _release(after: route.completed);
+      });
+      return;
+    }
     _fullRoute = null;
+    _release();
+    if (route != null) _dismiss(route);
+  }
+
+  void _release({Future<void>? after}) {
+    final playing = player.value;
     _stopWatchingShell?.call();
     _stopWatchingShell = null;
     batch(() {
@@ -1107,8 +1129,12 @@ class PlaybackService {
       player.value = null;
       minimized.value = false;
     });
-    if (route != null) _dismiss(route);
-    if (playing != null) unawaited(_disposeAfterFrame(playing));
+    unawaited(_tidy(playing, after));
+  }
+
+  Future<void> _tidy(PlayerController? playing, Future<void>? after) async {
+    await after;
+    if (playing != null) await _disposeAfterFrame(playing);
     if (getIt<SessionService>().phase.value == AppPhase.app) {
       getIt<HomeService>().refresh();
       unawaited(getIt<DownloadsService>().reconcile());

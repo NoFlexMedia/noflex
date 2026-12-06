@@ -46,6 +46,9 @@ export function changeSetting<K extends keyof DeviceSettings>(key: K, value: Dev
   host.storage.set(KEY, JSON.stringify(settings));
 }
 
+/** The steps a skip can take, as on the web and the apps. */
+export const SKIP_STEPS = [5, 10, 15, 30] as const;
+
 export const CAPTION_SIZES: Record<DeviceSettings["captionSize"], number> = { small: 36, medium: 44, large: 60 };
 export const CAPTION_BACKGROUNDS: Record<DeviceSettings["captionBackground"], number> = { none: 0x00000000, dim: 0x000000b3, solid: 0x000000ff };
 

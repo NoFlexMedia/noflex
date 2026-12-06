@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
+  import RailSkeleton from "$components/RailSkeleton.svelte";
   import { untrack } from "svelte";
   import Plus from "phosphor-svelte/lib/Plus";
   import ArrowsClockwise from "phosphor-svelte/lib/ArrowsClockwise";
@@ -112,9 +113,12 @@
 <div class="page home full-bleed">
   {#if $home.fetching && !$home.data}
     <div class="hero-skeleton skeleton" aria-hidden="true"></div>
-    {#each [0, 1] as row}
-      <div class="rail-skeleton" aria-hidden="true"><div class="skeleton title"></div><div class="cards">{#each Array(7) as _}<div class="skeleton card"></div>{/each}</div></div>
-    {/each}
+    <!-- Rails tuck under the hero as the real ones do. -->
+    <div class="rails" aria-hidden="true">
+      {#each [0, 1] as row}
+        <div class="rail-gap"><RailSkeleton /></div>
+      {/each}
+    </div>
     <span class="sr-only" role="status">Loading your home screen</span>
   {:else if failure($home) && !data}
     <State kind="error" title="Home is out of reach" message={failure($home)} action={() => refetch(home)} />
@@ -153,13 +157,10 @@
   .away { margin: 0; color: var(--text-3); font-size: 0.86rem; }
   .scanning { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
   .hero-skeleton { height: clamp(440px, 74vh, 760px); margin: calc(var(--topbar-h) * -1 - 20px) calc(var(--gutter) * -1) 0; border-radius: 0; }
-  .rail-skeleton { margin-top: 38px; }
-  .rail-skeleton .title { width: 200px; height: 22px; border-radius: 8px; margin-bottom: 16px; }
-  .rail-skeleton .cards { display: grid; grid-auto-flow: column; grid-auto-columns: clamp(132px, 14vw, 184px); gap: 16px; overflow: hidden; }
-  .rail-skeleton .card { aspect-ratio: 2 / 3; }
+  .rail-gap { margin-top: 38px; }
   .rails { position: relative; margin-top: -40px; }
   .rails.flush { margin-top: 0; }
-  @media (max-width: 759px) { .rails { margin-top: 8px; } }
+  @media (max-width: 759px) { .rails { margin-top: 8px; } .hero-skeleton { height: 68vh; min-height: 420px; } }
   .rails > :global(:first-child) { margin-top: 0; }
   .activity ol { display: grid; gap: 2px; max-width: 760px; }
   .activity li { display: flex; align-items: center; gap: 14px; padding: 10px 12px; border-radius: 12px; transition: background var(--t); }

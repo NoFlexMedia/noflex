@@ -69,6 +69,8 @@ export function poll(task: () => unknown, ms: number): () => void {
 }
 
 export const prefersReducedMotion = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** A JS transition's duration, none under reduced motion: the stylesheet's rule doesn't reach them. */
+export const motionMs = (ms: number) => (prefersReducedMotion() ? 0 : ms);
 
 /** Artwork-derived tint for the page glow, as "r g b"; null restores the default. */
 export const ambient = $state<{ color: string | null }>({ color: null });

@@ -16,10 +16,12 @@ import type { Work } from "$lib/types.js";
 import { ui } from "$lib/ui.js";
 import { pickImage } from "$lib/images.js";
 import { latest } from "$lib/indexing.js";
+import { flight, hidden, launchOpen, offerCard, rectOf } from "$lib/morph.js";
+import { rollIn } from "$lib/motion.js";
 import { revealInRow } from "$lib/rows.js";
 import { userDataOf } from "$lib/watch.js";
 import { color, gradient, motion, radius, toward, type, weight } from "../theme.js";
-import Artwork from "$components/Artwork.js";
+import Artwork, { artworkSrc } from "$components/Artwork.js";
 import Icon from "$components/Icon.js";
 import { noteCardFocus, openCardMenu } from "$components/CardMenu.js";
 
@@ -29,13 +31,19 @@ export const WIDE = { width: 448, height: 252, total: 252 } as const;
 // Long enough to not fire on every card a held key passes.
 const INTENT_MS = 500;
 const RING = 6;
+const LIFT = 1.07;
 // Held this long, OK opens the card's menu instead of its title.
 const HOLD_MS = 600;
 
-/** `place` is where Back finds this card again: its work, unless a grid says by position. */
-export default function WorkCard(props: NodeProps & { work: Work; wide?: boolean; onChosen?: (work: Work) => void; place?: string }) {
+/**
+ * `place` is where Back finds this card again: its work, unless a grid says by position.
+ * `rollout` is its place in the list's rollout as the list first appears, if it has one.
+ */
+export default function WorkCard(props: NodeProps & { work: Work; wide?: boolean; onChosen?: (work: Work) => void; place?: string; rollout?: number }) {
   const navigate = useNavigate();
   const [focused, setFocused] = createSignal(false);
+  // A press sinks the lifted card until the press resolves.
+  const [pressed, setPressed] = createSignal(false);
   const size = () => (props.wide ? WIDE : POSTER);
   // A match arriving brings its title and year along with the art.
   const shown = createMemo(() => latest(props.work));
@@ -65,7 +73,10 @@ export default function WorkCard(props: NodeProps & { work: Work; wide?: boolean
     noteCardFocus(has);
     clearTimeout(intent);
     clearTimeout(revealing);
-    if (!has) return;
+    if (!has) { setPressed(false); return; }
+    // Back from this card's title flies its poster home, to where the card is lifted to.
+    // Measured at the lift it's springing to, not where it starts from.
+    if (node) offerCard(node, props.work.id, rectOf(node, art(), LIFT));
     revealing = setTimeout(() => { if (node) revealInRow(node); }, 0);
     intent = setTimeout(() => {
       preload(WORK_DETAIL, { id: props.work.id });
@@ -73,14 +84,22 @@ export default function WorkCard(props: NodeProps & { work: Work; wide?: boolean
     }, INTENT_MS);
   }
 
-  const openMenu = () => { if (node) openCardMenu({ work: shown(), title: heading(), subtitle: line(), card: node }); };
+  const art = () => ({ x: 0, y: 0, width: size().width, height: size().height });
+  const openMenu = () => { setPressed(false); if (node) openCardMenu({ work: shown(), title: heading(), subtitle: line(), card: node }); };
   // A tap opens the title as the key comes up, or once the hold time passes on a remote
   // that sends no key-up; held, with the key repeating, it opens the menu, and only that.
   const [holdEnter, releaseEnter] = useHold({
     holdThreshold: HOLD_MS,
+    // Where the key-up always comes, still down at the threshold is a hold, however late
+    // the system starts repeating: a desktop keyboard can take 660 ms to repeat, past the
+    // threshold. Only webOS's OK may never send its key-up, so there a key that hasn't
+    // repeated by then is taken for a tap.
+    holdRequiresRepeat: __TARGET__ === "webos",
     onEnter: () => {
-      if (props.onChosen) props.onChosen(props.work);
-      else navigate(`/works/${props.work.id}`);
+      setPressed(false);
+      if (props.onChosen) { props.onChosen(props.work); return; }
+      if (node) launchOpen(node, props.work.id, artworkSrc(shown(), props.wide ? "thumb" : "poster", size().width, size().height), rectOf(node, art()));
+      navigate(`/works/${props.work.id}`);
     },
     onHold: openMenu,
   });
@@ -88,20 +107,26 @@ export default function WorkCard(props: NodeProps & { work: Work; wide?: boolean
   return (
     <view
       {...props}
-      ref={(element: ElementNode) => { node = element; }}
+      ref={(element: ElementNode) => {
+        node = element;
+        // Not the card a poster is flying back to: it would land on a card half faded in.
+        if (props.rollout !== undefined && flight()?.work !== props.work.id) rollIn(element, props.rollout);
+      }}
       place={place()}
       onDestroy={handFocusOn}
       width={size().width}
       height={size().total}
-      scale={focused() ? 1.07 : 1}
+      scale={focused() ? (pressed() ? 1.02 : LIFT) : 1}
       zIndex={focused() ? 5 : 1}
       transition={{ scale: motion.spring }}
       onFocusChanged={onFocusChanged}
-      onEnter={holdEnter}
-      onEnterRelease={releaseEnter}
+      // useHold reads the event's `repeat`: every argument goes through.
+      onEnter={(...args: Parameters<typeof holdEnter>) => { if (!args[0]?.repeat) setPressed(true); return holdEnter(...args); }}
+      onEnterRelease={(...args: Parameters<typeof releaseEnter>) => { setPressed(false); return releaseEnter(...args); }}
       onMenu={() => { openMenu(); return true; }}
     >
-      <Artwork work={shown()} kind={props.wide ? "thumb" : "poster"} width={size().width} height={size().height} />
+      {/* Hidden while its poster is in flight (lib/morph.ts), never quite 0, or it'd never load. */}
+      <Artwork work={shown()} kind={props.wide ? "thumb" : "poster"} width={size().width} height={size().height} alpha={hidden(props.work.id, "card", node) ? 0.001 : 1} />
       <view
         x={-RING}
         y={-RING}

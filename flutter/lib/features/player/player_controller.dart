@@ -681,6 +681,10 @@ class PlayerController {
     _service.closed();
   }
 
+  /// Holds the last picture, silently, once playback has ended but the player
+  /// is still on its way off screen.
+  void freeze() => unawaited(_engine.pause());
+
   /// Ends what's playing so another title can take its place.
   Future<void> handOver() async {
     cancelCountdown();

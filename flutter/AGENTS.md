@@ -116,6 +116,8 @@ The root `AGENTS.md`'s design language, in this app's pieces.
 - A card's picture flies into the page it opens with `PosterHero`. Tags are per card, since a title can be in several rails on one page, and fly only when both ends draw the same shape.
 - `AmbientGlow` goes inside a page, behind its content: routes are opaque, so a tint under the shell never shows. Home has none, as its hero covers the part of the screen the tint reaches.
 - A title still indexing (`WorkSummary.indexing`) gets `IndexingOverlay` from `Artwork`. Cards read a title that may have moved on since its list was fetched through `IndexingService.latest`, and one `worksById` every 4 s covers everything on screen. It isn't persisted to the offline manifest or followed on a linked server.
+- Lists roll out with `Rollout` and `RolloutItem` (`widgets/rollout.dart`), the web's `.stagger`. Put the `Rollout` around content as it replaces its skeleton, since its clock starts when it mounts: an item a lazy list builds later just appears. Key it to roll out again (a new season); a paged list passes `length`. A card calls `Rollout.settle` as it opens its page, so the poster flying back lands on an opaque card.
+- Playback starting or ending in the full player dims the page like a theater's lights (`FullWindowRoute(theater:)`, `lightsUp`). Moving to and from the mini player keeps the quick fade the picture flies through, and the next episode plays on without one. The player holds its picture until it's dark and is torn down only once the page is back.
 - Loads draw in the content's shape with `NfSkeleton` and `NfSkeletonRows`. `CircularProgressIndicator` is for something underway rather than arriving: a busy button, a channel starting, buffering, the next page of a list.
 
 ## Licenses

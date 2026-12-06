@@ -6,8 +6,8 @@
   import X from "phosphor-svelte/lib/X";
   import { flip } from "svelte/animate";
   import { fly } from "svelte/transition";
-  import { backOut, cubicOut } from "svelte/easing";
-  import { dismissToast, toasts } from "$lib/ui.svelte.js";
+  import { backOut, expoOut } from "svelte/easing";
+  import { dismissToast, motionMs, toasts } from "$lib/ui.svelte.js";
 
   const ICON = { info: Info, success: CheckCircle, error: WarningCircle };
 </script>
@@ -15,7 +15,7 @@
 <section class="toaster" aria-live="polite" aria-label="Notifications">
   {#each toasts as item (item.id)}
     {@const Glyph = ICON[item.kind]}
-    <div class="toast {item.kind}" role={item.kind === "error" ? "alert" : "status"} animate:flip={{ duration: 260, easing: cubicOut }} in:fly={{ y: 24, duration: 380, easing: backOut }} out:fly={{ y: 10, duration: 180, opacity: 0 }}>
+    <div class="toast {item.kind}" role={item.kind === "error" ? "alert" : "status"} animate:flip={{ duration: motionMs(260), easing: expoOut }} in:fly={{ y: 24, duration: motionMs(380), easing: backOut }} out:fly={{ y: 10, duration: motionMs(180), easing: expoOut, opacity: 0 }}>
       <Glyph size={18} />
       <p>{item.message}</p>
       {#if item.action}<button class="btn sm ghost" onclick={() => { item.action.run(); dismissToast(item.id); }}>{item.action.label}</button>{/if}

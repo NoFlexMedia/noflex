@@ -382,10 +382,57 @@
   }
 
   async function close() {
+    if (closing) return;
+    closing = true;
     if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
-    await finish();
-    closePlayer();
+    const leaving = player.current;
+    const finished = finish();
+    await lightsUp();
+    await finished;
+    if (player.current === leaving) { closePlayer(); return; }
+    // Another title started while the lights came up: it takes the screen as any start does.
+    closing = false;
+    if (video) { video.volume = volume; video.muted = muted; }
+    theater = prefersReducedMotion() ? null : "down";
   }
+
+  // ---- theater: the page dims as playback starts and comes back as it ends
+  /** "down" while the page dims and the picture fades in from black, "up" for the reverse. */
+  let theater = $state(prefersReducedMotion() ? null : "down");
+  let curtain = $state();
+  let closing = false;
+  let resizing = false;
+
+  /** The picture and sound fade to black, then the page fades back in. */
+  async function lightsUp() {
+    if (prefersReducedMotion()) return;
+    theater = "up";
+    await tick();
+    fadeOutSound(parseFloat(getComputedStyle(root).getPropertyValue("--theater-out")) || 240);
+    // Small, the page never dimmed: the card fades and that's all.
+    const last = mini ? root : curtain;
+    await Promise.all(last.getAnimations().map((animation) => animation.finished)).catch(() => {});
+  }
+  function fadeOutSound(ms) {
+    if (!video) return;
+    const from = video.volume;
+    const start = performance.now();
+    const step = (now) => {
+      const done = Math.min(1, (now - start) / ms);
+      if (closing) video.volume = from * (1 - done);
+      if (closing && done < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+  // A title started from the page while one plays small takes the screen as a fresh start does.
+  let wasMini = player.mini;
+  $effect(() => {
+    const small = mini;
+    untrack(() => {
+      if (wasMini && !small && !resizing && !prefersReducedMotion()) theater = "down";
+      wasMini = small;
+    });
+  });
 
   async function playNext() {
     const target = next;
@@ -446,9 +493,13 @@
       stripOpen = false;
       searchingSubtitles = false;
     }
+    // The mini player's own morph carries it; a curtain mid-dim would be caught in its snapshot.
+    if (theater === "down") theater = null;
+    resizing = true;
     const apply = async () => { player.mini = small; await tick(); };
     if (document.startViewTransition && !prefersReducedMotion()) await document.startViewTransition(apply).updateCallbackDone.catch(() => {});
     else await apply();
+    resizing = false;
     if (small) root?.blur();
     else root?.focus();
   }
@@ -1122,11 +1173,15 @@
 </Menu>
 {/snippet}
 
+{#if theater && !mini}<div class="theater {theater}" bind:this={curtain} aria-hidden="true" onanimationend={() => { if (theater === "down") theater = null; }}></div>{/if}
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <div
   class="player"
   class:idle={!chromeVisible && !mini}
   class:mini
+  class:entering={theater === "down"}
+  class:leaving={theater === "up"}
+  inert={theater === "up"}
   class:upright={pageMode}
   bind:this={root}
   data-corner={mini ? place.corner : undefined}
@@ -1327,13 +1382,21 @@
   .player :global(.skip-steps) { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; }
   .player :global(.skip-steps .nf-menu-item) { justify-content: center; font-variant-numeric: tabular-nums; }
   .player :global(.skip-steps .nf-menu-item[data-state="checked"]) { color: var(--accent); background: var(--surface-2); }
-  .player { position: fixed; inset: 0; z-index: 70; background: #000; color: #fff; outline: none; animation: player-in 420ms var(--ease-out); overflow: hidden; overscroll-behavior: contain; view-transition-name: nf-player; }
+  .player { position: fixed; inset: 0; z-index: 70; background: #000; color: #fff; outline: none; overflow: hidden; overscroll-behavior: contain; view-transition-name: nf-player; }
+  /* Lights down: the page dims to black under a curtain, then the picture and its
+     controls fade in over it. Lights up runs the other way, the picture first. */
+  .theater { position: fixed; inset: 0; z-index: 70; background: #000; pointer-events: none; }
+  .theater.down { animation: theater-show var(--theater-dim) var(--ease-in-out) both; }
+  .theater.up { animation: theater-hide var(--theater-up) var(--ease-out) var(--theater-out) both; }
+  .player.entering { animation: theater-show var(--theater-controls-in) var(--ease-out) var(--theater-controls-after) both; }
+  .player.leaving { animation: theater-hide var(--theater-out) var(--ease-in-out) both; }
+  @keyframes theater-show { from { opacity: 0; } }
+  @keyframes theater-hide { to { opacity: 0; } }
   /* Full size, the page beneath holds still: a drag on the player would otherwise
      scroll it, and on a phone move the browser's toolbar and the player with it. */
-  :global(html:has(.player:not(.mini))) { overflow: hidden; }
+  :global(html:has(.player:not(.mini, .leaving))) { overflow: hidden; }
   :global(::view-transition-group(nf-player)) { animation-duration: 340ms; animation-timing-function: var(--ease-out); }
   :global(::view-transition-old(nf-player)), :global(::view-transition-new(nf-player)) { height: 100%; object-fit: cover; }
-  @keyframes player-in { from { opacity: 0; transform: scale(1.02); } }
   .player.idle { cursor: none; }
   .stage { position: absolute; inset: 0; overflow: hidden; }
   .poster-bg { position: absolute; inset: 0; opacity: 0.25; filter: blur(30px) saturate(1.2); transform: scale(1.1); }
@@ -1480,7 +1543,7 @@
     --card-w: clamp(240px, var(--mini-w), min(720px, 60vw));
     --dx: clamp(0px, var(--mini-x), max(0px, 100vw - var(--edge-l) - var(--edge-r) - var(--card-w)));
     --dy: clamp(0px, var(--mini-y), max(0px, 100dvh - var(--edge-t) - var(--edge-b) - var(--card-w) * 9 / 16));
-    inset: auto; z-index: 60; border-radius: var(--r); box-shadow: var(--shadow-3), 0 0 0 1px var(--line-strong); animation: none; touch-action: none; width: var(--card-w); aspect-ratio: 16 / 9;
+    inset: auto; z-index: 60; border-radius: var(--r); box-shadow: var(--shadow-3), 0 0 0 1px var(--line-strong); touch-action: none; width: var(--card-w); aspect-ratio: 16 / 9;
   }
   .player[data-corner^="t"] { top: calc(var(--edge-t) + var(--dy)); }
   .player[data-corner^="b"] { bottom: calc(var(--edge-b) + var(--dy)); }

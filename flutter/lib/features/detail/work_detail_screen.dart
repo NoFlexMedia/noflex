@@ -25,6 +25,8 @@ import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
 import '../../widgets/person_photo.dart';
 import '../../widgets/poster_flight.dart';
+import '../../widgets/rollout.dart';
+import '../../widgets/work_card.dart';
 import 'attributions.dart';
 import '../downloads/download_models.dart';
 import '../connect/connect_picker.dart';
@@ -98,15 +100,7 @@ class _WorkDetailScreenState extends State<WorkDetailScreen> {
             final failure = _controller.query.error.value;
             if (work == null) {
               if (_controller.query.waiting.value) {
-                return const Center(
-                  child: SizedBox(
-                    width: 180,
-                    child: AspectRatio(
-                      aspectRatio: 2 / 3,
-                      child: NfSkeleton(radius: NfRadii.l),
-                    ),
-                  ),
-                );
+                return const _DetailSkeleton();
               }
               return failure != null
                   ? NfState.error(
@@ -125,6 +119,100 @@ class _WorkDetailScreenState extends State<WorkDetailScreen> {
         ),
       ],
     ),
+  );
+}
+
+/// A title's page while it loads with nothing to go on, laid out as the page
+/// will be at this width: the poster, then the words and buttons beside or
+/// under it.
+class _DetailSkeleton extends StatelessWidget {
+  const _DetailSkeleton();
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final top = MediaQuery.paddingOf(context).top;
+      final gutter = context.gutter;
+      const words = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          NfSkeleton(width: 70, height: 11, radius: NfRadii.xs),
+          SizedBox(height: 10),
+          NfSkeleton(width: 300, height: 34, radius: NfRadii.s),
+          SizedBox(height: 14),
+          NfSkeleton(width: 190, height: 14, radius: NfRadii.xs),
+          SizedBox(height: 18),
+          NfSkeleton(height: 14, radius: NfRadii.xs),
+          SizedBox(height: 9),
+          NfSkeleton(height: 14, radius: NfRadii.xs),
+          SizedBox(height: 9),
+          FractionallySizedBox(
+            widthFactor: 0.6,
+            child: NfSkeleton(height: 14, radius: NfRadii.xs),
+          ),
+          SizedBox(height: 22),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              NfSkeleton(width: 120, height: 50, radius: NfRadii.pill),
+              NfSkeleton(width: 44, height: 44, radius: NfRadii.pill),
+              NfSkeleton(width: 44, height: 44, radius: NfRadii.pill),
+            ],
+          ),
+        ],
+      );
+      // As `_Layout` decides; an open book's panes start like a phone's page.
+      if (constraints.maxWidth < 760 || (context.fold?.isVertical ?? false)) {
+        return SingleChildScrollView(
+          physics: const NeverScrollableScrollPhysics(),
+          padding: EdgeInsets.fromLTRB(gutter, top + 64, gutter, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SizedBox(
+                width: 150,
+                child: AspectRatio(
+                  aspectRatio: 2 / 3,
+                  child: NfSkeleton(radius: NfRadii.l),
+                ),
+              ),
+              const SizedBox(height: 18),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 520),
+                child: words,
+              ),
+            ],
+          ),
+        );
+      }
+      final width = constraints.maxWidth;
+      return Padding(
+        padding: EdgeInsets.fromLTRB(gutter, top + 72, gutter, 0),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: (width * 0.2).clamp(180.0, 290.0),
+              child: const AspectRatio(
+                aspectRatio: 2 / 3,
+                child: NfSkeleton(radius: NfRadii.l),
+              ),
+            ),
+            SizedBox(width: (width * 0.04).clamp(24.0, 56.0)),
+            Expanded(
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 640),
+                  child: words,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    },
   );
 }
 
@@ -981,19 +1069,24 @@ class _Children extends SignalWidget {
           if (seasons.length > 1) ...[
             SizedBox(
               height: 38,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: [
-                  for (final season in seasons)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: NfChoiceChip(
-                        label: season.title,
-                        selected: selected?.id == season.id,
-                        onTap: () => controller.chooseSeason(season),
+              child: Rollout(
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: [
+                    for (final (index, season) in seasons.indexed)
+                      RolloutItem(
+                        index: index,
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: NfChoiceChip(
+                            label: season.title,
+                            selected: selected?.id == season.id,
+                            onTap: () => controller.chooseSeason(season),
+                          ),
+                        ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
             const SizedBox(height: 12),
@@ -1011,9 +1104,22 @@ class _Children extends SignalWidget {
             const SizedBox(height: 4),
           ],
           if (controller.loadingEpisodes.value)
-            const NfSkeletonRows(height: 84)
+            const _EpisodeSkeletons()
           else
-            for (final episode in episodes) _EpisodeRow(work: episode),
+            // Another season rolls out afresh.
+            Rollout(
+              key: ValueKey(selected?.id),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final (index, episode) in episodes.indexed)
+                    RolloutItem(
+                      index: index,
+                      child: _EpisodeRow(work: episode),
+                    ),
+                ],
+              ),
+            ),
         ],
       ),
     );
@@ -1041,6 +1147,63 @@ class _MarkSeason extends SignalWidget {
   }
 }
 
+double _episodeThumbWidth(BuildContext context) {
+  final windowWidth = MediaQuery.sizeOf(context).width;
+  return windowWidth < 760 ? 132.0 : (windowWidth * 0.18).clamp(150.0, 240.0);
+}
+
+/// Episodes while a season loads, row for row as they'll be drawn.
+class _EpisodeSkeletons extends StatelessWidget {
+  const _EpisodeSkeletons();
+
+  @override
+  Widget build(BuildContext context) {
+    final thumbWidth = _episodeThumbWidth(context);
+    return Column(
+      children: [
+        for (var i = 0; i < 4; i++)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: thumbWidth,
+                  child: const AspectRatio(
+                    aspectRatio: 16 / 9,
+                    child: NfSkeleton(radius: NfRadii.s),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(height: 2),
+                      FractionallySizedBox(
+                        widthFactor: 0.55,
+                        child: NfSkeleton(height: 14, radius: NfRadii.xs),
+                      ),
+                      SizedBox(height: 8),
+                      NfSkeleton(width: 48, height: 11, radius: NfRadii.xs),
+                      SizedBox(height: 10),
+                      NfSkeleton(height: 11, radius: NfRadii.xs),
+                      SizedBox(height: 6),
+                      FractionallySizedBox(
+                        widthFactor: 0.7,
+                        child: NfSkeleton(height: 11, radius: NfRadii.xs),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 class _EpisodeRow extends SignalWidget {
   const _EpisodeRow({required this.work});
   final WorkSummary work;
@@ -1056,10 +1219,7 @@ class _EpisodeRow extends SignalWidget {
         ? (position / length).clamp(0.0, 1.0)
         : null;
     final isPlayable = !work.isContainer;
-    final windowWidth = MediaQuery.sizeOf(context).width;
-    final thumbWidth = windowWidth < 760
-        ? 132.0
-        : (windowWidth * 0.18).clamp(150.0, 240.0);
+    final thumbWidth = _episodeThumbWidth(context);
     return InkWell(
       borderRadius: BorderRadius.circular(NfRadii.m),
       onTap: () => isPlayable
@@ -1417,6 +1577,56 @@ class _TechSpecs extends SignalWidget {
     if (facts.isEmpty && cues.isEmpty && chapters.isEmpty) {
       return const SizedBox.shrink();
     }
+
+    Widget chapterAt(int index) {
+      if (cues.isNotEmpty) {
+        final cue = cues[index];
+        return InkWell(
+          onTap: () => controller.play(positionMs: cue.positionMs),
+          child: SizedBox(
+            width: 176,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SpriteThumb(
+                  url: cue.sheetUrl,
+                  server: controller.server?.origin,
+                  x: cue.x,
+                  y: cue.y,
+                  width: cue.width,
+                  height: cue.height,
+                  // A cue's frame sits on the trickplay's own
+                  // sheets, which scale with it.
+                  sheetWidth: trick == null
+                      ? null
+                      : trick.tileColumns * trick.thumbWidth,
+                  sheetHeight: trick == null
+                      ? null
+                      : trick.tileRows * trick.thumbHeight,
+                  displayWidth: 176,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  cue.title ?? 'Chapter ${index + 1}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: nfText(13, weight: 600),
+                ),
+                Text(timecode(cue.positionMs), style: NfType.caption),
+              ],
+            ),
+          ),
+        );
+      }
+      final chapter = chapters[index];
+      return NfChoiceChip(
+        label: chapter.title ?? 'Chapter ${index + 1}',
+        detail: timecode(chapter.positionMs),
+        selected: false,
+        onTap: () => controller.play(positionMs: chapter.positionMs),
+      );
+    }
+
     return Padding(
       padding: const EdgeInsets.only(top: 26),
       child: Column(
@@ -1427,62 +1637,14 @@ class _TechSpecs extends SignalWidget {
             const SizedBox(height: 10),
             SizedBox(
               height: cues.isNotEmpty ? 150 : 56,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: cues.isNotEmpty ? cues.length : chapters.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 12),
-                itemBuilder: (_, index) {
-                  if (cues.isNotEmpty) {
-                    final cue = cues[index];
-                    return InkWell(
-                      onTap: () => controller.play(positionMs: cue.positionMs),
-                      child: SizedBox(
-                        width: 176,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            SpriteThumb(
-                              url: cue.sheetUrl,
-                              server: controller.server?.origin,
-                              x: cue.x,
-                              y: cue.y,
-                              width: cue.width,
-                              height: cue.height,
-                              // A cue's frame sits on the trickplay's own
-                              // sheets, which scale with it.
-                              sheetWidth: trick == null
-                                  ? null
-                                  : trick.tileColumns * trick.thumbWidth,
-                              sheetHeight: trick == null
-                                  ? null
-                                  : trick.tileRows * trick.thumbHeight,
-                              displayWidth: 176,
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              cue.title ?? 'Chapter ${index + 1}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: nfText(13, weight: 600),
-                            ),
-                            Text(
-                              timecode(cue.positionMs),
-                              style: NfType.caption,
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  }
-                  final chapter = chapters[index];
-                  return NfChoiceChip(
-                    label: chapter.title ?? 'Chapter ${index + 1}',
-                    detail: timecode(chapter.positionMs),
-                    selected: false,
-                    onTap: () =>
-                        controller.play(positionMs: chapter.positionMs),
-                  );
-                },
+              child: Rollout(
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: cues.isNotEmpty ? cues.length : chapters.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 12),
+                  itemBuilder: (_, index) =>
+                      RolloutItem(index: index, child: chapterAt(index)),
+                ),
               ),
             ),
             const SizedBox(height: 24),
@@ -1532,6 +1694,8 @@ class _MoreMenu extends SignalWidget {
         const exportMp4 = 'mp4';
         const exportMkv = 'mkv';
         const manage = 'manage';
+        const season = 'season';
+        const show = 'show';
         const markDevices = 'mark';
         const markHere = 'mark-here';
         // A linked server's rooms are that server's list.
@@ -1543,6 +1707,7 @@ class _MoreMenu extends SignalWidget {
             ? smartMarksFor(work)
             : Future<GSmartMarksForWorkData?>.value());
         final marks = data == null ? null : SmartMarkOptions(data);
+        final place = placeOf(work);
         // Watched has its own button; a title in progress starts over here.
         final watch = getIt<WatchStateService>().of(work);
         final inProgress = !watch.played && touched(watch);
@@ -1613,6 +1778,18 @@ class _MoreMenu extends SignalWidget {
                 leading: Icon(PhosphorIconsRegular.downloadSimple, size: 18),
               ),
             ],
+            if (place.season != null)
+              const NfOption(
+                season,
+                'Go to season',
+                leading: Icon(PhosphorIconsRegular.listNumbers, size: 18),
+              ),
+            if (place.show != null)
+              const NfOption(
+                show,
+                'Go to show',
+                leading: Icon(PhosphorIconsRegular.television, size: 18),
+              ),
             if (manageable)
               const NfOption(
                 manage,
@@ -1621,6 +1798,13 @@ class _MoreMenu extends SignalWidget {
               ),
           ],
         );
+        // The breadcrumbs, once read, paint the page before it loads.
+        void goTo(String id) => openWorkById(
+          id,
+          server: controller.server,
+          seed: controller.crumbs.value.where((c) => c.id == id).firstOrNull,
+        );
+
         Future<void> makeCopy(GExportFormat format) async {
           final edition = controller.edition.value;
           if (edition == null) return;
@@ -1647,6 +1831,10 @@ class _MoreMenu extends SignalWidget {
             await makeCopy(GExportFormat.MKV);
           case manage:
             await openManageSheet(controller);
+          case season:
+            goTo(place.season!);
+          case show:
+            goTo(place.show!);
           case markDevices:
             await toggleSmartMark(
               work,

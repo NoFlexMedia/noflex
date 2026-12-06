@@ -18,7 +18,7 @@ import { request } from "$lib/graphql.js";
 import { host } from "$lib/host.js";
 import type { IconName } from "$lib/icons.generated.js";
 import { app, changeServer, logout, savePlaybackPrefs, setShowLibraries, switchProfile, thisDeviceId } from "$lib/session.js";
-import { changeSetting, settings, type DeviceSettings } from "$lib/settings.js";
+import { changeSetting, settings, SKIP_STEPS, type DeviceSettings } from "$lib/settings.js";
 import { serverOrigin } from "$lib/tokens.js";
 import type { Choice } from "$tracks";
 import { SUBTITLE_PLACES, subtitlePlace, type PlaybackPreferences } from "$player";
@@ -76,7 +76,7 @@ const MARK_STATES: Record<SmartMarkState, string> = {
   FAILED: "Failed. Unmark to retry",
   DISABLED: "Off on this server",
 };
-const SKIPS: Choice[] = [5, 10, 15, 30].map((seconds) => ({ value: String(seconds), label: `${seconds} seconds` }));
+const SKIPS: Choice[] = SKIP_STEPS.map((seconds) => ({ value: String(seconds), label: `${seconds} seconds` }));
 const COUNTDOWNS: Choice[] = [5, 10, 20, 30].map((seconds) => ({ value: String(seconds), label: `${seconds} seconds` }));
 const CAPTION_SIZES: Choice[] = [{ value: "small", label: "Small" }, { value: "medium", label: "Medium" }, { value: "large", label: "Large" }];
 const CAPTION_BACKS: Choice[] = [{ value: "none", label: "None" }, { value: "dim", label: "Dimmed" }, { value: "solid", label: "Solid" }];
@@ -141,12 +141,12 @@ export default function Account() {
   const navigate = useNavigate();
 
   createEffect(() => {
-    void request<{ myDevices: Device[] }>(MY_DEVICES).then((data) => setDevices(data.myDevices), () => setDevices([]));
+    void request(MY_DEVICES).then((data) => setDevices(data.myDevices), () => setDevices([]));
   });
 
   const loadMarks = () => Promise.all([
-    request<{ mySmartTranscodeMarks: SmartMark[] }>(MY_SMART_MARKS).then((data) => setMarks(data.mySmartTranscodeMarks), () => {}),
-    request<{ preparedVersions: PreparedVersion[] }>(PREPARED_VERSIONS).then((data) => setPrepared(data.preparedVersions), () => {}),
+    request(MY_SMART_MARKS).then((data) => setMarks(data.mySmartTranscodeMarks), () => {}),
+    request(PREPARED_VERSIONS).then((data) => setPrepared(data.preparedVersions), () => {}),
   ]);
   createEffect(() => { if (section() === "smart") void loadMarks(); });
   // Only while it's on screen and something is moving: a TV left here should idle.
@@ -173,7 +173,7 @@ export default function Account() {
 
   const savePlayback = (change: Partial<PlaybackPreferences>) => attempt(() => savePlaybackPrefs(change));
   const saveDevice = (device: Device, change: Record<string, unknown>) => attempt(async () => {
-    const data = await request<{ updateDevice: Device }>(UPDATE_DEVICE, { id: device.id, ...change });
+    const data = await request(UPDATE_DEVICE, { id: device.id, ...change });
     setDevices((list) => (list ?? []).map((item) => (item.id === device.id ? { ...item, ...data.updateDevice } : item)));
   });
   // OK on a row opens it, as on every other row with a chevron: leaving the list is a choice.

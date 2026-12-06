@@ -18,6 +18,7 @@ import '../../utils/categories.dart';
 import '../../widgets/nf_button.dart';
 import '../../widgets/nf_state.dart';
 import '../../widgets/rail.dart';
+import '../../widgets/rollout.dart';
 import 'work_browser.dart';
 
 class CategoryScreen extends StatefulWidget {
@@ -142,15 +143,17 @@ class _Shelves extends SignalWidget {
     final added = [
       for (final w in data.recentlyAdded.nodes) WorkSummary.fromCard(w),
     ];
-    return ListView(
-      padding: const EdgeInsets.only(bottom: 32),
-      children: [
-        if (recommended.isNotEmpty)
-          Rail(title: 'Recommended', items: recommended),
-        if (released.isNotEmpty) Rail(title: 'New releases', items: released),
-        if (added.isNotEmpty)
-          Rail(title: 'Recently added', items: added, onHeader: onShowAll),
-      ],
+    return Rollout(
+      child: ListView(
+        padding: const EdgeInsets.only(bottom: 32),
+        children: [
+          if (recommended.isNotEmpty)
+            Rail(title: 'Recommended', items: recommended),
+          if (released.isNotEmpty) Rail(title: 'New releases', items: released),
+          if (added.isNotEmpty)
+            Rail(title: 'Recently added', items: added, onHeader: onShowAll),
+        ],
+      ),
     );
   }
 }

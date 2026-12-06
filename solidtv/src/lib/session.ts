@@ -106,7 +106,8 @@ async function registerThisDevice(): Promise<void> {
 
 /** Change some of the viewer's playback preferences, which follow them to every client. */
 export async function savePlaybackPrefs(change: Partial<PlaybackPreferences>): Promise<void> {
-  const data = await request(SET_PLAYBACK_PREFERENCES, { input: change });
+  const { audioLanguages, subtitleLanguages, ...rest } = change;
+  const data = await request(SET_PLAYBACK_PREFERENCES, { input: { ...rest, audioLanguages: audioLanguages && [...audioLanguages], subtitleLanguages: subtitleLanguages && [...subtitleLanguages] } });
   app.playbackPrefs = data.setPlaybackPreferences;
 }
 

@@ -2670,6 +2670,32 @@ impl Work {
         Ok(series.map(|series| series.title))
     }
 
+    /// The series a season or an episode belongs to, for going to it from
+    /// either. An episode whose `parentId` differs from this is in a
+    /// season; one filed straight under its series has the two the same.
+    /// Null for anything else, or an episode with no series above it.
+    #[graphql(complexity = 2)]
+    async fn series_id(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<WorkId>> {
+        crate::access::request_user(ctx)?;
+        match (self.kind, self.parent_id) {
+            (WorkKind::Season, parent) => Ok(parent),
+            (WorkKind::Episode, Some(parent)) => {
+                let parent = complex_storage(ctx)?
+                    .get_work(parent)
+                    .await
+                    .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+                Ok(parent.and_then(|parent| match parent.kind {
+                    WorkKind::Series => Some(parent.id),
+                    _ => parent.parent_id,
+                }))
+            }
+            _ => Ok(None),
+        }
+    }
+
     /// What the server is still doing to this newly found work; null once
     /// it has done what it can, whether or not it found a match. Read from
     /// memory, so it costs a list of cards nothing.

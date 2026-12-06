@@ -25,9 +25,15 @@ function edge(name: "onLeft" | "onRight", atEdge: (column: number) => boolean) {
   };
 }
 
+/** A grid's columns unless it says otherwise, for its skeleton too. */
+export const GRID_COLUMNS = 6;
+
+/** How long after the grid appears its cards still count as appearing with it. */
+const ROLLOUT_WINDOW_MS = 300;
+
 /** Only what's near the viewport is ever built, so a library of thousands costs what a screenful does. */
 export default function WorkGrid(props: NodeProps & { items: Work[]; columns?: number; onEndReached?: () => void }) {
-  const columns = () => props.columns ?? 6;
+  const columns = () => props.columns ?? GRID_COLUMNS;
   const onLeft = edge("onLeft", (column) => column === 0);
   const onRight = edge("onRight", (column) => column === columns() - 1);
   // Only what's near the viewport is built, so Back finds its card by position: the grid
@@ -36,6 +42,11 @@ export default function WorkGrid(props: NodeProps & { items: Work[]; columns?: n
   const selected = back >= 0 ? back : undefined;
   let grid: ElementNode | undefined;
   onMount(() => { if (selected !== undefined && grid) reveal(grid); });
+  // The rollout plays for what's there as the grid appears. Cards built as it scrolls
+  // just appear, as the web's would have finished, rather than fade in mid-scroll.
+  const appeared = performance.now();
+  let rolled = 0;
+  const rollout = () => (performance.now() - appeared < ROLLOUT_WINDOW_MS ? rolled++ : undefined);
   return (
     <VirtualGrid
       {...props}
@@ -53,7 +64,7 @@ export default function WorkGrid(props: NodeProps & { items: Work[]; columns?: n
       onLeft={onLeft}
       onRight={onRight}
     >
-      {(work) => <WorkCard work={work()} place={`grid:${props.items.indexOf(work())}`} />}
+      {(work) => <WorkCard work={work()} place={`grid:${props.items.indexOf(work())}`} rollout={rollout()} />}
     </VirtualGrid>
   );
 }

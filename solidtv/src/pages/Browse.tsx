@@ -5,22 +5,20 @@ import { Column } from "@solidtv/solid/primitives";
 import { createMemo, Show } from "solid-js";
 import { categoryBySlug } from "$lib/categories.js";
 import { CATEGORY_SHELVES, CATEGORY_WORKS } from "$lib/graphql/documents.js";
-import { createQuery } from "$lib/graphql.js";
+import { createQuery, request } from "$lib/graphql.js";
 import { createPagedWorks } from "$lib/pages.js";
-import type { Connection, Work } from "$lib/types.js";
+import type { ContentCategory } from "$lib/types.js";
 import { PAGE_WIDTH, SCREEN } from "../theme.js";
 import Button from "$components/Button.js";
 import Page from "$components/Page.js";
 import Rail, { railHeight } from "$components/Rail.js";
-import Skeleton from "$components/Skeleton.js";
+import Skeleton, { GridSkeleton } from "$components/Skeleton.js";
 import State from "$components/State.js";
-import WorkGrid from "$components/WorkGrid.js";
+import WorkGrid, { GRID_COLUMNS } from "$components/WorkGrid.js";
 
-interface Shelves { recommendations: Connection<Work>; newlyReleased: Connection<Work>; recentlyAdded: Connection<Work> }
-
-function ShelvesView(props: { slug: string; category: string; label: string }) {
+function ShelvesView(props: { slug: string; category: ContentCategory; label: string }) {
   const navigate = useNavigate();
-  const shelves = createQuery<Shelves>(CATEGORY_SHELVES, () => ({ category: props.category }));
+  const shelves = createQuery(CATEGORY_SHELVES, () => ({ category: props.category }));
   const data = shelves.data;
   return (
     <Show when={data()} fallback={
@@ -38,11 +36,11 @@ function ShelvesView(props: { slug: string; category: string; label: string }) {
   );
 }
 
-export function GridView(props: { category: string; label: string }) {
-  const paged = createPagedWorks(CATEGORY_WORKS, () => ({ category: props.category }));
+export function GridView(props: { category: ContentCategory; label: string }) {
+  const paged = createPagedWorks(() => props.category, (category, after) => request(CATEGORY_WORKS, { category, after }));
   return (
     <Show when={paged.items().length} fallback={
-      <Show when={paged.error()} fallback={<Show when={paged.fetching()} fallback={<State areaWidth={PAGE_WIDTH} autofocus title={`No ${props.label.toLowerCase()} yet`} message="Nothing here so far." />}><Skeleton y={0} /></Show>}>
+      <Show when={paged.error()} fallback={<Show when={paged.fetching()} fallback={<State areaWidth={PAGE_WIDTH} autofocus title={`No ${props.label.toLowerCase()} yet`} message="Nothing here so far." />}><GridSkeleton columns={GRID_COLUMNS} /></Show>}>
         <State areaWidth={PAGE_WIDTH} autofocus kind="error" title={`${props.label} is out of reach`} message={paged.error()} action={() => void paged.retry()} />
       </Show>
     }>

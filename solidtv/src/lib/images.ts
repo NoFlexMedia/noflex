@@ -6,6 +6,7 @@
 // and `anchor=top` crops a fill from the top edge.
 
 import { mediaUrl } from "$lib/tokens.js";
+import { pixelRatio } from "$lib/viewport.js";
 import type { Image } from "$lib/types.js";
 
 export type ArtKind = "poster" | "backdrop" | "thumb" | "logo";
@@ -26,9 +27,15 @@ export function pickImage(images: Image[] | null | undefined, kind: ArtKind): st
   return kind === "logo" ? null : mediaUrl(images[0]?.url ?? null);
 }
 
-/** `anchor: "top"` keeps a crop's top edge, where a portrait's face is. */
+/**
+ * Sizes are the box's, in the design space, and asked for in the device pixels it
+ * covers: more would only cost texture memory. `anchor: "top"` keeps a crop's top
+ * edge, where a portrait's face is.
+ */
 export function sized(url: string, width: number, height?: number, anchor?: "top"): string {
-  const size = `w=${Math.round(width)}${height ? `&h=${Math.round(height)}&fill=true${anchor ? `&anchor=${anchor}` : ""}` : ""}`;
+  const ratio = Math.min(1, pixelRatio);
+  const px = (value: number) => Math.max(1, Math.round(value * ratio));
+  const size = `w=${px(width)}${height ? `&h=${px(height)}&fill=true${anchor ? `&anchor=${anchor}` : ""}` : ""}`;
   return `${url}${url.indexOf("?") >= 0 ? "&" : "?"}${size}`;
 }
 

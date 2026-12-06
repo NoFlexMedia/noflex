@@ -34,6 +34,8 @@ import '../../services/watch_state.dart';
 import '../../widgets/artwork.dart';
 import '../../widgets/nf_state.dart';
 import '../../widgets/person_photo.dart';
+import '../../widgets/rail.dart';
+import '../../widgets/rollout.dart';
 import '../../widgets/work_card.dart';
 import '../detail/work_menu.dart';
 import 'now_playing.dart';
@@ -106,7 +108,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         backgroundColor: Colors.transparent,
         body: SignalBuilder(
           builder: (context) {
-            // Gone while this route fades out after playback ends.
+            // Gone once this route has gone to black as playback ends.
             final player = _service.player.value;
             if (player == null) {
               return const SizedBox.expand(
@@ -1822,23 +1824,103 @@ class _UprightTabBar extends SliverPersistentHeaderDelegate {
             role: SemanticsRole.tabBar,
             container: true,
             explicitChildNodes: true,
-            child: Row(
-              children: [
-                for (final (tab, label) in tabs)
-                  _UprightTabButton(
-                    label: label,
-                    selected: tab == chosen,
-                    onTap: () => onChoose(tab),
-                  ),
-              ],
+            child: _UprightTabRow(
+              tabs: tabs,
+              chosen: chosen,
+              onChoose: onChoose,
             ),
           ),
         ),
       );
 }
 
+/// The tabs, with one accent bar that springs across to the chosen one, as
+/// the web's tab indicator does.
+class _UprightTabRow extends StatefulWidget {
+  const _UprightTabRow({
+    required this.tabs,
+    required this.chosen,
+    required this.onChoose,
+  });
+
+  final List<(_UprightTab, String)> tabs;
+  final _UprightTab chosen;
+  final ValueChanged<_UprightTab> onChoose;
+
+  @override
+  State<_UprightTabRow> createState() => _UprightTabRowState();
+}
+
+class _UprightTabRowState extends State<_UprightTabRow> {
+  final _row = GlobalKey();
+  final _keys = <_UprightTab, GlobalKey>{};
+
+  /// The chosen tab's left edge and width, once laid out.
+  final _bar = signal<(double, double)?>(null);
+
+  /// The first placement doesn't slide in from nowhere.
+  var _placed = false;
+
+  void _measure() {
+    if (!mounted) return;
+    final row = _row.currentContext?.findRenderObject() as RenderBox?;
+    final tab =
+        _keys[widget.chosen]?.currentContext?.findRenderObject() as RenderBox?;
+    if (row == null || tab == null || !tab.hasSize) return;
+    final left = tab.localToGlobal(Offset.zero, ancestor: row).dx;
+    _placed = _bar.peek() != null;
+    _bar.value = (left, tab.size.width);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // A tab's width only shows after layout.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
+    final still = MediaQuery.disableAnimationsOf(context);
+    return Stack(
+      key: _row,
+      children: [
+        Row(
+          children: [
+            for (final (tab, label) in widget.tabs)
+              _UprightTabButton(
+                key: _keys.putIfAbsent(tab, GlobalKey.new),
+                label: label,
+                selected: tab == widget.chosen,
+                onTap: () => widget.onChoose(tab),
+              ),
+          ],
+        ),
+        SignalBuilder(
+          builder: (_) {
+            final bar = _bar.value;
+            if (bar == null) return const SizedBox.shrink();
+            final (left, width) = bar;
+            return AnimatedPositioned(
+              duration: still || !_placed ? Duration.zero : NfMotion.slow,
+              curve: NfMotion.spring,
+              // Inside the button's own padding, under its label.
+              left: left + 10,
+              width: width - 20,
+              bottom: 0,
+              height: 2,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: NfColors.accent,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
 class _UprightTabButton extends StatelessWidget {
   const _UprightTabButton({
+    super.key,
     required this.label,
     required this.selected,
     required this.onTap,
@@ -1879,14 +1961,8 @@ class _UprightTabButton extends StatelessWidget {
                     ),
                   ),
                 ),
-                AnimatedContainer(
-                  duration: duration,
-                  height: 2,
-                  decoration: BoxDecoration(
-                    color: selected ? NfColors.accent : Colors.transparent,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
+                // Where the row's sliding bar runs.
+                const SizedBox(height: 2),
               ],
             ),
           ),
@@ -1930,12 +2006,26 @@ class _UprightEpisodes extends SignalWidget {
           const SizedBox(height: 8),
         ],
         if (loading && episodes.isEmpty)
-          const NfSkeletonRows(count: 3, height: 74)
+          const _UprightRowSkeletons()
         else if (episodes.isEmpty)
           const _UprightNote('Nothing else in this season yet.')
         else
-          for (final episode in episodes)
-            _UprightEpisode(episode: episode, playing: episode.id == playingId),
+          Rollout(
+            key: ValueKey(now?.season.value?.id),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (index, episode) in episodes.indexed)
+                  RolloutItem(
+                    index: index,
+                    child: _UprightEpisode(
+                      episode: episode,
+                      playing: episode.id == playingId,
+                    ),
+                  ),
+              ],
+            ),
+          ),
       ],
     );
   }
@@ -1959,23 +2049,30 @@ class _UprightStops extends SignalWidget {
     final edition = current.edition;
     final scenes = edition?.chapters.isEmpty ?? true;
     final here = stopAt(stops, player.position.value);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final (index, stop) in stops.indexed)
-          _UprightRow(
-            playing: index == here,
-            onTap: () => player.seekTo(stop.positionMs),
-            thumb: _StopFrame(
-              tile: tileAt(edition?.trickplay, stop.positionMs),
-              server: current.server?.origin,
+    return Rollout(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (index, stop) in stops.indexed)
+            RolloutItem(
+              index: index,
+              child: _UprightRow(
+                playing: index == here,
+                onTap: () => player.seekTo(stop.positionMs),
+                thumb: _StopFrame(
+                  tile: tileAt(edition?.trickplay, stop.positionMs),
+                  server: current.server?.origin,
+                ),
+                title:
+                    stop.title ??
+                    '${scenes ? 'Scene' : 'Chapter'} ${index + 1}',
+                caption: index == here
+                    ? 'Now · ${timecode(stop.positionMs)}'
+                    : timecode(stop.positionMs),
+              ),
             ),
-            title: stop.title ?? '${scenes ? 'Scene' : 'Chapter'} ${index + 1}',
-            caption: index == here
-                ? 'Now · ${timecode(stop.positionMs)}'
-                : timecode(stop.positionMs),
-          ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -2084,13 +2181,16 @@ class _UprightSimilar extends SignalWidget {
     const across = 3;
     final cards = <Widget>[
       if (similar == null)
-        for (var i = 0; i < across * 2; i++)
-          const AspectRatio(aspectRatio: 2 / 3, child: NfSkeleton())
+        for (var i = 0; i < across * 2; i++) const PosterSkeleton()
       else
-        for (final work in similar) WorkCard(work: work),
+        for (final (index, work) in similar.indexed)
+          RolloutItem(
+            index: index,
+            child: WorkCard(work: work),
+          ),
     ];
     // Rows as tall as their captions, which a grid's fixed cells can't be.
-    return Padding(
+    final grid = Padding(
       padding: const EdgeInsets.only(top: 6),
       child: Column(
         spacing: 18,
@@ -2109,7 +2209,45 @@ class _UprightSimilar extends SignalWidget {
         ],
       ),
     );
+    return similar == null ? grid : Rollout(child: grid);
   }
+}
+
+/// Rows of a tab while they load, in [_UprightRow]'s shape.
+class _UprightRowSkeletons extends StatelessWidget {
+  const _UprightRowSkeletons();
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      for (var i = 0; i < 3; i++)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 7),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 132,
+                child: AspectRatio(aspectRatio: 16 / 9, child: NfSkeleton()),
+              ),
+              SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    FractionallySizedBox(
+                      widthFactor: 0.6,
+                      child: NfSkeleton(height: 14, radius: NfRadii.xs),
+                    ),
+                    SizedBox(height: 8),
+                    NfSkeleton(width: 64, height: 11, radius: NfRadii.xs),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+    ],
+  );
 }
 
 class _UprightNote extends StatelessWidget {

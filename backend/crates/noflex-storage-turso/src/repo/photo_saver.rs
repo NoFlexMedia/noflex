@@ -284,12 +284,17 @@ pub(crate) async fn refresh_fidelity(
     discard_at: Option<OffsetDateTime>,
 ) -> StorageResult<()> {
     let (default, policy) = policy_of_library(conn, library).await?;
+    // Given works, they're looked up by id: beside a plain `library_id`,
+    // Turso reads the whole library for more than one.
     let only = |first: u32| match works {
         Some(works) => {
             let (placeholders, values) = work_list(first, works);
-            (format!(" AND work_id IN ({placeholders})"), values)
+            (
+                format!("+library_id = ?1 AND work_id IN ({placeholders})"),
+                values,
+            )
         }
-        None => (String::new(), Vec::new()),
+        None => ("library_id = ?1".to_string(), Vec::new()),
     };
     if works.is_some_and(<[WorkId]>::is_empty) {
         return Ok(());
@@ -313,7 +318,7 @@ pub(crate) async fn refresh_fidelity(
                          WHERE ai.work_id = photo_assets.work_id \
                              AND al.owner_id = ?4 AND al.fidelity IS NOT NULL), \
                      fidelity_hint, ?3) END \
-             WHERE library_id = ?1{clause}"
+             WHERE {clause}"
         ),
         params,
     )
@@ -332,7 +337,7 @@ pub(crate) async fn refresh_fidelity(
         &format!(
             "UPDATE photo_assets SET original_discard_at = CASE WHEN fidelity = 'original' \
                  THEN NULL ELSE COALESCE(original_discard_at, ?2) END \
-             WHERE library_id = ?1{clause}"
+             WHERE {clause}"
         ),
         params,
     )
@@ -360,7 +365,7 @@ pub(crate) async fn set_fidelity(
     conn.execute(
         &format!(
             "UPDATE photo_assets SET fidelity_override = ?2 \
-             WHERE library_id = ?1 AND work_id IN ({placeholders})"
+             WHERE +library_id = ?1 AND work_id IN ({placeholders})"
         ),
         params,
     )

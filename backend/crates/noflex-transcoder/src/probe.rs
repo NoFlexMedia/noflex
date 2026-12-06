@@ -1030,6 +1030,43 @@ mod tests {
         assert_eq!(v0.transfer, Some(HdrTransfer::Pq));
     }
 
+    /// What the pinned ffprobe says of an iPhone's Dolby Vision 8.4 clip,
+    /// HLG underneath.
+    #[test]
+    fn hevc_dolby_vision_as_ffprobe_9_names_it() {
+        let v = serde_json::json!({
+            "streams": [{
+                "codec_type": "video",
+                "codec_name": "hevc",
+                "profile": "Main 10",
+                "width": 1920,
+                "height": 1080,
+                "pix_fmt": "yuv420p10le",
+                "color_transfer": "arib-std-b67",
+                "index": 0,
+                "side_data_list": [
+                    {
+                        "side_data_type": "DOVI configuration record",
+                        "dv_version_major": 1,
+                        "dv_version_minor": 0,
+                        "dv_profile": 8,
+                        "dv_level": 4,
+                        "rpu_present_flag": 1,
+                        "el_present_flag": 0,
+                        "bl_present_flag": 1,
+                        "dv_bl_signal_compatibility_id": 4
+                    },
+                    {"side_data_type": "Display Matrix", "rotation": -90}
+                ]
+            }],
+            "format": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2"}
+        });
+        let r = parse(v).expect("parse");
+        let v0 = r.video.as_ref().expect("video");
+        assert_eq!(v0.dovi_profile, Some(DolbyVisionProfile::Profile8));
+        assert_eq!(v0.transfer, Some(HdrTransfer::Hlg));
+    }
+
     #[test]
     fn subtitle_pgs_track_decodes() {
         let v = serde_json::json!({

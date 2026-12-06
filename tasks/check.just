@@ -4,7 +4,12 @@
 default:
     @just --list check
 
-# Format-check, lint and test one crate; the quick gate while working.
+# Type-check one crate without building its tests or linking its binaries.
+[working-directory('../backend')]
+fast name *args:
+    cargo check -p {{ name }} {{ args }}
+
+# Format-check, lint and test one crate.
 [working-directory('../backend')]
 crate name *args:
     cargo fmt --all -- --check

@@ -96,6 +96,7 @@ A plugin that needs an API key reads it from `$XDG_CONFIG_HOME/noflex/secrets/<p
 ## Check your work
 
 ```sh
+just check fast <name>    # type-check one crate
 just check crate <name>   # format, lint and test one crate
 just check all            # every backend and client gate
 just check nix            # nix flake check, as CI runs it

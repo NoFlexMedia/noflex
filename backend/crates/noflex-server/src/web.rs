@@ -160,6 +160,7 @@ fn is_photos_route(path: &str) -> bool {
     matches!(
         path,
         "/photos/albums"
+            | "/photos/collections"
             | "/photos/sharing"
             | "/photos/favorites"
             | "/photos/archive"

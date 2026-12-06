@@ -28,6 +28,7 @@
   import { app } from "$lib/session.svelte.js";
   import { Thread } from "$lib/photos/social.svelte.js";
   import { thumbhash } from "$lib/photos/thumbhash.js";
+  import { playable } from "$lib/photos/playable.js";
   import { modal } from "$lib/modal.js";
   import { mediaUrl } from "$lib/tokens.js";
   import { attempt } from "$lib/ui.svelte.js";
@@ -134,8 +135,12 @@
   // Only its owner edits a photo, and not in the Locked Folder.
   let editable = $derived(Boolean(detail && !locked && detail.ownerId === app.viewer?.id && (isVideo || detail.originalPreviewUrl)));
   let trim = $derived(isVideo ? detail?.edit?.recipe?.trim ?? null : null);
+  // Of a video's files, the one this browser plays: phones' HEVC isn't
+  // everywhere, nor the AV1 copy made for browsers that lack it.
+  let video = $derived(isVideo && detail ? playable(detail.files, "PRIMARY") : null);
+  let motionSrc = $derived(detail?.motionUrl ? mediaUrl(playable(detail.files, "MOTION").file?.url ?? detail.motionUrl) : null);
   // The kept span as a media fragment, which the browser starts and stops at.
-  let videoSrc = $derived(detail ? mediaUrl(detail.previewUrl) + (trim ? `#t=${trim.startMs / 1000}${trim.endMs != null ? `,${trim.endMs / 1000}` : ""}` : "") : null);
+  let videoSrc = $derived(video?.file ? mediaUrl(video.file.url) + (trim ? `#t=${trim.startMs / 1000}${trim.endMs != null ? `,${trim.endMs / 1000}` : ""}` : "") : null);
   function keepInTrim(event) {
     if (!trim) return;
     const player = event.currentTarget;
@@ -353,7 +358,14 @@
       {:else if shown}
         {#if isVideo && detail}
           <!-- svelte-ignore a11y_media_has_caption -->
-          <video src={videoSrc} poster={detail.posterUrl ?? shown.thumbUrl ? mediaUrl(detail.posterUrl ?? shown.thumbUrl) : undefined} controls autoplay playsinline ontimeupdate={keepInTrim} onplay={keepInTrim}></video>
+          {#if videoSrc}
+            <video src={videoSrc} poster={detail.posterUrl ?? shown.thumbUrl ? mediaUrl(detail.posterUrl ?? shown.thumbUrl) : undefined} controls autoplay playsinline ontimeupdate={keepInTrim} onplay={keepInTrim}></video>
+          {:else}
+            <figure class="unplayable">
+              {#if detail.posterUrl ?? shown.thumbUrl}<img src={mediaUrl(detail.posterUrl ?? shown.thumbUrl)} alt="" draggable="false" />{/if}
+              <figcaption>{video?.copyToCome ? "This browser can't play this video's format. A copy it can play is being made." : "This browser can't play this video. Download it to watch it."}</figcaption>
+            </figure>
+          {/if}
         {:else if panorama}
           <PanoramaView src={mediaUrl(sphereSource(detail))} label={detail.fileName || "Panorama"} />
         {:else}
@@ -372,7 +384,7 @@
             {/if}
             {#if playing}
               <!-- svelte-ignore a11y_media_has_caption -->
-              <video class="motion" src={mediaUrl(detail.motionUrl)} autoplay muted playsinline loop={motionOn} onended={() => (holding = false)}></video>
+              <video class="motion" src={motionSrc} autoplay muted playsinline loop={motionOn} onended={() => (holding = false)}></video>
             {/if}
           </div>
         {/if}
@@ -471,7 +483,11 @@
   .frame canvas, .frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   .preview { opacity: 0; transition: opacity 200ms var(--ease-out); }
   .preview.loaded { opacity: 1; }
-  video { max-width: 100%; max-height: 100%; }
+  /* The stage's grid row has no height of its own, so a tall video fills it rather than sizing it. */
+  .stage > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .unplayable { position: absolute; inset: 0; margin: 0; display: flex; justify-content: center; }
+  .unplayable img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .unplayable figcaption { position: absolute; bottom: 12px; max-width: calc(100% - 24px); padding: 8px 12px; border-radius: var(--r); background: var(--bg); box-shadow: var(--shadow-2); color: var(--text); font-size: 0.875rem; text-align: center; }
   .frame video.motion { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; object-fit: contain; animation: motion-in 160ms var(--ease-out); }
   @keyframes motion-in { from { opacity: 0; } }
   .tag { padding: 3px 8px; border-radius: 6px; background: rgb(255 255 255 / 0.14); color: #fff; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; }

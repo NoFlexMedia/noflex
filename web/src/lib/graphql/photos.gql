@@ -88,7 +88,7 @@ query PhotoAssetDetail($id: ID!) @cache(policy: CacheAndNetwork) {
     motionUrl
     fileName
     owner { id name }
-    files { id role origin mime width height sizeBytes url }
+    files { id role origin mime width height sizeBytes url codecs }
     burstFrames { workId thumbUrl thumbhash aspectRatio previewUrl }
     edit { ...PhotoEditFields }
   }

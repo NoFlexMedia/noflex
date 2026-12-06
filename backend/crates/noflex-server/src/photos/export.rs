@@ -255,35 +255,36 @@ pub(super) async fn export_items(
             });
         }
 
-        let mut kept = Vec::with_capacity(entries.len());
-        for entry in entries {
-            let mut names = HashSet::new();
-            let entry_name = entry.name.clone();
-            if let Some(cleaned) = cleanable(vault, asset, &key, entry, &mut names).await? {
-                // A file sent as its preview keeps its folder and its stem.
-                let renamed = if cleaned.name == entry_name {
-                    cleaned
-                } else {
-                    let (dir, _) = entry_name.rsplit_once('/').unwrap_or(("", ""));
-                    let file = cleaned.name.rsplit('/').next().unwrap_or_default();
-                    let unique = unique_name(taken, file);
-                    for companion in &mut companions {
-                        if format!("{folder}/{}", companion.name) == entry_name {
-                            companion.name = unique.clone();
-                        }
-                    }
-                    Item {
-                        name: format!("{dir}/{unique}"),
-                        ..cleaned
-                    }
-                };
-                kept.push(renamed);
-            }
-        }
-        // The primary is first; without it there's nothing to describe.
-        let Some(first) = kept.first() else {
+        // The primary may come as its preview when it can't be cleaned, and
+        // then keeps its folder and stem; a companion that can't be cleaned
+        // is left out, as the preview would only repeat the photo.
+        let mut entries = entries.into_iter();
+        let Some(primary) = entries.next() else {
             continue;
         };
+        let primary_name = primary.name.clone();
+        let Some(primary) = cleanable(vault, asset, &key, primary, &mut HashSet::new()).await?
+        else {
+            continue;
+        };
+        let primary = if primary.name == primary_name {
+            primary
+        } else {
+            let file = primary.name.rsplit('/').next().unwrap_or_default();
+            Item {
+                name: format!("{folder}/{}", unique_name(taken, file)),
+                ..primary
+            }
+        };
+        let mut kept = vec![primary];
+        for entry in entries {
+            let name = entry.name.clone();
+            match cleanable(vault, asset, &key, entry, &mut HashSet::new()).await? {
+                Some(cleaned) if cleaned.name == name => kept.push(cleaned),
+                _ => companions.retain(|c| format!("{folder}/{}", c.name) != name),
+            }
+        }
+        let first = &kept[0];
         let shown_name = first
             .name
             .rsplit('/')

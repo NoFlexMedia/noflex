@@ -184,7 +184,7 @@ pub(super) async fn serve_cleaned(
         tokio::task::spawn_blocking(move || plans.clean(&path, level, reader)).await
     };
     match cleaned {
-        Ok(Ok(reader)) => serve_plaintext(reader, size, &mime, keep, request),
+        Ok(Ok(reader)) => serve_plaintext(reader, size, &mime, cleaned_keep(keep, level), request),
         Ok(Err(StripError::Read(error))) => {
             tracing::error!(work = %asset.work_id, %error, "photos: reading a file to clean failed");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
@@ -200,6 +200,25 @@ pub(super) async fn serve_cleaned(
             tracing::error!(%error, "photos: cleaning a file stopped");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
+    }
+}
+
+/// `keep` for the file with `level` left out: its own tag, so a copy kept
+/// from before a share stopped showing location is never shown again for
+/// one without it.
+fn cleaned_keep(keep: Keep, level: StripLevel) -> Keep {
+    match keep {
+        Keep::Never => Keep::Never,
+        Keep::Revalidated { etag } => Keep::Revalidated {
+            etag: format!(
+                "\"{}-{}\"",
+                etag.trim_matches('"'),
+                match level {
+                    StripLevel::Location => "nolocation",
+                    StripLevel::All => "bare",
+                }
+            ),
+        },
     }
 }
 

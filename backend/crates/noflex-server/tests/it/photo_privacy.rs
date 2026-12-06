@@ -415,6 +415,13 @@ async fn member_sees_location_only_when_shared(encrypted: bool) {
         .send(f.member, "GET", &url, Some("bytes=0-99"), Vec::new())
         .await;
     assert_eq!(ranged.status(), StatusCode::PARTIAL_CONTENT);
+    // Kept apart from the copy with location, so a share that stops
+    // showing it never revalidates one kept from before.
+    let as_owner = f.send(f.owner, "GET", &url, None, Vec::new()).await;
+    assert_ne!(
+        ranged.headers().get(header::ETAG),
+        as_owner.headers().get(header::ETAG)
+    );
     let part = to_bytes(ranged.into_body(), usize::MAX)
         .await
         .expect("part");

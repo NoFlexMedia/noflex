@@ -284,11 +284,51 @@ impl Ingest {
 
     /// Forget `upload` and whatever of it arrived.
     pub async fn abandon(&self, upload: MediaFileId) -> Result<(), IngestError> {
-        self.storage.delete_photo_upload(upload).await?;
+        let forgotten = self.storage.delete_photo_upload(upload).await?;
         match tokio::fs::remove_file(self.upload_path(upload)).await {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
-            _ => Ok(()),
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(error.into());
+            }
+            _ => {}
         }
+        // Landing moves the file into the library before it commits, so a
+        // stop between the two leaves it there. A commit takes the upload's
+        // row, so with the row forgotten here none came or can come.
+        if let Some(forgotten) = forgotten {
+            self.remove_landed(&forgotten).await?;
+        }
+        Ok(())
+    }
+
+    /// Remove the file `upload` would have landed as, under whichever
+    /// year it was taken in.
+    async fn remove_landed(&self, upload: &PhotoUpload) -> std::io::Result<()> {
+        let dir = self.root.join(upload.library_id.to_string());
+        let mut years = match tokio::fs::read_dir(&dir).await {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        while let Some(year) = years.next_entry().await? {
+            if !year
+                .file_name()
+                .to_string_lossy()
+                .bytes()
+                .all(|b| b.is_ascii_digit())
+            {
+                continue;
+            }
+            for locked in [false, true] {
+                let path = sealed_path(year.path().join(upload.id.to_string()), locked);
+                match tokio::fs::remove_file(&path).await {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                        return Err(error);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Remove sealed upload files no upload owns any more: an account or

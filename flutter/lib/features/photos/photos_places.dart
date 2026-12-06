@@ -57,6 +57,16 @@ enum PhotosPlace {
   /// Locked Folder locks when it's left, which a page makes plain.
   bool get pushes => this == locked;
 
+  /// Only for a viewer with a library of their own: there's nothing of
+  /// anyone else's there. Albums and Sharing hold what others share.
+  bool get own => this != albums && this != sharing && this != timeline;
+
+  /// [inSidebar] as far as the viewer has them, as the web's `placesFor`.
+  static List<PhotosPlace> forViewer({required bool hasLibrary}) => [
+    for (final place in inSidebar)
+      if (hasLibrary || !place.own) place,
+  ];
+
   /// Under Photos in the sidebar, in Google Photos' order.
   static const inSidebar = [
     people,

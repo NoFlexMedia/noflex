@@ -526,7 +526,9 @@ class _PhotosGroup extends SignalWidget {
               ? Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    for (final each in PhotosPlace.inSidebar)
+                    for (final each in PhotosPlace.forViewer(
+                      hasLibrary: photos.library.value != null,
+                    ))
                       _SidebarItem(
                         label: each.label,
                         icon: each.icon,

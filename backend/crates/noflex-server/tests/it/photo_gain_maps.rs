@@ -94,15 +94,17 @@ fn metadata() -> GainMapMetadata {
     }
 }
 
-/// An Ultra HDR JPEG as libultrahdr lays one out: a 640x480 primary shown
-/// turned a quarter clockwise, then a 160x120 gain map bright in its top
-/// left quarter, with ISO 21496-1 metadata, found through MPF.
-fn ultra_hdr() -> Vec<u8> {
-    let primary = jpeg(image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(
-        640,
-        480,
-        |x, y| image::Rgb([(x / 3) as u8, (y / 2) as u8, 128]),
-    )));
+/// An Ultra HDR JPEG as libultrahdr lays one out: a `width` by `height`
+/// primary shown turned a quarter clockwise, then a 160x120 gain map bright
+/// in its top left quarter, with ISO 21496-1 metadata, found through MPF.
+fn ultra_hdr_of(width: u32, height: u32) -> Vec<u8> {
+    let picture = image::RgbImage::from_fn(width, height, |x, y| {
+        image::Rgb([(x * 200 / width) as u8, (y * 200 / height) as u8, 128])
+    });
+    let mut primary = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut primary, 100)
+        .encode_image(&picture)
+        .expect("jpeg");
     let map = jpeg(image::DynamicImage::ImageLuma8(image::GrayImage::from_fn(
         160,
         120,
@@ -154,12 +156,24 @@ async fn an_ultra_hdr_photo_s_copy_keeps_its_gain_map_turned_with_it() {
     if !encodes_av1() {
         return;
     }
-    let photo = ultra_hdr();
+    let photo = ultra_hdr_of(1280, 960);
     assert!(
         gainmap::find(&mut photo.as_slice()).is_some(),
         "the fixture's map is found"
     );
     let f = fixture().await;
+    // Past the cap, so it's copied however compact it is.
+    let mut library = f
+        .store
+        .get_photo_library(f.library)
+        .await
+        .expect("library")
+        .expect("there");
+    library.saver_max_megapixels = Some(1);
+    f.store
+        .update_photo_library(&library)
+        .await
+        .expect("update");
     let ingest = ingest(&f).await;
     let (_, work) = upload(&f, "hdr.jpg", &photo).await;
     Deriver::new(ingest.clone(), "ffmpeg".into())
@@ -175,7 +189,11 @@ async fn an_ultra_hdr_photo_s_copy_keeps_its_gain_map_turned_with_it() {
         .into_iter()
         .find(|f| f.origin == PhotoFileOrigin::Optimized)
         .expect("an optimized copy");
-    assert_eq!((copy.width, copy.height), (Some(480), Some(640)), "upright");
+    assert_eq!(
+        (copy.width, copy.height),
+        (Some(866), Some(1154)),
+        "upright"
+    );
 
     let key = ingest.library_key(f.library).await.expect("key");
     let avif = ingest.read_file(&key, &copy).await.expect("read");
@@ -195,15 +213,80 @@ async fn an_ultra_hdr_photo_s_copy_keeps_its_gain_map_turned_with_it() {
         .output()
         .expect("ffmpeg");
     assert!(decoded.status.success());
-    // Turned as the photo is: 120 wide, and the bright quarter that was
-    // top left is top right.
-    assert_eq!(decoded.stdout.len(), 120 * 160);
-    let at = |x: usize, y: usize| decoded.stdout[y * 120 + x];
-    assert!(at(90, 40) > 200, "top right is bright: {}", at(90, 40));
-    assert!(at(30, 40) < 50, "top left is dark: {}", at(30, 40));
-    assert!(at(90, 120) < 50, "bottom right is dark: {}", at(90, 120));
+    // Turned and shrunk as the photo is: 108 wide, and the bright quarter
+    // that was top left is top right.
+    assert_eq!(decoded.stdout.len(), 108 * 144);
+    let at = |x: usize, y: usize| decoded.stdout[y * 108 + x];
+    assert!(at(81, 36) > 200, "top right is bright: {}", at(81, 36));
+    assert!(at(27, 36) < 50, "top left is dark: {}", at(27, 36));
+    assert!(at(81, 108) < 50, "bottom right is dark: {}", at(81, 108));
 
     // The copy checks out, gain map and all, before the original goes.
+    let later = OffsetDateTime::now_utc() + Duration::days(31);
+    assert_eq!(optimizer.discard_due(later).await, 1);
+}
+
+/// A library keeping JPEG copies keeps the gain map as Ultra HDR: a
+/// secondary JPEG with ISO 21496-1 metadata, found through MPF, turned
+/// with the photo.
+#[tokio::test]
+async fn an_ultra_hdr_photo_s_jpeg_copy_is_ultra_hdr_too() {
+    if !encodes_av1() {
+        return;
+    }
+    let f = fixture().await;
+    let mut library = f
+        .store
+        .get_photo_library(f.library)
+        .await
+        .expect("library")
+        .expect("there");
+    library.saver_format = noflex_storage::PhotoImageFormat::Jpeg;
+    // Past the cap, so a JPEG is copied at all.
+    library.saver_max_megapixels = Some(1);
+    f.store
+        .update_photo_library(&library)
+        .await
+        .expect("update");
+    let ingest = ingest(&f).await;
+    // A 1600x1200 Ultra HDR photo.
+    let photo = ultra_hdr_of(1600, 1200);
+    let (_, work) = upload(&f, "hdr.jpg", &photo).await;
+    Deriver::new(ingest.clone(), "ffmpeg".into())
+        .run_once()
+        .await;
+    let optimizer = Optimizer::new(ingest.clone());
+    assert_eq!(optimizer.optimize_once().await, 1);
+    let copy = f
+        .store
+        .photo_files(work)
+        .await
+        .expect("files")
+        .into_iter()
+        .find(|f| f.origin == PhotoFileOrigin::Optimized)
+        .expect("an optimized copy");
+    assert_eq!(copy.mime, "image/jpeg");
+    assert_eq!(
+        (copy.width, copy.height),
+        (Some(866), Some(1154)),
+        "upright"
+    );
+    let key = ingest.library_key(f.library).await.expect("key");
+    let jpeg = ingest.read_file(&key, &copy).await.expect("read");
+    let found = gainmap::find(&mut jpeg.as_slice()).expect("the copy has a gain map");
+    assert_eq!(found.metadata, metadata());
+    let GainMapPicture::Jpeg(map) = found.picture else {
+        panic!("a JPEG's map is a JPEG");
+    };
+    let map = image::load_from_memory(&map).expect("map").to_luma8();
+    // Turned and shrunk as the photo is: the bright quarter that was top
+    // left is top right.
+    assert_eq!(map.dimensions(), (87, 115));
+    assert!(map.get_pixel(65, 29)[0] > 200);
+    assert!(map.get_pixel(21, 29)[0] < 50);
+    let metadata_of = noflex_photos::read_still(&jpeg);
+    assert_eq!(metadata_of.orientation.value(), 1, "the copy is upright");
+
     let later = OffsetDateTime::now_utc() + Duration::days(31);
     assert_eq!(optimizer.discard_due(later).await, 1);
 }
@@ -317,7 +400,8 @@ async fn a_large_still_is_pictured_and_copied_in_bounded_memory() {
         .into_iter()
         .find(|f| f.origin == PhotoFileOrigin::Optimized)
         .expect("an optimized copy");
-    assert_eq!((copy.width, copy.height), (Some(4000), Some(4000)));
+    // Shrunk to the 50 MP cap, to even sides.
+    assert_eq!((copy.width, copy.height), (Some(7070), Some(7070)));
     let peak = peak_rss_mb();
     eprintln!("peak RSS {before} MB before, {peak} MB after");
     // Decoded whole in process, its pixels alone would be 432 MB.

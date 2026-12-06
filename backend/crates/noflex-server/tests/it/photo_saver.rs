@@ -793,9 +793,11 @@ async fn a_public_link_shows_pictures_without_their_place_from_a_copy_too() {
         .expect("library")
         .expect("there");
     photos.pregenerate_previews = false;
+    // Past the cap, so it's copied however compact it is.
+    photos.saver_max_megapixels = Some(1);
     f.store.update_photo_library(&photos).await.expect("update");
-    let image = image::RgbImage::from_fn(800, 600, |x, y| {
-        image::Rgb([(x / 4) as u8, (y / 3) as u8, ((x + y) / 6) as u8])
+    let image = image::RgbImage::from_fn(1280, 960, |x, y| {
+        image::Rgb([(x / 6) as u8, (y / 4) as u8, ((x + y) / 10) as u8])
     });
     let mut jpeg = std::io::Cursor::new(Vec::new());
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 98)

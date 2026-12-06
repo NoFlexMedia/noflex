@@ -3,10 +3,14 @@
 //! The storage saver: making each photo's optimized copy, and discarding its
 //! original once the grace period is over and the copy is known good.
 //!
-//! - A still kept optimized gets a 10-bit AVIF ([`avif::optimized_still`]),
-//!   upright, carrying the original's EXIF, XMP, colour profile and gain
-//!   map. One too large to decode safely ([`still::optimizable`]) keeps
-//!   its original.
+//! - A still kept optimized gets a copy in its library's format and size:
+//!   a 10-bit AVIF ([`avif::optimized_still`]) or a JPEG
+//!   ([`jpeg_copy::optimized_jpeg`]), upright, carrying the original's EXIF,
+//!   XMP, colour profile and gain map. [`saver`] says when it keeps its
+//!   original instead: a RAW, a photo already in the copy's format and
+//!   size or compressed about as far, one with transparency, one too large
+//!   to decode safely, and one whose copy saves too little. Why is
+//!   recorded ([`Optimization::Kept`]).
 //! - Every video gets an AV1 copy, which is also what browsers play, and so
 //!   does every motion clip, a Live Photo's or one cut out of a motion
 //!   photo, whose HEVC browsers mostly can't. A clip cut out of its still
@@ -29,7 +33,8 @@ use noflex_plugin_host::{
     RunGuard,
 };
 use noflex_storage::{
-    Optimization, PhotoAsset, PhotoFidelity, PhotoFile, PhotoFileOrigin, PhotoFileRole, PhotoMedia,
+    Optimization, PhotoAsset, PhotoFidelity, PhotoFile, PhotoFileOrigin, PhotoFileRole,
+    PhotoImageFormat, PhotoKeptReason, PhotoMedia,
 };
 use time::OffsetDateTime;
 
@@ -37,6 +42,7 @@ use super::{
     avif, encode,
     files::FileKey,
     ingest::{Ingest, IngestError},
+    jpeg_copy, saver,
     still::{self, Still},
     video,
 };
@@ -172,7 +178,7 @@ impl Optimizer {
                 }
             };
             let outcome = self.optimize(&asset, &key).await;
-            let ok = matches!(outcome, Optimization::Made(_));
+            let ok = !matches!(outcome, Optimization::Failed);
             match storage
                 .record_photo_optimization(asset.work_id, key.sealed_under(), &outcome)
                 .await
@@ -187,21 +193,13 @@ impl Optimizer {
                 // folder reset: what was made is under a key the asset left,
                 // and is made again under the new one.
                 Err(noflex_storage::StorageError::Conflict(_)) => {
-                    if let Optimization::Made(files) = &outcome {
-                        for file in files {
-                            let _ = tokio::fs::remove_file(&file.path).await;
-                        }
-                    }
+                    remove_made(&outcome).await;
                 }
                 // Taken into another asset while its copies were made, or
                 // gone. Only what was just made goes: copies made before
                 // may have gone with it into the asset that took it in.
                 Err(noflex_storage::StorageError::NotFound) => {
-                    if let Optimization::Made(files) = &outcome {
-                        for file in files {
-                            let _ = tokio::fs::remove_file(&file.path).await;
-                        }
-                    }
+                    remove_made(&outcome).await;
                 }
                 Err(error) => {
                     tracing::warn!(work = %asset.work_id, %error, "photos: recording a copy failed");
@@ -230,6 +228,7 @@ impl Optimizer {
         };
         let optimized = asset.fidelity == PhotoFidelity::Optimized;
         let mut made = Vec::new();
+        let mut kept = None;
         let mut failed = false;
         let cut_clip = |f: &PhotoFile| {
             f.origin == PhotoFileOrigin::Extracted && f.role == PhotoFileRole::Motion
@@ -242,22 +241,21 @@ impl Optimizer {
             // A copy only some browsers need is kept whatever its size: it
             // replaces nothing.
             let mut for_browsers = cut_clip(upload);
+            let mut accept = None;
             let copy = match (upload.role, asset.media) {
-                // A RAW's sensor data has no copy ffmpeg could make: it reads
-                // only the thumbnail in front of it. An animation's copy
-                // would be its first frame alone, and one whose parts
-                // couldn't all be read would leave them behind.
-                (PhotoFileRole::Primary, PhotoMedia::Still)
-                    if optimized
-                        && !asset.is_animated
-                        && !asset.parts_unread
-                        && !noflex_photos::formats::is_raw(&upload.mime) =>
-                {
-                    if !still::optimizable(asset, upload) {
-                        tracing::info!(work = %asset.work_id, file = %upload.media_file_id, "photos: a still too large to decode safely keeps its original");
-                        continue;
+                (PhotoFileRole::Primary, PhotoMedia::Still) if optimized => {
+                    match self.still(asset, key, upload).await {
+                        Ok(Ok((copy, kept))) => {
+                            accept = Some(kept);
+                            Ok(copy)
+                        }
+                        Ok(Err(why)) => {
+                            tracing::info!(work = %asset.work_id, file = %upload.media_file_id, why = why.as_str(), "photos: a still keeps its original");
+                            kept = Some(why);
+                            continue;
+                        }
+                        Err(error) => Err(error),
                     }
-                    self.still(asset, key, upload).await
                 }
                 (PhotoFileRole::Primary, PhotoMedia::Video) | (PhotoFileRole::Motion, _)
                     if video =>
@@ -274,8 +272,20 @@ impl Optimizer {
                 _ => continue,
             };
             match copy {
+                // A still's copy must be worth what re-encoding loses.
+                Ok(copy)
+                    if accept.is_some_and(|a| !a.keeps(copy.size_bytes, upload.size_bytes)) =>
+                {
+                    tracing::info!(work = %asset.work_id, file = %upload.media_file_id, copy = copy.size_bytes, original = upload.size_bytes, why = "small_saving", "photos: a still keeps its original");
+                    kept = Some(PhotoKeptReason::SmallSaving);
+                    let _ = tokio::fs::remove_file(&copy.path).await;
+                }
                 // A copy no smaller saves nothing; the upload stays as it is.
-                Ok(copy) if copy.size_bytes >= upload.size_bytes && !for_browsers => {
+                Ok(copy)
+                    if accept.is_none()
+                        && copy.size_bytes >= upload.size_bytes
+                        && !for_browsers =>
+                {
                     tracing::info!(work = %asset.work_id, file = %upload.media_file_id, "photos: an optimized copy came out larger, so the original is kept");
                     let _ = tokio::fs::remove_file(&copy.path).await;
                 }
@@ -286,48 +296,107 @@ impl Optimizer {
                 }
             }
         }
-        if failed && made.is_empty() {
-            Optimization::Failed
-        } else {
-            Optimization::Made(made)
+        match kept {
+            Some(why) => Optimization::Kept { made, why },
+            None if failed && made.is_empty() => Optimization::Failed,
+            None => Optimization::Made(made),
         }
     }
 
+    /// The still `upload`'s copy in its library's format and size, or why
+    /// its original is kept instead.
     async fn still(
         &self,
         asset: &PhotoAsset,
         key: &FileKey,
         upload: &PhotoFile,
-    ) -> Result<PhotoFile, OptimizeError> {
+    ) -> Result<Result<(PhotoFile, saver::Accept), PhotoKeptReason>, OptimizeError> {
+        let library = self
+            .ingest
+            .storage()
+            .get_photo_library(asset.library_id)
+            .await?
+            .ok_or(noflex_storage::StorageError::NotFound)?;
+        let settings = saver::Settings::of(&library);
+        let accept = match saver::plan(asset, upload, settings) {
+            saver::Plan::Keep(why) => return Ok(Err(why)),
+            saver::Plan::Copy(accept) => accept,
+        };
         let still = Still::open(&self.ingest, key, upload).await?;
         let pixels = asset
             .width
             .zip(asset.height)
             .map(|(w, h)| u64::from(w) * u64::from(h));
-        let _budget =
-            still::admit(still::decode_cost(still.len, pixels).max(u64::from(still::ENCODE_MB)))
-                .await;
-        let copy = avif::optimized_still(self.ingest.ffmpeg(), &still, shown_size(asset)).await?;
-        let (width, height, avif) = (copy.width, copy.height, copy.bytes);
+        let copy_pixels = pixels.map(|p| settings.max_pixels.map_or(p, |max| p.min(max)));
+        let _budget = still::admit(still::copy_cost(
+            still.len,
+            pixels,
+            copy_pixels,
+            settings.format,
+        ))
+        .await;
+        // Neither copy keeps transparency.
+        if saver::may_be_transparent(&upload.mime)
+            && encode::has_transparency(self.ingest.ffmpeg(), still.input(&[]).await?).await?
+        {
+            return Ok(Err(PhotoKeptReason::Transparent));
+        }
+        let shown = shown_size(asset);
+        let mut copy = self
+            .encode_still(&still, shown, settings, saver::Quality::Shipped)
+            .await?;
+        // A conversion that comes out much larger is made again at the
+        // quality its original was compressed to, near enough.
+        if accept == saver::Accept::NotMuchLarger
+            && !accept.keeps(copy.bytes.len() as u64, upload.size_bytes)
+        {
+            tracing::info!(work = %asset.work_id, file = %upload.media_file_id, copy = copy.bytes.len(), original = upload.size_bytes, "photos: a converted still is made again at a lower quality");
+            copy = self
+                .encode_still(&still, shown, settings, saver::Quality::Converted)
+                .await?;
+        }
+        let (width, height, bytes) = (copy.width, copy.height, copy.bytes);
         let id = MediaFileId::new();
         let path = self.ingest.made_path(
             asset.library_id,
             asset.work_id,
-            &format!("optimized-{id}.avif"),
+            &format!("optimized-{id}.{}", settings.format.extension()),
             key.writes(),
         );
-        let size_bytes = avif.len() as u64;
+        let size_bytes = bytes.len() as u64;
         self.ingest
-            .store(key, path.clone(), super::ingest::media_file_id(id), avif)
+            .store(key, path.clone(), super::ingest::media_file_id(id), bytes)
             .await?;
-        Ok(copy_of(
+        let copy = copy_of(
             upload,
             id,
-            "image/avif",
+            settings.format.mime(),
             (width, height),
             size_bytes,
             path,
-        ))
+        );
+        Ok(Ok((copy, accept)))
+    }
+
+    /// `still`'s copy as `settings` and `quality` say.
+    async fn encode_still(
+        &self,
+        still: &Still,
+        shown: Option<(u32, u32)>,
+        settings: saver::Settings,
+        quality: saver::Quality,
+    ) -> Result<avif::Copy, OptimizeError> {
+        let ffmpeg = self.ingest.ffmpeg();
+        Ok(match settings.format {
+            PhotoImageFormat::Avif => {
+                avif::optimized_still(ffmpeg, still, shown, settings.max_pixels, quality.avif())
+                    .await?
+            }
+            PhotoImageFormat::Jpeg => {
+                jpeg_copy::optimized_jpeg(ffmpeg, still, shown, settings.max_pixels, quality.jpeg())
+                    .await?
+            }
+        })
     }
 
     /// `upload`'s AV1 copy, if it gets one ([`video::VideoProbe::copy`]),
@@ -504,12 +573,18 @@ impl Optimizer {
         copy: &PhotoFile,
     ) -> Result<(), OptimizeError> {
         let expected = copy.width.zip(copy.height);
-        let size = if copy.mime == "image/avif" {
+        let size = if copy.mime.starts_with("image/") {
             let still = Still::open(&self.ingest, key, copy).await?;
-            let size = still
-                .read_with(noflex_photos::Embedded::primary_size_from)
-                .await?
-                .ok_or_else(|| OptimizeError::Mismatch("the AVIF has no size".into()))?;
+            let size = if copy.mime == "image/avif" {
+                still
+                    .read_with(noflex_photos::Embedded::primary_size_from)
+                    .await?
+                    .ok_or_else(|| OptimizeError::Mismatch("the AVIF has no size".into()))?
+            } else {
+                // A JPEG that decodes to as many pixels as it was made with
+                // is that size: decoding fails on a short or broken one.
+                expected.ok_or_else(|| OptimizeError::Mismatch("a copy of no size".into()))?
+            };
             encode::decodes_whole(self.ingest.ffmpeg(), still.input(&[]).await?, size).await?;
             if let Some(shown) = shown_size(asset)
                 && !same_shape(shown, size)
@@ -533,6 +608,15 @@ impl Optimizer {
             )));
         }
         Ok(())
+    }
+}
+
+/// Remove the files `outcome` made, which weren't recorded.
+async fn remove_made(outcome: &Optimization) {
+    if let Optimization::Made(files) | Optimization::Kept { made: files, .. } = outcome {
+        for file in files {
+            let _ = tokio::fs::remove_file(&file.path).await;
+        }
     }
 }
 

@@ -18,7 +18,7 @@ use image::{
 };
 use noflex_photos::{
     Embedded,
-    avif::{Av1Image, GainMapItem, Nclx},
+    avif::{GainMapItem, Nclx},
     formats::Container,
     gainmap::{self, Encoding, FoundGainMap, GainMapPicture},
 };
@@ -36,7 +36,8 @@ pub struct Copy {
 }
 
 /// The optimized copy of `still`, an upload shown at `shown` (orientation
-/// applied), if that's known.
+/// applied), if that's known: at most `max_pixels`, at SVT-AV1's `crf` and
+/// `preset`.
 ///
 /// # Errors
 /// The picture couldn't be made or written; the metadata and gain map
@@ -45,27 +46,25 @@ pub async fn optimized_still(
     ffmpeg: &Path,
     still: &Still,
     shown: Option<(u32, u32)>,
+    max_pixels: Option<u64>,
+    quality: (u8, u8),
 ) -> Result<Copy, EncodeError> {
-    let picture = encode::still_av1(ffmpeg, still.input(&[]).await?).await?;
-    let read = still
-        .read_with(|source| {
-            let mut embedded = Embedded::read_from(source);
-            // The copy's pixels are turned upright already.
-            embedded.set_upright();
-            (embedded, gainmap::find(source))
-        })
-        .await;
-    let (embedded, found) = match read {
-        Ok(read) => read,
-        Err(error) => {
-            tracing::warn!(%error, "photos: the optimized copy keeps no metadata");
-            (Embedded::default(), None)
-        }
-    };
+    let picture = encode::still_av1(ffmpeg, still.input(&[]).await?, max_pixels, quality).await?;
+    let (embedded, found) = extras(still).await;
     let gain_map = match found {
         Some(found) => {
             let size = (picture.width, picture.height);
-            match gain_map(ffmpeg, still.ingest(), found, shown, size).await {
+            let item = async {
+                let map = gain_map_pixels(ffmpeg, still.ingest(), &found, shown, size).await?;
+                let image = encode::gain_map_av1(ffmpeg, map.pixels, map.pix_fmt, map.size).await?;
+                Ok::<_, EncodeError>(GainMapItem {
+                    image,
+                    nclx: encode::GAIN_MAP_NCLX,
+                    metadata: found.metadata,
+                    alternate: found.alternate,
+                })
+            };
+            match item.await {
                 Ok(item) => Some(item),
                 Err(error) => {
                     tracing::info!(%error, "photos: an optimized copy leaves its gain map out");
@@ -84,21 +83,48 @@ pub async fn optimized_still(
     })
 }
 
-/// `found`'s map as an item for a copy of `copy`'s size, made from a photo
-/// shown at `shown`.
-async fn gain_map(
+/// What a copy of `still` carries beside its picture: its metadata, EXIF
+/// marked upright, and its gain map if one is found. A read that fails
+/// carries nothing.
+pub(super) async fn extras(still: &Still) -> (Embedded, Option<FoundGainMap>) {
+    let read = still
+        .read_with(|source| {
+            let mut embedded = Embedded::read_from(source);
+            // The copy's pixels are turned upright already.
+            embedded.set_upright();
+            (embedded, gainmap::find(source))
+        })
+        .await;
+    read.unwrap_or_else(|error| {
+        tracing::warn!(%error, "photos: the optimized copy keeps no metadata");
+        (Embedded::default(), None)
+    })
+}
+
+/// A gain map's pixels, ready to encode: one channel (`gray`) or three
+/// (`rgb24`), coded as ISO 21496-1 says.
+pub(super) struct GainMapPixels {
+    pub pixels: Vec<u8>,
+    pub pix_fmt: &'static str,
+    pub size: (u32, u32),
+}
+
+/// `found`'s map for a copy of `copy`'s size, made from a photo shown at
+/// `shown`: decoded, recoded to ISO 21496-1, turned and shrunk as the
+/// photo was.
+pub(super) async fn gain_map_pixels(
     ffmpeg: &Path,
     ingest: &Arc<super::ingest::Ingest>,
-    found: FoundGainMap,
+    found: &FoundGainMap,
     shown: Option<(u32, u32)>,
     copy: (u32, u32),
-) -> Result<GainMapItem, EncodeError> {
+) -> Result<GainMapPixels, EncodeError> {
     let failed = |why: &str| EncodeError::Failed(why.to_string());
-    let stored = match found.picture {
-        GainMapPicture::Jpeg(jpeg) => decode_jpeg(jpeg).await?,
+    let stored = match &found.picture {
+        GainMapPicture::Jpeg(jpeg) => decode_jpeg(jpeg.clone()).await?,
         GainMapPicture::Heif(heif) => {
             let lease = ingest
-                .lend_bytes(heif.into(), "image/heif")
+                .lend_bytes(heif.clone().into(), "image/heif")
                 .await
                 .map_err(|e| failed(&e.to_string()))?;
             let input = encode::still_input(Some(Container::Isobmff), Feed::Lease(lease), &[])?;
@@ -121,7 +147,7 @@ async fn gain_map(
     let encoding = found.encoding;
     let orientation =
         Orientation::from_exif(found.orientation).unwrap_or(Orientation::NoTransforms);
-    let (pixels, pix_fmt, size) = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let mut map = recode(stored, encoding);
         map.apply_orientation(orientation);
         let (width, height) = target_size((map.width(), map.height()), shown, copy);
@@ -129,19 +155,20 @@ async fn gain_map(
             map = map.resize_exact(width, height, FilterType::Lanczos3);
         }
         match map {
-            DynamicImage::ImageLuma8(gray) => (gray.into_raw(), "gray", (width, height)),
-            other => (other.into_rgb8().into_raw(), "rgb24", (width, height)),
+            DynamicImage::ImageLuma8(gray) => GainMapPixels {
+                pixels: gray.into_raw(),
+                pix_fmt: "gray",
+                size: (width, height),
+            },
+            other => GainMapPixels {
+                pixels: other.into_rgb8().into_raw(),
+                pix_fmt: "rgb24",
+                size: (width, height),
+            },
         }
     })
     .await
-    .map_err(|e| failed(&e.to_string()))?;
-    let image: Av1Image = encode::gain_map_av1(ffmpeg, pixels, pix_fmt, size).await?;
-    Ok(GainMapItem {
-        image,
-        nclx: encode::GAIN_MAP_NCLX,
-        metadata: found.metadata,
-        alternate: found.alternate,
-    })
+    .map_err(|e| failed(&e.to_string()))
 }
 
 /// A gain map JPEG's pixels as stored, not turned by any EXIF of its own.

@@ -34,12 +34,10 @@ pub const MAX_DECODE_BYTES: u64 = 256 << 20;
 /// go to ffmpeg, whose memory goes when it exits and which can decode a
 /// JPEG at a fraction of its size.
 pub const IN_PROCESS_PIXELS: u64 = 40_000_000;
-/// What SVT-AV1 holds encoding a 16 MP copy, whatever the source: about
-/// 700 MB measured, so a copy counts that against the budget.
-pub const ENCODE_MB: u32 = 768;
 /// Memory all decodes and encodes of stills share at once, in megabytes:
-/// small photos decode many at a time, the largest one at a time.
-pub const DECODE_BUDGET_MB: u32 = 1536;
+/// small photos decode many at a time, the largest one at a time. The
+/// largest copy, an 88 MP AVIF, takes about 2.9 GB, and fits whole.
+pub const DECODE_BUDGET_MB: u32 = 3072;
 
 static BUDGET: tokio::sync::Semaphore =
     tokio::sync::Semaphore::const_new(DECODE_BUDGET_MB as usize);
@@ -58,6 +56,25 @@ pub async fn admit(megabytes: u64) -> tokio::sync::SemaphorePermit<'static> {
 /// What decoding a still of `bytes` and `pixels` costs, in megabytes.
 pub fn decode_cost(bytes: u64, pixels: Option<u64>) -> u64 {
     (bytes + pixels.unwrap_or(0) * 3) >> 20
+}
+
+/// What making a copy of `copy_pixels` in `format` costs beyond decoding
+/// its original of `bytes` and `pixels`, in megabytes. SVT-AV1 holds about
+/// 100 MB and 30 bytes a pixel of the copy: 0.9 GB in all for a 16 MP copy
+/// of a 99 MP JPEG, 1.9 GB at 50 MP and 2.9 GB at 86 MP. A JPEG copy is held
+/// as RGB while zenjpeg keeps its coefficients: about 9 bytes a pixel.
+pub fn copy_cost(
+    bytes: u64,
+    pixels: Option<u64>,
+    copy_pixels: Option<u64>,
+    format: noflex_storage::PhotoImageFormat,
+) -> u64 {
+    let copy = copy_pixels.or(pixels).unwrap_or(0);
+    let encode = match format {
+        noflex_storage::PhotoImageFormat::Avif => 100 + ((copy * 30) >> 20),
+        noflex_storage::PhotoImageFormat::Jpeg => 32 + ((copy * 9) >> 20),
+    };
+    decode_cost(bytes, pixels) + encode
 }
 
 /// Whether an upload of `asset` is small enough to optimize: its size is
@@ -176,5 +193,11 @@ mod tests {
         drop(all);
         let _small = admit(1).await;
         assert_eq!(decode_cost(0, Some(150_000_000)), 429);
+        // A 24 MP AVIF copy of a 48 MP JPEG.
+        let avif = noflex_storage::PhotoImageFormat::Avif;
+        assert_eq!(
+            copy_cost(12 << 20, Some(48_000_000), Some(24_000_000), avif),
+            12 + 137 + 100 + 686
+        );
     }
 }

@@ -17,7 +17,7 @@ use crate::photos::{fixture, send};
 /// A DNG as cameras write one, little-endian: IFD0 is a small uncompressed
 /// thumbnail turned by `orientation`, and its SubIFDs hold the sensor data
 /// as lossless JPEG and `preview` as a baseline JPEG strip.
-fn dng(preview: &[u8], orientation: u16) -> Vec<u8> {
+pub(super) fn dng(preview: &[u8], orientation: u16) -> Vec<u8> {
     let entry = |tag: u16, kind: u16, count: u32, value: u32| {
         let mut out = tag.to_le_bytes().to_vec();
         out.extend_from_slice(&kind.to_le_bytes());

@@ -31,11 +31,10 @@ use tokio::io::AsyncWriteExt as _;
 use super::loopback::Lease;
 
 /// The optimized copy of a still: SVT-AV1's IQ tune, 10-bit, at the CRF that
-/// scores about SSIMULACRA2 85 on 12 MP photos (`docs/IMAGE_ENCODING.md`).
-pub const STILL_CRF: u8 = 14;
+/// scores a mean SSIMULACRA2 of 87 and no photo under 83, near the most
+/// SVT-AV1's 4:2:0 reaches (`docs/IMAGE_ENCODING.md`).
+pub const STILL_CRF: u8 = 6;
 pub const STILL_PRESET: u8 = 6;
-/// The most pixels an optimized still keeps: about 16 MP.
-pub const STILL_MAX_PIXELS: u32 = 16_000_000;
 /// Thumbnails and previews, at SSIMULACRA2 75 to 80.
 pub const THUMB_CRF: u8 = 30;
 pub const PREVIEW_CRF: u8 = 24;
@@ -335,24 +334,85 @@ pub(crate) async fn run_on_still(
     result
 }
 
+/// A filter shrinking a picture to at most `max_pixels`, to even sides and
+/// keeping its shape; with no cap, only to even sides, which 4:2:0 needs.
+fn cap_filter(max_pixels: Option<u64>) -> String {
+    match max_pixels {
+        Some(max) => format!(
+            "scale=w='trunc(iw*min(1\\,sqrt({max}/(iw*ih)))/2)*2':\
+             h='trunc(ih*min(1\\,sqrt({max}/(iw*ih)))/2)*2':\
+             flags=lanczos+accurate_rnd+full_chroma_int"
+        ),
+        None => "scale=w='trunc(iw/2)*2':h='trunc(ih/2)*2':\
+             flags=lanczos+accurate_rnd+full_chroma_int"
+            .to_string(),
+    }
+}
+
 /// The optimized copy's picture of the still `input` reads: upright, at
-/// most [`STILL_MAX_PIXELS`], 10-bit AV1.
-pub async fn still_av1(ffmpeg: &Path, input: StillInput) -> Result<Av1Image, EncodeError> {
-    // Only shrinks, to even sides, keeping the shape.
-    let cap = format!(
-        "scale=w='trunc(iw*min(1\\,sqrt({STILL_MAX_PIXELS}/(iw*ih)))/2)*2':\
-         h='trunc(ih*min(1\\,sqrt({STILL_MAX_PIXELS}/(iw*ih)))/2)*2':\
-         flags=lanczos+accurate_rnd+full_chroma_int"
-    );
+/// most `max_pixels`, 10-bit AV1 at `crf` and `preset`.
+pub async fn still_av1(
+    ffmpeg: &Path,
+    input: StillInput,
+    max_pixels: Option<u64>,
+    (crf, preset): (u8, u8),
+) -> Result<Av1Image, EncodeError> {
     let obus = run_on_still(
         ffmpeg,
         input,
-        &format!("{cap},{TO_AVIF_YUV}"),
-        &av1_still_args(STILL_CRF, STILL_PRESET),
+        &format!("{},{TO_AVIF_YUV}", cap_filter(max_pixels)),
+        &av1_still_args(crf, preset),
         STILL_TIMEOUT,
     )
     .await?;
     Av1Image::from_obus(&obus).map_err(|e| EncodeError::Failed(e.to_string()))
+}
+
+/// The still `input` reads as 8-bit RGB, upright and at most `max_pixels`,
+/// as a binary PPM: shrunk to even sides as [`still_av1`]'s picture is when
+/// `even`, for comparing with it. JPEG takes any size.
+pub async fn still_ppm(
+    ffmpeg: &Path,
+    input: StillInput,
+    max_pixels: Option<u64>,
+    even: bool,
+) -> Result<Vec<u8>, EncodeError> {
+    let mut output = vec!["-frames:v".to_string(), "1".to_string()];
+    output.extend(crate::subprocess::FRAME_TO_STDOUT.map(String::from));
+    let filter = match (max_pixels, even) {
+        (_, true) => format!("{},{}", cap_filter(max_pixels), crate::subprocess::TO_RGB),
+        (Some(max), false) => format!(
+            "scale=w='max(1\\,trunc(iw*min(1\\,sqrt({max}/(iw*ih)))))':\
+             h='max(1\\,trunc(ih*min(1\\,sqrt({max}/(iw*ih)))))':\
+             flags=lanczos+accurate_rnd+full_chroma_int,{}",
+            crate::subprocess::TO_RGB
+        ),
+        (None, false) => crate::subprocess::TO_RGB.to_string(),
+    };
+    run_on_still(ffmpeg, input, &filter, &output, STILL_TIMEOUT).await
+}
+
+/// Whether the still `input` reads has any pixel short of opaque, judged on
+/// a picture of it shrunk by area to about a megapixel, where a speck too
+/// small to see averages away. A picture without alpha is opaque.
+pub async fn has_transparency(ffmpeg: &Path, input: StillInput) -> Result<bool, EncodeError> {
+    let filter = "format=rgba,alphaextract,\
+         scale=w='max(1\\,trunc(iw*min(1\\,sqrt(1000000/(iw*ih)))))':\
+         h='max(1\\,trunc(ih*min(1\\,sqrt(1000000/(iw*ih)))))':flags=area,format=gray";
+    let output = strings(&[
+        "-frames:v",
+        "1",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "gray",
+        "pipe:1",
+    ]);
+    let alpha = run_on_still(ffmpeg, input, filter, &output, STILL_TIMEOUT).await?;
+    if alpha.is_empty() {
+        return Err(EncodeError::Failed("no picture".into()));
+    }
+    Ok(alpha.iter().any(|&a| a < 255))
 }
 
 /// Encode `width`x`height` raw pixels of `pix_fmt` through `filter` as one

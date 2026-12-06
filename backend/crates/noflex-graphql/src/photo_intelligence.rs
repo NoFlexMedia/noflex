@@ -421,6 +421,24 @@ impl PhotoIntelligenceQuery {
             .map_err(gql_err)
     }
 
+    /// The caller's own photos among `workIds`, in the order given: the
+    /// photos under a dot on the map, for a grid of them. Others' photos,
+    /// and trashed and locked ones, are left out. At most 500 at once.
+    async fn photo_assets(
+        &self,
+        ctx: &Context<'_>,
+        work_ids: Vec<WorkId>,
+    ) -> async_graphql::Result<Vec<PhotoAsset>> {
+        check_ids(&work_ids)?;
+        let Some(library) = own(ctx).await? else {
+            return Ok(Vec::new());
+        };
+        storage(ctx)?
+            .photo_assets_in(library.library_id, &work_ids)
+            .await
+            .map_err(gql_err)
+    }
+
     /// The map Places draws, when a map plugin is loaded and an
     /// administrator has turned it on; null otherwise.
     async fn photo_map(&self, ctx: &Context<'_>) -> async_graphql::Result<Option<PhotoMap>> {

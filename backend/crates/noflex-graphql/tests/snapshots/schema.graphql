@@ -6887,6 +6887,12 @@ type Query {
 	"""
 	photoMapPoints(first: Int): [PhotoMapPoint!]!
 	"""
+	The caller's own photos among `workIds`, in the order given: the
+	photos under a dot on the map, for a grid of them. Others' photos,
+	and trashed and locked ones, are left out. At most 500 at once.
+	"""
+	photoAssets(workIds: [ID!]!): [PhotoAsset!]!
+	"""
 	The map Places draws, when a map plugin is loaded and an
 	administrator has turned it on; null otherwise.
 	"""

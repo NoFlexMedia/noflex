@@ -687,7 +687,7 @@ class _CardControls extends SignalWidget {
   @override
   Widget build(BuildContext context) {
     final failed = player.error.value.isNotEmpty;
-    return AnimatedOpacity(
+    final controls = AnimatedOpacity(
       opacity: visible ? 1 : 0,
       duration: MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
@@ -705,15 +705,11 @@ class _CardControls extends SignalWidget {
               onTap: expand,
               child: IgnorePointer(
                 ignoring: !visible,
-                child: Theme(
-                  data: Theme.of(context)
-                      .copyWith(hoverColor: Colors.transparent),
-                  child: NfIconButton(
-                    icon: PhosphorIconsRegular.cornersOut,
-                    label: 'Expand player',
-                    iconSize: 22,
-                    onPressed: expand,
-                  ),
+                child: NfIconButton(
+                  icon: PhosphorIconsRegular.cornersOut,
+                  label: 'Expand player',
+                  iconSize: 22,
+                  onPressed: expand,
                 ),
               ),
             ),
@@ -758,6 +754,10 @@ class _CardControls extends SignalWidget {
           ),
         ],
       ),
+    );
+    return Theme(
+      data: Theme.of(context).copyWith(hoverColor: Colors.transparent),
+      child: controls,
     );
   }
 }

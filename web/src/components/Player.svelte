@@ -1660,10 +1660,9 @@
   .mini-error { color: var(--danger); }
   .mini:has(.mini-ui.revealed, .mini-ui :focus-visible) :is(.waiting, .mini-error) { translate: -42px 0; }
   /* Over the grip, whose enlarged hit area reaches under Play on a phone's small card. */
-  .mini-btn { position: absolute; z-index: 3; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: #fff; background: rgb(0 0 0 / 0.35); cursor: pointer; pointer-events: none; transition: opacity var(--t) var(--ease-out), background var(--t), transform var(--t-fast) var(--ease-out); }
-  .mini-btn:hover:not(.expand) { background: rgb(255 255 255 / 0.2); }
+  .mini-btn { position: absolute; z-index: 3; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: #fff; cursor: pointer; pointer-events: none; transition: opacity var(--t) var(--ease-out), transform var(--t-fast) var(--ease-out); }
   .mini-btn:active { transform: scale(0.9); }
-  .mini-btn.expand { top: 50%; left: 50%; translate: -50% -50%; width: 44px; height: 44px; background: transparent; }
+  .mini-btn.expand { top: 50%; left: 50%; translate: -50% -50%; width: 44px; height: 44px; }
   .mini-btn.play { top: 14px; left: 14px; }
   .mini-btn.close { top: 14px; right: 14px; }
   .mini-ui .mini-text { position: absolute; left: 14px; right: 14px; bottom: 12px; display: grid; text-shadow: 0 0 2px #000, 0 1px 3px #000; pointer-events: none; }

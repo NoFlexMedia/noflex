@@ -28,11 +28,10 @@ query PhotoPeople @cache(policy: CacheAndNetwork) {
 # how many there are, and the rest come by offset.
 query PhotoClusterPage($id: ID!) @cache(policy: CacheAndNetwork) {
   photoCluster(id: $id) { ...PhotoClusterCard }
-  photoClusterAssets(id: $id, first: 300) { ...PhotoTile }
 }
 
-query PhotoClusterMore($id: ID!, $offset: Int!) @cache(policy: NetworkOnly) {
-  photoClusterAssets(id: $id, first: 300, offset: $offset) { ...PhotoTile }
+query PhotoClusterMore($id: ID!, $offset: Int!, $first: Int = 300) @cache(policy: NetworkOnly) {
+  photoClusterAssets(id: $id, first: $first, offset: $offset) { ...PhotoTile }
 }
 
 query PhotoDetectionsOf($workId: ID!) @cache(policy: NetworkOnly) {
@@ -50,12 +49,8 @@ query PhotoPlaces @cache(policy: CacheAndNetwork) {
   }
 }
 
-query PhotoPlaceAssets($id: ID!) @cache(policy: CacheAndNetwork) {
-  photoPlaceAssets(id: $id, first: 300) { ...PhotoTile }
-}
-
-query PhotoPlaceMore($id: ID!, $offset: Int!) @cache(policy: NetworkOnly) {
-  photoPlaceAssets(id: $id, first: 300, offset: $offset) { ...PhotoTile }
+query PhotoPlaceMore($id: ID!, $offset: Int!, $first: Int = 300) @cache(policy: NetworkOnly) {
+  photoPlaceAssets(id: $id, first: $first, offset: $offset) { ...PhotoTile }
 }
 
 query PhotoAnalysis @cache(policy: NetworkOnly) {
@@ -111,4 +106,8 @@ mutation ResolvePhotoDuplicates($keep: [ID!]!, $trash: [ID!]!) {
 query PhotoMapView @cache(policy: NetworkOnly) {
   photoMap { styleUrl attribution }
   photoMapPoints { workId latitude longitude }
+}
+
+query PhotoAssetsById($workIds: [ID!]!) @cache(policy: NetworkOnly) {
+  photoAssets(workIds: $workIds) { ...PhotoTile }
 }

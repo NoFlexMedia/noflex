@@ -16,12 +16,13 @@
    *
    * `onopen(asset)` opens one. With `selection` (a `Selection`), photos can
    * be picked: a tile's check, shift-click for a range, a day's check for
-   * the day, a long press on touch; once any are picked a tap picks too.
+   * the day, a long press on touch; once any are picked a tap picks too, as
+   * it does throughout with `picking`.
    * `ownerName(id)` names whoever shared a photo that isn't the viewer's.
    * `ondownload(what)`, when given, saves a month (`{ month, workIds }`, its
    * photos as loaded) or a day (`{ workIds }`) as a zip.
    */
-  let { timeline, onopen, selection = null, ownerName = null, ondownload = null } = $props();
+  let { timeline, onopen, selection = null, picking = false, ownerName = null, ondownload = null } = $props();
 
   const HEADER = 52;
   const SPACING = 28;
@@ -78,6 +79,8 @@
     });
   });
   let total = $derived(blocks.length ? blocks[blocks.length - 1].top + HEADER + blocks[blocks.length - 1].body : 0);
+  // A scrubber helps only with more than a couple of screens to cross.
+  let scrubbed = $derived(blocks.length > 1 && total > viewport * 2);
   /** Every loaded photo's id in timeline order, for shift-click ranges. */
   let order = $derived(timeline.months.flatMap((month) => (month.assets ?? []).map((asset) => asset.workId)));
 
@@ -152,7 +155,7 @@
 
 <svelte:window {onscroll} onresize={measure} />
 
-<div class="timeline" class:selecting={selection?.active} bind:this={root} bind:clientWidth={width} style:height="{total}px">
+<div class="timeline" class:scrubbed class:selecting={selection?.active || picking} bind:this={root} bind:clientWidth={width} style:height="{total}px">
   {#each drawn as block (block.month.month)}
     <section class="month" style:top="{block.top}px" aria-label={monthTitle(block.month.month)}>
       <header style:height="{HEADER}px">
@@ -189,7 +192,7 @@
                         label={`${tile.item.media === "VIDEO" ? "Video" : "Photo"}, ${dayLabel(tile.item)}`}
                         onopen={activate}
                         selectable={!!selection}
-                        selecting={selection?.active ?? false}
+                        selecting={picking || (selection?.active ?? false)}
                         selected={selection?.has(tile.item.workId) ?? false}
                         onpick={pick}
                         owner={ownerName?.(tile.item.ownerId) ?? null}
@@ -210,12 +213,13 @@
   {/each}
 </div>
 
-{#if blocks.length > 1}
+{#if scrubbed}
   <Scrubber marks={blocks.map((block) => ({ month: block.month.month, top: block.top }))} height={total} current={offset > 0 ? offset : 0} onjump={jump} />
 {/if}
 
 <style>
-  .timeline { position: relative; margin-right: 44px; }
+  .timeline { position: relative; }
+  .timeline.scrubbed { margin-right: 44px; }
   .month { position: absolute; left: 0; right: 0; }
   header { display: flex; align-items: baseline; gap: 12px; padding-top: 10px; }
   h2 { font-size: 1.15rem; font-weight: 650; }
@@ -235,5 +239,5 @@
   .error { color: var(--text-3); font-size: 0.9rem; padding: 12px 0; }
   .link { color: var(--accent); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
   @media (hover: none) { header .download { opacity: 1; } }
-  @media (max-width: 759px) { .timeline { margin-right: 28px; } h2 { font-size: 1.02rem; } }
+  @media (max-width: 759px) { .timeline.scrubbed { margin-right: 28px; } h2 { font-size: 1.02rem; } }
 </style>

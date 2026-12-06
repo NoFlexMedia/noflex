@@ -1,39 +1,47 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
-  import { pushState, replaceState } from "$app/navigation";
-  import { page } from "$app/state";
-  import { failure, refetch } from "$lib/graphql.js";
-  import { palette } from "$lib/ui.svelte.js";
+  import { untrack } from "svelte";
+  import { PhotoSearchStore } from "$houdini";
+  import { failure, refetch, request } from "$lib/graphql.js";
+  import { ListTimeline } from "$lib/photos/list.svelte.js";
+  import { attempt, palette } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
   import AnalysisNote from "$components/photos/AnalysisNote.svelte";
-  import AssetGrid from "$components/photos/AssetGrid.svelte";
+  import ScopeView from "$components/photos/ScopeView.svelte";
   import PhotosHeader from "$components/photos/PhotosHeader.svelte";
-  import Viewer from "$components/photos/Viewer.svelte";
 
   let { data } = $props();
   let store = $derived(data.results);
   let result = $derived(store ? $store : null);
   let hits = $derived(result?.data?.photoSearch ?? []);
-  let assets = $derived(hits.map((hit) => hit.asset));
   let error = $derived(failure(result));
-  // A search answers its best matches only, 200 at most.
+  // A search answers its best matches only, 200 at most; more is the same search asked for more.
   const MOST = 200;
-  let asked = $derived(result?.variables?.first ?? 100);
-  let more = $state(false);
-  async function showMore() {
-    more = true;
-    try { await store.fetch({ variables: { query: data.query, first: MOST } }); } finally { more = false; }
-  }
+  const PAGE = 100;
   const SEARCHED = ["SEMANTIC", "TEXT", "LABELS", "PLACES"];
 
-  const WHY = { person: "Who’s in it", pet: "The pet in it", place: "Where it was taken", label: "What’s in it", text: "Its text", camera: "Its camera", date: "When it was taken", meaning: "What it shows" };
-  const why = (hit) => WHY[hit.matchedFields[0]] ?? "";
-
-  let summary = $derived(hits.length ? `${hits.length < asked ? "" : "The best "}${hits.length} ${hits.length === 1 ? "photo" : "photos"}` : null);
-
-  let viewing = $derived(page.state.photo ?? null);
-  const open = (asset) => pushState("", { photo: asset.workId });
+  // The matches drawn as the timeline draws photos, by when they were taken, as
+  // Google Photos shows a search; a new list for each search.
+  let timeline = $state(null);
+  $effect(() => {
+    const query = data.query;
+    const next = new ListTimeline(async (offset, first) => {
+      const found = await request(new PhotoSearchStore(), { query, first: Math.min(MOST, offset + first) });
+      return found.photoSearch.slice(offset).map((hit) => hit.asset);
+    }, PAGE);
+    untrack(() => (timeline = next));
+    return () => next.dispose();
+  });
+  $effect(() => {
+    if (!result?.data || !timeline) return;
+    const list = timeline;
+    const asked = result.variables?.first ?? PAGE;
+    const found = hits.map((hit) => hit.asset);
+    untrack(() => list.seed(found, hits.length >= asked && asked < MOST));
+  });
+  let shown = $derived(timeline?.assets.length ?? 0);
+  let summary = $derived(shown ? `${shown < MOST && !timeline?.more ? "" : "The best "}${shown} ${shown === 1 ? "photo" : "photos"}` : null);
 </script>
 
 <svelte:head><title>{data.query ? `${data.query} · ` : ""}Photos · NoFlex</title></svelte:head>
@@ -51,22 +59,14 @@
     <div class="note"><AnalysisNote kinds={SEARCHED} /></div>
   {:else}
     <AnalysisNote kinds={SEARCHED} />
-    <AssetGrid {assets} onopen={open} label={(asset) => why(hits.find((hit) => hit.asset.workId === asset.workId))} />
-    {#if hits.length >= asked}
-      <div class="more">
-        {#if asked < MOST}
-          <button class="btn" type="button" onclick={showMore} disabled={more}>{#if more}<span class="spinner sm"></span>{/if}Show more</button>
-        {:else}
-          <p>Only the {MOST} closest matches are shown. Add a word, a place or a year to narrow the search.</p>
-        {/if}
-      </div>
+    {#if timeline}{#key timeline}<ScopeView {timeline} kind="search" />{/key}{/if}
+    {#if timeline?.more}
+      <div class="more"><button class="btn" type="button" onclick={() => attempt(() => timeline.loadMore())} disabled={timeline.loadingMore}>{#if timeline.loadingMore}<span class="spinner sm"></span>{/if}Show more</button></div>
+    {:else if shown >= MOST}
+      <div class="more"><p>Only the {MOST} closest matches are shown. Add a word, a place or a year to narrow the search.</p></div>
     {/if}
   {/if}
 </div>
-
-{#if viewing}
-  <Viewer {assets} id={viewing} onclose={() => history.back()} onstep={(id) => replaceState("", { photo: id })} />
-{/if}
 
 <style>
   .note { display: flex; justify-content: center; }

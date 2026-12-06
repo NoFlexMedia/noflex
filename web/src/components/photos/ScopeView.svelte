@@ -40,10 +40,12 @@
    * follows.
    * `social` (`{ albumId, changed }`) gives an album's viewer its likes and
    * comments, read again whenever `changed` does.
+   * A list's page (`kind` "person", "place" or "map", over a `ListTimeline`)
+   * may pass its own `selection` to read what's picked, `more` actions for
+   * the bar (as `ActionBar` takes them, before Move to trash), and `choosing`
+   * for a pick of its own: a tap picks, and the bar stands aside.
    */
-  let { timeline, kind = "timeline", album = null, ownerName = null, onchanged = null, addTo = null, onadded = null, social = null } = $props();
-
-  const selection = new Selection();
+  let { timeline, kind = "timeline", album = null, ownerName = null, onchanged = null, addTo = null, onadded = null, social = null, selection = new Selection(), more = [], choosing = false } = $props();
   let busy = $state(false);
   let picking = $state(false);
   let linking = $state(false);
@@ -139,6 +141,7 @@
     list.push({ key: "download", label: "Download as zip", icon: FileZip, run: downloadAll });
     if (ownAny) list.push({ key: "edit", label: "Edit date and place", icon: CalendarDots, run: () => { editLocation = null; editing = mine; editOpen = true; } });
     if (kind === "album" && album && album.access !== "VIEWER") list.push({ key: "remove", label: "Remove from album", icon: MinusCircle, run: removeFromAlbum });
+    list.push(...more);
     if (ownAny && kind === "archive") list.push({ key: "unarchive", label: "Unarchive", icon: Box, run: () => archiveAll(false) });
     else if (ownAny && kind !== "album") list.push({ key: "archive", label: "Archive", icon: Archive, run: () => archiveAll(true) });
     if (ownAny) list.push({ key: "trash", label: "Move to trash", icon: Trash, run: trashAll, danger: true });
@@ -238,7 +241,7 @@
 
 <svelte:window onkeydown={keydown} />
 
-<TimelineView {timeline} onopen={addTo ? (asset) => selection.toggle(asset.workId, timeline.assets.map((tile) => tile.workId)) : openPhoto} {selection} {ownerName} ondownload={addTo ? null : downloadGroup} />
+<TimelineView {timeline} onopen={addTo || choosing ? (asset) => selection.toggle(asset.workId, timeline.assets.map((tile) => tile.workId)) : openPhoto} {selection} picking={!!addTo || choosing} {ownerName} ondownload={addTo ? null : downloadGroup} />
 
 {#if addTo}
   <div class="adding" role="toolbar" aria-label={`Add to ${addTo.title}`}>
@@ -246,7 +249,7 @@
     <a class="btn ghost sm" href={`/photos/albums/${addTo.id}`}>Cancel</a>
     <button class="btn primary sm" type="button" disabled={!mine.length || busy} onclick={addPicked}>{#if busy}<span class="spinner sm"></span>{/if}Add</button>
   </div>
-{:else if selection.active}
+{:else if selection.active && !choosing}
   <ActionBar count={selection.size} {actions} {busy} onclear={() => selection.clear()} />
 {/if}
 

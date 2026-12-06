@@ -4,5 +4,5 @@ import { PhotoClusterPageStore } from "$houdini";
 import { routeQuery } from "$lib/graphql.js";
 
 export async function load(event) {
-  return { cluster: await routeQuery(event, new PhotoClusterPageStore(), { id: event.params.id }) };
+  return { cluster: await routeQuery(event, new PhotoClusterPageStore(), { id: event.params.id }), id: event.params.id };
 }

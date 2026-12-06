@@ -1,6 +1,6 @@
 # Player
 
-`components/player/` is the playback transport: `Player.tsx` over a `VideoPlayer` (`lib/player/types.ts`), implemented by `lib/player/html.ts` on the web hosts and `hosts/nativescript/app/avplayer.ts` on Apple's. Timing rules are `web/src/components/Player.svelte`'s; what every client's player agrees on is in `$player`.
+`components/player/` is the playback transport: `Player.tsx` over a `VideoPlayer` (`lib/player/types.ts`), implemented by `lib/player/html.ts` on the web hosts, `lib/player/exoplayer.ts` on Android and `hosts/nativescript/app/avplayer.ts` on Apple's. Timing rules are `web/src/components/Player.svelte`'s; what every client's player agrees on is in `$player`.
 
 ## Quality and sessions
 
@@ -21,4 +21,5 @@ Every engine moves along a ladder by itself; what Auto gets from each differs:
 | -------------------------------- | ----------------------------------------------- | -------------------------- | ------------------------------------- | -------------------------------------------------- |
 | hls.js (wherever there's MSE)    | `startPosition`                                 | 50 s, set                  | `LEVEL_SWITCHED`, `bandwidthEstimate` | Leaves the original and comes back                 |
 | native HLS in `<video>` (no MSE) | seek on `loadedmetadata`, after the first fetch | the engine's, not settable | none                                  | Leaves the original, never comes back: no estimate |
+| ExoPlayer (Android)              | `startSeconds` handed to the player             | 60 s read, ~80 s retrying  | `level` events, bandwidth meter       | Leaves and comes back                              |
 | AVPlayer                         | seek once ready, holding play                   | the engine's, not settable | access log, polled                    | Leaves and comes back                              |

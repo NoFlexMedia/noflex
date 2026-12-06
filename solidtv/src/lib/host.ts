@@ -62,6 +62,9 @@ const TARGET_NAMES: Record<string, string> = { tizen: "Samsung TV", webos: "LG T
 
 const declaredGlobal = (name: string): any => (globalThis as any)[name];
 
+// Android plays through the host's ExoPlayer, an APK from before it through the WebView.
+const exoPlayer = __TARGET__ === "android" && !!declaredGlobal("NoFlexHost")?.playerLoad;
+
 function targetDeviceName(): string {
   if (__TARGET__ === "browser") return browserDeviceName(navigator);
   // An APK from before the host could say.
@@ -129,8 +132,12 @@ export const host: Host = {
   clientName: "NoFlex TV",
   deviceName: targetDeviceName,
   storage: webStorage,
-  capabilities: () => import("$lib/player/capabilities.js").then(({ clientCapabilities }) => clientCapabilities()),
-  createPlayer: () => import("$lib/player/html.js").then(({ HtmlVideoPlayer }) => new HtmlVideoPlayer()),
+  capabilities: exoPlayer
+    ? () => import("$lib/player/android.js").then(({ nativeCapabilities }) => nativeCapabilities())
+    : () => import("$lib/player/capabilities.js").then(({ clientCapabilities }) => clientCapabilities()),
+  createPlayer: exoPlayer
+    ? () => import("$lib/player/exoplayer.js").then(({ ExoVideoPlayer }) => new ExoVideoPlayer())
+    : () => import("$lib/player/html.js").then(({ HtmlVideoPlayer }) => new HtmlVideoPlayer()),
   exit: exitTarget(),
   ready: readyTarget,
   keepAwake: __TARGET__ === "android" ? (on) => declaredGlobal("NoFlexHost")?.keepAwake(on) : undefined,

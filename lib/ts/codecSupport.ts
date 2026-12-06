@@ -4,7 +4,7 @@
 // shape of the server's `ClientCapabilities` input.
 
 export type VideoCodec = "H264" | "H265" | "AV1" | "VP9" | "VP8";
-export type AudioCodec = "AAC" | "AC3" | "EAC3" | "MP3" | "OPUS" | "VORBIS" | "FLAC" | "PCM";
+export type AudioCodec = "AAC" | "AC3" | "EAC3" | "MP3" | "OPUS" | "VORBIS" | "FLAC" | "TRUEHD" | "DTS" | "PCM";
 export type VideoProfile =
   | "H264_HIGH10" | "H264_HIGH" | "H264_MAIN" | "H264_BASELINE" | "H264_CONSTRAINED_BASELINE"
   | "HEVC_MAIN10" | "HEVC_MAIN"

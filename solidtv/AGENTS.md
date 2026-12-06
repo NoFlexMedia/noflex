@@ -25,7 +25,7 @@ A Vite mode per way a browser engine loads the app, with `__TARGET__` folding aw
 | `browser`     | any page, including TV browsers (Vizio, Hisense, Titan OS, Xbox) as a hosted app | modern + legacy    | `<video>`, hls.js           |
 | `tizen`       | `hosts/tizen`: Samsung, 2017 on (Tizen 3+)                                       | one classic bundle | same                        |
 | `webos`       | `hosts/webos`: LG, 2016 on (webOS 3+)                                            | one classic bundle | same                        |
-| `android`     | `hosts/android`: Android TV, Google TV, Fire TV                                  | modern + legacy    | same, in the system WebView |
+| `android`     | `hosts/android`: Android TV, Google TV, Fire TV                                  | modern + legacy    | Media3 ExoPlayer            |
 | `firebolt`    | hosted URL on RDK (Comcast, Sky, Xumo)                                           | modern + legacy    | same                        |
 | `tvos`, `ios` | `hosts/nativescript`                                                             | webpack            | AVPlayerLayer               |
 

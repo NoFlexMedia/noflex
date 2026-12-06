@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// One full-screen WebView and nothing else: the app is in assets, drawn by its own
-// renderer, and playing through a <video> behind its canvas. This only hands it the
-// keys a WebView keeps to itself, and the two things a page can't do for itself.
+// One full-screen WebView over a SurfaceView: the app is in assets, drawn by its own
+// renderer, and its video plays on the surface through NativePlayer, showing through
+// the transparent canvas. This hands the page the keys a WebView keeps to itself, and
+// what a page can't do for itself.
 
 package dev.noflex.tv;
 
@@ -18,7 +19,9 @@ import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
 import android.speech.RecognizerIntent;
+import android.util.Log;
 import android.view.KeyEvent;
+import android.view.SurfaceView;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
@@ -28,13 +31,18 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 import android.window.OnBackInvokedDispatcher;
 import androidx.webkit.WebViewAssetLoader;
 import java.util.ArrayList;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 public class MainActivity extends Activity {
+    // The page's own background, which it draws until it has.
+    private static final int PAGE = Color.parseColor("#07080b");
     private WebView webView;
+    private NativePlayer player;
     private SetUpListener setUp;
     // The page asks to be found while it waits to be set up; the TV is only found while in front.
     private String setUpClient;
@@ -58,7 +66,7 @@ public class MainActivity extends Activity {
         // chrome://inspect, on the debug APK.
         WebView.setWebContentsDebuggingEnabled((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0);
         webView = new WebView(this);
-        webView.setBackgroundColor(Color.parseColor("#07080b"));
+        webView.setBackgroundColor(PAGE);
         webView.setFocusable(true);
         webView.setFocusableInTouchMode(true);
         WebSettings settings = webView.getSettings();
@@ -86,7 +94,26 @@ public class MainActivity extends Activity {
                 return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
             }
         });
-        setContentView(webView);
+        // The window's black shows around a picture that doesn't fill the screen.
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
+        SurfaceView surface = new SurfaceView(this);
+        surface.setFocusable(false);
+        surface.setVisibility(View.GONE);
+        root.addView(surface, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        root.addView(webView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        player = new NativePlayer(this, surface, new NativePlayer.Page() {
+            @Override
+            public void send(String json) {
+                webView.evaluateJavascript("window.noflexPlayer&&window.noflexPlayer(" + json + ")", null);
+            }
+
+            @Override
+            public void showVideo(boolean shown) {
+                webView.setBackgroundColor(shown ? Color.TRANSPARENT : PAGE);
+            }
+        });
+        setContentView(root);
         webView.requestFocus();
         // Predictive back: from targetSdk 36 the key never reaches dispatchKeyEvent, and the
         // system would leave the app instead. Measured on an Android 16 emulator.
@@ -187,8 +214,15 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStop() {
+        super.onStop();
+        player.stopped();
+    }
+
+    @Override
     protected void onDestroy() {
         setUp.stop();
+        player.close();
         super.onDestroy();
     }
 
@@ -258,7 +292,62 @@ public class MainActivity extends Activity {
             });
         }
 
-        /** A <video> in a WebView doesn't hold off the screensaver, so the page asks. */
+        /** What this box decodes and shows, for src/lib/player/android.ts; null if it couldn't say. */
+        @JavascriptInterface
+        public String capabilities() {
+            try {
+                String facts = Capabilities.facts(MainActivity.this);
+                Log.i("NoFlexCapabilities", facts);
+                return facts;
+            } catch (JSONException | RuntimeException failed) {
+                Log.w("NoFlexCapabilities", "couldn't list decoders", failed);
+                return null;
+            }
+        }
+
+        // The native player (NativePlayer), driven by src/lib/player/exoplayer.ts.
+        @JavascriptInterface
+        public void playerLoad(String source) {
+            runOnUiThread(() -> {
+                try {
+                    player.load(new JSONObject(source));
+                } catch (JSONException malformed) {
+                    Log.w("NoFlexPlayer", "bad source", malformed);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void playerPlay() {
+            runOnUiThread(player::play);
+        }
+
+        @JavascriptInterface
+        public void playerPause() {
+            runOnUiThread(player::pause);
+        }
+
+        @JavascriptInterface
+        public void playerSeek(double seconds) {
+            runOnUiThread(() -> player.seek(seconds));
+        }
+
+        @JavascriptInterface
+        public void playerSetRate(double rate) {
+            runOnUiThread(() -> player.setRate(rate));
+        }
+
+        @JavascriptInterface
+        public void playerSetAudioTrack(int track) {
+            runOnUiThread(() -> player.setAudioTrack(track));
+        }
+
+        @JavascriptInterface
+        public void playerDestroy(int id) {
+            runOnUiThread(() -> player.destroy(id));
+        }
+
+        /** Neither engine holds off the screensaver while playing, so the page asks. */
         @JavascriptInterface
         public void keepAwake(boolean on) {
             runOnUiThread(() -> {

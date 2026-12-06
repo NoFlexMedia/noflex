@@ -9,7 +9,7 @@ android {
 
     defaultConfig {
         applicationId = "dev.noflex.tv"
-        // Android TV's floor. The app itself runs in whatever system WebView the box has.
+        // Android TV's floor, and Media3's. The app itself runs in whatever system WebView the box has.
         minSdk = 23
         targetSdk = 36
         versionCode = 1
@@ -35,4 +35,8 @@ android {
 
 dependencies {
     implementation("androidx.webkit:webkit:1.14.0")
+    // Plays every stream: the WebView's <video> has no Dolby Vision on Android, and
+    // never passes Dolby audio through. No extensions, so nothing native to build.
+    implementation("androidx.media3:media3-exoplayer:1.11.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
 }

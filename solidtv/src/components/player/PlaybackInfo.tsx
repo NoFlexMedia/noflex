@@ -51,6 +51,8 @@ export default function PlaybackInfo(props: NodeProps & { playback: Playback; qu
     if (props.quality) list.push(["Quality", props.quality]);
     if (live) {
       list.push(["Decoded", live.width ? `${live.width}×${live.height}` : "—"]);
+      // Says whether Dolby Vision reached a Dolby Vision decoder.
+      if (live.decoder) list.push(["Decoder", [live.decoder, live.codec].filter(Boolean).join(" · ")]);
       if (live.droppedFrames != null) list.push(["Dropped", `${live.droppedFrames}${live.totalFrames != null ? ` / ${live.totalFrames}` : ""}`]);
       list.push(["Buffer", `${ahead().toFixed(1)} s`]);
       if (live.bandwidthBps) list.push(["Bandwidth", `${rate(live.bandwidthBps)}${live.streamBitrateBps ? ` (stream ${rate(live.streamBitrateBps)})` : ""}`]);

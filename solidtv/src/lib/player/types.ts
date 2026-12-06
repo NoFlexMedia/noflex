@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // The seam between the transport UI and what actually decodes video: a `<video>`
-// behind the canvas on the web hosts, AVPlayerLayer behind it on Apple's.
+// behind the canvas on the web hosts, ExoPlayer's surface behind the WebView on
+// Android's, AVPlayerLayer behind it on Apple's.
 
 export interface VideoSource {
   url: string;
@@ -43,6 +44,9 @@ export interface PlayerStats {
   totalFrames?: number;
   bandwidthBps?: number;
   streamBitrateBps?: number;
+  /** The decoded stream's codec string, and the decoder taking it, where the engine names them. */
+  codec?: string;
+  decoder?: string;
 }
 
 export interface VideoPlayer {

@@ -38,7 +38,7 @@ just demo up --servers 2 --bind 0.0.0.0 --advertise 192.168.1.20   # a phone on 
 
 The password is public: bind beyond loopback only on a network you trust.
 
-Running `just demo up` again rebuilds and restarts the servers and keeps their data; changing the options starts afresh. `just demo` lists `status`, `logs`, `down`, `reset`, and `clean`, which deletes the films too. Everything lives under `.cache/`.
+Running `just demo up` again checks for rebuilds and restarts the servers. Pass `--no-build` to restart with the server, plugins, and model already built or fetched by a previous `up`. The demo keeps its data unless its server configuration changes. `just demo` lists `status`, `logs`, `down`, `reset`, and `clean`, which deletes the films too. Demo data lives under `.cache/`.
 
 ## Run the server
 

@@ -25,6 +25,7 @@ password='noflex-demo-pass'
 
 # What `up` was last asked for, from $config.
 servers=0 port=28793 bind=127.0.0.1 advertise=127.0.0.1 release=''
+plugins=(metadata-tmdb metadata-tvdb embeddings)
 
 # kind | title folder | path inside it | source. Zips hold the one film.
 catalog='movies|Sintel (2010)|Sintel (2010).mkv|https://download.blender.org/demo/movies/Sintel.2010.720p.mkv.zip
@@ -104,11 +105,39 @@ build() {
   fi
   (
     cd "$root/backend"
-    cargo xtask plugin-build tmdb tvdb embeddings
+    # xtask expects each plugin's WASM under that plugin's own target directory.
+    (
+      unset CARGO_TARGET_DIR
+      cargo xtask plugin-build tmdb tvdb embeddings
+    )
     # Checks the pinned hashes, so only the first run downloads (about 280 MB).
     cargo xtask model-fetch "$model"
     cargo build -p noflex-server ${release:+--release}
   )
+}
+
+server_binary() {
+  local target=${CARGO_TARGET_DIR:-$root/backend/target} profile=debug
+  # Cargo builds from backend, but the server runs from its demo home.
+  [[ $target = /* ]] || target=$root/backend/$target
+  [ -z "$release" ] || profile=release
+  echo "$target/$profile/noflex-server"
+}
+
+plugin_wasm() {
+  local plugin=$1
+  echo "$root/backend/plugins/noflex-$plugin/target/wasm32-wasip3/release/noflex_${plugin//-/_}.wasm"
+}
+
+check_artifacts() {
+  local binary=$1 plugin file rebuild="just demo up${release:+ --release}"
+  [ -f "$binary" ] && [ -x "$binary" ] || die "server is missing or not executable: $binary; run '$rebuild' without --no-build"
+  for plugin in "${plugins[@]}"; do
+    file=$(plugin_wasm "$plugin")
+    [ -f "$file" ] && [ -r "$file" ] || die "plugin WASM is missing or unreadable: $file; run '$rebuild' without --no-build"
+  done
+  # `just demo clean` deletes the model with the films.
+  [ -d "$model" ] || die "the embedding model is missing: $model; run '$rebuild' without --no-build"
 }
 
 # The films everyone gets one copy of, except Sintel, which is on every server so
@@ -157,16 +186,15 @@ stop_all() {
 }
 
 start() {
-  local n=$1 home server_port binary plugin
+  local n=$1 binary=$2 home server_port plugin
   home=$(home_of "$n")
   server_port=$((port + n - 1))
-  binary=${CARGO_TARGET_DIR:-$root/backend/target}/$([ -n "$release" ] && echo release || echo debug)/noflex-server
   if (exec 3<>"/dev/tcp/$(local_host)/$server_port") 2>/dev/null; then
     die "port $server_port is taken; stop what's using it or pass --port"
   fi
   mkdir -p "$home/data" "$home/cache" "$home/config/noflex/plugins"
-  for plugin in metadata-tmdb metadata-tvdb embeddings; do
-    cp "$root/backend/plugins/noflex-$plugin/target/wasm32-wasip3/release/noflex_${plugin//-/_}.wasm" \
+  for plugin in "${plugins[@]}"; do
+    cp "$(plugin_wasm "$plugin")" \
       "$home/config/noflex/plugins/${plugin#metadata-}.wasm"
   done
   (
@@ -286,7 +314,7 @@ status() {
 }
 
 up() {
-  local want_servers=1 want_port=28793 want_bind=127.0.0.1 want_advertise=''
+  local want_servers=1 want_port=28793 want_bind=127.0.0.1 want_advertise='' no_build=''
   while [ $# -gt 0 ]; do
     case $1 in
     --servers | --port | --bind | --advertise)
@@ -303,6 +331,10 @@ up() {
       release=1
       shift
       ;;
+    --no-build)
+      no_build=1
+      shift
+      ;;
     *) die "unknown option $1; see just demo" ;;
     esac
   done
@@ -313,8 +345,12 @@ up() {
     want_advertise=$want_bind
   fi
 
+  local binary
+  binary=$(server_binary)
+  [ -z "$no_build" ] || check_artifacts "$binary"
+
   fetch
-  build
+  [ -n "$no_build" ] || build
 
   stop_all
   local wanted="servers=$want_servers
@@ -334,7 +370,7 @@ advertise=$want_advertise"
   [ -z "$fresh" ] || lay_out_library
   local n
   for n in $(seq 1 "$servers"); do
-    start "$n"
+    start "$n" "$binary"
   done
   for n in $(seq 1 "$servers"); do
     await_ready "$n"

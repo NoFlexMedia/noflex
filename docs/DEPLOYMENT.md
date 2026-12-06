@@ -152,19 +152,30 @@ Set `backup.dir` to a folder on another volume ([keys](CONFIGURATION.md#backups)
 - To restore, stop the server, move `noflex.db` and any `noflex.db-*` files out of `data_dir`, copy the backup in as `noflex.db`, and start the server.
 - **`database.key` in `data_dir` encrypts the database and its backups.** Back it up apart from them: without it neither opens, and the server refuses to start rather than make a new one. A database made before NoFlex encrypted its database stays unencrypted, and so do its backups, which hold each user's keys to the servers they've linked: store those as you would passwords.
 - `jwt.key` in `data_dir` signs sessions; without it, everyone signs in again. `optimized/` can be left out, as the server prepares versions again as needed.
-- **`photos.key` in `data_dir` is the only way into every Photos library.** Back it up with the photos folder (`photos.dir`), but keep the copies apart: either alone is useless, together they're everyone's pictures. Lose the key and the photos are gone for good; the server refuses to start rather than make a new one. See [Photos](#photos) for saving a copy from the web client.
+- **`photos.key` in `data_dir` is the only way into every encrypted Photos library.** Back it up with the photos folder (`photos.dir`), but keep the copies apart: either alone is useless, together they're everyone's pictures. Lose the key and the encrypted photos are gone for good; the server refuses to start rather than make a new one. See [Photos](#photos) for saving a copy from the web client.
 - **A scheduled backup is the database alone.** Once anyone keeps photos, back it up with the photos folder as one, as [Backing up Photos](#backing-up-photos) says.
 
 ## Photos
 
-Each user's Photos library is encrypted on disk under keys the server holds, so the server can make thumbnails, search and share; a user's Locked Folder is the part it can't open on its own.
+Each user's Photos library is encrypted on disk under keys the server holds, so the server can make thumbnails, search and share, unless its owner chose to keep it unencrypted (see [Encrypted or not](#encrypted-or-not)). A user's Locked Folder is always encrypted, and is the part the server can't open on its own.
+
+### Encrypted or not
+
+Each library's owner chooses, when they make it and later in its settings, whether its files are encrypted on disk. An administrator can require it per user (Users → Restrictions → Must encrypt photos on disk), which encrypts a library that isn't.
+
+- **Encrypted** keeps the photos from anyone who takes the disks, reads a copy of the photos folder or browses the server's folders. The price is `photos.key`: lose it and the photos are gone, backups included.
+- **Unencrypted** files are the photos as sent, named with their own extension (`<library>/<year>/<id>.jpg`), and the pictures and copies made from them likewise: any backup tool copies them and any viewer opens them, and nothing is lost with a key. Full-disk encryption (LUKS, FileVault, BitLocker, an encrypted ZFS dataset) still keeps them from a stolen disk, though not from someone on the running server.
+- **Changing it converts the library in the background**, a photo at a time, as the background task *Photos encryption* (Administration → Indexing). Each file is written again in its new form beside the old one, read back and checked, and only then takes its place; the old one goes after. Every photo stays viewable throughout, a restart carries on where it stopped, and photos uploaded meanwhile arrive in the new form. Its owner sees how far it's got in the library's settings, and Administration → Photos shows each library's mode.
+- A library turned unencrypted keeps its key until its last sealed file is converted; then the key goes, and `photos.key` is needed only by encrypted libraries and Locked Folders.
+- A file's name says how it's kept: `.sealed` at the end is encrypted under its library's key, `.locked` under its Locked Folder's, and anything else is plain.
 
 ### Backing up Photos
 
-A Photos library is three things that only work together: the database, which says which file is which photo and holds each user's key; the photos folder (`photos.dir`), which holds those files sealed; and `photos.key` and `database.key` in `data_dir`, which open them. Back them up as one, at one moment:
+A Photos library is three things that only work together: the database, which says which file is which photo and holds each user's key; the photos folder (`photos.dir`), which holds those files; and `photos.key` and `database.key` in `data_dir`, which open them. Back them up as one, at one moment:
 
 - **A database and a photos folder from different moments don't match.** Photos uploaded in between are files nothing lists. Photos deleted, emptied from the trash, edited again, moved into or out of a Locked Folder, or whose original the storage saver let go in between point to files that are gone, and show as broken.
 - **The keys don't change**, so copy them once, and keep them apart from the rest (see [Backing up the keys](#backing-up-the-keys)).
+- **An unencrypted library's files are readable on their own**, so a copy of the photos folder alone still holds its photos (each file is the photo as sent, or a JPEG, AVIF or MP4 made from it), whatever happens to the keys or the database. A copy of it needs the care you'd give the photos themselves.
 
 To back up:
 
@@ -185,7 +196,8 @@ To restore, in this order:
 
 ### What's encrypted
 
-- **Every file in a Photos library is encrypted on disk**: originals, optimized copies, thumbnails and previews, edits, motion clips, and Takeout archives while they import. Each has its own key, under its owner's key, under `photos.key`, and is sealed with XChaCha20-Poly1305 in 64 KiB pieces, so altering, reordering or cutting a file short makes it refuse to open rather than read wrong.
+- **Every file in an encrypted Photos library is encrypted on disk**: originals, optimized copies, thumbnails and previews, edits, motion clips, uploads part-way sent, and Takeout archives while they import. Each has its own key, under its owner's key, under `photos.key`, and is sealed with XChaCha20-Poly1305 in 64 KiB pieces, so altering, reordering or cutting a file short makes it refuse to open rather than read wrong.
+- **An unencrypted library's files are plain**, the same files at the same places, but every Locked Folder's are encrypted whatever its library says.
 - **Everything else Photos knows is in the database**: dates and file names, cameras, where each photo was taken and the places named from it, ThumbHashes (a tiny blurred picture of each photo), the text read from photos, labels, the faces and pets found and people's names, how each photo looks for search, albums, comments and links. It's encrypted at rest only as the database is, under `database.key`.
 - **A database made before NoFlex encrypted its database stays unencrypted**, and so do its backups. On such a server the pictures are still encrypted, but where they were taken, the text in them and everything else above is in the clear on disk.
 - The map tiles Places has shown (`cache_dir/maptiles`, with the `maptiles` plugin on) aren't encrypted: they say which parts of the world people looked at, not which photos are where.
@@ -226,8 +238,8 @@ The face model is in `<dir>` too; placing it is accepting its terms. Copying `<d
 
 ### Imports
 
-- A Google Takeout's archives are kept sealed in `photos.dir/.imports` until the import finishes, so the photos folder needs room for the archives and the photos at once.
-- A server folder attached to someone's library is only read: the server's user needs read access to it, and nothing in it is changed or moved. The library keeps encrypted copies, which count towards what it takes up but aren't held to the user's storage limit, since an administrator chose them. Importing again takes only what's new.
+- A Google Takeout's archives are kept in `photos.dir/.imports`, sealed for an encrypted library, until the import finishes, so the photos folder needs room for the archives and the photos at once.
+- A server folder attached to someone's library is only read: the server's user needs read access to it, and nothing in it is changed or moved. The library keeps copies, encrypted if it is, which count towards what it takes up but aren't held to the user's storage limit, since an administrator chose them. Importing again takes only what's new.
 
 ## Deleted accounts
 

@@ -349,6 +349,179 @@ async fn a_public_link_serves_only_its_pictures_without_their_place() {
     );
 }
 
+/// A two-second clip as a phone writes one, with where it was taken.
+fn located_clip(dir: &std::path::Path) -> Option<Vec<u8>> {
+    let out = dir.join("located.mov");
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-nostdin", "-loglevel", "error", "-y"])
+        .args(["-f", "lavfi", "-i", "testsrc=size=160x120:rate=15:d=2"])
+        .args(["-f", "lavfi", "-i", "sine=d=2"])
+        .args(["-pix_fmt", "yuv420p", "-c:v", "mpeg4", "-c:a", "aac"])
+        .args(["-metadata", "location=+37.7749-122.4194/"])
+        .args(["-metadata:s:v", "location=+37.7749-122.4194/"])
+        .arg(&out)
+        .status()
+        .is_ok_and(|status| status.success());
+    if !made {
+        eprintln!("skipped: no ffmpeg to make a clip with");
+        return None;
+    }
+    Some(std::fs::read(&out).expect("clip"))
+}
+
+#[tokio::test]
+async fn a_public_link_plays_a_video_without_where_it_was_taken() {
+    let f = fixture().await;
+    let Some(clip) = located_clip(f.dir.path()) else {
+        return;
+    };
+    assert!(
+        clip.windows(8).any(|w| w == b"+37.7749"),
+        "the clip says where"
+    );
+    let upload = noflex_storage::PhotoUpload {
+        id: noflex_core::MediaFileId::new(),
+        library_id: f.library,
+        file_name: "located.mov".into(),
+        size_bytes: clip.len() as u64,
+        checksum: hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&clip)),
+        device_asset_id: None,
+        fidelity: None,
+        taken_at_hint: None,
+        created_at: OffsetDateTime::now_utc(),
+        locked: false,
+        restores: None,
+    };
+    let upload = match f
+        .store
+        .begin_photo_upload(&upload, None)
+        .await
+        .expect("begin")
+    {
+        noflex_storage::UploadStart::New(upload) => upload,
+        other => panic!("expected a new upload, got {other:?}"),
+    };
+    let sent = crate::photos::send(
+        &f,
+        &f.owner,
+        "PUT",
+        &format!("/photos/uploads/{}", upload.id),
+        None,
+        clip,
+    )
+    .await;
+    assert_eq!(sent.status(), StatusCode::CREATED);
+    let body: serde_json::Value =
+        serde_json::from_slice(&to_bytes(sent.into_body(), usize::MAX).await.expect("body"))
+            .expect("json");
+    let video = WorkId::from_uuid(
+        uuid::Uuid::parse_str(body["workId"].as_str().expect("id")).expect("uuid"),
+    );
+    let keys = Arc::new(
+        PhotoKeys::open(f.dir.path(), f.store.clone())
+            .await
+            .expect("keys"),
+    );
+    let ingest = Arc::new(Ingest::new(
+        f.store.clone(),
+        keys,
+        f.dir.path().join("photos"),
+    ));
+    Deriver::new(ingest, "ffmpeg".into()).run_once().await;
+    let still = landed(&f, 60).await;
+
+    let now = OffsetDateTime::now_utc();
+    let mut link = ShareLink {
+        id: ShareLinkId::new(),
+        owner_id: f.owner.id,
+        album_id: None,
+        title: None,
+        created_at: now,
+        expires_at: Some(now + Duration::days(1)),
+        password_hash: None,
+        allow_download: false,
+        item_count: 0,
+    };
+    f.store
+        .create_share_link(&link, &[video, still])
+        .await
+        .expect("link");
+    let token = link_token(link.id);
+    let url = |work: WorkId, file: &str| {
+        format!("/photos/shared/{}/{work}/{file}?token={token}", link.id)
+    };
+
+    assert_eq!(
+        get(&f, &url(video, "thumb"), None).await.status(),
+        StatusCode::OK,
+        "a video's poster shows"
+    );
+    let played = get(&f, &url(video, "video"), None).await;
+    assert_eq!(played.status(), StatusCode::OK);
+    assert_eq!(played.headers()[header::CONTENT_TYPE], "video/mp4");
+    assert_eq!(played.headers()[header::CACHE_CONTROL], "no-store");
+    let mp4 = to_bytes(played.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    assert!(mp4.windows(4).any(|w| w == b"moov"), "an MP4");
+    assert!(
+        !mp4.windows(8).any(|w| w == b"+37.7749"),
+        "nothing of where it was taken"
+    );
+    let probe = f.dir.path().join("played.mp4");
+    std::fs::write(&probe, &mp4).expect("write");
+    let probed = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "format_tags:stream_tags"])
+        .args(["-show_entries", "stream=codec_type", "-of", "json"])
+        .arg(&probe)
+        .output()
+        .expect("ffprobe");
+    let probed = String::from_utf8_lossy(&probed.stdout);
+    assert!(
+        probed.contains("\"video\"") && probed.contains("\"audio\""),
+        "{probed}"
+    );
+    assert!(!probed.contains("location"), "{probed}");
+
+    for (uri, why) in [
+        (url(still, "video"), "a photo has no video"),
+        (url(video, "download"), "downloads aren't allowed"),
+        (url(video, "original"), "never the original"),
+        (
+            format!("/photos/shared/{}/{video}/video", link.id),
+            "no token",
+        ),
+    ] {
+        assert_eq!(
+            get(&f, &uri, None).await.status(),
+            StatusCode::NOT_FOUND,
+            "{why}"
+        );
+    }
+    link.allow_download = true;
+    f.store.update_share_link(&link).await.expect("allow");
+    let saved = get(&f, &url(video, "download"), None).await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    let disposition = saved.headers()[header::CONTENT_DISPOSITION]
+        .to_str()
+        .expect("ascii")
+        .to_string();
+    assert!(
+        disposition.starts_with("attachment; filename=\"video-") && disposition.ends_with(".mp4\""),
+        "{disposition}"
+    );
+    let saved = to_bytes(saved.into_body(), usize::MAX).await.expect("body");
+    assert!(!saved.windows(8).any(|w| w == b"+37.7749"));
+
+    link.expires_at = Some(now - Duration::minutes(1));
+    f.store.update_share_link(&link).await.expect("expire");
+    assert_eq!(
+        get(&f, &url(video, "video"), None).await.status(),
+        StatusCode::NOT_FOUND,
+        "an expired link plays nothing"
+    );
+}
+
 #[tokio::test]
 async fn the_trash_sweep_deletes_expired_photos_and_their_files() {
     let f = fixture().await;

@@ -52,7 +52,15 @@ pub(super) async fn trimmed(
         Ok(found) => found,
         Err(status) => return status.into_response(),
     };
-    match cut(state.ingest.clone(), &key, &source, trim).await {
+    match cut(
+        state.ingest.clone(),
+        &key,
+        &source,
+        Some(trim),
+        Metadata::Keep,
+    )
+    .await
+    {
         Ok(body) => {
             let mut headers = HeaderMap::new();
             headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("video/mp4"));
@@ -154,25 +162,53 @@ async fn trim_of(
     Ok((key, source, trim, name))
 }
 
-/// Start ffmpeg cutting `trim` from `source`, returning its output as it
-/// comes. ffmpeg stops, and the lease ends, when the body is dropped.
-async fn cut(
+/// What a cut keeps of the video's own metadata.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Metadata {
+    /// Its owner's copy: when and where it was taken go with it.
+    Keep,
+    /// For anyone holding a public link: none of it, so not where it was
+    /// taken. Data tracks (a phone's timed location) are dropped either way.
+    Strip,
+}
+
+/// Start ffmpeg remuxing `source`, cut to `trim` when there is one, returning
+/// its output as it comes. ffmpeg stops, and the lease ends, when the body
+/// is dropped.
+pub(super) async fn cut(
     ingest: Arc<Ingest>,
     key: &SecretKey,
     source: &PhotoFile,
-    trim: PhotoTrim,
+    trim: Option<PhotoTrim>,
+    metadata: Metadata,
 ) -> Result<Body, IngestError> {
     let lease = ingest.lend(key, source).await?;
     let seconds = |ms: u64| format!("{}.{:03}", ms / 1000, ms % 1000);
     let mut command = crate::subprocess::background_command(ingest.ffmpeg());
     lease.hand_to(&mut command);
+    command.args(["-nostdin", "-hide_banner", "-loglevel", "error"]);
+    if let Some(trim) = trim {
+        command.args(["-ss", &seconds(trim.start_ms)]);
+    }
     command
-        .args(["-nostdin", "-hide_banner", "-loglevel", "error"])
-        .args(["-ss", &seconds(trim.start_ms)])
         .args(super::encode::video_input(&lease))
         .args(["-map", "0:v", "-map", "0:a?", "-c", "copy", "-dn", "-sn"]);
-    if let Some(end) = trim.end_ms {
-        command.args(["-t", &seconds(end.saturating_sub(trim.start_ms))]);
+    if metadata == Metadata::Strip {
+        command.args([
+            "-map_metadata",
+            "-1",
+            "-map_metadata:s:v",
+            "-1",
+            "-map_metadata:s:a",
+            "-1",
+            "-map_chapters",
+            "-1",
+            "-fflags",
+            "+bitexact",
+        ]);
+    }
+    if let Some(end) = trim.and_then(|trim| trim.end_ms.map(|end| (trim.start_ms, end))) {
+        command.args(["-t", &seconds(end.1.saturating_sub(end.0))]);
     }
     command
         .args([

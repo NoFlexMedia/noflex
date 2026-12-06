@@ -155,12 +155,18 @@
     <div class="bar">
       <button class="icon-btn" type="button" aria-label="Back" onclick={() => (viewing = -1)}><ArrowLeft /></button>
       <span class="spacer"></span>
-      {#if item.downloadUrl}<a class="icon-btn" href={item.downloadUrl} download aria-label="Save"><DownloadSimple /></a>{/if}
+      {#if item.downloadUrl}<a class="icon-btn" href={item.downloadUrl} download aria-label={item.videoUrl ? "Save the video" : "Save"}><DownloadSimple /></a>{/if}
     </div>
     <div class="stage">
-      {#if item.thumbhash}<canvas use:thumbhash={item.thumbhash} aria-hidden="true"></canvas>{/if}
-      {#if item.thumbUrl}<img src={item.thumbUrl} alt="" draggable="false" />{/if}
-      {#if item.previewUrl}<img class="preview" class:loaded={previewLoaded} src={item.previewUrl} alt="" draggable="false" onload={() => (previewLoaded = true)} />{/if}
+      {#if item.videoUrl}
+        <!-- Remuxed as it's sent, so it plays from the start and seeks within what's arrived. -->
+        <!-- svelte-ignore a11y_media_has_caption -->
+        <video src={item.videoUrl} poster={item.previewUrl ?? item.thumbUrl ?? undefined} controls autoplay playsinline></video>
+      {:else}
+        {#if item.thumbhash}<canvas use:thumbhash={item.thumbhash} aria-hidden="true"></canvas>{/if}
+        {#if item.thumbUrl}<img src={item.thumbUrl} alt="" draggable="false" />{/if}
+        {#if item.previewUrl}<img class="preview" class:loaded={previewLoaded} src={item.previewUrl} alt="" draggable="false" onload={() => (previewLoaded = true)} />{/if}
+      {/if}
     </div>
     {#if viewing > 0}<button class="nav prev icon-btn" type="button" aria-label="Previous" onclick={() => viewing--}><CaretLeft size={22} /></button>{/if}
     {#if viewing < share.items.length - 1}<button class="nav next icon-btn" type="button" aria-label="Next" onclick={() => viewing++}><CaretRight size={22} /></button>{/if}
@@ -201,14 +207,15 @@
   .about { position: relative; display: block; width: 48px; height: 48px; margin-top: 6px; border-radius: var(--r-xs); overflow: hidden; background: var(--surface-2); }
   .about canvas, .about img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .badge { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: rgb(0 0 0 / 0.45); color: #fff; }
+  .viewer:focus { outline: none; }
   .viewer { position: fixed; inset: 0; z-index: 70; background: #000; animation: viewer-in 200ms var(--ease-out); }
   @keyframes viewer-in { from { opacity: 0; } }
   .bar { position: absolute; z-index: 2; inset: 0 0 auto 0; display: flex; align-items: center; padding: 10px 12px; background: linear-gradient(rgb(0 0 0 / 0.55), transparent); }
   .bar .spacer { flex: 1; }
   .bar .icon-btn { color: #fff; }
   .stage { position: absolute; inset: 0; }
-  .viewer:focus { outline: none; }
-  .stage canvas, .stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .stage canvas, .stage img, .stage video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .stage video { z-index: 1; }
   .preview { opacity: 0; transition: opacity 200ms var(--ease-out); }
   .preview.loaded { opacity: 1; }
   .nav { position: absolute; z-index: 2; top: 50%; translate: 0 -50%; width: 46px; height: 46px; background: rgb(0 0 0 / 0.35); color: #fff; }

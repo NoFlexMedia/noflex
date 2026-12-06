@@ -101,11 +101,14 @@ pub struct SharedPhoto {
     pub aspect_ratio: Option<f64>,
     /// A ThumbHash, base64, to show while the thumbnail loads.
     pub thumbhash: Option<String>,
-    /// About 640 px; null until made, and for videos.
+    /// About 640 px (a video's from a frame of it); null until made.
     pub thumb_url: Option<String>,
-    /// About 2048 px; null until made, and for videos.
+    /// About 2048 px; null until made.
     pub preview_url: Option<String>,
-    /// The preview, to save; null unless the link allows downloads.
+    /// A video to play, as MP4 without its metadata; null for a photo.
+    pub video_url: Option<String>,
+    /// The preview, or a video as it plays, to save; null unless the link
+    /// allows downloads.
     pub download_url: Option<String>,
 }
 
@@ -160,8 +163,8 @@ fn shared_photo(link: &ShareLink, asset: PhotoAsset, token: &str) -> SharedPhoto
         }
         _ => None,
     };
-    // Videos' pictures aren't made yet; a still's are once it has a ThumbHash.
-    let pictures = asset.media == PhotoMedia::Still && asset.thumbhash.is_some();
+    // Its pictures are made once it has a ThumbHash; a video plays from then too.
+    let pictures = asset.thumbhash.is_some();
     let url = |file: &str| {
         pictures.then(|| {
             format!(
@@ -183,6 +186,11 @@ fn shared_photo(link: &ShareLink, asset: PhotoAsset, token: &str) -> SharedPhoto
             .map(|hash| base64::engine::general_purpose::STANDARD.encode(hash)),
         thumb_url: url("thumb"),
         preview_url: url("preview"),
+        video_url: if asset.media == PhotoMedia::Video {
+            url("video")
+        } else {
+            None
+        },
         download_url: if link.allow_download {
             url("download")
         } else {

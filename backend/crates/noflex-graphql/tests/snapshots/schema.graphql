@@ -7274,15 +7274,20 @@ type SharedPhoto {
 	"""
 	thumbhash: String
 	"""
-	About 640 px; null until made, and for videos.
+	About 640 px (a video's from a frame of it); null until made.
 	"""
 	thumbUrl: String
 	"""
-	About 2048 px; null until made, and for videos.
+	About 2048 px; null until made.
 	"""
 	previewUrl: String
 	"""
-	The preview, to save; null unless the link allows downloads.
+	A video to play, as MP4 without its metadata; null for a photo.
+	"""
+	videoUrl: String
+	"""
+	The preview, or a video as it plays, to save; null unless the link
+	allows downloads.
 	"""
 	downloadUrl: String
 }

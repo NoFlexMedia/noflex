@@ -23,6 +23,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     cut_out_clips_get_a_copy_to_play(store).await;
     originals_stay_while_only_they_hold_the_capture(store).await;
     a_clip_kept_only_as_its_copy_joins_its_still(store).await;
+    a_discarded_clip_is_still_had(store).await;
 }
 
 /// Record `work`'s pictures as made, with `extracted` cut out of it.
@@ -932,6 +933,90 @@ async fn a_clip_kept_only_as_its_copy_joins_its_still<S: Storage + ?Sized>(store
             .stored_bytes,
         1000 + 400,
         "and counts as kept"
+    );
+    store.delete_user(owner).await.expect("delete");
+}
+
+/// A Live Photo's clip the storage saver discarded is still had: backup
+/// doesn't send it again, and an upload of it finds its still rather than
+/// joining it again beside its copy.
+async fn a_discarded_clip_is_still_had<S: Storage + ?Sized>(store: &S) {
+    let (owner, library) = library_for(store, "photo-discarded-clip-owner").await;
+    let live = |seed: u8, media: PhotoMedia| {
+        let mut new = new_asset(owner, library, seed, None);
+        new.asset.media = media;
+        new.asset.content_id = Some("EEEE-5".into());
+        if media == PhotoMedia::Video {
+            new.mime = "video/quicktime".into();
+        }
+        new
+    };
+    let still = live(97, PhotoMedia::Still);
+    land(store, &still).await;
+    assert!(matches!(
+        land(store, &live(98, PhotoMedia::Video)).await,
+        PhotoCommit::Attached { .. }
+    ));
+    let work = still.work.id;
+    let copies: Vec<PhotoFile> = store
+        .photo_files(work)
+        .await
+        .expect("files")
+        .iter()
+        .map(|upload| PhotoFile {
+            verified: true,
+            ..copy_of(upload, 300)
+        })
+        .collect();
+    store
+        .record_photo_optimization(work, SealedUnder::Plain, &Optimization::Made(copies))
+        .await
+        .expect("record");
+    derive(store, work, Vec::new()).await;
+    let past = OffsetDateTime::now_utc() + Duration::days(60);
+    assert_eq!(
+        store
+            .discard_photo_originals(work, past)
+            .await
+            .expect("discard")
+            .len(),
+        2,
+        "the still's original and the clip both go"
+    );
+
+    let present = |restore: bool| async move {
+        let mut present = store
+            .photo_checksums_present(library, &[checksum(97), checksum(98)], false, restore)
+            .await
+            .expect("present");
+        present.sort();
+        present
+    };
+    assert_eq!(
+        present(false).await,
+        vec![checksum(97), checksum(98)],
+        "backup sends neither again"
+    );
+    assert_eq!(
+        present(true).await,
+        vec![checksum(98)],
+        "a deliberate upload brings the still's original back, but the clip has nothing to come back as"
+    );
+    assert_eq!(
+        store
+            .begin_photo_upload(&make_upload(library, 98, 1000), None)
+            .await
+            .expect("begin"),
+        UploadStart::Existing(work),
+        "the clip sent again finds its still"
+    );
+    assert!(
+        store
+            .photo_checksums_present(library, &[checksum(98)], true, false)
+            .await
+            .expect("present")
+            .is_empty(),
+        "nothing outside the Locked Folder counts inside it"
     );
     store.delete_user(owner).await.expect("delete");
 }

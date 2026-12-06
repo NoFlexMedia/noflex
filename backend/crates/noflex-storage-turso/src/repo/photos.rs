@@ -522,6 +522,9 @@ pub(crate) async fn asset_with_checksum(
              UNION ALL SELECT f.work_id FROM photo_files f \
                  JOIN photo_assets a ON a.work_id = f.work_id \
                  WHERE a.library_id = ?1 AND f.checksum = ?2 AND a.locked = ?3 \
+             UNION ALL SELECT f.work_id FROM photo_files f \
+                 JOIN photo_assets a ON a.work_id = f.work_id \
+                 WHERE a.library_id = ?1 AND f.original_checksum = ?2 AND a.locked = ?3 \
              LIMIT 1",
             vec![
                 id(library.into_uuid()),
@@ -912,6 +915,9 @@ pub(crate) async fn checksums_present(
         for checksum in chunk {
             params.push(checksum_blob(checksum)?);
         }
+        // A discarded upload is had through its copy, unless it's the
+        // asset's own original, which sending again brings back: a discarded
+        // Live Photo clip has nothing to come back as.
         let mut rows = conn
             .query(
                 &format!(
@@ -923,7 +929,12 @@ pub(crate) async fn checksums_present(
                      UNION SELECT f.checksum FROM photo_files f \
                          JOIN photo_assets a ON a.work_id = f.work_id \
                          WHERE a.library_id = ?1 AND a.locked = ?2 \
-                             AND f.checksum IN ({placeholders})"
+                             AND f.checksum IN ({placeholders}) \
+                     UNION SELECT f.original_checksum FROM photo_files f \
+                         JOIN photo_assets a ON a.work_id = f.work_id \
+                         WHERE a.library_id = ?1 AND a.locked = ?2 \
+                             AND f.original_checksum IN ({placeholders}) \
+                             AND (?3 = 0 OR f.original_checksum <> a.checksum)"
                 ),
                 params,
             )

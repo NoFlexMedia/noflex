@@ -638,6 +638,108 @@ async fn a_clip_kept_only_as_its_copy_joins_its_still() {
     );
 }
 
+/// Stand in for the optimizer, whose ffmpeg can't read the fake clip: seal
+/// a verified copy of each of `work`'s uploads and record its pictures made.
+async fn copy_every_upload(f: &Fixture, ingest: &Ingest, work: WorkId) {
+    let key = ingest.library_key(f.library).await.expect("key");
+    let mut copies = Vec::new();
+    for upload in f.store.photo_files(work).await.expect("files") {
+        let id = MediaFileId::new();
+        let path = ingest.made_path(f.library, work, &format!("optimized-{id}"), key.writes());
+        let made = format!("a copy of {}", upload.media_file_id).into_bytes();
+        ingest
+            .store(
+                &key,
+                path.clone(),
+                id.into_uuid().as_bytes().to_vec(),
+                made.clone(),
+            )
+            .await
+            .expect("seal");
+        copies.push(PhotoFile {
+            media_file_id: id,
+            origin: PhotoFileOrigin::Optimized,
+            source_id: Some(upload.media_file_id),
+            size_bytes: made.len() as u64,
+            path: path.to_string_lossy().into_owned(),
+            checksum: None,
+            verified: true,
+            ..upload
+        });
+    }
+    f.store
+        .record_photo_optimization(work, key.sealed_under(), &Optimization::Made(copies))
+        .await
+        .expect("record");
+    f.store
+        .record_photo_derivation(
+            work,
+            key.sealed_under(),
+            &Derivation::Made {
+                thumbhash: vec![1],
+                derivatives: Vec::new(),
+                extracted: Vec::new(),
+                size: None,
+            },
+        )
+        .await
+        .expect("derive");
+}
+
+/// Once the storage saver discards a Live Photo's clip, a phone backing up
+/// its roll still finds it had, and sending it anyway finds its still
+/// rather than landing it again beside its copy.
+#[tokio::test]
+async fn a_discarded_clip_is_had_when_backed_up_again() {
+    let f = fixture().await;
+    let ingest = ingest(&f).await;
+    let clip = live_clip("EEEE-0005");
+    let (_, still) = upload(&f, "IMG_0005.JPG", &live_still("EEEE-0005")).await;
+    let (_, joined) = upload(&f, "IMG_0005.MOV", &clip).await;
+    assert_eq!(joined, still);
+    copy_every_upload(&f, &ingest, still).await;
+    let later = OffsetDateTime::now_utc() + Duration::days(60);
+    assert_eq!(Optimizer::new(ingest.clone()).discard_due(later).await, 2);
+    let files = f.store.photo_files(still).await.expect("files");
+    assert!(
+        files.iter().all(|f| f.origin == PhotoFileOrigin::Optimized),
+        "both originals went: {files:?}"
+    );
+
+    let sum = hex::encode(Sha256::digest(&clip));
+    assert_eq!(
+        f.store
+            .photo_checksums_present(f.library, std::slice::from_ref(&sum), false, false)
+            .await
+            .expect("present"),
+        vec![sum.clone()],
+        "backup doesn't send the clip again"
+    );
+    let again = PhotoUpload {
+        id: MediaFileId::new(),
+        library_id: f.library,
+        file_name: "IMG_0005.MOV".into(),
+        size_bytes: clip.len() as u64,
+        checksum: sum,
+        device_asset_id: None,
+        fidelity: None,
+        taken_at_hint: None,
+        created_at: OffsetDateTime::now_utc(),
+        locked: false,
+        sealed: true,
+        restores: None,
+    };
+    assert_eq!(
+        f.store
+            .begin_photo_upload(&again, None)
+            .await
+            .expect("begin"),
+        UploadStart::Existing(still),
+        "sent anyway, it finds its still"
+    );
+    assert_eq!(f.store.photo_files(still).await.expect("files"), files);
+}
+
 /// `jpeg` with `tiff` as its EXIF.
 fn with_exif(jpeg: &[u8], tiff: &[u8]) -> Vec<u8> {
     let mut out = jpeg[..2].to_vec();

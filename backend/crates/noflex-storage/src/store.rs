@@ -605,8 +605,10 @@ pub trait Storage:
     ) -> StorageResult<Vec<PhotoAsset>>;
     /// Which of `checksums` (SHA-256, hex) `library` already has, as an asset
     /// or as a part of one, in its Locked Folder when `locked` and out of it
-    /// otherwise. With `restore`, a photo kept only as its optimized copy
-    /// that sending again would bring the original back to isn't had.
+    /// otherwise; a part the storage saver discarded, such as a Live Photo's
+    /// clip, still counts through its copy. With `restore`, a photo kept
+    /// only as its optimized copy that sending again would bring the
+    /// original back to isn't had.
     async fn photo_checksums_present(
         &self,
         library: LibraryId,

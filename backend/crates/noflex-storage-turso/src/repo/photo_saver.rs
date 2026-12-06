@@ -860,9 +860,15 @@ pub(crate) async fn discard_originals(
     crate::repo::photo_locked::queue_file_removals(conn, &paths).await?;
     for file in &gone {
         let file_id = id(file.media_file_id.into_uuid());
+        // The copy keeps the upload's checksum, so a device backing up
+        // what's gone (a Live Photo's clip) doesn't send it again.
+        let checksum = match &file.checksum {
+            Some(checksum) => checksum_blob(checksum)?,
+            None => Value::Null,
+        };
         conn.execute(
-            "UPDATE photo_files SET source_id = NULL WHERE source_id = ?1",
-            vec![file_id.clone()],
+            "UPDATE photo_files SET source_id = NULL, original_checksum = ?2 WHERE source_id = ?1",
+            vec![file_id.clone(), checksum],
         )
         .await
         .map_err(map_turso)?;

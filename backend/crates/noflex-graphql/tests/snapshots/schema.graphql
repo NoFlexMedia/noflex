@@ -6730,7 +6730,8 @@ type Query {
 	unlocked: only what's in the folder counts, as beginning the upload of a photo out in the
 	library moves it in. With `restore`, a photo kept only as its optimized copy doesn't
 	count when sending it would bring its original back (`RESTORE`): a deliberate upload
-	asks this, while backup leaves it off so the storage saver's discards aren't undone.
+	asks this, while backup leaves it off so the storage saver's discards aren't undone. A Live
+	Photo's clip the storage saver discarded counts either way: nothing brings it back.
 	"""
 	photoChecksumsPresent(checksums: [String!]!, locked: Boolean! = false, restore: Boolean! = false): [String!]!
 	"""

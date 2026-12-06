@@ -780,8 +780,10 @@ CREATE TABLE IF NOT EXISTS photo_uploads (
 -- file counts toward its owner's quota exactly when it has no source:
 -- uploads always, an optimized copy or an extracted clip once its original
 -- is gone. `checksum` is an upload's SHA-256, so a clip or RAW paired into
--- another asset still isn't sent twice; `verified` that an optimized copy
--- was decoded and matched its original before the original was discarded.
+-- another asset still isn't sent twice, and `original_checksum` a copy's
+-- discarded original's, so it isn't sent again either; `verified` that an
+-- optimized copy was decoded and matched its original before the original
+-- was discarded.
 CREATE TABLE IF NOT EXISTS photo_files (
     media_file_id BLOB PRIMARY KEY REFERENCES media_files(id) ON DELETE CASCADE,
     work_id       BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
@@ -794,12 +796,15 @@ CREATE TABLE IF NOT EXISTS photo_files (
     width         INTEGER,
     height        INTEGER,
     checksum      BLOB,
-    verified      INTEGER NOT NULL DEFAULT 0
+    verified      INTEGER NOT NULL DEFAULT 0,
+    original_checksum BLOB
 );
 
 CREATE INDEX IF NOT EXISTS photo_files_work ON photo_files(work_id);
 CREATE INDEX IF NOT EXISTS photo_files_source ON photo_files(source_id);
 CREATE INDEX IF NOT EXISTS photo_files_checksum ON photo_files(checksum);
+CREATE INDEX IF NOT EXISTS photo_files_original_checksum
+    ON photo_files(original_checksum) WHERE original_checksum IS NOT NULL;
 CREATE INDEX IF NOT EXISTS photo_assets_content ON photo_assets(library_id, content_id);
 CREATE INDEX IF NOT EXISTS photo_assets_burst ON photo_assets(library_id, burst_id);
 CREATE INDEX IF NOT EXISTS photo_assets_stem ON photo_assets(library_id, file_stem);

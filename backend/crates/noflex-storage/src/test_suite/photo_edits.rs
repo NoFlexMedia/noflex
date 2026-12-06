@@ -311,6 +311,16 @@ pub(super) async fn photo_edits_save_render_and_revert<S: Storage + ?Sized>(stor
         .save_photo_edit(work, &recipe, OffsetDateTime::now_utc())
         .await
         .expect("third");
+    // A render of an edit saved before the revert, finishing only now, is of
+    // another edit than this one, however the two were numbered.
+    assert!(third.revision > second.revision, "revisions never repeat");
+    assert!(
+        store
+            .record_photo_edit_render(work, first.revision, false, &stale)
+            .await
+            .is_ok_and(|recorded| !recorded),
+        "an old render isn't this edit's"
+    );
     store
         .record_photo_edit_render(
             work,

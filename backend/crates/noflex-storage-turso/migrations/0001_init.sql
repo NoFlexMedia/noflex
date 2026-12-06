@@ -702,6 +702,10 @@ CREATE TABLE IF NOT EXISTS photo_assets (
     burst_id            TEXT,
     burst_pick          INTEGER NOT NULL DEFAULT 0,
     file_stem           TEXT,
+    -- The last revision an edit of it was saved as. It outlives the edit, so
+    -- an edit saved after a revert never takes a revision a render of the
+    -- one reverted may still carry.
+    edit_revision       INTEGER NOT NULL DEFAULT 0,
     -- A file can be both in the Locked Folder and out of it: an upload
     -- outside the folder never learns what's inside.
     UNIQUE (library_id, locked, checksum)

@@ -127,15 +127,24 @@ pub(crate) async fn save(
     recipe: &PhotoEditRecipe,
     at: OffsetDateTime,
 ) -> StorageResult<PhotoEdit> {
+    conn.execute(
+        "UPDATE photo_assets SET edit_revision = edit_revision + 1 WHERE work_id = ?1",
+        vec![id(work.into_uuid())],
+    )
+    .await
+    .map_err(map_turso)?;
     let mut rows = conn
         .query(
-            "SELECT media FROM photo_assets WHERE work_id = ?1",
+            "SELECT media, edit_revision FROM photo_assets WHERE work_id = ?1",
             vec![id(work.into_uuid())],
         )
         .await
         .map_err(map_turso)?;
-    let media = match rows.next().await.map_err(map_turso)? {
-        Some(row) => col_text(&row.get_value(0).map_err(map_turso)?)?.to_string(),
+    let (media, revision) = match rows.next().await.map_err(map_turso)? {
+        Some(row) => (
+            col_text(&row.get_value(0).map_err(map_turso)?)?.to_string(),
+            col_int(&row.get_value(1).map_err(map_turso)?)?,
+        ),
         None => return Err(StorageError::NotFound),
     };
     drop(rows);
@@ -147,13 +156,14 @@ pub(crate) async fn save(
     let json = serde_json::to_string(recipe).map_err(|e| StorageError::Backend(e.into()))?;
     conn.execute(
         "INSERT INTO photo_edits (work_id, recipe_json, revision, saved_at, state) \
-         VALUES (?1, ?2, 1, ?3, ?4) \
+         VALUES (?1, ?2, ?3, ?4, ?5) \
          ON CONFLICT(work_id) DO UPDATE SET recipe_json = excluded.recipe_json, \
-             revision = photo_edits.revision + 1, saved_at = excluded.saved_at, \
+             revision = excluded.revision, saved_at = excluded.saved_at, \
              state = excluded.state",
         vec![
             id(work.into_uuid()),
             Value::Text(json),
+            Value::Integer(revision),
             Value::Text(dt_to_text(at)?),
             Value::Text(state_to_text(state).to_string()),
         ],

@@ -30,11 +30,12 @@ use super::{
 /// doesn't say.
 pub const DEFAULT_GRACE_DAYS: u32 = 30;
 
-/// Stills up to this size are read whole for their metadata, as a motion
-/// photo's parts count back from its end; a phone's are well under it.
+/// Stills up to this size are read whole for their metadata; a phone's are
+/// well under it.
 const MAX_METADATA_BYTES: u64 = 64 << 20;
-/// How much of a larger still is kept for its metadata: what cameras write
-/// before the picture (`noflex_photos::read_still_head`).
+/// How much of a larger still is kept for what cameras write before the
+/// picture; the parts after it are found a range at a time
+/// (`noflex_photos::read_still_from`).
 const METADATA_HEAD_BYTES: usize = 16 << 20;
 
 /// The widest offset from UTC anywhere uses.
@@ -609,6 +610,18 @@ impl Ingest {
         file_id: Vec<u8>,
         bytes: Vec<u8>,
     ) -> Result<(), IngestError> {
+        self.seal_from(key, path, file_id, std::io::Cursor::new(bytes))
+            .await
+    }
+
+    /// [`seal`](Self::seal) what `reader` reads, a chunk at a time.
+    pub async fn seal_from(
+        &self,
+        key: &SecretKey,
+        path: PathBuf,
+        file_id: Vec<u8>,
+        mut reader: impl std::io::Read + Send + 'static,
+    ) -> Result<(), IngestError> {
         let key = key.clone();
         tokio::task::spawn_blocking(move || {
             let dir = path
@@ -618,7 +631,7 @@ impl Ingest {
             let temp = dir.join(format!(".{}.tmp", uuid::Uuid::now_v7()));
             let written = std::fs::File::create(&temp).and_then(|file| {
                 let mut writer = noflex_crypto::EncryptingWriter::new(&key, &file_id, file)?;
-                std::io::Write::write_all(&mut writer, &bytes)?;
+                std::io::copy(&mut reader, &mut writer)?;
                 writer.finish()?.sync_all()
             });
             match written.and_then(|()| std::fs::rename(&temp, &path)) {
@@ -786,7 +799,8 @@ fn read_sealed(
     let metadata = if whole {
         noflex_photos::read_still(&kept)
     } else if still {
-        noflex_photos::read_still_head(&kept)
+        let mut file = noflex_photos::source::Seekable::new(reader)?;
+        noflex_photos::read_still_from(&kept, &mut file)
     } else if kind == MediaKind::Video {
         let clip = noflex_photos::read_clip(&mut reader);
         noflex_photos::StillMetadata {
@@ -973,6 +987,7 @@ fn build_asset(
         file_stem: file_stem(&upload.file_name),
         burst_count: 0,
         is_animated: metadata.is_animated,
+        parts_unread: metadata.parts_unread,
         edit: None,
     };
     NewPhotoAsset {

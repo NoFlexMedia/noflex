@@ -602,7 +602,7 @@ pub(crate) const ASSET_COLUMNS: &str = "work_id, library_id, media, taken_at, ta
      longitude, altitude, width, height, orientation, camera_make, camera_model, lens, has_motion, \
      has_gain_map, is_panorama, fidelity, original_discard_at, checksum, device_asset_id, \
      favorite, archived, trashed_at, taken_month, thumbhash, locked, fidelity_override, \
-     fidelity_hint, content_id, burst_id, burst_pick, file_stem, is_animated";
+     fidelity_hint, content_id, burst_id, burst_pick, file_stem, is_animated, parts_unread";
 
 /// [`ASSET_COLUMNS`] as read, with what's worked out from other rows: the
 /// owner the library gives it, whether the original is kept, and how many
@@ -666,7 +666,7 @@ pub(crate) fn asset_from_row(row: &Row) -> StorageResult<PhotoAsset> {
     Ok(PhotoAsset {
         work_id: WorkId::from_uuid(blob_to_uuid(col_blob(&get(0)?)?)?),
         library_id: LibraryId::from_uuid(blob_to_uuid(col_blob(&get(1)?)?)?),
-        owner_id: UserId::from_uuid(blob_to_uuid(col_blob(&get(34)?)?)?),
+        owner_id: UserId::from_uuid(blob_to_uuid(col_blob(&get(35)?)?)?),
         media: text_to_media(col_text(&get(2)?)?)?,
         taken_at: text_to_dt(col_text(&get(3)?)?)?,
         taken_offset_minutes: col_int_opt(&get(4)?)?
@@ -709,9 +709,10 @@ pub(crate) fn asset_from_row(row: &Row) -> StorageResult<PhotoAsset> {
         burst_pick: col_int(&get(31)?)? != 0,
         file_stem: col_text_opt(&get(32)?)?,
         is_animated: col_int(&get(33)?)? != 0,
+        parts_unread: col_int(&get(34)?)? != 0,
         edit: None,
-        has_original: col_int(&get(35)?)? != 0,
-        burst_count: match u32::try_from(col_int(&get(36)?)?).unwrap_or_default() {
+        has_original: col_int(&get(36)?)? != 0,
+        burst_count: match u32::try_from(col_int(&get(37)?)?).unwrap_or_default() {
             0 => 0,
             children => children + 1,
         },
@@ -724,7 +725,7 @@ async fn insert_asset(conn: &Connection, asset: &PhotoAsset) -> StorageResult<()
         &format!(
             "INSERT INTO photo_assets ({ASSET_COLUMNS}) VALUES \
              (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, \
-              ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34)"
+              ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35)"
         ),
         vec![
             id(asset.work_id.into_uuid()),
@@ -767,6 +768,7 @@ async fn insert_asset(conn: &Connection, asset: &PhotoAsset) -> StorageResult<()
             Value::Integer(i64::from(asset.burst_pick)),
             opt_text(asset.file_stem.clone()),
             Value::Integer(i64::from(asset.is_animated)),
+            Value::Integer(i64::from(asset.parts_unread)),
         ],
     )
     .await

@@ -13098,6 +13098,7 @@ fn asset_from(owner: UserId, upload: &PhotoUpload, size_bytes: u64) -> NewPhotoA
         file_stem: None,
         burst_count: 0,
         is_animated: false,
+        parts_unread: false,
         edit: None,
     };
     NewPhotoAsset {

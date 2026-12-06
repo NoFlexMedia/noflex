@@ -123,6 +123,9 @@ pub struct StillMetadata {
     /// Whether it's an animation: a GIF of several frames, an animated WebP
     /// or PNG, or an AVIF image sequence.
     pub is_animated: bool,
+    /// Whether it says it carries a part after its picture (a clip, a
+    /// frame) that couldn't be found: it has to be kept as it is.
+    pub parts_unread: bool,
 }
 
 impl StillMetadata {
@@ -155,17 +158,24 @@ impl StillMetadata {
 /// left out rather than failing the whole: a photo with damaged EXIF still
 /// has a size, and one with no XMP is still a photo.
 pub fn read_still(bytes: &[u8]) -> StillMetadata {
-    read(bytes, true)
+    read(bytes, &mut { bytes })
 }
 
-/// [`read_still`] of a file too large to hold whole, from `head`, its
-/// first bytes: what cameras write before the picture (size, EXIF, XMP),
-/// without the parts carried after it, whose places count from the end.
-pub fn read_still_head(head: &[u8]) -> StillMetadata {
-    read(head, false)
+/// [`read_still`] of a file too large to hold whole: what cameras write
+/// before the picture (size, EXIF, XMP) from `head`, its first bytes, and
+/// the parts it carries after it from `file`, a range at a time.
+pub fn read_still_from(head: &[u8], file: &mut dyn source::Source) -> StillMetadata {
+    read(head, file)
 }
 
-fn read(bytes: &[u8], whole: bool) -> StillMetadata {
+/// The parts `file` carries after its picture, as [`read_still_from`] finds
+/// them, and whether any it says it has couldn't be found.
+pub fn carried_parts(head: &[u8], file: &mut dyn source::Source) -> (Vec<Component>, bool) {
+    let meta = read(head, file);
+    (meta.components, meta.parts_unread)
+}
+
+fn read(bytes: &[u8], file: &mut dyn source::Source) -> StillMetadata {
     let mut meta = StillMetadata::default();
     if let Ok(size) = imagesize::blob_size(bytes) {
         meta.width = u32::try_from(size.width).ok();
@@ -192,8 +202,11 @@ fn read(bytes: &[u8], whole: bool) -> StillMetadata {
     if meta.taken_at.is_none() {
         meta.taken_at = packet.date_created();
     }
-    if whole {
-        meta.components = container::components(bytes, &packet);
+    // Only a JPEG or HEIF carries parts after its picture.
+    if bytes.starts_with(&[0xFF, 0xD8]) || bytes.get(4..8) == Some(b"ftyp") {
+        let parts = container::components(file, &packet);
+        meta.components = parts.found;
+        meta.parts_unread = parts.unread;
     }
     meta.has_gain_map = packet.has_gain_map()
         || meta
@@ -275,12 +288,13 @@ mod tests {
         assert_eq!(&file[range], clip.as_slice());
         assert!(!meta.has_gain_map);
 
-        // Its head alone says the same of it, but nothing of its parts,
-        // whose places count back from an end it hasn't got.
-        let head = read_still_head(&file[..file.len() - clip.len() / 2]);
-        assert_eq!(head.taken_at, meta.taken_at);
-        assert_eq!(head.display_size(), meta.display_size());
-        assert!(head.components.is_empty());
+        // Its head and ranges of the rest say the same of it.
+        let mut rest = file.as_slice();
+        let from = read_still_from(&file[..file.len() - clip.len() / 2], &mut rest);
+        assert_eq!(from, meta);
+        // Cut short, it says it has a clip it hasn't.
+        let cut = &file[..file.len() - 8];
+        assert!(read_still(cut).parts_unread);
     }
 
     #[test]

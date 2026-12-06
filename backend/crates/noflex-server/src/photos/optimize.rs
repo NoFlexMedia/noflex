@@ -240,10 +240,12 @@ impl Optimizer {
             let copy = match (upload.role, asset.media) {
                 // A RAW's sensor data has no copy ffmpeg could make: it reads
                 // only the thumbnail in front of it. An animation's copy
-                // would be its first frame alone.
+                // would be its first frame alone, and one whose parts
+                // couldn't all be read would leave them behind.
                 (PhotoFileRole::Primary, PhotoMedia::Still)
                     if optimized
                         && !asset.is_animated
+                        && !asset.parts_unread
                         && !noflex_photos::formats::is_raw(&upload.mime) =>
                 {
                     if !still::optimizable(asset, upload) {

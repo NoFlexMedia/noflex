@@ -432,6 +432,7 @@ pub(crate) async fn land_in_burst(
         file_stem: None,
         burst_count: 0,
         is_animated: false,
+        parts_unread: false,
         edit: None,
     };
     let id = work.id;

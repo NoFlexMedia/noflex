@@ -132,7 +132,7 @@ impl Still {
     }
 
     /// Its plaintext whole, if it's no longer than `limit`: for what reads
-    /// a file only whole (a RAW's preview, a motion photo's parts).
+    /// a file only whole (a RAW's preview).
     pub async fn whole(&self, limit: u64) -> Result<Option<Vec<u8>>, IngestError> {
         if self.len > limit {
             return Ok(None);

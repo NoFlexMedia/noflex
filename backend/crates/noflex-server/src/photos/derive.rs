@@ -56,9 +56,10 @@ const HASH_EDGE: u32 = 100;
 /// The largest picture decoded in process, in pixels a side.
 const MAX_SIDE: u32 = 20_000;
 const MAX_ALLOC: u64 = 1 << 30;
-/// The most of a still read whole to cut out its parts: a motion photo with
-/// its clip is tens of megabytes.
-const MAX_EXTRACT_BYTES: u64 = 64 << 20;
+/// How much of a still's head is read for the XMP listing its parts.
+const PARTS_HEAD: usize = 16 << 20;
+/// How much of a Top Shot frame is read for its size.
+const FRAME_HEAD: usize = 1 << 20;
 const FFMPEG_TIMEOUT: Duration = Duration::from_secs(60);
 /// Assets taken from the queue at a time.
 const BATCH: u32 = 8;
@@ -253,8 +254,7 @@ impl Pictures {
     }
 
     /// Cut out and seal the parts the original carries: a motion photo's
-    /// clip and Top Shot's frames, in a JPEG or HEIF of up to
-    /// [`MAX_EXTRACT_BYTES`].
+    /// clip and Top Shot's frames, each read a range at a time.
     async fn extract(
         &self,
         asset: &PhotoAsset,
@@ -266,22 +266,28 @@ impl Pictures {
         if !matches!(still.container, Some(Container::Jpeg | Container::Isobmff)) {
             return Ok(Vec::new());
         }
-        let Some(bytes) = still.whole(MAX_EXTRACT_BYTES).await? else {
-            return Ok(Vec::new());
-        };
-        let bytes = bytes.as_slice();
-        let metadata = noflex_photos::read_still(bytes);
-        let clip = metadata.motion_clip().map(|c| (PhotoFileRole::Motion, c));
-        let frames = metadata
-            .alternate_frames()
+        let (parts, _) = still
+            .read_with(|source| {
+                let head = source.read_at(0, PARTS_HEAD).unwrap_or_default();
+                noflex_photos::carried_parts(&head, source)
+            })
+            .await?;
+        let clip = parts
+            .iter()
+            .find(|c| c.kind == noflex_photos::ComponentKind::MotionClip)
+            .map(|c| (PhotoFileRole::Motion, c));
+        let frames = parts
+            .iter()
+            .filter(|c| {
+                c.kind == noflex_photos::ComponentKind::AlternateFrame && !c.range.is_empty()
+            })
             .map(|c| (PhotoFileRole::Frame, c));
         let mut made = Vec::new();
         for (role, part) in clip.into_iter().chain(frames) {
-            let range = usize::try_from(part.range.start).unwrap_or(usize::MAX)
-                ..usize::try_from(part.range.end).unwrap_or(usize::MAX);
-            let Some(slice) = bytes.get(range) else {
+            let length = part.range.end.saturating_sub(part.range.start);
+            if part.range.end > still.len {
                 continue;
-            };
+            }
             let id = MediaFileId::new();
             let tag = match role {
                 PhotoFileRole::Motion => "motion",
@@ -293,19 +299,32 @@ impl Pictures {
                 &format!("{tag}-{id}"),
                 asset.locked,
             );
+            // Cut out a range at a time: a clip can be hundreds of megabytes.
+            let mut reader = still.reader().await?;
+            std::io::Seek::seek(&mut reader, std::io::SeekFrom::Start(part.range.start))?;
             self.ingest
-                .seal(
+                .seal_from(
                     key,
                     path.clone(),
                     super::ingest::media_file_id(id),
-                    slice.to_vec(),
+                    std::io::Read::take(reader, length),
                 )
                 .await?;
             let size = match role {
-                PhotoFileRole::Frame => ImageReader::new(Cursor::new(slice))
-                    .with_guessed_format()
-                    .ok()
-                    .and_then(|r| r.into_dimensions().ok()),
+                PhotoFileRole::Frame => {
+                    let start = part.range.start;
+                    still
+                        .read_with(move |source| {
+                            let head = source
+                                .read_at(start, FRAME_HEAD.min(length as usize))
+                                .ok()?;
+                            ImageReader::new(Cursor::new(head))
+                                .with_guessed_format()
+                                .ok()
+                                .and_then(|r| r.into_dimensions().ok())
+                        })
+                        .await?
+                }
                 _ => None,
             };
             made.push(PhotoFile {
@@ -320,7 +339,7 @@ impl Pictures {
                 }),
                 width: size.map(|s| s.0),
                 height: size.map(|s| s.1),
-                size_bytes: slice.len() as u64,
+                size_bytes: length,
                 path: path.to_string_lossy().into_owned(),
                 checksum: None,
                 verified: false,

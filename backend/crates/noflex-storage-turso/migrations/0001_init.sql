@@ -670,6 +670,9 @@ CREATE TABLE IF NOT EXISTS photo_assets (
     is_panorama         INTEGER NOT NULL DEFAULT 0,
     -- An animated GIF, WebP, PNG or AVIF, which plays from its original.
     is_animated         INTEGER NOT NULL DEFAULT 0,
+    -- It says it carries a part after its picture (a motion photo's clip)
+    -- that couldn't be found: it's kept as uploaded, never optimized.
+    parts_unread        INTEGER NOT NULL DEFAULT 0,
     fidelity            TEXT NOT NULL,
     original_discard_at TEXT,
     checksum            BLOB NOT NULL,

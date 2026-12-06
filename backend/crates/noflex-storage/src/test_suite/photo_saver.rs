@@ -793,6 +793,31 @@ async fn originals_stay_while_only_they_hold_the_capture<S: Storage + ?Sized>(st
             .is_empty()
     );
 
+    let mut unread = new_asset(owner, library, 92, None);
+    unread.asset.parts_unread = true;
+    let (unread, _) = with_verified_copy(unread).await;
+    derive(store, unread, Vec::new()).await;
+    assert!(
+        !due(unread).await,
+        "parts it couldn't read are only in its original"
+    );
+    assert!(
+        store
+            .discard_photo_originals(unread, past)
+            .await
+            .expect("discard")
+            .is_empty()
+    );
+    assert!(
+        store
+            .get_photo_asset(unread)
+            .await
+            .expect("asset")
+            .expect("there")
+            .parts_unread,
+        "kept as landed"
+    );
+
     let mut motion = new_asset(owner, library, 91, None);
     motion.asset.has_motion = true;
     let (motion, original) = with_verified_copy(motion).await;

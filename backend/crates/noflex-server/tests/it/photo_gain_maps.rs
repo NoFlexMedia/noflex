@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Optimized copies keep a photo's HDR gain map, turned and shrunk with
-//! the photo, and stills too large to decode safely keep their originals
-//! without being decoded.
+//! the photo; stills too large to decode safely keep their originals
+//! without being decoded; and a motion photo too large to hold whole keeps
+//! its clip, or its original where the clip can't be found.
 
 use std::sync::Arc;
 
@@ -324,4 +325,151 @@ async fn a_large_still_is_pictured_and_copied_in_bounded_memory() {
         peak < before + 200,
         "peak RSS went from {before} to {peak} MB"
     );
+}
+
+/// A Google motion photo: a small JPEG listing `clip_len` bytes of clip in
+/// its XMP directory, then `tail`.
+fn motion_photo(clip_len: usize, tail: &[u8]) -> Vec<u8> {
+    let primary = jpeg(image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(
+        320,
+        240,
+        |x, y| image::Rgb([x as u8, y as u8, 90]),
+    )));
+    let xmp = format!(
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+        <rdf:Description xmlns:Camera="http://ns.google.com/photos/1.0/camera/" xmlns:Container="http://ns.google.com/photos/1.0/container/" xmlns:Item="http://ns.google.com/photos/1.0/container/item/" Camera:MotionPhoto="1">
+        <Container:Directory><rdf:Seq>
+        <rdf:li rdf:parseType="Resource"><Container:Item Item:Mime="image/jpeg" Item:Semantic="Primary"/></rdf:li>
+        <rdf:li rdf:parseType="Resource"><Container:Item Item:Mime="video/mp4" Item:Semantic="MotionPhoto" Item:Length="{clip_len}"/></rdf:li>
+        </rdf:Seq></Container:Directory></rdf:Description></rdf:RDF></x:xmpmeta>"#
+    );
+    let mut photo = with_segments(
+        &primary,
+        &[(
+            0xE1,
+            [b"http://ns.adobe.com/xap/1.0/\0".as_slice(), xmp.as_bytes()].concat(),
+        )],
+    );
+    photo.extend_from_slice(tail);
+    photo
+}
+
+/// A second of video, then `padding` bytes in a `free` box, as one MP4.
+fn padded_clip(padding: usize) -> Option<Vec<u8>> {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("clip.mp4");
+    let made = std::process::Command::new("ffmpeg")
+        .args(["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i"])
+        .args(["testsrc2=size=320x240:duration=1", "-pix_fmt", "yuv420p"])
+        .arg(&path)
+        .status();
+    if !made.is_ok_and(|s| s.success()) {
+        return None;
+    }
+    let mut clip = std::fs::read(&path).expect("clip");
+    clip.extend_from_slice(&u32::try_from(padding + 8).expect("short").to_be_bytes());
+    clip.extend_from_slice(b"free");
+    clip.resize(clip.len() + padding, 0);
+    Some(clip)
+}
+
+/// Past the 64 MiB a still is read whole up to, a motion photo's clip is
+/// still found at landing, cut out whole, and outlives its original.
+#[tokio::test]
+async fn a_motion_photo_too_large_to_hold_whole_keeps_its_clip() {
+    if !encodes_av1() {
+        return;
+    }
+    let Some(clip) = padded_clip(66 << 20) else {
+        eprintln!("skipped: no ffmpeg that writes MP4");
+        return;
+    };
+    let photo = motion_photo(clip.len(), &clip);
+    assert!(photo.len() > 64 << 20);
+    let f = fixture().await;
+    let ingest = ingest(&f).await;
+    let (_, work) = upload(&f, "PXL_20261205_motion.MP.jpg", &photo).await;
+    drop(photo);
+    let asset = f
+        .store
+        .get_photo_asset(work)
+        .await
+        .expect("asset")
+        .expect("there");
+    assert!(asset.has_motion, "found past the head it keeps");
+    assert!(!asset.parts_unread);
+
+    Deriver::new(ingest.clone(), "ffmpeg".into())
+        .run_once()
+        .await;
+    let key = ingest.data_key(f.library).await.expect("key");
+    let motion = |files: &[noflex_storage::PhotoFile]| {
+        files
+            .iter()
+            .find(|f| {
+                f.role == noflex_storage::PhotoFileRole::Motion
+                    && f.origin == PhotoFileOrigin::Extracted
+            })
+            .cloned()
+    };
+    let cut =
+        motion(&f.store.photo_files(work).await.expect("files")).expect("the clip is cut out");
+    assert_eq!(cut.size_bytes, clip.len() as u64);
+    let read = ingest.read_file(&key, &cut).await.expect("read");
+    assert!(read == clip, "the clip is cut out byte for byte");
+    drop(read);
+
+    let optimizer = Optimizer::new(ingest.clone());
+    optimizer.optimize_once().await;
+    let files = f.store.photo_files(work).await.expect("files");
+    assert!(
+        files.iter().any(|f| f.origin == PhotoFileOrigin::Optimized
+            && f.role == noflex_storage::PhotoFileRole::Primary),
+        "the still is optimized"
+    );
+    let later = OffsetDateTime::now_utc() + Duration::days(31);
+    assert_eq!(optimizer.discard_due(later).await, 1, "the original goes");
+    let files = f.store.photo_files(work).await.expect("files");
+    let kept = motion(&files).expect("the clip outlives its original");
+    assert_eq!(kept.size_bytes, clip.len() as u64);
+}
+
+/// A motion photo whose clip isn't where its XMP says is kept as uploaded:
+/// no copy, and its original never goes.
+#[tokio::test]
+async fn a_still_whose_clip_cant_be_found_keeps_its_original() {
+    let f = fixture().await;
+    let ingest = ingest(&f).await;
+    let (_, work) = upload(
+        &f,
+        "PXL_cut_short.MP.jpg",
+        &motion_photo(1 << 20, &[0; 4096]),
+    )
+    .await;
+    let asset = f
+        .store
+        .get_photo_asset(work)
+        .await
+        .expect("asset")
+        .expect("there");
+    assert!(asset.parts_unread);
+    Deriver::new(ingest.clone(), "ffmpeg".into())
+        .run_once()
+        .await;
+    let optimizer = Optimizer::new(ingest.clone());
+    optimizer.optimize_once().await;
+    let files = f.store.photo_files(work).await.expect("files");
+    assert!(
+        files.iter().all(|f| f.origin != PhotoFileOrigin::Optimized),
+        "no copy"
+    );
+    let later = OffsetDateTime::now_utc() + Duration::days(31);
+    assert_eq!(optimizer.discard_due(later).await, 0);
+    let asset = f
+        .store
+        .get_photo_asset(work)
+        .await
+        .expect("asset")
+        .expect("there");
+    assert!(asset.has_original);
 }

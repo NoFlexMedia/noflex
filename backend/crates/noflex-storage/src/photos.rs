@@ -478,6 +478,11 @@ pub struct PhotoAsset {
     /// Whether it's an animated GIF, WebP or AVIF, which plays from its
     /// original.
     pub is_animated: bool,
+    /// Whether it says it carries a part after its picture (a motion
+    /// photo's clip, a Top Shot frame) that couldn't be found or read. Its
+    /// original is kept as uploaded: it's never optimized nor discarded.
+    #[graphql(skip)]
+    pub parts_unread: bool,
     /// Its edit, if it has one.
     pub edit: Option<crate::photo_edits::PhotoEdit>,
 }

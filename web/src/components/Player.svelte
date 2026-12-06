@@ -1459,6 +1459,8 @@
   .player :global(.skip-steps .nf-menu-item) { justify-content: center; font-variant-numeric: tabular-nums; }
   .player :global(.skip-steps .nf-menu-item[data-state="checked"]) { color: var(--accent); background: var(--surface-2); }
   .player { position: fixed; inset: 0; z-index: 70; background: #000; color: #fff; outline: none; overflow: hidden; overscroll-behavior: contain; view-transition-name: nf-player; }
+  /* Firefox's visible viewport can resize before the fixed box catches up to its toolbar. */
+  .player:not(.mini, :fullscreen) { bottom: auto; height: 100dvh; }
   /* Lights down: the page dims to black under a curtain, then the picture and its
      controls fade in over it. Lights up runs the other way, the picture first. */
   .theater { position: fixed; inset: 0; z-index: 70; background: #000; pointer-events: none; }

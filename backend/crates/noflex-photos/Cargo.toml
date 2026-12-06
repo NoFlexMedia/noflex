@@ -8,6 +8,7 @@ rust-version.workspace = true
 description = "What a photo says about itself: capture time, place, camera, the parts of multi-frame captures, and the AVIF its optimized copy is written in"
 
 [dependencies]
+crc32fast = { workspace = true }
 imagesize = { workspace = true }
 kamadak-exif = { workspace = true }
 quick-xml = { workspace = true }

@@ -16,7 +16,9 @@
 //! EXIF, XMP and colour profile over to its optimized copy, which
 //! [`avif`] writes, with the HDR gain map [`gainmap`] finds. Those read
 //! through [`source::Source`], a part of the file at a time.
-//! [`raw_preview`] finds the picture a RAW file carries of itself.
+//! [`raw_preview`] finds the picture a RAW file carries of itself, and
+//! [`strip`] takes where a file was taken, or every detail, out of it in
+//! place before it leaves.
 
 mod animated;
 mod apple;
@@ -31,6 +33,7 @@ pub mod places;
 mod quicktime;
 mod raw;
 pub mod source;
+pub mod strip;
 pub mod takeout;
 mod xmp;
 

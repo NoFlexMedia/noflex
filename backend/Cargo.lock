@@ -3182,6 +3182,7 @@ dependencies = [
 name = "noflex-photos"
 version = "0.0.1"
 dependencies = [
+ "crc32fast",
  "imagesize",
  "kamadak-exif",
  "quick-xml",

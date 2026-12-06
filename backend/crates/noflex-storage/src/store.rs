@@ -1407,6 +1407,10 @@ pub trait Storage: crate::PhotoIntelligenceStorage + Send + Sync + 'static {
     /// listed them; `None` until they do, leaving it to the configuration.
     async fn local_urls(&self) -> StorageResult<Option<Vec<String>>>;
     async fn set_local_urls(&self, urls: Option<Vec<String>>) -> StorageResult<()>;
+    /// The pinned models an administrator allowed the server to download
+    /// despite their terms, by dir; empty until one does.
+    async fn enabled_models(&self) -> StorageResult<Vec<String>>;
+    async fn set_enabled_models(&self, models: Vec<String>) -> StorageResult<()>;
 
     /// The categories with at least one top-level work, in
     /// [`ContentCategory::ALL`][crate::domain::ContentCategory::ALL] order.

@@ -98,6 +98,7 @@ where
     smart_transcoding_settings_round_trip(store).await;
     downloads_allowed_round_trip(store).await;
     local_urls_round_trip(store).await;
+    enabled_models_round_trip(store).await;
     invites_can_only_be_spent_while_valid(store).await;
     linked_servers_belong_to_their_user(store).await;
     applied_watch_state_keeps_its_original_time(store).await;
@@ -4179,6 +4180,16 @@ async fn downloads_allowed_round_trip<S: Storage + ?Sized>(store: &S) {
     assert!(!store.downloads_allowed().await.expect("refused"));
     store.set_downloads_allowed(true).await.expect("allow");
     assert!(store.downloads_allowed().await.expect("allowed"));
+}
+
+async fn enabled_models_round_trip<S: Storage + ?Sized>(store: &S) {
+    assert!(store.enabled_models().await.expect("default").is_empty());
+    let models = vec!["kprpe-vitb-dfa".to_string()];
+    store
+        .set_enabled_models(models.clone())
+        .await
+        .expect("enable");
+    assert_eq!(store.enabled_models().await.expect("enabled"), models);
 }
 
 async fn local_urls_round_trip<S: Storage + ?Sized>(store: &S) {

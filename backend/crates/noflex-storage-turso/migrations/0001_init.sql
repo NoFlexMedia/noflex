@@ -1179,7 +1179,10 @@ CREATE TABLE IF NOT EXISTS server_settings (
     id                INTEGER PRIMARY KEY CHECK (id = 1),
     downloads_allowed INTEGER NOT NULL DEFAULT 1,
     -- JSON array of base URLs; null leaves them to the configuration.
-    local_urls        TEXT
+    local_urls        TEXT,
+    -- JSON array of the pinned models whose terms an administrator accepted,
+    -- by dir; the server downloads those only once they're here.
+    enabled_models    TEXT
 );
 
 -- Transcoding choices an administrator made from the web UI. A null column falls

@@ -2040,6 +2040,15 @@ impl Storage for TursoStore {
             repo::server_settings::set_local_urls(conn, urls.as_deref())
         })
     }
+    async fn enabled_models(&self) -> StorageResult<Vec<String>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::server_settings::enabled_models(&conn).await
+    }
+    async fn set_enabled_models(&self, models: Vec<String>) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::server_settings::set_enabled_models(conn, &models)
+        })
+    }
     async fn content_category_counts(
         &self,
         access_user_id: Option<UserId>,

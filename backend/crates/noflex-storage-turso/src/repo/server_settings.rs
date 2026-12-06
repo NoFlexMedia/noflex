@@ -60,3 +60,28 @@ pub(crate) async fn set_local_urls(
     .map_err(map_turso)?;
     Ok(())
 }
+
+pub(crate) async fn enabled_models(conn: &Connection) -> StorageResult<Vec<String>> {
+    let mut rows = conn
+        .query("SELECT enabled_models FROM server_settings", ())
+        .await
+        .map_err(map_turso)?;
+    let Some(row) = rows.next().await.map_err(map_turso)? else {
+        return Ok(Vec::new());
+    };
+    Ok(col_text_opt(&row.get_value(0).map_err(map_turso)?)?
+        .map(|models| parse_json(&models))
+        .transpose()?
+        .unwrap_or_default())
+}
+
+pub(crate) async fn set_enabled_models(conn: &Connection, models: &[String]) -> StorageResult<()> {
+    conn.execute(
+        "INSERT INTO server_settings (id, enabled_models) VALUES (1, ?1) \
+         ON CONFLICT(id) DO UPDATE SET enabled_models = excluded.enabled_models",
+        vec![Value::Text(to_json(&models)?)],
+    )
+    .await
+    .map_err(map_turso)?;
+    Ok(())
+}

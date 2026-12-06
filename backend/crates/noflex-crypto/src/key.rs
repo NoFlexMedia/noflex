@@ -2,8 +2,8 @@
 
 use std::{io::Write as _, path::Path};
 
-use aes_gcm::{
-    Aes256Gcm, KeyInit as _, Nonce,
+use chacha20poly1305::{
+    KeyInit as _, XChaCha20Poly1305, XNonce,
     aead::{Aead as _, Payload},
 };
 use hkdf::Hkdf;
@@ -30,7 +30,7 @@ impl std::fmt::Debug for SecretKey {
 
 /// Leads a wrapped key, so a later format can tell itself apart.
 const WRAP_VERSION: u8 = 1;
-const NONCE_LEN: usize = 12;
+const NONCE_LEN: usize = 24;
 
 impl SecretKey {
     /// Bytes in a key.
@@ -169,16 +169,18 @@ fn restrict_permissions(_path: &Path) -> Result<(), CryptoError> {
     Ok(())
 }
 
-/// Seal `key` under `kek`, bound to `context` (say, the owning user's id),
-/// so it opens only under the same key-encryption key and context.
+/// Seal `key` under `kek` with XChaCha20-Poly1305 and a random nonce, bound
+/// to `context`, so it opens only under the same key-encryption key and
+/// context. `context` should name what the key is and whose (a label and
+/// the owning row's id), so a wrapped key can't be swapped between rows.
 ///
 /// # Errors
 /// [`CryptoError::Randomness`] when the OS has no randomness for the nonce.
 pub fn wrap_key(kek: &SecretKey, key: &SecretKey, context: &[u8]) -> Result<Vec<u8>, CryptoError> {
     let nonce = random::<NONCE_LEN>()?;
-    let sealed = Aes256Gcm::new(kek.as_bytes().into())
+    let sealed = XChaCha20Poly1305::new(kek.as_bytes().into())
         .encrypt(
-            Nonce::from_slice(&nonce),
+            &XNonce::from(nonce),
             Payload {
                 msg: key.as_bytes(),
                 aad: &aad(context),
@@ -207,9 +209,10 @@ pub fn unwrap_key(
         return Err(CryptoError::Unwrap);
     }
     let (nonce, sealed) = rest.split_at(NONCE_LEN);
-    let mut opened = Aes256Gcm::new(kek.as_bytes().into())
+    let nonce = XNonce::try_from(nonce).map_err(|_| CryptoError::Unwrap)?;
+    let mut opened = XChaCha20Poly1305::new(kek.as_bytes().into())
         .decrypt(
-            Nonce::from_slice(nonce),
+            &nonce,
             Payload {
                 msg: sealed,
                 aad: &aad(context),

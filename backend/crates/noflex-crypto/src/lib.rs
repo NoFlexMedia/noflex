@@ -5,7 +5,7 @@
 //! A server key file holds the key-encryption key ([`SecretKey`]), which
 //! wraps each user's data key ([`wrap_key`]). Every file is sealed under its
 //! own key, derived from a data key, the file's id and a fresh salt, as a
-//! stream of fixed-size AES-256-GCM segments ([`EncryptingWriter`]). A
+//! stream of fixed-size XChaCha20-Poly1305 segments ([`EncryptingWriter`]). A
 //! reader decrypts only the segments a read touches
 //! ([`DecryptingReader`]), so seeking into a video costs no more than
 //! reading the bytes it needs, and a truncated, reordered or altered file
@@ -21,8 +21,8 @@ mod stream;
 pub use key::{SecretKey, unwrap_key, wrap_key};
 pub use passphrase::{PassphraseCost, unwrap_key_with_passphrase, wrap_key_with_passphrase};
 pub use stream::{
-    DecryptingReader, EncryptingWriter, HEADER_LEN, SEGMENT_LEN, TAG_LEN, clean_resume_point,
-    plaintext_len, resume_point,
+    DecryptingReader, EncryptingWriter, HEADER_LEN, SEGMENT_LEN, TAG_LEN, plaintext_len,
+    resume_point, resume_point_in,
 };
 
 /// What can go wrong reading or writing encrypted data.

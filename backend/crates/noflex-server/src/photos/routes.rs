@@ -185,13 +185,19 @@ async fn owned_upload(
     Ok((upload, principal))
 }
 
-/// How much of `upload` is sealed on disk in whole segments. A file with
-/// anything past them starts over, rather than seal new bytes under a
-/// nonce those were sealed under.
-async fn arrived(ingest: &Ingest, upload: MediaFileId) -> std::io::Result<(u64, u64, u64)> {
-    match tokio::fs::metadata(ingest.upload_path(upload)).await {
-        Ok(meta) => Ok(noflex_crypto::clean_resume_point(meta.len()).unwrap_or((0, 0, 0))),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok((0, 0, 0)),
+/// How many plaintext bytes of `upload` are on disk in whole segments, by
+/// the file's length: what a client is told to carry on from. Opening it
+/// ([`Sink::open`]) can find fewer, should the last not authenticate.
+async fn arrived(ingest: &Ingest, upload: MediaFileId) -> std::io::Result<u64> {
+    sealed_so_far(&ingest.upload_path(upload)).await
+}
+
+/// How many plaintext bytes the sealed stream at `path` holds in whole
+/// segments, by its length.
+pub(super) async fn sealed_so_far(path: &std::path::Path) -> std::io::Result<u64> {
+    match tokio::fs::metadata(path).await {
+        Ok(meta) => Ok(noflex_crypto::resume_point(meta.len()).map_or(0, |(_, offset, _)| offset)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
         Err(error) => Err(error),
     }
 }
@@ -215,7 +221,7 @@ async fn head_upload(
         Err(status) => return status.into_response(),
     };
     match arrived(&state.ingest, upload.id).await {
-        Ok((_, offset, _)) => (
+        Ok(offset) => (
             StatusCode::NO_CONTENT,
             offset_headers(offset, upload.size_bytes),
         )
@@ -334,35 +340,40 @@ pub(super) struct Sink {
 }
 
 impl Sink {
-    /// Open the sealed file at `offset` plaintext bytes in: a fresh one at
-    /// zero, otherwise cut back to its last whole segment.
+    /// Open the sealed file at `path` to carry on after its last whole
+    /// segment that authenticates, cutting away what follows, or start it
+    /// afresh; and say how many plaintext bytes it holds.
     pub(super) fn open(
         path: &std::path::Path,
         key: &SecretKey,
         file_id: &[u8],
-        segments: u64,
-        keep: u64,
-    ) -> std::io::Result<Self> {
-        if segments == 0 {
+    ) -> std::io::Result<(Self, u64)> {
+        let existing = match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+        {
+            Ok(mut file) => noflex_crypto::resume_point_in(key, file_id, &mut file)?
+                .filter(|(segments, _, _)| *segments > 0)
+                .map(|point| (file, point)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        let Some((mut file, (segments, offset, keep))) = existing else {
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;
             }
             let file = std::fs::File::create(path)?;
-            return Ok(Self {
-                writer: EncryptingWriter::new(key, file_id, file)?,
-            });
-        }
-        let mut file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(path)?;
+            let writer = EncryptingWriter::new(key, file_id, file)?;
+            return Ok((Self { writer }, 0));
+        };
         let mut header = [0u8; HEADER_LEN];
+        file.seek(SeekFrom::Start(0))?;
         file.read_exact(&mut header)?;
         file.set_len(keep)?;
         file.seek(SeekFrom::End(0))?;
-        Ok(Self {
-            writer: EncryptingWriter::resume(key, file_id, &header, segments, file)?,
-        })
+        let writer = EncryptingWriter::resume(key, file_id, &header, segments, file)?;
+        Ok((Self { writer }, offset))
     }
 
     pub(super) async fn write(mut self, batch: Vec<u8>) -> std::io::Result<Self> {
@@ -407,7 +418,7 @@ async fn receive(
     let start = content_start(headers, size).map_err(|status| {
         Failure::Status(status, "Content-Range must be bytes {start}-*/{size}")
     })?;
-    let (segments, offset, keep) = arrived(ingest, upload.id).await?;
+    let offset = arrived(ingest, upload.id).await?;
     if start > offset {
         return Ok((StatusCode::CONFLICT, offset_headers(offset, size)).into_response());
     }
@@ -425,14 +436,16 @@ async fn receive(
             .map_err(|e| Failure::Ingest(e.into()))?
     };
     let path = ingest.upload_path(upload.id);
-    let mut sink = {
+    let (mut sink, offset) = {
         let (path, key, id) = (path.clone(), key.clone(), upload.id);
-        tokio::task::spawn_blocking(move || {
-            Sink::open(&path, &key, id.into_uuid().as_bytes(), segments, keep)
-        })
-        .await
-        .map_err(std::io::Error::other)??
+        tokio::task::spawn_blocking(move || Sink::open(&path, &key, id.into_uuid().as_bytes()))
+            .await
+            .map_err(std::io::Error::other)??
     };
+    // The last segment by length didn't authenticate, so it's sent again.
+    if start > offset {
+        return Ok((StatusCode::CONFLICT, offset_headers(offset, size)).into_response());
+    }
 
     // Bytes the client sends again, from before where the file stands.
     let mut skip = offset - start;

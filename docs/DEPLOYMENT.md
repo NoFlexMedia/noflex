@@ -184,7 +184,7 @@ To restore, in this order:
 
 ### What's encrypted
 
-- **Every file in a Photos library is encrypted on disk**: originals, optimized copies, thumbnails and previews, edits, motion clips, and Takeout archives while they import. Each has its own key, under its owner's key, under `photos.key`.
+- **Every file in a Photos library is encrypted on disk**: originals, optimized copies, thumbnails and previews, edits, motion clips, and Takeout archives while they import. Each has its own key, under its owner's key, under `photos.key`, and is sealed with XChaCha20-Poly1305 in 64 KiB pieces, so altering, reordering or cutting a file short makes it refuse to open rather than read wrong.
 - **Everything else Photos knows is in the database**: dates and file names, cameras, where each photo was taken and the places named from it, ThumbHashes (a tiny blurred picture of each photo), the text read from photos, labels, the faces and pets found and people's names, how each photo looks for search, albums, comments and links. It's encrypted at rest only as the database is, under `database.key`.
 - **A database made before NoFlex encrypted its database stays unencrypted**, and so do its backups. On such a server the pictures are still encrypted, but where they were taken, the text in them and everything else above is in the clear on disk.
 - The map tiles Places has shown (`cache_dir/maptiles`, with the `maptiles` plugin on) aren't encrypted: they say which parts of the world people looked at, not which photos are where.

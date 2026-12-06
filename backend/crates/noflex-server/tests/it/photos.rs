@@ -354,25 +354,25 @@ async fn an_interrupted_upload_resumes_lands_sealed_and_serves_ranges() {
 }
 
 #[tokio::test]
-async fn an_upload_torn_past_its_segments_starts_over() {
+async fn an_upload_torn_past_its_segments_carries_on_from_the_last_that_opens() {
     let f = fixture().await;
     let png = noise_png();
     let upload = begin(&f, &png, None).await;
     let uri = format!("/photos/uploads/{}", upload.id);
-    let half = 2 * noflex_crypto::SEGMENT_LEN + 100;
+    let two = 2 * noflex_crypto::SEGMENT_LEN;
     let sent = send(
         &f,
         &f.owner,
         "PUT",
         &uri,
-        Some(format!("bytes 0-{}/{}", half - 1, png.len())),
-        png[..half].to_vec(),
+        Some(format!("bytes 0-{}/{}", two + 99, png.len())),
+        png[..two + 100].to_vec(),
     )
     .await;
     assert_eq!(sent.status(), StatusCode::ACCEPTED);
-    assert_eq!(offset(&sent), 2 * noflex_crypto::SEGMENT_LEN as u64);
-    // A write torn by a crash leaves part of the next segment, sealed
-    // under the nonce it would take again.
+    assert_eq!(offset(&sent), two as u64);
+    // A write torn by a crash leaves what looks, by its length, like a
+    // whole third segment.
     let path = f
         .dir
         .path()
@@ -383,10 +383,32 @@ async fn an_upload_torn_past_its_segments_starts_over() {
         .append(true)
         .open(&path)
         .expect("sealed upload");
-    std::io::Write::write_all(&mut file, &[0xEE; 300]).expect("tear");
+    std::io::Write::write_all(&mut file, &vec![0xEE; noflex_crypto::SEGMENT_LEN + 300])
+        .expect("tear");
     let asked = send(&f, &f.owner, "HEAD", &uri, None, Vec::new()).await;
-    assert_eq!(offset(&asked), 0, "it starts over under a new salt");
-    let landed = send(&f, &f.owner, "PUT", &uri, None, png).await;
+    let three = 3 * noflex_crypto::SEGMENT_LEN;
+    assert_eq!(offset(&asked), three as u64, "the length alone says three");
+    // Opening it finds the third doesn't authenticate.
+    let ahead = send(
+        &f,
+        &f.owner,
+        "PUT",
+        &uri,
+        Some(format!("bytes {three}-*/{}", png.len())),
+        png[three..].to_vec(),
+    )
+    .await;
+    assert_eq!(ahead.status(), StatusCode::CONFLICT);
+    assert_eq!(offset(&ahead), two as u64);
+    let landed = send(
+        &f,
+        &f.owner,
+        "PUT",
+        &uri,
+        Some(format!("bytes {two}-*/{}", png.len())),
+        png[two..].to_vec(),
+    )
+    .await;
     assert_eq!(landed.status(), StatusCode::CREATED);
 }
 

@@ -41,7 +41,7 @@ use time::OffsetDateTime;
 
 use super::{
     ingest::IngestError,
-    routes::{BATCH, Sink, content_start, offset_headers},
+    routes::{BATCH, Sink, content_start, offset_headers, sealed_so_far},
     vault::{PhotoVault, storage_error},
 };
 use crate::{
@@ -122,14 +122,6 @@ async fn owned_archive(
     Ok((import, archive))
 }
 
-async fn sealed_so_far(path: &FsPath) -> std::io::Result<(u64, u64, u64)> {
-    match tokio::fs::metadata(path).await {
-        Ok(meta) => Ok(noflex_crypto::clean_resume_point(meta.len()).unwrap_or((0, 0, 0))),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok((0, 0, 0)),
-        Err(error) => Err(error),
-    }
-}
-
 pub(super) async fn head_archive(
     State(vault): State<Arc<PhotoVault>>,
     axum::Extension(principal): axum::Extension<Principal>,
@@ -149,7 +141,7 @@ pub(super) async fn head_archive(
         Err(status) => return status.into_response(),
     };
     match sealed_so_far(FsPath::new(&archive.path)).await {
-        Ok((_, offset, _)) => (
+        Ok(offset) => (
             StatusCode::NO_CONTENT,
             offset_headers(offset, archive.size_bytes),
         )
@@ -232,18 +224,21 @@ async fn receive_archive(
             .into_response());
     };
     let path = PathBuf::from(&archive.path);
-    let (segments, offset, keep) = sealed_so_far(&path).await?;
+    let offset = sealed_so_far(&path).await?;
     if start > offset {
         return Ok((StatusCode::CONFLICT, offset_headers(offset, size)).into_response());
     }
     let key = vault.ingest.data_key(import.library_id).await?;
     let file_id = archive_file_id(import.id, archive.position);
-    let mut sink = {
+    let (mut sink, offset) = {
         let (path, key, file_id) = (path.clone(), key.clone(), file_id.clone());
-        tokio::task::spawn_blocking(move || Sink::open(&path, &key, &file_id, segments, keep))
+        tokio::task::spawn_blocking(move || Sink::open(&path, &key, &file_id))
             .await
             .map_err(std::io::Error::other)??
     };
+    if start > offset {
+        return Ok((StatusCode::CONFLICT, offset_headers(offset, size)).into_response());
+    }
     let mut skip = offset - start;
     let mut received = offset;
     let mut batch = Vec::with_capacity(BATCH);

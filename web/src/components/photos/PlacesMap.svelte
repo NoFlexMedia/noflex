@@ -11,9 +11,13 @@
    * draws comes from this server (`noflex-map://` resolves to
    * `/photos/map/`), so the map's host never sees the viewer. MapLibre loads
    * only here, its worker from this origin as the CSP's `script-src 'self'`
-   * allows. `onopen(workId, nearby)` opens a photo.
+   * allows. It fills its container.
+   *
+   * Clicking a dot, a cluster or one photo, picks it: `onselect(workIds)`
+   * gets every photo under it, newest first, and the dot is ringed until
+   * `selected` goes false. The map moves only when the viewer moves it.
    */
-  let { map, points, onopen } = $props();
+  let { map, points, selected = false, onselect } = $props();
   let container = $state();
   let failed = $state("");
   let instance = null;
@@ -57,24 +61,33 @@
       });
       instance.on("load", () => {
         instance.addSource("photos", { type: "geojson", data: { type: "FeatureCollection", features }, cluster: true, clusterRadius: 44 });
+        instance.addSource("picked", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
         const accent = getComputedStyle(container).getPropertyValue("--accent").trim() || "#d4ff5a";
         instance.addLayer({ id: "clusters", type: "circle", source: "photos", filter: ["has", "point_count"], paint: { "circle-color": accent, "circle-radius": ["step", ["get", "point_count"], 16, 10, 22, 100, 28], "circle-stroke-width": 3, "circle-stroke-color": "#0b0c10" } });
         instance.addLayer({ id: "count", type: "symbol", source: "photos", filter: ["has", "point_count"], layout: { "text-field": ["get", "point_count_abbreviated"], "text-font": ["Noto Sans Bold"], "text-size": 13 }, paint: { "text-color": "#0b0c10" } });
         instance.addLayer({ id: "photo", type: "circle", source: "photos", filter: ["!", ["has", "point_count"]], paint: { "circle-color": accent, "circle-radius": 8, "circle-stroke-width": 3, "circle-stroke-color": "#0b0c10" } });
+        // The picked dot's ring, drawn under the dots so a count stays readable.
+        instance.addLayer({ id: "ring", type: "circle", source: "picked", paint: { "circle-opacity": 0, "circle-radius": ["+", ["get", "radius"], 7], "circle-stroke-width": 3, "circle-stroke-color": "#ffffff" } }, "clusters");
         if (features.length > 1) {
           const bounds = new maplibre.LngLatBounds();
           for (const feature of features) bounds.extend(feature.geometry.coordinates);
           instance.fitBounds(bounds, { padding: 60, maxZoom: 12, duration: 0 });
         }
       });
+      // Every photo under the dot, in the order the points came: newest first.
+      const order = new Map(points.map((point, index) => [point.workId, index]));
+      const pick = (coordinates, radius, ids) => {
+        instance.getSource("picked").setData({ type: "FeatureCollection", features: [{ type: "Feature", geometry: { type: "Point", coordinates }, properties: { radius } }] });
+        onselect(ids.sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0)));
+      };
       instance.on("click", "clusters", async (event) => {
         const cluster = event.features[0];
-        const zoom = await instance.getSource("photos").getClusterExpansionZoom(cluster.properties.cluster_id);
-        instance.easeTo({ center: cluster.geometry.coordinates, zoom });
+        const { cluster_id: id, point_count: count } = cluster.properties;
+        const leaves = await instance.getSource("photos").getClusterLeaves(id, count, 0);
+        pick(cluster.geometry.coordinates, count >= 100 ? 28 : count >= 10 ? 22 : 16, leaves.map((leaf) => leaf.properties.workId));
       });
       instance.on("click", "photo", (event) => {
-        const ids = event.features.map((feature) => feature.properties.workId);
-        onopen(ids[0], ids);
+        pick(event.features[0].geometry.coordinates, 8, event.features.map((feature) => feature.properties.workId));
       });
       for (const layer of ["clusters", "photo"]) {
         instance.on("mouseenter", layer, () => { instance.getCanvas().style.cursor = "pointer"; });
@@ -82,6 +95,9 @@
       }
     })().catch((error) => { failed = error.message; });
     return () => { cancelled = true; };
+  });
+  $effect(() => {
+    if (!selected) instance?.getSource("picked")?.setData({ type: "FeatureCollection", features: [] });
   });
   onDestroy(() => { instance?.remove(); instance = null; });
 </script>
@@ -96,7 +112,7 @@
 </div>
 
 <style>
-  .frame { position: relative; height: min(56vh, 520px); border-radius: var(--r-lg); overflow: hidden; background: var(--surface); border: 1px solid var(--line); margin-bottom: 26px; }
+  .frame { position: relative; height: 100%; border-radius: var(--r-l); overflow: hidden; background: var(--surface); border: 1px solid var(--line); }
   .map { position: absolute; inset: 0; }
   .zoom { position: absolute; top: 10px; right: 10px; z-index: 2; display: grid; gap: 6px; }
   /* Opaque: the map under them is light, and the theme's surfaces are see-through. */
@@ -105,5 +121,4 @@
   /* MapLibre colours the attribution's links for its light box, not the words between them. */
   .map :global(.maplibregl-ctrl-attrib) { color: rgb(0 0 0 / 0.75); }
   .failed { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-3); padding: 20px; text-align: center; }
-  @media (max-width: 640px) { .frame { height: 52vh; } }
 </style>

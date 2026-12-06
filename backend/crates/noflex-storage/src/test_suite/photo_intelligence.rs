@@ -64,7 +64,7 @@ async fn library_with_photos<S: Storage + ?Sized>(
 
 /// [`library_with_photos`], with each photo shaped by `shape` before it
 /// lands.
-async fn library_with<S: Storage + ?Sized>(
+pub(super) async fn library_with<S: Storage + ?Sized>(
     store: &S,
     name: &str,
     seeds: &[u8],
@@ -260,9 +260,13 @@ pub(super) async fn photo_intelligence_stays_in_its_library<S: Storage + ?Sized>
                 .collect::<Vec<_>>(),
             expected
         );
-        assert_eq!(
-            store.photo_hashes(library).await.expect("hashes"),
-            [(expected[0], 0xDEAD_BEEF)]
+        assert!(
+            store
+                .photo_duplicate_pairs(library)
+                .await
+                .expect("pairs")
+                .is_empty(),
+            "alike photos in other libraries aren't duplicates"
         );
     }
     // An administrator's own library sees nothing of anyone else's.
@@ -631,10 +635,12 @@ pub(super) async fn burst_frames_stand_behind_their_cover<S: Storage + ?Sized>(s
             vec![cover]
         );
     }
-    let hashes = store.photo_hashes(library).await.expect("hashes");
-    assert_eq!(
-        hashes.iter().map(|(w, _)| *w).collect::<Vec<_>>(),
-        vec![cover],
+    assert!(
+        store
+            .photo_duplicate_pairs(library)
+            .await
+            .expect("pairs")
+            .is_empty(),
         "frames aren't duplicates of their cover"
     );
     let nearest = store
@@ -766,19 +772,11 @@ pub(super) async fn locked_is_left_out<S: Storage + ?Sized>(
     );
     assert!(
         store
-            .photo_hashes(library)
+            .photo_duplicate_pairs(library)
             .await
-            .expect("hashes")
+            .expect("pairs")
             .iter()
-            .all(|(w, _)| *w == kept)
-    );
-    assert!(
-        store
-            .photo_vectors_by_time(library, SEMANTIC)
-            .await
-            .expect("vectors")
-            .iter()
-            .all(|(w, _, _)| *w == kept)
+            .all(|pair| pair.a != hidden && pair.b != hidden)
     );
     assert!(
         store

@@ -33,6 +33,7 @@ use crate::{
 };
 
 mod photo_devices;
+mod photo_duplicates;
 mod photo_encryption;
 mod photo_intelligence;
 mod photo_privacy;
@@ -232,6 +233,7 @@ where
     photo_intelligence::places_follow_the_location(store).await;
     photo_intelligence::corrections_skip_hidden_photos(store).await;
     photo_intelligence::analysis_queue_reads_on(store).await;
+    photo_duplicates::duplicate_pairs_follow_their_photos(store).await;
     episodes_are_rated_as_their_series(store).await;
     batch_work_reads_preserve_order_and_access(store).await;
     watch_room_lifecycle(store).await;

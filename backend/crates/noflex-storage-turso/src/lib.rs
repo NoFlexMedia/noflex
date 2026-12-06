@@ -942,7 +942,13 @@ impl Storage for TursoStore {
         works: &[WorkId],
         change: &PhotoChange,
     ) -> StorageResult<Vec<PhotoAsset>> {
-        transact!(self, Lane::Concurrent, |conn| {
+        // A new time pairs the photo with others, which a concurrent purge
+        // could be deleting.
+        let lane = match change {
+            PhotoChange::Edit { .. } => Lane::Serial,
+            _ => Lane::Concurrent,
+        };
+        transact!(self, lane, |conn| {
             repo::photo_sharing::change_assets(conn, owner, works, change)
         })
     }

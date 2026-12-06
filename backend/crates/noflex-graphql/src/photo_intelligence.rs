@@ -40,8 +40,6 @@ const MAX_QUERY_CHARS: usize = 200;
 const MAX_NAME_CHARS: usize = 100;
 /// Most clusters merged or detections split at once.
 const MAX_IDS: usize = 500;
-/// How far apart in time two shots of one moment can be, in seconds.
-const MOMENT_SECS: i64 = 30 * 60;
 /// SigLIP 2's cosines between a query and a matching photo sit around 0.1–0.15
 /// on a test set, and at 0.03–0.06 for the rest, so a semantic match counts
 /// only near the best one's score, and never below a floor: otherwise every
@@ -458,46 +456,40 @@ impl PhotoIntelligenceQuery {
         };
         let storage = storage(ctx)?;
         let id = library.library_id;
-        let hashes = storage.photo_hashes(id).await.map_err(gql_err)?;
-        let namespace = ctx
-            .data_opt::<Arc<PluginRegistry>>()
-            .and_then(|registry| registry.photo_query_claim())
-            .map(|claim| claim.namespace);
-        let timeline = match namespace {
-            Some(namespace) => storage
-                .photo_vectors_by_time(id, &namespace)
-                .await
-                .map_err(gql_err)?
-                .into_iter()
-                .map(|(work, at, vector)| (work, at.unix_timestamp(), vector))
-                .collect(),
-            None => Vec::new(),
-        };
-        let dismissed: HashSet<(WorkId, WorkId)> = storage
-            .photo_duplicate_dismissals(id)
+        let pairs: Vec<(WorkId, WorkId, bool)> = storage
+            .photo_duplicate_pairs(id)
             .await
             .map_err(gql_err)?
             .into_iter()
+            .map(|pair| (pair.a, pair.b, pair.same_picture))
             .collect();
-        let groups = tokio::task::spawn_blocking(move || {
-            noflex_vision::duplicates::group(&hashes, &timeline, &dismissed, MOMENT_SECS)
-        })
-        .await
-        .map_err(crate::error::internal)?;
+        let groups = noflex_vision::duplicates::group(&pairs);
+        let members: Vec<WorkId> = groups
+            .iter()
+            .flat_map(|group| group.members.iter().copied())
+            .collect();
+        let mut assets: HashMap<WorkId, PhotoAsset> = HashMap::with_capacity(members.len());
+        for chunk in members.chunks(MAX_IDS) {
+            for asset in storage.photo_assets_in(id, chunk).await.map_err(gql_err)? {
+                assets.insert(asset.work_id, asset);
+            }
+        }
         let mut out = Vec::with_capacity(groups.len());
         for group in groups {
-            let mut assets = storage
-                .photo_assets_in(id, &group.members)
-                .await
-                .map_err(gql_err)?;
-            assets.sort_by_key(|asset| asset.taken_at);
-            if assets.len() > 1 {
+            let mut found: Vec<PhotoAsset> = group
+                .members
+                .iter()
+                .filter_map(|work| assets.remove(work))
+                .collect();
+            found.sort_by_key(|asset| asset.taken_at);
+            if found.len() > 1 {
                 out.push(PhotoDuplicateGroup {
                     exact: group.exact,
-                    assets,
+                    assets: found,
                 });
             }
         }
+        out.sort_by_key(|group| group.assets[0].taken_at);
         Ok(out)
     }
 }

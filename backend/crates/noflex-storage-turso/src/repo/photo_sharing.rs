@@ -465,6 +465,10 @@ async fn edit_asset(
     )
     .await
     .map_err(map_turso)?;
+    if taken_at != asset.taken_at {
+        // Shots of one moment are paired by when they were taken.
+        super::photo_duplicates::pair_by_moment(conn, asset.work_id).await?;
+    }
     Ok(())
 }
 

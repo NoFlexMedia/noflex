@@ -86,7 +86,7 @@ fn encode(vector: &[f32]) -> StorageResult<Value> {
     ))
 }
 
-fn decode(bytes: &[u8]) -> Vec<f32> {
+pub(crate) fn decode(bytes: &[u8]) -> Vec<f32> {
     bytes
         .as_chunks::<4>()
         .0
@@ -598,6 +598,10 @@ pub(crate) async fn record(conn: &Connection, record: &AnalysisRecord) -> Storag
         )
         .await
         .map_err(map_turso)?;
+        super::photo_duplicates::pair_by_picture(conn, library, work, phash).await?;
+    }
+    if record.semantic.is_some() {
+        super::photo_duplicates::pair_by_moment(conn, work).await?;
     }
     let now = dt_to_text(OffsetDateTime::now_utc())?;
     for (slot, outcome) in slots {
@@ -1594,59 +1598,6 @@ pub(crate) async fn map_points(
 }
 
 // ---- Duplicates --------------------------------------------------------
-
-pub(crate) async fn hashes(
-    conn: &Connection,
-    library: LibraryId,
-) -> StorageResult<Vec<(WorkId, u64)>> {
-    let mut rows = conn
-        .query(
-            &format!(
-                "SELECT h.work_id, h.phash FROM photo_hashes h \
-                 JOIN photo_assets a ON a.work_id = h.work_id \
-                 WHERE h.library_id = ?1 AND {LISTED} ORDER BY a.taken_at"
-            ),
-            vec![library_value(library)],
-        )
-        .await
-        .map_err(map_turso)?;
-    let mut out = Vec::new();
-    while let Some(row) = rows.next().await.map_err(map_turso)? {
-        out.push((
-            WorkId::from_uuid(uuid_at(&row, 0)?),
-            int_at(&row, 1)? as u64,
-        ));
-    }
-    Ok(out)
-}
-
-pub(crate) async fn vectors_by_time(
-    conn: &Connection,
-    library: LibraryId,
-    namespace: &str,
-) -> StorageResult<Vec<(WorkId, OffsetDateTime, Vec<f32>)>> {
-    let mut rows = conn
-        .query(
-            &format!(
-                "SELECT a.work_id, a.taken_at, e.vector_blob FROM photo_assets a \
-                 JOIN embeddings e ON e.target_kind = 'photo' AND e.target_id = a.work_id \
-                 WHERE a.library_id = ?1 AND e.namespace = ?2 AND {LISTED} \
-                 ORDER BY a.taken_at, a.work_id"
-            ),
-            vec![library_value(library), Value::Text(namespace.to_string())],
-        )
-        .await
-        .map_err(map_turso)?;
-    let mut out = Vec::new();
-    while let Some(row) = rows.next().await.map_err(map_turso)? {
-        out.push((
-            WorkId::from_uuid(uuid_at(&row, 0)?),
-            crate::convert::text_to_dt(col_text(&row.get_value(1).map_err(map_turso)?)?)?,
-            decode(col_blob(&row.get_value(2).map_err(map_turso)?)?),
-        ));
-    }
-    Ok(out)
-}
 
 pub(crate) async fn dismissals(
     conn: &Connection,

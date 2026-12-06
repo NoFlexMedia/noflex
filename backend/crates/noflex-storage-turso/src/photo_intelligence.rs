@@ -8,13 +8,12 @@ use noflex_core::{LibraryId, PhotoClusterId, PhotoDetectionId, TagId, WorkId};
 use noflex_storage::{
     PhotoIntelligenceStorage, StorageError, StorageResult,
     photo_intelligence::{
-        AnalysisRecord, AnalysisSlot, ClusterPlan, DetectionKind, DetectionVector, PendingAnalysis,
-        PhotoCluster, PhotoDetection, PhotoMapPoint, PhotoPlace, PhotoSearchLists,
+        AnalysisRecord, AnalysisSlot, ClusterPlan, DetectionKind, DetectionVector, DuplicatePair,
+        PendingAnalysis, PhotoCluster, PhotoDetection, PhotoMapPoint, PhotoPlace, PhotoSearchLists,
         PhotoSearchQuery, SlotProgress,
     },
     photos::PhotoAsset,
 };
-use time::OffsetDateTime;
 
 // `transact!` names `transaction` and `StorageError` as its caller sees them.
 use crate::{
@@ -250,18 +249,9 @@ impl PhotoIntelligenceStorage for TursoStore {
         repo::map_points(&conn, library, limit).await
     }
 
-    async fn photo_hashes(&self, library: LibraryId) -> StorageResult<Vec<(WorkId, u64)>> {
+    async fn photo_duplicate_pairs(&self, library: LibraryId) -> StorageResult<Vec<DuplicatePair>> {
         let (_schema, conn) = self.reader().await?;
-        repo::hashes(&conn, library).await
-    }
-
-    async fn photo_vectors_by_time(
-        &self,
-        library: LibraryId,
-        namespace: &str,
-    ) -> StorageResult<Vec<(WorkId, OffsetDateTime, Vec<f32>)>> {
-        let (_schema, conn) = self.reader().await?;
-        repo::vectors_by_time(&conn, library, namespace).await
+        crate::repo::photo_duplicates::pairs(&conn, library).await
     }
 
     async fn photo_duplicate_dismissals(

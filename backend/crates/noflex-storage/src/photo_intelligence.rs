@@ -41,6 +41,26 @@ pub const PHOTO_EMBEDDING_TARGET: &str = "photo";
 /// The `embeddings.target_kind` of a face's or pet's vector.
 pub const DETECTION_EMBEDDING_TARGET: &str = "detection";
 
+/// Perceptual hashes this many bits apart or fewer are one picture.
+pub const DUPLICATE_HASH_BITS: u32 = 6;
+
+/// Semantic vectors this alike are one shot taken twice. Two official
+/// portraits of one person years apart, same pose and backdrop, measure 0.95.
+pub const DUPLICATE_COSINE: f32 = 0.97;
+
+/// How far apart in time two shots of one moment can be.
+pub const DUPLICATE_MOMENT: time::Duration = time::Duration::minutes(30);
+
+/// Two photos that look alike, lower id first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DuplicatePair {
+    pub a: WorkId,
+    pub b: WorkId,
+    /// The same picture, by perceptual hash, rather than one moment shot
+    /// twice.
+    pub same_picture: bool,
+}
+
 /// A model that analyses photos, and the version of it in use. A photo
 /// analysed by another model in the slot is analysed again.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -557,16 +577,14 @@ pub trait PhotoIntelligenceStorage: Send + Sync {
         limit: u32,
     ) -> StorageResult<Vec<PhotoMapPoint>>;
 
-    /// `library`'s stills' perceptual hashes, trashed ones aside.
-    async fn photo_hashes(&self, library: LibraryId) -> StorageResult<Vec<(WorkId, u64)>>;
-
-    /// `library`'s stills' semantic vectors under `namespace`, in the order
-    /// they were taken, trashed ones aside.
-    async fn photo_vectors_by_time(
-        &self,
-        library: LibraryId,
-        namespace: &str,
-    ) -> StorageResult<Vec<(WorkId, OffsetDateTime, Vec<f32>)>>;
+    /// `library`'s look-alike pairs: perceptual hashes at most
+    /// [`DUPLICATE_HASH_BITS`] apart, or semantic vectors at least
+    /// [`DUPLICATE_COSINE`] alike taken within [`DUPLICATE_MOMENT`] of each
+    /// other. They're found as each photo's analysis is recorded, so this
+    /// reads no vectors. Pairs with a photo that isn't listed (trashed,
+    /// locked, or a burst's frame behind its cover) and pairs the owner
+    /// dismissed are left out.
+    async fn photo_duplicate_pairs(&self, library: LibraryId) -> StorageResult<Vec<DuplicatePair>>;
 
     /// Pairs the owner said aren't duplicates.
     async fn photo_duplicate_dismissals(

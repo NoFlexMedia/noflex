@@ -1641,3 +1641,33 @@ CREATE TABLE IF NOT EXISTS photo_duplicate_dismissals (
     work_b     BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
     PRIMARY KEY (work_a, work_b)
 );
+
+-- Each byte of a perceptual hash, as `byte * 256 + value`. Hashes at most six
+-- bits apart share at least two of their eight bytes, so a photo's
+-- look-alikes are found among those sharing one, not by comparing them all.
+CREATE TABLE IF NOT EXISTS photo_hash_bands (
+    library_id BLOB NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    band       INTEGER NOT NULL,
+    work_id    BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+    PRIMARY KEY (library_id, band, work_id)
+);
+
+CREATE INDEX IF NOT EXISTS photo_hash_bands_work ON photo_hash_bands(work_id);
+
+-- Photos that look alike, lower id first, found as each is analysed:
+-- `same_picture` when their perceptual hashes are close, `same_moment` when
+-- their semantic vectors are and they were taken close in time. A pair goes
+-- when neither holds, and with either photo; trashed and locked photos keep
+-- theirs, left out as they're read.
+CREATE TABLE IF NOT EXISTS photo_duplicate_pairs (
+    library_id   BLOB NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    work_a       BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+    work_b       BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+    same_picture INTEGER NOT NULL DEFAULT 0,
+    same_moment  INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (work_a, work_b)
+);
+
+CREATE INDEX IF NOT EXISTS photo_duplicate_pairs_b ON photo_duplicate_pairs(work_b);
+CREATE INDEX IF NOT EXISTS photo_duplicate_pairs_library
+    ON photo_duplicate_pairs(library_id);

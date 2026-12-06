@@ -17,7 +17,7 @@ const photoUploadGroup = 'photoUploads';
 
 SendResult _fromStatus(int status, String body) {
   if (status == HttpStatus.created || status == HttpStatus.ok) {
-    return const SendResult(SendOutcome.landed);
+    return SendResult(SendOutcome.landed, workId: _workIdOf(body));
   }
   if (status == HttpStatus.conflict && body.contains('already has')) {
     return const SendResult(SendOutcome.alreadyHas);
@@ -32,6 +32,18 @@ SendResult _fromStatus(int status, String body) {
     SendOutcome.refused,
     message: body.isNotEmpty ? body : 'The server refused it ($status).',
   );
+}
+
+/// The photo a finished upload became, from the server's `{"workId"}`.
+String? _workIdOf(String body) {
+  try {
+    final json = jsonDecode(body);
+    return json is Map && json['workId'] is String
+        ? json['workId'] as String
+        : null;
+  } on FormatException {
+    return null;
+  }
 }
 
 /// One `PUT` from the app itself.

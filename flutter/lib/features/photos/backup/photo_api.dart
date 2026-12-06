@@ -6,6 +6,7 @@ import 'package:ferry/ferry.dart';
 import 'package:http/http.dart' as http;
 
 import '../../../graphql/__generated__/schema.schema.gql.dart';
+import '../../../graphql/queries/__generated__/add_to_photo_album.req.gql.dart';
 import '../../../graphql/queries/__generated__/begin_photo_upload.req.gql.dart';
 import '../../../graphql/queries/__generated__/photo_checksums_present.req.gql.dart';
 import '../../../graphql/queries/__generated__/photo_originals_held.req.gql.dart';
@@ -52,6 +53,15 @@ class GraphqlPhotoUploadApi implements PhotoUploadApi {
   }
 
   @override
+  Future<void> addToAlbum(String albumId, List<String> workIds) => _graphql.run(
+    GAddToPhotoAlbumReq(
+      (b) => b.vars
+        ..id = albumId
+        ..workIds.replace(workIds),
+    ),
+  );
+
+  @override
   Future<UploadStart> begin(UploadItem item) async {
     final source = item.source;
     try {
@@ -74,7 +84,7 @@ class GraphqlPhotoUploadApi implements PhotoUploadApi {
         if (locked && existing != null && !existing.locked) {
           await moveIn?.call(existing.workId);
         }
-        return const UploadExisting();
+        return UploadExisting(workId: existing?.workId);
       }
       return UploadSend(
         _tokens.absolute(url),

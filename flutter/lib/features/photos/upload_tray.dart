@@ -28,6 +28,9 @@ class UploadTray extends SignalWidget {
     final summary = UploadSummary.of(items);
     final halted = queue.halted.value;
     final busy = queue.busy.value;
+    // In the library, but not in the album they were sent into: apart from
+    // what didn't upload at all.
+    final notAdded = summary.notAdded;
     final title = halted != null
         ? 'Your Photos storage is full'
         : busy
@@ -35,6 +38,8 @@ class UploadTray extends SignalWidget {
               'of ${summary.total}'
         : summary.failed > 0
         ? '${summary.failed} couldn’t be uploaded'
+        : notAdded > 0
+        ? '$notAdded couldn’t be added to the album'
         : 'Uploaded ${summary.done} of ${summary.total}';
     final detail =
         halted ??
@@ -44,12 +49,18 @@ class UploadTray extends SignalWidget {
           if (summary.skipped > 0) '${summary.skipped} already there',
           if (summary.restored > 0)
             '${summary.restored} ${summary.restored == 1 ? 'original' : 'originals'} restored',
-          if (!busy && summary.failed > 0)
+          if (!busy && summary.failed > 0) ...[
             items
                     .firstWhere((item) => item.status == UploadStatus.failed)
                     .error ??
                 '',
+            if (notAdded > 0) '$notAdded not added to the album',
+          ] else if (!busy && notAdded > 0)
+            'In your library, not the album: '
+                '${items.firstWhere((item) => item.albumError != null).albumError}',
         ].join(' · ');
+    final problem =
+        halted != null || (!busy && (summary.failed + notAdded) > 0);
     return SafeArea(
       top: false,
       child: Container(
@@ -67,7 +78,7 @@ class UploadTray extends SignalWidget {
             Row(
               children: [
                 Icon(
-                  halted != null || (!busy && summary.failed > 0)
+                  problem
                       ? PhosphorIconsRegular.warningCircle
                       : busy
                       ? PhosphorIconsRegular.cloudArrowUp
@@ -91,7 +102,7 @@ class UploadTray extends SignalWidget {
                     ],
                   ),
                 ),
-                if (halted != null || (!busy && summary.failed > 0))
+                if (problem)
                   NfButton(
                     label: 'Retry',
                     size: NfButtonSize.small,

@@ -8,8 +8,11 @@
 // server stopped. Over quota stops the queue until it's retried.
 //
 // The server, the transfer and the hashing are seams, so the same queue
-// sends a phone's backup, files picked on a desktop and files shared from
+// sends a phone's backup, photos picked on this device and files shared from
 // other apps, and the tests drive it with fakes.
+//
+// What's sent into an album joins it once it's in the library, wherever the
+// viewer is by then: the album is fixed on each item when it's queued.
 
 import 'dart:async';
 import 'dart:io';
@@ -79,6 +82,9 @@ class UploadItem {
     this.sent = 0,
     this.error,
     this.restores = false,
+    this.albumId,
+    this.workId,
+    this.albumError,
     String? fileName,
     int? size,
   }) : fileName = fileName ?? source.fileName,
@@ -98,6 +104,15 @@ class UploadItem {
   /// It brings back an original the library had let go of.
   final bool restores;
 
+  /// The album it goes into once it's in the library.
+  final String? albumId;
+
+  /// The photo it is in the library, once it's there.
+  final String? workId;
+
+  /// Why it couldn't go into its album, though it's in the library.
+  final String? albumError;
+
   bool get active =>
       status == UploadStatus.hashing ||
       status == UploadStatus.checking ||
@@ -111,6 +126,9 @@ class UploadItem {
     String? error,
     bool clearError = false,
     bool? restores,
+    String? workId,
+    String? albumError,
+    bool clearAlbumError = false,
     String? fileName,
     int? size,
   }) => UploadItem(
@@ -121,6 +139,9 @@ class UploadItem {
     sent: sent ?? this.sent,
     error: clearError ? null : error ?? this.error,
     restores: restores ?? this.restores,
+    albumId: albumId,
+    workId: workId ?? this.workId,
+    albumError: clearAlbumError ? null : albumError ?? this.albumError,
     fileName: fileName ?? this.fileName,
     size: size ?? this.size,
   );
@@ -131,9 +152,10 @@ sealed class UploadStart {
   const UploadStart();
 }
 
-/// The library has it already.
+/// The library has it already, as [workId] when the server said.
 class UploadExisting extends UploadStart {
-  const UploadExisting();
+  const UploadExisting({this.workId});
+  final String? workId;
 }
 
 /// Send it to [url], carrying on from where the server stopped if [resume].
@@ -154,7 +176,7 @@ class QuotaExceeded implements Exception {
 }
 
 abstract interface class PhotoUploadApi {
-  /// Which of [checksums] the library already has.
+  /// Which of [checksums] the library already has, where this sends.
   Future<Set<String>> checksumsPresent(List<String> checksums);
 
   /// Throws [QuotaExceeded] when the library has no room for it.
@@ -162,6 +184,9 @@ abstract interface class PhotoUploadApi {
 
   /// How much of the upload at [url] the server has.
   Future<int> offset(String url);
+
+  /// Put [workIds] in [albumId].
+  Future<void> addToAlbum(String albumId, List<String> workIds);
 }
 
 enum SendOutcome {
@@ -183,9 +208,12 @@ enum SendOutcome {
 
 @immutable
 class SendResult {
-  const SendResult(this.outcome, {this.message});
+  const SendResult(this.outcome, {this.message, this.workId});
   final SendOutcome outcome;
   final String? message;
+
+  /// The photo it became, when it [SendOutcome.landed] and the server said.
+  final String? workId;
 }
 
 /// Carries a file's bytes to a signed URL.
@@ -212,6 +240,9 @@ const checkBatch = 500;
 /// Tries at carrying on after a dropped connection.
 const _resumeAttempts = 5;
 
+/// How long the album additions of a burst of uploads wait to go as one.
+const albumBatchDelay = Duration(milliseconds: 700);
+
 class UploadQueue {
   UploadQueue({
     required this.api,
@@ -219,6 +250,8 @@ class UploadQueue {
     required this.hasher,
     this.onHashed,
     this.onFinished,
+    this.onAlbumAdded,
+    this.albumDelay = albumBatchDelay,
   }) {
     _stopPause = effect(() {
       if (!paused.value) untracked(_pump);
@@ -234,6 +267,10 @@ class UploadQueue {
 
   /// The library has it now, sent or found ([status] `done` or `skipped`).
   final void Function(UploadSource source, UploadStatus status)? onFinished;
+
+  /// An album gained what was sent into it.
+  final void Function(String albumId)? onAlbumAdded;
+  final Duration albumDelay;
 
   final items = signal<List<UploadItem>>(const []);
 
@@ -251,6 +288,11 @@ class UploadQueue {
   final _checkQueue = <int>[];
   bool _hashing = false;
   int _sending = 0;
+
+  /// Photos in the library waiting to join their album: album, then item
+  /// id to the photo it is.
+  final _albumWaiting = <String, Map<int, String>>{};
+  Timer? _albumTimer;
 
   /// Its owner let it go (signed out, or switched profile): what's still in
   /// flight stops at its next step, before reaching the server again or
@@ -273,16 +315,20 @@ class UploadQueue {
   }
 
   /// Queue [sources], leaving out any already queued and still going.
-  /// Returns how many were added.
-  int add(Iterable<UploadSource> sources) {
+  /// [albumId] puts them in that album once they're in the library. Returns
+  /// how many were added.
+  int add(Iterable<UploadSource> sources, {String? albumId}) {
     if (_disposed) return 0;
+    // The same file again is news when it's bound for another album.
+    String slot(String key, String? album) => '${album ?? ''}\u0000$key';
     final queued = {
       for (final item in items.value)
-        if (item.active || item.status == UploadStatus.done) item.source.key,
+        if (item.active || item.status == UploadStatus.done)
+          slot(item.source.key, item.albumId),
     };
     final added = <UploadItem>[];
     for (final source in sources) {
-      if (!queued.add(source.key)) continue;
+      if (!queued.add(slot(source.key, albumId))) continue;
       final known = source.sha256;
       added.add(
         UploadItem(
@@ -290,16 +336,25 @@ class UploadQueue {
           source: source,
           status: known == null ? UploadStatus.hashing : UploadStatus.checking,
           sha256: known,
+          albumId: albumId,
         ),
       );
     }
     if (added.isEmpty) return 0;
+    final joining = {
+      for (final waiting in _albumWaiting.values) ...waiting.keys,
+    };
     batch(() {
       halted.value = null;
-      // What finished before a new batch isn't news any more.
+      // What finished before a new batch isn't news any more, unless it
+      // went wrong or is still joining its album.
       items.value = [
         ...items.value.where(
-          (item) => item.active || item.status == UploadStatus.failed,
+          (item) =>
+              item.active ||
+              item.status == UploadStatus.failed ||
+              item.albumError != null ||
+              joining.contains(item.id),
         ),
         ...added,
       ];
@@ -351,10 +406,16 @@ class UploadQueue {
     });
   }
 
-  /// Send the failed ones again, and carry on after the quota stopped it.
+  /// Send the failed ones again, add again what didn't go into its album,
+  /// and carry on after the quota stopped it.
   void retry() {
     final again = <UploadItem>[];
+    final rejoin = <UploadItem>[];
     for (final item in items.value) {
+      if (item.albumError != null) {
+        rejoin.add(item.copyWith(clearAlbumError: true));
+        continue;
+      }
       if (item.status != UploadStatus.failed) continue;
       again.add(
         item.copyWith(
@@ -365,16 +426,17 @@ class UploadQueue {
         ),
       );
     }
+    final changed = {
+      for (final item in [...again, ...rejoin]) item.id: item,
+    };
     batch(() {
       halted.value = null;
-      items.value = [
-        for (final item in items.value)
-          again.firstWhere((next) => next.id == item.id, orElse: () => item),
-      ];
+      items.value = [for (final item in items.value) changed[item.id] ?? item];
     });
     for (final item in again) {
       if (item.status == UploadStatus.hashing) _hashQueue.add(item.id);
     }
+    rejoin.forEach(_joinAlbum);
     unawaited(_hashNext());
     _pump();
   }
@@ -445,14 +507,20 @@ class UploadQueue {
           : checkBatch;
       final ids = _checkQueue.sublist(0, take);
       _checkQueue.removeRange(0, take);
-      final batchItems = [for (final id in ids) ?_item(id)];
+      // One bound for an album is begun anyway: beginning names the
+      // library's copy, which then joins the album.
+      final asking = {
+        for (final id in ids)
+          if (_item(id) case final item? when item.albumId == null)
+            item.sha256!,
+      };
       var present = <String>{};
-      try {
-        present = await api.checksumsPresent([
-          for (final sum in {for (final item in batchItems) item.sha256!}) sum,
-        ]);
-      } on Object {
-        // Beginning each one finds the ones it has anyway.
+      if (asking.isNotEmpty) {
+        try {
+          present = await api.checksumsPresent(asking.toList());
+        } on Object {
+          // Beginning each one finds the ones it has anyway.
+        }
       }
       if (_disposed) return;
       decideAfterCheck(ids, present);
@@ -478,7 +546,7 @@ class UploadQueue {
       final item = next[id];
       if (item == null || item.status != UploadStatus.checking) continue;
       final sum = item.sha256!;
-      final have = present.contains(sum);
+      final have = item.albumId == null && present.contains(sum);
       final twice = queued.contains(sum);
       next[id] = item.copyWith(
         status: have || twice ? UploadStatus.skipped : UploadStatus.waiting,
@@ -533,8 +601,8 @@ class UploadQueue {
     }
     if (_item(id)?.status != UploadStatus.sending) return;
     switch (start) {
-      case UploadExisting():
-        _finish(id, UploadStatus.skipped);
+      case UploadExisting(:final workId):
+        _finish(id, UploadStatus.skipped, workId: workId);
       case UploadSend(:final url, :final resume, :final restores):
         if (restores) _set(id, (item) => item.copyWith(restores: true));
         await _carry(id, url, resume: resume);
@@ -566,10 +634,10 @@ class UploadQueue {
         if (_disposed) return;
         switch (result.outcome) {
           case SendOutcome.landed:
-            _finish(id, UploadStatus.done);
+            _finish(id, UploadStatus.done, workId: result.workId);
             return;
           case SendOutcome.alreadyHas:
-            _finish(id, UploadStatus.skipped);
+            _finish(id, UploadStatus.skipped, workId: await _existing(id));
             return;
           case SendOutcome.unreadable:
             _fail(id, 'Not a photo or video NoFlex reads.');
@@ -591,11 +659,70 @@ class UploadQueue {
     }
   }
 
-  void _finish(int id, UploadStatus status) {
+  /// Which photo the library has [id] as, for an album, when the server
+  /// found it only as the bytes arrived: beginning it again names it.
+  Future<String?> _existing(int id) async {
+    final item = _item(id);
+    if (item?.albumId == null) return null;
+    try {
+      final again = await api.begin(item!);
+      return again is UploadExisting ? again.workId : null;
+    } on Object {
+      return null;
+    }
+  }
+
+  void _finish(int id, UploadStatus status, {String? workId}) {
     final item = _item(id);
     if (item == null || _disposed) return;
-    _set(id, (item) => item.copyWith(status: status, sent: item.size));
+    _set(
+      id,
+      (item) => item.copyWith(status: status, sent: item.size, workId: workId),
+    );
     onFinished?.call(item.source, status);
+    _joinAlbum(_item(id)!);
+  }
+
+  /// Put [item] in the album it was sent into, with the others landing
+  /// about now.
+  void _joinAlbum(UploadItem item) {
+    final album = item.albumId;
+    final work = item.workId;
+    if (album == null || _disposed) return;
+    if (work == null) {
+      // In the library, but nothing says as what.
+      _set(
+        item.id,
+        (item) => item.copyWith(
+          albumError: 'The server didn’t say which photo it became.',
+        ),
+      );
+      return;
+    }
+    (_albumWaiting[album] ??= {})[item.id] = work;
+    _albumTimer?.cancel();
+    _albumTimer = Timer(albumDelay, () => unawaited(_flushAlbums()));
+  }
+
+  Future<void> _flushAlbums() async {
+    final batches = {..._albumWaiting};
+    _albumWaiting.clear();
+    for (final MapEntry(key: album, value: waiting) in batches.entries) {
+      if (_disposed) return;
+      try {
+        await api.addToAlbum(album, waiting.values.toSet().toList());
+        if (_disposed) return;
+        onAlbumAdded?.call(album);
+      } on Object catch (cause) {
+        if (_disposed) return;
+        items.value = [
+          for (final item in items.value)
+            waiting.containsKey(item.id)
+                ? item.copyWith(albumError: '$cause')
+                : item,
+        ];
+      }
+    }
   }
 
   void _fail(int id, String error) => _set(
@@ -607,6 +734,8 @@ class UploadQueue {
     _disposed = true;
     _hashQueue.clear();
     _checkQueue.clear();
+    _albumTimer?.cancel();
+    _albumWaiting.clear();
     _stopPause();
   }
 }
@@ -622,12 +751,15 @@ class UploadSummary {
     this.bytes = 0,
     this.sentBytes = 0,
     this.restored = 0,
+    this.notAdded = 0,
   });
 
   factory UploadSummary.of(List<UploadItem> items) {
     var done = 0, skipped = 0, failed = 0, bytes = 0, sent = 0, restored = 0;
+    var notAdded = 0;
     for (final item in items) {
       if (item.restores && item.status == UploadStatus.done) restored++;
+      if (item.albumError != null) notAdded++;
       switch (item.status) {
         case UploadStatus.done:
           done++;
@@ -652,6 +784,7 @@ class UploadSummary {
       bytes: bytes,
       sentBytes: sent,
       restored: restored,
+      notAdded: notAdded,
     );
   }
 
@@ -664,6 +797,9 @@ class UploadSummary {
 
   /// Of those done, originals brought back.
   final int restored;
+
+  /// In the library, but not in the album they were sent into.
+  final int notAdded;
 
   int get left => total - done - skipped - failed;
 }

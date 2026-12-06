@@ -93,6 +93,7 @@ The web's `PhotosNav`: Photos, Albums, Sharing, Favorites, Archive, Trash and th
 - **`RESUME` means `HEAD` the URL for `Upload-Offset`**, then `PUT` with `Content-Range: bytes {offset}-*/{size}`. The server skips bytes before its offset that are sent again, so sending the whole file is also correct, only slower.
 - `PHOTO_QUOTA_EXCEEDED` halts the whole queue (`halted`) until it's retried.
 - Files picked on desktop, and files shared from another app, go through `PhotosService.uploads` in process (`HttpTransport`).
+- **An upload can be bound for an album** (`add(..., albumId:)`, "Add photos" → "From this device" on an album you can add to). The album is fixed on the item; once it's in the library the queue itself adds it, batched per album a moment after a burst, wherever the viewer is by then, and `PhotosService.albumGained` tells the album's page to read again. `EXISTING` adds the library's copy (its `workId`), so an album-bound item skips the pre-check. The server's 201 names the new `workId`. A failed add is the item's `albumError`, apart from a failed upload, and Retry adds it again without sending it.
 
 ## Camera-roll backup
 

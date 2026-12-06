@@ -16,6 +16,10 @@ class FakeApi implements PhotoUploadApi {
   int serverOffset = 0;
   bool full = false;
 
+  /// Each add, as `album: work, work`.
+  final albumAdds = <String>[];
+  Object? albumFailure;
+
   @override
   Future<Set<String>> checksumsPresent(List<String> checksums) async {
     checked.add(checksums);
@@ -34,6 +38,12 @@ class FakeApi implements PhotoUploadApi {
 
   @override
   Future<int> offset(String url) async => serverOffset;
+
+  @override
+  Future<void> addToAlbum(String albumId, List<String> workIds) async {
+    if (albumFailure case final failure?) throw failure;
+    albumAdds.add('$albumId: ${workIds.join(', ')}');
+  }
 }
 
 /// [FakeApi], with `begin` answering only once [gate] completes.
@@ -55,6 +65,10 @@ class _GatedApi implements PhotoUploadApi {
 
   @override
   Future<int> offset(String url) => inner.offset(url);
+
+  @override
+  Future<void> addToAlbum(String albumId, List<String> workIds) =>
+      inner.addToAlbum(albumId, workIds);
 }
 
 class FakeTransport implements UploadTransport {
@@ -78,7 +92,10 @@ class FakeTransport implements UploadTransport {
     final outcome = outcomes.isEmpty
         ? SendOutcome.landed
         : outcomes.removeAt(0);
-    return SendResult(outcome);
+    return SendResult(
+      outcome,
+      workId: outcome == SendOutcome.landed ? 'work-$key' : null,
+    );
   }
 }
 
@@ -88,18 +105,22 @@ void main() {
   late FakeTransport transport;
   late UploadQueue queue;
   final finished = <String, UploadStatus>{};
+  final gained = <String>[];
 
   setUp(() {
     dir = Directory.systemTemp.createTempSync('noflex-upload-test');
     api = FakeApi();
     transport = FakeTransport();
     finished.clear();
+    gained.clear();
     queue = UploadQueue(
       api: api,
       transport: transport,
       // The file's contents stand for its checksum.
       hasher: (path) async => File(path).readAsStringSync(),
       onFinished: (source, status) => finished[source.key] = status,
+      onAlbumAdded: gained.add,
+      albumDelay: Duration.zero,
     );
   });
 
@@ -125,8 +146,9 @@ void main() {
     await pumpEventQueue();
   }
 
-  UploadStatus statusOf(String key) =>
-      queue.items.value.firstWhere((item) => item.source.key == key).status;
+  UploadItem itemOf(String key) =>
+      queue.items.value.firstWhere((item) => item.source.key == key);
+  UploadStatus statusOf(String key) => itemOf(key).status;
 
   test('sends what the library lacks, and skips what it has', () async {
     api.present = {'sum-b'};
@@ -264,6 +286,106 @@ void main() {
     expect(transport.sends, isEmpty);
     expect(finished, isEmpty);
     expect(gated.add([source('b', '2')]), 0);
+  });
+
+  group('into an album', () {
+    test('what lands joins the album it was sent into, together', () async {
+      queue.add([source('a', '1'), source('b', '2')], albumId: 'trip');
+      await settle();
+      expect(statusOf('a'), UploadStatus.done);
+      expect(api.albumAdds, ['trip: work-a, work-b']);
+      expect(gained, ['trip']);
+      expect(itemOf('a').albumId, 'trip');
+      expect(itemOf('a').workId, 'work-a');
+    });
+
+    test('nothing joins an album when none was named', () async {
+      queue.add([source('a', '1')]);
+      await settle();
+      expect(statusOf('a'), UploadStatus.done);
+      expect(api.albumAdds, isEmpty);
+      expect(gained, isEmpty);
+    });
+
+    test('one the library has is begun anyway, and that copy joins', () async {
+      api.present = {'1'};
+      api.answer = (_) => const UploadExisting(workId: 'old-work');
+      queue.add([source('a', '1')], albumId: 'trip');
+      await settle();
+      // Not asked about: the check would only say it's there.
+      expect(api.checked, isEmpty);
+      expect(api.began, ['a']);
+      expect(statusOf('a'), UploadStatus.skipped);
+      expect(transport.sends, isEmpty);
+      expect(api.albumAdds, ['trip: old-work']);
+    });
+
+    test('only what has no album is checked first', () async {
+      api.present = {'2'};
+      queue.add([source('a', '1')], albumId: 'trip');
+      queue.add([source('b', '2')]);
+      await settle();
+      expect(api.checked.expand((batch) => batch), ['2']);
+      expect(statusOf('b'), UploadStatus.skipped);
+      expect(statusOf('a'), UploadStatus.done);
+    });
+
+    test(
+      'found only as its bytes arrive, it joins as the library’s copy',
+      () async {
+        var begun = 0;
+        api.answer = (_) => begun++ == 0
+            ? const UploadSend('https://server/up')
+            : const UploadExisting(workId: 'old-work');
+        transport.outcomes = [SendOutcome.alreadyHas];
+        queue.add([source('a', '1')], albumId: 'trip');
+        await settle();
+        expect(statusOf('a'), UploadStatus.skipped);
+        expect(api.albumAdds, ['trip: old-work']);
+      },
+    );
+
+    test('a failed add is apart from a failed upload, and retried', () async {
+      api.albumFailure = Exception('You can’t add to this album.');
+      queue.add([source('a', '1')], albumId: 'trip');
+      await settle();
+      final item = itemOf('a');
+      // It's in the library; only joining the album went wrong.
+      expect(item.status, UploadStatus.done);
+      expect(item.error, isNull);
+      expect(item.albumError, contains('can’t add'));
+      final summary = UploadSummary.of(queue.items.value);
+      expect(summary.failed, 0);
+      expect(summary.notAdded, 1);
+      expect(gained, isEmpty);
+
+      api.albumFailure = null;
+      queue.retry();
+      await settle();
+      expect(itemOf('a').albumError, isNull);
+      // Not sent again: only added.
+      expect(transport.sends, [('a', 0)]);
+      expect(api.albumAdds, ['trip: work-a']);
+      expect(gained, ['trip']);
+    });
+
+    test('a failed add outlives the next batch', () async {
+      api.albumFailure = Exception('Gone.');
+      queue.add([source('a', '1')], albumId: 'trip');
+      await settle();
+      queue.add([source('b', '2')]);
+      await settle();
+      expect(itemOf('a').albumError, isNotNull);
+    });
+
+    test('the same photo picked again for an album is queued again', () async {
+      queue.add([source('a', '1')]);
+      await settle();
+      api.answer = (_) => const UploadExisting(workId: 'work-a');
+      expect(queue.add([source('a', '1')], albumId: 'trip'), 1);
+      await settle();
+      expect(api.albumAdds, ['trip: work-a']);
+    });
   });
 
   group('backup index', () {

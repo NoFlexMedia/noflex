@@ -90,11 +90,16 @@ class PhotosService {
     onFinished: (_, status) {
       if (status == UploadStatus.done) landed();
     },
+    onAlbumAdded: (albumId) =>
+        albumGained.value = (albumId: albumId, at: DateTime.now()),
   );
 
-  /// Queue files at [paths], returning how many aren't photos or videos and
-  /// were left out.
-  int uploadFiles(List<String> paths) {
+  /// The last album the uploads added to, for its page to read again.
+  final albumGained = signal<({String albumId, DateTime at})?>(null);
+
+  /// Queue files at [paths], into [albumId] once they land when given,
+  /// returning how many aren't photos or videos and were left out.
+  int uploadFiles(List<String> paths, {String? albumId}) {
     final readable = [
       for (final path in paths)
         if (readablePhotoName(path)) path,
@@ -107,7 +112,7 @@ class PhotosService {
           size: 0,
           resolve: () async => path,
         ),
-    ]);
+    ], albumId: albumId);
     return paths.length - readable.length;
   }
 

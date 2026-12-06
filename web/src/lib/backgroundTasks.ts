@@ -18,6 +18,7 @@ export const TASK_LABEL: Record<string, string> = {
   PHOTO_ANALYSIS: "Photos",
   PHOTO_UPLOADS: "Unfinished uploads",
   PHOTO_TRASH: "Photos trash",
+  PHOTO_ENCRYPTION: "Photos encryption",
   ACCOUNT_PURGE: "Deleted accounts",
 };
 
@@ -34,6 +35,7 @@ export const TASK_ABOUT: Record<string, string> = {
   PHOTO_ANALYSIS: "Reads people’s photos for search, faces, pets, text and places.",
   PHOTO_UPLOADS: "Clears photo uploads left unfinished for too long, freeing what they reserved.",
   PHOTO_TRASH: "Deletes photos that have been in the trash for 30 days.",
+  PHOTO_ENCRYPTION: "Encrypts or decrypts a Photos library’s files on disk after its owner changes the setting.",
   ACCOUNT_PURGE: "Removes the activity and files deleted accounts left behind.",
 };
 
@@ -59,6 +61,7 @@ export const STEP_LABEL: Record<string, string> = {
   GROUPING_FACES: "Grouping faces and pets",
   CLEARING_UPLOADS: "Clearing unfinished uploads",
   EMPTYING_TRASH: "Emptying the trash",
+  CONVERTING_PHOTOS: "Encrypting or decrypting photos",
   PURGING_ACCOUNTS: "Removing what deleted accounts left",
 };
 

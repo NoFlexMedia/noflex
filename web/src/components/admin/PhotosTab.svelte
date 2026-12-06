@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import Images from "phosphor-svelte/lib/Images";
+  import LockSimple from "phosphor-svelte/lib/LockSimple";
+  import LockSimpleOpen from "phosphor-svelte/lib/LockSimpleOpen";
   import { AdminPhotoUsageStore } from "$houdini";
   import { failure, fetchQuery, refetch } from "$lib/graphql.js";
   import Avatar from "$components/Avatar.svelte";
@@ -58,7 +60,7 @@
       </header>
       <div class="dtable-wrap">
         <table class="dtable cards">
-          <thead><tr><th>User</th><th>Used</th><th class="quota">Quota</th><th>Originals</th><th></th></tr></thead>
+          <thead><tr><th>User</th><th>Used</th><th class="quota">Quota</th><th>Originals</th><th>On disk</th><th></th></tr></thead>
           <tbody>
             {#each rows as row (row.user.id)}
               <tr>
@@ -72,6 +74,7 @@
                   {:else}<span class="faint">No limit</span>{/if}
                 </td>
                 <td>{row.allowOriginal ? "Allowed" : "Storage saver only"}</td>
+                <td>{#if row.encrypted == null}<span class="faint">{row.requireEncryption ? "Must encrypt" : "—"}</span>{:else if row.encrypted}<span class="mode"><LockSimple size={14} />Encrypted</span>{:else}<span class="mode faint"><LockSimpleOpen size={14} />Unencrypted</span>{/if}</td>
                 <td class="num actions">
                   {#if row.hasLibrary}<button class="btn ghost sm" onclick={() => (folders = { open: true, user: row.user })}>Folders…</button>{/if}
                   <button class="btn ghost sm" onclick={() => (editing = { open: true, user: row.user })}>Policy…</button>
@@ -97,6 +100,7 @@
   .usage-skel { height: 220px; }
   .keys { margin-top: 24px; }
   .actions { white-space: nowrap; }
+  .mode { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
   .who { display: inline-flex; align-items: center; gap: 10px; }
   .who small { display: block; font-size: 0.78rem; }
   .bar { display: inline-flex; align-items: center; gap: 10px; min-width: 180px; }

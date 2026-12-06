@@ -14,13 +14,13 @@
   const restrictions = graphql(`
     query UserRestrictions($user: ID!) @cache(policy: NetworkOnly) {
       userRestrictions(userId: $user) { userId allowedParentalRatingIds allowUnrated maxStreamBitrateBps maxConcurrentTranscodes }
-      photoPolicy(userId: $user) { userId canCreateLibrary quotaBytes allowOriginal allowPregeneratedPreviews }
+      photoPolicy(userId: $user) { userId canCreateLibrary quotaBytes allowOriginal allowPregeneratedPreviews requireEncryption }
     }
   `);
   const setRestrictions = graphql(`
     mutation SetUserRestrictions($user: ID!, $input: UserRestrictionsInput!, $photos: PhotoPolicyInput!) {
       setUserRestrictions(userId: $user, input: $input) { userId allowUnrated maxStreamBitrateBps maxConcurrentTranscodes allowedParentalRatingIds }
-      setPhotoPolicy(userId: $user, input: $photos) { userId canCreateLibrary quotaBytes allowOriginal allowPregeneratedPreviews }
+      setPhotoPolicy(userId: $user, input: $photos) { userId canCreateLibrary quotaBytes allowOriginal allowPregeneratedPreviews requireEncryption }
     }
   `);
   // As `bytes` shows them.
@@ -47,6 +47,7 @@
             quota: photos.quotaBytes != null ? String(Math.round((photos.quotaBytes / GB) * 10) / 10) : "",
             allowOriginal: photos.allowOriginal,
             allowPregeneratedPreviews: photos.allowPregeneratedPreviews,
+            requireEncryption: photos.requireEncryption,
           },
           ids: [...r.allowedParentalRatingIds],
           extra: "",
@@ -78,6 +79,7 @@
       quotaBytes: form.photos.quota ? Math.round(Number(form.photos.quota) * GB) : null,
       allowOriginal: form.photos.allowOriginal,
       allowPregeneratedPreviews: form.photos.allowPregeneratedPreviews,
+      requireEncryption: form.photos.requireEncryption,
     };
     saving = true;
     const result = await attempt(() => setRestrictions.mutate({ user: user.id, input, photos }), `Restrictions saved for ${user.name}`);
@@ -130,6 +132,7 @@
           <label class="field">Storage limit<span class="suffix"><input type="number" min="0.1" step="0.1" inputmode="decimal" bind:value={form.photos.quota} placeholder="No limit" /><span>GB</span></span></label>
           <label class="toggle"><input type="checkbox" class="switch" bind:checked={form.photos.allowOriginal} /><span><strong>Can keep originals</strong><small>Otherwise photos are kept as smaller AVIF and AV1 copies.</small></span></label>
           <label class="toggle"><input type="checkbox" class="switch" bind:checked={form.photos.allowPregeneratedPreviews} /><span><strong>Previews made ahead of time</strong><small>Faster to open, for a little more disk.</small></span></label>
+          <label class="toggle"><input type="checkbox" class="switch" bind:checked={form.photos.requireEncryption} /><span><strong>Must encrypt photos on disk</strong><small>Otherwise they choose. Turning this on encrypts a library kept unencrypted; losing <code>photos.key</code> then loses its photos.</small></span></label>
         {/if}
         <p class="hint">Changes apply to what comes next; nothing they’ve uploaded is removed.</p>
       </fieldset>

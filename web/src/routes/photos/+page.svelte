@@ -18,6 +18,7 @@
   import { app } from "$lib/session.svelte.js";
   import { attempt, toast } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
+  import EncryptionChoice from "$components/photos/EncryptionChoice.svelte";
   import LibrarySettings from "$components/photos/LibrarySettings.svelte";
   import Memories from "$components/photos/Memories.svelte";
   import ScopeView from "$components/photos/ScopeView.svelte";
@@ -51,14 +52,15 @@
 
   // ---- Creating the library ----
   const create = graphql(`
-    mutation CreateMyPhotoLibrary($name: String!) { createPhotoLibrary(name: $name) { libraryId } }
+    mutation CreateMyPhotoLibrary($name: String!, $encrypted: Boolean!) { createPhotoLibrary(name: $name, encrypted: $encrypted) { libraryId } }
   `);
   let name = $state("Photos");
+  let encrypted = $state(true);
   let creating = $state(false);
   async function createLibrary(event) {
     event.preventDefault();
     creating = true;
-    const made = await attempt(() => create.mutate({ name: name.trim() || "Photos" }));
+    const made = await attempt(() => create.mutate({ name: name.trim() || "Photos", encrypted: encrypted || !!policy?.requireEncryption }));
     creating = false;
     if (!made) return;
     app.photos = { ...app.photos, libraryId: made.data.createPhotoLibrary.libraryId };
@@ -133,10 +135,13 @@
       <section class="welcome fade-up">
         <span class="glyph"><Images size={28} /></span>
         <h1>Your photos, on your server</h1>
-        <p>Back up your phone and upload from here. Your library is yours alone: nobody else on this server can see it, administrators included, and it’s encrypted on disk.</p>
-        <form class="row" onsubmit={createLibrary}>
-          <label class="field name">Library name<input bind:value={name} maxlength="100" required /></label>
-          <button class="btn primary" disabled={creating}>{#if creating}<span class="spinner sm"></span>{/if}Start my library</button>
+        <p>Back up your phone and upload from here. Your library is yours alone: nobody else on this server can see it, administrators included.</p>
+        <form class="start" onsubmit={createLibrary}>
+          <EncryptionChoice bind:checked={encrypted} required={policy?.requireEncryption} />
+          <div class="row">
+            <label class="field name">Library name<input bind:value={name} maxlength="100" required /></label>
+            <button class="btn primary" disabled={creating}>{#if creating}<span class="spinner sm"></span>{/if}Start my library</button>
+          </div>
         </form>
       </section>
     {:else}
@@ -189,7 +194,8 @@
   .welcome .glyph { display: grid; place-items: center; width: 60px; height: 60px; border-radius: 18px; background: var(--accent-soft); color: var(--accent); }
   .welcome h1 { font-size: clamp(1.8rem, 3vw, 2.4rem); }
   .welcome p { color: var(--text-2); line-height: 1.55; }
-  .welcome form { align-items: flex-end; margin-top: 8px; width: 100%; }
+  .welcome .start { display: grid; gap: 18px; margin-top: 8px; width: 100%; }
+  .welcome .row { align-items: flex-end; }
   .welcome .name { flex: 1; min-width: 200px; }
   .drop { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; background: rgb(7 8 11 / 0.72); backdrop-filter: blur(6px); pointer-events: none; animation: drop-in 160ms var(--ease-out); }
   .drop > div { display: grid; justify-items: center; gap: 8px; padding: 40px 56px; border-radius: var(--r-xl); border: 2px dashed var(--accent); color: var(--accent); }

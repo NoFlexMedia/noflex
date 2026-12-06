@@ -6,6 +6,8 @@ fragment PhotoLibraryFields on PhotoLibrary {
   originalGraceDays
   maxOriginalGraceDays
   pregeneratePreviews
+  encrypted
+  conversion { total remaining }
   quotaBytes
   usage { storedBytes reservedBytes originalBytes optimizedBytes }
   library { id name }
@@ -50,7 +52,7 @@ fragment PhotoEditFields on PhotoEdit {
 
 query PhotoHome @cache(policy: NetworkOnly) {
   photoLibrary { ...PhotoLibraryFields }
-  photoPolicy { userId canCreateLibrary quotaBytes allowOriginal allowPregeneratedPreviews }
+  photoPolicy { userId canCreateLibrary quotaBytes allowOriginal allowPregeneratedPreviews requireEncryption }
   photoTimeline { month count }
 }
 
@@ -129,8 +131,12 @@ mutation BeginPhotoUpload($input: BeginPhotoUploadInput!) {
   beginPhotoUpload(input: $input) { status uploadId url existing { workId takenMonth } }
 }
 
-mutation CreatePhotoLibrary($name: String!) {
-  createPhotoLibrary(name: $name) { ...PhotoLibraryFields }
+mutation CreatePhotoLibrary($name: String!, $encrypted: Boolean!) {
+  createPhotoLibrary(name: $name, encrypted: $encrypted) { ...PhotoLibraryFields }
+}
+
+query PhotoConversion @cache(policy: NetworkOnly) {
+  photoLibrary { libraryId encrypted conversion { total remaining } }
 }
 
 mutation UpdatePhotoLibrary($input: PhotoLibrarySettingsInput!) {
@@ -149,6 +155,8 @@ query AdminPhotoUsage @cache(policy: NetworkOnly) {
     quotaBytes
     canCreateLibrary
     allowOriginal
+    encrypted
+    requireEncryption
   }
 }
 

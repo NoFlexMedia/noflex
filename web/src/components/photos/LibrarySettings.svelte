@@ -1,10 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
-  import { graphql } from "$houdini";
+  import { graphql, PhotoConversionStore } from "$houdini";
   import { bytes } from "$lib/format.js";
-  import { attempt } from "$lib/ui.svelte.js";
+  import { request } from "$lib/graphql.js";
+  import { attempt, poll } from "$lib/ui.svelte.js";
   import Dialog from "$components/ui/Dialog.svelte";
   import Segmented from "$components/ui/Segmented.svelte";
+  import EncryptionChoice from "./EncryptionChoice.svelte";
 
   /** `library` is `PhotoLibraryFields`, `policy` the viewer's `PhotoPolicy`; `onsaved(library)` follows a save. */
   let { open = $bindable(false), library, policy, onsaved } = $props();
@@ -25,7 +27,28 @@
       fidelity: library.defaultFidelity,
       grace: library.originalGraceDays != null ? String(library.originalGraceDays) : "",
       pregenerate: library.pregeneratePreviews,
+      encrypted: library.encrypted,
     };
+  });
+
+  // A change of encryption converts every file on the server, a photo at a
+  // time; while the sheet is open its progress is asked after.
+  let conversion = $state(null);
+  let encryptedNow = $state(true);
+  $effect(() => {
+    if (!open || !library) return;
+    conversion = library.conversion;
+    encryptedNow = library.encrypted;
+  });
+  $effect(() => {
+    if (!open || !conversion) return;
+    return poll(async () => {
+      const result = await request(new PhotoConversionStore(), {}).catch(() => null);
+      const now = result?.photoLibrary;
+      if (!now) return;
+      conversion = now.conversion;
+      encryptedNow = now.encrypted;
+    }, 2000);
   });
 
   const FIDELITY = [
@@ -39,7 +62,12 @@
     const result = await attempt(
       () => update.mutate({
         name: form.name.trim() || "Photos",
-        input: { defaultFidelity: form.fidelity, originalGraceDays: form.grace === "" ? null : Number(form.grace), pregeneratePreviews: form.pregenerate },
+        input: {
+          defaultFidelity: form.fidelity,
+          originalGraceDays: form.grace === "" ? null : Number(form.grace),
+          pregeneratePreviews: form.pregenerate,
+          encrypted: form.encrypted || !!policy?.requireEncryption,
+        },
       }),
       "Photos settings saved",
     );
@@ -76,6 +104,19 @@
           <span><strong>Make previews ahead of time</strong><small>{policy?.allowPregeneratedPreviews ? "Opening a photo is instant, for a little more disk." : "Your administrator has previews made when first opened."}</small></span>
         </label>
       </fieldset>
+      <fieldset>
+        <legend>On the server’s disk</legend>
+        <EncryptionChoice bind:checked={form.encrypted} required={policy?.requireEncryption} />
+        {#if conversion}
+          <div class="converting" role="status">
+            <span><span class="spinner sm"></span>{encryptedNow ? "Encrypting" : "Decrypting"} your photos: {(conversion.total - conversion.remaining).toLocaleString()} of {conversion.total.toLocaleString()} files</span>
+            <span class="meter"><span style:width="{conversion.total ? ((conversion.total - conversion.remaining) / conversion.total) * 100 : 0}%"></span></span>
+            <small>Every photo stays viewable meanwhile, and new ones arrive {encryptedNow ? "encrypted" : "unencrypted"}.</small>
+          </div>
+        {:else if library.encrypted !== form.encrypted}
+          <small class="note">Saving {form.encrypted ? "encrypts" : "decrypts"} every photo already here, in the background.</small>
+        {/if}
+      </fieldset>
     </form>
   {/if}
   {#snippet footer()}
@@ -91,7 +132,10 @@
   .usage { display: grid; gap: 8px; color: var(--text-2); font-size: 0.9rem; }
   .usage strong { color: var(--text); }
   .meter { height: 6px; border-radius: 6px; background: var(--surface-2); overflow: hidden; }
-  .meter span { display: block; height: 100%; background: var(--accent); }
+  .meter span { display: block; height: 100%; background: var(--accent); transition: width var(--t) var(--ease-out); }
+  .converting { display: grid; gap: 8px; color: var(--text-2); font-size: 0.86rem; }
+  .converting > span:first-child { display: inline-flex; align-items: center; gap: 8px; color: var(--text); }
+  .converting small, .note { color: var(--text-3); font-size: 0.8rem; }
   .toggle { display: flex; align-items: center; gap: 12px; cursor: pointer; }
   .toggle span { display: grid; }
   .toggle strong { font-size: 0.9rem; font-weight: 600; }

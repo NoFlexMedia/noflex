@@ -8,6 +8,7 @@ import 'dart:async';
 
 import 'package:ferry/ferry.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
@@ -27,10 +28,16 @@ import '../../../services/nav_service.dart';
 import '../../../services/toast_service.dart';
 import '../../../theme.dart';
 import '../../../widgets/nf_button.dart';
+import '../../../widgets/nf_field.dart';
+import '../../../widgets/nf_overlays.dart';
 import '../../../widgets/nf_press.dart';
 import '../../../widgets/nf_state.dart';
 import '../../browse/work_browser.dart';
+import '../photo_cards.dart';
 import '../photo_models.dart';
+import '../photo_set.dart';
+import '../scope_view.dart';
+import '../selection_bar.dart';
 import 'analysis_note.dart';
 import 'photo_grid.dart';
 
@@ -67,6 +74,215 @@ Future<({List<Cluster> people, List<Cluster> pets})> loadPeople({
 /// Merging takes the first named one, or the first picked.
 Cluster mergeTarget(List<Cluster> picked) =>
     picked.where((cluster) => cluster.name != null).firstOrNull ?? picked.first;
+
+/// Hide [cluster] from People, or show it again; what the server answered.
+Future<Cluster?> setClusterHidden(Cluster cluster, bool hidden) async {
+  final saved = await getIt<ToastService>().attempt(
+    () => getIt<GraphqlService>().run(
+      GSetPhotoClusterHiddenReq(
+        (b) => b.vars
+          ..id = cluster.id
+          ..hidden = hidden,
+      ),
+    ),
+    success: hidden ? 'Hidden from People' : 'Shown in People again',
+  );
+  return saved?.setPhotoClusterHidden;
+}
+
+enum _ClusterAct { open, rename, hide, merge }
+
+/// [cluster]'s menu from its card: a long press, a right click, or its ⋮.
+/// [others] are who it could be merged into; [onChanged] follows a change.
+Future<void> openClusterMenu(
+  Cluster cluster, {
+  required List<Cluster> others,
+  required VoidCallback onOpen,
+  required VoidCallback onChanged,
+}) async {
+  final pet = cluster.kind == GDetectionKind.PET;
+  final into = [
+    for (final other in others)
+      if (other.id != cluster.id && other.kind == cluster.kind) other,
+  ];
+  Icon icon(IconData data) => Icon(data, size: 18);
+  final choice = await pickOption<_ClusterAct>(
+    title: cluster.name ?? (pet ? 'Unnamed pet' : 'Unnamed person'),
+    subtitle:
+        '${cluster.assetCount} ${cluster.assetCount == 1 ? 'photo' : 'photos'}',
+    options: [
+      NfOption(
+        _ClusterAct.open,
+        'Open',
+        leading: icon(PhosphorIconsRegular.arrowRight),
+      ),
+      NfOption(
+        _ClusterAct.rename,
+        cluster.name == null ? 'Add a name…' : 'Rename…',
+        leading: icon(PhosphorIconsRegular.pencilSimple),
+      ),
+      NfOption(
+        _ClusterAct.hide,
+        cluster.hidden ? 'Show in People' : 'Hide from People',
+        leading: icon(
+          cluster.hidden
+              ? PhosphorIconsRegular.eye
+              : PhosphorIconsRegular.eyeSlash,
+        ),
+      ),
+      if (into.isNotEmpty)
+        NfOption(
+          _ClusterAct.merge,
+          'Merge into…',
+          detail: pet
+              ? 'The same pet, found twice'
+              : 'The same person, found twice',
+          leading: icon(PhosphorIconsRegular.arrowsMerge),
+        ),
+    ],
+  );
+  switch (choice) {
+    case null:
+      return;
+    case _ClusterAct.open:
+      onOpen();
+    case _ClusterAct.rename:
+      final saved = await getIt<NavService>().openSheet<bool>(
+        (context) => _RenameCluster(cluster: cluster),
+      );
+      if (saved ?? false) onChanged();
+    case _ClusterAct.hide:
+      if (await setClusterHidden(cluster, !cluster.hidden) != null) {
+        onChanged();
+      }
+    case _ClusterAct.merge:
+      final target = await pickOption<Cluster>(
+        title: 'Merge into',
+        subtitle: 'Their photos join whoever you pick',
+        options: [
+          for (final other in into)
+            NfOption(
+              other,
+              clusterName(other),
+              detail:
+                  '${other.assetCount} '
+                  '${other.assetCount == 1 ? 'photo' : 'photos'}',
+              leading: clusterFace(other, size: 36),
+            ),
+        ],
+      );
+      if (target == null) return;
+      final done = await getIt<ToastService>().attempt(
+        () => getIt<GraphqlService>().run(
+          GMergePhotoClustersReq(
+            (b) => b.vars
+              ..into = target.id
+              ..ids.replace([cluster.id]),
+          ),
+        ),
+        success: 'Merged into ${clusterName(target)}',
+      );
+      if (done != null) onChanged();
+  }
+}
+
+/// A person's or pet's name, from their card's menu.
+class _RenameCluster extends StatefulWidget {
+  const _RenameCluster({required this.cluster});
+  final Cluster cluster;
+
+  @override
+  State<_RenameCluster> createState() => _RenameClusterState();
+}
+
+class _RenameClusterState extends State<_RenameCluster> {
+  late final _name = TextEditingController(text: widget.cluster.name ?? '');
+  final _busy = signal(false);
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final next = _name.text.trim();
+    _busy.value = true;
+    final saved = await getIt<ToastService>().attempt(
+      () => getIt<GraphqlService>().run(
+        GRenamePhotoClusterReq(
+          (b) => b.vars
+            ..id = widget.cluster.id
+            ..name = next.isEmpty ? null : next,
+        ),
+      ),
+      success: next.isEmpty ? 'Name removed' : 'Named $next',
+    );
+    if (!mounted) return;
+    _busy.value = false;
+    if (saved != null) Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pet = widget.cluster.kind == GDetectionKind.PET;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        22,
+        20,
+        22,
+        22 + MediaQuery.viewInsetsOf(context).bottom,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              clusterFace(widget.cluster, size: 44),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Text(
+                  widget.cluster.name == null ? 'Add a name' : 'Rename',
+                  style: NfType.sectionTitle,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          NfField(
+            controller: _name,
+            label: 'Name',
+            hint: pet ? 'What’s their name?' : 'Who is this?',
+            autofocus: true,
+            textCapitalization: TextCapitalization.words,
+            onSubmitted: (_) => unawaited(_save()),
+          ),
+          const SizedBox(height: 18),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              NfButton(
+                label: 'Cancel',
+                style: NfButtonStyle.ghost,
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+              const SizedBox(width: 10),
+              SignalBuilder(
+                builder: (context) => NfButton(
+                  label: 'Save',
+                  style: NfButtonStyle.primary,
+                  busy: _busy.value,
+                  onPressed: () => unawaited(_save()),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 class PeoplePage extends StatefulWidget {
   const PeoplePage({super.key, this.pushed = false});
@@ -171,10 +387,7 @@ class _PeoplePageState extends State<PeoplePage> {
               retry: () => unawaited(_load()),
             );
           }
-          return Padding(
-            padding: EdgeInsets.all(gutter),
-            child: const NfSkeleton(height: 260),
-          );
+          return const CardGridSkeleton(minWidth: 136, circle: true);
         }
         final pets = _pets.value;
         if (people.isEmpty && pets.isEmpty) {
@@ -233,6 +446,14 @@ class _PeoplePageState extends State<PeoplePage> {
                             selected: picked.any((c) => c.id == cluster.id),
                             onTap: () =>
                                 merging ? _toggle(cluster) : _open(cluster),
+                            onMenu: () => unawaited(
+                              openClusterMenu(
+                                cluster,
+                                others: [...people, ...pets],
+                                onOpen: () => _open(cluster),
+                                onChanged: () => unawaited(_load()),
+                              ),
+                            ),
                           ),
                         ),
                     ],
@@ -340,99 +561,150 @@ class _PeoplePageState extends State<PeoplePage> {
 }
 
 /// A person or pet in a grid: their face, name and photo count.
-class ClusterCard extends StatelessWidget {
+class ClusterCard extends StatefulWidget {
   const ClusterCard({
     super.key,
     required this.cluster,
     required this.onTap,
+    this.onMenu,
     this.selecting = false,
     this.selected = false,
   });
 
   final Cluster cluster;
   final VoidCallback onTap;
+
+  /// Their actions without opening them.
+  final VoidCallback? onMenu;
   final bool selecting;
   final bool selected;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    selected: selected,
-    label: '${clusterName(cluster)}, ${cluster.assetCount} photos',
-    excludeSemantics: true,
-    child: NfPressable(
-      builder: (context, onPress) => InkWell(
-        borderRadius: BorderRadius.circular(NfRadii.l),
-        onTap: onTap,
-        onHighlightChanged: onPress,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
-          child: Column(
+  State<ClusterCard> createState() => _ClusterCardState();
+}
+
+class _ClusterCardState extends State<ClusterCard> {
+  final _reveal = CardReveal();
+
+  @override
+  Widget build(BuildContext context) {
+    final ClusterCard(:cluster, :onTap, :onMenu, :selecting, :selected) =
+        widget;
+    final menu = selecting ? null : onMenu;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '${clusterName(cluster)}, ${cluster.assetCount} photos',
+      customSemanticsActions: {
+        const CustomSemanticsAction(label: 'More actions'): ?menu,
+      },
+      excludeSemantics: true,
+      child: NfPressable(
+        builder: (context, onPress) => InkWell(
+          borderRadius: BorderRadius.circular(NfRadii.l),
+          onTap: onTap,
+          onLongPress: menu,
+          onSecondaryTap: menu,
+          onHighlightChanged: onPress,
+          onHover: (hovering) => _reveal.hovered.value = hovering,
+          onFocusChange: (focused) => _reveal.focused.value = focused,
+          hoverColor: Colors.transparent,
+          child: Stack(
             children: [
-              Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  AnimatedContainer(
-                    duration: NfMotion.fast,
-                    padding: const EdgeInsets.all(3),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: selected ? NfColors.accent : Colors.transparent,
-                        width: 3,
-                      ),
-                    ),
-                    child: clusterFace(cluster, size: 100),
-                  ),
-                  if (selecting)
-                    Positioned(
-                      right: 2,
-                      bottom: 2,
-                      child: Container(
-                        width: 26,
-                        height: 26,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: selected ? NfColors.accent : NfColors.surface3,
-                          border: Border.all(color: NfColors.bg, width: 2),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  vertical: 12,
+                  horizontal: 6,
+                ),
+                child: Column(
+                  children: [
+                    Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        AnimatedContainer(
+                          duration: NfMotion.fast,
+                          padding: const EdgeInsets.all(3),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: selected
+                                  ? NfColors.accent
+                                  : Colors.transparent,
+                              width: 3,
+                            ),
+                          ),
+                          child: CardLift(
+                            reveal: _reveal,
+                            circle: true,
+                            child: clusterFace(cluster, size: 100),
+                          ),
                         ),
-                        child: selected
-                            ? const Icon(
-                                PhosphorIconsBold.check,
-                                size: 14,
-                                color: NfColors.bg,
-                              )
-                            : null,
+                        if (selecting)
+                          Positioned(
+                            right: 2,
+                            bottom: 2,
+                            child: Container(
+                              width: 26,
+                              height: 26,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: selected
+                                    ? NfColors.accent
+                                    : NfColors.surface3,
+                                border: Border.all(
+                                  color: NfColors.bg,
+                                  width: 2,
+                                ),
+                              ),
+                              child: selected
+                                  ? const Icon(
+                                      PhosphorIconsBold.check,
+                                      size: 14,
+                                      color: NfColors.bg,
+                                    )
+                                  : null,
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      clusterName(cluster),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: nfText(
+                        14,
+                        weight: cluster.name == null ? 550 : 650,
+                        color: cluster.name == null
+                            ? NfColors.text3
+                            : NfColors.text,
                       ),
                     ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                clusterName(cluster),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: nfText(
-                  14,
-                  weight: cluster.name == null ? 550 : 650,
-                  color: cluster.name == null ? NfColors.text3 : NfColors.text,
+                    Text(
+                      '${cluster.assetCount} '
+                      '${cluster.assetCount == 1 ? 'photo' : 'photos'}',
+                      style: NfType.caption,
+                    ),
+                  ],
                 ),
               ),
-              Text(
-                '${cluster.assetCount} '
-                '${cluster.assetCount == 1 ? 'photo' : 'photos'}',
-                style: NfType.caption,
-              ),
+              if (menu != null)
+                Positioned(
+                  top: 6,
+                  right: 6,
+                  child: CardMenuButton(reveal: _reveal, onTap: menu),
+                ),
             ],
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
-/// One person or pet: their name to change, their photos, hiding them, and
-/// taking photos they aren't in away from them.
+/// One person or pet: their name to change, their photos as the timeline
+/// lays them out, hiding them, and taking photos they aren't in away from
+/// them.
 class PersonPage extends StatefulWidget {
   const PersonPage({super.key, required this.id});
   final String id;
@@ -443,14 +715,22 @@ class PersonPage extends StatefulWidget {
 
 class _PersonPageState extends State<PersonPage> {
   final _cluster = signal<Cluster?>(null);
-  final _photos = signal<List<PhotoItem>>(const []);
   final _loaded = signal(false);
   final _error = signal<String?>(null);
-  final _selecting = signal(false);
-  final _selected = signal<Set<String>>(const {});
-  final _busy = signal(false);
   final _name = TextEditingController();
   final _nameFocus = FocusNode();
+  late final _set = PhotoSet(
+    onChanged: () => unawaited(_load()),
+    extraActions: (picked) => [
+      PhotoAction(
+        key: 'not',
+        label:
+            'Not ${_cluster.value?.name ?? (_pet ? 'this pet' : 'this person')}',
+        icon: PhosphorIconsRegular.userMinus,
+        run: () => _remove(picked),
+      ),
+    ],
+  );
 
   @override
   void initState() {
@@ -465,6 +745,7 @@ class _PersonPageState extends State<PersonPage> {
   void dispose() {
     _name.dispose();
     _nameFocus.dispose();
+    _set.dispose();
     super.dispose();
   }
 
@@ -477,21 +758,22 @@ class _PersonPageState extends State<PersonPage> {
             ..vars.id = widget.id,
         ),
       );
+      if (!mounted) return;
       final cluster = data.photoCluster;
       if (cluster?.name != _cluster.peek()?.name || !_loaded.peek()) {
         _name.text = cluster?.name ?? '';
       }
       batch(() {
         _cluster.value = cluster;
-        _photos.value = [
+        _set.show([
           for (final tile in data.photoClusterAssets)
             RemotePhoto.fromTile(tile),
-        ];
+        ]);
         _loaded.value = true;
         _error.value = null;
       });
     } on Exception catch (cause) {
-      _error.value = cause.toString();
+      if (mounted) _error.value = cause.toString();
     }
   }
 
@@ -526,32 +808,24 @@ class _PersonPageState extends State<PersonPage> {
   Future<void> _toggleHidden() async {
     final cluster = _cluster.value;
     if (cluster == null) return;
-    final saved = await getIt<ToastService>().attempt(
-      () => getIt<GraphqlService>().run(
-        GSetPhotoClusterHiddenReq(
-          (b) => b.vars
-            ..id = cluster.id
-            ..hidden = !cluster.hidden,
-        ),
-      ),
-      success: cluster.hidden ? 'Shown in People again' : 'Hidden from People',
-    );
-    if (saved != null) _cluster.value = saved.setPhotoClusterHidden;
+    final saved = await setClusterHidden(cluster, !cluster.hidden);
+    if (saved != null) _cluster.value = saved;
   }
 
   /// "Not this person": the picked photos' faces of them leave for good.
-  Future<void> _removePicked() async {
+  Future<void> _remove(List<RemotePhoto> picked) async {
     final cluster = _cluster.value;
-    if (cluster == null) return;
-    _busy.value = true;
+    if (cluster == null || picked.isEmpty) return;
+    final controller = _set.controller;
+    controller.busy.value = true;
     final graphql = getIt<GraphqlService>();
     final done = await getIt<ToastService>().attempt(() async {
-      for (final workId in _selected.value) {
+      for (final photo in picked) {
         final found = await graphql.run(
           GPhotoDetectionsOfReq(
             (b) => b
               ..fetchPolicy = FetchPolicy.NetworkOnly
-              ..vars.workId = workId,
+              ..vars.workId = photo.workId,
           ),
         );
         for (final detection in found.photoDetections) {
@@ -564,26 +838,16 @@ class _PersonPageState extends State<PersonPage> {
       return true;
     }, success: 'Removed from $_who');
     if (!mounted) return;
-    _busy.value = false;
+    controller.busy.value = false;
     if (done == null) return;
-    batch(() {
-      _selected.value = const {};
-      _selecting.value = false;
-    });
+    controller.drop([for (final photo in picked) photo.workId]);
     unawaited(_load());
-  }
-
-  void _toggle(RemotePhoto photo) {
-    final next = {..._selected.value};
-    if (!next.remove(photo.workId)) next.add(photo.workId);
-    _selected.value = next;
   }
 
   @override
   Widget build(BuildContext context) => SignalBuilder(
     builder: (context) {
       final cluster = _cluster.value;
-      final gutter = context.gutter;
       return Scaffold(
         appBar: NfPageBar(title: _pet ? 'Pet' : 'Person'),
         body: () {
@@ -602,130 +866,127 @@ class _PersonPageState extends State<PersonPage> {
                 message: 'They may have been merged into someone else.',
               );
             }
-            return const Center(child: CircularProgressIndicator());
+            return const PhotoGridSkeleton(top: _headerExtent);
           }
-          final selecting = _selecting.value;
-          final photos = [
-            for (final item in _photos.value)
-              if (item is RemotePhoto) item,
-          ];
-          return CustomScrollView(
-            slivers: [
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(gutter, 8, gutter, 16),
-                sliver: SliverToBoxAdapter(
-                  child: Wrap(
-                    spacing: 18,
-                    runSpacing: 12,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      clusterFace(cluster, size: 88),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 420),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            TextField(
-                              controller: _name,
-                              focusNode: _nameFocus,
-                              maxLength: 100,
-                              style: nfText(26, weight: 700),
-                              decoration: InputDecoration(
-                                hintText: _pet ? 'Name this pet' : 'Add a name',
-                                counterText: '',
-                                border: InputBorder.none,
-                                isDense: true,
-                              ),
-                              onSubmitted: (_) => unawaited(_saveName()),
-                            ),
-                            Text(
-                              '${cluster.assetCount} '
-                              '${cluster.assetCount == 1 ? 'photo' : 'photos'}'
-                              '${cluster.hidden ? ' · hidden from People' : ''}',
-                              style: NfType.small,
-                            ),
-                          ],
-                        ),
-                      ),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: selecting
-                            ? [
-                                NfButton(
-                                  label: 'Cancel',
-                                  size: NfButtonSize.small,
-                                  onPressed: () => batch(() {
-                                    _selecting.value = false;
-                                    _selected.value = const {};
-                                  }),
-                                ),
-                                NfButton(
-                                  label:
-                                      'Not ${cluster.name ?? (_pet ? 'this pet' : 'this person')}',
-                                  size: NfButtonSize.small,
-                                  style: NfButtonStyle.primary,
-                                  busy: _busy.value,
-                                  icon: const Icon(
-                                    PhosphorIconsRegular.userMinus,
-                                    size: 16,
-                                  ),
-                                  onPressed: _selected.value.isEmpty
-                                      ? null
-                                      : () => unawaited(_removePicked()),
-                                ),
-                              ]
-                            : [
-                                NfButton(
-                                  label: 'Remove photos',
-                                  size: NfButtonSize.small,
-                                  icon: const Icon(
-                                    PhosphorIconsRegular.userMinus,
-                                    size: 16,
-                                  ),
-                                  onPressed: () => _selecting.value = true,
-                                ),
-                                NfButton(
-                                  label: cluster.hidden ? 'Show' : 'Hide',
-                                  size: NfButtonSize.small,
-                                  style: NfButtonStyle.ghost,
-                                  icon: Icon(
-                                    cluster.hidden
-                                        ? PhosphorIconsRegular.eye
-                                        : PhosphorIconsRegular.eyeSlash,
-                                    size: 16,
-                                  ),
-                                  onPressed: () => unawaited(_toggleHidden()),
-                                ),
-                              ],
-                      ),
-                      if (selecting)
-                        Text(
-                          'Pick the photos $_who isn’t in. They won’t be put '
-                          'back.',
-                          style: NfType.small,
-                        ),
-                    ],
+          final head = _PersonHeading(
+            cluster: cluster,
+            name: _name,
+            focus: _nameFocus,
+            onSubmitted: () => unawaited(_saveName()),
+            onToggleHidden: () => unawaited(_toggleHidden()),
+          );
+          if (_set.timeline.months.value.isEmpty) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(height: _headerExtent, child: head),
+                Expanded(
+                  child: NfState(
+                    icon: PhosphorIconsRegular.images,
+                    title: 'No photos of $_who',
+                    message:
+                        'Their photos may have been trashed, or taken away '
+                        'from them.',
                   ),
                 ),
-              ),
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 48),
-                sliver: SliverToBoxAdapter(
-                  child: PhotoGrid(
-                    photos: photos,
-                    shrinkWrap: true,
-                    selected: selecting ? _selected.value : null,
-                    onToggle: _toggle,
-                    onOpen: (photo) => openListViewer(_photos, photo),
-                  ),
-                ),
-              ),
-            ],
+              ],
+            );
+          }
+          return ScopeView(
+            controller: _set.controller,
+            header: head,
+            headerExtent: _headerExtent,
           );
         }(),
       );
     },
   );
+
+  static const _headerExtent = 104.0;
+}
+
+/// A person's face, their name to change, how many photos, and hiding them.
+class _PersonHeading extends StatelessWidget {
+  const _PersonHeading({
+    required this.cluster,
+    required this.name,
+    required this.focus,
+    required this.onSubmitted,
+    required this.onToggleHidden,
+  });
+
+  final Cluster cluster;
+  final TextEditingController name;
+  final FocusNode focus;
+  final VoidCallback onSubmitted;
+  final VoidCallback onToggleHidden;
+
+  @override
+  Widget build(BuildContext context) {
+    final gutter = context.gutter;
+    final compact = context.windowClass.isCompact;
+    final pet = cluster.kind == GDetectionKind.PET;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(gutter, 8, gutter, 20),
+      child: Row(
+        children: [
+          clusterFace(cluster, size: compact ? 64 : 76),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                TextField(
+                  controller: name,
+                  focusNode: focus,
+                  maxLength: 100,
+                  style: nfText(compact ? 22 : 26, weight: 700),
+                  decoration: InputDecoration(
+                    hintText: pet ? 'Name this pet' : 'Add a name',
+                    counterText: '',
+                    border: InputBorder.none,
+                    isDense: true,
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                  onSubmitted: (_) => onSubmitted(),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${cluster.assetCount} '
+                  '${cluster.assetCount == 1 ? 'photo' : 'photos'}'
+                  '${cluster.hidden ? ' · hidden from People' : ''}',
+                  style: NfType.small,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          if (compact)
+            NfIconButton(
+              icon: cluster.hidden
+                  ? PhosphorIconsRegular.eye
+                  : PhosphorIconsRegular.eyeSlash,
+              label: cluster.hidden ? 'Show in People' : 'Hide from People',
+              onPressed: onToggleHidden,
+            )
+          else
+            NfButton(
+              label: cluster.hidden ? 'Show in People' : 'Hide from People',
+              size: NfButtonSize.small,
+              style: NfButtonStyle.ghost,
+              icon: Icon(
+                cluster.hidden
+                    ? PhosphorIconsRegular.eye
+                    : PhosphorIconsRegular.eyeSlash,
+                size: 16,
+              ),
+              onPressed: onToggleHidden,
+            ),
+        ],
+      ),
+    );
+  }
 }

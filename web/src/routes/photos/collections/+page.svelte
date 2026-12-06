@@ -172,12 +172,12 @@
   .faces a:hover :global(.cover) { transform: translateY(-2px); }
   .tiles, .albums { grid-auto-columns: clamp(150px, 18vw, 210px); }
   .tile { display: block; }
-  .tile .cover { position: relative; display: block; aspect-ratio: 1; border-radius: var(--r-lg); overflow: hidden; background: var(--surface-2); }
+  .tile .cover { position: relative; display: block; aspect-ratio: 1; border-radius: var(--r-l); overflow: hidden; background: var(--surface-2); }
   .tile canvas, .tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: transform var(--t) var(--ease-out); }
   .tile:hover img { transform: scale(1.03); }
   .caption { position: absolute; inset: auto 0 0 0; padding: 28px 12px 10px; background: linear-gradient(transparent, rgb(0 0 0 / 0.7)); color: #fff; font-weight: 650; font-size: 0.92rem; }
   .skeleton.face { width: 84px; height: 84px; border-radius: 50%; }
-  .skeleton.tile { width: clamp(150px, 18vw, 210px); aspect-ratio: 1; border-radius: var(--r-lg); }
+  .skeleton.tile { width: clamp(150px, 18vw, 210px); aspect-ratio: 1; border-radius: var(--r-l); }
   .shortcuts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 12px; margin-bottom: 34px; }
   .shortcut { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: var(--r-l); background: var(--surface); border: 1px solid var(--line); transition: border-color var(--t), background var(--t); }
   .shortcut:hover { border-color: var(--line-strong); background: var(--surface-2); }

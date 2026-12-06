@@ -27,12 +27,13 @@ use axum::{
 };
 use noflex_auth::Principal;
 use noflex_core::{SessionId, UserId, WorkId};
-use noflex_storage::MediaFile;
+use noflex_photos::strip::StripLevel;
+use noflex_storage::{PhotoAsset, PhotoDerivativeKind, PhotoImageFormat, PhotoMedia};
 use time::{OffsetDateTime, UtcOffset};
 
 use super::{
-    files::{FileKey, Reader},
-    ingest::{IngestError, media_file_id},
+    files::FileKey,
+    ingest::{IngestError, derivative_file_id, media_file_id},
     vault::PhotoVault,
 };
 use crate::stream::{TokenQuery, byte_route_principal};
@@ -303,7 +304,7 @@ fn dos_time(at: OffsetDateTime) -> (u16, u16) {
 /// `name`, or `name (1)`, `name (2)`… before its extension, whichever no
 /// earlier entry took. Case-insensitively, as most file systems it lands on
 /// are.
-fn unique_name(taken: &mut HashSet<String>, name: &str) -> String {
+pub(super) fn unique_name(taken: &mut HashSet<String>, name: &str) -> String {
     let clean: String = name
         .chars()
         .map(|c| {
@@ -332,13 +333,16 @@ fn unique_name(taken: &mut HashSet<String>, name: &str) -> String {
     candidate
 }
 
-/// A download prepared by `preparePhotoDownload`: who it's for and what's
-/// in it, checked again when it's fetched.
-struct Ticket {
-    user: UserId,
-    session: Option<SessionId>,
-    works: Vec<WorkId>,
-    name: String,
+/// A download prepared by `preparePhotoDownload`: who it's for, what's in
+/// it and how it's put together, checked again when it's fetched.
+#[derive(Clone)]
+pub(super) struct Ticket {
+    pub(super) user: UserId,
+    pub(super) session: Option<SessionId>,
+    pub(super) works: Vec<WorkId>,
+    pub(super) name: String,
+    /// What to leave out of every file, beyond what a share holds back.
+    pub(super) strip: Option<StripLevel>,
     until: Instant,
 }
 
@@ -356,6 +360,7 @@ impl Downloads {
         session: Option<SessionId>,
         works: Vec<WorkId>,
         name: String,
+        strip: Option<StripLevel>,
     ) -> io::Result<String> {
         let mut id = [0u8; 16];
         getrandom::fill(&mut id).map_err(|e| io::Error::other(e.to_string()))?;
@@ -370,18 +375,19 @@ impl Downloads {
                 session,
                 works,
                 name,
+                strip,
                 until: now + DOWNLOAD_TTL,
             },
         );
         Ok(ticket)
     }
 
-    fn get(&self, ticket: &str) -> Option<(UserId, Option<SessionId>, Vec<WorkId>, String)> {
+    fn get(&self, ticket: &str) -> Option<Ticket> {
         let tickets = self.tickets.lock().unwrap_or_else(|p| p.into_inner());
         tickets
             .get(ticket)
             .filter(|t| t.until > Instant::now())
-            .map(|t| (t.user, t.session, t.works.clone(), t.name.clone()))
+            .cloned()
     }
 }
 
@@ -390,44 +396,81 @@ pub fn download_token_target(ticket: &str) -> String {
     format!("photo-download:{ticket}")
 }
 
-/// One photo, opened and named for the zip.
 /// A file to put in a zip, opened only as its entry is written, so a zip
 /// of thousands holds one file open at a time.
-struct Item {
-    name: String,
-    modified: OffsetDateTime,
-    /// Its plaintext length, as recorded.
-    size: u64,
-    key: FileKey,
-    path: PathBuf,
-    file_id: Vec<u8>,
+pub(super) struct Item {
+    pub(super) name: String,
+    pub(super) modified: OffsetDateTime,
+    /// Its length, as recorded: a stripped file keeps its length.
+    pub(super) size: u64,
+    pub(super) source: Source,
+}
+
+/// Where an entry's bytes come from.
+pub(super) enum Source {
+    /// A sealed file, with what to leave out of it.
+    Sealed {
+        key: FileKey,
+        path: PathBuf,
+        file_id: Vec<u8>,
+        strip: Option<StripLevel>,
+    },
 }
 
 impl Item {
-    /// `media`, sealed under `key`, which must be under the photos folder.
-    fn sealed(
+    /// The sealed file at `path`, `size` bytes of plaintext under `key` and
+    /// `file_id`, which must be under the photos folder.
+    pub(super) fn sealed(
         vault: &PhotoVault,
         name: String,
         modified: OffsetDateTime,
         key: &FileKey,
-        media: &MediaFile,
+        (path, size, file_id): (&str, u64, Vec<u8>),
+        strip: Option<StripLevel>,
     ) -> Result<Self, IngestError> {
-        let path = PathBuf::from(&media.path);
+        let path = PathBuf::from(path);
         if !path.starts_with(vault.ingest.root()) {
             return Err(IngestError::NotFound);
         }
         Ok(Self {
             name,
             modified,
-            size: media.size_bytes,
-            key: key.clone(),
-            path,
-            file_id: media_file_id(media.id),
+            size,
+            source: Source::Sealed {
+                key: key.clone(),
+                path,
+                file_id,
+                strip,
+            },
         })
     }
 
-    fn open(&self) -> io::Result<Reader> {
-        self.key.open(&self.path, &self.file_id)
+    /// Its bytes, as they go in the zip. Blocking.
+    fn open(&self) -> io::Result<Box<dyn Read + Send>> {
+        match &self.source {
+            Source::Sealed {
+                key,
+                path,
+                file_id,
+                strip,
+            } => {
+                let reader = key.open(path, file_id)?;
+                match strip {
+                    None => Ok(Box::new(reader)),
+                    Some(level) => super::privacy::clean_once(*level, reader)
+                        .map(|patched| Box::new(patched) as Box<dyn Read + Send>)
+                        .map_err(io::Error::other),
+                }
+            }
+        }
+    }
+
+    /// Whether what it leaves out can be left out of it in place. Blocking.
+    fn cleans(&self) -> bool {
+        match &self.source {
+            Source::Sealed { strip: Some(_), .. } => self.open().is_ok(),
+            _ => true,
+        }
     }
 }
 
@@ -452,13 +495,16 @@ pub(super) async fn download(
         Ok(found) => found,
         Err(status) => return status.into_response(),
     };
-    let Some((user, session, works, name)) = vault.downloads.get(&ticket) else {
+    let Some(ticket) = vault.downloads.get(&ticket) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    if user != principal.user_id || (session.is_some() && session != principal.session_id) {
+    if ticket.user != principal.user_id
+        || (ticket.session.is_some() && ticket.session != principal.session_id)
+    {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let items = match open_items(&vault, principal, &works).await {
+    let name = ticket.name.clone();
+    let items = match open_items(&vault, principal, &ticket.works, ticket.strip).await {
         Ok(items) if !items.is_empty() => items,
         Ok(_) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => {
@@ -531,10 +577,89 @@ pub(super) async fn download(
     (StatusCode::OK, headers, body).into_response()
 }
 
+/// What to leave out of `asset`'s files for `principal`: what they asked
+/// for, and at least location where it's shared with them without.
+pub(super) async fn strip_for(
+    vault: &PhotoVault,
+    principal: Principal,
+    asset: &PhotoAsset,
+    asked: Option<StripLevel>,
+) -> Result<Option<StripLevel>, IngestError> {
+    Ok(super::privacy::level_for(vault.storage.as_ref(), principal.user_id, asset, asked).await?)
+}
+
+/// `item`, or when what it leaves out can't be left out of it in place,
+/// `asset`'s preview in its stead: a JPEG made from its pixels alone, named
+/// `stem.jpg`. A video that can't be cleaned is left out, as only a remux
+/// could clean it and a remux has no length to count on.
+pub(super) async fn cleanable(
+    vault: &PhotoVault,
+    asset: &PhotoAsset,
+    key: &FileKey,
+    item: Item,
+    taken: &mut HashSet<String>,
+) -> Result<Option<Item>, IngestError> {
+    if matches!(item.source, Source::Sealed { strip: None, .. }) {
+        return Ok(Some(item));
+    }
+    let (item, cleans) = tokio::task::spawn_blocking(move || {
+        let cleans = item.cleans();
+        (item, cleans)
+    })
+    .await
+    .map_err(io::Error::other)?;
+    if cleans {
+        return Ok(Some(item));
+    }
+    if asset.media == PhotoMedia::Video {
+        tracing::warn!(work = %asset.work_id, "photos: a video that can't be cleaned is left out of a zip");
+        return Ok(None);
+    }
+    let kind = if asset.edit.as_ref().is_some_and(|e| e.rendition.is_some()) {
+        PhotoDerivativeKind::EditedPreview
+    } else {
+        PhotoDerivativeKind::Preview
+    };
+    let Some(preview) = vault
+        .storage
+        .photo_derivative(asset.work_id, kind, PhotoImageFormat::Jpeg)
+        .await?
+    else {
+        tracing::warn!(work = %asset.work_id, "photos: a photo that can't be cleaned has no preview to send instead");
+        return Ok(None);
+    };
+    let file_id = derivative_file_id(asset.work_id, kind, PhotoImageFormat::Jpeg);
+    let size = {
+        let (key, path, file_id) = (key.clone(), preview.path.clone(), file_id.clone());
+        tokio::task::spawn_blocking(move || {
+            key.open(std::path::Path::new(&path), &file_id)
+                .map(|r| r.len())
+        })
+        .await
+        .map_err(io::Error::other)??
+    };
+    let stem = item
+        .name
+        .rsplit_once('.')
+        .map_or(item.name.as_str(), |(stem, _)| stem);
+    taken.remove(&item.name.to_lowercase());
+    let name = unique_name(taken, &format!("{stem}.jpg"));
+    Item::sealed(
+        vault,
+        name,
+        item.modified,
+        key,
+        (&preview.path, size, file_id),
+        None,
+    )
+    .map(Some)
+}
+
 async fn open_items(
     vault: &PhotoVault,
     principal: Principal,
     works: &[WorkId],
+    asked: Option<StripLevel>,
 ) -> Result<Vec<Item>, IngestError> {
     let storage = &vault.storage;
     let mut taken = HashSet::new();
@@ -568,6 +693,7 @@ async fn open_items(
         let Some(media) = storage.photo_download_file(work).await? else {
             continue;
         };
+        let strip = strip_for(vault, principal, &asset, asked).await?;
         let title = storage
             .get_work(work)
             .await?
@@ -587,11 +713,7 @@ async fn open_items(
             }
             _ => title,
         };
-        let offset = asset
-            .taken_offset_minutes
-            .and_then(|m| UtcOffset::from_whole_seconds(m * 60).ok())
-            .unwrap_or(UtcOffset::UTC);
-        let modified = asset.taken_at.to_offset(offset);
+        let modified = taken_locally(&asset);
         // An edited photo comes as edited too, beside what's kept.
         let edited = match asset.edit.as_ref().and_then(|e| e.rendition.as_ref()) {
             Some(rendition) => storage.media_file_by_id(rendition.media_file_id).await?,
@@ -601,24 +723,37 @@ async fn open_items(
             .rsplit_once('.')
             .map_or(name.as_str(), |(stem, _)| stem)
             .to_string();
-        items.push(Item::sealed(
+        let item = Item::sealed(
             vault,
             unique_name(&mut taken, &name),
             modified,
             &key,
-            &media,
-        )?);
+            (&media.path, media.size_bytes, media_file_id(media.id)),
+            strip,
+        )?;
+        items.extend(cleanable(vault, &asset, &key, item, &mut taken).await?);
         if let Some(edited) = edited {
-            items.push(Item::sealed(
+            let item = Item::sealed(
                 vault,
                 unique_name(&mut taken, &format!("{stem} (edited).jpg")),
                 modified,
                 &key,
-                &edited,
-            )?);
+                (&edited.path, edited.size_bytes, media_file_id(edited.id)),
+                strip,
+            )?;
+            items.extend(cleanable(vault, &asset, &key, item, &mut taken).await?);
         }
     }
     Ok(items)
+}
+
+/// When `asset` was taken, at the offset it was taken at.
+pub(super) fn taken_locally(asset: &PhotoAsset) -> OffsetDateTime {
+    let offset = asset
+        .taken_offset_minutes
+        .and_then(|m| UtcOffset::from_whole_seconds(m * 60).ok())
+        .unwrap_or(UtcOffset::UTC);
+    asset.taken_at.to_offset(offset)
 }
 
 /// Hands what's written to the response body a chunk at a time.

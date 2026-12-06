@@ -3,7 +3,7 @@
 //! What the Photos resolvers need the server for beyond storage: keys held
 //! in memory, sealed files on disk, signed byte URLs and background imports.
 
-use async_graphql::{ErrorExtensions as _, SimpleObject};
+use async_graphql::{Enum, ErrorExtensions as _, SimpleObject};
 use noflex_core::{LibraryId, PhotoImportId, SessionId, UserId, WorkId};
 use noflex_storage::{AttachedPhotoFolder, PhotoImport};
 use time::OffsetDateTime;
@@ -18,6 +18,26 @@ pub struct PhotoCaller {
     /// unlock.
     pub session: Option<SessionId>,
     pub library: LibraryId,
+}
+
+/// What a download leaves out of its files, rewriting only their metadata:
+/// the pictures and videos themselves are copied as they are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Enum)]
+pub enum PhotoStrip {
+    /// Where they were taken: GPS and the places named in their metadata.
+    Location,
+    /// Everything but what they need to show right (orientation, colour
+    /// profile, HDR gain map, the layout of a motion photo): location,
+    /// camera, dates, descriptions.
+    All,
+}
+
+/// How a download is put together.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PhotoDownloadOptions {
+    /// What to leave out of the files, beyond what a share already leaves
+    /// out for the caller; `None` keeps what they may see.
+    pub strip: Option<PhotoStrip>,
 }
 
 /// What can go wrong with the Locked Folder, downloads and imports.
@@ -134,12 +154,14 @@ pub trait PhotoVaultService: Send + Sync {
         works: &[WorkId],
         locked: bool,
     ) -> Result<Vec<WorkId>, PhotoVaultError>;
-    /// A signed URL that streams `works` as a zip called `name`.
+    /// A signed URL that streams `works` as a zip called `name`, put
+    /// together as `options` say.
     fn photo_download_url(
         &self,
         caller: PhotoCaller,
         works: Vec<WorkId>,
         name: &str,
+        options: PhotoDownloadOptions,
     ) -> Result<String, PhotoVaultError>;
     /// Start a Takeout import of archives with these names and sizes;
     /// returns it, and a signed URL to `PUT` each archive to, in order. It

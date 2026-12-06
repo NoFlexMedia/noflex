@@ -25,6 +25,7 @@ mod loopback;
 mod map;
 mod optimize;
 mod people;
+mod privacy;
 mod routes;
 mod shared;
 mod still;

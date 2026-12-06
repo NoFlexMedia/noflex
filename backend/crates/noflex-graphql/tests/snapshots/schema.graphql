@@ -3580,8 +3580,13 @@ type Mutation {
 	timeline (`YYYY-MM`). Each is its original while it's kept, else its
 	optimized copy, under the name it was uploaded with, made unique.
 	Locked photos go in only while the Locked Folder is unlocked.
+	
+	`strip` leaves location, or every detail, out of the files, rewriting
+	only their metadata as they stream. Photos shared without location
+	come without it whatever `strip` says. A file whose details can't be
+	removed in place (a RAW) comes as a JPEG of its picture instead.
 	"""
-	preparePhotoDownload(workIds: [ID!], month: String): PhotoDownload!
+	preparePhotoDownload(workIds: [ID!], month: String, strip: PhotoStrip): PhotoDownload!
 	"""
 	Start importing a Google Takeout into the caller's library: name its
 	archives (`.zip`, as Takeout split them), then send each to its URL.
@@ -5275,6 +5280,23 @@ type PhotoSearchHit {
 	`label`, `text`, `camera`, `date`, `meaning`.
 	"""
 	matchedFields: [String!]!
+}
+
+"""
+What a download leaves out of its files, rewriting only their metadata:
+the pictures and videos themselves are copied as they are.
+"""
+enum PhotoStrip {
+	"""
+	Where they were taken: GPS and the places named in their metadata.
+	"""
+	LOCATION
+	"""
+	Everything but what they need to show right (orientation, colour
+	profile, HDR gain map, the layout of a motion photo): location,
+	camera, dates, descriptions.
+	"""
+	ALL
 }
 
 """

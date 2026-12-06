@@ -46,6 +46,7 @@ use super::{
     derive::Pictures,
     files::{FileKey, Reader, Sink, arrived_so_far},
     ingest::{Ingest, IngestError},
+    privacy::{Opened, StripQuery, level_for, serve_cleaned},
 };
 use crate::{
     file_serve::{RangeParse, parse_range},
@@ -64,6 +65,8 @@ pub struct PhotoRouteState {
     pub pictures: Arc<Pictures>,
     /// Uploads a `PUT` is writing now: a second one at once is refused.
     pub writing: Arc<Mutex<HashSet<MediaFileId>>>,
+    /// What files had left out of them lately.
+    pub plans: Arc<super::privacy::Plans>,
 }
 
 impl PhotoRouteState {
@@ -74,6 +77,7 @@ impl PhotoRouteState {
             pictures: Arc::new(Pictures::new(ingest.clone(), ingest.ffmpeg().to_path_buf())),
             ingest,
             writing: Arc::default(),
+            plans: Arc::default(),
         }
     }
 }
@@ -432,6 +436,12 @@ impl AssetFile {
             _ => None,
         }
     }
+
+    /// Whether it's a file as a camera or an edit wrote it, metadata and
+    /// all, rather than a picture made from pixels alone.
+    fn carries_metadata(self) -> bool {
+        !matches!(self, Self::Made(_) | Self::Edited(_, Some(_)))
+    }
 }
 
 /// Whether the request takes AVIF, as browsers that decode it say.
@@ -457,6 +467,7 @@ async fn asset_file(
     axum::Extension(principal): axum::Extension<Principal>,
     Path((work_id, file)): Path<(String, String)>,
     Query(query): Query<TokenQuery>,
+    Query(strip): Query<StripQuery>,
     headers: HeaderMap,
 ) -> Response {
     serve_asset_file(
@@ -464,7 +475,7 @@ async fn asset_file(
         principal,
         &work_id,
         AssetFile::parse(&file),
-        query,
+        (query, strip),
         headers,
     )
     .await
@@ -475,12 +486,13 @@ async fn listed_file(
     axum::Extension(principal): axum::Extension<Principal>,
     Path((work_id, file_id)): Path<(String, String)>,
     Query(query): Query<TokenQuery>,
+    Query(strip): Query<StripQuery>,
     headers: HeaderMap,
 ) -> Response {
     let file = uuid::Uuid::parse_str(&file_id)
         .ok()
         .map(|id| AssetFile::Listed(MediaFileId::from_uuid(id)));
-    serve_asset_file(state, principal, &work_id, file, query, headers).await
+    serve_asset_file(state, principal, &work_id, file, (query, strip), headers).await
 }
 
 async fn edited_file(
@@ -488,6 +500,7 @@ async fn edited_file(
     axum::Extension(principal): axum::Extension<Principal>,
     Path((work_id, rendition, picture)): Path<(String, String, String)>,
     Query(query): Query<TokenQuery>,
+    Query(strip): Query<StripQuery>,
     headers: HeaderMap,
 ) -> Response {
     let kind = match picture.as_str() {
@@ -500,15 +513,17 @@ async fn edited_file(
         .ok()
         .zip(kind)
         .map(|(id, kind)| AssetFile::Edited(MediaFileId::from_uuid(id), kind));
-    serve_asset_file(state, principal, &work_id, file, query, headers).await
+    serve_asset_file(state, principal, &work_id, file, (query, strip), headers).await
 }
 
+/// Serve `file` of `work_id`, leaving out of its bytes what `strip` asks and
+/// what the caller's share holds back.
 async fn serve_asset_file(
     state: PhotoRouteState,
     principal: Principal,
     work_id: &str,
     file: Option<AssetFile>,
-    query: TokenQuery,
+    (query, strip): (TokenQuery, StripQuery),
     headers: HeaderMap,
 ) -> Response {
     let (principal, _) = match byte_route_principal(
@@ -529,9 +544,30 @@ async fn serve_asset_file(
     };
     let avif = accepts_avif(&headers);
     match open_asset_file(&state, principal, work, file, avif).await {
-        Ok((reader, mime, keep)) => {
-            let mut response = serve_sealed(reader, &mime, keep, &headers);
-            if matches!(file, AssetFile::Made(_) | AssetFile::Edited(_, Some(_))) {
+        Ok((opened, asset, key)) => {
+            let level = if file.carries_metadata() {
+                match level_for(
+                    state.storage.as_ref(),
+                    principal.user_id,
+                    &asset,
+                    strip.level(),
+                )
+                .await
+                {
+                    Ok(level) => level,
+                    Err(error) => {
+                        tracing::error!(%error, "photos: reading what's shared failed");
+                        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                    }
+                }
+            } else {
+                None
+            };
+            if let Some(level) = level {
+                return serve_cleaned(&state, &asset, &key, opened, level, &headers).await;
+            }
+            let mut response = serve_sealed(opened.reader, &opened.mime, opened.keep, &headers);
+            if !file.carries_metadata() {
                 response
                     .headers_mut()
                     .insert(header::VARY, HeaderValue::from_static("Accept"));
@@ -542,18 +578,16 @@ async fn serve_asset_file(
     }
 }
 
-type Opened = (Reader, String, Keep);
-
-/// An asset's file opened for reading, its type, and how a client may keep
-/// it: a locked photo's not at all, anything else only while asking again
-/// finds the viewer may still see it.
+/// An asset's file opened for reading, with its type, how a client may keep
+/// it (a locked photo's not at all, anything else only while asking again
+/// finds the viewer may still see it), the asset and its key.
 async fn open_asset_file(
     state: &PhotoRouteState,
     principal: Principal,
     work: WorkId,
     file: AssetFile,
     avif: bool,
-) -> Result<Opened, StatusCode> {
+) -> Result<(Opened, noflex_storage::PhotoAsset, FileKey), StatusCode> {
     let internal = |error: noflex_storage::StorageError| {
         tracing::error!(%error, "photos: reading an asset failed");
         StatusCode::INTERNAL_SERVER_ERROR
@@ -597,21 +631,29 @@ async fn open_asset_file(
         Err(IngestError::Locked) => return Err(StatusCode::FORBIDDEN),
         Err(error) => return Err(opening(error)),
     };
+    let locked = asset.locked;
     let keep = |path: &str| {
-        if asset.locked {
+        if locked {
             Keep::Never
         } else {
             Keep::file(path)
         }
     };
+    let opened = |reader, mime: &str, path: String, file| Opened {
+        reader,
+        mime: mime.to_string(),
+        keep: keep(&path),
+        path,
+        file,
+    };
     if let AssetFile::Made(kind) = file {
         let (reader, format, path) = open_picture(state, &asset, &key, kind, avif).await?;
-        return Ok((reader, format.mime().to_string(), keep(&path)));
+        return Ok((opened(reader, format.mime(), path, None), asset, key));
     }
     if let AssetFile::Edited(rendition, kind) = file {
         let (reader, mime, path) =
             super::edit::open_edited(state, &asset, &key, rendition, kind, avif).await?;
-        return Ok((reader, mime.to_string(), keep(&path)));
+        return Ok((opened(reader, mime, path, None), asset, key));
     }
     let files = state.storage.photo_files(work).await.map_err(internal)?;
     let pick = |role: PhotoFileRole, origins: &[PhotoFileOrigin]| -> Option<&PhotoFile> {
@@ -642,7 +684,9 @@ async fn open_asset_file(
         .open_file(&key, chosen)
         .await
         .map_err(opening)?;
-    Ok((reader, chosen.mime.clone(), keep(&chosen.path)))
+    let (mime, path) = (chosen.mime.clone(), chosen.path.clone());
+    let chosen = chosen.clone();
+    Ok((opened(reader, &mime, path, Some(chosen)), asset, key))
 }
 
 /// `asset`'s thumbnail or preview, opened with `key`, in the format asked

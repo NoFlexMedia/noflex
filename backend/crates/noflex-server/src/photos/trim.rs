@@ -17,7 +17,9 @@ use axum::{
 };
 use noflex_auth::Principal;
 use noflex_core::WorkId;
-use noflex_storage::{PhotoFile, PhotoFileOrigin, PhotoFileRole, PhotoMedia, PhotoTrim};
+use noflex_storage::{
+    PhotoAsset, PhotoFile, PhotoFileOrigin, PhotoFileRole, PhotoMedia, PhotoTrim,
+};
 use tokio::io::AsyncReadExt as _;
 
 use super::{
@@ -32,6 +34,7 @@ pub(super) async fn trimmed(
     axum::Extension(principal): axum::Extension<Principal>,
     Path((work_id, revision)): Path<(String, i64)>,
     Query(query): Query<TokenQuery>,
+    Query(strip): Query<super::privacy::StripQuery>,
 ) -> Response {
     let (principal, _) = match byte_route_principal(
         state.storage.as_ref(),
@@ -48,19 +51,27 @@ pub(super) async fn trimmed(
     let Ok(work) = uuid::Uuid::parse_str(&work_id).map(WorkId::from_uuid) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let (key, source, trim, name) = match trim_of(&state, principal, work, revision).await {
+    let (key, source, trim, name, asset) = match trim_of(&state, principal, work, revision).await {
         Ok(found) => found,
         Err(status) => return status.into_response(),
     };
-    match cut(
-        state.ingest.clone(),
-        &key,
-        &source,
-        Some(trim),
-        Metadata::Keep,
+    // A cut is remuxed anyway, so anything left out leaves everything out.
+    let metadata = match super::privacy::level_for(
+        state.storage.as_ref(),
+        principal.user_id,
+        &asset,
+        strip.level(),
     )
     .await
     {
+        Ok(None) => Metadata::Keep,
+        Ok(Some(_)) => Metadata::Strip,
+        Err(error) => {
+            tracing::error!(%work, %error, "photos: reading what's shared failed");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    match cut(state.ingest.clone(), &key, &source, Some(trim), metadata).await {
         Ok(body) => {
             let mut headers = HeaderMap::new();
             headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("video/mp4"));
@@ -92,15 +103,16 @@ pub(super) async fn trimmed(
     }
 }
 
-/// The key the video is sealed under, the file to cut, the trim, and the
-/// name it was uploaded as, when `revision` is its edit now. A locked
-/// video is its owner's alone, from a session holding its folder open.
+/// The key the video is sealed under, the file to cut, the trim, the name
+/// it was uploaded as and the video, when `revision` is its edit now. A
+/// locked video is its owner's alone, from a session holding its folder
+/// open.
 async fn trim_of(
     state: &PhotoRouteState,
     principal: Principal,
     work: WorkId,
     revision: i64,
-) -> Result<(FileKey, PhotoFile, PhotoTrim, String), StatusCode> {
+) -> Result<(FileKey, PhotoFile, PhotoTrim, String, PhotoAsset), StatusCode> {
     let internal = |error: noflex_storage::StorageError| {
         tracing::error!(%error, "photos: reading a trim failed");
         StatusCode::INTERNAL_SERVER_ERROR
@@ -159,7 +171,7 @@ async fn trim_of(
         .map_err(internal)?
         .map(|work| work.title)
         .unwrap_or_default();
-    Ok((key, source, trim, name))
+    Ok((key, source, trim, name, asset))
 }
 
 /// What a cut keeps of the video's own metadata.
@@ -167,8 +179,9 @@ async fn trim_of(
 pub(super) enum Metadata {
     /// Its owner's copy: when and where it was taken go with it.
     Keep,
-    /// For anyone holding a public link: none of it, so not where it was
-    /// taken. Data tracks (a phone's timed location) are dropped either way.
+    /// For anyone holding a public link, or shared it without location, or
+    /// asking for less: none of it, so not where it was taken. Data tracks
+    /// (a phone's timed location) are dropped either way.
     Strip,
 }
 

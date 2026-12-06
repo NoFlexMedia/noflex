@@ -11,7 +11,7 @@ use time::OffsetDateTime;
 
 use super::{
     locked::{caller, storage, unlocked, vault},
-    service::{PhotoCaller, ServerKeyExport, ServerKeyFile},
+    service::{PhotoCaller, PhotoDownloadOptions, PhotoStrip, ServerKeyExport, ServerKeyFile},
 };
 use crate::{access, error::gql_err};
 
@@ -147,11 +147,17 @@ impl PhotoTransferMutation {
     /// timeline (`YYYY-MM`). Each is its original while it's kept, else its
     /// optimized copy, under the name it was uploaded with, made unique.
     /// Locked photos go in only while the Locked Folder is unlocked.
+    ///
+    /// `strip` leaves location, or every detail, out of the files, rewriting
+    /// only their metadata as they stream. Photos shared without location
+    /// come without it whatever `strip` says. A file whose details can't be
+    /// removed in place (a RAW) comes as a JPEG of its picture instead.
     async fn prepare_photo_download(
         &self,
         ctx: &Context<'_>,
         work_ids: Option<Vec<WorkId>>,
         month: Option<String>,
+        strip: Option<PhotoStrip>,
     ) -> async_graphql::Result<PhotoDownload> {
         let storage = storage(ctx)?;
         // Photos shared with the caller download too, so one without a
@@ -216,7 +222,7 @@ impl PhotoTransferMutation {
         }
         let count = u32::try_from(works.len()).unwrap_or(u32::MAX);
         let url = vault(ctx)?
-            .photo_download_url(caller, works, &file_name)
+            .photo_download_url(caller, works, &file_name, PhotoDownloadOptions { strip })
             .map_err(gql_err)?;
         Ok(PhotoDownload {
             url,

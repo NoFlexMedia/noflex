@@ -17,7 +17,8 @@ use base64::Engine as _;
 use noflex_auth::{JwtConfig, auth_middleware};
 use noflex_core::{LibraryId, PhotoImportId, WorkId};
 use noflex_graphql::photos::{
-    PhotoCaller, PhotoVaultError, PhotoVaultService, ServerKeyExport, ServerKeyFile,
+    PhotoCaller, PhotoDownloadOptions, PhotoVaultError, PhotoVaultService, ServerKeyExport,
+    ServerKeyFile,
 };
 use noflex_plugin_host::{BackgroundTaskHandle, PressureHandle};
 use noflex_storage::{
@@ -284,6 +285,7 @@ impl PhotoVaultService for PhotoVault {
         caller: PhotoCaller,
         works: Vec<WorkId>,
         name: &str,
+        options: PhotoDownloadOptions,
     ) -> Result<String, PhotoVaultError> {
         if works.is_empty() || works.len() > zip::MAX_DOWNLOAD {
             return Err(PhotoVaultError::Invalid(format!(
@@ -293,7 +295,13 @@ impl PhotoVaultService for PhotoVault {
         }
         let ticket = self
             .downloads
-            .prepare(caller.user, caller.session, works, name.to_string())
+            .prepare(
+                caller.user,
+                caller.session,
+                works,
+                name.to_string(),
+                options.strip.map(super::privacy::level_of),
+            )
             .map_err(PhotoVaultError::internal)?;
         self.signed(
             caller,

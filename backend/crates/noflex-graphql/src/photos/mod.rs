@@ -24,7 +24,8 @@ mod transfer;
 
 pub use locked::{LockedFolderMutation, LockedFolderQuery, PhotoLockedFolder, RESET_CONFIRMATION};
 pub use service::{
-    PhotoCaller, PhotoVaultError, PhotoVaultService, ServerKeyExport, ServerKeyFile,
+    PhotoCaller, PhotoDownloadOptions, PhotoStrip, PhotoVaultError, PhotoVaultService,
+    ServerKeyExport, ServerKeyFile,
 };
 pub use transfer::{PhotoTransferMutation, PhotoTransferQuery};
 mod albums;
@@ -35,8 +36,8 @@ mod social;
 
 pub use albums::{PhotoAlbumsMutation, PhotoAlbumsQuery};
 pub use organize::PhotoOrganizeMutation;
-pub use privacy::PhotoPrivacyMutation;
 use organize::{PhotoScopeInput, scope_of};
+pub use privacy::PhotoPrivacyMutation;
 pub(crate) use sharing::JwtLinkTokens;
 pub use sharing::{PhotoSharingMutation, PhotoSharingQuery, shared_photo_token_target};
 pub(crate) use social::activity_stream as album_activity_stream;

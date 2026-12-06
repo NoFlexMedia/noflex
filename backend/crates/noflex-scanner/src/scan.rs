@@ -2,10 +2,11 @@
 //
 // The one-shot scan pipeline.
 //
-// Each candidate gets a scan key. Movies, music and photos are keyed by
-// their path under the library root, so two paths that point at the same
-// canonical work stay separate candidates and merging is the metadata
-// provider's job. Seasons and episodes are keyed by show name and number
+// Each candidate gets a scan key. Music and photos are keyed by their path
+// under the library root. A movie is keyed by its own folder, or by its
+// title and year where one folder (or the root) holds several movies, so a
+// movie's versions share a key wherever they sit side by side; nothing
+// merges works after the scan. Seasons and episodes are keyed by show name and number
 // instead: quality-split season folders (`Season 01 (1080p)`,
 // `Season 01 (4K)`) hold versions of the same episodes, not new ones.
 
@@ -1078,16 +1079,7 @@ fn movie_scan_key(library_id: LibraryId, identity: &MovieIdentity, roots: &[Path
             relative_slug(folder, roots),
             slugify(movie)
         ),
-        MovieIdentity::Bare(p) => {
-            // For bare files, drop the extension so two re-encodes of the
-            // same bare file (`x.mkv` → `x.mp4`) still dedupe — but two
-            // files with different stems remain separate.
-            let stem_path = p.with_extension("");
-            format!(
-                "fs:movie:{lib_uuid}:bare:{}",
-                relative_slug(&stem_path, roots)
-            )
-        }
+        MovieIdentity::Bare { movie } => format!("fs:movie:{lib_uuid}:bare:{}", slugify(movie)),
     }
 }
 

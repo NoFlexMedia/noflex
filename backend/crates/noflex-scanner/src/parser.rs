@@ -47,8 +47,10 @@ pub enum MovieIdentity {
     /// (`movie`), so a movie's versions and parts there still share one.
     InCollection { folder: PathBuf, movie: String },
     /// File lives at a library root with no enclosing folder. Identity is
-    /// the file path itself (each bare file is its own candidate).
-    Bare(PathBuf),
+    /// the file's own title and year (`movie`), as in a collection, so
+    /// `Heat (1995).mkv` and `Heat (1995) - 2160p.mkv` are versions of one
+    /// movie. A file whose name yields no title is named by its stem.
+    Bare { movie: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -672,7 +674,12 @@ pub fn classify_movie(file: &Path, roots: &[PathBuf]) -> Option<MovieClassificat
     // over a dated file ("Black Panther/Black Panther - Wakanda Forever
     // (2022).mkv") is a franchise, and the file names the movie.
     let (identity, parsed) = if parent == root {
-        (MovieIdentity::Bare(file.to_path_buf()), file_parsed)
+        let movie = match file_parsed.year {
+            _ if file_parsed.title.is_empty() => stem.to_string(),
+            Some(year) => format!("{} ({year})", file_parsed.title),
+            None => file_parsed.title.clone(),
+        };
+        (MovieIdentity::Bare { movie }, file_parsed)
     } else {
         let folder_name = parent.file_name().and_then(|s| s.to_str()).unwrap_or("");
         let folder_parsed = parse_filename_movie(folder_name);
@@ -1356,7 +1363,7 @@ mod tests {
     fn classify_bare_at_root() {
         let p = PathBuf::from("/lib/Inception (2010).mkv");
         let c = classify_movie(&p, &roots()).expect("classifies");
-        assert!(matches!(c.identity, MovieIdentity::Bare(_)));
+        assert!(matches!(c.identity, MovieIdentity::Bare { .. }));
         assert_eq!(c.parsed.title, "Inception");
         assert_eq!(c.parsed.year, Some(2010));
     }
@@ -1365,7 +1372,7 @@ mod tests {
     fn classify_torrent_multidash_at_root() {
         let p = PathBuf::from("/lib/Mission - Impossible - Ghost Protocol - 1080p AV1 BluRay.mp4");
         let c = classify_movie(&p, &roots()).expect("classifies");
-        assert!(matches!(c.identity, MovieIdentity::Bare(_)));
+        assert!(matches!(c.identity, MovieIdentity::Bare { .. }));
         assert_eq!(c.parsed.title, "Mission - Impossible - Ghost Protocol");
         assert_eq!(c.parsed.year, None);
     }
@@ -1437,6 +1444,63 @@ mod tests {
         assert_ne!(
             identity("Guardians of the Galaxy (2014).mkv"),
             identity("Guardians of the Galaxy Vol. 2 (2017).mkv"),
+        );
+    }
+
+    #[test]
+    fn classify_collection_keeps_numbered_sequels_apart() {
+        for (folder, names) in [
+            (
+                "A Quiet Place",
+                [
+                    "A Quiet Place (2018) - 1080p AV1 BluRay.mkv",
+                    "A Quiet Place Part II (2021) - 1080p AV1 BluRay.mkv",
+                    "A Quiet Place - Day One (2024) - 1080p AV1 BluRay.mkv",
+                ],
+            ),
+            (
+                "Atlas Shrugged",
+                [
+                    "Atlas Shrugged - Part I (2011).mp4",
+                    "Atlas Shrugged - Part II (2012).mkv",
+                    "Atlas Shrugged - Part III (2014).mp4",
+                ],
+            ),
+        ] {
+            let classified: Vec<_> = names
+                .iter()
+                .map(|name| {
+                    let path = PathBuf::from("/lib").join(folder).join(name);
+                    classify_movie(&path, &roots()).expect(name)
+                })
+                .collect();
+            for (i, c) in classified.iter().enumerate() {
+                assert_eq!(c.parsed.part, None, "{}", names[i]);
+                for other in &classified[i + 1..] {
+                    assert_ne!(c.identity, other.identity, "{}", names[i]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn classify_bare_versions_share_identity() {
+        let identity = |name: &str| {
+            classify_movie(&PathBuf::from("/lib").join(name), &roots())
+                .expect(name)
+                .identity
+        };
+        assert_eq!(
+            identity("A Beautiful Mind (2001).mkv"),
+            identity("A Beautiful Mind (2001) - 1080p AV1 Web.mkv"),
+        );
+        assert_eq!(
+            identity("American Beauty (1999).mkv"),
+            identity("American Beauty (1999) - 1080p AV1 BluRay.mp4"),
+        );
+        assert_ne!(
+            identity("Fantastic Four (2005).mkv"),
+            identity("Fantastic Four (2015).mkv"),
         );
     }
 

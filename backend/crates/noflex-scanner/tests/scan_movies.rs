@@ -4,9 +4,9 @@
 //
 // Scanner identity is filesystem-location-based: same folder = same Movie
 // (multi-part / multi-edition); different folder OR bare-vs-folder = SEPARATE
-// candidate Works. A year-less folder of dated files is a collection, where
-// each title and year is its own Movie. Merging across candidates is the metadata provider's job,
-// which is intentionally not exercised here.
+// candidate Works. A year-less folder of dated files is a collection, and
+// the library root holds loose files: in both, each title and year is its
+// own Movie.
 
 use noflex_core::{ExternalIdKind, MetadataStatus};
 use noflex_scanner::{FilesystemScanner, ScanSummary, slugify};
@@ -18,8 +18,8 @@ fn folder_key(lib: uuid::Uuid, folder_rel: &str) -> String {
     format!("fs:movie:{lib}:folder:{}", slugify(folder_rel))
 }
 
-fn bare_key(lib: uuid::Uuid, stem_rel: &str) -> String {
-    format!("fs:movie:{lib}:bare:{}", slugify(stem_rel))
+fn bare_key(lib: uuid::Uuid, movie: &str) -> String {
+    format!("fs:movie:{lib}:bare:{}", slugify(movie))
 }
 
 fn collection_key(lib: uuid::Uuid, folder_rel: &str, movie: &str) -> String {
@@ -359,10 +359,7 @@ async fn multi_dash_torrent_title_preserved() {
     assert_eq!(summary.errored, 0);
 
     let lib_uuid = h.library_id.into_uuid();
-    let key = bare_key(
-        lib_uuid,
-        "Mission - Impossible - Ghost Protocol - 1080p AV1 BluRay",
-    );
+    let key = bare_key(lib_uuid, "Mission - Impossible - Ghost Protocol");
     let hit = h
         .storage
         .works_by_external_id(ExternalIdKind::Custom, &key)
@@ -396,7 +393,7 @@ async fn dot_separated_scene_release() {
         .storage
         .works_by_external_id(
             ExternalIdKind::Custom,
-            &bare_key(lib_uuid, "Inception.2010.1080p.BluRay.x264-SPARKS"),
+            &bare_key(lib_uuid, "Inception (2010)"),
         )
         .await
         .unwrap();
@@ -421,7 +418,7 @@ async fn group_bracket_prefix_stripped() {
     assert_eq!(summary.added, 1);
 
     let lib_uuid = h.library_id.into_uuid();
-    let key = bare_key(lib_uuid, "[Tigole] Inception (2010) 4K HDR Atmos");
+    let key = bare_key(lib_uuid, "Inception (2010)");
     let hit = h
         .storage
         .works_by_external_id(ExternalIdKind::Custom, &key)
@@ -513,7 +510,7 @@ async fn three_distinct_candidates_for_same_title() {
         h.storage
             .works_by_external_id(
                 ExternalIdKind::Custom,
-                &bare_key(lib_uuid, "Inception.2010.1080p.BluRay.x264")
+                &bare_key(lib_uuid, "Inception (2010)")
             )
             .await
             .unwrap()
@@ -869,6 +866,38 @@ async fn collection_folder_holds_one_work_per_movie() {
             .unwrap();
         assert_eq!(files.len(), versions, "{movie}");
     }
+}
+
+#[tokio::test]
+async fn loose_versions_at_the_root_share_one_work() {
+    let h = common::build(LibraryKind::Movies).await;
+    common::touch(&h.lib_root, "A Beautiful Mind (2001).mkv", b"a");
+    common::touch(
+        &h.lib_root,
+        "A Beautiful Mind (2001) - 1080p AV1 Web.mkv",
+        b"b",
+    );
+
+    let scanner = FilesystemScanner::new(h.storage.clone());
+    let summary = scanner.scan_library(h.library_id).await.expect("scan");
+    assert_eq!((summary.added, summary.errored), (2, 0));
+
+    let works = h
+        .storage
+        .works_by_external_id(
+            ExternalIdKind::Custom,
+            &bare_key(h.library_id.into_uuid(), "A Beautiful Mind (2001)"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(works.len(), 1);
+    let editions = h.storage.editions_for_work(works[0].id).await.unwrap();
+    let files = h
+        .storage
+        .media_files_for_edition(editions[0].id)
+        .await
+        .unwrap();
+    assert_eq!(files.len(), 2);
 }
 
 // ---- Stopping a scan ----------------------------------------------------

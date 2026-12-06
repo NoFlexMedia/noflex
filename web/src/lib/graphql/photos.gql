@@ -121,8 +121,8 @@ mutation DismissPhotoMemory($id: String!) {
   dismissPhotoMemory(id: $id)
 }
 
-query PhotoChecksumsPresent($checksums: [String!]!) @cache(policy: NetworkOnly) {
-  photoChecksumsPresent(checksums: $checksums)
+query PhotoChecksumsPresent($checksums: [String!]!, $locked: Boolean!) @cache(policy: NetworkOnly) {
+  photoChecksumsPresent(checksums: $checksums, locked: $locked, restore: true)
 }
 
 mutation BeginPhotoUpload($input: BeginPhotoUploadInput!) {

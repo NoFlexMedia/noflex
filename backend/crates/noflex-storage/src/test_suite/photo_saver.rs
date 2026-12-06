@@ -465,6 +465,17 @@ async fn originals_go_after_their_grace_and_come_back_on_upload<S: Storage + ?Si
         (300, 0, 300, 0),
         "the copy counts once its original is gone"
     );
+    let present = |restore: bool| async move {
+        store
+            .photo_checksums_present(library, &[checksum(50)], false, restore)
+            .await
+            .expect("present")
+    };
+    assert_eq!(present(false).await, vec![checksum(50)], "backup skips it");
+    assert!(
+        present(true).await.is_empty(),
+        "a deliberate upload sends it, to bring its original back"
+    );
 
     // Sending the original again brings it back, kept as original.
     let mut again = make_upload(library, 50, 1000);
@@ -539,6 +550,14 @@ async fn originals_go_after_their_grace_and_come_back_on_upload<S: Storage + ?Si
             .expect("begin"),
         UploadStart::Existing(other.work.id)
     );
+    assert_eq!(
+        store
+            .photo_checksums_present(library, &[checksum(51)], false, true)
+            .await
+            .expect("present"),
+        vec![checksum(51)],
+        "nothing to restore it as, so it's had"
+    );
     store.delete_user(owner).await.expect("delete");
 }
 
@@ -596,7 +615,7 @@ async fn captures_that_arrive_apart_are_put_together<S: Storage + ?Sized>(store:
     );
     assert_eq!(
         store
-            .photo_checksums_present(library, &[checksum(61)])
+            .photo_checksums_present(library, &[checksum(61)], false, false)
             .await
             .expect("present"),
         vec![checksum(61)],

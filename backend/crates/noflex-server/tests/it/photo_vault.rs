@@ -361,6 +361,18 @@ async fn a_locked_photo_shows_only_in_the_unlocked_folder() {
         .await["photoChecksumsPresent"],
         serde_json::json!([])
     );
+    let in_folder =
+        format!(r#"{{ photoChecksumsPresent(checksums: ["{checksum}"], locked: true) }}"#);
+    assert_eq!(
+        f.data(f.owner, &in_folder).await["photoChecksumsPresent"],
+        serde_json::json!([checksum]),
+        "asked about the folder, what's in it counts"
+    );
+    assert_eq!(
+        f.code(f.elsewhere, &in_folder).await,
+        "LOCKED_FOLDER_LOCKED",
+        "only a session that has it unlocked may ask"
+    );
 
     // Its bytes come only to the session that unlocked it.
     let original = format!("/photos/assets/{secret}/original");

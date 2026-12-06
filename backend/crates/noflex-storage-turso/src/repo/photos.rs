@@ -862,26 +862,46 @@ pub(crate) async fn checksums_present(
     conn: &Connection,
     library: LibraryId,
     checksums: &[String],
+    locked: bool,
+    restore: bool,
 ) -> StorageResult<Vec<String>> {
+    // Restoring needs leave to keep originals, as beginning the upload does.
+    let restoring = restore && {
+        let owner = get_library(conn, library)
+            .await?
+            .ok_or(StorageError::NotFound)?
+            .owner_id;
+        get_policy(conn, owner)
+            .await?
+            .unwrap_or_else(|| PhotoPolicy::default_for(owner))
+            .allow_original
+    };
     let mut present = Vec::new();
     // One bounded query per chunk keeps the parameter count small.
     for chunk in checksums.chunks(200) {
-        let placeholders = (2..chunk.len() + 2)
+        let placeholders = (4..chunk.len() + 4)
             .map(|i| format!("?{i}"))
             .collect::<Vec<_>>()
             .join(",");
-        let mut params = vec![id(library.into_uuid())];
+        let mut params = vec![
+            id(library.into_uuid()),
+            Value::Integer(i64::from(locked)),
+            Value::Integer(i64::from(restoring)),
+        ];
         for checksum in chunk {
             params.push(checksum_blob(checksum)?);
         }
         let mut rows = conn
             .query(
                 &format!(
-                    "SELECT checksum FROM photo_assets WHERE library_id = ?1 AND locked = 0 \
+                    "SELECT checksum FROM photo_assets WHERE library_id = ?1 AND locked = ?2 \
                          AND checksum IN ({placeholders}) \
+                         AND (?3 = 0 OR EXISTS (SELECT 1 FROM photo_files o \
+                             WHERE o.work_id = photo_assets.work_id AND o.role = 'primary' \
+                                 AND o.origin = 'upload')) \
                      UNION SELECT f.checksum FROM photo_files f \
                          JOIN photo_assets a ON a.work_id = f.work_id \
-                         WHERE a.library_id = ?1 AND a.locked = 0 \
+                         WHERE a.library_id = ?1 AND a.locked = ?2 \
                              AND f.checksum IN ({placeholders})"
                 ),
                 params,

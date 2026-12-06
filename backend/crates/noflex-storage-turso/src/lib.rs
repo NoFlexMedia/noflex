@@ -1177,9 +1177,11 @@ impl Storage for TursoStore {
         &self,
         library: LibraryId,
         checksums: &[String],
+        locked: bool,
+        restore: bool,
     ) -> StorageResult<Vec<String>> {
         let (_schema, conn) = self.reader().await?;
-        repo::photos::checksums_present(&conn, library, checksums).await
+        repo::photos::checksums_present(&conn, library, checksums, locked, restore).await
     }
     async fn photo_device_assets_present(
         &self,

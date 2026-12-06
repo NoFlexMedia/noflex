@@ -179,23 +179,33 @@ class Uploads {
     }
   }
 
-  /** Leave out what the library already has, then send the rest. */
+  /**
+   * Leave out what the library already has where each is going, then send
+   * the rest. A photo kept only as its optimized copy is sent, to bring its
+   * original back, and one out in the library sent to the Locked Folder is
+   * begun, which moves it in.
+   */
   async #check(): Promise<void> {
     if (!this.#checkQueue.length) return;
     const batch = this.#checkQueue.splice(0, CHECK_BATCH);
-    let present = new Set<string>();
+    const where = ({ locked, sha256 }: { locked: boolean; sha256: string }) => `${locked ? "locked" : "library"}:${sha256}`;
+    const present = new Set<string>();
     try {
-      const data = await request(new PhotoChecksumsPresentStore(), { checksums: [...new Set(batch.map((item) => item.sha256))] });
-      present = new Set(data.photoChecksumsPresent);
+      for (const locked of [false, true]) {
+        const checksums = [...new Set(batch.filter((item) => item.locked === locked).map((item) => item.sha256))];
+        if (!checksums.length) continue;
+        const data = await request(new PhotoChecksumsPresentStore(), { checksums, locked });
+        for (const sha256 of data.photoChecksumsPresent) present.add(where({ locked, sha256 }));
+      }
     } catch {
       // Beginning each one finds the ones it has anyway.
     }
-    // The same file twice in one go goes up once.
-    const queued = new Set(this.items.filter((item) => item.sha256 && ["waiting", "sending", "done"].includes(item.status)).map((item) => item.sha256));
+    // The same file twice in one go to the same place goes up once.
+    const queued = new Set(this.items.filter((item) => item.sha256 && ["waiting", "sending", "done"].includes(item.status)).map(where));
     for (const item of batch) {
       if (item.status !== "hashing") continue;
-      item.status = present.has(item.sha256) || queued.has(item.sha256) ? "skipped" : "waiting";
-      queued.add(item.sha256);
+      item.status = present.has(where(item)) || queued.has(where(item)) ? "skipped" : "waiting";
+      queued.add(where(item));
     }
     this.#pump();
   }

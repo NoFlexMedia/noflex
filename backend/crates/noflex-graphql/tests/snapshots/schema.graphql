@@ -6474,8 +6474,14 @@ type Query {
 	"""
 	Which of `checksums` (SHA-256, hex) the caller's library already has, so a device
 	skips sending them. At most 1000 a call.
+	
+	Ask with `locked` about files bound for the Locked Folder, which this session must have
+	unlocked: only what's in the folder counts, as beginning the upload of a photo out in the
+	library moves it in. With `restore`, a photo kept only as its optimized copy doesn't
+	count when sending it would bring its original back (`RESTORE`): a deliberate upload
+	asks this, while backup leaves it off so the storage saver's discards aren't undone.
 	"""
-	photoChecksumsPresent(checksums: [String!]!): [String!]!
+	photoChecksumsPresent(checksums: [String!]!, locked: Boolean! = false, restore: Boolean! = false): [String!]!
 	"""
 	The months `scope` has photos and videos in, newest first, with how
 	many: enough to lay out a scrubber and placeholders for all of it

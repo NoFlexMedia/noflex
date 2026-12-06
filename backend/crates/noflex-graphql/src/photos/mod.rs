@@ -183,10 +183,18 @@ impl PhotosQuery {
 
     /// Which of `checksums` (SHA-256, hex) the caller's library already has, so a device
     /// skips sending them. At most 1000 a call.
+    ///
+    /// Ask with `locked` about files bound for the Locked Folder, which this session must have
+    /// unlocked: only what's in the folder counts, as beginning the upload of a photo out in the
+    /// library moves it in. With `restore`, a photo kept only as its optimized copy doesn't
+    /// count when sending it would bring its original back (`RESTORE`): a deliberate upload
+    /// asks this, while backup leaves it off so the storage saver's discards aren't undone.
     async fn photo_checksums_present(
         &self,
         ctx: &Context<'_>,
         checksums: Vec<String>,
+        #[graphql(default)] locked: bool,
+        #[graphql(default)] restore: bool,
     ) -> async_graphql::Result<Vec<String>> {
         if checksums.len() > MAX_CHECKSUMS {
             return Err(async_graphql::Error::new(format!(
@@ -201,9 +209,18 @@ impl PhotosQuery {
             return Err(async_graphql::Error::new("a checksum is 64 hex digits"));
         }
         let storage = storage(ctx)?;
-        let library = own_library(storage, access::user(ctx)?).await?;
+        let user = access::user(ctx)?;
+        let library = own_library(storage, user).await?;
+        let caller = PhotoCaller {
+            user,
+            session: noflex_storage::access::caller_session(ctx),
+            library: library.library_id,
+        };
+        if locked && !locked::unlocked(ctx, caller) {
+            return Err(crate::error::gql_err(PhotoVaultError::Locked));
+        }
         storage
-            .photo_checksums_present(library.library_id, &checksums)
+            .photo_checksums_present(library.library_id, &checksums, locked, restore)
             .await
             .map_err(gql_err)
     }

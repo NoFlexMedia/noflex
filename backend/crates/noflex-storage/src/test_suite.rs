@@ -13194,7 +13194,7 @@ async fn photo_uploads_dedupe_reserve_and_commit<S: Storage + ?Sized>(store: &S)
     );
     assert_eq!(
         store
-            .photo_checksums_present(library.id, &[checksum(1), checksum(2)])
+            .photo_checksums_present(library.id, &[checksum(1), checksum(2)], false, false)
             .await
             .expect("present"),
         vec![checksum(1)]

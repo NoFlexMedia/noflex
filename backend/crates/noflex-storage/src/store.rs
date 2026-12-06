@@ -587,11 +587,15 @@ pub trait Storage: crate::PhotoIntelligenceStorage + Send + Sync + 'static {
         month: &str,
     ) -> StorageResult<Vec<PhotoAsset>>;
     /// Which of `checksums` (SHA-256, hex) `library` already has, as an asset
-    /// or as a part of one.
+    /// or as a part of one, in its Locked Folder when `locked` and out of it
+    /// otherwise. With `restore`, a photo kept only as its optimized copy
+    /// that sending again would bring the original back to isn't had.
     async fn photo_checksums_present(
         &self,
         library: LibraryId,
         checksums: &[String],
+        locked: bool,
+        restore: bool,
     ) -> StorageResult<Vec<String>>;
     /// Which of `device_asset_ids` (a device's own ids for its files)
     /// `library` already has a photo for, trashed ones included, each once.

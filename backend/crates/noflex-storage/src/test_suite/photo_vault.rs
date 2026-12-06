@@ -313,11 +313,26 @@ pub(super) async fn locked_photos_are_hidden_everywhere<S: Storage + ?Sized>(sto
         store
             .photo_checksums_present(
                 library.id,
-                &[kept.asset.checksum.clone(), hidden.asset.checksum.clone()]
+                &[kept.asset.checksum.clone(), hidden.asset.checksum.clone()],
+                false,
+                false,
             )
             .await
             .expect("checksums"),
         vec![kept.asset.checksum.clone()]
+    );
+    assert_eq!(
+        store
+            .photo_checksums_present(
+                library.id,
+                &[kept.asset.checksum.clone(), hidden.asset.checksum.clone()],
+                true,
+                false,
+            )
+            .await
+            .expect("checksums"),
+        vec![hidden.asset.checksum.clone()],
+        "asked for the Locked Folder, one out in the library is begun, to move in"
     );
     assert!(
         store

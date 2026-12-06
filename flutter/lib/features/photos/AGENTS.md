@@ -59,11 +59,22 @@ The web's `PhotosNav`: Photos, Albums, Sharing, Favorites, Archive, Trash and th
 
 ## Search, people, places, duplicates
 
-`intelligence/` is the web's `/photos/search`, `/people`, `/places` and `/duplicates`, over `PhotoGrid`, whose viewer can only save.
+`intelligence/` is the web's `/photos/search`, `/people`, `/places` and `/duplicates`.
+
+- **A person's, a place's and a map dot's photos are a `PhotoSet`** (`photo_set.dart`): handed to a `ScopedTimeline` as months it already has, so they get the timeline's layout, picking, selection bar and a viewer over just them (`ScopeKind.found`). A view's own actions lead the bar (`extraActions`), as "Not them" on a person's page.
+- Search and duplicates keep `PhotoGrid`, whose viewer can only save: search is ranked by relevance and duplicates by group, not by date.
+- **Tapping a dot or a cluster on the map picks its photos**, shown beside the map 900 wide and up and under it narrower, behind a chip that puts the places back. Only the viewer zooms the map. The points carry no pictures, so a pick reads each photo (`readPhotos`, eight at a time); with nothing picked the pane lists places rather than whatever is in view.
 
 - **The map draws itself.** The server proxies an OpenMapTiles style under `/photos/map/` (signed-in requests; `noflex-map://x` is `/photos/map/x`). `PlacesMap` reads the style's raster source (shaded relief, for the world as a whole) and its vector tiles (`mvt.dart`, a small Mapbox Vector Tile reader) and draws water, land, boundaries, roads and place names in the style's colours, rather than bringing in a map library for one page. No `photoMap` (the plugin off) shows the list alone.
 - Partner sharing limited to people picks them with `PeoplePicker`.
 - **People and Search carry `AnalysisNote`** (`analysis_note.dart`, the web's `AnalysisNote.svelte`) from `photoAnalysis`: models not set up on this server, photos still being read, photos that couldn't be. It says nothing once all's read, so an empty page means nothing was found; People's empty state says when the models aren't there at all. Kinds are handled by name and a failed read shows no note, so a server that knows more than the app doesn't break the page.
+
+## Cards
+
+Album, person and place cards follow `WorkCard` (`photo_cards.dart`): the picture lifts under a pointer rather than tinting, and a long press, a right click or the ⋮ a pointer reveals opens the card's menu, a sheet on a phone and a dialog with room.
+
+- An album's actions are `album_menu.dart`, shared by its card and its page, and offer only what the viewer's role permits. Sheets that need the whole album read `photoAlbum` first.
+- A person's or pet's are `openClusterMenu` (`people_page.dart`): open, rename, hide, merge into another of the same kind.
 
 ## Saving
 

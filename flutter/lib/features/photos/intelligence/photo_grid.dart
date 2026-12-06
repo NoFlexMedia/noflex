@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// What search, people, places and duplicates show photos with: an even grid
-// of squares, as the web's `AssetGrid.svelte`, and a person's or pet's face
-// cut from their cover, as its `FaceCover.svelte`.
+// What search and duplicates show photos with: an even grid of squares, as
+// the web's `AssetGrid.svelte`, ranked or grouped rather than dated; and a
+// person's or pet's face cut from their cover, as its `FaceCover.svelte`.
 
 import 'package:flutter/material.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';

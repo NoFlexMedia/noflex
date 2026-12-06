@@ -21,33 +21,19 @@ import '../../../widgets/nf_button.dart';
 import '../../../widgets/nf_state.dart';
 import '../photo_models.dart';
 import '../photo_tile.dart';
+import '../photo_set.dart';
+import '../scope_view.dart';
 import 'analysis_note.dart';
 import 'photo_grid.dart';
 import 'search_names.dart';
 
-/// Why a photo matched, from its strongest reason.
-const _why = {
-  'person': 'Who’s in it',
-  'pet': 'The pet in it',
-  'place': 'Where it was taken',
-  'label': 'What’s in it',
-  'text': 'Its text',
-  'camera': 'Its camera',
-  'date': 'When it was taken',
-  'meaning': 'What it shows',
-};
-
-typedef SearchHit = ({RemotePhoto photo, String why});
-
 /// One search as it's typed and answered.
 class PhotoSearch {
   final query = signal('');
-  final hits = signal<List<SearchHit>?>(null);
+  final hits = signal<List<RemotePhoto>?>(null);
   final error = signal<String?>(null);
   final loading = signal(false);
-  late final photos = computed<List<PhotoItem>>(
-    () => [for (final hit in hits.value ?? const <SearchHit>[]) hit.photo],
-  );
+  late final photos = computed<List<PhotoItem>>(() => [...?hits.value]);
 
   /// The people, pets, places and albums whose names match.
   final named = signal<List<NameHit>>(const []);
@@ -86,13 +72,7 @@ class PhotoSearch {
       if (ticket != _ticket) return;
       batch(() {
         hits.value = [
-          for (final hit in data.photoSearch)
-            (
-              photo: RemotePhoto.fromTile(hit.asset),
-              why: hit.matchedFields.isEmpty
-                  ? ''
-                  : _why[hit.matchedFields.first] ?? '',
-            ),
+          for (final hit in data.photoSearch) RemotePhoto.fromTile(hit.asset),
         ];
         error.value = null;
       });
@@ -117,6 +97,13 @@ class PhotoSearchResults extends StatefulWidget {
 class _PhotoSearchResultsState extends State<PhotoSearchResults> {
   final _analysis = signal<List<AnalysisRow>?>(null);
 
+  /// The photos found, laid out, picked and viewed as the timeline's are;
+  /// what's done to them asks the search again.
+  late final _set = PhotoSet(
+    onChanged: () => unawaited(widget.search.run(widget.search.query.value)),
+  );
+  late final void Function() _stopShowing;
+
   @override
   void initState() {
     super.initState();
@@ -125,6 +112,17 @@ class _PhotoSearchResultsState extends State<PhotoSearchResults> {
         if (mounted) _analysis.value = rows;
       }),
     );
+    _stopShowing = effect(() {
+      final hits = widget.search.hits.value ?? const <RemotePhoto>[];
+      untracked(() => _set.show(hits));
+    });
+  }
+
+  @override
+  void dispose() {
+    _stopShowing();
+    _set.dispose();
+    super.dispose();
   }
 
   @override
@@ -192,7 +190,6 @@ class _PhotoSearchResultsState extends State<PhotoSearchResults> {
               : null,
         );
       }
-      final why = {for (final hit in hits) hit.photo.workId: hit.why};
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -205,20 +202,18 @@ class _PhotoSearchResultsState extends State<PhotoSearchResults> {
                 child: AnalysisNote(summary: analysis),
               ),
             ),
-          Padding(
-            padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 12),
-            child: Text(
-              '${hits.length} ${hits.length == 1 ? 'photo' : 'photos'} '
-              'for “$query”',
-              style: NfType.small,
-            ),
-          ),
           Expanded(
-            child: PhotoGrid(
-              photos: [for (final hit in hits) hit.photo],
-              padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 48),
-              label: (photo) => why[photo.workId] ?? 'Photo',
-              onOpen: (photo) => openListViewer(search.photos, photo),
+            child: ScopeView(
+              controller: _set.controller,
+              header: Padding(
+                padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 12),
+                child: Text(
+                  '${hits.length} ${hits.length == 1 ? 'photo' : 'photos'} '
+                  'for “$query”',
+                  style: NfType.small,
+                ),
+              ),
+              headerExtent: 32,
             ),
           ),
         ],
@@ -287,7 +282,7 @@ class PhotoSearchStrip extends StatelessWidget {
                 itemCount: hits.length,
                 separatorBuilder: (_, _) => const SizedBox(width: 4),
                 itemBuilder: (context, index) {
-                  final photo = hits[index].photo;
+                  final photo = hits[index];
                   return SizedBox.square(
                     dimension: _size,
                     child: PhotoTile(

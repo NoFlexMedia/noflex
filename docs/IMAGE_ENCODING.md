@@ -169,6 +169,54 @@ The storage saver keeps a photo as an AVIF copy in place of its original (`nofle
 - Preset 8 is 3% larger at the same CRF for 40% of the CPU; it's the setting to weigh for bulk imports.
 - Thumbnails (CRF 30) and previews (CRF 24) use preset 8: they're remade freely and seen small.
 
+## Optimized videos
+
+The storage saver's copy of a video, which is also what browsers play when they can't play the original (`noflex-server/src/photos/video.rs`). Measured 2026-12-06 on the same machine, under load from other builds, with the pinned ffmpeg 9.0.3 and SVT-AV1 4.3.1.
+
+- **Corpus.** Six of Xiph's test sequences (natural camera video, uncompressed): five 1080p50 clips of 150 frames (crowd_run, park_joy, ducks_take_off, old_town_cross, in_to_tree) and Netflix's Boat, 4K60 10-bit, 60 frames cropped to 3840x2160. Each was made into a phone's original as a phone's hardware encoder would: x265 `fast`, one pass at a bit rate (12 Mb/s for 1080p50 and 50 Mb/s for 4K60, as an iPhone's 1080p60 and 4K60 HEVC, about 0.1 bits a pixel), and again at half, double and four times that. A second set was made with x264 `fast` at 12–100 Mb/s, as phones' "most compatible" H.264.
+- **Score.** SSIMULACRA2 2.1 on every 10th frame, as RGB through ffmpeg's `full_chroma_int` conversion, against the decoded original: the copy replaces it, so that's the reference. Against the uncompressed source too, to see what re-encoding adds to what the phone already lost. VMAF (nixpkgs' ffmpeg, `vmaf_v0.6.1`, the pinned build has no libvmaf) sat at 97–100 for every setting below and told them apart no better than size did.
+- **Setting: SVT-AV1 preset 6, CRF 20, `tune=0` (visual quality), 10-bit 4:2:0, a keyframe every 2 s, capped at 0.8 of the source's bit rate (`mbr`).** Turned upright, HDR kept (HLG or PQ, BT.2020, mastering metadata), frame rate and timestamps kept (`-fps_mode passthrough`, 240 fps slow motion included). AAC is copied; ALAC or anything else becomes Opus at 80 kb/s a channel. Apple's QuickTime keys (when and where) carry over. Dolby Vision's dynamic metadata is dropped, leaving the HLG it's built on; ffmpeg's encoder adds none of its own.
+
+### Quality and size
+
+Against the 12 Mb/s (1080p50) and 50 Mb/s (4K60) HEVC originals, SVT-AV1 preset 6. Size is the copy's as a share of its original (geometric mean), quality the mean SSIMULACRA2 against the original over all clips, the worst clip's mean and the worst frame, and the points lost against the uncompressed source beyond what the original lost:
+
+| Tune | CRF | Size of the original | Mean | Worst clip | Worst frame | Lost against the source | CPU per clip |
+| ---- | --- | -------------------- | ---- | ---------- | ----------- | ----------------------- | ------------ |
+| VQ   | 16  | 326%                 | 83.8 | 81.2       | 79.6        | 1.2                     | 32 s         |
+| VQ   | 20  | 243%                 | 80.6 | 76.4       | 72.5        | 1.7                     | 32 s         |
+| VQ   | 24  | 191%                 | 77.9 | 72.4       | 67.7        | 2.4                     | 32 s         |
+| VQ   | 28  | 136%                 | 73.3 | 64.7       | 59.8        | 4.1                     | 33 s         |
+| VQ   | 32  | 101%                 | 68.8 | 58.2       | 50.3        | 5.9                     | 34 s         |
+| PSNR | 20  | 232%                 | 79.8 | 74.8       | 65.6        | 1.8                     | 33 s         |
+| PSNR | 24  | 183%                 | 77.0 | 70.7       | 62.6        | 2.6                     | 34 s         |
+
+- **A phone's HEVC can't be made smaller at a quality worth keeping.** At about 0.1 bits a pixel the original is already lossy, and a re-encode that's faithful to it spends bits copying its noise and artifacts: crowd_run's copy is 4.6 times the original at CRF 24. Only CRF 32 reaches the original's size on average, at SSIMULACRA2 69, and the worst clip there is 58.
+- The setting this replaces, preset 8 at CRF 30 with SVT-AV1's default PSNR tune, came out at 129% of the originals at a mean of 71.9 (worst frame 58.8): larger and visibly worse.
+- VQ against PSNR: the same size within 5%, a point higher on average, and 7 points higher on the worst frames, where PSNR's tune lets fine texture go.
+- Preset 4 is 4% smaller than 6 at equal quality for 1.8 times the CPU; preset 8 is 4–5% larger for two thirds of it. A 4K60 copy holds 3.6 GB at preset 6 (1.6 GB for 1080p), whatever SVT-AV1's `lp`.
+
+### When a copy saves space
+
+The copy's size against its original's bits a pixel, at CRF 20. A copy stands in for its original only at two thirds of its size or less:
+
+| Original, 1080p50 HEVC | Bits a pixel | Copies' sizes, easiest to hardest | Copies at two thirds or less |
+| ---------------------- | ------------ | --------------------------------- | ---------------------------- |
+| 6 Mb/s                 | 0.06         | 161%–900%                         | 0 of 6                       |
+| 12 Mb/s                | 0.12         | 96%–581%                          | 0 of 6                       |
+| 24 Mb/s                | 0.24         | 67%–340%                          | 1 of 6                       |
+| 48 Mb/s                | 0.48         | 50%–190%                          | 1 of 5                       |
+
+The 4K60 Boat (in the first three rows at 25, 50 and 100 Mb/s) came out at 281%, 146% and 73%. As x264, which phones write in their compatibility mode, nothing measured below 0.3 bits a pixel came out under 92%, and at 0.41–0.56 the easier clips came to 62–81%. Content decides more than the bit rate: grain, water and crowds cost AV1 as much as HEVC, and only a smooth scene recorded generously shrinks.
+
+So:
+
+- **AV1 is never copied**, and **H.264 or VP9 below 0.3 bits a pixel** isn't either (`COPY_FROM_BPP`): browsers play them, and a copy wouldn't come out small enough to stand in.
+- **HEVC is always copied**, as Firefox and Chrome without a hardware decoder can't play it. Capping the copy at 0.8 of the source's bit rate keeps a copy made for browsers alone from growing past its original; that cap rarely binds on a copy small enough to stand in.
+- **A copy stands in for its original only at two thirds of its size or less**; otherwise the original is kept beside it for good, whatever the library keeps. Phones' video mostly keeps its original: the storage saver shrinks generously recorded video (100 Mb/s 4K, H.264 at high bit rates, screen recordings), and leaves the rest as it was shot.
+
+Rerun this before changing `VIDEO_CRF` or its neighbours, and when SVT-AV1 moves a minor version: make the originals from Xiph's sequences with x265 and x264 at phones' bit rates, encode each with the server's own arguments (`video::copy_args`), take every 10th frame of both as PNG through `scale=flags=accurate_rnd+full_chroma_int,format=rgb24`, and score them with `ssimulacra2`.
+
 ## Rerunning
 
 Rerun before changing a `JPEG_QUALITY` or `PICTURE_QUALITY`, the JPEG encoder, or the AVIF settings for photos (`STILL_CRF` and its neighbours in `noflex-server/src/photos/encode.rs`), and when SVT-AV1 moves a minor version. There is no committed harness; script these steps around the tools above:

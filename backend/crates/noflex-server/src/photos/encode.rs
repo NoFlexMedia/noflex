@@ -31,9 +31,9 @@ use tokio::io::AsyncWriteExt as _;
 use super::loopback::Lease;
 
 /// The optimized copy of a still: SVT-AV1's IQ tune, 10-bit, at the CRF that
-/// scores a mean SSIMULACRA2 of 87 and no photo under 83, near the most
-/// SVT-AV1's 4:2:0 reaches (`docs/IMAGE_ENCODING.md`).
-pub const STILL_CRF: u8 = 6;
+/// scores a mean SSIMULACRA2 of 85 and no photo under 82.5, where AVIF is a
+/// sixth smaller than JPEG at the same score (`docs/IMAGE_ENCODING.md`).
+pub const STILL_CRF: u8 = 12;
 pub const STILL_PRESET: u8 = 6;
 /// Thumbnails and previews, at SSIMULACRA2 75 to 80.
 pub const THUMB_CRF: u8 = 30;

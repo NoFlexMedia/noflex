@@ -8,7 +8,8 @@
 //! - A photo past the library's cap is always copied, shrunk to it.
 //! - A photo few devices show ([`needs_converting`]: HEIC, JPEG XL, TIFF) is
 //!   always copied for what it shows on, unless the copy comes out much
-//!   larger ([`MAX_GROWTH`]) even made again at [`Quality::Converted`].
+//!   larger ([`MAX_GROWTH_AVIF`], [`MAX_GROWTH_JPEG`]) even made again at
+//!   [`Quality::Converted`].
 //! - Anything else within the cap is copied only when that's worth what
 //!   re-encoding loses: not when it's in the copy's format already, nor when
 //!   it's compressed about as far as a copy would be ([`plan`]), nor when the
@@ -21,14 +22,20 @@ use noflex_storage::{PhotoAsset, PhotoFile, PhotoImageFormat, PhotoKeptReason, P
 
 use super::still;
 
-/// The bits a copy's pixel at or below which an original is kept as it is:
-/// no copy of an original this compressed saved [`MIN_SAVING`].
-pub const COMPACT_BPP: f64 = 1.5;
+/// The bits a copy's pixel at or below which an original is kept as it is,
+/// compressed about as far as a copy would be: a typical copy of one saves
+/// less than [`MIN_SAVING`]. Each is about four fifths of what that format's
+/// copies take.
+pub const COMPACT_BPP_AVIF: f64 = 0.9;
+pub const COMPACT_BPP_JPEG: f64 = 1.25;
 /// The least of its original's size a copy must save to be kept.
 pub const MIN_SAVING: f64 = 0.20;
-/// How much larger than its original a converted photo's copy may come out,
-/// at [`Quality::Converted`] when [`Quality::Shipped`]'s comes out larger.
-pub const MAX_GROWTH: f64 = 1.25;
+/// How much larger than its original a converted photo's copy may come
+/// out, at [`Quality::Converted`] when [`Quality::Shipped`]'s comes out
+/// larger. A JPEG takes a sixth more than AVIF for the same picture, and a
+/// HEIC is compressed like an AVIF, so a JPEG copy of one is allowed more.
+pub const MAX_GROWTH_AVIF: f64 = 1.25;
+pub const MAX_GROWTH_JPEG: f64 = 2.0;
 /// The most pixels an AVIF copy has: ffmpeg's SVT-AV1 wrapper refuses a
 /// 10-bit frame of more than about 89.4 MP, whose packet limit overflows.
 pub const AVIF_MAX_PIXELS: u64 = 88_000_000;
@@ -61,15 +68,22 @@ impl Settings {
         };
         Self { format, max_pixels }
     }
+
+    fn compact_bpp(self) -> f64 {
+        match self.format {
+            PhotoImageFormat::Avif => COMPACT_BPP_AVIF,
+            PhotoImageFormat::Jpeg => COMPACT_BPP_JPEG,
+        }
+    }
 }
 
 /// The quality a copy is made at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Quality {
-    /// Very high: a mean SSIMULACRA2 of 87, none under 83.
+    /// High: a mean SSIMULACRA2 of 85 or more, none under 82.5.
     Shipped,
-    /// High, for converting a photo compressed further than that: a mean
-    /// of 84, none under 80.
+    /// A step lower, for converting a photo compressed further than that:
+    /// a mean of 84.4 for AVIF and 83.4 for JPEG.
     Converted,
 }
 
@@ -92,7 +106,7 @@ impl Quality {
     }
 }
 
-/// [`Quality::Converted`]'s settings: SSIMULACRA2 84.4 and 83.4 on average.
+/// [`Quality::Converted`]'s settings.
 const CONVERTED_CRF: u8 = 14;
 const CONVERTED_JPEG_QUALITY: u8 = 88;
 
@@ -110,9 +124,10 @@ pub enum Plan {
 pub enum Accept {
     /// Any: it's past the cap.
     Any,
-    /// Any not much larger than the original ([`MAX_GROWTH`]): it's in a
-    /// format few devices show.
-    NotMuchLarger,
+    /// Any not much larger than the original in this format
+    /// ([`MAX_GROWTH_AVIF`], [`MAX_GROWTH_JPEG`]): it's in a format few
+    /// devices show.
+    NotMuchLarger(PhotoImageFormat),
     /// One that saves [`MIN_SAVING`].
     Saving,
 }
@@ -124,7 +139,8 @@ impl Accept {
         let (copy, original) = (copy as f64, original as f64);
         match self {
             Self::Any => true,
-            Self::NotMuchLarger => copy <= original * MAX_GROWTH,
+            Self::NotMuchLarger(PhotoImageFormat::Avif) => copy <= original * MAX_GROWTH_AVIF,
+            Self::NotMuchLarger(PhotoImageFormat::Jpeg) => copy <= original * MAX_GROWTH_JPEG,
             Self::Saving => copy <= original * (1.0 - MIN_SAVING),
         }
     }
@@ -164,12 +180,12 @@ pub fn plan(asset: &PhotoAsset, upload: &PhotoFile, settings: Settings) -> Plan 
         return Plan::Copy(Accept::Any);
     }
     if needs_converting(&upload.mime) {
-        return Plan::Copy(Accept::NotMuchLarger);
+        return Plan::Copy(Accept::NotMuchLarger(settings.format));
     }
     if upload.mime == settings.format.mime() {
         return Plan::Keep(PhotoKeptReason::SameFormat);
     }
-    if upload.size_bytes as f64 * 8.0 / pixels as f64 <= COMPACT_BPP {
+    if upload.size_bytes as f64 * 8.0 / pixels as f64 <= settings.compact_bpp() {
         return Plan::Keep(PhotoKeptReason::Compact);
     }
     Plan::Copy(Accept::Saving)
@@ -354,28 +370,37 @@ mod tests {
             for settings in [AVIF, JPEG] {
                 assert_eq!(
                     plan(&asset(4000, 3000), &photo, settings),
-                    Plan::Copy(Accept::NotMuchLarger),
+                    Plan::Copy(Accept::NotMuchLarger(settings.format)),
                     "{mime}"
                 );
             }
         }
-        assert!(Accept::NotMuchLarger.keeps(1200, 1000));
-        assert!(Accept::NotMuchLarger.keeps(1250, 1000));
-        assert!(!Accept::NotMuchLarger.keeps(1300, 1000));
+        let avif = Accept::NotMuchLarger(PhotoImageFormat::Avif);
+        assert!(avif.keeps(1250, 1000));
+        assert!(!avif.keeps(1300, 1000));
+        let jpeg = Accept::NotMuchLarger(PhotoImageFormat::Jpeg);
+        assert!(jpeg.keeps(2000, 1000));
+        assert!(!jpeg.keeps(2100, 1000));
     }
 
     #[test]
     fn a_photo_compressed_as_far_as_a_copy_is_kept() {
+        // 12 MP at 0.87 bits a pixel, about what an AVIF copy takes.
+        assert_eq!(
+            plan(&asset(4000, 3000), &upload("image/webp", 1_300_000), AVIF),
+            Plan::Keep(PhotoKeptReason::Compact)
+        );
         assert_eq!(
             plan(&asset(4000, 3000), &upload("image/webp", 1_500_000), AVIF),
+            Plan::Copy(Accept::Saving)
+        );
+        // A JPEG copy takes more, so more is compact for it.
+        assert_eq!(
+            plan(&asset(4000, 3000), &upload("image/webp", 1_800_000), JPEG),
             Plan::Keep(PhotoKeptReason::Compact)
         );
         assert_eq!(
             plan(&asset(4000, 3000), &upload("image/webp", 2_200_000), JPEG),
-            Plan::Keep(PhotoKeptReason::Compact)
-        );
-        assert_eq!(
-            plan(&asset(4000, 3000), &upload("image/webp", 2_400_000), JPEG),
             Plan::Copy(Accept::Saving)
         );
         assert_eq!(

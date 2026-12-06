@@ -347,7 +347,7 @@ impl Optimizer {
             .await?;
         // A conversion that comes out much larger is made again at the
         // quality its original was compressed to, near enough.
-        if accept == saver::Accept::NotMuchLarger
+        if matches!(accept, saver::Accept::NotMuchLarger(_))
             && !accept.keeps(copy.bytes.len() as u64, upload.size_bytes)
         {
             tracing::info!(work = %asset.work_id, file = %upload.media_file_id, copy = copy.bytes.len(), original = upload.size_bytes, "photos: a converted still is made again at a lower quality");

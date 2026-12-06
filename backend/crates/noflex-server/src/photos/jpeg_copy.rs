@@ -23,7 +23,7 @@ use super::{
 
 /// The quality and chroma a JPEG copy is encoded at, scoring what an AVIF
 /// copy does (`docs/IMAGE_ENCODING.md`).
-pub const STILL_JPEG_QUALITY: u8 = 94;
+pub const STILL_JPEG_QUALITY: u8 = 92;
 pub const STILL_JPEG_CHROMA: Chroma = Chroma::Full;
 
 /// The APP2 identifier of ISO 21496-1's gain map metadata.

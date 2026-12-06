@@ -10,7 +10,7 @@ export type VideoProfile =
   | "HEVC_MAIN10" | "HEVC_MAIN"
   | "AV1_PROFESSIONAL" | "AV1_HIGH" | "AV1_MAIN"
   | "VP9_PROFILE3" | "VP9_PROFILE2" | "VP9_PROFILE1" | "VP9_PROFILE0";
-export type VideoRange = "SDR" | "HDR10" | "HDR10_PLUS" | "HLG" | "DOVI" | "DOVI_WITH_SDR" | "DOVI_WITH_HDR10" | "DOVI_WITH_HLG";
+export type VideoRange = "SDR" | "HDR10" | "HDR10_PLUS" | "HLG" | "DOVI" | "DOVI_WITH_SDR" | "DOVI_WITH_HDR10" | "DOVI_WITH_HLG" | "DOVI_WITH_EL";
 
 export interface DirectPlayProfile { container: string; videoCodecs: VideoCodec[]; audioCodecs: AudioCodec[] }
 export interface HlsProfile { segmentContainer: "FMP4" | "TS"; videoCodecs: VideoCodec[]; audioCodecs: AudioCodec[] }

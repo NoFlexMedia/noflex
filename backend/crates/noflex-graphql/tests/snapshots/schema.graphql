@@ -5754,8 +5754,10 @@ enum VideoProfile {
 Dynamic-range type of a video stream; mirrors Jellyfin's
 `VideoRangeType`. The `DoviWith*` variants are Dolby Vision streams
 whose base layer is independently presentable as the named range
-(profile 8.x, 7, 9), so a client without Dolby Vision can still
-play the base layer untouched.
+(profile 8.x, 9), so a client without Dolby Vision can still play
+the base layer untouched. `DoviWithEl` is profile 7, whose HDR10
+base layer carries an enhancement layer: few decoders take it, so a
+client reports it apart from profile 8's `DoviWithHdr10`.
 """
 enum VideoRange {
 	SDR
@@ -5766,6 +5768,7 @@ enum VideoRange {
 	DOVI_WITH_SDR
 	DOVI_WITH_HDR10
 	DOVI_WITH_HLG
+	DOVI_WITH_EL
 }
 
 type WatchRoom {

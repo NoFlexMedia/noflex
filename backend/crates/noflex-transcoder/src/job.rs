@@ -516,8 +516,9 @@ mod tests {
     use super::*;
     use crate::{
         Encoder,
-        decision::{AudioPlan, HlsSegmentContainer, TranscodePlan, VideoPlan},
+        decision::{AudioPlan, HlsSegmentContainer, TranscodePlan, VideoPlan, VideoRange},
         ffmpeg_argv::{LadderEntry, SubtitleBurnSource, TranscodeInput},
+        probe::ProbeReport,
     };
 
     fn make_request(input: PathBuf, output: PathBuf) -> TranscodeRequest {
@@ -951,6 +952,7 @@ mod tests {
             video: VideoPlan::Copy {
                 codec: VideoCodec::H265,
                 range: crate::decision::VideoRange::Hdr10,
+                source: crate::decision::VideoRange::Hdr10,
             },
             audio: AudioPlan::Encode {
                 codec: AudioCodec::Aac,
@@ -1014,6 +1016,149 @@ mod tests {
         let job = wait_terminal(&mgr, &handle.id, Duration::from_secs(60)).await;
         assert_eq!(job.status, JobStatus::Completed, "error: {:?}", job.error);
         assert!(handle.output_dir.join("segment_00000.ts").exists());
+    }
+
+    /// `mp4`, whose `moov` follows its `mdat`, with a Dolby Vision
+    /// configuration record for `profile` in its first sample entry, as a
+    /// Dolby Vision encoder writes. It carries no RPUs: ffmpeg's encoders
+    /// only pass on those of a Dolby Vision source, so this is as close as
+    /// the pinned ffmpeg gets to making one.
+    fn with_dovi_record(mut mp4: Vec<u8>, profile: u8) -> Vec<u8> {
+        fn sample_entry(mp4: &[u8], start: usize, end: usize, path: &mut Vec<usize>) -> bool {
+            let mut at = start;
+            while at + 8 <= end {
+                let size = u32::from_be_bytes(mp4[at..at + 4].try_into().unwrap()) as usize;
+                match &mp4[at + 4..at + 8] {
+                    b"moov" | b"trak" | b"mdia" | b"minf" | b"stbl" => {
+                        path.push(at);
+                        if sample_entry(mp4, at + 8, at + size, path) {
+                            return true;
+                        }
+                        path.pop();
+                    }
+                    // A full box header and an entry count precede the entry.
+                    b"stsd" => {
+                        path.extend([at, at + 16]);
+                        return true;
+                    }
+                    _ => {}
+                }
+                at += size;
+            }
+            false
+        }
+        let mut path = Vec::new();
+        assert!(
+            sample_entry(&mp4, 0, mp4.len(), &mut path),
+            "no sample entry"
+        );
+        let (el, compat) = match profile {
+            5 => (0, 0),
+            7 => (1, 6),
+            _ => (0, 1),
+        };
+        // profile(7) level(6) rpu el bl, then the base layer's compatibility.
+        let fields =
+            (u16::from(profile) << 9) | (6 << 3) | (1 << 2) | (el << 1) | u16::from(profile != 5);
+        let mut record = [&[1, 0][..], &fields.to_be_bytes(), &[compat << 4]].concat();
+        record.resize(24, 0);
+        let kind: &[u8; 4] = if profile > 7 { b"dvvC" } else { b"dvcC" };
+        let added = [&32_u32.to_be_bytes()[..], kind, &record].concat();
+        let entry = *path.last().unwrap();
+        let entry_end =
+            entry + u32::from_be_bytes(mp4[entry..entry + 4].try_into().unwrap()) as usize;
+        mp4.splice(entry_end..entry_end, added);
+        for at in path {
+            let size = u32::from_be_bytes(mp4[at..at + 4].try_into().unwrap()) + 32;
+            mp4[at..at + 4].copy_from_slice(&size.to_be_bytes());
+        }
+        mp4
+    }
+
+    async fn ffprobe_report(ffmpeg: &std::path::Path, path: &std::path::Path) -> ProbeReport {
+        let out = tokio::process::Command::new(ffmpeg.with_file_name("ffprobe"))
+            .args([
+                "-v",
+                "error",
+                "-show_streams",
+                "-show_format",
+                "-of",
+                "json",
+            ])
+            .arg(path)
+            .output()
+            .await
+            .expect("ffprobe");
+        ProbeReport::from_ffprobe_json(serde_json::from_slice(&out.stdout).expect("json"))
+            .expect("probe")
+    }
+
+    #[tokio::test]
+    async fn real_ffmpeg_copies_dolby_vision_only_to_whoever_presents_it() {
+        let Some(ffmpeg) = find_ffmpeg() else {
+            eprintln!("ffmpeg not on PATH; skipping");
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("noflex-job-dovi-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let plain = dir.join("plain.mp4");
+        if hevc_hdr_input(&ffmpeg, &plain).await.is_none() {
+            eprintln!("ffmpeg lacks libx265; skipping");
+            return;
+        }
+        let mgr = FfmpegJobManager::new(&ffmpeg, &dir);
+        let copy = |input: &std::path::Path, range, source| {
+            let mut request = make_request(input.to_path_buf(), "index.m3u8".into());
+            request.plan = TranscodePlan {
+                segment_container: HlsSegmentContainer::Fmp4,
+                video: VideoPlan::Copy {
+                    codec: VideoCodec::H265,
+                    range,
+                    source,
+                },
+                audio: AudioPlan::None,
+            };
+            request.duration_secs = Some(2.0);
+            request
+        };
+        let init_has_dovi = |init: Vec<u8>| init.windows(4).any(|w| w == b"dvcC" || w == b"dvvC");
+
+        for (profile, source, kept) in [
+            (
+                8,
+                VideoRange::DoviWithHdr10,
+                Some(VideoRange::DoviWithHdr10),
+            ),
+            (8, VideoRange::DoviWithHdr10, None),
+            (7, VideoRange::DoviWithEl, None),
+        ] {
+            let input = dir.join(format!("profile{profile}.mp4"));
+            std::fs::write(
+                &input,
+                with_dovi_record(std::fs::read(&plain).unwrap(), profile),
+            )
+            .unwrap();
+            let probed = ffprobe_report(&ffmpeg, &input).await;
+            assert_eq!(VideoRange::of(probed.video.as_ref().unwrap()), source);
+
+            let range = kept.unwrap_or(VideoRange::Hdr10);
+            let handle = mgr
+                .start_job(MediaFileId::new(), copy(&input, range, source))
+                .await
+                .expect("start copy");
+            let job = wait_terminal(&mgr, &handle.id, Duration::from_secs(60)).await;
+            assert_eq!(job.status, JobStatus::Completed, "error: {:?}", job.error);
+            let init = std::fs::read(handle.output_dir.join("init.mp4")).unwrap();
+            assert_eq!(
+                init_has_dovi(init),
+                kept.is_some(),
+                "profile {profile} as {range:?}"
+            );
+            let out = ffprobe_report(&ffmpeg, &handle.output_dir.join("index.m3u8")).await;
+            let video = out.video.expect("video");
+            assert_eq!(video.dovi_profile.is_some(), kept.is_some());
+            assert_eq!(video.transfer, Some(noflex_core::HdrTransfer::Pq));
+        }
     }
 
     /// A PGS stream (`.sup`) on a `canvas`-sized screen, showing an opaque

@@ -363,9 +363,29 @@ pub(crate) fn push_video(argv: &mut Vec<String>, req: &TranscodeRequest) {
     let fmp4 = req.plan.segment_container == HlsSegmentContainer::Fmp4;
     match req.plan.video {
         VideoPlan::None => argv.push("-vn".to_string()),
-        VideoPlan::Copy { codec, .. } => {
+        VideoPlan::Copy {
+            codec,
+            range,
+            source,
+        } => {
             argv.extend(["-map", "0:v:0", "-c:v", "copy"].map(String::from));
-            push_hevc_tag(argv, codec, fmp4);
+            if range == VideoRange::Dovi && fmp4 && codec == VideoCodec::H265 {
+                // Profile 5 has no HEVC base to fall back on, and the
+                // playlist names it `dvh1`.
+                argv.extend(["-tag:v", "dvh1"].map(String::from));
+            } else {
+                push_hevc_tag(argv, codec, fmp4);
+            }
+            if range.dovi_over_hls() {
+                // ffmpeg's MP4 muxer drops the `dvcC`/`dvvC` box otherwise,
+                // and without it no player knows the stream is Dolby Vision.
+                argv.extend(["-strict", "unofficial"].map(String::from));
+            } else if source.is_dovi() && matches!(codec, VideoCodec::H265 | VideoCodec::Av1) {
+                // A Dolby Vision decoder handed RPUs it wasn't told about
+                // can misread the picture. H.264's (profile 9) have no
+                // filter, and its decoders ignore them.
+                argv.extend(["-bsf:v", "dovi_rpu=strip=1"].map(String::from));
+            }
         }
         VideoPlan::Encode {
             codec,
@@ -502,7 +522,7 @@ pub enum VaapiTonemap {
 
 impl TonemapOptions {
     /// Whether a [`VaapiTonemap`] takes `video`: PQ in BT.2020, which takes in
-    /// Dolby Vision with an HDR10 base layer. HLG and Dolby Vision profile 5
+    /// Dolby Vision with an HDR10 base layer (profiles 7 and 8.1). HLG and Dolby Vision profile 5
     /// are neither, and tone-map on the CPU. The driver's tone-mapper also
     /// wants mastering display metadata, which isn't asked for here: Dolby
     /// Vision carries its base layer's in the stream, where a probe doesn't
@@ -510,7 +530,10 @@ impl TonemapOptions {
     pub fn vaapi_takes(video: &VideoStreamProbe) -> bool {
         matches!(
             VideoRange::of(video),
-            VideoRange::Hdr10 | VideoRange::Hdr10Plus | VideoRange::DoviWithHdr10
+            VideoRange::Hdr10
+                | VideoRange::Hdr10Plus
+                | VideoRange::DoviWithHdr10
+                | VideoRange::DoviWithEl
         )
     }
 }
@@ -1006,6 +1029,7 @@ mod tests {
             video: VideoPlan::Copy {
                 codec: VideoCodec::H265,
                 range: VideoRange::Hdr10,
+                source: VideoRange::Hdr10,
             },
             audio: AudioPlan::Copy {
                 codec: AudioCodec::Eac3,
@@ -1017,12 +1041,56 @@ mod tests {
         assert_eq!(after(&argv, "-tag:v"), "hvc1");
         assert!(!argv.contains(&"-vf".to_string()));
         assert!(!argv.contains(&"-vaapi_device".to_string()));
+        assert!(!argv.contains(&"-strict".to_string()));
+        assert!(!argv.contains(&"-bsf:v".to_string()));
         assert_eq!(after(&argv, "-hls_segment_type"), "fmp4");
         assert_eq!(after(&argv, "-hls_fmp4_init_filename"), "init.mp4");
         assert_eq!(
             after(&argv, "-hls_segment_filename"),
             "/cache/transcode/br/segment_%05d.m4s"
         );
+    }
+
+    #[test]
+    fn a_dolby_vision_copy_keeps_it_only_for_a_client_presenting_it() {
+        let copy = |codec, range, source| {
+            let mut r = req(Encoder::Software264);
+            r.plan = TranscodePlan {
+                segment_container: HlsSegmentContainer::Fmp4,
+                video: VideoPlan::Copy {
+                    codec,
+                    range,
+                    source,
+                },
+                audio: AudioPlan::None,
+            };
+            build_ffmpeg_argv(&r)
+        };
+        let kept = copy(
+            VideoCodec::H265,
+            VideoRange::DoviWithHdr10,
+            VideoRange::DoviWithHdr10,
+        );
+        assert_eq!(after(&kept, "-strict"), "unofficial");
+        assert_eq!(after(&kept, "-tag:v"), "hvc1");
+        assert!(!kept.contains(&"-bsf:v".to_string()));
+
+        let profile_5 = copy(VideoCodec::H265, VideoRange::Dovi, VideoRange::Dovi);
+        assert_eq!(after(&profile_5, "-strict"), "unofficial");
+        assert_eq!(after(&profile_5, "-tag:v"), "dvh1");
+
+        for (codec, source) in [
+            (VideoCodec::H265, VideoRange::DoviWithHdr10),
+            (VideoCodec::H265, VideoRange::DoviWithEl),
+            (VideoCodec::Av1, VideoRange::DoviWithHdr10),
+        ] {
+            let stripped = copy(codec, VideoRange::Hdr10, source);
+            assert_eq!(after(&stripped, "-bsf:v"), "dovi_rpu=strip=1");
+            assert!(!stripped.contains(&"-strict".to_string()));
+        }
+        let profile_9 = copy(VideoCodec::H264, VideoRange::Sdr, VideoRange::DoviWithSdr);
+        assert!(!profile_9.contains(&"-bsf:v".to_string()));
+        assert!(!profile_9.contains(&"-strict".to_string()));
     }
 
     #[test]
@@ -1189,6 +1257,7 @@ mod tests {
         r.plan.video = VideoPlan::Copy {
             codec: VideoCodec::H264,
             range: VideoRange::Sdr,
+            source: VideoRange::Sdr,
         };
         assert!(!build_ffmpeg_argv(&r).contains(&"-hwaccel".to_string()));
     }

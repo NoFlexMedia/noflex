@@ -7,6 +7,12 @@ The ffmpeg subprocess manager: playback decisions, HLS planning, hardware detect
 - **A video encode with a known length is on demand** (`src/segmented.rs`): its media playlists are whole VOD playlists on a 4 s grid, and a segment is encoded when a player asks for it. So `startPositionMs` is `0` and the player seeks itself. A copied video stream and live TV stay linear: one ffmpeg from the offset, with its own growing playlist.
 - **Runs splice because their timestamps agree**: source time plus `PTS_PAD_SECS`, which gives every run the same init segment. Don't use `-copyts`, which misplaces streams of a source that doesn't start at zero; audio is re-encoded in runs (`audio_for_runs`), as copied audio ignores the input seek.
 
+## Dolby Vision
+
+- **A copy keeps Dolby Vision only for a client that presents it**, with `-strict unofficial`, without which ffmpeg silently drops the `dvcC` box. For any other client the RPUs are stripped (`dovi_rpu=strip=1`), so a Dolby Vision decoder on the other end can't misfire. The copy plan's `source` range tells the two apart.
+- **Profile 7 is `DOVI_WITH_EL`, and goes out over HLS as its HDR10 base**, stripped: `dvh1.07` isn't a valid HLS codec, and the pinned ffmpeg can't convert 7 to 8.1.
+- Profile 10 (AV1) isn't recognised from probes, so those files play as their base layer.
+
 ## Hardware
 
 - **The GPU does only what it proved.** Decode on it only what `hwdecode::probe` proved at startup, as ffmpeg fails outright on AV1 it can't decode; a run that fails while leaning on the GPU runs again on the CPU (`fall_back_to_cpu`).

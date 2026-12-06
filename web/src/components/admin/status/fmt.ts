@@ -76,7 +76,7 @@ export function stamp(value?: string | null): string {
 
 export const codec = (value?: string | null) => (value ? codecName(value) : "—");
 
-const RANGE: Record<string, string> = { SDR: "SDR", HDR10: "HDR10", HDR10_PLUS: "HDR10+", HLG: "HLG", DOVI: "Dolby Vision", DOVI_WITH_SDR: "DV · SDR", DOVI_WITH_HDR10: "DV · HDR10", DOVI_WITH_HLG: "DV · HLG" };
+const RANGE: Record<string, string> = { SDR: "SDR", HDR10: "HDR10", HDR10_PLUS: "HDR10+", HLG: "HLG", DOVI: "Dolby Vision", DOVI_WITH_SDR: "DV · SDR", DOVI_WITH_HDR10: "DV · HDR10", DOVI_WITH_HLG: "DV · HLG", DOVI_WITH_EL: "DV · HDR10 + EL" };
 export const range = (value?: string | null) => (value ? RANGE[value] ?? value : "—");
 
 export function channels(count?: number | null): string {

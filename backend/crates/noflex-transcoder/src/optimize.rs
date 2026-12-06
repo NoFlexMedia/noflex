@@ -18,7 +18,7 @@ use crate::{
         LadderEntry, TonemapOptions, TranscodeInput, TranscodeRequest, audio_encoder_flag,
         push_video, scaled_bitrate_kbps,
     },
-    hls::{HlsVariant, HlsVideoRange, audio_bitrate_bps, audio_codec_string, video_codec_string},
+    hls::{HlsVariant, HlsVideoRange, audio_bitrate_bps, audio_codec_string, copied_video_codecs},
     hwdecode::HwAccel,
     package::{AudioRendition, PACKAGE_MOVFLAGS, PackageIndex, TrackKind, master_playlist},
     probe::{AudioStreamProbe, ProbeReport, map_audio_codec},
@@ -59,7 +59,19 @@ impl OptimizeTarget {
     pub fn key(&self) -> String {
         let video = match self.video {
             VideoPlan::None => "none".to_string(),
-            VideoPlan::Copy { codec, .. } => format!("copy-{codec:?}"),
+            VideoPlan::Copy {
+                codec,
+                range,
+                source,
+            } => format!(
+                "copy-{codec:?}{}",
+                match (source.is_dovi(), range.dovi_over_hls()) {
+                    (false, _) => "",
+                    (true, true) => "-dovi",
+                    // Stripped of its Dolby Vision, so not the same copy.
+                    (true, false) => "-nodovi",
+                }
+            ),
             VideoPlan::Encode {
                 codec,
                 height,
@@ -195,11 +207,11 @@ pub fn version_plays(probe: &ProbeReport, capabilities: &ClientCapabilities) -> 
 pub fn version_master_playlist(index: &PackageIndex, probe: &ProbeReport) -> String {
     let mut codecs = Vec::new();
     let video = probe.video.as_ref();
-    if let Some(string) = video.and_then(|video| {
-        video_codec_string(video.codec, video.profile, video.level, video.bit_depth)
-    }) {
-        codecs.push(string);
-    }
+    // The copy kept Dolby Vision only for devices that present it.
+    let (video_codec, supplemental_codecs) = video.map_or((None, None), |video| {
+        copied_video_codecs(video, VideoRange::of(video))
+    });
+    codecs.extend(video_codec);
     let audio_tracks = index
         .tracks
         .iter()
@@ -231,7 +243,7 @@ pub fn version_master_playlist(index: &PackageIndex, probe: &ProbeReport) -> Str
             .unwrap_or(1),
         resolution: video.map(|video| (video.width, video.height)),
         codecs: codecs.join(","),
-        supplemental_codecs: None,
+        supplemental_codecs,
         video_range: video.and_then(|video| match video.transfer {
             Some(HdrTransfer::Pq) => Some(HlsVideoRange::Pq),
             Some(HdrTransfer::Hlg) => Some(HlsVideoRange::Hlg),

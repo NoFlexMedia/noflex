@@ -1583,7 +1583,8 @@ async fn hevc_hdr_mkv_copies_video_into_fmp4_for_hevc_client() {
         job.request.plan.video,
         VideoPlan::Copy {
             codec: VideoCodec::H265,
-            range: VideoRange::Hdr10
+            range: VideoRange::Hdr10,
+            ..
         }
     ));
     assert_eq!(

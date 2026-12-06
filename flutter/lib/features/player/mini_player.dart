@@ -670,12 +670,15 @@ class _CardControls extends SignalWidget {
               onTap: expand,
               child: IgnorePointer(
                 ignoring: !visible,
-                child: NfIconButton(
-                  icon: PhosphorIconsRegular.cornersOut,
-                  label: 'Expand player',
-                  iconSize: 22,
-                  background: Colors.black38,
-                  onPressed: expand,
+                child: Theme(
+                  data: Theme.of(context)
+                      .copyWith(hoverColor: Colors.transparent),
+                  child: NfIconButton(
+                    icon: PhosphorIconsRegular.cornersOut,
+                    label: 'Expand player',
+                    iconSize: 22,
+                    onPressed: expand,
+                  ),
                 ),
               ),
             ),

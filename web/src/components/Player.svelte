@@ -1640,7 +1640,7 @@
   .player[data-corner$="r"] { right: calc(var(--edge-r) + var(--dx)); }
   .mini .poster-bg { display: none; }
   .mini-ui { position: absolute; inset: 0; z-index: 3; cursor: grab; }
-  .mini-ui::before { content: ""; position: absolute; inset: 0; background: linear-gradient(rgb(0 0 0 / 0.55), transparent 38%, transparent 52%, rgb(0 0 0 / 0.75)); }
+  .mini-ui::before { content: ""; position: absolute; inset: 0; background: rgb(0 0 0 / 0.45); }
   .mini-ui::before, .mini-btn, .mini-ui .mini-text, .grip { opacity: 0; transition: opacity var(--t) var(--ease-out); }
   .mini-ui:is(.revealed, :has(:focus-visible))::before, .mini-ui:is(.revealed, :has(:focus-visible)) :is(.mini-btn, .mini-text), .mini-ui.revealed .grip { opacity: 1; }
   .mini-ui:is(.revealed, :has(:focus-visible)) .mini-btn { pointer-events: auto; }
@@ -1649,15 +1649,14 @@
   .mini:has(.mini-ui.revealed, .mini-ui :focus-visible) :is(.waiting, .mini-error) { translate: -42px 0; }
   /* Over the grip, whose enlarged hit area reaches under Play on a phone's small card. */
   .mini-btn { position: absolute; z-index: 3; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: #fff; background: rgb(0 0 0 / 0.35); cursor: pointer; pointer-events: none; transition: opacity var(--t) var(--ease-out), background var(--t), transform var(--t-fast) var(--ease-out); }
-  .mini-btn:hover { background: rgb(255 255 255 / 0.2); }
+  .mini-btn:hover:not(.expand) { background: rgb(255 255 255 / 0.2); }
   .mini-btn:active { transform: scale(0.9); }
-  .mini-btn.expand { top: 50%; left: 50%; translate: -50% -50%; width: 44px; height: 44px; background: rgb(0 0 0 / 0.45); }
-  .mini-btn.expand:hover { background: rgb(0 0 0 / 0.6); }
+  .mini-btn.expand { top: 50%; left: 50%; translate: -50% -50%; width: 44px; height: 44px; background: transparent; }
   .mini-btn.play { top: 14px; left: 14px; }
   .mini-btn.close { top: 14px; right: 14px; }
-  .mini-ui .mini-text { position: absolute; left: 14px; right: 14px; bottom: 12px; display: grid; pointer-events: none; }
+  .mini-ui .mini-text { position: absolute; left: 14px; right: 14px; bottom: 12px; display: grid; text-shadow: 0 0 2px #000, 0 1px 3px #000; pointer-events: none; }
   .mini-text strong { font-size: 0.86rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .mini-text small { color: rgb(255 255 255 / 0.65); font-size: 0.74rem; }
+  .mini-text small { color: var(--text); font-size: 0.74rem; }
   .mini-progress { position: absolute; z-index: 1; left: 0; bottom: 0; height: 3px; background: var(--accent); pointer-events: none; }
   /* The corner that points into the window resizes. */
   .grip { position: absolute; z-index: 2; width: 14px; height: 14px; border: 0 solid rgb(255 255 255 / 0.85); }

@@ -311,8 +311,8 @@ class _LibraryPanelState extends State<_LibraryPanel> {
               const SizedBox(height: 6),
               Text(
                 _format.value == GPhotoImageFormat.AVIF
-                    ? 'The modern format, shown by every current browser and phone.'
-                    : 'Opens anywhere, at about the same size.',
+                    ? 'Smaller at the same quality, and shown by every current browser and phone.'
+                    : 'Opens anywhere, for about a sixth more space.',
                 style: NfType.caption,
               ),
               const SizedBox(height: 14),

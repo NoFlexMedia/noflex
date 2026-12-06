@@ -194,7 +194,7 @@
             <div class="field">
               Copies are made as
               <Segmented bind:value={form.format} items={FORMATS} label="Copies are made as" />
-              <small>{form.format === "AVIF" ? "The modern format, shown by every current browser and phone." : "Opens anywhere, at about the same size."}</small>
+              <small>{form.format === "AVIF" ? "Smaller at the same quality, and shown by every current browser and phone." : "Opens anywhere, for about a sixth more space."}</small>
             </div>
             <div class="field">
               Largest copy

@@ -98,11 +98,12 @@
 </section>
 
 <style>
-  .feed { display: grid; grid-template-rows: auto auto 1fr auto; gap: 12px; min-height: 0; height: 100%; }
+  /* The list takes what's left, however many of the heading and the likes line there are. */
+  .feed { display: flex; flex-direction: column; gap: 12px; min-height: 0; height: 100%; }
   h2 { font-size: 1.05rem; font-weight: 650; }
   .liked { display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 0.84rem; }
   .liked :global(svg) { color: var(--danger); flex: none; }
-  .scroll { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; min-height: 0; padding: 4px 2px; }
+  .scroll { flex: 1 1 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; min-height: 0; padding: 4px 2px; }
   ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
   .new { display: flex; align-items: center; gap: 10px; color: var(--accent); font-size: 0.72rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; }
   .new::before, .new::after { content: ""; flex: 1; height: 1px; background: var(--accent-soft); }

@@ -20,6 +20,23 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     originals_go_after_their_grace_and_come_back_on_upload(store).await;
     captures_that_arrive_apart_are_put_together(store).await;
     cut_out_clips_get_a_copy_to_play(store).await;
+    originals_stay_while_only_they_hold_the_capture(store).await;
+}
+
+/// Record `work`'s pictures as made, with `extracted` cut out of it.
+async fn derive(store: &(impl Storage + ?Sized), work: WorkId, extracted: Vec<PhotoFile>) {
+    store
+        .record_photo_derivation(
+            work,
+            &Derivation::Made {
+                thumbhash: vec![1, 2, 3],
+                derivatives: Vec::new(),
+                extracted,
+                size: None,
+            },
+        )
+        .await
+        .expect("derive");
 }
 
 async fn library_for(store: &(impl Storage + ?Sized), name: &str) -> (UserId, LibraryId) {
@@ -387,6 +404,8 @@ async fn originals_go_after_their_grace_and_come_back_on_upload<S: Storage + ?Si
         "a copy doesn't count while its original is kept"
     );
 
+    derive(store, work, Vec::new()).await;
+
     // Not before its grace period ends, nor before its copy is verified.
     assert!(
         store
@@ -502,6 +521,7 @@ async fn originals_go_after_their_grace_and_come_back_on_upload<S: Storage + ?Si
         .record_photo_optimization(other.work.id, &Optimization::Made(vec![other_copy]))
         .await
         .expect("record");
+    derive(store, other.work.id, Vec::new()).await;
     let past = OffsetDateTime::now_utc() + Duration::days(60);
     assert_eq!(
         store
@@ -696,3 +716,94 @@ async fn captures_that_arrive_apart_are_put_together<S: Storage + ?Sized>(store:
     );
     store.delete_user(owner).await.expect("delete");
 }
+
+/// An original goes only once its copies keep all of the capture: never an
+/// animation's, whose copy is its first frame, nor a motion photo's before
+/// its clip is cut out of it.
+async fn originals_stay_while_only_they_hold_the_capture<S: Storage + ?Sized>(store: &S) {
+    let (owner, library) = library_for(store, "photo-capture-keeper").await;
+    let past = OffsetDateTime::now_utc() + Duration::days(60);
+    let due = |work: WorkId| async move {
+        store
+            .photo_originals_due(past, 500, &[])
+            .await
+            .expect("due")
+            .iter()
+            .any(|a| a.work_id == work)
+    };
+    let with_verified_copy = |new: NewPhotoAsset| async move {
+        land(store, &new).await;
+        let original = store.photo_files(new.work.id).await.expect("files")[0].clone();
+        let copy = PhotoFile {
+            verified: true,
+            ..copy_of(&original, 100)
+        };
+        store
+            .record_photo_optimization(new.work.id, &Optimization::Made(vec![copy]))
+            .await
+            .expect("record");
+        (new.work.id, original)
+    };
+
+    let mut animation = new_asset(owner, library, 90, None);
+    animation.asset.is_animated = true;
+    let (animation, _) = with_verified_copy(animation).await;
+    derive(store, animation, Vec::new()).await;
+    assert!(!due(animation).await, "an animation keeps its original");
+    assert!(
+        store
+            .discard_photo_originals(animation, past)
+            .await
+            .expect("discard")
+            .is_empty()
+    );
+
+    let mut motion = new_asset(owner, library, 91, None);
+    motion.asset.has_motion = true;
+    let (motion, original) = with_verified_copy(motion).await;
+    assert!(!due(motion).await, "nothing is cut out before it's derived");
+    derive(store, motion, Vec::new()).await;
+    assert!(
+        store
+            .discard_photo_originals(motion, past)
+            .await
+            .expect("discard")
+            .is_empty(),
+        "its clip is only in the original"
+    );
+    let clip_id = MediaFileId::new();
+    let clip = PhotoFile {
+        media_file_id: clip_id,
+        role: PhotoFileRole::Motion,
+        origin: PhotoFileOrigin::Extracted,
+        source_id: Some(original.media_file_id),
+        mime: "video/mp4".into(),
+        size_bytes: 200,
+        path: format!("/photos/derived/{clip_id}"),
+        checksum: None,
+        ..original.clone()
+    };
+    derive(store, motion, vec![clip]).await;
+    assert!(due(motion).await);
+    assert_eq!(
+        store
+            .discard_photo_originals(motion, past)
+            .await
+            .expect("discard")
+            .iter()
+            .map(|f| f.media_file_id)
+            .collect::<Vec<_>>(),
+        vec![original.media_file_id],
+        "the clip cut out of it stays"
+    );
+    assert!(
+        store
+            .photo_files(motion)
+            .await
+            .expect("files")
+            .iter()
+            .any(|f| f.media_file_id == clip_id)
+    );
+    store.delete_user(owner).await.expect("delete");
+}
+

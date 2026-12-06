@@ -1247,6 +1247,10 @@ async fn an_optimized_copy_follows_its_photo_through_the_vault() {
     let f = fixture().await;
     let bytes = big_jpeg();
     let work = f.upload("big.jpg", &bytes, false).await;
+    // An original goes only once its parts would have been cut out.
+    noflex_server::photos::Deriver::new(f.ingest.clone(), "ffmpeg".into())
+        .run_once()
+        .await;
     let optimizer = noflex_server::photos::Optimizer::new(f.ingest.clone());
     assert_eq!(optimizer.optimize_once().await, 1);
     let copy = || async {
@@ -1454,6 +1458,10 @@ async fn sending_a_discarded_original_again_is_a_restore() {
     let f = fixture().await;
     let bytes = big_jpeg();
     let work = f.upload("big.jpg", &bytes, false).await;
+    // An original goes only once its parts would have been cut out.
+    noflex_server::photos::Deriver::new(f.ingest.clone(), "ffmpeg".into())
+        .run_once()
+        .await;
     let optimizer = noflex_server::photos::Optimizer::new(f.ingest.clone());
     assert_eq!(optimizer.optimize_once().await, 1);
     let later = OffsetDateTime::now_utc() + time::Duration::days(31);

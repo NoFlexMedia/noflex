@@ -11,6 +11,9 @@
 //!   keeps its copy whatever its size, as that replaces nothing.
 //! - Once an asset's `original_discard_at` passes, each copy is decoded
 //!   whole and its size checked before the upload it stands for goes.
+//! - An original goes only when its copies keep the whole capture: an
+//!   animation keeps its original, and so does a photo whose clip or frames
+//!   haven't been cut out of it yet.
 //!
 //! A locked photo's files are sealed under its Locked Folder's key, so it's
 //! optimized, and its original discarded, only while its owner has the
@@ -233,9 +236,12 @@ impl Optimizer {
             let video = upload.mime.starts_with("video/");
             let copy = match (upload.role, asset.media) {
                 // A RAW's sensor data has no copy ffmpeg could make: it reads
-                // only the thumbnail in front of it.
+                // only the thumbnail in front of it. An animation's copy
+                // would be its first frame alone.
                 (PhotoFileRole::Primary, PhotoMedia::Still)
-                    if optimized && !noflex_photos::formats::is_raw(&upload.mime) =>
+                    if optimized
+                        && !asset.is_animated
+                        && !noflex_photos::formats::is_raw(&upload.mime) =>
                 {
                     self.still(asset, key, upload).await
                 }

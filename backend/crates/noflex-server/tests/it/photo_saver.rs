@@ -231,6 +231,113 @@ async fn an_optimized_photo_loses_its_original_after_the_grace_period_and_gets_i
     );
 }
 
+/// Four 300×300 frames of noise as an animated GIF, written by hand: the
+/// image crate here reads and writes no GIF.
+fn animated_gif() -> Vec<u8> {
+    let side: u16 = 300;
+    let mut out = b"GIF89a".to_vec();
+    out.extend_from_slice(&side.to_le_bytes());
+    out.extend_from_slice(&side.to_le_bytes());
+    // A global table of 256 colours.
+    out.extend_from_slice(&[0xF7, 0, 0]);
+    for i in 0..=255u8 {
+        out.extend_from_slice(&[i, i.wrapping_mul(7), i.wrapping_mul(13)]);
+    }
+    out.extend_from_slice(b"\x21\xFF\x0BNETSCAPE2.0\x03\x01\0\0\0");
+    let mut seed = 0x9E37_79B9_u32;
+    for _ in 0..4 {
+        out.extend_from_slice(&[0x21, 0xF9, 4, 0, 10, 0, 0, 0]);
+        out.push(0x2C);
+        out.extend_from_slice(&[0, 0, 0, 0]);
+        out.extend_from_slice(&side.to_le_bytes());
+        out.extend_from_slice(&side.to_le_bytes());
+        out.push(0);
+        out.push(8);
+        // Nine-bit literals only, with a clear code before the table would
+        // need a tenth bit.
+        let (mut bits, mut held, mut data) = (0u32, 0u32, Vec::new());
+        let mut emit = |code: u32, data: &mut Vec<u8>| {
+            bits |= code << held;
+            held += 9;
+            while held >= 8 {
+                data.push(bits as u8);
+                bits >>= 8;
+                held -= 8;
+            }
+        };
+        for i in 0..u32::from(side) * u32::from(side) {
+            if i % 250 == 0 {
+                emit(256, &mut data);
+            }
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            emit(seed & 0xFF, &mut data);
+        }
+        emit(257, &mut data);
+        if held > 0 {
+            data.push(bits as u8);
+        }
+        for block in data.chunks(255) {
+            out.push(u8::try_from(block.len()).expect("a block"));
+            out.extend_from_slice(block);
+        }
+        out.push(0);
+    }
+    out.push(0x3B);
+    out
+}
+
+/// An optimized animation keeps its original: a still copy would be its
+/// first frame alone.
+#[tokio::test]
+async fn an_animation_keeps_its_original() {
+    if !writes_avif() {
+        return;
+    }
+    let f = fixture().await;
+    let ingest = ingest(&f).await;
+    let gif = animated_gif();
+    let (_, work) = upload(&f, "loop.gif", &gif).await;
+    let asset = f
+        .store
+        .get_photo_asset(work)
+        .await
+        .expect("asset")
+        .expect("there");
+    assert!(asset.is_animated);
+    assert_eq!(asset.fidelity, PhotoFidelity::Optimized);
+
+    Deriver::new(ingest.clone(), "ffmpeg".into())
+        .run_once()
+        .await;
+    let optimizer = Optimizer::new(ingest);
+    optimizer.optimize_once().await;
+    assert!(
+        f.store
+            .photo_files(work)
+            .await
+            .expect("files")
+            .iter()
+            .all(|file| file.origin != PhotoFileOrigin::Optimized),
+        "no copy of one frame"
+    );
+    assert_eq!(
+        optimizer
+            .discard_due(OffsetDateTime::now_utc() + Duration::days(31))
+            .await,
+        0
+    );
+    let original = get(&f, &format!("/photos/assets/{work}/original"), None).await;
+    assert_eq!(original.status(), StatusCode::OK);
+    assert_eq!(
+        to_bytes(original.into_body(), usize::MAX)
+            .await
+            .expect("body"),
+        gif.as_slice()
+    );
+}
+
 #[tokio::test]
 async fn pictures_come_as_avif_when_asked_for_and_previews_when_first_wanted() {
     if !writes_avif() {

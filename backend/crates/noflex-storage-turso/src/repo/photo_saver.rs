@@ -788,9 +788,13 @@ pub(crate) async fn mark_verified(conn: &Connection, file: MediaFileId) -> Stora
 }
 
 /// Optimized, past its discard date, and still keeping an upload that has a
-/// copy.
+/// copy, with nothing of the capture only in its original: not an
+/// animation, whose copy is one frame, and with its parts cut out, so a
+/// motion photo's clip and Top Shot's frames outlive it.
 const DUE: &str = "fidelity = 'optimized' AND original_discard_at IS NOT NULL \
-     AND original_discard_at <= ?1 \
+     AND original_discard_at <= ?1 AND is_animated = 0 AND derived = 1 \
+     AND (has_motion = 0 OR EXISTS (SELECT 1 FROM photo_files m \
+         WHERE m.work_id = photo_assets.work_id AND m.role = 'motion')) \
      AND EXISTS (SELECT 1 FROM photo_files u JOIN photo_files o ON o.source_id = u.media_file_id \
          WHERE u.work_id = photo_assets.work_id AND u.origin = 'upload' \
              AND o.origin = 'optimized')";

@@ -146,6 +146,8 @@ class _LibraryPanelState extends State<_LibraryPanel> {
   final _name = TextEditingController();
   final _grace = TextEditingController();
   final _fidelity = signal(GPhotoFidelity.OPTIMIZED);
+  final _format = signal(GPhotoImageFormat.AVIF);
+  final _size = signal(GPhotoCopySize.MP_50);
   final _pregenerate = signal(false);
   final _encrypted = signal(true);
   final _saving = signal(false);
@@ -165,6 +167,8 @@ class _LibraryPanelState extends State<_LibraryPanel> {
     _grace.text = library.originalGraceDays?.toString() ?? '';
     batch(() {
       _fidelity.value = library.defaultFidelity;
+      _format.value = library.saverFormat;
+      _size.value = library.saverMaxSize;
       _pregenerate.value = library.pregeneratePreviews;
       _encrypted.value = library.encrypted;
       _encryptedNow.value = library.encrypted;
@@ -220,6 +224,8 @@ class _LibraryPanelState extends State<_LibraryPanel> {
         encrypted:
             _encrypted.value ||
             (photos.policy.value?.requireEncryption ?? false),
+        saverFormat: _format.value,
+        saverMaxSize: _size.value,
       ),
       success: 'Photos settings saved',
     );
@@ -283,11 +289,58 @@ class _LibraryPanelState extends State<_LibraryPanel> {
             ),
             const SizedBox(height: 6),
             Text(
-              '${optimized ? 'As a smaller AVIF or AV1 copy that looks the same; the original goes after the grace period.' : 'Exactly as uploaded, at full size.'}'
+              '${optimized ? 'As a copy that looks the same, often smaller and shown everywhere; the original goes after the grace period.' : 'Exactly as uploaded, at full size.'}'
               '${allowOriginal ? '' : ' Your administrator keeps originals off.'}',
               style: NfType.caption,
             ),
             if (optimized) ...[
+              const SizedBox(height: 14),
+              Text('Copies are made as', style: NfType.label),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                children: [
+                  for (final format in GPhotoImageFormat.values)
+                    NfChoiceChip(
+                      label: format.name,
+                      selected: _format.value == format,
+                      onTap: () => _format.value = format,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _format.value == GPhotoImageFormat.AVIF
+                    ? 'The modern format, shown by every current browser and phone.'
+                    : 'Opens anywhere, at about the same size.',
+                style: NfType.caption,
+              ),
+              const SizedBox(height: 14),
+              Text('Largest copy', style: NfType.label),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final size in _sizes)
+                    NfChoiceChip(
+                      label: _sizeLabel(size),
+                      selected: _size.value == size,
+                      onTap: () => _size.value = size,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(sizeNote(_format.value, _size.value), style: NfType.caption),
+              const SizedBox(height: 10),
+              Text(
+                'These apply to copies made from now on; ones already made '
+                'stay as they are. RAW files always keep their originals. '
+                'HEIC, JPEG XL and TIFF photos are converted so every device '
+                'can show them; other photos keep their originals when a copy '
+                'would save little.',
+                style: NfType.caption,
+              ),
               const SizedBox(height: 14),
               NfField(
                 controller: _grace,
@@ -520,4 +573,35 @@ class _MovePanel extends StatelessWidget {
       ],
     ),
   );
+}
+
+const _sizes = [
+  GPhotoCopySize.MP_16,
+  GPhotoCopySize.MP_24,
+  GPhotoCopySize.MP_50,
+  GPhotoCopySize.MP_100,
+  GPhotoCopySize.FULL,
+];
+
+String _sizeLabel(GPhotoCopySize size) =>
+    size == GPhotoCopySize.FULL ? 'Full' : '${_megapixels(size)} MP';
+
+int? _megapixels(GPhotoCopySize size) => switch (size) {
+  GPhotoCopySize.MP_16 => 16,
+  GPhotoCopySize.MP_24 => 24,
+  GPhotoCopySize.MP_50 => 50,
+  GPhotoCopySize.MP_100 => 100,
+  _ => null,
+};
+
+/// What a copy of `size` in `format` keeps: an AVIF copy has at most 88
+/// MP, which the server's encoder takes.
+String sizeNote(GPhotoImageFormat format, GPhotoCopySize size) {
+  final most = _megapixels(size);
+  if (format == GPhotoImageFormat.AVIF && (most == null || most > 88)) {
+    return 'Larger photos are scaled down to 88 megapixels, the most an AVIF copy has.';
+  }
+  return most == null
+      ? 'Copies keep every pixel.'
+      : 'Larger photos are scaled down to $most megapixels.';
 }

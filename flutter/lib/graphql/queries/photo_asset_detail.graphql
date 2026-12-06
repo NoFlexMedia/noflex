@@ -18,6 +18,7 @@ query PhotoAssetDetail($id: ID!) {
     fidelityOverride
     originalDiscardAt
     hasOriginal
+    keptOriginal
     previewUrl
     posterUrl
     originalPreviewUrl

@@ -5,6 +5,8 @@ fragment PhotoLibraryFields on PhotoLibrary {
   originalGraceDays
   pregeneratePreviews
   encrypted
+  saverFormat
+  saverMaxSize
   conversion { total remaining }
   quotaBytes
   usage { storedBytes reservedBytes }

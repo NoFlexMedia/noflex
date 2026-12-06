@@ -199,6 +199,8 @@ class PhotosService {
     required int? graceDays,
     required bool pregenerate,
     required bool encrypted,
+    required GPhotoImageFormat saverFormat,
+    required GPhotoCopySize saverMaxSize,
   }) async {
     final data = await _graphql.run(
       GSavePhotoLibraryReq(
@@ -207,7 +209,9 @@ class PhotosService {
           ..input.defaultFidelity = fidelity
           ..input.originalGraceDays = graceDays
           ..input.pregeneratePreviews = pregenerate
-          ..input.encrypted = encrypted,
+          ..input.encrypted = encrypted
+          ..input.saverFormat = saverFormat
+          ..input.saverMaxSize = saverMaxSize,
       ),
     );
     library.value = data.updatePhotoLibrary;

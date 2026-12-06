@@ -127,6 +127,8 @@ class _RemoteInfo extends StatelessWidget {
           if (raw != null) ...[
             Text('RAW', style: NfType.eyebrow),
             const SizedBox(height: 6),
+            Text('Always kept as original', style: NfType.caption),
+            const SizedBox(height: 6),
             NfButton(
               label: 'Save the RAW · ${bytes(raw.sizeBytes)}',
               size: NfButtonSize.small,
@@ -203,10 +205,13 @@ class _KeptAsState extends State<_KeptAs> {
       fidelity: detail.fidelity,
       hasOriginal: detail.hasOriginal,
       discardAt: discard,
+      keptOriginal: detail.keptOriginal,
     );
     final (String, GPhotoFidelity?)? change = !widget.mine
         ? null
-        : detail.fidelity == GPhotoFidelity.OPTIMIZED && detail.hasOriginal
+        : detail.fidelity == GPhotoFidelity.OPTIMIZED &&
+              detail.hasOriginal &&
+              detail.keptOriginal == null
         ? ('Keep the original', GPhotoFidelity.ORIGINAL)
         : detail.fidelityOverride == GPhotoFidelity.ORIGINAL
         ? ('Follow the library’s setting', null)
@@ -234,19 +239,36 @@ class _KeptAsState extends State<_KeptAs> {
   }
 }
 
-/// "Original", or "Storage saver" with when its original goes.
+/// "Original", or "Storage saver" with when its original goes, or why the
+/// storage saver keeps it.
 String keptAs({
   required GPhotoFidelity fidelity,
   required bool hasOriginal,
   DateTime? discardAt,
+  GPhotoKeptReason? keptOriginal,
 }) {
   if (fidelity == GPhotoFidelity.ORIGINAL) return 'Original';
   if (!hasOriginal) return 'Storage saver';
+  if (keptOriginal != null) {
+    return 'Storage saver · original kept: ${_keptBecause(keptOriginal)}';
+  }
   final until = discardAt == null
       ? 'it’s optimized'
       : DateFormat.yMMMd().format(discardAt.toLocal());
   return 'Storage saver · original until $until';
 }
+
+String _keptBecause(GPhotoKeptReason reason) => switch (reason) {
+  GPhotoKeptReason.RAW => 'it’s a RAW file',
+  GPhotoKeptReason.SAME_FORMAT => 'already the copies’ format and size',
+  GPhotoKeptReason.COMPACT => 'already compact',
+  GPhotoKeptReason.SMALL_SAVING => 'a copy saved too little',
+  GPhotoKeptReason.TRANSPARENT => 'it has transparency',
+  GPhotoKeptReason.TOO_LARGE => 'too large to copy',
+  GPhotoKeptReason.ANIMATED => 'it’s an animation',
+  GPhotoKeptReason.PARTS_UNREAD => 'some of it couldn’t be read',
+  _ => 'no copy',
+};
 
 class InfoRows extends StatelessWidget {
   const InfoRows(

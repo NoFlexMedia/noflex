@@ -545,7 +545,7 @@ class _Bar extends StatelessWidget {
               children: [
                 NfIconButton(
                   icon: PhosphorIconsRegular.arrowLeft,
-                  label: 'Back to the timeline',
+                  label: 'Back',
                   color: Colors.white,
                   onPressed: () => Navigator.of(context).pop(),
                 ),

@@ -105,9 +105,11 @@ Future<void> openClusterMenu(
     for (final other in others)
       if (other.id != cluster.id && other.kind == cluster.kind) other,
   ];
+  String named(Cluster each) =>
+      each.name ?? (pet ? 'Unnamed pet' : 'Unnamed person');
   Icon icon(IconData data) => Icon(data, size: 18);
   final choice = await pickOption<_ClusterAct>(
-    title: cluster.name ?? (pet ? 'Unnamed pet' : 'Unnamed person'),
+    title: named(cluster),
     subtitle:
         '${cluster.assetCount} ${cluster.assetCount == 1 ? 'photo' : 'photos'}',
     options: [
@@ -163,7 +165,7 @@ Future<void> openClusterMenu(
           for (final other in into)
             NfOption(
               other,
-              clusterName(other),
+              named(other),
               detail:
                   '${other.assetCount} '
                   '${other.assetCount == 1 ? 'photo' : 'photos'}',
@@ -180,7 +182,7 @@ Future<void> openClusterMenu(
               ..ids.replace([cluster.id]),
           ),
         ),
-        success: 'Merged into ${clusterName(target)}',
+        success: 'Merged into ${named(target)}',
       );
       if (done != null) onChanged();
   }
@@ -464,19 +466,22 @@ class _PeoplePageState extends State<PeoplePage> {
         return RefreshIndicator(
           onRefresh: _load,
           child: ListView(
-            padding: EdgeInsets.fromLTRB(gutter, 12, gutter, 48),
+            padding: EdgeInsets.fromLTRB(gutter, 16, gutter, 48),
             children: [
               if (analysis.says) ...[
                 AnalysisNote(summary: analysis),
                 const SizedBox(height: 12),
               ],
-              Wrap(
-                alignment: WrapAlignment.end,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 10,
-                runSpacing: 8,
-                children: [
-                  if (merging) ...[
+              // Merging for good is a mode over the page; out of it, its
+              // button sits beside the first heading rather than a row of
+              // its own.
+              if (merging)
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: [
                     Text(
                       picked.length < 2
                           ? 'Pick everyone who’s the same person or pet'
@@ -504,32 +509,34 @@ class _PeoplePageState extends State<PeoplePage> {
                           ? null
                           : () => unawaited(_merge()),
                     ),
-                  ] else
-                    NfButton(
-                      label: 'Merge',
-                      size: NfButtonSize.small,
-                      icon: const Icon(
-                        PhosphorIconsRegular.arrowsMerge,
-                        size: 16,
-                      ),
-                      onPressed: () => _merging.value = true,
-                    ),
-                ],
-              ),
-              for (final (heading, clusters) in [
-                ('People', people),
-                ('Pets', pets),
-              ])
-                if (clusters.any((c) => !c.hidden)) ...[
-                  const SizedBox(height: 12),
-                  Text(heading, style: NfType.sectionTitle),
-                  const SizedBox(height: 8),
-                  grid([
-                    for (final cluster in clusters)
-                      if (!cluster.hidden) cluster,
-                  ]),
-                  const SizedBox(height: 16),
-                ],
+                  ],
+                ),
+              for (final (index, (heading, clusters))
+                  in [('People', people), ('Pets', pets)]
+                      .where((section) => section.$2.any((c) => !c.hidden))
+                      .indexed) ...[
+                if (index > 0 || merging) const SizedBox(height: 16),
+                NfSectionHead(
+                  heading,
+                  trailing: index == 0 && !merging
+                      ? NfButton(
+                          label: 'Merge',
+                          size: NfButtonSize.small,
+                          icon: const Icon(
+                            PhosphorIconsRegular.arrowsMerge,
+                            size: 16,
+                          ),
+                          onPressed: () => _merging.value = true,
+                        )
+                      : null,
+                ),
+                const SizedBox(height: 8),
+                grid([
+                  for (final cluster in clusters)
+                    if (!cluster.hidden) cluster,
+                ]),
+                const SizedBox(height: 16),
+              ],
               if (hidden.isNotEmpty) ...[
                 Align(
                   alignment: Alignment.centerLeft,

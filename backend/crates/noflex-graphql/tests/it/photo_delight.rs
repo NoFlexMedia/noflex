@@ -111,6 +111,7 @@ async fn an_edit_shows_in_place_of_the_original_until_reverted() {
     store
         .record_photo_derivation(
             work,
+            noflex_storage::SealedUnder::Library,
             &Derivation::Made {
                 thumbhash: vec![1, 1],
                 derivatives: Vec::new(),
@@ -188,7 +189,7 @@ async fn an_edit_shows_in_place_of_the_original_until_reverted() {
             .record_photo_edit_render(
                 work,
                 edit.revision,
-                false,
+                noflex_storage::SealedUnder::Library,
                 &EditRender::Made {
                     edition,
                     media_file,
@@ -288,7 +289,11 @@ async fn an_edit_shows_in_place_of_the_original_until_reverted() {
         })
         .collect();
     store
-        .move_photo_asset(hidden, true, &moves)
+        .create_photo_locked_folder(library, b"wrapped", &[7; 32], OffsetDateTime::now_utc())
+        .await
+        .expect("folder");
+    store
+        .move_photo_asset(hidden, noflex_storage::SealedUnder::Folder([7; 32]), &moves)
         .await
         .expect("lock it");
     let refused = run(

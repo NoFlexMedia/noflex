@@ -32,7 +32,7 @@ use noflex_storage::{
         AttachedPhotoFolder, ImportedPhotoDetails, PhotoImport, PhotoImportArchive,
         PhotoImportState,
     },
-    photo_locked::{PhotoAssetFiles, ResealedFile},
+    photo_locked::{PhotoAssetFiles, ResealedFile, SealedUnder},
     photo_saver::{Optimization, PhotoCommit, PhotoFile, PhotoImageFormat},
     photo_sharing::{
         AlbumAccess, AlbumActivity, AlbumMember, PartnerShare, PhotoAlbum, PhotoChange, PhotoScope,
@@ -886,10 +886,11 @@ impl Storage for TursoStore {
     async fn record_photo_derivation(
         &self,
         work: WorkId,
+        sealed: SealedUnder,
         derivation: &Derivation,
     ) -> StorageResult<()> {
         transact!(self, Lane::Concurrent, |conn| {
-            repo::photos::record_derivation(conn, work, derivation)
+            repo::photo_locked::record_derivation(conn, work, sealed, derivation)
         })
     }
     async fn photo_derivative(
@@ -901,9 +902,13 @@ impl Storage for TursoStore {
         let (_schema, conn) = self.reader().await?;
         repo::photos::derivative(&conn, work, kind, format).await
     }
-    async fn record_photo_derivative(&self, derivative: &PhotoDerivative) -> StorageResult<()> {
+    async fn record_photo_derivative(
+        &self,
+        derivative: &PhotoDerivative,
+        sealed: SealedUnder,
+    ) -> StorageResult<()> {
         transact!(self, Lane::Concurrent, |conn| {
-            repo::photos::upsert_derivative(conn, derivative)
+            repo::photo_locked::record_derivative(conn, derivative, sealed)
         })
     }
     async fn photo_months(
@@ -1208,10 +1213,11 @@ impl Storage for TursoStore {
         &self,
         library: LibraryId,
         wrapped: &[u8],
+        key_check: &[u8; 32],
         at: OffsetDateTime,
     ) -> StorageResult<()> {
         transact!(self, Lane::Serial, |conn| {
-            repo::photo_locked::create_folder(conn, library, wrapped, at)
+            repo::photo_locked::create_folder(conn, library, wrapped, key_check, at)
         })
     }
     async fn replace_photo_locked_key(
@@ -1248,11 +1254,11 @@ impl Storage for TursoStore {
     async fn move_photo_asset(
         &self,
         work: WorkId,
-        locked: bool,
+        to: SealedUnder,
         files: &[ResealedFile],
     ) -> StorageResult<()> {
         transact!(self, Lane::Serial, |conn| repo::photo_locked::move_asset(
-            conn, work, locked, files
+            conn, work, to, files
         ))
     }
     async fn queue_photo_file_removals(&self, paths: &[String]) -> StorageResult<()> {
@@ -1402,10 +1408,11 @@ impl Storage for TursoStore {
     async fn record_photo_optimization(
         &self,
         work: WorkId,
+        sealed: SealedUnder,
         optimization: &Optimization,
     ) -> StorageResult<()> {
         transact!(self, Lane::Serial, |conn| {
-            repo::photo_saver::record_optimization(conn, work, optimization)
+            repo::photo_locked::record_optimization(conn, work, sealed, optimization)
         })
     }
     async fn mark_photo_file_verified(&self, file: MediaFileId) -> StorageResult<()> {
@@ -1463,12 +1470,14 @@ impl Storage for TursoStore {
         &self,
         work: WorkId,
         revision: i64,
-        locked: bool,
+        sealed: SealedUnder,
         render: &EditRender,
     ) -> StorageResult<bool> {
-        transact!(self, Lane::Serial, |conn| repo::photo_edits::record_render(
-            conn, work, revision, locked, render
-        ))
+        transact!(
+            self,
+            Lane::Serial,
+            |conn| repo::photo_locked::record_render(conn, work, revision, sealed, render)
+        )
     }
     async fn photo_timeline_between(
         &self,

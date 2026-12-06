@@ -2,17 +2,21 @@
 //
 // Conformance for the Locked Folder and imports into Photos libraries.
 
-use noflex_core::{AlbumId, LibraryId, PhotoFolderId, PhotoImportId, ShareLinkId, WorkId};
+use noflex_core::{
+    AlbumId, LibraryId, MediaFileId, PhotoFolderId, PhotoImportId, ShareLinkId, WorkId,
+};
 use time::OffsetDateTime;
 
 use super::{asset_from, make_photo_library, make_upload, make_user, owner_of};
 use crate::{
     error::StorageError,
+    photo_edits::{EditRender, PhotoEditRecipe},
     photo_imports::{
         AttachedPhotoFolder, ImportedPhotoDetails, PhotoImport, PhotoImportArchive,
         PhotoImportSource, PhotoImportState,
     },
-    photo_locked::ResealedFile,
+    photo_locked::{ResealedFile, SealedUnder},
+    photo_saver::{Optimization, PhotoFile, PhotoFileOrigin, PhotoImageFormat},
     photo_sharing::{
         AlbumActivityKind, AlbumMember, AlbumRole, PartnerShare, PhotoAlbum, PhotoChange,
         PhotoScope, ShareLink,
@@ -38,22 +42,51 @@ async fn land<S: Storage + ?Sized>(store: &S, library: LibraryId, seed: u8) -> N
     new
 }
 
-/// Seal `work`'s files "again" at `{path}.locked`, as the server would.
-async fn move_in<S: Storage + ?Sized>(store: &S, work: WorkId, locked: bool) -> Vec<ResealedFile> {
+/// The Locked Folder key the suite's folders are set up with.
+pub(super) const FOLDER: SealedUnder = SealedUnder::Folder([7; 32]);
+
+/// Set up `library`'s Locked Folder under [`FOLDER`], unless it is.
+pub(super) async fn set_up_folder<S: Storage + ?Sized>(store: &S, library: LibraryId) {
+    match store
+        .create_photo_locked_folder(library, b"wrapped", &[7; 32], OffsetDateTime::now_utc())
+        .await
+    {
+        Ok(()) | Err(StorageError::Conflict(_)) => {}
+        Err(error) => panic!("set up: {error}"),
+    }
+}
+
+/// Where each of `work`'s files is sealed "again" on moving, as the server
+/// would: a new path for each.
+pub(super) async fn moves_of<S: Storage + ?Sized>(store: &S, work: WorkId) -> Vec<ResealedFile> {
     let files = store.photo_asset_files(work).await.expect("files");
-    let moves: Vec<ResealedFile> = files
+    files
         .paths()
         .map(|from| ResealedFile {
             from: from.to_string(),
-            to: if locked {
-                format!("{from}.locked")
-            } else {
-                from.trim_end_matches(".locked").to_string()
-            },
+            to: format!("{from}~{}", uuid::Uuid::now_v7().simple()),
         })
-        .collect();
+        .collect()
+}
+
+/// Move `work` into its library's Locked Folder, set up under [`FOLDER`],
+/// or out of it.
+async fn move_in<S: Storage + ?Sized>(store: &S, work: WorkId, locked: bool) -> Vec<ResealedFile> {
+    let moves = moves_of(store, work).await;
+    let to = if locked {
+        let library = store
+            .get_photo_asset(work)
+            .await
+            .expect("asset")
+            .expect("there")
+            .library_id;
+        set_up_folder(store, library).await;
+        FOLDER
+    } else {
+        SealedUnder::Library
+    };
     store
-        .move_photo_asset(work, locked, &moves)
+        .move_photo_asset(work, to, &moves)
         .await
         .expect("move");
     moves
@@ -80,6 +113,7 @@ pub(super) async fn locked_photos_are_hidden_everywhere<S: Storage + ?Sized>(sto
     store
         .record_photo_derivation(
             hidden.work.id,
+            SealedUnder::Library,
             &Derivation::Made {
                 thumbhash: vec![9],
                 derivatives: vec![PhotoDerivative {
@@ -268,7 +302,11 @@ pub(super) async fn locked_photos_are_hidden_everywhere<S: Storage + ?Sized>(sto
         .photo_asset_files(hidden.work.id)
         .await
         .expect("files");
-    assert!(files.paths().all(|path| path.ends_with(".locked")));
+    assert!(
+        files
+            .paths()
+            .all(|path| moves.iter().any(|file| file.to == path))
+    );
     let queued = store.photo_file_removals(100).await.expect("removals");
     for file in &moves {
         assert!(queued.contains(&file.from), "the old copy goes");
@@ -278,7 +316,7 @@ pub(super) async fn locked_photos_are_hidden_everywhere<S: Storage + ?Sized>(sto
         .await
         .expect("forget");
     assert!(matches!(
-        store.move_photo_asset(hidden.work.id, true, &moves).await,
+        store.move_photo_asset(hidden.work.id, FOLDER, &moves).await,
         Err(StorageError::Conflict(_))
     ));
 
@@ -643,16 +681,9 @@ pub(super) async fn uploads_dont_reach_into_the_locked_folder<S: Storage + ?Size
         .await
         .expect("lands beside the locked one");
     // Moving either copy across would leave two of it on one side.
-    let files = store.photo_asset_files(twin.work.id).await.expect("files");
-    let moves: Vec<ResealedFile> = files
-        .paths()
-        .map(|from| ResealedFile {
-            from: from.to_string(),
-            to: format!("{from}.locked"),
-        })
-        .collect();
+    let moves = moves_of(store, twin.work.id).await;
     assert!(matches!(
-        store.move_photo_asset(twin.work.id, true, &moves).await,
+        store.move_photo_asset(twin.work.id, FOLDER, &moves).await,
         Err(StorageError::Conflict(_))
     ));
 
@@ -701,17 +732,21 @@ pub(super) async fn locked_folder_keys_and_reset<S: Storage + ?Sized>(store: &S)
     ));
     assert!(matches!(
         store
-            .create_photo_locked_folder(LibraryId::new(), b"k", now)
+            .create_photo_locked_folder(LibraryId::new(), b"k", &[7; 32], now)
             .await,
         Err(StorageError::NotFound)
     ));
     store
-        .create_photo_locked_folder(library.id, b"first", now)
+        .create_photo_locked_folder(library.id, b"first", &[7; 32], now)
         .await
         .expect("set up");
+    assert!(
+        store.photos_key_in_use().await.expect("in use"),
+        "a Locked Folder's passphrase is peppered with the server's key"
+    );
     assert!(matches!(
         store
-            .create_photo_locked_folder(library.id, b"again", now)
+            .create_photo_locked_folder(library.id, b"again", &[7; 32], now)
             .await,
         Err(StorageError::Conflict(_))
     ));
@@ -774,6 +809,239 @@ pub(super) async fn locked_folder_keys_and_reset<S: Storage + ?Sized>(store: &S)
         .forget_photo_file_removals(&queued)
         .await
         .expect("forget");
+    store.delete_user(owner.id).await.expect("delete");
+}
+
+/// What a worker sealed is recorded only while its asset's files are still
+/// under that key: not once the asset moved across, and not under a Locked
+/// Folder key a reset retired, even with the asset back in a new folder by
+/// then. Each step is the losing side of a race, called in its losing order.
+pub(super) async fn nothing_is_recorded_under_a_key_the_asset_left<S: Storage + ?Sized>(store: &S) {
+    let owner = make_user("sealed-owner", false);
+    store.upsert_user(&owner).await.expect("user");
+    let (library, photos) = make_photo_library(owner.id, "Sealed Photos");
+    store
+        .create_photo_library(&library, &photos)
+        .await
+        .expect("create");
+    let work = land(store, library.id, 70).await.work.id;
+    let thumb = |path: &str| PhotoDerivative {
+        work_id: work,
+        kind: PhotoDerivativeKind::Thumb,
+        format: PhotoImageFormat::Jpeg,
+        path: path.into(),
+        width: 64,
+        height: 48,
+        size_bytes: 10,
+    };
+    let made = |path: &str| Derivation::Made {
+        thumbhash: vec![1],
+        derivatives: vec![thumb(path)],
+        extracted: Vec::new(),
+        size: None,
+    };
+    let edit = store
+        .save_photo_edit(work, &PhotoEditRecipe::default(), OffsetDateTime::now_utc())
+        .await
+        .expect("edit");
+    let refused = |sealed: SealedUnder| async move {
+        assert!(matches!(
+            store
+                .record_photo_derivation(work, sealed, &made("/sealed/derived"))
+                .await,
+            Err(StorageError::Conflict(_))
+        ));
+        assert!(matches!(
+            store
+                .record_photo_derivative(&thumb("/sealed/on-demand"), sealed)
+                .await,
+            Err(StorageError::Conflict(_))
+        ));
+        assert!(matches!(
+            store
+                .record_photo_optimization(work, sealed, &Optimization::Failed)
+                .await,
+            Err(StorageError::Conflict(_))
+        ));
+        assert!(
+            !store
+                .record_photo_edit_render(work, edit.revision, sealed, &EditRender::Unreadable)
+                .await
+                .expect("render")
+        );
+        assert!(
+            store
+                .photo_derivative(work, PhotoDerivativeKind::Thumb, PhotoImageFormat::Jpeg)
+                .await
+                .expect("derivative")
+                .is_none()
+        );
+    };
+
+    // Made under the library's key, then moved into the folder.
+    move_in(store, work, true).await;
+    refused(SealedUnder::Library).await;
+
+    // Made under the folder's key; meanwhile moved out, the folder reset and
+    // set up again under another key, and moved back in.
+    move_in(store, work, false).await;
+    assert_eq!(
+        store
+            .reset_photo_locked_folder(library.id)
+            .await
+            .expect("reset"),
+        0
+    );
+    let moves = moves_of(store, work).await;
+    assert!(
+        matches!(
+            store.move_photo_asset(work, FOLDER, &moves).await,
+            Err(StorageError::Conflict(_))
+        ),
+        "no folder to move into"
+    );
+    let newer = SealedUnder::Folder([8; 32]);
+    store
+        .create_photo_locked_folder(library.id, b"newer", &[8; 32], OffsetDateTime::now_utc())
+        .await
+        .expect("set up again");
+    assert!(
+        matches!(
+            store.move_photo_asset(work, FOLDER, &moves).await,
+            Err(StorageError::Conflict(_))
+        ),
+        "sealed under the key the reset retired"
+    );
+    assert!(
+        !store
+            .get_photo_asset(work)
+            .await
+            .expect("asset")
+            .expect("there")
+            .locked
+    );
+    store
+        .move_photo_asset(work, newer, &moves)
+        .await
+        .expect("under the folder's key now");
+    refused(FOLDER).await;
+
+    // Under the key its files are under, it's kept, and a picture replaced
+    // is queued to go.
+    store
+        .record_photo_derivation(work, newer, &made("/sealed/first"))
+        .await
+        .expect("derived");
+    store
+        .record_photo_derivative(&thumb("/sealed/second"), newer)
+        .await
+        .expect("remade");
+    assert!(
+        store
+            .photo_file_removals(500)
+            .await
+            .expect("removals")
+            .contains(&"/sealed/first".to_string())
+    );
+    let queued = store.photo_file_removals(500).await.expect("removals");
+    store
+        .forget_photo_file_removals(&queued)
+        .await
+        .expect("forget");
+    store.delete_user(owner.id).await.expect("delete");
+}
+
+/// An original sent again lands only on the side of the Locked Folder its
+/// upload was sealed for: moved across since the upload began, it's refused.
+pub(super) async fn a_restore_lands_only_on_the_side_it_was_sealed_for<S: Storage + ?Sized>(
+    store: &S,
+) {
+    let owner = make_user("restore-side-owner", false);
+    store.upsert_user(&owner).await.expect("user");
+    let (library, photos) = make_photo_library(owner.id, "Restored Photos");
+    store
+        .create_photo_library(&library, &photos)
+        .await
+        .expect("create");
+    let mut upload = make_upload(library.id, 80, 100);
+    upload.fidelity = None;
+    store
+        .begin_photo_upload(&upload, None)
+        .await
+        .expect("begin");
+    let mut new = asset_from(owner.id, &upload, 100);
+    new.asset.has_motion = false;
+    new.asset.original_discard_at = Some(OffsetDateTime::now_utc());
+    let work = new.work.id;
+    store
+        .commit_photo_upload(upload.id, &new)
+        .await
+        .expect("commit");
+    let original = store.photo_files(work).await.expect("files")[0].clone();
+    let copy = PhotoFile {
+        media_file_id: MediaFileId::new(),
+        origin: PhotoFileOrigin::Optimized,
+        source_id: Some(original.media_file_id),
+        path: format!("/sealed/copy-{work}"),
+        checksum: None,
+        verified: true,
+        ..original.clone()
+    };
+    store
+        .record_photo_optimization(
+            work,
+            SealedUnder::Library,
+            &Optimization::Made(vec![copy.clone()]),
+        )
+        .await
+        .expect("optimized");
+    store
+        .mark_photo_file_verified(copy.media_file_id)
+        .await
+        .expect("verified");
+    let later = OffsetDateTime::now_utc() + time::Duration::days(1);
+    assert_eq!(
+        store
+            .discard_photo_originals(work, later)
+            .await
+            .expect("discard")
+            .len(),
+        1
+    );
+    let mut again = make_upload(library.id, 80, 100);
+    again.device_asset_id = None;
+    let UploadStart::New(started) = store.begin_photo_upload(&again, None).await.expect("begin")
+    else {
+        panic!("its original comes back");
+    };
+    assert_eq!(started.restores, Some(work));
+    let restored = PhotoFile {
+        media_file_id: started.id,
+        path: format!("/sealed/{}", started.id),
+        ..original
+    };
+
+    move_in(store, work, true).await;
+    assert!(matches!(
+        store.restore_photo_original(started.id, &restored).await,
+        Err(StorageError::Conflict(_))
+    ));
+    assert!(
+        !store
+            .get_photo_asset(work)
+            .await
+            .expect("asset")
+            .expect("there")
+            .has_original
+    );
+    move_in(store, work, false).await;
+    assert_eq!(
+        store
+            .restore_photo_original(started.id, &restored)
+            .await
+            .expect("back on its side"),
+        work
+    );
     store.delete_user(owner.id).await.expect("delete");
 }
 

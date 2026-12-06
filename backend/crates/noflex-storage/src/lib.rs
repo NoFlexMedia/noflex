@@ -48,7 +48,7 @@ pub use photo_imports::{
     PhotoImportState,
 };
 pub use photo_intelligence::PhotoIntelligenceStorage;
-pub use photo_locked::{PhotoAssetFiles, ResealedFile};
+pub use photo_locked::{PhotoAssetFiles, ResealedFile, SealedUnder};
 pub use photo_saver::{
     Optimization, PhotoCommit, PhotoFile, PhotoFileOrigin, PhotoFileRole, PhotoImageFormat,
 };

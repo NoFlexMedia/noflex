@@ -21,6 +21,7 @@ use crate::{
         UserRestrictions, VideoScan, WatchRoom, WatchRoomMember, WatchRoomState, Work,
     },
     error::{StorageError, StorageResult},
+    photo_locked::SealedUnder,
     photo_saver::{PhotoCommit, PhotoImageFormat},
     photo_sharing::PhotoScope,
     photos::{
@@ -207,6 +208,8 @@ where
     photo_vault::owner_changes_leave_locked_photos_alone(store).await;
     photo_vault::uploads_dont_reach_into_the_locked_folder(store).await;
     photo_vault::locked_folder_keys_and_reset(store).await;
+    photo_vault::nothing_is_recorded_under_a_key_the_asset_left(store).await;
+    photo_vault::a_restore_lands_only_on_the_side_it_was_sealed_for(store).await;
     photo_vault::photo_imports_round_trip(store).await;
     photo_sharing::run(store).await;
     photo_saver::run(store).await;
@@ -13395,6 +13398,7 @@ async fn photo_timeline_and_derivations<S: Storage + ?Sized>(store: &S) {
     store
         .record_photo_derivation(
             landed[0].work.id,
+            SealedUnder::Library,
             &Derivation::Made {
                 thumbhash: vec![1, 2, 3],
                 derivatives: vec![thumb.clone()],
@@ -13405,7 +13409,11 @@ async fn photo_timeline_and_derivations<S: Storage + ?Sized>(store: &S) {
         .await
         .expect("made");
     store
-        .record_photo_derivation(landed[2].work.id, &Derivation::Unreadable)
+        .record_photo_derivation(
+            landed[2].work.id,
+            SealedUnder::Library,
+            &Derivation::Unreadable,
+        )
         .await
         .expect("unreadable");
     let to_derive = store.photo_assets_to_derive(500).await.expect("to derive");
@@ -13436,7 +13444,7 @@ async fn photo_timeline_and_derivations<S: Storage + ?Sized>(store: &S) {
     );
     assert!(matches!(
         store
-            .record_photo_derivation(WorkId::new(), &Derivation::Unreadable)
+            .record_photo_derivation(WorkId::new(), SealedUnder::Library, &Derivation::Unreadable)
             .await,
         Err(StorageError::NotFound)
     ));

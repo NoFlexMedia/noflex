@@ -34,7 +34,7 @@ use time::OffsetDateTime;
 
 use super::{
     encode,
-    ingest::{Ingest, IngestError},
+    ingest::{Ingest, IngestError, sealed_under},
 };
 
 /// Assets taken from the queue at a time.
@@ -169,25 +169,25 @@ impl Optimizer {
             };
             let outcome = self.optimize(&asset, &key).await;
             let ok = matches!(outcome, Optimization::Made(_));
-            // Moved into or out of the Locked Folder meanwhile: what was made
-            // is under the key it left, and is made again under the new one.
-            let moved = storage
-                .get_photo_asset(asset.work_id)
-                .await
-                .map_or(true, |now| now.is_none_or(|now| now.locked != asset.locked));
-            if moved {
-                if let Optimization::Made(files) = &outcome {
-                    for file in files {
-                        let _ = tokio::fs::remove_file(&file.path).await;
-                    }
-                }
-                continue;
-            }
             match storage
-                .record_photo_optimization(asset.work_id, &outcome)
+                .record_photo_optimization(
+                    asset.work_id,
+                    sealed_under(asset.locked, &key),
+                    &outcome,
+                )
                 .await
             {
                 Ok(()) => settled += 1,
+                // Moved into or out of the Locked Folder meanwhile, or its
+                // folder reset: what was made is under a key the asset left,
+                // and is made again under the new one.
+                Err(noflex_storage::StorageError::Conflict(_)) => {
+                    if let Optimization::Made(files) = &outcome {
+                        for file in files {
+                            let _ = tokio::fs::remove_file(&file.path).await;
+                        }
+                    }
+                }
                 // Taken into another asset while its copies were made, or
                 // gone. Only what was just made goes: copies made before
                 // may have gone with it into the asset that took it in.

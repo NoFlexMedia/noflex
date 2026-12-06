@@ -9,8 +9,10 @@ use noflex_core::{LibraryId, MediaFileId, WorkId};
 use noflex_storage::{
     domain::MediaFile,
     error::{StorageError, StorageResult},
-    photo_locked::{PhotoAssetFiles, ResealedFile},
-    photos::{PhotoAsset, PhotoDerivativeKind},
+    photo_edits::EditRender,
+    photo_locked::{PhotoAssetFiles, ResealedFile, SealedUnder},
+    photo_saver::Optimization,
+    photos::{Derivation, PhotoAsset, PhotoDerivative, PhotoDerivativeKind},
 };
 use time::OffsetDateTime;
 use turso::{Connection, Value};
@@ -43,6 +45,7 @@ pub(crate) async fn create_folder(
     conn: &Connection,
     library: LibraryId,
     wrapped: &[u8],
+    key_check: &[u8; 32],
     at: OffsetDateTime,
 ) -> StorageResult<()> {
     if locked_key(conn, library).await?.is_some() {
@@ -53,9 +56,15 @@ pub(crate) async fn create_folder(
     let at = Value::Text(dt_to_text(at)?);
     let changed = conn
         .execute(
-            "INSERT INTO photo_locked_folders (library_id, wrapped_key, created_at, changed_at) \
-             SELECT library_id, ?2, ?3, ?3 FROM photo_libraries WHERE library_id = ?1",
-            vec![id(library.into_uuid()), Value::Blob(wrapped.to_vec()), at],
+            "INSERT INTO photo_locked_folders \
+                 (library_id, wrapped_key, key_check, created_at, changed_at) \
+             SELECT library_id, ?2, ?3, ?4, ?4 FROM photo_libraries WHERE library_id = ?1",
+            vec![
+                id(library.into_uuid()),
+                Value::Blob(wrapped.to_vec()),
+                Value::Blob(key_check.to_vec()),
+                at,
+            ],
         )
         .await
         .map_err(map_turso)?;
@@ -87,6 +96,98 @@ pub(crate) async fn replace_key(
         return Err(StorageError::NotFound);
     }
     Ok(())
+}
+
+/// Whether `library`'s Locked Folder is set up with the key whose check
+/// value is `check`.
+async fn folder_key_is(
+    conn: &Connection,
+    library: LibraryId,
+    check: &[u8; 32],
+) -> StorageResult<bool> {
+    let mut rows = conn
+        .query(
+            "SELECT key_check FROM photo_locked_folders WHERE library_id = ?1",
+            vec![id(library.into_uuid())],
+        )
+        .await
+        .map_err(map_turso)?;
+    match rows.next().await.map_err(map_turso)? {
+        Some(row) => Ok(col_blob(&row.get_value(0).map_err(map_turso)?)? == check),
+        None => Ok(false),
+    }
+}
+
+/// `work`, as long as its files are still under the key `sealed` names:
+/// otherwise [`StorageError::Conflict`], or [`StorageError::NotFound`] when
+/// it's gone. A Locked Folder's key and an asset's side of it change only
+/// in serial transactions, so this holds for whichever transaction reads it.
+pub(crate) async fn sealed_asset(
+    conn: &Connection,
+    work: WorkId,
+    sealed: SealedUnder,
+) -> StorageResult<PhotoAsset> {
+    let asset = super::photos::get_asset(conn, work)
+        .await?
+        .ok_or(StorageError::NotFound)?;
+    let holds = match sealed {
+        SealedUnder::Library => !asset.locked,
+        SealedUnder::Folder(check) => {
+            asset.locked && folder_key_is(conn, asset.library_id, &check).await?
+        }
+    };
+    if !holds {
+        return Err(StorageError::Conflict(
+            "its files aren't under that key any more".into(),
+        ));
+    }
+    Ok(asset)
+}
+
+pub(crate) async fn record_derivation(
+    conn: &Connection,
+    work: WorkId,
+    sealed: SealedUnder,
+    derivation: &Derivation,
+) -> StorageResult<()> {
+    sealed_asset(conn, work, sealed).await?;
+    super::photos::record_derivation(conn, work, derivation).await
+}
+
+pub(crate) async fn record_derivative(
+    conn: &Connection,
+    derivative: &PhotoDerivative,
+    sealed: SealedUnder,
+) -> StorageResult<()> {
+    sealed_asset(conn, derivative.work_id, sealed).await?;
+    super::photos::upsert_derivative(conn, derivative).await
+}
+
+/// Must run in a serial transaction, as `record_optimization` must.
+pub(crate) async fn record_optimization(
+    conn: &Connection,
+    work: WorkId,
+    sealed: SealedUnder,
+    optimization: &Optimization,
+) -> StorageResult<()> {
+    sealed_asset(conn, work, sealed).await?;
+    super::photo_saver::record_optimization(conn, work, optimization).await
+}
+
+/// Must run in a serial transaction, as `record_render` must.
+pub(crate) async fn record_render(
+    conn: &Connection,
+    work: WorkId,
+    revision: i64,
+    sealed: SealedUnder,
+    render: &EditRender,
+) -> StorageResult<bool> {
+    match sealed_asset(conn, work, sealed).await {
+        Ok(_) => {}
+        Err(StorageError::Conflict(_) | StorageError::NotFound) => return Ok(false),
+        Err(error) => return Err(error),
+    }
+    super::photo_edits::record_render(conn, work, revision, sealed.locked(), render).await
 }
 
 async fn queue_removals(conn: &Connection, paths: &[String]) -> StorageResult<()> {
@@ -226,9 +327,10 @@ pub(crate) async fn asset_files(conn: &Connection, work: WorkId) -> StorageResul
 pub(crate) async fn move_asset(
     conn: &Connection,
     work: WorkId,
-    locked: bool,
+    to: SealedUnder,
     files: &[ResealedFile],
 ) -> StorageResult<()> {
+    let locked = to.locked();
     let asset = super::photos::get_asset(conn, work)
         .await?
         .ok_or(StorageError::NotFound)?;
@@ -238,6 +340,16 @@ pub(crate) async fn move_asset(
         } else {
             "it isn't in the Locked Folder".into()
         }));
+    }
+    // Sealed under a key the folder no longer has, if it was reset (and set
+    // up again) meanwhile. Moving out needs no check: its files opened under
+    // the folder's key, or there would be nothing to move.
+    if let SealedUnder::Folder(check) = to
+        && !folder_key_is(conn, asset.library_id, &check).await?
+    {
+        return Err(StorageError::Conflict(
+            "the Locked Folder was reset while it was moving".into(),
+        ));
     }
     if super::photos::asset_with_checksum(conn, asset.library_id, &asset.checksum, locked)
         .await?

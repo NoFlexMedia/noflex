@@ -9,6 +9,7 @@ use time::{Duration, OffsetDateTime};
 
 use super::{asset_from, checksum, make_photo_library, make_upload, make_user};
 use crate::{
+    photo_locked::SealedUnder,
     photo_saver::{Optimization, PhotoCommit, PhotoFile, PhotoFileOrigin, PhotoFileRole},
     photo_sharing::PhotoScope,
     photos::{Derivation, NewPhotoAsset, PhotoFidelity, PhotoMedia, PhotoPolicy, UploadStart},
@@ -294,7 +295,7 @@ async fn cut_out_clips_get_a_copy_to_play<S: Storage + ?Sized>(store: &S) {
         "a still kept as its original has no copy to make"
     );
     store
-        .record_photo_optimization(work, &Optimization::Made(Vec::new()))
+        .record_photo_optimization(work, SealedUnder::Library, &Optimization::Made(Vec::new()))
         .await
         .expect("record");
 
@@ -316,6 +317,7 @@ async fn cut_out_clips_get_a_copy_to_play<S: Storage + ?Sized>(store: &S) {
     store
         .record_photo_derivation(
             work,
+            SealedUnder::Library,
             &Derivation::Made {
                 thumbhash: vec![1, 2, 3],
                 derivatives: Vec::new(),
@@ -339,7 +341,7 @@ async fn cut_out_clips_get_a_copy_to_play<S: Storage + ?Sized>(store: &S) {
         ..copy_of(&clip, 150)
     };
     store
-        .record_photo_optimization(work, &Optimization::Made(vec![copy]))
+        .record_photo_optimization(work, SealedUnder::Library, &Optimization::Made(vec![copy]))
         .await
         .expect("record");
     assert!(!listed(
@@ -390,7 +392,11 @@ async fn originals_go_after_their_grace_and_come_back_on_upload<S: Storage + ?Si
     );
     let copy = copy_of(&original, 300);
     store
-        .record_photo_optimization(work, &Optimization::Made(vec![copy.clone()]))
+        .record_photo_optimization(
+            work,
+            SealedUnder::Library,
+            &Optimization::Made(vec![copy.clone()]),
+        )
         .await
         .expect("record");
     let to_optimize = store
@@ -530,7 +536,11 @@ async fn originals_go_after_their_grace_and_come_back_on_upload<S: Storage + ?Si
         ..copy_of(&other_original, 200)
     };
     store
-        .record_photo_optimization(other.work.id, &Optimization::Made(vec![other_copy]))
+        .record_photo_optimization(
+            other.work.id,
+            SealedUnder::Library,
+            &Optimization::Made(vec![other_copy]),
+        )
         .await
         .expect("record");
     derive(store, other.work.id, Vec::new()).await;

@@ -33,12 +33,12 @@ use noflex_plugin_host::{
 };
 use noflex_storage::{
     Derivation, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoFile, PhotoFileOrigin,
-    PhotoFileRole, PhotoImageFormat, PhotoMedia, PhotoPolicy,
+    PhotoFileRole, PhotoImageFormat, PhotoMedia, PhotoPolicy, StorageError,
 };
 
 use super::{
     encode,
-    ingest::{Ingest, IngestError},
+    ingest::{Ingest, IngestError, sealed_under},
 };
 
 /// Thumbnails' long edge, for grids at twice their size on dense screens.
@@ -227,7 +227,18 @@ impl Pictures {
         let made = self
             .keep(asset, key, Arc::new(picture), kind, format)
             .await?;
-        self.ingest.storage().record_photo_derivative(&made).await?;
+        let sealed = sealed_under(asset.locked, key);
+        if let Err(error) = self
+            .ingest
+            .storage()
+            .record_photo_derivative(&made, sealed)
+            .await
+        {
+            // Moved across or gone meanwhile: it's sealed under a key the
+            // asset left, and its path is its own.
+            let _ = tokio::fs::remove_file(&made.path).await;
+            return Err(error.into());
+        }
         Ok(made)
     }
 
@@ -437,35 +448,33 @@ impl Deriver {
                 return false;
             }
         };
-        // Moved into or out of the Locked Folder meanwhile, or taken into
-        // another asset: what was made is under a key or a work that's gone,
-        // and is made again if it's still wanted.
-        let moved = storage
-            .get_photo_asset(asset.work_id)
-            .await
-            .map_or(true, |now| now.is_none_or(|now| now.locked != asset.locked));
-        if moved {
-            if let Derivation::Made {
-                derivatives,
-                extracted,
-                ..
-            } = &outcome
-            {
-                let paths = derivatives
-                    .iter()
-                    .map(|d| &d.path)
-                    .chain(extracted.iter().map(|f| &f.path));
-                for path in paths {
-                    let _ = tokio::fs::remove_file(path).await;
-                }
-            }
-            return false;
-        }
+        let sealed = sealed_under(asset.locked, key);
         match storage
-            .record_photo_derivation(asset.work_id, &outcome)
+            .record_photo_derivation(asset.work_id, sealed, &outcome)
             .await
         {
             Ok(()) => true,
+            // Moved into or out of the Locked Folder meanwhile, or taken into
+            // another asset: what was made is under a key or a work that's
+            // gone, and is made again if it's still wanted. Every path it was
+            // made at is its own.
+            Err(StorageError::Conflict(_) | StorageError::NotFound) => {
+                if let Derivation::Made {
+                    derivatives,
+                    extracted,
+                    ..
+                } = &outcome
+                {
+                    let paths = derivatives
+                        .iter()
+                        .map(|d| &d.path)
+                        .chain(extracted.iter().map(|f| &f.path));
+                    for path in paths {
+                        let _ = tokio::fs::remove_file(path).await;
+                    }
+                }
+                false
+            }
             Err(error) => {
                 tracing::warn!(work = %asset.work_id, %error, "photos: recording pictures failed");
                 false

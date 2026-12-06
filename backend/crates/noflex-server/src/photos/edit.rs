@@ -84,7 +84,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::{
     derive::{self, DeriveError, Pictures},
-    ingest::{Ingest, derivative_file_id, media_file_id},
+    ingest::{Ingest, derivative_file_id, media_file_id, sealed_under},
     routes::PhotoRouteState,
 };
 
@@ -217,7 +217,12 @@ impl EditRenderer {
             }
         };
         match storage
-            .record_photo_edit_render(edit.work_id, edit.revision, asset.locked, &render)
+            .record_photo_edit_render(
+                edit.work_id,
+                edit.revision,
+                sealed_under(asset.locked, &key),
+                &render,
+            )
             .await
         {
             Ok(true) => true,

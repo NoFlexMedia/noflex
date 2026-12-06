@@ -511,6 +511,7 @@ async fn the_timeline_lays_out_months_then_fills_them() {
     store
         .record_photo_derivation(
             newer,
+            noflex_storage::SealedUnder::Library,
             &noflex_storage::Derivation::Made {
                 thumbhash: vec![9, 9],
                 derivatives: Vec::new(),

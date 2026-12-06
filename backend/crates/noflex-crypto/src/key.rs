@@ -6,6 +6,8 @@ use aes_gcm::{
     Aes256Gcm, KeyInit as _, Nonce,
     aead::{Aead as _, Payload},
 };
+use hkdf::Hkdf;
+use sha2::Sha256;
 use zeroize::Zeroize as _;
 
 use crate::{CryptoError, random};
@@ -48,6 +50,16 @@ impl SecretKey {
 
     pub fn as_bytes(&self) -> &[u8; Self::LEN] {
         &self.0
+    }
+
+    /// A value that names this key without giving it away, to store beside
+    /// what's sealed under it and tell later whether a key in hand is that
+    /// one. A one-way derivation: it opens nothing.
+    pub fn check_value(&self) -> [u8; Self::LEN] {
+        let mut out = [0u8; Self::LEN];
+        // 32 bytes is within HKDF-SHA256's limit, so expanding can't fail.
+        let _ = Hkdf::<Sha256>::new(None, &self.0).expand(b"noflex/key-check/v1", &mut out);
+        out
     }
 
     /// Read the key at `path`, tightening it to owner-only first where
@@ -237,6 +249,17 @@ mod tests {
             wrap_key(&kek, &key, b"user-a").unwrap(),
             "every wrap takes a fresh nonce"
         );
+    }
+
+    #[test]
+    fn a_check_value_tells_keys_apart() {
+        let key = SecretKey::generate().unwrap();
+        assert_eq!(key.check_value(), key.clone().check_value());
+        assert_ne!(
+            key.check_value(),
+            SecretKey::generate().unwrap().check_value()
+        );
+        assert_ne!(&key.check_value(), key.as_bytes());
     }
 
     #[test]

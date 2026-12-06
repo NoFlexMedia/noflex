@@ -36,7 +36,7 @@ use crate::{
         AttachedPhotoFolder, ImportedPhotoDetails, PhotoImport, PhotoImportArchive,
         PhotoImportState,
     },
-    photo_locked::{PhotoAssetFiles, ResealedFile},
+    photo_locked::{PhotoAssetFiles, ResealedFile, SealedUnder},
     photo_saver::{Optimization, PhotoCommit, PhotoFile, PhotoImageFormat},
     photo_sharing::{
         AlbumAccess, AlbumActivity, AlbumMember, PartnerShare, PhotoAlbum, PhotoChange, PhotoScope,
@@ -543,7 +543,10 @@ pub trait Storage: crate::PhotoIntelligenceStorage + Send + Sync + 'static {
     /// upload, its optimized copy is a copy again, and it's kept as
     /// [`PhotoFidelity::Original`] when its owner may keep originals.
     /// A missing upload, or one that restores nothing, is
-    /// [`StorageError::NotFound`](crate::StorageError::NotFound).
+    /// [`StorageError::NotFound`](crate::StorageError::NotFound); an asset
+    /// that moved into or out of the Locked Folder since the upload began is
+    /// [`StorageError::Conflict`](crate::StorageError::Conflict), as `file` is
+    /// sealed for the side it left.
     async fn restore_photo_original(
         &self,
         upload: MediaFileId,
@@ -555,12 +558,15 @@ pub trait Storage: crate::PhotoIntelligenceStorage + Send + Sync + 'static {
     /// Up to `limit` photos and videos whose pictures aren't made yet,
     /// newest first.
     async fn photo_assets_to_derive(&self, limit: u32) -> StorageResult<Vec<PhotoAsset>>;
-    /// Record what making `work`'s pictures came to, replacing any it had.
+    /// Record what making `work`'s pictures, `sealed` under its key, came
+    /// to, replacing any it had and queueing their files for removal.
     /// A motion clip among the parts cut out queues `work` for its copies
-    /// again, as a browser needs the clip's.
+    /// again, as a browser needs the clip's. A `work` whose files aren't
+    /// under that key any more is [`StorageError::Conflict`](crate::StorageError::Conflict).
     async fn record_photo_derivation(
         &self,
         work: WorkId,
+        sealed: SealedUnder,
         derivation: &Derivation,
     ) -> StorageResult<()>;
     async fn photo_derivative(
@@ -569,9 +575,15 @@ pub trait Storage: crate::PhotoIntelligenceStorage + Send + Sync + 'static {
         kind: PhotoDerivativeKind,
         format: PhotoImageFormat,
     ) -> StorageResult<Option<PhotoDerivative>>;
-    /// Keep a picture made when it was first asked for, replacing any of the
-    /// same kind and format.
-    async fn record_photo_derivative(&self, derivative: &PhotoDerivative) -> StorageResult<()>;
+    /// Keep a picture made when it was first asked for, `sealed` under its
+    /// asset's key, replacing any of the same kind and format and queueing
+    /// its file for removal. An asset whose files aren't under that key any
+    /// more is [`StorageError::Conflict`](crate::StorageError::Conflict).
+    async fn record_photo_derivative(
+        &self,
+        derivative: &PhotoDerivative,
+        sealed: SealedUnder,
+    ) -> StorageResult<()>;
     /// The months `scope` has photos in for `viewer`, newest first, with how
     /// many. A scope `viewer` can't see is empty.
     async fn photo_months(
@@ -618,13 +630,16 @@ pub trait Storage: crate::PhotoIntelligenceStorage + Send + Sync + 'static {
     /// `library`'s Locked Folder key as its owner's passphrase wraps it,
     /// if they've set one up.
     async fn photo_locked_key(&self, library: LibraryId) -> StorageResult<Option<Vec<u8>>>;
-    /// Set up `library`'s Locked Folder with `wrapped` as its key. One that's
-    /// set up already is [`StorageError::Conflict`](crate::StorageError::Conflict),
-    /// an unknown library [`StorageError::NotFound`](crate::StorageError::NotFound).
+    /// Set up `library`'s Locked Folder with `wrapped` as its key, whose
+    /// check value is `key_check` ([`SealedUnder::Folder`] names it by
+    /// that). One that's set up already is
+    /// [`StorageError::Conflict`](crate::StorageError::Conflict), an unknown
+    /// library [`StorageError::NotFound`](crate::StorageError::NotFound).
     async fn create_photo_locked_folder(
         &self,
         library: LibraryId,
         wrapped: &[u8],
+        key_check: &[u8; 32],
         at: OffsetDateTime,
     ) -> StorageResult<()>;
     /// Replace the wrapped key of `library`'s Locked Folder, for a new
@@ -653,14 +668,16 @@ pub trait Storage: crate::PhotoIntelligenceStorage + Send + Sync + 'static {
     /// Every sealed file `work` keeps.
     async fn photo_asset_files(&self, work: WorkId) -> StorageResult<PhotoAssetFiles>;
     /// Move `work` into its library's Locked Folder or out of it, with its
-    /// files sealed again at new paths: `files` maps each of its paths to the
-    /// new one, and every old path is queued for removal. A `work` already
-    /// where it's going is [`StorageError::Conflict`](crate::StorageError::Conflict),
-    /// as are `files` that aren't exactly its own.
+    /// files sealed again `to` the other side's key at new paths: `files`
+    /// maps each of its paths to the new one, and every old path is queued
+    /// for removal. A `work` already where it's going is
+    /// [`StorageError::Conflict`](crate::StorageError::Conflict), as are
+    /// `files` that aren't exactly its own and a folder whose key isn't the
+    /// one `to` names (reset since).
     async fn move_photo_asset(
         &self,
         work: WorkId,
-        locked: bool,
+        to: SealedUnder,
         files: &[ResealedFile],
     ) -> StorageResult<()>;
     /// Queue `paths` for removal from disk, for files never recorded anywhere
@@ -983,10 +1000,13 @@ pub trait Storage: crate::PhotoIntelligenceStorage + Send + Sync + 'static {
         limit: u32,
         open_locked: &[LibraryId],
     ) -> StorageResult<Vec<PhotoAsset>>;
-    /// Record what making `work`'s optimized copies came to.
+    /// Record what making `work`'s optimized copies, `sealed` under its key,
+    /// came to. A `work` whose files aren't under that key any more is
+    /// [`StorageError::Conflict`](crate::StorageError::Conflict).
     async fn record_photo_optimization(
         &self,
         work: WorkId,
+        sealed: SealedUnder,
         optimization: &Optimization,
     ) -> StorageResult<()>;
     /// Mark the optimized copy `file` as decoded and matching its original.
@@ -1037,16 +1057,16 @@ pub trait Storage: crate::PhotoIntelligenceStorage + Send + Sync + 'static {
         limit: u32,
         locked_in: Option<LibraryId>,
     ) -> StorageResult<Vec<PhotoEdit>>;
-    /// Record what rendering save `revision` of `work`'s edit came to,
-    /// replacing the Edited edition it had, whose files and pictures are
-    /// queued for removal. Returns `false`, writing nothing, when the edit
-    /// has been saved again or reverted since, or the photo moved into or
-    /// out of the Locked Folder.
+    /// Record what rendering save `revision` of `work`'s edit, `sealed`
+    /// under its key, came to, replacing the Edited edition it had, whose
+    /// files and pictures are queued for removal. Returns `false`, writing
+    /// nothing, when the edit has been saved again or reverted since, or
+    /// the photo's files aren't under that key any more.
     async fn record_photo_edit_render(
         &self,
         work: WorkId,
         revision: i64,
-        locked: bool,
+        sealed: SealedUnder,
         render: &EditRender,
     ) -> StorageResult<bool>;
     /// `library`'s own timeline taken within any of `ranges` (UTC, start

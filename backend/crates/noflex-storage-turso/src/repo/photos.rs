@@ -1051,6 +1051,14 @@ pub(crate) async fn upsert_derivative(
     conn: &Connection,
     derivative: &PhotoDerivative,
 ) -> StorageResult<()> {
+    // Every picture is sealed at a path of its own, so the one it replaces
+    // goes, as any other file nothing refers to does.
+    if let Some(old) =
+        self::derivative(conn, derivative.work_id, derivative.kind, derivative.format).await?
+        && old.path != derivative.path
+    {
+        super::photo_locked::queue_file_removals(conn, &[old.path]).await?;
+    }
     conn.execute(
         "INSERT INTO photo_derivatives (work_id, kind, format, path, width, height, size_bytes) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \

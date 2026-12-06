@@ -11,7 +11,7 @@
 //! keep it from an operator who changes the server to record the key while
 //! its owner has the folder open.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use noflex_core::WorkId;
 use noflex_crypto::{
@@ -22,7 +22,7 @@ use noflex_storage::{PhotoAssetFiles, ResealedFile, StorageError};
 use time::OffsetDateTime;
 
 use super::{
-    ingest::{derivative_file_id, media_file_id, sealed_path},
+    ingest::{derivative_file_id, media_file_id, moved_path, sealed_under},
     vault::{PhotoVault, storage_error},
 };
 
@@ -133,7 +133,12 @@ impl PhotoVault {
         let wrapped = self.wrap(caller, passphrase, key.clone()).await?;
         match self
             .storage
-            .create_photo_locked_folder(caller.library, &wrapped, OffsetDateTime::now_utc())
+            .create_photo_locked_folder(
+                caller.library,
+                &wrapped,
+                &key.check_value(),
+                OffsetDateTime::now_utc(),
+            )
             .await
         {
             Ok(()) => {}
@@ -194,7 +199,9 @@ impl PhotoVault {
     /// Move each of `works` into the Locked Folder or out, sealing its
     /// files again under the other key at new paths. The database takes the
     /// new paths and queues the old for removal in one step, so a crash
-    /// leaves either copy, never neither and never both for long.
+    /// leaves either copy, never neither and never both for long. Each move
+    /// writes paths of its own, so one that loses a race removes only its
+    /// own copies.
     pub(super) async fn move_assets(
         &self,
         caller: PhotoCaller,
@@ -216,6 +223,7 @@ impl PhotoVault {
         } else {
             (&folder_key, &library_key)
         };
+        let to = sealed_under(locked, to_key);
         let mut moved = Vec::with_capacity(works.len());
         for &work in works {
             let Some(asset) = self
@@ -261,7 +269,7 @@ impl PhotoVault {
                 Some(error) => Err(PhotoVaultError::internal(error)),
                 None => self
                     .storage
-                    .move_photo_asset(work, locked, &moves)
+                    .move_photo_asset(work, to, &moves)
                     .await
                     .map_err(storage_error),
             };
@@ -270,8 +278,8 @@ impl PhotoVault {
                     let _ = tokio::fs::remove_file(path).await;
                 }
                 tracing::warn!(%work, %error, "photos: moving a photo to or from the Locked Folder failed");
-                // Another move got there first, or its files changed under
-                // it; the rest can still go.
+                // Another move got there first, its files changed under it,
+                // or the folder was reset meanwhile; the rest can still go.
                 if matches!(error, PhotoVaultError::Internal(_)) {
                     return Err(error);
                 }
@@ -287,13 +295,16 @@ impl PhotoVault {
 /// Where each of an asset's files goes on moving, and the id its key is
 /// derived from.
 fn reseal_plan(files: &PhotoAssetFiles, locked: bool) -> Vec<(ResealedFile, Vec<u8>)> {
+    let to = |path: &str| {
+        moved_path(Path::new(path), locked)
+            .to_string_lossy()
+            .into_owned()
+    };
     let media = files.media.iter().map(|media| {
         (
             ResealedFile {
                 from: media.path.clone(),
-                to: sealed_path(PathBuf::from(&media.path), locked)
-                    .to_string_lossy()
-                    .into_owned(),
+                to: to(&media.path),
             },
             media_file_id(media.id),
         )
@@ -302,12 +313,78 @@ fn reseal_plan(files: &PhotoAssetFiles, locked: bool) -> Vec<(ResealedFile, Vec<
         (
             ResealedFile {
                 from: derivative.path.clone(),
-                to: sealed_path(PathBuf::from(&derivative.path), locked)
-                    .to_string_lossy()
-                    .into_owned(),
+                to: to(&derivative.path),
             },
             derivative_file_id(derivative.work_id, derivative.kind, derivative.format),
         )
     });
     media.chain(derived).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use noflex_core::{EditionId, MediaFileId, WorkId};
+    use noflex_storage::{MediaFile, PhotoDerivative, PhotoDerivativeKind, PhotoImageFormat};
+
+    use super::*;
+
+    fn files(media: &str, thumb: &str) -> PhotoAssetFiles {
+        PhotoAssetFiles {
+            media: vec![MediaFile {
+                id: MediaFileId::new(),
+                edition_id: EditionId::new(),
+                path: media.into(),
+                part_index: 0,
+                size_bytes: 1,
+                mtime: OffsetDateTime::now_utc(),
+                container: None,
+                probe: async_graphql::Json(serde_json::Value::Null),
+                subtitle_tracks: Vec::new(),
+            }],
+            derivatives: vec![PhotoDerivative {
+                work_id: WorkId::new(),
+                kind: PhotoDerivativeKind::Thumb,
+                format: PhotoImageFormat::Jpeg,
+                path: thumb.into(),
+                width: 1,
+                height: 1,
+                size_bytes: 1,
+            }],
+        }
+    }
+
+    fn destinations(files: &PhotoAssetFiles, locked: bool) -> Vec<String> {
+        reseal_plan(files, locked)
+            .into_iter()
+            .map(|(file, _)| file.to)
+            .collect()
+    }
+
+    /// Two moves of one asset at once never write the same path, so the one
+    /// that loses removes only its own copies; and a move back never writes
+    /// a path an earlier move left queued for removal.
+    #[test]
+    fn every_move_writes_paths_no_file_has_had() {
+        let start = files("/p/lib/2024/one", "/p/lib/derived/w-thumb-a.jpg");
+        let winner = destinations(&start, true);
+        let loser = destinations(&start, true);
+        let mut seen: HashSet<String> = start.paths().map(str::to_string).collect();
+        for path in winner.iter().chain(&loser) {
+            assert!(path.ends_with(".locked"), "{path}");
+            assert!(seen.insert(path.clone()), "{path} written twice");
+        }
+        let moved = files(&winner[0], &winner[1]);
+        let back = destinations(&moved, false);
+        for path in &back {
+            assert!(!path.ends_with(".locked"), "{path}");
+            assert!(seen.insert(path.clone()), "{path} written twice");
+        }
+        // Moving across again and again doesn't grow the name.
+        let again = destinations(&files(&back[0], &back[1]), true);
+        assert_eq!(again[0].len(), winner[0].len());
+        assert!(again[0].starts_with("/p/lib/2024/one~"));
+        assert!(again[1].starts_with("/p/lib/derived/w-thumb-a.jpg~"));
+    }
 }

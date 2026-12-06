@@ -580,6 +580,7 @@ async fn a_public_link_opens_only_its_photos_and_only_with_its_password() {
     w.store
         .record_photo_derivation(
             shown,
+            noflex_storage::SealedUnder::Library,
             &Derivation::Made {
                 thumbhash: vec![1, 2, 3],
                 derivatives: Vec::new(),

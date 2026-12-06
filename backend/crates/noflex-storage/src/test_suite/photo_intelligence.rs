@@ -12,6 +12,7 @@ use crate::{
         AnalysisRecord, AnalysisSlot, ClusterPlan, DetectionKind, NewDetection, NormalizedBox,
         PHOTO_TAG_NAMESPACES, PhotoSearchQuery, PlaceTag, SlotOutcome,
     },
+    photo_locked::SealedUnder,
     photo_sharing::{PartnerShare, PhotoChange, PhotoScope},
     photos::{Derivation, NewPhotoAsset, PhotoDerivative, PhotoDerivativeKind},
     query::ListTagsQuery,
@@ -92,6 +93,7 @@ async fn library_with<S: Storage + ?Sized>(
         store
             .record_photo_derivation(
                 new.work.id,
+                SealedUnder::Library,
                 &Derivation::Made {
                     thumbhash: vec![1, 2, 3],
                     derivatives: vec![PhotoDerivative {

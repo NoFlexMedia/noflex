@@ -15,7 +15,7 @@ use noflex_photos::{
 use noflex_storage::{
     Edition, MediaFile, NewPhotoAsset, PhotoAsset, PhotoCommit, PhotoDerivativeKind, PhotoFile,
     PhotoFileOrigin, PhotoFileRole, PhotoImageFormat, PhotoLibrary, PhotoLocation, PhotoMedia,
-    PhotoUpload, Storage, StorageError, Work,
+    PhotoUpload, SealedUnder, Storage, StorageError, Work,
 };
 use sha2::{Digest as _, Sha256};
 use time::{OffsetDateTime, UtcOffset};
@@ -430,6 +430,11 @@ impl Ingest {
                 }
                 Err(error) => {
                     let _ = tokio::fs::remove_file(&path).await;
+                    // Its asset moved into or out of the Locked Folder since.
+                    if matches!(error, StorageError::Conflict(_)) {
+                        self.storage.delete_photo_upload(upload.id).await?;
+                        return Err(IngestError::Duplicate);
+                    }
                     Err(error.into())
                 }
             };
@@ -549,8 +554,10 @@ impl Ingest {
         .map_err(std::io::Error::other)?
     }
 
-    /// Where a picture made from `work` is kept, for a locked asset or not,
-    /// and the id its key is derived from, which no file shares.
+    /// Where a new picture made from `work` is kept, for a locked asset or
+    /// not, and the id its key is derived from, which no file shares. Each
+    /// call names a new file, so two makings of one picture never write over
+    /// each other, nor over one recorded.
     pub fn derived(
         &self,
         library: LibraryId,
@@ -563,7 +570,12 @@ impl Ingest {
             self.made_path(
                 library,
                 work,
-                &format!("{}.{}", kind_name(kind), format.extension()),
+                &format!(
+                    "{}-{}.{}",
+                    kind_name(kind),
+                    uuid::Uuid::now_v7().simple(),
+                    format.extension()
+                ),
                 locked,
             ),
             derivative_file_id(work, kind, format),
@@ -682,6 +694,42 @@ pub fn sealed_path(path: PathBuf, locked: bool) -> PathBuf {
 }
 
 const LOCKED_SUFFIX: &str = ".locked";
+
+/// Where a file moving into the Locked Folder or out of it is sealed again:
+/// beside where it is, under a name no file has had. So a move racing it
+/// never writes over or removes the copy it makes, and the removal of a
+/// path an earlier move left, still queued, never takes it.
+pub fn moved_path(path: &Path, locked: bool) -> PathBuf {
+    let text = path.to_string_lossy();
+    let base = text.strip_suffix(LOCKED_SUFFIX).unwrap_or(&text);
+    // A file that moved before carries that move's mark; it takes this one's.
+    let base = match base.rsplit_once(MOVE_MARK) {
+        Some((stem, mark)) if mark.len() == 32 && mark.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            stem
+        }
+        _ => base,
+    };
+    sealed_path(
+        PathBuf::from(format!(
+            "{base}{MOVE_MARK}{}",
+            uuid::Uuid::now_v7().simple()
+        )),
+        locked,
+    )
+}
+
+const MOVE_MARK: char = '~';
+
+/// The key that files sealed under `key`, for an asset on the `locked` side
+/// of its Locked Folder, are recorded as being under; the store records
+/// them only while the asset's own files still are.
+pub fn sealed_under(locked: bool, key: &SecretKey) -> SealedUnder {
+    if locked {
+        SealedUnder::Folder(key.check_value())
+    } else {
+        SealedUnder::Library
+    }
+}
 
 /// The SHA-256 of an upload's plaintext, as hex, and what it says about
 /// itself: a still read whole, a clip's header.

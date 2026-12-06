@@ -22,6 +22,26 @@ impl PhotoAssetFiles {
     }
 }
 
+/// The key the sealed files a write records were sealed under. The store
+/// records them only while their asset's files are still under that key,
+/// so nothing it keeps is sealed under a key the asset left or a Locked
+/// Folder reset retired.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SealedUnder {
+    /// The library's data key: the asset is out of the Locked Folder.
+    Library,
+    /// A Locked Folder's key, named by its check value (as given to
+    /// [`create_photo_locked_folder`](crate::Storage::create_photo_locked_folder)):
+    /// the asset is in that folder.
+    Folder([u8; 32]),
+}
+
+impl SealedUnder {
+    pub fn locked(self) -> bool {
+        matches!(self, Self::Folder(_))
+    }
+}
+
 /// A sealed file sealed again, under another key, at a new path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResealedFile {

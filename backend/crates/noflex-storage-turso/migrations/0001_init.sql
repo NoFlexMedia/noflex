@@ -1262,6 +1262,9 @@ CREATE TABLE IF NOT EXISTS server_reset (
 CREATE TABLE IF NOT EXISTS photo_locked_folders (
     library_id  BLOB PRIMARY KEY REFERENCES libraries(id) ON DELETE CASCADE,
     wrapped_key BLOB NOT NULL,
+    -- The key's check value (`SecretKey::check_value`), which opens nothing:
+    -- what's sealed under a key a reset retired is never recorded.
+    key_check   BLOB NOT NULL,
     created_at  TEXT NOT NULL,
     changed_at  TEXT NOT NULL
 );

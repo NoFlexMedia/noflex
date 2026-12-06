@@ -430,6 +430,17 @@ pub(crate) async fn restore_original(
             "a restored original must be the upload, as the asset's primary file".into(),
         ));
     }
+    // Sealed for the side of the Locked Folder the asset was on when the
+    // upload began; on the other it's under a key the asset no longer has.
+    match super::photos::get_asset(conn, work).await? {
+        Some(asset) if asset.locked == pending.locked => {}
+        Some(_) => {
+            return Err(StorageError::Conflict(
+                "it moved into or out of the Locked Folder".into(),
+            ));
+        }
+        None => return Err(StorageError::NotFound),
+    }
     conn.execute(
         "DELETE FROM photo_uploads WHERE id = ?1",
         vec![id(upload.into_uuid())],

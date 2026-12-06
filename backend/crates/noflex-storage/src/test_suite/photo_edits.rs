@@ -5,11 +5,15 @@
 use noflex_core::{EditionId, MediaFileId, WorkId};
 use time::{Duration, OffsetDateTime, macros::datetime};
 
-use super::{asset_from, make_media, make_photo_library, make_upload, make_user};
+use super::{
+    asset_from, make_media, make_photo_library, make_upload, make_user,
+    photo_vault::{FOLDER, moves_of, set_up_folder},
+};
 use crate::{
     StorageError,
     domain::Edition,
     photo_edits::{EditRender, PhotoCrop, PhotoEditRecipe, PhotoEditState, PhotoTrim},
+    photo_locked::SealedUnder,
     photo_saver::PhotoImageFormat,
     photos::{NewPhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoMedia},
     store::Storage,
@@ -163,7 +167,7 @@ pub(super) async fn photo_edits_save_render_and_revert<S: Storage + ?Sized>(stor
     let (made, rendition) = rendered(work, 50);
     assert!(
         store
-            .record_photo_edit_render(work, first.revision, false, &made)
+            .record_photo_edit_render(work, first.revision, SealedUnder::Library, &made)
             .await
             .expect("record")
     );
@@ -229,14 +233,14 @@ pub(super) async fn photo_edits_save_render_and_revert<S: Storage + ?Sized>(stor
     let (stale, _) = rendered(work, 60);
     assert!(
         !store
-            .record_photo_edit_render(work, first.revision, false, &stale)
+            .record_photo_edit_render(work, first.revision, SealedUnder::Library, &stale)
             .await
             .expect("stale")
     );
     let (newer, newer_id) = rendered(work, 70);
     assert!(
         store
-            .record_photo_edit_render(work, second.revision, false, &newer)
+            .record_photo_edit_render(work, second.revision, SealedUnder::Library, &newer)
             .await
             .expect("newer")
     );
@@ -296,7 +300,7 @@ pub(super) async fn photo_edits_save_render_and_revert<S: Storage + ?Sized>(stor
     );
     assert!(
         store
-            .record_photo_edit_render(work, second.revision, false, &newer)
+            .record_photo_edit_render(work, second.revision, SealedUnder::Library, &newer)
             .await
             .is_ok_and(|recorded| !recorded),
         "nothing to record onto once reverted"
@@ -308,7 +312,12 @@ pub(super) async fn photo_edits_save_render_and_revert<S: Storage + ?Sized>(stor
         .await
         .expect("third");
     store
-        .record_photo_edit_render(work, third.revision, false, &EditRender::Unreadable)
+        .record_photo_edit_render(
+            work,
+            third.revision,
+            SealedUnder::Library,
+            &EditRender::Unreadable,
+        )
         .await
         .expect("failed");
     assert_eq!(
@@ -337,18 +346,10 @@ pub(super) async fn photo_edits_save_render_and_revert<S: Storage + ?Sized>(stor
         .save_photo_edit(hidden, &recipe, OffsetDateTime::now_utc())
         .await
         .expect("before locking");
-    let moves: Vec<_> = store
-        .photo_asset_files(hidden)
-        .await
-        .expect("files")
-        .paths()
-        .map(|from| crate::photo_locked::ResealedFile {
-            from: from.to_string(),
-            to: format!("{from}.locked"),
-        })
-        .collect();
+    let moves = moves_of(store, hidden).await;
+    set_up_folder(store, library.id).await;
     store
-        .move_photo_asset(hidden, true, &moves)
+        .move_photo_asset(hidden, FOLDER, &moves)
         .await
         .expect("lock");
     let listed =
@@ -365,14 +366,14 @@ pub(super) async fn photo_edits_save_render_and_revert<S: Storage + ?Sized>(stor
     let (made, _) = rendered(hidden, 30);
     assert!(
         !store
-            .record_photo_edit_render(hidden, pending.revision, false, &made)
+            .record_photo_edit_render(hidden, pending.revision, SealedUnder::Library, &made)
             .await
             .expect("made unlocked"),
         "sealed under the key it left"
     );
     assert!(
         store
-            .record_photo_edit_render(hidden, pending.revision, true, &made)
+            .record_photo_edit_render(hidden, pending.revision, FOLDER, &made)
             .await
             .expect("made locked")
     );

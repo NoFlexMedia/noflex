@@ -403,17 +403,15 @@ impl PhotoAnalysisWorker {
             .await
             .map_err(|e| e.to_string())?;
         let picture = match kept {
-            Some(_) => {
-                let (path, file_id) = self.ingest.derived(
-                    asset.library_id,
+            Some(kept) => {
+                let file_id = super::ingest::derivative_file_id(
                     asset.work_id,
                     PhotoDerivativeKind::Preview,
                     PhotoImageFormat::Jpeg,
-                    false,
                 );
                 let reader = self
                     .ingest
-                    .open_sealed(&key, path, file_id)
+                    .open_sealed(&key, kept.path.into(), file_id)
                     .await
                     .map_err(|e| e.to_string())?;
                 tokio::task::spawn_blocking(move || {

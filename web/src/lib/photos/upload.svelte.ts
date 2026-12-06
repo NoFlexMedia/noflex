@@ -239,7 +239,9 @@ class Uploads {
     const queued = new Set(this.items.filter((item) => item.sha256 && ["waiting", "sending", "done"].includes(item.status)).map(where));
     for (const item of batch) {
       if (item.status !== "hashing") continue;
-      item.status = present.has(where(item)) || queued.has(where(item)) ? "skipped" : "waiting";
+      // One bound for an album is begun anyway: the library's copy, which
+      // beginning names, joins the album.
+      item.status = (present.has(where(item)) && !item.albumId) || queued.has(where(item)) ? "skipped" : "waiting";
       queued.add(where(item));
     }
     this.#pump();

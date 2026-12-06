@@ -36,9 +36,11 @@ ImageProvider photoImage(String url, {bool sealed = false}) {
     final key = imageCacheKey(absolute);
     return sealedImages[key] ??= NetworkImage(absolute);
   }
+  final key = imageCacheKey(absolute);
   return CachedNetworkImageProvider(
     absolute,
-    cacheKey: imageCacheKey(absolute),
+    cacheKey: key,
+    errorListener: forgetOnError(key),
   );
 }
 
@@ -66,7 +68,11 @@ Future<void> forgetCachedPictures(Iterable<RemotePhoto> photos) async {
     // A preview's address is its thumbnail's, but for the last part.
     final previewKey = key.replaceFirst(RegExp(r'/thumb$'), '/preview');
     for (final each in {key, previewKey}) {
-      await CachedNetworkImageProvider(absolute, cacheKey: each).evict();
+      await CachedNetworkImageProvider(
+        absolute,
+        cacheKey: each,
+        errorListener: forgetOnError(each),
+      ).evict();
       await CachedNetworkImageProvider.defaultCacheManager.removeFile(each);
     }
   }

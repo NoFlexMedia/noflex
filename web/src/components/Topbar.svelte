@@ -26,6 +26,7 @@
 
   let scrolled = $state(false);
   const mac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+  // In Photos the one search box searches photos first (the palette knows where it was opened).
   let photos = $derived(inPhotos(page.url.pathname) && !!app.photos.libraryId);
   let photoSettings = $derived(!!(app.photos.libraryId || app.photos.canCreate || app.photos.shared));
 </script>
@@ -43,7 +44,7 @@
   </span>
   <button class="search" type="button" onclick={() => (palette.open = true)}>
     <MagnifyingGlass size={17} />
-    <span>Search or jump to…</span>
+    <span>{photos ? "Search your photos…" : "Search or jump to…"}</span>
     <kbd>{mac ? "⌘" : "Ctrl"} K</kbd>
   </button>
   <div class="spacer"></div>

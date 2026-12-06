@@ -3,7 +3,8 @@
   import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
   import Sparkle from "phosphor-svelte/lib/Sparkle";
   import X from "phosphor-svelte/lib/X";
-  import { goto } from "$app/navigation";
+  import CaretRight from "phosphor-svelte/lib/CaretRight";
+  import { goto, pushState } from "$app/navigation";
   import { page } from "$app/state";
   import { untrack } from "svelte";
   import { ToggleGroup } from "bits-ui";
@@ -13,10 +14,13 @@
   import { connectedServers, serverRequest, tagged } from "$lib/servers.svelte.js";
   import { titleCase } from "$format";
   import { failure, fetchQuery, nextPage } from "$lib/graphql.js";
+  import { kindLabel, PhotoFinder, searchesPhotos } from "$lib/photos/find.svelte.js";
+  import { mediaUrl } from "$lib/tokens.js";
   import { attempt } from "$lib/ui.svelte.js";
   import PosterSkeleton from "$components/PosterSkeleton.svelte";
   import State from "$components/State.svelte";
   import WorkCard from "$components/WorkCard.svelte";
+  import FaceCover from "$components/photos/FaceCover.svelte";
 
   const MODES = [["HYBRID", "Balanced"], ["LEXICAL", "Exact words"], ["VECTOR", "Meaning"]];
   const KINDS = ["MOVIE", "SERIES", "EPISODE", "ALBUM", "TRACK", "ARTIST", "AUDIO_BOOK", "PHOTO"];
@@ -116,6 +120,22 @@
 
   $effect(() => { input?.focus(); });
 
+  // The viewer's own photos, and albums shared with them, in a section of their own.
+  const photos = new PhotoFinder();
+  let photosWanted = $derived(searchesPhotos() && (!kinds.length || kinds.includes("PHOTO")));
+  $effect(() => {
+    const next = query;
+    if (!photosWanted) return;
+    const timer = setTimeout(() => { void photos.find(next, { photos: 12, named: 6 }); }, 220);
+    return () => clearTimeout(timer);
+  });
+  let photosShown = $derived(photosWanted && query.length >= 2 && photos.answered === query && (photos.hits.length > 0 || photos.collections.length > 0));
+  let photosHref = $derived(`/photos/search?q=${encodeURIComponent(query)}`);
+  async function openPhoto(hit) {
+    await goto(photosHref);
+    pushState("", { photo: hit.asset.workId });
+  }
+
   const toggleKind = (kind) => (kinds = kinds.includes(kind) ? kinds.filter((item) => item !== kind) : [...kinds, kind]);
 </script>
 
@@ -139,6 +159,34 @@
     </div>
   </header>
 
+  {#if photosShown}
+    <section class="photos fade-up" aria-label="Photos">
+      <header>
+        <h2>Photos</h2>
+        {#if photos.hits.length}<a class="all" href={photosHref}>All matching photos<CaretRight size={15} /></a>{/if}
+      </header>
+      {#if photos.collections.length}
+        <ul class="named">
+          {#each photos.collections as hit (hit.kind + hit.id)}
+            <li>
+              <a class="chip outline" href={hit.href}>
+                {#if hit.face}<FaceCover cover={hit.face} kind={hit.kind === "pet" ? "PET" : "FACE"} size={24} />{:else if hit.thumbUrl}<img src={mediaUrl(hit.thumbUrl)} alt="" />{/if}
+                <span>{hit.name}</span><small>{kindLabel(hit)}</small>
+              </a>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      {#if photos.hits.length}
+        <ul class="thumbs">
+          {#each photos.hits as hit (hit.asset.workId)}
+            <li><a href={photosHref} aria-label="Photo" onclick={(event) => { event.preventDefault(); void openPhoto(hit); }}><img src={mediaUrl(hit.asset.thumbUrl)} alt="" loading="lazy" /></a></li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
+  {/if}
+
   {#if error}
     <State kind="error" title="Search couldn’t finish" message={error} />
   {:else if text.trim().length < 2}
@@ -152,7 +200,7 @@
     <div class="summary" aria-hidden="true"><div class="skeleton summary-skel"></div></div>
     <div class="poster-grid" aria-busy="true"><PosterSkeleton count={12} /></div>
   {:else if searched && !results.length}
-    <State icon={MagnifyingGlass} title="No close matches" message="Try fewer words, switch to “Meaning”, or clear the type filters." />
+    <State icon={MagnifyingGlass} title={photosShown ? "No titles match" : "No close matches"} message="Try fewer words, switch to “Meaning”, or clear the type filters." />
   {:else if results.length}
     <div class="summary"><h2>{results.length} {results.length === 1 ? "result" : "results"}</h2><span class="faint">for “{searched}”</span></div>
     <div class="poster-grid stagger" class:stale={loading}>
@@ -171,6 +219,21 @@
 
 <style>
   .sentinel { display: grid; place-items: center; height: 120px; }
+  .photos { margin-bottom: 36px; }
+  .photos header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  .photos h2 { font-size: 1.1rem; }
+  .all { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-size: 0.88rem; font-weight: 600; }
+  .named { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; padding: 0; list-style: none; }
+  .named a { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px 0 6px; }
+  .named img { width: 24px; height: 24px; border-radius: 6px; object-fit: cover; }
+  .named small { color: var(--text-3); font-size: 0.76rem; }
+  /* As many as fit in one row (two on a phone); the rest are a click away. */
+  .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); grid-template-rows: auto; grid-auto-rows: 0; overflow: hidden; margin: 0 -3px; padding: 0; list-style: none; }
+  .thumbs li { padding: 3px; }
+  .thumbs a { display: block; border-radius: 10px; overflow: hidden; background: var(--surface-2); }
+  .thumbs img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; transition: transform var(--t) var(--ease-out); }
+  .thumbs a:hover img { transform: scale(1.04); }
+  @media (max-width: 759px) { .thumbs { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: auto auto; } }
   .head { display: grid; gap: 16px; margin: 12px 0 36px; }
   .box { display: flex; align-items: center; gap: 14px; height: 66px; padding: 0 18px 0 22px; border-radius: 20px; background: rgb(255 255 255 / 0.05); border: 1px solid var(--line); color: var(--text-3); transition: border-color var(--t), background var(--t), box-shadow var(--t); }
   .box:focus-within { border-color: rgb(165 220 255 / 0.5); background: rgb(255 255 255 / 0.07); box-shadow: 0 0 0 5px rgb(165 220 255 / 0.1), var(--shadow-2); }

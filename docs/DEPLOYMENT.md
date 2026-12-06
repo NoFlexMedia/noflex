@@ -152,10 +152,43 @@ Set `backup.dir` to a folder on another volume ([keys](CONFIGURATION.md#backups)
 - **`database.key` in `data_dir` encrypts the database and its backups.** Back it up apart from them: without it neither opens, and the server refuses to start rather than make a new one. A database made before NoFlex encrypted its database stays unencrypted, and so do its backups, which hold each user's keys to the servers they've linked: store those as you would passwords.
 - `jwt.key` in `data_dir` signs sessions; without it, everyone signs in again. `optimized/` can be left out, as the server prepares versions again as needed.
 - **`photos.key` in `data_dir` is the only way into every Photos library.** Back it up with the photos folder (`photos.dir`), but keep the copies apart: either alone is useless, together they're everyone's pictures. Lose the key and the photos are gone for good; the server refuses to start rather than make a new one. See [Photos](#photos) for saving a copy from the web client.
+- **A scheduled backup is the database alone.** Once anyone keeps photos, back it up with the photos folder as one, as [Backing up Photos](#backing-up-photos) says.
 
 ## Photos
 
 Each user's Photos library is encrypted on disk under keys the server holds, so the server can make thumbnails, search and share; a user's Locked Folder is the part it can't open on its own.
+
+### Backing up Photos
+
+A Photos library is three things that only work together: the database, which says which file is which photo and holds each user's key; the photos folder (`photos.dir`), which holds those files sealed; and `photos.key` and `database.key` in `data_dir`, which open them. Back them up as one, at one moment:
+
+- **A database and a photos folder from different moments don't match.** Photos uploaded in between are files nothing lists. Photos deleted, emptied from the trash, edited again, moved into or out of a Locked Folder, or whose original the storage saver let go in between point to files that are gone, and show as broken.
+- **The keys don't change**, so copy them once, and keep them apart from the rest (see [Backing up the keys](#backing-up-the-keys)).
+
+To back up:
+
+1. Stop the server: `systemctl stop noflex`, `docker stop` on the container, or stop the NoFlex service on Windows.
+2. Copy the database: `noflex.db` and any `noflex.db-*` files beside it in `data_dir`.
+3. Copy the photos folder whole, keeping its owner and modes (`rsync -a`, or `cp -a`).
+4. Start the server.
+
+A filesystem snapshot (ZFS, btrfs, LVM) taken while the server runs is a backup too, as long as one snapshot covers `data_dir` and `photos.dir` at the same instant: take your copies from it. Two snapshots taken one after the other aren't a pair, and neither is a scheduled database backup with a copy of the photos folder made later.
+
+To restore, in this order:
+
+1. Stop the server.
+2. Put the keys back: `database.key` and `photos.key` into `data_dir`, owned by the server's user with mode `0600`.
+3. Move the photos folder aside and copy the backup in its place, with its owner and modes.
+4. Move `noflex.db` and any `noflex.db-*` files out of `data_dir`, and copy the backup's in.
+5. Start the server. It refuses to start if a key the database needs is missing, rather than make a new one. Open a few photos, and a Locked Folder, to check, then delete what you moved aside.
+
+### What's encrypted
+
+- **Every file in a Photos library is encrypted on disk**: originals, optimized copies, thumbnails and previews, edits, motion clips, and Takeout archives while they import. Each has its own key, under its owner's key, under `photos.key`.
+- **Everything else Photos knows is in the database**: dates and file names, cameras, where each photo was taken and the places named from it, ThumbHashes (a tiny blurred picture of each photo), the text read from photos, labels, the faces and pets found and people's names, how each photo looks for search, albums, comments and links. It's encrypted at rest only as the database is, under `database.key`.
+- **A database made before NoFlex encrypted its database stays unencrypted**, and so do its backups. On such a server the pictures are still encrypted, but where they were taken, the text in them and everything else above is in the clear on disk.
+- The map tiles Places has shown (`cache_dir/maptiles`, with the `maptiles` plugin on) aren't encrypted: they say which parts of the world people looked at, not which photos are where.
+- The server decrypts photos in memory to make pictures, run its models and serve them. Whoever runs the server can see them; only a Locked Folder keeps them from the server itself, as below.
 
 ### Backing up the keys
 

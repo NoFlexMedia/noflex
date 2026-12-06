@@ -57,7 +57,7 @@ just web install
 just web dev     # http://localhost:5173, proxying the API to :28793
 ```
 
-[`web/README.md`](../web/README.md) covers how builds are embedded.
+Web-only worktrees can all use the same running backend on port 28793. [`web/README.md`](../web/README.md) covers how builds are embedded.
 
 ## Run the app
 

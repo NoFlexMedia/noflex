@@ -59,6 +59,8 @@
       grace: library.originalGraceDays != null ? String(library.originalGraceDays) : "",
       pregenerate: library.pregeneratePreviews,
       encrypted: library.encrypted,
+      format: library.saverFormat,
+      size: library.saverMaxSize,
     };
   });
 
@@ -87,6 +89,25 @@
     { value: "ORIGINAL", label: "Original" },
   ];
 
+  const FORMATS = [
+    { value: "AVIF", label: "AVIF" },
+    { value: "JPEG", label: "JPEG" },
+  ];
+  const SIZES = [
+    { value: "MP_16", label: "16 MP" },
+    { value: "MP_24", label: "24 MP" },
+    { value: "MP_50", label: "50 MP" },
+    { value: "MP_100", label: "100 MP" },
+    { value: "FULL", label: "Full" },
+  ];
+
+  // An AVIF copy has at most 88 MP, which the server's encoder takes.
+  function sizeNote({ format, size }) {
+    const most = size === "FULL" ? Infinity : Number(size.slice(3));
+    if (format === "AVIF" && most > 88) return "Larger photos are scaled down to 88 megapixels, the most an AVIF copy has.";
+    return most === Infinity ? "Copies keep every pixel." : `Larger photos are scaled down to ${most} megapixels.`;
+  }
+
   async function save(event) {
     event.preventDefault();
     saving = true;
@@ -98,6 +119,8 @@
           originalGraceDays: form.grace === "" ? null : Number(form.grace),
           pregeneratePreviews: form.pregenerate,
           encrypted: form.encrypted || !!policy?.requireEncryption,
+          saverFormat: form.format,
+          saverMaxSize: form.size,
         },
       }),
       "Photos settings saved",
@@ -165,9 +188,20 @@
           <div class="field">
             New photos are kept as
             <Segmented bind:value={form.fidelity} items={policy?.allowOriginal ? FIDELITY : FIDELITY.slice(0, 1)} label="New photos are kept as" />
-            <small>{form.fidelity === "ORIGINAL" ? "Exactly as uploaded, at full size." : "As a smaller AVIF or AV1 copy that looks the same; the original goes after the grace period."}{#if !policy?.allowOriginal} Your administrator keeps originals off.{/if}</small>
+            <small>{form.fidelity === "ORIGINAL" ? "Exactly as uploaded, at full size." : "As a copy that looks the same, often smaller and shown everywhere; the original goes after the grace period."}{#if !policy?.allowOriginal} Your administrator keeps originals off.{/if}</small>
           </div>
           {#if form.fidelity === "OPTIMIZED"}
+            <div class="field">
+              Copies are made as
+              <Segmented bind:value={form.format} items={FORMATS} label="Copies are made as" />
+              <small>{form.format === "AVIF" ? "The modern format, shown by every current browser and phone." : "Opens anywhere, at about the same size."}</small>
+            </div>
+            <div class="field">
+              Largest copy
+              <Segmented bind:value={form.size} items={SIZES} label="Largest copy" size="sm" />
+              <small>{sizeNote(form)}</small>
+            </div>
+            <p class="note saver">These apply to copies made from now on; ones already made stay as they are. RAW files always keep their originals. HEIC, JPEG XL and TIFF photos are converted so every device can show them; other photos keep their originals when a copy would save little.</p>
             <label class="field">Keep originals for<span class="suffix"><input type="number" min="0" max={library.maxOriginalGraceDays} step="1" inputmode="numeric" bind:value={form.grace} placeholder={String(library.maxOriginalGraceDays)} /><span>days</span></span><small>Time to change your mind and keep one at full size, up to {library.maxOriginalGraceDays} days.</small></label>
           {/if}
           <label class="toggle">
@@ -308,6 +342,7 @@
   .usage strong { color: var(--text); }
   .usage small, .converting small, .note, .aside { color: var(--text-3); font-size: 0.82rem; }
   .note { color: var(--text-2); font-size: 0.9rem; }
+  .note.saver { margin: 0; color: var(--text-3); font-size: 0.82rem; }
   .aside { margin-top: 12px; }
   .meter { display: block; height: 6px; border-radius: 6px; background: var(--surface-2); overflow: hidden; }
   .meter span { display: block; height: 100%; background: var(--accent); transition: width var(--t) var(--ease-out); }

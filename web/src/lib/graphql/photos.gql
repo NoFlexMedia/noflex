@@ -7,6 +7,8 @@ fragment PhotoLibraryFields on PhotoLibrary {
   maxOriginalGraceDays
   pregeneratePreviews
   encrypted
+  saverFormat
+  saverMaxSize
   conversion { total remaining }
   quotaBytes
   usage { storedBytes reservedBytes originalBytes optimizedBytes }
@@ -81,6 +83,7 @@ query PhotoAssetDetail($id: ID!) @cache(policy: CacheAndNetwork) {
     fidelityOverride
     originalDiscardAt
     hasOriginal
+    keptOriginal
     previewUrl
     posterUrl
     originalPreviewUrl

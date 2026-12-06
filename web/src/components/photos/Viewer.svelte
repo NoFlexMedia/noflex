@@ -193,6 +193,18 @@
     if (next.edit?.state === "PENDING") follow(next.workId);
   }
 
+  // Why the storage saver kept a photo's original instead of a copy.
+  const KEPT = {
+    RAW: "it’s a RAW file",
+    SAME_FORMAT: "already the copies’ format and size",
+    COMPACT: "already compact",
+    SMALL_SAVING: "a copy saved too little",
+    TRANSPARENT: "it has transparency",
+    TOO_LARGE: "too large to copy",
+    ANIMATED: "it’s an animation",
+    PARTS_UNREAD: "some of it couldn’t be read",
+  };
+
   async function keep(fidelity) {
     const result = await attempt(
       () => new SetPhotoFidelityStore().mutate({ workIds: [id], fidelity }),
@@ -434,16 +446,16 @@
             {#if detail.edit}
               <div><dt>Edited</dt><dd>{new Date(detail.edit.savedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}{#if detail.edit.state === "PENDING"} · saving…{:else if detail.edit.state === "FAILED"} · couldn’t be made{/if}</dd></div>
             {/if}
-            {#if raw}<div><dt>RAW</dt><dd><button class="link" type="button" onclick={() => save(raw.url, "")}>{bytes(raw.sizeBytes)} · download</button></dd></div>{/if}
+            {#if raw}<div><dt>RAW</dt><dd>Always kept as original · <button class="link" type="button" onclick={() => save(raw.url, "")}>{bytes(raw.sizeBytes)} · download</button></dd></div>{/if}
             {#if frames.length}<div><dt>Frames</dt><dd>{frames.length} more {frames.length === 1 ? "shot" : "shots"} of the moment</dd></div>{/if}
             <div>
               <dt>Kept as</dt>
               <dd>
-                {#if detail.fidelity === "ORIGINAL"}Original{:else if detail.hasOriginal}Storage saver · original until {detail.originalDiscardAt ? new Date(detail.originalDiscardAt).toLocaleDateString(undefined, { dateStyle: "medium" }) : "it’s optimized"}{:else}Storage saver{/if}
+                {#if detail.fidelity === "ORIGINAL"}Original{:else if detail.keptOriginal && detail.hasOriginal}Storage saver · original kept: {KEPT[detail.keptOriginal] ?? "no copy"}{:else if detail.hasOriginal}Storage saver · original until {detail.originalDiscardAt ? new Date(detail.originalDiscardAt).toLocaleDateString(undefined, { dateStyle: "medium" }) : "it’s optimized"}{:else}Storage saver{/if}
               </dd>
               {#if detail.ownerId !== app.viewer?.id}
                 <!-- How it's kept is its owner's to change. -->
-              {:else if detail.fidelity === "OPTIMIZED" && detail.hasOriginal}
+              {:else if detail.fidelity === "OPTIMIZED" && detail.hasOriginal && !detail.keptOriginal}
                 <button class="btn ghost sm keep" type="button" onclick={() => keep("ORIGINAL")}>Keep the original</button>
               {:else if detail.fidelityOverride === "ORIGINAL"}
                 <button class="btn ghost sm keep" type="button" onclick={() => keep(null)}>Follow the library’s setting</button>

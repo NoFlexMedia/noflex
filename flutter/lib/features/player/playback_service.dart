@@ -294,6 +294,7 @@ class PlaybackService {
           video: playing.videoSize.value,
           canPause: !guest && !failed,
           canSeek: !guest && !failed && !live,
+          step: skipStep.value,
           live: live,
           positionMs: ios ? playing.position.value : 0,
           durationMs: ios ? playing.duration.value : 0,
@@ -302,15 +303,18 @@ class PlaybackService {
       );
     });
     pip
+      // The window's skips aren't the viewer's on-screen ones, so they seek
+      // without growing the seek bubble.
       ..onAction = (action) {
         final playing = player.peek();
+        final step = skipStep.peek() * 1000;
         switch (action) {
           case PipAction.back:
-            playing?.skip(-10000);
+            playing?.skip(-step);
           case PipAction.toggle:
             playing?.toggle();
           case PipAction.forward:
-            playing?.skip(10000);
+            playing?.skip(step);
         }
       }
       // Putting the window away stops the sound with it; a guest leaves the
@@ -387,8 +391,8 @@ class PlaybackService {
   /// Whether recaps and intros skip themselves on this device.
   final autoSkip = signal(false);
 
-  /// Seconds the skip buttons, double taps and arrow keys move by on this
-  /// device. Picture-in-picture's buttons stay at 10: their icons say so.
+  /// Seconds the skip buttons, double taps, arrow keys and picture-in-picture's
+  /// buttons move by on this device.
   final skipStep = signal(10);
 
   /// Whether the title's art, blurred, fills the bars around the picture on

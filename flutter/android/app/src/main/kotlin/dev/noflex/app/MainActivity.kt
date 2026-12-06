@@ -28,10 +28,13 @@ class MainActivity : FlutterActivity() {
     private var playing = false
     private var canPause = false
     private var canSeek = false
+    private var step = 10
     private var aspect = Rational(16, 9)
 
     /** The box the picture is drawn in, centred at its own shape. */
     private var box: Rect? = null
+
+    private var skipIcons: SkipIcons? = null
 
     /** The window's buttons come back here, from the system. */
     private val buttons = object : BroadcastReceiver() {
@@ -66,6 +69,7 @@ class MainActivity : FlutterActivity() {
                         playing = call.argument<Boolean>("playing") ?: false
                         canPause = call.argument<Boolean>("canPause") ?: false
                         canSeek = call.argument<Boolean>("canSeek") ?: false
+                        step = call.argument<Int>("step") ?: 10
                         aspect = clampAspect(call.argument<Int>("width") ?: 16, call.argument<Int>("height") ?: 9)
                         // In the window the app is laid out small, so where the
                         // picture is there says nothing about where it'll be.
@@ -141,21 +145,20 @@ class MainActivity : FlutterActivity() {
         return Rect(left.roundToInt(), top.roundToInt(), (left + width).roundToInt(), (top + height).roundToInt())
     }
 
-    /** Back ten seconds, play or pause, forward ten seconds: what the title allows. */
+    /** Back a step, play or pause, forward a step: what the title allows. */
     @RequiresApi(Build.VERSION_CODES.O)
     private fun actions(): List<RemoteAction> = buildList {
-        if (canSeek) add(button("back", R.drawable.pip_back, "Back 10 seconds", 1))
+        val skips = skipIcons ?: SkipIcons(this@MainActivity).also { skipIcons = it }
+        if (canSeek) add(button("back", skips.get(step, forward = false), "Back $step seconds", 1))
         if (canPause) {
-            add(
-                if (playing) button("toggle", R.drawable.pip_pause, "Pause", 2)
-                else button("toggle", R.drawable.pip_play, "Play", 2),
-            )
+            val (icon, title) = if (playing) R.drawable.pip_pause to "Pause" else R.drawable.pip_play to "Play"
+            add(button("toggle", Icon.createWithResource(this@MainActivity, icon), title, 2))
         }
-        if (canSeek) add(button("forward", R.drawable.pip_forward, "Forward 10 seconds", 3))
+        if (canSeek) add(button("forward", skips.get(step, forward = true), "Forward $step seconds", 3))
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
-    private fun button(name: String, icon: Int, title: String, code: Int): RemoteAction {
+    private fun button(name: String, icon: Icon, title: String, code: Int): RemoteAction {
         val intent = Intent(ACTION_BUTTON).setPackage(packageName).putExtra(EXTRA_ACTION, name)
         val pending = PendingIntent.getBroadcast(
             this,
@@ -163,7 +166,7 @@ class MainActivity : FlutterActivity() {
             intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        return RemoteAction(Icon.createWithResource(this, icon), title, title, pending)
+        return RemoteAction(icon, title, title, pending)
     }
 
     // Kept current on every change: Android 12+ enters by itself from them, and

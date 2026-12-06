@@ -12,6 +12,8 @@ struct PlaybackState {
   var playing = false
   var canPause = false
   var canSeek = false
+  /// Seconds a skip moves by: the viewer's step.
+  var step = 10
   var live = false
   var title: String?
   /// Seconds into the title, at `at` (CACurrentMediaTime).
@@ -25,6 +27,7 @@ struct PlaybackState {
     playing = args["playing"] as? Bool ?? false
     canPause = args["canPause"] as? Bool ?? false
     canSeek = args["canSeek"] as? Bool ?? false
+    step = args["step"] as? Int ?? 10
     live = args["live"] as? Bool ?? false
     title = args["title"] as? String
     position = ((args["position"] as? NSNumber)?.doubleValue ?? 0) / 1000
@@ -202,6 +205,9 @@ extension PictureInPicture: AVPictureInPictureSampleBufferPlaybackDelegate {
     didTransitionToRenderSize newRenderSize: CMVideoDimensions
   ) {}
 
+  /// iOS picks the window's skip interval and the number on its buttons, and
+  /// has no API to set them. Only the direction is used: PlaybackService
+  /// skips by the viewer's step, the number Now Playing shows.
   func pictureInPictureController(
     _ controller: AVPictureInPictureController,
     skipByInterval skipInterval: CMTime,
@@ -222,8 +228,6 @@ private final class NowPlaying {
 
   func attach(_ act: @escaping (String) -> Void) {
     let center = MPRemoteCommandCenter.shared()
-    center.skipBackwardCommand.preferredIntervals = [10]
-    center.skipForwardCommand.preferredIntervals = [10]
     let commands: [(MPRemoteCommand, String)] = [
       (center.togglePlayPauseCommand, "toggle"),
       (center.skipBackwardCommand, "back"),
@@ -270,6 +274,13 @@ private final class NowPlaying {
     }
     center.skipBackwardCommand.isEnabled = state.seekable
     center.skipForwardCommand.isEnabled = state.seekable
+    // Now Playing draws the number it's given; a skip sends only its
+    // direction, which PlaybackService moves by the same step.
+    let step = [NSNumber(value: state.step)]
+    if center.skipForwardCommand.preferredIntervals != step {
+      center.skipBackwardCommand.preferredIntervals = step
+      center.skipForwardCommand.preferredIntervals = step
+    }
     var info: [String: Any] = [
       MPNowPlayingInfoPropertyPlaybackRate: state.playing ? 1.0 : 0.0,
       MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,

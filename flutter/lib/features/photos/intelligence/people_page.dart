@@ -31,6 +31,7 @@ import '../../../widgets/nf_press.dart';
 import '../../../widgets/nf_state.dart';
 import '../../browse/work_browser.dart';
 import '../photo_models.dart';
+import 'analysis_note.dart';
 import 'photo_grid.dart';
 
 typedef Cluster = GPhotoClusterCard;
@@ -83,6 +84,7 @@ class _PeoplePageState extends State<PeoplePage> {
   final _picked = signal<List<Cluster>>(const []);
   final _busy = signal(false);
   final _showHidden = signal(false);
+  final _analysis = signal<List<AnalysisRow>?>(null);
 
   @override
   void initState() {
@@ -91,6 +93,11 @@ class _PeoplePageState extends State<PeoplePage> {
   }
 
   Future<void> _load() async {
+    unawaited(
+      loadAnalysis().then((rows) {
+        if (mounted) _analysis.value = rows;
+      }),
+    );
     try {
       final found = await loadPeople();
       batch(() {
@@ -171,15 +178,33 @@ class _PeoplePageState extends State<PeoplePage> {
         }
         final pets = _pets.value;
         if (people.isEmpty && pets.isEmpty) {
-          return const NfState(
+          // Without the models, an empty page isn't "no one".
+          final summary = summarizeAnalysis(
+            _analysis.value,
+            peopleKinds,
+            quiet: true,
+          );
+          return NfState(
             icon: PhosphorIconsRegular.usersThree,
-            title: 'No one yet',
-            message:
-                'Faces and pets appear here once the server has read your '
-                'photos, grouped by who they are. Name someone to find them '
-                'by name in search.',
+            title: summary.unavailable
+                ? 'People & pets aren’t set up here'
+                : 'No one yet',
+            message: summary.unavailable
+                ? 'This server doesn’t have the models that find faces and '
+                      'pets in photos yet. An administrator can see what’s '
+                      'missing under Administration → Photos.'
+                : 'Faces and pets appear here once the server has read your '
+                      'photos, grouped by who they are. Name someone to find '
+                      'them by name in search.',
+            child: summary.says
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 18),
+                    child: AnalysisNote(summary: summary),
+                  )
+                : null,
           );
         }
+        final analysis = summarizeAnalysis(_analysis.value, peopleKinds);
         final merging = _merging.value;
         final picked = _picked.value;
         final hidden = [
@@ -220,6 +245,10 @@ class _PeoplePageState extends State<PeoplePage> {
           child: ListView(
             padding: EdgeInsets.fromLTRB(gutter, 12, gutter, 48),
             children: [
+              if (analysis.says) ...[
+                AnalysisNote(summary: analysis),
+                const SizedBox(height: 12),
+              ],
               Wrap(
                 alignment: WrapAlignment.end,
                 crossAxisAlignment: WrapCrossAlignment.center,

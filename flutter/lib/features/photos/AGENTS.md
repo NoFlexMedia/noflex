@@ -63,6 +63,7 @@ The web's `PhotosNav`: Photos, Albums, Sharing, Favorites, Archive, Trash and th
 
 - **The map draws itself.** The server proxies an OpenMapTiles style under `/photos/map/` (signed-in requests; `noflex-map://x` is `/photos/map/x`). `PlacesMap` reads the style's raster source (shaded relief, for the world as a whole) and its vector tiles (`mvt.dart`, a small Mapbox Vector Tile reader) and draws water, land, boundaries, roads and place names in the style's colours, rather than bringing in a map library for one page. No `photoMap` (the plugin off) shows the list alone.
 - Partner sharing limited to people picks them with `PeoplePicker`.
+- **People and Search carry `AnalysisNote`** (`analysis_note.dart`, the web's `AnalysisNote.svelte`) from `photoAnalysis`: models not set up on this server, photos still being read, photos that couldn't be. It says nothing once all's read, so an empty page means nothing was found; People's empty state says when the models aren't there at all. Kinds are handled by name and a failed read shows no note, so a server that knows more than the app doesn't break the page.
 
 ## Saving
 

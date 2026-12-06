@@ -19,6 +19,7 @@ import '../../../theme.dart';
 import '../../../widgets/nf_state.dart';
 import '../../browse/work_browser.dart';
 import '../photo_models.dart';
+import 'analysis_note.dart';
 import 'photo_grid.dart';
 
 /// Why a photo matched, from its strongest reason.
@@ -162,11 +163,17 @@ class PhotoSearchPage extends StatefulWidget {
 
 class _PhotoSearchPageState extends State<PhotoSearchPage> {
   final _search = PhotoSearch();
+  final _analysis = signal<List<AnalysisRow>?>(null);
 
   @override
   void initState() {
     super.initState();
     if (widget.initial.isNotEmpty) unawaited(_search.run(widget.initial));
+    unawaited(
+      loadAnalysis().then((rows) {
+        if (mounted) _analysis.value = rows;
+      }),
+    );
   }
 
   @override
@@ -223,6 +230,10 @@ class _PhotoSearchPageState extends State<PhotoSearchPage> {
                   child: const NfSkeleton(height: 320),
                 );
               }
+              final analysis = summarizeAnalysis(
+                _analysis.value,
+                searchedKinds,
+              );
               if (hits.isEmpty) {
                 return NfState(
                   icon: PhosphorIconsRegular.magnifyingGlass,
@@ -231,12 +242,26 @@ class _PhotoSearchPageState extends State<PhotoSearchPage> {
                       'No photos match “$query”. Photos are searchable once '
                       'the server has read them, a little after they’re '
                       'uploaded.',
+                  child: analysis.says
+                      ? Padding(
+                          padding: const EdgeInsets.only(top: 18),
+                          child: AnalysisNote(summary: analysis),
+                        )
+                      : null,
                 );
               }
               final why = {for (final hit in hits) hit.photo.workId: hit.why};
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (analysis.says)
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 12),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: AnalysisNote(summary: analysis),
+                      ),
+                    ),
                   Padding(
                     padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 12),
                     child: Text(

@@ -5,7 +5,7 @@
 
 use std::{
     collections::HashMap,
-    path::{Component, Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, Mutex},
     time::Instant,
 };
@@ -16,6 +16,7 @@ use wasmtime_wasi::{ResourceTable, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiVie
 
 use crate::{
     PluginId, PluginLimitState, PluginLimits,
+    assets::AssetError,
     bindings::{
         embedder::noflex::plugin::{host_assets, host_inference, types as embedder_types},
         metadata_only::{
@@ -227,13 +228,13 @@ pub struct PluginCtx {
     /// read-only lookups without ever exposing the trait itself to
     /// the plugin.
     pub storage: Option<Arc<dyn Storage>>,
-    /// Root directory `host-assets.read-file` resolves names under.
-    /// `None` disables the import with an `unavailable` plugin error.
-    pub assets_dir: Option<PathBuf>,
     /// Where names under `models/` resolve instead; see [`crate::local_model`].
     pub models_dir: Option<PathBuf>,
     /// How `host-inference` reads vectors out of this instance's model.
     pub embedding_pooling: crate::inference::EmbeddingPooling,
+    /// Where `host-assets.read-file` and `host-inference` find files.
+    /// `None` disables both with an `unavailable` plugin error.
+    pub assets: Option<crate::Assets>,
     /// Runs the models behind `host-inference`, shared across plugins.
     pub inference: Arc<crate::Inference>,
     /// What the manifest's `[inference]` says its models need.
@@ -268,7 +269,7 @@ pub struct PluginCtxParts {
     pub declared_tasks: Vec<String>,
     pub http_egress_hosts: Vec<String>,
     pub storage: Option<Arc<dyn Storage>>,
-    pub assets_dir: Option<PathBuf>,
+    pub assets: Option<crate::Assets>,
     pub models_dir: Option<PathBuf>,
     pub embedding_pooling: crate::inference::EmbeddingPooling,
     pub inference: Arc<crate::Inference>,
@@ -298,8 +299,8 @@ impl PluginCtxParts {
             self.storage.clone(),
         )
         .with_declared_tasks(self.declared_tasks.clone())
-        .with_assets_dir(self.assets_dir.clone())
         .with_models_dir(self.models_dir.clone(), self.embedding_pooling)
+        .with_assets(self.assets.clone())
         .with_inference(self.inference.clone())
         .with_inference_needs(self.inference_needs)
         .with_egress_hosts(self.http_egress_hosts.clone())
@@ -360,7 +361,7 @@ impl PluginCtx {
             declared_tasks: Vec::new(),
             http_egress_hosts: Vec::new(),
             storage,
-            assets_dir: None,
+            assets: None,
             models_dir: None,
             embedding_pooling: Default::default(),
             inference_needs: Default::default(),
@@ -380,8 +381,8 @@ impl PluginCtx {
         self
     }
 
-    pub fn with_assets_dir(mut self, assets_dir: Option<PathBuf>) -> Self {
-        self.assets_dir = assets_dir;
+    pub fn with_assets(mut self, assets: Option<crate::Assets>) -> Self {
+        self.assets = assets;
         self
     }
 
@@ -1084,12 +1085,12 @@ impl host_assets::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
     ) -> wasmtime::Result<Result<Vec<u8>, embedder_types::PluginError>> {
         use embedder_types::PluginError;
 
-        let (plugin_id, capabilities, assets_dir, models_dir) = accessor.with(|mut access| {
+        let (plugin_id, capabilities, assets, models_dir) = accessor.with(|mut access| {
             let ctx = access.get();
             (
                 ctx.plugin_id.clone(),
                 ctx.declared_capabilities.clone(),
-                ctx.assets_dir.clone(),
+                ctx.assets.clone(),
                 ctx.models_dir.clone(),
             )
         });
@@ -1102,29 +1103,28 @@ impl host_assets::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
                 "host-assets.read-file requires the `assets.read` capability".into(),
             ));
         }
-        let Some((root, relative)) =
-            crate::local_model::asset_root(assets_dir.as_deref(), models_dir.as_deref(), &name)
+        let Some(resolved) =
+            crate::local_model::resolve_asset(assets.as_ref(), models_dir.as_deref(), &name).await
         else {
             return deny(PluginError::Unavailable(
                 "asset store not configured on this host".into(),
             ));
         };
-        let path = match resolve_asset_path(&root, relative).await {
+        let path = match resolved {
             Ok(path) => path,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return deny(PluginError::NotFound);
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            Err(AssetError::NotFound) => return deny(PluginError::NotFound),
+            Err(AssetError::Escapes) => {
                 return deny(PluginError::CapabilityDenied(format!(
                     "asset `{name}` escapes the configured asset directory"
                 )));
             }
-            Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => {
+            Err(AssetError::Invalid) => {
                 return deny(PluginError::BadInput(format!(
                     "invalid asset name `{name}`"
                 )));
             }
-            Err(e) => {
+            Err(AssetError::Unavailable(why)) => return deny(PluginError::Unavailable(why)),
+            Err(AssetError::Io(e)) => {
                 return deny(PluginError::Internal(format!(
                     "resolve asset `{name}`: {e}"
                 )));
@@ -1173,13 +1173,13 @@ impl host_inference::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
     ) -> wasmtime::Result<Result<Vec<Vec<f32>>, embedder_types::PluginError>> {
         use embedder_types::PluginError;
 
-        let (plugin_id, capabilities, assets_dir, models_dir, pooling, inference, needs) = accessor
+        let (plugin_id, capabilities, assets, models_dir, pooling, inference, needs) = accessor
             .with(|mut access| {
                 let ctx = access.get();
                 (
                     ctx.plugin_id.clone(),
                     ctx.declared_capabilities.clone(),
-                    ctx.assets_dir.clone(),
+                    ctx.assets.clone(),
                     ctx.models_dir.clone(),
                     ctx.embedding_pooling,
                     ctx.inference.clone(),
@@ -1196,23 +1196,22 @@ impl host_inference::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
                 "host-inference requires the `inference.run` capability".into(),
             )));
         }
-        let Some((root, relative)) =
-            crate::local_model::asset_root(assets_dir.as_deref(), models_dir.as_deref(), &model)
+        let Some(resolved) =
+            crate::local_model::resolve_asset(assets.as_ref(), models_dir.as_deref(), &model).await
         else {
             return finish(Err(PluginError::Unavailable(
                 "asset store not configured on this host".into(),
             )));
         };
-        let path = match resolve_asset_path(&root, relative).await {
+        let path = match resolved {
             Ok(path) => path,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return finish(Err(PluginError::NotFound));
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            Err(AssetError::NotFound) => return finish(Err(PluginError::NotFound)),
+            Err(AssetError::Escapes) => {
                 return finish(Err(PluginError::CapabilityDenied(format!(
                     "model `{model}` escapes the configured asset directory"
                 ))));
             }
+            Err(AssetError::Unavailable(why)) => return finish(Err(PluginError::Unavailable(why))),
             Err(e) => {
                 return finish(Err(PluginError::BadInput(format!(
                     "invalid model `{model}`: {e}"
@@ -1227,25 +1226,6 @@ impl host_inference::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
                 .map_err(|e| PluginError::Unavailable(e.to_string())),
         )
     }
-}
-
-async fn resolve_asset_path(root: &Path, name: &str) -> std::io::Result<PathBuf> {
-    if name.is_empty() || name.contains('\\') {
-        return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
-    }
-    let mut lexical = root.to_path_buf();
-    for component in Path::new(name).components() {
-        match component {
-            Component::Normal(part) => lexical.push(part),
-            _ => return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput)),
-        }
-    }
-    let canonical_root = tokio::fs::canonicalize(root).await?;
-    let canonical_path = tokio::fs::canonicalize(lexical).await?;
-    if !canonical_path.starts_with(&canonical_root) {
-        return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
-    }
-    Ok(canonical_path)
 }
 
 // ----------------------------------------------------------------------
@@ -1317,59 +1297,6 @@ pub fn build_linker(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[tokio::test]
-    async fn resolve_asset_path_accepts_relative_names() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("models");
-        tokio::fs::create_dir_all(root.join("potion"))
-            .await
-            .unwrap();
-        tokio::fs::write(root.join("potion/base.bin"), b"model")
-            .await
-            .unwrap();
-        assert_eq!(
-            resolve_asset_path(&root, "potion/base.bin").await.unwrap(),
-            root.canonicalize().unwrap().join("potion/base.bin")
-        );
-    }
-
-    #[tokio::test]
-    async fn resolve_asset_path_rejects_lexical_and_symlink_escapes() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("models");
-        tokio::fs::create_dir(&root).await.unwrap();
-        assert!(resolve_asset_path(&root, "../secret").await.is_err());
-        assert!(resolve_asset_path(&root, "./model.bin").await.is_err());
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::symlink;
-
-            let outside = dir.path().join("secret");
-            std::fs::write(&outside, b"secret").unwrap();
-            symlink(&outside, root.join("final-link")).unwrap();
-            assert_eq!(
-                resolve_asset_path(&root, "final-link")
-                    .await
-                    .unwrap_err()
-                    .kind(),
-                std::io::ErrorKind::PermissionDenied
-            );
-
-            let outside_dir = dir.path().join("outside");
-            std::fs::create_dir(&outside_dir).unwrap();
-            std::fs::write(outside_dir.join("nested"), b"secret").unwrap();
-            symlink(&outside_dir, root.join("dir-link")).unwrap();
-            assert_eq!(
-                resolve_asset_path(&root, "dir-link/nested")
-                    .await
-                    .unwrap_err()
-                    .kind(),
-                std::io::ErrorKind::PermissionDenied
-            );
-        }
-    }
 
     #[test]
     fn plugin_ctx_carries_storage_when_provided() {

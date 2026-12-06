@@ -4,6 +4,7 @@
 // loading, capability wrappers, audit logging, hot reload, lifecycle events,
 // host imports, and provider priority.
 
+mod assets;
 mod attribution;
 pub mod audit;
 pub mod background;
@@ -36,6 +37,7 @@ mod settings;
 pub mod subtitles;
 pub mod watcher;
 
+pub use assets::{AssetError, AssetSource, Assets, AssetsDir, resolve_under};
 pub use background::{
     BackgroundRun, BackgroundRunSummary, BackgroundStep, BackgroundTask, BackgroundTaskHandle,
     BackgroundTaskKind, BackgroundTasks, RunGuard,

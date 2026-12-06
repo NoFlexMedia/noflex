@@ -163,9 +163,6 @@ pub struct PluginRegistry {
     /// tasks run with in-memory state, and `host-tasks.enqueue` reports
     /// itself unavailable.
     storage: Option<Arc<dyn Storage>>,
-    /// Root directory `host-assets.read-file` serves. None disables the
-    /// import: guests get an `unavailable` plugin error.
-    assets_dir: Option<PathBuf>,
     /// Where administrators' own models live; asset names under `models/`
     /// resolve here.
     models_dir: Option<PathBuf>,
@@ -176,6 +173,9 @@ pub struct PluginRegistry {
     model_store: Arc<ModelStore>,
     /// The model being tried before search switches to it, or the last one.
     trial: Mutex<Option<ModelTrial>>,
+    /// Where `host-assets` and `host-inference` find files. None disables
+    /// them: guests get an `unavailable` plugin error.
+    assets: Option<crate::Assets>,
     /// The domain bus, once [`Self::with_event_bus`] gave one: plugins'
     /// library writes are announced on it.
     events: Option<noflex_core::events::DomainEventBus>,
@@ -220,7 +220,7 @@ impl PluginRegistry {
             runtime_config,
             plugins: Arc::new(RwLock::new(HashMap::new())),
             storage: None,
-            assets_dir: None,
+            assets: None,
             models_dir: None,
             local_model: RwLock::new(None),
             model_store: Arc::new(ModelStore::new(None)),
@@ -265,8 +265,14 @@ impl PluginRegistry {
     /// Give the registry the assets directory `host-assets.read-file`
     /// resolves guest names under. Applies to plugins loaded after the
     /// call, like [`Self::with_storage`].
-    pub fn with_assets_dir(mut self, assets_dir: Option<PathBuf>) -> Self {
-        self.assets_dir = assets_dir;
+    pub fn with_assets_dir(self, assets_dir: Option<PathBuf>) -> Self {
+        self.with_assets(assets_dir.map(|dir| Arc::new(crate::AssetsDir(dir)) as crate::Assets))
+    }
+
+    /// Give the registry what `host-assets` and `host-inference` resolve
+    /// names through, as [`Self::with_assets_dir`] does for one directory.
+    pub fn with_assets(mut self, assets: Option<crate::Assets>) -> Self {
+        self.assets = assets;
         self
     }
 
@@ -459,7 +465,7 @@ impl PluginRegistry {
     fn host_services(&self) -> crate::plugin::HostServices {
         crate::plugin::HostServices {
             storage: self.storage.clone(),
-            assets_dir: self.assets_dir.clone(),
+            assets: self.assets.clone(),
             models_dir: self.models_dir.clone(),
             events: self.events.clone(),
         }

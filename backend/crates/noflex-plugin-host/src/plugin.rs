@@ -1265,7 +1265,7 @@ impl LoadedPlugin {
                 .collect(),
             http_egress_hosts: manifest.http_egress_hosts.clone(),
             storage: services.storage.clone(),
-            assets_dir: services.assets_dir.clone(),
+            assets: services.assets.clone(),
             models_dir: services.models_dir.clone(),
             embedding_pooling,
             inference: runtime_config.inference.clone(),
@@ -1319,10 +1319,10 @@ impl LoadedPlugin {
 pub struct HostServices {
     /// Backs `host-library`, the write imports and background-task state.
     pub storage: Option<Arc<dyn noflex_storage::Storage>>,
-    /// Root `host-assets.read-file` resolves names under; `None` disables it.
-    pub assets_dir: Option<PathBuf>,
     /// Where asset names under `models/` resolve: administrators' own models.
     pub models_dir: Option<PathBuf>,
+    /// Where `host-assets` and `host-inference` find files; `None` disables them.
+    pub assets: Option<crate::Assets>,
     /// Where the plugin's library writes are announced.
     pub events: Option<noflex_core::DomainEventBus>,
 }

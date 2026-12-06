@@ -137,16 +137,17 @@ fn pooling_name(pooling: EmbeddingPooling) -> &'static str {
     }
 }
 
-/// The directory an asset `name` resolves under, and its name there: the
-/// models directory for `models/...`, the assets directory for the rest.
-pub(crate) fn asset_root<'a>(
-    assets_dir: Option<&Path>,
+/// The file an asset `name` names: in the models directory for `models/...`,
+/// through the plugins' assets for the rest. `None` when the one it needs
+/// isn't configured.
+pub(crate) async fn resolve_asset(
+    assets: Option<&crate::Assets>,
     models_dir: Option<&Path>,
-    name: &'a str,
-) -> Option<(PathBuf, &'a str)> {
+    name: &str,
+) -> Option<Result<PathBuf, crate::AssetError>> {
     match name.strip_prefix(MODELS_PREFIX) {
-        Some(rest) => models_dir.map(|dir| (dir.to_path_buf(), rest)),
-        None => assets_dir.map(|dir| (dir.to_path_buf(), name)),
+        Some(rest) => Some(crate::resolve_under(models_dir?, rest).await),
+        None => Some(assets?.resolve(name).await),
     }
 }
 
@@ -321,23 +322,30 @@ mod tests {
         assert_eq!(ConfigTable::from_config("other = 1"), None);
     }
 
-    #[test]
-    fn models_prefix_picks_the_models_directory() {
-        let assets = Path::new("/assets");
-        let models = Path::new("/data/models");
+    #[tokio::test]
+    async fn models_prefix_picks_the_models_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let assets = dir.path().join("assets");
+        let models = dir.path().join("models");
+        for root in [&assets, &models] {
+            std::fs::create_dir_all(root.join("a")).unwrap();
+            std::fs::write(root.join("a/model.onnx"), b"graph").unwrap();
+        }
+        let source: crate::Assets = std::sync::Arc::new(crate::AssetsDir(assets.clone()));
+        let resolved = |found: Option<Result<PathBuf, crate::AssetError>>| found.unwrap().unwrap();
         assert_eq!(
-            asset_root(Some(assets), Some(models), "models/a/model.onnx"),
-            Some((models.to_path_buf(), "a/model.onnx"))
+            resolved(resolve_asset(Some(&source), Some(&models), "models/a/model.onnx").await),
+            models.canonicalize().unwrap().join("a/model.onnx")
         );
         assert_eq!(
-            asset_root(
-                Some(assets),
-                Some(models),
-                "embeddinggemma-2/tokenizer.json"
-            ),
-            Some((assets.to_path_buf(), "embeddinggemma-2/tokenizer.json"))
+            resolved(resolve_asset(Some(&source), Some(&models), "a/model.onnx").await),
+            assets.canonicalize().unwrap().join("a/model.onnx")
         );
-        assert_eq!(asset_root(Some(assets), None, "models/a"), None);
+        assert!(
+            resolve_asset(Some(&source), None, "models/a/model.onnx")
+                .await
+                .is_none()
+        );
     }
 
     #[test]

@@ -32,6 +32,8 @@ mod people;
 mod privacy;
 mod routes;
 mod saver;
+#[cfg(test)]
+mod saver_bench;
 mod shared;
 mod still;
 mod trash;

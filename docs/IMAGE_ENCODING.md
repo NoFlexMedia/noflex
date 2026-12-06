@@ -9,6 +9,7 @@ Measured 2026-12-04 on an AMD Threadripper PRO 5955WX (16 cores, AVX2), one enco
 ## What ships
 
 - **Every JPEG the server writes comes from jpegli's encoder**, through zenjpeg (`noflex_core::jpeg`), progressive 4:4:4. Quality (`JPEG_QUALITY`) is 80 for resized artwork (`?w=`/`?h=` renders of a JPEG, `images.rs`), and 85 for generated movie art (`movie_art.rs`), episode thumbnails (`episode_thumbs.rs`), trickplay sheets (`trickplay.rs`) and profile pictures (`PICTURE_QUALITY` in `noflex-graphql/src/profile.rs`). At 80 it scores SSIMULACRA2 78–80, against 78 for the `image` crate at its default 75, in 82–90% of the bytes.
+- **The storage saver's JPEG copies are zenjpeg's too**, progressive 4:4:4 at 94 ([Optimized photos](#optimized-photos)).
 - **zenjpeg, not C++ jpegli.** It scores within a point of C++ jpegli on every set at the same speed, and it's pure Rust, so it builds under `cargo zigbuild` (the Linux bundles), MSVC and macOS. The `jpegli` crate's C++ build breaks the zig link and needs CMake everywhere. zenjpeg is AGPL-3.0-only, like the server.
 - **ffmpeg hands video frames over as RGB, never JPEG**: a PPM on stdout, converted from the frame's tagged matrix with chroma interpolated at full resolution (`TO_RGB` in `noflex-server/src/subprocess.rs`). See [Frames from video](#frames-from-video).
 - **HDR frames are tone-mapped to SDR first.** For a 100-tile sheet of a 4K HDR10 film that costs 4% more CPU, beside decoding.
@@ -145,29 +146,80 @@ What the measurements mean for a library of photographs:
 
 ## Optimized photos
 
-The storage saver keeps a photo as an AVIF copy in place of its original (`noflex-server/src/photos/encode.rs`). Measured 2026-12-05 on the same machine, under load from other builds, against 8 photos from Wikimedia Commons' quality images (CC0 and CC BY-SA, 10–16 MP; an aircraft, a concert, food, a portrait, plants, stonework, an orchard, a snake), each capped at 4608 px and scored against its decoded JPEG.
+The storage saver keeps a photo as a copy in place of its original once the grace period ends (`noflex-server/src/photos/`: `optimize.rs` runs it, `saver.rs` decides, `avif.rs` and `jpeg_copy.rs` make the copies). A library chooses the copies' format, AVIF (the default) or JPEG, and their largest size: 16, 24, 50 (the default) or 100 MP, or every pixel. A change applies to copies made from then on; copies are never made again from copies.
 
-- **Setting: SVT-AV1 4.3.1 through the pinned ffmpeg, preset 6, CRF 14, `tune=3` (IQ, which needs `avif=1`'s all-intra coding), 10-bit 4:2:0, capped at 16 MP.** The picture is turned upright first.
-- **ffmpeg writes bare AV1 (`-f obu`) to a pipe, and `noflex_photos::avif` writes the AVIF around it**, laid out as libavif lays one out. ffmpeg's AVIF muxer seeks in its output, which only a file allows, and writes no metadata. The original's EXIF (orientation reset to 1), XMP and ICC profile go in as items and a `colr`. The picture is the same bitstream ffmpeg's muxer wrapped, so sizes and scores below hold; the container is 14 bytes smaller.
-- **A gain map is carried** where the original has one: an Ultra HDR JPEG's (ISO 21496-1 APP2, else `hdrgm` XMP), a HEIF's or AVIF's `tmap`, or Apple's earlier auxiliary map, recoded to ISO 21496-1 (`noflex_photos::gainmap`). It's decoded, turned and shrunk as the photo is, and encoded as an 8-bit 4:2:0 AV1 item at the same CRF, under a `tmap` item with the original's metadata. A map that can't be read or encoded is left out and the copy is SDR.
-  - Checked with libavif 1.4.2: a libultrahdr Ultra HDR JPEG's map comes back from `avifgainmaputil extractgainmap` at 54 dB PSNR against the original map turned as the photo is; a libavif AVIF with a 4:4:4 map keeps identical metadata, its map at 39 dB, and its tone-mapped HDR rendition at 45 dB against the source's own.
-  - A map costs what its pixels do: 2.4 KB for a 320x240 synthetic one.
-- **A still past 150 MP or 256 MiB keeps its original** (`MAX_DECODE_PIXELS`, `MAX_DECODE_BYTES` in `noflex-server/src/photos/still.rs`). ffmpeg's peak making a copy is 730 MB for a 48 MP JPEG and 870 MB for 144 MP, mostly SVT-AV1's; decoding alone is the input plus about 2 bytes a pixel. For pictures, a JPEG decodes at a fraction of its size (`-lowres`): 73 MB peak for a 144 MP JPEG's preview against 290 MB whole.
+Measured 2026-12-06 on the same machine, sharing it with other builds, with the committed harness ([Rerunning](#rerunning)): 26 photos from Wikimedia Commons (CC0, public domain, CC BY and CC BY-SA). Ten phone photos (Pixel 7 and 8 Pro, Galaxy S23 Ultra, iPhone 15 Pro; 12 to 124 MP), fourteen from cameras (20 to 99 MP: wildlife, portraits, night, ISO 6400, food, macro, a sunset sky, a studio shell, interiors, architecture) and two PNGs. Each is decoded and shrunk to 50 MP as copies are, and every copy is scored against that with SSIMULACRA2, decoded as browsers decode it.
 
-| Preset | CRF | Mean SSIMULACRA2 | Lowest | Mean size | Size of the JPEG | CPU per photo, one thread |
-| ------ | --- | ---------------- | ------ | --------- | ---------------- | ------------------------- |
-| 6      | 6   | 88.1             | 82.6   | 3.50 MB   | 60%              | 3.1 s                     |
-| 6      | 10  | 86.8             | 81.8   | 2.55 MB   | 45%              | 3.0 s                     |
-| 6      | 14  | 85.2             | 80.6   | 1.94 MB   | 35%              | 2.8 s                     |
-| 6      | 18  | 83.1             | 79.4   | 1.56 MB   | 27%              | 2.7 s                     |
-| 6      | 22  | 81.0             | 78.2   | 1.29 MB   | 22%              | 2.4 s                     |
-| 8      | 12  | 85.8             | 81.0   | 2.22 MB   | 40%              | 1.2 s                     |
-| 8      | 14  | 84.9             | 80.3   | 1.99 MB   | 35%              | 1.1 s                     |
+### What a copy is made with
 
-- CRF 14 is where the mean reaches 85. The lowest scorer (a Canon frame of fine foliage) gains little from lower CRFs, which only grow everything else.
-- A whole 12 MP run, decode and conversion included, takes about 1 s of wall time and 3.2 s of CPU with ffmpeg's default threads. ffmpeg's own start-up is 10 ms of that, which is why the copy is made by the pinned ffmpeg rather than libavif in process.
-- Preset 8 is 3% larger at the same CRF for 40% of the CPU; it's the setting to weigh for bulk imports.
-- Thumbnails (CRF 30) and previews (CRF 24) use preset 8: they're remade freely and seen small.
+| Setting | Mean SSIMULACRA2 | Lowest | Bits a pixel | Of the original | CPU s/MP |
+| --- | --- | --- | --- | --- | --- |
+| AVIF p6 CRF 4 | 87.6 | 84.2 | 2.46 | 81% | 0.34 |
+| **AVIF p6 CRF 6** | **87.2** | **83.9** | **1.89** | **62%** | **0.32** |
+| AVIF p6 CRF 8 | 86.6 | 83.6 | 1.58 | 53% | 0.31 |
+| AVIF p6 CRF 10 | 86.1 | 83.3 | 1.37 | 46% | 0.30 |
+| AVIF p6 CRF 12 | 85.3 | 82.5 | 1.16 | 39% | 0.29 |
+| AVIF p6 CRF 14 (the old default) | 84.4 | 81.7 | 1.02 | 34% | 0.27 |
+| AVIF p4 CRF 6 | 87.1 | 83.9 | 1.89 | 62% | 0.96 |
+| AVIF p8 CRF 6 | 87.2 | 83.9 | 1.92 | 64% | 0.15 |
+| JPEG 4:4:4 q88 | 83.4 | 80.5 | 1.12 | 38% | 0.03 |
+| JPEG 4:4:4 q92 | 85.9 | 82.8 | 1.44 | 49% | 0.03 |
+| **JPEG 4:4:4 q94** | **87.1** | **84.0** | **1.70** | **57%** | **0.03** |
+| JPEG 4:4:4 q96 | 88.2 | 85.1 | 2.05 | 68% | 0.03 |
+| JPEG 4:2:0 q94 | 86.2 | 83.1 | 1.43 | 48% | 0.02 |
+| JPEG 4:2:0 q96 | 87.6 | 84.6 | 1.75 | 58% | 0.02 |
+
+CPU is the encoder's: ffmpeg's whole run for AVIF, decoding included, and zenjpeg alone for JPEG, whose ffmpeg decode adds about what AVIF's run spends decoding.
+
+- **AVIF: SVT-AV1 4.3.1, preset 6, CRF 6, `tune=3` (IQ), 10-bit 4:2:0** (`STILL_CRF`, `STILL_PRESET` in `encode.rs`). CRF 6 is the knee: CRF 4 adds 0.4 points for 30% more bytes, and SVT-AV1's 4:2:0 reaches no further (a mean of 88 isn't reachable). Every photo scores at least 83.9.
+- **Preset 6, not 8**: preset 8 is 1.6% larger at the same CRF for 46% of the CPU, and storage is kept for good while CPU is spent once. A 50 MP copy takes 16 s of CPU (3.3 s of wall time) at preset 6. Preset 4 buys nothing for three times the CPU.
+- **JPEG: zenjpeg q94, progressive 4:4:4** (`STILL_JPEG_QUALITY`, `STILL_JPEG_CHROMA` in `jpeg_copy.rs`), which lands on AVIF's scores: a mean of 87.1, none under 84.0. 4:2:0 is within a few percent at equal scores (6% larger at 86, 7% smaller at 88), so it stays 4:4:4, which keeps red edges.
+- **At this quality AVIF is no smaller than JPEG.** Sizes at equal SSIMULACRA2, against SVT-AV1 preset 6 (the photos that reach the score on both): JPEG 4:4:4 is 99% at 84, 105% at 86 and 96% at 88; JPEG 4:2:0 is 97%, 106% and 89%. AVIF's lead is at the qualities pictures use ([Size at equal quality](#size-at-equal-quality)), not here.
+- **4:4:4 AVIF needs libaom**, which the pinned ffmpeg doesn't build: SVT-AV1 encodes 4:2:0 alone. libavif 1.4.2 with libaom 3.15.2 (speed 6, `tune=iq`, 10-bit) on 8 of the photos, against JPEG 4:4:4: 4:4:4 is 87% at 86 and 94% at 88, 4:2:0 86% and 89%, SVT-AV1 98% and 108%. So libaom is about 10% smaller than SVT-AV1 at these scores, 4:4:4 no smaller than its own 4:2:0, and it takes about 1 s of CPU a megapixel on one thread, three times SVT-AV1's. Not worth a second encoder in the ffmpeg build.
+
+### What a copy carries
+
+- **The original's EXIF (orientation reset to 1), XMP and ICC profile**, the picture turned upright first. An AVIF copy carries them as items and a `colr`, laid out as libavif lays one out: ffmpeg writes bare AV1 (`-f obu`) to a pipe and `noflex_photos::avif` writes the AVIF, as ffmpeg's AVIF muxer seeks in its output. A JPEG copy carries them as APP1 and APP2 segments, its XMP without what describes the original's layout (`noflex_photos::strip::without_layout`: a container directory, a motion photo's clip, a gain map's XMP and the orientation), which would point readers at parts the copy doesn't have. EXIF or XMP too long for one JPEG segment is left out.
+- **A gain map, where the original has one**: an Ultra HDR JPEG's (ISO 21496-1 APP2, else `hdrgm` XMP), a HEIF's or AVIF's `tmap`, or Apple's earlier auxiliary map, recoded to ISO 21496-1 (`noflex_photos::gainmap`), decoded, turned and shrunk as the photo is.
+  - In an AVIF copy, an 8-bit 4:2:0 AV1 item at the copy's CRF, under a `tmap` item with the original's metadata. Checked with libavif 1.4.2: a libultrahdr Ultra HDR JPEG's map comes back from `avifgainmaputil extractgainmap` at 54 dB PSNR against the original map turned as the photo is; a libavif AVIF with a 4:4:4 map keeps identical metadata, its map at 39 dB, and its tone-mapped HDR rendition at 45 dB against the source's own.
+  - In a JPEG copy, Ultra HDR's ISO 21496-1 form: the map as a second JPEG at the copy's quality, listed in an MPF index, its metadata in an APP2 segment, and the photo naming the standard in one of its own. No `hdrgm` XMP is written, so readers of only that (Android 14) show the copy SDR; Android 15, Chrome and Apple's read ISO 21496-1.
+  - A map that can't be read or encoded is left out, and the copy is SDR.
+- **No transparency.** A picture with any pixel short of opaque (checked on a copy shrunk to a megapixel, so a speck that averages away doesn't count) keeps its original, whatever the format: the AVIF writer keeps no alpha item, and JPEG has none.
+
+### When a photo keeps its original
+
+Copying is worth it only when the copy saves more than re-encoding loses, which is never the case for some photos. Why a photo kept its original is recorded (`photo_assets.kept_original`) and shown in its details.
+
+- **A RAW (DNG, ProRAW, CR3, NEF, ARW and the rest) is never copied nor discarded**, alone or beside its JPEG, whose own copy is made as any JPEG's: ffmpeg reads only the picture in front of the sensor data, and the sensor data is why it was kept.
+- **Animations, stills whose parts couldn't all be read, and stills past 150 MP or 256 MiB** keep theirs, as before.
+- **A photo past the cap is always copied, shrunk to it**, whatever the rules below say, its own format and compressed as it may be.
+- **HEIC, HEIF, JPEG XL and TIFF are always converted** (`saver::needs_converting`): Safari and Apple's own systems alone show HEIC, Safari alone JPEG XL, and almost nothing TIFF. When the copy comes out more than 1.25 times the original (`MAX_GROWTH`), it's made again at a lower quality (AVIF CRF 14 or JPEG q88: SSIMULACRA2 84.4 and 83.4 on average) and kept if that comes within it; otherwise the original stays. A phone's HEIC is compressed further than a copy at the shipped quality (about 1 bit a pixel), so it usually needs the second try: a 12 MP HEIC of 1.6 MB came out 2.7 MB, then 1.7 MB.
+- Anything else within the cap keeps its original when:
+  - **it's already in the copy's format** (a JPEG in a library keeping JPEG, an AVIF in one keeping AVIF), which counts as optimized: there's no copy and nothing is discarded;
+  - **it has at most 1.5 bits a pixel of the copy** (`COMPACT_BPP`), judged before anything is decoded;
+  - **its copy saves less than 20%** (`MIN_SAVING`).
+
+The thresholds come from two measurements (`skip` and `quality` phases):
+
+| Source bits a pixel | Copies (AVIF / JPEG) | Saving, median | Most saved |
+| --- | --- | --- | --- |
+| under 0.5 | 47 / 66 | −64% / −320% | 9% / −118% |
+| 0.5–1.0 | 53 / 29 | −50% / −152% | −11% / −88% |
+| 1.0–1.5 | 20 / 7 | −23% / −94% | −11% / −80% |
+| 1.5 and over | 10 / 2 | −15% / −73% | −8% / −73% |
+
+Those sources are the corpus recompressed as phones and the web compress (JPEG 4:2:0 q50–92 for AVIF copies, AVIF CRF 20–44 for JPEG copies), so already lossy: of 234 copies of them, one saved 9% and the rest came out larger. Of the 26 original photos, the four phone photos at 1.25–1.5 bits a pixel saved 5–17%, and the rest split cleanly: phone JPEGs at 2.1–3.7 bits a pixel saved 1–17% (the Pixel and Galaxy photos), while camera photos and edited exports saved 25–85%. Nothing saved between 17% and 25%, so the cut is at 20%.
+
+### Memory
+
+Every decode and copy waits for its share of `DECODE_BUDGET_MB` (`still.rs`, 3 GB), so the workers and on-demand previews can't run out of memory together.
+
+- **SVT-AV1 holds about 100 MB and 30 bytes a pixel of the copy**, beside the decode (the input plus about 3 bytes a pixel of the original): ffmpeg peaks at 0.9 GB making a 16 MP copy of a 99 MP JPEG, 1.1 GB at 24 MP, 1.9 GB at 50 MP and 2.9 GB at 86 MP. Fewer threads hardly help: `lp=2` peaks at 1.5 GB at 50 MP for 60% more wall time.
+- **An AVIF copy has at most 88 MP** (`saver::AVIF_MAX_PIXELS`), whatever the cap: ffmpeg's SVT-AV1 wrapper refuses a 10-bit frame past about 89.4 MP ("TU size > 8 raw frame size"), as its packet limit, eight times the raw frame's size, overflows an `int`. "Full resolution" and 100 MP mean 88 MP for AVIF.
+- **A JPEG copy is held in this process as RGB while zenjpeg keeps its coefficients**: about 8 bytes a pixel, 390 MB at 50 MP, counted as 9.
+- For pictures, a JPEG decodes at a fraction of its size (`-lowres`): 73 MB peak for a 144 MP JPEG's preview against 290 MB whole.
+
+Thumbnails (CRF 30) and previews (CRF 24) use preset 8: they're remade freely and seen small.
 
 ## Optimized videos
 
@@ -219,7 +271,18 @@ Rerun this before changing `VIDEO_CRF` or its neighbours, and when SVT-AV1 moves
 
 ## Rerunning
 
-Rerun before changing a `JPEG_QUALITY` or `PICTURE_QUALITY`, the JPEG encoder, or the AVIF settings for photos (`STILL_CRF` and its neighbours in `noflex-server/src/photos/encode.rs`), and when SVT-AV1 moves a minor version. There is no committed harness; script these steps around the tools above:
+Rerun before changing a `JPEG_QUALITY` or `PICTURE_QUALITY`, the JPEG encoder, the storage saver's settings or thresholds (`STILL_CRF` and its neighbours in `noflex-server/src/photos/encode.rs`, `jpeg_copy.rs` and `saver.rs`), and when SVT-AV1 moves a minor version.
+
+The storage saver has a harness, `saver_bench` (`noflex-server/src/photos/saver_bench.rs`), an ignored test running the copies' own picture paths. It fetches its corpus from Wikimedia Commons into `SAVER_BENCH_DIR` the first time, checking each file's licence; never commit the corpus. From `backend/`, in the dev shell:
+
+```sh
+nix shell --inputs-from .. nixpkgs#ssimulacra2 nixpkgs#libavif nixpkgs#libjpeg -c \
+  env SAVER_BENCH_DIR=/some/scratch cargo test -p noflex-server --lib saver_bench -- --ignored --nocapture
+```
+
+`SAVER_BENCH_PHASE=quality` (the default) scores every setting and prints the tables above (`out/quality.tsv` has each photo's), about 30 minutes; `skip` writes what the shipped settings' copies save by how compressed their originals were (`out/skip.tsv`; run with `SAVER_BENCH_CAP_MP=24` to halve its time), and `memory` this process's peak as zenjpeg encodes copies of rising size. `SAVER_BENCH_CAP_MP` sets the cap (50).
+
+The other measurements have no harness; script these steps around the tools above:
 
 1. Render each source as the server does, and write PNG and PPM references.
 2. Encode each reference with every setting: rgb24 into ffmpeg, PPM into `cjpegli`, and the in-process encoders directly.

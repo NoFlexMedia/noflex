@@ -1,28 +1,26 @@
 # third-party
 
-`packaging/third-party/` records third-party code the Flutter apps ship that Flutter's license registry can't see: the native libraries behind media_kit on each platform, and the Inter font. The record is `apps.toml`, with per-library notices in `notices/`; the code is `backend/xtask/src/third_party.rs`.
+`packaging/third-party/` records third-party code the Flutter apps ship that Flutter's license registry can't see: each platform's libmpv from [libmpv-builds](../libmpv/AGENTS.md) and the libraries linked into it, Windows' ANGLE, and the Inter font. The record is `apps.toml`, with per-library notices in `notices/`; the code is `backend/xtask/src/third_party.rs`.
 
-- `cargo xtask third-party check` (offline) fails when `flutter/pubspec.lock` pins a different media_kit commit than `media_kit` names, the record names something missing, an iOS or macOS build lists a GPL library, or `flutter/assets/licenses/` differs from what the record generates. CI runs it through `the_record_matches_the_app`.
+- `cargo xtask third-party check` (offline) fails when `packaging/libmpv/prebuilt.lock` pins a different libmpv-builds tag than `libmpv` names or a build's source isn't that release's corresponding source, the record names something missing, an iOS or macOS build lists a GPL library, or `flutter/assets/licenses/` differs from what the record generates. CI runs it through `the_record_matches_the_app`.
 - `cargo xtask third-party sync` writes `flutter/assets/licenses/`, which the app reads. Never edit those files by hand.
-- `cargo xtask third-party source <out>` gathers every build's scripts and pinned library source, which the release attaches as the LGPL's corresponding source. It prints the sha256 of any `url` lacking one.
+- `cargo xtask third-party source <out>` gathers every build's source and pinned library source, each archive once, which the release attaches as the LGPL's corresponding source. It prints the sha256 of any `url` lacking one.
 
 ## The record
 
 `apps.toml`'s comments describe its fields.
 
-- LGPL and Apache libraries get a `notice` naming their holders and the license this build uses. mpv's own `Copyright` describes its GPL default, not our `-Dgpl=false` build.
-- A library's `url` is the archive the build fetched, or that version's release tarball when it cloned a tag. Never a GitLab generated archive: its hash isn't stable.
-- **Windows has no exact source** for most libraries: media_kit's Windows libmpv builds them from branch heads, so `source` can only name them.
+- **Each platform's libmpv build is one libmpv-builds release asset**, with the release's `libmpv-corresponding-source.tar.gz` as its `source`: libmpv-builds' scripts and patches, ffmpeg-builds' at the SDK's tag, and every library at the revision built.
+- LGPL and Apache libraries get a `notice` naming their holders and the license this build uses. mpv's own `Copyright` describes its GPL default, not the `-Dgpl=false` build.
+- A library's `url` is that version's release tarball, or GitHub's archive of the tag where there's none. Never a GitLab generated archive: its hash isn't stable.
+- **ANGLE has no exact source**: media_kit's `ANGLE.7z` is a hand build, so the record names what its DLLs report and pins nothing.
 
-## When media_kit moves
+## When the libmpv pin moves
 
-`check` fails naming the new commit. Reading other projects' build scripts is judgment, not code:
+`check` fails naming the new tag. Reading another project's release is judgment, not code:
 
-1. Set `media_kit` to the commit `flutter/pubspec.lock` resolves.
-2. Find each platform package's pinned build in media_kit at that commit: `MPV_XCFRAMEWORKS_VERSION` in `libs/macos/…/Makefile`, the jar URLs in `libs/android/…/build.gradle`, `LIBMPV_URL` and `MIMALLOC_URL` in the Windows and Linux `CMakeLists.txt`. Unchanged pins need nothing.
-3. Read each changed build at its new tag and record what ships:
-   - **macOS:** the frameworks in media_kit's `Package.swift`, matched to libmpv-darwin-build's `packages.lock.nix`, whose `url` and `sha256` copy across as is.
-   - **Android:** mpv's dependency tree for the flavor (`dep_*` in `include/depinfo.sh`, without `ENCODERS_GPL`), at those versions; `include/download-deps.sh` names the repositories.
-   - **Windows:** the DLL itself, since the build floats: mpv's `List of enabled features` (`strings libmpv-2.dll`), FFmpeg's flags in `packages/ffmpeg.cmake`, and what each links in `packages/*.cmake`.
-4. **Keep the flavors LGPL**: mpv with `-Dgpl=false`, FFmpeg without `--enable-gpl`. `check` sees only the SPDX ids you write, so a GPL flavor recorded as LGPL passes.
+1. Set `libmpv` to the tag, and every libmpv build's `source` to the release's `libmpv-corresponding-source.tar.gz` and its sha256 in `prebuilt.lock`.
+2. Read what each asset links: its `notices/<target>/SOURCE.txt` names mpv's libraries and the FFmpeg SDK's, which differ by platform and sometimes by architecture. The SDK's `sdk/build.sh` in ffmpeg-builds says which FFmpeg features each platform enables.
+3. Record each library at its new version, with its release tarball's `url`. Check the tarball's files match the tree in the corresponding source before taking its hash.
+4. **Keep the flavors LGPL**: mpv with `-Dgpl=false`, FFmpeg without `--enable-gpl`, LGPL-3.0 where it's built with `--enable-version3` (OpenSSL), LGPL-2.1 elsewhere. `check` sees only the SPDX ids you write, so a GPL flavor recorded as LGPL passes.
 5. Run `source <dir>` for any new `sha256`, then `sync`, and commit the record and `flutter/assets/licenses/` together.

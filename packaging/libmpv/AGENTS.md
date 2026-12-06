@@ -16,5 +16,5 @@ The apps' libmpv is a release of [GodTamIt/libmpv-builds](https://github.com/God
 - **A download must match the lock's sha256**, or the build fails. `fetch.sh` also checks attested provenance where `gh` can, and in CI must.
 - **To try an unreleased libmpv**, point the build at a local asset: `NOFLEX_LIBMPV_AAR` (Android), `NOFLEX_LIBMPV_ZIP` (Windows), `NOFLEX_LIBMPV_TAR` (Linux), or `fetch.sh macos|ios <zip>`.
 - **Linux builds in the Nix shells use nixpkgs' libmpv** (`NOFLEX_LIBMPV=system`): the release's is built on Ubuntu 24.04 and can't load on NixOS.
-- **Move the pin on its own commit**, `packaging: ship libmpv <tag>`: copy the release's `manifest.toml` over `prebuilt.lock`, keeping its header, after reading libmpv-builds' notes. A new FFmpeg or mpv version is worth a pass over playback on a phone.
+- **Move the pin on its own commit**, `packaging: ship libmpv <tag>`: copy the release's `manifest.toml` over `prebuilt.lock`, keeping its header, after reading libmpv-builds' notes, and record what the release ships in [`../third-party/`](../third-party/AGENTS.md). A new FFmpeg or mpv version is worth a pass over playback on a phone.
 - **Never delete a libmpv-builds release a NoFlex release pins**: its builds download it.

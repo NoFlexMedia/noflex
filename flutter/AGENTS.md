@@ -104,7 +104,7 @@ The design is in [`DESIGN.md`](../DESIGN.md); the app's pieces are named there.
 You → About lists every license in the build: Flutter's registry plus `assets/licenses/manifest.json` (`services/licenses.dart`).
 
 - **`assets/licenses/` is generated** by `cargo xtask third-party sync` from `packaging/third-party/apps.toml`. Change the record, never the assets ([`packaging/AGENTS.md`](../packaging/AGENTS.md)).
-- The record covers what Flutter can't see: media_kit's prebuilt native libraries, iOS's libmpv, and Inter. A new Dart package needs nothing.
+- The record covers what Flutter can't see: each platform's libmpv and what it links, Windows' ANGLE, and Inter. A new Dart package needs nothing.
 
 ## Test devices
 

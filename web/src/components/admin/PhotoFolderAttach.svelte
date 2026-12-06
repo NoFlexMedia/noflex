@@ -11,10 +11,11 @@
 
   /**
    * Server folders attached to `user`'s Photos library (`{ id, name }`):
-   * read, never changed, with sealed copies of what they hold imported into
-   * the library. Shows paths and counts, never what's in them.
+   * read, never changed, with copies of what they hold imported into the
+   * library, sealed if it's `encrypted`. Shows paths and counts, never
+   * what's in them.
    */
-  let { user } = $props();
+  let { user, encrypted } = $props();
 
   let folders = $state(null);
   let error = $state("");
@@ -57,7 +58,7 @@
   <header>
     <div>
       <h3>Server folders</h3>
-      <p>Folders on the server whose photos and videos go into {user.name}’s library. They’re only read: the library keeps encrypted copies, which don’t count against a storage limit.</p>
+      <p>Folders on the server whose photos and videos go into {user.name}’s library. They’re only read: the library keeps {encrypted ? "encrypted copies" : "its own copies"}, which don’t count against a storage limit.</p>
     </div>
     <button class="btn sm" type="button" onclick={() => (picking = true)}><FolderSimplePlus size={16} />Attach a folder…</button>
   </header>

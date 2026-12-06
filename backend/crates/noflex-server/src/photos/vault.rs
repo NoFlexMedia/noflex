@@ -368,8 +368,8 @@ impl PhotoVaultService for PhotoVault {
             ServerKeyFile {
                 name: KEY_FILE.to_string(),
                 path: path.display().to_string(),
-                protects: "Every photo and video in every Photos library, and each Locked \
-                           Folder's passphrase check"
+                protects: "The photos and videos in every encrypted Photos library and every \
+                           Locked Folder, and each Locked Folder's passphrase check"
                     .to_string(),
                 exists: path.exists(),
             },

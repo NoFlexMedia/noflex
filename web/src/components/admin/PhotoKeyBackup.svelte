@@ -9,7 +9,8 @@
 
   /**
    * The server's key files, and saving a copy of each: without them its
-   * encrypted photos can't be read, and with them and its disks anyone can.
+   * encrypted libraries and Locked Folders can't be read, and with them and
+   * its disks anyone can. An unencrypted library's files need neither.
    */
   let files = $state(null);
   let error = $state("");
@@ -21,6 +22,11 @@
     }
   }
   void load();
+
+  // Neither key is made until something needs it.
+  const missing = (file) => file.name === "database.key"
+    ? "None: this database was made before NoFlex encrypted its database, so it isn’t encrypted."
+    : "Not made yet: it’s made when an encrypted library stores its first photo or a Locked Folder is set up.";
 
   let open = $state(false);
   let password = $state("");
@@ -65,7 +71,7 @@
     <span class="glyph"><Key size={20} /></span>
     <div>
       <h3>Encryption keys</h3>
-      <p>Photos are encrypted on disk under these files. Lose them and every photo on this server is gone for good, backups of the disks included. Keep a copy somewhere apart from the server.</p>
+      <p>The database, every encrypted Photos library and every Locked Folder are encrypted on disk under these files. Lose them and those are gone for good, backups of the disks included; unencrypted libraries are ordinary files that need no key. Keep a copy somewhere apart from the server.</p>
     </div>
   </header>
   {#if error}
@@ -76,7 +82,7 @@
         <li>
           <strong class="mono">{file.name}</strong>
           <span class="path mono" title={file.path}>{file.path}</span>
-          <small>{file.exists ? file.protects : "Not made yet: it’s made when the first photo is stored."}</small>
+          <small>{file.exists ? file.protects : missing(file)}</small>
         </li>
       {/each}
     </ul>
@@ -86,7 +92,7 @@
 
 <Dialog bind:open title="Back up encryption keys" width={460}>
   <form id="export-keys" class="form" onsubmit={exportKeys}>
-    <p class="warn"><Warning size={18} weight="fill" /><span>Anyone with these files and a copy of the server’s disks can read every photo on it, Locked Folders aside. Store them like a password: offline, or in a password manager, never beside the server’s own backups.</span></p>
+    <p class="warn"><Warning size={18} weight="fill" /><span>Anyone with these files and a copy of the server’s disks can read the database and every encrypted library’s photos, Locked Folders aside. Store them like a password: offline, or in a password manager, never beside the server’s own backups.</span></p>
     <label class="field">Your password<input type="password" autocomplete="current-password" bind:value={password} /></label>
     <small>To put one back, copy it into the server’s data folder under the same name, readable only by the server.</small>
     {#if exportError}<p class="error" role="alert">{exportError}</p>{/if}

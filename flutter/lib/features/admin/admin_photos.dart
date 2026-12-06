@@ -2,8 +2,8 @@
 //
 // Photos, as the web's admin `PhotosTab.svelte`: what each user's library
 // takes up against their quota, and the policy behind it (bytes only: what's
-// in a library is its owner's), then the key files every photo is sealed
-// under, and saving a copy of them.
+// in a library is its owner's), then the key files encrypted libraries and
+// Locked Folders are sealed under, and saving a copy of them.
 
 import 'dart:async';
 import 'dart:convert';
@@ -219,7 +219,8 @@ class _PhotosSectionState extends State<PhotosSection> {
 }
 
 /// The server's key files, and saving a copy of each: without them its
-/// encrypted photos can't be read, and with them and its disks anyone can.
+/// encrypted libraries and Locked Folders can't be read, and with them and
+/// its disks anyone can. An unencrypted library's files need neither.
 class _KeyBackup extends StatefulWidget {
   const _KeyBackup();
 
@@ -248,6 +249,13 @@ class _KeyBackupState extends State<_KeyBackup> {
     }
   }
 
+  // Neither key is made until something needs it.
+  static String _missing(_KeyFile file) => file.name == 'database.key'
+      ? 'None: this database was made before NoFlex encrypted its database, '
+            'so it isn’t encrypted.'
+      : 'Not made yet: it’s made when an encrypted library stores its first '
+            'photo or a Locked Folder is set up.';
+
   @override
   Widget build(BuildContext context) => NfPanel(
     child: SignalBuilder(
@@ -267,10 +275,12 @@ class _KeyBackupState extends State<_KeyBackup> {
                       Text('Encryption keys', style: NfType.label),
                       const SizedBox(height: 4),
                       Text(
-                        'Photos are encrypted on disk under these files. Lose '
-                        'them and every photo on this server is gone for '
-                        'good, backups of the disks included. Keep a copy '
-                        'somewhere apart from the server.',
+                        'The database, every encrypted Photos library and '
+                        'every Locked Folder are encrypted on disk under '
+                        'these files. Lose them and those are gone for good, '
+                        'backups of the disks included; unencrypted '
+                        'libraries are ordinary files that need no key. Keep '
+                        'a copy somewhere apart from the server.',
                         style: NfType.small,
                       ),
                     ],
@@ -303,10 +313,7 @@ class _KeyBackupState extends State<_KeyBackup> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        file.exists
-                            ? file.protects
-                            : 'Not made yet: it’s made when the first photo '
-                                  'is stored.',
+                        file.exists ? file.protects : _missing(file),
                         style: NfType.caption,
                       ),
                     ],
@@ -431,7 +438,8 @@ class _ExportKeysState extends State<_ExportKeys> {
             ),
             child: Text(
               'Anyone with these files and a copy of the server’s disks can '
-              'read every photo on it, Locked Folders aside. Store them like '
+              'read the database and every encrypted library’s photos, Locked '
+              'Folders aside. Store them like '
               'a password: offline, or in a password manager, never beside '
               'the server’s own backups.',
               style: nfText(14, height: 1.45),

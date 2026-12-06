@@ -28,7 +28,7 @@
   let allowed = $derived(rows.filter((row) => row.canCreateLibrary).length);
 
   let editing = $state({ open: false, user: null });
-  let folders = $state({ open: false, user: null });
+  let folders = $state({ open: false, user: null, encrypted: null });
   let wasOpen = false;
   $effect(() => {
     // Policy edits change the quota column.
@@ -76,7 +76,7 @@
                 <td>{row.allowOriginal ? "Allowed" : "Storage saver only"}</td>
                 <td>{#if row.encrypted == null}<span class="faint">{row.requireEncryption ? "Must encrypt" : "—"}</span>{:else if row.encrypted}<span class="mode"><LockSimple size={14} />Encrypted</span>{:else}<span class="mode faint"><LockSimpleOpen size={14} />Unencrypted</span>{/if}</td>
                 <td class="num actions">
-                  {#if row.hasLibrary}<button class="btn ghost sm" onclick={() => (folders = { open: true, user: row.user })}>Folders…</button>{/if}
+                  {#if row.hasLibrary}<button class="btn ghost sm" onclick={() => (folders = { open: true, user: row.user, encrypted: row.encrypted })}>Folders…</button>{/if}
                   <button class="btn ghost sm" onclick={() => (editing = { open: true, user: row.user })}>Policy…</button>
                 </td>
               </tr>
@@ -93,7 +93,7 @@
 
 <RestrictionsSheet bind:open={editing.open} user={editing.user} />
 <Dialog bind:open={folders.open} title="Server folders for {folders.user?.name ?? ''}" description="Photos and videos already on the server, copied into this person’s library." variant="sheet" width={560}>
-  {#if folders.user}<PhotoFolderAttach user={folders.user} />{/if}
+  {#if folders.user}<PhotoFolderAttach user={folders.user} encrypted={folders.encrypted} />{/if}
 </Dialog>
 
 <style>

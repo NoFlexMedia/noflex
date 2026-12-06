@@ -25,7 +25,7 @@
   import FaceCover from "./FaceCover.svelte";
   import LinkSheet from "./LinkSheet.svelte";
   import MembersSheet from "./MembersSheet.svelte";
-  import { downloadPhotos } from "./download.js";
+  import { downloadAlbum } from "./download.js";
 
   /**
    * The menu every Photos card opens (`cardMenu`), as a menu beside its
@@ -85,17 +85,6 @@
     const ok = await confirmAction({ title: `Leave “${target.title}”?`, message: "You stop seeing it, and any photos you added leave it. They stay in your library.", confirmLabel: "Leave", danger: true });
     if (ok && (await attempt(() => request(new RemovePhotoAlbumMemberStore(), { id: target.id, userId: app.viewer.id }), "You left the album"))) changed(from);
   }
-  /** The whole album as one zip, after the same step every download takes. */
-  async function downloadAlbum(target) {
-    await attempt(async () => {
-      const timeline = new Timeline({ album: target.id });
-      await timeline.refresh();
-      await Promise.all(timeline.months.map((month) => timeline.load(month.month)));
-      const assets = timeline.assets;
-      if (assets.length) await downloadPhotos({ workIds: assets.map((asset) => asset.workId) }, { others: assets.some((asset) => asset.ownerId !== app.viewer?.id) });
-    });
-  }
-
   function albumRows(target) {
     const owner = target.access === "OWNER";
     const rows = [{ icon: ArrowSquareOut, label: "Open", run: () => goto(`/photos/albums/${target.id}`) }];
@@ -105,7 +94,7 @@
     }
     if (target.access !== "VIEWER") rows.push({ icon: Plus, label: "Add photos", run: () => goto(`/photos?addTo=${target.id}`) });
     if (owner) rows.push({ icon: PencilSimple, label: "Rename…", run: () => albumSheet(target, "rename") });
-    if (target.itemCount) rows.push({ icon: DownloadSimple, label: "Download", run: () => downloadAlbum(target) });
+    if (target.itemCount) rows.push({ icon: DownloadSimple, label: "Download", run: () => attempt(() => downloadAlbum(target.id)) });
     if (owner) rows.push({ icon: HardDrives, label: "Storage…", detail: "Keep its photos as originals or saver copies", run: () => albumSheet(target, "fidelity") });
     rows.push({ sep: true });
     const from = asked;

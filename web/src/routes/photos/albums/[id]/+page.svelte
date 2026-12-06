@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import ChatsCircle from "phosphor-svelte/lib/ChatsCircle";
+  import DownloadSimple from "phosphor-svelte/lib/DownloadSimple";
   import HardDrives from "phosphor-svelte/lib/HardDrives";
+  import Heart from "phosphor-svelte/lib/Heart";
   import ImagesSquare from "phosphor-svelte/lib/ImagesSquare";
   import LinkSimple from "phosphor-svelte/lib/LinkSimple";
   import PencilSimple from "phosphor-svelte/lib/PencilSimple";
@@ -26,6 +28,7 @@
   import AlbumFidelity from "$components/photos/AlbumFidelity.svelte";
   import LinkSheet from "$components/photos/LinkSheet.svelte";
   import MembersSheet from "$components/photos/MembersSheet.svelte";
+  import { downloadAlbum } from "$components/photos/download.js";
   import PhotosHeader from "$components/photos/PhotosHeader.svelte";
   import ScopeView from "$components/photos/ScopeView.svelte";
   import AlbumPanel from "$components/photos/social/AlbumPanel.svelte";
@@ -91,6 +94,7 @@
 
   // What was new when the album was opened, then what came while the panel was shut.
   const wide = new MediaQuery("min-width: 1100px");
+  const phone = new MediaQuery("max-width: 759px");
   let panelOpen = $state(false);
   let since = $state(null);
   let unreadAtOpen = $state(0);
@@ -168,17 +172,27 @@
       {#snippet actions()}
         {#if canAdd}
           <a class="btn primary" href={`/photos?addTo=${album.id}`}><Plus size={18} />Add photos</a>
-          {#if app.photos.libraryId}<button class="icon-btn solid" type="button" aria-label="Upload into this album" title="Upload into this album" onclick={() => picker.click()}><UploadSimple /></button>{/if}
+          {#if app.photos.libraryId && !phone.current}<button class="icon-btn solid" type="button" aria-label="Upload into this album" title="Upload into this album" onclick={() => picker.click()}><UploadSimple /></button>{/if}
         {/if}
-        <button class="icon-btn solid" type="button" aria-label="Shared with" title="Shared with" onclick={() => (membersOpen = true)}><UsersThree /></button>
-        {#if owner}<button class="icon-btn solid" type="button" aria-label="Share by link" title="Share by link" onclick={() => (linksOpen = true)}><LinkSimple /></button>{/if}
-        <LikeButton thread={albumThread} solid />
+        {#if !phone.current}
+          <button class="icon-btn solid" type="button" aria-label="Shared with" title="Shared with" onclick={() => (membersOpen = true)}><UsersThree /></button>
+          {#if owner}<button class="icon-btn solid" type="button" aria-label="Share by link" title="Share by link" onclick={() => (linksOpen = true)}><LinkSimple /></button>{/if}
+          <LikeButton thread={albumThread} solid />
+        {/if}
         <button class="icon-btn solid panel-toggle" type="button" aria-label={unseen ? `Activity and comments, ${unseen} new` : "Activity and comments"} title="Activity and comments" aria-pressed={panelOpen} onclick={() => (panelOpen = !panelOpen)}>
           <ChatsCircle />
           {#if unseen}<span class="unseen">{unseen > 99 ? "99+" : unseen}</span>{/if}
         </button>
       {/snippet}
       {#snippet menu()}
+        <!-- A phone keeps its row to one line: sharing, liking and uploading are in here there. -->
+        {#if phone.current}
+          {#if canAdd && app.photos.libraryId}<MenuItem icon={UploadSimple} onSelect={() => picker.click()}>Upload into this album</MenuItem>{/if}
+          <MenuItem icon={UsersThree} onSelect={() => (membersOpen = true)}>Shared with</MenuItem>
+          {#if owner}<MenuItem icon={LinkSimple} onSelect={() => (linksOpen = true)}>Share by link</MenuItem>{/if}
+          {#if albumThread.likes}<MenuItem icon={Heart} onSelect={() => albumThread.toggleLike()}>{albumThread.likes.liked ? "Unlike" : "Like"}</MenuItem>{/if}
+        {/if}
+        {#if album.itemCount}<MenuItem icon={DownloadSimple} onSelect={() => attempt(() => downloadAlbum(album.id))}>Download</MenuItem>{/if}
         {#if owner}
           <MenuItem icon={PencilSimple} onSelect={startEdit}>Rename or describe…</MenuItem>
           <MenuItem icon={HardDrives} onSelect={() => (fidelityOpen = true)}>Keep photos as…</MenuItem>

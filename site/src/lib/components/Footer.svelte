@@ -5,7 +5,7 @@
   import { links } from "$lib/site";
 
   const groups = [
-    { title: "Product", items: [["Features", "/#features"], ["Apps", "/#apps"], ["Demo", "/demo"], ["Get NoFlex", "/download"]] },
+    { title: "Product", items: [["Features", "/#features"], ["Photos", "/photos"], ["Apps", "/#apps"], ["Demo", "/demo"], ["Get NoFlex", "/download"]] },
     { title: "Project", items: [["Source code", links.repo], ["Documentation", links.gettingStarted], ["Writing plugins", links.plugins], ["Contributing", links.contributing], ["Releases", links.releases]] },
     { title: "Help", items: [["Support", "/support"], ["Report a bug", links.newIssue], ["Report a vulnerability", "/support#security"], ["Delete your account", "/delete-account"]] },
     { title: "Legal", items: [["Privacy policy", "/privacy"], ["Terms of use", "/terms"], ["Credits & licenses", "/credits"]] },

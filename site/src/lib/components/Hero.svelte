@@ -27,7 +27,7 @@
   <div class="wrap content">
     <a class="status" href="#open-source"><span class="dot warn"></span>Pre-alpha<span class="sep"></span><span class="faint">Open source, in active development</span><ArrowRight size={13} weight="bold" /></a>
     <h1>Your media,<br /><span>your server.</span></h1>
-    <p class="lede">NoFlex is a self-hosted media server for your movies, shows, music and live TV. It gets the next episode ready before you ask, plays it on every screen you own, and answers to no one but you.</p>
+    <p class="lede">NoFlex is a self-hosted media server for your movies, shows, music, live TV and photos. It gets the next episode ready before you ask, plays it on every screen you own, and answers to no one but you.</p>
     <div class="ctas">
       <a class="btn primary lg" href="/demo">Try the demo<ArrowRight class="arrow" size={18} weight="bold" /></a>
       <a class="btn glass lg" href={links.repo}><GithubLogo size={19} weight="fill" />View on GitHub</a>

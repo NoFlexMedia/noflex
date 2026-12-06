@@ -10,6 +10,7 @@
 
   const items = [
     { href: "/#features", label: "Features" },
+    { href: "/photos", label: "Photos" },
     { href: "/#apps", label: "Apps" },
     { href: "/#open-source", label: "Open source" },
     { href: "/download", label: "Get NoFlex" },

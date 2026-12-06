@@ -4,7 +4,7 @@ import { SITE } from "$lib/site";
 
 export const prerender = true;
 
-const pages = ["/", "/download", "/demo", "/support", "/privacy", "/terms", "/delete-account", "/credits"];
+const pages = ["/", "/photos", "/download", "/demo", "/support", "/privacy", "/terms", "/delete-account", "/credits"];
 
 export function GET() {
   const urls = pages.map((path) => `  <url><loc>${SITE}${path}</loc></url>`).join("\n");

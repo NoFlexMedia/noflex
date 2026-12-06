@@ -42,3 +42,4 @@ The site follows [`DESIGN.md`](../DESIGN.md), and may move more than the app.
 - **Artwork is Blender Studio's open movies**, credited on `/credits`. Tears of Steel's footage may not advertise, so only its poster shows (`stills`).
 - Screenshots come from `just demo up`; never publish one showing a real host's name or paths.
 - Semantic search examples are real results from the demo's index.
+- **Photos demos paint their pictures** (`src/lib/scenes.ts`): the site has no photos it may show as someone's library. The storage saver's size claim on `/photos` is the mean in `docs/IMAGE_ENCODING.md` ("Optimized photos"); change it when the default encode does.

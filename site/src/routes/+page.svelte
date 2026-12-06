@@ -21,9 +21,11 @@
   import Television from "phosphor-svelte/lib/Television";
   import UsersThree from "phosphor-svelte/lib/UsersThree";
   import { siFlutter, siGraphql, siNixos, siRust, siSvelte, siTurso, siWebassembly } from "simple-icons";
+  import FeatureGrid from "$components/FeatureGrid.svelte";
   import Hero from "$components/Hero.svelte";
   import SimpleIcon from "$components/SimpleIcon.svelte";
   import Terminal from "$components/Terminal.svelte";
+  import Timeline from "$components/photos/Timeline.svelte";
   import Adaptive from "$components/home/Adaptive.svelte";
   import Decision from "$components/home/Decision.svelte";
   import Devices from "$components/home/Devices.svelte";
@@ -49,7 +51,7 @@
     { icon: ShieldCheck, title: "Parental controls", text: "Allowed ratings, library access, and bitrate limits for each person." },
     { icon: Key, title: "Your own sign-in", text: "OpenID Connect with Authentik, Keycloak and the rest on the web, a code approved there for the apps and TVs, and API keys for your scripts." },
     { icon: ChartLine, title: "A status page worth opening", text: "Live CPU, memory and network, who's streaming and why it transcodes, and what's been played." },
-    { icon: MusicNotes, title: "Music and photos", text: "Artists, albums and tracks beside your films, and your photos too. More for both is on the way." },
+    { icon: MusicNotes, title: "Music too", text: "Artists, albums and tracks beside your films. More for music is on the way." },
   ];
 
   const apps = [
@@ -93,7 +95,7 @@
 
 <svelte:head>
   <title>NoFlex · Your media, your server</title>
-  <meta name="description" content="NoFlex is a free, self-hosted media server for your movies, shows, music and live TV, with apps for the web, phones, desktops and TVs." />
+  <meta name="description" content="NoFlex is a free, self-hosted media server for your movies, shows, music, live TV and photos, with apps for the web, phones, desktops and TVs." />
 </svelte:head>
 
 <Hero />
@@ -139,6 +141,23 @@
       <p>Link a friend's server and their films show up next to your own. Browse, search, stream and download, and what you've watched follows you between them. Then open a room and watch together, in sync.</p>
     </header>
     <div use:reveal><Friends /></div>
+  </div>
+</section>
+
+<section class="section" id="photos">
+  <div class="wrap split reverse">
+    <header class="section-head" use:reveal>
+      <p class="eyebrow">Photos, built in</p>
+      <h2>Your phone's photos, on your own server.</h2>
+      <p>Anyone you allow on your server can keep a private Photos library, backed up from their phone, kept small by a storage saver, and encrypted on disk. People, pets, places and the words in each picture are found by models running on your server, not in a cloud.</p>
+      <ul class="points">
+        <li>Backs up in the background, picks up after a dropped connection, and never sends a photo twice</li>
+        <li>A very high quality AVIF copy takes each original's place after a grace period, unless you keep it at full fidelity</li>
+        <li>Shared albums, partner sharing and public links, and where a photo was taken stays with you unless you choose to share it</li>
+      </ul>
+      <a class="btn ghost more-link" href="/photos">Everything Photos does<ArrowRight class="arrow" size={15} /></a>
+    </header>
+    <div use:reveal><Timeline /></div>
   </div>
 </section>
 
@@ -198,16 +217,7 @@
       <p class="eyebrow">And the rest</p>
       <h2>Everything else you'd want from a media server.</h2>
     </header>
-    <ul class="more">
-      {#each more as item, i}
-        {@const Icon = item.icon}
-        <li class="panel" use:reveal style:--i={i % 3}>
-          <span class="icon"><Icon size={20} /></span>
-          <h3>{item.title}</h3>
-          <p>{item.text}</p>
-        </li>
-      {/each}
-    </ul>
+    <FeatureGrid items={more} />
   </div>
 </section>
 
@@ -295,20 +305,13 @@
   .split > .section-head { margin-bottom: 0; }
   .split.reverse > :first-child { order: 2; }
   .points { display: grid; gap: 10px; margin-top: 8px; }
+  .more-link { justify-self: start; margin: 6px 0 0 -16px; }
   .points li { display: flex; gap: 10px; color: var(--text-2); font-size: 0.95rem; }
   .points li::before { content: ""; flex: none; width: 6px; height: 6px; margin-top: 0.6em; border-radius: 50%; background: var(--accent); }
 
   .aside { display: flex; align-items: center; gap: 8px; margin-top: 18px; color: var(--text-3); font-size: 0.88rem; }
   .aside a { display: inline-flex; align-items: center; gap: 3px; color: var(--text); font-weight: 600; transition: color var(--t); }
   .aside a:hover { color: var(--accent); }
-
-  .more { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 14px; }
-  .more li { display: grid; align-content: start; gap: 8px; transition: background var(--t), border-color var(--t), transform var(--t-slow) var(--ease-spring); }
-  .more li:hover { background: var(--surface-2); border-color: var(--line-strong); transform: translateY(-3px); }
-  .more .icon { display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 6px; border-radius: 12px; background: var(--surface-2); color: var(--text-2); transition: background var(--t), color var(--t), transform var(--t-slow) var(--ease-spring); }
-  .more li:hover .icon { background: var(--accent); color: var(--accent-ink); transform: rotate(-6deg) scale(1.06); }
-  .more h3 { font-size: 1rem; }
-  .more p { color: var(--text-2); font-size: 0.9rem; }
 
   .apps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; }
   .apps h3 { margin-bottom: 8px; }

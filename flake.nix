@@ -244,7 +244,11 @@
             # The pins the server compiles in, from outside `backend/`.
             NOFLEX_MODEL_PINS = pkgs.lib.fileset.toSource {
               root = ./packaging;
-              fileset = pkgs.lib.fileset.unions [./packaging/accelerators.toml];
+              fileset = pkgs.lib.fileset.unions [
+                ./packaging/accelerators.toml
+                ./packaging/model.toml
+                ./packaging/photo-models.toml
+              ];
             };
           };
 
@@ -321,9 +325,12 @@
           (import ./nix/accelerators.nix {inherit pkgs;});
 
         # Photos' models and gazetteer from packaging/photo-models.toml, laid out
-        # as `cargo xtask model-fetch` does. Weights pinned `redistribute = false`
-        # are left out, as they are of release bundles; `photos-face-model` has
-        # them for an operator who accepts their terms.
+        # as `cargo xtask model-fetch` does. The server downloads the models the
+        # first time Photos needs them, so `assets` carries only the gazetteer,
+        # which it can't derive. `photos-models` has the rest for a server that
+        # can't reach their hosts (`assets-offline`, or the module's
+        # `offlineModels`); `photos-face-model` has the weights pinned
+        # `redistribute = false`, for an operator who accepts their terms.
         photoPins = (builtins.fromTOML (builtins.readFile ./packaging/photo-models.toml)).model;
         photoModel = model:
           if (model.derive or "") == "geonames"
@@ -359,14 +366,21 @@
               '')
               model.file)
           (builtins.filter keep photoPins));
-        photosModels = photosModelsWith (model: model.redistribute or true);
+        isPlaces = model: (model.derive or "") == "geonames";
+        photosModels = photosModelsWith (model: (model.redistribute or true) && !(isPlaces model));
+        photosPlaces = photosModelsWith isPlaces;
         photosFaceModel = photosModelsWith (model: !(model.redistribute or true));
 
-        # Everything first-party reads from the assets directory, copied into
+        # What first-party code reads from the assets directory, copied into
         # one: the host refuses an asset whose real path leaves it.
         assets = pkgs.runCommand "noflex-assets" {} ''
           mkdir -p $out
-          cp -r --no-preserve=mode ${embeddingsModel}/. ${photosModels}/. $out/
+          cp -r --no-preserve=mode ${embeddingsModel}/. ${photosPlaces}/. $out/
+        '';
+        # The same, with Photos' redistributable models, so nothing downloads.
+        assetsOffline = pkgs.runCommand "noflex-assets-offline" {} ''
+          mkdir -p $out
+          cp -r --no-preserve=mode ${assets}/. ${photosModels}/. $out/
         '';
 
         # ---------------------------------------------------------------
@@ -584,6 +598,7 @@
             photos-models = photosModels;
             photos-face-model = photosFaceModel;
             inherit assets;
+            assets-offline = assetsOffline;
             # Every first-party plugin in one directory, for a plugin search path.
             plugins = pkgs.symlinkJoin {
               name = "noflex-plugins";

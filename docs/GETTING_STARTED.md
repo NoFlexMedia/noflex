@@ -46,7 +46,7 @@ Running `just demo up` again checks for rebuilds and restarts the servers. Pass 
 just server run   # your real data directory, at http://127.0.0.1:28793
 ```
 
-The first visit creates the admin account, then a library. Local development needs no config file; [`CONFIGURATION.md`](CONFIGURATION.md) lists every key. Semantic search needs the embedding model: `just server model-fetch <dir>` downloads it, then set `plugin.assets_dir` to `<dir>`.
+The first visit creates the admin account, then a library. Local development needs no config file; [`CONFIGURATION.md`](CONFIGURATION.md) lists every key. Semantic search and Photos' analysis download their models into `data_dir/models/` the first time they're needed. To share one copy between servers, `just server model-fetch <dir>` downloads them all, then set `plugin.assets_dir` to `<dir>`.
 
 ## Run the web client
 

@@ -7,8 +7,10 @@ noflex-server
 plugins/      first-party plugins, as .wasm
 ffmpeg/       ffmpeg, ffprobe and their libraries
 onnxruntime/  ONNX Runtime, CPU build
-assets/       the embedding model
+assets/       the embedding model and Photos' gazetteer
 ```
+
+Photos' models aren't in it: the server downloads them the first time Photos needs them ([`DEPLOYMENT.md`](DEPLOYMENT.md#photos-models)).
 
 The server looks beside its own executable first, so unpacking and running it is the whole install. A plugin, `FFMPEG_BIN`, or `search.onnxruntime_library` on the host overrides what's in the bundle.
 

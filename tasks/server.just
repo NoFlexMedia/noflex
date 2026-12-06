@@ -48,7 +48,7 @@ snapshot:
 fixtures:
     cargo build --release --target wasm32-wasip3 --workspace --manifest-path crates/noflex-plugin-host/tests/fixtures/Cargo.toml
 
-# Download the pinned embedding model into DIR, for semantic search (`plugin.assets_dir`).
+# Download every pinned model into DIR, for a server that can't (`plugin.assets_dir`).
 [working-directory('../backend')]
 model-fetch dir:
     cargo xtask model-fetch {{ quote(absolute_path(join(invocation_directory(), dir))) }}

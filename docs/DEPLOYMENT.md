@@ -121,6 +121,7 @@ The flake's module, [`nix/module.nix`](../nix/module.nix), lists every option.
 
 - A plugin in `pluginPath` (`/etc/noflex/plugins` and `/var/lib/noflex/plugins` by default) shadows a first-party one with the same id.
 - Outside NixOS, the flake's `plugins` package is every first-party plugin in one folder, and `embeddings-model` is an assets folder holding the model.
+- Photos' models download into `dataDir` when first needed, as elsewhere. For a host that can't reach their hosts, `services.noflex.offlineModels = true` puts them in the assets folder from the Nix store instead (the flake's `assets-offline` package, about 900 MB more).
 
 ## Adding a plugin
 
@@ -202,6 +203,26 @@ To restore, in this order:
 - That protects them from someone holding the server's disks or its backups, and from an administrator browsing the server or its database: locked photos are left out of the timeline, search, every listing and every administrator's view, and their files won't open without the owner's passphrase.
 - It doesn't protect them from whoever runs the server. Someone who can change the server's code or read its memory can record the key while its owner has the folder open. A user who needs that has to keep those photos off a server they don't run.
 - Nobody can recover a forgotten passphrase. Its owner can only delete the folder, and everything in it, and start again.
+
+### Photos' models
+
+Photos finds faces, pets, text and what's in a picture with models of about 900 MB, which releases don't carry.
+
+- **They download the first time Photos needs them**: once anyone has a Photos library, each lands in `models/` under `data_dir`, from the host [`packaging/photo-models.toml`](../packaging/photo-models.toml) pins it on (Hugging Face), checked against its SHA-256. Nothing else is sent: no account, photo or server detail, and a generic `User-Agent`. An interrupted download resumes where it stopped, and a failed one is tried again later.
+- **Administration → Photos → Models** shows each one: not downloaded, downloading and how far, ready, failed and why, or off. Until a feature's model is ready its pages say so, and photos are read once it is.
+- **The face model's weights are for research only**, so it downloads only after an administrator reads its terms there and accepts them. Until then People finds no faces.
+- `models.download = false` stops downloads the server starts by itself; an administrator can still start one from the Models list. `models.mirror` fetches from your own server instead ([`CONFIGURATION.md`](CONFIGURATION.md#models)).
+- The works' search model, already in the bundle, downloads the same way when it's missing.
+
+#### Without internet access
+
+Place the files yourself, and the server uses them once their hashes match:
+
+1. On a machine with access, run `cargo xtask model-fetch <dir>` from a checkout of the release's source (`just server model-fetch <dir>`). It downloads every pinned model into `<dir>/<model>/`, checking each hash, and derives the gazetteer.
+2. Copy `<dir>` to the server and set `plugin.assets_dir` to it, or copy its model folders into the existing assets folder. Each model is a folder named as its pin's `dir`, holding each file under its name, such as `yunet/face_detection_yunet_2023mar.onnx`.
+3. Restart the server, or wait: it looks again when Photos next asks. A file whose hash doesn't match is logged and left alone.
+
+The face model is in `<dir>` too; placing it is accepting its terms. Copying `<dir>` into `models/` under `data_dir` doesn't work: files there count only once the server has checked their download itself.
 
 ### Imports
 

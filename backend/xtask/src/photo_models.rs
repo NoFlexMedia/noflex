@@ -21,8 +21,6 @@ struct Pins {
 struct Pin {
     dir: String,
     base_url: String,
-    #[serde(default = "yes")]
-    redistribute: bool,
     #[serde(default)]
     derive: Option<String>,
     #[serde(default)]
@@ -36,21 +34,14 @@ struct File {
     sha256: String,
 }
 
-fn yes() -> bool {
-    true
-}
-
 /// Downloads every pinned model into `assets/<dir>/`, and derives the
 /// gazetteer from GeoNames' files, which wait in `cache`. A release bundle
-/// leaves out what may not be redistributed.
+/// carries only the gazetteer: the server downloads the models the first
+/// time Photos needs them, and can't derive the gazetteer itself.
 pub fn fetch_all(root: &Path, assets: &Path, cache: &Path, for_bundle: bool) -> Result<()> {
     let pins: Pins = read_toml(&root.join("packaging/photo-models.toml"))?;
     for pin in &pins.model {
-        if for_bundle && !pin.redistribute {
-            println!(
-                "==> leaving {} out: its terms don't allow shipping it",
-                pin.dir
-            );
+        if for_bundle && pin.derive.is_none() {
             continue;
         }
         match pin.derive.as_deref() {

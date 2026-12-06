@@ -151,15 +151,32 @@ in
       '';
     };
 
+    offlineModels = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Put Photos' models in the default `pluginAssetsDir` from the Nix store,
+        for a server that can't reach their hosts. Otherwise the server
+        downloads them into its data directory the first time Photos needs
+        them. Either way the face model, whose weights' terms are
+        non-commercial, waits for an administrator (or
+        `packages.photos-face-model`).
+      '';
+    };
+
     pluginAssetsDir = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
-      default = packages.assets;
-      defaultText = lib.literalExpression "noflex.packages.\${system}.assets";
+      default =
+        if cfg.offlineModels
+        then packages.assets-offline
+        else packages.assets;
+      defaultText = lib.literalExpression "noflex.packages.\${system}.assets, or assets-offline with offlineModels";
       description = ''
         Directory of the models plugins and Photos read: the built-in embedding
-        model, and Photos' models and gazetteer. Photos' face model isn't in it,
-        as its weights' terms are non-commercial; `packages.photos-face-model`
-        has it. Models an administrator adds live under `models/` in dataDir.
+        model and Photos' gazetteer, and with `offlineModels` Photos' models. A
+        pinned model placed here is used when its hashes match; one missing is
+        downloaded into the data directory when first needed. Models an
+        administrator adds live under `models/` in dataDir.
       '';
     };
 

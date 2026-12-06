@@ -23,6 +23,7 @@ Grouped as Google Photos groups them, with the web's names (`photos_places.dart`
 ## Search and settings
 
 - **Photos has no search box of its own.** The app's Search looks in Photos when entered from Photos (`NavService.searchPhotos`, until its chip is cleared), and otherwise shows the photos that match above the titles, for whoever has Photos.
+- Searching Photos lists the people, pets, places and albums whose names match above the photos (`intelligence/search_names.dart`, ranked as the web's `lib/photos/find.svelte.ts`), read from the queries People, Places and Albums already make.
 - **Photos settings are You → Photos** (`photos_settings.dart`), and the gear pushes the same section over whichever Photos page it's on. Library-wide settings, privacy defaults, the Locked Folder's passphrase, export and import, and this phone's backup (`BackupSettings`, shared with `BackupScreen`) all live there.
 
 ## Timeline
@@ -73,7 +74,7 @@ Grouped as Google Photos groups them, with the web's names (`photos_places.dart`
 
 `intelligence/` is the web's `/photos/search`, `/people`, `/places` and `/duplicates`.
 
-- **A person's, a place's and a map dot's photos are a `PhotoSet`** (`photo_set.dart`): handed to a `ScopedTimeline` as months it already has, so they get the timeline's layout, picking, selection bar and a viewer over just them (`ScopeKind.found`). A view's own actions lead the bar (`extraActions`), as "Not them" on a person's page.
+- **A person's, a place's, a map dot's and a search's photos are a `PhotoSet`** (`photo_set.dart`): handed to a `ScopedTimeline` as months it already has, so they get the timeline's layout, picking, selection bar and a viewer over just them (`ScopeKind.found`). A view's own actions lead the bar (`extraActions`), as "Not them" on a person's page.
 - Search and duplicates keep `PhotoGrid`, whose viewer can only save: search is ranked by relevance and duplicates by group, not by date.
 - **Tapping a dot or a cluster on the map picks its photos**, shown beside the map 900 wide and up and under it narrower, behind a chip that puts the places back. Only the viewer zooms the map. The points carry no pictures, so a pick reads its photos by id (`readPhotos`, `photoAssets` in requests of 500); with nothing picked the pane lists places rather than whatever is in view.
 

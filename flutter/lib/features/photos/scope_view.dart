@@ -38,7 +38,22 @@ import 'selection_bar.dart';
 import 'social/album_social.dart';
 import 'timeline_view.dart';
 
-enum ScopeKind { timeline, favorites, archive, trash, album, partner }
+enum ScopeKind {
+  timeline,
+  favorites,
+  archive,
+  trash,
+  album,
+  partner,
+
+  /// Photos of the viewer's found some other way: a person's, a place's, a
+  /// dot on the map (`PhotoSet`).
+  found,
+}
+
+/// Actions a view puts first on its selection bar for what's picked, as a
+/// person's page offers "Not them".
+typedef ExtraActions = List<PhotoAction> Function(List<RemotePhoto> picked);
 
 /// What a view of photos can do to them, from its selection bar or its
 /// viewer.
@@ -49,6 +64,7 @@ class ScopeController {
     this.album,
     this.social,
     this.onChanged,
+    this.extraActions,
   });
 
   final ScopedTimeline source;
@@ -62,6 +78,8 @@ class ScopeController {
 
   /// Follows anything that changes counts, for the page's heading.
   final VoidCallback? onChanged;
+
+  final ExtraActions? extraActions;
 
   final selection = PhotoSelection();
   final busy = signal(false);
@@ -355,6 +373,8 @@ class ScopeController {
     }
     final allFavorite = ownAny && mine.every((photo) => photo.favorite);
     return [
+      // The view's own come first: they're why it's open.
+      ...?extraActions?.call(picked),
       if (ownAny)
         PhotoAction(
           key: 'favorite',

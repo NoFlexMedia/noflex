@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+mutation DownloadEmbeddingModel($repo: String!, $revision: String, $modelFile: String!) {
+  downloadEmbeddingModel(repo: $repo, revision: $revision, modelFile: $modelFile) { folder phase }
+}

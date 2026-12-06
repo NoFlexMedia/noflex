@@ -827,11 +827,15 @@ class AdminSegments<T> extends StatelessWidget {
     required this.items,
     required this.value,
     required this.onChanged,
+    this.disabled = const {},
   });
 
   final List<(T, String)> items;
   final T value;
   final ValueChanged<T> onChanged;
+
+  /// Items shown but not offered.
+  final Set<T> disabled;
 
   @override
   Widget build(BuildContext context) => Wrap(
@@ -842,7 +846,7 @@ class AdminSegments<T> extends StatelessWidget {
         NfChoiceChip(
           label: label,
           selected: item == value,
-          onTap: () => onChanged(item),
+          onTap: disabled.contains(item) ? null : () => onChanged(item),
         ),
     ],
   );

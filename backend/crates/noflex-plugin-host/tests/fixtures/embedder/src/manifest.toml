@@ -11,3 +11,4 @@ license = "AGPL-3.0-only"
 namespace = "fixture-embed"
 model_id = "fixture/embed-v1"
 dimensions = 8
+custom_models = true

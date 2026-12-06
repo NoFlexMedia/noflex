@@ -25,7 +25,7 @@ password='noflex-demo-pass'
 
 # What `up` was last asked for, from $config.
 servers=0 port=28793 bind=127.0.0.1 advertise=127.0.0.1 release=''
-plugins=(metadata-tmdb metadata-tvdb embeddings)
+plugins=(metadata-tmdb metadata-tvdb embeddings-local)
 
 # kind | title folder | path inside it | source. Zips hold the one film.
 catalog='movies|Sintel (2010)|Sintel (2010).mkv|https://download.blender.org/demo/movies/Sintel.2010.720p.mkv.zip
@@ -108,7 +108,7 @@ build() {
     # xtask expects each plugin's WASM under that plugin's own target directory.
     (
       unset CARGO_TARGET_DIR
-      cargo xtask plugin-build tmdb tvdb embeddings
+      cargo xtask plugin-build tmdb tvdb local-embeddings
     )
     # Checks the pinned hashes, so only the first run downloads (about 280 MB).
     cargo xtask model-fetch "$model"

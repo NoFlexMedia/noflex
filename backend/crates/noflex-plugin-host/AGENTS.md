@@ -45,4 +45,8 @@ The Wasmtime runtime that loads, dispatches and audits plugins, and the services
 ## Embeddings
 
 - Embeddings are computed locally unless an administrator configures an OpenAI-compatible endpoint (`src/remote_embedder.rs`), never a default.
+- **One source at a time**: the embedder plugin's built-in model, a model an administrator chose (`src/local_model.rs`), or the endpoint. Saving one clears the others.
+- **A chosen model reaches the plugin only through its config** (`[embedding_model]`, reserved), and each `LoadedPlugin` carries the claim of the config it was loaded with (`LoadedPlugin::embedding`), so a vector is never stored under another instance's claim. Never read `manifest.embedding` to label vectors.
+- **A model is tried before it's saved**, in a throwaway instance (`PluginRegistry::probe_local_model`); the live one keeps serving until the new config reloads it.
+- **Inference lives in `noflex-inference`**, re-exported as `noflex_plugin_host::inference`. Plugins' runs go to the `search` workload (`SEARCH_WORKLOAD`), held to their manifest's `[inference]` needs.
 - **A vector index belongs to one model.** Anything that changes a model's output changes its namespace and reindexes (`src/embeddings.rs`); old vectors go only once the new index is complete.

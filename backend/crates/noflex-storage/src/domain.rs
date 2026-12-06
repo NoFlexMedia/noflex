@@ -1007,6 +1007,62 @@ impl EmbeddingEndpoint {
     }
 }
 
+/// Where the local embedding model runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "lowercase")]
+pub enum InferenceDevice {
+    /// Works everywhere, and fast enough that this is the default.
+    #[default]
+    Cpu,
+    /// An NVIDIA, Windows or Apple GPU, sharing it with hardware transcodes.
+    Gpu,
+    /// An Intel, Qualcomm or Apple neural processor.
+    Npu,
+    /// The first of NPU, GPU and CPU that works here.
+    Auto,
+}
+
+/// How a model's output for each token becomes one vector for the text.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "lowercase")]
+pub enum EmbeddingPooling {
+    /// The graph's own `sentence_embedding` output when it has one, otherwise
+    /// the mean of its tokens.
+    #[default]
+    Auto,
+    /// The mean of every token's output, as most sentence-transformers models.
+    Mean,
+    /// The first token's output, as BGE and other BERT-style retrievers.
+    Cls,
+}
+
+/// An ONNX embedding model an administrator chose over the local embedder's
+/// built-in one. It runs on this server, from a folder in the models directory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, SimpleObject)]
+pub struct LocalEmbeddingModel {
+    /// Folder in the models directory holding the files.
+    pub folder: String,
+    /// The Hugging Face repository the folder was downloaded from, if it was.
+    pub repo: Option<String>,
+    /// The commit downloaded.
+    pub revision: Option<String>,
+    /// The ONNX graph, relative to `folder`.
+    pub model_file: String,
+    /// The Hugging Face `tokenizer.json`, relative to `folder`.
+    pub tokenizer_file: String,
+    pub pooling: EmbeddingPooling,
+    /// What a search becomes before it's embedded; `{query}` is the search.
+    pub query_template: String,
+    /// What a title becomes before it's embedded; `{title}` and `{text}` are its.
+    pub document_template: String,
+    /// Longer text is cut to this many tokens.
+    pub max_tokens: u32,
+    /// Keep only this many leading dimensions, for models trained to allow it.
+    pub truncate_dimensions: Option<u32>,
+    /// What the model's vectors measured when it was saved.
+    pub dimensions: u32,
+}
+
 /// What the planner last made of a [`SmartTranscodeMark`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SmartTranscodeOutcome {

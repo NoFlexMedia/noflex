@@ -1,4 +1,99 @@
 """
+An accelerator pack: a vendor's provider for ONNX Runtime.
+"""
+type AcceleratorPack {
+	id: String!
+	name: String!
+	summary: String!
+	"""
+	"NVIDIA", "Intel", ...
+	"""
+	vendors: [String!]!
+	kinds: [InferenceDeviceKind!]!
+	license: String!
+	"""
+	Terms to read before downloading, when they're more than an open license.
+	"""
+	terms: String
+	"""
+	Bytes to download, and on disk once unpacked.
+	"""
+	downloadBytes: Int!
+	diskBytes: Int!
+	"""
+	The release bundle carries it.
+	"""
+	bundled: Boolean!
+	source: AcceleratorSource
+	state: AcceleratorState!
+	"""
+	The download's progress while one runs.
+	"""
+	bytesDone: Int
+	bytesTotal: Int
+	error: String
+	"""
+	The devices it found, once loaded.
+	"""
+	devices: Int
+	"""
+	The host has hardware it drives, and it isn't installed.
+	"""
+	recommended: Boolean!
+	"""
+	An administrator can delete it: it was downloaded.
+	"""
+	removable: Boolean!
+}
+
+"""
+Where a pack on this host came from.
+"""
+enum AcceleratorSource {
+	"""
+	The host's packs folder, as a NixOS configuration provides.
+	"""
+	SYSTEM
+	"""
+	Inside the release bundle.
+	"""
+	BUNDLED
+	"""
+	An administrator downloaded it.
+	"""
+	DOWNLOADED
+}
+
+"""
+Where a pack stands.
+"""
+enum AcceleratorState {
+	"""
+	Not on this host.
+	"""
+	NOT_INSTALLED
+	DOWNLOADING
+	UNPACKING
+	"""
+	The download failed; `error` says why.
+	"""
+	FAILED
+	"""
+	On this host; ONNX Runtime hasn't loaded yet, so it isn't known whether
+	the pack loads.
+	"""
+	INSTALLED
+	"""
+	Loaded into ONNX Runtime.
+	"""
+	LOADED
+	"""
+	It wouldn't load, most often for a missing driver; `error` says why.
+	"""
+	LOAD_FAILED
+}
+
+"""
 What deleting their own account asks of the viewer, and what it takes.
 """
 type AccountDeletion {
@@ -1078,6 +1173,25 @@ input EmbeddingEndpointInput {
 }
 
 """
+How a model's output for each token becomes one vector for the text.
+"""
+enum EmbeddingPooling {
+	"""
+	The graph's own `sentence_embedding` output when it has one, otherwise
+	the mean of its tokens.
+	"""
+	AUTO
+	"""
+	The mean of every token's output, as most sentence-transformers models.
+	"""
+	MEAN
+	"""
+	The first token's output, as BGE and other BERT-style retrievers.
+	"""
+	CLS
+}
+
+"""
 One bounded electronic programme guide entry.
 """
 type EpgProgram {
@@ -1390,6 +1504,31 @@ type HostPressure {
 	since: DateTime!
 }
 
+type HubFile {
+	path: String!
+	"""
+	Null when the Hub doesn't say.
+	"""
+	sizeBytes: Int
+}
+
+"""
+A Hugging Face repository at one commit, as far as embedding goes.
+"""
+type HubRepo {
+	repo: String!
+	"""
+	The commit the requested revision names now.
+	"""
+	revision: String!
+	modelFiles: [HubFile!]!
+	hasTokenizer: Boolean!
+	"""
+	The folder a download of it lands in.
+	"""
+	folder: String!
+}
+
 type Image {
 	kind: ImageKind!
 	source: ImageSource!
@@ -1488,6 +1627,140 @@ enum IndexingStage {
 	Waiting for, or in, the metadata sweep's search for a match.
 	"""
 	FINDING_DETAILS
+}
+
+"""
+Where the local embedding model runs.
+"""
+enum InferenceDevice {
+	"""
+	Works everywhere, and fast enough that this is the default.
+	"""
+	CPU
+	"""
+	An NVIDIA, Windows or Apple GPU, sharing it with hardware transcodes.
+	"""
+	GPU
+	"""
+	An Intel, Qualcomm or Apple neural processor.
+	"""
+	NPU
+	"""
+	The first of NPU, GPU and CPU that works here.
+	"""
+	AUTO
+}
+
+enum InferenceDeviceKind {
+	GPU
+	NPU
+}
+
+"""
+One GPU or NPU in the host.
+"""
+type InferenceHardware {
+	kind: InferenceDeviceKind!
+	"""
+	"NVIDIA", "AMD", "Intel", "Apple", "Qualcomm".
+	"""
+	vendor: String!
+	"""
+	Its model where the driver says, else its vendor and kind.
+	"""
+	label: String!
+	"""
+	A card of its own; null when nothing says.
+	"""
+	discrete: Boolean
+	"""
+	Its PCI address.
+	"""
+	location: String
+	"""
+	Its own memory in bytes, for a discrete GPU whose driver says.
+	"""
+	memoryTotal: Int
+	memoryFree: Int
+	"""
+	The providers that can drive it now, best first. Empty: install a pack.
+	"""
+	backends: [String!]!
+}
+
+"""
+Where the server's models run.
+"""
+type InferenceInfo {
+	"""
+	The ONNX Runtime library loaded, or null when it couldn't be.
+	"""
+	runtimeLibrary: String
+	"""
+	Why ONNX Runtime couldn't load, when it couldn't.
+	"""
+	runtimeError: String
+	"""
+	Every GPU and NPU found, whether or not anything drives it yet.
+	"""
+	hardware: [InferenceHardware!]!
+	"""
+	The accelerator packs for this server's platform.
+	"""
+	packs: [AcceleratorPack!]!
+	"""
+	Whether packs can be downloaded: the server has a data directory.
+	"""
+	packsDownloadable: Boolean!
+	"""
+	Each kind of model the server runs, in the order they registered.
+	"""
+	workloads: [InferenceWorkload!]!
+}
+
+"""
+One kind of model the server runs, and where.
+"""
+type InferenceWorkload {
+	"""
+	Stable: `search`, `photos.faces`.
+	"""
+	id: String!
+	label: String!
+	description: String!
+	"""
+	Its models run only on a GPU, so the CPU isn't offered.
+	"""
+	gpuOnly: Boolean!
+	"""
+	Free memory its models need where they run, in bytes; null for none.
+	"""
+	minMemoryBytes: Int
+	"""
+	Where it's set to run.
+	"""
+	device: InferenceDevice!
+	"""
+	Where it runs unless an administrator chose otherwise.
+	"""
+	defaultDevice: InferenceDevice!
+	"""
+	An administrator chose `device` over the default.
+	"""
+	overridden: Boolean!
+	"""
+	Where its models last loaded, for people: "TensorRT for RTX on NVIDIA
+	GeForce RTX 4090", "CPU". Null before any has.
+	"""
+	inUse: String
+	"""
+	It asked for an accelerator and got the CPU.
+	"""
+	fellBack: Boolean!
+	"""
+	Why its last load failed, when it did.
+	"""
+	error: String
 }
 
 """
@@ -1752,6 +2025,147 @@ type LoadAverage {
 }
 
 """
+The local embedder's model.
+"""
+type LocalEmbedding {
+	"""
+	The model an administrator chose; null runs the embedder's built-in one.
+	"""
+	model: LocalEmbeddingModel
+	"""
+	The built-in model, when an embedder plugin is loaded.
+	"""
+	builtinModelId: String
+	builtinDimensions: Int
+	"""
+	Whether the loaded embedder plugin can run a model other than its own.
+	"""
+	customModelsSupported: Boolean!
+	"""
+	Where downloaded and hand-placed models live.
+	"""
+	modelsDirectory: String
+	folders: [ModelFolder!]!
+	"""
+	The download in progress, or the last one since the server started.
+	"""
+	download: ModelDownload
+	"""
+	The model being tested before search switches to it, or the last one
+	since the server started.
+	"""
+	trial: LocalEmbeddingTrial
+}
+
+"""
+An ONNX embedding model an administrator chose over the local embedder's
+built-in one. It runs on this server, from a folder in the models directory.
+"""
+type LocalEmbeddingModel {
+	"""
+	Folder in the models directory holding the files.
+	"""
+	folder: String!
+	"""
+	The Hugging Face repository the folder was downloaded from, if it was.
+	"""
+	repo: String
+	"""
+	The commit downloaded.
+	"""
+	revision: String
+	"""
+	The ONNX graph, relative to `folder`.
+	"""
+	modelFile: String!
+	"""
+	The Hugging Face `tokenizer.json`, relative to `folder`.
+	"""
+	tokenizerFile: String!
+	pooling: EmbeddingPooling!
+	"""
+	What a search becomes before it's embedded; `{query}` is the search.
+	"""
+	queryTemplate: String!
+	"""
+	What a title becomes before it's embedded; `{title}` and `{text}` are its.
+	"""
+	documentTemplate: String!
+	"""
+	Longer text is cut to this many tokens.
+	"""
+	maxTokens: Int!
+	"""
+	Keep only this many leading dimensions, for models trained to allow it.
+	"""
+	truncateDimensions: Int
+	"""
+	What the model's vectors measured when it was saved.
+	"""
+	dimensions: Int!
+}
+
+"""
+A model in the models directory to embed with.
+"""
+input LocalEmbeddingModelInput {
+	"""
+	A folder `localEmbedding.folders` lists.
+	"""
+	folder: String!
+	"""
+	One of the folder's `modelFiles`.
+	"""
+	modelFile: String!
+	pooling: EmbeddingPooling! = AUTO
+	"""
+	Must hold `{query}`.
+	"""
+	queryTemplate: String!
+	"""
+	Must hold `{title}` or `{text}`.
+	"""
+	documentTemplate: String!
+	maxTokens: Int! = 256
+	"""
+	Keep only this many leading dimensions; only for models trained to allow
+	it (Matryoshka).
+	"""
+	truncateDimensions: Int
+}
+
+"""
+The model being tried before search switches to it, or the last one tried
+since the server started.
+"""
+type LocalEmbeddingTrial {
+	"""
+	As asked for; `dimensions` is measured once it's saved.
+	"""
+	model: LocalEmbeddingModel!
+	phase: LocalEmbeddingTrialPhase!
+	"""
+	Why it failed, for the administrator who chose it.
+	"""
+	error: String
+}
+
+"""
+Where trying a model has got to.
+"""
+enum LocalEmbeddingTrialPhase {
+	"""
+	Loading and running it; a large model's first load takes a while.
+	"""
+	TESTING
+	"""
+	It passed and search now uses it.
+	"""
+	SAVED
+	FAILED
+}
+
+"""
 What clients are given, and where it comes from.
 """
 type LocalUrlSettings {
@@ -1949,6 +2363,51 @@ enum MetadataStatus {
 	USER_EDITED
 }
 
+"""
+The download in progress, or the last one.
+"""
+type ModelDownload {
+	repo: String!
+	revision: String!
+	modelFile: String!
+	folder: String!
+	phase: ModelDownloadPhase!
+	bytesDone: Int!
+	"""
+	Grows once the graph says which weight files it needs.
+	"""
+	bytesTotal: Int!
+	error: String
+}
+
+enum ModelDownloadPhase {
+	DOWNLOADING
+	DONE
+	FAILED
+	CANCELLED
+}
+
+"""
+A folder in the models directory.
+"""
+type ModelFolder {
+	name: String!
+	"""
+	The repository it was downloaded from, when it was.
+	"""
+	repo: String
+	revision: String
+	"""
+	ONNX graphs in it, relative to it.
+	"""
+	modelFiles: [String!]!
+	"""
+	Its `tokenizer.json`, relative to it, if it has one.
+	"""
+	tokenizerFile: String
+	sizeBytes: Int!
+}
+
 type Mutation {
 	completeSetupWizard(username: String!, password: String!): SetupResult!
 	createLibrary(name: String!, kind: LibraryKind!, paths: [String!]!): Library!
@@ -2130,6 +2589,61 @@ type Mutation {
 	vectors from before the endpoint are still around. Administrator only.
 	"""
 	clearEmbeddingEndpoint: Boolean!
+	"""
+	Embed with a model from the models directory, on this server. Returns
+	once the input checks out; the model is then run on a search and two
+	titles, which can take a minute for a large model's first load, and
+	saved only if it ranks them sensibly. `localEmbedding.trial` follows
+	it. Once saved it replaces an embeddings API in use, and reindexes the
+	library. Administrator only.
+	"""
+	setLocalEmbeddingModel(input: LocalEmbeddingModelInput!): LocalEmbeddingTrial!
+	"""
+	Embed with the local embedder's built-in model, dropping a chosen model
+	and an embeddings API alike. Reindexes unless its vectors are still
+	around. Administrator only.
+	"""
+	useBuiltinEmbeddingModel: Boolean!
+	"""
+	Download `modelFile` of a public Hugging Face repository, with its
+	tokenizer and weights, into the models directory. Returns at once;
+	`localEmbedding.download` follows it. `revision` is a branch, tag or
+	commit, `main` when null. Administrator only.
+	"""
+	downloadEmbeddingModel(repo: String!, revision: String, modelFile: String!): ModelDownload!
+	"""
+	Stop the download in progress, discarding what it fetched. False when
+	none was running. Administrator only.
+	"""
+	cancelEmbeddingModelDownload: Boolean!
+	"""
+	Delete a folder from the models directory. Refused for the model in use.
+	Administrator only.
+	"""
+	deleteEmbeddingModelFolder(name: String!): Boolean!
+	"""
+	Run `workload`'s models on `device` from now on, or with null on its
+	default. Models loaded elsewhere load again on their next run.
+	Administrator only.
+	"""
+	setInferenceDevice(workload: String!, device: InferenceDevice): InferenceWorkload!
+	"""
+	Download and install accelerator pack `id`. Returns at once;
+	`inference.packs` follows it. Once installed it loads into ONNX
+	Runtime, and every kind of model picks its provider again on its next
+	run. Administrator only.
+	"""
+	installAcceleratorPack(id: String!): AcceleratorPack!
+	"""
+	Stop downloading accelerator pack `id`. Whether a download was running.
+	Administrator only.
+	"""
+	cancelAcceleratorPackInstall(id: String!): Boolean!
+	"""
+	Delete downloaded accelerator pack `id`. Nothing runs on it from now on;
+	its library leaves memory when the server restarts. Administrator only.
+	"""
+	removeAcceleratorPack(id: String!): AcceleratorPack!
 	"""
 	Create an invite that lets someone make an ordinary account with access
 	to `libraryIds`. Administrator only.
@@ -3978,6 +4492,21 @@ type Query {
 	Administrator only.
 	"""
 	embeddingEndpoint: EmbeddingEndpoint
+	"""
+	The local embedder's model. Administrator only.
+	"""
+	localEmbedding: LocalEmbedding!
+	"""
+	What a Hugging Face repository offers to embed with, without downloading
+	anything. `revision` is a branch, tag or commit, `main` when null.
+	Administrator only.
+	"""
+	huggingFaceModel(repo: String!, revision: String): HubRepo!
+	"""
+	The host's accelerators, the packs that drive them, and where each kind
+	of model runs. Loads ONNX Runtime if nothing has yet. Administrator only.
+	"""
+	inference: InferenceInfo!
 	myRestrictions: UserRestrictions!
 	userRestrictions(userId: ID!): UserRestrictions!
 	watchRooms: [WatchRoom!]!
@@ -4359,8 +4888,9 @@ type SearchIndexStatus {
 	"""
 	remoteHost: String
 	"""
-	What the local model actually loaded on, once it has: `cpu`, `cuda`,
-	`openvino-npu`, ... An accelerator that's asked for but unusable isn't here.
+	Where the local model actually loaded, once it has: "CPU", "TensorRT for
+	RTX on NVIDIA GeForce RTX 4090". An accelerator that's asked for but
+	unusable isn't here.
 	"""
 	inferenceDevice: String
 	namespace: String

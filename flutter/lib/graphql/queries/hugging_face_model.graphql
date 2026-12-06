@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+query HuggingFaceModel($repo: String!, $revision: String) {
+  huggingFaceModel(repo: $repo, revision: $revision) {
+    repo revision folder hasTokenizer
+    modelFiles { path sizeBytes }
+  }
+}

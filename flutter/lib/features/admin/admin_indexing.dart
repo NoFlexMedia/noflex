@@ -14,11 +14,6 @@ import '../../graphql/queries/__generated__/admin_indexing.req.gql.dart';
 import '../../graphql/queries/__generated__/admin_scanner_status_updates.req.gql.dart';
 import '../../graphql/queries/__generated__/admin_search_index_updates.req.gql.dart';
 import '../../graphql/queries/__generated__/cancel_library_scan.req.gql.dart';
-import '../../graphql/queries/__generated__/clear_embedding_endpoint.req.gql.dart';
-import '../../graphql/queries/__generated__/embedding_endpoint_settings.data.gql.dart';
-import '../../graphql/queries/__generated__/embedding_endpoint_settings.req.gql.dart';
-import '../../graphql/queries/__generated__/embedding_endpoint_settings.var.gql.dart';
-import '../../graphql/queries/__generated__/save_embedding_endpoint.req.gql.dart';
 import '../../graphql/queries/__generated__/trigger_library_scan.req.gql.dart';
 import '../../graphql/queries/fragments/__generated__/background_task_fields.data.gql.dart';
 import '../../graphql/queries/fragments/__generated__/library_index_fields.data.gql.dart';
@@ -29,7 +24,6 @@ import '../../services/toast_service.dart';
 import '../../theme.dart';
 import '../../utils/format.dart';
 import '../../widgets/nf_button.dart';
-import '../../widgets/nf_field.dart';
 import '../../widgets/nf_state.dart';
 import '../account/account_widgets.dart';
 import 'admin_activity.dart';
@@ -38,6 +32,7 @@ import 'admin_format.dart';
 import 'admin_libraries.dart';
 import 'admin_widgets.dart';
 import 'background_tasks.dart';
+import 'embedding_settings.dart';
 
 typedef _Entry = GLibraryIndexFields;
 
@@ -98,11 +93,6 @@ class IndexingSection extends StatefulWidget {
 
 class _IndexingSectionState extends State<IndexingSection> {
   late final LiveQuery<_Indexing> _indexing;
-  late final Query<
-    GEmbeddingEndpointSettingsData,
-    GEmbeddingEndpointSettingsVars
-  >
-  _endpoint;
   late final void Function() _stopCadence;
   Poller? _clock;
   bool? _clockBusy;
@@ -110,15 +100,6 @@ class _IndexingSectionState extends State<IndexingSection> {
   final _starting = signal<String?>(null);
   final _stopping = signal<String?>(null);
   final _expanded = signal<Set<String>>(const {});
-  final _editing = signal(false);
-  final _saving = signal(false);
-
-  final _url = TextEditingController();
-  final _apiKey = TextEditingController();
-  final _model = TextEditingController();
-  final _dimensions = TextEditingController();
-  final _queryPrefix = TextEditingController();
-  final _documentPrefix = TextEditingController();
 
   @override
   void initState() {
@@ -177,12 +158,6 @@ class _IndexingSectionState extends State<IndexingSection> {
       // Quick while a scan runs, so its counts move; idly otherwise.
       every: (value) => _cadence(_busy(value)),
     );
-    _endpoint = Query(
-      graphql.client,
-      GEmbeddingEndpointSettingsReq(
-        (b) => b..fetchPolicy = FetchPolicy.NoCache,
-      ),
-    );
     _stopCadence = effect(() {
       final busy = _busy(_indexing.data.value);
       untracked(() => _setClock(busy));
@@ -209,63 +184,7 @@ class _IndexingSectionState extends State<IndexingSection> {
     _stopCadence();
     _clock?.cancel();
     _indexing.dispose();
-    _endpoint.dispose();
-    _url.dispose();
-    _apiKey.dispose();
-    _model.dispose();
-    _dimensions.dispose();
-    _queryPrefix.dispose();
-    _documentPrefix.dispose();
     super.dispose();
-  }
-
-  void _edit() {
-    final current = _endpoint.data.value?.embeddingEndpoint;
-    _url.text = current?.url ?? '';
-    _apiKey.text = '';
-    _model.text = current?.model ?? '';
-    _dimensions.text = current?.requestDimensions?.toString() ?? '';
-    _queryPrefix.text = current?.queryPrefix ?? '';
-    _documentPrefix.text = current?.documentPrefix ?? '';
-    _editing.value = true;
-  }
-
-  Future<void> _save() async {
-    if (_url.text.trim().isEmpty || _model.text.trim().isEmpty) return;
-    _saving.value = true;
-    final saved = await getIt<ToastService>().attempt(
-      () => getIt<GraphqlService>().run(
-        GSaveEmbeddingEndpointReq(
-          (b) => b.vars.input
-            ..url = _url.text.trim()
-            ..model = _model.text.trim()
-            // An untouched key field keeps the saved key.
-            ..apiKey = _apiKey.text.isEmpty ? null : _apiKey.text
-            ..requestDimensions = int.tryParse(_dimensions.text.trim())
-            ..queryPrefix = _queryPrefix.text
-            ..documentPrefix = _documentPrefix.text,
-        ),
-      ),
-      success: 'Embeddings API saved; reindexing',
-    );
-    if (!mounted) return;
-    _saving.value = false;
-    if (saved != null) {
-      _editing.value = false;
-      _endpoint.refetch();
-      _indexing.refetch();
-    }
-  }
-
-  Future<void> _useLocal() async {
-    final done = await getIt<ToastService>().attempt(
-      () => getIt<GraphqlService>().run(GClearEmbeddingEndpointReq()),
-      success: 'Embedding on this server again',
-    );
-    if (done == null || !mounted) return;
-    _editing.value = false;
-    _endpoint.refetch();
-    _indexing.refetch();
   }
 
   Future<void> _scan(_Entry entry) async {
@@ -595,7 +514,6 @@ class _IndexingSectionState extends State<IndexingSection> {
 
   Widget _searchPanel(GSearchIndexFields search) {
     final remote = search.remoteHost;
-    final current = _endpoint.data.value?.embeddingEndpoint;
     final namespace = search.namespace;
     return AccountPanel(
       icon: PhosphorIconsRegular.magnifyingGlass,
@@ -645,123 +563,15 @@ class _IndexingSectionState extends State<IndexingSection> {
               'Search falls back to lexical matching. Install an embedder plugin or use an embeddings API to enable vector and hybrid search.',
               style: NfType.small,
             ),
-          if (_editing.value)
-            _endpointForm(current)
-          else
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                NfButton(
-                  label: current == null
-                      ? 'Use an embeddings API'
-                      : 'Edit embeddings API',
-                  size: NfButtonSize.small,
-                  onPressed: _edit,
-                ),
-                if (current != null)
-                  NfButton(
-                    label: 'Embed on this server instead',
-                    style: NfButtonStyle.ghost,
-                    size: NfButtonSize.small,
-                    onPressed: () => unawaited(_useLocal()),
-                  ),
-              ],
-            ),
+          EmbeddingSettings(
+            onChanged: _indexing.refetch,
+            onOpenAcceleration: () =>
+                widget.controller.open(AdminSection.acceleration),
+          ),
         ],
       ),
     );
   }
-
-  Widget _endpointForm(
-    GEmbeddingEndpointSettingsData_embeddingEndpoint? current,
-  ) => AdminStack(
-    gap: 12,
-    children: [
-      const Notice(
-        'An embeddings API receives every title, overview and credit in your libraries, and everything searched for. Saving sends a test, and reindexes the library if the model changes.',
-        warn: true,
-      ),
-      NfField(
-        controller: _url,
-        label: 'Base URL',
-        hint: 'https://api.openai.com/v1',
-        autocorrect: false,
-        keyboardType: TextInputType.url,
-      ),
-      NfField(
-        controller: _model,
-        label: 'Model',
-        hint: 'text-embedding-3-small',
-        autocorrect: false,
-      ),
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          NfField(
-            controller: _apiKey,
-            label: 'API key',
-            hint: current?.hasApiKey == true
-                ? 'Saved; leave blank to keep'
-                : 'None',
-            obscure: true,
-            autocorrect: false,
-          ),
-          const FieldNote(
-            'A saved key is dropped if the URL changes, so it can’t reach another host.',
-          ),
-        ],
-      ),
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          NfField(
-            controller: _dimensions,
-            label: 'Dimensions',
-            hint: 'Model’s default',
-            keyboardType: TextInputType.number,
-          ),
-          const FieldNote('Only for models that can shorten their vectors.'),
-        ],
-      ),
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          NfField(
-            controller: _queryPrefix,
-            label: 'Query prefix',
-            hint: 'None',
-            autocorrect: false,
-          ),
-          const FieldNote('Some models expect one, such as search_query: .'),
-        ],
-      ),
-      NfField(
-        controller: _documentPrefix,
-        label: 'Document prefix',
-        hint: 'None',
-        autocorrect: false,
-      ),
-      Wrap(
-        spacing: 8,
-        children: [
-          NfButton(
-            label: 'Test and save',
-            style: NfButtonStyle.primary,
-            size: NfButtonSize.small,
-            busy: _saving.value,
-            onPressed: () => unawaited(_save()),
-          ),
-          NfButton(
-            label: 'Cancel',
-            style: NfButtonStyle.ghost,
-            size: NfButtonSize.small,
-            onPressed: () => _editing.value = false,
-          ),
-        ],
-      ),
-    ],
-  );
 }
 
 class _TaskCard extends StatelessWidget {

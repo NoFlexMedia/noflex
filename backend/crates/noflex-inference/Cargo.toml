@@ -1,0 +1,32 @@
+[package]
+name = "noflex-inference"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Model inference for NoFlex: ONNX Runtime, accelerator packs, and where each workload runs"
+
+[dependencies]
+noflex-core = { workspace = true }
+noflex-storage = { workspace = true }
+
+futures = { workspace = true }
+hex = { workspace = true }
+libloading = { workspace = true }
+ort = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+sha2 = { workspace = true }
+sysinfo = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+toml = { workspace = true }
+tracing = { workspace = true }
+zip = { workspace = true }
+
+[dev-dependencies]
+axum = { workspace = true }
+tempfile = { workspace = true }
+# Writing a stand-in wheel.
+zip = { workspace = true, features = ["deflate-flate2-zlib-rs"] }

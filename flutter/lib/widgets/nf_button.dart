@@ -210,15 +210,18 @@ class NfChoiceChip extends StatelessWidget {
   final String label;
   final String? detail;
   final bool selected;
-  final VoidCallback onTap;
+
+  /// Null greys the chip out and ignores taps.
+  final VoidCallback? onTap;
   final Widget? leading;
 
   @override
   Widget build(BuildContext context) {
     final foreground = selected ? const Color(0xFF0B0C0F) : NfColors.text2;
-    return Semantics(
+    final chip = Semantics(
       selected: selected,
       button: true,
+      enabled: onTap != null,
       child: NfPressable(
         builder: (context, onPress) => Material(
           color: selected ? NfColors.text : Colors.transparent,
@@ -271,6 +274,7 @@ class NfChoiceChip extends StatelessWidget {
         ),
       ),
     );
+    return onTap == null ? Opacity(opacity: 0.4, child: chip) : chip;
   }
 }
 

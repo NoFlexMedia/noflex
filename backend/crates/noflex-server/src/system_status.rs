@@ -747,7 +747,13 @@ impl AdminStatusService for SystemStatusService {
                 .plugins
                 .remote_embedder()
                 .and_then(|remote| remote.host()),
-            inference_device: self.deps.plugins.inference().device_in_use(),
+            inference_device: self
+                .deps
+                .plugins
+                .inference()
+                .workload(noflex_plugin_host::SEARCH_WORKLOAD.id)
+                .and_then(|search| search.in_use)
+                .map(|in_use| in_use.to_string()),
             namespace: Some(claim.namespace),
             model_id: Some(claim.model_id),
             dimensions: Some(claim.dimensions),

@@ -15,11 +15,12 @@ pub mod embeddings;
 mod engine;
 pub mod error;
 pub mod events;
-pub mod inference;
 mod library_writes;
+pub mod local_model;
 mod manifest;
 pub mod metadata_service;
 pub mod metadata_worker;
+pub mod model_store;
 mod net;
 mod plugin;
 pub mod pressure;
@@ -58,7 +59,17 @@ pub use embeddings::spawn_embedding_worker;
 pub use engine::{EngineConfig, build_engine, spawn_epoch_ticker};
 pub use error::HostError;
 pub use events::{DiscoveredEvent, LifecycleBus, PluginLifecycleEvent, UnloadReason};
-pub use inference::{Inference, InferenceConfig, InferenceDevice};
+pub use noflex_inference as inference;
+pub use noflex_inference::{EmbeddingPooling, Inference, InferenceConfig, InferenceDevice};
+
+/// Search's text embeddings: what embedder plugins run through `host-inference`.
+pub const SEARCH_WORKLOAD: noflex_inference::Workload = noflex_inference::Workload {
+    id: "search",
+    label: "Search",
+    description: "Text embeddings that find movies and shows by what they're about.",
+    needs: noflex_inference::Needs::ANY,
+};
+pub use local_model::ProbeError;
 pub use manifest::{
     EmbeddingClaim, HookKind, ManifestParseError, PluginManifest, PriorityKey, SettingKind,
     SettingSpec, TaskRegistration, WorkKindFilter,
@@ -68,6 +79,7 @@ pub use metadata_service::{
     ServableImage,
 };
 pub use metadata_worker::{MetadataWorker, SweepReport, spawn_metadata_worker};
+pub use model_store::{ModelStore, ModelStoreError};
 pub use net::egress_totals;
 pub use plugin::{HostServices, LoadedPlugin, PluginHealth, PluginId, TaskHealth, TaskOutcome};
 pub use pressure::{

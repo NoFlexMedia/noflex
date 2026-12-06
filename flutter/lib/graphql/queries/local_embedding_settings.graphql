@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#import 'fragments/local_embedding_model_fields.graphql'
+
+query LocalEmbeddingSettings {
+  localEmbedding {
+    model { ...LocalEmbeddingModelFields }
+    builtinModelId builtinDimensions customModelsSupported
+    modelsDirectory
+    folders { name repo revision modelFiles tokenizerFile sizeBytes }
+    download { repo revision modelFile folder phase bytesDone bytesTotal error }
+    trial { phase error model { ...LocalEmbeddingModelFields } }
+  }
+}

@@ -1,9 +1,9 @@
 [package]
-name = "noflex-embeddings"
+name = "noflex-embeddings-local"
 version = "0.0.1"
 edition = "2024"
 license = "AGPL-3.0-only"
-description = "Local embedding provider (EmbeddingGemma 2) for NoFlex (WASM plugin)"
+description = "Local ONNX embedding provider for NoFlex (WASM plugin)"
 publish = false
 
 [lib]
@@ -14,6 +14,13 @@ crate-type = ["cdylib"]
 # wit-bindgen dep with exactly these features.
 wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc", "bitflags", "async"] }
 
+# The `[embedding_model]` table of the plugin's config; pure Rust, and also
+# behind the host-runnable unit tests in `spec.rs`.
+serde = { version = "1", features = ["derive"] }
+toml = "1.2"
+
+# Only the guest tokenizes, so host-target unit tests skip building these.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
 # tokenizers requires exactly one regex backend, and its other features force
 # `esaxx_fast`, a C++ suffix-array build that cannot link on wasm32-wasip3 (no
 # wasi libc++). The pure-Rust backend needs neither.

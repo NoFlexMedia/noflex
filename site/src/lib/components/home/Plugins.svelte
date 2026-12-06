@@ -12,7 +12,7 @@
     { id: "musicbrainz", name: "MusicBrainz", hooks: ["metadata"], caps: ["http.egress"], hosts: ["musicbrainz.org"], calls: ["GET musicbrainz.org/ws/2/release", "GET musicbrainz.org/ws/2/artist"] },
     { id: "omdb", name: "OMDb", hooks: ["ratings"], caps: ["http.egress", "secrets.read"], hosts: ["www.omdbapi.com"], calls: ["GET www.omdbapi.com/?i=tt0133093", "GET www.omdbapi.com/?i=tt0944947"] },
     { id: "trakt", name: "Trakt", hooks: ["scrobbler", "user-link"], caps: ["http.egress", "secrets.read", "user-secrets.read", "user-secrets.write", "background"], hosts: ["api.trakt.tv"], calls: ["POST api.trakt.tv/scrobble/start", "POST api.trakt.tv/scrobble/stop", "GET api.trakt.tv/sync/history"] },
-    { id: "embeddings", name: "Local embeddings", hooks: ["embedder"], caps: ["assets.read", "inference.run"], hosts: [], calls: [] },
+    { id: "local-embeddings", name: "Local embeddings", hooks: ["embedder"], caps: ["assets.read", "inference.run"], hosts: [], calls: [] },
   ];
 
   let selected = $state(0);

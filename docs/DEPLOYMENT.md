@@ -23,7 +23,7 @@ docker compose up -d
 | Volume    | Holds                                                      |
 | --------- | ---------------------------------------------------------- |
 | `/config` | `noflex/config.toml`, `noflex/plugins/`, `noflex/secrets/` |
-| `/data`   | the database, optimized versions, recordings               |
+| `/data`   | the database, optimized versions, recordings, added models |
 | `/cache`  | transcodes, images and embeddings, all rebuilt as needed   |
 | `/media`  | your library, mounted read-only                            |
 
@@ -105,8 +105,17 @@ The flake's module, [`nix/module.nix`](../nix/module.nix), lists every option.
   {
     services.noflex.plugins = {
       oidc.enable = true;
-      embeddings.enable = false; # also drops the model, about 300 MB
+      local-embeddings.enable = false; # also drops the model, about 300 MB
     };
+  }
+  ```
+
+- `accelerators` picks the [accelerator packs](CONFIGURATION.md#accelerators) the module builds for the server, `[ "webgpu" ]` by default; packs downloaded from the web client can't run on NixOS. Each needs its driver set up:
+
+  ```nix
+  {
+    services.noflex.accelerators = [ "webgpu" "openvino" ];   # Intel Arc: add intel-compute-runtime to hardware.graphics.extraPackages
+    # services.noflex.accelerators = [ "webgpu" "nv-tensorrt-rtx" ];  # NVIDIA RTX: hardware.nvidia, and allowUnfree
   }
   ```
 

@@ -216,9 +216,11 @@ async fn run(
         pressure: pressure.clone(),
         inference: Arc::new(noflex_plugin_host::Inference::new(
             noflex_plugin_host::InferenceConfig {
-                device: cfg.search.device,
                 threads: cfg.search.threads,
                 library: cfg.search.onnxruntime_library.clone(),
+                packs_dir: cfg.inference.packs_dir.clone(),
+                download_dir: Some(cfg.accelerators_dir()),
+                cache_dir: Some(cfg.cache_dir.join("inference")),
             },
         )),
         ..EngineConfig::default()
@@ -246,6 +248,8 @@ async fn run(
             .with_storage(storage.clone())
             // Assets root for `host-assets.read-file` (model weights).
             .with_assets_dir(cfg.plugin.assets_dir.clone())
+            // Administrators' own models, served to plugins under `models/`.
+            .with_models_dir(Some(cfg.models_dir()))
             // Fan domain events out to notifier plugins.
             .with_event_bus(event_bus.clone())
             // `[plugin.overrides.<id>] disabled = true` keeps a plugin from loading.
@@ -275,6 +279,31 @@ async fn run(
         cfg.public_url.clone(),
         cfg.external_auth.auto_provision,
     ));
+    // Before plugins load, so the embedder's first instance already has them:
+    // where an administrator wants each kind of model to run, and which model.
+    let inference = plugin_registry.inference();
+    inference.register_workload(noflex_plugin_host::SEARCH_WORKLOAD, Some(cfg.search.device));
+    match storage.workload_devices().await {
+        Ok(devices) => {
+            for (workload, device) in devices {
+                // A workload this server doesn't run (yet) keeps its choice
+                // stored for when it does.
+                if let Err(e) = inference.set_device(&workload, Some(device)) {
+                    tracing::debug!(workload, error = %e, "inference: stored device not applied");
+                }
+            }
+        }
+        Err(e) => tracing::warn!(error = %e, "reading the inference device settings failed"),
+    }
+    match storage.local_embedding_model().await {
+        Ok(Some(model)) => {
+            if let Err(e) = plugin_registry.set_local_model(Some(model)).await {
+                tracing::warn!(error = %e, "restoring the chosen embedding model failed");
+            }
+        }
+        Ok(None) => {}
+        Err(e) => tracing::warn!(error = %e, "reading the embedding model setting failed"),
+    }
     let search_path = SearchPath::from_explicit(cfg.plugin.search_path.iter().cloned());
     let _plugin_watcher = plugin_watcher::start(
         plugin_registry.clone(),

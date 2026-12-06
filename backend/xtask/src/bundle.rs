@@ -37,6 +37,41 @@ struct RuntimePin {
     url: String,
     sha256: String,
     target: std::collections::BTreeMap<String, String>,
+    windows: WindowsRuntime,
+}
+
+/// The DirectML build Windows bundles take instead.
+#[derive(Debug, Deserialize)]
+struct WindowsRuntime {
+    url: String,
+    sha256: String,
+    directml_url: String,
+    directml_sha256: String,
+    directml_library: std::collections::BTreeMap<String, String>,
+}
+
+/// `packaging/accelerators.toml`, as much as a bundle needs.
+#[derive(Debug, Deserialize)]
+struct AcceleratorPins {
+    pack: Vec<AcceleratorPin>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AcceleratorPin {
+    id: String,
+    name: String,
+    license: String,
+    dir: String,
+    build: Vec<AcceleratorBuild>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AcceleratorBuild {
+    target: String,
+    url: String,
+    sha256: String,
+    #[serde(default)]
+    bundled: bool,
 }
 
 /// Downloads the pinned embedding model into `assets`.
@@ -66,13 +101,18 @@ fn runtime_fetch(root: &Path, target: &str, cache: &Path, out: &Path) -> Result<
         .target
         .get(target)
         .with_context(|| format!("no ONNX Runtime pinned for `{target}`"))?;
-    let name = pin
-        .url
+    let windows = target.contains("windows");
+    let (url, sha256) = if windows {
+        (&pin.windows.url, &pin.windows.sha256)
+    } else {
+        (&pin.url, &pin.sha256)
+    };
+    let name = url
         .rsplit('/')
         .next()
         .context("the ONNX Runtime url has no file name")?;
     let archive = cache.join(name);
-    fetch(&pin.url, &pin.sha256, &archive)?;
+    fetch(url, sha256, &archive)?;
     let unpacked = cache.join("onnxruntime-unpacked");
     let _ = std::fs::remove_dir_all(&unpacked);
     std::fs::create_dir_all(&unpacked)?;
@@ -90,7 +130,93 @@ fn runtime_fetch(root: &Path, target: &str, cache: &Path, out: &Path) -> Result<
     }
     std::fs::copy(unpacked.join("LICENSE"), out.join("LICENSE"))?;
     let _ = std::fs::remove_dir_all(&unpacked);
+    if windows {
+        directml_fetch(&pin.windows, target, cache, out)?;
+    }
     Ok(())
+}
+
+/// DirectML's library, beside the server, where Windows finds what ONNX
+/// Runtime's DirectML build loads; its license in `onnxruntime/`.
+fn directml_fetch(pin: &WindowsRuntime, target: &str, cache: &Path, out: &Path) -> Result<()> {
+    let library = pin
+        .directml_library
+        .get(target)
+        .with_context(|| format!("no DirectML pinned for `{target}`"))?;
+    let name = pin
+        .directml_url
+        .rsplit('/')
+        .next()
+        .context("the DirectML url has no file name")?;
+    let archive = cache.join(name);
+    fetch(&pin.directml_url, &pin.directml_sha256, &archive)?;
+    let unpacked = cache.join("directml-unpacked");
+    let _ = std::fs::remove_dir_all(&unpacked);
+    std::fs::create_dir_all(&unpacked)?;
+    unzip(&archive, &unpacked)?;
+    let bundle = out.parent().context("the runtime folder has no parent")?;
+    std::fs::copy(unpacked.join(library), bundle.join("DirectML.dll"))?;
+    std::fs::copy(
+        unpacked.join("LICENSE.txt"),
+        out.join("DirectML-LICENSE.txt"),
+    )?;
+    let _ = std::fs::remove_dir_all(&unpacked);
+    Ok(())
+}
+
+/// Unpacks the accelerator packs a bundle for `target` carries into
+/// `out/<id>/`, each the package directory of its wheel with the wheel's
+/// licenses, and none of its Python. Returns each pack's name and license.
+fn accelerators_fetch(
+    root: &Path,
+    target: &str,
+    cache: &Path,
+    out: &Path,
+) -> Result<Vec<(String, String)>> {
+    let pins: AcceleratorPins = read_toml(&root.join("packaging/accelerators.toml"))?;
+    let mut bundled = Vec::new();
+    for pack in pins.pack {
+        let Some(build) = pack.build.iter().find(|b| b.target == target && b.bundled) else {
+            continue;
+        };
+        let name = build
+            .url
+            .rsplit('/')
+            .next()
+            .context("an accelerator url has no file name")?;
+        let archive = cache.join("accelerators").join(name);
+        fetch(&build.url, &build.sha256, &archive)?;
+        let unpacked = cache.join("accelerator-unpacked");
+        let _ = std::fs::remove_dir_all(&unpacked);
+        std::fs::create_dir_all(&unpacked)?;
+        unzip(&archive, &unpacked)?;
+        let dest = out.join(&pack.id);
+        let _ = std::fs::remove_dir_all(&dest);
+        std::fs::create_dir_all(&dest)?;
+        for entry in std::fs::read_dir(unpacked.join(&pack.dir))? {
+            let entry = entry?;
+            let file = entry.file_name().to_string_lossy().into_owned();
+            if entry.file_type()?.is_dir() || file.ends_with(".py") {
+                continue;
+            }
+            std::fs::copy(entry.path(), dest.join(&file))?;
+        }
+        for entry in std::fs::read_dir(&unpacked)? {
+            let licenses = entry?.path().join("licenses");
+            if licenses.is_dir() {
+                for license in std::fs::read_dir(licenses)? {
+                    let license = license?;
+                    std::fs::copy(license.path(), dest.join(license.file_name()))?;
+                }
+            }
+        }
+        // What the server checks a downloaded pack against, so a bundled one
+        // reads the same.
+        std::fs::write(dest.join(".pack-sha256"), &build.sha256)?;
+        let _ = std::fs::remove_dir_all(&unpacked);
+        bundled.push((pack.name, pack.license));
+    }
+    Ok(bundled)
 }
 
 /// Unpacks a zip with the host's own tool: Windows' and macOS's `tar` are bsdtar,
@@ -221,6 +347,8 @@ pub fn bundle(root: &Path, options: &BundleOptions) -> Result<()> {
     }
 
     runtime_fetch(root, target, &cache, &out.join("onnxruntime"))?;
+    let accelerators =
+        accelerators_fetch(root, target, &cache, &out.join("onnxruntime/accelerators"))?;
     // Fetched once into the cache, then copied: it's the slow part of a rebuild.
     let model_cache = cache.join("assets");
     model_fetch(root, &model_cache)?;
@@ -235,7 +363,18 @@ pub fn bundle(root: &Path, options: &BundleOptions) -> Result<()> {
     }
 
     std::fs::copy(root.join("LICENSE"), out.join("LICENSE"))?;
-    std::fs::write(out.join("README.txt"), NOTICE)?;
+    let mut notice = NOTICE.to_string();
+    for (name, license) in &accelerators {
+        notice.push_str(&format!(
+            "  onnxruntime/accelerators/  {name}, {license} (its folder holds the license).\n"
+        ));
+    }
+    if target.contains("windows") {
+        notice.push_str(
+            "  DirectML.dll   DirectML, Microsoft's license (onnxruntime/DirectML-LICENSE.txt).\n",
+        );
+    }
+    std::fs::write(out.join("README.txt"), notice)?;
 
     let mut tar = Command::new("tar");
     tar.current_dir(&dist);

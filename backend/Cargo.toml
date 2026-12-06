@@ -9,6 +9,7 @@ members = [
     "crates/noflex-scanner",
     "crates/noflex-transcoder",
     "crates/noflex-plugin-wit",
+    "crates/noflex-inference",
     "crates/noflex-plugin-host",
     "crates/noflex-plugin-sdk",
     "crates/noflex-auth",
@@ -47,6 +48,7 @@ noflex-transcoder = { path = "crates/noflex-transcoder" }
 noflex-auth = { path = "crates/noflex-auth" }
 noflex-plugin-wit = { path = "crates/noflex-plugin-wit" }
 noflex-plugin-host = { path = "crates/noflex-plugin-host" }
+noflex-inference = { path = "crates/noflex-inference" }
 noflex-segments = { path = "crates/noflex-segments" }
 
 # Async / runtime
@@ -113,7 +115,7 @@ rusty-chromaprint = "0.3"
 wasmtime = { version = "51", default-features = false, features = ["async", "component-model", "component-model-async", "task-group-hook", "cranelift", "runtime", "std", "addr2line", "demangle", "parallel-compilation"] }
 wasmtime-wasi = { version = "51", default-features = false, features = ["p3"] }
 sha2 = "0.11"
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-24", "cuda", "openvino", "qnn", "vitis", "coreml", "directml"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-24", "cuda", "openvino", "qnn", "vitis", "coreml", "directml", "migraphx"] }
 directories = "6"
 # The server as a Windows service.
 windows-service = "0.8.1"
@@ -123,6 +125,10 @@ argon2 = "0.6"
 jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
 sha1 = "0.11"
 hex = "0.4"
+# Unpacking accelerator packs, which are Python wheels.
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# Loading an accelerator pack's own libraries before ONNX Runtime loads it.
+libloading = "0.9"
 
 # Dev
 tempfile = "3"

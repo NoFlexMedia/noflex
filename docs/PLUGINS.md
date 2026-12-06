@@ -13,12 +13,12 @@ They live in `backend/plugins/`, outside the main Cargo workspace because they b
 | `noflex-metadata-musicbrainz/`    | `musicbrainz`   | MusicBrainz: albums, artists, tracks                                      |
 | `noflex-ratings-omdb/`            | `omdb`          | OMDb: IMDb, Rotten Tomatoes and Metacritic ratings; needs your own key    |
 | `noflex-auth-oidc/`               | `oidc`          | OpenID Connect login and local-account linking                            |
-| `noflex-embeddings/`              | `embeddings`    | Local Model2Vec embeddings for the vector search index                    |
+| `noflex-embeddings-local/`        | `local-embeddings` | Embeddings for vector search from an ONNX model on this server         |
 | `noflex-webhook/`                 | `webhook`       | Outbound webhooks for domain events (Gotify, ntfy, Discord, Slack, ...)   |
 | `noflex-trakt/`                   | `trakt`         | Trakt scrobbling and two-way history sync, linked per user by device flow |
 | `noflex-subtitles-opensubtitles/` | `opensubtitles` | OpenSubtitles.com subtitle search; needs the operator's own API key       |
 
-`noflex-embeddings`, `noflex-webhook` and `noflex-subtitles-opensubtitles` have READMEs with setup steps. NoFlex ships no shared OpenSubtitles key, so that plugin answers `unavailable` until an administrator sets one.
+`noflex-embeddings-local`, `noflex-webhook` and `noflex-subtitles-opensubtitles` have READMEs with setup steps. NoFlex ships no shared OpenSubtitles key, so that plugin answers `unavailable` until an administrator sets one.
 
 ## Hooks
 
@@ -191,11 +191,12 @@ The manifest is TOML in a `.wasm` custom section named `noflex:manifest`. Keep i
 | `tag_namespaces`                           | optional   | Namespaces `host-tags` writes: lowercase letters, digits, `-`; see [Tags](#tags)                                |
 | `settings`                                 | optional   | `[[settings]]`; see [Settings](#settings)                                                                       |
 | `tasks`                                    | optional   | `[[tasks]]`: `name`, `interval_ms`, optional `payload` or `per_user`; see [Background tasks](#background-tasks) |
-| `embedding`                                | `embedder` | `[embedding]`: `namespace` vectors are stored under, `model_id`, and `dimensions` every vector must have        |
+| `embedding`                                | `embedder` | `[embedding]`: `namespace` vectors are stored under, `model_id`, `dimensions` every vector must have, and `custom_models`; see [Custom embedding models](#custom-embedding-models) |
 | `events`                                   | optional   | `notifier` only: event names to receive (`work-added`, `playback-started`, ...); unset is all                   |
 | `priority.<hook>`                          | optional   | Per-hook default priority; server config can override                                                           |
 | `deadlines_secs.<hook>`                    | optional   | Per-hook call deadline in seconds, default 30                                                                   |
 | `memory_limit_mb`                          | optional   | Linear memory cap, default 64                                                                                   |
+| `inference`                                | optional   | `[inference]`: what the models the plugin runs through `host-inference` need of the hardware. `gpu_only = true`: they run only on a GPU, never falling back to the CPU. `min_memory_gb = N` (1 to 1024): they won't load with less than N GiB free where they'd run, a discrete GPU's VRAM or else the system's RAM. A device that falls short is skipped; with none left the call fails, and Administration → Acceleration says why. |
 | `license`, `author`, `homepage`            | optional   | Display only                                                                                                    |
 
 | Capability                  | Grants                                                                  |
@@ -252,6 +253,26 @@ kind = "secret"
 - **Precedence:** the admin UI's value, then `config.toml` (for a secret, the secret files), then `default`. Clearing a value in the admin UI falls back.
 - **A change reloads the plugin**, secrets included, so read config and secrets once at start.
 
+### Custom embedding models
+
+An embedder plugin that sets `[embedding] custom_models = true` can run an ONNX model an administrator picks in Administration → Indexing instead of its own; the rest of its `[embedding]` table describes its built-in model. The host then puts the model in the plugin's config, under a key reserved for it (whatever config.toml sets there is replaced), and reloads the plugin:
+
+```toml
+[embedding_model]
+model = "models/BAAI--bge-small-en-v1.5--5c38ec7/onnx/model.onnx"  # asset names for host-assets and host-inference
+tokenizer = "models/BAAI--bge-small-en-v1.5--5c38ec7/tokenizer.json"
+query_template = "Represent this sentence for searching relevant passages: {query}"
+document_template = "{title}. {text}"
+max_tokens = 512
+dimensions = 256  # keep this many leading dimensions; absent keeps them all
+pooling = "cls"   # the host's; plugins ignore it, like the keys below
+namespace = "local-3f2a9c01d4e5b677"
+model_id = "BAAI/bge-small-en-v1.5"
+claimed_dimensions = 384
+```
+
+The plugin tokenizes with that `tokenizer.json`, fills `{query}`, `{title}` and `{text}` into the templates, cuts each vector to `dimensions` and normalizes it. Its vectors are stored under the table's namespace, which changes whenever anything that changes them does, so a change reindexes. Before saving, the host runs the model once in a separate instance, on a search and two titles, and refuses a model that ranks them wrongly.
+
 ## Host imports
 
 Plugins have no sockets, files or database of their own. They call back into the host through imports gated by the [capabilities](#manifest) above, and every capability use is audit-logged.
@@ -262,8 +283,8 @@ Plugins have no sockets, files or database of their own. They call back into the
 - `host-library.lookup-work-by-id(id)` / `lookup-edition-by-id(id)`: read-only lookups. `find-works(id)` / `find-episode(series-ids, season, episode)`: the works carrying a provider id, and an episode by its show's ids and numbers. Ids match as providers store them: TMDb and TheTVDB ids are paths (`movie/603`, `tv/1399`, `series/81189`), IMDb ids bare (`tt0133093`).
 - `host-tags`, `host-collections`, `host-user-state`: see [Library writes](#library-writes).
 - `host-tasks.enqueue(task, payload)`: queue a run of one of your `[[tasks]]`.
-- `host-assets.read-file(name)`: a host-managed asset such as model weights, up to 512 MiB.
-- `host-inference.embed-tokens(model, tokens)`: runs an ONNX embedding model from the assets directory natively, on the device the operator chose.
+- `host-assets.read-file(name)`: a host-managed asset such as model weights, up to 512 MiB. Names under `models/` read from the models directory (`plugin.models_dir`), the rest from the assets directory.
+- `host-inference.embed-tokens(model, tokens)`: runs an ONNX embedding model, named as for `read-file`, natively where the administrator set search to run (Administration → Acceleration), held to the manifest's `[inference]` needs. The graph takes `input_ids`, `attention_mask` and optionally `token_type_ids`; the host reads its `sentence_embedding` output, or pools `last_hidden_state` when the model an administrator chose says to. Vectors come back unnormalized.
 - `host-net.request(req)`: HTTP performed by the host; see [Network egress](#network-egress).
 - `host-metrics.histogram(name, value)` / `counter(name, delta)`.
 - `host-load.read-pressure()` / `read-memory-budget()`: see [Host load](#host-load).
@@ -458,7 +479,7 @@ Plugins build for `wasm32-wasip3` on the component-model async ABI, which upstre
 
 - **`thread_local!` is per call.** Each export call runs on its own component-model thread with its own thread-locals. Keep state that calls share (pacers, caches, tokens) in a `static`: `noflex_plugin_sdk::Shared`, a `OnceLock`, or an atomic.
 - **No threads.** `std::thread::spawn` returns `Unsupported`; take concurrency from async.
-- **getrandom 0.3 doesn't build**; only 0.4 supports WASI 0.3. A dependency still on 0.3 (tokenizers, ahash, rand 0.9) needs its `custom` backend: see `noflex-embeddings`' `.cargo/config.toml` and `__getrandom_v03_custom`.
+- **getrandom 0.3 doesn't build**; only 0.4 supports WASI 0.3. A dependency still on 0.3 (tokenizers, ahash, rand 0.9) needs its `custom` backend: see `noflex-embeddings-local`' `.cargo/config.toml` and `__getrandom_v03_custom`.
 
 ## Licensing
 

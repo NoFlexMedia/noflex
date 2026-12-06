@@ -370,6 +370,21 @@ CREATE TABLE IF NOT EXISTS embedding_endpoint (
     document_prefix    TEXT NOT NULL
 );
 
+-- How the local embedder runs: where an administrator wants it to (over the
+-- server's `search.device`), and the model they chose over its built-in one,
+-- as JSON (`LocalEmbeddingModel`).
+CREATE TABLE IF NOT EXISTS search_settings (
+    id          INTEGER PRIMARY KEY CHECK (id = 1),
+    local_model TEXT
+);
+
+-- Where an administrator set each kind of model to run (`search`,
+-- `photos.faces`), over its default. A JSON InferenceDevice.
+CREATE TABLE IF NOT EXISTS inference_workloads (
+    workload TEXT PRIMARY KEY,
+    device   TEXT NOT NULL
+);
+
 -- Admins see every library; non-admins only see rows in
 -- user_library_access. Guests default to no-access.
 CREATE TABLE IF NOT EXISTS user_library_access (

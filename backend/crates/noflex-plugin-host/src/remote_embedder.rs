@@ -274,6 +274,7 @@ fn claim_for(endpoint: &EmbeddingEndpoint) -> EmbeddingClaim {
         namespace: format!("remote-{id}"),
         model_id: endpoint.model.clone(),
         dimensions: endpoint.dimensions,
+        custom_models: false,
     }
 }
 

@@ -342,9 +342,9 @@ async fn dispatches_search_into_real_plugin() {
 /// to run it locally.
 #[tokio::test]
 async fn loads_real_embeddings_plugin() {
-    let Some(wasm) = plugin_wasm_path("noflex-embeddings", "embeddings") else {
+    let Some(wasm) = plugin_wasm_path("noflex-embeddings-local", "local-embeddings") else {
         eprintln!(
-            "skipping: build the plugin first with `cargo xtask plugin-build noflex-embeddings`"
+            "skipping: build the plugin first with `cargo xtask plugin-build noflex-embeddings-local`"
         );
         return;
     };
@@ -364,7 +364,10 @@ async fn loads_real_embeddings_plugin() {
         .load_from(&wasm)
         .unwrap_or_else(|e| panic!("load embeddings plugin: {e}"));
 
-    assert_eq!(info.id, "embeddings", "plugin_id from embedded manifest");
+    assert_eq!(
+        info.id, "local-embeddings",
+        "plugin_id from embedded manifest"
+    );
     assert_eq!(info.api_version, "0.4");
     assert!(
         info.hooks.contains(&HookKind::Embedder),
@@ -391,7 +394,7 @@ async fn loads_real_embeddings_plugin() {
     }
 
     let plugin = registry
-        .get_plugin(&PluginId("embeddings".to_string()))
+        .get_plugin(&PluginId("local-embeddings".to_string()))
         .expect("plugin registered");
     let document = |title: &str, text: &str| {
         EmbedInput::Document(EmbedDocument {

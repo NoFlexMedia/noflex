@@ -14,6 +14,7 @@ mod fixtures;
 mod host_library;
 mod library_writes;
 mod metadata_service;
+mod model_store;
 mod net;
 mod plugin_settings;
 mod post_scan;

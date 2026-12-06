@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Asking loads ONNX Runtime on the server, so only the Acceleration section
+# reads all of it.
+query AdminInference {
+  inference {
+    runtimeLibrary runtimeError packsDownloadable
+    hardware { kind vendor label discrete location memoryTotal memoryFree backends }
+    packs {
+      id name summary vendors kinds license terms downloadBytes diskBytes
+      bundled source state bytesDone bytesTotal error devices recommended removable
+    }
+    workloads {
+      id label description gpuOnly minMemoryBytes device defaultDevice
+      overridden inUse fellBack error
+    }
+  }
+}

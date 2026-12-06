@@ -105,6 +105,9 @@ pub struct PluginManifest {
     /// whose vector length differs from `dimensions`.
     #[serde(default)]
     pub embedding: Option<EmbeddingClaim>,
+    /// What the models it runs through `host-inference` need of the hardware.
+    #[serde(default)]
+    pub inference: InferenceNeeds,
     /// Settings an administrator can edit from the admin UI, each a
     /// top-level key of the plugin's config stanza (or, for a
     /// [`SettingKind::Secret`], a key of `secrets_read`). Validated by
@@ -268,6 +271,33 @@ pub struct EmbeddingClaim {
     pub model_id: String,
     /// Dimensionality every returned vector must have.
     pub dimensions: u32,
+    /// The plugin can run a model an administrator chose, handed to it as
+    /// `[embedding_model]` in its config; the rest of this table describes its
+    /// built-in model. See [`crate::local_model`].
+    #[serde(default)]
+    pub custom_models: bool,
+}
+
+/// The `[inference]` table: what a plugin's models need of the hardware that
+/// runs them. Without it they run wherever their workload is set to.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct InferenceNeeds {
+    /// Its models run only on a GPU; without one they don't run.
+    #[serde(default)]
+    pub gpu_only: bool,
+    /// They won't run with less than this many GiB free where they'd run: a
+    /// discrete GPU's VRAM, or the system's RAM.
+    #[serde(default)]
+    pub min_memory_gb: Option<u32>,
+}
+
+impl InferenceNeeds {
+    pub fn needs(&self) -> noflex_inference::Needs {
+        noflex_inference::Needs {
+            gpu_only: self.gpu_only,
+            min_memory: u64::from(self.min_memory_gb.unwrap_or(0)) * noflex_inference::GIB,
+        }
+    }
 }
 
 /// One `[[tasks]]` entry: a named piece of periodic background work.
@@ -655,6 +685,16 @@ impl PluginManifest {
     /// dimension-check vectors without it), and a table without the hook
     /// is a manifest bug worth rejecting at load.
     pub fn check_embedding(&self, path: &Path) -> Result<(), HostError> {
+        if self
+            .inference
+            .min_memory_gb
+            .is_some_and(|gb| gb == 0 || gb > 1024)
+        {
+            return Err(HostError::Manifest {
+                path: path.to_path_buf(),
+                reason: "[inference] min_memory_gb must be between 1 and 1024".into(),
+            });
+        }
         let reject = |reason: String| HostError::Manifest {
             path: path.to_path_buf(),
             reason,

@@ -230,8 +230,14 @@ pub struct PluginCtx {
     /// Root directory `host-assets.read-file` resolves names under.
     /// `None` disables the import with an `unavailable` plugin error.
     pub assets_dir: Option<PathBuf>,
+    /// Where names under `models/` resolve instead; see [`crate::local_model`].
+    pub models_dir: Option<PathBuf>,
+    /// How `host-inference` reads vectors out of this instance's model.
+    pub embedding_pooling: crate::inference::EmbeddingPooling,
     /// Runs the models behind `host-inference`, shared across plugins.
     pub inference: Arc<crate::Inference>,
+    /// What the manifest's `[inference]` says its models need.
+    pub inference_needs: crate::inference::Needs,
     pub limits: PluginLimitState,
     /// What `host-load.pressure` reports.
     pub pressure: crate::PressureHandle,
@@ -263,7 +269,10 @@ pub struct PluginCtxParts {
     pub http_egress_hosts: Vec<String>,
     pub storage: Option<Arc<dyn Storage>>,
     pub assets_dir: Option<PathBuf>,
+    pub models_dir: Option<PathBuf>,
+    pub embedding_pooling: crate::inference::EmbeddingPooling,
     pub inference: Arc<crate::Inference>,
+    pub inference_needs: crate::inference::Needs,
     pub limits: PluginLimits,
     /// Shared by every store the instance task builds, so the host can read
     /// the live instance's memory.
@@ -290,7 +299,9 @@ impl PluginCtxParts {
         )
         .with_declared_tasks(self.declared_tasks.clone())
         .with_assets_dir(self.assets_dir.clone())
+        .with_models_dir(self.models_dir.clone(), self.embedding_pooling)
         .with_inference(self.inference.clone())
+        .with_inference_needs(self.inference_needs)
         .with_egress_hosts(self.http_egress_hosts.clone())
         .with_limits_reporting(self.limits.clone(), self.memory.clone())
         .with_pressure(self.pressure.clone())
@@ -350,6 +361,9 @@ impl PluginCtx {
             http_egress_hosts: Vec::new(),
             storage,
             assets_dir: None,
+            models_dir: None,
+            embedding_pooling: Default::default(),
+            inference_needs: Default::default(),
             inference: Arc::default(),
             limits,
             pressure: crate::PressureHandle::unmonitored(),
@@ -368,6 +382,23 @@ impl PluginCtx {
 
     pub fn with_assets_dir(mut self, assets_dir: Option<PathBuf>) -> Self {
         self.assets_dir = assets_dir;
+        self
+    }
+
+    /// Serve administrators' models from `models_dir`, read out by `pooling`.
+    pub fn with_models_dir(
+        mut self,
+        models_dir: Option<PathBuf>,
+        pooling: crate::inference::EmbeddingPooling,
+    ) -> Self {
+        self.models_dir = models_dir;
+        self.embedding_pooling = pooling;
+        self
+    }
+
+    /// Hold this instance's models to `needs`.
+    pub fn with_inference_needs(mut self, needs: crate::inference::Needs) -> Self {
+        self.inference_needs = needs;
         self
     }
 
@@ -1053,12 +1084,13 @@ impl host_assets::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
     ) -> wasmtime::Result<Result<Vec<u8>, embedder_types::PluginError>> {
         use embedder_types::PluginError;
 
-        let (plugin_id, capabilities, assets_dir) = accessor.with(|mut access| {
+        let (plugin_id, capabilities, assets_dir, models_dir) = accessor.with(|mut access| {
             let ctx = access.get();
             (
                 ctx.plugin_id.clone(),
                 ctx.declared_capabilities.clone(),
                 ctx.assets_dir.clone(),
+                ctx.models_dir.clone(),
             )
         });
         let deny = |e: PluginError| {
@@ -1070,12 +1102,14 @@ impl host_assets::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
                 "host-assets.read-file requires the `assets.read` capability".into(),
             ));
         }
-        let Some(root) = assets_dir else {
+        let Some((root, relative)) =
+            crate::local_model::asset_root(assets_dir.as_deref(), models_dir.as_deref(), &name)
+        else {
             return deny(PluginError::Unavailable(
                 "asset store not configured on this host".into(),
             ));
         };
-        let path = match resolve_asset_path(&root, &name).await {
+        let path = match resolve_asset_path(&root, relative).await {
             Ok(path) => path,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 return deny(PluginError::NotFound);
@@ -1139,15 +1173,19 @@ impl host_inference::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
     ) -> wasmtime::Result<Result<Vec<Vec<f32>>, embedder_types::PluginError>> {
         use embedder_types::PluginError;
 
-        let (plugin_id, capabilities, assets_dir, inference) = accessor.with(|mut access| {
-            let ctx = access.get();
-            (
-                ctx.plugin_id.clone(),
-                ctx.declared_capabilities.clone(),
-                ctx.assets_dir.clone(),
-                ctx.inference.clone(),
-            )
-        });
+        let (plugin_id, capabilities, assets_dir, models_dir, pooling, inference, needs) = accessor
+            .with(|mut access| {
+                let ctx = access.get();
+                (
+                    ctx.plugin_id.clone(),
+                    ctx.declared_capabilities.clone(),
+                    ctx.assets_dir.clone(),
+                    ctx.models_dir.clone(),
+                    ctx.embedding_pooling,
+                    ctx.inference.clone(),
+                    ctx.inference_needs,
+                )
+            });
         let sequences = tokens.len() as u64;
         let finish = |result: Result<Vec<Vec<f32>>, PluginError>| {
             crate::audit::inference_run(&plugin_id.0, &model, sequences, result.is_ok());
@@ -1158,12 +1196,14 @@ impl host_inference::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
                 "host-inference requires the `inference.run` capability".into(),
             )));
         }
-        let Some(root) = assets_dir else {
+        let Some((root, relative)) =
+            crate::local_model::asset_root(assets_dir.as_deref(), models_dir.as_deref(), &model)
+        else {
             return finish(Err(PluginError::Unavailable(
                 "asset store not configured on this host".into(),
             )));
         };
-        let path = match resolve_asset_path(&root, &model).await {
+        let path = match resolve_asset_path(&root, relative).await {
             Ok(path) => path,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 return finish(Err(PluginError::NotFound));
@@ -1179,9 +1219,10 @@ impl host_inference::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
                 ))));
             }
         };
+        inference.ensure_workload(crate::SEARCH_WORKLOAD);
         finish(
             inference
-                .embed_tokens(&path, tokens)
+                .embed_tokens(crate::SEARCH_WORKLOAD.id, needs, &path, tokens, pooling)
                 .await
                 .map_err(|e| PluginError::Unavailable(e.to_string())),
         )

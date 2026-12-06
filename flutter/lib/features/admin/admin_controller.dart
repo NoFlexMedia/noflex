@@ -34,6 +34,7 @@ enum AdminSection {
   libraries('Libraries', PhosphorIconsRegular.books),
   indexing('Indexing', PhosphorIconsRegular.magnifyingGlass),
   transcoding('Transcoding', PhosphorIconsRegular.filmStrip),
+  acceleration('Acceleration', PhosphorIconsRegular.cpu),
   resources('Resources', PhosphorIconsRegular.gauge),
   plugins('Plugins', PhosphorIconsRegular.plug),
   users('Users', PhosphorIconsRegular.users),

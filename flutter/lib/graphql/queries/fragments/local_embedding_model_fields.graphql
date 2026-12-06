@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# A chosen model: the one in use and the one on trial share it, so the form
+# opens on either.
+fragment LocalEmbeddingModelFields on LocalEmbeddingModel {
+  folder repo revision modelFile tokenizerFile pooling
+  queryTemplate documentTemplate maxTokens truncateDimensions dimensions
+}

@@ -94,15 +94,11 @@ Release builds use rustup and Xcode rather than the Nix flake, because a binary 
 
 A binary linked in the Nix shell runs only where that Nix store exists, so Linux bundles link through [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild) against glibc 2.28, the same floor as the ffmpeg images. musl isn't an option: loading ONNX Runtime needs `dlopen`. Microsoft's ONNX Runtime needs the host's `libstdc++`, which a minimal container won't have.
 
-## Embedding acceleration
+## Model acceleration
 
-Bundles ship ONNX Runtime's CPU build, because it runs everywhere and the accelerated builds are large. To use an accelerator, install an ONNX Runtime build made for it, then set `search.device` and `search.onnxruntime_library` (see [`CONFIGURATION.md`](CONFIGURATION.md)):
+Linux and macOS bundles ship ONNX Runtime's CPU build, which runs everywhere, and the WebGPU accelerator pack (`onnxruntime/accelerators/webgpu/`), which drives any GPU with a Vulkan or Metal driver. Windows bundles ship the DirectML build of ONNX Runtime (1.24, the last Microsoft published) with `DirectML.dll` beside the server, which drives any vendor's GPU. Vendors' own packs, NVIDIA TensorRT for RTX and Intel OpenVINO, download from Administration → Acceleration; see [`CONFIGURATION.md`](CONFIGURATION.md#accelerators). All are pinned in `packaging/accelerators.toml` and `packaging/onnxruntime.toml`.
 
-- **Nvidia GPU:** Microsoft's `gpu_cuda` release, plus the CUDA and cuDNN versions it names. On an RTX 4090 it embeds about 30 times faster than 16 CPU threads, and shares the GPU with hardware transcodes.
-- **Intel NPU:** the `onnxruntime-openvino` build. The model ships a fixed-shape graph for it, and the host embeds one sequence at a time.
-- **Qualcomm NPU:** a QNN build.
-
-Neither NPU path has run on real hardware. The Indexing tab shows where the model actually loaded.
+What has run on real hardware: TensorRT for RTX and WebGPU on an RTX 4090 under Linux, both as downloads and as the NixOS module's packs. Intel's GPU and NPU, AMD, Windows' DirectML and macOS's Core ML and WebGPU haven't. The Acceleration tab shows where each kind of model actually loaded.
 
 ## Client apps
 

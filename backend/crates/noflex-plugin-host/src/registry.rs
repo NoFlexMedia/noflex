@@ -7,7 +7,7 @@ use std::{
 };
 
 use async_graphql::{ComplexObject, Context, SimpleObject};
-use noflex_storage::Storage;
+use noflex_storage::{Storage, domain::LocalEmbeddingModel};
 use time::OffsetDateTime;
 use tokio::{sync::Notify, task::JoinHandle};
 use wasmtime::{Engine, component::Linker};
@@ -16,7 +16,9 @@ use crate::{
     EmbedInput, EngineConfig, HostError, LoadedPlugin, PluginCtx, PluginId, PluginManifest,
     RemoteEmbedder, SecretStore, attribution,
     bindings::embedder::noflex::plugin::types as embedder_types,
+    local_model::{self, ModelTrial, ProbeError, TrialPhase},
     manifest::{EmbeddingClaim, HookKind},
+    model_store::ModelStore,
     priority::{Overrides, PriorityTable},
     scheduler,
     settings::{self, ConfigStanzas, PluginSetting, SettingsError},
@@ -164,6 +166,16 @@ pub struct PluginRegistry {
     /// Root directory `host-assets.read-file` serves. None disables the
     /// import: guests get an `unavailable` plugin error.
     assets_dir: Option<PathBuf>,
+    /// Where administrators' own models live; asset names under `models/`
+    /// resolve here.
+    models_dir: Option<PathBuf>,
+    /// The model an administrator chose over the embedder plugin's built-in
+    /// one, handed to plugins that can run it through their config.
+    local_model: RwLock<Option<LocalEmbeddingModel>>,
+    /// The models directory and the download feeding it.
+    model_store: Arc<ModelStore>,
+    /// The model being tried before search switches to it, or the last one.
+    trial: Mutex<Option<ModelTrial>>,
     /// The domain bus, once [`Self::with_event_bus`] gave one: plugins'
     /// library writes are announced on it.
     events: Option<noflex_core::events::DomainEventBus>,
@@ -209,6 +221,10 @@ impl PluginRegistry {
             plugins: Arc::new(RwLock::new(HashMap::new())),
             storage: None,
             assets_dir: None,
+            models_dir: None,
+            local_model: RwLock::new(None),
+            model_store: Arc::new(ModelStore::new(None)),
+            trial: Mutex::new(None),
             events: None,
             remote_embedder: RwLock::new(None),
             embedder_changed: Arc::new(Notify::new()),
@@ -252,6 +268,19 @@ impl PluginRegistry {
     pub fn with_assets_dir(mut self, assets_dir: Option<PathBuf>) -> Self {
         self.assets_dir = assets_dir;
         self
+    }
+
+    /// Give the registry the directory administrators' own models live in.
+    /// Applies to plugins loaded after the call, like [`Self::with_assets_dir`].
+    pub fn with_models_dir(mut self, models_dir: Option<PathBuf>) -> Self {
+        self.model_store = Arc::new(ModelStore::new(models_dir.clone()));
+        self.models_dir = models_dir;
+        self
+    }
+
+    /// The models directory, and downloads into it.
+    pub fn model_store(&self) -> &Arc<ModelStore> {
+        &self.model_store
     }
 
     /// Subscribe the plugin host to the domain-event bus: spawns the
@@ -324,11 +353,7 @@ impl PluginRegistry {
             &self.linker,
             path,
             config_toml,
-            &crate::plugin::HostServices {
-                storage: self.storage.clone(),
-                assets_dir: self.assets_dir.clone(),
-                events: self.events.clone(),
-            },
+            &self.host_services(),
             &self.runtime_config,
         )?;
         let info = Plugin::from(&plugin);
@@ -383,7 +408,8 @@ impl PluginRegistry {
 
     /// The config `host-config.read` hands `manifest`'s plugin: its
     /// config.toml stanza, with each non-secret setting an administrator
-    /// set in storage over it and manifest defaults for the rest.
+    /// set in storage over it and manifest defaults for the rest, and for an
+    /// embedder that can run one, the model an administrator chose.
     ///
     /// # Errors
     ///
@@ -392,15 +418,223 @@ impl PluginRegistry {
         &self,
         manifest: &PluginManifest,
     ) -> Result<String, noflex_storage::error::StorageError> {
+        let model = self
+            .local_model
+            .read()
+            .expect("registry mutex poisoned")
+            .clone();
+        self.config_with_model(manifest, model.as_ref()).await
+    }
+
+    /// [`Self::config_for`] with `model` in place of the chosen one.
+    async fn config_with_model(
+        &self,
+        manifest: &PluginManifest,
+        model: Option<&LocalEmbeddingModel>,
+    ) -> Result<String, noflex_storage::error::StorageError> {
         let admin = match &self.storage {
             Some(storage) => storage.plugin_settings(&manifest.plugin_id).await?,
             None => Default::default(),
         };
-        Ok(settings::render(
-            manifest,
-            self.config.get(&manifest.plugin_id),
-            &admin,
-        ))
+        let mut base = self
+            .config
+            .get(&manifest.plugin_id)
+            .cloned()
+            .unwrap_or_default();
+        base.remove(local_model::CONFIG_KEY);
+        if let Some(model) = model
+            && manifest
+                .embedding
+                .as_ref()
+                .is_some_and(|claim| claim.custom_models)
+        {
+            base.insert(
+                local_model::CONFIG_KEY.to_string(),
+                local_model::ConfigTable::new(model).to_toml(),
+            );
+        }
+        Ok(settings::render(manifest, Some(&base), &admin))
+    }
+
+    fn host_services(&self) -> crate::plugin::HostServices {
+        crate::plugin::HostServices {
+            storage: self.storage.clone(),
+            assets_dir: self.assets_dir.clone(),
+            models_dir: self.models_dir.clone(),
+            events: self.events.clone(),
+        }
+    }
+
+    /// The model an administrator chose over the embedder's built-in one.
+    pub fn local_model(&self) -> Option<LocalEmbeddingModel> {
+        self.local_model
+            .read()
+            .expect("registry mutex poisoned")
+            .clone()
+    }
+
+    /// Embed with `model`, or with `None` each embedder plugin's built-in model,
+    /// reloading the embedders that can run one. Call [`Self::probe_local_model`]
+    /// first: this takes the model as given.
+    ///
+    /// # Errors
+    ///
+    /// Storage failing to read a plugin's settings, or a reload failing; the
+    /// model is chosen regardless and takes effect on the next load.
+    pub async fn set_local_model(
+        &self,
+        model: Option<LocalEmbeddingModel>,
+    ) -> Result<(), HostError> {
+        *self.local_model.write().expect("registry mutex poisoned") = model;
+        let _loading = self.load_lock().await;
+        let embedders = self.loaded().into_iter().filter(|plugin| {
+            plugin
+                .manifest
+                .embedding
+                .as_ref()
+                .is_some_and(|claim| claim.custom_models)
+        });
+        for plugin in embedders {
+            let config = self
+                .config_for(&plugin.manifest)
+                .await
+                .map_err(|e| HostError::Wasm(format!("{}: read settings: {e}", plugin.id)))?;
+            self.load_from_with_config(&plugin.path, config)?;
+        }
+        self.embedder_changed.notify_one();
+        Ok(())
+    }
+
+    /// Runs `model` once in a throwaway instance of the embedder plugin, away
+    /// from the one serving searches, and returns it with the dimensions its
+    /// vectors measured. Fails unless it ranks a plain search's match first.
+    ///
+    /// # Errors
+    ///
+    /// [`ProbeError`], for showing to the administrator who chose the model.
+    pub async fn probe_local_model(
+        &self,
+        mut model: LocalEmbeddingModel,
+    ) -> Result<LocalEmbeddingModel, ProbeError> {
+        let plugin = self.embedder_plugin().ok_or(ProbeError::NoEmbedder)?;
+        if !plugin
+            .manifest
+            .embedding
+            .as_ref()
+            .is_some_and(|claim| claim.custom_models)
+        {
+            return Err(ProbeError::Unsupported);
+        }
+        model.dimensions = 0;
+        let config = self
+            .config_with_model(&plugin.manifest, Some(&model))
+            .await
+            .map_err(|e| ProbeError::Failed(e.to_string()))?;
+        let probe = LoadedPlugin::load_with_context(
+            &self.engine,
+            &self.linker,
+            &plugin.path,
+            config,
+            &self.host_services(),
+            &self.runtime_config,
+        )
+        .map_err(|e| ProbeError::Failed(e.to_string()))?;
+        let vectors = probe
+            .call_embed(local_model::probe_inputs())
+            .await
+            .map_err(|e| ProbeError::Failed(e.to_string()))?
+            .map_err(|e| ProbeError::Failed(core_plugin_error(e).to_string()))?;
+        model.dimensions = local_model::judge_probe(&vectors)?;
+        Ok(model)
+    }
+
+    /// Try `model` in the background and, if it passes, make it the one search
+    /// uses: saved, in place of an embeddings API, and handed to the embedder.
+    /// [`Self::local_model_trial`] follows it. A large model's first load can
+    /// outlast any request, so nobody waits on this.
+    ///
+    /// # Errors
+    ///
+    /// [`ProbeError::Busy`] while another model is being tried.
+    pub fn try_local_model(
+        self: &Arc<Self>,
+        model: LocalEmbeddingModel,
+    ) -> Result<ModelTrial, ProbeError> {
+        let trial = ModelTrial {
+            model: model.clone(),
+            phase: TrialPhase::Testing,
+            error: None,
+        };
+        {
+            let mut current = self.trial.lock().expect("registry mutex poisoned");
+            if current
+                .as_ref()
+                .is_some_and(|trial| trial.phase == TrialPhase::Testing)
+            {
+                return Err(ProbeError::Busy);
+            }
+            *current = Some(trial.clone());
+        }
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            let outcome = match this.probe_local_model(model).await {
+                Ok(model) => this.adopt_local_model(model).await,
+                Err(e) => Err(e.to_string()),
+            };
+            let mut current = this.trial.lock().expect("registry mutex poisoned");
+            if let Some(trial) = current.as_mut() {
+                match outcome {
+                    Ok(model) => {
+                        trial.model = model;
+                        trial.phase = TrialPhase::Saved;
+                    }
+                    Err(error) => {
+                        tracing::info!(%error, "embedding: model refused");
+                        trial.phase = TrialPhase::Failed;
+                        trial.error = Some(error);
+                    }
+                }
+            }
+        });
+        Ok(trial)
+    }
+
+    /// Saves `model` as the one search uses, dropping an embeddings API.
+    async fn adopt_local_model(
+        &self,
+        model: LocalEmbeddingModel,
+    ) -> Result<LocalEmbeddingModel, String> {
+        let failed = |e: &dyn std::fmt::Display| {
+            tracing::warn!(error = %e, "embedding: saving the model failed");
+            "the model passed, but saving it failed; see the server log".to_string()
+        };
+        if let Some(storage) = &self.storage {
+            storage
+                .set_local_embedding_model(Some(&model))
+                .await
+                .map_err(|e| failed(&e))?;
+            storage
+                .set_embedding_endpoint(None)
+                .await
+                .map_err(|e| failed(&e))?;
+        }
+        self.set_remote_embedder(None);
+        self.set_local_model(Some(model.clone()))
+            .await
+            .map_err(|e| failed(&e))?;
+        Ok(model)
+    }
+
+    /// The model being tried, or the last one since the server started.
+    pub fn local_model_trial(&self) -> Option<ModelTrial> {
+        self.trial.lock().expect("registry mutex poisoned").clone()
+    }
+
+    /// The active embedder plugin's own model, as its manifest describes it,
+    /// and whether it can run another.
+    pub fn builtin_embedding(&self) -> Option<EmbeddingClaim> {
+        self.embedder_plugin()
+            .and_then(|plugin| plugin.manifest.embedding.clone())
     }
 
     /// Taken around reading a plugin's config and loading it with that.
@@ -676,8 +910,7 @@ impl PluginRegistry {
         if let Some(remote) = self.remote_embedder() {
             return Some(remote.claim().clone());
         }
-        self.embedder_plugin()
-            .and_then(|p| p.manifest.embedding.clone())
+        self.embedder_plugin().and_then(|p| p.embedding.clone())
     }
 
     /// The highest-priority loaded plugin exporting the embedder hook.
@@ -751,7 +984,7 @@ pub async fn embed_inputs(
     let Some(plugin) = registry.embedder_plugin() else {
         return Ok(None);
     };
-    let claim = plugin.manifest.embedding.clone().ok_or_else(|| {
+    let claim = plugin.embedding.clone().ok_or_else(|| {
         HostError::Wasm(format!(
             "{}: embedder plugin has no [embedding] claim",
             plugin.id

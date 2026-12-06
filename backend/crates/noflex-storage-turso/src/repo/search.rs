@@ -2,7 +2,7 @@
 
 use noflex_core::{EmbeddingTarget, WorkId, WorkKind};
 use noflex_storage::{
-    domain::{EmbeddingEndpoint, EmbeddingModel, Work},
+    domain::{EmbeddingEndpoint, EmbeddingModel, InferenceDevice, LocalEmbeddingModel, Work},
     error::{StorageError, StorageResult},
     query::{Page, PageCursor},
     search::{MATCHED_CREDITS, MATCHED_TITLE, SearchHit, VectorHit},
@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::{
     convert::{
         blob_to_uuid, col_blob, col_int, col_int_opt, col_text, col_text_opt, dt_to_text,
-        uuid_to_blob,
+        parse_json, to_json, uuid_to_blob,
     },
     error::map_turso,
     repo::works::row_to_work,
@@ -318,6 +318,107 @@ pub(crate) async fn embedding_endpoint(
         query_prefix: col_text(&row.get_value(5).map_err(map_turso)?)?.to_string(),
         document_prefix: col_text(&row.get_value(6).map_err(map_turso)?)?.to_string(),
     }))
+}
+
+/// One column of the `search_settings` row, as JSON, or None while unset.
+async fn search_setting<T: serde::de::DeserializeOwned>(
+    conn: &Connection,
+    column: &str,
+) -> StorageResult<Option<T>> {
+    let mut rows = conn
+        .query(
+            &format!("SELECT {column} FROM search_settings WHERE id = 1"),
+            (),
+        )
+        .await
+        .map_err(map_turso)?;
+    let Some(row) = rows.next().await.map_err(map_turso)? else {
+        return Ok(None);
+    };
+    col_text_opt(&row.get_value(0).map_err(map_turso)?)?
+        .map(|json| parse_json(&json))
+        .transpose()
+}
+
+async fn set_search_setting<T: serde::Serialize>(
+    conn: &Connection,
+    column: &str,
+    value: Option<&T>,
+) -> StorageResult<()> {
+    let value = value
+        .map(to_json)
+        .transpose()?
+        .map_or(Value::Null, Value::Text);
+    conn.execute(
+        &format!(
+            "INSERT INTO search_settings (id, {column}) VALUES (1, ?1) \
+             ON CONFLICT(id) DO UPDATE SET {column} = excluded.{column}"
+        ),
+        vec![value],
+    )
+    .await
+    .map_err(map_turso)?;
+    Ok(())
+}
+
+pub(crate) async fn local_embedding_model(
+    conn: &Connection,
+) -> StorageResult<Option<LocalEmbeddingModel>> {
+    search_setting(conn, "local_model").await
+}
+
+pub(crate) async fn set_local_embedding_model(
+    conn: &Connection,
+    model: Option<&LocalEmbeddingModel>,
+) -> StorageResult<()> {
+    set_search_setting(conn, "local_model", model).await
+}
+
+pub(crate) async fn workload_devices(
+    conn: &Connection,
+) -> StorageResult<Vec<(String, InferenceDevice)>> {
+    let mut rows = conn
+        .query(
+            "SELECT workload, device FROM inference_workloads ORDER BY workload",
+            (),
+        )
+        .await
+        .map_err(map_turso)?;
+    let mut found = Vec::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        let workload = col_text(&row.get_value(0).map_err(map_turso)?)?.to_string();
+        let device = parse_json(col_text(&row.get_value(1).map_err(map_turso)?)?)?;
+        found.push((workload, device));
+    }
+    Ok(found)
+}
+
+pub(crate) async fn set_workload_device(
+    conn: &Connection,
+    workload: &str,
+    device: Option<InferenceDevice>,
+) -> StorageResult<()> {
+    match device {
+        Some(device) => conn
+            .execute(
+                "INSERT INTO inference_workloads (workload, device) VALUES (?1, ?2) \
+                 ON CONFLICT(workload) DO UPDATE SET device = excluded.device",
+                vec![
+                    Value::Text(workload.to_string()),
+                    Value::Text(to_json(&device)?),
+                ],
+            )
+            .await
+            .map_err(map_turso)?,
+        None => conn
+            .execute(
+                "DELETE FROM inference_workloads WHERE workload = ?1",
+                vec![Value::Text(workload.to_string())],
+            )
+            .await
+            .map_err(map_turso)?,
+    };
+    Ok(())
 }
 
 pub(crate) async fn set_embedding_endpoint(

@@ -18,6 +18,11 @@ let
     enabledPlugins);
   # First, so a plugin in pluginPath shadows the first-party copy.
   searchPath = lib.optional (enabledPlugins != { }) pluginDir ++ cfg.pluginPath;
+  acceleratorPacks = import ./accelerators.nix { inherit pkgs; };
+  packsDir = pkgs.symlinkJoin {
+    name = "noflex-accelerators";
+    paths = map (id: acceleratorPacks.${id}) cfg.accelerators;
+  };
 in
 {
   options.services.noflex = {
@@ -148,10 +153,26 @@ in
 
     pluginAssetsDir = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
-      default = if cfg.plugins.embeddings.enable then packages.embeddings-model else null;
+      default = if cfg.plugins.local-embeddings.enable then packages.embeddings-model else null;
       defaultText = lib.literalExpression
-        "if plugins.embeddings.enable then noflex.packages.\${system}.embeddings-model else null";
-      description = "Directory of files plugins read, such as the embedding model.";
+        "if plugins.local-embeddings.enable then noflex.packages.\${system}.embeddings-model else null";
+      description = "Directory of files plugins read, such as the built-in embedding model. Models an administrator adds live under `models/` in dataDir.";
+    };
+
+    accelerators = lib.mkOption {
+      type = lib.types.listOf (lib.types.enum [ "webgpu" "openvino" "nv-tensorrt-rtx" ]);
+      default = lib.optional (acceleratorPacks ? webgpu) "webgpu";
+      defaultText = lib.literalExpression ''[ "webgpu" ]'';
+      example = [ "webgpu" "openvino" ];
+      description = ''
+        Accelerator packs that let models run on GPUs and NPUs; each kind of
+        model still runs on the CPU until an administrator picks a device.
+        `webgpu` drives any GPU with a Vulkan driver (`hardware.graphics`);
+        `openvino` Intel Arc and integrated GPUs (with `intel-compute-runtime`
+        in `hardware.graphics.extraPackages`) and Intel NPUs; `nv-tensorrt-rtx`
+        NVIDIA RTX GPUs (`hardware.nvidia`), and is unfree. Packs an
+        administrator downloads in the web client can't run on NixOS.
+      '';
     };
 
     backupDir = lib.mkOption {
@@ -209,6 +230,8 @@ in
         NOFLEX_LOCAL_URLS = lib.concatStringsSep "," cfg.localUrls;
       } // lib.optionalAttrs (searchPath != [ ]) {
         NOFLEX_PLUGIN_SEARCH_PATH = lib.concatStringsSep ":" (map toString searchPath);
+      } // lib.optionalAttrs (cfg.accelerators != [ ]) {
+        NOFLEX_INFERENCE_PACKS_DIR = toString packsDir;
       } // lib.optionalAttrs (cfg.pluginAssetsDir != null) {
         NOFLEX_PLUGIN_ASSETS_DIR = toString cfg.pluginAssetsDir;
       } // lib.optionalAttrs (cfg.logFile != null) {

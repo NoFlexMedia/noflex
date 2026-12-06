@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # The ONNX Runtime every release bundle ships: CPU only, because that runs
-# anywhere and the GPU and NPU builds carry over a gigabyte of vendor libraries an
-# operator can add with `search.onnxruntime_library`. Read by `cargo xtask bundle`.
+# anywhere, and accelerators load into it as packs (packaging/accelerators.toml).
+# Windows is the exception: its bundle takes the DirectML build, which drives any
+# vendor's GPU through Direct3D 12 (`[windows]` below). Read by
+# `cargo xtask bundle`.
 #
 # Microsoft's NuGet package, a zip holding every platform's build, signed and never
 # replaced once published. Keep it on the release that backend/Cargo.toml's `ort`
@@ -18,3 +20,16 @@ x86_64-unknown-linux-gnu = "linux-x64"
 aarch64-unknown-linux-gnu = "linux-arm64"
 x86_64-pc-windows-msvc = "win-x64"
 aarch64-apple-darwin = "osx-arm64"
+
+# Windows bundles' ONNX Runtime: Microsoft's DirectML build, which reaches NVIDIA,
+# AMD and Intel GPUs alike. Microsoft stopped publishing it at 1.24, which still
+# serves the API `ort` is built for (`api-24`) and loads accelerator packs.
+# DirectML itself is a package of its own; its library goes beside the server,
+# where Windows looks for what a library needs.
+[windows]
+url = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.directml/1.24.4/microsoft.ml.onnxruntime.directml.1.24.4.nupkg"
+sha256 = "57e9f11b73437bef7a309496135d4c1f96b1a8e9ddba60013fa27bfc1d788681"
+directml_url = "https://api.nuget.org/v3-flatcontainer/microsoft.ai.directml/1.15.4/microsoft.ai.directml.1.15.4.nupkg"
+directml_sha256 = "4e7cb7ddce8cf837a7a75dc029209b520ca0101470fcdf275c1f49736a3615b9"
+# The package's library for each Windows target.
+directml_library = { x86_64-pc-windows-msvc = "bin/x64-win/DirectML.dll" }

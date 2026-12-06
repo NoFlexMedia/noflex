@@ -16,6 +16,7 @@ import '../../theme.dart';
 import '../../widgets/nf_button.dart';
 import '../../widgets/nf_state.dart';
 import '../browse/work_browser.dart';
+import 'admin_acceleration.dart';
 import 'admin_activity.dart';
 import 'admin_controller.dart';
 import 'admin_indexing.dart';
@@ -295,6 +296,7 @@ class _SectionPane extends StatelessWidget {
         AdminSection.libraries => LibrariesSection(controller: controller),
         AdminSection.indexing => IndexingSection(controller: controller),
         AdminSection.transcoding => const TranscodingSection(),
+        AdminSection.acceleration => const AccelerationSection(),
         AdminSection.resources => ResourcesSection(live: controller.live),
         AdminSection.plugins => PluginsSection(controller: controller),
         AdminSection.users => UsersSection(controller: controller),

@@ -146,7 +146,8 @@ Smart transcoding prepares versions in the background, for devices that opt in f
 | Key                  | Default                      | Description                                                                                                                                                                                                                                                                                    |
 | -------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `plugin.search_path` | the tiers below              | Folders searched in order for `.wasm` plugins; later ones shadow earlier ones. The default is a release bundle's `plugins/`, `/etc/noflex/plugins`, `/var/lib/noflex/plugins` and `$XDG_CONFIG_HOME/noflex/plugins` (on Windows, the bundle's, `%ProgramData%\NoFlex\plugins` and the user's). |
-| `plugin.assets_dir`  | a release bundle's `assets/` | Folder served to plugins through the `host-assets.read-file` import, such as the embedding model. Unset, the import reports `unavailable`. `just server model-fetch <dir>` downloads the model.                                                                                                |
+| `plugin.assets_dir`  | a release bundle's `assets/` | Folder served to plugins through the `host-assets.read-file` import, such as the built-in embedding model. Unset, the import reports `unavailable`. `just server model-fetch <dir>` downloads the model.                                                                                       |
+| `plugin.models_dir`  | `models/` under `data_dir`   | Embedding models an administrator adds from Administration → Indexing, downloaded from Hugging Face or copied in by hand: one folder per model, holding an ONNX graph and its `tokenizer.json`. Plugins read it as assets under `models/`.                                                     |
 
 ### `plugin.overrides.<id>`
 
@@ -228,11 +229,31 @@ rating_sources = ["imdb", "metacritic", "tmdb"] # default: ["imdb", "tmdb", "tvd
 
 | Key                          | Default | Description                                                                                                                                                                                                                                                                                                             |
 | ---------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `search.device`              | `cpu`   | Where the embedding model runs: `cpu`, `gpu` (CUDA, DirectML, CoreML), `npu` (OpenVINO's NPU, Qualcomm's QNN) or `auto` (NPU, then GPU, then CPU). Each needs an ONNX Runtime built for it; without one, or the hardware, the model runs on the CPU, logs a warning, and Administration → Indexing shows where it runs. |
-| `search.onnxruntime_library` | unset   | The ONNX Runtime library to load, such as a CUDA or OpenVINO build. Unset uses `ORT_DYLIB_PATH`, then a release bundle's, then the system's.                                                                                                                                                                            |
+| `search.device`              | `cpu`   | Where the embedding model runs unless an administrator chose otherwise in Administration → Acceleration: `cpu`, `gpu`, `npu` or `auto` (NPU, then GPU, then CPU). A GPU or NPU needs an [accelerator pack](#accelerators) that drives it; without one, or the hardware, the model runs on the CPU, logs a warning, and Administration → Acceleration shows where it runs. |
+| `search.onnxruntime_library` | unset   | The ONNX Runtime library to load in place of the bundle's, such as Microsoft's CUDA build for a data-centre GPU. Unset uses `ORT_DYLIB_PATH`, then a release bundle's, then the system's. Packs load into whichever it is.                                                                                                |
 | `search.threads`             | `0`     | CPU threads per inference run; `0` is half the physical cores.                                                                                                                                                                                                                                                          |
 | `search.batch_size`          | `8`     | Works embedded per batch, at most 64. A batch can't be interrupted, so this bounds how long a search or transcode waits for the CPU.                                                                                                                                                                                    |
 | `search.busy_percent`        | `30`    | A batch starts only while everything else, ffmpeg included, uses less of the host's CPU than this and [pressure](#host-pressure) is normal. A host that stays busy still gets a batch every ten minutes, or every hour while pressure is critical. An embeddings API set from the Indexing tab doesn't wait.            |
+
+## Accelerators
+
+Models run on the CPU unless an administrator picks a GPU or NPU for them in Administration → Acceleration, which also lists the host's GPUs and NPUs and what can drive each. ONNX Runtime in a release bundle is the CPU build; accelerator packs, vendors' providers built as plugins, load into it:
+
+| Pack              | Drives                                                         | Comes                                          | Needs on the host                                                           |
+| ----------------- | -------------------------------------------------------------- | ---------------------------------------------- | --------------------------------------------------------------------------- |
+| WebGPU            | Any GPU with a Vulkan or Metal driver: NVIDIA, AMD, Intel, Apple | In Linux and macOS bundles                    | A Vulkan driver (Mesa, or NVIDIA's), and the Vulkan loader (`libvulkan.so.1`) |
+| NVIDIA TensorRT for RTX | GeForce RTX and RTX PRO GPUs, RTX 20 series and newer    | Downloaded on request, 145 MB                  | The NVIDIA driver                                                           |
+| Intel OpenVINO    | Arc and integrated GPUs, Core Ultra NPUs                       | Downloaded on request, 50 MB (Linux x64, Windows) | Intel's compute runtime for the GPU; the NPU driver for the NPU          |
+
+- **Windows:** bundles ship the DirectML build of ONNX Runtime instead, which drives NVIDIA, AMD and Intel GPUs through Direct3D 12 with nothing more installed. The packs above download there too.
+- **macOS:** the bundle's ONNX Runtime reaches the GPU and Neural Engine through Core ML.
+- **AMD on Linux:** WebGPU. For AMD's own MIGraphX, point `search.onnxruntime_library` at an ONNX Runtime built with it, on a host with ROCm.
+
+Each pack is its vendor's wheel on PyPI, pinned by checksum in `packaging/accelerators.toml`, and downloads only when an administrator asks, into `accelerators/` under `data_dir`. The server's own copies of compiled models go under `cache_dir`. On NixOS a downloaded pack can't find the system's libraries; the module's `services.noflex.accelerators` builds them instead.
+
+| Key                    | Default | Description                                                                                                                                                       |
+| ---------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `inference.packs_dir`  | unset   | Packs the host provides, one folder each named by its id (`webgpu/`, `openvino/`), as the NixOS module lays them out. Found before the bundle's and downloaded ones. |
 
 ## Host pressure
 

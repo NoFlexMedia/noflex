@@ -13,6 +13,7 @@ noflex-storage = { workspace = true }
 noflex-plugin-wit = { workspace = true }
 noflex-metadata = { workspace = true }
 noflex-transcoder = { workspace = true }
+noflex-inference = { workspace = true }
 
 anyhow = { workspace = true }
 async-graphql = { workspace = true }
@@ -36,10 +37,11 @@ sha2 = { workspace = true }
 directories = { workspace = true }
 notify = { workspace = true }
 sysinfo = { workspace = true }
-ort = { workspace = true }
 time = { workspace = true }
 
 [dev-dependencies]
+# `examples/text_probe.rs` runs a graph by hand.
+ort = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 tempfile = { workspace = true }
 tracing-subscriber = { workspace = true }

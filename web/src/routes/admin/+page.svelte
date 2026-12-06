@@ -8,6 +8,7 @@
   import { failure, refetch } from "$lib/graphql.js";
   import { app } from "$lib/session.svelte.js";
   import State from "$components/State.svelte";
+  import AccelerationTab from "$components/admin/AccelerationTab.svelte";
   import ActivityTab from "$components/admin/ActivityTab.svelte";
   import IndexingTab from "$components/admin/IndexingTab.svelte";
   import LibrariesTab from "$components/admin/LibrariesTab.svelte";
@@ -22,7 +23,7 @@
   import "$components/admin/status/diag.css";
   import Tabs from "$components/ui/Tabs.svelte";
 
-  const TABS = ["overview", "activity", "playback", "libraries", "indexing", "transcoding", "resources", "plugins", "users", "logs", "server"];
+  const TABS = ["overview", "activity", "playback", "libraries", "indexing", "transcoding", "acceleration", "resources", "plugins", "users", "logs", "server"];
   let tab = $derived(TABS.includes(page.url.searchParams.get("tab") ?? "") ? page.url.searchParams.get("tab") : "overview");
 
   let { data: route } = $props();
@@ -62,6 +63,7 @@
       { value: "libraries", label: "Libraries", count: data?.libraries.length ?? null },
       { value: "indexing", label: "Indexing" },
       { value: "transcoding", label: "Transcoding" },
+      { value: "acceleration", label: "Acceleration" },
       { value: "resources", label: "Resources" },
       { value: "plugins", label: "Plugins", count: data?.plugins.length ?? null },
       { value: "users", label: "Users", count: data?.users.length ?? null },
@@ -74,8 +76,9 @@
         <BitsTabs.Content value="overview" class="panel-body"><OverviewTab {admin} navigate={setTab} /></BitsTabs.Content>
         <BitsTabs.Content value="activity" class="panel-body"><ActivityTab {admin} /></BitsTabs.Content>
         <BitsTabs.Content value="playback" class="panel-body"><PlaybackTab /></BitsTabs.Content>
-        <BitsTabs.Content value="indexing" class="panel-body"><IndexingTab /></BitsTabs.Content>
+        <BitsTabs.Content value="indexing" class="panel-body"><IndexingTab navigate={setTab} /></BitsTabs.Content>
         <BitsTabs.Content value="transcoding" class="panel-body"><TranscodingTab /></BitsTabs.Content>
+        <BitsTabs.Content value="acceleration" class="panel-body"><AccelerationTab /></BitsTabs.Content>
         <BitsTabs.Content value="resources" class="panel-body"><ResourcesTab /></BitsTabs.Content>
         <BitsTabs.Content value="logs" class="panel-body"><LogsTab /></BitsTabs.Content>
         <BitsTabs.Content value="server" class="panel-body"><ServerTab /></BitsTabs.Content>

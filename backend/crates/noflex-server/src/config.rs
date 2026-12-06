@@ -54,6 +54,8 @@ pub struct Config {
     pub metadata: MetadataConfig,
     pub search: SearchConfig,
     #[serde(default)]
+    pub inference: InferenceSection,
+    #[serde(default)]
     pub pressure: PressureConfig,
     pub live_tv: LiveTvConfig,
     pub backup: BackupConfig,
@@ -200,6 +202,10 @@ pub struct PluginConfig {
     /// release bundle's `assets/`, when there is one.
     #[serde(default)]
     pub assets_dir: Option<PathBuf>,
+    /// Administrators' own embedding models, downloaded or put there by hand.
+    /// Unset means `models/` under `data_dir`.
+    #[serde(default)]
+    pub models_dir: Option<PathBuf>,
     pub overrides: std::collections::HashMap<String, PluginOverride>,
     pub per_plugin_config: std::collections::HashMap<String, toml::Table>,
 }
@@ -257,6 +263,16 @@ impl Default for SearchConfig {
             onnxruntime_library: None,
         }
     }
+}
+
+/// Where the server's models run, beyond search's own settings. See
+/// `docs/CONFIGURATION.md`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InferenceSection {
+    /// Accelerator packs the host provides, one folder each, as a NixOS
+    /// configuration lays them out. Downloaded packs go under `data_dir`.
+    pub packs_dir: Option<PathBuf>,
 }
 
 /// How background work yields to a busy host. See `docs/CONFIGURATION.md`.
@@ -347,11 +363,13 @@ impl Default for Config {
             plugin: PluginConfig {
                 search_path: default_search_path(),
                 assets_dir: noflex_core::bundle::dir("assets"),
+                models_dir: None,
                 overrides: std::collections::HashMap::new(),
                 per_plugin_config: std::collections::HashMap::new(),
             },
             metadata: MetadataConfig::default(),
             search: SearchConfig::default(),
+            inference: InferenceSection::default(),
             pressure: PressureConfig::default(),
             live_tv: LiveTvConfig {
                 recording_concurrency: 2,
@@ -488,6 +506,20 @@ impl Config {
             .unwrap_or_else(|| self.data_dir.join("optimized"))
     }
 
+    /// Administrators' own embedding models: `plugin.models_dir`, else
+    /// `models/` under `data_dir`.
+    pub fn models_dir(&self) -> PathBuf {
+        self.plugin
+            .models_dir
+            .clone()
+            .unwrap_or_else(|| self.data_dir.join("models"))
+    }
+
+    /// Accelerator packs an administrator downloaded, under `data_dir`.
+    pub fn accelerators_dir(&self) -> PathBuf {
+        self.data_dir.join("accelerators")
+    }
+
     /// Live TV recordings, always under `data_dir`.
     pub fn recordings_dir(&self) -> PathBuf {
         self.data_dir.join("recordings")
@@ -620,7 +652,9 @@ pub const ENV_KEYS: &[(&str, &str)] = &[
         "transcoder.optimize.recommendations",
     ),
     ("PLUGIN_ASSETS_DIR", "plugin.assets_dir"),
+    ("PLUGIN_MODELS_DIR", "plugin.models_dir"),
     ("SEARCH_DEVICE", "search.device"),
+    ("INFERENCE_PACKS_DIR", "inference.packs_dir"),
     ("SEARCH_THREADS", "search.threads"),
     ("SEARCH_BATCH_SIZE", "search.batch_size"),
     ("SEARCH_BUSY_PERCENT", "search.busy_percent"),

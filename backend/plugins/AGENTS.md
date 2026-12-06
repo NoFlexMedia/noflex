@@ -5,7 +5,7 @@ First-party WASM plugins, each its own crate outside the Cargo workspace, target
 ## Invariants
 
 - **A guest's `thread_local!` lives for one call**: wasip3 runs each export call on its own thread. Instance state goes in a `static` (`noflex_plugin_sdk::Shared`, `OnceLock`, atomics); the concurrency fixture fails otherwise.
-- getrandom 0.3 fails to compile for `wasm32-wasip3`; a plugin depending on it selects its `custom` backend in its `.cargo/config.toml` (see `noflex-embeddings`). xtask builds each plugin from its own directory so that file applies.
+- getrandom 0.3 fails to compile for `wasm32-wasip3`; a plugin depending on it selects its `custom` backend in its `.cargo/config.toml` (see `noflex-embeddings-local`). xtask builds each plugin from its own directory so that file applies.
 - Tests parse recorded or hand-written fixtures; no network in tests.
 - Plugins may use any license; see [`docs/PLUGIN_LICENSING.md`](../../docs/PLUGIN_LICENSING.md).
 

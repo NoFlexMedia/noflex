@@ -4,10 +4,10 @@
 
   /**
    * Single-choice pill switch with a sliding thumb. `items`:
-   * [{ value, label, icon?, hint? }]; an item with `icon` and no `label`
-   * renders icon-only and uses `hint` as its accessible name.
+   * [{ value, label, icon?, hint?, disabled? }]; an item with `icon` and no
+   * `label` renders icon-only and uses `hint` as its accessible name.
    */
-  let { value = $bindable(), items = [], label, size = "md", onchange = null } = $props();
+  let { value = $bindable(), items = [], label, size = "md", disabled = false, onchange = null } = $props();
   let root = $state();
   let thumb = $state({ x: 0, w: 0, ready: false });
 
@@ -32,12 +32,12 @@
   }
 </script>
 
-<ToggleGroup.Root type="single" value={value} onValueChange={pick} aria-label={label}>
+<ToggleGroup.Root type="single" value={value} onValueChange={pick} aria-label={label} {disabled}>
   {#snippet child({ props })}
     <div {...props} class="seg {size}" bind:this={root}>
       <span class="thumb" class:ready={thumb.ready} style:width="{thumb.w}px" style:transform="translateX({thumb.x}px)" aria-hidden="true"></span>
       {#each items as item (item.value)}
-        <ToggleGroup.Item value={item.value} class="seg-item" aria-label={item.label ? undefined : item.hint} title={item.hint ?? undefined}>
+        <ToggleGroup.Item value={item.value} disabled={item.disabled ?? false} class="seg-item" aria-label={item.label ? undefined : item.hint} title={item.hint ?? undefined}>
           {#if item.icon}<item.icon size={size === "sm" ? 15 : 16} />{/if}
           {#if item.label}<span>{item.label}</span>{/if}
         </ToggleGroup.Item>
@@ -55,4 +55,5 @@
   .seg :global(.seg-item:hover) { color: var(--text-2); }
   .seg :global(.seg-item:active) { transform: scale(0.95); }
   .seg :global(.seg-item[data-state="on"]) { color: var(--text); }
+  .seg :global(.seg-item:disabled) { opacity: 0.45; pointer-events: none; }
 </style>

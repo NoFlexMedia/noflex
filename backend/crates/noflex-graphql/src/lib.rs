@@ -49,6 +49,7 @@ mod erasure;
 mod error;
 mod external_auth;
 mod filesystem;
+mod inference;
 mod live;
 mod live_tv;
 mod local_urls;
@@ -124,6 +125,7 @@ pub struct Query(
     sessions::SessionsQuery,
     search::SearchQuery,
     embedding::EmbeddingQuery,
+    inference::InferenceQuery,
     restrictions::RestrictionsQuery,
     watch::WatchQuery,
     connect::ConnectQuery,
@@ -142,6 +144,7 @@ pub struct Mutation(
     devices::DevicesMutation,
     smart_marks::SmartMarksMutation,
     embedding::EmbeddingMutation,
+    inference::InferenceMutation,
     multi_server::MultiServerMutation,
     auth::AuthMutation,
     users::UsersMutation,

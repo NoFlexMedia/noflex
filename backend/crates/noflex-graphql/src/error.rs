@@ -82,6 +82,38 @@ impl ClientError for RemoteEmbedError {
     }
 }
 
+/// What went wrong with a model the administrator chose; theirs to see.
+impl ClientError for noflex_plugin_host::ProbeError {
+    fn into_client_error(self) -> async_graphql::Error {
+        async_graphql::Error::new(self.to_string())
+    }
+}
+
+/// What stopped an accelerator pack; the administrator's to act on.
+impl ClientError for noflex_plugin_host::inference::PackError {
+    fn into_client_error(self) -> async_graphql::Error {
+        match self {
+            Self::Io(error) => internal(error),
+            error => async_graphql::Error::new(error.to_string()),
+        }
+    }
+}
+
+impl ClientError for noflex_plugin_host::inference::WorkloadError {
+    fn into_client_error(self) -> async_graphql::Error {
+        async_graphql::Error::new(self.to_string())
+    }
+}
+
+impl ClientError for noflex_plugin_host::ModelStoreError {
+    fn into_client_error(self) -> async_graphql::Error {
+        match self {
+            Self::Io(error) => internal(error),
+            error => async_graphql::Error::new(error.to_string()),
+        }
+    }
+}
+
 impl ClientError for HostError {
     fn into_client_error(self) -> async_graphql::Error {
         match self {

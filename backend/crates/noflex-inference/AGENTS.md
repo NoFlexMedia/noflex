@@ -1,0 +1,12 @@
+# noflex-inference
+
+Where every model the server runs actually runs: ONNX Runtime, the accelerator packs loaded into it, and each workload's device. Search's text embeddings go through it (via `host-inference`), and so should any other model: one runtime per process, one place an administrator chooses hardware.
+
+- **Callers name a workload and their needs.** Register a [`Workload`] (`id`, label, its own [`Needs`]) at startup with `register_workload`, then call `embed_tokens` or `run` with the workload id and the call's `Needs`. Effective needs are the stricter of the two (`Needs::and`). Workload ids are stored with the administrator's choice; never rename one.
+- **The CPU is the default for everything**, except a GPU-only workload, which defaults to the GPU and is never allowed onto the CPU or an NPU: with no usable GPU its calls fail with `InferenceError::NoGpu`.
+- **`min_memory` is free memory where the model would run**: a discrete GPU's VRAM (NVML for NVIDIA, sysfs for AMD), else available system RAM. A candidate that falls short is skipped with the reason logged; unknown memory (Intel's discrete VRAM, DirectML) counts as enough.
+- **Each provider is tried on its own, the CPU last with a warning** (`load_session`): ort falls back quietly otherwise and nobody knows the accelerator isn't in use. The order is a vendor's pack (by `rank`), the runtime's built-in providers, then WebGPU.
+- **Packs are plugin execution providers** (`register_ep_library`), pinned in `packaging/accelerators.toml` as their vendors' PyPI wheels. Found in `inference.packs_dir` (NixOS), the bundle's `onnxruntime/accelerators/`, then `<data_dir>/accelerators/` (downloads, stamped with the wheel's SHA-256). A pack's provider may be named after its registration (TensorRT for RTX is `nv-tensorrt-rtx`), so match providers to packs by what registering added, never by a hard-coded name.
+- **Registration can't be undone**: ONNX Runtime has no way to unload a provider. Removing a pack deletes it and stops putting models on it; the library stays mapped until restart.
+- **Linux wheels name libraries without paths** (`libcudart.so.13`) and ship only the full version (`libcudart.so.13.5.18`): `preload` loads them `RTLD_GLOBAL` first. The Nix build symlinks sonames instead.
+- **Tested on real hardware**: TensorRT for RTX and WebGPU on RTX 4090s (Linux, downloaded and Nix-built). Intel, AMD, Windows and macOS paths are untested; say so rather than claim them.

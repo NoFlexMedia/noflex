@@ -1,0 +1,24 @@
+manifest_version = 1
+plugin_id = "local-embeddings"
+display_name = "Local embeddings (ONNX)"
+version = "0.0.1"
+noflex_api_version = "0.4"
+hooks = ["embedder"]
+capabilities = ["assets.read", "inference.run"]
+# The built-in tokenizer's 262k-token vocabulary parses to several times its
+# 32MB file. The weights live in the host.
+memory_limit_mb = 512
+license = "AGPL-3.0-only"
+
+[deadlines_secs]
+# A batch on a slow, busy CPU, on top of loading the model for the first time.
+embedder = 180
+
+# The built-in EmbeddingGemma 2. `custom_models` lets an administrator pick
+# another ONNX model in Administration → Indexing; the host then hands it over
+# as `[embedding_model]` in this plugin's config.
+[embedding]
+namespace = "embeddinggemma-2-512"
+model_id = "google/embeddinggemma-2"
+dimensions = 512
+custom_models = true

@@ -1,8 +1,8 @@
-# noflex-embeddings
+# noflex-embeddings-local
 
-The first-party local embedding provider. It embeds with [EmbeddingGemma 2](https://huggingface.co/google/embeddinggemma-2), truncated to 512 dimensions. The guest holds the model's prompts and tokenizer; the graph runs natively in the host through the `host-inference` import, as WASM can't reach the vector instructions or accelerators it needs.
+The first-party local embedding provider, plugin id `local-embeddings`. It embeds with an ONNX model on this server: [EmbeddingGemma 2](https://huggingface.co/google/embeddinggemma-2), truncated to 512 dimensions, unless an administrator picks another. The guest holds the model's prompts and tokenizer; the graph runs natively in the host through the `host-inference` import, as WASM can't reach the vector instructions or accelerators it needs.
 
-## Provisioning the model
+## Provisioning the built-in model
 
 A release bundle includes it. From source:
 
@@ -12,13 +12,22 @@ cargo xtask model-fetch <assets_dir>
 
 This verifies each file against the hashes pinned in `packaging/model.toml`. Set `[plugin] assets_dir` to the same directory. Without the files every `embed` call fails with a plugin error and search stays lexical; dropping them in takes effect on the next call. The model unloads after 15 idle minutes and reloads in about a second.
 
+## Your own model
+
+Administration → Indexing → Search index can switch to another ONNX embedding model, and choose where it runs (CPU, GPU, NPU or automatic, over `search.device`):
+
+- **From Hugging Face**: name a public repository, such as `BAAI/bge-small-en-v1.5`, and pick one of its `.onnx` graphs. The server downloads it with the repository's `tokenizer.json` and the weight files the graph names into `plugin.models_dir` (`models/` under `data_dir`), one folder per repository and commit.
+- **By hand**: copy a folder holding an `.onnx` graph and a Hugging Face `tokenizer.json` into the models directory.
+
+Then set its pooling (`auto` uses the graph's own `sentence_embedding` output, else the mean of its tokens; `cls` takes the first token, as BGE models want), the query and document templates it was trained with, and optionally how many leading dimensions to keep. Saving tests the model on a search and two titles and refuses one that ranks them wrongly, then reindexes the library. The host hands the model to this plugin as `[embedding_model]` in its config; see [Custom embedding models](../../../docs/PLUGINS.md#custom-embedding-models).
+
 ## Build
 
 ```sh
-cargo xtask plugin-build noflex-embeddings
+cargo xtask plugin-build noflex-embeddings-local
 ```
 
-## Why this export
+## Why this export for the built-in model
 
 Use [`arankays/embeddinggemma-2-text-int8-cw-onnx`](https://huggingface.co/arankays/embeddinggemma-2-text-int8-cw-onnx), a community export. The stock onnx-community export gives wrong vectors under OpenVINO without any error; this one rewrites the offending `RotaryEmbedding` nodes and stays correct on every runtime. ONNX Runtime is the runtime because it keeps one graph and one Rust API across CUDA, OpenVINO, QNN and CoreML: llama.cpp uses about half the memory but has no NPU path and needs a C++ build, and OpenVINO reaches only Intel accelerators.
 

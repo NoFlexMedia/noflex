@@ -114,6 +114,7 @@ where
     search_vector_skips_seasons_and_episodes_without_a_synopsis(store).await;
     embedding_model_changes_keep_vectors_until_pruned(store).await;
     embedding_endpoint_round_trips(store).await;
+    local_embedding_settings_round_trip(store).await;
     search_hybrid_fuses(store).await;
     search_ranks_titles_over_mentions(store).await;
     search_hybrid_keeps_title_hits_first(store).await;
@@ -6531,6 +6532,66 @@ async fn embedding_endpoint_round_trips<S: Storage + ?Sized>(store: &S) {
 
     store.set_embedding_endpoint(None).await.expect("clear");
     assert_eq!(store.embedding_endpoint().await.expect("cleared"), None);
+}
+
+async fn local_embedding_settings_round_trip<S: Storage + ?Sized>(store: &S) {
+    use crate::domain::{EmbeddingPooling, InferenceDevice, LocalEmbeddingModel};
+
+    assert_eq!(store.local_embedding_model().await.expect("unset"), None);
+    assert!(store.workload_devices().await.expect("unset").is_empty());
+
+    let model = LocalEmbeddingModel {
+        folder: "BAAI--bge-small-en-v1.5".to_string(),
+        repo: Some("BAAI/bge-small-en-v1.5".to_string()),
+        revision: Some("5c38ec7c405ec4b44b94cc5a9bb96e735b38267a".to_string()),
+        model_file: "onnx/model.onnx".to_string(),
+        tokenizer_file: "tokenizer.json".to_string(),
+        pooling: EmbeddingPooling::Cls,
+        query_template: "Represent this sentence for searching relevant passages: {query}"
+            .to_string(),
+        document_template: "{title}. {text}".to_string(),
+        max_tokens: 512,
+        truncate_dimensions: None,
+        dimensions: 384,
+    };
+    store
+        .set_local_embedding_model(Some(&model))
+        .await
+        .expect("set model");
+    store
+        .set_workload_device("search", Some(InferenceDevice::Gpu))
+        .await
+        .expect("set device");
+    store
+        .set_workload_device("photos.faces", Some(InferenceDevice::Auto))
+        .await
+        .expect("set device");
+    store
+        .set_workload_device("search", Some(InferenceDevice::Npu))
+        .await
+        .expect("replace device");
+    assert_eq!(
+        store.local_embedding_model().await.expect("read"),
+        Some(model)
+    );
+    assert_eq!(
+        store.workload_devices().await.expect("read"),
+        [
+            ("photos.faces".to_string(), InferenceDevice::Auto),
+            ("search".to_string(), InferenceDevice::Npu),
+        ]
+    );
+
+    store.set_local_embedding_model(None).await.expect("clear");
+    store
+        .set_workload_device("search", None)
+        .await
+        .expect("clear");
+    assert_eq!(store.local_embedding_model().await.expect("cleared"), None);
+    assert_eq!(
+        store.workload_devices().await.expect("cleared"),
+        [("photos.faces".to_string(), InferenceDevice::Auto)]
+    );
 }
 
 /// Vector search: the closer the stored vector is to the query, the

@@ -237,7 +237,16 @@
         };
 
         cargoArtifacts = craneLib.buildDepsOnly commonArgs;
-        webArgs = commonArgs // {NOFLEX_WEB_DIR = web;};
+        webArgs =
+          commonArgs
+          // {
+            NOFLEX_WEB_DIR = web;
+            # The pins the server compiles in, from outside `backend/`.
+            NOFLEX_MODEL_PINS = pkgs.lib.fileset.toSource {
+              root = ./packaging;
+              fileset = pkgs.lib.fileset.unions [./packaging/accelerators.toml];
+            };
+          };
 
         noflex = craneLib.buildPackage (webArgs
           // {
@@ -304,6 +313,12 @@
               }} $out/${pin.dir}/${baseNameOf file.source}
             '')
             pin.file);
+
+        # Accelerator packs built for this platform (nix/accelerators.nix). The
+        # unfree NVIDIA one is left out of the flake's packages, which `nix flake
+        # check` evaluates; the NixOS module builds it on a host that allows it.
+        acceleratorPacks = pkgs.lib.filterAttrs (_: pack: pack.meta.license.free)
+          (import ./nix/accelerators.nix {inherit pkgs;});
 
         # ---------------------------------------------------------------
         # Dev shells, composed from these groups
@@ -523,7 +538,8 @@
               paths = builtins.attrValues plugins;
             };
           }
-          // pkgs.lib.mapAttrs' (id: pkgs.lib.nameValuePair "plugin-${id}") plugins;
+          // pkgs.lib.mapAttrs' (id: pkgs.lib.nameValuePair "plugin-${id}") plugins
+          // pkgs.lib.mapAttrs' (id: pkgs.lib.nameValuePair "accelerator-${id}") acceleratorPacks;
 
         apps.default = flake-utils.lib.mkApp {
           drv = noflex;
@@ -610,6 +626,7 @@
                       pluginAssetsDir = "/srv/noflex/assets";
                       logFile = "/var/log/noflex/noflex.log";
                       backupDir = "/var/backups/noflex";
+                      accelerators = ["webgpu" "openvino"];
                     };
                   }
                 ];

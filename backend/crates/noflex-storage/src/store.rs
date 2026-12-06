@@ -18,12 +18,12 @@ use crate::{
         AccountPurge, ActivityEntry, ActivityKind, ApiKey, AudioPrints, Collection,
         ContentCategoryCount, Device, DeviceCode, DownloadedSubtitle, Edition, EmbeddingEndpoint,
         EmbeddingModel, EpgProgram, EpisodeAudioPrints, ExportFormat, ExportJob, ExportJobStatus,
-        ExternalIdentity, HistoryPage, Image, ImageSource, ImageTarget, Invite, Library,
-        LinkedServer, LiveTvChannel, LiveTvSource, MediaFile, OptimizedVersion,
-        OptimizedVersionStats, OptimizedVersionStatus, PlaySession, Playlist, PluginCollectionSync,
-        PluginDataRemoval, PluginOverrideRow, PluginSettingWrite, PluginTaskPayload,
-        PluginTaskState, ProviderTag, Recording, RecordingSchedule, RecordingStatus,
-        RefreshTokenLookup, ScanEvent, ServerReset, Session, SmartTranscodeMark,
+        ExternalIdentity, HistoryPage, Image, ImageSource, ImageTarget, InferenceDevice, Invite,
+        Library, LinkedServer, LiveTvChannel, LiveTvSource, LocalEmbeddingModel, MediaFile,
+        OptimizedVersion, OptimizedVersionStats, OptimizedVersionStatus, PlaySession, Playlist,
+        PluginCollectionSync, PluginDataRemoval, PluginOverrideRow, PluginSettingWrite,
+        PluginTaskPayload, PluginTaskState, ProviderTag, Recording, RecordingSchedule,
+        RecordingStatus, RefreshTokenLookup, ScanEvent, ServerReset, Session, SmartTranscodeMark,
         SmartTranscodeOutcome, SmartTranscodingSettings, SourceTag, Tag, TagAssignment,
         TagMetadataMerge, TagSummary, TrickplayAsset, User, UserData, UserPluginSecret,
         UserPreference, UserRestrictions, UserStateEntry, UserStateImport, VideoScan, WatchRoom,
@@ -1159,6 +1159,27 @@ pub trait Storage: Send + Sync + 'static {
     async fn set_embedding_endpoint(
         &self,
         endpoint: Option<&EmbeddingEndpoint>,
+    ) -> StorageResult<()>;
+
+    /// The model an administrator chose over the local embedder's built-in one.
+    async fn local_embedding_model(&self) -> StorageResult<Option<LocalEmbeddingModel>>;
+
+    /// Sets or, with `None`, clears the local embedder's model.
+    async fn set_local_embedding_model(
+        &self,
+        model: Option<&LocalEmbeddingModel>,
+    ) -> StorageResult<()>;
+
+    /// Where an administrator set each kind of model to run, by workload id
+    /// (`search`, `photos.faces`), over its default.
+    async fn workload_devices(&self) -> StorageResult<Vec<(String, InferenceDevice)>>;
+
+    /// Sets or, with `None`, clears `workload`'s entry in
+    /// [`Self::workload_devices`].
+    async fn set_workload_device(
+        &self,
+        workload: &str,
+        device: Option<InferenceDevice>,
     ) -> StorageResult<()>;
 
     async fn search_lexical(

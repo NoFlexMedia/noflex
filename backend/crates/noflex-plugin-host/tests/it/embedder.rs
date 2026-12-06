@@ -196,3 +196,85 @@ async fn embed_texts(
 ) -> Result<Option<noflex_plugin_host::EmbedOutcome>, HostError> {
     embed_inputs(registry, texts.into_iter().map(EmbedInput::Query).collect()).await
 }
+
+fn chosen_model(dimensions: u32) -> noflex_storage::domain::LocalEmbeddingModel {
+    noflex_storage::domain::LocalEmbeddingModel {
+        folder: "acme--embedder--0123456".to_string(),
+        repo: Some("acme/embedder".to_string()),
+        revision: Some("0123456".to_string()),
+        model_file: "onnx/model.onnx".to_string(),
+        tokenizer_file: "tokenizer.json".to_string(),
+        pooling: noflex_plugin_host::EmbeddingPooling::Mean,
+        query_template: "{query}".to_string(),
+        document_template: "{title}. {text}".to_string(),
+        max_tokens: 256,
+        truncate_dimensions: None,
+        dimensions,
+    }
+}
+
+/// A chosen model reloads the embedder with it in its config, and its vectors
+/// are stored under the model's claim, not the manifest's; clearing it goes
+/// back to the built-in claim.
+#[tokio::test]
+async fn a_chosen_model_reloads_the_embedder_under_its_own_claim() {
+    let Some(wasm) = crate::fixtures::wasm("embedder") else {
+        eprintln!("skipping: could not build the fixture-embedder plugin");
+        return;
+    };
+    let registry = registry();
+    registry
+        .load_from(&wasm)
+        .unwrap_or_else(|e| panic!("load fixture plugin: {e}"));
+
+    let model = chosen_model(8);
+    let expected = noflex_plugin_host::local_model::claim_for(&model);
+    registry
+        .set_local_model(Some(model))
+        .await
+        .expect("reload with the model");
+    let claim = registry.embedder_claim().expect("embedder is loaded");
+    assert_eq!(claim.namespace, expected.namespace);
+    assert!(claim.namespace.starts_with("local-"));
+    assert_eq!(claim.model_id, "acme/embedder");
+
+    let plugin = registry
+        .get_plugin(&noflex_plugin_host::PluginId(
+            "fixture-embedder".to_string(),
+        ))
+        .expect("loaded");
+    assert!(plugin.config_toml.contains("[embedding_model]"));
+    assert!(
+        plugin
+            .config_toml
+            .contains("models/acme--embedder--0123456/onnx/model.onnx")
+    );
+
+    let outcome = embed_texts(&registry, vec!["the wire".to_string()])
+        .await
+        .expect("dispatch succeeds")
+        .expect("embedder is loaded");
+    assert_eq!(outcome.namespace, expected.namespace);
+
+    // A model measured at other dimensions than the guest returns is refused
+    // rather than stored.
+    registry
+        .set_local_model(Some(chosen_model(16)))
+        .await
+        .expect("reload");
+    assert!(
+        embed_texts(&registry, vec!["the wire".to_string()])
+            .await
+            .is_err()
+    );
+
+    registry.set_local_model(None).await.expect("reload");
+    let claim = registry.embedder_claim().expect("embedder is loaded");
+    assert_eq!(claim.namespace, "fixture-embed");
+    let plugin = registry
+        .get_plugin(&noflex_plugin_host::PluginId(
+            "fixture-embedder".to_string(),
+        ))
+        .expect("loaded");
+    assert!(!plugin.config_toml.contains("embedding_model"));
+}

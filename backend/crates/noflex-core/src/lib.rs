@@ -13,6 +13,7 @@ pub mod jpeg;
 pub mod model;
 pub mod providers;
 pub mod system_dirs;
+pub mod tensor;
 pub mod text;
 
 pub use error::{PluginError, PluginResult};

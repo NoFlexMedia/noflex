@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+mutation SetInferenceDevice($workload: String!, $device: InferenceDevice) {
+  setInferenceDevice(workload: $workload, device: $device) { id device overridden }
+}

@@ -676,6 +676,9 @@ pub struct LoadedPlugin {
     /// `[plugins.per_plugin_config.<id>]` table, serialized as TOML.
     /// Returned to the guest via `host-config::read`.
     pub config_toml: String,
+    /// What an embedder's vectors are stored under: the model its config
+    /// names, else its manifest's `[embedding]`.
+    pub embedding: Option<EmbeddingClaim>,
     /// Live health: instance restarts, circuit breaker, per-task scheduler
     /// state. Shared with the instance task and the task scheduler; the
     /// registry reads it for GraphQL snapshots.
@@ -987,7 +990,7 @@ impl LoadedPlugin {
 
     /// Run the plugin's `embedder.embed()` export. Queued and overlapped
     /// exactly like [`Self::call_search`]. The guest's vectors are checked
-    /// against the manifest's `[embedding]` claim (one vector per input
+    /// against [`Self::embedding`] (one vector per input
     /// text, each of the claimed dimensionality); a mismatch is a host
     /// error, not a plugin error — the guest broke its declared contract.
     pub async fn call_embed(&self, inputs: Vec<EmbedInput>) -> EmbedOutcome {
@@ -998,7 +1001,10 @@ impl LoadedPlugin {
         let outcome = answer
             .await
             .map_err(|_| HostError::Wasm(format!("{}: instance dropped the call", self.id)))?;
-        if let (Ok(Ok(vectors)), Some(claim)) = (&outcome, &self.manifest.embedding) {
+        // A model being measured claims no dimensions yet.
+        if let (Ok(Ok(vectors)), Some(claim)) = (&outcome, &self.embedding)
+            && claim.dimensions > 0
+        {
             validate_embed_result(claim, inputs_len, vectors)?;
         }
         outcome
@@ -1164,6 +1170,21 @@ impl LoadedPlugin {
             &id,
         )?;
 
+        // A custom model only reaches a plugin that said it can run one.
+        let custom_model = manifest
+            .embedding
+            .as_ref()
+            .filter(|claim| claim.custom_models)
+            .and_then(|_| crate::local_model::ConfigTable::from_config(&config_toml));
+        let embedding = match &custom_model {
+            Some(model) => Some(model.claim()),
+            None => manifest.embedding.clone(),
+        };
+        let embedding_pooling = custom_model
+            .as_ref()
+            .map(crate::local_model::ConfigTable::pooling)
+            .unwrap_or_default();
+
         let memory = Arc::new(MemoryGauge::default());
         let limits = PluginLimits::from_mb(
             manifest
@@ -1186,7 +1207,10 @@ impl LoadedPlugin {
             http_egress_hosts: manifest.http_egress_hosts.clone(),
             storage: services.storage.clone(),
             assets_dir: services.assets_dir.clone(),
+            models_dir: services.models_dir.clone(),
+            embedding_pooling,
             inference: runtime_config.inference.clone(),
+            inference_needs: manifest.inference.needs(),
             limits,
             memory: Arc::clone(&memory),
             pressure: runtime_config.pressure.clone(),
@@ -1214,6 +1238,7 @@ impl LoadedPlugin {
             exported_hooks,
             component,
             config_toml,
+            embedding,
             health,
             task_cancels: std::sync::Mutex::default(),
             memory,
@@ -1237,6 +1262,8 @@ pub struct HostServices {
     pub storage: Option<Arc<dyn noflex_storage::Storage>>,
     /// Root `host-assets.read-file` resolves names under; `None` disables it.
     pub assets_dir: Option<PathBuf>,
+    /// Where asset names under `models/` resolve: administrators' own models.
+    pub models_dir: Option<PathBuf>,
     /// Where the plugin's library writes are announced.
     pub events: Option<noflex_core::DomainEventBus>,
 }
@@ -2496,6 +2523,7 @@ mod tests {
             namespace: "fixture-embed".into(),
             model_id: "fixture/embed-v1".into(),
             dimensions,
+            custom_models: false,
         }
     }
 

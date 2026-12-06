@@ -1323,6 +1323,35 @@ impl Storage for TursoStore {
             repo::search::set_embedding_endpoint(conn, endpoint)
         })
     }
+    async fn local_embedding_model(
+        &self,
+    ) -> StorageResult<Option<noflex_storage::domain::LocalEmbeddingModel>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::search::local_embedding_model(&conn).await
+    }
+    async fn set_local_embedding_model(
+        &self,
+        model: Option<&noflex_storage::domain::LocalEmbeddingModel>,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::search::set_local_embedding_model(conn, model)
+        })
+    }
+    async fn workload_devices(
+        &self,
+    ) -> StorageResult<Vec<(String, noflex_storage::domain::InferenceDevice)>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::search::workload_devices(&conn).await
+    }
+    async fn set_workload_device(
+        &self,
+        workload: &str,
+        device: Option<noflex_storage::domain::InferenceDevice>,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::search::set_workload_device(conn, workload, device)
+        })
+    }
     async fn delete_work_embeddings(&self, work: WorkId) -> StorageResult<()> {
         transact!(self, Lane::Concurrent, |conn| {
             repo::search::delete_work_embeddings(conn, work)

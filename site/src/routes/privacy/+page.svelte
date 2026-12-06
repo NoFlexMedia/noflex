@@ -25,7 +25,7 @@
   <meta name="description" content="NoFlex is software you run yourself. The apps send nothing to us, and this page explains where your data lives and who can see it." />
 </svelte:head>
 
-<Doc eyebrow="Legal" title="Privacy policy" lede="NoFlex is software you run yourself. Your library, your account and what you watch live on a server you or someone you know controls, never with us." updated="11 November 2026" {toc}>
+<Doc eyebrow="Legal" title="Privacy policy" lede="NoFlex is software you run yourself. Your library, your account and what you watch live on a server you or someone you know controls, never with us." updated="5 December 2026" {toc}>
   <h2 id="summary">The short version</h2>
   <ul>
     <li><strong>We don't collect anything through the apps.</strong> No analytics, no crash reporting, no advertising, no tracking, and no account with us.</li>
@@ -60,6 +60,14 @@
     </tbody>
   </table>
   <p>Operators also keep database backups and server logs, which hold copies of this data for as long as their settings say (a week of backups by default).</p>
+  <h3>Photos</h3>
+  <p>If your operator lets you keep a Photos library and you use it, the server also keeps:</p>
+  <ul>
+    <li><strong>The photos and videos you upload</strong>, as their files are, with what they say about themselves: when and where they were taken, and the camera.</li>
+    <li><strong>What the server works out from them</strong>, with models that run on the server itself: the faces and pets in them, grouped into people and pets you can name; the places they were taken; the text in them; labels for what's in them; and how each looks, for search.</li>
+    <li><strong>What you do with them:</strong> albums, favorites, edits, likes and comments, who you share them with, and the links you make.</li>
+  </ul>
+  <p>Your library is private to you: administrators can see how much space it takes, not what's in it, and none of it leaves the server unless you share it. Its files are encrypted on the server's disk; everything else in the list above is in the server's database, which is encrypted on disk unless it was made by an older version of NoFlex. The server decrypts photos to show and search them, so whoever runs it can see them. The Locked Folder keeps photos even from the server, except while you have it open. When you share, people in a shared album or a partner you share your library with see the photos as you uploaded them, which can say where they were taken. Anyone holding a public link you make sees its photos and videos, without where they were taken or the camera, until it expires or you delete it.</p>
 
   <h2 id="device">On your device</h2>
   <ul>
@@ -87,6 +95,7 @@
     <li><strong>Webhooks:</strong> events such as what's playing, including usernames and titles, go to the address the operator configured.</li>
     <li><strong>A remote embedding service:</strong> NoFlex understands searches with a model that runs on the server itself. If an operator points it at an outside service instead, synopses and the searches people type are sent there.</li>
     <li><strong>Live TV:</strong> channel lists, programme guides and channel logos are fetched from the sources the operator adds.</li>
+    <li><strong>The map in Photos:</strong> if the operator turns it on, the server fetches the map's tiles from <a href="https://openfreemap.org/">OpenFreeMap</a> for the parts of the world people look at in Places, along with the server's IP address, and keeps them for everyone. Your device loads the map from your server, and no photo, and no place a photo was taken, is sent.</li>
     <li><strong>Google Cast:</strong> if the operator turns it on, the web client loads Google's Cast software from Google when you use it in Chrome, and a Cast device you play to receives the stream's address, the title and its artwork. NoFlex's receiver also receives a limited playback token to report your place directly to your server while you watch, even after the sender disconnects; it does not receive your sign-in or refresh token. <a href="https://policies.google.com/privacy">Google's privacy policy</a> applies.</li>
   </ul>
   <h3>Friends' servers</h3>
@@ -101,7 +110,7 @@
     <li><strong>Notifications</strong> (Android): to show the progress of downloads. Nothing is pushed from a server.</li>
     <li><strong>Background activity:</strong> to finish downloads and keep Smart Downloads up to date while the app isn't open.</li>
     <li><strong>Picture-in-picture:</strong> to keep playing in a small window.</li>
-    <li><strong>Photos you pick:</strong> only the picture you choose as your profile picture, which is uploaded to your server.</li>
+    <li><strong>Photos and videos</strong> (if you use Photos): to back up the ones you choose, or all of them, to your server, with where they were taken (Android asks for that separately), and to remove ones already backed up from your device when you ask to free up space. Saving a photo from your server adds it to your device's photos. Otherwise, only the picture you choose as your profile picture is uploaded.</li>
   </ul>
 
   <h2 id="deletion">Deleting your data</h2>

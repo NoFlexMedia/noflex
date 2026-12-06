@@ -40,6 +40,7 @@
   <ul>
     <li>Your account: username, display name, password, PIN and profile picture.</li>
     <li>What you've watched, your progress, ratings, favorites and playlists.</li>
+    <li>Your Photos library: every photo and video in it, the Locked Folder included, with your albums, comments, shares and links.</li>
     <li>Your devices, sessions and API keys, and anything prepared only for your devices.</li>
     <li>Accounts you linked, such as Trakt or single sign-on, and the tokens for them.</li>
     <li>Watch rooms you host, invites you created, and the offline copies and recordings you made.</li>
@@ -49,7 +50,7 @@
 
   <h2 id="kept">What's kept</h2>
   <ul>
-    <li><strong>Backups and logs:</strong> copies in the server's database backups and log files remain until they expire under the operator's settings (a week of backups by default).</li>
+    <li><strong>Backups and logs:</strong> copies in the server's database backups and log files, and in any copies the operator keeps of its photos, remain until they expire under the operator's settings (a week of database backups by default).</li>
     <li><strong>Linked servers:</strong> watch history your app shared with a friend's server is held by that server. Delete your account there too, or ask its operator.</li>
     <li><strong>Media files</strong> on the server are never touched. They belong to the server, not to an account.</li>
   </ul>

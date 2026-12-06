@@ -71,7 +71,7 @@ export interface Playback extends Session {
   leftOriginal?: boolean;
 }
 
-/** `mini`: shrunk to a corner (or a bar above the phone navigation) while the viewer browses. */
+/** `mini`: shrunk to a card anywhere in the window while the viewer browses. */
 export const player = $state<{ current: Playback | null; preparing: string | null; mini: boolean }>({ current: null, preparing: null, mini: false });
 
 const MINI_KEY = "noflex.miniPlayer";

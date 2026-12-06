@@ -21,13 +21,67 @@ void main() {
   });
 
   group('miniOrigin', () {
-    test('keeps the card inside the area, against its corner', () {
-      const card = Size(320, 180);
-      expect(miniOrigin(MiniCorner.topLeft, card, area), const Offset(16, 16));
+    const card = Size(320, 180);
+
+    test('sits against its corner with no inset', () {
       expect(
-        miniOrigin(MiniCorner.bottomRight, card, area),
+        miniOrigin(const MiniPlace(MiniCorner.topLeft), card, area),
+        const Offset(16, 16),
+      );
+      expect(
+        miniOrigin(const MiniPlace(MiniCorner.bottomRight), card, area),
         const Offset(1084 - 320, 884 - 180),
       );
+    });
+
+    test('measures its inset from its corner\'s edges', () {
+      expect(
+        miniOrigin(
+          const MiniPlace(MiniCorner.bottomRight, Offset(100, 50)),
+          card,
+          area,
+        ),
+        const Offset(1084 - 320 - 100, 884 - 180 - 50),
+      );
+    });
+
+    test('stays inside a window that shrank under it', () {
+      const small = Rect.fromLTRB(16, 16, 500, 400);
+      expect(
+        miniOrigin(
+          const MiniPlace(MiniCorner.topLeft, Offset(600, 600)),
+          card,
+          small,
+        ),
+        const Offset(500 - 320, 400 - 180),
+      );
+    });
+  });
+
+  group('placeMini', () {
+    const card = Size(320, 180);
+
+    test('stays where it was let go', () {
+      final place = placeMini(const Offset(400, 300), card, area);
+      expect(place.corner, MiniCorner.topLeft);
+      expect(miniOrigin(place, card, area), const Offset(240, 210));
+    });
+
+    test('is held by the nearest corner', () {
+      final place = placeMini(const Offset(800, 600), card, area);
+      expect(place.corner, MiniCorner.bottomRight);
+      expect(place.inset, const Offset(1084 - 960, 884 - 690));
+    });
+
+    test('sits against an edge it was let go near', () {
+      final place = placeMini(const Offset(180, 600), card, area);
+      expect(place.inset.dx, 0);
+      expect(miniOrigin(place, card, area).dx, 16);
+    });
+
+    test('is kept inside the area', () {
+      final place = placeMini(const Offset(1080, 880), card, area);
+      expect(place, const MiniPlace(MiniCorner.bottomRight));
     });
   });
 

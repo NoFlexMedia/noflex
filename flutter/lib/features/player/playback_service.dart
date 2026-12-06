@@ -264,6 +264,7 @@ const skipSteps = [5, 10, 15, 30];
 const _backdropKey = 'noflex.playerBackdrop';
 const _keepMiniKey = 'noflex.miniPlayer';
 const _miniCornerKey = 'noflex.miniCorner';
+const _miniInsetKey = 'noflex.miniInset';
 const _miniWidthKey = 'noflex.miniWidth';
 const _miniCompactWidthKey = 'noflex.miniCompactWidth';
 
@@ -352,7 +353,7 @@ class PlaybackService {
 
   /// Where the floating mini player sits, and how wide it is. Per device:
   /// they're about this screen.
-  final miniCorner = signal(MiniCorner.bottomRight);
+  final miniPlace = signal(const MiniPlace(MiniCorner.bottomRight));
   final miniWidth = signal(miniDefaultWidth);
 
   /// A phone's card is sized apart from a wider window's, so unfolding a
@@ -403,7 +404,13 @@ class PlaybackService {
     skipStep.value = skipSteps.contains(step) ? step! : 10;
     backdrop.value = prefs.getBool(_backdropKey) ?? true;
     keepMini.value = prefs.getBool(_keepMiniKey) ?? true;
-    miniCorner.value = MiniCorner.parse(prefs.getString(_miniCornerKey));
+    final inset = prefs.getStringList(_miniInsetKey)?.map(double.tryParse);
+    miniPlace.value = MiniPlace(
+      MiniCorner.parse(prefs.getString(_miniCornerKey)),
+      inset != null && inset.length == 2 && !inset.contains(null)
+          ? Offset(inset.first!, inset.last!)
+          : Offset.zero,
+    );
     miniWidth.value = prefs.getDouble(_miniWidthKey) ?? miniDefaultWidth;
     miniCompactWidth.value = prefs.getDouble(_miniCompactWidthKey);
   }
@@ -415,17 +422,23 @@ class PlaybackService {
   }
 
   Future<void> rememberMiniPlace({
-    MiniCorner? corner,
+    MiniPlace? place,
     double? width,
     bool compact = false,
   }) async {
     batch(() {
-      if (corner != null) miniCorner.value = corner;
+      if (place != null) miniPlace.value = place;
       if (width != null && compact) miniCompactWidth.value = width;
       if (width != null && !compact) miniWidth.value = width;
     });
     final prefs = await SharedPreferences.getInstance();
-    if (corner != null) await prefs.setString(_miniCornerKey, corner.name);
+    if (place != null) {
+      await prefs.setString(_miniCornerKey, place.corner.name);
+      await prefs.setStringList(_miniInsetKey, [
+        '${place.inset.dx}',
+        '${place.inset.dy}',
+      ]);
+    }
     if (width != null) {
       await prefs.setDouble(
         compact ? _miniCompactWidthKey : _miniWidthKey,

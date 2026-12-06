@@ -453,7 +453,7 @@
     else root?.focus();
   }
 
-  // ---- mini player: drag to a corner, resize from the inner one
+  // ---- mini player: drag it anywhere, resize from the corner facing the window's middle
   const PLACE_KEY = "noflex.miniPlayer.place";
   let place = $state(readPlace());
   let shift = $state(null);
@@ -461,9 +461,12 @@
   function readPlace() {
     try {
       const saved = JSON.parse(localStorage.getItem(PLACE_KEY) ?? "null");
-      if (/^[tb][lr]$/.test(saved?.corner) && Number.isFinite(saved?.width)) return saved;
+      if (/^[tb][lr]$/.test(saved?.corner) && Number.isFinite(saved?.width)) {
+        return { x: 0, y: 0, ...saved };
+      }
     } catch { /* unreadable: the default */ }
-    return { corner: "br", width: 400 };
+    // Held by its nearest corner, `x` and `y` in from that corner's edges.
+    return { corner: "br", width: 400, x: 0, y: 0 };
   }
   $effect(() => { try { localStorage.setItem(PLACE_KEY, JSON.stringify(place)); } catch { /* storage unavailable */ } });
   // Matches the card's CSS clamp: a phone (below the sidebar's breakpoint) allows a smaller card.
@@ -494,16 +497,24 @@
     gesture = null;
     if (!done) return;
     if (!done.moved) { if (done.kind !== "resize") resize(false); return; }
-    if (done.kind === "move") snap();
+    if (done.kind === "move") settle();
   }
   function miniCancel() { gesture = null; shift = null; }
-  // Let go anywhere, and it settles into the nearest corner.
-  async function snap() {
+  // Let go anywhere, and it stays there, held by its nearest corner so a
+  // narrower window keeps it near the same edges. Close to an edge, it sits
+  // against it; the CSS keeps it inside the window.
+  async function settle() {
     const before = root.getBoundingClientRect();
     const vertical = before.top + before.height / 2 < innerHeight / 2 ? "t" : "b";
     const horizontal = before.left + before.width / 2 < innerWidth / 2 ? "l" : "r";
-    place.corner = vertical + horizontal;
+    Object.assign(place, { corner: vertical + horizontal, x: 0, y: 0 });
     shift = null;
+    await tick();
+    // Against the corner, to measure in from.
+    const home = root.getBoundingClientRect();
+    const inset = (d) => (d < 24 ? 0 : Math.round(d));
+    place.x = inset(horizontal === "l" ? before.left - home.left : home.right - before.right);
+    place.y = inset(vertical === "t" ? before.top - home.top : home.bottom - before.bottom);
     await tick();
     if (prefersReducedMotion()) return;
     const after = root.getBoundingClientRect();
@@ -1120,6 +1131,8 @@
   bind:this={root}
   data-corner={mini ? place.corner : undefined}
   style:--mini-w="{place.width}px"
+  style:--mini-x="{place.x}px"
+  style:--mini-y="{place.y}px"
   style:translate={shift ? `${shift.x}px ${shift.y}px` : undefined}
   role={mini ? "region" : "dialog"}
   aria-modal={mini ? undefined : "true"}
@@ -1459,12 +1472,19 @@
   .details { position: relative; padding-bottom: max(24px, env(safe-area-inset-bottom)); }
   .details .up-next, .details .info { position: static; width: auto; max-height: none; margin: 12px 12px 0; }
 
-  /* Mini player: a card in a corner of the window. */
-  .player.mini { inset: auto; z-index: 60; border-radius: var(--r); box-shadow: var(--shadow-3), 0 0 0 1px var(--line-strong); animation: none; touch-action: none; width: clamp(240px, var(--mini-w), min(720px, 60vw)); aspect-ratio: 16 / 9; }
-  .player[data-corner^="t"] { top: calc(var(--topbar-h) + 12px); }
-  .player[data-corner^="b"] { bottom: 20px; }
-  .player[data-corner$="l"] { left: calc(var(--nav-w) + 20px); }
-  .player[data-corner$="r"] { right: 20px; }
+  /* Mini player: a card anywhere in the window, placed from its nearest corner
+     and kept between the edges however the window changes. */
+  .player.mini {
+    --edge-t: calc(var(--topbar-h) + 12px); --edge-b: 20px; --edge-l: calc(var(--nav-w) + 20px); --edge-r: 20px;
+    --card-w: clamp(240px, var(--mini-w), min(720px, 60vw));
+    --dx: clamp(0px, var(--mini-x), max(0px, 100vw - var(--edge-l) - var(--edge-r) - var(--card-w)));
+    --dy: clamp(0px, var(--mini-y), max(0px, 100dvh - var(--edge-t) - var(--edge-b) - var(--card-w) * 9 / 16));
+    inset: auto; z-index: 60; border-radius: var(--r); box-shadow: var(--shadow-3), 0 0 0 1px var(--line-strong); animation: none; touch-action: none; width: var(--card-w); aspect-ratio: 16 / 9;
+  }
+  .player[data-corner^="t"] { top: calc(var(--edge-t) + var(--dy)); }
+  .player[data-corner^="b"] { bottom: calc(var(--edge-b) + var(--dy)); }
+  .player[data-corner$="l"] { left: calc(var(--edge-l) + var(--dx)); }
+  .player[data-corner$="r"] { right: calc(var(--edge-r) + var(--dx)); }
   .mini .poster-bg { display: none; }
   .mini-ui { position: absolute; inset: 0; z-index: 3; cursor: grab; }
   .mini-ui::before { content: ""; position: absolute; inset: 0; background: linear-gradient(rgb(0 0 0 / 0.55), transparent 38%, transparent 52%, rgb(0 0 0 / 0.75)); }
@@ -1493,11 +1513,7 @@
 
   /* A phone's card is smaller, clears the navigation bar, and sits nearer the edges. */
   @media (max-width: 759px) {
-    .player.mini { width: clamp(160px, var(--mini-w), 60vw); }
-    .player[data-corner^="t"] { top: calc(var(--topbar-h) + 8px); }
-    .player[data-corner^="b"] { bottom: calc(76px + env(safe-area-inset-bottom)); }
-    .player[data-corner$="l"] { left: 12px; }
-    .player[data-corner$="r"] { right: 12px; }
+    .player.mini { --card-w: clamp(160px, var(--mini-w), 60vw); --edge-t: calc(var(--topbar-h) + 8px); --edge-b: calc(76px + env(safe-area-inset-bottom)); --edge-l: 12px; --edge-r: 12px; }
     .mini-btn.expand { top: 8px; left: 8px; }
     .mini-btn.close { top: 8px; right: 8px; }
     .mini-btn.play { width: 44px; height: 44px; margin: -22px 0 0 -22px; }

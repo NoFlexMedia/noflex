@@ -340,38 +340,50 @@ class _Chrome extends SignalWidget {
       child: AnimatedOpacity(
         opacity: visible ? 1 : 0,
         duration: NfMotion.base,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: docked
-                ? null
-                : const LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    stops: [0, 0.22, 0.62, 1],
-                    colors: [
-                      Color(0xB3000000),
-                      Colors.transparent,
-                      Colors.transparent,
-                      Color(0xD9000000),
-                    ],
-                  ),
-          ),
-          child: SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              child: Column(
-                children: [
-                  _TopBar(player: player, current: current),
-                  Expanded(
-                    child: Center(child: _Transport(player: player)),
-                  ),
-                  _SkipAndNext(player: player),
-                  _Scrubber(player: player, current: current),
-                  _BottomBar(player: player, current: current),
-                ],
+        // The shade under the controls lets taps through to the picture's
+        // gestures, so a tap anywhere but a control hides them again.
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: docked
+                      ? null
+                      : const LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          stops: [0, 0.22, 0.62, 1],
+                          colors: [
+                            Color(0xB3000000),
+                            Colors.transparent,
+                            Colors.transparent,
+                            Color(0xD9000000),
+                          ],
+                        ),
+                ),
               ),
             ),
-          ),
+            SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                child: Column(
+                  children: [
+                    _TopBar(player: player, current: current),
+                    Expanded(
+                      child: Center(child: _Transport(player: player)),
+                    ),
+                    _SkipAndNext(player: player),
+                    _Scrubber(player: player, current: current),
+                    _BottomBar(player: player, current: current),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -1400,88 +1412,93 @@ class _UprightChrome extends SignalWidget {
       child: AnimatedOpacity(
         opacity: visible ? 1 : 0,
         duration: NfMotion.base,
-        child: ColoredBox(
-          color: const Color(0x73000000),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    NfIconButton(
-                      icon: PhosphorIconsRegular.caretDown,
-                      label: service.keepMini.value
-                          ? 'Minimize player'
-                          : 'Close player',
-                      size: 40,
-                      onPressed: () => unawaited(service.leave()),
-                    ),
-                    const Spacer(),
-                    Semantics(
-                      label: 'Playback info',
-                      child: NfChoiceChip(
-                        label: player.routeLabel.value,
-                        selected: player.infoOpen.value,
-                        onTap: player.toggleInfo,
+        // As the full screen's: the shade doesn't take the taps that hide it.
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            const IgnorePointer(child: ColoredBox(color: Color(0x73000000))),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      NfIconButton(
+                        icon: PhosphorIconsRegular.caretDown,
+                        label: service.keepMini.value
+                            ? 'Minimize player'
+                            : 'Close player',
+                        size: 40,
+                        onPressed: () => unawaited(service.leave()),
                       ),
-                    ),
-                    if (!_isDesktop) _RotationLock(player: player),
-                    NfIconButton(
-                      icon: PhosphorIconsRegular.gear,
-                      label: 'Settings',
-                      size: 40,
-                      onPressed: () => _openSettings(player),
-                    ),
-                  ],
-                ),
-                Expanded(
-                  child: Center(
-                    child: _Transport(player: player, compact: true),
-                  ),
-                ),
-                Row(
-                  children: [
-                    const SizedBox(width: 10),
-                    if (!current.live)
-                      Text(
-                        '${timecode(position)} / ${timecode(length)}',
-                        style: nfText(
-                          12,
-                          weight: 550,
-                          color: NfColors.text2,
-                          features: NfType.tabular,
+                      const Spacer(),
+                      Semantics(
+                        label: 'Playback info',
+                        child: NfChoiceChip(
+                          label: player.routeLabel.value,
+                          selected: player.infoOpen.value,
+                          onTap: player.toggleInfo,
                         ),
                       ),
-                    const Spacer(),
-                    if (audio.length > 1)
+                      if (!_isDesktop) _RotationLock(player: player),
                       NfIconButton(
-                        icon: PhosphorIconsRegular.translate,
-                        label: 'Audio track',
+                        icon: PhosphorIconsRegular.gear,
+                        label: 'Settings',
                         size: 40,
-                        onPressed: () => _chooseAudio(player, audio),
+                        onPressed: () => _openSettings(player),
                       ),
-                    if (hasSubtitles)
-                      NfIconButton(
-                        icon: player.subtitleIndex.value != null
-                            ? PhosphorIconsFill.subtitles
-                            : PhosphorIconsRegular.subtitles,
-                        label: 'Subtitles',
-                        size: 40,
-                        onPressed: () => _chooseSubtitles(player, current),
-                      ),
-                    NfIconButton(
-                      icon: PhosphorIconsRegular.cornersOut,
-                      label: 'Fullscreen',
-                      size: 40,
-                      onPressed: _isDesktop
-                          ? player.toggleFullscreen
-                          : () => unawaited(player.turn(Orientation.landscape)),
+                    ],
+                  ),
+                  Expanded(
+                    child: Center(
+                      child: _Transport(player: player, compact: true),
                     ),
-                  ],
-                ),
-              ],
+                  ),
+                  Row(
+                    children: [
+                      const SizedBox(width: 10),
+                      if (!current.live)
+                        Text(
+                          '${timecode(position)} / ${timecode(length)}',
+                          style: nfText(
+                            12,
+                            weight: 550,
+                            color: NfColors.text2,
+                            features: NfType.tabular,
+                          ),
+                        ),
+                      const Spacer(),
+                      if (audio.length > 1)
+                        NfIconButton(
+                          icon: PhosphorIconsRegular.translate,
+                          label: 'Audio track',
+                          size: 40,
+                          onPressed: () => _chooseAudio(player, audio),
+                        ),
+                      if (hasSubtitles)
+                        NfIconButton(
+                          icon: player.subtitleIndex.value != null
+                              ? PhosphorIconsFill.subtitles
+                              : PhosphorIconsRegular.subtitles,
+                          label: 'Subtitles',
+                          size: 40,
+                          onPressed: () => _chooseSubtitles(player, current),
+                        ),
+                      NfIconButton(
+                        icon: PhosphorIconsRegular.cornersOut,
+                        label: 'Fullscreen',
+                        size: 40,
+                        onPressed: _isDesktop
+                            ? player.toggleFullscreen
+                            : () =>
+                                  unawaited(player.turn(Orientation.landscape)),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
+          ],
         ),
       ),
     );

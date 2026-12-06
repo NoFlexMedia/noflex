@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // What's playing, kept small while the viewer browses: a card floating over the
-// content, in a corner it can be dragged to, sized by its handle or a pinch, and
+// content, anywhere it's dragged to, sized by its handle or a pinch, and
 // thrown off a side to put it away. It draws the full player's own controller,
 // so minimizing and expanding leave the stream alone, and the picture flies
 // between them.
@@ -235,8 +235,7 @@ class _FloatingCard extends StatefulWidget {
 }
 
 class _FloatingCardState extends State<_FloatingCard> {
-  /// Where the card's centre is while it's held, before it settles into a
-  /// corner.
+  /// Where the card's centre is while it's held, before it's let go.
   final _held = signal<Offset?>(null);
 
   /// Its width while it's being resized, by the handle or a pinch.
@@ -298,7 +297,7 @@ class _FloatingCardState extends State<_FloatingCard> {
       );
       return SignalBuilder(
         builder: (context) {
-          final corner = _service.miniCorner.value;
+          final place = _service.miniPlace.value;
           final stored = compact
               ? _service.miniCompactWidth.value ??
                     miniStartWidth(window: screen.width, compact: true)
@@ -311,7 +310,7 @@ class _FloatingCardState extends State<_FloatingCard> {
               away ??
               (held != null
                   ? held - card.center(Offset.zero)
-                  : miniOrigin(corner, card, area));
+                  : miniOrigin(place, card, area));
           final moving = held != null || _resized.value != null;
           final controls =
               (_hover.value || _revealed.value) && held == null && away == null;
@@ -362,7 +361,7 @@ class _FloatingCardState extends State<_FloatingCard> {
                         // A mouse has no pinch. Touch resizes the way the
                         // system's own picture-in-picture does.
                         _handle(
-                          corner,
+                          place.corner,
                           card,
                           fit: fit,
                           compact: compact,
@@ -414,7 +413,7 @@ class _FloatingCardState extends State<_FloatingCard> {
               : Offset(at.dx, bounds.height + _grip * 2);
         } else {
           unawaited(
-            _service.rememberMiniPlace(corner: nearestCorner(landing, area)),
+            _service.rememberMiniPlace(place: placeMini(landing, card, area)),
           );
         }
       });

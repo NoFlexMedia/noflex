@@ -306,6 +306,11 @@ pub fn copy_args(probe: &VideoProbe) -> Vec<String> {
             "encoder=",
             "-fps_mode",
             "passthrough",
+            // The encoder otherwise counts time in the frame rate's ticks,
+            // which moves a phone's uneven frames (90 kHz on Android) onto
+            // an even grid and drifts them from their sound.
+            "-enc_time_base:v",
+            "demux",
             "-c:v",
             "libsvtav1",
             "-pix_fmt",

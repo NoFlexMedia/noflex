@@ -395,3 +395,84 @@ async fn video_browsers_play_is_copied_only_to_save_space() {
     assert!(primary(&dense_files, PhotoFileOrigin::Upload).is_none());
     assert!(primary(&files(&f, works[1]).await, PhotoFileOrigin::Upload).is_some());
 }
+
+/// Each frame's time in the video `bytes`, in seconds, in order.
+fn frame_times(dir: &std::path::Path, bytes: &[u8]) -> Vec<f64> {
+    let path = dir.join("timed.mp4");
+    std::fs::write(&path, bytes).expect("write");
+    let output = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "packet=pts_time",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(&path)
+        .output()
+        .expect("ffprobe");
+    let mut times: Vec<f64> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|l| l.trim().trim_end_matches(',').parse().ok())
+        .collect();
+    times.sort_by(f64::total_cmp);
+    times
+}
+
+/// A phone's frames come when they're ready, not on a grid: an Android
+/// clip in 90 kHz ticks with two late frames keeps each frame's time in
+/// its copy, so the picture never drifts from its sound.
+#[tokio::test]
+async fn a_copy_keeps_a_phones_uneven_frame_times() {
+    let f = fixture().await;
+    let dir = f.dir.path();
+    let Some(clip) = plain_clip(
+        dir,
+        &[
+            "-vf",
+            "settb=1/90000,setpts=PTS+if(gte(N\\,10)\\,720\\,0)+if(gte(N\\,20)\\,270\\,0)",
+            "-fps_mode",
+            "passthrough",
+            "-enc_time_base:v",
+            "1/90000",
+            "-video_track_timescale",
+            "90000",
+            "-c:v",
+            "libx264",
+            "-crf",
+            "0",
+        ],
+        "PXL_20261206_101500000.mp4",
+    ) else {
+        return;
+    };
+    let original = frame_times(dir, &clip);
+    assert!(
+        original
+            .windows(2)
+            .any(|w| ((w[1] - w[0]) * 1000.0 - 41.3).abs() < 0.5),
+        "the clip has a late frame: {original:?}"
+    );
+    let ingest = ingest(&f).await;
+    let (_, work) = upload(&f, "PXL_20261206_101500000.mp4", &clip).await;
+    Deriver::new(ingest.clone(), "ffmpeg".into())
+        .run_once()
+        .await;
+    assert_eq!(Optimizer::new(ingest).optimize_once().await, 1);
+    let all = files(&f, work).await;
+    let copy = primary(&all, PhotoFileOrigin::Optimized).expect("a copy");
+    let bytes = get(
+        &f,
+        &format!("/photos/assets/{work}/files/{}", copy.media_file_id),
+        "*/*",
+    )
+    .await;
+    let copied = frame_times(dir, &bytes);
+    assert_eq!(copied.len(), original.len());
+    for (a, b) in original.iter().zip(&copied) {
+        assert!((a - b).abs() < 0.0005, "{original:?} became {copied:?}");
+    }
+}

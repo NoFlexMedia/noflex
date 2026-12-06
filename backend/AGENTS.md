@@ -33,7 +33,7 @@ A crate's `lib.rs` is the right starting point. Crates marked with an `AGENTS.md
 - `noflex-auth`: accounts, sessions, tokens.
 - `noflex-crypto`: encryption at rest: key files, wrapped keys, and the seekable segmented file format.
 - `noflex-photos`: what a photo's bytes say about it (capture time, place, camera, orientation) and the parts multi-frame captures carry: motion clips, gain maps, depth maps, Top Shot frames, the offline gazetteer that names places, and the AVIF container its optimized copies are written in, gain map included. Pure: no pixels, no filesystem; it reads files a capped range at a time (`source::Source`).
-- `noflex-vision`: what Photos' models see: each model's pre- and post-processing, face and pet clustering, duplicate grouping. Runs graphs only through its `Runner` trait; `cargo run -p noflex-vision --example analyse -- <assets> <pictures>` measures a model pin on real files.
+- `noflex-vision` ([`AGENTS.md`](crates/noflex-vision/AGENTS.md)): what Photos' models see: each model's pre- and post-processing, face and pet clustering, duplicate grouping. Runs graphs only through its `Runner` trait; `cargo run -p noflex-vision --example analyse -- <assets> <pictures>` measures a model pin on real files, and the `verify` example a face pin on verification pairs.
 - `noflex-plugin-wit`: the canonical WIT world, the single source of truth for the plugin ABI.
 - `noflex-plugin-host` ([`AGENTS.md`](crates/noflex-plugin-host/AGENTS.md)): Wasmtime runtime: registry, dispatch, hot-reload, audit, and the metadata and subtitle services built on it.
 - `noflex-plugin-sdk`: plugin-author crate: bindings macro, caching and singleflight helpers.

@@ -13,9 +13,10 @@ use noflex_storage::{
 };
 use noflex_vision::cluster::{self, Member, Plan, Settings};
 
-/// KP-RPE's cosines on a test set: 0.37–0.84 between photos of one person,
-/// under 0.2 between people. A side profile sits at the bottom of the range,
-/// so it joins someone but never founds a person with only its kind.
+/// KP-RPE's: DBSCAN at 0.45 keeps 97.7% or more of the pairs it groups
+/// right on LFW, CALFW and CPLFW, 0.15 above where it starts chaining
+/// strangers (`noflex-vision/AGENTS.md`). A side profile sits low, so it
+/// joins someone but rarely founds a person with only its kind.
 const FACES: Settings = Settings {
     join: 0.40,
     neighbour: 0.45,

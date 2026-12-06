@@ -53,8 +53,10 @@ sha256 = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"
 # as one graph (OpenKiwi's export, unchanged weights). The code is MIT; the
 # weights' pages ask users to follow WebFace12M's terms, which are research
 # only, so the export is offered for personal, non-commercial use. Not in
-# release bundles. FaceLiVTv2 is the alternative for low-power hosts, unpinned
-# until its weights' license is known.
+# release bundles. No face model with permissive weights comes close on cross-
+# age and cross-pose pairs (`backend/crates/noflex-vision/AGENTS.md`).
+# FaceLiVTv2 is the alternative for low-power hosts, unpinned until its
+# weights' license is known.
 [[model]]
 slot = "faces"
 dir = "kprpe-vitb-dfa"

@@ -44,7 +44,7 @@ mod vault;
 mod video;
 mod zip;
 
-pub use analysis::{InferenceRunner, PhotoAnalysisWorker, face_model, pet_model};
+pub use analysis::{InferenceRunner, PhotoAnalysisWorker, face_model, pet_model, workloads};
 pub use convert::{Converted, Converter};
 pub use derive::{Deriver, PREVIEW_EDGE, Pictures, THUMB_EDGE};
 pub use edit::{EditRenderer, apply as apply_edit};

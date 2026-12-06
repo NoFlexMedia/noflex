@@ -33,6 +33,7 @@ use noflex_graphql::{
 use noflex_photos::places::Gazetteer;
 use noflex_plugin_host::{
     BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, Inference, PressureHandle,
+    inference::{Needs, Workload},
 };
 use noflex_storage::{
     PhotoAsset, PhotoDerivativeKind,
@@ -92,8 +93,69 @@ fn model_of(paths: &[&str]) -> String {
         .join("+")
 }
 
-/// [`Inference`] as `noflex-vision` runs models.
-pub struct InferenceRunner(pub Arc<Inference>);
+/// Each of Photos' models runs as its own workload, so an administrator
+/// chooses its device apart from the others (Administration → Acceleration).
+/// The ids are stored with that choice; never rename one. SigLIP 2's text
+/// tower runs in a plugin, as `noflex_plugin_host::PHOTO_SEARCH_WORKLOAD`.
+pub mod workloads {
+    use super::{Needs, Workload};
+
+    pub const PICTURES: Workload = Workload {
+        id: "photos.pictures",
+        label: "Photos: pictures",
+        description: "What each photo shows, for searching by description (SigLIP 2's image tower).",
+        needs: Needs::ANY,
+    };
+    pub const FACES: Workload = Workload {
+        id: "photos.faces",
+        label: "Photos: faces",
+        description: "Finds faces in photos (YuNet).",
+        needs: Needs::ANY,
+    };
+    pub const FACE_IDENTITY: Workload = Workload {
+        id: "photos.face-identity",
+        label: "Photos: face recognition",
+        description: "Tells faces apart, to group them into people (KP-RPE).",
+        needs: Needs::ANY,
+    };
+    pub const OBJECTS: Workload = Workload {
+        id: "photos.objects",
+        label: "Photos: pets and things",
+        description: "Finds pets and everyday things, for pets and labels (RF-DETR).",
+        needs: Needs::ANY,
+    };
+    pub const PET_IDENTITY: Workload = Workload {
+        id: "photos.pet-identity",
+        label: "Photos: pet recognition",
+        description: "Tells pets apart, to group them by animal.",
+        needs: Needs::ANY,
+    };
+    pub const TEXT: Workload = Workload {
+        id: "photos.text",
+        label: "Photos: text",
+        description: "Reads the text in photos, for search (PP-OCRv5).",
+        needs: Needs::ANY,
+    };
+
+    /// Every one the analysis worker runs.
+    pub const ALL: [Workload; 6] = [PICTURES, FACES, FACE_IDENTITY, OBJECTS, PET_IDENTITY, TEXT];
+}
+
+/// [`Inference`] as `noflex-vision` runs models, as one workload.
+pub struct InferenceRunner {
+    inference: Arc<Inference>,
+    workload: Workload,
+}
+
+impl InferenceRunner {
+    pub fn new(inference: Arc<Inference>, workload: Workload) -> Self {
+        inference.ensure_workload(workload);
+        Self {
+            inference,
+            workload,
+        }
+    }
+}
 
 #[async_trait]
 impl Runner for InferenceRunner {
@@ -102,10 +164,34 @@ impl Runner for InferenceRunner {
         model: &Path,
         inputs: Vec<(String, Tensor)>,
     ) -> Result<HashMap<String, Tensor>, VisionError> {
-        self.0
-            .run(model, inputs)
+        self.inference
+            .run(self.workload.id, Needs::ANY, model, inputs)
             .await
             .map_err(|e| VisionError::Model(e.to_string()))
+    }
+}
+
+/// A runner per model, each its own workload.
+struct Runners {
+    pictures: InferenceRunner,
+    faces: InferenceRunner,
+    face_identity: InferenceRunner,
+    objects: InferenceRunner,
+    pet_identity: InferenceRunner,
+    text: InferenceRunner,
+}
+
+impl Runners {
+    fn new(inference: &Arc<Inference>) -> Self {
+        let runner = |workload| InferenceRunner::new(inference.clone(), workload);
+        Self {
+            pictures: runner(workloads::PICTURES),
+            faces: runner(workloads::FACES),
+            face_identity: runner(workloads::FACE_IDENTITY),
+            objects: runner(workloads::OBJECTS),
+            pet_identity: runner(workloads::PET_IDENTITY),
+            text: runner(workloads::TEXT),
+        }
     }
 }
 
@@ -181,7 +267,7 @@ struct Loaded {
 pub struct PhotoAnalysisWorker {
     ingest: Arc<Ingest>,
     pictures: Pictures,
-    runner: Arc<InferenceRunner>,
+    runners: Runners,
     models: Arc<ModelStore>,
     /// Set once a Photos library exists, from when the models are wanted.
     needed: std::sync::atomic::AtomicBool,
@@ -207,7 +293,7 @@ impl PhotoAnalysisWorker {
         Self {
             pictures: Pictures::new(ingest.clone(), ffmpeg),
             ingest,
-            runner: Arc::new(InferenceRunner(inference)),
+            runners: Runners::new(&inference),
             models,
             needed: std::sync::atomic::AtomicBool::new(false),
             pressure: PressureHandle::unmonitored(),
@@ -633,9 +719,10 @@ impl PhotoAnalysisWorker {
                 return Ok(record);
             }
         };
-        let runner = self.runner.as_ref();
+        let runners = &self.runners;
         if let Some(slot) = wants(&slots.semantic) {
-            let vector = siglip::embed(runner, &slots.path(files::SIGLIP), &picture).await?;
+            let vector =
+                siglip::embed(&runners.pictures, &slots.path(files::SIGLIP), &picture).await?;
             record.semantic = Some((slot.clone(), vector));
             record.slots.push((slot, SlotOutcome::Analysed));
         }
@@ -647,14 +734,20 @@ impl PhotoAnalysisWorker {
         let want_labels = wants(&slots.labels);
         let want_pets = wants(&slots.pets);
         let things = if want_labels.is_some() || want_pets.is_some() {
-            objects::detect(runner, &slots.path(files::RFDETR), &picture).await?
+            objects::detect(&runners.objects, &slots.path(files::RFDETR), &picture).await?
         } else {
             Vec::new()
         };
         if let Some(slot) = want_pets {
             let mut found = Vec::new();
             for animal in things.iter().filter(|thing| thing.is_pet()) {
-                let vector = pets::embed(runner, &slots.path(files::PET), &picture, animal).await?;
+                let vector = pets::embed(
+                    &runners.pet_identity,
+                    &slots.path(files::PET),
+                    &picture,
+                    animal,
+                )
+                .await?;
                 found.push(NewDetection {
                     id: PhotoDetectionId::new(),
                     kind: DetectionKind::Pet,
@@ -681,7 +774,7 @@ impl PhotoAnalysisWorker {
         let text = match dictionary {
             Some(dictionary) => Some(
                 ocr::read(
-                    runner,
+                    &runners.text,
                     &slots.path(files::OCR_DETECT),
                     &slots.path(files::OCR_RECOGNIZE),
                     &dictionary,
@@ -734,14 +827,19 @@ impl PhotoAnalysisWorker {
         slots: &Slots,
         picture: &RgbImage,
     ) -> Result<Vec<NewDetection>, VisionError> {
-        let runner = self.runner.as_ref();
-        let found = faces::detect(runner, &slots.path(files::YUNET), picture).await?;
+        let runners = &self.runners;
+        let found = faces::detect(&runners.faces, &slots.path(files::YUNET), picture).await?;
         let (width, height) = (picture.width() as f32, picture.height() as f32);
         let mut out = Vec::new();
         for face in found.iter().filter(|face| face.embeddable()) {
             let aligned = faces::align(picture, face);
-            let vector =
-                faces::embed(runner, &slots.path(files::FACE), &faces::KPRPE, &aligned).await?;
+            let vector = faces::embed(
+                &runners.face_identity,
+                &slots.path(files::FACE),
+                &faces::KPRPE,
+                &aligned,
+            )
+            .await?;
             out.push(NewDetection {
                 id: PhotoDetectionId::new(),
                 kind: DetectionKind::Face,

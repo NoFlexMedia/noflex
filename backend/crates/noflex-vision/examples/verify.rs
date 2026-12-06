@@ -25,7 +25,10 @@ use std::{
 };
 
 use async_trait::async_trait;
-use noflex_plugin_host::{Inference, InferenceConfig};
+use noflex_plugin_host::{
+    Inference, InferenceConfig,
+    inference::{Needs, Workload},
+};
 use noflex_vision::{
     Runner, Tensor, VisionError,
     faces::{self, Embedder, Face},
@@ -39,6 +42,14 @@ const MODELS: &[(&str, &str, Embedder)] = &[(
     faces::KPRPE,
 )];
 
+/// Every model here runs as this one workload.
+const WORKLOAD: Workload = Workload {
+    id: "vision.example",
+    label: "Vision example",
+    description: "A noflex-vision example's models.",
+    needs: Needs::ANY,
+};
+
 struct Host(Arc<Inference>);
 
 #[async_trait]
@@ -49,7 +60,7 @@ impl Runner for Host {
         inputs: Vec<(String, Tensor)>,
     ) -> Result<HashMap<String, Tensor>, VisionError> {
         self.0
-            .run(model, inputs)
+            .run(WORKLOAD.id, Needs::ANY, model, inputs)
             .await
             .map_err(|e| VisionError::Model(e.to_string()))
     }
@@ -75,10 +86,12 @@ async fn main() {
         .ok()
         .and_then(|t| t.parse().ok())
         .unwrap_or(4);
-    let host = Host(Arc::new(Inference::new(InferenceConfig {
+    let inference = Arc::new(Inference::new(InferenceConfig {
         threads,
         ..InferenceConfig::default()
-    })));
+    }));
+    inference.register_workload(WORKLOAD, None);
+    let host = Host(inference);
     let yunet = assets.join("yunet/face_detection_yunet_2023mar.onnx");
     let model = assets.join(file);
     println!("{name}, {threads} threads");

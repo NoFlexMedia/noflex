@@ -318,6 +318,13 @@ async fn run(
     // where an administrator wants each kind of model to run, and which model.
     let inference = plugin_registry.inference();
     inference.register_workload(noflex_plugin_host::SEARCH_WORKLOAD, Some(cfg.search.device));
+    // Photos' models, each on the CPU until an administrator moves it.
+    for workload in noflex_server::photos::workloads::ALL
+        .into_iter()
+        .chain([noflex_plugin_host::PHOTO_SEARCH_WORKLOAD])
+    {
+        inference.register_workload(workload, None);
+    }
     match storage.workload_devices().await {
         Ok(devices) => {
             for (workload, device) in devices {

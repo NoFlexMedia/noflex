@@ -239,6 +239,8 @@ pub struct PluginCtx {
     pub inference: Arc<crate::Inference>,
     /// What the manifest's `[inference]` says its models need.
     pub inference_needs: crate::inference::Needs,
+    /// Whose device setting `host-inference` runs under.
+    pub inference_workload: crate::inference::Workload,
     pub limits: PluginLimitState,
     /// What `host-load.pressure` reports.
     pub pressure: crate::PressureHandle,
@@ -274,6 +276,7 @@ pub struct PluginCtxParts {
     pub embedding_pooling: crate::inference::EmbeddingPooling,
     pub inference: Arc<crate::Inference>,
     pub inference_needs: crate::inference::Needs,
+    pub inference_workload: crate::inference::Workload,
     pub limits: PluginLimits,
     /// Shared by every store the instance task builds, so the host can read
     /// the live instance's memory.
@@ -303,6 +306,7 @@ impl PluginCtxParts {
         .with_assets(self.assets.clone())
         .with_inference(self.inference.clone())
         .with_inference_needs(self.inference_needs)
+        .with_inference_workload(self.inference_workload)
         .with_egress_hosts(self.http_egress_hosts.clone())
         .with_limits_reporting(self.limits.clone(), self.memory.clone())
         .with_pressure(self.pressure.clone())
@@ -365,6 +369,7 @@ impl PluginCtx {
             models_dir: None,
             embedding_pooling: Default::default(),
             inference_needs: Default::default(),
+            inference_workload: crate::SEARCH_WORKLOAD,
             inference: Arc::default(),
             limits,
             pressure: crate::PressureHandle::unmonitored(),
@@ -400,6 +405,12 @@ impl PluginCtx {
     /// Hold this instance's models to `needs`.
     pub fn with_inference_needs(mut self, needs: crate::inference::Needs) -> Self {
         self.inference_needs = needs;
+        self
+    }
+
+    /// Run this instance's models as `workload`.
+    pub fn with_inference_workload(mut self, workload: crate::inference::Workload) -> Self {
+        self.inference_workload = workload;
         self
     }
 
@@ -1173,8 +1184,8 @@ impl host_inference::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
     ) -> wasmtime::Result<Result<Vec<Vec<f32>>, embedder_types::PluginError>> {
         use embedder_types::PluginError;
 
-        let (plugin_id, capabilities, assets, models_dir, pooling, inference, needs) = accessor
-            .with(|mut access| {
+        let (plugin_id, capabilities, assets, models_dir, pooling, inference, needs, workload) =
+            accessor.with(|mut access| {
                 let ctx = access.get();
                 (
                     ctx.plugin_id.clone(),
@@ -1184,6 +1195,7 @@ impl host_inference::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
                     ctx.embedding_pooling,
                     ctx.inference.clone(),
                     ctx.inference_needs,
+                    ctx.inference_workload,
                 )
             });
         let sequences = tokens.len() as u64;
@@ -1218,10 +1230,10 @@ impl host_inference::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
                 ))));
             }
         };
-        inference.ensure_workload(crate::SEARCH_WORKLOAD);
+        inference.ensure_workload(workload);
         finish(
             inference
-                .embed_tokens(crate::SEARCH_WORKLOAD.id, needs, &path, tokens, pooling)
+                .embed_tokens(workload.id, needs, &path, tokens, pooling)
                 .await
                 .map_err(|e| PluginError::Unavailable(e.to_string())),
         )

@@ -1270,6 +1270,10 @@ impl LoadedPlugin {
             embedding_pooling,
             inference: runtime_config.inference.clone(),
             inference_needs: manifest.inference.needs(),
+            inference_workload: match embedding.as_ref().map(|claim| claim.purpose) {
+                Some(crate::EmbeddingPurpose::Photos) => crate::PHOTO_SEARCH_WORKLOAD,
+                _ => crate::SEARCH_WORKLOAD,
+            },
             limits,
             memory: Arc::clone(&memory),
             pressure: runtime_config.pressure.clone(),

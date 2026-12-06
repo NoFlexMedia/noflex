@@ -12,9 +12,20 @@
 use std::{collections::HashMap, path::Path, sync::Arc, time::Instant};
 
 use async_trait::async_trait;
-use noflex_plugin_host::{Inference, InferenceConfig, InferenceDevice};
+use noflex_plugin_host::{
+    Inference, InferenceConfig, InferenceDevice,
+    inference::{Needs, Workload},
+};
 use noflex_vision::{
     Runner, Tensor, VisionError, faces, labels, objects, ocr, pets, phash, siglip,
+};
+
+/// Every model here runs as this one workload.
+const WORKLOAD: Workload = Workload {
+    id: "vision.example",
+    label: "Vision example",
+    description: "A noflex-vision example's models.",
+    needs: Needs::ANY,
 };
 
 struct Host(Arc<Inference>);
@@ -27,7 +38,7 @@ impl Runner for Host {
         inputs: Vec<(String, Tensor)>,
     ) -> Result<HashMap<String, Tensor>, VisionError> {
         self.0
-            .run(model, inputs)
+            .run(WORKLOAD.id, Needs::ANY, model, inputs)
             .await
             .map_err(|e| VisionError::Model(e.to_string()))
     }
@@ -41,10 +52,8 @@ async fn main() {
         Ok("gpu") => InferenceDevice::Gpu,
         _ => InferenceDevice::Cpu,
     };
-    let inference = Arc::new(Inference::new(InferenceConfig {
-        device,
-        ..InferenceConfig::default()
-    }));
+    let inference = Arc::new(Inference::new(InferenceConfig::default()));
+    inference.register_workload(WORKLOAD, Some(device));
     let host = Host(inference.clone());
     let dictionary = ocr::Dictionary::from_inference_yml(
         &std::fs::read_to_string(assets.join("pp-ocrv5-mobile-rec/inference.yml"))
@@ -178,5 +187,9 @@ async fn main() {
             .collect();
         println!("{name}: {}", alike.join(", "));
     }
-    println!("device: {:?}", inference.device_in_use());
+    let in_use = inference
+        .workload(WORKLOAD.id)
+        .and_then(|status| status.in_use)
+        .map(|in_use| in_use.to_string());
+    println!("device: {in_use:?}");
 }

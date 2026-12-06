@@ -76,6 +76,14 @@ pub const SEARCH_WORKLOAD: noflex_inference::Workload = noflex_inference::Worklo
     description: "Text embeddings that find movies and shows by what they're about.",
     needs: noflex_inference::Needs::ANY,
 };
+/// Photo searches' text embeddings: SigLIP 2's text tower, which an embedder
+/// plugin whose `[embedding] purpose` is `photos` runs through `host-inference`.
+pub const PHOTO_SEARCH_WORKLOAD: noflex_inference::Workload = noflex_inference::Workload {
+    id: "photos.search",
+    label: "Photos: search",
+    description: "Turns a search of Photos into the picture model's terms (SigLIP 2's text tower).",
+    needs: noflex_inference::Needs::ANY,
+};
 pub use local_model::ProbeError;
 pub use manifest::{
     EmbeddingClaim, EmbeddingPurpose, HookKind, ManifestParseError, PluginManifest, PriorityKey,

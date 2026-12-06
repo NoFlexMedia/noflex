@@ -22,6 +22,7 @@ pub async fn spawn(
     let mut attempt = 0;
     let child = loop {
         let mut cmd = Command::new(binary);
+        request.input.apply_env(&mut cmd);
         cmd.args(&argv[1..])
             .stdin(Stdio::null())
             // stdout carries `-progress` blocks; stderr the error tail.

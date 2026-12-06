@@ -9,6 +9,10 @@ The ffmpeg subprocess manager: playback decisions, HLS planning, hardware detect
 - **Runs splice because their timestamps agree**: source time plus `PTS_PAD_SECS`, which gives every run the same init segment. Don't use `-copyts`, which misplaces streams of a source that doesn't start at zero; audio is re-encoded in runs (`audio_for_runs`), as copied audio ignores the input seek.
 
 ## Dolby Vision
+## Inputs
+
+- **Every argv names its input's protocols** (`TranscodeInput`): `file` for a library file, the network list for a tuner. A `Lent` file (a photo's video, sealed on disk) is read over `http,tcp` only, as the demuxers it names (`-format_whitelist`), and its lender's proxy and secret go in ffmpeg's environment (`TranscodeInput::apply_env`), never its arguments. Its container's metadata and chapters never reach the output (`-map_metadata -1`), as they say where it was taken.
+
 
 - **A copy keeps Dolby Vision only for a client that presents it**, with `-strict unofficial`, without which ffmpeg silently drops the `dvcC` box. For any other client the RPUs are stripped (`dovi_rpu=strip=1`), so a Dolby Vision decoder on the other end can't misfire. The copy plan's `source` range tells the two apart.
 - **Profile 7 is `DOVI_WITH_EL`, and goes out over HLS as its HDR10 base**, stripped: `dvh1.07` isn't a valid HLS codec, and the pinned ffmpeg can't convert 7 to 8.1.

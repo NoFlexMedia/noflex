@@ -38,6 +38,28 @@ pub enum TranscodeInput {
     File(PathBuf),
     /// A network stream; construct through [`TranscodeInput::url`].
     Url(String),
+    /// A file another process lends over plain HTTP on the loopback
+    /// interface for as long as the job runs, read only as one of `formats`
+    /// (`-format_whitelist`). ffmpeg reaches it through `proxy`, which goes
+    /// in its environment, never its arguments, as it carries the lender's
+    /// secret. It's a user's upload, so its container's metadata (where it
+    /// was taken) and chapters never reach the output.
+    Lent {
+        url: String,
+        proxy: LendingProxy,
+        formats: &'static str,
+    },
+}
+
+/// `http_proxy` for an ffmpeg reading a [`TranscodeInput::Lent`] file: the
+/// lender's address with its secret as the credentials. Never printed.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LendingProxy(pub String);
+
+impl std::fmt::Debug for LendingProxy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LendingProxy(..)")
+    }
 }
 
 impl TranscodeInput {
@@ -56,6 +78,19 @@ impl TranscodeInput {
         match self {
             TranscodeInput::File(_) => "file",
             TranscodeInput::Url(_) => NETWORK_PROTOCOL_WHITELIST,
+            TranscodeInput::Lent { .. } => "http,tcp",
+        }
+    }
+
+    /// What ffmpeg's environment needs to read it: a lent file's proxy.
+    /// `no_proxy` is cleared, as the lender is on the loopback interface,
+    /// which it commonly names.
+    pub fn apply_env(&self, command: &mut tokio::process::Command) {
+        if let TranscodeInput::Lent { proxy, .. } = self {
+            command
+                .env("http_proxy", &proxy.0)
+                .env_remove("no_proxy")
+                .env_remove("NO_PROXY");
         }
     }
 
@@ -64,14 +99,14 @@ impl TranscodeInput {
     pub fn ffmpeg_arg(&self) -> String {
         match self {
             TranscodeInput::File(path) => format!("file:{}", path.display()),
-            TranscodeInput::Url(url) => url.clone(),
+            TranscodeInput::Url(url) | TranscodeInput::Lent { url, .. } => url.clone(),
         }
     }
 
     pub fn as_path(&self) -> Option<&Path> {
         match self {
             TranscodeInput::File(path) => Some(path),
-            TranscodeInput::Url(_) => None,
+            TranscodeInput::Url(_) | TranscodeInput::Lent { .. } => None,
         }
     }
 }
@@ -298,6 +333,9 @@ pub fn build_ffmpeg_argv(req: &TranscodeRequest) -> Vec<String> {
         // stream's zero at `start_secs`, where the session reports it.
         argv.extend(["-copypriorss", "0"].map(String::from));
     }
+    if matches!(req.input, TranscodeInput::Lent { .. }) {
+        argv.extend(["-map_metadata", "-1", "-map_chapters", "-1"].map(String::from));
+    }
     if req.segment.start_number.is_some() {
         let start = req.start_secs.unwrap_or(0.0);
         argv.extend([
@@ -327,9 +365,11 @@ fn push_input(argv: &mut Vec<String>, req: &TranscodeRequest, duration: Option<f
     argv.extend([
         "-protocol_whitelist".to_string(),
         req.input.protocol_whitelist().to_string(),
-        "-i".to_string(),
-        req.input.ffmpeg_arg(),
     ]);
+    if let TranscodeInput::Lent { formats, .. } = &req.input {
+        argv.extend(["-format_whitelist".to_string(), (*formats).to_string()]);
+    }
+    argv.extend(["-i".to_string(), req.input.ffmpeg_arg()]);
 }
 
 fn push_streams(argv: &mut Vec<String>, req: &TranscodeRequest) {
@@ -975,6 +1015,26 @@ mod tests {
             NETWORK_PROTOCOL_WHITELIST
         );
         assert_eq!(after(&argv, "-i"), "https://tuner.local/ch/7.m3u8");
+    }
+
+    /// A lent file is read as its container alone, its secret stays out of
+    /// the arguments, and nothing of where it was taken reaches the output.
+    #[test]
+    fn lent_input_is_read_as_its_container_without_its_metadata() {
+        let mut r = req(Encoder::Software264);
+        r.input = TranscodeInput::Lent {
+            url: "http://127.0.0.1:4000/lease".into(),
+            proxy: LendingProxy("http://lease:secret@127.0.0.1:4000".into()),
+            formats: "mov,matroska",
+        };
+        let argv = build_ffmpeg_argv(&r);
+        assert_eq!(after(&argv, "-protocol_whitelist"), "http,tcp");
+        assert_eq!(after(&argv, "-format_whitelist"), "mov,matroska");
+        assert_eq!(after(&argv, "-i"), "http://127.0.0.1:4000/lease");
+        assert_eq!(after(&argv, "-map_metadata"), "-1");
+        assert_eq!(after(&argv, "-map_chapters"), "-1");
+        assert!(!argv.iter().any(|a| a.contains("secret")), "{argv:?}");
+        assert!(!format!("{r:?}").contains("secret"));
     }
 
     #[test]

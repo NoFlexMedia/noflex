@@ -125,7 +125,7 @@ class _PlacesPageState extends State<PlacesPage> {
     }
   }
 
-  /// Show the photos under a dot, read a few at a time.
+  /// Show the photos under a dot.
   Future<void> _pick(List<String> ids) async {
     final at = ++_pickedAt;
     batch(() {

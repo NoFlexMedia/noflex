@@ -6,12 +6,16 @@
 
 import 'dart:async';
 
+import 'package:ferry/ferry.dart';
 import 'package:flutter/material.dart';
+
+import '../../di.dart';
+import '../../graphql/queries/__generated__/photo_assets_by_id.req.gql.dart';
+import '../../services/graphql.dart';
 
 import '../../layout/window.dart';
 import '../../widgets/nf_state.dart';
 
-import 'photo_details.dart';
 import 'photo_models.dart';
 import 'scope_view.dart';
 import 'scoped_timeline.dart';
@@ -90,21 +94,25 @@ class PhotoSet {
   }
 }
 
-/// [ids]' photos, read a few at a time, in no particular order; ones that
-/// are gone are left out.
+/// [ids]' photos, read [_most] to a request (the most `photoAssets` takes),
+/// in no particular order; ones that are gone are left out.
 Future<List<RemotePhoto>> readPhotos(List<String> ids) async {
+  final graphql = getIt<GraphqlService>();
   final found = <RemotePhoto>[];
-  final queue = [...ids];
-  Future<void> worker() async {
-    while (queue.isNotEmpty) {
-      final detail = await photoDetails.read(queue.removeLast());
-      if (detail != null) found.add(RemotePhoto.fromTile(detail));
-    }
+  for (var at = 0; at < ids.length; at += _most) {
+    final data = await graphql.run(
+      GPhotoAssetsByIdReq(
+        (b) => b
+          ..fetchPolicy = FetchPolicy.NetworkOnly
+          ..vars.workIds.addAll(ids.skip(at).take(_most)),
+      ),
+    );
+    found.addAll(data.photoAssets.map(RemotePhoto.fromTile));
   }
-
-  await Future.wait([for (var i = 0; i < 8; i++) worker()]);
   return found;
 }
+
+const _most = 500;
 
 /// Photos arriving, in the shape the timeline will draw them: a month's
 /// heading and justified rows, under [top] of the page's own heading.

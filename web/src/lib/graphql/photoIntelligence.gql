@@ -10,8 +10,9 @@ fragment PhotoClusterCard on PhotoCluster {
   cover { id box { x y width height } asset { workId thumbUrl thumbhash aspectRatio } }
 }
 
-query PhotoSearch($query: String!) @cache(policy: NetworkOnly) {
-  photoSearch(query: $query, first: 120) {
+# 200 is the most a search returns.
+query PhotoSearch($query: String!, $first: Int = 100) @cache(policy: NetworkOnly) {
+  photoSearch(query: $query, first: $first) {
     similarity
     matchedFields
     asset { ...PhotoTile }
@@ -23,9 +24,15 @@ query PhotoPeople @cache(policy: CacheAndNetwork) {
   pets: photoPeople(kind: PET, includeHidden: true) { ...PhotoClusterCard }
 }
 
+# A page of photos at a time: the cluster's or place's assetCount says
+# how many there are, and the rest come by offset.
 query PhotoClusterPage($id: ID!) @cache(policy: CacheAndNetwork) {
   photoCluster(id: $id) { ...PhotoClusterCard }
-  photoClusterAssets(id: $id) { ...PhotoTile }
+  photoClusterAssets(id: $id, first: 300) { ...PhotoTile }
+}
+
+query PhotoClusterMore($id: ID!, $offset: Int!) @cache(policy: NetworkOnly) {
+  photoClusterAssets(id: $id, first: 300, offset: $offset) { ...PhotoTile }
 }
 
 query PhotoDetectionsOf($workId: ID!) @cache(policy: NetworkOnly) {
@@ -44,7 +51,11 @@ query PhotoPlaces @cache(policy: CacheAndNetwork) {
 }
 
 query PhotoPlaceAssets($id: ID!) @cache(policy: CacheAndNetwork) {
-  photoPlaceAssets(id: $id) { ...PhotoTile }
+  photoPlaceAssets(id: $id, first: 300) { ...PhotoTile }
+}
+
+query PhotoPlaceMore($id: ID!, $offset: Int!) @cache(policy: NetworkOnly) {
+  photoPlaceAssets(id: $id, first: 300, offset: $offset) { ...PhotoTile }
 }
 
 query PhotoDuplicates @cache(policy: NetworkOnly) {

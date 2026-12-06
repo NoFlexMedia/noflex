@@ -430,7 +430,7 @@ pub trait PhotoIntelligenceStorage: Send + Sync {
         cluster: PhotoClusterId,
     ) -> StorageResult<Option<PhotoCluster>>;
 
-    /// The photos `cluster` is in, newest first.
+    /// The photos `cluster` is in, newest first, `offset` of them on.
     async fn photo_cluster_assets(
         &self,
         library: LibraryId,
@@ -458,6 +458,7 @@ pub trait PhotoIntelligenceStorage: Send + Sync {
         &self,
         library: LibraryId,
         cluster: PhotoClusterId,
+        offset: u32,
         hidden: bool,
     ) -> StorageResult<PhotoCluster>;
 
@@ -505,7 +506,8 @@ pub trait PhotoIntelligenceStorage: Send + Sync {
         work: WorkId,
     ) -> StorageResult<Vec<(u32, String)>>;
 
-    /// Photos taken in `place` or anywhere within it, newest first.
+    /// Photos taken in `place` or anywhere within it, newest first,
+    /// `offset` of them on.
     async fn photo_place_assets(
         &self,
         library: LibraryId,
@@ -533,6 +535,7 @@ pub trait PhotoIntelligenceStorage: Send + Sync {
 
     /// Pairs the owner said aren't duplicates.
     async fn photo_duplicate_dismissals(
+        offset: u32,
         &self,
         library: LibraryId,
     ) -> StorageResult<Vec<(WorkId, WorkId)>>;

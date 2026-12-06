@@ -222,6 +222,7 @@ where
     photo_intelligence::photo_corrections_stand(store).await;
     photo_intelligence::partner_share_limited_to_people(store).await;
     photo_intelligence::burst_frames_stand_behind_their_cover(store).await;
+    photo_intelligence::photo_lists_come_a_page_at_a_time(store).await;
     episodes_are_rated_as_their_series(store).await;
     batch_work_reads_preserve_order_and_access(store).await;
     watch_room_lifecycle(store).await;

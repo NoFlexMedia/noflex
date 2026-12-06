@@ -1113,7 +1113,7 @@ pub(crate) async fn cluster_assets(
         &format!(
             "a.library_id = ?1 AND {LISTED} AND a.work_id IN \
              (SELECT d.work_id FROM photo_detections d WHERE d.cluster_id = ?2 AND d.library_id = ?1) \
-             ORDER BY a.taken_at DESC, a.work_id DESC LIMIT ?3"
+             ORDER BY a.taken_at DESC, a.work_id DESC LIMIT ?3 OFFSET ?4"
         ),
         vec![
             library_value(library),
@@ -1151,6 +1151,7 @@ pub(crate) async fn rename_cluster(
     conn: &Connection,
     library: LibraryId,
     cluster: PhotoClusterId,
+    offset: u32,
     name: Option<&str>,
 ) -> StorageResult<PhotoCluster> {
     let changed = conn
@@ -1163,6 +1164,7 @@ pub(crate) async fn rename_cluster(
             ],
         )
         .await
+            Value::Integer(i64::from(offset)),
         .map_err(map_turso)?;
     if changed == 0 {
         return Err(StorageError::NotFound);
@@ -1458,7 +1460,7 @@ pub(crate) async fn place_assets(
             "a.library_id = ?1 AND {LISTED} AND a.work_id IN \
              (SELECT ta.target_id FROM tag_assignments ta JOIN tags t ON t.id = ta.tag_id \
               WHERE ta.target_kind = 'work' AND ta.tag_id = ?2 AND t.namespace = ?3) \
-             ORDER BY a.taken_at DESC, a.work_id DESC LIMIT ?4"
+             ORDER BY a.taken_at DESC, a.work_id DESC LIMIT ?4 OFFSET ?5"
         ),
         vec![
             library_value(library),
@@ -1495,6 +1497,7 @@ pub(crate) async fn map_points(
             match row.get_value(index).map_err(map_turso)? {
                 Value::Real(v) => Ok(v),
                 Value::Integer(v) => Ok(v as f64),
+    offset: u32,
                 _ => Err(StorageError::Backend("expected a number".into())),
             }
         };
@@ -1509,6 +1512,7 @@ pub(crate) async fn map_points(
 
 // ---- Duplicates --------------------------------------------------------
 
+            Value::Integer(i64::from(offset)),
 pub(crate) async fn hashes(
     conn: &Connection,
     library: LibraryId,

@@ -7,7 +7,7 @@
   import UserCircle from "phosphor-svelte/lib/UserCircle";
   import { pushState, replaceState } from "$app/navigation";
   import { page } from "$app/state";
-  import { PhotoDetectionsOfStore, graphql } from "$houdini";
+  import { PhotoClusterMoreStore, PhotoDetectionsOfStore, graphql } from "$houdini";
   import { failure, refetch, request } from "$lib/graphql.js";
   import { attempt } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
@@ -20,7 +20,22 @@
   let result = $derived($store);
   let error = $derived(failure(result));
   let cluster = $derived(result.data?.photoCluster ?? null);
-  let assets = $derived(result.data?.photoClusterAssets ?? []);
+  // The first page comes with the page; the rest a page at a time.
+  const PAGE = 300;
+  let later = $state([]);
+  let ended = $state(false);
+  $effect(() => { void result.data; later = []; ended = false; });
+  let assets = $derived([...(result.data?.photoClusterAssets ?? []), ...later]);
+  let total = $derived(cluster?.assetCount ?? 0);
+  let loadingMore = $state(false);
+  async function loadMore() {
+    loadingMore = true;
+    const page = await attempt(async () => (await request(new PhotoClusterMoreStore(), { id: cluster.id, offset: assets.length })).photoClusterAssets);
+    loadingMore = false;
+    if (!page) return;
+    later = [...later, ...page];
+    ended = page.length < PAGE;
+  }
   let pet = $derived(cluster?.kind === "PET");
 
   // ---- Naming, on Enter or leaving the field ----
@@ -110,6 +125,12 @@
     </header>
     {#if selecting}<p class="hint">Pick the photos {cluster.name ?? (pet ? "this pet" : "this person")} isn’t in. They won’t be put back.</p>{/if}
     <AssetGrid {assets} onopen={open} selected={selecting ? selected : null} ontoggle={toggle} />
+    {#if assets.length < total && !ended}
+      <div class="more">
+        <span>{assets.length.toLocaleString()} of {total.toLocaleString()} shown</span>
+        <button class="btn" type="button" onclick={loadMore} disabled={loadingMore}>{#if loadingMore}<span class="spinner sm"></span>{/if}Show more</button>
+      </div>
+    {/if}
   {/if}
 </div>
 
@@ -128,4 +149,5 @@
   .actions { display: flex; gap: 8px; flex-wrap: wrap; }
   .hint { color: var(--text-2); margin: -8px 0 14px; }
   .skeleton.head { height: 88px; width: 320px; border-radius: 44px; }
+  .more { display: grid; justify-items: center; gap: 10px; margin-top: 20px; color: var(--text-3); font-size: 0.88rem; }
 </style>

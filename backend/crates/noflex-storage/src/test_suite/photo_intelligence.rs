@@ -251,7 +251,7 @@ pub(super) async fn photo_intelligence_stays_in_its_library<S: Storage + ?Sized>
         assert_eq!(city.name, "San Francisco");
         assert_eq!(
             store
-                .photo_place_assets(library, city.tag_id, 10)
+                .photo_place_assets(library, city.tag_id, 10, 0)
                 .await
                 .expect("place")
                 .iter()
@@ -361,7 +361,7 @@ pub(super) async fn photo_intelligence_stays_in_its_library<S: Storage + ?Sized>
     }
     assert!(
         store
-            .photo_cluster_assets(theirs, my_person, 10)
+            .photo_cluster_assets(theirs, my_person, 10, 0)
             .await
             .expect("assets")
             .is_empty()
@@ -612,7 +612,7 @@ pub(super) async fn burst_frames_stand_behind_their_cover<S: Storage + ?Sized>(s
     assert_eq!(
         listed(
             store
-                .photo_cluster_assets(library, analysed.person, 10)
+                .photo_cluster_assets(library, analysed.person, 10, 0)
                 .await
                 .expect("assets")
         ),
@@ -623,7 +623,7 @@ pub(super) async fn burst_frames_stand_behind_their_cover<S: Storage + ?Sized>(s
         assert_eq!(
             listed(
                 store
-                    .photo_place_assets(library, place.tag_id, 10)
+                    .photo_place_assets(library, place.tag_id, 10, 0)
                     .await
                     .expect("place")
             ),
@@ -711,7 +711,7 @@ pub(super) async fn locked_is_left_out<S: Storage + ?Sized>(
     assert_eq!(person.cover.map(|c| c.work_id), Some(kept));
     assert_eq!(
         store
-            .photo_cluster_assets(library, analysed.person, 10)
+            .photo_cluster_assets(library, analysed.person, 10, 0)
             .await
             .expect("assets")
             .iter()
@@ -748,7 +748,7 @@ pub(super) async fn locked_is_left_out<S: Storage + ?Sized>(
         assert_eq!(place.cover_id, kept);
         assert!(
             store
-                .photo_place_assets(library, place.tag_id, 10)
+                .photo_place_assets(library, place.tag_id, 10, 0)
                 .await
                 .expect("place")
                 .iter()
@@ -945,4 +945,44 @@ pub(super) async fn partner_share_limited_to_people<S: Storage + ?Sized>(store: 
         .await
         .expect("whole");
     assert!(sees(works[2]).await);
+}
+
+/// A person's or a place's photos come a page at a time.
+pub(super) async fn photo_lists_come_a_page_at_a_time<S: Storage + ?Sized>(store: &S) {
+    let (library, works) = library_with(store, "intel-pages", &[151, 152, 153], |seed, new| {
+        new.asset.taken_at += time::Duration::minutes(i64::from(seed));
+    })
+    .await;
+    let analysed = analyse_alike(store, library, &works[..2]).await;
+
+    let listed = |assets: Vec<crate::photos::PhotoAsset>| {
+        assets.iter().map(|a| a.work_id).collect::<Vec<_>>()
+    };
+    let newest_first = vec![works[1], works[0]];
+    let mut person = Vec::new();
+    for offset in 0..3 {
+        person.extend(listed(
+            store
+                .photo_cluster_assets(library, analysed.person, 1, offset)
+                .await
+                .expect("person"),
+        ));
+    }
+    assert_eq!(person, newest_first, "pages of one, in order, then none");
+    let city = store
+        .photo_places(library)
+        .await
+        .expect("places")
+        .into_iter()
+        .find(|p| p.level == 2)
+        .expect("city");
+    assert_eq!(
+        listed(
+            store
+                .photo_place_assets(library, city.tag_id, 1, 1)
+                .await
+                .expect("place")
+        ),
+        vec![works[0]]
+    );
 }

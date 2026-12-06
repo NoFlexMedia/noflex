@@ -129,13 +129,14 @@ impl PhotoIntelligenceStorage for TursoStore {
         limit: u32,
     ) -> StorageResult<Vec<PhotoAsset>> {
         let (_schema, conn) = self.reader().await?;
-        repo::cluster_assets(&conn, library, cluster, limit).await
+        repo::cluster_assets(&conn, library, cluster, limit, offset).await
     }
 
     async fn photo_detections_of(
         &self,
         library: LibraryId,
         work: WorkId,
+        offset: u32,
     ) -> StorageResult<Vec<PhotoDetection>> {
         let (_schema, conn) = self.reader().await?;
         repo::detections_of(&conn, library, work).await
@@ -226,13 +227,14 @@ impl PhotoIntelligenceStorage for TursoStore {
         limit: u32,
     ) -> StorageResult<Vec<PhotoAsset>> {
         let (_schema, conn) = self.reader().await?;
-        repo::place_assets(&conn, library, place, limit).await
+        repo::place_assets(&conn, library, place, limit, offset).await
     }
 
     async fn photo_map_points(
         &self,
         library: LibraryId,
         limit: u32,
+        offset: u32,
     ) -> StorageResult<Vec<PhotoMapPoint>> {
         let (_schema, conn) = self.reader().await?;
         repo::map_points(&conn, library, limit).await

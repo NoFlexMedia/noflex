@@ -6593,7 +6593,8 @@ type Query {
 	Search the caller's photos by what they show (in any language), the
 	text in them, where they were taken, who and which pet is in them,
 	labels, the month or year, and the camera. Ranked by reciprocal rank
-	fusion of each; empty without a library.
+	fusion of each, the best `first` (60 unless asked, 200 at most);
+	empty without a library.
 	"""
 	photoSearch(query: String!, first: Int): [PhotoSearchHit!]!
 	"""
@@ -6606,9 +6607,10 @@ type Query {
 	"""
 	photoCluster(id: ID!): PhotoCluster
 	"""
-	The photos a person or pet is in, newest first.
+	The photos a person or pet is in, newest first, from `offset` on;
+	the person's `assetCount` says how many there are in all.
 	"""
-	photoClusterAssets(id: ID!, first: Int): [PhotoAsset!]!
+	photoClusterAssets(id: ID!, first: Int, offset: Int! = 0): [PhotoAsset!]!
 	"""
 	The faces and pets found in one of the caller's photos.
 	"""
@@ -6619,9 +6621,10 @@ type Query {
 	"""
 	photoPlaces: [PhotoPlace!]!
 	"""
-	The caller's photos taken in a place, newest first.
+	The caller's photos taken in a place, newest first, from `offset`
+	on; the place's `assetCount` says how many there are in all.
 	"""
-	photoPlaceAssets(id: ID!, first: Int): [PhotoAsset!]!
+	photoPlaceAssets(id: ID!, first: Int, offset: Int! = 0): [PhotoAsset!]!
 	"""
 	Where each of the caller's photos with a position was taken, newest
 	first, for a map.

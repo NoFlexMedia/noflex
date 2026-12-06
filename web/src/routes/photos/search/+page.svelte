@@ -14,6 +14,14 @@
   let hits = $derived(result?.data?.photoSearch ?? []);
   let assets = $derived(hits.map((hit) => hit.asset));
   let error = $derived(failure(result));
+  // A search answers its best matches only, 200 at most.
+  const MOST = 200;
+  let asked = $derived(result?.variables?.first ?? 100);
+  let more = $state(false);
+  async function showMore() {
+    more = true;
+    try { await store.fetch({ variables: { query: data.query, first: MOST } }); } finally { more = false; }
+  }
 
   const WHY = { person: "Who’s in it", pet: "The pet in it", place: "Where it was taken", label: "What’s in it", text: "Its text", camera: "Its camera", date: "When it was taken", meaning: "What it shows" };
   const why = (hit) => WHY[hit.matchedFields[0]] ?? "";
@@ -34,8 +42,17 @@
   {:else if !hits.length}
     <State icon={MagnifyingGlass} title="Nothing matches" message={`No photos match “${data.query}”. Photos are searchable once the server has read them, a little after they’re uploaded.`} />
   {:else}
-    <p class="count">{hits.length} {hits.length === 1 ? "photo" : "photos"} for “{data.query}”</p>
+    <p class="count">{hits.length < asked ? "" : "The best "}{hits.length} {hits.length === 1 ? "photo" : "photos"} for “{data.query}”</p>
     <AssetGrid {assets} onopen={open} label={(asset) => why(hits.find((hit) => hit.asset.workId === asset.workId))} />
+    {#if hits.length >= asked}
+      <div class="more">
+        {#if asked < MOST}
+          <button class="btn" type="button" onclick={showMore} disabled={more}>{#if more}<span class="spinner sm"></span>{/if}Show more</button>
+        {:else}
+          <p>Only the {MOST} closest matches are shown. Add a word, a place or a year to narrow the search.</p>
+        {/if}
+      </div>
+    {/if}
   {/if}
 </div>
 
@@ -45,5 +62,6 @@
 
 <style>
   .count { color: var(--text-2); margin: -6px 0 14px; font-size: 0.92rem; }
+  .more { display: flex; justify-content: center; margin-top: 20px; color: var(--text-3); font-size: 0.88rem; text-align: center; }
   .skeleton.results { height: 50vh; border-radius: 12px; }
 </style>

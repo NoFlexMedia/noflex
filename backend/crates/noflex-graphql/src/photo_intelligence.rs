@@ -177,7 +177,8 @@ impl PhotoIntelligenceQuery {
     /// Search the caller's photos by what they show (in any language), the
     /// text in them, where they were taken, who and which pet is in them,
     /// labels, the month or year, and the camera. Ranked by reciprocal rank
-    /// fusion of each; empty without a library.
+    /// fusion of each, the best `first` (60 unless asked, 200 at most);
+    /// empty without a library.
     async fn photo_search(
         &self,
         ctx: &Context<'_>,
@@ -330,18 +331,25 @@ impl PhotoIntelligenceQuery {
             .map_err(gql_err)
     }
 
-    /// The photos a person or pet is in, newest first.
+    /// The photos a person or pet is in, newest first, from `offset` on;
+    /// the person's `assetCount` says how many there are in all.
     async fn photo_cluster_assets(
         &self,
         ctx: &Context<'_>,
         id: PhotoClusterId,
         first: Option<u32>,
+        #[graphql(default)] offset: u32,
     ) -> async_graphql::Result<Vec<PhotoAsset>> {
         let Some(library) = own(ctx).await? else {
             return Ok(Vec::new());
         };
         storage(ctx)?
-            .photo_cluster_assets(library.library_id, id, self::first(first, 500, MAX_FIRST))
+            .photo_cluster_assets(
+                library.library_id,
+                id,
+                self::first(first, 500, MAX_FIRST),
+                offset,
+            )
             .await
             .map_err(gql_err)
     }
@@ -373,18 +381,25 @@ impl PhotoIntelligenceQuery {
             .map_err(gql_err)
     }
 
-    /// The caller's photos taken in a place, newest first.
+    /// The caller's photos taken in a place, newest first, from `offset`
+    /// on; the place's `assetCount` says how many there are in all.
     async fn photo_place_assets(
         &self,
         ctx: &Context<'_>,
         id: TagId,
         first: Option<u32>,
+        #[graphql(default)] offset: u32,
     ) -> async_graphql::Result<Vec<PhotoAsset>> {
         let Some(library) = own(ctx).await? else {
             return Ok(Vec::new());
         };
         storage(ctx)?
-            .photo_place_assets(library.library_id, id, self::first(first, 500, MAX_FIRST))
+            .photo_place_assets(
+                library.library_id,
+                id,
+                self::first(first, 500, MAX_FIRST),
+                offset,
+            )
             .await
             .map_err(gql_err)
     }

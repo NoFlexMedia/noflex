@@ -4,7 +4,9 @@
   import MapPin from "phosphor-svelte/lib/MapPin";
   import { pushState, replaceState } from "$app/navigation";
   import { page } from "$app/state";
-  import { failure, refetch } from "$lib/graphql.js";
+  import { PhotoPlaceMoreStore } from "$houdini";
+  import { failure, refetch, request } from "$lib/graphql.js";
+  import { attempt } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
   import AssetGrid from "$components/photos/AssetGrid.svelte";
   import Viewer from "$components/photos/Viewer.svelte";
@@ -14,9 +16,24 @@
   let placesStore = $derived(data.places);
   let result = $derived($store);
   let error = $derived(failure(result));
-  let assets = $derived(result.data?.photoPlaceAssets ?? []);
+  // The first page comes with the page; the rest a page at a time.
+  const PAGE = 300;
+  let later = $state([]);
+  let ended = $state(false);
+  $effect(() => { void result.data; later = []; ended = false; });
+  let assets = $derived([...(result.data?.photoPlaceAssets ?? []), ...later]);
+  let loadingMore = $state(false);
+  async function loadMore() {
+    loadingMore = true;
+    const page = await attempt(async () => (await request(new PhotoPlaceMoreStore(), { id: data.id, offset: assets.length })).photoPlaceAssets);
+    loadingMore = false;
+    if (!page) return;
+    later = [...later, ...page];
+    ended = page.length < PAGE;
+  }
   let places = $derived($placesStore.data?.photoPlaces ?? []);
   let place = $derived(places.find((p) => p.tagId === data.id) ?? null);
+  let total = $derived(Math.max(place?.assetCount ?? 0, assets.length));
   // "Paris · Île-de-France · France"
   let trail = $derived.by(() => {
     const names = [];
@@ -47,10 +64,16 @@
     <header class="page-head">
       <div>
         <h1>{place?.name ?? "Place"}</h1>
-        <p>{trail.length ? `${trail.join(" · ")} · ` : ""}{assets.length} {assets.length === 1 ? "photo" : "photos"}</p>
+        <p>{trail.length ? `${trail.join(" · ")} · ` : ""}{total.toLocaleString()} {total === 1 ? "photo" : "photos"}</p>
       </div>
     </header>
     <AssetGrid {assets} onopen={open} />
+    {#if assets.length < total && !ended}
+      <div class="more">
+        <span>{assets.length.toLocaleString()} of {total.toLocaleString()} shown</span>
+        <button class="btn" type="button" onclick={loadMore} disabled={loadingMore}>{#if loadingMore}<span class="spinner sm"></span>{/if}Show more</button>
+      </div>
+    {/if}
   {/if}
 </div>
 
@@ -60,4 +83,5 @@
 
 <style>
   .skeleton.grid { height: 50vh; border-radius: 12px; }
+  .more { display: grid; justify-items: center; gap: 10px; margin-top: 20px; color: var(--text-3); font-size: 0.88rem; }
 </style>

@@ -1359,6 +1359,49 @@ mod tests {
     }
 
     #[test]
+    fn an_export_brings_back_its_albums_and_leaves_out_what_is_made_again() {
+        let year = vec![
+            found("IMG_1.jpg", 10),
+            found("IMG_1 (edited).jpg", 10),
+            found("IMG_1.jpg.json", 10),
+            found("IMG_2.jpg", 10),
+            found("IMG_2.jpg.json", 10),
+        ];
+        let album = vec![found("metadata.json", 10)];
+        let json = |name: &str| -> Option<Vec<u8>> {
+            Some(match name {
+                "IMG_1.jpg.json" => br#"{"title":"IMG_1.jpg","photoTakenTime":{"timestamp":"5"},
+                    "noflex":{"albums":["Trip (1)"],"companions":[{"name":"IMG_1 (edited).jpg","kind":"edited"}]}}"#.to_vec(),
+                "IMG_2.jpg.json" => br#"{"title":"IMG_2.jpg","photoTakenTime":{"timestamp":"5"},"noflex":{"locked":true}}"#.to_vec(),
+                "metadata.json" => br#"{"title":"Trip","description":"Spring"}"#.to_vec(),
+                _ => return None,
+            })
+        };
+        let read = |origin: &Origin| match origin {
+            Origin::File(path) => json(&path.to_string_lossy()),
+            Origin::Entry { .. } => None,
+        };
+        let mut planned = Planned::default();
+        planned.add("Photos from 2024", plan_folder(&year, read));
+        planned.add("Export/Trip (1)", plan_folder(&album, read));
+        let planned = planned.finish();
+        let items: Vec<(&str, &[String])> = planned
+            .items
+            .iter()
+            .map(|item| (item.name.as_str(), item.albums.as_slice()))
+            .collect();
+        assert_eq!(
+            items,
+            vec![("IMG_1.jpg", ["Trip".to_string()].as_slice())],
+            "the edit's picture is made again and the locked photo stays out"
+        );
+        assert_eq!(
+            planned.albums["Trip (1)"].description.as_deref(),
+            Some("Spring")
+        );
+    }
+
+    #[test]
     fn sealing_stops_once_past_the_room_left() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("upload.sealed");

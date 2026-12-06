@@ -16,6 +16,7 @@ import '../../widgets/nf_button.dart';
 import '../../widgets/nf_field.dart';
 import '../../widgets/nf_state.dart';
 import '../account/account_widgets.dart';
+import 'encryption_choice.dart';
 import 'photos_service.dart';
 
 Future<void> openLibrarySettings() =>
@@ -34,7 +35,12 @@ class _LibrarySettingsState extends State<_LibrarySettings> {
   final _grace = TextEditingController();
   final _fidelity = signal(GPhotoFidelity.OPTIMIZED);
   final _pregenerate = signal(false);
+  final _encrypted = signal(true);
   final _saving = signal(false);
+  // While the library's files convert, how far they've got: (done, total).
+  final _converting = signal<(int, int)?>(null);
+  final _encryptedNow = signal(true);
+  Timer? _poll;
 
   @override
   void initState() {
@@ -45,10 +51,40 @@ class _LibrarySettingsState extends State<_LibrarySettings> {
     _grace.text = library.originalGraceDays?.toString() ?? '';
     _fidelity.value = library.defaultFidelity;
     _pregenerate.value = library.pregeneratePreviews;
+    _encrypted.value = library.encrypted;
+    _encryptedNow.value = library.encrypted;
+    final conversion = library.conversion;
+    if (conversion != null) {
+      _converting.value = (
+        conversion.total - conversion.remaining,
+        conversion.total,
+      );
+      _follow();
+    }
+  }
+
+  /// Ask after the conversion every couple of seconds until it's done.
+  void _follow() {
+    _poll ??= Timer.periodic(const Duration(seconds: 2), (_) async {
+      final now = await getIt<PhotosService>().conversion().catchError(
+        (_) => null,
+      );
+      if (!mounted || now == null) return;
+      _encryptedNow.value = now.encrypted;
+      final conversion = now.conversion;
+      _converting.value = conversion == null
+          ? null
+          : (conversion.total - conversion.remaining, conversion.total);
+      if (conversion == null) {
+        _poll?.cancel();
+        _poll = null;
+      }
+    });
   }
 
   @override
   void dispose() {
+    _poll?.cancel();
     _name.dispose();
     _grace.dispose();
     super.dispose();
@@ -63,6 +99,9 @@ class _LibrarySettingsState extends State<_LibrarySettings> {
         fidelity: _fidelity.value,
         graceDays: int.tryParse(_grace.text.trim()),
         pregenerate: _pregenerate.value,
+        encrypted:
+            _encrypted.value ||
+            (getIt<PhotosService>().policy.value?.requireEncryption ?? false),
       ),
       success: 'Photos settings saved',
     );
@@ -157,6 +196,37 @@ class _LibrarySettingsState extends State<_LibrarySettings> {
                   ? (value) => _pregenerate.value = value
                   : null,
             ),
+            const SizedBox(height: 20),
+            Text('ON THE SERVER’S DISK', style: NfType.eyebrow),
+            const SizedBox(height: 10),
+            EncryptionChoice(
+              value: _encrypted.value,
+              required: policy?.requireEncryption ?? false,
+              onChanged: (value) => _encrypted.value = value,
+            ),
+            if (_converting.value case (final done, final total)) ...[
+              const SizedBox(height: 12),
+              Text(
+                '${_encryptedNow.value ? 'Encrypting' : 'Decrypting'} your '
+                'photos: $done of $total files',
+                style: NfType.small,
+              ),
+              const SizedBox(height: 8),
+              NfProgressBar(value: total == 0 ? 0 : done / total),
+              const SizedBox(height: 6),
+              Text(
+                'Every photo stays viewable meanwhile, and new ones arrive '
+                '${_encryptedNow.value ? 'encrypted' : 'unencrypted'}.',
+                style: NfType.caption,
+              ),
+            ] else if (_encrypted.value != library.encrypted) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Saving ${_encrypted.value ? 'encrypts' : 'decrypts'} every '
+                'photo already here, in the background.',
+                style: NfType.caption,
+              ),
+            ],
             const SizedBox(height: 20),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,

@@ -12,6 +12,8 @@ import 'package:signals_flutter/signals_flutter.dart';
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/create_photo_library.req.gql.dart';
+import '../../graphql/queries/__generated__/photo_conversion.data.gql.dart';
+import '../../graphql/queries/__generated__/photo_conversion.req.gql.dart';
 import '../../graphql/queries/__generated__/photo_home.data.gql.dart';
 import '../../graphql/queries/__generated__/photo_home.req.gql.dart';
 import '../../graphql/queries/__generated__/photo_partner_names.req.gql.dart';
@@ -180,9 +182,13 @@ class PhotosService {
     _landed = Timer(const Duration(milliseconds: 700), () => unawaited(load()));
   }
 
-  Future<bool> create(String name) async {
+  Future<bool> create(String name, {required bool encrypted}) async {
     final data = await _graphql.run(
-      GCreatePhotoLibraryReq((b) => b.vars.name = name),
+      GCreatePhotoLibraryReq(
+        (b) => b.vars
+          ..name = name
+          ..encrypted = encrypted,
+      ),
     );
     getIt<SessionService>().photoLibraryId.value =
         data.createPhotoLibrary.libraryId;
@@ -195,6 +201,7 @@ class PhotosService {
     required GPhotoFidelity fidelity,
     required int? graceDays,
     required bool pregenerate,
+    required bool encrypted,
   }) async {
     final data = await _graphql.run(
       GSavePhotoLibraryReq(
@@ -202,11 +209,21 @@ class PhotosService {
           ..name = name
           ..input.defaultFidelity = fidelity
           ..input.originalGraceDays = graceDays
-          ..input.pregeneratePreviews = pregenerate,
+          ..input.pregeneratePreviews = pregenerate
+          ..input.encrypted = encrypted,
       ),
     );
     library.value = data.updatePhotoLibrary;
     return true;
+  }
+
+  /// Whether the library is encrypted now, and how far converting its files
+  /// has got, while it is.
+  Future<GPhotoConversionData_photoLibrary?> conversion() async {
+    final data = await _graphql.run(
+      GPhotoConversionReq((b) => b..fetchPolicy = FetchPolicy.NetworkOnly),
+    );
+    return data.photoLibrary;
   }
 
   void dispose() {

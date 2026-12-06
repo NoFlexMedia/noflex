@@ -7,5 +7,7 @@ query AdminPhotoUsage {
     quotaBytes
     canCreateLibrary
     allowOriginal
+    encrypted
+    requireEncryption
   }
 }

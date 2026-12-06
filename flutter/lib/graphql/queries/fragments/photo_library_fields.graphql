@@ -4,6 +4,8 @@ fragment PhotoLibraryFields on PhotoLibrary {
   defaultFidelity
   originalGraceDays
   pregeneratePreviews
+  encrypted
+  conversion { total remaining }
   quotaBytes
   usage { storedBytes reservedBytes }
   library { id name }

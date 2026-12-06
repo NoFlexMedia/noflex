@@ -138,6 +138,7 @@ class _PhotosSectionState extends State<PhotosSection> {
                         AdminCol('Used', numeric: true),
                         AdminCol('Quota', wide: true),
                         AdminCol('Originals'),
+                        AdminCol('On disk'),
                         AdminCol(''),
                       ],
                       rows: [for (final row in rows) _row(row)],
@@ -199,6 +200,14 @@ class _PhotosSectionState extends State<PhotosSection> {
               ],
             ),
       cellText(row.allowOriginal ? 'Allowed' : 'Storage saver only'),
+      switch (row.encrypted) {
+        null => cellText(
+          row.requireEncryption ? 'Must encrypt' : '—',
+          color: NfColors.text3,
+        ),
+        true => cellText('Encrypted'),
+        false => cellText('Unencrypted', color: NfColors.text3),
+      },
       NfButton(
         label: 'Policy…',
         size: NfButtonSize.small,

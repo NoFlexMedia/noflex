@@ -23,6 +23,7 @@ import '../../widgets/nf_state.dart';
 import 'backup/backup_screen.dart';
 import 'backup/backup_service.dart';
 import 'backup/device_library.dart';
+import 'encryption_choice.dart';
 import 'library_settings_sheet.dart';
 import 'memories/memories.dart';
 import 'scope_view.dart';
@@ -326,6 +327,7 @@ class _Welcome extends StatefulWidget {
 class _WelcomeState extends State<_Welcome> {
   final _name = TextEditingController(text: 'Photos');
   final _creating = signal(false);
+  final _encrypted = signal(true);
 
   @override
   void dispose() {
@@ -337,7 +339,12 @@ class _WelcomeState extends State<_Welcome> {
     _creating.value = true;
     final name = _name.text.trim();
     await getIt<ToastService>().attempt(
-      () => getIt<PhotosService>().create(name.isEmpty ? 'Photos' : name),
+      () => getIt<PhotosService>().create(
+        name.isEmpty ? 'Photos' : name,
+        encrypted:
+            _encrypted.value ||
+            (getIt<PhotosService>().policy.value?.requireEncryption ?? false),
+      ),
     );
     if (mounted) _creating.value = false;
   }
@@ -370,8 +377,18 @@ class _WelcomeState extends State<_Welcome> {
             Text(
               'Back up your phone and upload from here. Your library is yours '
               'alone: nobody else on this server can see it, administrators '
-              'included, and it’s encrypted on disk.',
+              'included.',
               style: NfType.bodyMuted,
+            ),
+            const SizedBox(height: 18),
+            SignalBuilder(
+              builder: (context) => EncryptionChoice(
+                value: _encrypted.value,
+                required:
+                    getIt<PhotosService>().policy.value?.requireEncryption ??
+                    false,
+                onChanged: (value) => _encrypted.value = value,
+              ),
             ),
             const SizedBox(height: 20),
             NfField(

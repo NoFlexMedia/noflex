@@ -3,6 +3,6 @@
 
 query PhotoHome {
   photoLibrary { ...PhotoLibraryFields }
-  photoPolicy { userId canCreateLibrary quotaBytes allowOriginal allowPregeneratedPreviews }
+  photoPolicy { userId canCreateLibrary quotaBytes allowOriginal allowPregeneratedPreviews requireEncryption }
   photoTimeline { month count }
 }

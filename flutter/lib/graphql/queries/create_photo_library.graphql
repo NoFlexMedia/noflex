@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #import 'fragments/photo_library_fields.graphql'
 
-mutation CreatePhotoLibrary($name: String!) {
-  createPhotoLibrary(name: $name) { ...PhotoLibraryFields }
+mutation CreatePhotoLibrary($name: String!, $encrypted: Boolean!) {
+  createPhotoLibrary(name: $name, encrypted: $encrypted) { ...PhotoLibraryFields }
 }

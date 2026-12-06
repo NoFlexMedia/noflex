@@ -1147,6 +1147,7 @@ class _RestrictionsSheetState extends State<_RestrictionsSheet> {
   final _canCreatePhotos = signal(false);
   final _allowOriginal = signal(false);
   final _allowPregenerated = signal(false);
+  final _requireEncryption = signal(false);
 
   bool get _isAdmin => widget.user.role == GUserRole.ADMIN;
 
@@ -1193,6 +1194,7 @@ class _RestrictionsSheetState extends State<_RestrictionsSheet> {
         _canCreatePhotos.value = photos.canCreateLibrary;
         _allowOriginal.value = photos.allowOriginal;
         _allowPregenerated.value = photos.allowPregeneratedPreviews;
+        _requireEncryption.value = photos.requireEncryption;
         _tags.value = [for (final node in tags.tags.nodes) node.tag];
         _ids.value = current.allowedParentalRatingIds.toSet();
         _allowUnrated.value = current.allowUnrated;
@@ -1226,7 +1228,8 @@ class _RestrictionsSheetState extends State<_RestrictionsSheet> {
                 ? null
                 : (quota * _gib).round()
             ..photos.allowOriginal = _allowOriginal.value
-            ..photos.allowPregeneratedPreviews = _allowPregenerated.value,
+            ..photos.allowPregeneratedPreviews = _allowPregenerated.value
+            ..photos.requireEncryption = _requireEncryption.value,
         ),
       ),
       success: 'Restrictions saved for ${widget.user.name}',
@@ -1386,6 +1389,14 @@ class _RestrictionsSheetState extends State<_RestrictionsSheet> {
                 detail: 'Faster to open, for a little more disk.',
                 value: _allowPregenerated.value,
                 onChanged: (value) => _allowPregenerated.value = value,
+              ),
+              AccountToggle(
+                title: 'Must encrypt photos on disk',
+                detail:
+                    'Otherwise they choose. Turning this on encrypts a library '
+                    'kept unencrypted; losing photos.key then loses its photos.',
+                value: _requireEncryption.value,
+                onChanged: (value) => _requireEncryption.value = value,
               ),
             ],
             Text(

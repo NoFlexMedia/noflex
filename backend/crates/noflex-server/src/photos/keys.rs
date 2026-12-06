@@ -126,7 +126,13 @@ impl PhotoKeys {
         {
             return Ok(key.clone());
         }
-        let context = library.into_uuid().into_bytes();
+        // Names what's wrapped and whose, so a wrapped key opens only in
+        // its own library's row.
+        let context = [
+            b"noflex photos library key\0".as_slice(),
+            library.into_uuid().as_bytes(),
+        ]
+        .concat();
         let kek = self.kek()?;
         let wrapped = match self.storage.photo_library_key(library).await? {
             Some(wrapped) => wrapped,

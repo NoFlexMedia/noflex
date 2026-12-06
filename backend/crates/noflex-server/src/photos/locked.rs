@@ -13,7 +13,7 @@
 
 use std::path::{Path, PathBuf};
 
-use noflex_core::WorkId;
+use noflex_core::{LibraryId, WorkId};
 use noflex_crypto::{
     PassphraseCost, SecretKey, unwrap_key_with_passphrase, wrap_key_with_passphrase,
 };
@@ -41,6 +41,16 @@ fn check_passphrase(passphrase: &str) -> Result<(), PhotoVaultError> {
     Ok(())
 }
 
+/// What a Locked Folder's wrapped key is bound to: what it is and whose,
+/// so it opens only in its own library's row.
+fn locked_key_context(library: LibraryId) -> Vec<u8> {
+    [
+        b"noflex photos locked folder key\0".as_slice(),
+        library.into_uuid().as_bytes(),
+    ]
+    .concat()
+}
+
 impl PhotoVault {
     fn pepper(&self) -> Result<SecretKey, PhotoVaultError> {
         self.ingest
@@ -57,7 +67,7 @@ impl PhotoVault {
     ) -> Result<Vec<u8>, PhotoVaultError> {
         let pepper = self.pepper()?;
         let passphrase = passphrase.as_bytes().to_vec();
-        let context = caller.library.into_uuid().into_bytes();
+        let context = locked_key_context(caller.library);
         noflex_auth::run_password_work(move || {
             wrap_key_with_passphrase(
                 &passphrase,
@@ -87,7 +97,7 @@ impl PhotoVault {
             .ok_or(PhotoVaultError::NotSetUp)?;
         let pepper = self.pepper()?;
         let passphrase = passphrase.as_bytes().to_vec();
-        let context = caller.library.into_uuid().into_bytes();
+        let context = locked_key_context(caller.library);
         let opened = noflex_auth::run_password_work(move || {
             unwrap_key_with_passphrase(&passphrase, &pepper, &wrapped, &context)
         })

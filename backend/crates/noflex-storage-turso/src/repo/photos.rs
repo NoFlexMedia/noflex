@@ -22,7 +22,7 @@ use crate::{
 };
 
 const LIBRARY_COLUMNS: &str = "library_id, owner_id, default_fidelity, original_grace_days, \
-     pregenerate_previews, created_at, encrypted";
+     pregenerate_previews, created_at, encrypted, saver_format, saver_max_megapixels";
 
 pub(crate) fn id(uuid: uuid::Uuid) -> Value {
     Value::Blob(uuid_to_blob(uuid))
@@ -158,7 +158,8 @@ pub(crate) async fn create_library(
     crate::repo::libraries::upsert(conn, library).await?;
     conn.execute(
         &format!(
-            "INSERT INTO photo_libraries ({LIBRARY_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
+            "INSERT INTO photo_libraries ({LIBRARY_COLUMNS}) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
         ),
         vec![
             id(library.id.into_uuid()),
@@ -168,6 +169,8 @@ pub(crate) async fn create_library(
             Value::Integer(i64::from(photos.pregenerate_previews)),
             Value::Text(dt_to_text(photos.created_at)?),
             Value::Integer(i64::from(photos.encrypted)),
+            Value::Text(saver_format_to_text(photos.saver_format).to_string()),
+            opt_u32(photos.saver_max_megapixels),
         ],
     )
     .await
@@ -190,7 +193,26 @@ fn library_from_row(row: &Row) -> StorageResult<PhotoLibrary> {
         pregenerate_previews: col_int(&get(4)?)? != 0,
         created_at: text_to_dt(col_text(&get(5)?)?)?,
         encrypted: col_int(&get(6)?)? != 0,
+        saver_format: text_to_saver_format(col_text(&get(7)?)?)?,
+        saver_max_megapixels: u32_opt(&get(8)?)?,
     })
+}
+
+fn saver_format_to_text(format: PhotoImageFormat) -> &'static str {
+    match format {
+        PhotoImageFormat::Avif => "avif",
+        PhotoImageFormat::Jpeg => "jpeg",
+    }
+}
+
+fn text_to_saver_format(text: &str) -> StorageResult<PhotoImageFormat> {
+    match text {
+        "avif" => Ok(PhotoImageFormat::Avif),
+        "jpeg" => Ok(PhotoImageFormat::Jpeg),
+        other => Err(StorageError::Backend(
+            format!("unknown saver format: {other}").into(),
+        )),
+    }
 }
 
 async fn library_where(
@@ -229,7 +251,8 @@ pub(crate) async fn update_library(conn: &Connection, photos: &PhotoLibrary) -> 
     let changed = conn
         .execute(
             "UPDATE photo_libraries SET default_fidelity = ?2, original_grace_days = ?3, \
-                 pregenerate_previews = ?4, encrypted = ?5 \
+                 pregenerate_previews = ?4, encrypted = ?5, saver_format = ?6, \
+                 saver_max_megapixels = ?7 \
              WHERE library_id = ?1",
             vec![
                 id(photos.library_id.into_uuid()),
@@ -237,6 +260,8 @@ pub(crate) async fn update_library(conn: &Connection, photos: &PhotoLibrary) -> 
                 grace_days(photos),
                 Value::Integer(i64::from(photos.pregenerate_previews)),
                 Value::Integer(i64::from(photos.encrypted)),
+                Value::Text(saver_format_to_text(photos.saver_format).to_string()),
+                opt_u32(photos.saver_max_megapixels),
             ],
         )
         .await

@@ -12716,6 +12716,8 @@ fn make_photo_library(owner: UserId, name: &str) -> (Library, PhotoLibrary) {
         created_at: OffsetDateTime::now_utc()
             .replace_nanosecond(0)
             .expect("whole second"),
+        saver_format: crate::PhotoImageFormat::Avif,
+        saver_max_megapixels: Some(crate::DEFAULT_SAVER_MEGAPIXELS),
     };
     (library, photos)
 }

@@ -1081,6 +1081,13 @@ pub trait Storage:
         file: MediaFileId,
         probe: &serde_json::Value,
     ) -> StorageResult<()>;
+    /// Why the storage saver kept `work`'s still as its original, as its
+    /// last [`record_photo_optimization`](Self::record_photo_optimization)
+    /// said; `None` when it made a copy or hasn't looked yet.
+    async fn photo_kept_original(
+        &self,
+        work: WorkId,
+    ) -> StorageResult<Option<crate::PhotoKeptReason>>;
     /// Up to `limit` optimized assets whose grace period ended by `now` and
     /// that still keep an upload with an optimized copy; a locked one only
     /// from `open_locked`, as for

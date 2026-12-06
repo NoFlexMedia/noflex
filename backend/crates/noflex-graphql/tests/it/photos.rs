@@ -191,6 +191,26 @@ async fn a_photo_library_is_hidden_from_administrators() {
     .expect("owner manages it");
     assert_eq!(renamed["renamePhotoLibrary"]["library"]["name"], "Phone");
     assert_eq!(renamed["updatePhotoLibrary"]["originalGraceDays"], 14);
+    // The storage saver's copies: AVIF of up to 50 MP unless asked, and
+    // left as they are by a save that doesn't say.
+    let saver = |input: &str| {
+        format!(
+            r#"mutation {{ updatePhotoLibrary(input: {{ defaultFidelity: OPTIMIZED, originalGraceDays: 14, pregeneratePreviews: false{input} }}) {{ saverFormat saverMaxSize }} }}"#
+        )
+    };
+    let unsaid = run(&schema, &member, saver("")).await.expect("saved");
+    assert_eq!(unsaid["updatePhotoLibrary"]["saverFormat"], "AVIF");
+    assert_eq!(unsaid["updatePhotoLibrary"]["saverMaxSize"], "MP_50");
+    run(
+        &schema,
+        &member,
+        saver(", saverFormat: JPEG, saverMaxSize: FULL"),
+    )
+    .await
+    .expect("saved");
+    let kept = run(&schema, &member, saver("")).await.expect("saved");
+    assert_eq!(kept["updatePhotoLibrary"]["saverFormat"], "JPEG");
+    assert_eq!(kept["updatePhotoLibrary"]["saverMaxSize"], "FULL");
     assert!(
         run(
             &schema,

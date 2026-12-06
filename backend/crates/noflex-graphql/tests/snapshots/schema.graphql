@@ -4507,6 +4507,12 @@ type PhotoAsset {
 	"""
 	files: [PhotoFile!]!
 	"""
+	Why the storage saver keeps its original rather than a copy, while
+	it's kept optimized; null once it has a copy, before the saver has
+	looked, and for a photo kept as original.
+	"""
+	keptOriginal: PhotoKeptReason
+	"""
 	The frames of the burst it's the cover of, cover first then in the
 	order they were taken; empty when it isn't a burst's cover. Only
 	frames the caller may see come, and trashed ones only with a
@@ -4595,6 +4601,20 @@ type PhotoConversion {
 	Those still to convert.
 	"""
 	remaining: Int!
+}
+
+"""
+The most a still's storage-saver copy keeps.
+"""
+enum PhotoCopySize {
+	MP_16
+	MP_24
+	MP_50
+	MP_100
+	"""
+	Every pixel, up to what's decoded safely.
+	"""
+	FULL
 }
 
 """
@@ -4890,6 +4910,16 @@ type PhotoHeldOriginal {
 }
 
 """
+The two encodings a made picture comes in: AVIF for whatever asks for it,
+JPEG for the rest. Also what a library's storage saver makes a still's
+copy as.
+"""
+enum PhotoImageFormat {
+	AVIF
+	JPEG
+}
+
+"""
 An import into a Photos library, and how it's going.
 """
 type PhotoImport {
@@ -4962,6 +4992,45 @@ enum PhotoImportState {
 }
 
 """
+Why the storage saver keeps a still's original rather than a copy.
+"""
+enum PhotoKeptReason {
+	"""
+	A camera's RAW file, which is never optimized.
+	"""
+	RAW
+	"""
+	Already in the library's copy format, and within its cap.
+	"""
+	SAME_FORMAT
+	"""
+	Already compressed as far as a copy would be.
+	"""
+	COMPACT
+	"""
+	A copy saved too little to be worth what it loses, or, converting it,
+	came out much larger.
+	"""
+	SMALL_SAVING
+	"""
+	It has transparency, which copies don't keep.
+	"""
+	TRANSPARENT
+	"""
+	Too large to decode safely.
+	"""
+	TOO_LARGE
+	"""
+	An animation, whose copy would be its first frame.
+	"""
+	ANIMATED
+	"""
+	It carries parts that couldn't all be read, which a copy would lose.
+	"""
+	PARTS_UNREAD
+}
+
+"""
 A user's own Photos library: a library private to its owner,
 administrators included, with the settings that apply across it.
 """
@@ -4988,6 +5057,16 @@ type PhotoLibrary {
 	"""
 	encrypted: Boolean!
 	createdAt: DateTime!
+	"""
+	What the storage saver makes a still's copy as. A change applies to
+	copies made from then on.
+	"""
+	saverFormat: PhotoImageFormat!
+	"""
+	The most a still's storage-saver copy keeps. A change applies to
+	copies made from then on.
+	"""
+	saverMaxSize: PhotoCopySize!
 	"""
 	The most days `originalGraceDays` may be, and what applies while it's
 	null, as the administrator set.
@@ -5027,6 +5106,16 @@ input PhotoLibrarySettingsInput {
 	converts every file in the background (`conversion`).
 	"""
 	encrypted: Boolean
+	"""
+	What the storage saver makes a still's copy as; null leaves it.
+	Copies already made stay as they are.
+	"""
+	saverFormat: PhotoImageFormat
+	"""
+	The most a still's copy keeps; null leaves it. Copies already made
+	stay as they are.
+	"""
+	saverMaxSize: PhotoCopySize
 }
 
 """

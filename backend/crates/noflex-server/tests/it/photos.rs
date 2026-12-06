@@ -113,6 +113,8 @@ pub(crate) async fn fixture() -> Fixture {
                 pregenerate_previews: true,
                 encrypted: true,
                 created_at: now,
+                saver_format: noflex_storage::PhotoImageFormat::Avif,
+                saver_max_megapixels: Some(noflex_storage::DEFAULT_SAVER_MEGAPIXELS),
             },
         )
         .await

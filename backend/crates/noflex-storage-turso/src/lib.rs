@@ -1489,6 +1489,13 @@ impl Storage for TursoStore {
             repo::photo_video::record_probe(conn, file, probe)
         })
     }
+    async fn photo_kept_original(
+        &self,
+        work: WorkId,
+    ) -> StorageResult<Option<noflex_storage::PhotoKeptReason>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::photo_saver::kept_original(&conn, work).await
+    }
     async fn photo_originals_due(
         &self,
         now: OffsetDateTime,

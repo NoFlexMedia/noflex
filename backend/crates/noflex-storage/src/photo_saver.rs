@@ -101,9 +101,11 @@ impl PhotoFile {
 }
 
 /// The two encodings a made picture comes in: AVIF for whatever asks for it,
-/// JPEG for the rest.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// JPEG for the rest. Also what a library's storage saver makes a still's
+/// copy as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, Enum)]
 pub enum PhotoImageFormat {
+    #[default]
     Avif,
     Jpeg,
 }
@@ -150,8 +152,66 @@ impl PhotoCommit {
 pub enum Optimization {
     /// These copies were made, each naming the upload it's a copy of.
     Made(Vec<PhotoFile>),
+    /// These copies were made (a clip's, say), and its still keeps its
+    /// original for `why`.
+    Kept {
+        made: Vec<PhotoFile>,
+        why: PhotoKeptReason,
+    },
     /// They couldn't be made; the asset isn't tried again.
     Failed,
+}
+
+/// Why the storage saver keeps a still's original rather than a copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
+pub enum PhotoKeptReason {
+    /// A camera's RAW file, which is never optimized.
+    Raw,
+    /// Already in the library's copy format, and within its cap.
+    SameFormat,
+    /// Already compressed as far as a copy would be.
+    Compact,
+    /// A copy saved too little to be worth what it loses, or, converting it,
+    /// came out much larger.
+    SmallSaving,
+    /// It has transparency, which copies don't keep.
+    Transparent,
+    /// Too large to decode safely.
+    TooLarge,
+    /// An animation, whose copy would be its first frame.
+    Animated,
+    /// It carries parts that couldn't all be read, which a copy would lose.
+    PartsUnread,
+}
+
+impl PhotoKeptReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Raw => "raw",
+            Self::SameFormat => "same_format",
+            Self::Compact => "compact",
+            Self::SmallSaving => "small_saving",
+            Self::Transparent => "transparent",
+            Self::TooLarge => "too_large",
+            Self::Animated => "animated",
+            Self::PartsUnread => "parts_unread",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        [
+            Self::Raw,
+            Self::SameFormat,
+            Self::Compact,
+            Self::SmallSaving,
+            Self::Transparent,
+            Self::TooLarge,
+            Self::Animated,
+            Self::PartsUnread,
+        ]
+        .into_iter()
+        .find(|reason| reason.as_str() == text)
+    }
 }
 
 /// A file a library keeps exactly as it was uploaded, outside the Locked

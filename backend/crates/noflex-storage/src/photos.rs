@@ -75,6 +75,57 @@ pub struct PhotoLibrary {
     /// library's files in the background, one photo at a time.
     pub encrypted: bool,
     pub created_at: OffsetDateTime,
+    /// What the storage saver makes a still's copy as. A change applies to
+    /// copies made from then on.
+    #[serde(default)]
+    pub saver_format: crate::PhotoImageFormat,
+    /// The most megapixels a still's copy keeps; `None` keeps every pixel,
+    /// up to what's decoded safely. Read as `saverMaxSize`.
+    #[serde(default = "default_saver_megapixels")]
+    #[graphql(skip)]
+    pub saver_max_megapixels: Option<u32>,
+}
+
+/// The most a still's storage-saver copy keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
+pub enum PhotoCopySize {
+    Mp16,
+    Mp24,
+    Mp50,
+    Mp100,
+    /// Every pixel, up to what's decoded safely.
+    Full,
+}
+
+impl PhotoCopySize {
+    /// Its megapixels; `None` for every pixel.
+    pub fn megapixels(self) -> Option<u32> {
+        match self {
+            Self::Mp16 => Some(16),
+            Self::Mp24 => Some(24),
+            Self::Mp50 => Some(50),
+            Self::Mp100 => Some(100),
+            Self::Full => None,
+        }
+    }
+
+    /// The size keeping at most `megapixels`, or the smallest there is.
+    pub fn of(megapixels: Option<u32>) -> Self {
+        let Some(megapixels) = megapixels else {
+            return Self::Full;
+        };
+        [Self::Mp100, Self::Mp50, Self::Mp24, Self::Mp16]
+            .into_iter()
+            .find(|size| size.megapixels().is_some_and(|mp| mp <= megapixels))
+            .unwrap_or(Self::Mp16)
+    }
+}
+
+/// The most megapixels a new library's storage saver keeps.
+pub const DEFAULT_SAVER_MEGAPIXELS: u32 = 50;
+
+fn default_saver_megapixels() -> Option<u32> {
+    Some(DEFAULT_SAVER_MEGAPIXELS)
 }
 
 #[async_graphql::ComplexObject]
@@ -210,6 +261,22 @@ impl PhotoAsset {
     ) -> async_graphql::Result<Vec<crate::photo_saver::PhotoFile>> {
         crate::domain::complex_storage(ctx)?
             .photo_files(self.work_id)
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))
+    }
+
+    /// Why the storage saver keeps its original rather than a copy, while
+    /// it's kept optimized; null once it has a copy, before the saver has
+    /// looked, and for a photo kept as original.
+    async fn kept_original(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<crate::photo_saver::PhotoKeptReason>> {
+        if self.fidelity != PhotoFidelity::Optimized {
+            return Ok(None);
+        }
+        crate::domain::complex_storage(ctx)?
+            .photo_kept_original(self.work_id)
             .await
             .map_err(|e| async_graphql::Error::new(e.to_string()))
     }
@@ -381,6 +448,12 @@ impl Default for PhotoServerSettings {
 
 #[async_graphql::ComplexObject]
 impl PhotoLibrary {
+    /// The most a still's storage-saver copy keeps. A change applies to
+    /// copies made from then on.
+    async fn saver_max_size(&self) -> PhotoCopySize {
+        PhotoCopySize::of(self.saver_max_megapixels)
+    }
+
     /// The most days `originalGraceDays` may be, and what applies while it's
     /// null, as the administrator set.
     async fn max_original_grace_days(&self, ctx: &async_graphql::Context<'_>) -> u32 {

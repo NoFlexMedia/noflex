@@ -104,6 +104,12 @@ pub struct PhotoLibrarySettingsInput {
     /// Whether its files are encrypted on disk; null leaves it. A change
     /// converts every file in the background (`conversion`).
     pub encrypted: Option<bool>,
+    /// What the storage saver makes a still's copy as; null leaves it.
+    /// Copies already made stay as they are.
+    pub saver_format: Option<noflex_storage::PhotoImageFormat>,
+    /// The most a still's copy keeps; null leaves it. Copies already made
+    /// stay as they are.
+    pub saver_max_size: Option<noflex_storage::PhotoCopySize>,
 }
 
 /// The largest file an upload takes, in bytes.
@@ -407,6 +413,8 @@ impl PhotosMutation {
             pregenerate_previews: true,
             encrypted,
             created_at: OffsetDateTime::now_utc(),
+            saver_format: noflex_storage::PhotoImageFormat::Avif,
+            saver_max_megapixels: Some(noflex_storage::DEFAULT_SAVER_MEGAPIXELS),
         };
         match storage.create_photo_library(&library, &photos).await {
             Ok(()) => Ok(photos),
@@ -575,6 +583,12 @@ impl PhotosMutation {
         photos.default_fidelity = input.default_fidelity;
         photos.original_grace_days = input.original_grace_days;
         photos.pregenerate_previews = input.pregenerate_previews;
+        if let Some(format) = input.saver_format {
+            photos.saver_format = format;
+        }
+        if let Some(size) = input.saver_max_size {
+            photos.saver_max_megapixels = size.megapixels();
+        }
         storage
             .update_photo_library(&photos)
             .await

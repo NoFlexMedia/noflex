@@ -56,6 +56,7 @@ pub use photo_locked::{PhotoAssetFiles, ResealedFile, SealedUnder};
 pub use photo_privacy::PhotoPrivacyStorage;
 pub use photo_saver::{
     Optimization, PhotoCommit, PhotoFile, PhotoFileOrigin, PhotoFileRole, PhotoImageFormat,
+    PhotoKeptReason,
 };
 pub use photo_sharing::{
     AlbumAccess, AlbumActivity, AlbumActivityKind, AlbumMember, AlbumRole, LinkTokens,
@@ -64,9 +65,9 @@ pub use photo_sharing::{
 };
 pub use photo_social::{AlbumComment, AlbumLike, AlbumLikes, AlbumUnread, MAX_COMMENT_CHARS};
 pub use photos::{
-    Derivation, NewPhotoAsset, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoFidelity,
-    PhotoLibrary, PhotoLocation, PhotoMedia, PhotoMonth, PhotoPolicy, PhotoServerSettings,
-    PhotoUpload, PhotoUsage, UploadStart,
+    DEFAULT_SAVER_MEGAPIXELS, Derivation, NewPhotoAsset, PhotoAsset, PhotoCopySize,
+    PhotoDerivative, PhotoDerivativeKind, PhotoFidelity, PhotoLibrary, PhotoLocation, PhotoMedia,
+    PhotoMonth, PhotoPolicy, PhotoServerSettings, PhotoUpload, PhotoUsage, UploadStart,
 };
 pub use query::{
     HybridQuery, ItemPage, ListTagsQuery, ListWorksQuery, MatchMode, Page, PageCursor, SearchMode,

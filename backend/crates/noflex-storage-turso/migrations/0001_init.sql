@@ -651,7 +651,12 @@ CREATE TABLE IF NOT EXISTS photo_libraries (
     -- something is sealed, and cleared only once nothing is: a library
     -- that isn't encrypted needs no key.
     wrapped_key          BLOB,
-    key_check            BLOB
+    key_check            BLOB,
+    -- What the storage saver makes a still's copy as, 'avif' or 'jpeg', and
+    -- the most megapixels it keeps; NULL keeps every pixel. A change applies
+    -- to copies made after it.
+    saver_format         TEXT NOT NULL DEFAULT 'avif',
+    saver_max_megapixels INTEGER DEFAULT 50
 );
 
 -- A photo or video in a Photos library: the `works` subtype carrying what
@@ -707,6 +712,9 @@ CREATE TABLE IF NOT EXISTS photo_assets (
     -- Whether its optimized copies are made: 0 not yet, 1 made, 2 they
     -- couldn't be.
     optimized           INTEGER NOT NULL DEFAULT 0,
+    -- Why the storage saver kept its still's original instead of a copy
+    -- (`PhotoKeptReason`), as its last look said; NULL when it made one.
+    kept_original       TEXT,
     -- What groups it with other captures: an Apple ContentIdentifier pairs
     -- a Live Photo's still and clip, a burst id its frames (`burst_pick` the
     -- camera's own choice of cover), the file name's stem a RAW+JPEG pair.

@@ -128,6 +128,9 @@ async fn fixture() -> Fixture {
                 pregenerate_previews: true,
                 encrypted: true,
                 created_at: OffsetDateTime::now_utc(),
+                saver_format: noflex_storage::PhotoImageFormat::Avif,
+                // A megapixel, so `big_jpeg` is copied however compact.
+                saver_max_megapixels: Some(1),
             },
         )
         .await
@@ -1313,10 +1316,10 @@ async fn deleting_an_account_purges_its_photos_locked_and_all() {
     }
 }
 
-/// A smooth picture big enough that its AVIF copy is smaller than it.
+/// A smooth picture past the fixture's cap, so it's copied.
 fn big_jpeg() -> Vec<u8> {
-    let image = image::RgbImage::from_fn(800, 600, |x, y| {
-        image::Rgb([(x / 4) as u8, (y / 3) as u8, ((x + y) / 6) as u8])
+    let image = image::RgbImage::from_fn(1280, 960, |x, y| {
+        image::Rgb([(x / 6) as u8, (y / 4) as u8, ((x + y) / 10) as u8])
     });
     let mut out = std::io::Cursor::new(Vec::new());
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 98)

@@ -86,6 +86,8 @@ async fn person(store: &Arc<dyn Storage>, name: &str, library: Option<bool>) -> 
                     pregenerate_previews: true,
                     encrypted,
                     created_at: now,
+                    saver_format: noflex_storage::PhotoImageFormat::Avif,
+                    saver_max_megapixels: Some(noflex_storage::DEFAULT_SAVER_MEGAPIXELS),
                 },
             )
             .await

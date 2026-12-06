@@ -90,6 +90,8 @@ async fn fixture(encrypted: bool) -> Fixture {
                 pregenerate_previews: true,
                 encrypted,
                 created_at: OffsetDateTime::now_utc(),
+                saver_format: noflex_storage::PhotoImageFormat::Avif,
+                saver_max_megapixels: Some(noflex_storage::DEFAULT_SAVER_MEGAPIXELS),
             },
         )
         .await

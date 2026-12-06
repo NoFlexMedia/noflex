@@ -8,7 +8,9 @@ use noflex_core::{EditionId, LibraryId, MediaFileId, WorkId};
 use noflex_storage::{
     domain::MediaFile,
     error::{StorageError, StorageResult},
-    photo_saver::{Optimization, PhotoCommit, PhotoFile, PhotoFileOrigin, PhotoFileRole},
+    photo_saver::{
+        Optimization, PhotoCommit, PhotoFile, PhotoFileOrigin, PhotoFileRole, PhotoKeptReason,
+    },
     photos::{NewPhotoAsset, PhotoAsset, PhotoFidelity, PhotoMedia, PhotoPolicy, PhotoUpload},
 };
 use time::OffsetDateTime;
@@ -769,24 +771,23 @@ pub(crate) async fn record_optimization(
     work: WorkId,
     optimization: &Optimization,
 ) -> StorageResult<()> {
-    let state = match optimization {
-        Optimization::Made(files) => {
-            for file in files {
-                if file.work_id != work || file.origin != PhotoFileOrigin::Optimized {
-                    return Err(StorageError::InvalidInput(
-                        "an optimized copy must be of the asset it's recorded for".into(),
-                    ));
-                }
-                add_file(conn, file).await?;
-            }
-            1
-        }
-        Optimization::Failed => 2,
+    let (state, files, kept) = match optimization {
+        Optimization::Made(files) => (1, files.as_slice(), Value::Null),
+        Optimization::Kept { made, why } => (1, made.as_slice(), Value::Text(why.as_str().into())),
+        Optimization::Failed => (2, &[][..], Value::Null),
     };
+    for file in files {
+        if file.work_id != work || file.origin != PhotoFileOrigin::Optimized {
+            return Err(StorageError::InvalidInput(
+                "an optimized copy must be of the asset it's recorded for".into(),
+            ));
+        }
+        add_file(conn, file).await?;
+    }
     let changed = conn
         .execute(
-            "UPDATE photo_assets SET optimized = ?2 WHERE work_id = ?1",
-            vec![id(work.into_uuid()), Value::Integer(state)],
+            "UPDATE photo_assets SET optimized = ?2, kept_original = ?3 WHERE work_id = ?1",
+            vec![id(work.into_uuid()), Value::Integer(state), kept],
         )
         .await
         .map_err(map_turso)?;
@@ -794,6 +795,26 @@ pub(crate) async fn record_optimization(
         return Err(StorageError::NotFound);
     }
     Ok(())
+}
+
+pub(crate) async fn kept_original(
+    conn: &Connection,
+    work: WorkId,
+) -> StorageResult<Option<PhotoKeptReason>> {
+    let mut rows = conn
+        .query(
+            "SELECT kept_original FROM photo_assets WHERE work_id = ?1",
+            vec![id(work.into_uuid())],
+        )
+        .await
+        .map_err(map_turso)?;
+    let Some(row) = rows.next().await.map_err(map_turso)? else {
+        return Ok(None);
+    };
+    Ok(match row.get_value(0).map_err(map_turso)? {
+        Value::Text(text) => PhotoKeptReason::parse(&text),
+        _ => None,
+    })
 }
 
 pub(crate) async fn mark_verified(conn: &Connection, file: MediaFileId) -> StorageResult<()> {
@@ -879,16 +900,23 @@ pub(crate) async fn discard_originals(
     if due.is_empty() {
         return Ok(Vec::new());
     }
+    // A RAW goes for nothing, whatever says it has a copy: its sensor data
+    // is what no copy keeps.
     let gone = files_where(
         conn,
         concat!(
-            "f.work_id = ?1 AND f.origin = 'upload' AND EXISTS (SELECT 1 FROM photo_files o \
+            "f.work_id = ?1 AND f.origin = 'upload' AND f.role != 'raw' \
+             AND f.mime NOT IN (?2, ?3) AND EXISTS (SELECT 1 FROM photo_files o \
              WHERE o.source_id = f.media_file_id AND o.origin = 'optimized' AND o.verified = 1 \
                  AND ",
             replaces!("o", "f.media_file_id"),
             ")"
         ),
-        vec![id(work.into_uuid())],
+        vec![
+            id(work.into_uuid()),
+            Value::Text(RAW_MIMES[0].into()),
+            Value::Text(RAW_MIMES[1].into()),
+        ],
     )
     .await?;
     let paths: Vec<String> = gone.iter().map(|f| f.path.clone()).collect();

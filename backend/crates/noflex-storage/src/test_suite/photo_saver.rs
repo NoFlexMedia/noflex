@@ -10,7 +10,9 @@ use time::{Duration, OffsetDateTime};
 use super::{asset_from, checksum, make_photo_library, make_upload, make_user};
 use crate::{
     photo_locked::SealedUnder,
-    photo_saver::{Optimization, PhotoCommit, PhotoFile, PhotoFileOrigin, PhotoFileRole},
+    photo_saver::{
+        Optimization, PhotoCommit, PhotoFile, PhotoFileOrigin, PhotoFileRole, PhotoKeptReason,
+    },
     photo_sharing::PhotoScope,
     photos::{
         Derivation, NewPhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoFidelity, PhotoMedia,
@@ -28,6 +30,8 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     a_clip_kept_only_as_its_copy_joins_its_still(store).await;
     a_discarded_clip_is_still_had(store).await;
     stored_paths_name_every_file_and_picture(store).await;
+    a_raw_is_never_discarded(store).await;
+    why_a_still_keeps_its_original_is_recorded(store).await;
 }
 
 /// Record `work`'s pictures as made, with `extracted` cut out of it.
@@ -1094,5 +1098,102 @@ async fn stored_paths_name_every_file_and_picture<S: Storage + ?Sized>(store: &S
             .all(|(work, _)| *work == other.work.id)
     );
     assert!(paths_of(Vec::new()).await.is_empty());
+    store.delete_user(owner).await.expect("delete");
+}
+
+/// Whatever records a copy of a RAW, its sensor data is never discarded:
+/// not as a lone upload, nor as the RAW beside a JPEG.
+async fn a_raw_is_never_discarded<S: Storage + ?Sized>(store: &S) {
+    let (owner, library) = library_for(store, "photo-raw-owner").await;
+    let now = OffsetDateTime::now_utc();
+    let after = now + Duration::days(31);
+    for mime in ["image/x-adobe-dng", "image/x-raw"] {
+        let mut new = new_asset(
+            owner,
+            library,
+            if mime.ends_with("dng") { 70 } else { 71 },
+            None,
+        );
+        new.mime = mime.into();
+        new.asset.original_discard_at = Some(now + Duration::days(1));
+        let work = new.work.id;
+        land(store, &new).await;
+        derive(store, work, Vec::new()).await;
+        let raw = store.photo_files(work).await.expect("files")[0].clone();
+        let copy = copy_of(&raw, 10);
+        store
+            .record_photo_optimization(
+                work,
+                SealedUnder::Plain,
+                &Optimization::Made(vec![copy.clone()]),
+            )
+            .await
+            .expect("record");
+        store
+            .mark_photo_file_verified(copy.media_file_id)
+            .await
+            .expect("verify");
+        assert!(
+            store
+                .discard_photo_originals(work, after)
+                .await
+                .expect("discard")
+                .is_empty(),
+            "a {mime} stays"
+        );
+        assert!(
+            store
+                .get_photo_asset(work)
+                .await
+                .expect("get")
+                .expect("there")
+                .has_original
+        );
+    }
+    store.delete_user(owner).await.expect("delete");
+}
+
+/// Why the storage saver kept a still's original is what its last look
+/// said, and goes once a copy is made.
+async fn why_a_still_keeps_its_original_is_recorded<S: Storage + ?Sized>(store: &S) {
+    let (owner, library) = library_for(store, "photo-kept-owner").await;
+    let new = new_asset(owner, library, 72, None);
+    let work = new.work.id;
+    land(store, &new).await;
+    assert_eq!(store.photo_kept_original(work).await.expect("kept"), None);
+    store
+        .record_photo_optimization(
+            work,
+            SealedUnder::Plain,
+            &Optimization::Kept {
+                made: Vec::new(),
+                why: PhotoKeptReason::Compact,
+            },
+        )
+        .await
+        .expect("record");
+    assert_eq!(
+        store.photo_kept_original(work).await.expect("kept"),
+        Some(PhotoKeptReason::Compact)
+    );
+    assert!(
+        store
+            .photo_assets_to_optimize(500, &[])
+            .await
+            .expect("list")
+            .iter()
+            .all(|a| a.work_id != work),
+        "kept counts as settled"
+    );
+    let original = store.photo_files(work).await.expect("files")[0].clone();
+    store
+        .record_photo_optimization(
+            work,
+            SealedUnder::Plain,
+            &Optimization::Made(vec![copy_of(&original, 300)]),
+        )
+        .await
+        .expect("record");
+    assert_eq!(store.photo_kept_original(work).await.expect("kept"), None);
     store.delete_user(owner).await.expect("delete");
 }

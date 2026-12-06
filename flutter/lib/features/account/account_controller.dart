@@ -91,6 +91,7 @@ enum AccountDeletionOutcome {
 
 enum AccountSection {
   profile('Profile', PhosphorIconsRegular.user),
+  photos('Photos', PhosphorIconsRegular.images),
   devices('Devices', PhosphorIconsRegular.devices),
   servers('Servers', PhosphorIconsRegular.hardDrives),
   history('History', PhosphorIconsRegular.clockCounterClockwise),
@@ -391,6 +392,7 @@ class AccountController {
       case AccountSection.devices || AccountSection.exports:
         query.refetch();
       case AccountSection.profile ||
+          AccountSection.photos ||
           AccountSection.servers ||
           AccountSection.about:
         break;

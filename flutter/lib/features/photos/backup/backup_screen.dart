@@ -26,14 +26,36 @@ import 'device_library.dart';
 import 'free_up.dart';
 import 'upload_queue.dart';
 
-class BackupScreen extends StatefulWidget {
+class BackupScreen extends StatelessWidget {
   const BackupScreen({super.key});
 
   @override
-  State<BackupScreen> createState() => _BackupScreenState();
+  Widget build(BuildContext context) => Scaffold(
+    appBar: const NfPageBar(title: 'Back up this phone'),
+    body: ListView(
+      padding: EdgeInsets.fromLTRB(context.gutter, 8, context.gutter, 32),
+      children: [
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: const BackupSettings(),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
-class _BackupScreenState extends State<BackupScreen> {
+/// The backup's settings and where it stands, on its own page and in Photos
+/// settings.
+class BackupSettings extends StatefulWidget {
+  const BackupSettings({super.key});
+
+  @override
+  State<BackupSettings> createState() => _BackupSettingsState();
+}
+
+class _BackupSettingsState extends State<BackupSettings> {
   @override
   void initState() {
     super.initState();
@@ -41,97 +63,81 @@ class _BackupScreenState extends State<BackupScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: const NfPageBar(title: 'Back up this phone'),
-    body: SignalBuilder(
-      builder: (context) {
-        final backup = getIt<PhotoBackupService>();
-        final settings = backup.settings.value;
-        final access = backup.access.value;
-        final gutter = context.gutter;
-        return ListView(
-          padding: EdgeInsets.fromLTRB(gutter, 8, gutter, 32),
-          children: [
-            Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 640),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget build(BuildContext context) => SignalBuilder(
+    builder: (context) {
+      final backup = getIt<PhotoBackupService>();
+      final settings = backup.settings.value;
+      final access = backup.access.value;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!settings.enabled)
+            const _Off()
+          else ...[
+            const _Status(),
+            const SizedBox(height: 16),
+            if (access == DeviceAccess.limited) ...[
+              NfPanel(
+                child: Row(
                   children: [
-                    if (!settings.enabled)
-                      const _Off()
-                    else ...[
-                      const _Status(),
-                      const SizedBox(height: 16),
-                      if (access == DeviceAccess.limited) ...[
-                        NfPanel(
-                          child: Row(
-                            children: [
-                              const Icon(
-                                PhosphorIconsRegular.lockSimple,
-                                color: NfColors.text2,
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Text(
-                                  'NoFlex sees only the photos you’ve '
-                                  'chosen, so only those back up.',
-                                  style: NfType.small,
-                                ),
-                              ),
-                              NfButton(
-                                label: 'Choose more',
-                                size: NfButtonSize.small,
-                                onPressed: () => unawaited(backup.pickMore()),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                      ],
-                      AccountToggle(
-                        title: 'Back up',
-                        detail:
-                            'What’s in the albums below goes to your '
-                            'library as it’s taken.',
-                        value: true,
-                        onChanged: (_) => unawaited(
-                          backup.update(settings.copyWith(enabled: false)),
-                        ),
+                    const Icon(
+                      PhosphorIconsRegular.lockSimple,
+                      color: NfColors.text2,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        'NoFlex sees only the photos you’ve chosen, so only '
+                        'those back up.',
+                        style: NfType.small,
                       ),
-                      AccountToggle(
-                        title: 'Only on Wi-Fi',
-                        detail:
-                            'Wait for Wi-Fi or a wired connection rather '
-                            'than use mobile data.',
-                        value: settings.wifiOnly,
-                        onChanged: (value) => unawaited(
-                          backup.update(settings.copyWith(wifiOnly: value)),
-                        ),
-                      ),
-                      AccountToggle(
-                        title: 'Only while charging',
-                        detail: 'Wait until the phone is plugged in.',
-                        value: settings.chargingOnly,
-                        onChanged: (value) => unawaited(
-                          backup.update(settings.copyWith(chargingOnly: value)),
-                        ),
-                      ),
-                      const SizedBox(height: 20),
-                      Text('ALBUMS', style: NfType.eyebrow),
-                      const SizedBox(height: 6),
-                      const _Albums(),
-                      const SizedBox(height: 24),
-                      const _FreeUpSpace(),
-                    ],
+                    ),
+                    NfButton(
+                      label: 'Choose more',
+                      size: NfButtonSize.small,
+                      onPressed: () => unawaited(backup.pickMore()),
+                    ),
                   ],
                 ),
               ),
+              const SizedBox(height: 16),
+            ],
+            AccountToggle(
+              title: 'Back up',
+              detail:
+                  'What’s in the albums below goes to your library as it’s '
+                  'taken.',
+              value: true,
+              onChanged: (_) =>
+                  unawaited(backup.update(settings.copyWith(enabled: false))),
             ),
+            AccountToggle(
+              title: 'Only on Wi-Fi',
+              detail:
+                  'Wait for Wi-Fi or a wired connection rather than use '
+                  'mobile data.',
+              value: settings.wifiOnly,
+              onChanged: (value) =>
+                  unawaited(backup.update(settings.copyWith(wifiOnly: value))),
+            ),
+            AccountToggle(
+              title: 'Only while charging',
+              detail: 'Wait until the phone is plugged in.',
+              value: settings.chargingOnly,
+              onChanged: (value) => unawaited(
+                backup.update(settings.copyWith(chargingOnly: value)),
+              ),
+            ),
+            const SizedBox(height: 20),
+            Text('ALBUMS', style: NfType.eyebrow),
+            const SizedBox(height: 6),
+            const _Albums(),
+            const SizedBox(height: 24),
+            const _FreeUpSpace(),
           ],
-        );
-      },
-    ),
+        ],
+      );
+    },
   );
 }
 

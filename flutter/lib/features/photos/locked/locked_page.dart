@@ -183,9 +183,7 @@ class _LockedFolderPageState extends State<LockedFolderPage> {
         key: 'passphrase',
         label: 'Change passphrase…',
         icon: PhosphorIconsRegular.key,
-        run: () => getIt<NavService>().openSheet<void>(
-          (context) => const _ChangePassphrase(),
-        ),
+        run: openChangePassphrase,
       ),
       PhotoAction(
         key: 'reset',
@@ -197,8 +195,7 @@ class _LockedFolderPageState extends State<LockedFolderPage> {
     ]);
   }
 
-  Future<void> _reset() =>
-      getIt<NavService>().openSheet<void>((context) => const _ResetFolder());
+  Future<void> _reset() => openResetLockedFolder();
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -624,6 +621,15 @@ class _Open extends SignalWidget {
     );
   }
 }
+
+/// Change the folder's passphrase, from its page or from Photos settings.
+Future<void> openChangePassphrase() =>
+    getIt<NavService>().openSheet<void>((context) => const _ChangePassphrase());
+
+/// Delete the folder and what's in it, which is also how a forgotten
+/// passphrase starts over.
+Future<void> openResetLockedFolder() =>
+    getIt<NavService>().openSheet<void>((context) => const _ResetFolder());
 
 class _ChangePassphrase extends StatefulWidget {
   const _ChangePassphrase();

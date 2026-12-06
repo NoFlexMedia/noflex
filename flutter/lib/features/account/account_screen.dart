@@ -20,6 +20,7 @@ import '../../widgets/user_avatar.dart';
 import '../../widgets/nf_state.dart';
 import '../admin/admin_screen.dart';
 import '../downloads/leave_account.dart';
+import '../photos/photos_settings.dart';
 import 'about_section.dart';
 import 'account_controller.dart';
 import 'account_widgets.dart';
@@ -183,7 +184,7 @@ class _SideNav extends StatelessWidget {
           builder: (context) => Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final section in AccountSection.values)
+              for (final section in _shownSections())
                 _SideNavItem(
                   section: section,
                   selected: controller.section.value == section,
@@ -197,6 +198,15 @@ class _SideNav extends StatelessWidget {
     ),
   );
 }
+
+/// Photos only for whoever has it: a library, the right to start one, or
+/// photos shared with them.
+List<AccountSection> _shownSections() => [
+  for (final section in AccountSection.values)
+    if (section != AccountSection.photos ||
+        getIt<SessionService>().photosAvailable.value)
+      section,
+];
 
 /// What's worth noticing from outside a section.
 int? _countOf(AccountController controller, AccountSection section) =>
@@ -307,7 +317,7 @@ class _SectionChips extends SignalWidget {
         scrollDirection: Axis.horizontal,
         padding: EdgeInsets.fromLTRB(gutter, 6, gutter, 8),
         children: [
-          for (final section in AccountSection.values)
+          for (final section in _shownSections())
             Padding(
               padding: const EdgeInsets.only(right: 8),
               child: NfChoiceChip(
@@ -340,6 +350,8 @@ class _SectionSliver extends StatelessWidget {
           );
         case AccountSection.about:
           return const SliverToBoxAdapter(child: AboutSection());
+        case AccountSection.photos:
+          return const SliverToBoxAdapter(child: PhotosSettingsSection());
         case AccountSection.profile ||
             AccountSection.devices ||
             AccountSection.exports ||

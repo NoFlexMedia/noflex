@@ -25,7 +25,7 @@
   <meta name="description" content="NoFlex is software you run yourself. The apps send nothing to us, and this page explains where your data lives and who can see it." />
 </svelte:head>
 
-<Doc eyebrow="Legal" title="Privacy policy" lede="NoFlex is software you run yourself. Your library, your account and what you watch live on a server you or someone you know controls, never with us." updated="5 December 2026" {toc}>
+<Doc eyebrow="Legal" title="Privacy policy" lede="NoFlex is software you run yourself. Your library, your account and what you watch live on a server you or someone you know controls, never with us." updated="6 December 2026" {toc}>
   <h2 id="summary">The short version</h2>
   <ul>
     <li><strong>We don't collect anything through the apps.</strong> No analytics, no crash reporting, no advertising, no tracking, and no account with us.</li>
@@ -60,14 +60,14 @@
     </tbody>
   </table>
   <p>Operators also keep database backups and server logs, which hold copies of this data for as long as their settings say (a week of backups by default).</p>
-  <h3>Photos</h3>
+  <h3 id="photos">Photos</h3>
   <p>If your operator lets you keep a Photos library and you use it, the server also keeps:</p>
   <ul>
     <li><strong>The photos and videos you upload</strong>, as their files are, with what they say about themselves: when and where they were taken, and the camera.</li>
     <li><strong>What the server works out from them</strong>, with models that run on the server itself: the faces and pets in them, grouped into people and pets you can name; the places they were taken; the text in them; labels for what's in them; and how each looks, for search.</li>
     <li><strong>What you do with them:</strong> albums, favorites, edits, likes and comments, who you share them with, and the links you make.</li>
   </ul>
-  <p>Your library is private to you: administrators can see how much space it takes, not what's in it, and none of it leaves the server unless you share it. Its files are encrypted on the server's disk; everything else in the list above is in the server's database, which is encrypted on disk unless it was made by an older version of NoFlex. The server decrypts photos to show and search them, so whoever runs it can see them. The Locked Folder keeps photos even from the server, except while you have it open. When you share, people in a shared album or a partner you share your library with see the photos as you uploaded them, which can say where they were taken. Anyone holding a public link you make sees its photos and videos, without where they were taken or the camera, until it expires or you delete it.</p>
+  <p>Your library is private to you: administrators can see how much space it takes, not what's in it, and none of it leaves the server unless you share it. Its files are encrypted on the server's disk unless you turn that off; everything else in the list above is in the server's database, which is encrypted on disk unless it was made by an older version of NoFlex. The server decrypts photos to show and search them, so whoever runs it can see them. The Locked Folder keeps photos even from the server, except while you have it open. When you share, people in a shared album or a partner you share your library with see the photos as you uploaded them, but not where they were taken unless you choose to show them. Anyone holding a public link you make sees its photos and videos, without where they were taken or the camera, until it expires or you delete it.</p>
 
   <h2 id="device">On your device</h2>
   <ul>

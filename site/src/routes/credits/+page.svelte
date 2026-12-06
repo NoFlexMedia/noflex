@@ -40,6 +40,7 @@
     <li>This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by <a href="https://www.themoviedb.org/">TMDB</a>.</li>
     <li>Metadata provided by <a href="https://thetvdb.com/">TheTVDB</a>. Please consider adding missing information or <a href="https://thetvdb.com/subscribe">subscribing</a>.</li>
     <li>Music metadata is powered with data from <a href="https://musicbrainz.org/">MusicBrainz</a>.</li>
+    <li>Photos names places from <a href="https://www.geonames.org/">GeoNames</a>, under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</li>
   </ul>
 
   <h2 id="type-and-icons">Type and icons</h2>

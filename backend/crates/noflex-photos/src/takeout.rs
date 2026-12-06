@@ -36,6 +36,34 @@ pub struct Sidecar {
     pub favorite: bool,
     pub archived: bool,
     pub trashed: bool,
+    /// What a NoFlex export adds, when it's one.
+    pub noflex: Option<NoflexDetails>,
+}
+
+/// What a NoFlex export's sidecar says beyond Takeout's fields.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoflexDetails {
+    /// The album folders of the export it's in.
+    #[serde(default)]
+    pub albums: Vec<String>,
+    /// Its edit's recipe, as NoFlex stores it.
+    #[serde(default)]
+    pub edit: Option<serde_json::Value>,
+    /// Files of the same photo beside it in its folder.
+    #[serde(default)]
+    pub companions: Vec<NoflexCompanion>,
+    /// Whether it was in the Locked Folder.
+    #[serde(default)]
+    pub locked: bool,
+}
+
+/// A file a NoFlex export puts beside its photo.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct NoflexCompanion {
+    pub name: String,
+    /// `motion` (a Live Photo's clip), `raw`, `frame` (Top Shot) or `edited`.
+    pub kind: String,
 }
 
 /// What a JSON file in a Takeout is.
@@ -43,8 +71,11 @@ pub struct Sidecar {
 pub enum TakeoutJson {
     /// A photo's details.
     Sidecar(Sidecar),
-    /// An album folder's own details: its name.
-    Album { title: String },
+    /// An album folder's own details: its name and description.
+    Album {
+        title: String,
+        description: Option<String>,
+    },
     /// Anything else Takeout writes (print orders, shared-album comments).
     Other,
 }
@@ -64,6 +95,7 @@ struct Raw {
     archived: bool,
     #[serde(default)]
     trashed: bool,
+    noflex: Option<NoflexDetails>,
 }
 
 #[derive(Deserialize)]
@@ -106,7 +138,10 @@ pub fn parse_json(bytes: &[u8]) -> TakeoutJson {
     let nonempty = |text: Option<String>| text.filter(|t| !t.trim().is_empty());
     if raw.photo_taken_time.is_none() && raw.creation_time.is_none() {
         return match nonempty(raw.title) {
-            Some(title) => TakeoutJson::Album { title },
+            Some(title) => TakeoutJson::Album {
+                title,
+                description: nonempty(raw.description),
+            },
             None => TakeoutJson::Other,
         };
     }
@@ -126,6 +161,7 @@ pub fn parse_json(bytes: &[u8]) -> TakeoutJson {
         favorite: raw.favorited,
         archived: raw.archived,
         trashed: raw.trashed,
+        noflex: raw.noflex,
     })
 }
 
@@ -430,9 +466,23 @@ mod tests {
                 "date": { "timestamp": "1690000000" } }"#
             ),
             TakeoutJson::Album {
-                title: "Paris 2023".into()
+                title: "Paris 2023".into(),
+                description: None,
             }
         );
+        // A NoFlex export's sidecar says more.
+        let TakeoutJson::Sidecar(sidecar) = parse_json(
+            br#"{ "title": "IMG_1.jpg", "photoTakenTime": { "timestamp": "1690000000" },
+            "noflex": { "albums": ["Trip"], "edit": { "rotate": 1 },
+                "companions": [{ "name": "IMG_1.MOV", "kind": "motion" }], "locked": true } }"#,
+        ) else {
+            panic!("a sidecar");
+        };
+        let noflex = sidecar.noflex.expect("its NoFlex details");
+        assert_eq!(noflex.albums, ["Trip"]);
+        assert_eq!(noflex.edit, Some(serde_json::json!({ "rotate": 1 })));
+        assert_eq!(noflex.companions[0].kind, "motion");
+        assert!(noflex.locked);
         assert_eq!(parse_json(b"[1, 2]"), TakeoutJson::Other);
         assert_eq!(parse_json(br#"{ "foo": 1 }"#), TakeoutJson::Other);
     }

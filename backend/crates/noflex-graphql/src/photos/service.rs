@@ -38,6 +38,9 @@ pub struct PhotoDownloadOptions {
     /// What to leave out of the files, beyond what a share already leaves
     /// out for the caller; `None` keeps what they may see.
     pub strip: Option<PhotoStrip>,
+    /// A full export: each photo with its companions and a Takeout-style
+    /// sidecar under `Photos from YYYY/`, and a `metadata.json` per album.
+    pub export: bool,
 }
 
 /// What can go wrong with the Locked Folder, downloads and imports.

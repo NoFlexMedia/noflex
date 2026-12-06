@@ -16,6 +16,7 @@ mod convert;
 mod derive;
 mod edit;
 mod encode;
+mod export;
 mod files;
 mod import;
 mod ingest;

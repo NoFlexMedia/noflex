@@ -15,7 +15,7 @@ use super::{
 };
 use crate::{access, error::gql_err};
 
-/// The most photos one zip takes.
+/// The most photos one zip takes, but a whole library's.
 const MAX_DOWNLOAD: usize = 10_000;
 
 /// A zip of photos, ready to fetch.
@@ -143,20 +143,30 @@ pub struct PhotoTransferMutation;
 
 #[Object]
 impl PhotoTransferMutation {
-    /// Ready a zip of the caller's photos: `workIds`, or a month of their
-    /// timeline (`YYYY-MM`). Each is its original while it's kept, else its
-    /// optimized copy, under the name it was uploaded with, made unique.
-    /// Locked photos go in only while the Locked Folder is unlocked.
+    /// Ready a zip of the caller's photos: `workIds`, a month of their
+    /// timeline (`YYYY-MM`), or with `library` their whole library. Each is
+    /// its original while it's kept, else its optimized copy, under the name
+    /// it was uploaded with, made unique. Locked photos go in only while the
+    /// Locked Folder is unlocked.
     ///
     /// `strip` leaves location, or every detail, out of the files, rewriting
     /// only their metadata as they stream. Photos shared without location
     /// come without it whatever `strip` says. A file whose details can't be
     /// removed in place (a RAW) comes as a JPEG of its picture instead.
+    ///
+    /// `library` takes every photo and video but the trash, with no limit,
+    /// laid out like Google Takeout: `Photos from YYYY/` holds each with its
+    /// companions (a Live Photo's clip, a RAW, Top Shot frames, the edited
+    /// picture) and a sidecar JSON saying when and where it was taken, its
+    /// description, whether it's a favorite or archived, and in a `noflex`
+    /// block its albums, edit and companions; each album is a folder holding
+    /// its `metadata.json`. Importing it as a Takeout brings it all back.
     async fn prepare_photo_download(
         &self,
         ctx: &Context<'_>,
         work_ids: Option<Vec<WorkId>>,
         month: Option<String>,
+        #[graphql(default)] library: bool,
         strip: Option<PhotoStrip>,
     ) -> async_graphql::Result<PhotoDownload> {
         let storage = storage(ctx)?;
@@ -175,8 +185,8 @@ impl PhotoTransferMutation {
                     library.library_id
                 }),
         };
-        let (works, file_name) = match (work_ids, month) {
-            (Some(works), None) => {
+        let (works, file_name) = match (work_ids, month, library) {
+            (Some(works), None, false) => {
                 if works.len() > MAX_DOWNLOAD {
                     return Err(async_graphql::Error::new(format!(
                         "a download takes at most {MAX_DOWNLOAD} photos"
@@ -198,7 +208,7 @@ impl PhotoTransferMutation {
                 };
                 (works, name)
             }
-            (None, Some(month)) => {
+            (None, Some(month), false) => {
                 if !is_month(&month) {
                     return Err(async_graphql::Error::new("a month is written YYYY-MM"));
                 }
@@ -211,9 +221,31 @@ impl PhotoTransferMutation {
                     .collect();
                 (works, format!("Photos {month}.zip"))
             }
+            (None, None, true) => {
+                let mut works: Vec<WorkId> = storage
+                    .photo_library_assets(caller.library)
+                    .await
+                    .map_err(gql_err)?
+                    .into_iter()
+                    .map(|asset| asset.work_id)
+                    .collect();
+                if unlocked(ctx, caller) {
+                    works.extend(
+                        storage
+                            .locked_photo_assets(caller.library)
+                            .await
+                            .map_err(gql_err)?
+                            .into_iter()
+                            .filter(|asset| asset.trashed_at.is_none())
+                            .map(|asset| asset.work_id),
+                    );
+                }
+                let today = OffsetDateTime::now_utc().date();
+                (works, format!("Photos export {today}.zip"))
+            }
             _ => {
                 return Err(async_graphql::Error::new(
-                    "name either photos or a month to download",
+                    "name either photos, a month or the whole library to download",
                 ));
             }
         };
@@ -222,7 +254,15 @@ impl PhotoTransferMutation {
         }
         let count = u32::try_from(works.len()).unwrap_or(u32::MAX);
         let url = vault(ctx)?
-            .photo_download_url(caller, works, &file_name, PhotoDownloadOptions { strip })
+            .photo_download_url(
+                caller,
+                works,
+                &file_name,
+                PhotoDownloadOptions {
+                    strip,
+                    export: library,
+                },
+            )
             .map_err(gql_err)?;
         Ok(PhotoDownload {
             url,

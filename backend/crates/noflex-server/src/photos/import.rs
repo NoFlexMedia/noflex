@@ -32,8 +32,8 @@ use noflex_graphql::photos::{PhotoCaller, PhotoVaultError};
 use noflex_photos::takeout::{Sidecar, TakeoutJson, pair_sidecars, parse_json};
 use noflex_plugin_host::{BackgroundGate, BackgroundStep, PressureHandle};
 use noflex_storage::{
-    ImportedPhotoDetails, PhotoImport, PhotoImportArchive, PhotoImportSource, PhotoImportState,
-    PhotoLocation, PhotoUpload, StorageError, UploadStart,
+    ImportedPhotoDetails, PhotoEditRecipe, PhotoImport, PhotoImportArchive, PhotoImportSource,
+    PhotoImportState, PhotoLocation, PhotoMedia, PhotoUpload, StorageError, UploadStart,
 };
 use sha2::{Digest as _, Sha256};
 use time::OffsetDateTime;
@@ -330,7 +330,54 @@ struct Item {
     /// Its name, as it lands.
     name: String,
     sidecar: Option<Sidecar>,
-    album: Option<String>,
+    /// The albums it goes in, by title.
+    albums: Vec<String>,
+}
+
+/// An album folder's own details, from its `metadata.json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AlbumDetails {
+    title: String,
+    description: Option<String>,
+}
+
+/// What an import found: its photos, and the albums its folders are, by
+/// folder name.
+#[derive(Debug, Default)]
+struct Planned {
+    items: Vec<Item>,
+    albums: BTreeMap<String, AlbumDetails>,
+}
+
+impl Planned {
+    /// Add a folder's plan, named `folder` by its last part.
+    fn add(&mut self, folder: &str, (items, album): (Vec<Item>, Option<AlbumDetails>)) {
+        self.items.extend(items);
+        if let Some(album) = album {
+            let name = folder.rsplit('/').next().unwrap_or(folder).to_string();
+            self.albums.entry(name).or_insert(album);
+        }
+    }
+
+    /// Put each photo a NoFlex export's sidecar names albums for in them, by
+    /// the titles their folders' `metadata.json` give.
+    fn finish(mut self) -> Self {
+        for item in &mut self.items {
+            let Some(noflex) = item.sidecar.as_ref().and_then(|s| s.noflex.as_ref()) else {
+                continue;
+            };
+            for folder in &noflex.albums {
+                let title = self
+                    .albums
+                    .get(folder)
+                    .map_or(folder.as_str(), |album| album.title.as_str());
+                if !item.albums.iter().any(|a| a == title) {
+                    item.albums.push(title.to_string());
+                }
+            }
+        }
+        self
+    }
 }
 
 /// A file found in a folder of an import, before pairing.
@@ -345,10 +392,14 @@ type Archives = Vec<zip::ZipArchive<Reader>>;
 
 /// What a folder's files come to: its photos with their sidecars, and the
 /// album it is, if it's one. `read_json` reads a small JSON file.
+///
+/// A NoFlex export's sidecar lists the files beside its photo: an edit's
+/// picture and Top Shot frames are left out, as the edit and the original
+/// make them again, and so is a photo that was in the Locked Folder.
 fn plan_folder(
     files: &[Found],
     mut read_json: impl FnMut(&Origin) -> Option<Vec<u8>>,
-) -> Vec<Item> {
+) -> (Vec<Item>, Option<AlbumDetails>) {
     let mut album = None;
     let mut sidecars: Vec<(String, Sidecar)> = Vec::new();
     let mut media = Vec::new();
@@ -360,36 +411,54 @@ fn plan_folder(
             }
             match read_json(&file.origin).map(|bytes| parse_json(&bytes)) {
                 Some(TakeoutJson::Sidecar(sidecar)) => sidecars.push((file.name.clone(), sidecar)),
-                Some(TakeoutJson::Album { title }) => album = Some(title),
+                Some(TakeoutJson::Album { title, description }) => {
+                    album = Some(AlbumDetails { title, description });
+                }
                 _ => {}
             }
         } else if noflex_photos::formats::format_of(&file.name).is_some() {
             media.push(file);
         }
     }
+    let made_again: std::collections::HashSet<String> = sidecars
+        .iter()
+        .filter_map(|(_, sidecar)| sidecar.noflex.as_ref())
+        .flat_map(|noflex| &noflex.companions)
+        .filter(|companion| matches!(companion.kind.as_str(), "edited" | "frame"))
+        .map(|companion| companion.name.to_lowercase())
+        .collect();
+    media.retain(|file| !made_again.contains(&file.name.to_lowercase()));
     let names: Vec<&str> = media.iter().map(|file| file.name.as_str()).collect();
     let keyed: Vec<(&str, Option<&str>)> = sidecars
         .iter()
         .map(|(name, sidecar)| (name.as_str(), sidecar.title.as_deref()))
         .collect();
     let pairs = pair_sidecars(&names, &keyed);
-    media
+    let items = media
         .into_iter()
         .zip(pairs)
         .filter_map(|(file, pair)| {
             let sidecar = pair.map(|index| sidecars[index].1.clone());
-            // What Takeout kept from the bin isn't brought back.
-            if sidecar.as_ref().is_some_and(|s| s.trashed) {
+            // What Takeout kept from the bin isn't brought back, nor what a
+            // NoFlex export took from the Locked Folder.
+            if sidecar
+                .as_ref()
+                .is_some_and(|s| s.trashed || s.noflex.as_ref().is_some_and(|n| n.locked))
+            {
                 return None;
             }
             Some(Item {
                 origin: file.origin.clone(),
                 name: landing_name(&file.name, sidecar.as_ref()),
                 sidecar,
-                album: album.clone(),
+                albums: album
+                    .iter()
+                    .map(|album: &AlbumDetails| album.title.clone())
+                    .collect(),
             })
         })
-        .collect()
+        .collect();
+    (items, album)
 }
 
 /// The name to land a file under: the full name its sidecar keeps, where
@@ -441,7 +510,7 @@ fn read_entry_json(archives: &mut Archives, origin: &Origin) -> Option<Vec<u8>> 
 /// Open `archives` and plan what they hold. Takeout splits one export over
 /// several archives without regard to folders, so a photo and its sidecar
 /// can be in different ones: everything is gathered before pairing.
-fn plan_takeout(archives: &mut Archives) -> Vec<Item> {
+fn plan_takeout(archives: &mut Archives) -> Planned {
     let mut files = Vec::new();
     for (archive_index, archive) in archives.iter_mut().enumerate() {
         for index in 0..archive.len() {
@@ -471,17 +540,18 @@ fn plan_takeout(archives: &mut Archives) -> Vec<Item> {
             ));
         }
     }
-    let mut items = Vec::new();
-    for (_, folder) in by_folder(files) {
-        items.extend(plan_folder(&folder, |origin| {
-            read_entry_json(archives, origin)
-        }));
+    let mut planned = Planned::default();
+    for (name, folder) in by_folder(files) {
+        planned.add(
+            &name,
+            plan_folder(&folder, |origin| read_entry_json(archives, origin)),
+        );
     }
-    items
+    planned.finish()
 }
 
 /// Plan what the folder at `root` holds, without following links out of it.
-fn plan_tree(root: &FsPath) -> std::io::Result<Vec<Item>> {
+fn plan_tree(root: &FsPath) -> std::io::Result<Planned> {
     let mut files = Vec::new();
     for entry in walkdir::WalkDir::new(root).follow_links(false) {
         let entry = entry.map_err(std::io::Error::other)?;
@@ -505,22 +575,25 @@ fn plan_tree(root: &FsPath) -> std::io::Result<Vec<Item>> {
             },
         ));
     }
-    let mut items = Vec::new();
-    for (_, folder) in by_folder(files) {
-        items.extend(plan_folder(&folder, |origin| match origin {
-            Origin::File(path) => {
-                let mut bytes = Vec::new();
-                std::fs::File::open(path)
-                    .ok()?
-                    .take(MAX_JSON_BYTES)
-                    .read_to_end(&mut bytes)
-                    .ok()?;
-                Some(bytes)
-            }
-            Origin::Entry { .. } => None,
-        }));
+    let mut planned = Planned::default();
+    for (name, folder) in by_folder(files) {
+        planned.add(
+            &name,
+            plan_folder(&folder, |origin| match origin {
+                Origin::File(path) => {
+                    let mut bytes = Vec::new();
+                    std::fs::File::open(path)
+                        .ok()?
+                        .take(MAX_JSON_BYTES)
+                        .read_to_end(&mut bytes)
+                        .ok()?;
+                    Some(bytes)
+                }
+                Origin::Entry { .. } => None,
+            }),
+        );
     }
-    Ok(items)
+    Ok(planned.finish())
 }
 
 /// Write `reader` to `path` with `key` as upload `id`, returning its
@@ -692,18 +765,89 @@ impl Run<'_> {
             description: sidecar.and_then(|s| s.description.clone()),
             favorite: sidecar.is_some_and(|s| s.favorite),
             archived: sidecar.is_some_and(|s| s.archived),
-            albums: item.album.iter().cloned().collect(),
+            albums: item.albums.clone(),
         };
-        if details == ImportedPhotoDetails::default() {
-            return;
-        }
-        if let Err(error) = self
-            .vault
-            .storage
-            .record_imported_photo_details(work, &details)
-            .await
+        if details != ImportedPhotoDetails::default()
+            && let Err(error) = self
+                .vault
+                .storage
+                .record_imported_photo_details(work, &details)
+                .await
         {
             tracing::warn!(%work, %error, "photos: recording what Takeout said failed");
+        }
+        if let Some(recipe) = sidecar
+            .and_then(|s| s.noflex.as_ref())
+            .and_then(|n| n.edit.clone())
+        {
+            self.restore_edit(work, recipe).await;
+        }
+    }
+
+    /// Edit `work` as a NoFlex export's sidecar says it was, unless it has
+    /// an edit of its own already. Its picture is made by the edit renderer
+    /// on its next round.
+    async fn restore_edit(&self, work: WorkId, recipe: serde_json::Value) {
+        let storage = &self.vault.storage;
+        let Ok(recipe) = serde_json::from_value::<PhotoEditRecipe>(recipe) else {
+            return;
+        };
+        let asset = match storage.get_photo_asset(work).await {
+            Ok(Some(asset)) if asset.edit.is_none() => asset,
+            Ok(_) => return,
+            Err(error) => {
+                tracing::warn!(%work, %error, "photos: reading an imported photo failed");
+                return;
+            }
+        };
+        let video = asset.media == PhotoMedia::Video;
+        let changes = if video {
+            recipe.trim.is_some()
+        } else {
+            recipe.changes_pixels()
+        };
+        if !changes || recipe.validate(video).is_err() {
+            return;
+        }
+        if let Err(error) = storage
+            .save_photo_edit(work, &recipe, OffsetDateTime::now_utc())
+            .await
+        {
+            tracing::warn!(%work, %error, "photos: restoring an imported edit failed");
+        }
+    }
+
+    /// Give the library owner's albums of these titles the descriptions
+    /// their folders say, where they have none.
+    async fn describe_albums(&self, albums: &BTreeMap<String, AlbumDetails>) {
+        let storage = &self.vault.storage;
+        let owner = match storage.get_photo_library(self.import.library_id).await {
+            Ok(Some(library)) => library.owner_id,
+            _ => return,
+        };
+        let Ok(existing) = storage.photo_albums_for(owner).await else {
+            return;
+        };
+        for album in existing.into_iter().filter(|a| a.owner_id == owner) {
+            if album.description.is_some() {
+                continue;
+            }
+            let Some(description) = albums
+                .values()
+                .find(|details| details.title == album.title)
+                .and_then(|details| details.description.clone())
+            else {
+                continue;
+            };
+            if let Err(error) = storage
+                .update_photo_album(&noflex_storage::PhotoAlbum {
+                    description: Some(description),
+                    ..album
+                })
+                .await
+            {
+                tracing::warn!(%error, "photos: describing an imported album failed");
+            }
         }
     }
 }
@@ -1065,11 +1209,11 @@ impl PhotoVault {
                 })?;
                 opened.push(zip);
             }
-            let items = plan_takeout(&mut opened);
-            Ok::<_, std::io::Error>((opened, items))
+            let planned = plan_takeout(&mut opened);
+            Ok::<_, std::io::Error>((opened, planned))
         })
         .await;
-        let (archives, items) = match opened {
+        let (archives, Planned { items, albums }) = match opened {
             Ok(Ok(found)) => found,
             Ok(Err(error)) => {
                 tracing::info!(%import, %error, "photos: a Takeout couldn't be read");
@@ -1080,17 +1224,20 @@ impl PhotoVault {
                 return Some("internal error".into());
             }
         };
-        self.import_items(run, guard, items, archives, |archives, origin| {
-            let Origin::Entry { archive, index } = origin else {
-                return Err(std::io::Error::other("not an archive entry"));
-            };
-            let zip = archives
-                .get_mut(*archive)
-                .ok_or_else(|| std::io::Error::other("no such archive"))?;
-            let entry = zip.by_index(*index).map_err(std::io::Error::other)?;
-            Ok(Box::new(entry) as Box<dyn Read>)
-        })
-        .await
+        let stopped = self
+            .import_items(run, guard, items, archives, |archives, origin| {
+                let Origin::Entry { archive, index } = origin else {
+                    return Err(std::io::Error::other("not an archive entry"));
+                };
+                let zip = archives
+                    .get_mut(*archive)
+                    .ok_or_else(|| std::io::Error::other("no such archive"))?;
+                let entry = zip.by_index(*index).map_err(std::io::Error::other)?;
+                Ok(Box::new(entry) as Box<dyn Read>)
+            })
+            .await;
+        run.describe_albums(&albums).await;
+        stopped
     }
 
     async fn run_folder(
@@ -1113,8 +1260,10 @@ impl PhotoVault {
             }
         };
         let base = root.path().to_path_buf();
-        let items = match tokio::task::spawn_blocking(move || plan_tree(&base)).await {
-            Ok(Ok(items)) => items,
+        let Planned { items, albums } = match tokio::task::spawn_blocking(move || plan_tree(&base))
+            .await
+        {
+            Ok(Ok(planned)) => planned,
             Ok(Err(error)) => {
                 tracing::info!(path = folder.path, %error, "photos: listing an attached folder failed");
                 return Some("the folder can't be read".into());
@@ -1124,23 +1273,26 @@ impl PhotoVault {
         // Files are opened through the folder's capability, so a link swapped
         // in after listing can't lead out of it.
         let handle = tokio::runtime::Handle::current();
-        self.import_items(
-            run,
-            guard,
-            items,
-            (root, handle),
-            |(root, handle), origin| {
-                let Origin::File(path) = origin else {
-                    return Err(std::io::Error::other("not a file"));
-                };
-                let opened = handle
-                    .block_on(root.open(path))
-                    .map_err(std::io::Error::other)?;
-                let file = handle.block_on(opened.into_file().into_std());
-                Ok(Box::new(file) as Box<dyn Read>)
-            },
-        )
-        .await
+        let stopped = self
+            .import_items(
+                run,
+                guard,
+                items,
+                (root, handle),
+                |(root, handle), origin| {
+                    let Origin::File(path) = origin else {
+                        return Err(std::io::Error::other("not a file"));
+                    };
+                    let opened = handle
+                        .block_on(root.open(path))
+                        .map_err(std::io::Error::other)?;
+                    let file = handle.block_on(opened.into_file().into_std());
+                    Ok(Box::new(file) as Box<dyn Read>)
+                },
+            )
+            .await;
+        run.describe_albums(&albums).await;
+        stopped
     }
 }
 
@@ -1177,28 +1329,29 @@ mod tests {
                 _ => return None,
             })
         };
-        let items = plan_folder(&files, |origin| match origin {
+        let (items, album) = plan_folder(&files, |origin| match origin {
             Origin::File(path) => json(&path.to_string_lossy()),
             Origin::Entry { .. } => None,
         });
-        let summary: Vec<(String, bool, Option<String>)> = items
+        assert_eq!(album.map(|a| a.title), Some("Road trip".into()));
+        let summary: Vec<(String, bool, Vec<String>)> = items
             .iter()
             .map(|item| {
                 (
                     item.name.clone(),
                     item.sidecar.as_ref().is_some_and(|s| s.favorite),
-                    item.album.clone(),
+                    item.albums.clone(),
                 )
             })
             .collect();
         assert_eq!(
             summary,
             vec![
-                ("IMG_1.jpg".into(), true, Some("Road trip".into())),
+                ("IMG_1.jpg".into(), true, vec!["Road trip".into()]),
                 (
                     "a much longer name that takeout cut down, all of it.jpg".into(),
                     false,
-                    Some("Road trip".into())
+                    vec!["Road trip".into()]
                 ),
             ],
             "what Takeout kept from the bin stays out, and a cut name is made whole"

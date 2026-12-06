@@ -41,7 +41,7 @@ use crate::stream::{TokenQuery, byte_route_principal};
 /// How long a download's URL works.
 pub const DOWNLOAD_TTL: Duration = Duration::from_secs(10 * 60);
 
-/// The most photos one download takes.
+/// The most photos one download takes, but a whole library's export.
 pub const MAX_DOWNLOAD: usize = 10_000;
 
 const LOCAL_HEADER: u32 = 0x0403_4b50;
@@ -343,6 +343,8 @@ pub(super) struct Ticket {
     pub(super) name: String,
     /// What to leave out of every file, beyond what a share holds back.
     pub(super) strip: Option<StripLevel>,
+    /// A full export's layout, rather than the files side by side.
+    pub(super) export: bool,
     until: Instant,
 }
 
@@ -354,6 +356,7 @@ pub struct Downloads {
 
 impl Downloads {
     /// Prepare a download of `works` as `name`, returning its ticket.
+    #[allow(clippy::too_many_arguments)] // One ticket's fields, each its own.
     pub fn prepare(
         &self,
         user: UserId,
@@ -361,6 +364,7 @@ impl Downloads {
         works: Vec<WorkId>,
         name: String,
         strip: Option<StripLevel>,
+        export: bool,
     ) -> io::Result<String> {
         let mut id = [0u8; 16];
         getrandom::fill(&mut id).map_err(|e| io::Error::other(e.to_string()))?;
@@ -376,6 +380,7 @@ impl Downloads {
                 works,
                 name,
                 strip,
+                export,
                 until: now + DOWNLOAD_TTL,
             },
         );
@@ -415,6 +420,8 @@ pub(super) enum Source {
         file_id: Vec<u8>,
         strip: Option<StripLevel>,
     },
+    /// Written for the zip, such as an export's JSON.
+    Memory(Vec<u8>),
 }
 
 impl Item {
@@ -445,6 +452,15 @@ impl Item {
         })
     }
 
+    pub(super) fn memory(name: String, modified: OffsetDateTime, bytes: Vec<u8>) -> Self {
+        Self {
+            name,
+            modified,
+            size: bytes.len() as u64,
+            source: Source::Memory(bytes),
+        }
+    }
+
     /// Its bytes, as they go in the zip. Blocking.
     fn open(&self) -> io::Result<Box<dyn Read + Send>> {
         match &self.source {
@@ -462,6 +478,7 @@ impl Item {
                         .map_err(io::Error::other),
                 }
             }
+            Source::Memory(bytes) => Ok(Box::new(io::Cursor::new(bytes.clone()))),
         }
     }
 
@@ -504,7 +521,12 @@ pub(super) async fn download(
         return StatusCode::NOT_FOUND.into_response();
     }
     let name = ticket.name.clone();
-    let items = match open_items(&vault, principal, &ticket.works, ticket.strip).await {
+    let items = if ticket.export {
+        super::export::export_items(&vault, principal, &ticket).await
+    } else {
+        open_items(&vault, principal, &ticket.works, ticket.strip).await
+    };
+    let items = match items {
         Ok(items) if !items.is_empty() => items,
         Ok(_) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => {
@@ -599,7 +621,10 @@ pub(super) async fn cleanable(
     item: Item,
     taken: &mut HashSet<String>,
 ) -> Result<Option<Item>, IngestError> {
-    if matches!(item.source, Source::Sealed { strip: None, .. }) {
+    if matches!(
+        item.source,
+        Source::Sealed { strip: None, .. } | Source::Memory(_)
+    ) {
         return Ok(Some(item));
     }
     let (item, cleans) = tokio::task::spawn_blocking(move || {

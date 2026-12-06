@@ -3576,17 +3576,26 @@ type Mutation {
 	"""
 	movePhotosOutOfLockedFolder(workIds: [ID!]!): [ID!]!
 	"""
-	Ready a zip of the caller's photos: `workIds`, or a month of their
-	timeline (`YYYY-MM`). Each is its original while it's kept, else its
-	optimized copy, under the name it was uploaded with, made unique.
-	Locked photos go in only while the Locked Folder is unlocked.
+	Ready a zip of the caller's photos: `workIds`, a month of their
+	timeline (`YYYY-MM`), or with `library` their whole library. Each is
+	its original while it's kept, else its optimized copy, under the name
+	it was uploaded with, made unique. Locked photos go in only while the
+	Locked Folder is unlocked.
 	
 	`strip` leaves location, or every detail, out of the files, rewriting
 	only their metadata as they stream. Photos shared without location
 	come without it whatever `strip` says. A file whose details can't be
 	removed in place (a RAW) comes as a JPEG of its picture instead.
+	
+	`library` takes every photo and video but the trash, with no limit,
+	laid out like Google Takeout: `Photos from YYYY/` holds each with its
+	companions (a Live Photo's clip, a RAW, Top Shot frames, the edited
+	picture) and a sidecar JSON saying when and where it was taken, its
+	description, whether it's a favorite or archived, and in a `noflex`
+	block its albums, edit and companions; each album is a folder holding
+	its `metadata.json`. Importing it as a Takeout brings it all back.
 	"""
-	preparePhotoDownload(workIds: [ID!], month: String, strip: PhotoStrip): PhotoDownload!
+	preparePhotoDownload(workIds: [ID!], month: String, library: Boolean! = false, strip: PhotoStrip): PhotoDownload!
 	"""
 	Start importing a Google Takeout into the caller's library: name its
 	archives (`.zip`, as Takeout split them), then send each to its URL.

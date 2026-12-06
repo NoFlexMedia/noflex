@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What leaves the server of where photos were taken and what they say
-//! about themselves: shares without location, and downloads that strip it.
+//! about themselves: shares without location, downloads that strip it, and
+//! a whole library exported and imported back.
 
 use std::{collections::BTreeMap, io::Read as _, sync::Arc};
 
@@ -15,7 +16,7 @@ use noflex_auth::{JwtConfig, issue_jwt};
 use noflex_core::{AlbumId, LibraryId, SessionId, UserId, UserRole, WorkId};
 use noflex_graphql::{NoflexSchema, SchemaContext, build_schema};
 use noflex_plugin_host::{BackgroundTaskHandle, BackgroundTaskKind};
-use noflex_server::photos::{Ingest, PhotoKeys, PhotoRouteState, PhotoVault, routes};
+use noflex_server::photos::{EditRenderer, Ingest, PhotoKeys, PhotoRouteState, PhotoVault, routes};
 use noflex_storage::{
     AlbumMember, AlbumRole, CallerSession, Library, LibraryKind, PhotoAlbum, PhotoFidelity,
     PhotoLibrary, RequestUser, Storage,
@@ -43,8 +44,12 @@ struct Fixture {
     store: Arc<dyn Storage>,
     app: Router,
     schema: NoflexSchema,
+    vault: Arc<PhotoVault>,
+    ingest: Arc<Ingest>,
     owner: Seat,
     member: Seat,
+    /// Another user with an empty library of their own.
+    restorer: Seat,
 }
 
 /// A user, with a Photos library when `library` says whether it's encrypted.
@@ -118,6 +123,7 @@ async fn fixture(encrypted: bool) -> Fixture {
     let store: Arc<dyn Storage> = Arc::new(store);
     let owner = person(&store, "owner", Some(encrypted)).await;
     let member = person(&store, "member", None).await;
+    let restorer = person(&store, "restorer", Some(!encrypted)).await;
     let keys = Arc::new(
         PhotoKeys::open(dir.path(), store.clone())
             .await
@@ -148,8 +154,11 @@ async fn fixture(encrypted: bool) -> Fixture {
         store,
         app,
         schema,
+        vault,
+        ingest,
         owner,
         member,
+        restorer,
     }
 }
 
@@ -431,4 +440,190 @@ async fn member_sees_location_only_when_shared(encrypted: bool) {
     let said = noflex_photos::read_still(&bare);
     assert_eq!((said.location, said.camera_make), (None, None));
     assert_eq!(said.width, Some(48), "its size still reads");
+}
+
+#[tokio::test]
+async fn a_library_exports_and_imports_back_whole() {
+    // From an encrypted library to a plain one, and back.
+    for encrypted in [true, false] {
+        export_and_import_back(encrypted).await;
+    }
+}
+
+async fn export_and_import_back(encrypted: bool) {
+    let f = fixture(encrypted).await;
+    let paris = f.upload(f.owner, "IMG_1.jpg", &jpeg_at_paris(40)).await;
+    let archived = f.upload(f.owner, "IMG_2.jpg", &jpeg_at_paris(41)).await;
+    let plain = f.upload(f.owner, "IMG_3.jpg", &jpeg_at_paris(42)).await;
+    f.data(
+        f.owner,
+        &format!(
+            r#"mutation {{
+                setPhotosFavorite(workIds: ["{paris}"], favorite: true) {{ workId }}
+                setPhotosArchived(workIds: ["{archived}"], archived: true) {{ workId }}
+                savePhotoEdit(workId: "{paris}", recipe: {{ rotate: 1 }}) {{ workId }}
+                createPhotoAlbum(input: {{ title: "Trip", description: "Spring", workIds: ["{paris}", "{plain}"] }}) {{ id }}
+            }}"#
+        ),
+    )
+    .await;
+    let (_wake, woken) = noflex_graphql::PhotoEditWake::channel();
+    assert_eq!(
+        EditRenderer::new(f.ingest.clone(), woken).run_once().await,
+        1
+    );
+
+    let export = f.zip(f.owner, "library: true").await;
+    let names: Vec<&str> = export.keys().map(String::as_str).collect();
+    let year = OffsetDateTime::now_utc().year();
+    let folder = format!("Photos from {year}");
+    for name in [
+        format!("{folder}/IMG_1.jpg"),
+        format!("{folder}/IMG_1.jpg.json"),
+        format!("{folder}/IMG_1 (edited).jpg"),
+        format!("{folder}/IMG_2.jpg"),
+        format!("{folder}/IMG_3.jpg"),
+        "Trip/metadata.json".to_string(),
+    ] {
+        assert!(export.contains_key(&name), "{name} in {names:?}");
+    }
+    assert_eq!(names.len(), 8, "{names:?}");
+    let sidecar: Value =
+        serde_json::from_slice(&export[&format!("{folder}/IMG_1.jpg.json")]).expect("json");
+    assert_eq!(sidecar["favorited"], true);
+    assert_eq!(sidecar["noflex"]["albums"], serde_json::json!(["Trip"]));
+    assert_eq!(sidecar["noflex"]["edit"]["rotate"], 1);
+    assert_eq!(
+        sidecar["noflex"]["companions"],
+        serde_json::json!([{ "name": "IMG_1 (edited).jpg", "kind": "edited" }])
+    );
+    assert!(
+        sidecar["geoData"]["latitude"].as_f64().is_some(),
+        "kept by default"
+    );
+    assert_eq!(
+        place(&export[&format!("{folder}/IMG_1.jpg")]),
+        Some((48.85, 2.35)),
+        "an export keeps everything unless asked"
+    );
+
+    // Leaving location out leaves it out of the files and the sidecars.
+    let stripped = f.zip(f.owner, "library: true, strip: LOCATION").await;
+    assert!(
+        stripped
+            .iter()
+            .filter(|(name, _)| name.ends_with(".jpg"))
+            .all(|(_, file)| place(file).is_none())
+    );
+    assert!(
+        stripped
+            .iter()
+            .filter(|(name, _)| name.ends_with(".jpg.json"))
+            .all(|(_, json)| !String::from_utf8_lossy(json).contains("geoData"))
+    );
+
+    // Imported into another library as a Takeout, it all comes back.
+    let archive = {
+        let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, bytes) in &export {
+            out.start_file(
+                format!("Takeout/Google Photos/{name}"),
+                zip::write::SimpleFileOptions::default(),
+            )
+            .expect("start");
+            std::io::Write::write_all(&mut out, bytes).expect("write");
+        }
+        out.finish().expect("finish").into_inner()
+    };
+    let started = f
+        .data(
+            f.restorer,
+            &format!(
+                r#"mutation {{ beginTakeoutImport(archives: [{{ fileName: "export.zip", sizeBytes: {} }}]) {{ uploadUrls }} }}"#,
+                archive.len()
+            ),
+        )
+        .await;
+    let url = started["beginTakeoutImport"]["uploadUrls"][0]
+        .as_str()
+        .expect("url")
+        .to_string();
+    assert_eq!(
+        f.send(f.restorer, "PUT", &url, None, archive)
+            .await
+            .status(),
+        StatusCode::CREATED
+    );
+    let queued = f
+        .store
+        .next_queued_photo_import()
+        .await
+        .expect("next")
+        .expect("queued");
+    f.vault.run_import(queued).await;
+    let imports = f
+        .data(f.restorer, "{ photoImports { state imported failed } }")
+        .await;
+    assert_eq!(
+        imports["photoImports"][0],
+        serde_json::json!({ "state": "DONE", "imported": 3, "failed": 0 }),
+        "the edit's picture is made again, not imported"
+    );
+
+    let summary = |seat: Seat| {
+        let f = &f;
+        async move {
+            let library = f
+                .store
+                .photo_library_of(seat.user)
+                .await
+                .expect("library")
+                .expect("one");
+            let albums = f.store.photo_albums_for(seat.user).await.expect("albums");
+            let mut out = Vec::new();
+            for asset in f
+                .store
+                .photo_library_assets(library.library_id)
+                .await
+                .expect("assets")
+            {
+                let title = f
+                    .store
+                    .get_work(asset.work_id)
+                    .await
+                    .expect("work")
+                    .expect("one")
+                    .title;
+                let mut in_albums = Vec::new();
+                for album in &albums {
+                    let items = f
+                        .store
+                        .photo_month_assets(
+                            seat.user,
+                            noflex_storage::PhotoScope::Album(album.id),
+                            &asset.taken_month,
+                        )
+                        .await
+                        .expect("album");
+                    if items.iter().any(|item| item.work_id == asset.work_id) {
+                        in_albums.push((album.title.clone(), album.description.clone()));
+                    }
+                }
+                out.push((
+                    title,
+                    asset.favorite,
+                    asset.archived,
+                    asset
+                        .location
+                        .map(|p| ((p.latitude * 100.0).round(), (p.longitude * 100.0).round())),
+                    asset.edit.map(|edit| edit.recipe),
+                    in_albums,
+                    asset.taken_at.unix_timestamp(),
+                ));
+            }
+            out.sort_by(|a, b| a.0.cmp(&b.0));
+            out
+        }
+    };
+    assert_eq!(summary(f.restorer).await, summary(f.owner).await);
 }

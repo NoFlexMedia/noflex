@@ -287,7 +287,7 @@ impl PhotoVaultService for PhotoVault {
         name: &str,
         options: PhotoDownloadOptions,
     ) -> Result<String, PhotoVaultError> {
-        if works.is_empty() || works.len() > zip::MAX_DOWNLOAD {
+        if works.is_empty() || (!options.export && works.len() > zip::MAX_DOWNLOAD) {
             return Err(PhotoVaultError::Invalid(format!(
                 "a download takes 1 to {} photos",
                 zip::MAX_DOWNLOAD
@@ -301,6 +301,7 @@ impl PhotoVaultService for PhotoVault {
                 works,
                 name.to_string(),
                 options.strip.map(super::privacy::level_of),
+                options.export,
             )
             .map_err(PhotoVaultError::internal)?;
         self.signed(

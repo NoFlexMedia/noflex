@@ -7,11 +7,22 @@
 
 ## Places
 
-The web's `PhotosNav`: Photos, Albums, Sharing, Favorites, Archive, Trash and the Locked Folder (`photos_places.dart`).
+Grouped as Google Photos groups them, with the web's names (`photos_places.dart`): Photos (the timeline); Collections, which is People & pets, Places, Albums, Favorites and Sharing, then the utilities (Archive, Locked Folder, Trash, Duplicates).
 
-- **Once there's room they're a strip over the page**, switching in place, with the search box beside it (above it when the strip would run under the box). On a phone it's Photos and Library, as Google Photos has, and Library (`LibraryPage`) leads with the search box and lists the rest, each pushed as a page of its own.
+- **With the sidebar open (`photosInSidebar`) they're under Photos in it** while Photos is the tab, each opening in place (`PhotosService.place`). A phone, a rail or a collapsed sidebar has a "Photos | Collections" switch over the page instead, and Collections is a hub (`CollectionsHub`, led by a face strip) that pushes each as a page of its own.
 - The Locked Folder always opens as a pushed page, since leaving it locks it.
 - **Each scope is a `ScopedTimeline`** (`photoTimeline`/`photoMonth` with a `PhotoScopeInput`), the web's `Timeline`. `PhotosService.main` is the viewer's own, with device photos merged in; a page makes its own for any other scope. The server behind them is the `TimelineApi` in DI, which tests replace.
+
+## Header and persistent actions
+
+- **Every Photos page's header comes from `photos_header.dart`**: `PhotosBar` as a page's app bar, or `PhotosHeader` where the header scrolls with the page (the timeline, the hub). Don't hand-roll one, or put an `NfPageBar` on a Photos page.
+- It's back (on desktop too, whenever the page was pushed), the title with an optional face or cover, a line under it, the page's own actions, then what every Photos page offers (Search where Photos starts, Upload when there's a library, the gear), and the page's overflow (`onMore`) last. A place opened in place gets the timeline's large title; a pushed page gets a page bar's.
+- Upload's progress (`UploadTray`) shows in the shell under every Photos page, not inside one.
+
+## Search and settings
+
+- **Photos has no search box of its own.** The app's Search looks in Photos when entered from Photos (`NavService.searchPhotos`, until its chip is cleared), and otherwise shows the photos that match above the titles, for whoever has Photos.
+- **Photos settings are You → Photos** (`photos_settings.dart`), and the gear pushes the same section over whichever Photos page it's on. Library-wide settings, privacy defaults, the Locked Folder's passphrase, export and import, and this phone's backup (`BackupSettings`, shared with `BackupScreen`) all live there.
 
 ## Timeline
 

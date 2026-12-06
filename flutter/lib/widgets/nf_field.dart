@@ -20,6 +20,7 @@ class NfField extends StatelessWidget {
     this.onChanged,
     this.autofillHints,
     this.autofocus = false,
+    this.focusNode,
     this.prefixIcon,
     this.suffix,
     this.autocorrect = true,
@@ -41,6 +42,7 @@ class NfField extends StatelessWidget {
   final ValueChanged<String>? onChanged;
   final Iterable<String>? autofillHints;
   final bool autofocus;
+  final FocusNode? focusNode;
   final Widget? prefixIcon;
   final Widget? suffix;
   final bool autocorrect;
@@ -87,6 +89,7 @@ class NfField extends StatelessWidget {
           onChanged: onChanged,
           autofillHints: autofillHints,
           autofocus: autofocus,
+          focusNode: focusNode,
           autocorrect: autocorrect,
           enableSuggestions: autocorrect,
           maxLines: maxLines,

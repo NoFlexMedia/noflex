@@ -1,4 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+//
+// The app's one search. Entered from Photos it looks through the viewer's
+// photos, until the Photos chip is cleared; otherwise it searches the
+// server's titles, with the photos that match above them for whoever has
+// Photos.
 
 import 'dart:async';
 
@@ -15,6 +20,7 @@ import '../../graphql/query.dart';
 import '../../layout/window.dart';
 import '../../models/work.dart';
 import '../../services/graphql.dart';
+import '../../services/nav_service.dart';
 import '../../services/session.dart';
 import '../../theme.dart';
 import '../../utils/merge.dart';
@@ -22,6 +28,7 @@ import '../../widgets/nf_button.dart';
 import '../../widgets/nf_field.dart';
 import '../../widgets/nf_state.dart';
 import '../../widgets/work_grid.dart';
+import '../photos/intelligence/search_page.dart';
 
 const _modes = [
   (GSearchMode.HYBRID, 'Balanced'),
@@ -51,6 +58,49 @@ class _SearchScreenState extends State<SearchScreen>
   final _mode = signal(GSearchMode.HYBRID);
   Timer? _debounce;
   late final _graphql = getIt<GraphqlService>();
+  final _photos = PhotoSearch();
+  final _focus = FocusNode();
+  late final void Function() _stopScope;
+  late final void Function() _stopAsked;
+
+  /// Whether Search looks through Photos alone.
+  late final _inPhotos = computed(
+    () =>
+        getIt<NavService>().searchPhotos.value &&
+        getIt<SessionService>().photosAvailable.value,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    // A new scope searches what's typed again, in it.
+    _stopScope = effect(() {
+      _inPhotos.value;
+      untracked(() => _search(_text.value));
+    });
+    var asked = getIt<NavService>().searchAsked.value;
+    _stopAsked = effect(() {
+      final now = getIt<NavService>().searchAsked.value;
+      if (now == asked) return;
+      asked = now;
+      // Once the tab is on show: a hidden one can't take focus.
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _focus.requestFocus(),
+      );
+    });
+  }
+
+  void _search(String value) {
+    final text = value.trim();
+    if (text.length < 2) {
+      unawaited(_photos.run(''));
+      return;
+    }
+    if (getIt<SessionService>().photosAvailable.value) {
+      unawaited(_photos.run(text));
+    }
+    if (!_inPhotos.value) unawaited(_pager.refresh());
+  }
 
   late final Pager<WorkSummary> _pager = Pager(_page);
 
@@ -121,9 +171,7 @@ class _SearchScreenState extends State<SearchScreen>
   void _onChanged(String value) {
     _text.value = value;
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 320), () {
-      if (value.trim().length >= 2) unawaited(_pager.refresh());
-    });
+    _debounce = Timer(const Duration(milliseconds: 320), () => _search(value));
   }
 
   void _useExample(String example) {
@@ -134,6 +182,9 @@ class _SearchScreenState extends State<SearchScreen>
   @override
   void dispose() {
     _debounce?.cancel();
+    _stopScope();
+    _stopAsked();
+    _focus.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -151,31 +202,37 @@ class _SearchScreenState extends State<SearchScreen>
         children: [
           Padding(
             padding: EdgeInsets.fromLTRB(gutter, 14, gutter, 10),
-            child: NfField(
-              controller: _controller,
-              hint: 'Titles, people, or what it’s about',
-              textInputAction: TextInputAction.search,
-              onChanged: _onChanged,
-              prefixIcon: const Icon(
-                PhosphorIconsRegular.magnifyingGlass,
-                size: 18,
-                color: NfColors.text3,
-              ),
-              suffix: SignalBuilder(
-                builder: (_) => _text.value.isEmpty
-                    ? const SizedBox.shrink()
-                    : IconButton(
-                        tooltip: 'Clear',
-                        icon: const Icon(
-                          PhosphorIconsRegular.x,
-                          size: 16,
-                          color: NfColors.text2,
+            child: SignalBuilder(
+              builder: (_) => NfField(
+                controller: _controller,
+                focusNode: _focus,
+                hint: _inPhotos.value
+                    ? 'Search your photos'
+                    : 'Titles, people, or what it’s about',
+                textInputAction: TextInputAction.search,
+                onChanged: _onChanged,
+                prefixIcon: const Icon(
+                  PhosphorIconsRegular.magnifyingGlass,
+                  size: 18,
+                  color: NfColors.text3,
+                ),
+                suffix: SignalBuilder(
+                  builder: (_) => _text.value.isEmpty
+                      ? const SizedBox.shrink()
+                      : IconButton(
+                          tooltip: 'Clear',
+                          icon: const Icon(
+                            PhosphorIconsRegular.x,
+                            size: 16,
+                            color: NfColors.text2,
+                          ),
+                          onPressed: () {
+                            _controller.clear();
+                            _text.value = '';
+                            _search('');
+                          },
                         ),
-                        onPressed: () {
-                          _controller.clear();
-                          _text.value = '';
-                        },
-                      ),
+                ),
               ),
             ),
           ),
@@ -186,20 +243,38 @@ class _SearchScreenState extends State<SearchScreen>
                 scrollDirection: Axis.horizontal,
                 padding: EdgeInsets.symmetric(horizontal: gutter),
                 children: [
-                  for (final (mode, label) in _modes)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: NfChoiceChip(
-                        label: label,
-                        selected: _mode.value == mode,
-                        onTap: () {
-                          _mode.value = mode;
-                          if (_text.value.trim().length >= 2) {
-                            unawaited(_pager.refresh());
-                          }
-                        },
+                  if (_inPhotos.value)
+                    _ScopeChip(
+                      onClear: () =>
+                          getIt<NavService>().searchPhotos.value = false,
+                    )
+                  else ...[
+                    if (getIt<SessionService>().photosAvailable.value)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: NfChoiceChip(
+                          label: 'Photos',
+                          selected: false,
+                          leading: const Icon(PhosphorIconsRegular.images),
+                          onTap: () =>
+                              getIt<NavService>().searchPhotos.value = true,
+                        ),
                       ),
-                    ),
+                    for (final (mode, label) in _modes)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: NfChoiceChip(
+                          label: label,
+                          selected: _mode.value == mode,
+                          onTap: () {
+                            _mode.value = mode;
+                            if (_text.value.trim().length >= 2) {
+                              unawaited(_pager.refresh());
+                            }
+                          },
+                        ),
+                      ),
+                  ],
                 ],
               ),
             ),
@@ -207,6 +282,12 @@ class _SearchScreenState extends State<SearchScreen>
           Expanded(
             child: SignalBuilder(
               builder: (_) {
+                if (_inPhotos.value) {
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: PhotoSearchResults(search: _photos),
+                  );
+                }
                 if (_text.value.trim().length < 2) {
                   return NfState(
                     icon: PhosphorIconsRegular.sparkle,
@@ -232,9 +313,19 @@ class _SearchScreenState extends State<SearchScreen>
                 }
                 return CustomScrollView(
                   slivers: [
+                    if (getIt<SessionService>().photosAvailable.value)
+                      SliverToBoxAdapter(
+                        child: PhotoSearchStrip(
+                          search: _photos,
+                          onAll: () =>
+                              getIt<NavService>().searchPhotos.value = true,
+                        ),
+                      ),
                     SliverWorkGrid(
                       pager: _pager,
-                      emptyTitle: 'No matches',
+                      emptyTitle: (_photos.hits.value?.isNotEmpty ?? false)
+                          ? 'No titles match'
+                          : 'No matches',
                       emptyMessage:
                           'Try different words, or switch how search matches.',
                     ),
@@ -247,4 +338,49 @@ class _SearchScreenState extends State<SearchScreen>
       ),
     );
   }
+}
+
+/// Search looking in Photos, cleared with its ✕ to search everything.
+class _ScopeChip extends StatelessWidget {
+  const _ScopeChip({required this.onClear});
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    label: 'Searching Photos. Search everything instead',
+    excludeSemantics: true,
+    child: Material(
+      color: NfColors.text,
+      shape: const StadiumBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onClear,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 10, 0),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                PhosphorIconsRegular.images,
+                size: 14,
+                color: Color(0xFF0B0C0F),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                'Photos',
+                style: nfText(13, weight: 600, color: const Color(0xFF0B0C0F)),
+              ),
+              const SizedBox(width: 6),
+              const Icon(
+                PhosphorIconsBold.x,
+                size: 12,
+                color: Color(0xFF0B0C0F),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 }

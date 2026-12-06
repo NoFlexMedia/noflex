@@ -71,6 +71,8 @@
 
 <style>
   .memories { margin: 4px 0 18px; }
+  /* Clear of the scrubber's years, as the timeline under it is. */
+  @media (max-width: 759px) { .memories { margin-right: 28px; } }
   .row { display: flex; flex-wrap: nowrap; gap: 12px; overflow-x: auto; scroll-snap-type: x proximity; padding: 2px 2px 8px; scrollbar-width: none; }
   .row::-webkit-scrollbar { display: none; }
   .card { position: relative; flex: none; width: clamp(128px, 22vw, 176px); aspect-ratio: 3 / 4; scroll-snap-align: start; animation-delay: calc(var(--i) * 60ms); }

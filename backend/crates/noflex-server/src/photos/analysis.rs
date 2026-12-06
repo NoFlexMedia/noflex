@@ -33,8 +33,8 @@ use noflex_plugin_host::{
 use noflex_storage::{
     PhotoAsset, PhotoDerivativeKind,
     photo_intelligence::{
-        AnalysisRecord, AnalysisSlot, DetectionKind, NewDetection, NormalizedBox, PlaceTag,
-        SlotOutcome,
+        AnalysisRecord, AnalysisSlot, DetectionKind, NewDetection, NormalizedBox, PLACES_SLOT,
+        PlaceTag, SlotOutcome,
     },
     photo_saver::PhotoImageFormat,
 };
@@ -250,7 +250,7 @@ impl PhotoAnalysisWorker {
                 }
                 slot("labels", format!("{model}+rules-{LABEL_RULES}"))
             }),
-            places: places.map(|model| slot("places", model)),
+            places: places.map(|model| slot(PLACES_SLOT, model)),
             hash: slot("hash", PHASH_MODEL.to_string()),
             assets,
         }
@@ -515,6 +515,7 @@ impl PhotoAnalysisWorker {
         };
         if let Some(slot) = wants(&slots.places) {
             record.places = Some(self.places(asset, &slots.assets));
+            record.located = asset.location;
             record.slots.push((slot, SlotOutcome::Analysed));
         }
         let pixel_slots = [

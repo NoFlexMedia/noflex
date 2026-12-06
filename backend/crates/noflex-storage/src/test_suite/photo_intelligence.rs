@@ -142,6 +142,7 @@ fn analysed(work: WorkId, direction: usize, text: &str) -> AnalysisRecord {
                 display: "San Francisco".into(),
             },
         ]),
+        located: None,
         phash: Some(0xDEAD_BEEF),
     }
 }
@@ -1022,4 +1023,141 @@ pub(super) async fn photo_analysis_progress_counts<S: Storage + ?Sized>(store: &
             ("semantic", 0, 0, 3)
         ]
     );
+/// Where a photo was found to be goes with its location: moved or cleared,
+/// its places go and are found again, and places found for where it was
+/// before aren't written over the move.
+pub(super) async fn places_follow_the_location<S: Storage + ?Sized>(store: &S) {
+    let (library, works) = library_with_photos(store, "places-moved", &[161]).await;
+    let work = works[0];
+    let owner = super::owner_of(store, library).await;
+    let places = slot(crate::photo_intelligence::PLACES_SLOT, "conformance-places");
+    let was = store
+        .get_photo_asset(work)
+        .await
+        .expect("asset")
+        .expect("there")
+        .location;
+    let found = |located| AnalysisRecord {
+        work_id: work,
+        slots: vec![(places.clone(), SlotOutcome::Analysed)],
+        places: Some(vec![PlaceTag {
+            slug: "US".into(),
+            display: "United States".into(),
+        }]),
+        located,
+        ..AnalysisRecord::default()
+    };
+    let pending = || async {
+        store
+            .photo_analysis_pending(std::slice::from_ref(&places), 1000)
+            .await
+            .expect("pending")
+            .iter()
+            .any(|p| p.asset.work_id == work)
+    };
+    store
+        .record_photo_analysis(&found(was))
+        .await
+        .expect("placed");
+    assert_eq!(store.photo_places(library).await.expect("places").len(), 1);
+    assert!(!pending().await);
+
+    let moved = crate::photos::PhotoLocation {
+        latitude: 64.1,
+        longitude: -21.9,
+        altitude: None,
+    };
+    for location in [Some(moved), None] {
+        store
+            .change_photo_assets(
+                owner,
+                &[work],
+                &PhotoChange::Edit {
+                    taken: None,
+                    location: Some(location),
+                },
+            )
+            .await
+            .expect("moved");
+        assert!(
+            store
+                .photo_places(library)
+                .await
+                .expect("places")
+                .is_empty(),
+            "the old place isn't where it was taken now"
+        );
+        assert!(
+            store
+                .photo_place_of(library, work)
+                .await
+                .expect("place")
+                .is_empty()
+        );
+        assert!(pending().await, "its place is found again");
+        // A pass that read it before it moved finishes now.
+        store
+            .record_photo_analysis(&found(was))
+            .await
+            .expect("stale");
+        assert!(
+            store
+                .photo_places(library)
+                .await
+                .expect("places")
+                .is_empty()
+        );
+        assert!(pending().await, "and is found again still");
+    }
+    store.delete_user(owner).await.expect("delete");
+}
+
+/// Faces in trashed photos are out of reach of corrections as of every
+/// other read.
+pub(super) async fn corrections_skip_hidden_photos<S: Storage + ?Sized>(store: &S) {
+    let (library, works) = library_with_photos(store, "corrections-hidden", &[171, 172]).await;
+    let owner = super::owner_of(store, library).await;
+    for (work, direction) in [(works[0], 0), (works[1], 0)] {
+        store
+            .record_photo_analysis(&analysed(work, direction, ""))
+            .await
+            .expect("analysis");
+    }
+    let face_of = |work: WorkId| async move {
+        store
+            .photo_detections_of(library, work)
+            .await
+            .expect("detections")[0]
+            .id
+    };
+    let (kept, trashed) = (face_of(works[0]).await, face_of(works[1]).await);
+    let person = PhotoClusterId::new();
+    store
+        .apply_photo_cluster_plan(
+            library,
+            DetectionKind::Face,
+            &ClusterPlan {
+                create: vec![(person, vec![kept])],
+                assign: Vec::new(),
+            },
+        )
+        .await
+        .expect("plan");
+    store
+        .change_photo_assets(
+            owner,
+            &[works[1]],
+            &PhotoChange::Trash(time::OffsetDateTime::now_utc()),
+        )
+        .await
+        .expect("trash");
+    assert!(matches!(
+        store.assign_photo_detection(library, trashed, person).await,
+        Err(StorageError::NotFound)
+    ));
+    assert!(matches!(
+        store.reject_photo_detection(library, trashed).await,
+        Err(StorageError::NotFound)
+    ));
+    store.delete_user(owner).await.expect("delete");
 }

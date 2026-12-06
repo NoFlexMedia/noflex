@@ -413,6 +413,11 @@ async fn edit_asset(
         ),
     };
     let location = location.unwrap_or(asset.location);
+    if location.map(|l| (l.latitude, l.longitude))
+        != asset.location.map(|l| (l.latitude, l.longitude))
+    {
+        super::photo_intelligence::forget_places(conn, asset.work_id).await?;
+    }
     let month = month_of(taken_at, offset);
     let local = taken_at.to_offset(
         offset

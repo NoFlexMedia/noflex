@@ -13,11 +13,11 @@ use noflex_storage::{
     photo_intelligence::{
         AnalysisRecord, AnalysisSlot, ClusterPlan, DETECTION_EMBEDDING_TARGET, DetectionKind,
         DetectionVector, NewDetection, NormalizedBox, PHOTO_EMBEDDING_TARGET,
-        PHOTO_LABEL_TAG_NAMESPACE, PLACE_TAG_NAMESPACE, PendingAnalysis, PhotoCluster,
+        PHOTO_LABEL_TAG_NAMESPACE, PLACE_TAG_NAMESPACE, PLACES_SLOT, PendingAnalysis, PhotoCluster,
         PhotoDetection, PhotoMapPoint, PhotoPlace, PhotoSearchLists, PhotoSearchQuery,
         PhotoTextHit, PlaceTag, SlotOutcome, SlotProgress,
     },
-    photos::PhotoAsset,
+    photos::{PhotoAsset, PhotoLocation},
 };
 use time::OffsetDateTime;
 use turso::{Connection, Row, Value};
@@ -500,9 +500,41 @@ async fn place_tags(conn: &Connection, places: &[PlaceTag]) -> StorageResult<Vec
     Ok(ids)
 }
 
+/// Latitude and longitude, which is what a place is found from.
+fn position(location: Option<PhotoLocation>) -> Option<(f64, f64)> {
+    location.map(|l| (l.latitude, l.longitude))
+}
+
+/// Forget where `work` was found to be, after its location changed: its
+/// place tags go, and the places slot runs again.
+pub(crate) async fn forget_places(conn: &Connection, work: WorkId) -> StorageResult<()> {
+    replace_tags(conn, work, PLACE_SOURCE, &[]).await?;
+    conn.execute(
+        "DELETE FROM photo_analysis WHERE work_id = ?1 AND slot = ?2",
+        vec![id(work.into_uuid()), Value::Text(PLACES_SLOT.to_string())],
+    )
+    .await
+    .map_err(map_turso)?;
+    Ok(())
+}
+
 pub(crate) async fn record(conn: &Connection, record: &AnalysisRecord) -> StorageResult<()> {
     let work = record.work_id;
     let library = library_of(conn, work).await?;
+    // Places found for where the photo was before it was moved meanwhile are
+    // left for the slot to find again.
+    let mut places = record.places.as_ref();
+    let mut slots: Vec<&(AnalysisSlot, SlotOutcome)> = record.slots.iter().collect();
+    if slots.iter().any(|(slot, _)| slot.slot == PLACES_SLOT) {
+        let now = crate::repo::photos::get_asset(conn, work)
+            .await?
+            .ok_or(StorageError::NotFound)?
+            .location;
+        if position(now) != position(record.located) {
+            places = None;
+            slots.retain(|(slot, _)| slot.slot != PLACES_SLOT);
+        }
+    }
     if let Some((slot, vector)) = &record.semantic {
         upsert_vector(
             conn,
@@ -546,7 +578,7 @@ pub(crate) async fn record(conn: &Connection, record: &AnalysisRecord) -> Storag
         }
         replace_tags(conn, work, LABEL_SOURCE, &ids).await?;
     }
-    if let Some(places) = &record.places {
+    if let Some(places) = places {
         let ids = place_tags(conn, places).await?;
         replace_tags(conn, work, PLACE_SOURCE, &ids).await?;
     }
@@ -564,7 +596,7 @@ pub(crate) async fn record(conn: &Connection, record: &AnalysisRecord) -> Storag
         .map_err(map_turso)?;
     }
     let now = dt_to_text(OffsetDateTime::now_utc())?;
-    for (slot, outcome) in &record.slots {
+    for (slot, outcome) in slots {
         conn.execute(
             "INSERT INTO photo_analysis (work_id, slot, model, state, analysed_at) \
              VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(work_id, slot) DO UPDATE SET \
@@ -1330,7 +1362,9 @@ async fn require_detection(
     let mut rows = conn
         .query(
             &format!(
-                "SELECT {DETECTION_COLUMNS} FROM photo_detections d WHERE d.id = ?1 AND d.library_id = ?2"
+                "SELECT {DETECTION_COLUMNS} FROM photo_detections d \
+                 JOIN photo_assets a ON a.work_id = d.work_id \
+                 WHERE d.id = ?1 AND d.library_id = ?2 AND {ANALYSABLE}"
             ),
             vec![id(detection.into_uuid()), library_value(library)],
         )

@@ -15,7 +15,10 @@ use noflex_core::{LibraryId, PhotoClusterId, PhotoDetectionId, TagId, WorkId};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-use crate::{StorageResult, photos::PhotoAsset};
+use crate::{
+    StorageResult,
+    photos::{PhotoAsset, PhotoLocation},
+};
 
 /// The tag namespace of the places photos were taken, nested country, then
 /// region, then city.
@@ -27,6 +30,10 @@ pub const PHOTO_LABEL_TAG_NAMESPACE: &str = "photo_label";
 /// Namespaces only Photos writes. They name what's in someone's photos, so
 /// they're read only through their own library, never in tag listings.
 pub const PHOTO_TAG_NAMESPACES: &[&str] = &[PLACE_TAG_NAMESPACE, PHOTO_LABEL_TAG_NAMESPACE];
+
+/// The analysis slot that names where a photo was taken, from its location:
+/// a change of location clears what it found, and it runs again.
+pub const PLACES_SLOT: &str = "places";
 
 /// The `embeddings.target_kind` of a whole photo's vector.
 pub const PHOTO_EMBEDDING_TARGET: &str = "photo";
@@ -153,6 +160,9 @@ pub struct AnalysisRecord {
     pub labels: Option<Vec<(String, String)>>,
     /// Outermost first; each the parent of the next.
     pub places: Option<Vec<PlaceTag>>,
+    /// Where the photo was when the [`PLACES_SLOT`] ran. If it has been moved
+    /// since, `places` and that slot's outcome are dropped, so it runs again.
+    pub located: Option<PhotoLocation>,
     /// A 64-bit perceptual hash of the picture.
     pub phash: Option<u64>,
 }

@@ -23,6 +23,7 @@ import '../photo_models.dart';
 import '../photo_tile.dart';
 import 'analysis_note.dart';
 import 'photo_grid.dart';
+import 'search_names.dart';
 
 /// Why a photo matched, from its strongest reason.
 const _why = {
@@ -47,6 +48,10 @@ class PhotoSearch {
   late final photos = computed<List<PhotoItem>>(
     () => [for (final hit in hits.value ?? const <SearchHit>[]) hit.photo],
   );
+
+  /// The people, pets, places and albums whose names match.
+  final named = signal<List<NameHit>>(const []);
+  final _names = PhotoNames();
   var _ticket = 0;
 
   Future<void> run(String text) async {
@@ -56,10 +61,19 @@ class PhotoSearch {
       batch(() {
         hits.value = null;
         error.value = null;
+        named.value = const [];
       });
+      // A new search reads names afresh: an album made or a person named
+      // since.
+      _names.forget();
       return;
     }
     final ticket = ++_ticket;
+    unawaited(
+      _names.match(q).then((found) {
+        if (ticket == _ticket) named.value = found;
+      }),
+    );
     loading.value = true;
     try {
       final data = await getIt<GraphqlService>().run(
@@ -144,6 +158,25 @@ class _PhotoSearchResultsState extends State<PhotoSearchResults> {
         );
       }
       final analysis = summarizeAnalysis(_analysis.value, searchedKinds);
+      final named = search.named.value;
+      final names = named.isEmpty
+          ? null
+          : Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: NameMatches(hits: named),
+            );
+      if (hits.isEmpty && names != null) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            names,
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: gutter),
+              child: Text('No photos match “$query”', style: NfType.small),
+            ),
+          ],
+        );
+      }
       if (hits.isEmpty) {
         return NfState(
           icon: PhosphorIconsRegular.magnifyingGlass,
@@ -163,6 +196,7 @@ class _PhotoSearchResultsState extends State<PhotoSearchResults> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          ?names,
           if (analysis.says)
             Padding(
               padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 12),

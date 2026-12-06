@@ -86,6 +86,7 @@ use super::{
     derive::{self, DeriveError, Pictures},
     ingest::{Ingest, derivative_file_id, media_file_id, sealed_under},
     routes::PhotoRouteState,
+    still::Still,
 };
 
 /// The largest edited picture ffmpeg's decode is asked for, a side. What the
@@ -268,10 +269,13 @@ impl EditRenderer {
         let source = primary(PhotoFileOrigin::Upload)
             .or_else(|| primary(PhotoFileOrigin::Optimized))
             .ok_or_else(|| DeriveError::Unreadable("no file to edit".into()))?;
-        let bytes = self.ingest.read_file(key, source).await?;
+        let still = Still::open(&self.ingest, key, source).await?;
         // The copy kept in the original's place carries its EXIF too.
-        let embedded = noflex_photos::Embedded::read(&bytes);
-        let picture = derive::decode(self.ingest.ffmpeg(), bytes, MAX_EDGE).await?;
+        let embedded = still
+            .read_with(|source| noflex_photos::Embedded::read_from(source))
+            .await?;
+        let stored = asset.width.zip(asset.height);
+        let picture = derive::decode(self.ingest.ffmpeg(), &still, stored, MAX_EDGE).await?;
         let recipe = edit.recipe.clone();
         let (full, made, width, height) = tokio::task::spawn_blocking(move || {
             let edited = apply(&recipe, &picture.to_rgb8());

@@ -3248,7 +3248,6 @@ dependencies = [
  "hex",
  "image",
  "libc",
- "memfd",
  "noflex-auth",
  "noflex-core",
  "noflex-crypto",

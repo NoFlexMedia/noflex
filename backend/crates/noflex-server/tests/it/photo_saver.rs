@@ -22,19 +22,13 @@ use tower::ServiceExt as _;
 
 use super::photos::{Fixture, fixture, noise_png, send};
 
-/// Whether the ffmpeg on hand writes AVIF, which the storage saver needs.
+/// Whether the ffmpeg on hand encodes AV1 with SVT-AV1, which the storage
+/// saver needs.
 fn writes_avif() -> bool {
-    let ok = cfg!(target_os = "linux")
-        && std::process::Command::new("ffmpeg")
-            .args(["-hide_banner", "-h", "muxer=avif"])
-            .output()
-            .is_ok_and(|o| o.status.success() && !o.stdout.is_empty())
-        && std::process::Command::new("ffmpeg")
-            .args(["-hide_banner", "-h", "encoder=libsvtav1"])
-            .output()
-            .is_ok_and(|o| {
-                o.status.success() && String::from_utf8_lossy(&o.stdout).contains("SVT")
-            });
+    let ok = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-h", "encoder=libsvtav1"])
+        .output()
+        .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("SVT"));
     if !ok {
         eprintln!("skipped: no ffmpeg that writes AVIF with SVT-AV1");
     }
@@ -56,7 +50,7 @@ async fn ingest(f: &Fixture) -> Arc<Ingest> {
 
 /// Begin and send `bytes` as `name`, returning what the store answered and
 /// the asset it landed as.
-async fn upload(f: &Fixture, name: &str, bytes: &[u8]) -> (PhotoUpload, WorkId) {
+pub(super) async fn upload(f: &Fixture, name: &str, bytes: &[u8]) -> (PhotoUpload, WorkId) {
     let upload = PhotoUpload {
         id: MediaFileId::new(),
         library_id: f.library,

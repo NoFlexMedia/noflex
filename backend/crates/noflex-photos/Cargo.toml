@@ -5,7 +5,7 @@ version.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "What a photo says about itself: capture time, place, camera, and the parts of multi-frame captures"
+description = "What a photo says about itself: capture time, place, camera, the parts of multi-frame captures, and the AVIF its optimized copy is written in"
 
 [dependencies]
 imagesize = { workspace = true }

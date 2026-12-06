@@ -3,7 +3,8 @@
 //! Sealed files lent to ffmpeg over HTTP on the loopback interface.
 //!
 //! A video is too large to hand over in memory, and ffmpeg has to seek in
-//! it (phones write the index at the end). So a file is lent for as long as
+//! it (phones write the index at the end), as it does in a HEIF still, which
+//! a pipe can't give it. So a file is lent for as long as
 //! a job needs it, at `http://127.0.0.1:{port}/{lease}`: decrypted as read,
 //! honouring byte ranges, and gone when the [`Lease`] drops. The listener
 //! is the server's own, apart from the public one, and answers nothing
@@ -33,17 +34,26 @@ use noflex_crypto::SecretKey;
 
 use super::{
     ingest::Ingest,
-    routes::{Keep, serve_sealed},
+    routes::{Keep, serve_plaintext, serve_sealed},
 };
 
 #[derive(Clone)]
 struct Lent {
     /// What ffmpeg must send as `Proxy-Authorization` to read it.
     credentials: String,
-    key: SecretKey,
-    path: PathBuf,
-    file_id: Vec<u8>,
+    file: Lendable,
     mime: &'static str,
+}
+
+#[derive(Clone)]
+enum Lendable {
+    Sealed {
+        key: SecretKey,
+        path: PathBuf,
+        file_id: Vec<u8>,
+    },
+    /// Plaintext made in memory, such as a gain map cut out of a photo.
+    Memory(Arc<[u8]>),
 }
 
 type Lending = Arc<Mutex<HashMap<String, Lent>>>;
@@ -129,6 +139,16 @@ impl Loopback {
         file_id: Vec<u8>,
         mime: &'static str,
     ) -> std::io::Result<Lease> {
+        self.lend_file(Lendable::Sealed { key, path, file_id }, mime)
+    }
+
+    /// Lend `bytes`, which are in memory already, for as long as the lease
+    /// lives.
+    pub fn lend_bytes(&self, bytes: Arc<[u8]>, mime: &'static str) -> std::io::Result<Lease> {
+        self.lend_file(Lendable::Memory(bytes), mime)
+    }
+
+    fn lend_file(&self, file: Lendable, mime: &'static str) -> std::io::Result<Lease> {
         let mut random = [0u8; 40];
         getrandom::fill(&mut random).map_err(std::io::Error::other)?;
         let (id, secret) = (hex::encode(&random[..16]), hex::encode(&random[16..]));
@@ -136,9 +156,7 @@ impl Loopback {
             id.clone(),
             Lent {
                 credentials: basic_credentials(&secret),
-                key,
-                path,
-                file_id,
+                file,
                 mime,
             },
         );
@@ -200,11 +218,25 @@ async fn serve(
         )
             .into_response();
     };
-    match ingest.open_sealed(&file.key, file.path, file.file_id).await {
-        Ok(reader) => serve_sealed(reader, file.mime, Keep::Never, &headers),
-        Err(error) => {
-            tracing::warn!(%error, "photos: opening a lent file failed");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+    match file.file {
+        Lendable::Sealed { key, path, file_id } => {
+            match ingest.open_sealed(&key, path, file_id).await {
+                Ok(reader) => serve_sealed(reader, file.mime, Keep::Never, &headers),
+                Err(error) => {
+                    tracing::warn!(%error, "photos: opening a lent file failed");
+                    StatusCode::INTERNAL_SERVER_ERROR.into_response()
+                }
+            }
+        }
+        Lendable::Memory(bytes) => {
+            let size = bytes.len() as u64;
+            serve_plaintext(
+                std::io::Cursor::new(bytes),
+                size,
+                file.mime,
+                Keep::Never,
+                &headers,
+            )
         }
     }
 }

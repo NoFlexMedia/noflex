@@ -9,6 +9,7 @@
 //! as they're read, so nothing a user uploads is ever on disk in the clear.
 
 mod analysis;
+mod avif;
 mod derive;
 mod edit;
 mod encode;
@@ -22,6 +23,7 @@ mod optimize;
 mod people;
 mod routes;
 mod shared;
+mod still;
 mod trash;
 mod trim;
 mod unlocks;

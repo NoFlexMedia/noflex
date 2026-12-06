@@ -26,6 +26,23 @@ pub(crate) fn read_into(bytes: &[u8], meta: &mut StillMetadata) {
     }
 }
 
+/// What raw EXIF (from its TIFF header on) says of how the picture is
+/// turned, and Apple's HDR headroom if it's an iPhone's.
+pub(crate) fn orientation_and_headroom(tiff: &[u8]) -> (Orientation, Option<f64>) {
+    let Ok(exif) = exif::Reader::new().read_raw(tiff.to_vec()) else {
+        return (Orientation::default(), None);
+    };
+    let orientation = uint(&exif, Tag::Orientation)
+        .and_then(|v| u8::try_from(v).ok())
+        .and_then(Orientation::new)
+        .unwrap_or_default();
+    let headroom = match field(&exif, Tag::MakerNote) {
+        Some(Value::Undefined(note, _)) => crate::apple::read(note).hdr_headroom,
+        _ => None,
+    };
+    (orientation, headroom)
+}
+
 fn field(exif: &Exif, tag: Tag) -> Option<&Value> {
     exif.get_field(tag, In::PRIMARY).map(|f| &f.value)
 }

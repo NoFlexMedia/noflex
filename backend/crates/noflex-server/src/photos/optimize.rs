@@ -3,8 +3,10 @@
 //! The storage saver: making each photo's optimized copy, and discarding its
 //! original once the grace period is over and the copy is known good.
 //!
-//! - A still kept optimized gets a 10-bit AVIF ([`encode::still_avif`]),
-//!   upright, carrying the original's EXIF, XMP and colour profile.
+//! - A still kept optimized gets a 10-bit AVIF ([`avif::optimized_still`]),
+//!   upright, carrying the original's EXIF, XMP, colour profile and gain
+//!   map. One too large to decode safely ([`still::optimizable`]) keeps
+//!   its original.
 //! - Every video gets an AV1 copy, which is also what browsers play, and so
 //!   does every motion clip, a Live Photo's or one cut out of a motion
 //!   photo, whose HEVC browsers mostly can't. A clip cut out of its still
@@ -33,8 +35,9 @@ use noflex_storage::{
 use time::OffsetDateTime;
 
 use super::{
-    encode,
+    avif, encode,
     ingest::{Ingest, IngestError, sealed_under},
+    still::{self, Still},
 };
 
 /// Assets taken from the queue at a time.
@@ -243,6 +246,10 @@ impl Optimizer {
                         && !asset.is_animated
                         && !noflex_photos::formats::is_raw(&upload.mime) =>
                 {
+                    if !still::optimizable(asset, upload) {
+                        tracing::info!(work = %asset.work_id, file = %upload.media_file_id, "photos: a still too large to decode safely keeps its original");
+                        continue;
+                    }
                     self.still(asset, key, upload).await
                 }
                 (PhotoFileRole::Primary, PhotoMedia::Video) => self.video(asset, key, upload).await,
@@ -275,24 +282,16 @@ impl Optimizer {
         key: &SecretKey,
         upload: &PhotoFile,
     ) -> Result<PhotoFile, OptimizeError> {
-        let bytes = self.ingest.read_file(key, upload).await?;
-        let avif = encode::still_avif(self.ingest.ffmpeg(), &bytes).await?;
-        let avif = tokio::task::spawn_blocking(move || {
-            let mut embedded = noflex_photos::Embedded::read(&bytes);
-            // The copy's pixels are turned upright already.
-            embedded.set_upright();
-            match embedded.attach(&avif) {
-                Ok(with) => with,
-                Err(error) => {
-                    tracing::warn!(%error, "photos: the optimized copy keeps no metadata");
-                    avif
-                }
-            }
-        })
-        .await
-        .map_err(|e| OptimizeError::Ingest(std::io::Error::other(e).into()))?;
-        let (width, height) = noflex_photos::Embedded::primary_size(&avif)
-            .ok_or_else(|| OptimizeError::Mismatch("the AVIF has no size".into()))?;
+        let still = Still::open(&self.ingest, key, upload).await?;
+        let pixels = asset
+            .width
+            .zip(asset.height)
+            .map(|(w, h)| u64::from(w) * u64::from(h));
+        let _budget =
+            still::admit(still::decode_cost(still.len, pixels).max(u64::from(still::ENCODE_MB)))
+                .await;
+        let copy = avif::optimized_still(self.ingest.ffmpeg(), &still, shown_size(asset)).await?;
+        let (width, height, avif) = (copy.width, copy.height, copy.bytes);
         let id = MediaFileId::new();
         let path = self.ingest.made_path(
             asset.library_id,
@@ -445,8 +444,12 @@ impl Optimizer {
     ) -> Result<(), OptimizeError> {
         let expected = copy.width.zip(copy.height);
         let size = if copy.mime == "image/avif" {
-            let bytes = self.ingest.read_file(key, copy).await?;
-            let size = encode::decoded_size(self.ingest.ffmpeg(), &bytes).await?;
+            let still = Still::open(&self.ingest, key, copy).await?;
+            let size = still
+                .read_with(noflex_photos::Embedded::primary_size_from)
+                .await?
+                .ok_or_else(|| OptimizeError::Mismatch("the AVIF has no size".into()))?;
+            encode::decodes_whole(self.ingest.ffmpeg(), still.input(&[]).await?, size).await?;
             if let Some(shown) = shown_size(asset)
                 && !same_shape(shown, size)
             {

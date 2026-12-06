@@ -67,7 +67,6 @@ libc = { workspace = true }
 sysinfo = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-memfd = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-service = { workspace = true }

@@ -57,12 +57,21 @@ impl Xmp {
         let mut reader = NsReader::from_reader(packet);
         // The element whose text is a property's value, while inside it.
         let mut open: Option<(String, String)> = None;
+        // The property an `rdf:Seq`'s items are values of.
+        let mut property: Option<(String, String)> = None;
         while let Ok((ns, event)) = reader.read_resolved_event() {
             match (namespace(&ns), event) {
                 (_, Event::Eof) => break,
                 (ns, Event::Start(element)) => {
                     xmp.attributes(&reader, &element);
                     open = ns.map(|ns| (ns, local(&element)));
+                    match &open {
+                        Some((ns, name)) if ns == RDF && name == "li" => {
+                            open = property.clone();
+                        }
+                        Some((ns, _)) if ns != RDF => property = open.clone(),
+                        _ => {}
+                    }
                 }
                 (ns, Event::Empty(element)) => {
                     xmp.attributes(&reader, &element);
@@ -99,6 +108,15 @@ impl Xmp {
                 self.properties.push((ns, name, value.trim().to_string()));
             }
         }
+    }
+
+    /// Every value of `namespace:name`, in order: an `rdf:Seq`'s items.
+    pub(crate) fn get_all(&self, namespace: &str, name: &str) -> Vec<&str> {
+        self.properties
+            .iter()
+            .filter(|(ns, n, _)| ns == namespace && n == name)
+            .map(|(_, _, value)| value.as_str())
+            .collect()
     }
 
     /// The first value of `namespace:name`.

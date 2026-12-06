@@ -833,12 +833,23 @@ fn not_modified(request: &HeaderMap, etag: &str) -> bool {
 /// Serve a sealed file's plaintext, honouring a single byte range and, for
 /// a file kept by revalidation, `If-None-Match`.
 pub(super) fn serve_sealed(
-    mut reader: noflex_crypto::DecryptingReader<std::fs::File>,
+    reader: noflex_crypto::DecryptingReader<std::fs::File>,
     mime: &str,
     keep: Keep,
     request: &HeaderMap,
 ) -> Response {
     let size = reader.len();
+    serve_plaintext(reader, size, mime, keep, request)
+}
+
+/// Serve the `size` bytes `reader` reads, as [`serve_sealed`] does.
+pub(super) fn serve_plaintext(
+    mut reader: impl std::io::Read + std::io::Seek + Send + 'static,
+    size: u64,
+    mime: &str,
+    keep: Keep,
+    request: &HeaderMap,
+) -> Response {
     let mut headers = HeaderMap::new();
     match keep {
         Keep::Never => {

@@ -13,19 +13,24 @@
 //! and clip, and the frames of a burst. [`takeout`] reads Google Takeout's
 //! JSON sidecars and finds the photo each belongs to. [`read_clip`] reads a
 //! clip's header for what groups it, and [`Embedded`] carries a photo's
-//! EXIF, XMP and colour profile over to its optimized copy.
+//! EXIF, XMP and colour profile over to its optimized copy, which
+//! [`avif`] writes, with the HDR gain map [`gainmap`] finds. Those read
+//! through [`source::Source`], a part of the file at a time.
 //! [`raw_preview`] finds the picture a RAW file carries of itself.
 
 mod animated;
 mod apple;
+pub mod avif;
 mod container;
 mod exif;
 pub mod formats;
+pub mod gainmap;
 mod heif;
 pub mod names;
 pub mod places;
 mod quicktime;
 mod raw;
+pub mod source;
 pub mod takeout;
 mod xmp;
 

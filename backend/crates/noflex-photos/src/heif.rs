@@ -1,28 +1,44 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Carrying a photo's EXIF, XMP and colour profile over to its optimized
-//! AVIF copy.
+//! A photo's EXIF, XMP and colour profile, to carry over to its optimized
+//! AVIF copy, and the HEIF (ISOBMFF) boxes they and gain maps are read from.
 //!
-//! [`Embedded::read`] takes them from a JPEG's APP segments or a HEIF's
-//! items (HEIC and AVIF share the container). [`Embedded::attach`] adds them
-//! to an AVIF whose encoder wrote none: EXIF and XMP as items describing
-//! the primary image, the profile as its `colr` property. The picture's own
-//! bytes don't move, only the offsets that point at them.
+//! [`Embedded::read_from`] takes them from a JPEG's APP segments or a HEIF's
+//! items (HEIC and AVIF share the container), reading only those parts of
+//! the file, each capped: never the picture itself. [`crate::avif`] writes
+//! them into the copy.
 
 use std::ops::Range;
 
-/// Why metadata couldn't be added to an AVIF.
+use crate::source::Source;
+
+/// Why a HEIF file couldn't be read.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum HeifError {
     #[error("not a HEIF file: {0}")]
     Malformed(&'static str),
+    #[error("reading the file failed: {0}")]
+    Read(String),
 }
 
-type Result<T> = std::result::Result<T, HeifError>;
+impl From<std::io::Error> for HeifError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Read(error.to_string())
+    }
+}
 
-fn malformed<T>(why: &'static str) -> Result<T> {
+pub(crate) type Result<T> = std::result::Result<T, HeifError>;
+
+pub(crate) fn malformed<T>(why: &'static str) -> Result<T> {
     Err(HeifError::Malformed(why))
 }
+
+/// The most of a `meta` box that's read: an iPhone's is tens of kilobytes.
+pub(crate) const META_LIMIT: u64 = 4 << 20;
+/// The most of an EXIF or XMP item that's read.
+const METADATA_ITEM_LIMIT: u64 = 4 << 20;
+/// JPEG segments looked at before giving up on finding the picture's start.
+const JPEG_SEGMENT_LIMIT: usize = 1024;
 
 /// The metadata a picture carries beside its pixels.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -37,11 +53,24 @@ pub struct Embedded {
 
 impl Embedded {
     /// What a JPEG or HEIF file carries; anything else carries nothing.
-    pub fn read(bytes: &[u8]) -> Self {
-        if bytes.starts_with(&[0xFF, 0xD8]) {
-            return jpeg(bytes);
+    pub fn read(mut bytes: &[u8]) -> Self {
+        Self::read_from(&mut bytes)
+    }
+
+    /// [`read`](Self::read), reading only the file's metadata from
+    /// `source`: at most 64 KiB of EXIF and XMP and 16 MiB of profile from
+    /// a JPEG, and [`META_LIMIT`] and 4 MiB an item from a HEIF.
+    pub fn read_from(source: &mut dyn Source) -> Self {
+        match source.read_at(0, 2) {
+            Ok(head) if head == [0xFF, 0xD8] => jpeg(source),
+            Ok(_) => heif(source).unwrap_or_default(),
+            Err(_) => Self::default(),
         }
-        heif(bytes).unwrap_or_default()
+    }
+
+    /// [`primary_size`](Self::primary_size), reading only the `meta` box.
+    pub fn primary_size_from(source: &mut dyn Source) -> Option<(u32, u32)> {
+        Self::primary_size(&read_meta_box(source).ok()?)
     }
 
     /// The size of a HEIF's primary image, as its `ispe` says.
@@ -110,34 +139,44 @@ impl Embedded {
         out.extend_from_slice(&jpeg[at..]);
         out
     }
-
-    /// `avif` with this metadata added to its primary image.
-    ///
-    /// # Errors
-    /// `avif` isn't a HEIF file this can follow: no `meta`, `iloc`, `iinf`
-    /// or primary item.
-    pub fn attach(&self, avif: &[u8]) -> Result<Vec<u8>> {
-        if self.is_empty() {
-            return Ok(avif.to_vec());
-        }
-        attach(avif, self)
-    }
 }
 
-fn jpeg(bytes: &[u8]) -> Embedded {
+/// A JPEG's segments before its picture: each marker, and where its
+/// contents lie. Stops at the start of scan.
+pub(crate) fn jpeg_segments(source: &mut dyn Source) -> Vec<(u8, Range<u64>)> {
+    let mut out = Vec::new();
+    let mut at = 2u64;
+    while out.len() < JPEG_SEGMENT_LIMIT {
+        let Ok(head) = source.read_at(at, 4) else {
+            break;
+        };
+        let &[0xFF, marker, high, low] = head.as_slice() else {
+            break;
+        };
+        if marker == 0xDA || marker == 0xD9 {
+            break;
+        }
+        let len = u64::from(u16::from_be_bytes([high, low]));
+        if len < 2 || at + 2 + len > source.len() {
+            break;
+        }
+        out.push((marker, at + 4..at + 2 + len));
+        at += 2 + len;
+    }
+    out
+}
+
+fn jpeg(source: &mut dyn Source) -> Embedded {
     const EXIF: &[u8] = b"Exif\0\0";
     const XMP: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
     const ICC: &[u8] = b"ICC_PROFILE\0";
     let mut out = Embedded::default();
-    let mut icc_chunks: Vec<(u8, &[u8])> = Vec::new();
-    let mut at = 2;
-    while let Some(&[0xFF, marker, high, low]) = bytes.get(at..at + 4) {
-        // Start of scan: the metadata is all before it.
-        if marker == 0xDA || marker == 0xD9 {
-            break;
+    let mut icc_chunks: Vec<(u8, Vec<u8>)> = Vec::new();
+    for (marker, range) in jpeg_segments(source) {
+        if !matches!(marker, 0xE1 | 0xE2) {
+            continue;
         }
-        let len = usize::from(u16::from_be_bytes([high, low]));
-        let Some(body) = bytes.get(at + 4..at + 2 + len) else {
+        let Ok(body) = source.read_at(range.start, (range.end - range.start) as usize) else {
             break;
         };
         match marker {
@@ -148,18 +187,17 @@ fn jpeg(bytes: &[u8]) -> Embedded {
                 out.xmp = Some(body[XMP.len()..].to_vec());
             }
             0xE2 if body.starts_with(ICC) && body.len() > ICC.len() + 2 => {
-                icc_chunks.push((body[ICC.len()], &body[ICC.len() + 2..]));
+                icc_chunks.push((body[ICC.len()], body[ICC.len() + 2..].to_vec()));
             }
             _ => {}
         }
-        at += 2 + len;
     }
     if !icc_chunks.is_empty() {
         icc_chunks.sort_by_key(|(seq, _)| *seq);
         out.icc = Some(
             icc_chunks
-                .iter()
-                .flat_map(|(_, chunk)| chunk.iter().copied())
+                .into_iter()
+                .flat_map(|(_, chunk)| chunk)
                 .collect(),
         );
     }
@@ -242,13 +280,13 @@ fn set_orientation(tiff: &mut [u8], value: u16) {
 /// A box: its type, and where its whole and its contents lie in the buffer
 /// it was read from.
 #[derive(Debug, Clone)]
-struct Box_ {
-    kind: [u8; 4],
-    whole: Range<usize>,
-    body: Range<usize>,
+pub(crate) struct Box_ {
+    pub(crate) kind: [u8; 4],
+    pub(crate) whole: Range<usize>,
+    pub(crate) body: Range<usize>,
 }
 
-fn boxes(bytes: &[u8], within: Range<usize>) -> Result<Vec<Box_>> {
+pub(crate) fn boxes(bytes: &[u8], within: Range<usize>) -> Result<Vec<Box_>> {
     let mut out = Vec::new();
     let mut at = within.start;
     while at + 8 <= within.end {
@@ -278,11 +316,11 @@ fn boxes(bytes: &[u8], within: Range<usize>) -> Result<Vec<Box_>> {
     Ok(out)
 }
 
-fn find<'a>(list: &'a [Box_], kind: &[u8; 4]) -> Option<&'a Box_> {
+pub(crate) fn find<'a>(list: &'a [Box_], kind: &[u8; 4]) -> Option<&'a Box_> {
     list.iter().find(|b| &b.kind == kind)
 }
 
-fn new_box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+pub(crate) fn new_box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(body.len() + 8);
     out.extend_from_slice(
         &u32::try_from(body.len() + 8)
@@ -294,7 +332,7 @@ fn new_box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
     out
 }
 
-fn full_box(kind: &[u8; 4], version: u8, flags: u32, body: &[u8]) -> Vec<u8> {
+pub(crate) fn full_box(kind: &[u8; 4], version: u8, flags: u32, body: &[u8]) -> Vec<u8> {
     let mut head = flags.to_be_bytes();
     head[0] = version;
     let mut all = head.to_vec();
@@ -303,17 +341,17 @@ fn full_box(kind: &[u8; 4], version: u8, flags: u32, body: &[u8]) -> Vec<u8> {
 }
 
 /// A reader over a box's contents.
-struct Cursor<'a> {
+pub(crate) struct Cursor<'a> {
     bytes: &'a [u8],
     at: usize,
 }
 
 impl<'a> Cursor<'a> {
-    fn new(bytes: &'a [u8]) -> Self {
+    pub(crate) fn new(bytes: &'a [u8]) -> Self {
         Self { bytes, at: 0 }
     }
 
-    fn take(&mut self, n: usize) -> Result<&'a [u8]> {
+    pub(crate) fn take(&mut self, n: usize) -> Result<&'a [u8]> {
         let Some(out) = self.bytes.get(self.at..self.at + n) else {
             return malformed("a box ends early");
         };
@@ -321,26 +359,26 @@ impl<'a> Cursor<'a> {
         Ok(out)
     }
 
-    fn uint(&mut self, size: usize) -> Result<u64> {
+    pub(crate) fn uint(&mut self, size: usize) -> Result<u64> {
         Ok(self
             .take(size)?
             .iter()
             .fold(0u64, |acc, &b| (acc << 8) | u64::from(b)))
     }
 
-    fn u8(&mut self) -> Result<u8> {
+    pub(crate) fn u8(&mut self) -> Result<u8> {
         Ok(self.take(1)?[0])
     }
 
-    fn u16(&mut self) -> Result<u16> {
+    pub(crate) fn u16(&mut self) -> Result<u16> {
         Ok(self.uint(2)? as u16)
     }
 
-    fn u32(&mut self) -> Result<u32> {
+    pub(crate) fn u32(&mut self) -> Result<u32> {
         Ok(self.uint(4)? as u32)
     }
 
-    fn cstring(&mut self) -> Result<&'a [u8]> {
+    pub(crate) fn cstring(&mut self) -> Result<&'a [u8]> {
         let rest = &self.bytes[self.at.min(self.bytes.len())..];
         let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
         self.at += (end + 1).min(rest.len());
@@ -348,38 +386,38 @@ impl<'a> Cursor<'a> {
     }
 }
 
-fn put_uint(out: &mut Vec<u8>, value: u64, size: usize) {
+pub(crate) fn put_uint(out: &mut Vec<u8>, value: u64, size: usize) {
     out.extend_from_slice(&value.to_be_bytes()[8 - size..]);
 }
 
 #[derive(Debug, Clone)]
-struct Extent {
-    index: u64,
-    offset: u64,
-    length: u64,
+pub(crate) struct Extent {
+    pub(crate) index: u64,
+    pub(crate) offset: u64,
+    pub(crate) length: u64,
 }
 
 #[derive(Debug, Clone)]
-struct IlocItem {
-    id: u32,
-    method: u16,
-    data_ref: u16,
-    base: u64,
-    extents: Vec<Extent>,
+pub(crate) struct IlocItem {
+    pub(crate) id: u32,
+    pub(crate) method: u16,
+    pub(crate) data_ref: u16,
+    pub(crate) base: u64,
+    pub(crate) extents: Vec<Extent>,
 }
 
 #[derive(Debug, Clone)]
-struct Iloc {
-    version: u8,
-    offset_size: usize,
-    length_size: usize,
-    base_size: usize,
-    index_size: usize,
-    items: Vec<IlocItem>,
+pub(crate) struct Iloc {
+    pub(crate) version: u8,
+    pub(crate) offset_size: usize,
+    pub(crate) length_size: usize,
+    pub(crate) base_size: usize,
+    pub(crate) index_size: usize,
+    pub(crate) items: Vec<IlocItem>,
 }
 
 impl Iloc {
-    fn parse(body: &[u8]) -> Result<Self> {
+    pub(crate) fn parse(body: &[u8]) -> Result<Self> {
         let mut c = Cursor::new(body);
         let version = c.u8()?;
         c.take(3)?;
@@ -434,7 +472,7 @@ impl Iloc {
         })
     }
 
-    fn write(&self) -> Vec<u8> {
+    pub(crate) fn write(&self) -> Vec<u8> {
         let mut body = vec![
             ((self.offset_size << 4) | self.length_size) as u8,
             ((self.base_size << 4) | self.index_size) as u8,
@@ -465,8 +503,50 @@ impl Iloc {
         full_box(b"iloc", self.version, 0, &body)
     }
 
+    /// The bytes of `item`, from `file` or from `idat`, unless they come
+    /// to more than `limit`.
+    pub(crate) fn read(
+        &self,
+        item: u32,
+        file: &mut dyn Source,
+        idat: Option<&[u8]>,
+        limit: u64,
+    ) -> Option<Vec<u8>> {
+        let item = self.items.iter().find(|i| i.id == item)?;
+        if item.method == 1 {
+            let mut idat = idat?;
+            return self.read_extents(item, &mut idat, limit);
+        }
+        (item.method == 0).then_some(())?;
+        self.read_extents(item, file, limit)
+    }
+
+    fn read_extents(
+        &self,
+        item: &IlocItem,
+        source: &mut dyn Source,
+        limit: u64,
+    ) -> Option<Vec<u8>> {
+        let mut out = Vec::new();
+        for extent in &item.extents {
+            let start = item.base.checked_add(extent.offset)?;
+            let length = match extent.length {
+                0 => source.len().checked_sub(start)?,
+                length => length,
+            };
+            if out.len() as u64 + length > limit {
+                return None;
+            }
+            let read = source.read_at(start, usize::try_from(length).ok()?).ok()?;
+            (read.len() as u64 == length).then_some(())?;
+            out.extend(read);
+        }
+        Some(out)
+    }
+
     /// The bytes of `item`, from the file or from `idat`.
-    fn data(&self, item: u32, file: &[u8], idat: Option<&[u8]>) -> Option<Vec<u8>> {
+    #[cfg(test)]
+    pub(crate) fn data(&self, item: u32, file: &[u8], idat: Option<&[u8]>) -> Option<Vec<u8>> {
         let item = self.items.iter().find(|i| i.id == item)?;
         let source = match item.method {
             0 => file,
@@ -487,13 +567,13 @@ impl Iloc {
 }
 
 /// An `infe`: its id, type, and for `mime` items the content type.
-struct Infe {
-    id: u32,
-    kind: [u8; 4],
-    content_type: Vec<u8>,
+pub(crate) struct Infe {
+    pub(crate) id: u32,
+    pub(crate) kind: [u8; 4],
+    pub(crate) content_type: Vec<u8>,
 }
 
-fn parse_infe(body: &[u8]) -> Result<Infe> {
+pub(crate) fn parse_infe(body: &[u8]) -> Result<Infe> {
     let mut c = Cursor::new(body);
     let version = c.u8()?;
     c.take(3)?;
@@ -521,7 +601,7 @@ fn parse_infe(body: &[u8]) -> Result<Infe> {
 }
 
 /// The children of `iinf`, after its count.
-fn infe_boxes(bytes: &[u8], iinf: &Box_) -> Result<Vec<Box_>> {
+pub(crate) fn infe_boxes(bytes: &[u8], iinf: &Box_) -> Result<Vec<Box_>> {
     let Some(&version) = bytes.get(iinf.body.start) else {
         return malformed("an empty iinf");
     };
@@ -530,16 +610,14 @@ fn infe_boxes(bytes: &[u8], iinf: &Box_) -> Result<Vec<Box_>> {
 }
 
 #[derive(Debug, Clone)]
-struct Ipma {
-    version: u8,
-    flags: u32,
+pub(crate) struct Ipma {
     /// Each item's properties: 1-based indices into `ipco`, and whether each
     /// is essential.
-    entries: Vec<(u32, Vec<(bool, u16)>)>,
+    pub(crate) entries: Vec<(u32, Vec<(bool, u16)>)>,
 }
 
 impl Ipma {
-    fn parse(body: &[u8]) -> Result<Self> {
+    pub(crate) fn parse(body: &[u8]) -> Result<Self> {
         let mut c = Cursor::new(body);
         let version = c.u8()?;
         let flags = c.uint(3)? as u32;
@@ -564,54 +642,18 @@ impl Ipma {
             }
             entries.push((id, associations));
         }
-        Ok(Self {
-            version,
-            flags,
-            entries,
-        })
-    }
-
-    fn write(&self) -> Vec<u8> {
-        let wide = self
-            .entries
-            .iter()
-            .flat_map(|(_, a)| a.iter())
-            .any(|&(_, index)| index > 0x7F);
-        let flags = if wide { self.flags | 1 } else { self.flags };
-        let mut body = Vec::new();
-        put_uint(&mut body, self.entries.len() as u64, 4);
-        for (id, associations) in &self.entries {
-            put_uint(
-                &mut body,
-                u64::from(*id),
-                if self.version < 1 { 2 } else { 4 },
-            );
-            body.push(associations.len() as u8);
-            for &(essential, index) in associations {
-                if flags & 1 == 1 {
-                    put_uint(
-                        &mut body,
-                        u64::from(index | (u16::from(essential) << 15)),
-                        2,
-                    );
-                } else {
-                    body.push((index as u8) | (u8::from(essential) << 7));
-                }
-            }
-        }
-        full_box(b"ipma", self.version, flags, &body)
+        Ok(Self { entries })
     }
 }
 
-/// The parts of a HEIF `meta` box this reads and rewrites.
-struct Meta {
-    meta: Box_,
-    children: Vec<Box_>,
-    primary: u32,
-    iloc: Iloc,
+/// The parts of a HEIF `meta` box this reads.
+pub(crate) struct Meta {
+    pub(crate) children: Vec<Box_>,
+    pub(crate) primary: u32,
+    pub(crate) iloc: Iloc,
 }
 
-fn parse_meta(bytes: &[u8]) -> Result<Meta> {
+pub(crate) fn parse_meta(bytes: &[u8]) -> Result<Meta> {
     let top = boxes(bytes, 0..bytes.len())?;
     let Some(meta) = find(&top, b"meta").cloned() else {
         return malformed("no meta box");
@@ -633,14 +675,45 @@ fn parse_meta(bytes: &[u8]) -> Result<Meta> {
     };
     let iloc = Iloc::parse(&bytes[iloc.body.clone()])?;
     Ok(Meta {
-        meta,
         children,
         primary,
         iloc,
     })
 }
 
-fn heif(bytes: &[u8]) -> Result<Embedded> {
+/// A HEIF's `meta` box alone, wherever it lies among the top-level boxes,
+/// read from `source` as a buffer [`parse_meta`] reads.
+pub(crate) fn read_meta_box(source: &mut dyn Source) -> Result<Vec<u8>> {
+    let mut at = 0u64;
+    // A HEIF has a handful of top-level boxes; past that it isn't one.
+    for _ in 0..64 {
+        let head = source.read_at(at, 16)?;
+        if head.len() < 8 {
+            break;
+        }
+        let size = u64::from(u32::from_be_bytes([head[0], head[1], head[2], head[3]]));
+        let size = match size {
+            0 => source.len() - at,
+            1 if head.len() == 16 => u64::from_be_bytes(head[8..16].try_into().unwrap_or_default()),
+            size => size,
+        };
+        if size < 8 {
+            break;
+        }
+        if &head[4..8] == b"meta" {
+            if size > META_LIMIT {
+                return malformed("a meta box too large to read");
+            }
+            return Ok(source.read_at(at, size as usize)?);
+        }
+        at = at.saturating_add(size);
+    }
+    malformed("no meta box")
+}
+
+fn heif(source: &mut dyn Source) -> Result<Embedded> {
+    let buffer = read_meta_box(source)?;
+    let bytes = buffer.as_slice();
     let meta = parse_meta(bytes)?;
     let idat = find(&meta.children, b"idat").map(|b| &bytes[b.body.clone()]);
     let mut out = Embedded::default();
@@ -649,7 +722,10 @@ fn heif(bytes: &[u8]) -> Result<Embedded> {
             let Ok(infe) = parse_infe(&bytes[infe.body.clone()]) else {
                 continue;
             };
-            let data = || meta.iloc.data(infe.id, bytes, idat);
+            let mut data = || {
+                meta.iloc
+                    .read(infe.id, &mut *source, idat, METADATA_ITEM_LIMIT)
+            };
             if &infe.kind == b"Exif" && out.exif.is_none() {
                 // A four-byte offset to the TIFF header leads the item.
                 out.exif = data().and_then(|d| {
@@ -684,253 +760,9 @@ fn heif(bytes: &[u8]) -> Result<Embedded> {
     Ok(out)
 }
 
-fn attach(avif: &[u8], embedded: &Embedded) -> Result<Vec<u8>> {
-    let meta = parse_meta(avif)?;
-    let Some(iinf) = find(&meta.children, b"iinf") else {
-        return malformed("no iinf");
-    };
-    let mut next_id = meta.iloc.items.iter().map(|i| i.id).max().unwrap_or(0) + 1;
-
-    // New items and their payloads, laid out in an mdat after everything.
-    let mut new_items: Vec<([u8; 4], &[u8], Vec<u8>)> = Vec::new();
-    if let Some(exif) = &embedded.exif {
-        let mut payload = vec![0u8; 4];
-        payload.extend_from_slice(exif);
-        new_items.push((*b"Exif", b"", payload));
-    }
-    if let Some(xmp) = &embedded.xmp {
-        new_items.push((*b"mime", b"application/rdf+xml", xmp.clone()));
-    }
-    let ids: Vec<u32> = new_items
-        .iter()
-        .map(|_| {
-            next_id += 1;
-            next_id - 1
-        })
-        .collect();
-
-    // iinf: the existing entries and the new ones.
-    let mut infes = Vec::new();
-    for infe in infe_boxes(avif, iinf)? {
-        infes.extend_from_slice(&avif[infe.whole.clone()]);
-    }
-    for ((kind, content_type, _), id) in new_items.iter().zip(&ids) {
-        let wide = *id > u32::from(u16::MAX);
-        let mut body = Vec::new();
-        put_uint(&mut body, u64::from(*id), if wide { 4 } else { 2 });
-        body.extend_from_slice(&[0, 0]);
-        body.extend_from_slice(kind);
-        body.push(0);
-        if kind == b"mime" {
-            body.extend_from_slice(content_type);
-            body.push(0);
-        }
-        infes.extend(full_box(b"infe", if wide { 3 } else { 2 }, 0, &body));
-    }
-    let entry_count = infe_boxes(avif, iinf)?.len() + new_items.len();
-    let mut iinf_body = Vec::new();
-    let iinf_version = u8::from(entry_count > usize::from(u16::MAX));
-    put_uint(
-        &mut iinf_body,
-        entry_count as u64,
-        if iinf_version == 0 { 2 } else { 4 },
-    );
-    iinf_body.extend(infes);
-    let new_iinf = full_box(b"iinf", iinf_version, 0, &iinf_body);
-
-    // iref: each new item describes the primary one.
-    let wide_refs = ids
-        .iter()
-        .chain([&meta.primary])
-        .any(|&id| id > u32::from(u16::MAX));
-    let (iref_version, mut refs) = match find(&meta.children, b"iref") {
-        Some(iref) => (
-            avif[iref.body.start],
-            avif[iref.body.start + 4..iref.body.end].to_vec(),
-        ),
-        None => (u8::from(wide_refs), Vec::new()),
-    };
-    if iref_version == 0 && wide_refs {
-        return malformed("item ids too large for the existing iref");
-    }
-    let id_size = if iref_version == 0 { 2 } else { 4 };
-    for id in &ids {
-        let mut body = Vec::new();
-        put_uint(&mut body, u64::from(*id), id_size);
-        put_uint(&mut body, 1, 2);
-        put_uint(&mut body, u64::from(meta.primary), id_size);
-        refs.extend(new_box(b"cdsc", &body));
-    }
-    let new_iref = full_box(b"iref", iref_version, 0, &refs);
-
-    // iprp: the profile as the primary image's colour property.
-    let new_iprp = match (find(&meta.children, b"iprp"), &embedded.icc) {
-        (Some(iprp), Some(icc)) => {
-            let parts = boxes(avif, iprp.body.clone())?;
-            let (Some(ipco), Some(ipma)) = (find(&parts, b"ipco"), find(&parts, b"ipma")) else {
-                return malformed("no ipco or ipma");
-            };
-            let listed = boxes(avif, ipco.body.clone())?;
-            let has_profile = listed.iter().any(|p| {
-                &p.kind == b"colr"
-                    && matches!(
-                        avif.get(p.body.start..p.body.start + 4),
-                        Some(b"prof" | b"rICC")
-                    )
-            });
-            let mut properties = avif[ipco.body.clone()].to_vec();
-            let mut ipma = Ipma::parse(&avif[ipma.body.clone()])?;
-            // A profile the encoder wrote stays; nclx goes beside ours.
-            if !has_profile {
-                let mut colr = b"prof".to_vec();
-                colr.extend_from_slice(icc);
-                properties.extend(new_box(b"colr", &colr));
-                let index = u16::try_from(listed.len() + 1)
-                    .map_err(|_| HeifError::Malformed("too many properties"))?;
-                match ipma.entries.iter_mut().find(|(id, _)| *id == meta.primary) {
-                    Some((_, associations)) => associations.push((false, index)),
-                    None => return malformed("the primary item has no properties"),
-                }
-            }
-            let mut body = new_box(b"ipco", &properties);
-            body.extend(ipma.write());
-            for other in parts
-                .iter()
-                .filter(|p| &p.kind != b"ipco" && &p.kind != b"ipma")
-            {
-                body.extend_from_slice(&avif[other.whole.clone()]);
-            }
-            Some(new_box(b"iprp", &body))
-        }
-        (Some(iprp), None) => Some(avif[iprp.whole.clone()].to_vec()),
-        (None, _) => return malformed("no iprp"),
-    };
-
-    // Build `meta` with the iloc it will have, measure it, and shift every
-    // file offset past the old `meta` by how much it grew.
-    let build = |iloc: &Iloc| -> Vec<u8> {
-        let mut body = avif[meta.meta.body.start..meta.meta.body.start + 4].to_vec();
-        for child in &meta.children {
-            match &child.kind {
-                b"iloc" => body.extend(iloc.write()),
-                b"iinf" => body.extend_from_slice(&new_iinf),
-                b"iprp" => body.extend_from_slice(new_iprp.as_deref().unwrap_or_default()),
-                b"iref" => {}
-                _ => body.extend_from_slice(&avif[child.whole.clone()]),
-            }
-        }
-        if !ids.is_empty() {
-            body.extend_from_slice(&new_iref);
-        } else if let Some(iref) = find(&meta.children, b"iref") {
-            body.extend_from_slice(&avif[iref.whole.clone()]);
-        }
-        new_box(b"meta", &body)
-    };
-    let mut iloc = meta.iloc.clone();
-    iloc.offset_size = iloc.offset_size.max(4);
-    iloc.length_size = iloc.length_size.max(4);
-    for (id, (_, _, payload)) in ids.iter().zip(&new_items) {
-        iloc.items.push(IlocItem {
-            id: *id,
-            method: 0,
-            data_ref: 0,
-            base: 0,
-            extents: vec![Extent {
-                index: 0,
-                offset: 0,
-                length: payload.len() as u64,
-            }],
-        });
-    }
-    let grown = build(&iloc).len() as i64 - meta.meta.whole.len() as i64;
-    let after_meta = meta.meta.whole.end as u64;
-    let shift = |offset: u64| -> u64 {
-        if offset >= after_meta {
-            (offset as i64 + grown) as u64
-        } else {
-            offset
-        }
-    };
-    let existing = meta.iloc.items.len();
-    for item in iloc.items.iter_mut().take(existing) {
-        if item.method != 0 {
-            continue;
-        }
-        if iloc.base_size > 0 && item.base > 0 {
-            item.base = shift(item.base);
-        } else {
-            for extent in &mut item.extents {
-                extent.offset = shift(extent.offset);
-            }
-        }
-    }
-    let mut out_len = (avif.len() as i64 + grown) as u64 + 8;
-    for (item, (_, _, payload)) in iloc.items.iter_mut().skip(existing).zip(&new_items) {
-        item.extents[0].offset = out_len;
-        out_len += payload.len() as u64;
-    }
-    if iloc.offset_size == 4 && out_len > u64::from(u32::MAX) {
-        return malformed("too large for 32-bit offsets");
-    }
-    let new_meta = build(&iloc);
-    let mut out = Vec::with_capacity(out_len as usize);
-    out.extend_from_slice(&avif[..meta.meta.whole.start]);
-    out.extend(new_meta);
-    out.extend_from_slice(&avif[meta.meta.whole.end..]);
-    if !new_items.is_empty() {
-        let data: Vec<u8> = new_items
-            .iter()
-            .flat_map(|(_, _, p)| p.iter().copied())
-            .collect();
-        out.extend(new_box(b"mdat", &data));
-    }
-    Ok(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A HEIF shaped as ffmpeg writes an AVIF: `ftyp`, `meta` with one
-    /// `av01` item and its properties, then `mdat` holding the item.
-    fn ffmpeg_avif(payload: &[u8]) -> Vec<u8> {
-        let ftyp = new_box(b"ftyp", b"avif\0\0\0\0avifmif1miaf");
-        let hdlr = full_box(b"hdlr", 0, 0, b"\0\0\0\0pict\0\0\0\0\0\0\0\0\0\0\0\0\0");
-        let pitm = full_box(b"pitm", 0, 0, &1u16.to_be_bytes());
-        let infe = full_box(b"infe", 2, 0, b"\0\x01\0\0av01Color\0");
-        let mut iinf_body = 1u16.to_be_bytes().to_vec();
-        iinf_body.extend(infe);
-        let iinf = full_box(b"iinf", 0, 0, &iinf_body);
-        let mut ipco = new_box(b"ispe", b"\0\0\0\0\0\0\0\x10\0\0\0\x08");
-        ipco.extend(new_box(b"colr", b"nclx\0\x01\0\x0D\0\x01\x80"));
-        let ipma = full_box(b"ipma", 0, 0, b"\0\0\0\x01\0\x01\x02\x01\x82");
-        let mut iprp_body = new_box(b"ipco", &ipco);
-        iprp_body.extend(ipma);
-        let iprp = new_box(b"iprp", &iprp_body);
-        let iloc_for = |offset: u32| {
-            let mut body = vec![0x44, 0x00];
-            body.extend_from_slice(&1u16.to_be_bytes());
-            body.extend_from_slice(&1u16.to_be_bytes());
-            body.extend_from_slice(&0u16.to_be_bytes());
-            body.extend_from_slice(&1u16.to_be_bytes());
-            body.extend_from_slice(&offset.to_be_bytes());
-            body.extend_from_slice(&u32::try_from(payload.len()).unwrap().to_be_bytes());
-            full_box(b"iloc", 0, 0, &body)
-        };
-        let meta_for = |offset| {
-            let mut body = vec![0u8; 4];
-            for part in [&hdlr, &pitm, &iloc_for(offset), &iinf, &iprp] {
-                body.extend_from_slice(part);
-            }
-            new_box(b"meta", &body)
-        };
-        let meta_len = meta_for(0).len();
-        let offset = u32::try_from(ftyp.len() + meta_len + 8).unwrap();
-        let mut file = ftyp;
-        file.extend(meta_for(offset));
-        file.extend(new_box(b"mdat", payload));
-        file
-    }
 
     fn tiff_with_orientation(value: u16) -> Vec<u8> {
         let mut tiff = b"MM\0\x2A\0\0\0\x08".to_vec();
@@ -941,31 +773,6 @@ mod tests {
         tiff.extend_from_slice(&value.to_be_bytes());
         tiff.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
         tiff
-    }
-
-    #[test]
-    fn carries_exif_xmp_and_a_profile_into_an_avif() {
-        let picture = b"the coded picture".to_vec();
-        let avif = ffmpeg_avif(&picture);
-        let mut embedded = Embedded {
-            exif: Some(tiff_with_orientation(6)),
-            xmp: Some(b"<x:xmpmeta>packet</x:xmpmeta>".to_vec()),
-            icc: Some(b"an icc profile".to_vec()),
-        };
-        embedded.set_upright();
-        let out = embedded.attach(&avif).expect("attached");
-
-        // The picture is still where its iloc says.
-        assert_eq!(Embedded::primary_size(&out), Some((16, 8)));
-        let meta = parse_meta(&out).expect("meta");
-        assert_eq!(meta.iloc.data(1, &out, None), Some(picture));
-        // And everything added reads back.
-        let read = Embedded::read(&out);
-        assert_eq!(read, embedded);
-        assert_eq!(
-            read.exif.as_deref(),
-            Some(tiff_with_orientation(1).as_slice())
-        );
     }
 
     #[test]

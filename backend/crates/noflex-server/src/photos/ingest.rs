@@ -160,6 +160,21 @@ impl Ingest {
         )?)
     }
 
+    /// Lend `bytes`, plaintext already in memory, to ffmpeg over the
+    /// loopback interface.
+    pub async fn lend_bytes(
+        self: &Arc<Self>,
+        bytes: Arc<[u8]>,
+        mime: &'static str,
+    ) -> Result<Lease, IngestError> {
+        let ingest = self.clone();
+        let loopback = self
+            .loopback
+            .get_or_try_init(|| Loopback::start(ingest))
+            .await?;
+        Ok(loopback.lend_bytes(bytes, mime)?)
+    }
+
     /// The key every file of `asset` is sealed under, for the server's own
     /// work: its library's, or for a locked asset its Locked Folder's while
     /// some session has it open. `None` while that folder is shut.

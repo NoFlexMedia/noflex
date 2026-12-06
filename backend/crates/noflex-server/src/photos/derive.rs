@@ -3,14 +3,17 @@
 //! Making each photo's and video's thumbnail, preview and ThumbHash, and
 //! cutting out the parts a multi-frame capture carries.
 //!
-//! JPEG, PNG and WebP are read in process, as is the JPEG a RAW carries of
-//! itself, which is shown in place of its sensor data. Anything else a
-//! camera writes (HEIC, AVIF, a RAW without a JPEG) goes through ffmpeg,
-//! which is handed the decrypted bytes as its stdin, a memory-only file on
-//! Linux and a pipe elsewhere, never a file on disk, and reads them with
-//! the demuxer their first bytes call for ([`encode::still_input`]). A
-//! video's pictures are a frame of
-//! it, read from the [`Loopback`](super::loopback::Loopback).
+//! JPEG, PNG and WebP of up to [`still::IN_PROCESS_PIXELS`] are read in
+//! process as they're decrypted, as is the JPEG a RAW carries of itself,
+//! which is shown in place of its sensor data. Anything else a camera
+//! writes (HEIC, AVIF, a RAW without a JPEG, a panorama) goes through
+//! ffmpeg, fed the decrypted bytes on its stdin or lent them on the
+//! [`Loopback`](super::loopback::Loopback) where it seeks, never a file on
+//! disk, and reading them with the demuxer their first bytes call for
+//! ([`encode::still_input`]). A JPEG past [`still::MAX_DECODE_PIXELS`] is
+//! decoded at a fraction of its size; anything else that large, or past
+//! [`still::MAX_DECODE_BYTES`], isn't decoded at all. A video's pictures
+//! are a frame of it, read from the loopback listener too.
 //!
 //! Each picture is kept as AVIF and as JPEG. Thumbnails are always made
 //! ahead; previews only where the library and its owner's policy allow,
@@ -39,6 +42,7 @@ use noflex_storage::{
 use super::{
     encode,
     ingest::{Ingest, IngestError, sealed_under},
+    still::{self, Still},
 };
 
 /// Thumbnails' long edge, for grids at twice their size on dense screens.
@@ -52,6 +56,9 @@ const HASH_EDGE: u32 = 100;
 /// The largest picture decoded in process, in pixels a side.
 const MAX_SIDE: u32 = 20_000;
 const MAX_ALLOC: u64 = 1 << 30;
+/// The most of a still read whole to cut out its parts: a motion photo with
+/// its clip is tens of megabytes.
+const MAX_EXTRACT_BYTES: u64 = 64 << 20;
 const FFMPEG_TIMEOUT: Duration = Duration::from_secs(60);
 /// Assets taken from the queue at a time.
 const BATCH: u32 = 8;
@@ -93,12 +100,12 @@ impl Pictures {
     }
 
     /// `asset` as one upright picture no larger than a preview, and the
-    /// original's bytes when it's a still whose original is kept.
+    /// original when it's a still whose original is kept.
     async fn source(
         &self,
         asset: &PhotoAsset,
         key: &SecretKey,
-    ) -> Result<(DynamicImage, Option<(PhotoFile, Vec<u8>)>), DeriveError> {
+    ) -> Result<(DynamicImage, Option<(PhotoFile, Still)>), DeriveError> {
         let files = self.ingest.storage().photo_files(asset.work_id).await?;
         let primary = |origin| {
             files
@@ -119,16 +126,19 @@ impl Pictures {
                 .map_err(|e| DeriveError::Unreadable(e.to_string()))?;
             return Ok((DynamicImage::ImageRgb8(frame), None));
         }
-        let bytes = self.ingest.read_file(key, &source).await?;
+        let still = Still::open(&self.ingest, key, &source).await?;
         let embedded = match noflex_photos::formats::is_raw(&source.mime) {
-            true => decode_raw_preview(&bytes).await,
+            true => match still.whole(still::MAX_DECODE_BYTES).await? {
+                Some(bytes) => decode_raw_preview(&bytes).await,
+                None => None,
+            },
             false => None,
         };
         let picture = match embedded {
             Some(picture) => picture,
-            None => decode(&self.ffmpeg, bytes.clone(), PREVIEW_EDGE).await?,
+            None => decode(&self.ffmpeg, &still, stored_size(asset), PREVIEW_EDGE).await?,
         };
-        let original = (source.origin == PhotoFileOrigin::Upload).then_some((source, bytes));
+        let original = (source.origin == PhotoFileOrigin::Upload).then_some((source, still));
         Ok((picture, original))
     }
 
@@ -243,14 +253,23 @@ impl Pictures {
     }
 
     /// Cut out and seal the parts the original carries: a motion photo's
-    /// clip and Top Shot's frames.
+    /// clip and Top Shot's frames, in a JPEG or HEIF of up to
+    /// [`MAX_EXTRACT_BYTES`].
     async fn extract(
         &self,
         asset: &PhotoAsset,
         key: &SecretKey,
         original: &PhotoFile,
-        bytes: &[u8],
+        still: &Still,
     ) -> Result<Vec<PhotoFile>, DeriveError> {
+        use noflex_photos::formats::Container;
+        if !matches!(still.container, Some(Container::Jpeg | Container::Isobmff)) {
+            return Ok(Vec::new());
+        }
+        let Some(bytes) = still.whole(MAX_EXTRACT_BYTES).await? else {
+            return Ok(Vec::new());
+        };
+        let bytes = bytes.as_slice();
         let metadata = noflex_photos::read_still(bytes);
         let clip = metadata.motion_clip().map(|c| (PhotoFileRole::Motion, c));
         let frames = metadata
@@ -545,7 +564,7 @@ impl Deriver {
             }
         }
         let extracted = match &original {
-            Some((file, bytes)) => self.pictures.extract(asset, key, file, bytes).await?,
+            Some((file, still)) => self.pictures.extract(asset, key, file, still).await?,
             None => Vec::new(),
         };
         Ok(Derivation::Made {
@@ -557,17 +576,75 @@ impl Deriver {
     }
 }
 
-/// A picture upright: read in process when it can be, else by ffmpeg no
-/// larger than `edge` a side.
+/// `asset`'s pixels as stored, if its upload said.
+fn stored_size(asset: &PhotoAsset) -> Option<(u32, u32)> {
+    asset.width.zip(asset.height)
+}
+
+/// `still` upright, no larger than `edge` a side unless it's decoded in
+/// process: there if it can be, else by ffmpeg. `size` is its pixels as
+/// stored, where its upload said, which bounds what it costs to decode.
 pub(super) async fn decode(
     ffmpeg: &std::path::Path,
-    bytes: Vec<u8>,
+    still: &Still,
+    size: Option<(u32, u32)>,
     edge: u32,
 ) -> Result<DynamicImage, DeriveError> {
-    match decode_in_process(bytes.clone()).await {
-        Some(picture) => Ok(picture),
-        None => decode_with_ffmpeg(ffmpeg, &bytes, edge).await,
+    use noflex_photos::formats::Container;
+    let unreadable = |why: &str| DeriveError::Unreadable(why.to_string());
+    let mut size = size;
+    let pixels = |size: Option<(u32, u32)>| size.map(|(w, h)| u64::from(w) * u64::from(h));
+    let _budget = still::admit(still::decode_cost(still.len, pixels(size))).await;
+    if matches!(
+        still.container,
+        Some(Container::Jpeg | Container::Png | Container::Webp)
+    ) {
+        match decode_in_process(still.reader().await?).await {
+            InProcess::Decoded(picture) => return Ok(picture),
+            InProcess::TooLarge(width, height) => size = Some((width, height)),
+            InProcess::Unreadable => {}
+        }
     }
+    if still.len > still::MAX_DECODE_BYTES {
+        return Err(unreadable("too large to decode"));
+    }
+    let lowres = match (still.container, size) {
+        (Some(Container::Jpeg), Some(size)) => lowres(size, edge),
+        _ => 0,
+    };
+    let decoded = pixels(size).map(|p| p >> (2 * lowres));
+    if decoded.is_some_and(|p| p > still::MAX_DECODE_PIXELS) {
+        return Err(unreadable("too many pixels to decode"));
+    }
+    // A backstop where the upload didn't say its size: the decoder refuses
+    // anything larger. It's checked on the size before `-lowres` shrinks
+    // it, as well as on the frames it allocates, padded for alignment.
+    let ceiling = match (lowres, pixels(size)) {
+        (1.., Some(pixels)) => pixels.saturating_mul(2),
+        _ => still::MAX_DECODE_PIXELS,
+    };
+    let mut decoder = vec!["-max_pixels".to_string(), ceiling.to_string()];
+    if lowres > 0 {
+        decoder.extend(["-lowres".to_string(), lowres.to_string()]);
+    }
+    let input = still
+        .input(&decoder)
+        .await
+        .map_err(|_| unreadable("not a picture ffmpeg is handed"))?;
+    decode_input(ffmpeg, input, edge).await
+}
+
+/// How many halvings (`-lowres`, at most 3) a JPEG of `size` is decoded
+/// at: as many as leave its long side at least `edge`, and enough to bring
+/// it within [`still::MAX_DECODE_PIXELS`].
+fn lowres((width, height): (u32, u32), edge: u32) -> u32 {
+    let long = width.max(height);
+    let pixels = u64::from(width) * u64::from(height);
+    let keeps_edge = (0..=3).rev().find(|&k| long >> k >= edge).unwrap_or(0);
+    let fits = (0..=3)
+        .find(|&k| pixels >> (2 * k) <= still::MAX_DECODE_PIXELS)
+        .unwrap_or(3);
+    keeps_edge.max(fits)
 }
 
 /// The JPEG a RAW carries of itself, upright. A camera turns the RAW, not
@@ -583,13 +660,51 @@ async fn decode_raw_preview(bytes: &[u8]) -> Option<DynamicImage> {
     decode_turned(jpeg, turned).await
 }
 
-/// JPEG, PNG and WebP, upright; `None` for anything else.
-async fn decode_in_process(bytes: Vec<u8>) -> Option<DynamicImage> {
-    decode_turned(bytes, Orientation::NoTransforms).await
+/// What reading a picture in process came to.
+enum InProcess {
+    Decoded(DynamicImage),
+    /// Past [`still::IN_PROCESS_PIXELS`]: this size as stored.
+    TooLarge(u32, u32),
+    Unreadable,
 }
 
-/// [`decode_in_process`], turned by `unless_told` where the picture
-/// doesn't say how it's turned.
+/// A JPEG, PNG or WebP of up to [`still::IN_PROCESS_PIXELS`] upright, read
+/// as it's decrypted.
+async fn decode_in_process(reader: noflex_crypto::DecryptingReader<std::fs::File>) -> InProcess {
+    tokio::task::spawn_blocking(move || {
+        let mut limits = Limits::default();
+        limits.max_image_width = Some(MAX_SIDE);
+        limits.max_image_height = Some(MAX_SIDE);
+        limits.max_alloc = Some(MAX_ALLOC);
+        let Ok(mut reader) =
+            ImageReader::new(std::io::BufReader::new(reader)).with_guessed_format()
+        else {
+            return InProcess::Unreadable;
+        };
+        reader.limits(limits);
+        let Ok(mut decoder) = reader.into_decoder() else {
+            return InProcess::Unreadable;
+        };
+        let (width, height) = image::ImageDecoder::dimensions(&decoder);
+        if u64::from(width) * u64::from(height) > still::IN_PROCESS_PIXELS {
+            return InProcess::TooLarge(width, height);
+        }
+        let orientation =
+            image::ImageDecoder::orientation(&mut decoder).unwrap_or(Orientation::NoTransforms);
+        match DynamicImage::from_decoder(decoder) {
+            Ok(mut picture) => {
+                picture.apply_orientation(orientation);
+                InProcess::Decoded(picture)
+            }
+            Err(_) => InProcess::Unreadable,
+        }
+    })
+    .await
+    .unwrap_or(InProcess::Unreadable)
+}
+
+/// A JPEG, PNG or WebP in memory, turned by `unless_told` where the
+/// picture doesn't say how it's turned.
 async fn decode_turned(bytes: Vec<u8>, unless_told: Orientation) -> Option<DynamicImage> {
     tokio::task::spawn_blocking(move || {
         let mut limits = Limits::default();
@@ -614,48 +729,26 @@ async fn decode_turned(bytes: Vec<u8>, unless_told: Orientation) -> Option<Dynam
     .flatten()
 }
 
-/// Whatever ffmpeg can read, upright and no larger than `edge` a side, as
-/// RGB.
-async fn decode_with_ffmpeg(
+/// Whatever ffmpeg can read of `input`, upright and no larger than `edge`
+/// a side, as RGB.
+pub(super) async fn decode_input(
     ffmpeg: &std::path::Path,
-    bytes: &[u8],
+    input: encode::StillInput,
     edge: u32,
 ) -> Result<DynamicImage, DeriveError> {
-    match decode_once(ffmpeg, bytes, edge, false).await {
-        Err((_, true)) => decode_once(ffmpeg, bytes, edge, true)
-            .await
-            .map_err(|(e, _)| e),
-        decoded => decoded.map_err(|(e, _)| e),
-    }
-}
-
-/// [`decode_with_ffmpeg`], from a tile grid if `grid`; a failure says
-/// whether the picture turned out to be one.
-async fn decode_once(
-    ffmpeg: &std::path::Path,
-    bytes: &[u8],
-    edge: u32,
-    grid: bool,
-) -> Result<DynamicImage, (DeriveError, bool)> {
-    let unreadable = |why: &str| (DeriveError::Unreadable(why.to_string()), false);
+    let unreadable = |why: &str| DeriveError::Unreadable(why.to_string());
     // Shrinks to `edge`, never grows.
     let filter = format!(
         "scale=w='min(iw,{edge})':h='min(ih,{edge})':force_original_aspect_ratio=decrease:flags=lanczos+accurate_rnd+full_chroma_int,format=rgb24"
     );
-    let (mut args, input) =
-        encode::still_input(bytes).map_err(|_| unreadable("not a picture ffmpeg is handed"))?;
-    args.extend(["-frames:v".into(), "1".into()]);
-    args.extend(encode::filter_args(&filter, grid));
-    args.extend(crate::subprocess::FRAME_TO_STDOUT.map(String::from));
-    let stdout = match encode::run(ffmpeg, &args, input, None, FFMPEG_TIMEOUT).await {
+    let mut output = vec!["-frames:v".to_string(), "1".to_string()];
+    output.extend(crate::subprocess::FRAME_TO_STDOUT.map(String::from));
+    let stdout = match encode::run_on_still(ffmpeg, input, &filter, &output, FFMPEG_TIMEOUT).await {
         Ok(stdout) if !stdout.is_empty() => stdout,
         Ok(_) => return Err(unreadable("not a picture ffmpeg reads")),
         Err(encode::EncodeError::Failed(stderr)) => {
             tracing::debug!(%stderr, "photos: ffmpeg couldn't read a picture");
-            return Err((
-                DeriveError::Unreadable("not a picture ffmpeg reads".into()),
-                encode::wants_grid(&stderr),
-            ));
+            return Err(unreadable("not a picture ffmpeg reads"));
         }
         Err(encode::EncodeError::Timeout) => return Err(unreadable("ffmpeg took too long")),
         Err(_) => return Err(unreadable("ffmpeg failed")),

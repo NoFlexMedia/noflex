@@ -10,7 +10,7 @@
 // works index, which has its own embedder.
 //
 // The tokenizer loads lazily on the first `embed` call and is cached only on
-// success, as in `noflex-embeddings`.
+// success, as in `noflex-embeddings-local`.
 
 #![cfg(target_arch = "wasm32")]
 
@@ -57,7 +57,7 @@ static TOKENIZER: OnceLock<Tokenizer> = OnceLock::new();
 
 struct Siglip;
 
-/// See `noflex-embeddings`: getrandom 0.3 predates WASI 0.3.
+/// See `noflex-embeddings-local`: getrandom 0.3 predates WASI 0.3.
 ///
 /// # Safety
 ///

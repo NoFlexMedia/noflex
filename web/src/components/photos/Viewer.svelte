@@ -21,6 +21,7 @@
   import PlayCircle from "phosphor-svelte/lib/PlayCircle";
   import SlidersHorizontal from "phosphor-svelte/lib/SlidersHorizontal";
   import { untrack } from "svelte";
+  import { MediaQuery } from "svelte/reactivity";
   import { PhotoAssetDetailStore, SetPhotoFidelityStore } from "$houdini";
   import { request } from "$lib/graphql.js";
   import { bytes } from "$lib/format.js";
@@ -149,6 +150,9 @@
     asset.edit?.editedUrl ?? (asset.originalUrl && /\.(jpe?g|png|webp|avif)$/i.test(asset.fileName ?? "") ? asset.originalUrl : asset.previewUrl);
 
   // What "download" saves: the original while it's kept, else the copy kept in its place.
+  // A phone's bar keeps to one row: what's used less is in More there.
+  const phone = new MediaQuery("max-width: 759px");
+
   let kept = $derived.by(() => {
     if (!detail) return null;
     if (detail.originalUrl) return { url: detail.originalUrl, name: detail.fileName || "photo", label: "Download original" };
@@ -268,7 +272,7 @@
 
 <div class="viewer" role="dialog" aria-modal="true" aria-label="Photo viewer" bind:this={element} use:modal={{ returnTo: tileShown }}>
   <div class="bar">
-    <button class="icon-btn" type="button" aria-label="Back to the timeline" onclick={onclose}><ArrowLeft /></button>
+    <button class="icon-btn" type="button" aria-label="Back" onclick={onclose}><ArrowLeft /></button>
     <span class="spacer"></span>
     {#if raw}<span class="tag" title="Shot with a RAW file beside it">RAW</span>{/if}
     {#if detail?.isPanorama && !isVideo}
@@ -291,13 +295,17 @@
         </button>
       {/if}
       {#if can.includes("favorite") && !thread}<button class="icon-btn" type="button" aria-label={tile.favorite ? "Unfavorite" : "Favorite"} aria-pressed={tile.favorite} class:fav={tile.favorite} onclick={() => onaction?.("favorite", tile, detail)}><Heart weight={tile.favorite ? "fill" : "regular"} /></button>{/if}
-      {#if can.includes("album")}<button class="icon-btn" type="button" aria-label="Add to album" title="Add to album" onclick={() => onaction?.("album", tile, detail)}><PlusSquare /></button>{/if}
-      {#if can.includes("edit")}<button class="icon-btn" type="button" aria-label="Edit date and place" title="Edit date and place" onclick={() => onaction?.("edit", tile, detail)}><CalendarDots /></button>{/if}
-      {#if can.includes("archive")}<button class="icon-btn" type="button" aria-label={tile.archived ? "Unarchive" : "Archive"} title={tile.archived ? "Unarchive" : "Archive"} onclick={() => onaction?.("archive", tile, detail)}><Archive /></button>{/if}
+      {#if !phone.current}
+        {#if can.includes("album")}<button class="icon-btn" type="button" aria-label="Add to album" title="Add to album" onclick={() => onaction?.("album", tile, detail)}><PlusSquare /></button>{/if}
+        {#if can.includes("edit")}<button class="icon-btn" type="button" aria-label="Edit date and place" title="Edit date and place" onclick={() => onaction?.("edit", tile, detail)}><CalendarDots /></button>{/if}
+        {#if can.includes("archive")}<button class="icon-btn" type="button" aria-label={tile.archived ? "Unarchive" : "Archive"} title={tile.archived ? "Unarchive" : "Archive"} onclick={() => onaction?.("archive", tile, detail)}><Archive /></button>{/if}
+      {/if}
       {#if can.includes("restore")}<button class="icon-btn" type="button" aria-label="Restore" title="Restore" onclick={() => onaction?.("restore", tile, detail)}><ArrowCounterClockwise /></button>{/if}
       {#if can.includes("trash")}<button class="icon-btn" type="button" aria-label="Move to trash" title="Move to trash" onclick={() => onaction?.("trash", tile, detail)}><Trash /></button>{/if}
     {/if}
-    {#if detail?.edit?.editedUrl || detail?.edit?.trimmedUrl}
+    {#if phone.current}
+      <!-- Downloads are in More. -->
+    {:else if detail?.edit?.editedUrl || detail?.edit?.trimmedUrl}
       <Menu width={240} portal={element ?? undefined}>
         {#snippet trigger(props)}<button {...props} class="icon-btn" type="button" aria-label="Download"><DownloadSimple /></button>{/snippet}
         {#if detail.edit.editedUrl}
@@ -316,6 +324,17 @@
       {#snippet trigger(props)}<button {...props} class="icon-btn" type="button" aria-label="More"><DotsThreeVertical /></button>{/snippet}
       {#if thread && tile && actions(tile).includes("favorite")}
         <MenuItem icon={Heart} onSelect={() => onaction?.("favorite", tile, detail)}>{tile.favorite ? "Remove from favorites" : "Add to favorites"}</MenuItem>
+      {/if}
+      {#if phone.current && tile}
+        {@const can = actions(tile)}
+        {#if can.includes("album")}<MenuItem icon={PlusSquare} onSelect={() => onaction?.("album", tile, detail)}>Add to album</MenuItem>{/if}
+        {#if can.includes("edit")}<MenuItem icon={CalendarDots} onSelect={() => onaction?.("edit", tile, detail)}>Edit date and place</MenuItem>{/if}
+        {#if can.includes("archive")}<MenuItem icon={Archive} onSelect={() => onaction?.("archive", tile, detail)}>{tile.archived ? "Unarchive" : "Archive"}</MenuItem>{/if}
+      {/if}
+      {#if phone.current}
+        {#if detail?.edit?.editedUrl}<MenuItem icon={DownloadSimple} onSelect={() => save(detail.edit.editedUrl, `${stem(detail.fileName)}-edited.jpg`)}>Download edited</MenuItem>{/if}
+        {#if detail?.edit?.trimmedUrl}<MenuItem icon={DownloadSimple} onSelect={() => save(detail.edit.trimmedUrl, `${stem(detail.fileName)}-trimmed.mp4`)}>Download trimmed</MenuItem>{/if}
+        {#if kept}<MenuItem icon={DownloadSimple} onSelect={() => save(kept.url, kept.name)}>{kept.label}</MenuItem>{/if}
       {/if}
       {#if pickedFrame}
         <MenuItem icon={DownloadSimple} onSelect={() => save(pickedFrame.url, `${stem(detail.fileName)}-frame-${topShot.indexOf(pickedFrame) + 1}.jpg`)}>Download this frame</MenuItem>

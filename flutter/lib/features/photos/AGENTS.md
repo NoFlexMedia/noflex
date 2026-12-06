@@ -68,6 +68,10 @@ The web's `PhotosNav`: Photos, Albums, Sharing, Favorites, Archive, Trash and th
 ## Saving
 
 - On a phone, saving puts each original in the gallery (`photo_manager`'s editor; iOS is asked for add-only access, `NSPhotoLibraryAddUsageDescription`). On a computer it goes to Downloads, or `~/Downloads` where the desktop names no user folders; several go as one zip the server streams (`preparePhotoDownload`), as does a month from its heading.
+- **Every save asks first what to leave out** (`download_privacy.dart`, the web's download step): "Remove location", on by default, and "Remove all other details", which takes location with it. The choice goes to the server as `strip` (a zip) or `&strip=` on a file's URL, which rewrites only metadata as it streams; it's remembered per device, apart for downloads and for the library export, which keeps location by default as the owner's own backup. Never strip in the app: the server also holds back what a share doesn't include, whatever the app asks.
+- A file the server sends as something else (a RAW whose details can't be removed comes as its JPEG preview) is saved under the extension its `Content-Disposition` names (`sentExtension`).
+- "Export your library" (Photos settings) is `preparePhotoDownload(library: true)`, saved where zips go.
+- An album's owner chooses in its members sheet whether members see where its photos were taken, and the partner share has the same switch; both are off by default.
 - Public links are made and copied here; they open on the web (`/s/{token}`), so the app has no viewer for them.
 
 ## Locked Folder

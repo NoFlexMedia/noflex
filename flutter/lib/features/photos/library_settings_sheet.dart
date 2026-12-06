@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
 
 import '../../di.dart';
@@ -17,6 +18,7 @@ import '../../widgets/nf_field.dart';
 import '../../widgets/nf_state.dart';
 import '../account/account_widgets.dart';
 import 'encryption_choice.dart';
+import 'photo_saving.dart';
 import 'photos_service.dart';
 
 Future<void> openLibrarySettings() =>
@@ -227,6 +229,27 @@ class _LibrarySettingsState extends State<_LibrarySettings> {
                 style: NfType.caption,
               ),
             ],
+            const SizedBox(height: 20),
+            Text('YOUR LIBRARY', style: NfType.eyebrow),
+            const SizedBox(height: 10),
+            Text(
+              'Everything but the trash as one zip, laid out like Google '
+              'Takeout, with your albums and edits. Importing it brings it '
+              'all back.',
+              style: NfType.small,
+            ),
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: NfButton(
+                label: 'Export your library',
+                icon: const Icon(PhosphorIconsRegular.archive),
+                onPressed: () {
+                  Navigator.of(context).pop();
+                  unawaited(exportLibrary());
+                },
+              ),
+            ),
             const SizedBox(height: 20),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,

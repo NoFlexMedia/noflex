@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #import 'fragments/partner_share_fields.graphql'
 
-mutation SharePhotoLibrary($username: String!, $since: DateTime, $people: [ID!]!) {
-  sharePhotoLibrary(username: $username, since: $since, people: $people) { ...PartnerShareFields }
+mutation SharePhotoLibrary($username: String!, $since: DateTime, $people: [ID!]!, $shareLocation: Boolean) {
+  sharePhotoLibrary(username: $username, since: $since, people: $people, shareLocation: $shareLocation) { ...PartnerShareFields }
 }

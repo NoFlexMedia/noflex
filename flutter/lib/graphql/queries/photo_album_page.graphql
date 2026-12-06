@@ -8,6 +8,7 @@ query PhotoAlbumPage($id: ID!) {
     createdAt
     coverWorkId
     fidelity
+    shareLocation
     members { albumId userId name role addedAt }
     links { ...PhotoShareLinkFields }
   }

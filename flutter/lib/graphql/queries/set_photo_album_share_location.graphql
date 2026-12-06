@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+mutation SetPhotoAlbumShareLocation($id: ID!, $shareLocation: Boolean!) {
+  setPhotoAlbumShareLocation(id: $id, shareLocation: $shareLocation) { id shareLocation }
+}

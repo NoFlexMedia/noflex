@@ -130,7 +130,11 @@ class _RemoteInfo extends StatelessWidget {
             NfButton(
               label: 'Save the RAW · ${bytes(raw.sizeBytes)}',
               size: NfButtonSize.small,
-              onPressed: () => saveFile(raw.url, _rawName(detail, raw.mime)),
+              onPressed: () => saveFile(
+                raw.url,
+                _rawName(detail, raw.mime),
+                othersIncluded: !mine,
+              ),
             ),
             const SizedBox(height: 14),
           ],

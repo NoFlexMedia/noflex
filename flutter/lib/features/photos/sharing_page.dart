@@ -16,6 +16,7 @@ import 'package:signals_flutter/signals_flutter.dart';
 import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/leave_partner_share.req.gql.dart';
+import '../../graphql/queries/__generated__/set_partner_share_location.req.gql.dart';
 import '../../graphql/queries/__generated__/photo_sharing.data.gql.dart';
 import '../../graphql/queries/__generated__/photo_sharing.req.gql.dart';
 import '../../graphql/queries/__generated__/set_partner_share_in_timeline.req.gql.dart';
@@ -67,6 +68,9 @@ class _SharingPageState extends State<SharingPage> {
   /// Changing who an existing share is limited to.
   final _editingPeople = signal(false);
 
+  /// Whether a new share shows where photos were taken.
+  final _shareLocation = signal(false);
+
   @override
   void initState() {
     super.initState();
@@ -106,7 +110,8 @@ class _SharingPageState extends State<SharingPage> {
           (b) => b.vars
             ..username = username
             ..since = since?.toUtc()
-            ..people.replace(_onlyPeople.value ? _people.value : const []),
+            ..people.replace(_onlyPeople.value ? _people.value : const [])
+            ..shareLocation = _shareLocation.value,
         ),
       ),
       success: 'Your library is shared',
@@ -119,6 +124,7 @@ class _SharingPageState extends State<SharingPage> {
       _since.value = null;
       _onlyPeople.value = false;
       _people.value = const {};
+      _shareLocation.value = false;
     });
     unawaited(_load());
   }
@@ -145,6 +151,11 @@ class _SharingPageState extends State<SharingPage> {
     _editingPeople.value = false;
     unawaited(_load());
   }
+
+  static String _locationDetail(bool shown) => shown
+      ? 'They see where your photos were taken, and their downloads keep it.'
+      : 'They get your photos, and their downloads, without where they were '
+            'taken.';
 
   static String _namesOf(GPartnerShareFields share) => share.people
       .map(
@@ -175,6 +186,18 @@ class _SharingPageState extends State<SharingPage> {
     final done = await getIt<ToastService>().attempt(
       () => getIt<GraphqlService>().run(GStopSharingPhotoLibraryReq()),
       success: 'Sharing stopped',
+    );
+    if (done != null) unawaited(_load());
+  }
+
+  Future<void> _setShareLocation(bool share) async {
+    final done = await getIt<ToastService>().attempt(
+      () => getIt<GraphqlService>().run(
+        GSetPartnerShareLocationReq((b) => b.vars.shareLocation = share),
+      ),
+      success: share
+          ? 'They’ll see where your photos were taken'
+          : 'They’ll get your photos without where they were taken',
     );
     if (done != null) unawaited(_load());
   }
@@ -307,6 +330,8 @@ class _SharingPageState extends State<SharingPage> {
                           '${outgoing.peopleOnly ? 'Sees photos of ${_namesOf(outgoing)}' : 'Sees your photos'}'
                               '${outgoing.since != null ? ' you took from ${_date(outgoing.since!)}' : ''}',
                           if (outgoing.inTimeline) 'in their timeline',
+                          if (outgoing.shareLocation)
+                            'with where they were taken',
                         ].join(' · '),
                         trailing: [
                           NfButton(
@@ -322,6 +347,13 @@ class _SharingPageState extends State<SharingPage> {
                             onPressed: () => unawaited(_stop(outgoing)),
                           ),
                         ],
+                      ),
+                      AccountToggle(
+                        title: 'Include location',
+                        detail: _locationDetail(outgoing.shareLocation),
+                        value: outgoing.shareLocation,
+                        onChanged: (value) =>
+                            unawaited(_setShareLocation(value)),
                       ),
                       if (_editingPeople.value) ...[
                         const SizedBox(height: 10),
@@ -371,6 +403,12 @@ class _SharingPageState extends State<SharingPage> {
                         onChanged: (value) => _onlyPeople.value = value,
                       ),
                       if (_onlyPeople.value) PeoplePicker(selected: _people),
+                      AccountToggle(
+                        title: 'Include location',
+                        detail: _locationDetail(_shareLocation.value),
+                        value: _shareLocation.value,
+                        onChanged: (value) => _shareLocation.value = value,
+                      ),
                     ] else
                       Text(
                         'You need a Photos library of your own to share it.',

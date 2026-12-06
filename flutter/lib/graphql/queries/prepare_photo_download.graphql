@@ -1,4 +1,4 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-mutation PreparePhotoDownload($workIds: [ID!], $month: String) {
-  preparePhotoDownload(workIds: $workIds, month: $month) { url fileName count }
+mutation PreparePhotoDownload($workIds: [ID!], $month: String, $library: Boolean! = false, $strip: PhotoStrip) {
+  preparePhotoDownload(workIds: $workIds, month: $month, library: $library, strip: $strip) { url fileName count }
 }

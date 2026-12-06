@@ -19,6 +19,7 @@ import '../../graphql/queries/__generated__/photo_album_page.data.gql.dart';
 import '../../graphql/queries/__generated__/photo_albums.req.gql.dart';
 import '../../graphql/queries/__generated__/remove_photo_album_member.req.gql.dart';
 import '../../graphql/queries/__generated__/set_photo_album_member_role.req.gql.dart';
+import '../../graphql/queries/__generated__/set_photo_album_share_location.req.gql.dart';
 import '../../graphql/queries/__generated__/update_photo_album.req.gql.dart';
 import '../../services/graphql.dart';
 import '../../services/nav_service.dart';
@@ -28,6 +29,7 @@ import '../../widgets/nf_button.dart';
 import '../../widgets/nf_field.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
+import '../account/account_widgets.dart';
 import 'albums_page.dart';
 import 'photo_actions.dart' as act;
 
@@ -266,8 +268,28 @@ class _MembersSheetState extends State<_MembersSheet> {
   final _role = signal(GAlbumRole.VIEWER);
   final _busy = signal(false);
   late final _members = signal(widget.album.members.toList());
+  late final _shareLocation = signal(widget.album.shareLocation);
 
   bool get _owner => widget.album.access == GAlbumAccess.OWNER;
+
+  Future<void> _setShareLocation(bool share) async {
+    _shareLocation.value = share;
+    final done = await getIt<ToastService>().attempt(
+      () => getIt<GraphqlService>().run(
+        GSetPhotoAlbumShareLocationReq(
+          (b) => b.vars
+            ..id = widget.album.id
+            ..shareLocation = share,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (done == null) {
+      _shareLocation.value = !share;
+      return;
+    }
+    widget.onChanged();
+  }
 
   @override
   void dispose() {
@@ -443,6 +465,23 @@ class _MembersSheetState extends State<_MembersSheet> {
                   _owner ? 'Nobody else yet.' : 'Only you and its owner.',
                   style: NfType.caption,
                 ),
+              ),
+            const SizedBox(height: 12),
+            if (_owner)
+              AccountToggle(
+                title: 'Include location',
+                detail: _shareLocation.value
+                    ? 'Members see where its photos were taken, and their '
+                          'downloads keep it.'
+                    : 'Members get its photos, and their downloads, without '
+                          'where they were taken.',
+                value: _shareLocation.value,
+                onChanged: (value) => unawaited(_setShareLocation(value)),
+              )
+            else if (!_shareLocation.value)
+              Text(
+                'Shared without where its photos were taken.',
+                style: NfType.caption,
               ),
           ],
         );

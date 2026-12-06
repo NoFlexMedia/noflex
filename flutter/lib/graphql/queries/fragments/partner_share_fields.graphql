@@ -4,6 +4,7 @@ fragment PartnerShareFields on PartnerShare {
   partnerId
   since
   inTimeline
+  shareLocation
   createdAt
   peopleOnly
   people { id name kind cover { id box { x y width height } asset { workId thumbUrl thumbhash aspectRatio } } }

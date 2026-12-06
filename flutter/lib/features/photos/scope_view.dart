@@ -593,16 +593,28 @@ class ScopeView extends StatelessWidget {
                   onOpen: _open,
                   ownerName: ownerName,
                   onDownloadMonth: desktop
-                      ? (month) => unawaited(
-                          controller.kind == ScopeKind.timeline
-                              ? saveZip(month: month.month)
-                              : saveZip(
-                                  workIds: [
-                                    for (final item in month.items ?? const [])
-                                      if (item is RemotePhoto) item.workId,
-                                  ],
-                                ),
-                        )
+                      ? (month) {
+                          final photos = [
+                            for (final item in month.items ?? const [])
+                              if (item is RemotePhoto) item,
+                          ];
+                          final others = photos.any(
+                            (photo) => !controller.own(photo),
+                          );
+                          unawaited(
+                            controller.kind == ScopeKind.timeline
+                                ? saveZip(
+                                    month: month.month,
+                                    othersIncluded: others,
+                                  )
+                                : saveZip(
+                                    workIds: [
+                                      for (final photo in photos) photo.workId,
+                                    ],
+                                    othersIncluded: others,
+                                  ),
+                          );
+                        }
                       : null,
                 ),
               ),

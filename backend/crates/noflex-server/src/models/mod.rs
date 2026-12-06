@@ -252,15 +252,10 @@ impl ModelStore {
         }
     }
 
-    /// Photos needs its models: each slot's download when every model in
-    /// the slot may, so half a slot never comes. The rest are looked for.
+    /// Photos needs its models: each downloads if the settings allow.
     pub fn want_photos(self: &Arc<Self>) {
-        let photos = || self.catalog.iter().filter(|m| m.slot.is_some());
-        for model in photos() {
-            let slot_allowed = photos()
-                .filter(|other| other.slot == model.slot)
-                .all(|other| self.allowed(other));
-            self.ask(model, if slot_allowed { Ask::Need } else { Ask::Look });
+        for model in self.catalog.iter().filter(|m| m.slot.is_some()) {
+            self.ask(model, Ask::Need);
         }
     }
 

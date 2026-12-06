@@ -19,8 +19,9 @@
 //! - `memory`: the process's peak while zenjpeg encodes copies of rising
 //!   size.
 //!
+//! `SAVER_BENCH_ONLY` runs only the settings it names, by their labels.
 //! It needs `ssimulacra2`, `avifdec` and `djpeg` beside the dev shell's
-//! ffmpeg.
+//! ffmpeg, and holds 3 to 4 GB scoring a 50 MP photo.
 
 use std::{
     fmt::Write as _,
@@ -98,26 +99,33 @@ fn chroma_name(chroma: Chroma) -> &'static str {
 
 fn settings() -> Vec<Setting> {
     let mut out = Vec::new();
-    for crf in [4, 6, 8, 10, 12, 14] {
+    for crf in [6, 8, 10, 12, 14, 16, 18, 20, 24] {
         out.push(Setting::Avif { preset: 6, crf });
     }
-    for crf in [6, 8] {
-        out.push(Setting::Avif { preset: 4, crf });
-        out.push(Setting::Avif { preset: 8, crf });
+    for preset in [4, 8] {
+        out.push(Setting::Avif { preset, crf: 12 });
     }
-    for quality in [88, 90, 92, 94, 96] {
+    for quality in [84, 86, 88, 90, 92, 94, 96] {
         out.push(Setting::Jpeg {
             quality,
             chroma: Chroma::Full,
         });
     }
-    for quality in [90, 92, 94, 96] {
+    for quality in [86, 88, 90, 92, 94, 96] {
         out.push(Setting::Jpeg {
             quality,
             chroma: Chroma::Quarter,
         });
     }
     out
+}
+
+/// Whether `SAVER_BENCH_ONLY`, a comma-separated list of labels
+/// (`AVIF p6 crf12`, `JPEG 4:4:4 q92`), names `setting`; any when unset.
+fn wanted(setting: Setting) -> bool {
+    std::env::var("SAVER_BENCH_ONLY")
+        .map(|only| only.split(',').any(|label| label.trim() == setting.label()))
+        .unwrap_or(true)
 }
 
 /// What one setting made of one photo.
@@ -347,7 +355,7 @@ async fn quality(photos: &[PathBuf], cap: u64, out: &Path) {
         let reference_path = out.join("reference.ppm");
         std::fs::write(&reference_path, &reference).expect("reference");
         let mut made = Vec::new();
-        for setting in settings() {
+        for setting in settings().into_iter().filter(|s| wanted(*s)) {
             let (copy, cpu) = copy(&bytes, &reference, setting, cap).await;
             let extension = if matches!(setting, Setting::Avif { .. }) {
                 "avif"
@@ -358,17 +366,23 @@ async fn quality(photos: &[PathBuf], cap: u64, out: &Path) {
             std::fs::write(&path, &copy).expect("copy");
             made.push((setting, path, copy.len() as u64, cpu));
         }
-        // Scored after every encode, so no scorer's CPU counts as theirs.
-        let scored: Vec<f64> = std::thread::scope(|scope| {
-            let handles: Vec<_> = made
-                .iter()
-                .map(|(_, path, ..)| scope.spawn(|| score(&reference_path, path)))
-                .collect();
-            handles
-                .into_iter()
-                .map(|h| h.join().expect("score"))
-                .collect()
-        });
+        // Scored after every encode, so no scorer's CPU counts as theirs:
+        // two at a time, a large photo's one at a time, as SSIMULACRA2
+        // holds 3 to 4 GB for a 50 MP picture.
+        let at_once = if pixels > 24_000_000 { 1 } else { 2 };
+        let mut scored = Vec::with_capacity(made.len());
+        for batch in made.chunks(at_once) {
+            scored.extend(std::thread::scope(|scope| {
+                let handles: Vec<_> = batch
+                    .iter()
+                    .map(|(_, path, ..)| scope.spawn(|| score(&reference_path, path)))
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|h| h.join().expect("score"))
+                    .collect::<Vec<f64>>()
+            }));
+        }
         for ((setting, path, size, cpu), score) in made.into_iter().zip(scored) {
             let _ = std::fs::remove_file(path);
             let _ = writeln!(
@@ -441,7 +455,7 @@ fn summary(rows: &[Row]) -> String {
         text,
         "\nSize at equal SSIMULACRA2, against AVIF p6 (photos reaching it):"
     );
-    for target in [84.0, 86.0, 88.0, 90.0] {
+    for target in [80.0, 82.0, 84.0, 85.0, 86.0, 87.0, 88.0] {
         let mut line = format!("@{target}:");
         for family in &families {
             let mut logs = Vec::new();

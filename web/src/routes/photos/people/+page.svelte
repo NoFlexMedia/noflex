@@ -6,6 +6,7 @@
   import { failure, refetch } from "$lib/graphql.js";
   import { attempt } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
+  import AnalysisNote from "$components/photos/AnalysisNote.svelte";
   import ClusterCard from "$components/photos/ClusterCard.svelte";
 
   let { data } = $props();
@@ -55,7 +56,9 @@
     <div class="skeleton faces" aria-busy="true"></div>
   {:else if !people.length && !pets.length}
     <State icon={UsersThree} title="No one yet" message="Faces and pets appear here once the server has read your photos, grouped by who they are. Name someone to find them by name in search." />
+    <div class="note"><AnalysisNote kinds={["FACES", "PETS"]} /></div>
   {:else}
+    <AnalysisNote kinds={["FACES", "PETS"]} />
     <div class="bar">
       {#if selecting}
         <span class="hint">{picked.length < 2 ? "Pick everyone who’s the same person or pet" : `${picked.length} picked`}</span>
@@ -102,5 +105,6 @@
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 6px; }
   .cards.hidden { margin-top: 12px; opacity: 0.75; }
   .skeleton.faces { height: 40vh; border-radius: 12px; }
+  .note { display: flex; justify-content: center; }
   @media (max-width: 640px) { .cards { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); } }
 </style>

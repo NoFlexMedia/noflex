@@ -35,11 +35,13 @@ use crate::error::gql_err;
 mod metadata;
 mod multi_server;
 mod photo_admin;
+mod photo_analysis;
 mod photo_devices;
 mod photo_intelligence;
 mod photo_saver;
 pub mod photos;
 pub use metadata::MetadataSearch;
+pub use photo_analysis::{AnalysisModel, PhotoAnalysisKind, PhotoAnalysisModels};
 pub use photos::shared_photo_token_target;
 mod access;
 pub mod admin_status;
@@ -152,6 +154,7 @@ pub struct Query(
     photos::PhotoSocialQuery,
     photos::memories::PhotoMemoriesQuery,
     photo_intelligence::PhotoIntelligenceQuery,
+    photo_analysis::PhotoAnalysisQuery,
 );
 
 #[derive(MergedObject, Default)]
@@ -976,6 +979,8 @@ pub struct SchemaContext {
     /// Wakes the server's photo edit renderer. Absent → saved edits wait for
     /// its next round.
     pub photo_edit_wake: Option<PhotoEditWake>,
+    /// Which of Photos' models the server has. Absent → none.
+    pub photo_analysis: Option<Arc<dyn PhotoAnalysisModels>>,
 }
 
 impl SchemaContext {
@@ -1083,6 +1088,9 @@ pub fn build_schema(ctx: SchemaContext) -> NoflexSchema {
     }
     if let Some(photo_vault) = ctx.photo_vault {
         builder = builder.data(photo_vault);
+    }
+    if let Some(photo_analysis) = ctx.photo_analysis {
+        builder = builder.data(photo_analysis);
     }
     builder = builder.data(ctx.photos.unwrap_or_default());
     if let Some(storage_locations) = ctx.storage_locations {

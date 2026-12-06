@@ -8,6 +8,7 @@
   import Dialog from "$components/ui/Dialog.svelte";
   import PhotoFolderAttach from "./PhotoFolderAttach.svelte";
   import PhotoKeyBackup from "./PhotoKeyBackup.svelte";
+  import PhotoModels from "./PhotoModels.svelte";
   import RestrictionsSheet from "./RestrictionsSheet.svelte";
   import Meter from "./status/Meter.svelte";
   import { ratio, size } from "./status/fmt.js";
@@ -84,6 +85,7 @@
   {/if}
 </div>
 
+<div class="keys"><PhotoModels /></div>
 <div class="keys"><PhotoKeyBackup /></div>
 
 <RestrictionsSheet bind:open={editing.open} user={editing.user} />

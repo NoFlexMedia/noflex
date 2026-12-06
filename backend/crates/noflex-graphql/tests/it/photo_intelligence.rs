@@ -252,3 +252,115 @@ async fn a_photos_place_reaches_only_its_owner() {
     assert_eq!(theirs["photoAsset"]["workId"], id.to_string());
     assert!(theirs["photoAsset"]["place"].is_null());
 }
+
+/// A server with only some of the models in place.
+struct SomeModels;
+
+impl noflex_graphql::PhotoAnalysisModels for SomeModels {
+    fn models(&self) -> Vec<noflex_graphql::AnalysisModel> {
+        use noflex_graphql::PhotoAnalysisKind;
+        PhotoAnalysisKind::ALL
+            .into_iter()
+            .map(|kind| noflex_graphql::AnalysisModel {
+                kind,
+                model: match kind {
+                    PhotoAnalysisKind::Semantic => Some("test-siglip".into()),
+                    PhotoAnalysisKind::Duplicates => Some("test-phash".into()),
+                    _ => None,
+                },
+                missing: match kind {
+                    PhotoAnalysisKind::Faces => vec!["kprpe-vitb-dfa/kprpe-vitb-dfa.onnx".into()],
+                    _ => Vec::new(),
+                },
+            })
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn an_owner_sees_how_far_analysis_has_got_and_an_admin_which_models_run() {
+    let store = Arc::new(TursoStore::open_temp().await.expect("store"));
+    store.migrate().await.expect("migrate");
+    let admin = user("admin", true);
+    store.upsert_user(&admin).await.expect("admin");
+    let mut context = SchemaContext::new(store.clone() as Arc<dyn Storage>);
+    context.photo_analysis = Some(Arc::new(SomeModels));
+    let schema = build_schema(context);
+    let read = "{ photoAnalysis { kind available analysed failed pending } }";
+    assert_eq!(
+        run(&schema, &admin, read).await.expect("no library")["photoAnalysis"],
+        serde_json::json!([])
+    );
+    run(
+        &schema,
+        &admin,
+        r#"mutation { createPhotoLibrary(name: "Mine") { libraryId } }"#,
+    )
+    .await
+    .expect("library");
+    let library = store
+        .photo_library_of(admin.id)
+        .await
+        .expect("read")
+        .expect("library")
+        .library_id;
+    let first = land(store.as_ref(), library, 1, OffsetDateTime::now_utc()).await;
+    land(store.as_ref(), library, 2, OffsetDateTime::now_utc()).await;
+    store
+        .record_photo_analysis(&AnalysisRecord {
+            work_id: first,
+            slots: vec![(
+                AnalysisSlot {
+                    slot: "semantic".into(),
+                    model: "test-siglip".into(),
+                },
+                SlotOutcome::Analysed,
+            )],
+            ..AnalysisRecord::default()
+        })
+        .await
+        .expect("analysed");
+
+    let progress = run(&schema, &admin, read).await.expect("progress")["photoAnalysis"].clone();
+    let kind = |name: &str| {
+        progress
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["kind"] == name)
+            .cloned()
+            .unwrap_or_else(|| panic!("{name} in {progress}"))
+    };
+    assert_eq!(
+        kind("SEMANTIC"),
+        serde_json::json!({ "kind": "SEMANTIC", "available": true, "analysed": 1, "failed": 0, "pending": 1 })
+    );
+    assert_eq!(
+        kind("FACES"),
+        serde_json::json!({ "kind": "FACES", "available": false, "analysed": 0, "failed": 0, "pending": 0 }),
+        "a model that can't run has nothing waiting for it"
+    );
+    assert_eq!(kind("DUPLICATES")["pending"], 2);
+
+    let models = run(
+        &schema,
+        &admin,
+        "{ photoAnalysisModels { kind available model missing } }",
+    )
+    .await
+    .expect("models")["photoAnalysisModels"]
+        .clone();
+    assert_eq!(models[0]["model"], "test-siglip");
+    assert_eq!(
+        models[1],
+        serde_json::json!({ "kind": "FACES", "available": false, "model": null, "missing": ["kprpe-vitb-dfa/kprpe-vitb-dfa.onnx"] })
+    );
+    let owner = user("owner", false);
+    store.upsert_user(&owner).await.expect("owner");
+    assert!(
+        run(&schema, &owner, "{ photoAnalysisModels { kind } }")
+            .await
+            .is_err(),
+        "administrators only"
+    );
+}

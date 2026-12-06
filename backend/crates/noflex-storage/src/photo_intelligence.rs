@@ -338,6 +338,18 @@ pub struct PhotoSearchLists {
     pub dated: Vec<WorkId>,
 }
 
+/// How far one slot's current model has got through a library.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlotProgress {
+    pub slot: String,
+    /// Analysed by the slot's current model.
+    pub analysed: u64,
+    /// The current model couldn't read them; they wait for another.
+    pub failed: u64,
+    /// Still to analyse, those not yet pictured included.
+    pub pending: u64,
+}
+
 /// A set of photos that look alike.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DuplicateGroup {
@@ -358,6 +370,16 @@ pub trait PhotoIntelligenceStorage: Send + Sync {
         slots: &[AnalysisSlot],
         limit: u32,
     ) -> StorageResult<Vec<PendingAnalysis>>;
+
+    /// How far each of `slots` has got through `library`'s stills, in the
+    /// order given, counting what [`photo_analysis_pending`] would pick up.
+    ///
+    /// [`photo_analysis_pending`]: Self::photo_analysis_pending
+    async fn photo_analysis_progress(
+        &self,
+        library: LibraryId,
+        slots: &[AnalysisSlot],
+    ) -> StorageResult<Vec<SlotProgress>>;
 
     /// Write what a pass over `record.work_id` found, all at once. A photo
     /// that's gone is [`StorageError::NotFound`](crate::StorageError::NotFound).
@@ -436,6 +458,7 @@ pub trait PhotoIntelligenceStorage: Send + Sync {
         library: LibraryId,
         cluster: PhotoClusterId,
         limit: u32,
+        offset: u32,
     ) -> StorageResult<Vec<PhotoAsset>>;
 
     /// The faces and pets found in one photo.
@@ -458,7 +481,6 @@ pub trait PhotoIntelligenceStorage: Send + Sync {
         &self,
         library: LibraryId,
         cluster: PhotoClusterId,
-        offset: u32,
         hidden: bool,
     ) -> StorageResult<PhotoCluster>;
 
@@ -513,6 +535,7 @@ pub trait PhotoIntelligenceStorage: Send + Sync {
         library: LibraryId,
         place: TagId,
         limit: u32,
+        offset: u32,
     ) -> StorageResult<Vec<PhotoAsset>>;
 
     /// Where `library`'s photos with a position were taken, newest first.
@@ -535,7 +558,6 @@ pub trait PhotoIntelligenceStorage: Send + Sync {
 
     /// Pairs the owner said aren't duplicates.
     async fn photo_duplicate_dismissals(
-        offset: u32,
         &self,
         library: LibraryId,
     ) -> StorageResult<Vec<(WorkId, WorkId)>>;

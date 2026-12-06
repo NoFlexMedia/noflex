@@ -58,6 +58,14 @@ query PhotoPlaceMore($id: ID!, $offset: Int!) @cache(policy: NetworkOnly) {
   photoPlaceAssets(id: $id, first: 300, offset: $offset) { ...PhotoTile }
 }
 
+query PhotoAnalysis @cache(policy: NetworkOnly) {
+  photoAnalysis { kind available analysed failed pending }
+}
+
+query PhotoAnalysisModels @cache(policy: NetworkOnly) {
+  photoAnalysisModels { kind available model missing }
+}
+
 query PhotoDuplicates @cache(policy: NetworkOnly) {
   photoDuplicates {
     exact

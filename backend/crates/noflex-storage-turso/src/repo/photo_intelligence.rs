@@ -15,7 +15,7 @@ use noflex_storage::{
         DetectionVector, NewDetection, NormalizedBox, PHOTO_EMBEDDING_TARGET,
         PHOTO_LABEL_TAG_NAMESPACE, PLACE_TAG_NAMESPACE, PendingAnalysis, PhotoCluster,
         PhotoDetection, PhotoMapPoint, PhotoPlace, PhotoSearchLists, PhotoSearchQuery,
-        PhotoTextHit, PlaceTag, SlotOutcome,
+        PhotoTextHit, PlaceTag, SlotOutcome, SlotProgress,
     },
     photos::PhotoAsset,
 };
@@ -179,6 +179,50 @@ pub(crate) async fn pending(
             .map(|slot| slot.slot.clone())
             .collect();
         out.push(PendingAnalysis { asset, slots });
+    }
+    Ok(out)
+}
+
+pub(crate) async fn progress(
+    conn: &Connection,
+    library: LibraryId,
+    slots: &[AnalysisSlot],
+) -> StorageResult<Vec<SlotProgress>> {
+    let mut out = Vec::with_capacity(slots.len());
+    for slot in slots {
+        let mut rows = conn
+            .query(
+                &format!(
+                    "SELECT COUNT(*), \
+                     COALESCE(SUM(CASE WHEN s.state = 1 THEN 1 ELSE 0 END), 0), \
+                     COALESCE(SUM(CASE WHEN s.state = 2 THEN 1 ELSE 0 END), 0) \
+                     FROM photo_assets a LEFT JOIN photo_analysis s \
+                     ON s.work_id = a.work_id AND s.slot = ?2 AND s.model = ?3 \
+                     WHERE a.library_id = ?1 AND a.media = 'still' AND {ANALYSABLE}"
+                ),
+                vec![
+                    library_value(library),
+                    Value::Text(slot.slot.clone()),
+                    Value::Text(slot.model.clone()),
+                ],
+            )
+            .await
+            .map_err(map_turso)?;
+        let row = rows
+            .next()
+            .await
+            .map_err(map_turso)?
+            .ok_or_else(|| StorageError::Backend("no count".into()))?;
+        let count = |index: usize| -> StorageResult<u64> {
+            Ok(u64::try_from(col_int(&row.get_value(index).map_err(map_turso)?)?).unwrap_or(0))
+        };
+        let (total, analysed, failed) = (count(0)?, count(1)?, count(2)?);
+        out.push(SlotProgress {
+            slot: slot.slot.clone(),
+            analysed,
+            failed,
+            pending: total.saturating_sub(analysed + failed),
+        });
     }
     Ok(out)
 }
@@ -1107,6 +1151,7 @@ pub(crate) async fn cluster_assets(
     library: LibraryId,
     cluster: PhotoClusterId,
     limit: u32,
+    offset: u32,
 ) -> StorageResult<Vec<PhotoAsset>> {
     assets(
         conn,
@@ -1119,6 +1164,7 @@ pub(crate) async fn cluster_assets(
             library_value(library),
             id(cluster.into_uuid()),
             Value::Integer(i64::from(limit.max(1))),
+            Value::Integer(i64::from(offset)),
         ],
     )
     .await
@@ -1151,7 +1197,6 @@ pub(crate) async fn rename_cluster(
     conn: &Connection,
     library: LibraryId,
     cluster: PhotoClusterId,
-    offset: u32,
     name: Option<&str>,
 ) -> StorageResult<PhotoCluster> {
     let changed = conn
@@ -1164,7 +1209,6 @@ pub(crate) async fn rename_cluster(
             ],
         )
         .await
-            Value::Integer(i64::from(offset)),
         .map_err(map_turso)?;
     if changed == 0 {
         return Err(StorageError::NotFound);
@@ -1453,6 +1497,7 @@ pub(crate) async fn place_assets(
     library: LibraryId,
     place: TagId,
     limit: u32,
+    offset: u32,
 ) -> StorageResult<Vec<PhotoAsset>> {
     assets(
         conn,
@@ -1467,6 +1512,7 @@ pub(crate) async fn place_assets(
             id(place.into_uuid()),
             Value::Text(PLACE_TAG_NAMESPACE.into()),
             Value::Integer(i64::from(limit.max(1))),
+            Value::Integer(i64::from(offset)),
         ],
     )
     .await
@@ -1497,7 +1543,6 @@ pub(crate) async fn map_points(
             match row.get_value(index).map_err(map_turso)? {
                 Value::Real(v) => Ok(v),
                 Value::Integer(v) => Ok(v as f64),
-    offset: u32,
                 _ => Err(StorageError::Backend("expected a number".into())),
             }
         };
@@ -1512,7 +1557,6 @@ pub(crate) async fn map_points(
 
 // ---- Duplicates --------------------------------------------------------
 
-            Value::Integer(i64::from(offset)),
 pub(crate) async fn hashes(
     conn: &Connection,
     library: LibraryId,

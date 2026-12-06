@@ -4186,6 +4186,81 @@ type PhotoAlbum {
 }
 
 """
+One kind of analysis, as the server runs it in a slot of its own.
+"""
+enum PhotoAnalysisKind {
+	"""
+	Search by what a photo shows.
+	"""
+	SEMANTIC
+	"""
+	Faces, grouped into people.
+	"""
+	FACES
+	"""
+	Pets, grouped into each animal.
+	"""
+	PETS
+	"""
+	Text read from the picture.
+	"""
+	TEXT
+	"""
+	Labels for what's in it (dog, beach, document).
+	"""
+	LABELS
+	"""
+	The place a photo with a position was taken.
+	"""
+	PLACES
+	"""
+	The perceptual hash that finds duplicates.
+	"""
+	DUPLICATES
+}
+
+"""
+One kind of analysis as the server has it. Administrator only.
+"""
+type PhotoAnalysisModel {
+	kind: PhotoAnalysisKind!
+	available: Boolean!
+	"""
+	The model in place, by the pinned directories it runs from.
+	"""
+	model: String
+	"""
+	Files it needs that aren't in the plugins' assets directory,
+	relative to it: what `cargo xtask model-fetch` or the bundle adds.
+	"""
+	missing: [String!]!
+}
+
+"""
+How far one kind of analysis has got through the caller's library.
+"""
+type PhotoAnalysisProgress {
+	kind: PhotoAnalysisKind!
+	"""
+	Whether the server can run it; when it can't, nothing waits for it
+	and nothing will be found.
+	"""
+	available: Boolean!
+	"""
+	Photos it has been through.
+	"""
+	analysed: Int!
+	"""
+	Photos it couldn't read; they wait for another model.
+	"""
+	failed: Int!
+	"""
+	Photos still to go through, those just uploaded included.
+	"""
+	pending: Int!
+}
+
+"""
 A photo or video in a Photos library, with what the timeline orders
 and filters by.
 """
@@ -6641,6 +6716,16 @@ type Query {
 	`resolvePhotoDuplicates` don't come back.
 	"""
 	photoDuplicates: [PhotoDuplicateGroup!]!
+	"""
+	What the server's models can find in the caller's photos and how far
+	each has got, in a fixed order. Empty without a library.
+	"""
+	photoAnalysis: [PhotoAnalysisProgress!]!
+	"""
+	The models Photos runs on this server, and what each that can't run
+	is missing. Administrator only.
+	"""
+	photoAnalysisModels: [PhotoAnalysisModel!]!
 }
 
 """

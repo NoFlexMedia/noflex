@@ -5,6 +5,7 @@
   import { page } from "$app/state";
   import { failure, refetch } from "$lib/graphql.js";
   import State from "$components/State.svelte";
+  import AnalysisNote from "$components/photos/AnalysisNote.svelte";
   import AssetGrid from "$components/photos/AssetGrid.svelte";
   import Viewer from "$components/photos/Viewer.svelte";
 
@@ -22,6 +23,7 @@
     more = true;
     try { await store.fetch({ variables: { query: data.query, first: MOST } }); } finally { more = false; }
   }
+  const SEARCHED = ["SEMANTIC", "TEXT", "LABELS", "PLACES"];
 
   const WHY = { person: "Who’s in it", pet: "The pet in it", place: "Where it was taken", label: "What’s in it", text: "Its text", camera: "Its camera", date: "When it was taken", meaning: "What it shows" };
   const why = (hit) => WHY[hit.matchedFields[0]] ?? "";
@@ -41,7 +43,9 @@
     <div class="skeleton results" aria-busy="true"></div>
   {:else if !hits.length}
     <State icon={MagnifyingGlass} title="Nothing matches" message={`No photos match “${data.query}”. Photos are searchable once the server has read them, a little after they’re uploaded.`} />
+    <div class="note"><AnalysisNote kinds={SEARCHED} /></div>
   {:else}
+    <AnalysisNote kinds={SEARCHED} />
     <p class="count">{hits.length < asked ? "" : "The best "}{hits.length} {hits.length === 1 ? "photo" : "photos"} for “{data.query}”</p>
     <AssetGrid {assets} onopen={open} label={(asset) => why(hits.find((hit) => hit.asset.workId === asset.workId))} />
     {#if hits.length >= asked}
@@ -62,6 +66,7 @@
 
 <style>
   .count { color: var(--text-2); margin: -6px 0 14px; font-size: 0.92rem; }
+  .note { display: flex; justify-content: center; }
   .more { display: flex; justify-content: center; margin-top: 20px; color: var(--text-3); font-size: 0.88rem; text-align: center; }
   .skeleton.results { height: 50vh; border-radius: 12px; }
 </style>

@@ -25,6 +25,7 @@ use std::{
 use async_trait::async_trait;
 use image::RgbImage;
 use noflex_core::{LibraryId, PhotoDetectionId, WorkId};
+use noflex_graphql::{AnalysisModel, PhotoAnalysisKind, PhotoAnalysisModels};
 use noflex_photos::places::Gazetteer;
 use noflex_plugin_host::{
     BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, Inference, PressureHandle,
@@ -253,6 +254,56 @@ impl PhotoAnalysisWorker {
             hash: slot("hash", PHASH_MODEL.to_string()),
             assets,
         }
+    }
+
+    /// Each slot's model, or the files it's missing, for `photoAnalysis`.
+    fn models(&self) -> Vec<AnalysisModel> {
+        let slots = self.slots();
+        let row = |kind, slot: &Option<AnalysisSlot>, needs: &[&str]| AnalysisModel {
+            kind,
+            model: slot.as_ref().map(|slot| slot.model.clone()),
+            missing: match slot {
+                Some(_) => Vec::new(),
+                None => needs
+                    .iter()
+                    .filter(|path| self.assets.is_none() || !slots.path(path).is_file())
+                    .map(|path| (*path).to_string())
+                    .collect(),
+            },
+        };
+        vec![
+            row(
+                PhotoAnalysisKind::Semantic,
+                &slots.semantic,
+                &[files::SIGLIP],
+            ),
+            row(
+                PhotoAnalysisKind::Faces,
+                &slots.faces,
+                &[files::YUNET, files::FACE],
+            ),
+            row(
+                PhotoAnalysisKind::Pets,
+                &slots.pets,
+                &[files::RFDETR, files::PET],
+            ),
+            row(
+                PhotoAnalysisKind::Text,
+                &slots.ocr,
+                &[
+                    files::OCR_DETECT,
+                    files::OCR_RECOGNIZE,
+                    files::OCR_DICTIONARY,
+                ],
+            ),
+            row(PhotoAnalysisKind::Labels, &slots.labels, &[files::RFDETR]),
+            row(PhotoAnalysisKind::Places, &slots.places, &[files::PLACES]),
+            row(
+                PhotoAnalysisKind::Duplicates,
+                &Some(slots.hash.clone()),
+                &[],
+            ),
+        ]
     }
 
     fn gazetteer(&self, assets: &Path) -> Option<(String, Arc<Gazetteer>)> {
@@ -643,6 +694,12 @@ impl PhotoAnalysisWorker {
                 display: named.name,
             })
             .collect()
+    }
+}
+
+impl PhotoAnalysisModels for PhotoAnalysisWorker {
+    fn models(&self) -> Vec<AnalysisModel> {
+        PhotoAnalysisWorker::models(self)
     }
 }
 

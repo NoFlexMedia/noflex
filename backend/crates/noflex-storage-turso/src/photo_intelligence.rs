@@ -10,7 +10,7 @@ use noflex_storage::{
     photo_intelligence::{
         AnalysisRecord, AnalysisSlot, ClusterPlan, DetectionKind, DetectionVector, PendingAnalysis,
         PhotoCluster, PhotoDetection, PhotoMapPoint, PhotoPlace, PhotoSearchLists,
-        PhotoSearchQuery,
+        PhotoSearchQuery, SlotProgress,
     },
     photos::PhotoAsset,
 };
@@ -32,6 +32,15 @@ impl PhotoIntelligenceStorage for TursoStore {
     ) -> StorageResult<Vec<PendingAnalysis>> {
         let (_schema, conn) = self.reader().await?;
         repo::pending(&conn, slots, limit).await
+    }
+
+    async fn photo_analysis_progress(
+        &self,
+        library: LibraryId,
+        slots: &[AnalysisSlot],
+    ) -> StorageResult<Vec<SlotProgress>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::progress(&conn, library, slots).await
     }
 
     async fn record_photo_analysis(&self, record: &AnalysisRecord) -> StorageResult<()> {
@@ -127,6 +136,7 @@ impl PhotoIntelligenceStorage for TursoStore {
         library: LibraryId,
         cluster: PhotoClusterId,
         limit: u32,
+        offset: u32,
     ) -> StorageResult<Vec<PhotoAsset>> {
         let (_schema, conn) = self.reader().await?;
         repo::cluster_assets(&conn, library, cluster, limit, offset).await
@@ -136,7 +146,6 @@ impl PhotoIntelligenceStorage for TursoStore {
         &self,
         library: LibraryId,
         work: WorkId,
-        offset: u32,
     ) -> StorageResult<Vec<PhotoDetection>> {
         let (_schema, conn) = self.reader().await?;
         repo::detections_of(&conn, library, work).await
@@ -225,6 +234,7 @@ impl PhotoIntelligenceStorage for TursoStore {
         library: LibraryId,
         place: TagId,
         limit: u32,
+        offset: u32,
     ) -> StorageResult<Vec<PhotoAsset>> {
         let (_schema, conn) = self.reader().await?;
         repo::place_assets(&conn, library, place, limit, offset).await
@@ -234,7 +244,6 @@ impl PhotoIntelligenceStorage for TursoStore {
         &self,
         library: LibraryId,
         limit: u32,
-        offset: u32,
     ) -> StorageResult<Vec<PhotoMapPoint>> {
         let (_schema, conn) = self.reader().await?;
         repo::map_points(&conn, library, limit).await

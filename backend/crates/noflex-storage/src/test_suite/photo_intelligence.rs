@@ -986,3 +986,40 @@ pub(super) async fn photo_lists_come_a_page_at_a_time<S: Storage + ?Sized>(store
         vec![works[0]]
     );
 }
+
+/// A library says how far each model has got through it.
+pub(super) async fn photo_analysis_progress_counts<S: Storage + ?Sized>(store: &S) {
+    let (library, works) = library_with_photos(store, "intel-progress", &[161, 162, 163]).await;
+    analyse_alike(store, library, &works[..2]).await;
+    store
+        .record_photo_analysis(&AnalysisRecord {
+            work_id: works[2],
+            slots: vec![(slot("semantic", SEMANTIC), SlotOutcome::Failed)],
+            ..AnalysisRecord::default()
+        })
+        .await
+        .expect("failed");
+    let progress = store
+        .photo_analysis_progress(
+            library,
+            &[
+                slot("semantic", SEMANTIC),
+                slot("faces", FACES),
+                slot("semantic", "a-newer-model"),
+            ],
+        )
+        .await
+        .expect("progress");
+    let counts: Vec<_> = progress
+        .iter()
+        .map(|p| (p.slot.as_str(), p.analysed, p.failed, p.pending))
+        .collect();
+    assert_eq!(
+        counts,
+        [
+            ("semantic", 2, 1, 0),
+            ("faces", 2, 0, 1),
+            ("semantic", 0, 0, 3)
+        ]
+    );
+}

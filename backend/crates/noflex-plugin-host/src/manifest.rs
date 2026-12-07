@@ -832,10 +832,11 @@ impl PluginManifest {
             let valid_topic = if builtin {
                 sub.version == BUILTIN_VERSION && !self.subscribed_to(&sub.topic)
             } else {
-                has("events.subscribe") && custom_namespace(&sub.topic).is_some()
+                has("events.subscribe")
+                    && custom_namespace(&sub.topic).is_some()
+                    && sub.version != 0
             };
             if !valid_topic
-                || sub.version == 0
                 || !sub.validate()
                 || self.event_subscriptions[..i]
                     .iter()

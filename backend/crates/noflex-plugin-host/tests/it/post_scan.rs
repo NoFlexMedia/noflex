@@ -102,7 +102,7 @@ async fn scan_completion_reaches_subscribers_with_scope_counts_and_work_ids() {
     });
 
     let expected = format!(
-        "scan-completed:1:{library}:{library}:3,2,1:{},{}|{updated}|{removed}",
+        "scan-completed:0:{library}:{library}:3,2,1:{},{}|{updated}|{removed}",
         added[0], added[1]
     );
     let post_scan = registry
@@ -214,7 +214,7 @@ async fn durable_scan_completion_replays_without_a_transient_copy() {
 
     let expected = [1, 2].map(|added| {
         format!(
-            "scan-completed:1:{}:{}:{added},0,0:||",
+            "scan-completed:0:{}:{}:{added},0,0:||",
             library.id, library.id
         )
     });

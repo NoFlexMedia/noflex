@@ -279,8 +279,8 @@ interface types {
         /// Host-generated UUID shared by all deliveries of the occurrence,
         /// including derived payloads. Not a replay cursor.
         id: string,
-        /// Schema version selected by the host for built-ins (currently 1)
-        /// or by the custom publisher's manifest declaration.
+        /// A custom topic's schema version, from its publisher's manifest.
+        /// Built-in topics carry 0: the plugin API version fixes their shape.
         version: u32,
         scope: event-scope,
         payload: event-payload,

@@ -52,7 +52,10 @@ pub(crate) const TOPICS: &[&str] = &[
     "scrobble",
 ];
 
-pub(crate) const BUILTIN_VERSION: u32 = 1;
+/// The `version` a built-in topic carries: none, as the plugin API version
+/// already fixes its payload's shape. Only custom topics, whose bytes the
+/// API can't see into, version their schema.
+pub(crate) const BUILTIN_VERSION: u32 = 0;
 pub(crate) use noflex_core::events::MAX_CUSTOM_BYTES;
 pub(crate) const MAX_DECLARATIONS: usize = 64;
 
@@ -149,6 +152,8 @@ impl EventPublication {
 #[serde(deny_unknown_fields)]
 pub struct EventSubscription {
     pub topic: String,
+    /// A custom topic's schema version; omitted for a built-in topic.
+    #[serde(default)]
     pub version: u32,
     #[serde(default)]
     pub libraries: Vec<LibraryId>,
@@ -505,7 +510,7 @@ mod tests {
         let user = UserId::new();
         let filter = EventSubscription {
             topic: "playback-paused".into(),
-            version: 1,
+            version: BUILTIN_VERSION,
             libraries: vec![library],
             users: vec![user],
             media_kinds: vec![WorkKind::Movie],
@@ -523,7 +528,7 @@ mod tests {
         assert!(filter.matches_scope(&scope, false));
         scope.user = Some(UserId::new().to_string());
         assert!(!filter.accepts_known_scope(&scope));
-        assert!(!filter.matches_topic("playback-paused", 2));
+        assert!(!filter.matches_topic("playback-paused", 1));
     }
 
     #[test]

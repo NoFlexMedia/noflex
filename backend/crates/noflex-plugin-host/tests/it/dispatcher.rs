@@ -187,7 +187,7 @@ async fn dispatcher_survives_trapping_consumer() {
         title: "Aftermath".into(),
     });
     let plugin = get(&registry, NOTIFIER);
-    let expected = format!("|1|work-added:{work}:Aftermath:{library}");
+    let expected = format!("|0|work-added:{work}:Aftermath:{library}");
     poll_until("event delivered after the trap", || async {
         received(&plugin)
             .await
@@ -238,7 +238,7 @@ async fn dispatcher_filters_topics_and_shares_occurrence_ids() {
     );
     let id = |index: usize| {
         let (id, payload) = filtered[index].split_once('|').expect("envelope log");
-        assert_eq!(payload, format!("1|favorite:{user}:{work}:Alien:true"));
+        assert_eq!(payload, format!("0|favorite:{user}:{work}:Alien:true"));
         uuid::Uuid::parse_str(id).expect("host-generated ID")
     };
     assert_ne!(id(0), id(1), "equal payloads are separate occurrences");
@@ -449,7 +449,7 @@ async fn custom_publication_is_bounded_and_cannot_restart_in_a_guest_hop() {
         work,
         title: "barrier".into(),
     });
-    let barrier = format!("|1|work-added:{work}:barrier:{library}");
+    let barrier = format!("|0|work-added:{work}:barrier:{library}");
     let log = poll_until("ordinary delivery after private publication", || async {
         let lines = received(&unapproved).await;
         lines

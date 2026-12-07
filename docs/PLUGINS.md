@@ -476,7 +476,7 @@ Rating {
 
 ## Events
 
-Export `event-consumer.on-event` and list desired topics explicitly in the manifest, for example `events = ["work-added", "scan-completed"]`. The handler gets a nonempty list of envelopes, each with its own occurrence ID, payload version, scope, and typed payload. One occurrence keeps its ID across recipients. `scan-completed` includes counts and the affected work IDs the scanner knows.
+Export `event-consumer.on-event` and list desired topics explicitly in the manifest, for example `events = ["work-added", "scan-completed"]`. The handler gets a nonempty list of envelopes, each with its own occurrence ID, scope, typed payload and, for a custom topic, schema version. One occurrence keeps its ID across recipients. `scan-completed` includes counts and the affected work IDs the scanner knows.
 
 Delivery is best-effort by default. Each plugin has a bounded queue and can miss events without stalling playback or another plugin. Set `event_batching = true` to let the host coalesce up to 16 consecutive transient events with the same topic, version, and scope, within a 10 ms collection window and a 64 KiB batch budget. The default, scrobbles, and durable deliveries always use one envelope per call. A transient batch is not retried if its handler fails.
 
@@ -504,12 +504,11 @@ Subscribe to `scrobble` for playback transitions and mark-played events. The hos
 
 ### Scoped subscriptions and custom events
 
-`events` is shorthand for unfiltered built-in subscriptions at schema version 1. To narrow one, remove it from `events` and declare it here instead:
+`events` is shorthand for unfiltered built-in subscriptions. To narrow one, remove it from `events` and declare it here instead:
 
 ```toml
 [[event_subscriptions]]
 topic = "playback-paused"
-version = 1
 libraries = ["<library UUID>"]
 users = ["<user UUID>"]
 media_kinds = ["Movie", "Episode"]

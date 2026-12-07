@@ -11,6 +11,22 @@ The Wasmtime runtime that loads, dispatches and audits plugins, and the services
 - Plugins in the search path load without approval; every capability use is audit-logged.
 - **Disabled means not loaded** (`PluginRegistry::with_disabled`): no hook, task, event or link reaches it. It isn't a priority of `0`.
 
+## Generations and exports
+
+- **A load's authority is one `Activation`** (`src/activation.rs`): media, provider routing, routes and imports all hold it, and `LoadedPlugin::retire` revokes everything at once. A new capability holds the same `Activation`, never its own flag.
+- **A plugin holding users' data can't answer without a user binding** (`providers::per_user_authority`, checked at load in `plugin.rs`): with user secrets, `storage.user` or user-state it may not export provider operations, analysis or a plain public route. Its exports share one guest memory, so this is a load-time rule, not a per-call one.
+- **A call serving someone else (`CallTable::serving_others`: a delegated provider operation or an analysis step) can't write the library or queue background work**, and a provider operation uses the plugin's secrets and egress only with `provider_service`. Gate a new import with plugin-wide write authority the same way.
+
+## Events
+
+- **A durable topic's outbox row commits in the same transaction as the change it reports** (the scanner's `upsert_scanned_media_file`, `remove_scanned_media_file`, `complete_scan`); the bus announcement after commit only wakes the replay workers (`src/durable_events.rs`). Only topics with such a commit point are replayable.
+- **One mailbox per consumer** (`EventWorker` in `src/plugin.rs`) serves live and durable deliveries in order; a full mailbox drops a live event rather than slowing the bus.
+
+## Analysis
+
+- **Reading a job never runs or rewrites it** (`src/analysis.rs`): status and results come from storage after an access check; only the worker resolves sources, checks freshness and advances jobs.
+- **A job's audio decodes once while it reads on** (`noflex-server/src/plugin_media/sessions.rs`); every read still re-authorizes, and ffmpeg reads only the already-open descriptor.
+
 ## Grants
 
 - **A declaration is never a grant** (`src/grants.rs`): what a plugin may do beyond its sandbox is an administrator's `PluginGrant`, which `PluginRegistry::set_grant` accepts only for what the manifest declares. Every use still checks the declaration too.

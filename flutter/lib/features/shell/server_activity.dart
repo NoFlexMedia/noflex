@@ -69,8 +69,8 @@ List<ActivityEntry> activityRings({
       stepLabels[run.step] ?? '',
       stepProgress(run.stepDone, run.stepTotal),
     ].where((part) => part.isNotEmpty).join(' · ');
-    if (run.waiting) {
-      return '${doing.isEmpty ? step(run) : doing} · waiting for the host to quiet down';
+    if (run.waitingFor case final wait?) {
+      return '${doing.isEmpty ? step(run) : doing} · ${waitingLabels[wait] ?? waitingLabels['HOST']}';
     }
     final work = run.work;
     final detail = [
@@ -262,7 +262,9 @@ class ServerActivity {
               stepDone: run.stepDone,
               stepTotal: run.stepTotal,
               done: run.done,
-              waiting: run.waitingSince != null,
+              waitingFor: run.waitingSince == null
+                  ? null
+                  : run.waitingFor?.name ?? 'HOST',
               work: switch (run.work) {
                 null => null,
                 final work => (

@@ -7,7 +7,7 @@
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use noflex_core::{DomainEventBus, LibraryId};
+use noflex_core::{DomainEventBus, LibraryId, turns::Turns};
 use noflex_storage::Storage;
 use notify::{
     Event, EventKind, RecursiveMode, Watcher as NotifyWatcher,
@@ -71,6 +71,7 @@ pub fn start(
     library: LibraryId,
     roots: Vec<PathBuf>,
     events: Option<DomainEventBus>,
+    turns: Option<Turns>,
 ) -> anyhow::Result<Watcher> {
     let (event_tx, mut event_rx) = mpsc::unbounded_channel::<()>();
     let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
@@ -114,6 +115,7 @@ pub fn start(
                     // out a rescan, nor the whole scan it can queue behind:
                     // it ends the rescan at the next file.
                     let stop = CancellationToken::new();
+                    let _scanning = turns.as_ref().map(Turns::scanning);
                     let rescan = scan::run(storage.as_ref(), library, events.as_ref(), &stop);
                     tokio::pin!(rescan);
                     let (result, stopping) = tokio::select! {

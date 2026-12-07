@@ -102,7 +102,7 @@ void main() {
         stepDone: 412,
         stepTotal: 7930,
         done: 980,
-        waiting: false,
+        waitingFor: null,
         work: episode,
       );
       const idle = (
@@ -111,7 +111,7 @@ void main() {
         stepDone: 0,
         stepTotal: null,
         done: 0,
-        waiting: false,
+        waitingFor: null,
         work: null,
       );
       final ring = activityRings(
@@ -137,7 +137,7 @@ void main() {
             stepDone: 0,
             stepTotal: null,
             done: 0,
-            waiting: true,
+            waitingFor: 'HOST',
             work: null,
           ),
         ],

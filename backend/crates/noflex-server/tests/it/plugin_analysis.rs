@@ -220,9 +220,11 @@ async fn audio_levels_publishes_one_attributed_result_across_checkpoints() {
     assert_eq!(initial["mediaAnalysisJob"]["phase"], "QUEUED");
 
     let tasks = BackgroundTasks::default();
-    let worker = analysis
-        .clone()
-        .spawn(pressure, tasks.register(BackgroundTaskKind::MediaAnalysis));
+    let worker = analysis.clone().spawn(
+        pressure,
+        Default::default(),
+        tasks.register(BackgroundTaskKind::MediaAnalysis),
+    );
     tokio::time::timeout(Duration::from_secs(20), async {
         while let Some(update) = updates.next().await {
             let data = update.into_result().unwrap().data.into_json().unwrap();

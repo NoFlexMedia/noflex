@@ -90,7 +90,7 @@ fragment SearchIndexFields on SearchIndexStatus {
 fragment BackgroundTaskFields on BackgroundTask {
   kind
   run {
-    startedAt step stepDone stepTotal done failed waitingSince
+    startedAt step stepDone stepTotal done failed waitingSince waitingFor
     work { id kind title year indexNumber indexEnd parentIndex seriesTitle }
   }
   lastRun { startedAt finishedAt done failed }

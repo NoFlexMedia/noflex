@@ -55,7 +55,9 @@ TaskRun? _taskRun(GBackgroundTaskFields task) {
     stepDone: run.stepDone,
     stepTotal: run.stepTotal,
     done: run.done,
-    waiting: run.waitingSince != null,
+    waitingFor: run.waitingSince == null
+        ? null
+        : run.waitingFor?.name ?? 'HOST',
     work: work == null
         ? null
         : (
@@ -592,10 +594,15 @@ class _TaskCard extends StatelessWidget {
     final summary = run == null ? null : _taskRun(task)!;
     final last = task.lastRun;
     final waitingSince = run?.waitingSince;
+    final waitingFor = summary?.waitingFor;
+    // Waiting on a scan or another sweep is the order things go in, not
+    // trouble.
     final (state, tone) = run == null
         ? ('Idle', StateTone.none)
-        : waitingSince != null
+        : waitingFor == 'HOST'
         ? ('Held back', StateTone.warn)
+        : waitingFor != null
+        ? ('Queued', StateTone.none)
         : ('Running', StateTone.accent);
     final progress = summary == null
         ? ''
@@ -646,7 +653,17 @@ class _TaskCard extends StatelessWidget {
                 'Now on ${workLabel(work)}',
                 style: nfText(13, color: NfColors.text2),
               ),
-            if (waitingSince != null)
+            if (waitingFor == 'SCAN')
+              Text(
+                'Waiting for the library scan to finish, so titles are in before the work on them.',
+                style: NfType.caption,
+              )
+            else if (waitingFor == 'TURN')
+              Text(
+                'Waiting its turn: one task reads media files at a time, episode thumbnails and film art first.',
+                style: NfType.caption,
+              )
+            else if (waitingSince != null)
               Notice(
                 'Held back for ${timecode(now.difference(waitingSince).inMilliseconds.clamp(0, 1 << 62))} while the host is busy${pressure == GPressureLevel.NORMAL ? '' : ' (${pressure.name.toLowerCase()} pressure)'}. If it stays busy, one item at a time still goes through.',
                 warn: true,

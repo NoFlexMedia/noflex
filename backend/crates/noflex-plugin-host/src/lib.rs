@@ -48,7 +48,7 @@ pub mod watcher;
 pub use assets::{AssetError, AssetSource, Assets, AssetsDir, resolve_under};
 pub use background::{
     BackgroundRun, BackgroundRunSummary, BackgroundStep, BackgroundTask, BackgroundTaskHandle,
-    BackgroundTaskKind, BackgroundTasks, RunGuard,
+    BackgroundTaskKind, BackgroundTasks, BackgroundWait, RunGuard,
 };
 pub use bindings::{
     embedder,

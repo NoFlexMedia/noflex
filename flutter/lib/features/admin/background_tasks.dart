@@ -111,9 +111,18 @@ typedef TaskRun = ({
   int stepDone,
   int? stepTotal,
   int done,
-  bool waiting,
+
+  /// `SCAN`, `TURN` or `HOST` while it waits before its next item.
+  String? waitingFor,
   TaskWork? work,
 });
+
+/// What a waiting sweep is waiting for, as the status row says it.
+const waitingLabels = {
+  'SCAN': 'waiting for the scan to finish',
+  'TURN': 'waiting its turn',
+  'HOST': 'waiting for the host to quiet down',
+};
 
 final _episodeNumber = RegExp(r'^episode \d+$', caseSensitive: false);
 final _count = NumberFormat.decimalPattern();
@@ -150,4 +159,7 @@ String stepProgress(int done, int? total) {
 /// A run with something in hand, as opposed to a sweep checking and finding
 /// nothing.
 bool isWorking(TaskRun run) =>
-    run.work != null || run.done > 0 || run.waiting || (run.stepTotal ?? 0) > 0;
+    run.work != null ||
+    run.done > 0 ||
+    run.waitingFor != null ||
+    (run.stepTotal ?? 0) > 0;

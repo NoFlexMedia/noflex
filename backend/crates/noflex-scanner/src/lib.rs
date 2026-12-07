@@ -11,7 +11,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
-use noflex_core::{DomainEventBus, LibraryId};
+use noflex_core::{DomainEventBus, LibraryId, turns::Turns};
 use noflex_storage::Storage;
 use tokio_util::sync::CancellationToken;
 
@@ -56,6 +56,7 @@ pub struct ScanSummary {
 pub struct FilesystemScanner {
     storage: Arc<dyn Storage>,
     events: Option<DomainEventBus>,
+    turns: Option<Turns>,
 }
 
 impl FilesystemScanner {
@@ -63,7 +64,15 @@ impl FilesystemScanner {
         Self {
             storage,
             events: None,
+            turns: None,
         }
+    }
+
+    /// Hold background media work back while a scan runs, so a library's
+    /// titles land before their pictures, previews and intros are made.
+    pub fn with_turns(mut self, turns: Turns) -> Self {
+        self.turns = Some(turns);
+        self
     }
 
     /// Domain-event sink for scan lifecycle and per-work creates.
@@ -85,6 +94,7 @@ impl FilesystemScanner {
         library: LibraryId,
         stop: &CancellationToken,
     ) -> anyhow::Result<ScanSummary> {
+        let _scanning = self.turns.as_ref().map(Turns::scanning);
         scan::run(self.storage.as_ref(), library, self.events.as_ref(), stop).await
     }
 
@@ -98,7 +108,13 @@ impl FilesystemScanner {
             .find(|l| l.id == library)
             .ok_or_else(|| anyhow::anyhow!("library {library} not found"))?;
         let roots: Vec<PathBuf> = lib.paths.iter().map(PathBuf::from).collect();
-        watcher::start(self.storage.clone(), library, roots, self.events.clone())
+        watcher::start(
+            self.storage.clone(),
+            library,
+            roots,
+            self.events.clone(),
+            self.turns.clone(),
+        )
     }
 }
 

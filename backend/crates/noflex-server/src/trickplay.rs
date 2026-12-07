@@ -5,7 +5,9 @@ use std::{
     sync::Arc,
 };
 
-use noflex_core::{DomainEvent, DomainEventBus, EditionId, WorkKind, events::AnalysisFeature};
+use noflex_core::{
+    DomainEvent, DomainEventBus, EditionId, WorkKind, events::AnalysisFeature, turns::Turns,
+};
 use noflex_plugin_host::{
     BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, PressureHandle, pressure::Resource,
 };
@@ -78,6 +80,7 @@ pub struct TrickplayWorker {
     decoder: HwDecoder,
     /// Each sweep waits between items while the host is under pressure.
     pressure: PressureHandle,
+    turns: Turns,
     /// Edition → earliest next sweep attempt. Non-video editions are
     /// parked for the process lifetime.
     backoff: Arc<std::sync::Mutex<std::collections::HashMap<EditionId, Option<Instant>>>>,
@@ -98,6 +101,7 @@ impl TrickplayWorker {
             cache_root,
             decoder: HwDecoder::default(),
             pressure: PressureHandle::unmonitored(),
+            turns: Turns::new(),
             backoff: Arc::default(),
             task: BackgroundTaskHandle::unlisted(BackgroundTaskKind::Trickplay),
         }
@@ -112,6 +116,13 @@ impl TrickplayWorker {
     /// Hold sweeps back while the host is under pressure.
     pub fn with_pressure(mut self, pressure: PressureHandle) -> Self {
         self.pressure = pressure;
+        self
+    }
+
+    /// Read media only in turn with the server's other media sweeps, and
+    /// never while a library scans.
+    pub fn with_turns(mut self, turns: Turns) -> Self {
+        self.turns = turns;
         self
     }
 
@@ -182,7 +193,7 @@ impl TrickplayWorker {
                 if self.backed_off(edition.id) {
                     continue;
                 }
-                run.admit(&mut gate).await;
+                let _turn = run.take_turn(&self.turns, &mut gate).await;
                 let work = self.storage.get_work(edition.work_id).await.ok().flatten();
                 run.working_on(work.as_ref());
                 match self.generate(&edition).await {

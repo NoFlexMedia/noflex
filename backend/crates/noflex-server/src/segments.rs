@@ -17,6 +17,7 @@ use std::{
 
 use noflex_core::{
     DomainEvent, DomainEventBus, EditionId, Segment, SegmentKind, SegmentSource, WorkId,
+    turns::Turns,
 };
 use noflex_plugin_host::{
     BackgroundGate, BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, PressureHandle,
@@ -99,6 +100,7 @@ pub struct SegmentWorker {
     decoder: HwDecoder,
     /// Each sweep waits between items while the host is under pressure.
     pressure: PressureHandle,
+    turns: Turns,
     /// Editions that failed a pass, and when to try them again. In memory, as
     /// the listings have no failure state; a restart tries them all once
     /// more.
@@ -113,6 +115,7 @@ impl SegmentWorker {
             ffmpeg_path,
             decoder: HwDecoder::default(),
             pressure: PressureHandle::unmonitored(),
+            turns: Turns::new(),
             backoff: Mutex::default(),
             task: BackgroundTaskHandle::unlisted(BackgroundTaskKind::Segments),
         }
@@ -127,6 +130,13 @@ impl SegmentWorker {
     /// Hold sweeps back while the host is under pressure.
     pub fn with_pressure(mut self, pressure: PressureHandle) -> Self {
         self.pressure = pressure;
+        self
+    }
+
+    /// Read media only in turn with the server's other media sweeps, and
+    /// never while a library scans.
+    pub fn with_turns(mut self, turns: Turns) -> Self {
+        self.turns = turns;
         self
     }
 
@@ -183,7 +193,7 @@ impl SegmentWorker {
                 if self.backed_off(Pass::Audio, edition.id) {
                     continue;
                 }
-                run.admit(&mut gate).await;
+                let _turn = run.take_turn(&self.turns, &mut gate).await;
                 self.working_on(&run, edition.work_id).await;
                 let printing = self.print(edition).await;
                 run.working_on(None);
@@ -245,7 +255,7 @@ impl SegmentWorker {
                 if self.backed_off(Pass::Video, edition.id) {
                     continue;
                 }
-                run.admit(gate).await;
+                let _turn = run.take_turn(&self.turns, gate).await;
                 self.working_on(run, edition.work_id).await;
                 let scanned = self.scan(edition).await;
                 run.working_on(None);

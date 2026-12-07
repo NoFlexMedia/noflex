@@ -83,7 +83,10 @@
 
   function taskState(task) {
     if (!working(task)) return { tone: "", label: "Idle" };
-    if (task.run.waitingSince) return { tone: "warn", label: "Held back" };
+    if (task.run.waitingSince) {
+      // Waiting on a scan or another sweep is the order things go in, not trouble.
+      return task.run.waitingFor === "HOST" ? { tone: "warn", label: "Held back" } : { tone: "", label: "Queued" };
+    }
     return { tone: "accent", label: "Running" };
   }
 
@@ -145,7 +148,11 @@
                 </p>
                 {#if run.stepTotal}<Meter pct={ratio(run.stepDone, run.stepTotal)} warn={101} bad={101} thin label="{STEP_LABEL[run.step]} progress" />{/if}
                 {#if run.work}<p class="now">Now on <a href="/works/{run.work.id}">{workLabel(run.work)}</a></p>{/if}
-                {#if run.waitingSince}
+                {#if run.waitingSince && run.waitingFor === "SCAN"}
+                  <p class="small faint">Waiting for the library scan to finish, so titles are in before the work on them.</p>
+                {:else if run.waitingSince && run.waitingFor === "TURN"}
+                  <p class="small faint">Waiting its turn: one task reads media files at a time, episode thumbnails and film art first.</p>
+                {:else if run.waitingSince}
                   <p class="held"><WarningCircle size={14} /><span>Held back for <span class="tabular">{timecode(Math.max(0, now - Date.parse(run.waitingSince)))}</span> while the host is busy{pressure && pressure !== "NORMAL" ? ` (${pressure.toLowerCase()} pressure)` : ""}. If it stays busy, one item at a time still goes through.</span></p>
                 {/if}
                 <p class="small faint tabular">Started {ago(run.startedAt, now)} · {run.done.toLocaleString()} done{#if run.failed} · <span class="warn-text">{run.failed.toLocaleString()} failed</span>{/if}</p>

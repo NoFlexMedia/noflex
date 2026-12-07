@@ -14,7 +14,9 @@ use std::{
 };
 
 use image::{RgbImage, imageops};
-use noflex_core::{DomainEvent, DomainEventBus, ImageKind, TonemapCurve, WorkId, WorkKind};
+use noflex_core::{
+    DomainEvent, DomainEventBus, ImageKind, TonemapCurve, WorkId, WorkKind, turns::Turns,
+};
 use noflex_plugin_host::{
     BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, PressureHandle, pressure::Resource,
 };
@@ -100,6 +102,7 @@ pub struct MovieArtWorker {
     decoder: HwDecoder,
     /// Each sweep waits between items while the host is under pressure.
     pressure: PressureHandle,
+    turns: Turns,
     backoff: Arc<std::sync::Mutex<HashMap<WorkId, Instant>>>,
     task: BackgroundTaskHandle,
 }
@@ -113,6 +116,7 @@ impl MovieArtWorker {
             cache_root,
             decoder: HwDecoder::default(),
             pressure: PressureHandle::unmonitored(),
+            turns: Turns::new(),
             backoff: Arc::default(),
             task: BackgroundTaskHandle::unlisted(BackgroundTaskKind::MovieArt),
         }
@@ -127,6 +131,13 @@ impl MovieArtWorker {
     /// Hold sweeps back while the host is under pressure.
     pub fn with_pressure(mut self, pressure: PressureHandle) -> Self {
         self.pressure = pressure;
+        self
+    }
+
+    /// Read media only in turn with the server's other media sweeps, and
+    /// never while a library scans.
+    pub fn with_turns(mut self, turns: Turns) -> Self {
+        self.turns = turns;
         self
     }
 
@@ -196,7 +207,7 @@ impl MovieArtWorker {
                     if self.backed_off(work.id) || within_grace(work) {
                         continue;
                     }
-                    run.admit(&mut gate).await;
+                    let _turn = run.take_turn(&self.turns, &mut gate).await;
                     run.working_on(Some(work));
                     let generated = self.generate(work).await;
                     run.working_on(None);

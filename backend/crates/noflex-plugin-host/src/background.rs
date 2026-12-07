@@ -9,7 +9,10 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_graphql::{Enum, SimpleObject};
-use noflex_core::WorkId;
+use noflex_core::{
+    WorkId,
+    turns::{Turn, Turns, Wait},
+};
 use noflex_storage::domain::Work;
 use time::OffsetDateTime;
 
@@ -57,6 +60,29 @@ pub enum BackgroundTaskKind {
     AccountPurge,
     /// Removing expired plugin notifications and idle delivery cursors.
     PluginEventRetention,
+}
+
+impl BackgroundTaskKind {
+    /// Its place in line for a turn at reading media ([`Turns`]): lowest
+    /// first. Pictures a library shows go first, being quick and the first
+    /// thing anyone sees; sweeps of the same rank alternate item by item.
+    pub fn turn_rank(self) -> u8 {
+        match self {
+            Self::EpisodeThumbnails | Self::MovieArt => 0,
+            _ => 1,
+        }
+    }
+}
+
+/// What a run is waiting for before its next item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
+pub enum BackgroundWait {
+    /// A library scan to finish, so titles land before the work on them.
+    Scan,
+    /// Another sweep's turn at reading media to end.
+    Turn,
+    /// The host to quiet down.
+    Host,
 }
 
 /// What a run is doing now.
@@ -132,10 +158,12 @@ pub struct BackgroundRun {
     pub done: u32,
     /// Of `done`, those that failed. They're retried after a day.
     pub failed: u32,
-    /// When the run began waiting for the host to quiet down. It runs one
-    /// item anyway after `pressure.max_defer_secs` (six times that while
-    /// critical).
+    /// When the run began waiting before its next item. Waiting for the
+    /// host, it runs one item anyway after `pressure.max_defer_secs` (six
+    /// times that while critical).
     pub waiting_since: Option<OffsetDateTime>,
+    /// What it's waiting for, while it waits.
+    pub waiting_for: Option<BackgroundWait>,
     /// The title in hand, as it was when the run took it up: the latest
     /// one taken up while it has several. Null between items.
     pub work: Option<Work>,
@@ -218,6 +246,7 @@ impl BackgroundTaskHandle {
             done: 0,
             failed: 0,
             waiting_since: None,
+            waiting_for: None,
             work: None,
             in_hand: Vec::new(),
         });
@@ -288,10 +317,49 @@ impl RunGuard<'_> {
         if gate.try_admit() {
             return;
         }
-        let since = OffsetDateTime::now_utc();
-        self.task.with_run(|run| run.waiting_since = Some(since));
+        self.waiting(BackgroundWait::Host);
         gate.admit().await;
-        self.task.with_run(|run| run.waiting_since = None);
+        self.done_waiting();
+    }
+
+    /// Waits for the turn at reading media, then for the host
+    /// ([`Self::admit`]), showing either wait. The item runs while the
+    /// returned turn is held.
+    pub async fn take_turn(&self, turns: &Turns, gate: &mut BackgroundGate) -> Turn {
+        let rank = lock(&self.task.task).kind.turn_rank();
+        let take = turns.take(rank);
+        tokio::pin!(take);
+        // What it waits for can change: a scan can start while it's in line.
+        let mut check = tokio::time::interval(std::time::Duration::from_secs(1));
+        let turn = loop {
+            tokio::select! {
+                biased;
+                turn = &mut take => break turn,
+                _ = check.tick() => match turns.wait() {
+                    Some(Wait::Scan) => self.waiting(BackgroundWait::Scan),
+                    Some(Wait::Turn) => self.waiting(BackgroundWait::Turn),
+                    None => {}
+                },
+            }
+        };
+        self.done_waiting();
+        self.admit(gate).await;
+        turn
+    }
+
+    fn waiting(&self, wait: BackgroundWait) {
+        self.task.with_run(|run| {
+            run.waiting_since
+                .get_or_insert_with(OffsetDateTime::now_utc);
+            run.waiting_for = Some(wait);
+        });
+    }
+
+    fn done_waiting(&self) {
+        self.task.with_run(|run| {
+            run.waiting_since = None;
+            run.waiting_for = None;
+        });
     }
 }
 
@@ -386,6 +454,29 @@ mod tests {
             }
         ));
         assert!(events.try_recv().is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_run_shows_what_holds_it_back() {
+        let tasks = BackgroundTasks::default();
+        let handle = tasks.register(BackgroundTaskKind::Trickplay);
+        let turns = Turns::new();
+        let scan = turns.scanning();
+        let waiting_for = || tasks.snapshot()[0].run.as_ref().and_then(|r| r.waiting_for);
+        let taking = {
+            let turns = turns.clone();
+            let handle = handle.clone();
+            tokio::spawn(async move {
+                let run = handle.start();
+                let mut gate = crate::PressureHandle::unmonitored().gate(&[]);
+                drop(run.take_turn(&turns, &mut gate).await);
+            })
+        };
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        assert_eq!(waiting_for(), Some(BackgroundWait::Scan));
+        drop(scan);
+        taking.await.unwrap();
+        assert_eq!(tasks.snapshot()[0].run, None);
     }
 
     #[test]

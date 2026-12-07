@@ -240,6 +240,7 @@ fn worker(fixture: &Fixture, config: OptimizeConfig) -> OptimizeWorker {
         dir: fixture.dir.join("optimized"),
         wake: Default::default(),
         pressure: Default::default(),
+        turns: Default::default(),
     }
 }
 

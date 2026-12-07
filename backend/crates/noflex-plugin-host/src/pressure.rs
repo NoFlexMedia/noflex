@@ -8,7 +8,8 @@
 //
 // Pressure is how background work yields to the foreground: other programs,
 // and NoFlex's own playback and scans. It never counts NoFlex's background
-// tools, so sweeps don't hold each other back through it.
+// tools, so sweeps don't hold each other back through it; they take turns
+// instead (`noflex_core::turns`).
 //
 // The host enforces it: background work waits through a `BackgroundGate`
 // whatever plugins do, and only on the resources it says it uses. Plugins see

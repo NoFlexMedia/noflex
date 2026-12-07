@@ -421,7 +421,15 @@ async fn run(
         None => info!("no embedder plugin loaded; embedding worker idles until one appears"),
     }
 
-    let scanner = Arc::new(FilesystemScanner::new(storage.clone()).with_events(event_bus.clone()));
+    // One turn at reading media, for every sweep that reads files whole,
+    // and none while a scan runs: on a spinning disk they'd only slow each
+    // other, and the scan with them.
+    let media_turns = noflex_core::turns::Turns::new();
+    let scanner = Arc::new(
+        FilesystemScanner::new(storage.clone())
+            .with_events(event_bus.clone())
+            .with_turns(media_turns.clone()),
+    );
     let scan_registry = Arc::new(ScanRegistry::new(scanner.clone()));
     // Auto-scan on filesystem change: one watcher per watch-enabled
     // library, kept in step with library mutations through the schema.
@@ -545,6 +553,7 @@ async fn run(
     let _analysis_worker = plugin_registry.analysis().map(|analysis| {
         analysis.clone().spawn(
             pressure.clone(),
+            media_turns.clone(),
             task(noflex_plugin_host::BackgroundTaskKind::MediaAnalysis),
         )
     });
@@ -557,6 +566,7 @@ async fn run(
         .with_ffprobe_path(noflex_core::bundle::ffmpeg_tool("ffprobe", "FFPROBE_BIN"))
         .with_decoder(decoder.clone())
         .with_pressure(pressure.clone())
+        .with_turns(media_turns.clone())
         .with_task(task(noflex_plugin_host::BackgroundTaskKind::Trickplay)),
     );
     let _trickplay_worker = trickplay_worker.spawn(&event_bus);
@@ -565,6 +575,7 @@ async fn run(
         noflex_server::segments::SegmentWorker::new(storage.clone(), ffmpeg_path.clone())
             .with_decoder(decoder.clone())
             .with_pressure(pressure.clone())
+            .with_turns(media_turns.clone())
             .with_task(task(noflex_plugin_host::BackgroundTaskKind::Segments)),
     )
     .spawn(&event_bus, segment_wake.clone());
@@ -576,6 +587,7 @@ async fn run(
         )
         .with_decoder(decoder.clone())
         .with_pressure(pressure.clone())
+        .with_turns(media_turns.clone())
         .with_task(task(
             noflex_plugin_host::BackgroundTaskKind::EpisodeThumbnails,
         )),
@@ -589,6 +601,7 @@ async fn run(
         )
         .with_decoder(decoder.clone())
         .with_pressure(pressure.clone())
+        .with_turns(media_turns.clone())
         .with_task(task(noflex_plugin_host::BackgroundTaskKind::MovieArt)),
     )
     .spawn(&event_bus);
@@ -826,6 +839,7 @@ async fn run(
         dir: optimized_dir,
         wake: smart_transcode_wake,
         pressure: pressure.clone(),
+        turns: media_turns.clone(),
     })
     .spawn();
     let photo_deriver = Arc::new(

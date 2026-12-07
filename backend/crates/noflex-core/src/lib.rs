@@ -15,6 +15,7 @@ pub mod providers;
 pub mod system_dirs;
 pub mod tensor;
 pub mod text;
+pub mod turns;
 
 pub use error::{PluginError, PluginResult};
 pub use events::{DomainEvent, DomainEventBus};

@@ -345,6 +345,10 @@ A running optimized version continues. Work someone is waiting on (searches, ide
 | `pressure.max_defer_secs` | `600`   | Longest background work waits for an elevated host before running anyway, one task at a time; six times this while critical.                                                                                                                                                                                           |
 | `pressure.reclaim`        | `true`  | While memory is critical, recycle plugins idle for 30 seconds whose memory grew by 0.5% of the host's (at least 8 MiB, always at 128 MiB), and unload idle search models. A plugin's memory never shrinks while it runs, so recycling is the only way to get it back. A recycled plugin is left alone for ten minutes. |
 
+### Taking turns
+
+Trickplay, episode thumbnails, film art, intro and credits detection, and plugins' media analysis each read media files whole. On a spinning disk two at once only slow each other, so they take turns, one item at a time across all of them, and none starts while a library scans: a new library's titles appear first. Episode thumbnails and film art go first, as they're quick and the first thing anyone sees; the rest alternate item by item. An optimized version starts only when none of them is waiting. Administration → Indexing shows a task waiting its turn or for a scan as *Queued*.
+
 ## Live TV
 
 | Key                             | Default | Description                                                                                                                      |

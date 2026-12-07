@@ -17,7 +17,7 @@
       optimizing { running queued progress }
       tasks {
         kind
-        run { step stepDone stepTotal done waitingSince work { id kind title year indexNumber indexEnd parentIndex seriesTitle } }
+        run { step stepDone stepTotal done waitingSince waitingFor work { id kind title year indexNumber indexEnd parentIndex seriesTitle } }
       }
     }
   `);
@@ -50,10 +50,16 @@
   let optimizing = $derived(status?.optimizing);
   let tasks = $derived((status?.tasks ?? []).filter(working));
 
+  const WAITING_FOR = {
+    SCAN: "waiting for the scan to finish",
+    TURN: "waiting its turn",
+    HOST: "waiting for the host to quiet down",
+  };
+
   function taskDetail(task) {
     const run = task.run;
     const doing = [STEP_LABEL[run.step], stepProgress(run)].filter(Boolean).join(" · ");
-    if (run.waitingSince) return `${doing || TASK_LABEL[task.kind]} · waiting for the host to quiet down`;
+    if (run.waitingSince) return `${doing || TASK_LABEL[task.kind]} · ${WAITING_FOR[run.waitingFor] ?? WAITING_FOR.HOST}`;
     return [doing, workLabel(run.work)].filter(Boolean).join(" · ") || TASK_LABEL[task.kind];
   }
 

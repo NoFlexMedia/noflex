@@ -518,11 +518,15 @@ type BackgroundRun {
 	"""
 	failed: Int!
 	"""
-	When the run began waiting for the host to quiet down. It runs one
-	item anyway after `pressure.max_defer_secs` (six times that while
-	critical).
+	When the run began waiting before its next item. Waiting for the
+	host, it runs one item anyway after `pressure.max_defer_secs` (six
+	times that while critical).
 	"""
 	waitingSince: DateTime
+	"""
+	What it's waiting for, while it waits.
+	"""
+	waitingFor: BackgroundWait
 	"""
 	The title in hand, as it was when the run took it up: the latest
 	one taken up while it has several. Null between items.
@@ -718,6 +722,24 @@ enum BackgroundTaskKind {
 	Removing expired plugin notifications and idle delivery cursors.
 	"""
 	PLUGIN_EVENT_RETENTION
+}
+
+"""
+What a run is waiting for before its next item.
+"""
+enum BackgroundWait {
+	"""
+	A library scan to finish, so titles land before the work on them.
+	"""
+	SCAN
+	"""
+	Another sweep's turn at reading media to end.
+	"""
+	TURN
+	"""
+	The host to quiet down.
+	"""
+	HOST
 }
 
 input BeginPhotoUploadInput {

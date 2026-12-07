@@ -86,6 +86,10 @@ pub struct OptimizeWorker {
     pub wake: Arc<tokio::sync::Notify>,
     /// Jobs start only while the host isn't under pressure.
     pub pressure: PressureHandle,
+    /// Jobs start only while no scan runs and no media sweep waits for its
+    /// turn. They don't take a turn themselves: one runs for as long as an
+    /// encode takes, and a new library's pictures mustn't wait that out.
+    pub turns: noflex_core::turns::Turns,
 }
 
 /// The limits in force: an administrator's settings over the configuration.
@@ -134,6 +138,7 @@ impl OptimizeWorker {
                 let cpu = self.pressure.current().readings.cpu_others_percent;
                 let cpu = cpu.unwrap_or(0.0);
                 if cpu <= self.config.max_cpu_percent
+                    && self.turns.wait().is_none()
                     && self.playback_idle().await
                     && gate.try_admit()
                     && let Err(error) = self.run_next().await

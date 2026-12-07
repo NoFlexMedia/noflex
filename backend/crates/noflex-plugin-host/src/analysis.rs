@@ -10,7 +10,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use noflex_core::{EditionId, LibraryId, MediaFileId, UserId, WorkId};
+use noflex_core::{EditionId, LibraryId, MediaFileId, UserId, WorkId, turns::Turns};
 use noflex_storage::{
     Storage, StorageError,
     canonical::media_source_fingerprint,
@@ -605,9 +605,12 @@ impl AnalysisService {
     }
 
     /// Run the one server worker. Aborting it leaves any unfinished step at its last checkpoint.
+    /// Each step reads media, so it takes its turn with the server's other
+    /// media sweeps (`turns`).
     pub fn spawn(
         self: Arc<Self>,
         pressure: PressureHandle,
+        turns: Turns,
         task: BackgroundTaskHandle,
     ) -> AnalysisWorker {
         AnalysisWorker(tokio::spawn(async move {
@@ -641,7 +644,7 @@ impl AnalysisService {
                     Ok(Some(job)) => {
                         let run = task.start();
                         run.step(BackgroundStep::AnalysingMedia, Some(1));
-                        run.admit(&mut gate).await;
+                        let _turn = run.take_turn(&turns, &mut gate).await;
                         // A cancellation or fresh request could have superseded the job while it waited.
                         if self.is_current(&job).await {
                             match self.advance(job).await {

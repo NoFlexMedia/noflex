@@ -9,7 +9,7 @@ fragment ServerActivityFields on ServerActivity {
   tasks {
     kind
     run {
-      step stepDone stepTotal done waitingSince
+      step stepDone stepTotal done waitingSince waitingFor
       work { id kind title year indexNumber indexEnd parentIndex seriesTitle }
     }
   }

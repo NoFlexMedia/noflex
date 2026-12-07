@@ -48,9 +48,12 @@ pub struct AnalysisTarget {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AnalysisSourceKind {
+    /// PCM from one audio track.
     #[default]
     Audio,
+    /// Frames from one video track.
     Video,
+    /// The pixels of a still image or attached cover.
     Still,
 }
 
@@ -58,11 +61,18 @@ pub enum AnalysisSourceKind {
 /// against the confined open file before and after work.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AnalysisInput {
+    /// The library holding the target when the input was resolved.
     pub library: LibraryId,
+    /// The scanned file's fingerprint, from
+    /// [`media_source_fingerprint`](crate::canonical::media_source_fingerprint).
     pub scan: String,
+    /// The hex revision of the file's bytes the worker opened.
     pub revision: String,
+    /// The provider's version and binary hash.
     pub implementation: String,
+    /// The model the provider's claim names.
     pub model: String,
+    /// The decoded kind the provider may read.
     pub source: AnalysisSourceKind,
     /// Ordinal among tracks of this kind, absent for a still.
     pub track: Option<u32>,
@@ -76,41 +86,66 @@ pub struct AnalysisInput {
 /// and is not accessible to a guest through the job read API.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AnalysisOwner {
+    /// The user it was requested for; `None` for a service request.
     pub user: Option<UserId>,
+    /// The requesting plugin's ID, or empty for a client or the host.
     pub caller: String,
 }
 
 /// Result data trusted only after validation against the requested contract.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum AnalysisValue {
-    Loudness { rms_dbfs: f32, peak_dbfs: f32 },
+    /// The `noflex/loudness` contract's result.
+    Loudness {
+        /// RMS level in dBFS.
+        rms_dbfs: f32,
+        /// Peak level in dBFS.
+        peak_dbfs: f32,
+    },
+    /// An extension contract's bytes, read only by the requesting plugin.
     Opaque(Vec<u8>),
 }
 
 /// Durable state. Checkpoints and final results belong to this input only.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum AnalysisState {
+    /// Waiting for, or between, the provider's steps.
     Queued {
+        /// How far into the interval the provider has got.
         through_ms: u64,
+        /// The provider's opaque state for its next step.
         checkpoint: Vec<u8>,
     },
+    /// Finished with a validated result.
     Complete(AnalysisValue),
+    /// The provider failed or returned an invalid result.
     Failed,
+    /// Its owner cancelled it before it finished.
     Cancelled,
 }
 
 /// One bounded, attributed analysis job. Mutable updates compare `revision`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AnalysisJob {
+    /// Derived from the request, so asking again finds the same job.
     pub id: AnalysisJobId,
+    /// The stored version, which the store sets on every write.
     pub revision: AnalysisRevision,
+    /// Who asked.
     pub owner: AnalysisOwner,
+    /// What to analyse.
     pub target: AnalysisTarget,
+    /// The analysing plugin's ID.
     pub provider: String,
+    /// The analysis contract, such as `noflex/loudness`.
     pub contract: String,
+    /// The contract's major version.
     pub version: u16,
+    /// What the current progress or result was computed from.
     pub input: AnalysisInput,
+    /// Progress or outcome.
     pub state: AnalysisState,
+    /// When the worker next steps the job or checks a result is fresh.
     pub due_at: OffsetDateTime,
 }
 

@@ -1532,7 +1532,7 @@ pub trait Storage:
             .find(|lib| lib.id == id))
     }
     /// The current library name for a public plugin event, or `None` if the
-    /// library is missing, has the Photos subtype, or has the legacy Photos kind.
+    /// library is missing or a Photos library, by subtype or by kind.
     async fn plugin_event_library_name(&self, library: LibraryId) -> StorageResult<Option<String>>;
     /// Record a finished scan and append its outbox event as `id`, returning
     /// `true` only when the event was appended: missing and Photos libraries

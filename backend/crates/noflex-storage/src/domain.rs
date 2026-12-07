@@ -2273,9 +2273,13 @@ pub struct ScanEvent {
 /// keeps the original scope even after the file, edition and work are pruned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScannedMediaFileChange {
+    /// The file added, updated or removed.
     pub media_file: MediaFileId,
+    /// The work the file belongs to, or belonged to before the removal.
     pub work: WorkId,
+    /// That work's kind.
     pub kind: WorkKind,
+    /// What happened to the file.
     pub change: EventChange,
 }
 
@@ -2297,8 +2301,11 @@ impl ScannedMediaFileChange {
 /// [`MAX_DURABLE_SCAN_WORK_IDS`] IDs of each list in the order supplied.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScanChanges {
+    /// Works the scan created.
     pub added: Vec<WorkId>,
+    /// Existing works whose files the scan changed.
     pub updated: Vec<WorkId>,
+    /// Works the scan pruned once their last file went.
     pub removed: Vec<WorkId>,
 }
 
@@ -2311,7 +2318,9 @@ pub const PLUGIN_EVENT_RETENTION: time::Duration = time::Duration::days(7);
 /// Topics allowed in the outbox; transient user events have no representation here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DurableTopic {
+    /// A library scan finished.
     ScanCompleted,
+    /// The scanner added, updated or removed a file.
     MediaFileChanged,
 }
 
@@ -2319,7 +2328,7 @@ impl DurableTopic {
     /// All replayable topics, excluding user, Photos and guest publications.
     pub const ALL: [Self; 2] = [Self::ScanCompleted, Self::MediaFileChanged];
 
-    /// Existing event-consumer topic name.
+    /// The topic's name in plugin manifests, grants and event envelopes.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::ScanCompleted => "scan-completed",
@@ -2328,26 +2337,39 @@ impl DurableTopic {
     }
 }
 
-/// Version 1 of the stored event payloads, independent of guest bindings.
+/// An outbox event's stored payload, independent of guest bindings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PluginEventPayload {
+    /// A [`DurableTopic::ScanCompleted`] event.
     ScanCompleted {
+        /// Files the scan added.
         added: u32,
+        /// Files the scan updated.
         updated: u32,
+        /// Files the scan removed.
         removed: u32,
+        /// The works those changed, each list cut to
+        /// [`MAX_DURABLE_SCAN_WORK_IDS`].
         works: ScanChanges,
     },
+    /// A [`DurableTopic::MediaFileChanged`] event.
     MediaFileChanged(ScannedMediaFileChange),
 }
 
 /// The next event one plugin is to receive on a topic.
 #[derive(Debug, Clone)]
 pub struct PluginEventDelivery {
+    /// The event's ID, the same on every attempt, for consumers to dedupe by.
     pub id: PluginEventId,
+    /// The library the event happened in.
     pub library_id: LibraryId,
+    /// When the event was committed, to the second.
     pub occurred_at: OffsetDateTime,
+    /// What happened.
     pub payload: PluginEventPayload,
+    /// Failed attempts this plugin has made at this event so far.
     pub failures: u32,
+    /// The event's position in its topic; pass the delivery back to settle it.
     pub sequence: i64,
 }
 

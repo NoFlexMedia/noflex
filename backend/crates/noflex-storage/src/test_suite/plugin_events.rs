@@ -58,23 +58,23 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
             .await
             .unwrap()
     );
-    let mut legacy = test_library("Legacy photo scans");
-    legacy.kind = LibraryKind::Photos;
-    store.upsert_library(&legacy).await.unwrap();
+    let mut photos_kind = test_library("Photos-kind scans");
+    photos_kind.kind = LibraryKind::Photos;
+    store.upsert_library(&photos_kind).await.unwrap();
     assert!(
         store
-            .plugin_event_library_name(legacy.id)
+            .plugin_event_library_name(photos_kind.id)
             .await
             .unwrap()
             .is_none()
     );
-    let legacy_scan = ScanEvent {
-        library_id: legacy.id,
+    let photos_kind_scan = ScanEvent {
+        library_id: photos_kind.id,
         ..scan.clone()
     };
     assert!(
         !store
-            .complete_scan(PluginEventId::default(), &legacy_scan, &changes)
+            .complete_scan(PluginEventId::default(), &photos_kind_scan, &changes)
             .await
             .unwrap()
     );
@@ -240,7 +240,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     );
     store.delete_user(later_owner.id).await.unwrap();
     store.delete_user(owner.id).await.unwrap();
-    store.delete_library(legacy.id).await.unwrap();
+    store.delete_library(photos_kind.id).await.unwrap();
     scanned_file_writes_and_removals(store).await;
     scanned_files_exclude_photos(store).await;
     acknowledged_events_are_pruned(store).await;
@@ -389,10 +389,10 @@ async fn scanned_files_exclude_photos<S: Storage + ?Sized>(store: &S) {
     // Exercise the subtype check independently of the library kind.
     private.kind = LibraryKind::Movies;
     store.create_photo_library(&private, &photos).await.unwrap();
-    let mut legacy = test_library("Legacy photo files");
-    legacy.kind = LibraryKind::Photos;
-    store.upsert_library(&legacy).await.unwrap();
-    for library in [private.id, legacy.id] {
+    let mut photos_kind = test_library("Photos-kind files");
+    photos_kind.kind = LibraryKind::Photos;
+    store.upsert_library(&photos_kind).await.unwrap();
+    for library in [private.id, photos_kind.id] {
         let work = make_work(library, "File in Photos library", now);
         let edition = make_edition(work.id, "Default");
         let file = make_media(edition.id, "/srv/tx/plugin-event-private.mkv", now);
@@ -421,7 +421,7 @@ async fn scanned_files_exclude_photos<S: Storage + ?Sized>(store: &S) {
             .is_none()
     );
     store.delete_user(owner.id).await.unwrap();
-    store.delete_library(legacy.id).await.unwrap();
+    store.delete_library(photos_kind.id).await.unwrap();
 }
 
 /// Claims and acknowledges `plugin`'s events in order until `id`, returning

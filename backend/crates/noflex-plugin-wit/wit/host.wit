@@ -396,7 +396,8 @@ interface host-inference {
     /// Warm the host's bounded, idle-evicted cache and inspect the signature.
     load-model: async func(model: string) -> result<model-signature, plugin-error>;
 
-    /// Remove this plugin's cached session, never its model file. Returns
+    /// Remove the cached session, shared by every plugin approved for the
+    /// same graph, never its model file. Returns
     /// false if not cached; an in-use session returns `rate-limited`.
     unload-model: async func(model: string) -> result<bool, plugin-error>;
 

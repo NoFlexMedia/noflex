@@ -49,6 +49,7 @@ use crate::embed::{Batch, Graph};
 /// search, which pays about a second to load it back.
 const IDLE_UNLOAD: Duration = Duration::from_secs(15 * 60);
 const MAX_PINNED_MODEL_BYTES: u64 = 512 * 1024 * 1024;
+/// Plugins' named runs at once, server-wide.
 const NATIVE_SLOTS: usize = 2;
 const NAMED_CACHE: usize = 4;
 
@@ -105,9 +106,9 @@ struct Loaded {
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum SessionSource {
     Trusted,
+    /// Keyed by content and needs, not by the plugin that asked, so plugins
+    /// approved for the same graph share one session.
     Pinned {
-        owner: String,
-        name: String,
         sha256: [u8; 32],
         gpu_only: bool,
         min_memory: u64,
@@ -116,10 +117,9 @@ enum SessionSource {
 
 type SessionKey = (String, PathBuf, SessionSource);
 
-/// An operator grant. `owner` and `name` scope cache control; the host alone
-/// resolves the asset behind `name` and supplies its approved digest.
+/// An operator grant. The host alone resolves the asset behind `name` and
+/// supplies its approved digest.
 pub struct NamedModel {
-    pub owner: String,
     pub name: String,
     pub sha256: [u8; 32],
     pub workload: Workload,
@@ -129,8 +129,6 @@ pub struct NamedModel {
 impl NamedModel {
     fn source(&self) -> SessionSource {
         SessionSource::Pinned {
-            owner: self.owner.clone(),
-            name: self.name.clone(),
             sha256: self.sha256,
             gpu_only: self.needs.gpu_only,
             min_memory: self.needs.min_memory,
@@ -199,8 +197,9 @@ impl NamedRun {
         .await
     }
 
-    /// Evict this plugin's cached approval, without touching the asset on disk.
-    /// A still-referenced session returns [`InferenceError::Busy`].
+    /// Evict the cached session of an approved graph, shared by every plugin
+    /// approved for it, without touching the asset on disk. A session in use
+    /// returns [`InferenceError::Busy`].
     pub async fn unload(
         self,
         model: NamedModel,
@@ -217,13 +216,20 @@ impl NamedRun {
         deadline: Instant,
         work: impl FnOnce(&Arc<Inference>, &RunControl) -> Result<T, InferenceError> + Send + 'static,
     ) -> Result<T, InferenceError> {
-        with_native_slot(self.inference, self.permit, Some(deadline), || true, work).await
+        with_native_slot(
+            self.inference,
+            Some(self.permit),
+            Some(deadline),
+            || true,
+            work,
+        )
+        .await
     }
 }
 
 async fn with_native_slot<T: Send + 'static>(
     inference: Arc<Inference>,
-    permit: OwnedSemaphorePermit,
+    permit: Option<OwnedSemaphorePermit>,
     deadline: Option<Instant>,
     is_live: impl Fn() -> bool + Send + Sync + 'static,
     work: impl FnOnce(&Arc<Inference>, &RunControl) -> Result<T, InferenceError> + Send + 'static,
@@ -526,15 +532,13 @@ impl Inference {
             return Ok(Vec::new());
         }
         Batch::validate(&tokens)?;
-        let permit = Arc::clone(&self.native_slots)
-            .acquire_owned()
-            .await
-            .map_err(|_| InferenceError::Busy)?;
         let model = model.to_path_buf();
         let workload = workload.to_string();
+        // Search and the embedding sweep bound their own batches; only
+        // plugins' named runs share the native slots.
         with_native_slot(
             Arc::clone(self),
-            permit,
+            None,
             None,
             is_live,
             move |this, control| {
@@ -1214,9 +1218,8 @@ mod tests {
         assert_eq!(inference.device("search"), InferenceDevice::Npu);
     }
 
-    fn approval(owner: &str, sha256: [u8; 32]) -> NamedModel {
+    fn approval(sha256: [u8; 32]) -> NamedModel {
         NamedModel {
-            owner: owner.into(),
             name: "models/example.onnx".into(),
             sha256,
             workload: SEARCH,
@@ -1271,7 +1274,7 @@ mod tests {
         };
         let run = |selected, size, pin| {
             inference.admit_named_run().unwrap().run(
-                approval("test", pin),
+                approval(pin),
                 path.clone(),
                 input(size),
                 selected,
@@ -1281,19 +1284,18 @@ mod tests {
         let signature = inference
             .admit_named_run()
             .unwrap()
-            .load(approval("test", sha256), path.clone(), deadline())
+            .load(approval(sha256), path.clone(), deadline())
             .await
             .unwrap();
         assert_eq!(signature.inputs[0].shape, [None, Some(2)]);
         assert_eq!(signature.inputs[0].scalar, TensorScalar::F32);
         assert_eq!(signature.outputs.len(), 3);
-        let evict = |owner| {
+        let evict = || {
             inference
                 .admit_named_run()
                 .unwrap()
-                .unload(approval(owner, sha256), deadline())
+                .unload(approval(sha256), deadline())
         };
-        assert!(!evict("other-plugin").await.unwrap());
         // Replacing the file cannot change the verified session already in memory.
         std::fs::write(&path, b"changed").unwrap();
         let selected = run(vec!["ints".into(), "f".into()], 1, sha256)
@@ -1319,8 +1321,8 @@ mod tests {
             run(vec!["f".into()], 1, [0; 32]).await,
             Err(InferenceError::Load(_))
         ));
-        assert!(evict("test").await.unwrap());
-        assert!(!evict("test").await.unwrap());
+        assert!(evict().await.unwrap());
+        assert!(!evict().await.unwrap());
         assert!(matches!(
             run(vec!["f".into()], 1, sha256).await,
             Err(InferenceError::Load(_))
@@ -1437,7 +1439,7 @@ mod tests {
             .admit_named_run()
             .unwrap()
             .run(
-                approval("siglip-test", pin),
+                approval(pin),
                 path.clone(),
                 inputs,
                 vec!["pooler_output".into()],

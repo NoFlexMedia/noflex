@@ -1813,7 +1813,6 @@ impl NamedRequest {
                 .unwrap_or(now + std::time::Duration::from_secs(30));
             Ok(Self {
                 model: crate::inference::NamedModel {
-                    owner: ctx.plugin_id.0.clone(),
                     name: model,
                     sha256,
                     needs: ctx.inference_needs,

@@ -3,12 +3,12 @@
 // Generic outbound webhook notifier — first-party WASM plugin.
 //
 // Bridges NoFlex domain events to any HTTP endpoint that accepts a JSON
-// POST (Gotify, ntfy, Discord, Slack, ...). Each `notify-event` becomes
+// POST (Gotify, ntfy, Discord, Slack, ...). Each subscribed event becomes
 // one POST to the operator-configured URL, performed by the host
-// through the capability-gated `host-net` import. Delivery is lossy by
-// design: a dead endpoint or a denied capability is logged, and the
-// notify call still returns Ok so one bad target never errors the
-// host's dispatch loop.
+// through the capability-gated `host-net` import. A refused request or a
+// denied capability is logged and dropped; an unreachable or overloaded
+// endpoint answers `unavailable`, which a durable subscription retries
+// with the same event ID.
 //
 // The event→JSON mapping and config parsing live in `payload` — pure
 // Rust with no WIT bindings, so `cargo test` exercises them on the

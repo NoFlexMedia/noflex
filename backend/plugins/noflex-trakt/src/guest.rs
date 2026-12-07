@@ -369,7 +369,7 @@ impl background::Guest for Trakt {
     }
 }
 
-// -------- scrobbler hook --------
+// -------- scrobble events --------
 
 impl From<ScrobbleAction> for Action {
     fn from(action: ScrobbleAction) -> Self {

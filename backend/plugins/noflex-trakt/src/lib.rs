@@ -14,11 +14,11 @@
 //     the token pair to the host via `host-secrets.write-for-user` —
 //     plugins never persist per-user tokens themselves. `unlink` stops a
 //     link in progress and revokes the user's token at Trakt.
-//   * `scrobbler` maps each host-enriched `scrobble-event` onto Trakt's
-//     `/scrobble/start|pause|stop`, refreshing the access token once on
-//     a 401. Delivery is lossy like the webhook notifier: failures are
-//     logged, never propagated, so a dead upstream or expired grant
-//     can't error the host's dispatch loop.
+//   * `event-consumer` maps each host-enriched `scrobble` event onto
+//     Trakt's `/scrobble/start|pause|stop`, refreshing the access token
+//     once on a 401. Scrobbles are live, best-effort events: failures are
+//     logged, never propagated, as a stale playback state isn't worth
+//     replaying.
 //   * the `sync` task keeps watch history and ratings in step both ways,
 //     per linked user: a full read on linking and weekly, otherwise only
 //     what `/sync/last_activities` says moved, then an export of what

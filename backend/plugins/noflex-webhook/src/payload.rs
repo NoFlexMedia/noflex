@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// Pure mapping core of the webhook plugin: notify-event → JSON body,
+// Pure mapping core of the webhook plugin: event payload → JSON body,
 // config-stanza parsing, request header construction. Nothing in here
 // touches the WIT bindings (the event payload conversion
 // lives in the wasm-only guest module), so `cargo test` exercises this
@@ -40,8 +40,8 @@ pub fn parse_config(raw: &str) -> Result<Config, String> {
     })
 }
 
-/// One outbound notification. Mirrors the WIT `notify-event` variant
-/// set with owned plain types so the JSON mapping is testable off-wasm;
+/// One outbound notification. Mirrors the WIT `event-payload` cases the
+/// webhook posts, with owned plain types so the JSON mapping is testable off-wasm;
 /// field names match the WIT records verbatim.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {

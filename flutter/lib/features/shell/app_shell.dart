@@ -5,6 +5,8 @@
 // roots live in an IndexedStack so they keep their state; pages push onto one
 // content navigator beside the navigation, never over it.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
@@ -122,7 +124,7 @@ class AppShell extends SignalWidget {
               Expanded(
                 child: FoldsFromContent(
                   left: navigationWidth,
-                  child: const _Content(),
+                  child: const ShellContent(tabRoot: _TabStack()),
                 ),
               ),
             ],
@@ -162,14 +164,17 @@ class AppShell extends SignalWidget {
   }
 }
 
-class _Content extends StatefulWidget {
-  const _Content();
+/// The shell's content navigator, kept beside the tab controls.
+class ShellContent extends StatefulWidget {
+  const ShellContent({super.key, required this.tabRoot});
+
+  final Widget tabRoot;
 
   @override
-  State<_Content> createState() => _ContentState();
+  State<ShellContent> createState() => _ShellContentState();
 }
 
-class _ContentState extends State<_Content> {
+class _ShellContentState extends State<ShellContent> {
   // MaterialApp only gives its own navigator one, and heroes need it to fly.
   final _heroes = MaterialApp.createMaterialHeroController();
 
@@ -183,8 +188,9 @@ class _ContentState extends State<_Content> {
   Widget build(BuildContext context) => NavigatorPopHandler(
     onPopWithResult: (_) {
       final nav = getIt<NavService>();
-      if (contentNavigatorKey.currentState?.canPop() ?? false) {
-        contentNavigatorKey.currentState!.pop();
+      final navigator = contentNavigatorKey.currentState;
+      if (navigator != null && navigator.canPop()) {
+        unawaited(navigator.maybePop());
       } else if (nav.tab.value != ShellTab.home) {
         nav.tab.value = ShellTab.home;
       }
@@ -196,7 +202,7 @@ class _ContentState extends State<_Content> {
         observers: [getIt<NavService>().placeObserver],
         onGenerateRoute: (settings) => MaterialPageRoute<void>(
           settings: settings,
-          builder: (_) => const _TabStack(),
+          builder: (_) => widget.tabRoot,
         ),
       ),
     ),

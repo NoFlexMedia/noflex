@@ -17,6 +17,11 @@ The Wasmtime runtime that loads, dispatches and audits plugins, and the services
 - **Read `PluginGrants::current()` at each use; never copy grants into anything long-lived.** What holds authority over time checks again before each step (a durable replay, an open range's read, a queued delegation, an analysis step), so a revocation stops new work at once.
 - **A grant never widens a call already under way**: a call records when it began (`CallTable::started`), and host imports refuse a kind granted more since then (`GrantSet::unchanged_since`).
 
+## HTTP routes
+
+- **A per-user route answers only at its user's URL** (`PluginRegistry::webhook_route`, served by `noflex-server/src/plugin_routes.rs`), binding the token's user as a protected route binds its caller. The token is checked against its hash in constant time (`noflex_auth::webhook_for_token`) and is never logged or handed to the guest.
+- **A revoked public-route grant deletes its routes' URLs** in the same write (`set_plugin_grant`), so granting it again wakes none of them.
+
 ## Settings and secrets
 
 - **Admin-set settings win over `config.toml` and the secret files.** The registry rebuilds a plugin's config on every load (`config_for`), and `update_settings` reloads the plugin.

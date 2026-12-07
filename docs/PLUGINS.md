@@ -45,7 +45,7 @@ They live in `backend/plugins/`, outside the main Cargo workspace because they b
 - Hooks use the WASI 0.3 native-async ABI so one instance can serve concurrent calls. Artwork and subtitle downloads use `stream<u8>`; other contracts document their own payload limits.
 - Every hook returns `result<T, plugin-error>`: `unavailable(msg)`, `bad-input(msg)`, `not-found`, `rate-limited(seconds)`, `internal(msg)`, `trapped(msg)`, `capability-denied(msg)`.
 - Convenience worlds in `world.wit` (`metadata-plugin`, `metadata-image-plugin`, `ratings-plugin`, `event-consumer-plugin`, ...) pair a hook set with `background` and the `host-log`, `-secrets`, `-config`, `-library`, `-metrics`, `-tasks`, `-net` and `-load` imports; `embedder-plugin` adds `host-assets` and `host-inference`. The umbrella `plugin` world covers general-purpose plugins; `provider-plugin` and `http-routes-plugin` pair those exports with the imports they commonly need.
-- One component can export any mix of hooks, with one exception: a plugin holding users' data (`user_secrets_read`/`_write`, `storage.user`, `user-state.read`/`.write`) can't also export `provider-operations`, `analysis-provider` or a `public` route. Those answer callers without a user binding, and every export shares one guest memory, so what the plugin read for one user could leave through an answer to anyone. Such a plugin is refused at load.
+- One component can export any mix of hooks, with one exception: a plugin holding users' data (`user_secrets_read`/`_write`, `storage.user`, `user-state.read`/`.write`) can't also export `provider-operations`, `analysis-provider` or a `public` route that isn't `per_user`. Those answer callers without a user binding, and every export shares one guest memory, so what the plugin read for one user could leave through an answer to anyone. Such a plugin is refused at load. A [per-user route](#per-user-webhooks) is bound to the user its URL belongs to, so it's allowed.
 - While a provider operation or an analysis step runs for someone else, the plugin computes, caches and reads, but can't write tags, collections or user state, or queue background work; its service secrets and egress need `provider_service`.
 
 ## Write a plugin
@@ -250,6 +250,25 @@ Protected routes take an access token or API key in a credential header, not a m
 
 A route declared `public = true` is disabled unless an administrator [grants](#grants) its exact key. Public handlers run anonymously even if credentials accompany the request. Verify the external service's signature in the handler, naming the headers it signs with in the route's `headers`, such as `headers = ["x-hub-signature-256"]`. Keep host-managed OAuth on `external-auth` and `user-link`.
 
+### Per-user webhooks
+
+An external service that pushes events for one person (a media player's play webhooks, a scrobble push, a request tracker's notifications) can't sign in to NoFlex, but its handler must act for that person. Declare such a route `per_user = true`, which requires `public = true`, and optionally a `label` (up to 64 characters) shown beside its URL:
+
+```toml
+[[routes]]
+method = "POST"
+path = "plays/{event}"
+key = "plays"
+public = true
+per_user = true
+label = "Play events"
+headers = ["x-hub-signature-256"]
+```
+
+The route still needs the administrator's public-route grant. Once granted, every signed-in user can make their own secret URL for it in Account → Integrations, or through GraphQL (`myPluginWebhooks`, `createPluginWebhookUrl`, `revokePluginWebhookUrl`): `/api/plugins/<plugin_id>/hooks/<token>/plays/{event}`, absolute when the server has a `public_url`. The URL is shown once, as the server keeps only a hash of its token; making another replaces it, and revoking it, deleting the user, or revoking the route's grant stops it for good. A per-user route answers nowhere else, and a request without a current token for it is `404`.
+
+A request through a user's URL runs exactly as a protected route's call for that user: `caller` is set, with their role as it is now, and per-user imports (`host-user-state`, `host-secrets.read-for-user`, `storage.user`, ...) work for them alone. The token never reaches the handler, and the route keeps the plugin's rate and concurrency limits. A plugin's paths can't begin with `hooks`, which leads to these URLs. Still verify the service's signature where it sends one: the URL is a bearer secret, and services log URLs.
+
 Requests are buffered by default, up to 256 KiB. An operator-enabled public route can declare `stream_request = true` to receive up to 8 MiB as a backpressured byte stream. Bytes are provisional: the host validates the full upload before committing the HTTP response, not before guest code runs. EOF can also mean the upload failed. Only the handler can read the request, not its response producer. Keep buffered routes when side effects must not start until after upload validation.
 
 Responses are buffered by default, up to 1 MiB within five seconds; `stream_response = true` forwards the guest stream with backpressure, up to 64 MiB within a minute once the head comes within five seconds. Disconnect closes the pipe and revokes any user binding without tearing down unrelated calls. The host limits each plugin to four outstanding requests and eight admissions per second with a burst of eight; other requests have a five-second deadline.
@@ -297,7 +316,7 @@ What a manifest declares is never permission. An administrator grants each plugi
 | [Photos previews](#managed-photos-previews)              | `photos.preview`                                    | owners                           |
 | [Analysis](#media-analysis)                              | `[[analysis]]` claims                               | libraries                        |
 | [Providers](#providers)                                  | `providers.call`                                    | providers per contract, in order |
-| [Public routes](#http-routes)                            | `[[routes]]` with `public = true`                   | route keys                       |
+| [Public routes](#http-routes)                            | `[[routes]]` with `public = true`, per-user or not  | route keys                       |
 | [Durable events](CONFIGURATION.md#durable-plugin-events) | a consumed `scan-completed` or `media-file-changed` | topics                           |
 
 - A grant is refused for anything the manifest doesn't declare, and a Photos library is never granted.

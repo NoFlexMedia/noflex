@@ -138,14 +138,6 @@ async fn audio_levels_publishes_one_attributed_result_across_checkpoints() {
         eprintln!("skipping: build audio-levels with cargo xtask plugin-build audio-levels");
         return;
     }
-    if !std::process::Command::new("ffmpeg")
-        .arg("-version")
-        .output()
-        .is_ok_and(|out| out.status.success())
-    {
-        eprintln!("skipping: ffmpeg unavailable");
-        return;
-    }
     let store = Arc::new(TursoStore::open_temp().await.unwrap());
     store.migrate().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
@@ -165,7 +157,7 @@ async fn audio_levels_publishes_one_attributed_result_across_checkpoints() {
     let media = Arc::new(ServerPluginMedia::new(
         store.clone(),
         grants.clone(),
-        "ffmpeg".into(),
+        noflex_core::bundle::ffmpeg_tool("ffmpeg", "FFMPEG_BIN"),
         pressure.clone(),
     ));
     let registry = PluginRegistry::new(build_engine(&EngineConfig::default()).unwrap())

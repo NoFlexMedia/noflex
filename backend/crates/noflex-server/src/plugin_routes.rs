@@ -28,24 +28,6 @@ const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_HEADERS: usize = 64;
 const MAX_QUERY_BYTES: usize = 4 * 1024;
 const MAX_QUERY_PAIRS: usize = 64;
-const SIGNATURE_HEADERS: &[&str] = &[
-    "stripe-signature",
-    "svix-id",
-    "svix-signature",
-    "svix-timestamp",
-    "webhook-id",
-    "webhook-signature",
-    "webhook-timestamp",
-    "x-github-delivery",
-    "x-github-event",
-    "x-hub-signature",
-    "x-hub-signature-256",
-    "x-shopify-hmac-sha256",
-    "x-signature",
-    "x-signature-timestamp",
-    "x-slack-request-timestamp",
-    "x-slack-signature",
-];
 
 type Pairs = Vec<(String, String)>;
 
@@ -89,7 +71,7 @@ async fn handle(State(state): State<Ingress>, request: Request) -> Result<Respon
             .registry
             .http_route(id, parts.method.as_str(), path, &state.public_routes)
             .map_err(route_status)?;
-        let headers = safe_headers(&parts.headers, route.is_public())?;
+        let headers = safe_headers(&parts.headers, route.headers())?;
         let principal = if route.is_public() {
             None
         } else {
@@ -150,7 +132,7 @@ async fn handle(State(state): State<Ingress>, request: Request) -> Result<Respon
     .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
 }
 
-fn safe_headers(headers: &HeaderMap, public: bool) -> Result<Pairs, StatusCode> {
+fn safe_headers(headers: &HeaderMap, declared: &[String]) -> Result<Pairs, StatusCode> {
     if headers.len() > MAX_HEADERS
         || headers
             .iter()
@@ -162,8 +144,10 @@ fn safe_headers(headers: &HeaderMap, public: bool) -> Result<Pairs, StatusCode> 
     }
     let mut safe = Vec::new();
     let common = ["accept", "accept-language", "content-type"];
-    let signatures = if public { SIGNATURE_HEADERS } else { &[] };
-    for name in common.into_iter().chain(signatures.iter().copied()) {
+    for name in common
+        .into_iter()
+        .chain(declared.iter().map(String::as_str))
+    {
         let hop_by_hop = headers.get_all(header::CONNECTION).iter().any(|value| {
             // Even allowlisted fields cannot cross if Connection nominates one.
             value.to_str().map_or(true, |value| {
@@ -812,15 +796,17 @@ mod tests {
             ("content-type", "application/json"),
             ("accept", "text/plain"),
             ("accept", "application/json"),
-            ("stripe-signature", "public-only"),
+            ("stripe-signature", "undeclared"),
+            ("x-signature-ed25519", "declared"),
         ] {
             incoming.append(name, HeaderValue::from_static(value));
         }
         assert_eq!(
-            safe_headers(&incoming, false).unwrap(),
+            safe_headers(&incoming, &["x-signature-ed25519".into()]).unwrap(),
             [
                 ("accept".into(), "text/plain".into()),
                 ("accept".into(), "application/json".into()),
+                ("x-signature-ed25519".into(), "declared".into()),
             ]
         );
         assert_eq!(

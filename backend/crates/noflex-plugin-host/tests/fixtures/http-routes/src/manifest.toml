@@ -26,6 +26,7 @@ method = "POST"
 path = "callback/{user}"
 key = "callback"
 public = true
+headers = ["stripe-signature", "x-hub-signature-256"]
 
 [[routes]]
 method = "GET"

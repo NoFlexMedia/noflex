@@ -122,6 +122,39 @@ pub struct RouteSpec {
     /// Send the response under backpressure instead of collecting it before the head.
     #[serde(default)]
     pub stream_response: bool,
+    /// Lowercase request headers the handler receives beside `accept`,
+    /// `accept-language` and `content-type`, such as a webhook's signature.
+    /// Credentials, cookies and hop-by-hop headers can't be named.
+    #[serde(default)]
+    pub headers: Vec<String>,
+}
+
+/// Headers a route can't ask for: NoFlex's own credentials, cookies, and
+/// what only describes one hop of the connection.
+const DENIED_HEADERS: &[&str] = &[
+    "authorization",
+    "connection",
+    "cookie",
+    "host",
+    "keep-alive",
+    "proxy-authorization",
+    "proxy-connection",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+    "x-api-key",
+    "x-emby-token",
+];
+const MAX_ROUTE_HEADERS: usize = 16;
+const MAX_HEADER_NAME_BYTES: usize = 64;
+
+fn requestable_header(name: &str) -> bool {
+    (1..=MAX_HEADER_NAME_BYTES).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !DENIED_HEADERS.contains(&name)
 }
 
 /// Operator grants by exact plugin ID and manifest route key. No wildcards.
@@ -141,6 +174,7 @@ struct CompiledRoute {
     public: bool,
     stream_request: bool,
     stream_response: bool,
+    headers: Arc<[String]>,
 }
 
 /// Compiled once per generation and never modified while that generation serves.
@@ -174,6 +208,14 @@ impl CompiledRoutes {
             if spec.stream_request && !spec.public {
                 return Err(format!(
                     "HTTP route `{}`: stream_request requires an operator-granted public route",
+                    spec.key
+                ));
+            }
+            if spec.headers.len() > MAX_ROUTE_HEADERS
+                || !spec.headers.iter().all(|name| requestable_header(name))
+            {
+                return Err(format!(
+                    "HTTP route `{}`: invalid or too many request headers",
                     spec.key
                 ));
             }
@@ -227,6 +269,7 @@ impl CompiledRoutes {
                 public: spec.public,
                 stream_request: spec.stream_request,
                 stream_response: spec.stream_response,
+                headers: spec.headers.clone().into(),
             });
         }
         Ok(Self {
@@ -510,6 +553,7 @@ pub struct HttpRoute {
     public: bool,
     stream_request: bool,
     stream_response: bool,
+    headers: Arc<[String]>,
     retired: watch::Receiver<()>,
     budget: Arc<Budget>,
 }
@@ -548,6 +592,7 @@ impl PluginRegistry {
             public: route.public,
             stream_request: route.stream_request,
             stream_response: route.stream_response,
+            headers: route.headers.clone(),
             retired: compiled.retired.subscribe(),
             budget: compiled.budget.clone(),
         })
@@ -558,6 +603,11 @@ impl HttpRoute {
     /// Whether this request must skip user authentication altogether.
     pub fn is_public(&self) -> bool {
         self.public
+    }
+
+    /// The request headers the route declared, beyond the common ones.
+    pub fn headers(&self) -> &[String] {
+        &self.headers
     }
 
     /// Whether to start the guest before consuming the request body.
@@ -1213,6 +1263,24 @@ mod tests {
             public: false,
             stream_request: false,
             stream_response: false,
+            headers: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn routes_cannot_ask_for_credentials_or_connection_headers() {
+        let mut route = spec("POST", "hook", "hook");
+        route.headers = vec!["x-signature-ed25519".into()];
+        assert!(CompiledRoutes::compile("example", &[route.clone()]).is_ok());
+        for name in [
+            "authorization",
+            "cookie",
+            "x-api-key",
+            "connection",
+            "X-Upper",
+        ] {
+            route.headers = vec![name.into()];
+            assert!(CompiledRoutes::compile("example", &[route.clone()]).is_err());
         }
     }
 

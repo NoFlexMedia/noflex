@@ -66,6 +66,40 @@ export function skipLabel(total: number): string {
   return (total > 0 ? "+" : "−") + (size >= 60 ? timecode(size * 1000) : String(size));
 }
 
+/** The seek bubble's current phase and label, empty when idle. */
+export interface SeekBubbleState { phase: "idle" | "holding" | "settling"; label: string }
+
+/** Counts skips and publishes the hold and settle phases using the renderer's settle duration. */
+export function createSeekBubble(update: (state: SeekBubbleState) => void, settleMs: () => number): { add(seconds: number): void; reset(): void } {
+  let run: SkipRun | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  function reset() {
+    clearTimeout(timer);
+    timer = undefined;
+    run = null;
+    update({ phase: "idle", label: "" });
+  }
+
+  return {
+    add(seconds) {
+      clearTimeout(timer);
+      run = skipRun(run, seconds, performance.now());
+      const label = skipLabel(run.total);
+      timer = setTimeout(() => {
+        run = null;
+        const duration = settleMs();
+        if (duration > 0) {
+          timer = setTimeout(reset, duration);
+          update({ phase: "settling", label });
+        } else reset();
+      }, SKIP_RUN_MS);
+      update({ phase: "holding", label });
+    },
+    reset,
+  };
+}
+
 /** Where a player draws text subtitles. Each device keeps its own. */
 export type SubtitlePlace = "below" | "picture" | "screen";
 

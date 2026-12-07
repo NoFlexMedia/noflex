@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { describe, expect, it } from "vitest";
-import { SKIP_RUN_MS, skipLabel, skipRun, type SkipRun } from "$player";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createSeekBubble, SKIP_RUN_MS, skipLabel, skipRun, type SkipRun } from "$player";
 
 describe("skipRun", () => {
   it("adds each step to the run's signed total, through zero", () => {
@@ -27,5 +27,80 @@ describe("skipLabel", () => {
     expect(skipLabel(60)).toBe("+1:00");
     expect(skipLabel(90)).toBe("+1:30");
     expect(skipLabel(-120)).toBe("−2:00");
+  });
+});
+
+describe("createSeekBubble", () => {
+  const settleMs = 380;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("rearms the hold and keeps the last label until settling ends", () => {
+    const update = vi.fn();
+    const bubble = createSeekBubble(update, () => settleMs);
+    bubble.add(5);
+    expect(update).toHaveBeenLastCalledWith({ phase: "holding", label: "+5" });
+    vi.advanceTimersByTime(SKIP_RUN_MS - 1);
+    bubble.add(5);
+    expect(update).toHaveBeenLastCalledWith({ phase: "holding", label: "+10" });
+
+    vi.advanceTimersByTime(SKIP_RUN_MS - 1);
+    expect(update).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(1);
+    expect(update).toHaveBeenLastCalledWith({ phase: "settling", label: "+10" });
+    vi.advanceTimersByTime(settleMs - 1);
+    expect(update).toHaveBeenCalledTimes(3);
+    vi.advanceTimersByTime(1);
+    expect(update).toHaveBeenLastCalledWith({ phase: "idle", label: "" });
+  });
+
+  it("starts a fresh run during settling without going idle at the old deadline", () => {
+    const update = vi.fn();
+    const bubble = createSeekBubble(update, () => settleMs);
+    bubble.add(5);
+    vi.advanceTimersByTime(SKIP_RUN_MS + settleMs / 2);
+    bubble.add(-5);
+    expect(update).toHaveBeenLastCalledWith({ phase: "holding", label: "−5" });
+
+    vi.advanceTimersByTime(settleMs / 2);
+    expect(update).toHaveBeenCalledTimes(3);
+    vi.advanceTimersByTime(SKIP_RUN_MS - settleMs / 2);
+    expect(update).toHaveBeenLastCalledWith({ phase: "settling", label: "−5" });
+  });
+
+  it("goes straight to idle with reduced motion", () => {
+    const update = vi.fn();
+    let duration = settleMs;
+    const bubble = createSeekBubble(update, () => duration);
+    bubble.add(5);
+    duration = 0;
+    vi.advanceTimersByTime(SKIP_RUN_MS);
+    expect(update.mock.calls).toEqual([
+      [{ phase: "holding", label: "+5" }],
+      [{ phase: "idle", label: "" }],
+    ]);
+  });
+
+  it.each([
+    ["holding", 0],
+    ["settling", SKIP_RUN_MS],
+  ] as const)("cancels the pending timer when reset while %s", (phase, elapsed) => {
+    const update = vi.fn();
+    const bubble = createSeekBubble(update, () => settleMs);
+    bubble.add(5);
+    vi.advanceTimersByTime(elapsed);
+    expect(update).toHaveBeenLastCalledWith({ phase, label: "+5" });
+
+    update.mockClear();
+    bubble.reset();
+    expect(update).toHaveBeenLastCalledWith({ phase: "idle", label: "" });
+    vi.advanceTimersByTime(SKIP_RUN_MS + settleMs);
+    expect(update).toHaveBeenCalledTimes(1);
   });
 });

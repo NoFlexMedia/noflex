@@ -6,7 +6,7 @@
   import { FocusScope, Row } from "sveltetv/primitives";
   import { fade } from "sveltetv/transition";
   import { timecode } from "$format";
-  import { chapterStops, SKIP_RUN_MS, skipLabel, skipRun, subtitleBottom, subtitlePlace, TRANSCODE_REACH, type SkipRun, type Stop } from "$player";
+  import { chapterStops, createSeekBubble, subtitleBottom, subtitlePlace, TRANSCODE_REACH, type SeekBubbleState, type Stop } from "$player";
   import { AutoQuality, decodeChoice, encodeChoice, frameLabel, megabits, ORIGINAL, sameChoice } from "$quality";
   import { autoSkips, offerAt } from "$segments";
   import { audioChoices, isImageSubtitle, subtitleChoices } from "$tracks";
@@ -24,7 +24,7 @@
   import { poll, toast } from "$lib/ui.svelte.js";
   import { setUserData } from "$lib/watch.svelte.js";
   import Icon from "$components/Icon.svelte";
-  import { color, gradient, GUTTER, motion, radius, richMotion, SCREEN, theater, toward, type, weight } from "../../theme.js";
+  import { color, duration, gradient, GUTTER, motion, radius, richMotion, SCREEN, theater, toward, type, weight } from "$theme";
   import ChapterRail, { CHAPTER_HEIGHT } from "./ChapterRail.svelte";
   import ChoiceSheet, { type MenuChoice } from "./ChoiceSheet.svelte";
   import PlaybackInfo from "./PlaybackInfo.svelte";
@@ -76,11 +76,9 @@
   let autoSkipped = new Set<number>();
   let declinedNext = false;
   let cueIndex = 0;
-  let run: SkipRun | null = null;
   let chromeTimer: ReturnType<typeof setTimeout> | undefined;
   let scrubTimer: ReturnType<typeof setTimeout> | undefined;
   let restartTimer: ReturnType<typeof setTimeout> | undefined;
-  let runTimer: ReturnType<typeof setTimeout> | undefined;
   let countdownTimer: ReturnType<typeof setInterval> | undefined;
 
   const owner = untrack(sessionOwner);
@@ -101,8 +99,8 @@
   let error = $state("");
   let scrub = $state<number | null>(null);
   let restarting = $state<number | null>(null);
-  let running = $state(false);
-  let runLabel = $state("");
+  let seekBubble = $state.raw<SeekBubbleState>({ phase: "idle", label: "" });
+  const seekBubbleController = createSeekBubble((state) => { seekBubble = state; }, () => richMotion() ? duration.fast + duration.base : 0);
   let next = $state.raw<Work | null>(null);
   let countdown = $state<number | null>(null);
   let tracks = $state.raw<AudioTrack[]>([]);
@@ -288,11 +286,9 @@
       cancelCountdown();
       clearTimeout(scrubTimer);
       clearTimeout(restartTimer);
-      clearTimeout(runTimer);
       restartTimer = undefined;
       restarting = scrub = null;
-      running = false;
-      run = null;
+      seekBubbleController.reset();
       menu = null;
       root?.setFocus();
       showChrome();
@@ -480,7 +476,7 @@
     host.keepAwake?.(false);
     if (closing) player.veiled = false;
     clearTimeout(chromeTimer);
-    clearTimeout(runTimer);
+    seekBubbleController.reset();
     clearPlaybackTimers();
     void finishStream();
   });
@@ -520,11 +516,7 @@
   }
 
   function countSkip(seconds: number) {
-    run = skipRun(run, seconds, Date.now());
-    runLabel = skipLabel(run.total);
-    running = true;
-    clearTimeout(runTimer);
-    runTimer = setTimeout(() => { run = null; running = false; }, SKIP_RUN_MS);
+    seekBubbleController.add(seconds);
     showChrome();
   }
 
@@ -792,7 +784,7 @@
           <Timeline
             x={GUTTER} y={TIMELINE_Y} width={BAR_WIDTH} played={fraction}
             buffered={length > 0 ? Math.min(1, buffered / length) : 0} {marks} {zones}
-            active={!controlsFocused && !chaptersOpen} bubble={running} label={runLabel}
+            active={!controlsFocused && !chaptersOpen} {seekBubble}
           />
           {#if preview}
             <view x={thumbX} y={TIMELINE_Y - 50 - thumbHeight} width={THUMB_WIDTH} height={thumbHeight} borderRadius={radius.s} texture={preview} skipFocus />

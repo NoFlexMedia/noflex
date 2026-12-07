@@ -34,7 +34,7 @@
   import { siAirplayvideo } from "simple-icons";
   import { CachePolicy, ControlWatchRoomStore, MarkPlayedStore, MediaFilesStore, ReportProgressStore, StopPlaybackStore, WatchRoomEventsStore, WatchRoomStore } from "$houdini";
   import { reportOnExit } from "$lib/api.js";
-  import { chapterStops, PLAN_LABELS, SKIP_RUN_MS, skipLabel, skipRun, SUBTITLE_PLACES, subtitleBottom, subtitlePlace, TRANSCODE_REACH } from "$player";
+  import { chapterStops, createSeekBubble, PLAN_LABELS, SUBTITLE_PLACES, subtitleBottom, subtitlePlace, TRANSCODE_REACH } from "$player";
   import { codecName, languageName, levelName, profileName, timecode } from "$format";
   import { audioChoices, subtitleLabel } from "$tracks";
   import { hlsOptions } from "$lib/hls.js";
@@ -708,39 +708,25 @@
   function skip(seconds, feedback = true) {
     if (!video || isGuest || live) return;
     seekTo(mediaTime() + seconds);
-    countSkip(seconds);
+    seekBubble.add(seconds);
+    // The scrubber has to be up for the bubble to be seen; the idle timer outlasts the run.
+    showChrome();
     if (feedback) pulse(seconds > 0 ? ArrowClockwise : ArrowCounterClockwise);
   }
   /** `side` puts it over the half that was tapped (-1 left, 1 right). */
   function pulse(icon, side = 0) { flash = { icon, key: Date.now(), side }; }
 
   // ---- the seek bubble ------------------------------------------------------
-  // The playhead dot grows into a pill showing a run of skips' total, and
-  // shrinks back once the run has held still for SKIP_RUN_MS.
   // The label's fade (--t-fast) and then the pill's shrink (--t).
   const SETTLE_MS = 140 + 240;
-  let run = null;
-  let runTimer, settleTimer;
-  let runLabel = $state("");
-  let running = $state(false);
-  let settling = $state(false);
+  /** @type {import("$player").SeekBubbleState} */
+  let bubble = $state.raw({ phase: "idle", label: "" });
+  const seekBubble = createSeekBubble((state) => (bubble = state), () => motionMs(SETTLE_MS));
   let labelWidth = $state(0);
-  function countSkip(seconds) {
-    run = skipRun(run, seconds, performance.now());
-    runLabel = skipLabel(run.total);
-    running = true;
-    settling = false;
-    clearTimeout(runTimer);
-    clearTimeout(settleTimer);
-    runTimer = setTimeout(() => {
-      run = null;
-      running = false;
-      settling = true;
-      settleTimer = setTimeout(() => (settling = false), motionMs(SETTLE_MS));
-    }, SKIP_RUN_MS);
-    // The scrubber has to be up for the bubble to be seen; the idle timer outlasts the run.
-    showChrome();
-  }
+  const bubbleWork = $derived(playback.workId);
+  const bubbleFile = $derived(playback.mediaFileId);
+  // A replacement stream for the same file shouldn't cut a run short.
+  $effect(() => { bubbleWork; bubbleFile; seekBubble.reset(); });
   function skipSegment() {
     if (offer?.kind !== "skip") return;
     seekTo(offer.segment.endMs / 1000);
@@ -1148,7 +1134,7 @@
     return () => {
       document.removeEventListener("fullscreenchange", onFullscreen);
       clearTimeout(idleTimer); clearInterval(heartbeat); clearInterval(countdownTimer); clearTimeout(restartTimer);
-      clearTimeout(runTimer); clearTimeout(settleTimer);
+      seekBubble.reset();
       finish();
     };
   });
@@ -1387,7 +1373,7 @@
             <span class="played" style:width="{duration ? (current / duration) * 100 : 0}%"></span>
             {#each chapters as chapter}{#if duration && chapter.positionMs > 0}<span class="tick" style:left="{(chapter.positionMs / 1000 / duration) * 100}%"></span>{/if}{/each}
             {#if duration}{#each segments as segment (`${segment.kind}${segment.startMs}`)}<span class="segment-zone" style:left="{(segment.startMs / 1000 / duration) * 100}%" style:width="{((segment.endMs - segment.startMs) / 1000 / duration) * 100}%"></span>{/each}{/if}
-            <span class="knob" class:bubble={running} class:settling style:--at={duration ? (current / duration) * 100 : 0} style:--label="{labelWidth}px" aria-hidden="true"><span class="label tabular" bind:offsetWidth={labelWidth}>{runLabel}</span></span>
+            <span class="knob" class:bubble={bubble.phase === "holding"} class:settling={bubble.phase === "settling"} style:--at={duration ? (current / duration) * 100 : 0} style:--label="{labelWidth}px" aria-hidden="true"><span class="label tabular" bind:offsetWidth={labelWidth}>{bubble.label}</span></span>
           </div>
           {#if hover}
             <div class="preview" style:left="clamp(90px, {hover.x}%, calc(100% - 90px))">

@@ -130,9 +130,9 @@ A skip by the viewer's step (N) grows the playhead dot into a pill showing the r
 
 | Client | Built by |
 | --- | --- |
-| Web | `skip()` in `Player.svelte`, the run from `skipRun` in `$player` |
+| Web | `skip()` in `Player.svelte`, the run and phases from `createSeekBubble` in `$player` |
 | App | `PlayerController.skipByStep`, `seek_run.dart`, `_Playhead` |
-| TV | `Timeline.svelte`, the run from `skipRun` in `$player` |
+| TV | `Timeline.svelte`, the run and phases from `createSeekBubble` in `$player` |
 | Cast receiver | its own copy of the run in `receiver.js` |
 
 ### Arrivals and departures

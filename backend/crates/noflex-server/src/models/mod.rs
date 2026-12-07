@@ -16,7 +16,9 @@
 //! Downloads go only to the pinned hosts, or a mirror, and carry nothing
 //! about the server or its users. A model whose terms don't let it be
 //! shipped (`redistribute = false`) downloads only once an administrator
-//! accepts them.
+//! accepts them, and until then its files in the downloads folder don't
+//! count either: they may be another server's, copied over with its data.
+//! Files an operator places in the assets folder are theirs to answer for.
 
 pub mod catalog;
 mod fetch;
@@ -378,15 +380,25 @@ impl ModelStore {
     /// Look for `model`, then download it if it wasn't found and that was
     /// asked for meanwhile.
     async fn settle(self: Arc<Self>, model: &'static Model) {
-        let rejected = self
-            .lock()
-            .entries
-            .get(model.dir.as_str())
-            .and_then(|entry| entry.rejected.clone());
+        let (rejected, accepted) = {
+            let inner = self.lock();
+            let rejected = inner
+                .entries
+                .get(model.dir.as_str())
+                .and_then(|entry| entry.rejected.clone());
+            (rejected, inner.accepted.contains(&model.dir))
+        };
         let placed = self.placed(model);
-        let (assets, dir) = (self.assets.clone(), self.dir.clone());
+        let assets = self.assets.clone();
+        let downloads = (model.redistribute || accepted).then(|| self.dir.clone());
         let found = tokio::task::spawn_blocking(move || {
-            locate(assets.as_deref(), &dir, model, placed, rejected)
+            locate(
+                assets.as_deref(),
+                downloads.as_deref(),
+                model,
+                placed,
+                rejected,
+            )
         })
         .await
         .unwrap_or_else(|e| Located::Missing {
@@ -532,10 +544,10 @@ fn stamped(dest: &Path, sha256: &str) -> bool {
 }
 
 /// `model` in the assets folder, hashed unless these files were refused
-/// before, or else downloaded. Blocking.
+/// before, or else in `downloads`, when given. Blocking.
 fn locate(
     assets: Option<&Path>,
-    dir: &Path,
+    downloads: Option<&Path>,
     model: &Model,
     placed: Option<Placed>,
     rejected: Option<Placed>,
@@ -564,13 +576,15 @@ fn locate(
         }
         refused = Some(placed);
     }
-    let root = dir.join(&model.dir);
-    if model
-        .files
-        .iter()
-        .all(|file| stamped(&root.join(&file.name), &file.sha256))
-    {
-        return Located::Here(root);
+    if let Some(downloads) = downloads {
+        let root = downloads.join(&model.dir);
+        if model
+            .files
+            .iter()
+            .all(|file| stamped(&root.join(&file.name), &file.sha256))
+        {
+            return Located::Here(root);
+        }
     }
     Located::Missing {
         rejected: refused,
@@ -911,5 +925,34 @@ mod tests {
             ModelState::Ready(_)
         ));
         assert!(store.statuses()[0].accepted);
+    }
+
+    #[tokio::test]
+    async fn a_download_whose_terms_nobody_here_accepted_isnt_used() {
+        let body = body();
+        let fx = fixture(body.clone(), Vec::new()).await;
+        let dir = tempfile::tempdir().expect("tempdir");
+        // Another server's download, copied over with its data.
+        let accepted = store(model(&fx.base, &body, false), None, dir.path(), true);
+        accepted.download_now("test-model").await.expect("accepted");
+        let root = dir.path().join("test-model");
+        assert_eq!(
+            accepted.settled("test-model").await,
+            ModelState::Ready(root.clone())
+        );
+
+        let store = store(model(&fx.base, &body, false), None, dir.path(), true);
+        store.want_photos();
+        assert_eq!(store.settled("test-model").await, ModelState::Missing);
+        assert_eq!(store.path("test-model/model.onnx"), None);
+        let refused = PluginAssets(store.clone())
+            .resolve("test-model/model.onnx")
+            .await;
+        assert!(matches!(refused, Err(AssetError::Unavailable(_))));
+
+        // Accepting it uses the files already there.
+        store.download_now("test-model").await.expect("accepted");
+        assert_eq!(store.settled("test-model").await, ModelState::Ready(root));
+        assert_eq!(fx.gets.load(Ordering::SeqCst), 1);
     }
 }

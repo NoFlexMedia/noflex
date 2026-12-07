@@ -45,7 +45,15 @@ impl Guest for Fixture {
                 writer.write_all(b"first".to_vec()).await;
                 wasi::clocks::monotonic_clock::wait_for(350_000_000).await;
                 match mode.as_str() {
-                    "large" => writer.write_all(vec![0; 1024 * 1024]).await,
+                    // Past the 64 MiB cap, a MiB at a time to stay inside guest memory.
+                    "large" => {
+                        for _ in 0..64 {
+                            if !writer.write_all(vec![0; 1024 * 1024]).await.is_empty() {
+                                break;
+                            }
+                        }
+                        Vec::new()
+                    }
                     "trap" => panic!("fixture stream trapped"),
                     _ => writer.write_all(b"second".to_vec()).await,
                 };

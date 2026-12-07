@@ -57,6 +57,10 @@ pub const MAX_REQUEST_BODY: usize = 256 * 1024;
 pub const MAX_STREAM_REQUEST_BODY: usize = 8 * 1024 * 1024;
 const REQUEST_CHUNK: usize = 16 * 1024;
 const MAX_RESPONSE_BODY: usize = 1024 * 1024;
+/// A streamed response is forwarded under backpressure rather than held,
+/// so it can carry generated content (an export, an image) far past what a
+/// buffered one may.
+const MAX_STREAMED_RESPONSE_BODY: usize = 64 * 1024 * 1024;
 const RESPONSE_CHUNK: usize = 16 * 1024;
 
 /// An ingress export must not gain the ambient server authority of legacy
@@ -611,6 +615,11 @@ impl HttpRoute {
         self.stream_request
     }
 
+    /// Whether the response streams, which earns it a longer deadline.
+    pub fn streams_response(&self) -> bool {
+        self.stream_response
+    }
+
     /// Reserve the body-read and dispatch budget without waiting. Protected
     /// callers should authenticate before charging the plugin's budget.
     pub fn admit(self) -> Result<AdmittedHttpRoute, RouteError> {
@@ -1008,7 +1017,7 @@ async fn finish_response(
                         chunks: chunks.clone(),
                         reserve: None,
                         permit: Arc::downgrade(permit),
-                        remaining: MAX_RESPONSE_BODY,
+                        remaining: MAX_STREAMED_RESPONSE_BODY,
                         done: Some(done),
                         result: Ok(()),
                     },

@@ -227,7 +227,7 @@ async fn streams_bounded_chunks_and_keeps_disconnected_guest_charged() {
             }
             Err(error) => {
                 assert_eq!(error, RouteError::BadGuest);
-                assert_eq!(bytes, 1024 * 1024);
+                assert_eq!(bytes, 64 * 1024 * 1024);
                 return;
             }
         }

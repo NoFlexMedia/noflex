@@ -250,7 +250,7 @@ A route declared `public = true` is disabled unless the operator grants its exac
 
 Requests are buffered by default, up to 256 KiB. An operator-enabled public route can declare `stream_request = true` to receive up to 8 MiB as a backpressured byte stream. Bytes are provisional: the host validates the full upload before committing the HTTP response, not before guest code runs. EOF can also mean the upload failed. Only the handler can read the request, not its response producer. Keep buffered routes when side effects must not start until after upload validation.
 
-Responses are buffered by default; `stream_response = true` forwards the guest stream with backpressure, still up to 1 MiB. Disconnect closes the pipe and revokes any user binding without tearing down unrelated calls. The host limits each plugin to four outstanding requests and eight admissions per second with a burst of eight; requests have a five-second deadline.
+Responses are buffered by default, up to 1 MiB within five seconds; `stream_response = true` forwards the guest stream with backpressure, up to 64 MiB within a minute once the head comes within five seconds. Disconnect closes the pipe and revokes any user binding without tearing down unrelated calls. The host limits each plugin to four outstanding requests and eight admissions per second with a burst of eight; other requests have a five-second deadline.
 
 Guests select JSON, plain text, or an attachment. The only guest-set response headers are `Retry-After` (seconds, up to one day) and `Content-Language` (one language, optionally with script and region, such as `zh-Hant-TW`). The host owns framing, cookies, caching and security headers, and rejects redirects, upgrades, and invalid status/body combinations.
 

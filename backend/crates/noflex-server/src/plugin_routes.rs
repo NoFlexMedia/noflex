@@ -24,6 +24,8 @@ use tokio::time::Instant;
 
 const PREFIX: &str = "/api/plugins/";
 const TIMEOUT: Duration = Duration::from_secs(5);
+/// A route streaming its response may take this long to finish it.
+const STREAMED_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_HEADERS: usize = 64;
 const MAX_QUERY_BYTES: usize = 4 * 1024;
@@ -58,7 +60,10 @@ pub(crate) fn routes(
 }
 
 async fn handle(State(state): State<Ingress>, request: Request) -> Result<Response, StatusCode> {
-    let deadline = Instant::now() + TIMEOUT;
+    let started = Instant::now();
+    // The response head is due within `TIMEOUT` either way; a streamed body
+    // may then keep flowing until `STREAMED_TIMEOUT`.
+    let deadline = started + TIMEOUT;
     tokio::time::timeout_at(deadline, async {
         let (parts, body) = request.into_parts();
         let (id, path) = parts
@@ -84,6 +89,11 @@ async fn handle(State(state): State<Ingress>, request: Request) -> Result<Respon
         };
         let query = query_pairs(parts.uri.query().unwrap_or_default())?;
         let streamed = route.streams_request();
+        let call_deadline = if route.streams_response() {
+            started + STREAMED_TIMEOUT
+        } else {
+            deadline
+        };
         let route = route.admit().map_err(route_status)?;
         let body = if streamed {
             RouteRequestBody::Streaming(Box::pin(
@@ -122,7 +132,7 @@ async fn handle(State(state): State<Ingress>, request: Request) -> Result<Respon
                     body,
                 },
                 caller,
-                deadline.into_std(),
+                call_deadline.into_std(),
             )
             .await
             .map_err(route_status)?;

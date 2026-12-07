@@ -1,0 +1,35 @@
+{
+  "id": 671,
+  "titles": [
+    {
+      "iso_3166_1": "RS",
+      "title": "Hari Poter i Kamen mudrosti",
+      "type": ""
+    },
+    {
+      "iso_3166_1": "PK",
+      "title": "ہیری پوٹر اور فلسفی کا پتھر",
+      "type": ""
+    },
+    {
+      "iso_3166_1": "GR",
+      "title": "O Chári Póter kai i Filosofikí Líthos",
+      "type": "transliteration"
+    },
+    {
+      "iso_3166_1": "MK",
+      "title": "Hari Poter i Kamenot na mudrosta",
+      "type": ""
+    },
+    {
+      "iso_3166_1": "UA",
+      "title": "Harri Potter i filosofsʹkyy kaminʹ",
+      "type": ""
+    },
+    {
+      "iso_3166_1": "US",
+      "title": "Harry Potter and the Sorcerer's Stone",
+      "type": ""
+    }
+  ]
+}

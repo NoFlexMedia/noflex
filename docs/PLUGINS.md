@@ -448,7 +448,7 @@ Plugins never see `Storage`. They write through three audit-logged imports, and 
 
 When several plugins implement `metadata`, the host:
 
-1. Calls `search()` on every candidate concurrently and ranks by plugin priority, then match confidence.
+1. Calls `search()` on every candidate concurrently and ranks by plugin priority, then match confidence. A work is matched automatically when the best confidence is at least 0.85 and leads the runner-up by 0.05; score results with `noflex-plugin-sdk`'s `matching::confidences` so every provider agrees on what that means.
 2. Calls `fetch()` on exactly one provider, the top match's source, and uses its payload as-is. Fields are never merged across providers.
 3. Falls back to the next candidate only when `fetch()` fails (unavailable, not found, rate limited, internal error, or timeout). `Overloaded` isn't a failure, as the fetch never ran: the host retries the same provider briefly, then leaves the work for later.
 

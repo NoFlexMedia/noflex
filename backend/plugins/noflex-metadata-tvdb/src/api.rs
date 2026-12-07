@@ -16,6 +16,7 @@
 
 use std::collections::HashMap;
 
+use noflex_plugin_sdk::matching;
 use serde::{Deserialize, Serialize};
 
 /// TVDB v4 API root.
@@ -175,7 +176,7 @@ pub struct Payload {
     pub budget_usd: Option<u64>,
 }
 
-/// One search result with this plugin's confidence (see [`confidence`]).
+/// One search result with its [`matching::confidences`] score.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Match {
     pub id: TvdbId,
@@ -802,30 +803,47 @@ pub fn parse_search(
     year: Option<i32>,
 ) -> Result<Vec<Match>, String> {
     let results: Vec<SearchResult> = data(body, "search")?;
-    let mut out: Vec<Match> = results
+    let results: Vec<_> = results
         .into_iter()
         .filter(|r| r.kind.as_deref().is_none_or(|k| k == kind.as_str()))
         .take(MAX_MATCHES)
-        .enumerate()
-        .filter_map(|(rank, r)| {
-            let id = r.tvdb_id.as_deref()?.parse().ok()?;
+        .filter_map(|r| {
+            let id: u64 = r.tvdb_id.as_deref()?.parse().ok()?;
             let english = r.translations.get("eng").and_then(|t| non_empty_str(t));
             let title = english
                 .or(r.name.as_deref().and_then(non_empty_str))?
                 .to_string();
-            let result_year = r.year.as_deref().and_then(year_from_date);
-            let mut names: Vec<&str> = r.aliases.iter().map(String::as_str).collect();
-            names.extend(r.name.as_deref());
-            let confidence = confidence(query, year, &title, &names, result_year, rank);
-            Some(Match {
-                id: match kind {
-                    SearchKind::Movie => TvdbId::Movie(id),
-                    SearchKind::Series => TvdbId::Series(id),
-                },
-                title,
-                year: result_year,
-                confidence,
-            })
+            let year = r.year.as_deref().and_then(year_from_date);
+            Some((id, title, year, r))
+        })
+        .collect();
+    let candidates: Vec<_> = results
+        .iter()
+        .map(|(_, title, year, r)| matching::Candidate {
+            title,
+            aliases: r
+                .aliases
+                .iter()
+                .map(String::as_str)
+                .chain(r.name.as_deref())
+                .chain(r.translations.values().map(String::as_str))
+                .collect(),
+            year: *year,
+            votes: None,
+        })
+        .collect();
+    let confidences = matching::confidences(query, year, &candidates);
+    let mut out: Vec<Match> = results
+        .into_iter()
+        .zip(confidences)
+        .map(|((id, title, year, _), confidence)| Match {
+            id: match kind {
+                SearchKind::Movie => TvdbId::Movie(id),
+                SearchKind::Series => TvdbId::Series(id),
+            },
+            title,
+            year,
+            confidence,
         })
         .collect();
     out.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
@@ -1450,62 +1468,6 @@ fn non_empty_str(value: &str) -> Option<&str> {
 
 fn year_from_date(date: &str) -> Option<i32> {
     date.get(..4)?.parse().ok()
-}
-
-// ---- matching -------------------------------------------------------------
-
-fn normalize(title: &str) -> Vec<String> {
-    let lowered: String = title
-        .to_lowercase()
-        .chars()
-        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
-        .collect();
-    lowered
-        .split_whitespace()
-        .filter(|w| !matches!(*w, "the" | "a" | "an"))
-        .map(str::to_string)
-        .collect()
-}
-
-/// 1.0 for the same normalized title, else the Dice coefficient of the
-/// two word sets.
-fn title_similarity(a: &str, b: &str) -> f32 {
-    let (a, b) = (normalize(a), normalize(b));
-    if a.is_empty() || b.is_empty() {
-        return 0.0;
-    }
-    if a == b {
-        return 1.0;
-    }
-    let shared = a.iter().filter(|w| b.contains(w)).count();
-    (2 * shared) as f32 / (a.len() + b.len()) as f32
-}
-
-/// Match confidence in [0, 1]: title similarity (against the title or any other
-/// name it goes by), scaled down for a year mismatch or missing year and slightly
-/// by search rank, so equally-titled remakes found without a year land close
-/// together and the host can see the ambiguity.
-pub fn confidence(
-    query: &str,
-    query_year: Option<i32>,
-    title: &str,
-    other_names: &[&str],
-    year: Option<i32>,
-    rank: usize,
-) -> f32 {
-    let similarity = other_names
-        .iter()
-        .map(|name| title_similarity(query, name))
-        .fold(title_similarity(query, title), f32::max);
-    let year_factor = match (query_year, year) {
-        (Some(q), Some(y)) if q == y => 1.0,
-        (Some(q), Some(y)) if (q - y).abs() == 1 => 0.9,
-        (Some(_), Some(_)) => 0.5,
-        (Some(_), None) => 0.8,
-        (None, _) => 0.95,
-    };
-    let rank_factor = 1.0 - 0.02 * rank.min(10) as f32;
-    (similarity * year_factor * rank_factor).clamp(0.0, 1.0)
 }
 
 /// A season or episode id derived from the host's search hints — the parent

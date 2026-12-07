@@ -57,7 +57,7 @@ mod guest {
             Rating,
         },
     };
-    use noflex_plugin_sdk::{Shared, cache::TtlCache, pace::Pacer};
+    use noflex_plugin_sdk::{Shared, cache::TtlCache, matching, pace::Pacer};
 
     use crate::api::{
         self, ArtKind, CandidateHandle, FindSource, IdKind, Images, SearchKind, TmdbId,
@@ -66,6 +66,9 @@ mod guest {
     const TIMEOUT_MS: u32 = 15_000;
     const IMAGE_TIMEOUT_MS: u32 = 60_000;
     const SECRET_KEY: &str = "api_key";
+    /// Top search results whose alternative titles are fetched when none
+    /// matches confidently: TMDb ranks the likely film near the top.
+    const ALTERNATIVE_TITLE_LOOKUPS: usize = 3;
 
     /// ~40 requests/s against TMDb's ~50; queue at most 10s so a
     /// waiting call stays inside the host's call deadline.
@@ -394,9 +397,32 @@ mod guest {
                     return Err(PluginError::BadInput("tmdb: unsupported work kind".into()));
                 }
             };
-            let body = get_api(api::search_url(kind, &query.title, query.year)).await?;
-            let matches = api::parse_search(kind, &body, &query.title, query.year)
-                .map_err(PluginError::Internal)?;
+            let mut hits = Vec::new();
+            for (title, year) in matching::search_attempts(&query.title, query.year) {
+                let body = get_api(api::search_url(kind, title, year)).await?;
+                hits = api::parse_search_hits(kind, &body).map_err(PluginError::Internal)?;
+                if !hits.is_empty() {
+                    break;
+                }
+            }
+            let mut matches = api::rank_hits(&hits, &query.title, query.year);
+            // The file may name a top result as it's known elsewhere ("Harry
+            // Potter and the Sorcerer's Stone"), which TMDb searched but
+            // doesn't list.
+            if matches
+                .first()
+                .is_none_or(|m| m.confidence < matching::CONFIDENT)
+            {
+                for hit in hits.iter_mut().take(ALTERNATIVE_TITLE_LOOKUPS) {
+                    let Some(url) = api::alternative_titles_url(hit.id) else {
+                        continue;
+                    };
+                    let body = get_api(url).await?;
+                    hit.aliases
+                        .extend(api::parse_alternative_titles(&body).unwrap_or_default());
+                }
+                matches = api::rank_hits(&hits, &query.title, query.year);
+            }
             Ok(matches
                 .into_iter()
                 .map(|m| metadata::MetadataMatch {

@@ -456,11 +456,15 @@ fn normalise_separators(s: &str) -> String {
     }
 }
 
-/// Strip balanced brackets, then trim non-alphanumeric boundary characters,
-/// then collapse internal whitespace. Preserves apostrophes/internal
-/// punctuation (e.g. "Director's Cut").
+/// Strip balanced brackets and anything from a bracket left open (release
+/// info the year sits inside: "The Hangover (Unrated - 2009)"), then trim
+/// non-alphanumeric boundary characters, then collapse internal whitespace.
+/// Preserves apostrophes/internal punctuation (e.g. "Director's Cut").
 fn clean_title(s: &str) -> String {
-    let de_bracketed = balanced_brackets_re().replace_all(s, "");
+    let mut de_bracketed = balanced_brackets_re().replace_all(s, "").into_owned();
+    if let Some(open) = de_bracketed.find(['(', '[', '{']) {
+        de_bracketed.truncate(open);
+    }
     let trimmed = de_bracketed
         .trim_matches(|c: char| !c.is_alphanumeric() && c != '\'')
         .to_string();
@@ -1226,6 +1230,68 @@ mod tests {
         let p = parse_filename_movie("Movie Name (1999)");
         assert_eq!(p.title, "Movie Name");
         assert_eq!(p.year, Some(1999));
+    }
+
+    #[test]
+    fn fuzzy_year_inside_release_info_brackets() {
+        let p = parse_filename_movie("The Hangover (Unrated - 2009)");
+        assert_eq!(p.title, "The Hangover");
+        assert_eq!(p.year, Some(2009));
+    }
+
+    /// Library names whose title and year must reach the matcher intact;
+    /// the provider spells the title its own way ("&", ":", "Alien³").
+    #[test]
+    fn classify_plain_library_names() {
+        let root = PathBuf::from("/mnt/Movies");
+        let roots = [root.clone()];
+        for (path, title, year) in [
+            (
+                "Deadpool and Wolverine (2024) - 2160p AV1 BluRay DV.mkv",
+                "Deadpool and Wolverine",
+                2024,
+            ),
+            (
+                "Obsession (2026) - 2160p AV1 BluRay HDR10.mkv",
+                "Obsession",
+                2026,
+            ),
+            (
+                "Belle - The Dragon and the Freckled Princess (2021).mkv",
+                "Belle - The Dragon and the Freckled Princess",
+                2021,
+            ),
+            ("Alien/Alien 3 (1992) - 1080p AV1.mkv", "Alien 3", 1992),
+            (
+                "Alien/Alien - Romulus (2024) - 2160p AV1 BluRay.mkv",
+                "Alien - Romulus",
+                2024,
+            ),
+            (
+                "Avengers/Avengers - Age of Ultron (2015)/Avengers - Age of Ultron (2015) - 2160p HEVC BluRay DV.mkv",
+                "Avengers - Age of Ultron",
+                2015,
+            ),
+            (
+                "Star Wars/Star Wars Episode IV - A New Hope (1977) - 2160p AV1.mkv",
+                "Star Wars Episode IV - A New Hope",
+                1977,
+            ),
+            (
+                "The Hangover/The Hangover (Unrated - 2009).mkv",
+                "The Hangover",
+                2009,
+            ),
+            (
+                "Pokemon - Detective Pikachu (2019) - 2160p AV1 BluRay HDR10.mkv",
+                "Pokemon - Detective Pikachu",
+                2019,
+            ),
+        ] {
+            let c = classify_movie(&root.join(path), &roots).unwrap();
+            assert_eq!(c.parsed.title, title, "{path}");
+            assert_eq!(c.parsed.year, Some(year), "{path}");
+        }
     }
 
     // ---- parse_season_folder ------------------------------------------------

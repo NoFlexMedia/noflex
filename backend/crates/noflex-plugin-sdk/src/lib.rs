@@ -8,11 +8,14 @@
 //      and Fanart don't issue duplicate upstream requests when the host
 //      calls `metadata::fetch` and `image::fetch` for the same external id
 //      back-to-back.
-//   3. Provide a thin `#[noflex_plugin]` proc-macro that lets authors
+//   3. Score search results the same way across metadata providers
+//      (`matching`), so every provider auto-matches the same files.
+//   4. Provide a thin `#[noflex_plugin]` proc-macro that lets authors
 //      `impl MetadataProvider for MyPlugin` and have the
 //      WIT export plumbing generated automatically.
 
 pub mod cache;
+pub mod matching;
 pub mod pace;
 mod shared;
 pub mod singleflight;

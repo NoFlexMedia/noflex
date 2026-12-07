@@ -1,0 +1,70 @@
+{
+  "page": 1,
+  "total_results": 22,
+  "results": [
+    {
+      "id": 1339713,
+      "title": "Obsession",
+      "original_title": "Obsession",
+      "release_date": "2026-05-13",
+      "popularity": 65.9215,
+      "vote_count": 6909
+    },
+    {
+      "id": 1615708,
+      "title": "Obsession",
+      "original_title": "Obsession",
+      "release_date": "2026-01-13",
+      "popularity": 0.4016,
+      "vote_count": 0
+    },
+    {
+      "id": 43095,
+      "title": "Odd Obsession",
+      "original_title": "鍵",
+      "release_date": "1959-06-23",
+      "popularity": 1.4395,
+      "vote_count": 37
+    },
+    {
+      "id": 1648597,
+      "title": "Obsession",
+      "original_title": "Obsession",
+      "release_date": "2026-03-08",
+      "popularity": 0.308,
+      "vote_count": 0
+    },
+    {
+      "id": 1767527,
+      "title": "Obsession",
+      "original_title": "Одержимость",
+      "release_date": "2026-09-14",
+      "popularity": 0.1327,
+      "vote_count": 0
+    },
+    {
+      "id": 1658209,
+      "title": "Maid's Obsession",
+      "original_title": "Maid's Obsession",
+      "release_date": "2026-03-27",
+      "popularity": 3.1494,
+      "vote_count": 4
+    },
+    {
+      "id": 1727931,
+      "title": "Obsession & Adoration",
+      "original_title": "Obsession & Adoration",
+      "release_date": "2026-01-01",
+      "popularity": 0.1143,
+      "vote_count": 0
+    },
+    {
+      "id": 1755636,
+      "title": "Beyond The Eagle Obsession",
+      "original_title": "Beyond The Eagle Obsession",
+      "release_date": "2026-10-16",
+      "popularity": 0.6102,
+      "vote_count": 0
+    }
+  ]
+}

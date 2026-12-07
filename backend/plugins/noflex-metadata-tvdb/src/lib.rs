@@ -52,7 +52,7 @@ mod guest {
             ExternalId, ExternalIdKind, ImageKind, MetadataImage, MetadataPerson, PluginError,
         },
     };
-    use noflex_plugin_sdk::{Shared, cache::TtlCache, pace::Pacer};
+    use noflex_plugin_sdk::{Shared, cache::TtlCache, matching, pace::Pacer};
 
     use crate::api::{self, ArtKind, CandidateHandle, IdKind, SearchKind, TvdbId};
 
@@ -489,9 +489,15 @@ mod guest {
                     return Err(PluginError::BadInput("tvdb: unsupported work kind".into()));
                 }
             };
-            let body = get_api(api::search_url(kind, &query.title, query.year)).await?;
-            let matches = api::parse_search(kind, &body, &query.title, query.year)
-                .map_err(PluginError::Internal)?;
+            let mut matches = Vec::new();
+            for (title, year) in matching::search_attempts(&query.title, query.year) {
+                let body = get_api(api::search_url(kind, title, year)).await?;
+                matches = api::parse_search(kind, &body, &query.title, query.year)
+                    .map_err(PluginError::Internal)?;
+                if !matches.is_empty() {
+                    break;
+                }
+            }
             Ok(matches
                 .into_iter()
                 .map(|m| metadata::MetadataMatch {

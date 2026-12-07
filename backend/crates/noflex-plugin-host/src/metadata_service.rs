@@ -45,7 +45,8 @@ use crate::{
 /// Directory under the image cache root holding `<work id>/<kind>.<ext>`.
 pub const PROVIDER_ART_DIR: &str = "provider-art";
 
-/// Lowest search confidence an automatic match is accepted at.
+/// Lowest search confidence an automatic match is accepted at;
+/// `noflex_plugin_sdk::matching::CONFIDENT` mirrors it for providers.
 pub const AUTO_MATCH_THRESHOLD: f32 = 0.85;
 /// How far the best automatic match must lead the runner-up; closer
 /// calls (same-titled remakes without a year) are left for a human.

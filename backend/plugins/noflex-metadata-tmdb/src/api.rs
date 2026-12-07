@@ -12,6 +12,7 @@
 //   episode  `tv/{id}/season/{n}/episode/{m}`
 //   person   `person/{id}`, which only the image hook answers (a photo)
 
+use noflex_plugin_sdk::matching;
 use serde::{Deserialize, Serialize};
 
 /// TMDb v3 API root.
@@ -168,7 +169,7 @@ pub struct Score {
     pub votes: Option<u64>,
 }
 
-/// One search result with this plugin's confidence (see [`confidence`]).
+/// One search result with its [`matching::confidences`] score.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Match {
     pub id: TmdbId,
@@ -644,6 +645,21 @@ struct SearchResult {
     original_name: Option<String>,
     release_date: Option<String>,
     first_air_date: Option<String>,
+    vote_count: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AlternativeTitles {
+    #[serde(default)]
+    titles: Vec<AlternativeTitle>,
+    #[serde(default)]
+    results: Vec<AlternativeTitle>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AlternativeTitle {
+    #[serde(default)]
+    title: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -674,44 +690,110 @@ fn json<'a, T: Deserialize<'a>>(body: &'a [u8], what: &str) -> Result<T, String>
     serde_json::from_slice(body).map_err(|e| format!("tmdb: malformed {what} response: {e}"))
 }
 
+/// One search result, before scoring.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hit {
+    pub id: TmdbId,
+    pub title: String,
+    pub year: Option<i32>,
+    /// The original title, then any [`parse_alternative_titles`] added.
+    pub aliases: Vec<String>,
+    pub votes: Option<u64>,
+}
+
+/// The results of a search response, in TMDb's order.
+///
+/// # Errors
+/// The body is not a search response.
+pub fn parse_search_hits(kind: SearchKind, body: &[u8]) -> Result<Vec<Hit>, String> {
+    let response: SearchResponse = json(body, "search")?;
+    Ok(response
+        .results
+        .into_iter()
+        .take(MAX_MATCHES)
+        .filter_map(|r| {
+            let (title, original, date) = match kind {
+                SearchKind::Movie => (r.title, r.original_title, r.release_date),
+                SearchKind::Series => (r.name, r.original_name, r.first_air_date),
+            };
+            Some(Hit {
+                id: match kind {
+                    SearchKind::Movie => TmdbId::Movie(r.id),
+                    SearchKind::Series => TmdbId::Series(r.id),
+                },
+                title: title.filter(|t| !t.trim().is_empty())?,
+                year: date.as_deref().and_then(year_from_date),
+                aliases: original.into_iter().collect(),
+                votes: r.vote_count,
+            })
+        })
+        .collect())
+}
+
+/// `hits` as matches, best first, scored against `query`/`year`.
+pub fn rank_hits(hits: &[Hit], query: &str, year: Option<i32>) -> Vec<Match> {
+    let candidates: Vec<_> = hits
+        .iter()
+        .map(|hit| matching::Candidate {
+            title: &hit.title,
+            aliases: hit.aliases.iter().map(String::as_str).collect(),
+            year: hit.year,
+            votes: hit.votes,
+        })
+        .collect();
+    let confidences = matching::confidences(query, year, &candidates);
+    let mut out: Vec<Match> = hits
+        .iter()
+        .zip(confidences)
+        .map(|(hit, confidence)| Match {
+            id: hit.id,
+            title: hit.title.clone(),
+            year: hit.year,
+            confidence,
+        })
+        .collect();
+    out.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
+    out
+}
+
 /// Matches from a search response, best first, scored against `query`/`year`.
 ///
 /// # Errors
 /// The body is not a search response.
+#[cfg(test)]
 pub fn parse_search(
     kind: SearchKind,
     body: &[u8],
     query: &str,
     year: Option<i32>,
 ) -> Result<Vec<Match>, String> {
-    let response: SearchResponse = json(body, "search")?;
-    let mut out: Vec<Match> = response
-        .results
+    Ok(rank_hits(&parse_search_hits(kind, body)?, query, year))
+}
+
+/// The other titles a movie or series is known by, in any country; `None`
+/// for a season or episode.
+pub fn alternative_titles_url(id: TmdbId) -> Option<String> {
+    match id {
+        TmdbId::Movie(id) => Some(format!("{API_BASE}/movie/{id}/alternative_titles")),
+        TmdbId::Series(id) => Some(format!("{API_BASE}/tv/{id}/alternative_titles")),
+        TmdbId::Season { .. } | TmdbId::Episode { .. } => None,
+    }
+}
+
+/// The titles from an alternative-titles response: a movie's `titles` or a
+/// series' `results`.
+///
+/// # Errors
+/// The body is not an alternative-titles response.
+pub fn parse_alternative_titles(body: &[u8]) -> Result<Vec<String>, String> {
+    let response: AlternativeTitles = json(body, "alternative titles")?;
+    Ok(response
+        .titles
         .into_iter()
-        .take(MAX_MATCHES)
-        .enumerate()
-        .filter_map(|(rank, r)| {
-            let (title, original, date) = match kind {
-                SearchKind::Movie => (r.title, r.original_title, r.release_date),
-                SearchKind::Series => (r.name, r.original_name, r.first_air_date),
-            };
-            let title = title.filter(|t| !t.trim().is_empty())?;
-            let result_year = date.as_deref().and_then(year_from_date);
-            let confidence =
-                confidence(query, year, &title, original.as_deref(), result_year, rank);
-            Some(Match {
-                id: match kind {
-                    SearchKind::Movie => TmdbId::Movie(r.id),
-                    SearchKind::Series => TmdbId::Series(r.id),
-                },
-                title,
-                year: result_year,
-                confidence,
-            })
-        })
-        .collect();
-    out.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
-    Ok(out)
+        .chain(response.results)
+        .map(|t| t.title)
+        .filter(|t| !t.trim().is_empty())
+        .collect())
 }
 
 /// The TMDb record `/find` resolved an outside id to, preferring the
@@ -1210,62 +1292,6 @@ fn year_from_date(date: &str) -> Option<i32> {
     date.get(..4)?.parse().ok()
 }
 
-// ---- matching -------------------------------------------------------------
-
-fn normalize(title: &str) -> Vec<String> {
-    let lowered: String = title
-        .to_lowercase()
-        .chars()
-        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
-        .collect();
-    lowered
-        .split_whitespace()
-        .filter(|w| !matches!(*w, "the" | "a" | "an"))
-        .map(str::to_string)
-        .collect()
-}
-
-/// 1.0 for the same normalized title, else the Dice coefficient of the
-/// two word sets.
-fn title_similarity(a: &str, b: &str) -> f32 {
-    let (a, b) = (normalize(a), normalize(b));
-    if a.is_empty() || b.is_empty() {
-        return 0.0;
-    }
-    if a == b {
-        return 1.0;
-    }
-    let shared = a.iter().filter(|w| b.contains(w)).count();
-    (2 * shared) as f32 / (a.len() + b.len()) as f32
-}
-
-/// Match confidence in [0, 1]: title similarity (against the title or
-/// the original title), scaled down for a year mismatch or missing year
-/// and slightly by search rank, so equally-titled remakes found without
-/// a year land close together and the host can see the ambiguity.
-pub fn confidence(
-    query: &str,
-    query_year: Option<i32>,
-    title: &str,
-    original_title: Option<&str>,
-    year: Option<i32>,
-    rank: usize,
-) -> f32 {
-    let similarity = original_title
-        .map(|o| title_similarity(query, o))
-        .unwrap_or(0.0)
-        .max(title_similarity(query, title));
-    let year_factor = match (query_year, year) {
-        (Some(q), Some(y)) if q == y => 1.0,
-        (Some(q), Some(y)) if (q - y).abs() == 1 => 0.9,
-        (Some(_), Some(_)) => 0.5,
-        (Some(_), None) => 0.8,
-        (None, _) => 0.95,
-    };
-    let rank_factor = 1.0 - 0.02 * rank.min(10) as f32;
-    (similarity * year_factor * rank_factor).clamp(0.0, 1.0)
-}
-
 /// A season or episode id derived from the host's search hints — the
 /// parent series' id (`parent-external-id:tmdb:tv/{id}`) plus
 /// `season:{n}` and, for episodes, `episode:{m}`. `None` when the hints
@@ -1303,6 +1329,14 @@ mod tests {
     const EPISODE: &[u8] = include_bytes!("../fixtures/tv_1399_season_1_episode_1.json");
     const SEARCH_MOVIE: &[u8] = include_bytes!("../fixtures/search_movie_dune.json");
     const SEARCH_TV: &[u8] = include_bytes!("../fixtures/search_tv_got.json");
+    const SEARCH_DEADPOOL: &[u8] =
+        include_bytes!("../fixtures/search_movie_deadpool_wolverine.json");
+    const SEARCH_OBSESSION: &[u8] = include_bytes!("../fixtures/search_movie_obsession.json");
+    const SEARCH_BELLE: &[u8] = include_bytes!("../fixtures/search_movie_belle.json");
+    const SEARCH_SORCERERS_STONE: &[u8] =
+        include_bytes!("../fixtures/search_movie_sorcerers_stone.json");
+    const ALTERNATIVE_TITLES: &[u8] =
+        include_bytes!("../fixtures/movie_671_alternative_titles.json");
     const IMAGES: &[u8] = include_bytes!("../fixtures/movie_603_images.json");
     const FIND: &[u8] = include_bytes!("../fixtures/find_imdb.json");
 
@@ -1548,31 +1582,62 @@ mod tests {
         assert_eq!(tv[0].confidence, 1.0);
     }
 
+    /// Library files TMDb answered with the right film first, recorded
+    /// with the query the scanner made of each name, which once fell short
+    /// of the host's auto-match bar (0.85, leading by 0.05).
     #[test]
-    fn confidence_tracks_title_and_year() {
+    fn search_clears_the_auto_match_bar_for_plain_library_names() {
+        for (body, query, year, id) in [
+            // "Deadpool & Wolverine": `&` is "and".
+            (SEARCH_DEADPOOL, "Deadpool and Wolverine", 2024, 533535),
+            // Four 2026 "Obsession"s; the feature film is the popular one.
+            (SEARCH_OBSESSION, "Obsession", 2026, 1339713),
+            // TMDb calls it "Belle"; the file adds the English subtitle.
+            (
+                SEARCH_BELLE,
+                "Belle - The Dragon and the Freckled Princess",
+                2021,
+                776305,
+            ),
+        ] {
+            let matches = parse_search(SearchKind::Movie, body, query, Some(year)).unwrap();
+            assert_eq!(matches[0].id, TmdbId::Movie(id), "{query}");
+            assert!(matches[0].confidence >= 0.85, "{query}: {matches:?}");
+            if let Some(runner_up) = matches.get(1) {
+                assert!(
+                    matches[0].confidence - runner_up.confidence >= 0.05,
+                    "{query}: {matches:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn alternative_titles_carry_names_the_search_does_not_list() {
+        let query = "Harry Potter and the Sorcerer's Stone";
+        let mut hits = parse_search_hits(SearchKind::Movie, SEARCH_SORCERERS_STONE).unwrap();
+        assert!(rank_hits(&hits, query, Some(2001))[0].confidence < matching::CONFIDENT);
+
         assert_eq!(
-            confidence("The Matrix", Some(1999), "Matrix", None, Some(1999), 0),
-            1.0
+            alternative_titles_url(hits[0].id).as_deref(),
+            Some("https://api.themoviedb.org/3/movie/671/alternative_titles")
         );
-        assert!(
-            confidence(
-                "Matrix Reloaded",
-                Some(2003),
-                "The Matrix",
-                None,
-                Some(1999),
-                0
-            ) < 0.5
-        );
-        assert!(
-            confidence(
-                "Amelie",
-                None,
-                "Le Fabuleux Destin",
-                Some("Amelie"),
-                None,
-                0
-            ) > 0.9
+        hits[0]
+            .aliases
+            .extend(parse_alternative_titles(ALTERNATIVE_TITLES).unwrap());
+        let matches = rank_hits(&hits, query, Some(2001));
+        assert_eq!(matches[0].id, TmdbId::Movie(671));
+        assert_eq!(matches[0].confidence, 1.0);
+
+        // A series lists them under `results`.
+        let series = br#"{"id":1,"results":[{"iso_3166_1":"US","title":"GoT"}]}"#;
+        assert_eq!(parse_alternative_titles(series).unwrap(), ["GoT"]);
+        assert_eq!(
+            alternative_titles_url(TmdbId::Season {
+                series: 1,
+                season: 1
+            }),
+            None
         );
     }
 

@@ -318,3 +318,126 @@ async fn aborts_committed_stream_on_reload_or_guest_trap() {
         assert_eq!(body.next().await.unwrap().unwrap_err(), expected);
     }
 }
+
+#[tokio::test]
+async fn per_user_routes_answer_only_through_their_url_and_for_its_user() {
+    let Some(wasm) = super::fixtures::wasm("http-routes") else {
+        eprintln!("skipping: could not build HTTP route fixture");
+        return;
+    };
+    let registry = PluginRegistry::new(build_engine(&EngineConfig::default()).unwrap()).unwrap();
+    registry.load_from(&wasm).unwrap();
+    let id = PluginId("fixture-http".into());
+    let plays = || registry.webhook_route(&id.0, "POST", "plays/started");
+    assert!(matches!(plays(), Err(RouteError::NotFound)));
+    assert!(registry.webhook_routes().is_empty());
+    registry
+        .set_grant(
+            &id,
+            PluginGrant::PublicRoutes {
+                routes: vec!["plays".into(), "callback".into()],
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        matches!(
+            registry.http_route(&id.0, "POST", "plays/started"),
+            Err(RouteError::NotFound)
+        ),
+        "a per-user route has no anonymous URL"
+    );
+    assert!(
+        matches!(
+            registry.webhook_route(&id.0, "POST", "callback/x"),
+            Err(RouteError::NotFound)
+        ),
+        "nor does a plain route have a per-user one"
+    );
+    let routes = registry.webhook_routes();
+    assert_eq!(
+        routes
+            .iter()
+            .map(|route| (route.key.as_str(), route.label.as_deref()))
+            .collect::<Vec<_>>(),
+        [("plays", Some("Play events"))]
+    );
+
+    let route = plays().unwrap();
+    assert_eq!(route.key(), "plays");
+    let unbound = route
+        .admit()
+        .unwrap()
+        .invoke(
+            RouteInput {
+                query: Vec::new(),
+                headers: Vec::new(),
+                body: RouteRequestBody::Buffered(Vec::new()),
+            },
+            None,
+            Instant::now() + Duration::from_secs(60),
+        )
+        .await;
+    assert!(matches!(unbound, Err(RouteError::Unauthenticated)));
+    let user = UserId::new();
+    let response = invoke(plays().unwrap().admit().unwrap(), user)
+        .await
+        .unwrap();
+    assert!(
+        String::from_utf8(buffered(response).to_vec())
+            .unwrap()
+            .starts_with(&format!("{user} guest POST [(\"event\", \"started\")]")),
+        "the handler acts for the URL's user"
+    );
+}
+
+/// The fixture's component under a manifest holding users' secrets.
+fn holding_user_secrets(
+    dir: &std::path::Path,
+    wasm: &std::path::Path,
+    per_user: bool,
+) -> std::path::PathBuf {
+    let manifest = format!(
+        r#"
+manifest_version = 1
+plugin_id = "fixture-http"
+display_name = "HTTP fixture"
+version = "1"
+noflex_api_version = "0.1"
+capabilities = ["user-secrets.read"]
+user_secrets_read = ["token"]
+
+[[routes]]
+method = "POST"
+path = "plays/{{event}}"
+key = "plays"
+public = true
+per_user = {per_user}
+"#
+    );
+    let path = dir.join(format!("per-user-{per_user}.wasm"));
+    let component = std::fs::read(wasm).unwrap();
+    std::fs::write(
+        &path,
+        super::providers::with_manifest(&component, &manifest),
+    )
+    .unwrap();
+    path
+}
+
+#[tokio::test]
+async fn a_plugin_holding_users_secrets_may_serve_only_per_user_public_routes() {
+    let Some(wasm) = super::fixtures::wasm("http-routes") else {
+        eprintln!("skipping: could not build HTTP route fixture");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let registry = PluginRegistry::new(build_engine(&EngineConfig::default()).unwrap()).unwrap();
+    let error = registry
+        .load_from(&holding_user_secrets(dir.path(), &wasm, false))
+        .unwrap_err();
+    assert!(error.to_string().contains("users' secrets"), "{error}");
+    registry
+        .load_from(&holding_user_secrets(dir.path(), &wasm, true))
+        .expect("a per-user route acts for one user");
+}

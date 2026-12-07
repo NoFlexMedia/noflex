@@ -6410,6 +6410,11 @@ type PluginPublicRoute {
 	Under `/api/plugins/<plugin id>/`.
 	"""
 	path: String!
+	"""
+	Whether it's served only through each user's own secret URL, which
+	every signed-in user can make once it's granted.
+	"""
+	perUser: Boolean!
 	granted: Boolean!
 }
 

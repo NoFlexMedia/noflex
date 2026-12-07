@@ -11,12 +11,13 @@ use axum::{
     routing::any,
 };
 use futures::StreamExt as _;
-use noflex_auth::{JwtConfig, principal_from_headers};
+use noflex_auth::{JwtConfig, Principal, principal_from_headers, webhook_for_token};
+use noflex_core::UserId;
 use noflex_plugin_host::{
     PluginRegistry,
     http_routes::{
         BodyFormat, MAX_REQUEST_BODY, RouteBody, RouteError, RouteInput, RouteRequestBody,
-        RouteResponse, decode_component,
+        RouteResponse, WEBHOOK_SEGMENT, decode_component,
     },
 };
 use noflex_storage::Storage;
@@ -42,7 +43,8 @@ struct Ingress {
 
 /// A public route answers while its grant stands, checked per request.
 /// Protected routes use the ordinary principal resolver without the query
-/// API-key fallback for byte handlers.
+/// API-key fallback for byte handlers. A per-user route answers only at
+/// `/api/plugins/<id>/hooks/<token>/<path>`, acting for the token's user.
 pub(crate) fn routes(
     registry: Arc<PluginRegistry>,
     jwt: Arc<JwtConfig>,
@@ -70,20 +72,35 @@ async fn handle(State(state): State<Ingress>, request: Request) -> Result<Respon
             .strip_prefix(PREFIX)
             .and_then(|path| path.split_once('/'))
             .ok_or(StatusCode::NOT_FOUND)?;
-        let route = state
-            .registry
-            .http_route(id, parts.method.as_str(), path)
-            .map_err(route_status)?;
+        let method = parts.method.as_str();
+        // The token is never logged and never reaches the guest: only the
+        // path after it is resolved and handed on.
+        let (route, token) = match path
+            .strip_prefix(WEBHOOK_SEGMENT)
+            .and_then(|rest| rest.strip_prefix('/'))
+        {
+            Some(rest) => {
+                let (token, path) = rest.split_once('/').ok_or(StatusCode::NOT_FOUND)?;
+                let route = state.registry.webhook_route(id, method, path);
+                (route.map_err(route_status)?, Some(token))
+            }
+            None => {
+                let route = state.registry.http_route(id, method, path);
+                (route.map_err(route_status)?, None)
+            }
+        };
         let headers = safe_headers(&parts.headers, route.headers())?;
-        let principal = if route.is_public() {
-            None
+        let bound = if let Some(token) = token {
+            Bound::Webhook(webhook_user(&state, id, route.key(), token).await?)
+        } else if route.is_public() {
+            Bound::Anonymous
         } else {
             let principal =
                 principal_from_headers(&parts.headers, &state.jwt, state.storage.as_ref()).await;
             if !principal.is_authenticated() {
                 return Err(StatusCode::UNAUTHORIZED);
             }
-            Some(principal)
+            Bound::Caller(principal)
         };
         let query = query_pairs(parts.uri.query().unwrap_or_default())?;
         let streamed = route.streams_request();
@@ -92,6 +109,7 @@ async fn handle(State(state): State<Ingress>, request: Request) -> Result<Respon
         } else {
             deadline
         };
+        let key = route.key().to_owned();
         let route = route.admit().map_err(route_status)?;
         let body = if streamed {
             RouteRequestBody::Streaming(Box::pin(
@@ -101,26 +119,29 @@ async fn handle(State(state): State<Ingress>, request: Request) -> Result<Respon
         } else {
             RouteRequestBody::Buffered(read_body(body).await?)
         };
-        let caller = if let Some(principal) = principal {
-            // A slow upload must not keep authority from a session or key revoked
-            // while the body was in flight.
-            let refreshed =
-                principal_from_headers(&parts.headers, &state.jwt, state.storage.as_ref()).await;
-            if !refreshed.is_authenticated()
-                || refreshed.user_id != principal.user_id
-                || refreshed.session_id != principal.session_id
-            {
-                return Err(StatusCode::UNAUTHORIZED);
+        // A slow upload must not keep authority from a session, key or URL
+        // revoked while the body was in flight.
+        let caller = match bound {
+            Bound::Anonymous => None,
+            Bound::Caller(principal) => {
+                let refreshed =
+                    principal_from_headers(&parts.headers, &state.jwt, state.storage.as_ref())
+                        .await;
+                if !refreshed.is_authenticated()
+                    || refreshed.user_id != principal.user_id
+                    || refreshed.session_id != principal.session_id
+                {
+                    return Err(StatusCode::UNAUTHORIZED);
+                }
+                Some((refreshed.user_id, role_of(&state, refreshed.user_id).await?))
             }
-            let user = state
-                .storage
-                .get_user(refreshed.user_id)
-                .await
-                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-                .ok_or(StatusCode::UNAUTHORIZED)?;
-            Some((refreshed.user_id, user.role))
-        } else {
-            None
+            Bound::Webhook(user) => {
+                let token = token.ok_or(StatusCode::NOT_FOUND)?;
+                if webhook_user(&state, id, &key, token).await? != user {
+                    return Err(StatusCode::NOT_FOUND);
+                }
+                Some((user, role_of(&state, user).await?))
+            }
         };
         let response = route
             .invoke(
@@ -138,6 +159,43 @@ async fn handle(State(state): State<Ingress>, request: Request) -> Result<Respon
     })
     .await
     .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+}
+
+/// Who a request's call acts for, before its body is read.
+enum Bound {
+    /// A public route's handler runs for no one.
+    Anonymous,
+    /// A protected route's signed-in caller.
+    Caller(Principal),
+    /// The user a per-user route's URL stands for.
+    Webhook(UserId),
+}
+
+/// The user whose URL for route `key` of plugin `id` carries `token`; any
+/// other token, a rotated or revoked one included, is not found.
+async fn webhook_user(
+    state: &Ingress,
+    id: &str,
+    key: &str,
+    token: &str,
+) -> Result<UserId, StatusCode> {
+    webhook_for_token(state.storage.as_ref(), token)
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .filter(|webhook| webhook.plugin_id == id && webhook.route_key == key)
+        .map(|webhook| webhook.user_id)
+        .ok_or(StatusCode::NOT_FOUND)
+}
+
+/// `user`'s role now, as the call acts with it.
+async fn role_of(state: &Ingress, user: UserId) -> Result<noflex_core::UserRole, StatusCode> {
+    Ok(state
+        .storage
+        .get_user(user)
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .ok_or(StatusCode::UNAUTHORIZED)?
+        .role)
 }
 
 fn safe_headers(headers: &HeaderMap, declared: &[String]) -> Result<Pairs, StatusCode> {
@@ -316,9 +374,10 @@ mod tests {
     use noflex_auth::{generate_api_key, hash_api_key, issue_media_token};
     use noflex_core::{UserId, UserRole};
     use noflex_plugin_host::{
-        EngineConfig, PluginGrant, PluginId, build_engine, http_routes::MAX_STREAM_REQUEST_BODY,
+        EngineConfig, PluginGrant, PluginGrants, PluginId, build_engine,
+        http_routes::MAX_STREAM_REQUEST_BODY,
     };
-    use noflex_storage::domain::User;
+    use noflex_storage::domain::{PluginWebhook, User};
     use noflex_storage_turso::TursoStore;
     use time::OffsetDateTime;
     use tower::ServiceExt as _;
@@ -514,6 +573,116 @@ mod tests {
             app.oneshot(request(false)).await.unwrap().status(),
             StatusCode::NOT_FOUND,
             "a revoked public route is gone for the next request"
+        );
+    }
+
+    /// Keep a fresh URL token for `user`'s `route` of `plugin`, replacing any.
+    async fn mint_webhook(storage: &TursoStore, plugin: &str, route: &str, user: UserId) -> String {
+        let minted = noflex_auth::generate_webhook_token().unwrap();
+        storage
+            .put_plugin_webhook(&PluginWebhook {
+                plugin_id: plugin.into(),
+                route_key: route.into(),
+                user_id: user,
+                selector: minted.selector,
+                token_hash: minted.hash,
+                created_at: OffsetDateTime::now_utc(),
+            })
+            .await
+            .unwrap();
+        minted.token
+    }
+
+    #[tokio::test]
+    async fn a_webhook_url_acts_for_its_user_until_rotated_or_revoked() {
+        let (storage, user) = test_user(UserRole::User).await;
+        let Some(wasm) = fixtures::wasm("http-routes") else {
+            eprintln!("skipping: could not build HTTP route fixture");
+            return;
+        };
+        // Grants kept in storage, so a revocation reaches the URLs there.
+        let grants = PluginGrants::load(storage.clone()).await.unwrap();
+        let registry = PluginRegistry::new(build_engine(&EngineConfig::default()).unwrap())
+            .unwrap()
+            .with_storage(storage.clone())
+            .with_grants(Arc::new(grants));
+        registry.load_from(&wasm).unwrap();
+        let registry = Arc::new(registry);
+        let app = routes(registry.clone(), test_jwt(), storage.clone());
+        let post = |path: String| {
+            let app = app.clone();
+            async move {
+                app.oneshot(
+                    Request::post(path)
+                        .header("x-hub-signature-256", "sha256=fixture")
+                        .body(Body::from("{}"))
+                        .unwrap(),
+                )
+                .await
+                .unwrap()
+            }
+        };
+        let hook = |token: &str| format!("/api/plugins/{PLUGIN_ID}/hooks/{token}/plays/started");
+
+        let token = mint_webhook(&storage, PLUGIN_ID, "plays", user.id).await;
+        assert_eq!(
+            post(hook(&token)).await.status(),
+            StatusCode::NOT_FOUND,
+            "nothing answers until the route is granted"
+        );
+        grant_public(&registry, &["plays"]).await;
+        let token = mint_webhook(&storage, PLUGIN_ID, "plays", user.id).await;
+        let response = post(hook(&token)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        assert_eq!(
+            std::str::from_utf8(&body).unwrap(),
+            format!(
+                "{} user POST [(\"event\", \"started\")] [] \
+                 [(\"x-hub-signature-256\", \"sha256=fixture\")]\n{{}}",
+                user.id
+            ),
+            "the handler acts for the URL's user and never sees the token"
+        );
+
+        let elsewhere = mint_webhook(&storage, "another-plugin", "plays", user.id).await;
+        let last = token.chars().last().unwrap();
+        let wrong = format!(
+            "{}{}",
+            &token[..token.len() - 1],
+            if last == '0' { '1' } else { '0' }
+        );
+        for path in [
+            hook(&wrong),
+            hook(&elsewhere),
+            hook("nfh_"),
+            format!("/api/plugins/{PLUGIN_ID}/plays/started"),
+            format!("/api/plugins/{PLUGIN_ID}/hooks/{token}"),
+            format!("/api/plugins/{PLUGIN_ID}/hooks/{token}/callback/x"),
+        ] {
+            assert_eq!(
+                post(path.clone()).await.status(),
+                StatusCode::NOT_FOUND,
+                "{path}"
+            );
+        }
+
+        let rotated = mint_webhook(&storage, PLUGIN_ID, "plays", user.id).await;
+        assert_eq!(post(hook(&token)).await.status(), StatusCode::NOT_FOUND);
+        assert_eq!(post(hook(&rotated)).await.status(), StatusCode::OK);
+        storage
+            .delete_plugin_webhook(user.id, PLUGIN_ID, "plays")
+            .await
+            .unwrap();
+        assert_eq!(post(hook(&rotated)).await.status(), StatusCode::NOT_FOUND);
+
+        let token = mint_webhook(&storage, PLUGIN_ID, "plays", user.id).await;
+        grant_public(&registry, &[]).await;
+        grant_public(&registry, &["plays"]).await;
+        assert_eq!(
+            post(hook(&token)).await.status(),
+            StatusCode::NOT_FOUND,
+            "revoking the grant kills the URL for good"
         );
     }
 

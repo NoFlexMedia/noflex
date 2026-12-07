@@ -282,6 +282,7 @@ impl ProviderService {
 /// also answer callers without a user binding (provider operations,
 /// analysis, anonymous public routes): its exports share one guest memory,
 /// so what it read for one user could leave through an answer to anyone.
+/// A per-user route is bound: its URL stands for one user.
 pub(crate) fn per_user_authority(manifest: &PluginManifest) -> bool {
     let has = |capability| crate::dispatch::has_capability(&manifest.capabilities, capability);
     !manifest.user_secrets_read.is_empty()

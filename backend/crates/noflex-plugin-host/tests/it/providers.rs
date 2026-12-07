@@ -56,6 +56,14 @@ idempotent = ["echo", "reject"]
 {dependencies}
 "#
     );
+    let path = dir.join(format!("{id}.wasm"));
+    std::fs::write(&path, with_manifest(component, &manifest)).unwrap();
+    path
+}
+
+/// `component` with `manifest` as its first `noflex:manifest` section, which
+/// the host reads ahead of the one it was built with.
+pub(crate) fn with_manifest(component: &[u8], manifest: &str) -> Vec<u8> {
     let name = b"noflex:manifest";
     let mut section = Vec::new();
     leb(name.len(), &mut section);
@@ -66,9 +74,7 @@ idempotent = ["echo", "reject"]
     leb(section.len(), &mut bytes);
     bytes.extend(section);
     bytes.extend_from_slice(&component[8..]);
-    let path = dir.join(format!("{id}.wasm"));
-    std::fs::write(&path, bytes).unwrap();
-    path
+    bytes
 }
 
 fn load(registry: &PluginRegistry, id: &str) -> Arc<LoadedPlugin> {

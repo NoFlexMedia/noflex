@@ -1540,12 +1540,16 @@ impl LoadedPlugin {
         if per_user
             && (exported_hooks.contains(&HookKind::ProviderOperations)
                 || exported_hooks.contains(&HookKind::AnalysisProvider)
-                || manifest.routes.iter().any(|route| route.public))
+                || manifest
+                    .routes
+                    .iter()
+                    .any(|route| route.public && !route.per_user))
         {
             return Err(HostError::Manifest {
                 path: path.to_path_buf(),
                 reason: "a plugin holding users' secrets, storage or watch state can't also \
-                         export provider operations, analysis or public routes"
+                         export provider operations, analysis or public routes other than \
+                         per-user ones"
                     .into(),
             });
         }

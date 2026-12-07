@@ -574,6 +574,7 @@ impl PluginRegistry {
                     key: route.key.clone(),
                     method: route.method.clone(),
                     path: route.path.clone(),
+                    per_user: route.per_user,
                     granted: grants.public_route_allowed(id, &route.key),
                 })
                 .collect(),
@@ -728,6 +729,9 @@ pub struct PluginPublicRoute {
     pub method: String,
     /// Under `/api/plugins/<plugin id>/`.
     pub path: String,
+    /// Whether it's served only through each user's own secret URL, which
+    /// every signed-in user can make once it's granted.
+    pub per_user: bool,
     pub granted: bool,
 }
 

@@ -46,6 +46,10 @@ const MAX_PLUGIN_ID_BYTES: usize = 128;
 const MAX_SEGMENTS: usize = 16;
 const MAX_PATH_BYTES: usize = 2048;
 const METHODS: &[&str] = &["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
+const MAX_LABEL_CHARS: usize = 64;
+/// The first segment under a plugin's prefix that leads to its per-user
+/// routes, `hooks/<token>/<path>`, so no route may begin with it.
+pub const WEBHOOK_SEGMENT: &str = "hooks";
 const CONCURRENT: usize = 4;
 const RATE_INTERVAL: Duration = Duration::from_millis(125);
 const BURST: u32 = 8;
@@ -89,6 +93,13 @@ pub struct RouteSpec {
     /// Require an exact operator grant; the route is absent without it.
     #[serde(default)]
     pub public: bool,
+    /// Serve the route only through each user's own secret URL, acting for
+    /// that user; requires `public`.
+    #[serde(default)]
+    pub per_user: bool,
+    /// What a per-user route is for, shown beside its URL.
+    #[serde(default)]
+    pub label: Option<String>,
     /// Deliver provisional upload bytes under backpressure; public routes only.
     #[serde(default)]
     pub stream_request: bool,
@@ -142,6 +153,7 @@ struct CompiledRoute {
     segments: Vec<Segment>,
     key: String,
     public: bool,
+    per_user: bool,
     stream_request: bool,
     stream_response: bool,
     headers: Arc<[String]>,
@@ -180,6 +192,19 @@ impl CompiledRoutes {
                     spec.key
                 ));
             }
+            if spec.per_user && !spec.public {
+                return Err(format!(
+                    "HTTP route `{}`: per_user requires an operator-granted public route",
+                    spec.key
+                ));
+            }
+            if spec.label.as_ref().is_some_and(|label| {
+                label.trim().is_empty()
+                    || label.chars().count() > MAX_LABEL_CHARS
+                    || label.chars().any(char::is_control)
+            }) {
+                return Err(format!("HTTP route `{}`: invalid label", spec.key));
+            }
             if spec.headers.len() > MAX_ROUTE_HEADERS
                 || !spec.headers.iter().all(|name| requestable_header(name))
             {
@@ -214,7 +239,9 @@ impl CompiledRoutes {
                     Err(invalid())
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            if segments.len() > MAX_SEGMENTS {
+            if segments.len() > MAX_SEGMENTS
+                || segments.first() == Some(&Segment::Literal(WEBHOOK_SEGMENT.into()))
+            {
                 return Err(invalid());
             }
             if routes.iter().any(|other| {
@@ -236,6 +263,7 @@ impl CompiledRoutes {
                 segments,
                 key: spec.key.clone(),
                 public: spec.public,
+                per_user: spec.per_user,
                 stream_request: spec.stream_request,
                 stream_response: spec.stream_response,
                 headers: spec.headers.clone().into(),
@@ -519,6 +547,7 @@ pub struct HttpRoute {
     method: &'static str,
     path_params: Pairs,
     public: bool,
+    per_user: bool,
     stream_request: bool,
     stream_response: bool,
     headers: Arc<[String]>,
@@ -527,8 +556,32 @@ pub struct HttpRoute {
 
 impl PluginRegistry {
     /// Resolve the raw relative URI path against the current generation.
-    /// A public route not granted now isn't visible, even to signed-in users.
+    /// A public route not granted now isn't visible, even to signed-in users,
+    /// and a per-user route is reached only through [`Self::webhook_route`].
     pub fn http_route(&self, id: &str, method: &str, path: &str) -> Result<HttpRoute, RouteError> {
+        self.resolve_route(id, method, path, false)
+    }
+
+    /// Resolve the path after a per-user URL's token: only a per-user route
+    /// granted now matches. The caller checks the token names this plugin
+    /// and [`HttpRoute::key`], and binds its user with
+    /// [`AdmittedHttpRoute::invoke`].
+    pub fn webhook_route(
+        &self,
+        id: &str,
+        method: &str,
+        path: &str,
+    ) -> Result<HttpRoute, RouteError> {
+        self.resolve_route(id, method, path, true)
+    }
+
+    fn resolve_route(
+        &self,
+        id: &str,
+        method: &str,
+        path: &str,
+        per_user: bool,
+    ) -> Result<HttpRoute, RouteError> {
         if id.len() > MAX_PLUGIN_ID_BYTES {
             return Err(RouteError::NotFound);
         }
@@ -536,11 +589,12 @@ impl PluginRegistry {
         let plugin = self.get_plugin(&id).ok_or(RouteError::NotFound)?;
         let compiled = &plugin.http_routes;
         let (route, path_params) = compiled.resolve(method, path)?;
-        if route.public
-            && !self
-                .grants
-                .current()
-                .public_route_allowed(&id.0, &route.key)
+        if route.per_user != per_user
+            || (route.public
+                && !self
+                    .grants
+                    .current()
+                    .public_route_allowed(&id.0, &route.key))
         {
             return Err(RouteError::NotFound);
         }
@@ -552,6 +606,7 @@ impl PluginRegistry {
             method: route.method,
             path_params,
             public: route.public,
+            per_user: route.per_user,
             stream_request: route.stream_request,
             stream_response: route.stream_response,
             headers: route.headers.clone(),
@@ -560,10 +615,65 @@ impl PluginRegistry {
     }
 }
 
+/// A per-user route of a loaded plugin, granted now, that any signed-in
+/// user can make a URL for.
+#[derive(Debug, Clone)]
+pub struct WebhookRoute {
+    pub plugin_id: String,
+    pub plugin_name: String,
+    pub key: String,
+    pub label: Option<String>,
+    pub method: String,
+    /// The template under the URL's token, `{name}` captures included.
+    pub path: String,
+}
+
+impl PluginRegistry {
+    /// Every [`WebhookRoute`], by plugin id then manifest order.
+    pub fn webhook_routes(&self) -> Vec<WebhookRoute> {
+        let grants = self.grants.current();
+        let mut plugins = self.loaded();
+        plugins.sort_by(|a, b| a.id.0.cmp(&b.id.0));
+        plugins
+            .iter()
+            .filter(|plugin| plugin.exports(crate::HookKind::HttpRoutes))
+            .flat_map(|plugin| {
+                plugin
+                    .manifest
+                    .routes
+                    .iter()
+                    .filter(|route| {
+                        route.per_user && grants.public_route_allowed(&plugin.id.0, &route.key)
+                    })
+                    .map(|route| WebhookRoute {
+                        plugin_id: plugin.id.0.clone(),
+                        plugin_name: plugin.manifest.display_name.clone(),
+                        key: route.key.clone(),
+                        label: route.label.clone(),
+                        method: route.method.clone(),
+                        path: route.path.clone(),
+                    })
+            })
+            .collect()
+    }
+}
+
 impl HttpRoute {
-    /// Whether this request must skip user authentication altogether.
+    /// Whether this request must skip user authentication altogether. A
+    /// per-user route is public too: its URL's token stands for its user.
     pub fn is_public(&self) -> bool {
         self.public
+    }
+
+    /// The route's manifest key.
+    pub fn key(&self) -> &str {
+        &self.route_key
+    }
+
+    /// Whether the call needs a caller: a protected route's signed-in user,
+    /// or the user a per-user route's URL stands for.
+    fn binds_caller(&self) -> bool {
+        !self.public || self.per_user
     }
 
     /// The request headers the route declared, beyond the common ones.
@@ -603,8 +713,9 @@ pub struct AdmittedHttpRoute {
 
 impl AdmittedHttpRoute {
     /// Dispatch once under the HTTP edge's existing body-read deadline. A
-    /// protected route requires a revalidated caller; a public route discards
-    /// any caller provided. Retirement invalidates pending work and replies.
+    /// protected route requires a revalidated caller, and a per-user route
+    /// the user its URL stands for; a public route discards any caller
+    /// provided. Retirement invalidates pending work and replies.
     pub async fn invoke(
         self,
         input: RouteInput,
@@ -616,10 +727,10 @@ impl AdmittedHttpRoute {
         if !route.live.is_live() {
             return Err(RouteError::NotFound);
         }
-        let caller = if route.public {
-            None
-        } else {
+        let caller = if route.binds_caller() {
             Some(caller.ok_or(RouteError::Unauthenticated)?)
+        } else {
+            None
         };
         let user = caller.map(|(user, _)| user);
         let (body, upload, request_bytes) = match input.body {
@@ -1229,6 +1340,8 @@ mod tests {
             path: path.into(),
             key: key.into(),
             public: false,
+            per_user: false,
+            label: None,
             stream_request: false,
             stream_response: false,
             headers: Vec::new(),
@@ -1264,6 +1377,24 @@ mod tests {
             routes.resolve("GET", "upload"),
             Err(RouteError::NotFound)
         ));
+    }
+
+    #[test]
+    fn per_user_routes_are_public_and_hooks_is_reserved() {
+        let mut route = spec("POST", "plays", "plays");
+        route.per_user = true;
+        assert!(CompiledRoutes::compile("example", &[route.clone()]).is_err());
+        route.public = true;
+        route.label = Some("Play events".into());
+        assert!(CompiledRoutes::compile("example", &[route.clone()]).is_ok());
+        for label in ["", " ", "a\nb"] {
+            route.label = Some(label.into());
+            assert!(CompiledRoutes::compile("example", &[route.clone()]).is_err());
+        }
+        for path in ["hooks", "hooks/{x}"] {
+            assert!(CompiledRoutes::compile("example", &[spec("GET", path, "r")]).is_err());
+        }
+        assert!(CompiledRoutes::compile("example", &[spec("GET", "a/hooks", "r")]).is_ok());
     }
 
     #[tokio::test]

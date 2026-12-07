@@ -66,7 +66,7 @@ impl Guest for Fixture {
             });
         }
         let bytes = match req.route_key.as_str() {
-            "echo" => {
+            "echo" | "plays" => {
                 let caller = req.caller.ok_or(())?;
                 let role = match caller.role {
                     UserRole::User => "user",

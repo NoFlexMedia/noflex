@@ -53,3 +53,12 @@ key = "upload-stream"
 public = true
 stream_request = true
 stream_response = true
+
+[[routes]]
+method = "POST"
+path = "plays/{event}"
+key = "plays"
+public = true
+per_user = true
+label = "Play events"
+headers = ["x-hub-signature-256"]

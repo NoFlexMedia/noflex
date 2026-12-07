@@ -94,6 +94,7 @@ async fn administrators_grant_what_a_manifest_declares_and_it_applies_at_once() 
                 { "key": "public-photo", "granted": false },
                 { "key": "upload", "granted": false },
                 { "key": "upload-stream", "granted": false },
+                { "key": "plays", "granted": false },
             ],
             "photoPreviews": { "owners": [] },
             "mediaRead": null,

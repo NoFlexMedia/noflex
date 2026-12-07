@@ -297,7 +297,7 @@ From a protected HTTP route, use `host-media.photo-preview` with `photos.preview
 
 The `analysis-provider` export declares versioned `[[analysis]]` claims. An administrator [grants](#grants) the libraries each analyzer may use; Audio Levels analyses nothing until one is. A job borrows only its current source: bounded PCM, video frames, or still pixels, as declared by the analyzer. Jobs checkpoint between steps. Results are tied to the target, source revision, and provider implementation and model.
 
-Request analysis of visible media with GraphQL `requestMediaAnalysis` or the capability-gated `host-analysis` import. `mediaAnalysisJob` reads or pushes progress and typed results; `cancelMediaAnalysis` cancels work. Opaque extension results are read only by the submitting, still-authorized plugin. Audio Levels implements `noflex/loudness` version `1` and reports RMS and peak dBFS, not LUFS.
+Request analysis of visible media with GraphQL `requestMediaAnalysis` or the capability-gated `host-analysis` import. `mediaAnalysisJob` reads or pushes progress and the result, whose `value` is a `MediaAnalysisValue` union member for each core contract (`MediaAnalysisLoudness`); `cancelMediaAnalysis` cancels work. `host-analysis.read` returns the same attributed result with its `payload`, typed or opaque. A job is readable only by the plugin that submitted it, acting for the same user with live access, so an extension contract's opaque value reaches its submitter alone; GraphQL shows such a job's phase and no result. Audio Levels implements `noflex/loudness` version `1` and reports RMS and peak dBFS, not LUFS.
 
 ## Providers
 

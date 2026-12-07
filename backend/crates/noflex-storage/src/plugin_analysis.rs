@@ -92,16 +92,21 @@ pub struct AnalysisOwner {
     pub caller: String,
 }
 
+/// The `noflex/loudness` contract's result: RMS and peak levels, not LUFS.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, async_graphql::SimpleObject)]
+#[graphql(name = "MediaAnalysisLoudness")]
+pub struct Loudness {
+    /// RMS level in dBFS; silence is -120.
+    pub rms_dbfs: f32,
+    /// Peak level in dBFS; silence is -120.
+    pub peak_dbfs: f32,
+}
+
 /// Result data trusted only after validation against the requested contract.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum AnalysisValue {
     /// The `noflex/loudness` contract's result.
-    Loudness {
-        /// RMS level in dBFS.
-        rms_dbfs: f32,
-        /// Peak level in dBFS.
-        peak_dbfs: f32,
-    },
+    Loudness(Loudness),
     /// An extension contract's bytes, read only by the requesting plugin.
     Opaque(Vec<u8>),
 }

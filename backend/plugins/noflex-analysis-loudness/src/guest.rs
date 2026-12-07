@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use exports::noflex::plugin::analysis_provider::{
-    AnalysisError, Checkpoint, Guest, Loudness, Outcome, Payload, Request, Source, Span,
+    AnalysisError, Checkpoint, Guest, Outcome, Payload, Request, Source, Span,
 };
+use noflex::plugin::analysis_types::Loudness;
 
 use crate::levels::Levels;
 

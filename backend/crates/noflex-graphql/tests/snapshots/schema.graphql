@@ -2686,6 +2686,20 @@ type MediaAnalysisJob {
 }
 
 """
+The `noflex/loudness` contract's result: RMS and peak levels, not LUFS.
+"""
+type MediaAnalysisLoudness {
+	"""
+	RMS level in dBFS; silence is -120.
+	"""
+	rmsDbfs: Float!
+	"""
+	Peak level in dBFS; silence is -120.
+	"""
+	peakDbfs: Float!
+}
+
+"""
 Current progress in a durable analysis job.
 """
 enum MediaAnalysisPhase {
@@ -2696,7 +2710,7 @@ enum MediaAnalysisPhase {
 }
 
 """
-An attributed loudness result for the exact track and interval read.
+A result attributed to the exact track and interval read.
 """
 type MediaAnalysisResult {
 	target: MediaAnalysisTarget!
@@ -2706,8 +2720,7 @@ type MediaAnalysisResult {
 	implementation: String!
 	model: String!
 	sourceRevision: String!
-	rmsDbfs: Float!
-	peakDbfs: Float!
+	value: MediaAnalysisValue!
 }
 
 """
@@ -2754,6 +2767,12 @@ input MediaAnalysisTargetInput {
 	"""
 	interval: MediaAnalysisSpanInput
 }
+
+"""
+A core contract's typed value. An extension contract's value is opaque
+bytes for its submitting plugin alone, so clients never see one.
+"""
+union MediaAnalysisValue = MediaAnalysisLoudness
 
 """
 A physical media file on disk. Multiple files per edition = multi-part

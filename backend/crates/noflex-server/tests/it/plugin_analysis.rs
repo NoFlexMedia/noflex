@@ -19,7 +19,7 @@ use noflex_server::plugin_media::ServerPluginMedia;
 use noflex_storage::{
     RequestUser, Storage,
     domain::{Edition, Library, LibraryKind, MediaFile, User, Work},
-    plugin_analysis::{AnalysisJobId, AnalysisState, AnalysisTarget, AnalysisValue},
+    plugin_analysis::{AnalysisJobId, AnalysisState, AnalysisTarget, AnalysisValue, Loudness},
 };
 use noflex_storage_turso::TursoStore;
 use noflex_transcoder::ProbeReport;
@@ -255,15 +255,30 @@ async fn audio_levels_publishes_one_attributed_result_across_checkpoints() {
         }))
         .await;
     assert_eq!(denied.errors[0].message, "analysis job or source not found");
-    let AnalysisState::Complete(AnalysisValue::Loudness {
+    let AnalysisState::Complete(AnalysisValue::Loudness(Loudness {
         rms_dbfs,
         peak_dbfs,
-    }) = result.state
+    })) = result.state
     else {
         panic!("unexpected result: {:?}", result.state);
     };
     assert!((rms_dbfs + 6.812).abs() < 0.03, "{rms_dbfs} dBFS RMS");
     assert!((peak_dbfs + 6.021).abs() < 0.03, "{peak_dbfs} dBFS peak");
+    let read = format!(
+        r#"{{ mediaAnalysisJob(id: "{id}") {{ result {{ value {{ ... on MediaAnalysisLoudness {{ rmsDbfs }} }} }} }} }}"#
+    );
+    let shown = schema
+        .execute(Request::new(read).data(caller))
+        .await
+        .into_result()
+        .expect("read the result")
+        .data
+        .into_json()
+        .unwrap();
+    assert_eq!(
+        shown["mediaAnalysisJob"]["result"]["value"]["rmsDbfs"].as_f64(),
+        Some(f64::from(rms_dbfs))
+    );
     assert_eq!(result.target, target);
     assert_eq!(result.provider, PROVIDER);
     assert_eq!(result.contract, CONTRACT);

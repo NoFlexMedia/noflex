@@ -16,7 +16,7 @@ use noflex_storage::{
     canonical::media_source_fingerprint,
     plugin_analysis::{
         AnalysisInput, AnalysisJob, AnalysisJobId, AnalysisOwner, AnalysisRevision,
-        AnalysisSourceKind, AnalysisSpan, AnalysisState, AnalysisTarget, AnalysisValue,
+        AnalysisSourceKind, AnalysisSpan, AnalysisState, AnalysisTarget, AnalysisValue, Loudness,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -107,7 +107,7 @@ pub struct AnalysisView {
     pub result: Option<AnalysisResult>,
 }
 
-/// An attributed loudness result for the exact track and interval read.
+/// A result attributed to the exact track and interval read.
 #[derive(Debug, Clone, PartialEq, async_graphql::SimpleObject)]
 #[graphql(name = "MediaAnalysisResult")]
 pub struct AnalysisResult {
@@ -118,8 +118,15 @@ pub struct AnalysisResult {
     pub implementation: String,
     pub model: String,
     pub source_revision: String,
-    pub rms_dbfs: f32,
-    pub peak_dbfs: f32,
+    pub value: AnalysisResultValue,
+}
+
+/// A core contract's typed value. An extension contract's value is opaque
+/// bytes for its submitting plugin alone, so clients never see one.
+#[derive(Debug, Clone, PartialEq, async_graphql::Union)]
+#[graphql(name = "MediaAnalysisValue")]
+pub enum AnalysisResultValue {
+    Loudness(Loudness),
 }
 
 /// Confined analysis input. Implementations enforce current user access when
@@ -795,17 +802,17 @@ fn validate_outcome(
                 checkpoint: next.state,
             })
         }
-        provider::Outcome::Complete(provider::Payload::Loudness(levels))
+        provider::Outcome::Complete(types::Payload::Loudness(levels))
             if job.contract == LOUDNESS
                 && (-120.0..=0.0).contains(&levels.rms_dbfs)
                 && (levels.rms_dbfs..=0.0).contains(&levels.peak_dbfs) =>
         {
-            Some(AnalysisState::Complete(AnalysisValue::Loudness {
+            Some(AnalysisState::Complete(AnalysisValue::Loudness(Loudness {
                 rms_dbfs: levels.rms_dbfs,
                 peak_dbfs: levels.peak_dbfs,
-            }))
+            })))
         }
-        provider::Outcome::Complete(provider::Payload::Opaque(bytes))
+        provider::Outcome::Complete(types::Payload::Opaque(bytes))
             if job.contract != LOUDNESS && bytes.len() <= MAX_STATE_BYTES =>
         {
             Some(AnalysisState::Complete(AnalysisValue::Opaque(bytes)))
@@ -1279,38 +1286,14 @@ impl wit::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
     async fn read(
         accessor: &Accessor<PluginCtx, Self>,
         id: String,
-    ) -> wasmtime::Result<Result<Option<wit::ResultData>, types::AnalysisError>> {
+    ) -> wasmtime::Result<Result<Option<wit::AnalysisResult>, types::AnalysisError>> {
         let result = async {
-            let view = Caller::get(accessor)?
-                .view(AnalysisJobId(parse_id(&id)?))
-                .await?;
-            Ok(view.result.map(|result| wit::ResultData {
-                subject: result.target.into(),
-                contract: result.contract,
-                version: result.version,
-                provider: result.provider,
-                implementation: result.implementation,
-                model: result.model,
-                source_revision: result.source_revision,
-                value: types::Loudness {
-                    rms_dbfs: result.rms_dbfs,
-                    peak_dbfs: result.peak_dbfs,
-                },
-            }))
-        }
-        .await;
-        Ok(result.map_err(|e: AnalysisError| e.into()))
-    }
-
-    async fn read_opaque(
-        accessor: &Accessor<PluginCtx, Self>,
-        id: String,
-    ) -> wasmtime::Result<Result<Option<wit::OpaqueResult>, types::AnalysisError>> {
-        let result = async {
+            // `Caller::lookup` admits only the submitting plugin and user,
+            // which is all an opaque value's reader needs.
             let job = Caller::get(accessor)?
                 .current_job(AnalysisJobId(parse_id(&id)?))
                 .await?;
-            Ok(opaque_result(job))
+            Ok(guest_result(job))
         }
         .await;
         Ok(result.map_err(|error: AnalysisError| error.into()))
@@ -1338,20 +1321,25 @@ fn resolved_target(job: &AnalysisJob) -> AnalysisTarget {
     }
 }
 
-fn opaque_result(job: AnalysisJob) -> Option<wit::OpaqueResult> {
+/// A complete job's result for the plugin that submitted it.
+fn guest_result(job: AnalysisJob) -> Option<wit::AnalysisResult> {
     let subject = resolved_target(&job).into();
-    let AnalysisState::Complete(AnalysisValue::Opaque(value)) = job.state else {
+    let AnalysisState::Complete(value) = job.state else {
         return None;
     };
-    if job.contract == LOUDNESS || value.len() > MAX_STATE_BYTES {
-        return None;
-    }
+    let value = match value {
+        AnalysisValue::Loudness(levels) => types::Payload::Loudness(types::Loudness {
+            rms_dbfs: levels.rms_dbfs,
+            peak_dbfs: levels.peak_dbfs,
+        }),
+        AnalysisValue::Opaque(bytes) => types::Payload::Opaque(bytes),
+    };
     let source = match job.input.source {
         AnalysisSourceKind::Audio => types::SourceKind::Audio,
         AnalysisSourceKind::Video => types::SourceKind::Video,
         AnalysisSourceKind::Still => types::SourceKind::Still,
     };
-    Some(wit::OpaqueResult {
+    Some(wit::AnalysisResult {
         subject,
         source,
         contract: job.contract,
@@ -1375,23 +1363,22 @@ fn view(job: AnalysisJob) -> AnalysisView {
         AnalysisState::Failed => (AnalysisPhase::Failed, start),
         AnalysisState::Cancelled => (AnalysisPhase::Cancelled, start),
     };
-    let result = match job.state {
-        AnalysisState::Complete(AnalysisValue::Loudness {
-            rms_dbfs,
-            peak_dbfs,
-        }) => Some(AnalysisResult {
-            target: resolved_target(&job),
-            provider: job.provider,
-            contract: job.contract,
-            version: job.version,
-            implementation: job.input.implementation,
-            model: job.input.model,
-            source_revision: job.input.revision,
-            rms_dbfs,
-            peak_dbfs,
-        }),
+    let value = match job.state {
+        AnalysisState::Complete(AnalysisValue::Loudness(levels)) => {
+            Some(AnalysisResultValue::Loudness(levels))
+        }
         _ => None,
     };
+    let result = value.map(|value| AnalysisResult {
+        target: resolved_target(&job),
+        provider: job.provider,
+        contract: job.contract,
+        version: job.version,
+        implementation: job.input.implementation,
+        model: job.input.model,
+        source_revision: job.input.revision,
+        value,
+    });
     AnalysisView {
         phase,
         through_ms,

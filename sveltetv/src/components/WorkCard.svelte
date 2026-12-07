@@ -1,0 +1,118 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<script>
+  import { getContext, onDestroy } from "svelte";
+  import { Text, useHold, View } from "sveltetv";
+  import { useLocation } from "sveltetv/primitives/router";
+  import { titleCase } from "$format";
+  import { pickImage } from "$lib/images.js";
+  import { latest } from "$lib/indexing.svelte.js";
+  import { subtitleFor } from "$lib/playback.svelte.js";
+  import { POSTER_FLIGHT } from "$lib/posterFlight.svelte.js";
+  import { userDataOf } from "$lib/watch.svelte.js";
+  import Artwork, { ART_FOCUS } from "./Artwork.svelte";
+  import Icon from "./Icon.svelte";
+  import { CATALOG_SCENE } from "./catalogScene.js";
+  import { color, gradient, motion, POSTER, radius, richMotion, toward, type, weight, WIDE } from "$theme";
+
+  /** @typedef {import('$lib/types.js').Work} Work */
+  /** @type {{work: Work, onOpen: (work: Work) => void, onMenu?: (work: Work) => void, wide?: boolean, id?: string, autofocus?: boolean}} */
+  let { work, onOpen, onMenu, wide = false, id, autofocus = false } = $props();
+  let focused = $state(false);
+  let pressed = $state(false);
+  let node = $state.raw(/** @type {import('sveltetv').ElementNode | undefined} */ (undefined));
+  const flight = /** @type {import('$lib/posterFlight.svelte.js').PosterFlight | undefined} */ (getContext(POSTER_FLIGHT));
+  const card = $derived(id ?? `work:${work.id}`);
+  const size = $derived(wide ? WIDE : POSTER);
+  const data = $derived(userDataOf(work));
+  const progress = $derived(!data?.played && data?.positionMs && work.runtimeMs ? Math.max(0, Math.min(1, data.positionMs / work.runtimeMs)) : 0);
+  const shown = $derived(latest(work));
+  const episode = $derived(shown.kind === 'EPISODE');
+  const title = $derived(episode ? shown.seriesTitle ?? shown.title : shown.title);
+  const subtitle = $derived([subtitleFor(shown),
+    episode && shown.seriesTitle && !/^episode \d+$/i.test(shown.title) ? shown.title : '',
+    episode ? '' : titleCase(shown.kind),
+  ].filter(Boolean).join(' · '));
+  const lift = { scale: motion.spring };
+  const ringFade = { alpha: motion.fast };
+  const RING = 6;
+  const HOLD = 600;
+  const INTENT = 500;
+  const scrim = gradient([0x00000000, 0x000000d9], toward.down);
+  const location = useLocation();
+  const poster = $derived(flight && !wide && !episode && shown.kind !== 'PHOTO' && node
+    ? { route: location().key, work: work.id, card, owner: node } : undefined);
+  const scene = /** @type {import('./catalogScene.js').CatalogScene | undefined} */ (getContext(CATALOG_SCENE));
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let preview;
+  onDestroy(() => clearTimeout(preview));
+
+  /** @param {boolean} has */
+  function focusChanged(has) {
+    focused = has;
+    clearTimeout(preview);
+    if (!has) { pressed = false; flight?.blur(node); return; }
+    const { key, pathname } = location();
+    if (!scene || pathname.startsWith('/works/') || pathname === '/search') return;
+    // Don't replace the background for every card a held key passes.
+    preview = setTimeout(() => scene.backdrop(key, pickImage(shown.images, 'backdrop')), INTENT);
+  }
+
+  function open() {
+    pressed = false;
+    if (!focused) return;
+    if (poster && flight) flight.open(poster, node, () => onOpen(work));
+    else onOpen(work);
+  }
+  function menu() { pressed = false; if (focused) onMenu?.(work); }
+
+  // webOS may never send OK up; a press that never repeats still opens the title.
+  const [hold, release] = useHold({
+    holdThreshold: HOLD,
+    holdRequiresRepeat: typeof navigator !== "undefined" && /web[o0]s|netcast/i.test(navigator.userAgent),
+    onEnter: open,
+    onHold: menu,
+  });
+</script>
+
+<View id={card} bind:ref={node} width={size.width} height={size.total} {autofocus}
+  announce={subtitle ? `${title}, ${subtitle}` : title}
+  scale={focused ? (pressed ? 1.02 : 1.07) : 1} zIndex={focused ? 5 : 1}
+  transition={richMotion() ? lift : undefined}
+  onFocusChanged={focusChanged}
+  onEnter={(event, target, node) => {
+    if (onMenu) { if (!event?.repeat) pressed = true; return hold(event, target, node); }
+    if (!event?.repeat) open();
+    return true;
+  }}
+  onEnterRelease={(event, target, node) => onMenu ? release(event, target, node) : true}
+  onKeyPress={(event, key) => {
+    if (!onMenu || (key !== 'Menu' && event.key !== 'ContextMenu')) return false;
+    if (!event.repeat) menu();
+    return true;
+  }}>
+  <Artwork {work} {poster} kind={wide ? 'thumb' : 'poster'} width={size.width} height={size.height} />
+  {#if data?.played}
+    <View x={12} y={12} width={40} height={40} borderRadius={20} color={color.accent}>
+      <Icon name="check" size={24} x={8} y={8} color={color.accentInk} />
+    </View>
+  {:else if progress > 0}
+    <View x={14} y={size.height - 20} width={size.width - 28} height={6} borderRadius={3} color={0xffffff38}>
+      <View width={(size.width - 28) * progress} height={6} borderRadius={3} color={color.accent} />
+    </View>
+  {/if}
+  {#if wide}
+    <View y={size.height - 110} width={size.width} height={110}
+      borderRadius={[0, 0, radius.m, radius.m]} linearGradient={scrim} />
+    <Text x={18} y={size.height - 88} width={size.width - 36} contain="width" maxLines={1}
+      fontSize={type.caption} fontWeight={weight.semibold} color={color.text}>{title}</Text>
+    <Text x={18} y={size.height - 54} width={size.width - 36} contain="width" maxLines={1}
+      fontSize={22} color={color.text2}>{subtitle}</Text>
+  {:else}
+    <Text y={size.height + 16} width={size.width} contain="width" maxLines={1} fontSize={type.caption}
+      fontWeight={weight.semibold} color={focused ? color.text : color.text2}>{title}</Text>
+    <Text y={size.height + 50} width={size.width} contain="width" maxLines={1} fontSize={22} color={color.text3}>{subtitle}</Text>
+  {/if}
+  <View x={-RING} y={-RING} width={size.width + 2 * RING} height={size.height + 2 * RING}
+    color={color.clear} borderRadius={radius.m + RING} border={{ width: 4, color: ART_FOCUS }}
+    alpha={focused ? 1 : 0} transition={richMotion() ? ringFade : undefined} />
+</View>

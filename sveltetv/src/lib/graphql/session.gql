@@ -1,0 +1,148 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+query ServerInfo @cache(policy: NetworkOnly) {
+  serverInfo {
+    name
+    version
+    backend
+    isConfigured
+  }
+}
+
+query Bootstrap @cache(policy: NetworkOnly) {
+  viewer {
+    id
+    name
+    username
+    avatarUrl
+    isAdmin
+    hasPin
+  }
+  libraries {
+    id
+    name
+    kind
+  }
+  contentCategories {
+    category
+    workCount
+  }
+  preferences {
+    key
+    value
+  }
+  playbackPreferences {
+    quality
+    autoplayNext
+    audioLanguages
+    subtitles
+    subtitleLanguages
+  }
+  serverInfo {
+    id
+    localUrls
+    name
+    version
+    backend
+    isConfigured
+  }
+}
+
+query Libraries @cache(policy: NetworkOnly) {
+  libraries {
+    id
+    name
+    kind
+  }
+}
+
+mutation Login($username: String!, $password: String!, $client: String!, $device: String!) {
+  login(
+    username: $username
+    password: $password
+    client: $client
+    device: $device
+  ) {
+    ...SignedIn
+  }
+}
+
+mutation Logout {
+  logout
+}
+
+mutation CreateDeviceCode($client: String!, $device: String!) {
+  createDeviceCode(client: $client, device: $device) {
+    code
+    expiresAt
+  }
+}
+
+mutation PollDeviceCode($code: String!) {
+  pollDeviceCode(code: $code) {
+    ...SignedIn
+  }
+}
+
+query RememberedProfiles($tokens: [String!]!) @cache(policy: NetworkOnly) {
+  rememberedProfiles(refreshTokens: $tokens) {
+    userId
+    name
+    hasPin
+    avatarUrl
+  }
+}
+
+mutation LockSession($token: String!) {
+  lockSession(refreshToken: $token)
+}
+
+mutation UnlockSession($token: String!, $pin: String!) {
+  unlockSession(refreshToken: $token, pin: $pin) {
+    ...SignedIn
+  }
+}
+
+mutation SetPreference($key: String!, $value: JSON!) {
+  setPreference(key: $key, value: $value) {
+    key
+  }
+}
+
+mutation SetPlaybackPreferences($input: PlaybackPreferencesInput!) {
+  setPlaybackPreferences(input: $input) {
+    quality
+    autoplayNext
+    audioLanguages
+    subtitles
+    subtitleLanguages
+  }
+}
+
+query MyDevices @cache(policy: NetworkOnly) {
+  myDevices {
+    ...DeviceFields
+  }
+}
+
+mutation UpdateDevice($id: ID!, $smartTranscode: Boolean, $maxBitrateBps: Int, $clearMaxBitrate: Boolean) {
+  updateDevice(
+    id: $id
+    smartTranscode: $smartTranscode
+    maxBitrateBps: $maxBitrateBps
+    clearMaxBitrate: $clearMaxBitrate
+  ) {
+    ...DeviceFields
+  }
+}
+
+mutation RegisterDevice($id: ID!, $name: String!, $client: String, $capabilities: ClientCapabilities!) {
+  registerDevice(
+    id: $id
+    name: $name
+    client: $client
+    capabilities: $capabilities
+  ) {
+    id
+  }
+}

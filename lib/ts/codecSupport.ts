@@ -280,6 +280,8 @@ export interface ProbeEnv {
    * SDR by the browser itself (`mapsHdrToSdr`). Otherwise the server tone-maps.
    */
   presentsHdr: boolean;
+  /** LG's Dolby Vision flag, independent of HDR10; absent if the TV cannot say. */
+  dolbyVision?: boolean;
   /** Demuxes Matroska for a plain `<video src>`, whatever it answers for the MIME. */
   matroska: boolean;
   textTracks: boolean;
@@ -343,7 +345,48 @@ function webglRenderer(): string | null {
   return renderer;
 }
 
-function browserEnv(): ProbeEnv {
+interface PalmServiceBridge {
+  onservicecallback: ((response: string) => void) | null;
+  call(uri: string, payload: string): void;
+  cancel?(): void;
+}
+
+async function webosDolbyVision(): Promise<boolean | undefined> {
+  if (!/Web0S|webOS/i.test(navigator.userAgent)) return;
+  let bridge: PalmServiceBridge | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const Bridge = (window as Window & { PalmServiceBridge?: new () => PalmServiceBridge }).PalmServiceBridge;
+    if (!Bridge) return;
+    const service = bridge = new Bridge();
+    // LG's webOSTV.js deviceInfo reads this key separately from HDR10. The TV's
+    // public Luna API doesn't list getConfigs; a denial leaves MIME probing in charge.
+    const key = "tv.config.supportDolbyHDRContents";
+    return await new Promise<boolean | undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), 300);
+      service.onservicecallback = (raw) => {
+        try {
+          const reply = JSON.parse(raw);
+          const value = reply?.configs?.[key];
+          resolve(reply?.returnValue === true && typeof value === "boolean" ? value : undefined);
+        } catch {
+          resolve(undefined);
+        }
+      };
+      service.call("luna://com.webos.service.config/getConfigs", JSON.stringify({ configNames: [key] }));
+    });
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+    if (bridge) {
+      try { bridge.onservicecallback = null; } catch { /* Still try to cancel. */ }
+      try { bridge.cancel?.(); } catch { /* Keep the probe result. */ }
+    }
+  }
+}
+
+async function browserEnv(): Promise<ProbeEnv> {
   const video = document.createElement("video");
   const canPlay: Probe = (type) => video.canPlayType(type) !== "";
   // iOS Safari only has ManagedMediaSource; hls.js uses it there too.
@@ -355,6 +398,7 @@ function browserEnv(): ProbeEnv {
     nativeHls: canPlay("application/vnd.apple.mpegurl"),
     decodes: browserDecodes,
     presentsHdr: displayHasHdr() || mapsHdrToSdr(navigator as EngineHints, webglRenderer),
+    dolbyVision: await webosDolbyVision(),
     // Chromium answers "" for Matroska MIME types yet demuxes Matroska for
     // `<video src>` with every codec it decodes elsewhere.
     matroska: canPlay("video/x-matroska") || !!(navigator as any).userAgentData?.brands?.some((b: any) => b.brand === "Chromium"),
@@ -362,7 +406,9 @@ function browserEnv(): ProbeEnv {
   };
 }
 
-async function maxResolution(env: ProbeEnv, mime: string, codecs: string, type: "media-source" | "file"): Promise<{ standard: Resolution; widest: Resolution } | null> {
+interface ResolutionLimits { standard: Resolution; widest: Resolution }
+
+async function maxResolution(env: ProbeEnv, mime: string, codecs: string, type: "media-source" | "file"): Promise<ResolutionLimits | null> {
   const probe = (res: Resolution) =>
     env.decodes({ type, video: { contentType: typeFor(mime, codecs), width: res.width, height: res.height, bitrate: probeBitrate(res), framerate: 30 } })
       // `supported` alone is true for anything software can grind
@@ -381,7 +427,7 @@ async function maxResolution(env: ProbeEnv, mime: string, codecs: string, type: 
   return { standard: max, widest: alternatives[passed.findIndex(Boolean)] ?? max };
 }
 
-async function videoRanges(env: ProbeEnv, codec: VideoCodec, profile: VideoProfile | undefined, level: number, supports: Probe, type: "media-source" | "file"): Promise<VideoRange[]> {
+async function videoRanges(env: ProbeEnv, codec: VideoCodec, profile: VideoProfile | undefined, level: number, supports: Probe, type: "media-source" | "file", resolution: Promise<ResolutionLimits | null>): Promise<VideoRange[]> {
   const ranges = new Set<VideoRange>(["SDR"]);
   const mime = mimeFor(codec);
   const base = codecString(codec, profile, level, 10);
@@ -404,12 +450,31 @@ async function videoRanges(env: ProbeEnv, codec: VideoCodec, profile: VideoProfi
     if (pq && pqPlus) ranges.add("HDR10_PLUS");
     if (hlg) ranges.add("HLG");
   }
-  // Dolby Vision decoders tone-map themselves, so no display check.
-  const dv = (codecs: string) => supports(typeFor(mime === "video/webm" ? "video/mp4" : mime, codecs));
+  // A generic HDR display query can't tell whether LG's video path outputs Dolby Vision.
+  if (env.dolbyVision === false) return [...ranges];
+  // Match hls.js's MSE query and the server's dvh1 manifest tag, not a file-only answer for dvhe.
+  const hlsMse = env.dolbyVision === true ? env.mse : null;
+  const dv = (codecs: string) => hlsMse ? hlsMse(`video/mp4;codecs=${codecs}`) : supports(typeFor("video/mp4", codecs));
   if (codec === "H265" && tenBit) {
     const dl = doviLevel("H265", level);
-    if (dv(`dvh1.05.${dl}`) || dv(`dvhe.05.${dl}`)) ranges.add("DOVI");
-    if (dv(`dvh1.08.${dl}`) || dv(`dvhe.08.${dl}`)) ["DOVI_WITH_SDR", "DOVI_WITH_HLG", "DOVI_WITH_HDR10"].forEach((r) => ranges.add(r as VideoRange));
+    const dvProfile = async (profile: string) => {
+      const strings = [`dvh1.${profile}.${dl}`];
+      if (!hlsMse) strings.push(`dvhe.${profile}.${dl}`);
+      if (strings.some(dv)) return true;
+      if (env.dolbyVision !== true || type !== "file") return false;
+      // The server has one resolution limit per codec, not per range.
+      const limits = await resolution;
+      if (!limits) return false;
+      const bounds = limits.standard === limits.widest ? [limits.standard] : [limits.standard, limits.widest];
+      const results = await Promise.all(strings.map(async (codecs) => {
+        const answers = await Promise.all(bounds.map((res) => env.decodes({ type, video: { contentType: typeFor(mime, codecs), ...res, bitrate: probeBitrate(res), framerate: 30 } })));
+        return answers.every((r) => r?.supported && r.smooth);
+      }));
+      return results.some(Boolean);
+    };
+    const [p5, p8] = await Promise.all([dvProfile("05"), dvProfile("08")]);
+    if (p5) ranges.add("DOVI");
+    if (p8) ["DOVI_WITH_SDR", "DOVI_WITH_HLG", "DOVI_WITH_HDR10"].forEach((r) => ranges.add(r as VideoRange));
   } else if (codec === "AV1") {
     // Dolby Vision over AV1 is profile 10.
     if (dv(`dav1.10.${doviLevel("AV1", level)}`)) ["DOVI", "DOVI_WITH_SDR", "DOVI_WITH_HLG", "DOVI_WITH_HDR10"].forEach((r) => ranges.add(r as VideoRange));
@@ -431,9 +496,10 @@ async function codecSupport(env: ProbeEnv, codec: VideoCodec, supports: Probe, t
   const level = highestLevel(codec, top, walkDepth, ok);
   const bitDepth = highestBitDepth(codec, top, level, ok);
   const codecs = codecString(codec, top, level, bitDepth);
+  const measuringResolution = maxResolution(env, mime, codecs, type);
   const [resolution, ranges] = await Promise.all([
-    maxResolution(env, mime, codecs, type),
-    videoRanges(env, codec, top, level ?? levelTable(codec).at(-1) ?? 0, supports, type),
+    measuringResolution,
+    videoRanges(env, codec, top, level ?? levelTable(codec).at(-1) ?? 0, supports, type, measuringResolution),
   ]);
   return {
     codec,
@@ -528,7 +594,7 @@ let cached: Promise<ClientCapabilities> | null = null;
  * is retried on the next call rather than cached.
  */
 export function clientCapabilities(): Promise<ClientCapabilities> {
-  cached ??= probeCapabilities(browserEnv()).catch((cause) => { cached = null; throw cause; });
+  cached ??= browserEnv().then(probeCapabilities).catch((cause) => { cached = null; throw cause; });
   return cached;
 }
 

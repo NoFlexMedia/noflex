@@ -10,6 +10,7 @@ Each project directory has an `AGENTS.md` for its stack, commands, and conventio
 - [`web/AGENTS.md`](web/AGENTS.md) — SvelteKit client.
 - [`flutter/AGENTS.md`](flutter/AGENTS.md) — Flutter app: signals, navigation, GraphQL, test devices; player, downloads, Cast, auth and admin under `lib/features/`.
 - [`solidtv/AGENTS.md`](solidtv/AGENTS.md) — TV app: targets, rendering, focus; each host and the player have their own.
+- [`sveltetv/AGENTS.md`](sveltetv/AGENTS.md) — Svelte TV port for Android TV, LG webOS and browsers.
 - [`cast/AGENTS.md`](cast/AGENTS.md) — the Google Cast receiver and how senders drive it.
 - [`lib/AGENTS.md`](lib/AGENTS.md) — source shared between clients.
 - [`site/AGENTS.md`](site/AGENTS.md) — noflex.dev: marketing, legal and support pages, and the Cast receiver's host.
@@ -43,8 +44,9 @@ Each project directory has an `AGENTS.md` for its stack, commands, and conventio
 - `web/` — SvelteKit client, embedded into the server binary at build time.
 - `flutter/` — Flutter app for Android, iOS, macOS, Windows and Linux.
 - `solidtv/` — SolidTV app for Samsung, LG, Android TV, RDK and Apple TV, and any browser.
+- `sveltetv/` — Svelte TV port reusing the Android host, with an LG webOS preview and a browser build for development.
 - `cast/` — the Google Cast receiver, served from the site.
-- `lib/` — source shared between clients, split by language: `lib/ts/` for `web/` and `solidtv/`.
+- `lib/` — source shared between clients, split by language: `lib/ts/` for `web/`, `solidtv/` and `sveltetv/`.
 - `site/` — the website at noflex.dev, a prerendered SvelteKit site.
 - `packaging/` — release bundles, the pinned ffmpeg build, client builds, and the record of third-party code the apps ship.
 - `nix/` — NixOS module. `flake.nix` at the root provides the dev shell, packages, and checks.
@@ -88,6 +90,7 @@ cd backend && cargo fmt --all && cargo clippy --workspace --all-targets -- -D wa
 cd web && npm run check
 cd flutter && flutter analyze --no-pub && flutter test --no-pub
 cd solidtv && npm run check
+cd sveltetv && npm run check
 ```
 
 `nix flake check` builds the release package, the site and every first-party plugin, so it's slow, and CI runs it. Run it locally only when a change reaches what Nix builds: `flake.nix`, `nix/`, or a lockfile Nix builds from (`web/` or `site/` `package-lock.json`, a plugin's `Cargo.lock`). `nix build .#<package>` checks just one.

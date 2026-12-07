@@ -1,0 +1,33 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "allowJs": true,
+    "checkJs": true,
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["vite/client", "node", "sveltetv"],
+    "paths": {
+      "$lib/*": ["./src/lib/*"],
+      "$components/*": ["./src/components/*"],
+      "$pages/*": ["./src/pages/*"],
+      "$theme": ["./src/theme.ts"],
+      "$houdini": ["./.houdini/index.ts"],
+      "$houdini/*": ["./.houdini/*"],
+      "$codecs": ["../lib/ts/codecSupport.ts"],
+      "$devices": ["../lib/ts/device.ts"],
+      "$quality": ["../lib/ts/quality.ts"],
+      "$segments": ["../lib/ts/segments.ts"],
+      "$format": ["../lib/ts/format.ts"],
+      "$tracks": ["../lib/ts/tracks.ts"],
+      "$player": ["../lib/ts/player.ts"],
+      "$refresh": ["../lib/ts/refresh.ts"],
+      "$motion": ["../lib/ts/motion.ts"]
+    }
+  },
+  "include": ["src", "houdini.config.js", "vite.config.ts", "vitest.config.ts"]
+}

@@ -3,12 +3,22 @@ plugins {
     id("com.android.application")
 }
 
+val tvClient = providers.gradleProperty("tvClient").getOrElse("solid")
+require(tvClient == "solid" || tvClient == "svelte") { "tvClient must be solid or svelte" }
+val svelteClient = tvClient == "svelte"
+
+if (svelteClient) {
+    layout.buildDirectory.set(rootProject.layout.buildDirectory.dir("svelte-app"))
+}
+
 android {
     namespace = "dev.noflex.tv"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.noflex.tv"
+        applicationId = if (svelteClient) "dev.noflex.tv.svelte" else "dev.noflex.tv"
+        manifestPlaceholders["appLabel"] = if (svelteClient) "NoFlex (Svelte)" else "@string/app_name"
+        resValue("bool", "prefer_tv_voice_search", svelteClient.toString())
         // Android TV's floor, and Media3's. The app itself runs in whatever system WebView the box has.
         minSdk = 23
         targetSdk = 36
@@ -16,8 +26,13 @@ android {
         versionName = "0.0.1"
     }
 
-    // `just tv build android` writes this.
-    sourceSets["main"].assets.srcDir("../../../dist/android")
+    buildFeatures {
+        resValues = true
+    }
+
+    sourceSets["main"].assets.srcDir(
+        if (svelteClient) "../../../../sveltetv/dist/android" else "../../../dist/android"
+    )
 
     buildTypes {
         release {

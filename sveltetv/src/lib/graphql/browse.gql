@@ -1,0 +1,174 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+query Home @cache(policy: CacheAndNetwork) {
+  contentCategories {
+    category
+    workCount
+  }
+  continueWatching(first: 16) {
+    nodes {
+      ...WorkCard
+      seriesTitle
+    }
+  }
+  recentlyAdded(first: 24) {
+    nodes {
+      ...WorkCard
+      overview
+      tagline
+    }
+  }
+  recentlyPlayed(first: 16) {
+    nodes {
+      ...WorkCard
+      seriesTitle
+    }
+  }
+  recommendations(first: 16) {
+    nodes {
+      ...WorkCard
+    }
+  }
+}
+
+query CategoryShelves($category: ContentCategory!) @cache(policy: CacheAndNetwork) {
+  recommendations(category: $category, first: 24) {
+    nodes {
+      ...WorkCard
+    }
+  }
+  newlyReleased: works(category: $category, sort: DATE_RELEASED_DESC, first: 24) {
+    nodes {
+      ...WorkCard
+    }
+  }
+  recentlyAdded: works(category: $category, sort: DATE_ADDED_DESC, first: 24) {
+    nodes {
+      ...WorkCard
+    }
+  }
+}
+
+query CategoryWorks($category: ContentCategory!, $after: String) @cache(policy: CacheAndNetwork) {
+  works(category: $category, sort: TITLE_ASC, first: 48, after: $after) {
+    nodes {
+      ...WorkCard
+    }
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+  }
+}
+
+query LibraryWorks($library: ID!, $after: String) @cache(policy: CacheAndNetwork) {
+  works(libraryId: $library, sort: TITLE_ASC, first: 48, after: $after) {
+    nodes {
+      ...WorkCard
+    }
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+  }
+}
+
+query Collections($library: ID!, $after: String) @cache(policy: CacheAndNetwork) {
+  collections(libraryId: $library, first: 16, after: $after) {
+    nodes {
+      id
+      title
+      items(first: 12) {
+        nodes {
+          ...WorkCard
+        }
+      }
+    }
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+  }
+}
+
+query WorkDetail($id: ID!) @cache(policy: CacheAndNetwork) {
+  work(id: $id) {
+    ...WorkCard
+    overview
+    tagline
+    credits {
+      personId
+      name
+      role
+      character
+      photo {
+        url
+      }
+    }
+    tags(namespaces: ["parental", "genre"]) {
+      id
+      namespace
+      display
+    }
+    ratings {
+      source
+      name
+      display
+      outOf
+    }
+  }
+  editions(workId: $id) {
+    ...EditionFull
+  }
+}
+
+query WorkCrumb($id: ID!) @cache(policy: CacheOrNetwork) {
+  work(id: $id) {
+    ...WorkCard
+  }
+}
+
+query MediaFiles($edition: ID!, $bestFor: ClientCapabilities) @cache(policy: CacheAndNetwork) {
+  mediaFiles(editionId: $edition, bestFor: $bestFor) {
+    ...MediaFileFull
+  }
+}
+
+query ChildPage($library: ID!, $parent: ID!, $after: String) @cache(policy: CacheAndNetwork) {
+  works(
+    libraryId: $library
+    filter: {parentId: $parent, recursive: false}
+    sort: TITLE_ASC
+    first: 60
+    after: $after
+  ) {
+    nodes {
+      ...WorkCard
+      overview
+    }
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+  }
+}
+
+query Search($text: String!, $mode: SearchMode!) @cache(policy: CacheAndNetwork) {
+  search(text: $text, mode: $mode, first: 48) {
+    edges {
+      node {
+        id
+        work {
+          ...WorkCard
+          seriesTitle
+        }
+      }
+    }
+  }
+}
+
+query WorksById($ids: [ID!]!) @cache(policy: NetworkOnly) {
+  worksById(ids: $ids) {
+    ...WorkCard
+  }
+}

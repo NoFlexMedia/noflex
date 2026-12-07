@@ -3,6 +3,8 @@
 // App-wide UI primitives that any view can reach without prop drilling:
 // toasts, the confirm dialog, and visibility-aware polling.
 
+import { prefersReducedMotion } from "$motion";
+
 export type ToastKind = "info" | "success" | "error";
 export interface Toast { id: number; kind: ToastKind; message: string; action?: { label: string; run: () => void } }
 
@@ -68,7 +70,7 @@ export function poll(task: () => unknown, ms: number): () => void {
   return () => { stop(); document.removeEventListener("visibilitychange", onVisibility); };
 }
 
-export const prefersReducedMotion = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+export { prefersReducedMotion };
 /** A JS transition's duration, none under reduced motion: the stylesheet's rule doesn't reach them. */
 export const motionMs = (ms: number) => (prefersReducedMotion() ? 0 : ms);
 

@@ -1,0 +1,205 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+fragment UserDataFields on UserData {
+  played
+  positionMs
+  favorite
+}
+
+fragment WorkCard on Work {
+  id
+  kind
+  parentId
+  seriesId
+  libraryId
+  title
+  year
+  communityRating
+  indexNumber
+  indexEnd
+  parentIndex
+  runtimeMs
+  indexing
+  images {
+    kind
+    url
+  }
+  userData {
+    played
+    positionMs
+    favorite
+  }
+}
+
+fragment EditionFull on Edition {
+  id
+  workId
+  name
+  runtimeMs
+  segments {
+    kind
+    source
+    startMs
+    endMs
+  }
+  chapters {
+    positionMs
+    title
+  }
+  trickplay {
+    intervalMs
+    thumbWidth
+    thumbHeight
+    tileColumns
+    tileRows
+    sheets {
+      index
+      tileCount
+      url
+    }
+    chapterCues {
+      positionMs
+      title
+    }
+  }
+}
+
+fragment MediaFileFull on MediaFile {
+  id
+  editionId
+  path
+  partIndex
+  sizeBytes
+  container
+  probe
+  subtitleTracks {
+    language
+    codec
+    default
+    forced
+    title
+    srtCompatible
+  }
+}
+
+fragment DeviceFields on Device {
+  id
+  name
+  smartTranscode
+  maxBitrateBps
+}
+
+fragment SmartMarkFields on SmartTranscodeMark {
+  work {
+    ...WorkCard
+    seriesTitle
+  }
+  device {
+    id
+    name
+  }
+  markedAt
+  state
+  progress
+}
+
+fragment SessionFields on PlaybackSession {
+  sessionId
+  route
+  url
+  jobId
+  startPositionMs
+  adaptive
+  qualities {
+    label
+    width
+    height
+    bitrateBps
+  }
+  subtitles {
+    index
+    language
+    title
+    forced
+    default
+    url
+  }
+  decision {
+    plan
+    reasons {
+      code
+      description
+    }
+    source {
+      ...StreamFields
+    }
+    target {
+      ...StreamFields
+    }
+    encoder
+    audioEncoder
+    hardware
+    tonemap
+  }
+}
+
+fragment StreamFields on StreamSummary {
+  container
+  videoCodec
+  videoProfile
+  videoLevel
+  bitDepth
+  width
+  height
+  videoRange
+  audioCodec
+  audioChannels
+  bitrateBps
+}
+
+fragment SignedIn on LoginResult {
+  token
+  refreshToken
+  user {
+    id
+    name
+    hasPin
+  }
+}
+
+fragment ServerActivityFields on ServerActivity {
+  databaseHealthy
+  pluginsPaused
+  scans {
+    libraryId
+    run {
+      added
+    }
+  }
+  streams {
+    id
+    transcoding
+  }
+  optimizing {
+    running
+  }
+  tasks {
+    run {
+      done
+      stepTotal
+      waitingSince
+      work {
+        id
+      }
+    }
+  }
+}
+
+fragment WorkUserData on Work {
+  id
+  userData {
+    played
+    positionMs
+    favorite
+  }
+}

@@ -63,6 +63,7 @@ NoFlex is a self-hosted media server for movies, shows, music, live TV and photo
 - **Web: SvelteKit.** `web/` is a Svelte 5 client using Houdini for GraphQL, embedded into the server binary and served from the same origin. `site/` is [noflex.dev](https://noflex.dev), prerendered.
 - **Apps: Flutter.** `flutter/` is one app for Android, iOS, macOS, Windows and Linux, from phones to foldables to desktop windows. It plays through libmpv, preferring what the device decodes in hardware.
 - **TVs: SolidTV.** `solidtv/` is one app for Samsung (Tizen), LG (webOS), Android TV and Fire TV, RDK, Apple TV and any browser, driven by a remote and drawn on the GPU rather than the DOM. It plays through each device's own decoders, with native video composited under its interface.
+- **Svelte TV preview.** [`sveltetv/`](sveltetv/) has a debug-signed Android TV APK, an LG webOS `.ipk` and a browser development build. The previews install alongside SolidTV; compatibility on physical LG TVs is unknown. `just tv package webos` still packages SolidTV.
 - **Storage: Turso**, an in-process, SQLite-compatible engine, behind a backend-agnostic `Storage` trait. Another engine is a crate that passes the shared conformance suite.
 - **Nix.** One flake provides the dev shell, the packages, CI checks and a hardened NixOS module.
 

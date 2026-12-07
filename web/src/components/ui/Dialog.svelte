@@ -4,13 +4,13 @@
   function variant_in(node) {
     if (node.classList.contains("bottom")) return fly(node, { y: 80, duration: motionMs(360), easing: expoOut, opacity: 0 });
     return node.classList.contains("sheet")
-      ? fly(node, { x: 48, duration: motionMs(360), easing: expoOut, opacity: 0 })
+      ? fly(node, { x: sideSheet.travel, duration: motionMs(sideSheet.duration), easing: expoOut, opacity: 0 })
       : scale(node, { start: 0.96, duration: motionMs(280), easing: expoOut, opacity: 0 });
   }
   function variant_out(node) {
     if (node.classList.contains("bottom")) return fly(node, { y: 80, duration: motionMs(220), easing: expoOut, opacity: 0 });
     return node.classList.contains("sheet")
-      ? fly(node, { x: 48, duration: motionMs(220), easing: expoOut, opacity: 0 })
+      ? fly(node, { x: sideSheet.travel, duration: motionMs(220), easing: expoOut, opacity: 0 })
       : scale(node, { start: 0.97, duration: motionMs(160), easing: expoOut, opacity: 0 });
   }
 </script>
@@ -21,6 +21,7 @@
   import { fade, fly, scale } from "svelte/transition";
   import { expoOut } from "svelte/easing";
   import { motionMs } from "$lib/ui.svelte.js";
+  import { sideSheet } from "$motion";
 
   /**
    * `variant`: "center" (default), "sheet" (slides in from the right) or
@@ -51,7 +52,7 @@
   <Dialog.Portal to={portal}>
     <Dialog.Overlay forceMount>
       {#snippet child({ props, open })}
-        {#if open}<div {...props} class="overlay" transition:fade={{ duration: motionMs(200) }}></div>{/if}
+        {#if open}<div {...props} class="overlay" transition:fade={{ duration: motionMs(sideSheet.scrim) }}></div>{/if}
       {/snippet}
     </Dialog.Overlay>
     <Dialog.Content forceMount {onOpenAutoFocus} onCloseAutoFocus={trigger ? restoreTrigger : undefined}>

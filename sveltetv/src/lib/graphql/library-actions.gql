@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+mutation MarkPlayed($id: ID!) {
+  markPlayed(target: {kind: WORK, id: $id}) {
+    ...UserDataFields
+  }
+}
+
+mutation MarkUnplayed($id: ID!) {
+  markUnplayed(target: {kind: WORK, id: $id}) {
+    ...UserDataFields
+  }
+}
+
+mutation SetFavorite($id: ID!, $favorite: Boolean!) {
+  setFavorite(target: {kind: WORK, id: $id}, favorite: $favorite) {
+    ...UserDataFields
+  }
+}
+
+query MySmartMarks @cache(policy: NetworkOnly) {
+  mySmartTranscodeMarks {
+    ...SmartMarkFields
+  }
+}
+
+query PreparedVersions @cache(policy: NetworkOnly) {
+  preparedVersions {
+    id
+    description
+    sizeBytes
+    lastUsedAt
+    work {
+      id
+      title
+    }
+  }
+}
+
+query SmartMarksForWork($work: ID!) @cache(policy: NetworkOnly) {
+  mySmartTranscodeMarks(workId: $work) {
+    device {
+      id
+    }
+    state
+    progress
+  }
+  myDevices {
+    id
+    smartTranscode
+  }
+}
+
+mutation MarkForSmartTranscoding($work: ID!, $device: ID) {
+  markForSmartTranscoding(workId: $work, deviceId: $device) {
+    state
+  }
+}
+
+mutation UnmarkForSmartTranscoding($work: ID!, $device: ID) {
+  unmarkForSmartTranscoding(workId: $work, deviceId: $device) {
+    markedAt
+  }
+}

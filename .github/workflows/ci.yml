@@ -32,6 +32,7 @@ jobs:
       cargo: ${{ steps.filter.outputs.cargo }}
       nix: ${{ steps.filter.outputs.nix }}
       tv: ${{ steps.filter.outputs.tv }}
+      svelte_tv: ${{ steps.filter.outputs.svelte_tv }}
       site: ${{ steps.filter.outputs.site }}
       flutter: ${{ steps.filter.outputs.flutter }}
     steps:
@@ -67,6 +68,18 @@ jobs:
               - *schema
               - solidtv/**
               - lib/ts/**
+            svelte_tv:
+              - *ci
+              - *schema
+              - lib/ts/**
+              - sveltetv/**
+              - solidtv/public/**
+              - solidtv/hosts/android/**
+              - solidtv/hosts/webos/icon.png
+              - solidtv/hosts/webos/largeIcon.png
+              - justfile
+              - tasks/svelte-tv.just
+              - scripts/tasks/svelte-tv.sh
             site:
               - *ci
               - site/**
@@ -118,7 +131,7 @@ jobs:
 
   tv:
     needs: changes
-    if: needs.changes.outputs.tv == 'true'
+    if: needs.changes.outputs.tv == 'true' || needs.changes.outputs.svelte_tv == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -130,7 +143,12 @@ jobs:
           name: noflex
           authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
           skipPush: ${{ github.ref != 'refs/heads/main' }}
-      - run: nix develop .#no-flutter --command sh -c 'cd solidtv && npm ci && npm run check && for target in browser tizen webos android firebolt; do npx vite build --mode "$target" || exit 1; done'
+      - if: needs.changes.outputs.tv == 'true'
+        run: nix develop .#no-flutter --command sh -c 'cd solidtv && npm ci && npm run check && for target in browser tizen webos android firebolt; do npx vite build --mode "$target" || exit 1; done'
+      - if: needs.changes.outputs.svelte_tv == 'true'
+        run: nix develop .#no-flutter --command sh -c 'cd sveltetv && npm ci --strict-peer-deps && npm run check && npm run build && npm run build:android'
+      - if: needs.changes.outputs.svelte_tv == 'true'
+        run: nix develop .#no-flutter --command just svelte-tv package webos
 
   site:
     needs: changes

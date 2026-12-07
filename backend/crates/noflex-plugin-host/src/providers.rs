@@ -102,7 +102,8 @@ impl ProviderContract {
 pub struct ProviderDependency {
     /// Qualified contract name, including standard `noflex/…` names.
     pub contract: String,
-    /// Exact compatibility boundary.
+    /// Exact compatibility boundary; omitted for a core `noflex/…` contract.
+    #[serde(default)]
     pub major: u16,
     /// Lowest compatible minor.
     #[serde(default)]
@@ -163,10 +164,14 @@ fn custom_contract(s: &str) -> bool {
     })
 }
 
+/// A core contract's operation. Core contracts are typed in the WIT, so the
+/// plugin API version fixes their shape and they carry no version (0.0);
+/// only plugin-defined contracts, whose payloads the API can't see into,
+/// version themselves.
 fn standard_op((contract, name): (&str, &str)) -> Operation {
     Operation {
         contract: contract.into(),
-        major: 1,
+        major: 0,
         min_minor: 0,
         name: name.into(),
     }
@@ -175,7 +180,8 @@ fn standard_op((contract, name): (&str, &str)) -> Operation {
 fn valid_operation(op: &Operation) -> bool {
     (custom_contract(&op.contract) && op.major != 0 && valid_name(&op.name))
         || [RATINGS, EMBEDDINGS].contains(&(op.contract.as_str(), op.name.as_str()))
-            && op.major != 0
+            && op.major == 0
+            && op.min_minor == 0
 }
 
 /// Reject unsupported, ambiguous or unbounded contract declarations.
@@ -432,7 +438,7 @@ fn compatible<'a>(
             .max_by_key(|p| p.minor)?;
         return Some((best.minor, best.idempotent.contains(&op.name), None));
     }
-    if op.major != 1 || op.min_minor != 0 {
+    if op.major != 0 || op.min_minor != 0 {
         return None;
     }
     match (op.contract.as_str(), op.name.as_str()) {

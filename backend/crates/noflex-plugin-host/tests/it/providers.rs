@@ -223,7 +223,6 @@ const OPTIONAL_RATINGS: &str = r#"
 [[provider_dependencies]]
 contract = "noflex/ratings"
 operation = "fetch"
-major = 1
 "#;
 
 #[tokio::test]

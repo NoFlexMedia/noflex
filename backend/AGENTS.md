@@ -87,7 +87,8 @@ Don't break these, or those in a crate's `AGENTS.md`, without an architecture di
 ### Plugin ABI versioning
 
 - The WIT in `noflex-plugin-wit/wit/` is canonical; each provider trait in `noflex-core/src/providers/` mirrors one hook.
-- Pre-1.0, the WIT, host runtime, SDK, every shipped plugin, and the fixture guests under `noflex-plugin-host/tests/fixtures/` move together in **one co-versioned change**: bump `noflex-plugin-wit`'s `VERSION`/`API_MINOR` and every manifest's `noflex_api_version`. No shims, no mixed versions. wasmtime and wit-bindgen bumps follow the same rule.
+- Pre-1.0, the WIT, host runtime, SDK, every shipped plugin, and the fixture guests under `noflex-plugin-host/tests/fixtures/` move together in **one co-versioned change**. The ABI stays at `0.1` until the first release; after it, bump `noflex-plugin-wit`'s `VERSION`/`API_MINOR` and every manifest's `noflex_api_version` with each change. No shims, no mixed versions. wasmtime and wit-bindgen bumps follow the same rule.
+- **Only opaque payloads carry a version of their own** (custom event topics, plugin-defined provider contracts, extension analysis results). What the WIT types (built-in topics, core `noflex/…` contracts) is covered by the API version and carries none; never add a per-topic or per-contract version to it.
 - Guests import WASI 0.3 alone; the host links `wasmtime_wasi::p3` and nothing from 0.2. `wit/deps/` is the WASI 0.3 WIT the pinned `wasmtime-wasi` ships: replace it when wasmtime moves.
 - From 1.0, the trait surface is semver-stable: add methods with default implementations; change a signature by shipping `FooProvider2`, deprecating the old trait, and removing it after two minor versions. Review the `cargo public-api` diff of `noflex-core` whenever a provider trait changes.
 

@@ -66,7 +66,8 @@ interface host-providers {
 
     /// Compatible live providers, in operator preference order. Standard
     /// operations are `noflex/ratings:fetch` and `noflex/text-embeddings:embed`,
-    /// both version 1.0. Use their typed calls, not opaque invoke.
+    /// typed here, so the plugin API version covers them and they carry no
+    /// version: discover them at 0.0. Use their typed calls, not opaque invoke.
     discover: async func(op: operation) -> result<list<candidate>, call-error>;
 
     /// Dispatch at most once. An explicit provider must also be authorized.

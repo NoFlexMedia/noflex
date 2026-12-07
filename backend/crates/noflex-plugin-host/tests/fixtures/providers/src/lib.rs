@@ -154,7 +154,7 @@ impl provider_operations::Guest for Fixture {
 async fn embeddings() -> Result<Vec<host_providers::Candidate>, CallError> {
     host_providers::discover(Operation {
         contract: "noflex/text-embeddings".into(),
-        major: 1,
+        major: 0,
         min_minor: 0,
         name: "embed".into(),
     })

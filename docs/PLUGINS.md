@@ -303,7 +303,7 @@ A provider exports `provider-operations.handle-operation` and declares `[[provid
 
 `discover` matches the operation, exact major, and minimum minor among live allowed providers. `invoke` tries the first compatible provider (or an allowed explicit ID); `invoke-fallback` retries only across providers declaring the operation idempotent. Custom payloads are buffered up to 64 KiB each way. Nested calls retain the original deadline, caller budget, and causal identity, and reject cycles. Use `[[provider_dependencies]]` to declare contracts you need; missing required dependencies prevent serving provider calls until resolved.
 
-`noflex/ratings` and `noflex/text-embeddings` use the existing first-party hooks through `fetch-ratings` and `embed-text`. Embedding selection and fallback require the exact model identity. A custom provider must opt in with `provider_service = true` before using its own service credentials or allowlisted egress; delegated user IDs are attribution, not permission to read user storage or media.
+`noflex/ratings` and `noflex/text-embeddings` use the existing first-party hooks through `fetch-ratings` and `embed-text`. They're typed in the WIT, so they carry no version: discover or depend on them at 0.0, omitting `major`. Embedding selection and fallback require the exact model identity. A custom provider must opt in with `provider_service = true` before using its own service credentials or allowlisted egress; delegated user IDs are attribution, not permission to read user storage or media.
 
 ## Settings
 
@@ -598,6 +598,12 @@ interval_ms = 60_000
 ## ABI stability
 
 Plugins build for `wasm32-wasip3` on the component-model async ABI, which upstream still changes. Until Component Model 1.0 / WASI 1.0 freeze it, the host and plugins are co-versioned: `noflex_api_version` must match the host exactly, and an upstream break bumps the WIT, host, SDK and every first-party plugin together, with no compatibility shims. Rebuild your plugin against the matching `noflex-plugin-wit` when you upgrade NoFlex.
+
+What carries a version of its own depends on whether the API can see its shape:
+
+- **Typed in the WIT** (built-in event topics, `noflex/ratings`, `noflex/text-embeddings`, typed analysis results): the API version covers it, and it carries none. Built-in events have `version` 0; core contracts are discovered at 0.0.
+- **Opaque bytes** (custom event topics, plugin-defined provider contracts, extension analysis results): the bytes' owner versions their schema, and consumers match it.
+- **Implementations** (a provider's `implementation` and `model` on an analysis result) are recorded for provenance, so changing one reanalyses rather than mixing results.
 
 `wasm32-wasip3` differs from native targets:
 

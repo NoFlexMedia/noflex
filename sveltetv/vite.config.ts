@@ -18,12 +18,12 @@ const alias = Object.entries(tsconfig.compilerOptions.paths).map(([name, [path]]
   return { find: new RegExp(`^\\${name}$`), replacement: here(path) };
 });
 
-function webOSPolyfills(): Plugin {
+function packagedPolyfills(): Plugin {
   return {
-    name: "noflex-webos-polyfills",
+    name: "noflex-packaged-polyfills",
     transform: {
       filter: { id: here("src/main.ts") },
-      handler: (code) => `import "./webos-polyfills.js";\n${code}`,
+      handler: (code) => `import "./packaged-polyfills.js";\n${code}`,
     },
   };
 }
@@ -32,14 +32,14 @@ function publicDataUrl(path: string, type: string) {
   return `data:${type};base64,${readFileSync(here(`public/${path}`)).toString("base64")}`;
 }
 
-function webOSFontAtlases() {
+function packagedFontAtlases() {
   return Object.fromEntries([400, 600, 700].map((weight) => [weight, {
     atlasUrl: publicDataUrl(`fonts/Inter-${weight}.msdf.png`, "image/png"),
     atlasDataUrl: publicDataUrl(`fonts/Inter-${weight}.msdf.json`, "application/json"),
   }]));
 }
 
-function frameworkNotices(webos: boolean): Plugin {
+function frameworkNotices(packaged: boolean): Plugin {
   return {
     name: "noflex-tv-notices",
     apply: "build",
@@ -49,7 +49,7 @@ function frameworkNotices(webos: boolean): Plugin {
         this.emitFile({ type: "asset", fileName: `licenses/sveltetv/${file}`, source: readFileSync(join(packageDir, file)) });
       }
       this.emitFile({ type: "asset", fileName: "licenses/solidtv-renderer/NOTICE", source: readFileSync(join(packageDir, "engine/NOTICE")) });
-      if (webos) {
+      if (packaged) {
         const coreJs = dirname(fileURLToPath(import.meta.resolve("core-js/package.json")));
         this.emitFile({ type: "asset", fileName: "licenses/core-js/LICENSE", source: readFileSync(join(coreJs, "LICENSE")) });
       }
@@ -58,16 +58,16 @@ function frameworkNotices(webos: boolean): Plugin {
 }
 
 export default defineConfig(async ({ mode }) => {
-  const target = mode === "webos" || mode === "android" ? mode : "browser";
-  const webos = target === "webos";
+  const target = mode === "webos" || mode === "tizen" || mode === "android" ? mode : "browser";
+  const packaged = target === "webos" || target === "tizen";
   return {
     base: "./",
     publicDir: here("public"),
     define: {
       __DEV__: mode === "development",
       __TARGET__: JSON.stringify(target),
-      __WEBOS_FONT_ATLASES__: webos ? JSON.stringify(webOSFontAtlases()) : "undefined",
-      __WEBOS_IMAGES__: webos ? JSON.stringify({
+      __PACKAGED_FONT_ATLASES__: packaged ? JSON.stringify(packagedFontAtlases()) : "undefined",
+      __PACKAGED_IMAGES__: packaged ? JSON.stringify({
         "brand.png": publicDataUrl("brand.png", "image/png"),
         "icons.png": publicDataUrl("icons.png", "image/png"),
       }) : "undefined",
@@ -77,15 +77,15 @@ export default defineConfig(async ({ mode }) => {
     },
     plugins: [
       await houdini(),
-      webos && webOSPolyfills(),
-      webos && legacyProps(),
+      packaged && packagedPolyfills(),
+      packaged && legacyProps(),
       svelteTV(),
-      frameworkNotices(webos),
-      webos && classicPage({ index: here("index.html"), entry: "./src/main.ts", fileName: "app.js" }),
+      frameworkNotices(packaged),
+      packaged && classicPage({ index: here("index.html"), entry: "./src/main.ts", fileName: "app.js" }),
     ],
     build: {
       outDir: `dist/${target}`,
-      ...(webos ? {} : { target: "chrome109" }),
+      ...(packaged ? {} : { target: "chrome109" }),
       license: { fileName: "licenses/dependencies.md" },
     },
     resolve: { alias },

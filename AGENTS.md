@@ -9,7 +9,7 @@ Each project directory has an `AGENTS.md` for its stack, commands, and conventio
 - [`backend/AGENTS.md`](backend/AGENTS.md) — Rust workspace and cross-crate invariants; each major crate and `plugins/` has its own.
 - [`web/AGENTS.md`](web/AGENTS.md) — SvelteKit client.
 - [`flutter/AGENTS.md`](flutter/AGENTS.md) — Flutter app: signals, navigation, GraphQL, test devices; player, downloads, Cast, auth and admin under `lib/features/`.
-- [`sveltetv/AGENTS.md`](sveltetv/AGENTS.md) — TV app: rendering, focus, Android TV and LG webOS hosts.
+- [`sveltetv/AGENTS.md`](sveltetv/AGENTS.md) — TV app: rendering, focus, and device hosts.
 - [`cast/AGENTS.md`](cast/AGENTS.md) — the Google Cast receiver and how senders drive it.
 - [`lib/AGENTS.md`](lib/AGENTS.md) — source shared between clients.
 - [`site/AGENTS.md`](site/AGENTS.md) — noflex.dev: marketing, legal and support pages, and the Cast receiver's host.
@@ -42,7 +42,7 @@ Each project directory has an `AGENTS.md` for its stack, commands, and conventio
 - `backend/` — Cargo workspace: crates in `backend/crates/`, first-party WASM plugins in `backend/plugins/`, `cargo xtask` in `backend/xtask/`.
 - `web/` — SvelteKit client, embedded into the server binary at build time.
 - `flutter/` — Flutter app for Android, iOS, macOS, Windows and Linux.
-- `sveltetv/` — Svelte TV app for Android TV and LG webOS, with a browser build for development.
+- `sveltetv/` — One Svelte TV app with [device hosts](sveltetv/README.md) and a browser build for development.
 - `cast/` — the Google Cast receiver, served from the site.
 - `lib/` — source shared between clients, split by language: `lib/ts/` for `web/` and `sveltetv/`.
 - `site/` — the website at noflex.dev, a prerendered SvelteKit site.

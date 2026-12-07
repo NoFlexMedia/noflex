@@ -136,6 +136,7 @@ jobs:
           skipPush: ${{ github.ref != 'refs/heads/main' }}
       - run: nix develop .#no-flutter --command sh -c 'just tv setup && just tv check && just tv build browser && just tv build android'
       - run: nix develop .#no-flutter --command just tv package webos
+      - run: nix develop .#no-flutter --command just tv build tizen
 
   site:
     needs: changes

@@ -34,13 +34,14 @@ site:
     npm run check
     npm run build
 
-# Check the TV app and build browser, Android, and staged webOS assets.
+# Check the TV app and build browser, Android, webOS and Tizen assets.
 [working-directory('..')]
 tv:
     just tv check
     just tv build browser
     just tv build android
     just tv build webos
+    just tv build tizen
 
 # Format-check, analyze and test the Flutter app.
 [working-directory('../flutter')]

@@ -3,7 +3,7 @@
 import type { FontLoadOptions } from "sveltetv";
 
 type Weight = 400 | 600 | 700;
-declare const __WEBOS_FONT_ATLASES__: Record<Weight, { atlasUrl: string; atlasDataUrl: string }> | undefined;
+declare const __PACKAGED_FONT_ATLASES__: Record<Weight, { atlasUrl: string; atlasDataUrl: string }> | undefined;
 
 const base = import.meta.env.BASE_URL;
 const metrics = { ascender: 2728, descender: -680, lineGap: 0, unitsPerEm: 2816 };
@@ -12,7 +12,7 @@ function face(fontFamily: string, weight: Weight): FontLoadOptions {
   return {
     type: "msdf",
     fontFamily,
-    ...(__WEBOS_FONT_ATLASES__?.[weight] ?? {
+    ...(__PACKAGED_FONT_ATLASES__?.[weight] ?? {
       atlasUrl: `${base}fonts/Inter-${weight}.msdf.png`,
       atlasDataUrl: `${base}fonts/Inter-${weight}.msdf.json`,
     }),

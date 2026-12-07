@@ -23,11 +23,11 @@ check:
 dev server='http://127.0.0.1:28793':
     VITE_NOFLEX_SERVER="$1" npm run dev
 
-# Build Android (default), webOS, or browser assets into sveltetv/dist/.
+# Build Android (default), webOS, Tizen, or browser assets into sveltetv/dist/.
 build target='android':
     @"{{ script }}" build "$1"
 
-# Build a debug-signed Android APK (default) or a webOS preview IPK into dist/tv/.
+# Build an Android APK (default), webOS preview IPK, or Tizen preview WGT (requires TIZEN_PROFILE) into dist/tv/.
 package target='android': (build target)
     @"{{ script }}" package "$1"
 

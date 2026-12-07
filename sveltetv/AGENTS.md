@@ -5,7 +5,7 @@
 - Keep app-wide reactive services in `src/lib/*.svelte.ts`. Houdini validates `src/lib/graphql/*.gql` against the same committed SDL as web. Preserve the TV's per-viewer device sessions and pass asset/stream paths through the owning server's URL helpers.
 - Keep ten-foot layout and focus treatments in line with [DESIGN.md](../DESIGN.md). Use `src/theme.ts` and the artwork, font and icon assets in `public/`.
 - Keep the canvas transparent over native playback on Android. Read [`hosts/android/AGENTS.md`](hosts/android/AGENTS.md) before changing its WebView or Media3 integration.
-- The webOS app in `hosts/webos/` runs from `file://`, which needs a classic bundle and sends `null` as its origin.
+- The webOS and Tizen packages run from `file://`: keep the code in one classic ES5 script and embed fonts and local sprites so they need no local-file fetch. Test sign-in and playback against the server from the app's actual origin.
 
 ## Signing in
 

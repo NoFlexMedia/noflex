@@ -7,6 +7,7 @@
 import { browserDeviceName } from "$devices";
 import type { ClientCapabilities } from "$codecs";
 import type { VideoPlayer } from "$lib/player/types.js";
+import { exitTizen } from "./tizen.js";
 
 export interface HostStorage {
   get(key: string): string | null;
@@ -64,10 +65,11 @@ function targetDeviceName(): string {
   if (__TARGET__ === "browser") return browserDeviceName(navigator);
   // An APK from before the host could say.
   if (__TARGET__ === "android") return declaredGlobal("NoFlexHost")?.deviceName?.() ?? "Android TV";
-  return "LG TV";
+  return __TARGET__ === "tizen" ? "Samsung TV" : "LG TV";
 }
 
 function exitTarget(): (() => void) | undefined {
+  if (__TARGET__ === "tizen") return exitTizen;
   // disableBackHistoryAPI leaves leaving to us; webOS's own launcher takes it from here.
   if (__TARGET__ === "webos") return () => window.close();
   if (__TARGET__ === "android") return () => declaredGlobal("NoFlexHost")?.exit();

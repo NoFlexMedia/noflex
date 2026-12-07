@@ -57,6 +57,7 @@ writeFileSync("public/brand.png", mark(256));
 const write = (path, png) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, png); };
 write("hosts/webos/icon.png", mark(80));
 write("hosts/webos/largeIcon.png", mark(130));
+write("hosts/tizen/icon.png", mark(512));
 write("hosts/android/app/src/main/res/mipmap-xhdpi/ic_launcher.png", mark(192));
 // The Android TV tile uses the page's background.
 const placed = (x, y, size) => `<svg x="${x}" y="${y}" width="${size}" height="${size}" viewBox="0 0 64 64">${inner(brand)}</svg>`;

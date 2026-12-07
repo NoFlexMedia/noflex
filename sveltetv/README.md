@@ -1,8 +1,19 @@
 # NoFlex for Svelte TV
 
-NoFlex's TV app uses Svelte TV for the scene and has sideloadable packages for
-Android TV and LG webOS. Both packages use `dev.noflex.tv.svelte`. The hosts
-are in `hosts/` and the bundled artwork and fonts are in `public/`.
+NoFlex shares one Svelte TV scene across devices. The hosts are in `hosts/`
+and the bundled artwork and fonts are in `public/`. A preview package is for
+sideloading, not a claim of device or store support.
+
+| Priority | Platform | Host and status |
+| --- | --- | --- |
+| Primary | Android TV / Google TV | Sideload preview: Android WebView and native Media3. |
+| Primary | LG webOS | Sideload preview: packaged web app and HTML video. |
+| Primary | Samsung Tizen | Sideload preview: signed web widget and HTML video. Start device testing with Tizen 6.0 (2021 models). |
+| Primary | Amazon Fire TV | Fire OS can reuse the Android APK, pending device testing. [Vega OS](https://developer.amazon.com/apps-and-games/vega) devices need a separate host. |
+| Primary | Apple TV | Planned: [Svelte TV's native canvas host](https://github.com/GodTamIt/svelte-tv/blob/v0.1.0/hosts/README.md#tvos-and-ios) with AVPlayer. A web wrapper won't work on tvOS. |
+| Primary | Xbox One / Series X\|S | Planned: packaged [WebView2 host](https://learn.microsoft.com/en-us/microsoft-edge/webview2/get-started/winui2); verify the renderer, controller input and playback in Xbox Dev Mode. |
+| Secondary | VIZIO OS (SmartCast) | Candidate for the hosted web app, subject to [partner onboarding](https://developer.vizio.com/) and on-device testing. |
+| Secondary | VIDAA | Candidate for the hosted web app, subject to [partner onboarding](https://vidaasupport.freshdesk.com/support/solutions/articles/80001216175-new-app-partner-onboarding) and on-device testing. |
 
 From the NoFlex worktree, enter the default Nix shell and install the locked
 dependencies, including the pinned [Svelte TV v0.1.0 release](https://github.com/GodTamIt/svelte-tv/releases/tag/v0.1.0):
@@ -15,10 +26,10 @@ just tv dev http://127.0.0.1:28793
 ```
 
 `just svelte-tv` is an alias for `just tv`. `just tv build <target>` writes to
-`sveltetv/dist/<target>/` for `browser`, `android` (the default) or `webos`.
-The browser build is for development: it uses the same TV scene with keyboard
-and mouse input and the HTML video adapter instead of Media3. It hasn't been
-verified on Tizen, RDK or Apple TV.
+`sveltetv/dist/<target>/` for `browser`, `android` (the default), `webos`, or
+`tizen`. The browser build is for development. It uses the same TV scene
+with keyboard and mouse input and the HTML video adapter instead of Media3;
+it is not an installable console or TV package.
 
 All builds use Houdini-generated operations and the same
 GraphQL schema as the web app. The TV uses the Houdini runtime directly so each
@@ -40,6 +51,12 @@ server on your workstation, give the TV the workstation's LAN address and start
 the demo with a matching `--bind` and `--advertise`; the TV cannot reach your
 workstation's loopback address.
 
+Use the same APK on Fire OS-based Fire TV devices with ADB debugging on.
+The APK needs Android API 23 or newer and a WebView that runs the TV scene.
+[Fire OS 6](https://developer.amazon.com/docs/fire-tv/fire-os-overview) is the
+first Fire OS version that meets the Android API requirement. The preview is
+unverified on Fire TV and is not a Vega OS package or an Amazon Appstore release.
+
 ## LG webOS preview
 
 Run `just tv build webos` to stage the classic bundle, app manifest and
@@ -58,5 +75,41 @@ Leave the server's `cross_origin` setting enabled (the default), and create the
 first account in a browser before connecting the TV: the server won't answer
 cross-origin requests until that account exists.
 
-Playback on physical LG TVs, including Dolby Vision, is unverified. The TV
-packages are for sideloading, not store releases.
+Playback on physical LG TVs, including Dolby Vision, is unverified.
+
+## Samsung Tizen preview
+
+Install [Tizen Studio with the TV and Samsung Certificate extensions](https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/installing-tv-sdk.html),
+turn on Developer Mode on the TV, and create a Samsung signing profile for
+that device. Put Tizen Studio's `tizen` CLI on `PATH` and check `tizen version`
+in the packaging shell. The Linux SDK launcher expects `/bin/bash`, which a
+stock NixOS setup lacks. If the CLI can't find the profile, point it at
+Certificate Manager's file with
+`tizen cli-config "default.profiles.path=/path/to/profiles.xml"`.
+
+```sh
+TIZEN_PROFILE=YOUR_PROFILE just tv package tizen
+```
+
+`just tv build tizen` stages the widget without signing. The packaging command
+builds and signs it, then writes a `.wgt` to `dist/tv/`. Install the signed widget
+with Tizen Studio or `tizen install`; `just tv install` is Android-only.
+The widget loads a classic bundle from `file://`, as on webOS. Keep the
+server's `cross_origin` setting enabled and set up its first account in a
+browser. Playback and remote input on physical Samsung TVs are unverified.
+The preview uses HTML video; validate server-transcoded HLS before deciding
+whether it needs a [Samsung AVPlay adapter](https://developer.samsung.com/smarttv/develop/guides/multimedia/media-playback/using-avplay.html).
+
+## Qualifying a new TV host
+
+A package that builds is not yet a supported target. On the oldest device we
+intend to support, verify startup, D-pad and Back, QR sign-in and session
+restore, and both direct play and server-transcoded playback (seek, audio,
+subtitles, resume and suspend). Advertise codec and HDR capabilities only
+where they work on the device.
+
+Keep the shared Svelte scene. Platform-specific storage, input, lifecycle,
+networking and video belong in the host. For Xbox and the hosted apps, test
+access to a LAN server from the app's actual origin: an HTTPS app may be
+blocked from reaching a plain HTTP or private-network server. Do not disable
+origin security or require a public server to work around it.

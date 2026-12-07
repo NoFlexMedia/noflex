@@ -43,7 +43,7 @@ NoFlex is a self-hosted media server for movies, shows, music, live TV and photo
 ### And the rest
 
 - **Bring your library as it is.** Tidy layouts like `Breaking Bad (2008)/Season 01/Breaking Bad - s01e01 - Pilot.mkv` and `Inception (2010) {edition-Director's Cut}.mkv` work, and so do release names like `Inception.2010.1080p.BluRay.x264-SPARKS.mkv`, season folders in a dozen languages or like `Game of Thrones Season 1 (1080p Tigole)`, and one show split across `Season 01 (1080p)` and `Season 01 (4K)`. Local artwork, sidecar subtitles and multi-part films are read as they are.
-- **Every screen:** a web client built into the server, one Flutter app for phones, tablets, foldables and desktops, and one Svelte TV app with sideloadable builds for Android TV and LG webOS. [noflex.dev](https://noflex.dev/#apps) lists where each app stands.
+- **Every screen:** a web client built into the server, one Flutter app for phones, tablets, foldables and desktops, and one [Svelte TV app](sveltetv/) with sideload previews for Android TV, compatible Fire OS devices, LG webOS and Samsung Tizen. [noflex.dev](https://noflex.dev/#apps) lists where each app stands.
 - **NoFlex Connect:** send a title to the TV and steer it from your phone, plus AirPlay and Google Cast from the browser (Cast is untested on real devices).
 - **Shared devices:** "Who's watching?" profiles, PINs enforced by the server, and QR-code sign-in on TVs.
 - **Live TV and DVR** from M3U and XMLTV sources.
@@ -62,7 +62,7 @@ NoFlex is a self-hosted media server for movies, shows, music, live TV and photo
 - **Plugins: WebAssembly components** in Wasmtime: metadata and artwork providers, external login, scrobblers, notifications, subtitles and embeddings. They reach the network and host only through narrow imports, and first-party plugins use the same boundary.
 - **Web: SvelteKit.** `web/` is a Svelte 5 client using Houdini for GraphQL, embedded into the server binary and served from the same origin. `site/` is [noflex.dev](https://noflex.dev), prerendered.
 - **Apps: Flutter.** `flutter/` is one app for Android, iOS, macOS, Windows and Linux, from phones to foldables to desktop windows. It plays through libmpv, preferring what the device decodes in hardware.
-- **TVs: Svelte TV.** [`sveltetv/`](sveltetv/) is built for a remote and drawn on the GPU rather than the DOM. It builds a debug-signed Android TV APK, an LG webOS `.ipk` and a browser build for development. Android plays through Media3 under the interface; playback on physical LG TVs, including Dolby Vision, is unverified.
+- **TVs: Svelte TV.** [`sveltetv/`](sveltetv/) is built for a remote and drawn on the GPU rather than the DOM. It builds an Android APK, an LG webOS `.ipk`, a Samsung Tizen `.wgt` and a browser build for development. Android plays through Media3 under the interface. See the [TV target list](sveltetv/README.md) for device and packaging requirements.
 - **Storage: Turso**, an in-process, SQLite-compatible engine, behind a backend-agnostic `Storage` trait. Another engine is a crate that passes the shared conformance suite.
 - **Nix.** One flake provides the dev shell, the packages, CI checks and a hardened NixOS module.
 

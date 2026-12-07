@@ -4,18 +4,21 @@ import { Config, createRenderer, loadFonts, useFocusManager } from "sveltetv";
 import { PackagedWebPlatform } from "sveltetv/packaged";
 import { player } from "$lib/playback.svelte.js";
 import { start } from "$lib/session.svelte.js";
+import { registerTizenKeys } from "$lib/tizen.js";
 import { sceneSize } from "$lib/viewport.js";
 import { color, ease, type } from "./theme.js";
 import { fonts } from "./fonts.js";
 import App from "./App.svelte";
 
 const webos = __TARGET__ === "webos";
+const tizen = __TARGET__ === "tizen";
+const packaged = webos || tizen;
 const keys = {
-  Back: ["Back", "GoBack", "BrowserBack", "Backspace", "Escape", 8, 27, ...(webos ? [461] : [])],
+  Back: ["Back", "GoBack", "BrowserBack", "Backspace", "Escape", 8, 27, ...(webos ? [461] : tizen ? [10009] : [])],
   Enter: ["Enter", "Select", 13],
   Play: ["MediaPlay", "Play", 415],
   Pause: ["MediaPause", "Pause", 19],
-  PlayPause: ["MediaPlayPause", "PlayPause", 179],
+  PlayPause: ["MediaPlayPause", "PlayPause", 179, ...(tizen ? [10252] : [])],
   Stop: ["MediaStop", "Stop", 413],
   FastForward: ["MediaFastForward", "FastForward", 417],
   Rewind: ["MediaRewind", "Rewind", 412],
@@ -47,13 +50,14 @@ async function mount() {
     devicePhysicalPixelRatio: physicalRatio,
     clearColor: 0,
     textureMemory: { criticalThreshold: 200e6, targetThresholdLevel: 0.8 },
-    platform: webos ? PackagedWebPlatform : undefined,
+    platform: packaged ? PackagedWebPlatform : undefined,
     // Image workers use XHR directly, bypassing the packaged platform.
-    numImageWorkers: !webos && typeof createImageBitmap === "function" ? 1 : 0,
+    numImageWorkers: !packaged && typeof createImageBitmap === "function" ? 1 : 0,
     imageDecodeConcurrency: typeof createImageBitmap === "function" ? 4 : 2,
     boundsMargin: 400,
   }, target);
   const stopKeys = useFocusManager(keys);
+  if (tizen) registerTizenKeys();
   try {
     await loadFonts(fonts);
     scene.render(App, { originX, originY });

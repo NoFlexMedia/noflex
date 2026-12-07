@@ -20,14 +20,20 @@ die() {
 build() {
   local target=${1-android}
   case $target in
-  android | webos) (cd "$tv" && npm run "build:$target") ;;
+  android | webos | tizen) (cd "$tv" && npm run "build:$target") ;;
   browser) (cd "$tv" && npm run build) ;;
-  *) die "unknown target '$target'; expected android, webos or browser" ;;
+  *) die "unknown target '$target'; expected android, webos, tizen or browser" ;;
   esac
-  if [ "$target" = webos ]; then
+  case $target in
+  webos)
     local webos=$tv/hosts/webos
     cp "$webos/appinfo.json" "$webos/icon.png" "$webos/largeIcon.png" "$tv/dist/webos/"
-  fi
+    ;;
+  tizen)
+    local tizen=$tv/hosts/tizen
+    cp "$tizen/config.xml" "$tizen/icon.png" "$tv/dist/tizen/"
+    ;;
+  esac
 }
 
 package_android() {
@@ -45,11 +51,37 @@ package_webos() {
   (cd "$tv" && node_modules/.bin/ares-package dist/webos --outdir "$out" --no-minify)
 }
 
+package_tizen() (
+  [ -n "${TIZEN_PROFILE:-}" ] || die "set TIZEN_PROFILE to your Samsung TV certificate profile"
+  command -v tizen >/dev/null || die "tizen isn't on PATH; install Samsung's Tizen Studio CLI"
+  local stage=$tv/dist/tizen asset
+  for asset in index.html app.js styles.css config.xml icon.png; do
+    [ -f "$stage/$asset" ] || die "Tizen asset '$asset' is missing; run just tv build tizen"
+  done
+  mkdir -p "$out"
+  local temp
+  temp=$(mktemp -d "$out/.tizen.XXXXXX")
+  trap 'rm -rf -- "$temp"' EXIT
+  tizen package -t wgt -s "$TIZEN_PROFILE" -o "$temp" -- "$stage"
+
+  # Tizen Studio can exit 0 with an unsigned widget if the profile is missing.
+  shopt -s nullglob
+  local widgets=("$temp"/*.wgt)
+  [ "${#widgets[@]}" -eq 1 ] || die "Tizen Studio did not produce one widget"
+  local signature
+  for signature in author-signature.xml signature1.xml; do
+    unzip -p "${widgets[0]}" "$signature" >"$temp/$signature" && [ -s "$temp/$signature" ] ||
+      die "the widget is unsigned; check your Samsung TV certificate profile"
+  done
+  mv -- "${widgets[0]}" "$out/"
+)
+
 package() {
   case ${1-android} in
   android) package_android ;;
   webos) package_webos ;;
-  *) die "unknown target '$1'; expected android or webos" ;;
+  tizen) package_tizen ;;
+  *) die "unknown target '$1'; expected android, webos or tizen" ;;
   esac
 }
 
@@ -75,5 +107,5 @@ case $command in
 build) build "$@" ;;
 package) package "$@" ;;
 install) install "$@" ;;
-*) die "usage: tv.sh build [android|webos|browser] | package [android|webos] | install [adb options] [-- install options]" ;;
+*) die "usage: tv.sh build [android|webos|tizen|browser] | package [android|webos|tizen] | install [adb options] [-- install options]" ;;
 esac

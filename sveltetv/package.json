@@ -9,6 +9,7 @@
     "build": "vite build",
     "build:android": "vite build --mode android",
     "build:webos": "vite build --mode webos",
+    "build:tizen": "vite build --mode tizen",
     "check": "npm run gql:generate && svelte-check --tsconfig ./tsconfig.json && vitest run",
     "gql:generate": "houdini generate",
     "assets:fonts": "node scripts/build-fonts.mjs",

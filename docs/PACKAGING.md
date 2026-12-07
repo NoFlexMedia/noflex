@@ -136,13 +136,14 @@ Locally, `flutter/android/key.properties` with `storeFile`, `storePassword`, `ke
 
 ## TV app
 
-From the repository root, enter the default shell with `nix develop` and run `just tv setup`. Then package the Svelte TV app for sideloading. Both packages use `dev.noflex.tv.svelte`; neither is part of the release workflow or available from a store.
+From the repository root, enter the default shell with `nix develop` and run `just tv setup`. Then package the Svelte TV app for sideloading. These previews aren't part of the release workflow or available from a store.
 
 | Command | Output | Install on a device |
 | --- | --- | --- |
-| `just tv package android` | `dist/tv/noflex-tv-svelte-android.apk`, debug-signed | `just tv install` uses ADB. |
+| `just tv package android` | `dist/tv/noflex-tv-svelte-android.apk`, debug-signed | `just tv install` uses ADB on Android TV and compatible Fire OS devices. |
 | `just tv package webos` | `dist/tv/dev.noflex.tv.svelte_0.0.1_all.ipk` | Enable [Developer Mode](https://webostv.developer.lge.com/develop/getting-started/developer-mode-app), register the TV in the webOS CLI, then use `ares-install`. |
+| `TIZEN_PROFILE=YOUR_PROFILE just tv package tizen` | A signed `.wgt` in `dist/tv/` | Enable Developer Mode on a Samsung TV and use Tizen Studio or `tizen install`. |
 
-`just tv build browser` writes a development build to `sveltetv/dist/browser/`, not a TV package. It hasn't been verified on Tizen, RDK or Apple TV. See the [Svelte TV README](../sveltetv/README.md) for the commands to sideload each package.
+`just tv build browser` writes a development build to `sveltetv/dist/browser/`, not a TV package. See the [Svelte TV README](../sveltetv/README.md) for the target list and each host's requirements.
 
-Leave the server's `cross_origin` setting enabled (the default) and create its first account in a browser before connecting the TV: the server doesn't answer cross-origin requests until then. Installed webOS packages run from `file://` with a `null` origin. Playback on physical LG TVs, including Dolby Vision, is unverified.
+Leave the server's `cross_origin` setting enabled (the default) and create its first account in a browser before connecting the TV: the server doesn't answer cross-origin requests until then. Installed webOS and Tizen packages run from `file://`. Playback on physical LG and Samsung TVs is unverified.

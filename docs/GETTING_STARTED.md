@@ -80,7 +80,7 @@ just tv setup
 just tv dev          # http://localhost:5174, pointed at http://127.0.0.1:28793
 ```
 
-[`PACKAGING.md`](PACKAGING.md#tv-app) covers sideloading on Android TV and LG webOS.
+[`PACKAGING.md`](PACKAGING.md#tv-app) covers sideloading on each available TV host.
 
 ## Install plugins
 

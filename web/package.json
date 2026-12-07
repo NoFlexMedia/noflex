@@ -18,7 +18,7 @@
     "hls.js": "1.7.4",
     "houdini": "2.0.13",
     "houdini-svelte": "3.0.7",
-    "maplibre-gl": "6.18.0",
+    "maplibre-gl": "6.21.0",
     "phosphor-svelte": "3.1.1",
     "simple-icons": "16.36.0",
     "svelte": "5.60.2"

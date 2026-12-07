@@ -22,6 +22,9 @@ const REFRESH_KEY = "noflex.refreshToken";
 const TAB_KEY = "noflex.tabId";
 // Long enough for a reloading tab's previous document to release its lock.
 const TAB_CLAIM_WAIT_MS = 3000;
+// A cached document lets go within a millisecond or two of being asked; a
+// copied tab waits this long before getting its own session.
+const TAB_COPY_WAIT_MS = 500;
 
 const browser = typeof window !== "undefined" && typeof sessionStorage !== "undefined";
 
@@ -52,11 +55,13 @@ function holdTabLock(id: string, waitMs: number): Promise<boolean> {
 async function claimTab(): Promise<void> {
   if (!("locks" in navigator)) return;
   const inherited = sessionStorage.getItem(TAB_KEY);
-  // Only a reload waits for its previous document to let go; a lock held by
-  // anything else is the original tab's.
+  // The lock is asked for, never looked up: this tab's previous document,
+  // kept in the back/forward cache after a typed address or a link, still
+  // holds it, and `locks.query()` says so, but asking evicts that document
+  // and is granted at once. A lock that stays held is the original tab's.
+  // A reload waits longer, for its previous document to unload.
   const reload = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "reload";
-  const held = inherited && !reload && (await navigator.locks.query()).held?.some((lock) => lock.name === `noflex.tab:${inherited}`);
-  if (inherited && !held && await holdTabLock(inherited, TAB_CLAIM_WAIT_MS)) return;
+  if (inherited && await holdTabLock(inherited, reload ? TAB_CLAIM_WAIT_MS : TAB_COPY_WAIT_MS)) return;
   if (inherited) clearSession();
   const id = crypto.randomUUID();
   sessionStorage.setItem(TAB_KEY, id);

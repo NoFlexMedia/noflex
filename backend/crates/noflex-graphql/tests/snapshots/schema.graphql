@@ -3537,6 +3537,16 @@ type Mutation {
 	"""
 	removePluginData(pluginId: String!): PluginDataRemoval!
 	"""
+	Make the caller a URL for a per-user webhook route, replacing any they
+	had, which stops working at once. The URL is answered this once.
+	"""
+	createPluginWebhookUrl(pluginId: String!, routeKey: String!): PluginWebhookUrl!
+	"""
+	Stop the caller's URL for a per-user webhook route. Answers the route
+	as it is now, without a URL, or null when they had none.
+	"""
+	revokePluginWebhookUrl(pluginId: String!, routeKey: String!): PluginWebhook
+	"""
 	Revoke one session: the caller's own, or anyone's as admin. Its
 	refresh token and every access token minted from it stop working
 	on their next request, since each request re-checks the session.
@@ -6513,6 +6523,46 @@ type PluginTaskHealth {
 }
 
 """
+A plugin's per-user webhook route, and whether the caller has a URL for it.
+"""
+type PluginWebhook {
+	"""
+	`<plugin id>/<route key>`.
+	"""
+	id: ID!
+	pluginId: String!
+	pluginName: String!
+	routeKey: String!
+	"""
+	What the plugin says the route is for.
+	"""
+	label: String
+	method: String!
+	"""
+	The path after the URL's token. A `{name}` part is the caller's to
+	fill in, as the service sending to it needs.
+	"""
+	path: String!
+	"""
+	When the caller's URL was made; null while they have none.
+	"""
+	createdAt: DateTime
+}
+
+"""
+A URL just made, shown this once.
+"""
+type PluginWebhookUrl {
+	webhook: PluginWebhook!
+	"""
+	Absolute when the server has a `public_url`; otherwise a path to
+	resolve against the address the service reaches the server at.
+	Whoever holds it acts as the caller on this route, so it's a secret.
+	"""
+	url: String!
+}
+
+"""
 How much other work the host is doing, from least to most. Ordered, so
 the overall level is the highest of the resources'.
 """
@@ -7002,6 +7052,11 @@ type Query {
 	scopes. Available after uninstall. Admin only.
 	"""
 	pluginStorageUsage(pluginId: String!): PluginKvUsage!
+	"""
+	The per-user webhook routes the caller can make a URL for: those of
+	loaded plugins an administrator granted, by plugin then manifest order.
+	"""
+	myPluginWebhooks: [PluginWebhook!]!
 	"""
 	Every `kind` image the loaded image providers offer for a work, to
 	pick one by hand: the library's preferred providers first, each

@@ -337,6 +337,12 @@ impl ServerExternalAuth {
         )?))
     }
 
+    /// The configured `public_url`, normalized without a trailing slash,
+    /// when it's valid.
+    pub fn public_url(&self) -> Option<&str> {
+        self.public_url.as_deref().ok()
+    }
+
     fn callback_uri(&self, plugin_id: &str) -> Result<String, ExternalAuthError> {
         let base = self
             .public_url

@@ -749,6 +749,9 @@ async fn run(
         live_tv: Some(live_tv),
         plugins: Some(plugin_registry.clone()),
         plugin_links: Some(plugin_links.clone()),
+        public_url: external_auth
+            .public_url()
+            .map(|url| noflex_graphql::PublicUrl(url.to_owned())),
         external_auth: Some(external_auth.clone()),
         media_url_signer: Some(Arc::new(noflex_server::stream::JwtMediaUrlSigner::new(
             jwt.clone(),

@@ -38,6 +38,7 @@ mod plugin_grants;
 mod plugin_lifecycle;
 mod plugin_links;
 mod plugin_settings;
+mod plugin_webhooks;
 mod preferences;
 mod profile;
 mod request_budget;

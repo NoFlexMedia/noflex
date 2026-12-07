@@ -75,6 +75,7 @@ mod plugin_analysis;
 mod plugin_grants;
 mod plugin_links;
 mod plugin_settings;
+mod plugin_webhooks;
 mod preferences;
 mod profile;
 mod recommend;
@@ -104,6 +105,7 @@ pub use playback_session::{
     PlaybackState, SmartDownloadFile, StreamQuality, SubtitleDelivery, TranscodeProgress,
 };
 pub use plugin_links::{LinkablePlugin, PluginLink, PluginLinkChallenge, PluginLinkService};
+pub use plugin_webhooks::{PluginWebhook, PluginWebhookUrl, PublicUrl, UNKNOWN_PLUGIN_WEBHOOK};
 pub use segments::SegmentDetection;
 pub use subscriptions::{ExportEvent, ExportEventBroadcaster};
 pub use watch::{WatchRoomAction, WatchRoomBus, WatchRoomEvent};
@@ -140,6 +142,7 @@ pub struct Query(
     plugin_analysis::PluginAnalysisQuery,
     plugin_links::PluginLinksQuery,
     plugin_settings::PluginSettingsQuery,
+    plugin_webhooks::PluginWebhooksQuery,
     metadata::MetadataQuery,
     sessions::SessionsQuery,
     search::SearchQuery,
@@ -190,6 +193,7 @@ pub struct Mutation(
     plugin_links::PluginLinksMutation,
     plugin_grants::PluginGrantsMutation,
     plugin_settings::PluginSettingsMutation,
+    plugin_webhooks::PluginWebhooksMutation,
     sessions::SessionsMutation,
     restrictions::RestrictionsMutation,
     watch::WatchMutation,
@@ -1018,6 +1022,9 @@ pub struct SchemaContext {
     pub photo_conversion_wake: Option<PhotoConversionWake>,
     /// Which of Photos' models the server has. Absent → none.
     pub photo_analysis: Option<Arc<dyn PhotoAnalysisModels>>,
+    /// Where external services reach the server. Absent → webhook URLs are
+    /// paths, for the client to resolve.
+    pub public_url: Option<PublicUrl>,
 }
 
 impl SchemaContext {
@@ -1135,6 +1142,9 @@ pub fn build_schema(ctx: SchemaContext) -> NoflexSchema {
     }
     if let Some(photo_analysis) = ctx.photo_analysis {
         builder = builder.data(photo_analysis);
+    }
+    if let Some(public_url) = ctx.public_url {
+        builder = builder.data(public_url);
     }
     builder = builder.data(ctx.photos.unwrap_or_default());
     if let Some(storage_locations) = ctx.storage_locations {

@@ -429,8 +429,9 @@ class _WatchRoomsScreenState extends State<WatchRoomsScreen> {
         // A veto disables the edge swipe entirely on iOS.
         canPop: !interceptBack || !_canShowAllRooms,
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop && interceptBack && _canShowAllRooms)
+          if (!didPop && interceptBack && _canShowAllRooms) {
             _focusId.value = null;
+          }
         },
         child: page,
       ),

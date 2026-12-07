@@ -17,7 +17,7 @@
     };
     # nixpkgs' sccache can't take a checkout's path out of rustc's cache keys.
     sccache = {
-      url = "github:mozilla/sccache/v0.21.0";
+      url = "github:mozilla/sccache/v0.20.1";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.flake-utils.follows = "flake-utils";
     };

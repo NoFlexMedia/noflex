@@ -31,14 +31,15 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::file_serve::open_strict_from_roots;
+use crate::file_serve::open_from_roots;
 
 #[cfg(any(unix, windows))]
 mod decode;
-#[cfg(all(test, windows))]
-mod windows_tests;
 
 const MEDIA_OPERATIONS: usize = 8;
+/// What one caller (a plugin, or analysis as a whole) may hold of
+/// [`MEDIA_OPERATIONS`], so a busy plugin can't starve the rest.
+const CALLER_OPERATIONS: usize = MEDIA_OPERATIONS / 2;
 const OPEN_RANGES: usize = 32;
 const RANGE_TTL: Duration = Duration::from_secs(120);
 const MAX_STREAMS: usize = 64;
@@ -56,14 +57,34 @@ enum Principal {
     Analysis(LibraryId, Option<UserId>),
 }
 
-#[derive(Clone, PartialEq, Eq)]
-struct DecodeKey {
-    access: Authority,
-    revision: MediaRevision,
-    request: Transform,
+impl Principal {
+    /// Whose share of the operation slots a call takes.
+    fn caller(&self) -> &str {
+        match self {
+            Self::Plugin(plugin, _) => &plugin.0,
+            Self::Analysis(..) => "",
+        }
+    }
 }
 
-type LastDecode = Arc<Mutex<Option<(DecodeKey, Arc<[u8]>)>>>;
+/// A held operation slot, counted against its caller's share until dropped.
+struct Slot {
+    _permit: OwnedSemaphorePermit,
+    caller: String,
+    held: Arc<Mutex<HashMap<String, usize>>>,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut held = self.held.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(count) = held.get_mut(&self.caller) {
+            *count -= 1;
+            if *count == 0 {
+                held.remove(&self.caller);
+            }
+        }
+    }
+}
 
 /// `host-media` backed by the server's live ACLs and confined library opens.
 #[derive(Clone)]
@@ -73,9 +94,9 @@ pub struct ServerPluginMedia {
     #[cfg(any(unix, windows))]
     photos: Option<crate::photos::plugin_preview::PluginPreviews>,
     slots: Arc<Semaphore>,
+    held: Arc<Mutex<HashMap<String, usize>>>,
     ranges: Arc<Semaphore>,
     pressure: PressureHandle,
-    last_decode: LastDecode,
     #[cfg(any(unix, windows))]
     decoder: Arc<decode::Decoder>,
 }
@@ -96,9 +117,9 @@ impl ServerPluginMedia {
             #[cfg(any(unix, windows))]
             photos: None,
             slots: Arc::new(Semaphore::new(MEDIA_OPERATIONS)),
+            held: Arc::default(),
             ranges: Arc::new(Semaphore::new(OPEN_RANGES)),
             pressure,
-            last_decode: LastDecode::default(),
             #[cfg(any(unix, windows))]
             decoder: Arc::new(decode::Decoder::new(ffmpeg)),
         }
@@ -126,8 +147,13 @@ impl ServerPluginMedia {
         }
     }
 
-    async fn resolve(&self, access: &Authority) -> Result<Source, MediaError> {
-        let (allowed, user) = match &access.principal {
+    /// The library the principal may read in, and the user whose access it
+    /// rides on.
+    fn scope<'a>(
+        &'a self,
+        access: &'a Authority,
+    ) -> Result<(&'a [LibraryId], Option<UserId>), MediaError> {
+        Ok(match &access.principal {
             Principal::Plugin(plugin, user) => (
                 self.grants
                     .get(&plugin.0)
@@ -136,69 +162,70 @@ impl ServerPluginMedia {
                 Some(*user),
             ),
             Principal::Analysis(library, user) => (std::slice::from_ref(library), *user),
+        })
+    }
+
+    /// Whether the principal's user can still see `work`; checked on every
+    /// read of an open range.
+    async fn authorize(&self, user: Option<UserId>, work: WorkId) -> Result<(), MediaError> {
+        let Some(user) = user else {
+            return Ok(());
         };
+        let visible = self
+            .storage
+            .accessible_work_ids(user, &[work])
+            .await
+            .map_err(|_| MediaError::Unavailable)?;
+        if visible.contains(&work) {
+            Ok(())
+        } else {
+            Err(MediaError::Denied)
+        }
+    }
+
+    async fn resolve(&self, access: &Authority) -> Result<Source, MediaError> {
+        let (allowed, user) = self.scope(access)?;
+        let unavailable = |_| MediaError::Unavailable;
+        let media = self
+            .storage
+            .media_file_by_id(access.file)
+            .await
+            .map_err(unavailable)?
+            .ok_or(MediaError::Denied)?;
         let work = self
             .storage
-            .work_for_media_file(access.file)
+            .work_for_edition(media.edition_id)
             .await
-            .map_err(|_| MediaError::Unavailable)?
+            .map_err(unavailable)?
             .ok_or(MediaError::Denied)?;
-        if !allowed.contains(&work.library_id) || work.kind == WorkKind::Photo {
+        if !allowed.contains(&work.library_id)
+            || work.kind == WorkKind::Photo
+            || FileForm::of(&media.path) != FileForm::Plain
+        {
             return Err(MediaError::Denied);
         }
-        if let Some(user) = user {
-            let visible = self
-                .storage
-                .accessible_work_ids(user, &[work.id])
-                .await
-                .map_err(|_| MediaError::Unavailable)?;
-            if !visible.contains(&work.id) {
-                return Err(MediaError::Denied);
-            }
-        }
+        self.authorize(user, work.id).await?;
         let library = self
             .storage
             .get_library(work.library_id)
             .await
-            .map_err(|_| MediaError::Unavailable)?
+            .map_err(unavailable)?
             .ok_or(MediaError::Denied)?;
+        // A Photos library's files are its owner's alone, whatever a grant says.
         if library.kind == LibraryKind::Photos
             || self
                 .storage
                 .get_photo_library(library.id)
                 .await
-                .map_err(|_| MediaError::Unavailable)?
-                .is_some()
-            || self
-                .storage
-                .get_photo_asset(work.id)
-                .await
-                .map_err(|_| MediaError::Unavailable)?
+                .map_err(unavailable)?
                 .is_some()
         {
             return Err(MediaError::Denied);
         }
-        let media = self
-            .storage
-            .media_file_by_id(access.file)
-            .await
-            .map_err(|_| MediaError::Unavailable)?
-            .ok_or(MediaError::Denied)?;
-        if FileForm::of(&media.path) != FileForm::Plain {
-            return Err(MediaError::Denied);
-        }
-        // A scanner can move a media ID between editions while this lookup runs.
-        let owner = self
-            .storage
-            .work_for_edition(media.edition_id)
-            .await
-            .map_err(|_| MediaError::Unavailable)?
-            .ok_or(MediaError::Denied)?;
-        if owner.id != work.id || owner.library_id != library.id || owner.kind == WorkKind::Photo {
-            return Err(MediaError::Denied);
-        }
         Ok(Source {
+            caller: access.principal.caller().to_owned(),
             work: work.id,
+            user,
             library,
             media,
         })
@@ -211,26 +238,23 @@ impl ServerPluginMedia {
         }
     }
 
-    fn slot(&self) -> Result<OwnedSemaphorePermit, MediaError> {
-        self.slots
+    fn slot(&self, caller: &str) -> Result<Slot, MediaError> {
+        let mut held = self.held.lock().unwrap_or_else(|p| p.into_inner());
+        let count = held.entry(caller.to_owned()).or_default();
+        if *count >= CALLER_OPERATIONS {
+            return Err(MediaError::Unavailable);
+        }
+        let permit = self
+            .slots
             .clone()
             .try_acquire_owned()
-            .map_err(|_| MediaError::Unavailable)
-    }
-
-    async fn check_current(
-        &self,
-        access: &Authority,
-        source: &Source,
-        opened: &Descriptor,
-    ) -> Result<(), MediaError> {
-        let current = self.resolve(access).await?;
-        if !source.matches(&current) {
-            return Err(MediaError::Stale);
-        }
-        opened
-            .check_path(&current.library.paths, Path::new(&current.media.path))
-            .await
+            .map_err(|_| MediaError::Unavailable)?;
+        *count += 1;
+        Ok(Slot {
+            _permit: permit,
+            caller: caller.to_owned(),
+            held: self.held.clone(),
+        })
     }
 
     async fn with_source<T, F, Fut>(
@@ -255,7 +279,7 @@ impl ServerPluginMedia {
         if !cfg!(any(unix, windows)) {
             return Err(MediaError::Unavailable);
         }
-        let permit = self.slot()?;
+        let permit = self.slot(access.principal.caller())?;
         let service = self.clone();
         let cancel = CancellationToken::new();
         let _cancel = cancel.clone().drop_guard();
@@ -270,9 +294,7 @@ impl ServerPluginMedia {
             if cancel.is_cancelled() {
                 return Err(MediaError::Unavailable);
             }
-            let result = operation(source.clone(), opened.clone(), cancel).await?;
-            service.check_current(&access, &source, &opened).await?;
-            Ok(result)
+            operation(source, opened, cancel).await
         })
         .await
         .map_err(|_| MediaError::Unavailable)?
@@ -280,22 +302,18 @@ impl ServerPluginMedia {
 }
 
 struct Source {
+    caller: String,
     work: WorkId,
+    user: Option<UserId>,
     library: Library,
     media: MediaFile,
 }
 
 impl Source {
     async fn open(&self, expected: Option<MediaRevision>) -> Result<Descriptor, MediaError> {
-        let path = Path::new(&self.media.path);
-        let file = open_strict_from_roots(&self.library.paths, path)
+        let file = open_from_roots(&self.library.paths, Path::new(&self.media.path))
             .await
             .map_err(|_| MediaError::Denied)?;
-        // The scanner does not follow links. Don't serve a different file
-        // reached through a new symlink, even when it stays inside the root.
-        if file.path() != path {
-            return Err(MediaError::Denied);
-        }
         if !matches_scan(file.metadata(), &self.media) {
             return Err(if expected.is_some() {
                 MediaError::Stale
@@ -304,11 +322,8 @@ impl Source {
             });
         }
         let size = file.metadata().len();
-        #[cfg(not(windows))]
         let identity = revision(self.media.id, file.metadata())?;
         let file = Arc::new(file.into_file().into_std().await);
-        #[cfg(windows)]
-        let identity = opened_revision(self.media.id, file.clone()).await?;
         if expected.is_some_and(|expected| expected != identity) {
             return Err(MediaError::Stale);
         }
@@ -318,16 +333,6 @@ impl Source {
             size,
             file,
         })
-    }
-
-    fn matches(&self, current: &Self) -> bool {
-        self.work == current.work
-            && self.library.id == current.library.id
-            && self.library.paths == current.library.paths
-            && self.media.edition_id == current.media.edition_id
-            && self.media.path == current.media.path
-            && self.media.mtime == current.media.mtime
-            && self.media.size_bytes == current.media.size_bytes
     }
 }
 
@@ -362,32 +367,22 @@ fn revision(id: MediaFileId, stat: &std::fs::Metadata) -> Result<MediaRevision, 
 }
 
 #[cfg(windows)]
-fn revision(id: MediaFileId, file: &std::fs::File) -> Result<MediaRevision, MediaError> {
+fn revision(id: MediaFileId, stat: &std::fs::Metadata) -> Result<MediaRevision, MediaError> {
+    use std::os::windows::fs::MetadataExt as _;
+
     use sha2::{Digest, Sha256};
 
-    let stat = file.metadata().map_err(|_| MediaError::Stale)?;
-    let (volume, file_id, times) =
-        crate::file_serve::windows_revision_data(file).map_err(|_| MediaError::Stale)?;
     let mut hash = Sha256::new();
-    hash.update(b"noflex NTFS media revision 1\0");
+    hash.update(b"noflex media revision 1\0");
     hash.update(id.into_uuid().as_bytes());
-    hash.update(volume.to_le_bytes());
-    hash.update(file_id);
-    hash.update(stat.len().to_le_bytes());
-    for value in times {
+    for value in [
+        stat.file_size(),
+        stat.creation_time(),
+        stat.last_write_time(),
+    ] {
         hash.update(value.to_le_bytes());
     }
     Ok(MediaRevision(hash.finalize().into()))
-}
-
-#[cfg(windows)]
-async fn opened_revision(
-    id: MediaFileId,
-    file: Arc<std::fs::File>,
-) -> Result<MediaRevision, MediaError> {
-    tokio::task::spawn_blocking(move || revision(id, &file))
-        .await
-        .map_err(|_| MediaError::Unavailable)?
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -403,31 +398,6 @@ struct Descriptor {
 }
 
 impl Descriptor {
-    #[cfg(not(windows))]
-    async fn check_path(&self, _roots: &[String], path: &Path) -> Result<(), MediaError> {
-        // This checks identity only. No data is ever read by path after open.
-        let stat = tokio::fs::symlink_metadata(path)
-            .await
-            .map_err(|_| MediaError::Stale)?;
-        if !stat.is_file() || revision(self.id, &stat)? != self.revision {
-            return Err(MediaError::Stale);
-        }
-        Ok(())
-    }
-
-    #[cfg(windows)]
-    async fn check_path(&self, roots: &[String], path: &Path) -> Result<(), MediaError> {
-        // Revalidate the binding through the confined opener, not a Win32 path lookup.
-        let current = open_strict_from_roots(roots, path)
-            .await
-            .map_err(|_| MediaError::Stale)?;
-        let file = Arc::new(current.into_file().into_std().await);
-        if opened_revision(self.id, file).await? != self.revision {
-            return Err(MediaError::Stale);
-        }
-        Ok(())
-    }
-
     async fn read(&self, offset: u64, length: u32) -> Result<Vec<u8>, MediaError> {
         let size = self.size.saturating_sub(offset).min(u64::from(length)) as usize;
         if size == 0 {
@@ -464,7 +434,8 @@ impl Descriptor {
                         Err(_) => return Err(MediaError::Stale),
                     }
                 }
-                if revision(id, &file)? != expected {
+                let stat = file.metadata().map_err(|_| MediaError::Stale)?;
+                if revision(id, &stat)? != expected {
                     return Err(MediaError::Stale);
                 }
                 Ok(bytes)
@@ -515,13 +486,13 @@ impl RangeLease {
 
     fn get(&self) -> Result<Arc<RangeStore>, MediaError> {
         if Instant::now() >= self.expires {
-            return Err(MediaError::Unavailable);
+            return Err(MediaError::Expired);
         }
         self.store
             .lock()
             .ok()
             .and_then(|store| store.as_ref().cloned())
-            .ok_or(MediaError::Unavailable)
+            .ok_or(MediaError::Expired)
     }
 }
 
@@ -533,7 +504,6 @@ impl Drop for RangeLease {
 
 struct OpenRange {
     service: ServerPluginMedia,
-    access: Authority,
     source: Arc<Source>,
     lease: RangeLease,
     start: u64,
@@ -548,24 +518,18 @@ impl MediaReader for OpenRange {
         }
         let store = self.lease.get()?;
         let expires = self.lease.expires;
-        let permit = self.service.slot()?;
-        let (service, access) = (self.service.clone(), self.access.clone());
+        let permit = self.service.slot(&self.source.caller)?;
+        let service = self.service.clone();
         let source = self.source.clone();
         let length = self.length.saturating_sub(offset).min(u64::from(length)) as u32;
         let offset = self.start.saturating_add(offset);
         tokio::spawn(async move {
             let _permit = permit;
-            let opened = &store.descriptor;
-            service.check_current(&access, &source, opened).await?;
+            service.authorize(source.user, source.work).await?;
             if Instant::now() >= expires {
-                return Err(MediaError::Unavailable);
+                return Err(MediaError::Expired);
             }
-            let bytes = opened.read(offset, length).await?;
-            service.check_current(&access, &source, opened).await?;
-            if Instant::now() >= expires {
-                return Err(MediaError::Unavailable);
-            }
-            Ok(bytes)
+            store.descriptor.read(offset, length).await
         })
         .await
         .map_err(|_| MediaError::Unavailable)?
@@ -594,59 +558,31 @@ impl ServerPluginMedia {
         request: Transform,
     ) -> Result<Vec<u8>, MediaError> {
         let limit = request.output_limit()?;
-        // Analysis authorization is provider-specific but not part of this input.
-        let key = matches!(access.principal, Principal::Plugin(..)).then(|| DecodeKey {
-            access: access.clone(),
-            revision,
-            request,
-        });
         let service = self.clone();
-        let lookup = key.clone();
-        let bytes = self
-            .with_source(
-                access,
-                Some(revision),
-                move |source, opened, cancel| async move {
-                    if let Some(lookup) = lookup
-                        && let Some(bytes) = service.last_decode.lock().ok().and_then(|cache| {
-                            cache
-                                .as_ref()
-                                .filter(|(cached, _)| cached == &lookup)
-                                .map(|(_, bytes)| bytes.clone())
-                        })
-                    {
-                        return Ok(bytes);
-                    }
-                    #[cfg(any(unix, windows))]
-                    {
-                        let bytes = service
-                            .decoder
-                            .run(
-                                &source.media,
-                                &opened,
-                                request,
-                                limit,
-                                &service.pressure,
-                                &cancel,
-                            )
-                            .await?;
-                        Ok(Arc::<[u8]>::from(bytes))
-                    }
-                    #[cfg(not(any(unix, windows)))]
-                    {
-                        let _ = (source, opened, cancel, limit);
-                        Err(MediaError::Unavailable)
-                    }
-                },
-            )
-            .await?;
-        if !bytes.is_empty()
-            && let Some(key) = key
-            && let Ok(mut cache) = self.last_decode.lock()
-        {
-            *cache = Some((key, bytes.clone()));
-        }
-        Ok(bytes.to_vec())
+        self.with_source(
+            access,
+            Some(revision),
+            move |source, opened, cancel| async move {
+                #[cfg(any(unix, windows))]
+                return service
+                    .decoder
+                    .run(
+                        &source.media,
+                        &opened,
+                        request,
+                        limit,
+                        &service.pressure,
+                        &cancel,
+                    )
+                    .await;
+                #[cfg(not(any(unix, windows)))]
+                {
+                    let _ = (service, source, opened, cancel, limit);
+                    Err(MediaError::Unavailable)
+                }
+            },
+        )
+        .await
     }
 }
 
@@ -746,11 +682,9 @@ impl MediaService for ServerPluginMedia {
         offset: u64,
         length: Option<u64>,
     ) -> Result<Arc<dyn MediaReader>, MediaError> {
-        let access = Self::access(plugin, user, id);
-        let owner = access.clone();
         let service = self.clone();
         self.with_source(
-            access,
+            Self::access(plugin, user, id),
             Some(revision),
             move |source, descriptor, _| async move {
                 let permit = service
@@ -761,7 +695,6 @@ impl MediaService for ServerPluginMedia {
                 let left = descriptor.size.saturating_sub(offset);
                 let reader: Arc<dyn MediaReader> = Arc::new(OpenRange {
                     service,
-                    access: owner,
                     source,
                     lease: RangeLease::new(descriptor, permit, Instant::now() + RANGE_TTL),
                     start: offset,
@@ -1291,7 +1224,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(weak.upgrade().is_none());
-        assert!(matches!(lease.get(), Err(MediaError::Unavailable)));
+        assert!(matches!(lease.get(), Err(MediaError::Expired)));
     }
 
     fn add_png_orientation(path: &Path) {

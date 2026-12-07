@@ -3,7 +3,7 @@
 use std::{
     collections::HashMap,
     io::{Cursor, Read as _},
-    path::Path,
+    path::PathBuf,
     sync::Arc,
     time::Duration,
 };
@@ -21,8 +21,7 @@ use noflex_storage::{
 use tokio::{sync::Semaphore, time::Instant};
 use tokio_util::sync::CancellationToken;
 
-use super::{Ingest, PREVIEW_EDGE, files::FileKey, ingest::derivative_file_id};
-use crate::file_serve::open_strict_from_roots;
+use super::{Ingest, PREVIEW_EDGE, files::Reader, ingest::derivative_file_id};
 
 const SLOTS: usize = 2;
 const WALL_BUDGET: Duration = Duration::from_secs(5);
@@ -137,12 +136,6 @@ impl PluginPreviews {
             .await
             .map_err(|_| MediaError::Unavailable)?
             .ok_or(MediaError::Unavailable)?;
-        // The store reads the edit and derivative separately. A pending edit
-        // can retain the previous rendition; neither an old edit nor the
-        // uncropped preview can stand in for the one that is now saved.
-        if self.asset(owner, work).await? != asset {
-            return Err(MediaError::Stale);
-        }
         if preview.kind != kind
             || preview.work_id != work
             || preview.format != PhotoImageFormat::Jpeg
@@ -180,15 +173,12 @@ impl PluginPreviews {
         let task = tokio::spawn(async move {
             let _permit = permit;
             let selection = service.select(&plugin, owner, work).await?;
-            let (file, key, form) = service.open(&selection).await?;
+            let reader = service.open(&selection).await?;
             if cancel.is_cancelled()
                 || Instant::now() >= deadline
                 || service.pressure.overall() != PressureLevel::Normal
             {
                 return Err(MediaError::Unavailable);
-            }
-            if service.select(&plugin, owner, work).await? != selection {
-                return Err(MediaError::Stale);
             }
             let preview = selection.preview.clone();
             let decode_cancel = cancel.clone();
@@ -196,13 +186,17 @@ impl PluginPreviews {
                 if decode_cancel.is_cancelled() || Instant::now() >= deadline {
                     return Err(MediaError::Unavailable);
                 }
-                decode(file, &key, form, &preview, request)
+                decode(reader, &preview, request)
             })
             .await
             .map_err(|_| MediaError::Unavailable)??;
             if cancel.is_cancelled() || Instant::now() >= deadline {
                 return Err(MediaError::Unavailable);
             }
+            // The store reads the edit and its preview separately, and either
+            // can change while this one decodes: a pending edit keeps the old
+            // rendition, and neither it nor the uncropped preview can stand in
+            // for the one now saved.
             if service.select(&plugin, owner, work).await? != selection {
                 return Err(MediaError::Stale);
             }
@@ -217,86 +211,29 @@ impl PluginPreviews {
             .map_err(|_| MediaError::Unavailable)?
     }
 
-    async fn open(
-        &self,
-        selection: &Selection,
-    ) -> Result<(std::fs::File, FileKey, FileForm), MediaError> {
+    async fn open(&self, selection: &Selection) -> Result<Reader, MediaError> {
         let preview = &selection.preview;
-        let path = Path::new(&preview.path);
-        let root = self
-            .ingest
-            .root()
-            .join(selection.asset.library.to_string())
-            .join("derived");
-        let form = FileForm::of(&preview.path);
-        if path.parent() != Some(&root) || form == FileForm::Locked || !preview_name(selection) {
+        if FileForm::of(&preview.path) == FileForm::Locked {
             return Err(MediaError::Denied);
         }
-        let (root, path) = if root.is_absolute() {
-            (root, path.to_path_buf())
-        } else {
-            let cwd = std::env::current_dir().map_err(|_| MediaError::Unavailable)?;
-            (cwd.join(root), cwd.join(path))
-        };
-        let root = root.to_str().ok_or(MediaError::Unavailable)?;
-        let opened = open_strict_from_roots(&[root.to_owned()], &path)
+        let key = self
+            .ingest
+            .library_key(selection.asset.library)
             .await
             .map_err(|_| MediaError::Unavailable)?;
-        let key = if form == FileForm::Sealed {
-            Some(
-                self.ingest
-                    .keys()
-                    .existing_data_key(selection.asset.library)
-                    .await
-                    .map_err(|_| MediaError::Unavailable)?
-                    .ok_or(MediaError::Unavailable)?,
-            )
-        } else {
-            None
-        };
-        Ok((
-            opened.into_file().into_std().await,
-            FileKey::plain(key),
-            form,
-        ))
-    }
-}
-
-fn preview_name(selection: &Selection) -> bool {
-    let path = Path::new(FileForm::strip(&selection.preview.path));
-    if path.extension().and_then(|ext| ext.to_str()) != Some(PhotoImageFormat::Jpeg.extension()) {
-        return false;
-    }
-    let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
-        return false;
-    };
-    // Conversion changes the move mark, not the rendition named by the stem.
-    let stem = match stem.rsplit_once('~') {
-        Some((stem, mark)) if mark.len() == 32 && mark.bytes().all(|b| b.is_ascii_hexdigit()) => {
-            stem
-        }
-        _ => stem,
-    };
-    let work = selection.preview.work_id;
-    match selection.asset.rendition {
-        Some((_, id)) => stem == format!("{work}-edited-{id}-preview"),
-        None => stem
-            .strip_prefix(&format!("{work}-preview-"))
-            .is_some_and(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit())),
+        let id = derivative_file_id(preview.work_id, preview.kind, preview.format);
+        self.ingest
+            .open_at(&key, PathBuf::from(&preview.path), id)
+            .await
+            .map_err(|_| MediaError::Unavailable)
     }
 }
 
 fn decode(
-    file: std::fs::File,
-    key: &FileKey,
-    form: FileForm,
+    reader: Reader,
     preview: &PhotoDerivative,
     request: PhotoPreviewRequest,
 ) -> Result<Vec<u8>, MediaError> {
-    let id = derivative_file_id(preview.work_id, preview.kind, preview.format);
-    let reader = key
-        .open_descriptor(file, form, &id)
-        .map_err(|_| MediaError::Unavailable)?;
     if reader.len() != preview.size_bytes {
         return Err(MediaError::Unavailable);
     }

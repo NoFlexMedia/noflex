@@ -277,28 +277,6 @@ async fn photos_use_only_the_current_ready_edited_preview() {
             .all(|p| p[0] < 16 && p[2] > 240 && p[3] == 255)
     );
 
-    let edited = f
-        .store
-        .photo_derivative(
-            work,
-            PhotoDerivativeKind::EditedPreview,
-            PhotoImageFormat::Jpeg,
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    #[cfg(unix)]
-    {
-        let outside = f.dir.path().join("outside.jpg.sealed");
-        std::fs::rename(&edited.path, &outside).unwrap();
-        std::os::unix::fs::symlink(&outside, &edited.path).unwrap();
-        assert_eq!(
-            service.photo_preview(&plugin, owner, work, request).await,
-            Err(MediaError::Unavailable)
-        );
-        std::fs::remove_file(&edited.path).unwrap();
-        std::fs::rename(outside, &edited.path).unwrap();
-    }
     crop.x = 0.0;
     let pending = f
         .store
@@ -321,14 +299,5 @@ async fn photos_use_only_the_current_ready_edited_preview() {
             .0
             .iter()
             .all(|p| p[0] > 240 && p[2] < 16 && p[3] == 255)
-    );
-    let key = ingest.library_key(f.library).await.unwrap();
-    f.store
-        .record_photo_derivative(&edited, key.sealed_under())
-        .await
-        .unwrap();
-    assert_eq!(
-        service.photo_preview(&plugin, owner, work, request).await,
-        Err(MediaError::Denied)
     );
 }

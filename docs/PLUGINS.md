@@ -271,9 +271,9 @@ Import `noflex:plugin/host-media@0.1.0` and declare `media.read`. An operator mu
 my-plugin = ["<library UUID>"]
 ```
 
-Restart after changing this grant. Calls must be bound to a user who can currently access the media. Name the **media file**, not the work or edition. `info` returns its current revision and bounded scanner summary. Use the revision for `read-at` or an expiring seekable `open-range` reader. Reads are capped at 1 MiB per call; a changed source is rejected rather than silently switching files.
+Restart after changing this grant. Calls must be bound to a user who can currently access the media. Name the **media file**, not the work or edition. `info` returns its current revision and bounded scanner summary. Use the revision for `read-at` or a seekable `open-range` reader, which answers `expired` after two minutes; reopen it to continue. Reads are capped at 1 MiB per call; a changed source is rejected rather than silently switching files.
 
-`video-frame`, `audio-range`, and `image-pixels` return bounded native transforms with explicit output size and format. Frame seeks are approximate; no presentation timestamp is returned. Image metadata is limited to dimensions and orientation. `media.read` cannot open managed Photos files, and never exposes filesystem paths to guests. Unix opens require symlink-free absolute paths. Windows opens require an absolute local NTFS drive path with no junctions or other reparse points; network shares and alternate data streams are not supported.
+`video-frame`, `audio-range`, and `image-pixels` return bounded native transforms with explicit output size and format. Frame seeks are approximate; no presentation timestamp is returned. Image metadata is limited to dimensions and orientation. `media.read` cannot open managed Photos files, and never exposes filesystem paths to guests. Files open the way playback opens them, confined to the library's folders.
 
 ### Managed Photos previews
 

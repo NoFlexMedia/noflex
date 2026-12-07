@@ -55,6 +55,8 @@ pub enum MediaError {
     Stale,
     BadInput,
     Unavailable,
+    /// An open range outlived its lease; reopen it to continue.
+    Expired,
 }
 
 /// Container families reported by the scanner that the ABI names.
@@ -828,6 +830,7 @@ impl From<MediaError> for wit::MediaError {
             MediaError::Stale => Self::Stale,
             MediaError::BadInput => Self::BadInput,
             MediaError::Unavailable => Self::Unavailable,
+            MediaError::Expired => Self::Expired,
         }
     }
 }

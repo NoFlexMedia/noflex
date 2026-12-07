@@ -3343,7 +3343,6 @@ dependencies = [
  "uuid",
  "walkdir",
  "windows-service",
- "windows-sys 0.61.2",
  "zip",
 ]
 

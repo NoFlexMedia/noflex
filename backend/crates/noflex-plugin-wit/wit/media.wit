@@ -56,7 +56,11 @@ interface host-media {
         denied,
         stale,
         bad-input,
+        /// Busy, under host pressure, or failed to decode. Retry later.
         unavailable,
+        /// A reader's two-minute lease ended. Reopen at the current position
+        /// with the same revision to continue.
+        expired,
     }
 
     enum pixel-format { rgb24, rgba, gray8 }
@@ -102,8 +106,8 @@ interface host-media {
     }
 
     /// A bounded pull reader over the opened revision. Each read checks the
-    /// calling user again. The descriptor expires after two minutes; reopen
-    /// at the current position with the same revision to continue. Drop
+    /// calling user again. The descriptor expires after two minutes, and
+    /// reads then answer `expired`. Drop
     /// retained handles to release the owning plugin's resource quota.
     resource media-reader {
         /// Reads at most 1 MiB, advancing by the bytes returned. Empty at EOF.

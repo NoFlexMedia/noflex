@@ -172,7 +172,7 @@ impl From<MediaError> for AnalysisError {
     fn from(error: MediaError) -> Self {
         match error {
             MediaError::Denied => Self::Denied,
-            MediaError::Stale | MediaError::Unavailable => Self::Unavailable,
+            MediaError::Stale | MediaError::Unavailable | MediaError::Expired => Self::Unavailable,
             MediaError::BadInput => Self::Invalid,
         }
     }

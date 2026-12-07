@@ -103,17 +103,6 @@ impl FileKey {
         Reader::new(std::fs::File::open(path)?, key, file_id)
     }
 
-    /// Read plaintext from a confined descriptor opened at a name of `form`.
-    #[cfg(any(unix, windows))]
-    pub(super) fn open_descriptor(
-        &self,
-        file: std::fs::File,
-        form: FileForm,
-        file_id: &[u8],
-    ) -> io::Result<Reader> {
-        Reader::new(file, self.key_for(form)?, file_id)
-    }
-
     /// Start writing a new file at `path`, named `file_id`, which must be
     /// named as this key writes.
     pub fn create(&self, path: &Path, file_id: &[u8]) -> io::Result<Writer> {

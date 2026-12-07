@@ -884,11 +884,14 @@ CREATE INDEX IF NOT EXISTS plugin_kv_usage ON plugin_kv(plugin_id, expires_at, s
 
 -- Media analysis jobs; `state_json` is the whole job. Deleting the file
 -- deletes its jobs, so the work and edition need no column of their own.
+-- `queued`, `user_id` and `caller` are what the quotas count by.
 CREATE TABLE IF NOT EXISTS plugin_analysis_jobs (
     id         BLOB PRIMARY KEY,
     revision   BLOB NOT NULL,
     user_id    BLOB REFERENCES users(id) ON DELETE CASCADE,
+    caller     TEXT NOT NULL,
     file_id    BLOB NOT NULL REFERENCES media_files(id) ON DELETE CASCADE,
+    queued     INTEGER NOT NULL,
     due_at     TEXT,
     expires_at TEXT NOT NULL,
     state_json TEXT NOT NULL
@@ -896,7 +899,8 @@ CREATE TABLE IF NOT EXISTS plugin_analysis_jobs (
 
 CREATE INDEX IF NOT EXISTS plugin_analysis_due ON plugin_analysis_jobs(due_at, id);
 CREATE INDEX IF NOT EXISTS plugin_analysis_expiry ON plugin_analysis_jobs(expires_at, id);
-CREATE INDEX IF NOT EXISTS plugin_analysis_user ON plugin_analysis_jobs(user_id);
+CREATE INDEX IF NOT EXISTS plugin_analysis_owner ON plugin_analysis_jobs(user_id, caller);
+CREATE INDEX IF NOT EXISTS plugin_analysis_queued ON plugin_analysis_jobs(queued, expires_at);
 CREATE INDEX IF NOT EXISTS plugin_analysis_file ON plugin_analysis_jobs(file_id);
 
 -- The durable outbox plugins replay: scan completions and scanned file

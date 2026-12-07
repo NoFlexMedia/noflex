@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #import 'fragments/admin_library_fields.graphql'
 #import 'fragments/admin_user_fields.graphql'
+#import 'fragments/plugin_access_fields.graphql'
 #import 'fragments/provider_attribution_fields.graphql'
 
 query Admin {
@@ -25,6 +26,7 @@ query Admin {
     memoryBytes
     memoryLimitBytes
     circuitOpen
+    access { ...PluginAccessFields }
   }
   pluginOverrides { pluginId hook workKind priority adminSet }
 }

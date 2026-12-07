@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+fragment PluginAccessFields on PluginAccess {
+  userEvents { topic everyone users }
+  mediaRead { libraries }
+  photoPreviews { owners }
+  analysis { libraries }
+  providerRoutes { contract declared required providers candidates }
+  publicRoutes { key method path granted }
+  durableEvents { topic granted }
+}

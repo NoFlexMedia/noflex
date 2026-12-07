@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+mutation SetPluginEventUsers($plugin: String!, $topic: String!, $everyone: Boolean!, $users: [ID!]!) {
+  setPluginEventUsers(pluginId: $plugin, topic: $topic, everyone: $everyone, users: $users) { id }
+}

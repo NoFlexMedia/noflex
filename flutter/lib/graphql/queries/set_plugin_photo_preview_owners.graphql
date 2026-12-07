@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+mutation SetPluginPhotoPreviewOwners($plugin: String!, $owners: [ID!]!) {
+  setPluginPhotoPreviewOwners(pluginId: $plugin, owners: $owners) { id }
+}

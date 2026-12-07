@@ -32,6 +32,7 @@ import '../../widgets/provider_logo.dart';
 import '../account/account_widgets.dart';
 import 'admin_controller.dart';
 import 'admin_format.dart';
+import 'admin_plugin_access.dart';
 import 'admin_widgets.dart';
 
 typedef _Plugin = GAdminData_plugins;
@@ -239,6 +240,14 @@ class _PluginsSectionState extends State<PluginsSection> {
     }
   }
 
+  void _access(_Plugin plugin) => unawaited(
+    getIt<NavService>().openSheet<bool>(
+      (context) =>
+          PluginAccessSheet(controller: widget.controller, plugin: plugin),
+      wide: true,
+    ),
+  );
+
   @override
   Widget build(BuildContext context) => SignalBuilder(
     builder: (context) {
@@ -313,6 +322,9 @@ class _PluginsSectionState extends State<PluginsSection> {
                   _PluginCard(
                     plugin: plugin,
                     onRun: _runTask,
+                    onAccess: offersAccess(plugin.access)
+                        ? () => _access(plugin)
+                        : null,
                     credit: data?.providerAttributions
                         .where((credit) => credit.provider == plugin.id)
                         .firstOrNull,
@@ -561,10 +573,18 @@ class _EventRow extends StatelessWidget {
 }
 
 class _PluginCard extends StatelessWidget {
-  const _PluginCard({required this.plugin, required this.onRun, this.credit});
+  const _PluginCard({
+    required this.plugin,
+    required this.onRun,
+    this.onAccess,
+    this.credit,
+  });
   final _Plugin plugin;
   final GProviderAttributionFields? credit;
   final Future<void> Function(_Plugin, String) onRun;
+
+  /// Null when the plugin offers nothing to grant.
+  final VoidCallback? onAccess;
 
   @override
   Widget build(BuildContext context) {
@@ -635,6 +655,17 @@ class _PluginCard extends StatelessWidget {
                     ),
             ),
           ], minWidth: 110),
+          if (onAccess != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: NfButton(
+                label: 'Access',
+                style: NfButtonStyle.ghost,
+                size: NfButtonSize.small,
+                icon: const Icon(PhosphorIconsRegular.key),
+                onPressed: onAccess,
+              ),
+            ),
           if (plugin.tasks.isNotEmpty) ...[
             const Divider(height: 1),
             Text('BACKGROUND TASKS', style: NfType.eyebrow),

@@ -4,7 +4,7 @@ use std::{future::Future, sync::Arc};
 
 use async_trait::async_trait;
 use noflex_core::{MediaFileId, UserId, WorkId};
-use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, watch};
+use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore};
 use wasmtime::component::{Accessor, HasSelf, Linker, Resource};
 use wasmtime_wasi::WasiView as _;
 
@@ -328,27 +328,22 @@ pub trait MediaService: Send + Sync {
 #[derive(Clone)]
 pub(crate) struct MediaAccess {
     service: Arc<dyn MediaService>,
-    live: watch::Sender<bool>,
+    live: crate::activation::Activation,
     readers: Arc<Semaphore>,
 }
 
 impl MediaAccess {
     /// A fresh generation's access to the server service.
-    pub(crate) fn new(service: Arc<dyn MediaService>) -> Self {
+    pub(crate) fn new(service: Arc<dyn MediaService>, live: crate::activation::Activation) -> Self {
         Self {
             service,
-            live: watch::Sender::new(true),
+            live,
             readers: Arc::new(Semaphore::new(MAX_READERS)),
         }
     }
 
-    /// Deny old invocations even if they still hold this generation alive.
-    pub(crate) fn revoke(&self) {
-        self.live.send_replace(false);
-    }
-
     fn check(&self) -> Result<(), MediaError> {
-        if *self.live.borrow() {
+        if self.live.is_live() {
             Ok(())
         } else {
             Err(MediaError::Denied)
@@ -962,7 +957,8 @@ mod tests {
             started: Default::default(),
             finish: Default::default(),
         });
-        let media = MediaAccess::new(reader.clone());
+        let live = crate::activation::Activation::default();
+        let media = MediaAccess::new(reader.clone(), live.clone());
         let mut call = Call {
             plugin: PluginId("reader".into()),
             user: None,
@@ -982,7 +978,7 @@ mod tests {
 
         let result = tokio::spawn(async move { call.read_at(id, REVISION, 0, 1).await });
         reader.started.notified().await;
-        media.revoke();
+        live.retire();
         reader.finish.notify_one();
         assert_eq!(result.await.unwrap(), Err(MediaError::Denied));
     }

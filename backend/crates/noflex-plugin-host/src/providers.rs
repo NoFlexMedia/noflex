@@ -325,10 +325,10 @@ impl ProviderHost {
     }
 
     /// Issue the identity of a new load, kept across instance recycling.
-    pub(crate) fn generation(&self) -> ProviderContext {
+    pub(crate) fn generation(&self, live: crate::activation::Activation) -> ProviderContext {
         ProviderContext {
             host: self.clone(),
-            live: Arc::new(AtomicBool::new(true)),
+            live,
         }
     }
 }
@@ -337,17 +337,13 @@ impl ProviderHost {
 #[derive(Clone)]
 pub(crate) struct ProviderContext {
     host: ProviderHost,
-    live: Arc<AtomicBool>,
+    /// Retiring the load revokes its queued work and descendants on other stores.
+    live: crate::activation::Activation,
 }
 
 impl ProviderContext {
-    /// Retire this load, including queued work and descendants on other stores.
-    pub(crate) fn retire(&self) {
-        self.live.store(false, Ordering::Release);
-    }
-
     fn matches(&self, plugin: &LoadedPlugin) -> bool {
-        Arc::ptr_eq(&self.live, &plugin.providers.live)
+        self.live.same(&plugin.providers.live)
     }
 
     fn candidates(
@@ -785,9 +781,9 @@ impl ProviderTrace {
 
     /// Check atomic retirement without taking the registry lock from a store.
     pub(crate) fn is_live(&self) -> bool {
-        self.path.iter().all(|hop| {
-            hop.context.live.load(Ordering::Acquire) && hop.scope.live.load(Ordering::Acquire)
-        })
+        self.path
+            .iter()
+            .all(|hop| hop.context.live.is_live() && hop.scope.live.load(Ordering::Acquire))
     }
 
     /// Capture delegated authority before a host import starts asynchronous work.
@@ -845,7 +841,7 @@ pub(crate) struct Delegation {
 impl Delegation {
     /// Check immediately before the export starts (and again before delivering its answer).
     pub(crate) fn is_current(&self) -> bool {
-        self.parent.is_live() && self.destination.live.load(Ordering::Acquire)
+        self.parent.is_live() && self.destination.live.is_live()
     }
 
     /// Dependencies may have changed while work was queued.
@@ -995,7 +991,7 @@ impl Caller {
             if !self.trace.is_live() {
                 return Err(CallError::Unavailable);
             }
-            let result = if target.live.load(Ordering::Acquire) {
+            let result = if target.live.is_live() {
                 result
             } else {
                 Err(CallError::Unavailable)

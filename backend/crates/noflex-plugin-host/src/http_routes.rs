@@ -7,10 +7,7 @@ use std::{
     mem,
     path::Path,
     pin::Pin,
-    sync::{
-        Arc, Mutex, Weak,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, Weak},
     task::{Context, Poll, Waker},
     time::{Duration, Instant},
 };
@@ -28,7 +25,10 @@ use wasmtime::{
     },
 };
 
-use crate::{HostError, LoadedPlugin, PluginCtx, PluginId, PluginRegistry, dispatch::CallTable};
+use crate::{
+    HostError, LoadedPlugin, PluginCtx, PluginId, PluginRegistry, activation::Activation,
+    dispatch::CallTable,
+};
 
 mod bindings {
     wasmtime::component::bindgen!({
@@ -180,8 +180,7 @@ struct CompiledRoute {
 /// Compiled once per generation and never modified while that generation serves.
 pub(crate) struct CompiledRoutes {
     routes: Vec<CompiledRoute>,
-    live: Arc<AtomicBool>,
-    retired: watch::Sender<()>,
+    live: Activation,
     budget: Arc<Budget>,
 }
 
@@ -274,20 +273,19 @@ impl CompiledRoutes {
         }
         Ok(Self {
             routes,
-            live: Arc::new(AtomicBool::new(true)),
-            retired: watch::channel(()).0,
+            live: Activation::default(),
             budget: Arc::new(Budget::new()),
         })
     }
 
-    /// Stop admitting work and invalidate the user bindings of pending calls.
-    pub(crate) fn retire(&self) {
-        self.live.store(false, Ordering::Release);
-        self.retired.send_replace(());
+    /// Serve under `live`: retiring it stops admitting work and invalidates
+    /// the user bindings of pending calls.
+    pub(crate) fn bind(&mut self, live: Activation) {
+        self.live = live;
     }
 
     fn resolve(&self, method: &str, raw_path: &str) -> Result<(&CompiledRoute, Pairs), RouteError> {
-        if self.routes.is_empty() || !self.live.load(Ordering::Acquire) {
+        if self.routes.is_empty() || !self.live.is_live() {
             return Err(RouteError::NotFound);
         }
         if raw_path.len() > MAX_PATH_BYTES {
@@ -546,7 +544,7 @@ pub type RouteStream = Pin<Box<dyn Stream<Item = Result<Bytes, RouteError>> + Se
 pub struct HttpRoute {
     id: PluginId,
     plugin: Weak<LoadedPlugin>,
-    live: Arc<AtomicBool>,
+    live: Activation,
     route_key: String,
     method: &'static str,
     path_params: Pairs,
@@ -554,7 +552,6 @@ pub struct HttpRoute {
     stream_request: bool,
     stream_response: bool,
     headers: Arc<[String]>,
-    retired: watch::Receiver<()>,
     budget: Arc<Budget>,
 }
 
@@ -593,7 +590,6 @@ impl PluginRegistry {
             stream_request: route.stream_request,
             stream_response: route.stream_response,
             headers: route.headers.clone(),
-            retired: compiled.retired.subscribe(),
             budget: compiled.budget.clone(),
         })
     }
@@ -618,7 +614,7 @@ impl HttpRoute {
     /// Reserve the body-read and dispatch budget without waiting. Protected
     /// callers should authenticate before charging the plugin's budget.
     pub fn admit(self) -> Result<AdmittedHttpRoute, RouteError> {
-        if !self.live.load(Ordering::Acquire) {
+        if !self.live.is_live() {
             return Err(RouteError::NotFound);
         }
         let permit = self.budget.admit(Instant::now())?;
@@ -647,7 +643,7 @@ impl AdmittedHttpRoute {
     ) -> Result<RouteResponse, RouteError> {
         let Self { route, permit } = self;
         let plugin = route.plugin.upgrade().ok_or(RouteError::NotFound)?;
-        if !route.live.load(Ordering::Acquire) {
+        if !route.live.is_live() {
             return Err(RouteError::NotFound);
         }
         let caller = if route.public {
@@ -715,7 +711,7 @@ impl AdmittedHttpRoute {
         tracing::info!(target: crate::audit::TARGET, event = "http_route_dispatch",
             plugin = %route.id, route = %route.route_key, user = user.map(tracing::field::display), request_bytes);
         let answer = plugin.queue_http_route(call).map_err(dispatch_error)?;
-        let mut retired = route.retired.clone();
+        let mut retired = route.live.subscribe();
         let wait = async {
             if let Some((head, chunks)) = receiver
                 && let Ok((head, deadline)) = head.await
@@ -724,7 +720,7 @@ impl AdmittedHttpRoute {
                     chunks,
                     answer,
                     deadline,
-                    route.retired,
+                    route.live.subscribe(),
                     permit,
                     client,
                 ))));
@@ -739,7 +735,7 @@ impl AdmittedHttpRoute {
         };
         let result = tokio::select! {
             biased;
-            _ = retired.changed() => Err(RouteError::NotFound),
+            _ = retired.wait_for(|live| !*live) => Err(RouteError::NotFound),
             _ = tokio::time::sleep_until(deadline.into()) => Err(RouteError::TimedOut),
             result = async {
                 if let Some((body, tx, pipe)) = upload {
@@ -752,7 +748,7 @@ impl AdmittedHttpRoute {
                 }
             } => result,
         };
-        let result = if route.live.load(Ordering::Acquire) {
+        let result = if route.live.is_live() {
             result
         } else {
             Err(RouteError::NotFound)
@@ -780,7 +776,7 @@ fn response_stream(
     chunks: mpsc::Receiver<Bytes>,
     answer: oneshot::Receiver<RouteOutcome>,
     deadline: Instant,
-    retired: watch::Receiver<()>,
+    retired: watch::Receiver<bool>,
     permit: Arc<RoutePermit>,
     client: watch::Sender<()>,
 ) -> RouteStream {
@@ -789,7 +785,7 @@ fn response_stream(
         move |(mut chunks, mut answer, mut retired, permit, client)| async move {
             let chunk = tokio::select! {
                 biased;
-                _ = retired.changed() => return Err(RouteError::NotFound),
+                _ = retired.wait_for(|live| !*live) => return Err(RouteError::NotFound),
                 _ = tokio::time::sleep_until(deadline.into()) => return Err(RouteError::TimedOut),
                 chunk = chunks.recv() => chunk,
             };
@@ -798,7 +794,7 @@ fn response_stream(
             }
             let outcome = tokio::select! {
                 biased;
-                _ = retired.changed() => return Err(RouteError::NotFound),
+                _ = retired.wait_for(|live| !*live) => return Err(RouteError::NotFound),
                 _ = tokio::time::sleep_until(deadline.into()) => return Err(RouteError::TimedOut),
                 outcome = &mut answer => outcome,
             };
@@ -844,14 +840,14 @@ pub(crate) struct RouteCall {
 /// Generation validity and HTTP caller lifetime are independent: disconnects
 /// revoke caller authority but do not trap Wasmtime while its tail winds down.
 pub(crate) struct RouteLifetime {
-    generation: Arc<AtomicBool>,
+    generation: Activation,
     client: watch::Receiver<()>,
 }
 
 impl RouteLifetime {
     /// The matched generation has not been retired.
     pub(crate) fn generation_live(&self) -> bool {
-        self.generation.load(Ordering::Acquire)
+        self.generation.is_live()
     }
 
     /// The handler or the streamed response still owns the transport guard.
@@ -1253,6 +1249,8 @@ impl Drop for BoundedBody {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
+
     use super::*;
 
     fn spec(method: &str, path: &str, key: &str) -> RouteSpec {
@@ -1302,12 +1300,13 @@ mod tests {
     async fn response_stream_keeps_the_transport_live_until_body_drop() {
         let (client, connected) = watch::channel(());
         let lifetime = RouteLifetime {
-            generation: Arc::new(AtomicBool::new(true)),
+            generation: Activation::default(),
             client: connected,
         };
         let (chunks_tx, chunks) = mpsc::channel(1);
         let (_answer_tx, answer) = oneshot::channel();
-        let (_retire, retired) = watch::channel(());
+        let live = Activation::default();
+        let retired = live.subscribe();
         let permit = Arc::new(Budget::new()).admit(Instant::now()).unwrap();
         let mut body = response_stream(
             chunks,
@@ -1407,7 +1406,7 @@ mod tests {
             routes.resolve("HEAD", "lookup/a"),
             Err(RouteError::NotFound)
         ));
-        routes.retire();
+        routes.live.retire();
         assert!(matches!(
             routes.resolve("GET", "lookup/a"),
             Err(RouteError::NotFound)
@@ -1425,7 +1424,7 @@ mod tests {
         let permits: Vec<_> = (0..CONCURRENT)
             .map(|_| first.budget.admit(now).unwrap())
             .collect();
-        first.retire();
+        first.live.retire();
         drop(first);
         let mut second = new_routes();
         budgets.attach(&id, &mut second);

@@ -219,9 +219,7 @@ impl Drop for PluginRegistry {
         }
         if let Ok(plugins) = self.plugins.read() {
             for plugin in plugins.values() {
-                plugin.retire_capabilities();
-                plugin.http_routes.retire();
-                plugin.stop_events();
+                plugin.retire();
             }
         }
     }
@@ -508,9 +506,7 @@ impl PluginRegistry {
                 });
             }
             if let Some(old) = old {
-                old.retire_capabilities();
-                old.http_routes.retire();
-                old.stop_events();
+                old.retire();
             }
             self.embedder_changed.notify_one();
             plugin
@@ -895,9 +891,7 @@ impl PluginRegistry {
         let Some(plugin) = guard.remove(id) else {
             return false;
         };
-        plugin.retire_capabilities();
-        plugin.http_routes.retire();
-        plugin.stop_events();
+        plugin.retire();
         if let Some(bus) = &self.events {
             bus.emit(noflex_core::DomainEvent::PluginUnloaded {
                 plugin: id.0.clone(),

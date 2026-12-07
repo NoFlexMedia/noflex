@@ -963,7 +963,6 @@ pub struct LoadedPlugin {
     /// The cap the instance's memory can't grow past, in bytes.
     pub memory_limit_bytes: usize,
     activation: crate::activation::Activation,
-    media: Option<crate::media::MediaAccess>,
     /// The templates and admission state for this generation's HTTP namespace.
     pub(crate) http_routes: CompiledRoutes,
     instance: PluginInstance,
@@ -1200,7 +1199,7 @@ impl LoadedPlugin {
 
     /// Drop queued notifications on unload, even if other hooks keep a
     /// reference to this generation while their calls finish.
-    pub(crate) fn stop_events(&self) {
+    fn stop_events(&self) {
         if let Some(worker) = &self.event_worker {
             worker.stop();
         }
@@ -1535,7 +1534,7 @@ impl LoadedPlugin {
         let component = Component::from_binary(engine, &bytes)
             .map_err(|e| HostError::Wasm(format!("loading component {}: {e}", path.display())))?;
 
-        let http_routes = manifest.compile_routes(path)?;
+        let mut http_routes = manifest.compile_routes(path)?;
         let exported_hooks = detect_exported_hooks(&component, &manifest);
         let standard_ratings = exported_hooks.contains(&HookKind::Ratings)
             && providers::isolated(&component, &manifest, Some(ProviderService::Ratings));
@@ -1558,7 +1557,9 @@ impl LoadedPlugin {
                 hook: HookKind::ProviderOperations.as_str(),
             })?;
         }
-        let providers = services.providers.generation();
+        let activation = crate::activation::Activation::default();
+        let providers = services.providers.generation(activation.clone());
+        http_routes.bind(activation.clone());
         let id = PluginId(manifest.plugin_id.clone());
         validate_declared_hooks(
             &component_export_names(&component),
@@ -1596,8 +1597,10 @@ impl LoadedPlugin {
                 .unwrap_or(runtime_config.default_memory_limit_mb),
         );
         let memory_limit_bytes = limits.max_memory_bytes;
-        let media = services.media.clone().map(crate::media::MediaAccess::new);
-        let activation = crate::activation::Activation::default();
+        let media = services
+            .media
+            .clone()
+            .map(|service| crate::media::MediaAccess::new(service, activation.clone()));
         let parts = PluginCtxParts {
             plugin_id: id.clone(),
             activation: activation.clone(),
@@ -1675,20 +1678,17 @@ impl LoadedPlugin {
             memory,
             memory_limit_bytes,
             activation,
-            media,
             http_routes,
             instance,
             event_worker,
         })
     }
 
-    /// Close capability admission even if a caller still holds this generation.
-    pub(crate) fn retire_capabilities(&self) {
-        self.providers.retire();
+    /// Retire this generation: revoke every capability it holds, stop its
+    /// routes and drop its queued events, even if a caller still holds it.
+    pub(crate) fn retire(&self) {
         self.activation.retire();
-        if let Some(media) = &self.media {
-            media.revoke();
-        }
+        self.stop_events();
     }
 
     /// Returns true if this plugin exports the given hook.

@@ -4,6 +4,8 @@
 // loading, capability wrappers, audit logging, hot reload, lifecycle events,
 // host imports, and provider priority.
 
+mod activation;
+pub mod analysis;
 mod assets;
 mod attribution;
 pub mod audit;
@@ -12,26 +14,31 @@ mod bindings;
 pub mod discovery;
 mod dispatch;
 pub mod dispatcher;
+mod durable_events;
 pub mod embeddings;
 mod engine;
 pub mod error;
 pub mod events;
+pub mod http_routes;
 mod library_writes;
 pub mod local_model;
 mod manifest;
+pub mod media;
 pub mod metadata_service;
 pub mod metadata_worker;
 pub mod model_store;
 mod net;
 mod plugin;
+mod plugin_storage;
 pub mod pressure;
 pub mod priority;
+mod providers;
 pub mod reclaim;
 mod registry;
 pub mod remote_embedder;
 pub mod resource_limits;
 mod scheduler;
-pub mod scrobbler;
+mod scrobbler;
 pub mod secrets;
 mod settings;
 pub mod subtitles;
@@ -45,24 +52,27 @@ pub use background::{
 pub use bindings::{
     embedder,
     embedder::exports::noflex::plugin::embedder::{EmbedDocument, EmbedInput},
-    external_auth, map_tiles,
+    event_consumer, external_auth, map_tiles,
     map_tiles::exports::noflex::plugin::map_tiles::MapResource,
     metadata_and_image, metadata_only,
     metadata_only::{
         MetadataPlugin, exports::noflex::plugin::metadata as plugin_metadata,
         noflex::plugin::types as plugin_types,
     },
-    notifier,
-    notifier::NotifierPlugin,
     ratings,
     user_link::{self, UserLinkPlugin},
 };
 pub use discovery::SearchPath;
 pub use dispatch::{PluginCtx, PluginCtxParts, build_linker};
+pub use durable_events::{
+    DurableEventConfigError, DurableEventFailure, DurableEventGrants, DurableEventRetry,
+};
 pub use embeddings::spawn_embedding_worker;
 pub use engine::{EngineConfig, build_engine, spawn_epoch_ticker};
 pub use error::HostError;
-pub use events::{DiscoveredEvent, LifecycleBus, PluginLifecycleEvent, UnloadReason};
+pub use events::{
+    DiscoveredEvent, EventUserGrants, LifecycleBus, PluginLifecycleEvent, UnloadReason,
+};
 pub use noflex_inference as inference;
 pub use noflex_inference::{
     EmbeddingPooling, Inference, InferenceConfig, InferenceDevice, InferenceError, Tensor,
@@ -102,6 +112,10 @@ pub use pressure::{
     Readings as PressureReadings,
 };
 pub use priority::{Overrides, PluginOverride, PluginOverrideEntry, PriorityTable};
+pub use providers::{
+    ProviderContract, ProviderDependency, ProviderDependencyResolution, ProviderDependencyStatus,
+    ProviderRoutes,
+};
 pub use reclaim::spawn_reclaimer;
 pub use registry::{
     EmbedOutcome, Plugin, PluginRegistry, PluginTaskHealth, embed_inputs, embed_photo_query,
@@ -109,7 +123,6 @@ pub use registry::{
 };
 pub use remote_embedder::{RemoteEmbedError, RemoteEmbedder};
 pub use resource_limits::{MemoryGauge, PluginLimitState, PluginLimits};
-pub use scrobbler::spawn_scrobble_dispatcher;
 pub use secrets::SecretStore;
 pub use settings::{ConfigStanzas, PluginSetting, SettingSource, SettingsError};
 pub use subtitles::{

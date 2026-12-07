@@ -12,8 +12,21 @@ use crate::error::map_turso;
 /// `(filename, sql)` pairs in lexical order. 0001 is the schema squashed
 /// before the first release; add new migrations after it — never edit a
 /// migration that has shipped.
-pub(crate) const MIGRATIONS: &[(&str, &str)] =
-    &[("0001_init.sql", include_str!("../migrations/0001_init.sql"))];
+pub(crate) const MIGRATIONS: &[(&str, &str)] = &[
+    ("0001_init.sql", include_str!("../migrations/0001_init.sql")),
+    (
+        "0002_plugin_kv.sql",
+        include_str!("../migrations/0002_plugin_kv.sql"),
+    ),
+    (
+        "0003_plugin_analysis.sql",
+        include_str!("../migrations/0003_plugin_analysis.sql"),
+    ),
+    (
+        "0004_plugin_events.sql",
+        include_str!("../migrations/0004_plugin_events.sql"),
+    ),
+];
 
 const META_KEY_PREFIX: &str = "migration:";
 

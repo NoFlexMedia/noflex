@@ -59,11 +59,15 @@ const _unloadReasons = {
   'Shutdown': 'server shutdown',
 };
 
-String hookLabel(GHookKind hook) => hook == GHookKind.POST_SCAN
-    ? 'Post-scan'
-    : hook == GHookKind.USER_LINK
-    ? 'Account link'
-    : titleCase(hook.name);
+String hookLabel(GHookKind hook) => switch (hook) {
+  GHookKind.EVENT_CONSUMER => 'Event consumer',
+  GHookKind.USER_LINK => 'Account link',
+  GHookKind.MAP_TILES => 'Map tiles',
+  GHookKind.HTTP_ROUTES => 'HTTP routes',
+  GHookKind.PROVIDER_OPERATIONS => 'Provider operations',
+  GHookKind.ANALYSIS_PROVIDER => 'Analysis provider',
+  _ => titleCase(hook.name),
+};
 
 /// How a plugin is doing, in order of what matters most.
 ({StateTone tone, String label, String detail}) pluginHealth({

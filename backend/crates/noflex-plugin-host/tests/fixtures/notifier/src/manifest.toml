@@ -2,7 +2,12 @@ manifest_version = 1
 plugin_id = "fixture-notifier"
 display_name = "Notifier Test Fixture"
 version = "0.0.1"
-noflex_api_version = "0.5"
-hooks = ["notifier"]
-capabilities = []
+noflex_api_version = "0.1"
+hooks = ["event-consumer"]
+events = ["work-added", "work-played", "favorite", "progress-at-stop", "playback-started", "playback-stopped"]
+capabilities = ["events.subscribe"]
 license = "AGPL-3.0-only"
+
+[[event_subscriptions]]
+topic = "fixture-notifier-events:notice"
+version = 2

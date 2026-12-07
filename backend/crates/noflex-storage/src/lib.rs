@@ -25,6 +25,7 @@ pub mod photo_sharing;
 pub mod photo_social;
 pub mod photo_versions;
 pub mod photos;
+pub mod plugin_analysis;
 pub mod query;
 pub mod search;
 pub mod store;
@@ -35,10 +36,11 @@ pub use domain::{
     ActivityEntry, ActivityKind, ArtworkPreference, Chapter, Collection, Edition, EpgProgram,
     ExportFormat, ExportJob, ExportJobStatus, HistoryPage, HistoryRow, Image, ImageSource,
     ImageTarget, Library, LibraryConfig, LibraryKind, LibraryScanStatus, LiveTvChannel,
-    LiveTvSource, MediaFile, MediaUrlSigner, Playlist, PluginTaskPayload, PluginTaskState,
-    Recording, RecordingSchedule, RecordingScheduleStatus, RecordingStatus, ScanEvent, ScanState,
-    ScanSummary, Session, Tag, TagSummary, TrickplayAsset, TrickplayChapterCue, TrickplaySheet,
-    User, UserData, Work,
+    LiveTvSource, MediaFile, MediaUrlSigner, PLUGIN_KV_MAX_BYTES, PLUGIN_KV_MAX_RECORDS, Playlist,
+    PluginKvApply, PluginKvEntry, PluginKvOp, PluginKvScope, PluginKvUsage, PluginTaskPayload,
+    PluginTaskState, Recording, RecordingSchedule, RecordingScheduleStatus, RecordingStatus,
+    ScanEvent, ScanState, ScanSummary, Session, Tag, TagSummary, TrickplayAsset,
+    TrickplayChapterCue, TrickplaySheet, User, UserData, Work,
 };
 pub use error::{StorageError, StorageResult};
 pub use indexing::{IndexingProgress, IndexingStage};

@@ -56,9 +56,17 @@
     if (removed) toast(`Removed ${count(removed.tagAssignments, "tag", "tags")} and ${count(removed.collections, "collection", "collections")}`, "success");
   }
 
-  const HOOKS = ["METADATA", "IMAGE", "SUBTITLE", "POST_SCAN", "NOTIFIER", "USER_LINK", "AUTH", "SCROBBLER", "EMBEDDER", "BACKGROUND"];
+  const HOOKS = ["METADATA", "IMAGE", "SUBTITLE", "EVENT_CONSUMER", "USER_LINK", "AUTH", "EMBEDDER", "RATINGS", "MAP_TILES", "HTTP_ROUTES", "PROVIDER_OPERATIONS", "BACKGROUND"];
   const KINDS = ["MOVIE", "SERIES", "SEASON", "EPISODE", "ALBUM", "TRACK", "ARTIST", "AUDIO_BOOK", "PHOTO"];
-  const hookLabel = (hook) => (hook === "POST_SCAN" ? "Post-scan" : hook === "USER_LINK" ? "Account link" : titleCase(hook));
+  const HOOK_LABEL = {
+    EVENT_CONSUMER: "Event consumer",
+    USER_LINK: "Account link",
+    MAP_TILES: "Map tiles",
+    HTTP_ROUTES: "HTTP routes",
+    PROVIDER_OPERATIONS: "Provider operations",
+    ANALYSIS_PROVIDER: "Analysis provider",
+  };
+  const hookLabel = (hook) => HOOK_LABEL[hook] ?? titleCase(hook);
 
   let plugins = $derived([...($admin.data?.plugins ?? [])].sort((a, b) => Number(b.circuitOpen) - Number(a.circuitOpen) || a.displayName.localeCompare(b.displayName)));
   let overrides = $derived([...($admin.data?.pluginOverrides ?? [])].sort((a, b) => a.hook.localeCompare(b.hook) || a.workKind.localeCompare(b.workKind) || b.priority - a.priority));

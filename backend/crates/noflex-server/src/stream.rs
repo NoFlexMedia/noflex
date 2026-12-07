@@ -994,6 +994,7 @@ impl ServerPlaybackSessions {
             }
         };
         match self.storage.get_work(edition.work_id).await {
+            Ok(Some(work)) if work.kind == noflex_core::WorkKind::Photo => None,
             Ok(Some(work)) => Some((work.id, work.title)),
             Ok(None) => {
                 tracing::warn!("event: work not found; skipping");

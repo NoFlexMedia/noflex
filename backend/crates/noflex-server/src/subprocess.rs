@@ -9,7 +9,8 @@ use noflex_core::{HdrTransfer, TonemapCurve};
 use noflex_storage::domain::MediaFile;
 use noflex_transcoder::{ProbeReport, ffmpeg_argv::cpu_tonemap_filter, hwdecode::HwDecoder};
 use serde::Deserialize;
-use tokio::{process::Command, time::Duration};
+use tokio::{io::AsyncReadExt as _, process::Command, time::Duration};
+use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CommandError {
@@ -240,6 +241,42 @@ pub async fn frame_jpeg(stdout: Vec<u8>, quality: u8) -> Result<Option<Vec<u8>>,
         )?))
     })
     .await?
+}
+
+/// Capture at most `limit` bytes from a command. Overflow, cancellation and
+/// timeout kill and reap the child without draining unbounded output.
+pub(crate) async fn bounded_stdout(
+    command: &mut Command,
+    limit: usize,
+    timeout: Duration,
+    cancel: &CancellationToken,
+) -> std::io::Result<Vec<u8>> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()?;
+    let result = tokio::select! {
+        biased;
+        () = cancel.cancelled() => Err(std::io::ErrorKind::Interrupted.into()),
+        result = tokio::time::timeout(timeout, async {
+            let pipe = child.stdout.take().ok_or(std::io::ErrorKind::BrokenPipe)?;
+            let mut bytes = Vec::new();
+            pipe.take(limit as u64 + 1).read_to_end(&mut bytes).await?;
+            if bytes.len() > limit {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+            if !child.wait().await?.success() {
+                return Err(std::io::Error::other("process failed"));
+            }
+            Ok(bytes)
+        }) => result.unwrap_or(Err(std::io::ErrorKind::TimedOut.into())),
+    };
+    if result.is_err() {
+        let _ = child.kill().await;
+    }
+    result
 }
 
 /// Run `program` to completion with stdin closed, at background priority

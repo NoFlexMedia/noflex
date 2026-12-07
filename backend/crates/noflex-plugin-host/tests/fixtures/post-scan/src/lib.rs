@@ -1,16 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// Test-fixture plugin for noflex-plugin-host's post-scan suite.
-// `post-scan.on-scan-complete` appends a one-line encoding of the call
-// (library id plus the three work-id lists) to an instance-global log;
-// the host reads the log back through the `report` background task —
-// the same observation channel fixture-notifier uses.
+// The host reads scan events back through the `report` background task.
 
 #![cfg(target_arch = "wasm32")]
 
 wit_bindgen::generate!({
     path: "../../../../noflex-plugin-wit/wit",
-    world: "post-scan-plugin",
+    world: "event-consumer-plugin",
     generate_all,
 });
 
@@ -21,25 +17,32 @@ static NOFLEX_MANIFEST: [u8; include_bytes!("manifest.toml").len()] =
 
 use std::sync::Mutex;
 
-use exports::noflex::plugin::{background, post_scan};
+use exports::noflex::plugin::{background, event_consumer};
+use noflex::plugin::types::{EventEnvelope, EventPayload, PluginError};
 
 static RECEIVED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 struct Fixture;
 
-impl post_scan::Guest for Fixture {
-    async fn on_scan_complete(
-        library: String,
-        added: Vec<String>,
-        updated: Vec<String>,
-        removed: Vec<String>,
-    ) -> Result<(), post_scan::PluginError> {
+impl event_consumer::Guest for Fixture {
+    async fn on_event(events: Vec<EventEnvelope>) -> Result<(), PluginError> {
+        let [event]: [EventEnvelope; 1] = events
+            .try_into()
+            .map_err(|_| PluginError::BadInput("expected one event".into()))?;
+        let library_scope = event.scope.library.as_deref().unwrap_or_default();
+        let version = event.version;
+        let EventPayload::ScanCompleted(scan) = event.payload else {
+            return Err(PluginError::BadInput("expected scan-completed".into()));
+        };
         let line = format!(
-            "scan-complete:{}:{}|{}|{}",
-            library,
-            added.join(","),
-            updated.join(","),
-            removed.join(",")
+            "scan-completed:{version}:{library_scope}:{}:{},{},{}:{}|{}|{}",
+            scan.library,
+            scan.added,
+            scan.updated,
+            scan.removed,
+            scan.added_works.join(","),
+            scan.updated_works.join(","),
+            scan.removed_works.join(",")
         );
         RECEIVED.lock().expect("received log poisoned").push(line);
         Ok(())

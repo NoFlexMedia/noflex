@@ -6,7 +6,7 @@ use async_graphql::Request;
 use noflex_core::UserId;
 use noflex_graphql::{SchemaContext, build_schema};
 use noflex_plugin_host::{EngineConfig, PluginRegistry, build_engine};
-use noflex_storage::{RequestUser, Storage};
+use noflex_storage::{PluginKvOp, PluginKvScope, RequestUser, Storage};
 use noflex_storage_turso::TursoStore;
 use serde_json::json;
 
@@ -35,6 +35,59 @@ const SET: &str = r#"
         }
     }
 "#;
+
+#[tokio::test]
+async fn administrators_can_clear_an_uninstalled_plugins_storage() {
+    let store = Arc::new(TursoStore::open_temp().await.expect("temp store"));
+    store.migrate().await.expect("migrate");
+    for plugin in ["uninstalled", "other"] {
+        store
+            .plugin_kv_apply(
+                plugin,
+                PluginKvScope::Plugin,
+                &[PluginKvOp::Put {
+                    key: "cache".into(),
+                    value: vec![1, 2, 3],
+                    expires_at: None,
+                }],
+            )
+            .await
+            .expect("seed plugin storage");
+    }
+    let schema = build_schema(SchemaContext {
+        storage: Some(store.clone()),
+        ..Default::default()
+    });
+    let inspect = r#"{ pluginStorageUsage(pluginId: "uninstalled") { records bytes } }"#;
+    let clear = r#"mutation { clearPluginStorage(pluginId: "uninstalled") { records bytes } }"#;
+    for operation in [inspect, clear] {
+        let response = schema
+            .execute(Request::new(operation).data(as_user(false)))
+            .await;
+        assert_eq!(response.errors[0].message, "administrator required");
+    }
+    for (operation, field) in [
+        (inspect, "pluginStorageUsage"),
+        (clear, "clearPluginStorage"),
+    ] {
+        let response = schema
+            .execute(Request::new(operation).data(as_user(true)))
+            .await;
+        let data = response
+            .into_result()
+            .expect("administrator permitted")
+            .data;
+        assert_eq!(
+            data.into_json().unwrap()[field],
+            json!({"records": 1, "bytes": 8})
+        );
+    }
+    assert_eq!(
+        store.plugin_kv_usage("uninstalled").await.unwrap().records,
+        0
+    );
+    assert_eq!(store.plugin_kv_usage("other").await.unwrap().records, 1);
+}
 
 #[tokio::test]
 async fn administrators_set_settings_and_never_read_a_secret_back() {

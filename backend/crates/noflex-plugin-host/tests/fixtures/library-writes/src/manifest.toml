@@ -2,7 +2,7 @@ manifest_version = 1
 plugin_id = "fixture-library-writes"
 display_name = "Library Writes Test Fixture"
 version = "0.0.1"
-noflex_api_version = "0.5"
+noflex_api_version = "0.1"
 hooks = ["user-link"]
 capabilities = [
     "background",
@@ -11,6 +11,7 @@ capabilities = [
     "library.collections.write",
     "user-state.read",
     "user-state.write",
+    "storage.user",
 ]
 user_secrets_write = ["ticked"]
 tag_namespaces = ["fixture-list"]

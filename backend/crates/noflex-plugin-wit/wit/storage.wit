@@ -1,0 +1,67 @@
+package noflex:plugin@0.1.0;
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/// Durable plugin-owned data. Never store credentials here; use host-secrets.
+interface host-storage {
+    use types.{plugin-error};
+
+    enum scope {
+        /// Requires `storage.plugin`.
+        plugin,
+        /// Requires `storage.user` and a user-bound invocation. No user ID is accepted.
+        current-user,
+    }
+
+    record entry {
+        key: string,
+        value: list<u8>,
+        /// Opaque equality token. An expired entry has no revision.
+        revision: string,
+        expires-unix-secs: option<s64>,
+    }
+
+    record page {
+        entries: list<entry>,
+        next: option<string>,
+    }
+
+    record expectation {
+        key: string,
+        /// `none` requires the key to be absent or expired.
+        revision: option<string>,
+    }
+
+    record put-value {
+        key: string,
+        value: list<u8>,
+        ttl-secs: option<u32>,
+    }
+
+    variant operation {
+        check(expectation),
+        put(put-value),
+        delete(string),
+    }
+
+    enum outcome {
+        applied,
+        conflict,
+        quota-exceeded,
+    }
+
+    get: async func(owner: scope, key: string) -> result<option<entry>, plugin-error>;
+
+    /// Traverse a prefix in key order. Pass a returned cursor with the same
+    /// scope and prefix. Pages are not a snapshot across calls.
+    list-entries: async func(owner: scope, prefix: string, cursor: option<string>, limit: u32)
+        -> result<page, plugin-error>;
+
+    /// Check the initial state, then apply every write in order or none at
+    /// all. Checks can guard an update built from earlier reads, including a
+    /// schema migration marker.
+    apply: async func(owner: scope, operations: list<operation>) -> result<outcome, plugin-error>;
+}
+
+world storage-host {
+    import host-storage;
+}

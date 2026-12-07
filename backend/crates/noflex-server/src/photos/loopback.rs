@@ -30,12 +30,18 @@ use axum::{
     routing::get,
 };
 use base64::Engine as _;
+#[cfg(any(unix, windows))]
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+#[cfg(any(unix, windows))]
+use tokio_util::sync::CancellationToken;
 
 use super::{
     files::FileKey,
     ingest::Ingest,
     routes::{Keep, serve_plaintext, serve_sealed},
 };
+#[cfg(any(unix, windows))]
+use crate::file_serve::PositionedFile;
 
 #[derive(Clone)]
 struct Lent {
@@ -61,14 +67,36 @@ enum Lendable {
     },
     /// Plaintext made in memory, such as a gain map cut out of a photo.
     Memory(Arc<[u8]>),
+    #[cfg(any(unix, windows))]
+    Confined {
+        file: Arc<std::fs::File>,
+        size: u64,
+        revoked: CancellationToken,
+        decode: Arc<OwnedSemaphorePermit>,
+        requests: Arc<Semaphore>,
+    },
 }
 
 type Lending = Arc<Mutex<HashMap<String, Lent>>>;
+
+#[derive(Clone)]
+struct Listener {
+    ingest: Option<Arc<Ingest>>,
+    lent: Lending,
+    authority: String,
+}
 
 /// The loopback listener and what's lent on it.
 pub struct Loopback {
     address: SocketAddr,
     lent: Lending,
+    server: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Loopback {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
 }
 
 impl std::fmt::Debug for Loopback {
@@ -121,28 +149,78 @@ impl Lease {
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        self.lent
+        let removed = self
+            .lent
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .remove(&self.id);
+        #[cfg(any(unix, windows))]
+        if let Some(Lent {
+            file: Lendable::Confined { revoked, .. },
+            ..
+        }) = removed
+        {
+            revoked.cancel();
+        }
+        #[cfg(not(any(unix, windows)))]
+        drop(removed);
     }
 }
 
 impl Loopback {
     /// Listen on a port of the loopback interface the system picks.
     pub async fn start(ingest: Arc<Ingest>) -> std::io::Result<Self> {
+        Self::listen(Some(ingest)).await
+    }
+
+    /// Listen for descriptor-backed leases only, without opening Photos paths.
+    #[cfg(any(unix, windows))]
+    pub(crate) async fn start_confined() -> std::io::Result<Self> {
+        Self::listen(None).await
+    }
+
+    async fn listen(ingest: Option<Arc<Ingest>>) -> std::io::Result<Self> {
         let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
         let address = listener.local_addr()?;
         let lent = Lending::default();
         let app = Router::new()
             .route("/{token}", get(serve))
-            .with_state((ingest, lent.clone()));
-        tokio::spawn(async move {
+            .with_state(Listener {
+                ingest,
+                lent: lent.clone(),
+                authority: address.to_string(),
+            });
+        let server = tokio::spawn(async move {
             if let Err(error) = axum::serve(listener, app).await {
-                tracing::error!(%error, "photos: the loopback listener stopped");
+                tracing::error!(%error, "media: the loopback listener stopped");
             }
         });
-        Ok(Self { address, lent })
+        Ok(Self {
+            address,
+            lent,
+            server,
+        })
+    }
+
+    /// Lend an already opened file. FFmpeg's ranges never reopen its path.
+    #[cfg(any(unix, windows))]
+    pub(crate) fn lend_opened(
+        &self,
+        file: Arc<std::fs::File>,
+        size: u64,
+        decode: OwnedSemaphorePermit,
+    ) -> std::io::Result<Lease> {
+        self.lend_file(
+            Lendable::Confined {
+                file,
+                size,
+                revoked: CancellationToken::new(),
+                decode: Arc::new(decode),
+                requests: Arc::new(Semaphore::new(4)),
+            },
+            "application/octet-stream",
+            None,
+        )
     }
 
     /// Lend the file at `path`, named `file_id`, opened with `key`.
@@ -230,11 +308,20 @@ fn authorized(headers: &HeaderMap, credentials: &str) -> bool {
 }
 
 async fn serve(
-    State((ingest, lent)): State<(Arc<Ingest>, Lending)>,
+    State(listener): State<Listener>,
     Path(id): Path<String>,
+    uri: axum::http::Uri,
     headers: HeaderMap,
 ) -> Response {
-    let found = lent
+    if listener.ingest.is_none()
+        && uri
+            .authority()
+            .is_some_and(|authority| authority.as_str() != listener.authority)
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let found = listener
+        .lent
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .get(&id)
@@ -254,13 +341,37 @@ async fn serve(
             .into_response();
     };
     match file.file {
-        Lendable::File { key, path, file_id } => match ingest.open_at(&key, path, file_id).await {
-            Ok(reader) => serve_sealed(reader, file.mime, Keep::Never, &headers),
-            Err(error) => {
-                tracing::warn!(%error, "photos: opening a lent file failed");
-                StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        Lendable::File { key, path, file_id } => {
+            let Some(ingest) = &listener.ingest else {
+                return StatusCode::GONE.into_response();
+            };
+            match ingest.open_at(&key, path, file_id).await {
+                Ok(reader) => serve_sealed(reader, file.mime, Keep::Never, &headers),
+                Err(error) => {
+                    tracing::warn!(%error, "photos: opening a lent file failed");
+                    StatusCode::INTERNAL_SERVER_ERROR.into_response()
+                }
             }
-        },
+        }
+        #[cfg(any(unix, windows))]
+        Lendable::Confined {
+            file: opened,
+            size,
+            revoked,
+            decode,
+            requests,
+        } => {
+            let Ok(request) = requests.try_acquire_owned() else {
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            };
+            serve_plaintext(
+                PositionedFile::new(opened, size, revoked, decode, request),
+                size,
+                file.mime,
+                Keep::Never,
+                &headers,
+            )
+        }
         Lendable::Memory(bytes) => {
             let size = bytes.len() as u64;
             serve_plaintext(
@@ -277,6 +388,53 @@ async fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(unix, windows))]
+    #[tokio::test]
+    async fn scoped_media_loopback_revokes_accepted_ranges() {
+        use std::io::{Read as _, Write as _};
+
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(b"media").unwrap();
+        let slots = Arc::new(Semaphore::new(1));
+        let listener = Loopback::start_confined().await.unwrap();
+        let lease = listener
+            .lend_opened(
+                Arc::new(file),
+                5,
+                slots.clone().try_acquire_owned().unwrap(),
+            )
+            .unwrap();
+        let accepted = lease.lent.lock().unwrap().get(&lease.id).unwrap().clone();
+        let Lendable::Confined {
+            file,
+            size,
+            revoked,
+            decode,
+            requests,
+        } = accepted.file
+        else {
+            panic!("expected a confined file");
+        };
+        let mut reader = PositionedFile::new(
+            file,
+            size,
+            revoked,
+            decode,
+            requests.try_acquire_owned().unwrap(),
+        );
+        let mut byte = [0];
+        reader.read_exact(&mut byte).unwrap();
+        assert_eq!(byte, *b"m");
+        drop(lease);
+        assert_eq!(
+            reader.read(&mut byte).unwrap_err().kind(),
+            std::io::ErrorKind::BrokenPipe
+        );
+        assert_eq!(slots.available_permits(), 0);
+        drop(reader);
+        assert_eq!(slots.available_permits(), 1);
+    }
 
     #[test]
     fn only_the_lease_s_own_credentials_read_it() {

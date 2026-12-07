@@ -463,6 +463,7 @@ mod tests {
         assert_eq!(r.active_scans(), 1);
 
         events.emit(DomainEvent::ScanCompleted {
+            id: Default::default(),
             library: lib,
             library_name: "Movies".into(),
             added: 3,

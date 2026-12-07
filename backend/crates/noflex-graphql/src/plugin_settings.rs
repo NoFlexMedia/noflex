@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use async_graphql::{Context, ErrorExtensions as _, InputObject, Object};
 use noflex_plugin_host::{Plugin, PluginId, PluginRegistry};
-use noflex_storage::{Storage, domain::PluginDataRemoval};
+use noflex_storage::{PluginKvUsage, Storage, domain::PluginDataRemoval};
 
 use crate::{access, error::gql_err};
 
@@ -22,6 +22,26 @@ pub struct PluginSettingInput {
     /// In the form `PluginSetting.value` takes (`true`, `42`). Null or empty
     /// clears the key, so config.toml or the default applies again.
     pub value: Option<String>,
+}
+
+#[derive(Default)]
+pub struct PluginSettingsQuery;
+
+#[Object]
+impl PluginSettingsQuery {
+    /// Snapshot of live key-value storage for a plugin, including its user
+    /// scopes. Available after uninstall. Admin only.
+    async fn plugin_storage_usage(
+        &self,
+        ctx: &Context<'_>,
+        plugin_id: String,
+    ) -> async_graphql::Result<PluginKvUsage> {
+        access::require_admin(ctx)?;
+        ctx.data::<Arc<dyn Storage>>()?
+            .plugin_kv_usage(&plugin_id)
+            .await
+            .map_err(gql_err)
+    }
 }
 
 #[derive(Default)]
@@ -60,6 +80,30 @@ impl PluginSettingsMutation {
                     async_graphql::Error::new("saving plugin settings failed")
                 }
             })
+    }
+
+    /// Clear a plugin's key-value storage across all scopes and report what
+    /// was removed. Doesn't change settings, secrets, tasks or library data.
+    /// Admin only.
+    async fn clear_plugin_storage(
+        &self,
+        ctx: &Context<'_>,
+        plugin_id: String,
+    ) -> async_graphql::Result<PluginKvUsage> {
+        let admin = access::require_admin(ctx)?;
+        let removed = ctx
+            .data::<Arc<dyn Storage>>()?
+            .clear_plugin_kv(&plugin_id)
+            .await
+            .map_err(gql_err)?;
+        tracing::info!(
+            plugin = %plugin_id,
+            admin = %admin.user_id,
+            records = removed.records,
+            bytes = removed.bytes,
+            "plugin storage cleared"
+        );
+        Ok(removed)
     }
 
     /// Delete what a plugin wrote to the library: its tags, and the

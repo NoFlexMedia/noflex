@@ -16,6 +16,7 @@
 // produce it (e.g. a host without the target installed).
 
 use std::{
+    collections::HashMap,
     future::Future,
     sync::Arc,
     time::{Duration, Instant},
@@ -27,8 +28,8 @@ use noflex_core::{
     model::{ExternalId, ExternalIdKind},
 };
 use noflex_plugin_host::{
-    EngineConfig, LoadedPlugin, PluginId, PluginRegistry, TaskOutcome, build_engine,
-    spawn_scrobble_dispatcher,
+    EngineConfig, EventUserGrants, LoadedPlugin, PluginId, PluginRegistry, TaskOutcome,
+    build_engine,
 };
 use noflex_storage::{
     Storage,
@@ -60,7 +61,7 @@ where
 }
 
 struct Harness {
-    registry: Arc<PluginRegistry>,
+    _registry: PluginRegistry,
     storage: Arc<dyn Storage>,
     bus: DomainEventBus,
     plugin: Arc<LoadedPlugin>,
@@ -68,7 +69,7 @@ struct Harness {
     _dir: tempfile::TempDir,
 }
 
-async fn setup() -> Option<Harness> {
+async fn setup(grants: EventUserGrants) -> Option<Harness> {
     let wasm = crate::fixtures::wasm("scrobbler")?;
     let dir = tempfile::tempdir().expect("tempdir");
     let store = TursoStore::open(dir.path().join("scrobble.db"))
@@ -77,9 +78,12 @@ async fn setup() -> Option<Harness> {
     store.migrate().await.expect("migrate");
     let storage: Arc<dyn Storage> = Arc::new(store);
     let engine = build_engine(&EngineConfig::default()).expect("engine builds");
+    let bus = DomainEventBus::default();
     let registry = PluginRegistry::new(engine)
         .expect("registry")
-        .with_storage(Arc::clone(&storage));
+        .with_storage(Arc::clone(&storage))
+        .with_event_user_grants(grants)
+        .with_event_bus(bus.clone());
     registry
         .load_from(&wasm)
         .unwrap_or_else(|e| panic!("load scrobbler fixture: {e}"));
@@ -87,9 +91,9 @@ async fn setup() -> Option<Harness> {
         .get_plugin(&PluginId(PLUGIN_ID.to_string()))
         .expect("fixture registered");
     Some(Harness {
-        registry: Arc::new(registry),
+        _registry: registry,
         storage,
-        bus: DomainEventBus::default(),
+        bus,
         plugin,
         _dir: dir,
     })
@@ -180,7 +184,11 @@ async fn received(plugin: &Arc<LoadedPlugin>) -> Vec<String> {
 
 #[tokio::test]
 async fn scrobble_reaches_linked_user_enriched_and_rotates_token() {
-    let Some(h) = setup().await else {
+    let grants = HashMap::from([(
+        PLUGIN_ID.into(),
+        HashMap::from([("favorite".into(), vec!["*".into()])]),
+    )]);
+    let Some(h) = setup(grants).await else {
         eprintln!("skipping: could not build the fixture-scrobbler plugin");
         return;
     };
@@ -210,7 +218,17 @@ async fn scrobble_reaches_linked_user_enriched_and_rotates_token() {
         .await
         .expect("seed user secret");
 
-    let _dispatcher = spawn_scrobble_dispatcher(h.registry.clone(), h.storage.clone(), &h.bus);
+    h.bus.emit(DomainEvent::Favorite {
+        user,
+        work: alien.id,
+        title: alien.title.clone(),
+        favorite: true,
+    });
+    h.bus.emit(DomainEvent::UserStateImported {
+        user,
+        plugin: PLUGIN_ID.into(),
+        works: vec![alien.id],
+    });
     h.bus.emit(DomainEvent::ProgressAtStop {
         user,
         work: alien.id,
@@ -253,6 +271,11 @@ async fn scrobble_reaches_linked_user_enriched_and_rotates_token() {
         line.contains("write=ok"),
         "guest write-for-user succeeded: {line}"
     );
+    assert_eq!(
+        received(&h.plugin).await,
+        ["favorite|read=unavailable", line.as_str()],
+        "direct notifications have no user principal and imports are not delivered"
+    );
 
     let stored = h
         .storage
@@ -268,7 +291,7 @@ async fn scrobble_reaches_linked_user_enriched_and_rotates_token() {
 
 #[tokio::test]
 async fn unlinked_user_is_skipped() {
-    let Some(h) = setup().await else {
+    let Some(h) = setup(Default::default()).await else {
         eprintln!("skipping: could not build the fixture-scrobbler plugin");
         return;
     };
@@ -283,7 +306,6 @@ async fn unlinked_user_is_skipped() {
         .await
         .expect("seed user secret");
 
-    let _dispatcher = spawn_scrobble_dispatcher(h.registry.clone(), h.storage.clone(), &h.bus);
     // The unlinked user's event goes first; the broadcast channel keeps
     // order, so once the linked user's later event lands the earlier one
     // has already been through the fan-out.
@@ -317,7 +339,7 @@ async fn unlinked_user_is_skipped() {
 
 #[tokio::test]
 async fn an_episode_scrobbles_with_its_series_and_numbers() {
-    let Some(h) = setup().await else {
+    let Some(h) = setup(Default::default()).await else {
         eprintln!("skipping: could not build the fixture-scrobbler plugin");
         return;
     };
@@ -360,7 +382,6 @@ async fn an_episode_scrobbles_with_its_series_and_numbers() {
         .await
         .expect("seed user secret");
 
-    let _dispatcher = spawn_scrobble_dispatcher(h.registry.clone(), h.storage.clone(), &h.bus);
     h.bus.emit(DomainEvent::ProgressAtStop {
         user,
         work: episode.id,

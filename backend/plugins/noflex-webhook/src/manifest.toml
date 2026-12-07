@@ -2,8 +2,9 @@ manifest_version = 1
 plugin_id = "webhook"
 display_name = "Webhook Notifier"
 version = "0.0.1"
-noflex_api_version = "0.5"
-hooks = ["notifier"]
+noflex_api_version = "0.1"
+hooks = ["event-consumer"]
+events = ["work-added", "work-played", "favorite", "progress-at-stop", "playback-started", "playback-stopped", "scan-completed"]
 capabilities = ["http.egress", "http.private-network", "secrets.read"]
 # Unrestricted egress is deliberate here: the operator's configured URL
 # IS the grant — a webhook bridge cannot enumerate its destinations at
@@ -14,12 +15,11 @@ capabilities = ["http.egress", "http.private-network", "secrets.read"]
 http_egress_hosts = ["*"]
 secrets_read = ["auth_token"]
 license = "AGPL-3.0-only"
-# No `events` key: subscribe to every event kind.
 
 [[settings]]
 key = "url"
 label = "URL"
-description = "Every event is posted here as JSON."
+description = "Enabled events are posted here as JSON."
 kind = "url"
 required = true
 
@@ -28,3 +28,10 @@ key = "auth_token"
 label = "Bearer token"
 description = "Sent in an Authorization header with every post, if set."
 kind = "secret"
+
+[[settings]]
+key = "scan_summaries"
+label = "Scan summaries"
+description = "Post the library ID and file counts after each scan."
+kind = "boolean"
+default = false

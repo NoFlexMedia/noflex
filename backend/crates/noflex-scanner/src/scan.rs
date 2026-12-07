@@ -24,7 +24,7 @@ use noflex_storage::{
     Storage,
     domain::{
         Chapter, Edition, Image, ImageSource, ImageTarget, Library, LibraryKind, MediaFile,
-        ScanEvent, Work,
+        PluginEventId, ScanChanges, ScanEvent, Work,
     },
     query::{ListWorksQuery, SortOrder},
     store::atomic,
@@ -96,6 +96,9 @@ impl<'a> ScanRun<'a> {
             .map(|mf| (mf.path.clone(), mf))
             .collect();
 
+        let events = events
+            .filter(|_| library.kind != LibraryKind::Photos)
+            .cloned();
         Ok(Self {
             storage,
             library,
@@ -105,7 +108,7 @@ impl<'a> ScanRun<'a> {
             existing,
             edition_cache: HashMap::new(),
             summary: ScanSummary::default(),
-            events: events.cloned(),
+            events,
             added_works: HashSet::new(),
             updated_works: HashSet::new(),
             removed_works: HashSet::new(),
@@ -117,11 +120,18 @@ impl<'a> ScanRun<'a> {
     /// file in hand and ends early, keeping what it wrote: everything it
     /// didn't reach is left as it was rather than counted missing.
     pub(crate) async fn run(mut self, stop: &CancellationToken) -> anyhow::Result<ScanSummary> {
+        let library = self.library.id;
         if let Some(bus) = &self.events {
-            bus.emit(DomainEvent::ScanStarted {
-                library: self.library.id,
-                library_name: self.library.name.clone(),
-            });
+            match self.storage.plugin_event_library_name(library).await {
+                Ok(Some(library_name)) => bus.emit(DomainEvent::ScanStarted {
+                    library,
+                    library_name,
+                }),
+                Ok(None) => {}
+                Err(err) => {
+                    tracing::warn!(%library, %err, "scan: cannot verify start notification scope")
+                }
+            }
         }
         let mut stopped = false;
         'roots: for root in self.library_roots.clone() {
@@ -166,11 +176,21 @@ impl<'a> ScanRun<'a> {
             self.existing.values().cloned().collect()
         };
         for mf in removed {
-            match self.storage.remove_media_file_and_prune(mf.id).await {
-                Ok(pruned) => {
+            let id = PluginEventId::default();
+            let media_file = mf.id;
+            match atomic(self.storage, |tx| {
+                Box::pin(async move { tx.remove_scanned_media_file(library, media_file, id).await })
+            })
+            .await
+            {
+                Ok(Some((pruned, change))) => {
                     self.summary.removed += 1;
                     self.removed_works.extend(pruned.removed_works);
+                    if let (Some(bus), Some(change)) = (&self.events, change) {
+                        bus.emit(change.event(id, library));
+                    }
                 }
+                Ok(None) => {}
                 Err(err) => {
                     tracing::warn!(path = %mf.path, %err, "scan: failed to delete missing file");
                     self.summary.errored += 1;
@@ -192,20 +212,25 @@ impl<'a> ScanRun<'a> {
             removed: self.summary.removed,
             errored: self.summary.errored,
         };
-        if let Err(err) = self.storage.record_scan_event(&event).await {
-            tracing::warn!(%err, "scan: failed to record scan event");
-        }
+        let changes = ScanChanges {
+            added: sorted_ids(&self.added_works),
+            updated: sorted_ids(&self.updated_works),
+            removed: sorted_ids(&self.removed_works),
+        };
+        let id = PluginEventId::default();
+        let published = self.storage.complete_scan(id, &event, &changes).await?;
 
-        if let Some(bus) = &self.events {
+        if published && let Some(bus) = &self.events {
             bus.emit(DomainEvent::ScanCompleted {
-                library: self.library.id,
+                id,
+                library,
                 library_name: self.library.name.clone(),
                 added: u64::from(self.summary.added),
                 updated: u64::from(self.summary.updated),
                 removed: u64::from(self.summary.removed),
-                added_works: sorted_ids(&self.added_works),
-                updated_works: sorted_ids(&self.updated_works),
-                removed_works: sorted_ids(&self.removed_works),
+                added_works: changes.added,
+                updated_works: changes.updated,
+                removed_works: changes.removed,
             });
         }
 
@@ -278,21 +303,19 @@ impl<'a> ScanRun<'a> {
         // A file whose target moved leaves its old edition behind; it and
         // any ancestry it leaves empty are pruned in the same transaction.
         let prior_edition = existing_mf.as_ref().map(|m| m.edition_id);
-        // New work rows in the plan become `WorkAdded` events — but
-        // only after the atomic write commits, so a rolled-back plan
-        // never announces a phantom work.
-        let new_works: Vec<(WorkId, String)> = if self.events.is_some() {
-            plan.writes
-                .iter()
-                .filter_map(|op| match op {
-                    WriteOp::Work(w) => Some((w.id, w.title.clone())),
-                    _ => None,
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+        // Use the file's committed publication decision for its new works too:
+        // a library can become private after this plan is built.
+        let new_works: Vec<_> = plan
+            .writes
+            .iter()
+            .filter_map(|op| match op {
+                WriteOp::Work(w) => Some((w.id, self.events.as_ref().map(|_| w.title.clone()))),
+                _ => None,
+            })
+            .collect();
         let target_work = plan.work_id;
+        let id = PluginEventId::default();
+        let library = self.library.id;
         let planned_editions: Vec<EditionId> = plan
             .writes
             .iter()
@@ -306,6 +329,7 @@ impl<'a> ScanRun<'a> {
             Box::pin(async move {
                 let mut edition_aliases = HashMap::new();
                 let mut pruned = Vec::new();
+                let mut change = None;
                 for op in writes {
                     match op {
                         WriteOp::Work(w) => tx.upsert_work(&w).await?,
@@ -318,7 +342,7 @@ impl<'a> ScanRun<'a> {
                             if let Some(actual) = edition_aliases.get(&m.edition_id) {
                                 m.edition_id = *actual;
                             }
-                            tx.upsert_media_file(&m).await?;
+                            change = tx.upsert_scanned_media_file(library, &m, id).await?;
                             if let Some(prior) = prior_edition
                                 && prior != m.edition_id
                             {
@@ -327,16 +351,16 @@ impl<'a> ScanRun<'a> {
                         }
                     }
                 }
-                Ok((edition_aliases, pruned))
+                Ok((edition_aliases, pruned, change))
             })
         })
         .await;
         reconcile_edition_cache(
             &mut self.edition_cache,
             &planned_editions,
-            committed.as_ref().ok().map(|(aliases, _)| aliases),
+            committed.as_ref().ok().map(|(aliases, _, _)| aliases),
         );
-        let (_, pruned) = committed?;
+        let (_, pruned, change) = committed?;
         if !pruned.is_empty() {
             self.edition_cache
                 .retain(|(work, _), _| !pruned.contains(work));
@@ -345,25 +369,26 @@ impl<'a> ScanRun<'a> {
 
         if existing_mf.is_some() {
             self.summary.updated += 1;
+            self.updated_works.insert(target_work);
             tracing::debug!(path = %path_str, "scan: updated");
         } else {
             self.summary.added += 1;
             tracing::debug!(path = %path_str, "scan: added");
         }
-        if let Some(bus) = &self.events {
-            for (work, title) in new_works {
-                // A season+episode batch repeats works across files; the
-                // set dedupes for the ScanCompleted id list.
-                self.added_works.insert(work);
+        for (work, title) in new_works {
+            self.added_works.insert(work);
+            if change.is_some()
+                && let (Some(bus), Some(title)) = (&self.events, title)
+            {
                 bus.emit(DomainEvent::WorkAdded {
                     work,
                     library: self.library.id,
                     title,
                 });
             }
-            if existing_mf.is_some() {
-                self.updated_works.insert(target_work);
-            }
+        }
+        if let (Some(bus), Some(change)) = (&self.events, change) {
+            bus.emit(change.event(id, library));
         }
         Ok(())
     }
@@ -1180,11 +1205,94 @@ pub(crate) async fn run(
 mod tests {
     use std::collections::HashMap;
 
-    use noflex_core::{EditionId, WorkId};
-    use noflex_storage::domain::Edition;
+    use noflex_core::{DomainEventBus, EditionId, UserId, UserRole, WorkId};
+    use noflex_storage::{
+        Storage,
+        domain::{DurableTopic, Edition, Library, LibraryKind, User},
+        photos::PhotoLibrary,
+    };
+    use noflex_storage_turso::TursoStore;
     use noflex_transcoder::probe::{ChapterProbe, ProbeReport};
+    use time::OffsetDateTime;
+    use tokio_util::sync::CancellationToken;
 
-    use super::{populate_edition_from_probe, reconcile_edition_cache};
+    use super::{ScanRun, populate_edition_from_probe, reconcile_edition_cache};
+
+    #[tokio::test]
+    async fn scan_notifications_use_current_library_scope() {
+        let store = TursoStore::open_temp().await.unwrap();
+        store.migrate().await.unwrap();
+        let owner = UserId::new();
+        let now = OffsetDateTime::now_utc();
+        store
+            .upsert_user(&User {
+                id: owner,
+                username: "photo-scan-owner".into(),
+                display_name: None,
+                password_hash: String::new(),
+                is_admin: false,
+                role: UserRole::User,
+                created_at: now,
+                avatar_updated_at: None,
+                has_pin: false,
+            })
+            .await
+            .unwrap();
+
+        for managed in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("Test Movie.mkv"), b"test file").unwrap();
+            let mut library = Library {
+                kind: LibraryKind::Movies,
+                paths: vec![dir.path().to_str().unwrap().into()],
+                ..Default::default()
+            };
+            store.upsert_library(&library).await.unwrap();
+            let bus = DomainEventBus::default();
+            let mut rx = bus.subscribe();
+            let run = ScanRun::new(&store, library.id, Some(&bus)).await.unwrap();
+            if managed {
+                store
+                    .create_photo_library(
+                        &library,
+                        &PhotoLibrary {
+                            library_id: library.id,
+                            owner_id: owner,
+                            default_fidelity: Default::default(),
+                            original_grace_days: None,
+                            pregenerate_previews: false,
+                            encrypted: false,
+                            created_at: now,
+                            saver_format: Default::default(),
+                            saver_max_megapixels: None,
+                        },
+                    )
+                    .await
+                    .unwrap();
+            } else {
+                library.kind = LibraryKind::Photos;
+                store.upsert_library(&library).await.unwrap();
+            }
+            let summary = run.run(&CancellationToken::new()).await.unwrap();
+            assert_eq!(
+                summary.added, 1,
+                "the stale scan still writes its catalog rows"
+            );
+            assert!(matches!(
+                rx.try_recv(),
+                Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+            ));
+            for topic in DurableTopic::ALL {
+                assert!(
+                    store
+                        .claim_plugin_event("scan-privacy", topic, now)
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
+            }
+        }
+    }
 
     #[test]
     fn a_probe_gives_a_new_edition_its_runtime_and_chapters() {

@@ -797,6 +797,7 @@ async fn indexing_follows_a_scan_into_the_sweep_and_ends_with_its_answer() {
     assert_eq!(indexing.stage(&matched), Some(IndexingStage::Adding));
 
     bus.emit(DomainEvent::ScanCompleted {
+        id: Default::default(),
         library: library.id,
         library_name: library.name.clone(),
         added: 2,

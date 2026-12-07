@@ -1,0 +1,877 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+use std::{sync::Arc, time::Duration};
+
+use axum::{
+    Router,
+    body::Body,
+    extract::{Request, State},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::any,
+};
+use futures::StreamExt as _;
+use noflex_auth::{JwtConfig, principal_from_headers};
+use noflex_plugin_host::{
+    PluginRegistry,
+    http_routes::{
+        BodyFormat, MAX_REQUEST_BODY, PublicRoutes, RouteBody, RouteError, RouteInput,
+        RouteRequestBody, RouteResponse, decode_component,
+    },
+};
+use noflex_storage::Storage;
+use tokio::time::Instant;
+
+const PREFIX: &str = "/api/plugins/";
+const TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_HEADER_BYTES: usize = 16 * 1024;
+const MAX_HEADERS: usize = 64;
+const MAX_QUERY_BYTES: usize = 4 * 1024;
+const MAX_QUERY_PAIRS: usize = 64;
+const SIGNATURE_HEADERS: &[&str] = &[
+    "stripe-signature",
+    "svix-id",
+    "svix-signature",
+    "svix-timestamp",
+    "webhook-id",
+    "webhook-signature",
+    "webhook-timestamp",
+    "x-github-delivery",
+    "x-github-event",
+    "x-hub-signature",
+    "x-hub-signature-256",
+    "x-shopify-hmac-sha256",
+    "x-signature",
+    "x-signature-timestamp",
+    "x-slack-request-timestamp",
+    "x-slack-signature",
+];
+
+type Pairs = Vec<(String, String)>;
+
+#[derive(Clone)]
+struct Ingress {
+    registry: Arc<PluginRegistry>,
+    jwt: Arc<JwtConfig>,
+    storage: Arc<dyn Storage>,
+    public_routes: Arc<PublicRoutes>,
+}
+
+/// Public grants are fixed at startup. Protected routes use the ordinary
+/// principal resolver without the query API-key fallback for byte handlers.
+pub(crate) fn routes(
+    registry: Arc<PluginRegistry>,
+    jwt: Arc<JwtConfig>,
+    storage: Arc<dyn Storage>,
+    public_routes: PublicRoutes,
+) -> Router {
+    Router::new()
+        .route("/api/plugins/{plugin_id}/{*route}", any(handle))
+        .with_state(Ingress {
+            registry,
+            jwt,
+            storage,
+            public_routes: Arc::new(public_routes),
+        })
+}
+
+async fn handle(State(state): State<Ingress>, request: Request) -> Result<Response, StatusCode> {
+    let deadline = Instant::now() + TIMEOUT;
+    tokio::time::timeout_at(deadline, async {
+        let (parts, body) = request.into_parts();
+        let (id, path) = parts
+            .uri
+            .path()
+            .strip_prefix(PREFIX)
+            .and_then(|path| path.split_once('/'))
+            .ok_or(StatusCode::NOT_FOUND)?;
+        let route = state
+            .registry
+            .http_route(id, parts.method.as_str(), path, &state.public_routes)
+            .map_err(route_status)?;
+        let headers = safe_headers(&parts.headers, route.is_public())?;
+        let principal = if route.is_public() {
+            None
+        } else {
+            let principal =
+                principal_from_headers(&parts.headers, &state.jwt, state.storage.as_ref()).await;
+            if !principal.is_authenticated() {
+                return Err(StatusCode::UNAUTHORIZED);
+            }
+            Some(principal)
+        };
+        let query = query_pairs(parts.uri.query().unwrap_or_default())?;
+        let streamed = route.streams_request();
+        let route = route.admit().map_err(route_status)?;
+        let body = if streamed {
+            RouteRequestBody::Streaming(Box::pin(
+                body.into_data_stream()
+                    .map(|frame| frame.map_err(|_| RouteError::BadBody)),
+            ))
+        } else {
+            RouteRequestBody::Buffered(read_body(body).await?)
+        };
+        let caller = if let Some(principal) = principal {
+            // A slow upload must not keep authority from a session or key revoked
+            // while the body was in flight.
+            let refreshed =
+                principal_from_headers(&parts.headers, &state.jwt, state.storage.as_ref()).await;
+            if !refreshed.is_authenticated()
+                || refreshed.user_id != principal.user_id
+                || refreshed.session_id != principal.session_id
+            {
+                return Err(StatusCode::UNAUTHORIZED);
+            }
+            let user = state
+                .storage
+                .get_user(refreshed.user_id)
+                .await
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+                .ok_or(StatusCode::UNAUTHORIZED)?;
+            Some((refreshed.user_id, user.role))
+        } else {
+            None
+        };
+        let response = route
+            .invoke(
+                RouteInput {
+                    query,
+                    headers,
+                    body,
+                },
+                caller,
+                deadline.into_std(),
+            )
+            .await
+            .map_err(route_status)?;
+        guest_response(&parts.method, response)
+    })
+    .await
+    .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+}
+
+fn safe_headers(headers: &HeaderMap, public: bool) -> Result<Pairs, StatusCode> {
+    if headers.len() > MAX_HEADERS
+        || headers
+            .iter()
+            .map(|(name, value)| name.as_str().len() + value.as_bytes().len())
+            .sum::<usize>()
+            > MAX_HEADER_BYTES
+    {
+        return Err(StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE);
+    }
+    let mut safe = Vec::new();
+    let common = ["accept", "accept-language", "content-type"];
+    let signatures = if public { SIGNATURE_HEADERS } else { &[] };
+    for name in common.into_iter().chain(signatures.iter().copied()) {
+        let hop_by_hop = headers.get_all(header::CONNECTION).iter().any(|value| {
+            // Even allowlisted fields cannot cross if Connection nominates one.
+            value.to_str().map_or(true, |value| {
+                value
+                    .split(',')
+                    .any(|part| name.eq_ignore_ascii_case(part.trim()))
+            })
+        });
+        if !hop_by_hop {
+            safe.extend(
+                headers
+                    .get_all(name)
+                    .iter()
+                    .filter_map(|value| Some((name.to_owned(), value.to_str().ok()?.to_owned()))),
+            );
+        }
+    }
+    Ok(safe)
+}
+
+fn query_pairs(raw: &str) -> Result<Pairs, StatusCode> {
+    if raw.len() > MAX_QUERY_BYTES {
+        return Err(StatusCode::URI_TOO_LONG);
+    }
+    let mut pairs = Vec::new();
+    for (i, pair) in raw.split('&').filter(|pair| !pair.is_empty()).enumerate() {
+        if i >= MAX_QUERY_PAIRS {
+            return Err(StatusCode::URI_TOO_LONG);
+        }
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let key = decode_component(key, true).ok_or(StatusCode::BAD_REQUEST)?;
+        if matches!(
+            key.to_ascii_lowercase().replace(['-', '_'], "").as_str(),
+            "apikey"
+                | "token"
+                | "accesstoken"
+                | "refreshtoken"
+                | "idtoken"
+                | "mediatoken"
+                | "jwt"
+                | "session"
+                | "sessionid"
+                | "sessiontoken"
+                | "xsessionid"
+                | "xsessiontoken"
+                | "auth"
+                | "authtoken"
+                | "authorization"
+                | "proxyauthorization"
+                | "cookie"
+                | "xapikey"
+                | "xembytoken"
+                | "xembyauthorization"
+        ) {
+            continue;
+        }
+        let value = decode_component(value, true).ok_or(StatusCode::BAD_REQUEST)?;
+        pairs.push((key, value));
+    }
+    Ok(pairs)
+}
+
+async fn read_body(body: Body) -> Result<Vec<u8>, StatusCode> {
+    let mut data = body.into_data_stream();
+    let mut body = Vec::new();
+    while let Some(chunk) = data.next().await {
+        let chunk = chunk.map_err(|_| StatusCode::BAD_REQUEST)?;
+        if chunk.len() > MAX_REQUEST_BODY - body.len() {
+            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+fn route_status(error: RouteError) -> StatusCode {
+    match error {
+        RouteError::NotFound => StatusCode::NOT_FOUND,
+        RouteError::Unauthenticated => StatusCode::UNAUTHORIZED,
+        RouteError::BadPath | RouteError::BadBody => StatusCode::BAD_REQUEST,
+        RouteError::RateLimited => StatusCode::TOO_MANY_REQUESTS,
+        RouteError::Busy => StatusCode::SERVICE_UNAVAILABLE,
+        RouteError::BadGuest => StatusCode::BAD_GATEWAY,
+        RouteError::TimedOut => StatusCode::GATEWAY_TIMEOUT,
+        RouteError::RequestTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+    }
+}
+
+fn guest_response(method: &Method, guest: RouteResponse) -> Result<Response, StatusCode> {
+    let status = match guest.status {
+        200..=205 | 400..=406 | 408..=418 | 422 | 429 | 451 | 500..=504 => {
+            StatusCode::from_u16(guest.status).map_err(|_| StatusCode::BAD_GATEWAY)?
+        }
+        _ => return Err(StatusCode::BAD_GATEWAY),
+    };
+    let body = match guest.body {
+        RouteBody::Buffered(bytes) => {
+            if matches!(guest.status, 204 | 205) && !bytes.is_empty() {
+                return Err(StatusCode::BAD_GATEWAY);
+            }
+            if *method == Method::HEAD {
+                Body::empty()
+            } else {
+                Body::from(bytes)
+            }
+        }
+        RouteBody::Streaming(_) if matches!(guest.status, 204 | 205) => {
+            return Err(StatusCode::BAD_GATEWAY);
+        }
+        RouteBody::Streaming(_) if *method == Method::HEAD => Body::empty(),
+        RouteBody::Streaming(stream) => Body::from_stream(stream),
+    };
+    let content_type = match guest.format {
+        BodyFormat::Json => "application/json",
+        BodyFormat::Text => "text/plain; charset=utf-8",
+        BodyFormat::Download => "application/octet-stream",
+    };
+    let mut response = (status, body).into_response();
+    let headers = response.headers_mut();
+    if let Some(seconds) = guest.headers.retry_after() {
+        headers.insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+    }
+    if let Some(language) = guest.headers.content_language() {
+        let value = HeaderValue::from_str(language).map_err(|_| StatusCode::BAD_GATEWAY)?;
+        headers.insert(header::CONTENT_LANGUAGE, value);
+    }
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    if matches!(guest.format, BodyFormat::Download) {
+        headers.insert(
+            header::CONTENT_DISPOSITION,
+            HeaderValue::from_static("attachment"),
+        );
+    }
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("sandbox; default-src 'none'; frame-ancestors 'none'"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    Ok(response)
+}
+
+#[cfg(test)]
+#[path = "../tests/it/fixtures.rs"]
+mod fixtures;
+
+#[cfg(test)]
+mod tests {
+    use axum::body::{Bytes, to_bytes};
+    use futures::FutureExt as _;
+    use noflex_auth::{generate_api_key, hash_api_key, issue_media_token};
+    use noflex_core::{UserId, UserRole};
+    use noflex_plugin_host::{
+        EngineConfig, PluginId, build_engine, http_routes::MAX_STREAM_REQUEST_BODY,
+    };
+    use noflex_storage::domain::User;
+    use noflex_storage_turso::TursoStore;
+    use time::OffsetDateTime;
+    use tower::ServiceExt as _;
+
+    use super::*;
+
+    const PLUGIN_ID: &str = "fixture-http";
+    const ECHO: &str = "/api/plugins/fixture-http/echo/test";
+    const UPLOAD: &str = "/api/plugins/fixture-http/upload/";
+
+    fn upload_grants() -> PublicRoutes {
+        PublicRoutes::from([(
+            PLUGIN_ID.into(),
+            vec!["upload".into(), "upload-stream".into()],
+        )])
+    }
+
+    fn never_read_body() -> Body {
+        Body::from_stream(futures::stream::poll_fn(
+            |_| -> std::task::Poll<Option<Result<Bytes, std::io::Error>>> {
+                panic!("body read before route admission")
+            },
+        ))
+    }
+
+    async fn test_user(role: UserRole) -> (Arc<TursoStore>, User) {
+        let storage = Arc::new(TursoStore::open_temp().await.unwrap());
+        storage.migrate().await.unwrap();
+        let user = User {
+            id: UserId::new(),
+            username: "ingress".into(),
+            display_name: None,
+            password_hash: String::new(),
+            is_admin: role == UserRole::Admin,
+            role,
+            created_at: OffsetDateTime::now_utc(),
+            avatar_updated_at: None,
+            has_pin: false,
+        };
+        storage.upsert_user(&user).await.unwrap();
+        (storage, user)
+    }
+
+    fn loaded_registry(storage: Arc<dyn Storage>) -> Option<Arc<PluginRegistry>> {
+        let wasm = fixtures::wasm("http-routes")?;
+        let registry = PluginRegistry::new(build_engine(&EngineConfig::default()).unwrap())
+            .unwrap()
+            .with_storage(storage);
+        registry.load_from(&wasm).unwrap();
+        Some(Arc::new(registry))
+    }
+
+    fn test_jwt() -> Arc<JwtConfig> {
+        Arc::new(JwtConfig::dev(b"ingress-test-secret-32-bytes-long").unwrap())
+    }
+
+    #[tokio::test]
+    async fn ingress_ignores_query_api_keys_and_media_credentials_even_with_cors() {
+        let (storage, user) = test_user(UserRole::User).await;
+        let Some(registry) = loaded_registry(storage.clone()) else {
+            eprintln!("skipping: could not build HTTP route fixture");
+            return;
+        };
+        let key = generate_api_key().unwrap();
+        storage
+            .create_api_key(user.id, "ingress", &hash_api_key(&key))
+            .await
+            .unwrap();
+        let jwt = test_jwt();
+        let media =
+            issue_media_token(&jwt, user.id, None, "stream:test", Duration::from_secs(60)).unwrap();
+        let app = routes(registry, jwt, storage.clone(), PublicRoutes::default())
+            .layer(noflex_server::web::cross_origin_layer(storage));
+        let path = ECHO;
+        for (url, credential, expected) in [
+            (
+                format!("{path}?api_key={key}"),
+                None,
+                StatusCode::UNAUTHORIZED,
+            ),
+            (
+                format!("{path}?api_key={key}"),
+                Some(String::new()),
+                StatusCode::UNAUTHORIZED,
+            ),
+            (
+                format!("{path}?api_key={key}"),
+                Some("Bearer invalid".into()),
+                StatusCode::UNAUTHORIZED,
+            ),
+            (
+                format!("{path}?token={media}"),
+                None,
+                StatusCode::UNAUTHORIZED,
+            ),
+            (
+                path.into(),
+                Some(format!("Bearer {media}")),
+                StatusCode::UNAUTHORIZED,
+            ),
+            (path.into(), Some(format!("Bearer {key}")), StatusCode::OK),
+        ] {
+            let mut req = Request::builder()
+                .method(Method::POST)
+                .uri(url)
+                .header(header::ORIGIN, "https://remote.test");
+            if let Some(credential) = credential {
+                req = req.header(header::AUTHORIZATION, credential);
+            }
+            let res = app
+                .clone()
+                .oneshot(req.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(res.status(), expected);
+            assert!(
+                !res.headers()
+                    .contains_key(header::ACCESS_CONTROL_ALLOW_CREDENTIALS)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn public_requires_exact_grant_and_ignores_even_valid_credentials() {
+        let (storage, user) = test_user(UserRole::Admin).await;
+        let Some(registry) = loaded_registry(storage.clone()) else {
+            eprintln!("skipping: could not build HTTP route fixture");
+            return;
+        };
+        storage
+            .set_user_plugin_secret(user.id, PLUGIN_ID, "fixture", "bound")
+            .await
+            .unwrap();
+        let key = generate_api_key().unwrap();
+        storage
+            .create_api_key(user.id, "ingress", &hash_api_key(&key))
+            .await
+            .unwrap();
+        let request = |with_credentials: bool| {
+            let mut req = Request::post(format!(
+                "/api/plugins/{PLUGIN_ID}/callback/{}?q=kept&api_key={key}&SESSION-ID=hidden",
+                user.id,
+            ))
+            .header("stripe-signature", "t=1,v1=fixture")
+            .header("x-hub-signature-256", "nominated")
+            .header(header::CONNECTION, "x-hub-signature-256")
+            .header("x-arbitrary", "not-allowlisted");
+            if with_credentials {
+                req = req
+                    .header(header::AUTHORIZATION, format!("Bearer {key}"))
+                    .header("x-api-key", &key)
+                    .header(header::COOKIE, "session=hidden");
+            }
+            req.body(Body::empty()).unwrap()
+        };
+        let no_grant = routes(
+            registry.clone(),
+            test_jwt(),
+            storage.clone(),
+            PublicRoutes::default(),
+        );
+        assert_eq!(
+            no_grant.oneshot(request(true)).await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
+        let grant =
+            PublicRoutes::from([(PLUGIN_ID.into(), vec!["callback".into(), "echo".into()])]);
+        let app = routes(registry, test_jwt(), storage, grant);
+        for with_credentials in [false, true] {
+            let response = app
+                .clone()
+                .oneshot(request(with_credentials))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(
+                response.headers()[header::X_CONTENT_TYPE_OPTIONS],
+                "nosniff"
+            );
+            assert_eq!(
+                to_bytes(response.into_body(), 1024).await.unwrap(),
+                "anonymous; [(\"q\", \"kept\")]; [(\"stripe-signature\", \"t=1,v1=fixture\")]"
+            );
+        }
+        assert_eq!(
+            app.oneshot(Request::post(ECHO).body(Body::empty()).unwrap())
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
+    #[tokio::test]
+    async fn protected_dispatch_rechecks_role_and_key_after_reading_body() {
+        let (storage, mut user) = test_user(UserRole::Admin).await;
+        let Some(registry) = loaded_registry(storage.clone()) else {
+            eprintln!("skipping: could not build HTTP route fixture");
+            return;
+        };
+        let key = generate_api_key().unwrap();
+        let key_id = storage
+            .create_api_key(user.id, "ingress", &hash_api_key(&key))
+            .await
+            .unwrap()
+            .id;
+        let app = routes(
+            registry,
+            test_jwt(),
+            storage.clone(),
+            PublicRoutes::default(),
+        );
+        let request = |body| {
+            Request::post(ECHO)
+                .header("x-api-key", &key)
+                .body(body)
+                .unwrap()
+        };
+        let writes = storage.clone();
+        let body = Body::from_stream(futures::stream::once(async move {
+            user.is_admin = false;
+            user.role = UserRole::Guest;
+            writes.upsert_user(&user).await.unwrap();
+            Ok::<_, std::io::Error>(Bytes::from_static(b"after demotion"))
+        }));
+        let response = app.clone().oneshot(request(body)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "30");
+        assert_eq!(response.headers()[header::CONTENT_LANGUAGE], "en-US");
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        assert!(std::str::from_utf8(&body).unwrap().contains(" guest POST "));
+        let body = Body::from_stream(futures::stream::once(async move {
+            assert!(storage.revoke_api_key(key_id).await.unwrap());
+            Ok::<_, std::io::Error>(Bytes::from_static(b"after revocation"))
+        }));
+        assert_eq!(
+            app.oneshot(request(body)).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
+    #[tokio::test]
+    async fn streams_response_through_axum_with_inert_headers() {
+        let (storage, user) = test_user(UserRole::User).await;
+        let Some(registry) = loaded_registry(storage.clone()) else {
+            eprintln!("skipping: could not build HTTP route fixture");
+            return;
+        };
+        let key = generate_api_key().unwrap();
+        storage
+            .create_api_key(user.id, "ingress", &hash_api_key(&key))
+            .await
+            .unwrap();
+        let app = routes(registry, test_jwt(), storage, PublicRoutes::default());
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get("/api/plugins/fixture-http/stream/normal")
+                    .header("x-api-key", &key)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()[header::X_CONTENT_TYPE_OPTIONS],
+            "nosniff"
+        );
+        assert!(!response.headers().contains_key(header::CONTENT_LENGTH));
+        assert_eq!(response.headers()[header::RETRY_AFTER], "30");
+        assert_eq!(response.headers()[header::CONTENT_LANGUAGE], "en-US");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let mut body = response.into_body().into_data_stream();
+        assert_eq!(body.next().await.unwrap().unwrap(), "first");
+        assert!(body.next().now_or_never().is_none());
+        assert_eq!(body.next().await.unwrap().unwrap(), "second");
+        assert!(body.next().await.is_none());
+
+        let rejected = app
+            .oneshot(
+                Request::get("/api/plugins/fixture-http/stream/bad-language")
+                    .header("x-api-key", key)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rejected.status(), StatusCode::BAD_GATEWAY);
+        assert!(!rejected.headers().contains_key(header::CONTENT_LANGUAGE));
+    }
+
+    #[tokio::test]
+    async fn public_upload_stream_requires_a_grant_and_accepts_more_than_buffered_routes() {
+        let (storage, user) = test_user(UserRole::User).await;
+        let Some(registry) = loaded_registry(storage.clone()) else {
+            eprintln!("skipping: could not build HTTP route fixture");
+            return;
+        };
+        let key = generate_api_key().unwrap();
+        storage
+            .create_api_key(user.id, "ingress", &hash_api_key(&key))
+            .await
+            .unwrap();
+        let app = routes(
+            registry.clone(),
+            test_jwt(),
+            storage.clone(),
+            upload_grants(),
+        );
+        let no_grant = routes(registry, test_jwt(), storage, PublicRoutes::default());
+        let path = format!("{UPLOAD}echo");
+        for (app, method) in [(no_grant, Method::POST), (app.clone(), Method::GET)] {
+            let response = app
+                .oneshot(
+                    Request::builder()
+                        .uri(&path)
+                        .method(method)
+                        .body(never_read_body())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        }
+        let frame = Bytes::from(vec![b'x'; MAX_REQUEST_BODY / 2]);
+        let upload = || {
+            Body::from_stream(futures::stream::iter(
+                [frame.clone(), frame.clone(), frame.clone()]
+                    .into_iter()
+                    .map(Ok::<_, std::io::Error>),
+            ))
+        };
+        let buffered = app
+            .clone()
+            .oneshot(
+                Request::post(ECHO)
+                    .header("x-api-key", &key)
+                    .body(upload())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(buffered.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let response = app
+            .clone()
+            .oneshot(
+                Request::put(path)
+                    .header("x-api-key", &key)
+                    .body(upload())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(!response.headers().contains_key(header::CONTENT_LENGTH));
+        assert_eq!(response.headers()[header::RETRY_AFTER], "30");
+        assert_eq!(response.headers()[header::CONTENT_LANGUAGE], "en-US");
+        assert_eq!(
+            to_bytes(response.into_body(), MAX_STREAM_REQUEST_BODY)
+                .await
+                .unwrap(),
+            frame.repeat(3)
+        );
+    }
+
+    #[tokio::test]
+    async fn early_guest_answer_does_not_commit_before_chunked_upload_validation() {
+        let (storage, _) = test_user(UserRole::User).await;
+        let Some(registry) = loaded_registry(storage.clone()) else {
+            eprintln!("skipping: could not build HTTP route fixture");
+            return;
+        };
+        let app = routes(registry, test_jwt(), storage, upload_grants());
+        let frame = Bytes::from(vec![0; 64 * 1024]);
+        for (tail, status) in [
+            (Ok(Bytes::new()), StatusCode::OK),
+            (Ok(Bytes::from_static(b"!")), StatusCode::PAYLOAD_TOO_LARGE),
+            (
+                Err(std::io::Error::other("body failed")),
+                StatusCode::BAD_REQUEST,
+            ),
+        ] {
+            let count = MAX_STREAM_REQUEST_BODY / frame.len();
+            let frame = frame.clone();
+            let frames = (0..count).map(move |_| Ok(frame.clone()));
+            let body = Body::from_stream(futures::stream::iter(frames.chain([tail])));
+            let response = app
+                .clone()
+                .oneshot(Request::put(format!("{UPLOAD}early")).body(body).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), status);
+            if status == StatusCode::OK {
+                assert_eq!(to_bytes(response.into_body(), 32).await.unwrap(), "early");
+            } else {
+                assert!(!response.headers().contains_key(header::RETRY_AFTER));
+            }
+        }
+        let response = app
+            .oneshot(
+                Request::post(format!("{UPLOAD}bad-retry"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+        assert!(!response.headers().contains_key(header::RETRY_AFTER));
+    }
+
+    #[tokio::test]
+    async fn disconnect_drops_the_upload_and_releases_the_guests_slot() {
+        let (storage, _) = test_user(UserRole::User).await;
+        let Some(registry) = loaded_registry(storage.clone()) else {
+            eprintln!("skipping: could not build HTTP route fixture");
+            return;
+        };
+        let grants = upload_grants();
+        let app = routes(registry.clone(), test_jwt(), storage, grants.clone());
+        let admit = || {
+            registry
+                .http_route(PLUGIN_ID, "POST", "upload/echo", &grants)
+                .and_then(|route| route.admit())
+        };
+        let (polled, second_frame) = tokio::sync::oneshot::channel();
+        let (dropped, dropped_rx) = tokio::sync::oneshot::channel::<()>();
+        let body =
+            futures::stream::once(async { Ok::<_, std::io::Error>(Bytes::from_static(b"first")) })
+                .chain(futures::stream::once(async move {
+                    let _dropped = dropped;
+                    let _ = polled.send(());
+                    std::future::pending::<Result<Bytes, std::io::Error>>().await
+                }));
+        let request = Request::post(format!("{UPLOAD}echo"))
+            .body(Body::from_stream(body))
+            .unwrap();
+        let request = tokio::spawn(app.clone().oneshot(request));
+        tokio::time::timeout(Duration::from_secs(2), second_frame)
+            .await
+            .unwrap()
+            .unwrap();
+        // Polling frame two requires Wasmtime to have pulled frame one.
+        let _other_slots: Vec<_> = (0..3).map(|_| admit().unwrap()).collect();
+        let busy = app
+            .oneshot(
+                Request::post(format!("{UPLOAD}echo"))
+                    .body(never_read_body())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(busy.status(), StatusCode::SERVICE_UNAVAILABLE);
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        assert!(dropped_rx.await.is_err());
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match admit() {
+                    Ok(_) => break,
+                    Err(RouteError::Busy) => tokio::time::sleep(Duration::from_millis(10)).await,
+                    Err(error) => panic!("unexpected admission error: {error}"),
+                }
+            }
+        })
+        .await
+        .expect("a guest reading a disconnected upload must release its permit");
+        let plugin = registry.get_plugin(&PluginId(PLUGIN_ID.into())).unwrap();
+        assert_eq!(plugin.health.read().unwrap().instance_restarts, 0);
+    }
+
+    #[test]
+    fn forwards_repeat_values_but_never_auth_or_connection_fields() {
+        let mut incoming = HeaderMap::new();
+        for (name, value) in [
+            ("authorization", "Bearer secret"),
+            ("x-emby-token", "secret"),
+            ("x-api-key", "secret"),
+            ("proxy-authorization", "secret"),
+            ("cookie", "session=secret"),
+            ("forwarded", "for=192.0.2.1"),
+            ("connection", "keep-alive, Content-Type"),
+            ("content-type", "application/json"),
+            ("accept", "text/plain"),
+            ("accept", "application/json"),
+            ("stripe-signature", "public-only"),
+        ] {
+            incoming.append(name, HeaderValue::from_static(value));
+        }
+        assert_eq!(
+            safe_headers(&incoming, false).unwrap(),
+            [
+                ("accept".into(), "text/plain".into()),
+                ("accept".into(), "application/json".into()),
+            ]
+        );
+        assert_eq!(
+            query_pairs(
+                "q=one+two&q=%2B&%61pi_key=secret&TOKEN=secret&access-token=secret&accessToken=secret"
+            )
+            .unwrap(),
+            [("q".into(), "one two".into()), ("q".into(), "+".into()),]
+        );
+    }
+
+    #[test]
+    fn guest_cannot_redirect_upgrade_or_serve_active_content() {
+        let response = |status, format| RouteResponse {
+            status,
+            format,
+            headers: Default::default(),
+            body: RouteBody::Buffered(Bytes::from_static(b"<script>alert(1)</script>")),
+        };
+        for status in [101, 204, 205, 206, 302, 304, 407, 426, 999] {
+            assert_eq!(
+                guest_response(&Method::GET, response(status, BodyFormat::Text)).unwrap_err(),
+                StatusCode::BAD_GATEWAY
+            );
+        }
+        let served = guest_response(&Method::GET, response(200, BodyFormat::Text)).unwrap();
+        assert_eq!(
+            served.headers()[header::CONTENT_TYPE],
+            "text/plain; charset=utf-8"
+        );
+        assert_eq!(served.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(served.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert!(
+            served.headers()[header::CONTENT_SECURITY_POLICY]
+                .to_str()
+                .unwrap()
+                .contains("sandbox")
+        );
+        let served = guest_response(&Method::GET, response(200, BodyFormat::Download)).unwrap();
+        assert_eq!(served.headers()[header::CONTENT_DISPOSITION], "attachment");
+    }
+
+    #[tokio::test]
+    async fn request_limit_counts_all_chunks() {
+        let chunks = futures::stream::iter([
+            Ok::<_, std::io::Error>(vec![0; MAX_REQUEST_BODY]),
+            Ok(vec![1]),
+        ]);
+        assert_eq!(
+            read_body(Body::from_stream(chunks)).await,
+            Err(StatusCode::PAYLOAD_TOO_LARGE)
+        );
+    }
+}

@@ -19,7 +19,8 @@ use noflex_storage::{
         AccountPurge, ActivityKind, ApiKey, AudioPrints, Collection, DeviceCode, Edition,
         EpgProgram, EpisodeAudioPrints, ExportJob, ExportJobStatus, ExternalIdentity, Image,
         ImageSource, ImageTarget, Library, LiveTvChannel, LiveTvSource, MediaFile, MediaRemoval,
-        Playlist, PluginCollectionSync, PluginDataRemoval, PluginOverrideRow, PluginSettingWrite,
+        Playlist, PluginCollectionSync, PluginDataRemoval, PluginKvApply, PluginKvEntry,
+        PluginKvOp, PluginKvScope, PluginKvUsage, PluginOverrideRow, PluginSettingWrite,
         PluginTaskPayload, PluginTaskState, ProviderTag, Recording, RecordingSchedule,
         RecordingStatus, RefreshTokenLookup, ScanEvent, ServerReset, Session, SourceTag, Tag,
         TagAssignment, TagMetadataMerge, TagSummary, TrickplayAsset, User, UserData,
@@ -71,11 +72,12 @@ mod transaction;
 const DEFAULT_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Runs `$operation`, a future over `$conn`, in one write transaction on
-/// `$lane`: committed if it returns `Ok`, rolled back if not. Losing a
-/// conflict to another writer runs it again from the start, until the busy
-/// timeout passes, so `$operation` must touch nothing but the database.
+/// `$lane`: committed if it returns `Ok` and, when given a commit pattern,
+/// its value matches that pattern. Losing a conflict to another writer runs
+/// it again from the start, until the busy timeout passes, so `$operation`
+/// must touch nothing but the database.
 macro_rules! transact {
-    ($store:expr, $lane:expr, |$conn:ident| $operation:expr) => {{
+    ($store:expr, $lane:expr, |$conn:ident| $operation:expr $(, commit $commit:pat)?) => {{
         let mut retry = transaction::Retry::new($store.busy_timeout);
         loop {
             let attempt = async {
@@ -84,7 +86,7 @@ macro_rules! transact {
                     let $conn = tx.connection();
                     $operation.await
                 };
-                tx.finish(outcome).await
+                transact!(@finish tx, outcome $(, $commit)?)
             }
             .await;
             match attempt {
@@ -95,6 +97,18 @@ macro_rules! transact {
             }
         }
     }};
+    (@finish $tx:ident, $outcome:ident) => {
+        $tx.finish($outcome).await
+    };
+    (@finish $tx:ident, $outcome:ident, $commit:pat) => {
+        match $outcome {
+            Ok(value) if !matches!(&value, $commit) => {
+                Box::new($tx).rollback().await?;
+                Ok(value)
+            }
+            outcome => $tx.finish(outcome).await,
+        }
+    };
 }
 
 // After `transact!`, which they use.
@@ -2235,9 +2249,62 @@ impl Storage for TursoStore {
     async fn delete_library(&self, id: LibraryId) -> StorageResult<()> {
         transact!(self, Lane::Serial, |conn| repo::libraries::delete(conn, id))
     }
-    async fn record_scan_event(&self, event: &ScanEvent) -> StorageResult<()> {
-        transact!(self, Lane::Concurrent, |conn| repo::scan_events::record(
-            conn, event
+    async fn plugin_event_library_name(&self, library: LibraryId) -> StorageResult<Option<String>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::plugin_events::library_name(&conn, library).await
+    }
+    async fn complete_scan(
+        &self,
+        id: noflex_storage::domain::PluginEventId,
+        event: &ScanEvent,
+        works: &noflex_storage::domain::ScanChanges,
+    ) -> StorageResult<bool> {
+        transact!(self, Lane::Serial, |conn| repo::scan_events::complete(
+            conn, id, event, works
+        ))
+    }
+
+    async fn claim_plugin_event(
+        &self,
+        plugin: &str,
+        topic: noflex_storage::domain::DurableTopic,
+        now: OffsetDateTime,
+    ) -> StorageResult<Option<noflex_storage::domain::PluginEventDelivery>> {
+        {
+            let (_schema, conn) = self.reader().await?;
+            if repo::plugin_events::candidate(&conn, plugin, topic, now)
+                .await?
+                .is_none()
+            {
+                return Ok(None);
+            }
+        }
+        transact!(self, Lane::Serial, |conn| repo::plugin_events::claim(
+            conn, plugin, topic, now
+        ))
+    }
+
+    async fn settle_plugin_event(
+        &self,
+        plugin: &str,
+        topic: noflex_storage::domain::DurableTopic,
+        delivery: &noflex_storage::domain::PluginEventDelivery,
+        disposition: noflex_storage::domain::PluginEventDisposition,
+        now: OffsetDateTime,
+    ) -> StorageResult<bool> {
+        transact!(self, Lane::Serial, |conn| repo::plugin_events::settle(
+            conn,
+            plugin,
+            topic,
+            delivery,
+            disposition,
+            now
+        ))
+    }
+
+    async fn prune_plugin_events(&self, now: OffsetDateTime) -> StorageResult<()> {
+        transact!(self, Lane::Serial, |conn| repo::plugin_events::prune(
+            conn, now
         ))
     }
 
@@ -2298,6 +2365,85 @@ impl Storage for TursoStore {
     ) -> StorageResult<()> {
         transact!(self, Lane::Concurrent, |conn| {
             repo::plugin_settings::update(conn, plugin_id, writes)
+        })
+    }
+
+    async fn plugin_kv_get(
+        &self,
+        plugin: &str,
+        scope: PluginKvScope,
+        key: &str,
+    ) -> StorageResult<Option<PluginKvEntry>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::plugin_kv::get(&conn, plugin, scope, key).await
+    }
+
+    async fn plugin_kv_list(
+        &self,
+        plugin: &str,
+        scope: PluginKvScope,
+        prefix: &str,
+        after: Option<&str>,
+        limit: u32,
+    ) -> StorageResult<Vec<PluginKvEntry>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::plugin_kv::list(&conn, plugin, scope, prefix, after, limit).await
+    }
+
+    async fn plugin_kv_apply(
+        &self,
+        plugin: &str,
+        scope: PluginKvScope,
+        ops: &[PluginKvOp],
+    ) -> StorageResult<PluginKvApply> {
+        transact!(
+            self,
+            Lane::Serial,
+            |conn| repo::plugin_kv::apply(conn, plugin, scope, ops),
+            commit PluginKvApply::Applied
+        )
+    }
+
+    async fn plugin_kv_usage(&self, plugin: &str) -> StorageResult<PluginKvUsage> {
+        let (_schema, conn) = self.reader().await?;
+        repo::plugin_kv::usage(&conn, plugin).await
+    }
+
+    async fn clear_plugin_kv(&self, plugin: &str) -> StorageResult<PluginKvUsage> {
+        transact!(self, Lane::Serial, |conn| repo::plugin_kv::clear(
+            conn, plugin
+        ))
+    }
+
+    async fn analysis_job(
+        &self,
+        id: noflex_storage::plugin_analysis::AnalysisJobId,
+    ) -> StorageResult<Option<noflex_storage::plugin_analysis::AnalysisJob>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::plugin_analysis::get(&conn, id).await
+    }
+
+    async fn next_analysis_job(
+        &self,
+    ) -> StorageResult<Option<noflex_storage::plugin_analysis::AnalysisJob>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::plugin_analysis::next(&conn).await
+    }
+
+    async fn prune_analysis_jobs(&self, now: OffsetDateTime) -> StorageResult<u64> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::plugin_analysis::prune(conn, now)
+        })
+    }
+
+    async fn put_analysis_job(
+        &self,
+        job: &noflex_storage::plugin_analysis::AnalysisJob,
+        expected: Option<uuid::Uuid>,
+        verify_scan: bool,
+    ) -> StorageResult<bool> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::plugin_analysis::put(conn, job, expected, verify_scan)
         })
     }
 

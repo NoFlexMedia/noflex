@@ -159,6 +159,46 @@ Each user an administrator allows can keep their own Photos library, private to 
 | `plugin.assets_dir`  | a release bundle's `assets/` | Folder of files plugins read through `host-assets`, and of [models](#models) placed by hand, each in a folder named for its pin. A pinned model is used from here when its hashes match, and otherwise downloaded. `just server model-fetch <dir>` fills one with every pinned model.                |
 | `plugin.models_dir`  | `models/` under `data_dir`   | Embedding models an administrator adds from Administration → Indexing, downloaded from Hugging Face or copied in by hand: one folder per model, holding an ONNX graph and its `tokenizer.json`. Plugins read it as assets under `models/`. The server's own [models](#models) download into `pinned/` in it.      |
 
+- [`plugin.event_user_grants`](PLUGINS.md#events) assigns direct user events by plugin, topic, and user ID. Default: no grants.
+- [`plugin.media_read_libraries`](PLUGINS.md#media-access) maps plugin IDs to library IDs they may read, subject to the invocation user's access. Default: no grants.
+- [`plugin.photos_preview_users`](PLUGINS.md#managed-photos-previews) maps plugin IDs to exact owner user IDs whose managed still previews they may read while acting for that owner. Default: no grants.
+- [`plugin.provider_routes`](PLUGINS.md#providers) maps the caller and contract to an ordered list of authorized providers. Default: no grants.
+
+### Durable plugin events
+
+```toml
+[plugin.durable_events]
+webhook = ["scan-completed"]
+
+[plugin.durable_event_retry]
+max_attempts = 5
+initial_backoff_secs = 2
+max_backoff_secs = 60
+on_failure = "skip"
+```
+
+Opt in by plugin ID and topic (up to 32 subscriptions). The plugin must also
+subscribe in its manifest. The replayable topics are `scan-completed` and
+`media-file-changed` (files added, updated or removed by the library scanner).
+Managed Photos and playback events are excluded. An opt-in replaces live
+delivery for that pair and includes retained occurrences, even ones the
+plugin may have seen through the live path. Manifest scope filters still apply.
+Scan completions have a library scope, but no user or media kind. Other
+subscriptions stay best-effort.
+
+Delivery is ordered per plugin and topic and at least once within retention.
+Deduplicate side effects by the envelope's event ID: an interruption between
+performing an effect and acknowledging it can lead to another attempt. Restarts
+resume from the saved position (an interrupted lease can take up to five minutes
+to expire). A failing guest is retried with exponential backoff and then skipped;
+`hold_until_expiry` instead blocks later events for that pair until the failed
+one expires. Configure 1–10 total attempts and 1–3600 seconds of backoff.
+
+Replay retains at most the latest 1,024 events per topic for up to seven days. Scan file
+counts are exact, but each list of changed work IDs contains at most 128 entries.
+An unavailable plugin can miss events that reach either retention limit. Old
+cursors are removed after 30 days of inactivity.
+
 ### `plugin.overrides.<id>`
 
 ```toml

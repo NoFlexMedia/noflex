@@ -27,7 +27,7 @@ mod guest {
             package noflex:tvdb;
 
             world tvdb {
-                include noflex:plugin/metadata-image-plugin@0.5.0;
+                include noflex:plugin/metadata-image-plugin@0.1.0;
                 import wasi:clocks/monotonic-clock@0.3.0;
             }
         "#,

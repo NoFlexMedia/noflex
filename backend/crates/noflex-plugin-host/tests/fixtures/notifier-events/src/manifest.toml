@@ -2,8 +2,22 @@ manifest_version = 1
 plugin_id = "fixture-notifier-events"
 display_name = "Notifier Events Filter Test Fixture"
 version = "0.0.1"
-noflex_api_version = "0.5"
-hooks = ["notifier"]
-capabilities = []
+noflex_api_version = "0.1"
+hooks = ["event-consumer"]
+capabilities = ["background", "events.publish", "events.subscribe"]
 license = "AGPL-3.0-only"
 events = ["favorite"]
+event_batching = true
+
+[[event_publications]]
+topic = "fixture-notifier-events:notice"
+version = 2
+subscribers = ["fixture-notifier-events"]
+
+[[event_subscriptions]]
+topic = "fixture-notifier-events:notice"
+version = 2
+
+[[tasks]]
+name = "publish"
+interval_ms = 200

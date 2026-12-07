@@ -51,7 +51,7 @@ async fn loads_real_tmdb_plugin() {
 
     assert_eq!(info.id, "tmdb", "plugin_id from embedded manifest");
     assert_eq!(info.display_name, "The Movie Database");
-    assert_eq!(info.api_version, "0.5");
+    assert_eq!(info.api_version, "0.1");
     assert!(
         info.hooks.contains(&HookKind::Metadata),
         "exports metadata hook"
@@ -94,7 +94,7 @@ async fn loads_real_trakt_plugin() {
         .load_from(&wasm)
         .unwrap_or_else(|e| panic!("load trakt plugin: {e}"));
     assert_eq!(info.id, "trakt");
-    assert!(info.hooks.contains(&HookKind::Scrobbler));
+    assert!(info.hooks.contains(&HookKind::EventConsumer));
     let plugin = registry
         .get_plugin(&PluginId("trakt".into()))
         .expect("registered");
@@ -368,7 +368,7 @@ async fn loads_real_embeddings_plugin() {
         info.id, "local-embeddings",
         "plugin_id from embedded manifest"
     );
-    assert_eq!(info.api_version, "0.5");
+    assert_eq!(info.api_version, "0.1");
     assert!(
         info.hooks.contains(&HookKind::Embedder),
         "exports embedder hook"

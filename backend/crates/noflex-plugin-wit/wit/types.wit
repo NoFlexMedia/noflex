@@ -1,4 +1,4 @@
-package noflex:plugin@0.5.0;
+package noflex:plugin@0.1.0;
 
 /// Shared types used by every hook interface and several host imports.
 ///
@@ -193,15 +193,48 @@ interface types {
         user: user-id,
         work: work-id,
         title: string,
-        /// The concrete media file the session plays (a work can have
-        /// several editions and files; scrobblers want the exact one).
         media-file: media-file-id,
     }
 
-    /// What a notifier hears. Scans starting and finishing aren't here:
-    /// they carry nothing a person acts on, and what a scan changed
-    /// reaches plugins through `post-scan`.
-    variant notify-event {
+    /// File counts and affected work IDs need not agree: a work can have many files.
+    record scan-completed-event {
+        library: library-id,
+        added: u64,
+        updated: u64,
+        removed: u64,
+        added-works: list<work-id>,
+        updated-works: list<work-id>,
+        removed-works: list<work-id>,
+    }
+
+    enum event-change { added, updated, removed }
+
+    record playback-transition-event {
+        playback: playback-event,
+        position-ms: u64,
+    }
+
+    enum analysis-feature { segments, trickplay, embedding, media-analysis }
+
+    enum background-event-task {
+        metadata, episode-thumbnails, movie-art, trickplay, segments, media-analysis,
+    }
+
+    record background-completed-event {
+        task: background-event-task,
+        done: u32,
+        failed: u32,
+    }
+
+    record custom-event {
+        /// Exact `<publisher-plugin-id>:<name>` from the manifest.
+        topic: string,
+        data: list<u8>,
+    }
+
+    /// Except for `custom`, the case name is the manifest topic. Imported
+    /// user state and plugin-owned writes are not part of this stream.
+    variant event-payload {
         work-added(work-added-event),
         work-played(work-played-event),
         favorite(favorite-event),
@@ -212,6 +245,45 @@ interface types {
         playback-started(playback-event),
         /// A playback session was explicitly stopped.
         playback-stopped(playback-event),
+        playback-paused(playback-transition-event),
+        playback-resumed(playback-transition-event),
+        library-changed(event-change),
+        server-started,
+        background-completed(background-completed-event),
+        /// Whether this playback's transcode start succeeded, not its eventual result.
+        transcode-attempted(bool),
+        plugin-loaded(string),
+        plugin-unloaded(string),
+        user-changed(event-change),
+        user-logged-in,
+        media-file-changed(event-change),
+        work-metadata-changed,
+        analysis-completed(analysis-feature),
+        scan-started,
+        scan-completed(scan-completed-event),
+        custom(custom-event),
+        /// Enriched playback for the acting user's linked account only.
+        scrobble(scrobble-event),
+    }
+
+    /// IDs the host knows about the occurrence; not authority to act on them.
+    record event-scope {
+        library: option<library-id>,
+        user: option<user-id>,
+        work: option<work-id>,
+        media-file: option<media-file-id>,
+        kind: option<work-kind>,
+    }
+
+    record event-envelope {
+        /// Host-generated UUID shared by all deliveries of the occurrence,
+        /// including derived payloads. Not a replay cursor.
+        id: string,
+        /// Schema version selected by the host for built-ins (currently 1)
+        /// or by the custom publisher's manifest declaration.
+        version: u32,
+        scope: event-scope,
+        payload: event-payload,
     }
 
     /// Scrobble state machine (the Trakt `/scrobble/start|pause|stop`

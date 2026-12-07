@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// The library write imports (`host-tags`, `host-collections`,
-// `host-user-state`) and the `host-library` lookups, driven through the
-// real wasmtime dispatch by the fixture guest in
+// The library write and storage imports (`host-tags`, `host-collections`,
+// `host-user-state`, `host-storage`) and the `host-library` lookups, driven
+// through real wasmtime dispatch by the fixture guest in
 // `tests/fixtures/library-writes/`, whose `link-complete` runs one command
 // as its user and reports the outcome. Self-skips when the fixture can't be
 // built.
@@ -28,7 +28,7 @@ struct Harness {
     events: DomainEventBus,
     plugin: Arc<LoadedPlugin>,
     library: LibraryId,
-    _registry: PluginRegistry,
+    registry: PluginRegistry,
     _dir: tempfile::TempDir,
 }
 
@@ -67,7 +67,7 @@ impl Harness {
             events,
             plugin,
             library: library.id,
-            _registry: registry,
+            registry,
             _dir: dir,
         })
     }
@@ -126,9 +126,13 @@ impl Harness {
 
     /// Run one fixture command as `user`.
     async fn run(&self, user: UserId, command: &str) -> String {
+        self.run_as(user.to_string(), command).await
+    }
+
+    async fn run_as(&self, user: String, command: &str) -> String {
         let secrets = self
             .plugin
-            .call_link_complete(user.to_string(), "fixture".into(), command.into())
+            .call_link_complete(user, "fixture".into(), command.into())
             .await
             .expect("dispatch")
             .expect("command runs");
@@ -312,6 +316,32 @@ async fn user_state_is_bound_to_its_user_and_never_read_back() {
         h.run(user, &format!("history:{other}:-")).await,
         "err:capability-denied"
     );
+}
+
+#[tokio::test]
+async fn storage_is_bound_to_the_current_user() {
+    let Some(h) = Harness::start().await else {
+        return;
+    };
+    let user = h.user("owner").await;
+    let other = h.user("other").await;
+    let get = "storage-get:user:cursor";
+
+    assert_eq!(h.run(user, "storage-apply:cursor:page-2").await, "ok");
+    assert_eq!(h.run(user, get).await, "ok:page-2");
+    assert_eq!(h.run(other, get).await, "none");
+    assert_eq!(
+        h.run(user, "storage-get:plugin:cursor").await,
+        "err:capability-denied",
+        "the fixture does not declare storage.plugin"
+    );
+    assert_eq!(
+        h.run_as("not-a-user-id".into(), get).await,
+        "err:capability-denied",
+        "a malformed link user leaves the call unbound"
+    );
+    assert!(h.registry.unload(&PluginId(PLUGIN_ID.into())));
+    assert_eq!(h.run(user, get).await, "err:capability-denied");
 }
 
 #[tokio::test]

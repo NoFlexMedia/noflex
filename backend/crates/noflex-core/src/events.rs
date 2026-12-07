@@ -4,13 +4,75 @@
 // about (a user finished an episode, a scan added works, ...). Producers
 // (GraphQL mutations, the playback session service, the scanner) publish
 // onto one in-process broadcast bus; the plugin host's dispatcher is the
-// consumer, fanning events out to notifier hooks. The bus is lossy by
+// consumer, fanning out subscribed events. The bus is lossy by
 // design — a slow or absent subscriber misses events rather than applying
 // backpressure to user-facing mutations.
 
-use tokio::sync::broadcast;
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
-use crate::ids::{CollectionId, LibraryId, MediaFileId, UserId, WorkId};
+use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast;
+use uuid::Uuid;
+
+use crate::{
+    ids::{CollectionId, LibraryId, MediaFileId, UserId, WorkId},
+    model::WorkKind,
+};
+
+/// The stable occurrence ID shared by delivery modes and retries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PluginEventId(pub Uuid);
+
+impl Default for PluginEventId {
+    fn default() -> Self {
+        Self(Uuid::now_v7())
+    }
+}
+
+/// The change that committed, not the operation that attempted it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EventChange {
+    Added,
+    Updated,
+    Removed,
+}
+
+/// A non-Photos analysis output that was committed successfully.
+#[derive(Debug, Clone, Copy)]
+pub enum AnalysisFeature {
+    Segments,
+    Trickplay,
+    Embedding,
+    MediaAnalysis,
+}
+
+/// Native sweeps whose aggregate activity can be exposed to plugins.
+#[derive(Debug, Clone, Copy)]
+pub enum BackgroundEventTask {
+    Metadata,
+    EpisodeThumbnails,
+    MovieArt,
+    Trickplay,
+    Segments,
+    MediaAnalysis,
+}
+
+/// Maximum bytes in a custom plugin publication.
+pub const MAX_CUSTOM_BYTES: usize = 16 * 1024;
+
+/// Guest-defined bytes, with an exact publisher namespace and schema version.
+/// No guest-provided value here is a user, library or work principal.
+#[derive(Debug, Clone)]
+pub struct CustomEvent {
+    pub topic: String,
+    pub version: u32,
+    pub payload: Arc<[u8]>,
+    /// Audience fixed by the publisher's declaration at admission.
+    pub subscribers: Arc<[String]>,
+}
 
 /// One domain occurrence. Carries resolved display strings (`title`,
 /// `library_name`) so consumers never need a storage round-trip to render
@@ -76,17 +138,67 @@ pub enum DomainEvent {
         media_file: MediaFileId,
         position_ms: u64,
     },
+    /// A server-managed library was created, updated or deleted.
+    LibraryChanged {
+        library: LibraryId,
+        change: EventChange,
+    },
+    /// Startup completed and the live plugin registry is dispatching.
+    ServerStarted,
+    /// A native, non-Photos sweep finished its run.
+    BackgroundCompleted {
+        task: BackgroundEventTask,
+        done: u32,
+        failed: u32,
+    },
+    /// A regular media playback tried to start a transcode. No job or session IDs.
+    TranscodeAttempted {
+        user: UserId,
+        library: LibraryId,
+        work: WorkId,
+        media_file: MediaFileId,
+        kind: WorkKind,
+        started: bool,
+    },
+    /// A plugin generation entered the live registry.
+    PluginLoaded { plugin: String },
+    /// A plugin left the live registry.
+    PluginUnloaded { plugin: String },
+    /// A user account was created, updated or deleted. No identity strings.
+    UserChanged { user: UserId, change: EventChange },
+    /// A user signed in successfully. No credentials or session identifiers.
+    UserLoggedIn { user: UserId },
+    /// The scanner committed a media-file change; the work may no longer exist.
+    MediaFileChanged {
+        id: PluginEventId,
+        library: LibraryId,
+        media_file: MediaFileId,
+        work: Option<WorkId>,
+        kind: Option<WorkKind>,
+        change: EventChange,
+    },
+    /// Metadata changed on a non-Photos work.
+    WorkMetadataChanged {
+        library: LibraryId,
+        work: WorkId,
+        kind: WorkKind,
+    },
+    /// New analysis output became available.
+    AnalysisCompleted {
+        library: LibraryId,
+        work: WorkId,
+        kind: WorkKind,
+        feature: AnalysisFeature,
+    },
     /// A library scan began.
     ScanStarted {
         library: LibraryId,
         library_name: String,
     },
-    /// A library scan finished, with per-outcome file counts and the
-    /// works behind them. The `u64` counts feed the activity log; the id
-    /// lists feed the post-scan hook. `removed_works` is
-    /// always empty today — scan pruning operates at media-file level
-    /// and work-level removal isn't tracked.
+    /// A library scan finished. File counts and affected works can differ:
+    /// removing one file does not necessarily prune its work.
     ScanCompleted {
+        id: PluginEventId,
         library: LibraryId,
         library_name: String,
         added: u64,
@@ -110,13 +222,15 @@ pub enum DomainEvent {
         collections: Vec<CollectionId>,
     },
     /// A plugin imported watch state for `user` that changed `works`. It
-    /// happened elsewhere and earlier, so it is never a play: scrobblers and
-    /// notifiers aren't told, and nothing sends it back to `plugin`.
+    /// happened elsewhere and earlier, so it doesn't become a playback
+    /// event and isn't sent back to `plugin`.
     UserStateImported {
         user: UserId,
         plugin: String,
         works: Vec<WorkId>,
     },
+    /// An explicitly declared plugin publication with no inherited authority.
+    Custom(CustomEvent),
 }
 
 impl DomainEvent {
@@ -131,11 +245,23 @@ impl DomainEvent {
             DomainEvent::PlaybackStopped { .. } => "playback-stopped",
             DomainEvent::PlaybackPaused { .. } => "playback-paused",
             DomainEvent::PlaybackResumed { .. } => "playback-resumed",
+            DomainEvent::LibraryChanged { .. } => "library-changed",
+            DomainEvent::ServerStarted => "server-started",
+            DomainEvent::BackgroundCompleted { .. } => "background-completed",
+            DomainEvent::TranscodeAttempted { .. } => "transcode-attempted",
+            DomainEvent::PluginLoaded { .. } => "plugin-loaded",
+            DomainEvent::PluginUnloaded { .. } => "plugin-unloaded",
+            DomainEvent::UserChanged { .. } => "user-changed",
+            DomainEvent::UserLoggedIn { .. } => "user-logged-in",
+            DomainEvent::MediaFileChanged { .. } => "media-file-changed",
+            DomainEvent::WorkMetadataChanged { .. } => "work-metadata-changed",
+            DomainEvent::AnalysisCompleted { .. } => "analysis-completed",
             DomainEvent::ScanStarted { .. } => "scan-started",
             DomainEvent::ScanCompleted { .. } => "scan-completed",
             DomainEvent::PluginTagsSet { .. } => "plugin-tags-set",
             DomainEvent::PluginCollectionSynced { .. } => "plugin-collection-synced",
             DomainEvent::UserStateImported { .. } => "user-state-imported",
+            DomainEvent::Custom(_) => "custom",
         }
     }
 }
@@ -148,12 +274,16 @@ impl DomainEvent {
 #[derive(Clone)]
 pub struct DomainEventBus {
     tx: broadcast::Sender<DomainEvent>,
+    next_custom: Arc<Mutex<Instant>>,
 }
 
 impl DomainEventBus {
     pub fn new(capacity: usize) -> Self {
         let (tx, _) = broadcast::channel(capacity);
-        Self { tx }
+        Self {
+            tx,
+            next_custom: Arc::new(Mutex::new(Instant::now())),
+        }
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<DomainEvent> {
@@ -161,8 +291,36 @@ impl DomainEventBus {
     }
 
     pub fn emit(&self, event: DomainEvent) {
+        if let DomainEvent::Custom(event) = event {
+            let _ = self.try_publish_custom(event);
+        } else {
+            self.send(event);
+        }
+    }
+
+    /// Admit custom traffic without allowing a burst to evict native events.
+    /// Callers validate the publisher, schema declaration and payload first.
+    pub fn try_publish_custom(&self, event: CustomEvent) -> bool {
+        if event.version == 0
+            || event.payload.len() > MAX_CUSTOM_BYTES
+            || event.subscribers.is_empty()
+        {
+            return false;
+        }
+        let Ok(mut next) = self.next_custom.lock() else {
+            return false;
+        };
+        let now = Instant::now();
+        if now < *next {
+            return false;
+        }
+        *next = now + Duration::from_millis(100);
+        self.send(DomainEvent::Custom(event));
+        true
+    }
+
+    fn send(&self, event: DomainEvent) {
         tracing::debug!(target: "noflex::events", kind = event.kind_str(), "domain event");
-        // No receivers is normal (plugin host not wired, tests) — not an error.
         let _ = self.tx.send(event);
     }
 }

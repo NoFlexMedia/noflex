@@ -1,0 +1,144 @@
+package noflex:plugin@0.1.0;
+
+// SPDX-License-Identifier: AGPL-3.0-only
+
+interface analysis-types {
+    record span {
+        start-ms: u64,
+        end-ms: u64,
+    }
+
+    record target {
+        work: string,
+        edition: string,
+        file: string,
+        /// Source stream index, not an ordinal in a list of streams.
+        track: option<u32>,
+        interval: option<span>,
+    }
+
+    enum source-kind { audio, video, still }
+
+    record loudness {
+        /// RMS and peak dBFS, not gated or frequency-weighted LUFS.
+        /// Silence is represented by -120 dBFS.
+        rms-dbfs: f32,
+        peak-dbfs: f32,
+    }
+
+    enum analysis-error { denied, invalid, unavailable, limit }
+}
+
+interface analysis-source {
+    use analysis-types.{span, analysis-error};
+
+    enum pixel-format { rgb24, rgba, gray8 }
+
+    record image-request {
+        width: u32,
+        height: u32,
+        format: pixel-format,
+    }
+
+    resource source {
+        /// Mono signed 16-bit PCM at 8 kHz, at most ten seconds per read.
+        /// Only the job's selected audio track and interval are readable.
+        /// Calls share a ten-second budget per analyze invocation.
+        pcm: async func(interval: span) -> result<list<s16>, analysis-error>;
+
+        /// Video jobs only. A frame near the requested time on the job's
+        /// selected track; actual presentation time is not known. The host
+        /// only admits whole-file video jobs until it can prove clip bounds.
+        /// Output is tightly packed, at most 1,048,576 pixels. An analyze
+        /// invocation may read up to eight images or frames and 8 MiB total.
+        frame: async func(timestamp-ms: u64, image: image-request) -> result<list<u8>, analysis-error>;
+
+        /// Still jobs only. The first image or first attached cover, with
+        /// the same packing and dimensions as frame, before EXIF rotation.
+        image: async func(request: image-request) -> result<list<u8>, analysis-error>;
+    }
+}
+
+interface analysis-provider {
+    use analysis-types.{span, loudness, analysis-error};
+    use analysis-source.{source};
+
+    record request {
+        contract: string,
+        version: u16,
+        /// Still jobs have no timeline and use 0..0.
+        interval: span,
+        /// Progress is an absolute file timestamp, initially interval.start-ms.
+        through-ms: u64,
+        checkpoint: list<u8>,
+    }
+
+    record checkpoint {
+        /// Advance at least one second without reaching the interval's end.
+        through-ms: u64,
+        /// Opaque state, at most 16 KiB, scoped to this source and model.
+        state: list<u8>,
+    }
+
+    variant payload {
+        loudness(loudness),
+        /// An extension contract's versioned encoding, at most 16 KiB.
+        /// Only the job's original plugin caller can read it.
+        opaque(list<u8>),
+    }
+
+    variant outcome {
+        more(checkpoint),
+        complete(payload),
+    }
+
+    analyze: async func(input: borrow<source>, job: request) -> result<outcome, analysis-error>;
+}
+
+interface host-analysis {
+    use analysis-types.{target, source-kind, loudness, analysis-error};
+
+    enum phase { queued, complete, failed, cancelled }
+
+    record job-status {
+        phase: phase,
+        through-ms: u64,
+    }
+
+    record result-data {
+        subject: target,
+        contract: string,
+        version: u16,
+        provider: string,
+        implementation: string,
+        model: string,
+        source-revision: string,
+        value: loudness,
+    }
+
+    record opaque-result {
+        subject: target,
+        source: source-kind,
+        contract: string,
+        version: u16,
+        provider: string,
+        implementation: string,
+        model: string,
+        source-revision: string,
+        value: list<u8>,
+    }
+
+    /// Requires analysis.request and the bound user's current access. The
+    /// same caller and target reuse the same job, refreshed if inputs change.
+    submit: async func(subject: target, provider: string, contract: string, version: u16) -> result<string, analysis-error>;
+    status: async func(job: string) -> result<job-status, analysis-error>;
+    read: async func(job: string) -> result<option<result-data>, analysis-error>;
+    /// Only the submitting plugin, acting for the same user with live access.
+    read-opaque: async func(job: string) -> result<option<opaque-result>, analysis-error>;
+    cancel: async func(job: string) -> result<bool, analysis-error>;
+}
+
+world analysis-plugin {
+    import analysis-source;
+    export analysis-provider;
+}

@@ -1,16 +1,16 @@
-package noflex:plugin@0.5.0;
+package noflex:plugin@0.1.0;
 
-/// The umbrella world a NoFlex plugin targets. Plugins implement any subset
-/// of the hook exports; the host introspects the resulting `.wasm`
-/// component at load time to populate the dispatch registry.
+/// The umbrella for general-purpose plugins. The host inspects the
+/// component's actual exports at load time. Isolated provider implementations
+/// use `provider-plugin` instead.
 ///
 /// Pairing this world with the WASI 0.3 imports (native async I/O, futures,
 /// streams) means a single plugin instance can service many concurrent
 /// calls — no host-side instance pool is needed. Plugins handle their own
 /// concurrency (queueing, rate limits, time-window batching to upstream APIs).
 /// The `metadata-plugin` / `metadata-image-plugin` convenience worlds below
-/// are what first-party plugins actually target; every world exports
-/// `background` (plugins without tasks stub it — the host only calls
+/// are what first-party plugins actually target; the convenience worlds
+/// below export `background` (plugins without tasks stub it — the host only calls
 /// `run-task` for manifest-registered `[[tasks]]`) and imports `host-tasks`
 /// so any hook can enqueue follow-up work.
 world plugin {
@@ -28,19 +28,22 @@ world plugin {
     import host-tags;
     import host-collections;
     import host-user-state;
+    import host-media;
+    import host-storage;
+    import host-providers;
+    import host-events;
 
-    // ----- All hook exports (only useful for "everything-plugins") -----
+    // ----- General-purpose hook exports -----
     export metadata;
     export ratings;
     export image;
     export subtitle;
-    export post-scan;
-    export notifier;
+    export event-consumer;
     export user-link;
     export external-auth;
-    export scrobbler;
     export embedder;
     export map-tiles;
+    export http-routes;
     export background;
 }
 
@@ -103,10 +106,8 @@ world ratings-plugin {
     export background;
 }
 
-/// Convenience world for event consumers (notifiers, scrobbler
-/// front-ends). Pairs with `background` so a notifier can enqueue durable
-/// follow-up work from `notify`.
-world notifier-plugin {
+/// Convenience world for plugins that subscribe to transient events.
+world event-consumer-plugin {
     import host-log;
     import host-secrets;
     import host-config;
@@ -115,7 +116,8 @@ world notifier-plugin {
     import host-tasks;
     import host-net;
     import host-load;
-    export notifier;
+    import host-events;
+    export event-consumer;
     export background;
 }
 
@@ -139,9 +141,8 @@ world embedder-plugin {
     export background;
 }
 
-/// Convenience world for providers whose only surface is per-user account
-/// linking. A plugin that both links accounts and consumes events (the
-/// Trakt pattern) targets `scrobbler-plugin` below.
+/// Convenience world for per-user account linking. A plugin that also
+/// consumes events can add the `event-consumer` export.
 world user-link-plugin {
     import host-log;
     import host-secrets;
@@ -151,41 +152,6 @@ world user-link-plugin {
     import host-tasks;
     import host-net;
     import host-load;
-    export user-link;
-    export background;
-}
-
-/// Convenience world for scan-following consumers (cache rebuilders,
-/// embedding refreshers, webhook senders). Pairs with
-/// `background` so the plugin can enqueue durable follow-up work from
-/// `on-scan-complete`.
-world post-scan-plugin {
-    import host-log;
-    import host-secrets;
-    import host-config;
-    import host-library;
-    import host-metrics;
-    import host-tasks;
-    import host-net;
-    import host-load;
-    export post-scan;
-    export background;
-}
-
-/// Convenience world for scrobbler plugins — the Trakt pattern:
-/// account linking plus the scrobble event stream, with `host-net`
-/// for the upstream API and `host-secrets` for client and per-user
-/// tokens.
-world scrobbler-plugin {
-    import host-log;
-    import host-secrets;
-    import host-config;
-    import host-library;
-    import host-metrics;
-    import host-tasks;
-    import host-net;
-    import host-load;
-    export scrobbler;
     export user-link;
     export background;
 }

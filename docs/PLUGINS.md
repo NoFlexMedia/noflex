@@ -1,6 +1,6 @@
 # Plugins
 
-Every integration with the outside world (metadata and artwork providers, external login, scrobblers, notifications, embeddings) is a plugin: a WebAssembly component (`.wasm`) exporting hook interfaces from the WIT package `noflex:plugin@0.5.0` in [`noflex-plugin-wit`](../backend/crates/noflex-plugin-wit/wit/). The server loads plugins at startup, hot-reloads them on change, and calls into them when it needs work done. First-party plugins cross the same boundary yours do.
+Every integration with the outside world (metadata and artwork providers, external login, scrobblers, notifications, embeddings) is a plugin: a WebAssembly component (`.wasm`) exporting hook interfaces from the WIT package `noflex:plugin@0.1.0` in [`noflex-plugin-wit`](../backend/crates/noflex-plugin-wit/wit/). The server loads plugins at startup, hot-reloads them on change, and calls into them when it needs work done. First-party plugins cross the same boundary yours do. See [Plugin architecture](PLUGIN_ARCHITECTURE.md) for the design beyond the shipped contracts.
 
 ## First-party plugins
 
@@ -14,6 +14,9 @@ They live in `backend/plugins/`, outside the main Cargo workspace because they b
 | `noflex-ratings-omdb/`            | `omdb`          | OMDb: IMDb, Rotten Tomatoes and Metacritic ratings; needs your own key    |
 | `noflex-auth-oidc/`               | `oidc`          | OpenID Connect login and local-account linking                            |
 | `noflex-embeddings-local/`        | `local-embeddings` | Embeddings for vector search from an ONNX model on this server         |
+| `noflex-siglip/`                  | `siglip`        | Text queries for the Photos image-embedding index                        |
+| `noflex-analysis-loudness/`       | `audio-levels`  | Incremental RMS and peak audio levels through `noflex/loudness`         |
+| `noflex-maptiles/`                | `maptiles`      | Opt-in map tile proxy for Photos' Places                                 |
 | `noflex-webhook/`                 | `webhook`       | Outbound webhooks for domain events (Gotify, ntfy, Discord, Slack, ...)   |
 | `noflex-trakt/`                   | `trakt`         | Trakt scrobbling and two-way history sync, linked per user by device flow |
 | `noflex-subtitles-opensubtitles/` | `opensubtitles` | OpenSubtitles.com subtitle search; needs the operator's own API key       |
@@ -28,20 +31,20 @@ They live in `backend/plugins/`, outside the main Cargo workspace because they b
 | `image`         | `fetch`, `list-candidates`, `fetch-candidate`                  | A work's artwork, a credited person's photo, a hand-picked image |
 | `ratings`       | `attribution`, `fetch`                                         | After a work's metadata is applied; for works it hasn't rated    |
 | `subtitle`      | `search`, `download`                                           | A viewer searches online for a file's subtitles                  |
-| `post-scan`     | `on-scan-complete(library, added, updated, removed)`           | After a library scan completes                                   |
-| `notifier`      | `notify`                                                       | Library events and plugin lifecycle                              |
+| `event-consumer` | `on-event(event-envelope)`                                   | A subscribed library, playback, or derived scrobble event        |
+| `http-routes`   | `handle-request(request)`                                      | An authenticated request for a declared plugin route             |
+| `provider-operations` | `handle-operation(invocation)`                          | An authorized call from another plugin                           |
 | `user-link`     | `link-start`, `link-complete`, `unlink`                        | A user links or unlinks an upstream account (OAuth, device flow) |
 | `external-auth` | `start` (authorization URL), `complete` (`VerifiedIdentity`)   | Interactive login through an external IdP                        |
-| `scrobbler`     | `scrobble`                                                     | Playback start, pause and resume; progress at stop; mark played  |
 | `embedder`      | `embed` (one vector per input)                                 | Work texts while the host is idle, queries at search time        |
 | `map-tiles`     | `style-path`, `attribution`, `fetch(path)`                     | Photos' Places map: the host serves and caches what it fetches   |
 | `background`    | `run-task(task, cursor, payload)` → `done` / `more(cursor)`    | A manifest `[[tasks]]` schedule or `host-tasks.enqueue`          |
 
-- A plugin exports any subset. Every world exports `background`; stub it if you register no tasks.
+- Choose a convenience world or compose your imports and exports. If your world exports `background`, stub it when you register no tasks.
 - At load the host checks the manifest's `hooks` against the component's exports and rejects a plugin claiming a hook it doesn't export.
-- Hooks are `async func`s on the WASI 0.3 native-async ABI: one instance serves many concurrent calls, and binary payloads cross as `stream<u8>`.
+- Hooks use the WASI 0.3 native-async ABI so one instance can serve concurrent calls. Artwork and subtitle downloads use `stream<u8>`; other contracts document their own payload limits.
 - Every hook returns `result<T, plugin-error>`: `unavailable(msg)`, `bad-input(msg)`, `not-found`, `rate-limited(seconds)`, `internal(msg)`, `trapped(msg)`, `capability-denied(msg)`.
-- Convenience worlds in `world.wit` (`metadata-plugin`, `metadata-image-plugin`, `ratings-plugin`, `scrobbler-plugin`, ...) pair a hook set with `background` and the `host-log`, `-secrets`, `-config`, `-library`, `-metrics`, `-tasks`, `-net` and `-load` imports; `embedder-plugin` adds `host-assets` and `host-inference`. The world `plugin` has every import and export.
+- Convenience worlds in `world.wit` (`metadata-plugin`, `metadata-image-plugin`, `ratings-plugin`, `event-consumer-plugin`, ...) pair a hook set with `background` and the `host-log`, `-secrets`, `-config`, `-library`, `-metrics`, `-tasks`, `-net` and `-load` imports; `embedder-plugin` adds `host-assets` and `host-inference`. The umbrella `plugin` world covers general-purpose plugins. Isolated providers target `provider-plugin`.
 
 ## Write a plugin
 
@@ -74,7 +77,7 @@ They live in `backend/plugins/`, outside the main Cargo workspace because they b
    plugin_id = "my-plugin"
    display_name = "My Plugin"
    version = "0.1.0"
-   noflex_api_version = "0.5"
+   noflex_api_version = "0.1"
    hooks = ["metadata"]
    capabilities = ["http.egress"]
    http_egress_hosts = ["api.example.com"]
@@ -183,7 +186,7 @@ The manifest is TOML in a `.wasm` custom section named `noflex:manifest`. Keep i
 | `plugin_id`                                | yes        | Unique, stable across versions. ASCII letters, digits, `-`, `_`, `.`; kebab-case by convention                  |
 | `display_name`                             | yes        | Shown in the admin UI                                                                                           |
 | `version`                                  | yes        | The plugin's version                                                                                            |
-| `noflex_api_version`                       | yes        | `MAJOR.MINOR` of the WIT package (`"0.5"`); pre-1.0 hosts require an exact match                                |
+| `noflex_api_version`                       | yes        | `MAJOR.MINOR` of the WIT package (`"0.1"`); pre-1.0 hosts require an exact match                                |
 | `hooks`                                    | yes        | Interfaces you export: `["metadata", "image", ...]`                                                             |
 | `capabilities`                             | yes        | See below                                                                                                       |
 | `http_egress_hosts`                        | optional   | `host-net` allowlist: exact hosts (IP literals without brackets), `*.suffix`, or `"*"`                          |
@@ -193,7 +196,9 @@ The manifest is TOML in a `.wasm` custom section named `noflex:manifest`. Keep i
 | `settings`                                 | optional   | `[[settings]]`; see [Settings](#settings)                                                                       |
 | `tasks`                                    | optional   | `[[tasks]]`: `name`, `interval_ms`, optional `payload` or `per_user`; see [Background tasks](#background-tasks) |
 | `embedding`                                | `embedder` | `[embedding]`: `namespace` vectors are stored under, `model_id`, `dimensions` every vector must have, `custom_models` (see [Custom embedding models](#custom-embedding-models)), and `purpose`: `works` (default) or `photos` (photo-search queries, compared with the image model named by `namespace`) |
-| `events`                                   | optional   | `notifier` only: event names to receive (`work-added`, `playback-started`, ...); unset is all                   |
+| `events`                                   | optional   | `event-consumer` topics to receive; an empty list subscribes to nothing. See [Events](#events).                 |
+| `routes`                                   | optional   | `[[routes]]` for `http-routes`. See [HTTP routes](#http-routes).                                                  |
+| `providers`                                | optional   | `[[providers]]` for `provider-operations`. See [Providers](#providers).                                        |
 | `priority.<hook>`                          | optional   | Per-hook default priority; server config can override                                                           |
 | `deadlines_secs.<hook>`                    | optional   | Per-hook call deadline in seconds, default 30                                                                   |
 | `memory_limit_mb`                          | optional   | Linear memory cap, default 64                                                                                   |
@@ -208,7 +213,12 @@ The manifest is TOML in a `.wasm` custom section named `noflex:manifest`. Keep i
 | `user-secrets.read`         | `host-secrets.read-for-user` of `user_secrets_read`                     |
 | `user-secrets.write`        | `host-secrets.write-for-user` of `user_secrets_write`                   |
 | `assets.read`               | `host-assets.read-file`                                                 |
-| `inference.run`             | `host-inference.embed-tokens`                                           |
+| `storage.plugin`            | `host-storage` in the plugin-wide scope                                |
+| `storage.user`              | `host-storage` in the invocation user's scope                           |
+| `inference.run`             | `host-inference.embed-tokens` and `run` on an approved model             |
+| `media.read`                | `host-media` with a separate operator grant for the source library      |
+| `photos.preview`            | Owner-only managed Photos pixels with a separate operator grant       |
+| `providers.call`            | `host-providers` with an operator route to compatible providers          |
 | `background`                | `[[tasks]]` and `host-tasks.enqueue`                                    |
 | `library.tags.write`        | `host-tags.set-tags` in `tag_namespaces`; requires at least one         |
 | `library.collections.write` | `host-collections.sync-collection`                                      |
@@ -218,6 +228,82 @@ The manifest is TOML in a `.wasm` custom section named `noflex:manifest`. Keep i
 - An unknown or duplicate capability fails the load, and so does a list field (`http_egress_hosts`, `secrets_read`, `tag_namespaces`, `[[tasks]]`, ...) without its capability.
 - `[embedding]` is required with the `embedder` hook and allowed only with it.
 - Calling an import without its capability answers `capability-denied`.
+
+## HTTP routes
+
+Export `noflex:plugin/http-routes@0.1.0` (the `http-routes-plugin` world) and declare each route in the manifest:
+
+```toml
+hooks = ["http-routes"]
+
+[[routes]]
+method = "POST"
+path = "items/{id}"
+key = "update-item"
+```
+
+This registers `/api/plugins/<plugin_id>/items/{id}`. Use `GET`, `HEAD`, `POST`, `PUT`, `PATCH` or `DELETE`; `HEAD` is explicit. A plugin can declare up to 32 routes. Paths are relative, with ASCII literals and whole-segment `{name}` captures, no wildcards, empty segments, or `.`/`..`. Keys are unique in a manifest, and two templates that can match the same method and path are rejected on load. Disable and unload remove the routes; reload uses the new declarations.
+
+Protected routes take an access token or API key in a credential header, not a media token or a query API key. The guest receives the matched route, decoded captures, repeated query pairs, selected headers and body bytes. Credentials never cross the boundary. The authenticated user and role are revalidated after the upload and bound to the call. Ingress components can import the WASI sandbox and `host-config`, `host-load`, `host-log`, `host-media`, `host-metrics`, `host-net`, `host-secrets` and `host-storage`, subject to their normal capability checks.
+
+A route declared `public = true` is disabled unless the operator grants its exact key, for example `[plugin.public_routes]` with `my-plugin = ["update-item"]`. Public handlers run anonymously even if credentials accompany the request. Verify the external service's signature in the handler. Keep host-managed OAuth on `external-auth` and `user-link`.
+
+Requests are buffered by default, up to 256 KiB. An operator-enabled public route can declare `stream_request = true` to receive up to 8 MiB as a backpressured byte stream. Bytes are provisional: the host validates the full upload before committing the HTTP response, not before guest code runs. EOF can also mean the upload failed. Only the handler can read the request, not its response producer. Keep buffered routes when side effects must not start until after upload validation.
+
+Responses are buffered by default; `stream_response = true` forwards the guest stream with backpressure, still up to 1 MiB. Disconnect closes the pipe and revokes any user binding without tearing down unrelated calls. The host limits each plugin to four outstanding requests and eight admissions per second with a burst of eight; requests have a five-second deadline.
+
+Guests select JSON, plain text, or an attachment. The only guest-set response headers are `Retry-After` (seconds, up to one day) and `Content-Language` (one language, optionally with script and region, such as `zh-Hant-TW`). The host owns framing, cookies, caching and security headers, and rejects redirects, upgrades, and invalid status/body combinations.
+
+## Persistent storage
+
+Import `noflex:plugin/host-storage@0.1.0` alongside your world. `get` reads an entry, `list-entries` pages through a key prefix, and `apply` atomically checks revisions and then writes or deletes entries. A check with no revision requires the key to be absent. Use the returned revisions to protect a read-modify-write, not as ordered versions. Pages are not a point-in-time snapshot.
+
+Keys are up to 256 UTF-8 bytes; values are byte strings of up to 64 KiB. A batch takes up to 32 operations and 256 KiB of values, a page up to 32 records. Each plugin gets 4,096 live records and 8 MiB of live key and value bytes shared by all its scopes. An optional TTL between one second and one year makes an expired key absent. Use `current-user` only in a user-bound call; there is no way to choose a different user.
+
+Use the same database for backup and restore. Disable, update and uninstall keep this state; deleting a user drops that user's keys. Administrators can inspect and erase all scopes with `pluginStorageUsage` and `clearPluginStorage`, even for an uninstalled plugin. Secrets, settings and task cursors are separate. To migrate structured data, version your keyspace or advance a schema marker in a checked batch. OMDb uses an expiring cache of parsed ratings to save its API allowance across reloads.
+
+## Media access
+
+Import `noflex:plugin/host-media@0.1.0` and declare `media.read`. An operator must explicitly allow each library in the server config:
+
+```toml
+[plugin.media_read_libraries]
+my-plugin = ["<library UUID>"]
+```
+
+Restart after changing this grant. Calls must be bound to a user who can currently access the media. Name the **media file**, not the work or edition. `info` returns its current revision and bounded scanner summary. Use the revision for `read-at` or an expiring seekable `open-range` reader. Reads are capped at 1 MiB per call; a changed source is rejected rather than silently switching files.
+
+`video-frame`, `audio-range`, and `image-pixels` return bounded native transforms with explicit output size and format. Frame seeks are approximate; no presentation timestamp is returned. Image metadata is limited to dimensions and orientation. `media.read` cannot open managed Photos files, and never exposes filesystem paths to guests. Unix opens require symlink-free absolute paths. Windows opens require an absolute local NTFS drive path with no junctions or other reparse points; network shares and alternate data streams are not supported.
+
+### Managed Photos previews
+
+From a protected HTTP route, use `host-media.photo-preview` with `photos.preview` to read the authenticated owner's managed still photo by **work ID**. The operator must list the owner's UUID explicitly:
+
+```toml
+[plugin.photos_preview_users]
+my-plugin = ["<owner UUID>"]
+```
+
+Restart after changing the grant. The result is upright RGB or RGBA pixels at the requested size, up to 1,024 pixels per edge. Only the current preview is eligible: a pending edit or a missing preview does not fall back to the original. Shared photos, trash, and Locked Folder are excluded. The guest never sees original or encoded bytes, EXIF, encryption data, or file paths. The grant does not give analysis jobs access to Photos.
+
+## Media analysis
+
+The `analysis-provider` export declares versioned `[[analysis]]` claims. The operator configures the libraries each analyzer may use in `[plugin.analysis_libraries]`, for example `audio-levels = ["<library UUID>"]`. A job borrows only its current source: bounded PCM, video frames, or still pixels, as declared by the analyzer. Jobs checkpoint between steps. Results are tied to the target, source revision, and provider implementation and model.
+
+Request analysis of visible media with GraphQL `requestMediaAnalysis` or the capability-gated `host-analysis` import. `mediaAnalysisJob` reads or pushes progress and typed results; `cancelMediaAnalysis` cancels work. Opaque extension results are read only by the submitting, still-authorized plugin. Audio Levels implements `noflex/loudness` version `1` and reports RMS and peak dBFS, not LUFS.
+
+## Providers
+
+A provider exports `provider-operations.handle-operation` and declares `[[providers]]` with `contract` (for example `example/normalize-title`), `major`, `minor` and `operations`. A consumer imports `noflex:plugin/host-providers@0.1.0` and declares `providers.call`. The operator authorizes which providers can serve it, in preference order:
+
+```toml
+[plugin.provider_routes.my-consumer]
+"example/normalize-title" = ["my-provider", "another-provider"]
+```
+
+`discover` matches the operation, exact major, and minimum minor among live allowed providers. `invoke` tries the first compatible provider (or an allowed explicit ID); `invoke-fallback` retries only across providers declaring the operation idempotent. Custom payloads are buffered up to 64 KiB each way. Nested calls retain the original deadline, caller budget, and causal identity, and reject cycles. Use `[[provider_dependencies]]` to declare contracts you need; missing required dependencies prevent serving provider calls until resolved.
+
+`noflex/ratings` and `noflex/text-embeddings` use the existing first-party hooks through `fetch-ratings` and `embed-text`. Embedding selection and fallback require the exact model identity. A custom provider must opt in with `provider_service = true` before using its own service credentials or allowlisted egress; delegated user IDs are attribution, not permission to read user storage or media.
 
 ## Settings
 
@@ -286,6 +372,7 @@ Plugins have no sockets, files or database of their own. They call back into the
 - `host-tasks.enqueue(task, payload)`: queue a run of one of your `[[tasks]]`.
 - `host-assets.read-file(name)`: a host-managed asset such as model weights, up to 512 MiB. Names under `models/` read from the models directory (`plugin.models_dir`), the rest from the assets directory. A file of a model the server pins downloads the first time it's asked for, and answers `unavailable` until it's in place.
 - `host-inference.embed-tokens(model, tokens)`: runs an ONNX embedding model, named as for `read-file`, natively where the administrator set search to run (Administration → Acceleration), or Photos' search for an embedder whose `purpose` is `photos`, held to the manifest's `[inference]` needs. The graph takes `input_ids`, optionally `attention_mask` (SigLIP's text tower takes none) and optionally `token_type_ids`; the host reads its `sentence_embedding` or `pooler_output`, or pools `last_hidden_state` when the model an administrator chose says to. Vectors come back unnormalized.
+- `host-inference.run(model, inputs, outputs)`: runs a self-contained ONNX graph already installed under `models/`. The operator approves the relative `models/...` name and SHA-256 in `[plugin.per_plugin_config.<id>.inference_models]`. `list-models`, `load-model`, and `unload-model` discover those approvals and manage cached sessions. Supply named row-major tensors with the model's scalar type and request specific outputs in order. Values are limited to 16 tensors, rank 8, 4 Mi elements and 16 MiB per direction. Outputs have fixed shapes or axes bound by input dimensions. Approve only graphs whose native execution and intermediate memory use you trust.
 - `host-net.request(req)`: HTTP performed by the host; see [Network egress](#network-egress).
 - `host-metrics.histogram(name, value)` / `counter(name, delta)`.
 - `host-load.read-pressure()` / `read-memory-budget()`: see [Host load](#host-load).
@@ -302,14 +389,14 @@ Plugins have no sockets, files or database of their own. They call back into the
 `host-secrets.read-for-user` / `write-for-user` and `host-user-state` are bound to the call they run in: `user` must be the user that call acts for, or the import answers `capability-denied` (`unavailable` in a call that acts for no one).
 
 - A `user-link` call acts for its user.
-- A `scrobbler` call acts for the event's user.
+- A derived `scrobble` delivery acts for the linked user. Other event deliveries are not user-bound.
 - A `background` run acts for whoever's call enqueued it, through its `more(...)` chain, or for its user under `per_user`.
 
 ## Library writes
 
 Plugins never see `Storage`. They write through three audit-logged imports, and what they write is marked as the plugin's.
 
-- No convenience world includes them; import them beside yours (`import noflex:plugin/host-user-state@0.5.0;`, as `noflex-trakt` does).
+- No convenience world includes them; import them beside yours (`import noflex:plugin/host-user-state@0.1.0;`, as `noflex-trakt` does).
 - A call carries at most 500 tags, works or entries. Chunk a bigger sync across `background` runs with `more(cursor)`.
 
 ### Tags
@@ -387,15 +474,52 @@ Rating {
 - **`unlink(user)`** abandons a link in progress and revokes the grant upstream, best effort. The host first stops the user's background chains and waits for any run in flight. The user's secrets are readable during the call and deleted when it returns, whatever it returns.
 - Anyone signed in can link a plugin that exports `user-link` once its operator secrets are all set.
 
-## Scrobbling
+## Events
 
-The host turns the domain bus into `scrobble-event`s and fills each from storage, so a scrobbler needs no library lookups. Users who never linked are skipped.
+Export `event-consumer.on-event` and list desired topics explicitly in the manifest, for example `events = ["work-added", "scan-completed"]`. The handler gets a nonempty list of envelopes, each with its own occurrence ID, payload version, scope, and typed payload. One occurrence keeps its ID across recipients. `scan-completed` includes counts and the affected work IDs the scanner knows.
+
+Delivery is best-effort by default. Each plugin has a bounded queue and can miss events without stalling playback or another plugin. Set `event_batching = true` to let the host coalesce up to 16 consecutive transient events with the same topic, version, and scope, within a 10 ms collection window and a 64 KiB batch budget. The default, scrobbles, and durable deliveries always use one envelope per call. A transient batch is not retried if its handler fails.
+
+Use `[[event_subscriptions]]` to match an exact topic/version and optionally filter by library, user, or media kind. Scope IDs are descriptive, not grants. Operators can opt into [durable delivery for scan completions or scanned file changes](CONFIGURATION.md#durable-plugin-events). Use the occurrence ID to deduplicate side effects on replay.
+
+Custom topics have a publisher namespace, explicit recipient IDs (or `"*"`), and a schema version in `[[event_publications]]`. `host-events.publish` requires `events.publish` and an independent manifest timer tick. Guest-enqueued tasks and consuming callbacks cannot republish, so chains cannot feed themselves.
+
+A direct event about a user requires a separate operator grant for that plugin and topic. List user UUIDs, or explicitly set `"*"` to include all users. Webhook notifications keep their configured outbound formats; grant only the user events you intend to forward. Restart after changing these settings.
+
+```toml
+[plugin.event_user_grants.webhook]
+work-played = ["<user UUID>"]
+playback-stopped = ["*"]
+```
+
+### Scrobbling
+
+Subscribe to `scrobble` for playback transitions and mark-played events. The host enriches the `scrobble-event` payload from storage, and binds the call to the user only if that user linked the receiving plugin. Imported watch state is never emitted as a new play.
 
 - `action` is `started` when playback starts, and `stopped` with `position-ms` for the progress reported when it stops. A `stopped` without a position is a title marked played. The session's end isn't scrobbled otherwise.
 - When a session's progress reports turn from playing to paused, `paused` comes once with `position-ms`, and `started` again with one when they turn back (Trakt's `/scrobble/pause` and `/scrobble/start`). Heartbeats in the same state send nothing.
 - `external-ids` are the work's provider ids, without the scanner's own keys. Match on these, never on titles.
 - For an episode, `series-external-ids`, `season-number` and `episode-number` name it by its show, since an episode's provider ids are paths through its series.
 - `runtime-ms` is the edition's runtime when known; derive your own progress percent and watched threshold.
+
+### Scoped subscriptions and custom events
+
+`events` is shorthand for unfiltered built-in subscriptions at schema version 1. To narrow one, remove it from `events` and declare it here instead:
+
+```toml
+[[event_subscriptions]]
+topic = "playback-paused"
+version = 1
+libraries = ["<library UUID>"]
+users = ["<user UUID>"]
+media_kinds = ["Movie", "Episode"]
+```
+
+All populated filters must match; a missing scope field cannot match a populated filter. Filters never replace a user grant. Scan summaries are library-scoped, not tied to any one work kind.
+
+Custom topics use `<publisher-plugin-id>:<name>`, where `name` is lowercase ASCII letters, digits and hyphens. The publishing plugin needs `events.publish`, an unbound manifest `[[tasks]]` registration, and an exact `[[event_publications]]` topic, nonzero `version`, and `subscribers` list of approved plugin IDs. Use `subscribers = ["*"]` only to allow any plugin to subscribe. Approved recipients also need `events.subscribe`, `event-consumer`, and an exact `[[event_subscriptions]]` entry with the same topic and version; custom subscriptions cannot name scopes.
+
+Call `host-events.publish(topic, version, data)` from a fresh unbound timer tick. Each tick can publish once, subject to a per-plugin and shared bus rate limit. All other invocations, including event handling, plugin-to-plugin calls, guest-enqueued tasks and resumed cursors, cannot publish. The bytes (up to 16 KiB) are a contract between plugins, not a host authority or a place for credentials. Delivery is transient and carries no user principal.
 
 ## Subtitles
 
@@ -443,7 +567,7 @@ The server rates its host's pressure every 2 s as `normal`, `elevated` or `criti
 | `elevated` | Holds background calls back: scheduled `run-task`s, `more(cursor)` continuations, queued payloads, and the host's metadata, artwork, ratings and embedding sweeps. Each runs anyway after `pressure.max_defer_secs` (10 minutes). |
 | `critical` | The same, waiting six times as long. When memory is the cause, it also runs at most 8 calls at once per plugin, recycles idle plugins that grew, and unloads idle models.                                                         |
 
-Calls someone is waiting on (searches, identifying a title by hand, subtitles, linking, sign-in) and event deliveries (`notify`, `on-scan-complete`, `scrobble`) are never held back.
+Calls someone is waiting on (searches, identifying a title by hand, subtitles, linking, sign-in) and `on-event` deliveries aren't held at the background pressure gate.
 
 Use `host-load` to size the work you control:
 
@@ -468,7 +592,7 @@ interval_ms = 60_000
 - **Registration is declarative.** The host reads the schedule from the manifest before the plugin runs, so it's auditable from the artifact and a malformed entry is rejected without starting a guest. There is no `register()` import.
 - **Chunk long work.** Return `more(cursor)` and the host runs the task again promptly with that cursor instead of waiting for the interval. Background calls get no deadline exception.
 - **State survives.** Cursors and `host-tasks.enqueue` payloads (up to 1 MiB) persist host-side across instance recycling and restarts. Enqueued payloads run FIFO per task, before the scheduled payload.
-- **User binding.** A payload enqueued from a user-bound call (`user-link`, `scrobbler`, or a bound run) runs bound to that user, as does its `more(...)` chain. Each user gets a chain of their own beside the task's unbound one, which the schedule and unbound enqueues drive. A user's payload only continues or replaces their own chain, and every due chain runs together. Chains persist with their user, so after a restart a user's chain resumes at once, still bound.
+- **User binding.** A payload enqueued from a user-bound call (`user-link`, a linked `scrobble` event, or a bound run) runs bound to that user, as does its `more(...)` chain. Each user gets a chain of their own beside the task's unbound one, which the schedule and unbound enqueues drive. A user's payload only continues or replaces their own chain, and every due chain runs together. Chains persist with their user, so after a restart a user's chain resumes at once, still bound.
 - **Per-user schedules.** A task with `per_user = true` (requires the `user-link` hook and no `payload`) runs on its schedule once for every user who linked an account through the plugin and has no chain running, bound to them with their id as the payload, in place of the unbound run. A user whose unlink is in progress gets none.
 - **Supervision.** A trap recycles the instance with exponential backoff; five consecutive traps open the circuit breaker until the plugin is reloaded. The GraphQL `plugins` query reports health: `instanceRestarts`, `circuitOpen`, and per task `lastRun`, `consecutiveFailures`, `totalRuns`.
 

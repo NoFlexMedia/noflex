@@ -10,11 +10,39 @@ pub struct Tensor {
     pub data: TensorData,
 }
 
-/// The element types vision graphs take and give.
+/// Scalar types supported by native dense tensors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TensorScalar {
+    F32,
+    I64,
+    U8,
+    I8,
+    U16,
+    I16,
+    U32,
+    I32,
+    U64,
+    F16,
+    F64,
+    Bool,
+}
+
+/// Native typed values; no decoding or normalization is implied.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TensorData {
     F32(Vec<f32>),
     I64(Vec<i64>),
+    U8(Vec<u8>),
+    I8(Vec<i8>),
+    U16(Vec<u16>),
+    I16(Vec<i16>),
+    U32(Vec<u32>),
+    I32(Vec<i32>),
+    U64(Vec<u64>),
+    /// IEEE 754 binary16 bit patterns, not unsigned integer values.
+    F16(Vec<u16>),
+    F64(Vec<f64>),
+    Bool(Vec<bool>),
 }
 
 impl Tensor {
@@ -31,7 +59,7 @@ impl Tensor {
     pub fn as_f32(&self) -> Option<&[f32]> {
         match &self.data {
             TensorData::F32(values) => Some(values),
-            TensorData::I64(_) => None,
+            _ => None,
         }
     }
 }

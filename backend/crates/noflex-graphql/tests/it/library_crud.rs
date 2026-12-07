@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use async_graphql::Request;
 use noflex_auth::Principal;
-use noflex_core::UserId;
+use noflex_core::{DomainEvent, DomainEventBus, UserId, events::EventChange};
 use noflex_graphql::{NoflexSchema, SchemaContext, build_schema};
 use noflex_storage::{RequestUser, Storage, domain::User};
 use noflex_storage_turso::TursoStore;
@@ -57,8 +57,12 @@ fn user(name: &str, is_admin: bool) -> User {
 #[tokio::test]
 async fn admin_library_crud_and_config_round_trip() {
     let (schema, admin, _) = schema().await;
+    let bus = Arc::new(DomainEventBus::new(8));
+    let mut events = bus.subscribe();
     let create = r#"mutation { createLibrary(name: "Films", kind: MOVIES, paths: ["/srv/films"]) { id name kind paths } }"#;
-    let response = schema.execute(request(create, &admin)).await;
+    let response = schema
+        .execute(request(create, &admin).data(bus.clone()))
+        .await;
     assert!(response.errors.is_empty(), "create: {:?}", response.errors);
     let data = response.data.into_json().unwrap();
     let id = data["createLibrary"]["id"].as_str().unwrap();
@@ -67,7 +71,9 @@ async fn admin_library_crud_and_config_round_trip() {
     let update = format!(
         r#"mutation {{ updateLibrary(id: "{id}", name: "Films HD", kind: SHOWS) {{ name kind }} }}"#
     );
-    let response = schema.execute(request(update, &admin)).await;
+    let response = schema
+        .execute(request(update, &admin).data(bus.clone()))
+        .await;
     assert!(response.errors.is_empty(), "update: {:?}", response.errors);
     assert_eq!(
         response.data.into_json().unwrap()["updateLibrary"]["kind"],
@@ -77,7 +83,9 @@ async fn admin_library_crud_and_config_round_trip() {
     let config = format!(
         r#"mutation {{ updateLibraryConfig(id: "{id}", preferredLanguages: ["en", "ja"], preferredProviders: ["tmdb"], excludedFolders: ["*/.staging"], watchEnabled: false, scanSchedule: DAILY) {{ config {{ preferredLanguages preferredProviders excludedFolders watchEnabled scanSchedule }} }} }}"#
     );
-    let response = schema.execute(request(config, &admin)).await;
+    let response = schema
+        .execute(request(config, &admin).data(bus.clone()))
+        .await;
     assert!(response.errors.is_empty(), "config: {:?}", response.errors);
     let config = &response.data.into_json().unwrap()["updateLibraryConfig"]["config"];
     assert_eq!(
@@ -88,9 +96,24 @@ async fn admin_library_crud_and_config_round_trip() {
     assert_eq!(config["scanSchedule"], "DAILY");
 
     let delete = format!(r#"mutation {{ deleteLibrary(id: "{id}") {{ id }} }}"#);
-    let response = schema.execute(request(delete, &admin)).await;
+    let response = schema.execute(request(delete, &admin).data(bus)).await;
     assert!(response.errors.is_empty(), "delete: {:?}", response.errors);
     assert!(response.data.into_json().unwrap()["deleteLibrary"].is_object());
+
+    let changes: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+        .map(|event| {
+            let DomainEvent::LibraryChanged { library, change } = event else {
+                panic!("unexpected event: {event:?}");
+            };
+            assert_eq!(library.to_string(), id);
+            match change {
+                EventChange::Added => "added",
+                EventChange::Updated => "updated",
+                EventChange::Removed => "removed",
+            }
+        })
+        .collect();
+    assert_eq!(changes, ["added", "updated", "updated", "removed"]);
 }
 
 #[tokio::test]

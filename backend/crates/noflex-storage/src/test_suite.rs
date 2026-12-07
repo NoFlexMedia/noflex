@@ -41,6 +41,9 @@ mod photo_saver;
 mod photo_sharing;
 mod photo_social;
 mod photo_vault;
+mod plugin_analysis;
+mod plugin_events;
+mod plugin_kv;
 
 /// Run every conformance check against `store`. Panics on the first failure.
 pub async fn run_all<S>(store: &S)
@@ -72,6 +75,9 @@ where
     user_preferences_delete(store).await;
     user_preferences_are_isolated(store).await;
     user_preferences_user_delete_cascade(store).await;
+    plugin_kv::run(store).await;
+    plugin_analysis::run(store).await;
+    plugin_events::run(store).await;
     plugin_task_state_round_trip(store).await;
     plugin_task_queue_fifo(store).await;
     plugin_task_delete_and_clear(store).await;

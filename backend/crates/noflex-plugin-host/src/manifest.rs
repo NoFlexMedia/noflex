@@ -9,17 +9,28 @@ use async_graphql::Enum;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::HostError;
+use crate::{
+    HostError,
+    events::{EventPublication, EventSubscription},
+};
 
 const MANIFEST_VERSION: u32 = 1;
 const CAPABILITIES: &[&str] = &[
+    "analysis.request",
     "assets.read",
     "inference.run",
+    "storage.plugin",
+    "storage.user",
+    "providers.call",
     "background",
+    "events.publish",
+    "events.subscribe",
     "http.egress",
     "http.private-network",
     "library.collections.write",
     "library.tags.write",
+    "media.read",
+    "photos.preview",
     "secrets.read",
     "user-secrets.read",
     "user-secrets.write",
@@ -41,20 +52,39 @@ pub struct PluginManifest {
     pub plugin_id: String,
     pub display_name: String,
     pub version: String,
-    /// `MAJOR.MINOR`, e.g. `"0.5"`. Pre-1.0 the host requires an exact
+    /// `MAJOR.MINOR`, e.g. `"0.1"`. Pre-1.0 the host requires an exact
     /// match with its own API version; see [`Self::check_api_compat`].
     pub noflex_api_version: String,
     #[serde(default)]
     pub hooks: Vec<String>,
     #[serde(default)]
     pub capabilities: Vec<String>,
-    /// Event subscriptions for the notifier fan-out, named by
-    /// `DomainEvent::kind_str` (work-added, playback-started, ...). Empty
-    /// means every event — the historical behavior. A non-empty list is
-    /// only meaningful with the `notifier` hook; [`Self::check_events`]
-    /// rejects anything else at load time.
+    /// Versioned custom contracts served by the `provider-operations` export.
+    #[serde(default)]
+    pub providers: Vec<crate::ProviderContract>,
+    /// Deliberately serve custom contracts using this plugin's own service
+    /// credentials and existing egress, storage and inference permissions.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub provider_service: bool,
+    /// Contracts needed by this plugin; declarations do not grant access.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub provider_dependencies: Vec<crate::ProviderDependency>,
+    /// Versioned contracts implemented by `analysis-provider`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub analysis: Vec<crate::analysis::AnalysisClaim>,
+    /// Explicit version-1 topics for `event-consumer`. No wildcard; a
+    /// subscription is not permission to receive a linked user's events.
     #[serde(default)]
     pub events: Vec<String>,
+    /// Exact topic versions, optionally narrowed to a built-in event's scope.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub event_subscriptions: Vec<EventSubscription>,
+    /// Allow compatible transient occurrences to share an `on-event` call.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub event_batching: bool,
+    /// Custom topics and schema versions owned by this plugin.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub event_publications: Vec<EventPublication>,
     #[serde(default)]
     pub http_egress_hosts: Vec<String>,
     #[serde(default)]
@@ -99,6 +129,9 @@ pub struct PluginManifest {
     /// Requires the `background` capability.
     #[serde(default)]
     pub tasks: Vec<TaskRegistration>,
+    /// Routes exposed only to authenticated requests in the plugin's namespace.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routes: Vec<crate::http_routes::RouteSpec>,
     /// Embedding identity claim. Required when `hooks` includes
     /// `embedder`: the host namespaces stored vectors by `namespace`,
     /// records `model_id` alongside them, and rejects `embed` results
@@ -344,19 +377,6 @@ pub(crate) fn declares_background(capabilities: &[String]) -> bool {
     capabilities.iter().any(|c| c == "background")
 }
 
-/// The event names a manifest's `events` list may subscribe to: the
-/// `DomainEvent::kind_str` of every event notifiers hear. Kept as a literal
-/// table so a bad entry is a load-time rejection instead of a silent
-/// never-delivered subscription.
-const NOTIFY_EVENT_KINDS: &[&str] = &[
-    "work-added",
-    "work-played",
-    "favorite",
-    "progress-at-stop",
-    "playback-started",
-    "playback-stopped",
-];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PriorityKey {
     pub hook: HookKind,
@@ -368,14 +388,16 @@ pub enum HookKind {
     Metadata,
     Image,
     Subtitle,
-    PostScan,
-    Notifier,
+    EventConsumer,
     UserLink,
     Auth,
-    Scrobbler,
     Embedder,
     Ratings,
     MapTiles,
+    HttpRoutes,
+    ProviderOperations,
+    /// Background media analysis with a scoped source.
+    AnalysisProvider,
     Background,
 }
 
@@ -384,14 +406,15 @@ impl HookKind {
         HookKind::Metadata,
         HookKind::Image,
         HookKind::Subtitle,
-        HookKind::PostScan,
-        HookKind::Notifier,
+        HookKind::EventConsumer,
         HookKind::UserLink,
         HookKind::Auth,
-        HookKind::Scrobbler,
         HookKind::Embedder,
         HookKind::Ratings,
         HookKind::MapTiles,
+        HookKind::HttpRoutes,
+        HookKind::ProviderOperations,
+        HookKind::AnalysisProvider,
         HookKind::Background,
     ];
 
@@ -400,14 +423,15 @@ impl HookKind {
             HookKind::Metadata => "metadata",
             HookKind::Image => "image",
             HookKind::Subtitle => "subtitle",
-            HookKind::PostScan => "post-scan",
-            HookKind::Notifier => "notifier",
+            HookKind::EventConsumer => "event-consumer",
             HookKind::UserLink => "user-link",
             HookKind::Auth => "external-auth",
-            HookKind::Scrobbler => "scrobbler",
             HookKind::Embedder => "embedder",
             HookKind::Ratings => "ratings",
             HookKind::MapTiles => "map-tiles",
+            HookKind::HttpRoutes => "http-routes",
+            HookKind::ProviderOperations => "provider-operations",
+            HookKind::AnalysisProvider => "analysis-provider",
             HookKind::Background => "background",
         }
     }
@@ -417,14 +441,15 @@ impl HookKind {
             "metadata" => Some(HookKind::Metadata),
             "image" => Some(HookKind::Image),
             "subtitle" => Some(HookKind::Subtitle),
-            "post-scan" | "post_scan" => Some(HookKind::PostScan),
-            "notifier" => Some(HookKind::Notifier),
+            "event-consumer" => Some(HookKind::EventConsumer),
             "user-link" | "user_link" => Some(HookKind::UserLink),
             "external-auth" | "external_auth" => Some(HookKind::Auth),
-            "scrobbler" => Some(HookKind::Scrobbler),
             "embedder" => Some(HookKind::Embedder),
             "ratings" => Some(HookKind::Ratings),
             "map-tiles" | "map_tiles" => Some(HookKind::MapTiles),
+            "http-routes" => Some(HookKind::HttpRoutes),
+            "provider-operations" => Some(HookKind::ProviderOperations),
+            "analysis-provider" => Some(HookKind::AnalysisProvider),
             "background" => Some(HookKind::Background),
             _ => None,
         }
@@ -535,6 +560,14 @@ impl PluginManifest {
             return Err(reject("memory_limit_mb must be greater than zero".into()));
         }
         self.check_capabilities(path)?;
+        crate::providers::check_manifest(self).map_err(reject)?;
+        crate::analysis::check_manifest(self).map_err(reject)?;
+        if self.routes.is_empty() && self.hooks.iter().any(|hook| hook == "http-routes") {
+            return Err(reject(
+                "http-routes requires at least one [[routes]] entry".into(),
+            ));
+        }
+        self.compile_routes(path)?;
         for (index, setting) in self.settings.iter().enumerate() {
             if self.settings[..index].iter().any(|s| s.key == setting.key) {
                 return Err(reject(format!("duplicate setting `{}`", setting.key)));
@@ -542,6 +575,19 @@ impl PluginManifest {
             setting.check(self).map_err(reject)?;
         }
         Ok(())
+    }
+
+    /// Compile the manifest's route templates for this load.
+    pub(crate) fn compile_routes(
+        &self,
+        path: &Path,
+    ) -> Result<crate::http_routes::CompiledRoutes, HostError> {
+        crate::http_routes::CompiledRoutes::compile(&self.plugin_id, &self.routes).map_err(
+            |reason| HostError::Manifest {
+                path: path.to_path_buf(),
+                reason,
+            },
+        )
     }
 
     /// The `[[settings]]` entry for `key`, if the manifest declares one.
@@ -746,42 +792,100 @@ impl PluginManifest {
         }
     }
 
-    /// Validate the `events` subscription list: every entry must be a
-    /// known notify-event name, and a non-empty list only makes sense on
-    /// a plugin that exports `notifier` — otherwise the plugin asked to
-    /// filter events it can never receive, which is a manifest bug worth
-    /// rejecting at load.
+    /// Validate event hooks, capabilities, topic ownership and exact schema versions.
     pub fn check_events(&self, path: &Path) -> Result<(), HostError> {
+        use crate::events::{BUILTIN_VERSION, MAX_DECLARATIONS, TOPICS, custom_namespace};
+
         let reject = |reason: String| HostError::Manifest {
             path: path.to_path_buf(),
             reason,
         };
-        if self.events.is_empty() {
-            return Ok(());
+        if self.has_event_subscriptions()
+            && !self
+                .hooks
+                .iter()
+                .any(|h| HookKind::parse(h) == Some(HookKind::EventConsumer))
+        {
+            return Err(reject(
+                "events declared without the event-consumer hook".into(),
+            ));
         }
-        let declares_notifier = self
-            .hooks
-            .iter()
-            .any(|h| HookKind::parse(h) == Some(HookKind::Notifier));
-        if !declares_notifier {
-            return Err(reject("events declared without the notifier hook".into()));
+        if self.event_batching && !self.has_event_subscriptions() {
+            return Err(reject("event_batching requires event subscriptions".into()));
         }
         for event in &self.events {
-            if !NOTIFY_EVENT_KINDS.contains(&event.as_str()) {
+            if !TOPICS.contains(&event.as_str()) {
                 return Err(reject(format!(
                     "unknown event `{event}` (expected one of: {})",
-                    NOTIFY_EVENT_KINDS.join(", ")
+                    TOPICS.join(", ")
                 )));
             }
+        }
+        if self.event_subscriptions.len() > MAX_DECLARATIONS
+            || self.event_publications.len() > MAX_DECLARATIONS
+        {
+            return Err(reject("too many event declarations".into()));
+        }
+        let has = |cap| crate::dispatch::has_capability(&self.capabilities, cap);
+        for (i, sub) in self.event_subscriptions.iter().enumerate() {
+            let builtin = TOPICS.contains(&sub.topic.as_str());
+            let valid_topic = if builtin {
+                sub.version == BUILTIN_VERSION && !self.subscribed_to(&sub.topic)
+            } else {
+                has("events.subscribe") && custom_namespace(&sub.topic).is_some()
+            };
+            if !valid_topic
+                || sub.version == 0
+                || !sub.validate()
+                || self.event_subscriptions[..i]
+                    .iter()
+                    .any(|s| s.matches_topic(&sub.topic, sub.version))
+            {
+                return Err(reject(format!("invalid event_subscriptions[{i}]")));
+            }
+        }
+        for (i, publication) in self.event_publications.iter().enumerate() {
+            if !has("events.publish")
+                || custom_namespace(&publication.topic) != Some(self.plugin_id.as_str())
+                || publication.version == 0
+                || !publication.valid_audience()
+                || self.event_publications[..i].iter().any(|prior| {
+                    prior.topic == publication.topic && prior.version == publication.version
+                })
+            {
+                return Err(reject(format!("invalid event_publications[{i}]")));
+            }
+        }
+        if !self.event_publications.is_empty() && !self.tasks.iter().any(|task| !task.per_user) {
+            return Err(reject(
+                "event_publications require an unbound manifest task".into(),
+            ));
         }
         Ok(())
     }
 
-    /// True when this plugin subscribes to the event named by
-    /// `DomainEvent::kind_str`. An empty `events` list subscribes to
-    /// everything.
-    pub fn subscribed_to(&self, kind: &str) -> bool {
-        self.events.is_empty() || self.events.iter().any(|e| e == kind)
+    /// Whether the plugin needs a transient event mailbox.
+    pub(crate) fn has_event_subscriptions(&self) -> bool {
+        !self.events.is_empty() || !self.event_subscriptions.is_empty()
+    }
+
+    /// Match the default, unfiltered version-1 manifest shorthand.
+    pub fn subscribed_to(&self, topic: &str) -> bool {
+        self.events.iter().any(|event| event == topic)
+    }
+
+    /// Whether the requested topic/version is declared and the custom capability is present.
+    pub(crate) fn receives_event(&self, topic: &str, version: u32) -> bool {
+        if crate::events::custom_namespace(topic).is_some()
+            && !crate::dispatch::has_capability(&self.capabilities, "events.subscribe")
+        {
+            return false;
+        }
+        (version == crate::events::BUILTIN_VERSION && self.subscribed_to(topic))
+            || self
+                .event_subscriptions
+                .iter()
+                .any(|s| s.matches_topic(topic, version))
     }
 
     /// Validate that this manifest names the host's exact plugin API version.
@@ -840,13 +944,13 @@ mod tests {
             plugin_id = "tmdb"
             display_name = "TMDb"
             version = "0.1.0"
-            noflex_api_version = "0.5"
+            noflex_api_version = "0.1"
             hooks = ["metadata", "image"]
         "#;
         let m = PluginManifest::from_bytes(toml.as_bytes()).expect("parses");
         assert_eq!(m.plugin_id, "tmdb");
         assert_eq!(m.hooks, vec!["metadata".to_string(), "image".to_string()]);
-        assert_eq!(m.api_major_minor().unwrap(), (0, 5));
+        assert_eq!(m.api_major_minor().unwrap(), (0, 1));
     }
 
     #[test]
@@ -956,7 +1060,7 @@ mod tests {
             plugin_id = "sweeper"
             display_name = "Sweeper"
             version = "0.1.0"
-            noflex_api_version = "0.5"
+            noflex_api_version = "0.1"
             hooks = ["background"]
             capabilities = ["background"]
 
@@ -986,7 +1090,7 @@ mod tests {
                 plugin_id = "p"
                 display_name = "P"
                 version = "0.1.0"
-                noflex_api_version = "0.5"
+                noflex_api_version = "0.1"
                 secrets_read = ["token"]
             "#,
         )
@@ -999,7 +1103,7 @@ mod tests {
                 plugin_id = "p"
                 display_name = "P"
                 version = "0.1.0"
-                noflex_api_version = "0.5"
+                noflex_api_version = "0.1"
                 capabilities = ["user-secrets.write"]
                 user_secrets_write = ["token"]
             "#,
@@ -1015,7 +1119,7 @@ mod tests {
             plugin_id = "sweeper"
             display_name = "Sweeper"
             version = "0.1.0"
-            noflex_api_version = "0.5"
+            noflex_api_version = "0.1"
 
             [[tasks]]
             name = "sweep"
@@ -1032,7 +1136,7 @@ mod tests {
             plugin_id = "potion"
             display_name = "Potion"
             version = "0.1.0"
-            noflex_api_version = "0.5"
+            noflex_api_version = "0.1"
             hooks = ["embedder"]
             capabilities = ["assets.read"]
 
@@ -1075,20 +1179,24 @@ mod tests {
     }
 
     #[test]
-    fn events_default_to_everything() {
+    fn events_default_to_nothing() {
         let toml = r#"
             manifest_version = 1
             plugin_id = "gotify"
             display_name = "Gotify"
             version = "0.1.0"
-            noflex_api_version = "0.5"
-            hooks = ["notifier"]
+            noflex_api_version = "0.1"
+            hooks = ["event-consumer"]
         "#;
         let m = PluginManifest::from_bytes(toml.as_bytes()).expect("parses");
-        assert!(m.events.is_empty());
         m.check_events(Path::new("gotify.wasm")).expect("valid");
-        assert!(m.subscribed_to("work-played"));
-        assert!(m.subscribed_to("playback-started"));
+        assert!(!m.subscribed_to("work-played"));
+        assert!(!m.subscribed_to("scrobble"));
+        assert!(!m.event_batching);
+
+        let m = PluginManifest::from_bytes(format!("{toml}\nevent_batching = true").as_bytes())
+            .expect("parses");
+        assert!(m.check_events(Path::new("gotify.wasm")).is_err());
     }
 
     #[test]
@@ -1098,41 +1206,41 @@ mod tests {
             plugin_id = "gotify"
             display_name = "Gotify"
             version = "0.1.0"
-            noflex_api_version = "0.5"
-            hooks = ["notifier"]
-            events = ["playback-started", "playback-stopped"]
+            noflex_api_version = "0.1"
+            hooks = ["event-consumer"]
+            events = ["playback-started", "scan-completed"]
+            event_batching = true
         "#;
         let m = PluginManifest::from_bytes(toml.as_bytes()).expect("parses");
         m.check_events(Path::new("gotify.wasm")).expect("valid");
+        assert!(m.event_batching);
         assert!(m.subscribed_to("playback-started"));
+        assert!(m.subscribed_to("scan-completed"));
         assert!(!m.subscribed_to("work-played"));
+        assert!(!m.subscribed_to("scrobble"));
     }
 
     #[test]
-    fn events_require_known_names_and_notifier_hook() {
+    fn events_require_supported_topics_and_consumer_hook() {
         let base = |extra: &str| {
             format!(
                 "manifest_version = 1\nplugin_id = \"p\"\ndisplay_name = \"P\"\n\
-                 version = \"0.1.0\"\nnoflex_api_version = \"0.4\"\n{extra}"
+                 version = \"0.1.0\"\nnoflex_api_version = \"0.1\"\n{extra}"
             )
         };
-        let unknown = PluginManifest::from_bytes(
-            base("hooks = [\"notifier\"]\nevents = [\"work-deleted\"]").as_bytes(),
-        )
-        .expect("parses");
-        let err = unknown
-            .check_events(Path::new("p.wasm"))
-            .expect_err("unknown event name");
-        assert!(err.to_string().contains("work-deleted"));
-
-        let scan = PluginManifest::from_bytes(
-            base("hooks = [\"notifier\"]\nevents = [\"scan-completed\"]").as_bytes(),
-        )
-        .expect("parses");
-        assert!(
-            scan.check_events(Path::new("p.wasm")).is_err(),
-            "scans reach plugins through post-scan, not notify"
-        );
+        for topic in ["work-deleted", "user-state-imported", "*"] {
+            let unknown = PluginManifest::from_bytes(
+                base(&format!(
+                    "hooks = [\"event-consumer\"]\nevents = [\"{topic}\"]"
+                ))
+                .as_bytes(),
+            )
+            .expect("parses");
+            let err = unknown
+                .check_events(Path::new("p.wasm"))
+                .expect_err("unsupported topic");
+            assert!(err.to_string().contains(topic));
+        }
 
         let no_hook = PluginManifest::from_bytes(base("events = [\"work-added\"]").as_bytes())
             .expect("parses");
@@ -1251,7 +1359,7 @@ mod tests {
                 plugin_id = "{id}"
                 display_name = "Tagger"
                 version = "0.1.0"
-                noflex_api_version = "0.5"
+                noflex_api_version = "0.1"
                 capabilities = ["library.tags.write"]
                 tag_namespaces = [{namespaces}]
                 "#
@@ -1315,7 +1423,7 @@ mod tests {
                     plugin_id = "syncer"
                     display_name = "Syncer"
                     version = "0.1.0"
-                    noflex_api_version = "0.5"
+                    noflex_api_version = "0.1"
                     hooks = [{hooks}]
                     capabilities = ["background"]
                     [[tasks]]

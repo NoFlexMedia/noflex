@@ -30,7 +30,7 @@ async fn conformance() {
 
 The plugin ABI is the WIT world in `backend/crates/noflex-plugin-wit/`; each provider trait in `noflex-core/src/providers/` mirrors one hook. Plugin API changes that plugin authors see update [`docs/PLUGINS.md`](docs/PLUGINS.md).
 
-- **Before 1.0**, a change to the WIT, manifest schema or traits lands as one co-versioned change: the WIT, host runtime, SDK, every first-party plugin and the test fixture guests move together, and the API version is bumped. No compatibility shims.
+- **Before 1.0**, a change to the WIT, manifest schema or traits lands as one co-versioned change: the WIT, host runtime, SDK, every first-party plugin and the test fixture guests move together. Keep the ABI at `0.1` during initial development; once the first version is released, bump the API version when the ABI changes. No compatibility shims.
 - **From 1.0**, the trait surface is semver-stable. New methods get default implementations; a changed signature ships as a new trait (`MetadataProvider2`), and the old one is deprecated and removed after two minor versions.
 
 ## Licensing and the CLA

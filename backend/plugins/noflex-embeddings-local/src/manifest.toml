@@ -2,7 +2,7 @@ manifest_version = 1
 plugin_id = "local-embeddings"
 display_name = "Local embeddings (ONNX)"
 version = "0.0.1"
-noflex_api_version = "0.5"
+noflex_api_version = "0.1"
 hooks = ["embedder"]
 capabilities = ["assets.read", "inference.run"]
 # The built-in tokenizer's 262k-token vocabulary parses to several times its

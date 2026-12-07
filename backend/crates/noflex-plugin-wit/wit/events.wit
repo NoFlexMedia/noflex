@@ -1,0 +1,13 @@
+package noflex:plugin@0.1.0;
+// SPDX-License-Identifier: AGPL-3.0-only
+
+interface host-events {
+    use types.{plugin-error};
+
+    /// Publish a manifest-declared topic in this plugin's namespace from an
+    /// independent, unbound manifest timer tick. Event handlers, provider
+    /// calls and guest-enqueued or continued tasks cannot publish. Admission
+    /// is rate-limited and does not promise delivery. Only subscribers allowed
+    /// by the publisher's manifest can receive the data (at most 16 KiB).
+    publish: func(topic: string, version: u32, data: list<u8>) -> result<_, plugin-error>;
+}

@@ -265,12 +265,13 @@ impl host_net::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
     ) -> wasmtime::Result<Result<host_net::HttpResponse, types::PluginError>> {
         use types::PluginError;
 
-        let (plugin_id, capabilities, allowlist) = accessor.with(|mut access| {
+        let (plugin_id, capabilities, mut allowlist, delegation) = accessor.with(|mut access| {
             let ctx = access.get();
             (
                 ctx.plugin_id.clone(),
                 ctx.declared_capabilities.clone(),
                 ctx.http_egress_hosts.clone(),
+                ctx.calls.provider_import(),
             )
         });
         let audit = |status: Option<u16>| {
@@ -281,6 +282,14 @@ impl host_net::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
             Ok(Err(e))
         };
 
+        let delegated_ok = || delegation.as_ref().is_none_or(|call| call.allows_egress());
+        let revoked = || PluginError::CapabilityDenied("delegated egress is not authorized".into());
+        if !delegated_ok() {
+            return deny(revoked());
+        }
+        if delegation.is_some() {
+            allowlist.retain(|host| host != "*");
+        }
         if !capabilities.iter().any(|c| c == "http.egress") {
             return deny(PluginError::CapabilityDenied(
                 "host-net.request requires the `http.egress` capability".into(),
@@ -310,7 +319,8 @@ impl host_net::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
                 "host `{host_name}` is not in the manifest's http_egress_hosts"
             )));
         }
-        let private_network = capabilities.iter().any(|c| c == "http.private-network");
+        let private_network =
+            delegation.is_none() && capabilities.iter().any(|c| c == "http.private-network");
         if let Some(reason) = literal_denied(&host, private_network) {
             return deny(PluginError::CapabilityDenied(reason));
         }
@@ -358,6 +368,12 @@ impl host_net::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
             .timeout_ms
             .map(|ms| Duration::from_millis(u64::from(ms)).min(MAX_TIMEOUT))
             .unwrap_or(DEFAULT_TIMEOUT);
+        let timeout = delegation.as_ref().map_or(timeout, |call| {
+            timeout.min(
+                call.deadline
+                    .saturating_duration_since(std::time::Instant::now()),
+            )
+        });
         let mut request = client
             .request(method, url)
             .headers(headers)
@@ -367,6 +383,9 @@ impl host_net::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
         }
         let sent = req.body.as_ref().map_or(0, Vec::len);
 
+        if !delegated_ok() {
+            return deny(revoked());
+        }
         let resp = match request.send().await {
             Ok(resp) => resp,
             Err(e) => {
@@ -390,6 +409,9 @@ impl host_net::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
         let mut body = Vec::new();
         let mut stream = resp.bytes_stream();
         while let Some(chunk) = stream.next().await {
+            if !delegated_ok() {
+                return deny(revoked());
+            }
             let chunk = match chunk {
                 Ok(chunk) => chunk,
                 Err(e) => {
@@ -410,6 +432,9 @@ impl host_net::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
             body.extend_from_slice(&chunk);
         }
 
+        if !delegated_ok() {
+            return deny(revoked());
+        }
         audit(Some(status));
         Ok(Ok(host_net::HttpResponse {
             status,

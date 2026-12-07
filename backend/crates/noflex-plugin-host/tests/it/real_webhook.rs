@@ -3,55 +3,96 @@
 // End-to-end test for the real first-party webhook component: the
 // domain-event bus fans events out through the dispatcher, the plugin
 // maps them to JSON and POSTs via `host-net`, and a local axum sink on
-// 127.0.0.1 captures what arrives. The second test sets the URL and the
+// 127.0.0.1 captures what arrives. The settings test sets the URL and the
 // `auth_token` secret as an administrator would, through the plugin's
 // settings, and asserts the Bearer header rides along.
 //
-// Gated on the plugin artifact existing on disk, matching
-// real_plugin.rs conventions: build first with
-// `cargo xtask plugin-build webhook`.
+// Opt in with `cargo xtask plugin-build webhook`.
 
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    process::Command,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
-use axum::{Router, http::HeaderMap, routing::post};
+use axum::{
+    Router,
+    http::{HeaderMap, StatusCode},
+    routing::post,
+};
 use noflex_core::{
     LibraryId, UserId, WorkId,
     events::{DomainEvent, DomainEventBus},
 };
-use noflex_plugin_host::{EngineConfig, HookKind, PluginId, PluginRegistry, build_engine};
-use noflex_storage::Storage;
+use noflex_plugin_host::{
+    BackgroundTaskHandle, BackgroundTaskKind, DurableEventRetry, EngineConfig, HookKind, PluginId,
+    PluginRegistry, build_engine,
+};
+use noflex_storage::{
+    Storage,
+    domain::{Library, PluginEventId, ScanChanges, ScanEvent},
+};
 use noflex_storage_turso::TursoStore;
+use time::OffsetDateTime;
 use tokio::sync::mpsc;
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 fn plugin_wasm_path() -> Option<PathBuf> {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let workspace_root = manifest_dir.parent()?.parent()?;
-    let p = workspace_root
-        .join("plugins/noflex-webhook/target/wasm32-wasip3/release/noflex_webhook.wasm");
-    p.is_file().then_some(p)
+    static WASM: OnceLock<Option<PathBuf>> = OnceLock::new();
+    WASM.get_or_init(|| {
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let workspace_root = manifest_dir.parent()?.parent()?;
+        let plugin = workspace_root.join("plugins/noflex-webhook");
+        let target = plugin.join("target");
+        let wasm = target.join("wasm32-wasip3/release/noflex_webhook.wasm");
+        if !wasm.is_file() {
+            return None;
+        }
+        // A stale component can load successfully but never deliver an event.
+        let status = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+            .current_dir(&plugin)
+            .args([
+                "build",
+                "--locked",
+                "--release",
+                "--target",
+                "wasm32-wasip3",
+            ])
+            .arg("--target-dir")
+            .arg(&target)
+            .status()
+            .expect("start webhook guest build");
+        assert!(status.success(), "build webhook guest: {status}");
+        Some(wasm)
+    })
+    .clone()
 }
 
 struct Captured {
     content_type: Option<String>,
     authorization: Option<String>,
+    event_id: Option<String>,
     body: serde_json::Value,
 }
 
-/// Stand-in for the operator's webhook endpoint. Captures each POST as
-/// a header pair + parsed JSON body (a malformed body fails the test
-/// right at the sink, not in an assertion later).
-async fn spawn_sink() -> (String, mpsc::Receiver<Captured>) {
+/// Captures every POST and replies with `first_status` once, then 200.
+async fn spawn_sink(first_status: StatusCode) -> (String, mpsc::Receiver<Captured>) {
     let (tx, rx) = mpsc::channel(16);
+    let first = Arc::new(AtomicBool::new(true));
     let app = Router::new().route(
         "/hook",
         post(move |headers: HeaderMap, body: String| {
             let tx = tx.clone();
+            let status = if first.swap(false, Ordering::Relaxed) {
+                first_status
+            } else {
+                StatusCode::OK
+            };
             async move {
                 let captured = Captured {
                     content_type: headers
@@ -60,9 +101,13 @@ async fn spawn_sink() -> (String, mpsc::Receiver<Captured>) {
                     authorization: headers
                         .get(axum::http::header::AUTHORIZATION)
                         .and_then(|v| v.to_str().ok().map(str::to_string)),
+                    event_id: headers
+                        .get("x-noflex-event-id")
+                        .and_then(|v| v.to_str().ok().map(str::to_string)),
                     body: serde_json::from_str(&body).expect("webhook body is valid JSON"),
                 };
                 let _ = tx.send(captured).await;
+                status
             }
         }),
     );
@@ -86,14 +131,21 @@ fn registry_with_plugin(wasm: &Path, config_toml: String) -> (DomainEventBus, Pl
     let engine = build_engine(&EngineConfig::default()).expect("engine builds");
     let registry = PluginRegistry::new(engine)
         .expect("registry")
+        .with_event_user_grants(std::collections::HashMap::from([(
+            "webhook".into(),
+            std::collections::HashMap::from([
+                ("work-played".into(), vec!["*".into()]),
+                ("favorite".into(), vec!["*".into()]),
+            ]),
+        )]))
         .with_event_bus(bus.clone());
     let info = registry
         .load_from_with_config(wasm, config_toml)
         .unwrap_or_else(|e| panic!("load webhook plugin: {e}"));
     assert_eq!(info.id, "webhook", "plugin_id from embedded manifest");
     assert!(
-        info.hooks.contains(&HookKind::Notifier),
-        "exports notifier hook"
+        info.hooks.contains(&HookKind::EventConsumer),
+        "exports event-consumer hook"
     );
     (bus, registry)
 }
@@ -104,11 +156,22 @@ async fn posts_domain_events_as_json() {
         eprintln!("skipping: build the plugin first with `cargo xtask plugin-build webhook`");
         return;
     };
-    let (base, mut rx) = spawn_sink().await;
+    let (base, mut rx) = spawn_sink(StatusCode::OK).await;
     let (bus, _registry) = registry_with_plugin(&wasm, format!("url = \"{base}/hook\"\n"));
 
     let user = UserId::new();
     let work = WorkId::new();
+    bus.emit(DomainEvent::ScanCompleted {
+        id: PluginEventId::default(),
+        library: LibraryId::new(),
+        library_name: "Movies".into(),
+        added: 0,
+        updated: 0,
+        removed: 0,
+        added_works: vec![],
+        updated_works: vec![],
+        removed_works: vec![],
+    });
     bus.emit(DomainEvent::WorkPlayed {
         user,
         work,
@@ -124,13 +187,15 @@ async fn posts_domain_events_as_json() {
     let first = recv(&mut rx, "work-played POST").await;
     assert_eq!(first.content_type.as_deref(), Some("application/json"));
     assert_eq!(first.authorization, None, "no auth_token set");
-    assert_eq!(first.body["event"], "work-played");
     assert_eq!(
-        first.body["data"],
+        first.body,
         serde_json::json!({
-            "user": user.to_string(),
-            "work": work.to_string(),
-            "title": "The Matrix",
+            "event": "work-played",
+            "data": {
+                "user": user.to_string(),
+                "work": work.to_string(),
+                "title": "The Matrix",
+            },
         })
     );
 
@@ -145,6 +210,106 @@ async fn posts_domain_events_as_json() {
             "favorite": true,
         })
     );
+}
+
+#[tokio::test]
+async fn live_scan_summary_preserves_occurrence_id() {
+    let Some(wasm) = plugin_wasm_path() else {
+        eprintln!("skipping: build the plugin first with `cargo xtask plugin-build webhook`");
+        return;
+    };
+    let (base, mut rx) = spawn_sink(StatusCode::OK).await;
+    let (bus, _registry) = registry_with_plugin(
+        &wasm,
+        format!("url = \"{base}/hook\"\nscan_summaries = true\n"),
+    );
+    let id = PluginEventId::default();
+    bus.emit(DomainEvent::ScanCompleted {
+        id,
+        library: LibraryId::new(),
+        library_name: "Movies".into(),
+        added: 1,
+        updated: 0,
+        removed: 0,
+        added_works: vec![],
+        updated_works: vec![],
+        removed_works: vec![],
+    });
+    let post = recv(&mut rx, "live scan summary POST").await;
+    assert_eq!(post.body["event"], "scan-completed");
+    assert_eq!(post.event_id, Some(id.0.to_string()));
+}
+
+#[tokio::test]
+async fn retries_durable_scan_summary_with_same_id_and_json() {
+    let Some(wasm) = plugin_wasm_path() else {
+        eprintln!("skipping: build the plugin first with `cargo xtask plugin-build webhook`");
+        return;
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = Arc::new(
+        TursoStore::open(dir.path().join("webhook.db"))
+            .await
+            .expect("open store"),
+    );
+    store.migrate().await.expect("migrate");
+    let library = Library {
+        name: "Movies".into(),
+        ..Default::default()
+    };
+    store.upsert_library(&library).await.expect("library");
+
+    let (base, mut rx) = spawn_sink(StatusCode::SERVICE_UNAVAILABLE).await;
+    let engine = build_engine(&EngineConfig::default()).expect("engine builds");
+    let registry = PluginRegistry::new(engine)
+        .expect("registry")
+        .with_storage(store.clone())
+        .with_durable_events(
+            [("webhook".into(), vec!["scan-completed".into()])].into(),
+            DurableEventRetry::default(),
+            BackgroundTaskHandle::unlisted(BackgroundTaskKind::PluginEventRetention),
+        )
+        .expect("durable events")
+        .with_event_bus(DomainEventBus::default());
+    registry
+        .load_from_with_config(
+            &wasm,
+            format!("url = \"{base}/hook\"\nscan_summaries = true\n"),
+        )
+        .expect("load webhook plugin");
+
+    let id = PluginEventId::default();
+    let now = OffsetDateTime::now_utc();
+    let scan = ScanEvent {
+        library_id: library.id,
+        started_at: now,
+        finished_at: Some(now),
+        added: 2,
+        updated: 0,
+        removed: 1,
+        errored: 0,
+    };
+    let changes = ScanChanges {
+        added: vec![WorkId::new()],
+        removed: vec![WorkId::new()],
+        ..Default::default()
+    };
+    store
+        .complete_scan(id, &scan, &changes)
+        .await
+        .expect("complete scan");
+
+    let first = recv(&mut rx, "first scan summary POST (503)").await;
+    let replay = recv(&mut rx, "replayed scan summary POST (200)").await;
+    assert_eq!(first.event_id, Some(id.0.to_string()));
+    assert_eq!(replay.event_id, first.event_id);
+    assert_eq!(
+        first.body,
+        serde_json::json!({
+            "event": "scan-completed", "data": {"library": library.id.to_string(), "added": 2, "updated": 0, "removed": 1}
+        })
+    );
+    assert_eq!(replay.body, first.body);
 }
 
 #[tokio::test]
@@ -168,7 +333,7 @@ async fn posts_with_the_url_and_token_an_administrator_set() {
     // No config.toml stanza: the URL comes only from the settings.
     registry.load_from(&wasm).expect("load webhook plugin");
 
-    let (base, mut rx) = spawn_sink().await;
+    let (base, mut rx) = spawn_sink(StatusCode::OK).await;
     registry
         .update_settings(
             &PluginId("webhook".into()),

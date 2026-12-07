@@ -4,7 +4,7 @@
 // only with that key, and its backups are as sealed as it is.
 
 use noflex_core::{UserId, UserRole};
-use noflex_storage::{Storage, domain::User};
+use noflex_storage::{PluginKvApply, PluginKvOp, PluginKvScope, Storage, domain::User};
 use noflex_storage_turso::{TursoOptions, TursoStore};
 use tempfile::TempDir;
 use time::OffsetDateTime;
@@ -52,15 +52,37 @@ async fn an_encrypted_database_reads_only_with_its_key() {
     let dir = TempDir::new().expect("tempdir");
     let path = dir.path().join("noflex.db");
     let someone = user("marguerite-unmistakable");
+    let scope = PluginKvScope::User(someone.id);
+    let secret = b"opaque plugin state in the backup";
+    let record;
     {
         let store = TursoStore::open_with_options(&path, options(KEY))
             .await
             .expect("create");
         store.migrate().await.expect("migrate");
         store.upsert_user(&someone).await.expect("user");
+        let result = store
+            .plugin_kv_apply(
+                "kv-backup",
+                scope,
+                &[PluginKvOp::Put {
+                    key: "state".into(),
+                    value: secret.to_vec(),
+                    expires_at: None,
+                }],
+            )
+            .await
+            .expect("write plugin state");
+        assert_eq!(result, PluginKvApply::Applied);
+        record = store
+            .plugin_kv_get("kv-backup", scope, "state")
+            .await
+            .expect("read plugin state");
+        assert_eq!(record.as_ref().expect("record").value, secret);
     }
     let bytes = on_disk(dir.path());
     assert!(!contains(&bytes, b"marguerite-unmistakable"));
+    assert!(!contains(&bytes, secret));
     assert!(!contains(&bytes, b"CREATE TABLE"));
     assert!(!contains(&bytes, b"SQLite format 3"));
 
@@ -84,6 +106,7 @@ async fn an_encrypted_database_reads_only_with_its_key() {
     let mut backup = Vec::new();
     store.backup_to(&mut backup).await.expect("backup");
     assert!(!contains(&backup, b"marguerite-unmistakable"));
+    assert!(!contains(&backup, secret));
     let restored_dir = TempDir::new().expect("tempdir");
     let restored = restored_dir.path().join("noflex.db");
     std::fs::write(&restored, &backup).expect("restore");
@@ -92,4 +115,9 @@ async fn an_encrypted_database_reads_only_with_its_key() {
         .expect("open the backup with the key");
     let found = store.get_user(someone.id).await.expect("read backup");
     assert_eq!(found.map(|user| user.username), Some(someone.username));
+    let restored = store
+        .plugin_kv_get("kv-backup", scope, "state")
+        .await
+        .expect("read backup state");
+    assert_eq!(restored, record);
 }

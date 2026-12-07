@@ -1,0 +1,306 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use bytes::Bytes;
+use futures::{FutureExt as _, StreamExt as _};
+use noflex_core::{UserId, UserRole};
+use noflex_plugin_host::{
+    EngineConfig, HookKind, HostError, PluginId, PluginRegistry, build_engine,
+    http_routes::{
+        AdmittedHttpRoute, PublicRoutes, RouteBody, RouteError, RouteInput, RouteRequestBody,
+        RouteResponse,
+    },
+};
+use noflex_storage::{Storage, domain::User};
+use noflex_storage_turso::TursoStore;
+use time::OffsetDateTime;
+
+async fn invoke(route: AdmittedHttpRoute, user: UserId) -> Result<RouteResponse, RouteError> {
+    route
+        .invoke(
+            RouteInput {
+                query: vec![("q".into(), "one".into()), ("q".into(), "two".into())],
+                headers: vec![("accept".into(), "text/plain".into())],
+                body: RouteRequestBody::Buffered(b"input bytes".to_vec()),
+            },
+            Some((user, UserRole::Guest)),
+            Instant::now() + Duration::from_secs(5),
+        )
+        .await
+}
+
+fn buffered(response: RouteResponse) -> Bytes {
+    let RouteBody::Buffered(bytes) = response.body else {
+        panic!("expected a buffered route");
+    };
+    bytes
+}
+
+#[tokio::test]
+async fn dispatches_guest_and_never_starts_stale_admissions() {
+    let Some(wasm) = super::fixtures::wasm("http-routes") else {
+        eprintln!("skipping: could not build HTTP route fixture");
+        return;
+    };
+    let engine = build_engine(&EngineConfig::default()).unwrap();
+    let storage = Arc::new(TursoStore::open_temp().await.unwrap());
+    storage.migrate().await.unwrap();
+    let registry = PluginRegistry::new(engine.clone())
+        .unwrap()
+        .with_storage(storage.clone());
+    let id = PluginId("fixture-http".into());
+    let user = UserId::new();
+    storage
+        .upsert_user(&User {
+            id: user,
+            username: "fixture".into(),
+            display_name: None,
+            password_hash: String::new(),
+            is_admin: false,
+            role: UserRole::Guest,
+            created_at: OffsetDateTime::now_utc(),
+            avatar_updated_at: None,
+            has_pin: false,
+        })
+        .await
+        .unwrap();
+    storage
+        .set_user_plugin_secret(user, &id.0, "fixture", "bound")
+        .await
+        .unwrap();
+    let no_grants = PublicRoutes::default();
+    let echo = || {
+        registry
+            .http_route(&id.0, "POST", "echo/caf%C3%A9", &no_grants)
+            .and_then(|route| route.admit())
+    };
+    assert!(matches!(echo(), Err(RouteError::NotFound)));
+    let info = registry.load_from(&wasm).unwrap();
+    assert_eq!(info.hooks, [HookKind::HttpRoutes]);
+    let old = echo().unwrap();
+    registry.load_from(&wasm).unwrap();
+    assert!(matches!(invoke(old, user).await, Err(RouteError::NotFound)));
+
+    let response = invoke(echo().unwrap(), user).await.unwrap();
+    assert_eq!(response.status, 200);
+    assert_eq!(
+        buffered(response),
+        format!(
+            "{user} guest POST [(\"value\", \"café\")] [(\"q\", \"one\"), (\"q\", \"two\")] [(\"accept\", \"text/plain\")]\ninput bytes"
+        ),
+    );
+    let oversize = registry
+        .http_route(&id.0, "GET", "oversize", &no_grants)
+        .unwrap()
+        .admit()
+        .unwrap();
+    assert!(matches!(
+        invoke(oversize, user).await,
+        Err(RouteError::BadGuest)
+    ));
+
+    let scoped = |id_to_read: UserId| {
+        registry
+            .http_route(&id.0, "GET", &format!("principal/{id_to_read}"), &no_grants)
+            .unwrap()
+            .admit()
+            .unwrap()
+    };
+    assert_eq!(buffered(invoke(scoped(user), user).await.unwrap()), "bound");
+    assert_eq!(
+        buffered(invoke(scoped(UserId::new()), user).await.unwrap()),
+        "denied"
+    );
+
+    let path = format!("callback/{user}");
+    let wrong_plugin = PublicRoutes::from([("some-other-plugin".into(), vec!["callback".into()])]);
+    let wrong_key = PublicRoutes::from([(id.0.clone(), vec!["Callback".into(), "*".into()])]);
+    for grants in [&no_grants, &wrong_plugin, &wrong_key] {
+        assert!(matches!(
+            registry.http_route(&id.0, "POST", &path, grants),
+            Err(RouteError::NotFound)
+        ));
+    }
+    let grant = PublicRoutes::from([(id.0.clone(), vec!["callback".into(), "echo".into()])]);
+    let callback = registry.http_route(&id.0, "POST", &path, &grant).unwrap();
+    assert!(callback.is_public());
+    assert_eq!(
+        buffered(invoke(callback.admit().unwrap(), user).await.unwrap()),
+        "anonymous; [(\"q\", \"one\"), (\"q\", \"two\")]; [(\"accept\", \"text/plain\")]"
+    );
+    assert!(
+        !registry
+            .http_route(&id.0, "POST", "echo/a", &grant)
+            .unwrap()
+            .is_public()
+    );
+
+    let admitted = echo().unwrap();
+    assert!(registry.unload(&id));
+    assert!(matches!(
+        registry.http_route(&id.0, "POST", &path, &grant),
+        Err(RouteError::NotFound)
+    ));
+    assert!(matches!(echo(), Err(RouteError::NotFound)));
+    assert!(matches!(
+        invoke(admitted, user).await,
+        Err(RouteError::NotFound)
+    ));
+
+    let disabled = PluginRegistry::new(engine)
+        .unwrap()
+        .with_disabled([id.0.clone()]);
+    assert!(matches!(
+        disabled.load_from(&wasm),
+        Err(HostError::Disabled { .. })
+    ));
+    assert!(matches!(
+        disabled.http_route(&id.0, "POST", "echo/a", &no_grants),
+        Err(RouteError::NotFound)
+    ));
+}
+
+#[tokio::test]
+async fn streams_bounded_chunks_and_keeps_disconnected_guest_charged() {
+    let Some(wasm) = super::fixtures::wasm("http-routes") else {
+        eprintln!("skipping: could not build HTTP route fixture");
+        return;
+    };
+    let registry = PluginRegistry::new(build_engine(&EngineConfig::default()).unwrap()).unwrap();
+    registry.load_from(&wasm).unwrap();
+    let no_grants = PublicRoutes::default();
+    let admit = |path: &str| {
+        registry
+            .http_route("fixture-http", "GET", path, &no_grants)
+            .and_then(|route| route.admit())
+    };
+    let user = UserId::new();
+    let response = invoke(admit("stream/normal").unwrap(), user).await.unwrap();
+    assert_eq!(response.status, 200);
+    let RouteBody::Streaming(mut body) = response.body else {
+        panic!("expected streamed response");
+    };
+    assert_eq!(body.next().await.unwrap().unwrap(), "first");
+    assert!(body.next().now_or_never().is_none());
+    assert_eq!(body.next().await.unwrap().unwrap(), "second");
+    assert!(body.next().await.is_none());
+
+    let response = invoke(admit("stream/normal").unwrap(), user).await.unwrap();
+    let RouteBody::Streaming(mut body) = response.body else {
+        panic!("expected streamed response");
+    };
+    assert_eq!(body.next().await.unwrap().unwrap(), "first");
+    let other_slots: Vec<_> = (0..3).map(|_| admit("oversize").unwrap()).collect();
+    drop(body);
+    assert!(matches!(admit("oversize"), Err(RouteError::Busy)));
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            match admit("oversize") {
+                Ok(_) => break,
+                Err(RouteError::Busy) => tokio::time::sleep(Duration::from_millis(10)).await,
+                Err(error) => panic!("unexpected admission failure: {error}"),
+            }
+        }
+    })
+    .await
+    .expect("the tail releases the permit after the disconnect");
+    drop(other_slots);
+    let plugin = registry
+        .get_plugin(&PluginId("fixture-http".into()))
+        .unwrap();
+    assert_eq!(plugin.health.read().unwrap().instance_restarts, 0);
+
+    let response = invoke(admit("stream/large").unwrap(), user).await.unwrap();
+    let RouteBody::Streaming(mut body) = response.body else {
+        panic!("expected streamed response");
+    };
+    let mut bytes = 0;
+    while let Some(chunk) = body.next().await {
+        match chunk {
+            Ok(chunk) => {
+                assert!(chunk.len() <= 16 * 1024);
+                bytes += chunk.len();
+            }
+            Err(error) => {
+                assert_eq!(error, RouteError::BadGuest);
+                assert_eq!(bytes, 1024 * 1024);
+                return;
+            }
+        }
+    }
+    panic!("an oversized stream must not end successfully");
+}
+
+#[tokio::test]
+async fn unfinished_upload_outlives_neither_deadline_nor_reload() {
+    let Some(wasm) = super::fixtures::wasm("http-routes") else {
+        eprintln!("skipping: could not build HTTP route fixture");
+        return;
+    };
+    let registry = PluginRegistry::new(build_engine(&EngineConfig::default()).unwrap()).unwrap();
+    let id = "fixture-http";
+    let grants = PublicRoutes::from([(id.into(), vec!["upload-stream".into()])]);
+    for expected in [RouteError::TimedOut, RouteError::NotFound] {
+        registry.load_from(&wasm).unwrap();
+        let route = registry
+            .http_route(id, "PUT", "upload/early", &grants)
+            .and_then(|route| route.admit())
+            .unwrap();
+        let (body_polled, ready) = tokio::sync::oneshot::channel();
+        let body = futures::stream::once(async move {
+            let _ = body_polled.send(());
+            std::future::pending().await
+        });
+        let budget = if expected == RouteError::TimedOut {
+            Duration::from_millis(200)
+        } else {
+            Duration::from_secs(5)
+        };
+        let invoke = tokio::spawn(route.invoke(
+            RouteInput {
+                query: vec![],
+                headers: vec![],
+                body: RouteRequestBody::Streaming(Box::pin(body)),
+            },
+            None,
+            Instant::now() + budget,
+        ));
+        ready.await.unwrap();
+        if expected == RouteError::NotFound {
+            assert!(registry.unload(&PluginId(id.into())));
+        }
+        assert!(matches!(invoke.await.unwrap(), Err(error) if error == expected));
+    }
+}
+
+#[tokio::test]
+async fn aborts_committed_stream_on_reload_or_guest_trap() {
+    let Some(wasm) = super::fixtures::wasm("http-routes") else {
+        eprintln!("skipping: could not build HTTP route fixture");
+        return;
+    };
+    let registry = PluginRegistry::new(build_engine(&EngineConfig::default()).unwrap()).unwrap();
+    let no_grants = PublicRoutes::default();
+    for (path, expected) in [
+        ("stream/normal", RouteError::NotFound),
+        ("stream/trap", RouteError::BadGuest),
+    ] {
+        registry.load_from(&wasm).unwrap();
+        let route = registry
+            .http_route("fixture-http", "GET", path, &no_grants)
+            .unwrap();
+        let response = invoke(route.admit().unwrap(), UserId::new()).await.unwrap();
+        let RouteBody::Streaming(mut body) = response.body else {
+            panic!("expected streamed response");
+        };
+        assert_eq!(body.next().await.unwrap().unwrap(), "first");
+        if expected == RouteError::NotFound {
+            registry.load_from(&wasm).unwrap();
+        }
+        assert_eq!(body.next().await.unwrap().unwrap_err(), expected);
+    }
+}

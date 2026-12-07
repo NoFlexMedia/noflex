@@ -187,6 +187,10 @@ pub(crate) async fn mint_session(
     storage.create_session(&session).await.map_err(gql_err)?;
     let access_token = noflex_auth::issue_jwt(jwt, user.id, user.is_admin, session.id)
         .map_err(|e| internal(format_args!("issuing a JWT: {e}")))?;
+    crate::emit_domain_event(
+        ctx,
+        noflex_core::DomainEvent::UserLoggedIn { user: user.id },
+    );
     Ok((access_token, refresh_token))
 }
 

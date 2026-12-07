@@ -1,0 +1,17 @@
+[package]
+name = "noflex-analysis-loudness"
+version = "0.0.1"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "Incremental RMS and peak audio levels for NoFlex"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc", "bitflags", "async"] }
+
+[profile.release]
+debug = true
+strip = "none"

@@ -39,8 +39,12 @@ mod photo_tasks;
 mod photo_vault;
 mod photo_videos;
 mod photos;
+#[cfg(unix)]
+mod plugin_analysis;
 mod plugin_lifecycle;
 mod plugin_links;
+#[cfg(any(target_os = "linux", windows))]
+mod plugin_photos;
 mod restrictions;
 mod segments;
 mod stream;

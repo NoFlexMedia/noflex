@@ -12,6 +12,7 @@
 
 pub mod embed;
 pub mod hardware;
+mod onnx;
 pub mod packs;
 mod runtime;
 mod tensors;
@@ -19,19 +20,26 @@ pub mod workload;
 
 use std::{
     collections::HashMap,
+    io::Read,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
 pub use hardware::{DeviceKind, Hardware, Vendor};
-pub use noflex_core::tensor::{Tensor, TensorData};
+pub use noflex_core::tensor::{Tensor, TensorData, TensorScalar};
 pub use noflex_storage::domain::{EmbeddingPooling, InferenceDevice};
-use ort::session::Session;
+use ort::session::{RunOptions, Session};
 pub use packs::{Install, InstallPhase, Pack, PackError, PackSource, PackStore};
 pub use runtime::Registration;
 use runtime::{Candidate, How, Runtime};
+use sha2::{Digest, Sha256};
+pub use tensors::{MAX_NAMED_RANK, MAX_NAMED_TENSORS};
 use thiserror::Error;
+use tokio::{
+    sync::{OwnedSemaphorePermit, Semaphore},
+    task::AbortHandle,
+};
 pub use workload::{GIB, InUse, Needs, Workload, WorkloadError, WorkloadStatus, gigabytes};
 
 use crate::embed::{Batch, Graph};
@@ -40,6 +48,9 @@ use crate::embed::{Batch, Graph};
 /// and a small server shouldn't pay that between a nightly scan and the next
 /// search, which pays about a second to load it back.
 const IDLE_UNLOAD: Duration = Duration::from_secs(15 * 60);
+const MAX_PINNED_MODEL_BYTES: u64 = 512 * 1024 * 1024;
+const NATIVE_SLOTS: usize = 2;
+const NAMED_CACHE: usize = 4;
 
 /// How to run models, fixed for the server's lifetime.
 #[derive(Debug, Clone, Default)]
@@ -72,6 +83,14 @@ pub enum InferenceError {
     NotEnoughMemory(String),
     #[error("inference failed: {0}")]
     Run(String),
+    #[error("{0}")]
+    InvalidTensors(&'static str),
+    #[error("selected outputs exceed the tensor limits")]
+    OutputLimit,
+    #[error("native inference is busy")]
+    Busy,
+    #[error("named inference cancelled or past its deadline")]
+    Cancelled,
     #[error(transparent)]
     Workload(#[from] WorkloadError),
 }
@@ -81,6 +100,221 @@ struct Loaded {
     /// Sequences must be exactly this long, one at a time.
     static_tokens: Option<usize>,
     last_used: Instant,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum SessionSource {
+    Trusted,
+    Pinned {
+        owner: String,
+        name: String,
+        sha256: [u8; 32],
+        gpu_only: bool,
+        min_memory: u64,
+    },
+}
+
+type SessionKey = (String, PathBuf, SessionSource);
+
+/// An operator grant. `owner` and `name` scope cache control; the host alone
+/// resolves the asset behind `name` and supplies its approved digest.
+pub struct NamedModel {
+    pub owner: String,
+    pub name: String,
+    pub sha256: [u8; 32],
+    pub workload: Workload,
+    pub needs: Needs,
+}
+
+impl NamedModel {
+    fn source(&self) -> SessionSource {
+        SessionSource::Pinned {
+            owner: self.owner.clone(),
+            name: self.name.clone(),
+            sha256: self.sha256,
+            gpu_only: self.needs.gpu_only,
+            min_memory: self.needs.min_memory,
+        }
+    }
+}
+
+/// A dense tensor in a named graph's public signature.
+pub struct TensorInfo {
+    pub name: String,
+    pub scalar: TensorScalar,
+    /// `None` denotes a dynamic axis.
+    pub shape: Vec<Option<u32>>,
+}
+
+/// Required graph inputs and outputs with representable types and ranks.
+pub struct ModelSignature {
+    pub inputs: Vec<TensorInfo>,
+    pub outputs: Vec<TensorInfo>,
+}
+
+/// A slot for a named inference request, including model resolution.
+pub struct NamedRun {
+    inference: Arc<Inference>,
+    permit: OwnedSemaphorePermit,
+}
+
+impl NamedRun {
+    /// Run a locally resolved, digest-approved graph. Selected output shapes
+    /// must be concrete or determined by input axes. This bounds output
+    /// buffers, not native load, intermediate, or provider allocations.
+    ///
+    /// Dropping the future or passing `deadline` requests run termination;
+    /// a non-interruptible kernel or session load keeps its slot until exit.
+    pub async fn run(
+        self,
+        model: NamedModel,
+        path: PathBuf,
+        inputs: Vec<(String, Tensor)>,
+        outputs: Vec<String>,
+        deadline: Instant,
+    ) -> Result<Vec<(String, Tensor)>, InferenceError> {
+        tensors::validate(&inputs, &outputs)?;
+        self.with_slot(deadline, move |inference, control| {
+            let session = inference.named_session(&model, &path, control)?;
+            let mut session = session.lock().expect("inference mutex poisoned");
+            let options = control.start()?;
+            tensors::run_selected(&mut session, inputs, outputs, &options)
+        })
+        .await
+    }
+
+    /// Warm the cache and return the native signature of an approved asset.
+    pub async fn load(
+        self,
+        model: NamedModel,
+        path: PathBuf,
+        deadline: Instant,
+    ) -> Result<ModelSignature, InferenceError> {
+        self.with_slot(deadline, move |inference, control| {
+            let session = inference.named_session(&model, &path, control)?;
+            let session = session.lock().expect("inference mutex poisoned");
+            control.check()?;
+            tensors::signature(&session)
+        })
+        .await
+    }
+
+    /// Evict this plugin's cached approval, without touching the asset on disk.
+    /// A still-referenced session returns [`InferenceError::Busy`].
+    pub async fn unload(
+        self,
+        model: NamedModel,
+        deadline: Instant,
+    ) -> Result<bool, InferenceError> {
+        self.with_slot(deadline, move |inference, control| {
+            inference.unload_named(&model, control)
+        })
+        .await
+    }
+
+    async fn with_slot<T: Send + 'static>(
+        self,
+        deadline: Instant,
+        work: impl FnOnce(&Arc<Inference>, &RunControl) -> Result<T, InferenceError> + Send + 'static,
+    ) -> Result<T, InferenceError> {
+        with_native_slot(self.inference, self.permit, Some(deadline), || true, work).await
+    }
+}
+
+async fn with_native_slot<T: Send + 'static>(
+    inference: Arc<Inference>,
+    permit: OwnedSemaphorePermit,
+    deadline: Option<Instant>,
+    is_live: impl Fn() -> bool + Send + Sync + 'static,
+    work: impl FnOnce(&Arc<Inference>, &RunControl) -> Result<T, InferenceError> + Send + 'static,
+) -> Result<T, InferenceError> {
+    let control = Arc::new(RunControl {
+        deadline,
+        is_live: Box::new(is_live),
+        state: Mutex::new(RunState::Waiting),
+    });
+    let worker = Arc::clone(&control);
+    let task = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        worker.check()?;
+        let result = work(&inference, &worker);
+        worker.check()?;
+        result
+    });
+    let _stop = StopRun {
+        task: task.abort_handle(),
+        control,
+    };
+    let result = match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline.into(), task)
+            .await
+            .map_err(|_| InferenceError::Cancelled)?,
+        None => task.await,
+    };
+    result.map_err(|e| InferenceError::Run(e.to_string()))?
+}
+
+struct RunControl {
+    deadline: Option<Instant>,
+    is_live: Box<dyn Fn() -> bool + Send + Sync>,
+    state: Mutex<RunState>,
+}
+
+enum RunState {
+    Waiting,
+    Running(Arc<RunOptions>),
+    Cancelled,
+}
+
+impl RunControl {
+    fn check(&self) -> Result<(), InferenceError> {
+        if self.expired_or_revoked()
+            || matches!(
+                *self.state.lock().expect("inference mutex poisoned"),
+                RunState::Cancelled
+            )
+        {
+            return Err(InferenceError::Cancelled);
+        }
+        Ok(())
+    }
+
+    fn start(&self) -> Result<Arc<RunOptions>, InferenceError> {
+        let mut state = self.state.lock().expect("inference mutex poisoned");
+        if self.expired_or_revoked() || matches!(*state, RunState::Cancelled) {
+            return Err(InferenceError::Cancelled);
+        }
+        let options = Arc::new(RunOptions::new().map_err(tensors::ort_error)?);
+        *state = RunState::Running(Arc::clone(&options));
+        Ok(options)
+    }
+
+    fn expired_or_revoked(&self) -> bool {
+        self.deadline
+            .is_some_and(|deadline| Instant::now() >= deadline)
+            || !(self.is_live)()
+    }
+
+    fn cancel(&self) {
+        let mut state = self.state.lock().expect("inference mutex poisoned");
+        if let RunState::Running(options) = std::mem::replace(&mut *state, RunState::Cancelled) {
+            let _ = options.terminate();
+        }
+    }
+}
+
+struct StopRun {
+    task: AbortHandle,
+    control: Arc<RunControl>,
+}
+
+impl Drop for StopRun {
+    fn drop(&mut self) {
+        if !self.task.is_finished() {
+            self.control.cancel();
+            self.task.abort();
+        }
+    }
 }
 
 struct WorkloadState {
@@ -113,8 +347,9 @@ pub struct Inference {
     packs: Arc<PackStore>,
     /// In the order they were registered, which is the order they're shown.
     workloads: Mutex<Vec<WorkloadState>>,
-    models: Mutex<HashMap<(String, PathBuf), Loaded>>,
+    models: Mutex<HashMap<SessionKey, Loaded>>,
     reaping: Mutex<bool>,
+    native_slots: Arc<Semaphore>,
 }
 
 impl std::fmt::Debug for Inference {
@@ -145,6 +380,7 @@ impl Inference {
             workloads: Mutex::default(),
             models: Mutex::default(),
             reaping: Mutex::default(),
+            native_slots: Arc::new(Semaphore::new(NATIVE_SLOTS)),
         }
     }
 
@@ -253,11 +489,12 @@ impl Inference {
     /// `token_type_ids`, read out by `pooling`. Vectors aren't normalized. Loads
     /// the model on first use, where `workload` is set to run and on hardware
     /// that meets `needs` as well as the workload's own. Must be called within a
-    /// tokio runtime; the work happens on a blocking thread.
+    /// tokio runtime; waits for a native slot before starting a blocking worker.
+    /// Dropping the waiter requests termination if a run is in progress.
     ///
     /// # Errors
-    /// [`InferenceError`] when the runtime or model can't load or a run fails. A
-    /// later call tries again.
+    /// [`InferenceError`] when the padded batch exceeds its budget, the
+    /// runtime or model can't load, or a run fails.
     pub async fn embed_tokens(
         self: &Arc<Self>,
         workload: &str,
@@ -266,31 +503,73 @@ impl Inference {
         tokens: Vec<Vec<u32>>,
         pooling: EmbeddingPooling,
     ) -> Result<Vec<Vec<f32>>, InferenceError> {
+        self.embed_tokens_if(workload, needs, model, tokens, pooling, || true)
+            .await
+    }
+
+    /// Like [`Self::embed_tokens`], but rechecks the caller's authority after
+    /// waiting for a slot or session. `is_live` must not block or call back
+    /// into inference. A revoked caller gets [`InferenceError::Cancelled`].
+    pub async fn embed_tokens_if(
+        self: &Arc<Self>,
+        workload: &str,
+        needs: Needs,
+        model: &Path,
+        tokens: Vec<Vec<u32>>,
+        pooling: EmbeddingPooling,
+        is_live: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Result<Vec<Vec<f32>>, InferenceError> {
+        if !is_live() {
+            return Err(InferenceError::Cancelled);
+        }
         if tokens.is_empty() {
             return Ok(Vec::new());
         }
-        let this = Arc::clone(self);
+        Batch::validate(&tokens)?;
+        let permit = Arc::clone(&self.native_slots)
+            .acquire_owned()
+            .await
+            .map_err(|_| InferenceError::Busy)?;
         let model = model.to_path_buf();
         let workload = workload.to_string();
-        tokio::task::spawn_blocking(move || {
-            let (session, static_tokens) = this.session(&workload, needs, &model)?;
-            let mut session = session.lock().expect("inference mutex poisoned");
-            let graph = Graph::of(&session);
-            let readout = graph.readout(pooling)?;
-            match static_tokens {
-                Some(length) => tokens
-                    .iter()
-                    .map(|sequence| {
-                        let batch = Batch::new(std::slice::from_ref(sequence), Some(length));
-                        Ok(embed::run(&mut session, &graph, &readout, &batch)?.remove(0))
-                    })
-                    .collect(),
-                None => embed::run(&mut session, &graph, &readout, &Batch::new(&tokens, None)),
-            }
-        })
+        with_native_slot(
+            Arc::clone(self),
+            permit,
+            None,
+            is_live,
+            move |this, control| {
+                let (session, static_tokens) = this.session(
+                    &workload,
+                    needs,
+                    &model,
+                    SessionSource::Trusted,
+                    Some(control),
+                )?;
+                this.schedule_unload();
+                let mut session = session.lock().expect("inference mutex poisoned");
+                let options = control.start()?;
+                let graph = Graph::of(&session);
+                let readout = graph.readout(pooling)?;
+                match static_tokens {
+                    Some(length) => tokens
+                        .iter()
+                        .map(|sequence| {
+                            control.check()?;
+                            let batch = Batch::new(std::slice::from_ref(sequence), Some(length))?;
+                            Ok(
+                                embed::run(&mut session, &graph, &readout, &batch, &options)?
+                                    .remove(0),
+                            )
+                        })
+                        .collect(),
+                    None => {
+                        let batch = Batch::new(&tokens, None)?;
+                        embed::run(&mut session, &graph, &readout, &batch, &options)
+                    }
+                }
+            },
+        )
         .await
-        .map_err(|e| InferenceError::Run(e.to_string()))?
-        .inspect(|_| self.schedule_unload())
     }
 
     /// Run the ONNX graph at `model` on named `inputs`, returning every output
@@ -316,13 +595,66 @@ impl Inference {
         let model = model.to_path_buf();
         let workload = workload.to_string();
         tokio::task::spawn_blocking(move || {
-            let (session, _) = this.session(&workload, needs, &model)?;
+            let (session, _) =
+                this.session(&workload, needs, &model, SessionSource::Trusted, None)?;
             let mut session = session.lock().expect("inference mutex poisoned");
-            tensors::run(&mut session, &inputs)
+            tensors::run(&mut session, inputs)
         })
         .await
         .map_err(|e| InferenceError::Run(e.to_string()))?
         .inspect(|_| self.schedule_unload())
+    }
+
+    /// Reserve a native slot before resolving a model for a named run.
+    /// Fails with [`InferenceError::Busy`] rather than queuing guest buffers.
+    pub fn admit_named_run(self: &Arc<Self>) -> Result<NamedRun, InferenceError> {
+        let permit = Arc::clone(&self.native_slots)
+            .try_acquire_owned()
+            .map_err(|_| InferenceError::Busy)?;
+        Ok(NamedRun {
+            inference: Arc::clone(self),
+            permit,
+        })
+    }
+
+    fn named_session(
+        self: &Arc<Self>,
+        model: &NamedModel,
+        path: &Path,
+        control: &RunControl,
+    ) -> Result<Arc<Mutex<Session>>, InferenceError> {
+        self.ensure_workload(model.workload);
+        let (session, _) = self.session(
+            model.workload.id,
+            model.needs,
+            path,
+            model.source(),
+            Some(control),
+        )?;
+        self.schedule_unload();
+        Ok(session)
+    }
+
+    fn unload_named(
+        &self,
+        model: &NamedModel,
+        control: &RunControl,
+    ) -> Result<bool, InferenceError> {
+        let mut models = self.models.lock().expect("inference mutex poisoned");
+        control.check()?;
+        let source = model.source();
+        let matches = |(workload, _, candidate): &SessionKey| {
+            workload == model.workload.id && *candidate == source
+        };
+        if models
+            .iter()
+            .any(|(key, loaded)| matches(key) && Arc::strong_count(&loaded.session) != 1)
+        {
+            return Err(InferenceError::Busy);
+        }
+        let before = models.len();
+        models.retain(|key, _| !matches(key));
+        Ok(models.len() != before)
     }
 
     fn runtime(&self) -> Result<&'static Runtime, InferenceError> {
@@ -334,10 +666,15 @@ impl Inference {
         workload: &str,
         needs: Needs,
         model: &Path,
+        source: SessionSource,
+        control: Option<&RunControl>,
     ) -> Result<(Arc<Mutex<Session>>, Option<usize>), InferenceError> {
         let runtime = self.runtime()?;
-        let key = (workload.to_string(), model.to_path_buf());
+        let key = (workload.to_string(), model.to_path_buf(), source);
         let mut models = self.models.lock().expect("inference mutex poisoned");
+        if let Some(control) = control {
+            control.check()?;
+        }
         if let Some(loaded) = models.get_mut(&key) {
             loaded.last_used = Instant::now();
             return Ok((Arc::clone(&loaded.session), loaded.static_tokens));
@@ -346,18 +683,43 @@ impl Inference {
             .workload(workload)
             .ok_or_else(|| WorkloadError::Unknown(workload.to_string()))?;
         let started = Instant::now();
-        let loaded = self.load_session(runtime, model, &status, status.workload.needs.and(needs));
+        let loaded = (|| {
+            let bytes = match &key.2 {
+                SessionSource::Trusted => None,
+                SessionSource::Pinned { sha256, .. } => {
+                    let bytes = read_pinned_graph(model, sha256)?;
+                    if let Some(control) = control {
+                        control.check()?;
+                    }
+                    make_named_cache_room(&mut models)?;
+                    Some(bytes)
+                }
+            };
+            self.load_session(
+                runtime,
+                model,
+                bytes.as_deref(),
+                &status,
+                status.workload.needs.and(needs),
+                control,
+            )
+        })();
         let mut workloads = self.workloads.lock().expect("inference mutex poisoned");
         let state = workloads.iter_mut().find(|w| w.workload.id == workload);
         let (session, in_use, static_tokens) = match loaded {
             Ok(loaded) => loaded,
             Err(e) => {
-                if let Some(state) = state {
+                if let Some(state) = state
+                    && !matches!(e, InferenceError::Cancelled | InferenceError::Busy)
+                {
                     state.error = Some(e.to_string());
                 }
                 return Err(e);
             }
         };
+        if let Some(control) = control {
+            control.check()?;
+        }
         tracing::info!(
             workload,
             model = %model.display(),
@@ -390,8 +752,10 @@ impl Inference {
         &self,
         runtime: &'static Runtime,
         model: &Path,
+        pinned_bytes: Option<&[u8]>,
         status: &WorkloadStatus,
         needs: Needs,
+        control: Option<&RunControl>,
     ) -> Result<(Session, InUse, Option<usize>), InferenceError> {
         let gpu_only = needs.gpu_only;
         if gpu_only && !needs.allows(status.device) {
@@ -408,6 +772,9 @@ impl Inference {
             self.config.cache_dir.as_deref(),
         );
         for candidate in candidates {
+            if let Some(control) = control {
+                control.check()?;
+            }
             let Candidate {
                 backend,
                 hardware,
@@ -426,11 +793,11 @@ impl Inference {
                 ));
                 continue;
             }
-            let path = match static_tokens {
-                Some(_) => static_graph(model),
-                None => model.to_path_buf(),
+            let path = match (static_tokens, pinned_bytes) {
+                (Some(_), None) => static_graph(model),
+                _ => model.to_path_buf(),
             };
-            match session_on(runtime, &path, &self.config, Some(how)) {
+            match session_on(runtime, &path, pinned_bytes, &self.config, Some(how)) {
                 Ok(session) => {
                     let in_use = InUse {
                         backend,
@@ -470,7 +837,10 @@ impl Inference {
                 "inference: no accelerator available; running on the CPU"
             );
         }
-        let session = session_on(runtime, model, &self.config, None)?;
+        if let Some(control) = control {
+            control.check()?;
+        }
+        let session = session_on(runtime, model, pinned_bytes, &self.config, None)?;
         let in_use = InUse {
             backend: "CPU".to_string(),
             hardware: None,
@@ -483,7 +853,7 @@ impl Inference {
         self.models
             .lock()
             .expect("inference mutex poisoned")
-            .retain(|(workload, _), _| !which(workload));
+            .retain(|(workload, _, _), _| !which(workload));
     }
 
     /// Forget where every workload loaded, after the providers on offer
@@ -507,7 +877,7 @@ impl Inference {
     pub fn unload_idle(&self, idle_for: Duration) -> usize {
         let mut models = self.models.lock().expect("inference mutex poisoned");
         let before = models.len();
-        models.retain(|_, loaded| loaded.last_used.elapsed() < idle_for);
+        models.retain(|key, loaded| !is_idle(key, loaded, idle_for));
         before - models.len()
     }
 
@@ -523,7 +893,7 @@ impl Inference {
             loop {
                 tokio::time::sleep(IDLE_UNLOAD / 4).await;
                 let mut models = this.models.lock().expect("inference mutex poisoned");
-                models.retain(|_, loaded| loaded.last_used.elapsed() < IDLE_UNLOAD);
+                models.retain(|key, loaded| !is_idle(key, loaded, IDLE_UNLOAD));
                 if models.is_empty() {
                     tracing::debug!("inference: idle models unloaded");
                     *this.reaping.lock().expect("inference mutex poisoned") = false;
@@ -648,6 +1018,26 @@ impl Inference {
     }
 }
 
+fn is_idle(key: &SessionKey, loaded: &Loaded, idle_for: Duration) -> bool {
+    loaded.last_used.elapsed() >= idle_for
+        && (matches!(key.2, SessionSource::Trusted) || Arc::strong_count(&loaded.session) == 1)
+}
+
+fn make_named_cache_room(models: &mut HashMap<SessionKey, Loaded>) -> Result<(), InferenceError> {
+    let pinned = models
+        .iter()
+        .filter(|(key, _)| matches!(key.2, SessionSource::Pinned { .. }));
+    if pinned.clone().count() == NAMED_CACHE {
+        let idle = pinned
+            .filter(|(_, loaded)| Arc::strong_count(&loaded.session) == 1)
+            .min_by_key(|(_, loaded)| loaded.last_used)
+            .map(|(key, _)| key.clone())
+            .ok_or(InferenceError::Busy)?;
+        models.remove(&idle);
+    }
+    Ok(())
+}
+
 impl WorkloadState {
     fn status(&self) -> WorkloadStatus {
         WorkloadStatus {
@@ -673,9 +1063,32 @@ fn static_graph(model: &Path) -> PathBuf {
         .unwrap_or_else(|| model.to_path_buf())
 }
 
+fn read_pinned_graph(model: &Path, digest: &[u8; 32]) -> Result<Vec<u8>, InferenceError> {
+    let failed =
+        |_: std::io::Error| InferenceError::Load("cannot read approved model asset".into());
+    let meta = model.metadata().map_err(failed)?;
+    if !meta.is_file() || meta.len() > MAX_PINNED_MODEL_BYTES {
+        return Err(InferenceError::Load("invalid approved model asset".into()));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(model)
+        .map_err(failed)?
+        .take(MAX_PINNED_MODEL_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(failed)?;
+    if bytes.len() as u64 > MAX_PINNED_MODEL_BYTES || Sha256::digest(&bytes)[..] != digest[..] {
+        return Err(InferenceError::Load(
+            "model asset does not match its approval".into(),
+        ));
+    }
+    onnx::check_embedded(&bytes)?;
+    Ok(bytes)
+}
+
 fn session_on(
     runtime: &Runtime,
     model: &Path,
+    pinned_bytes: Option<&[u8]>,
     config: &InferenceConfig,
     how: Option<How>,
 ) -> Result<Session, InferenceError> {
@@ -711,7 +1124,24 @@ fn session_on(
         }
         None => {}
     }
-    builder.commit_from_file(model).map_err(load)
+    match pinned_bytes {
+        Some(bytes) => {
+            let model = model.to_str().ok_or_else(|| {
+                InferenceError::Load("invalid path encoding for approved model asset".into())
+            })?;
+            // Memory loads can resolve external initializers from the working
+            // directory. Use the graph file itself as the base: it has no children.
+            builder
+                .with_config_entry(
+                    "session.model_external_initializers_file_folder_path",
+                    model,
+                )
+                .map_err(|e| load(e.into()))?
+                .commit_from_memory(bytes)
+        }
+        None => builder.commit_from_file(model),
+    }
+    .map_err(load)
 }
 
 fn default_threads() -> usize {
@@ -782,6 +1212,249 @@ mod tests {
             .unwrap();
         inference.register_workload(SEARCH, Some(InferenceDevice::Gpu));
         assert_eq!(inference.device("search"), InferenceDevice::Npu);
+    }
+
+    fn approval(owner: &str, sha256: [u8; 32]) -> NamedModel {
+        NamedModel {
+            owner: owner.into(),
+            name: "models/example.onnx".into(),
+            sha256,
+            workload: SEARCH,
+            needs: Needs::ANY,
+        }
+    }
+
+    fn deadline() -> Instant {
+        Instant::now() + Duration::from_secs(60)
+    }
+
+    #[tokio::test]
+    async fn named_run_selects_exact_outputs_and_reuses_cache() {
+        let Some(library) = std::env::var_os("ORT_DYLIB_PATH") else {
+            eprintln!("skipping: set ORT_DYLIB_PATH to an ONNX Runtime shared library");
+            return;
+        };
+        // ConstantOfShape's output axis depends on tensor values, not input shape.
+        let bytes = hex::decode(concat!(
+            "08083aed010a100a017812016622084964656e746974790a150a036964731204696e747322084964656e74697479",
+            "0a1f0a0473697a65120666696c6c6564220f436f6e7374616e744f66536861706512056e616d6564",
+            "5a180a017812130a110801120d0a07120562617463680a0208025a1a0a0369647312130a110807120d0a07120562617463680a020802",
+            "5a120a0473697a65120a0a08080712040a02080162180a016612130a110801120d0a07120562617463680a020802",
+            "621b0a04696e747312130a110807120d0a07120562617463680a02080262190a0666696c6c6564120f0a0d080112090a071205636f756e744202100d",
+        )).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("named.onnx");
+        std::fs::write(&path, &bytes).unwrap();
+        let sha256 = Sha256::digest(&bytes).into();
+        let inference = Arc::new(Inference::new(InferenceConfig {
+            library: Some(library.into()),
+            ..InferenceConfig::default()
+        }));
+        inference.register_workload(SEARCH, None);
+        let floats = Tensor::f32([2, 2], vec![1., 2., 3., 4.]);
+        let ints = Tensor {
+            shape: vec![2, 2],
+            data: TensorData::I64(vec![5, 6, 7, 8]),
+        };
+        let input = |size| {
+            vec![
+                ("x".into(), floats.clone()),
+                ("ids".into(), ints.clone()),
+                (
+                    "size".into(),
+                    Tensor {
+                        shape: vec![1],
+                        data: TensorData::I64(vec![size]),
+                    },
+                ),
+            ]
+        };
+        let run = |selected, size, pin| {
+            inference.admit_named_run().unwrap().run(
+                approval("test", pin),
+                path.clone(),
+                input(size),
+                selected,
+                deadline(),
+            )
+        };
+        let signature = inference
+            .admit_named_run()
+            .unwrap()
+            .load(approval("test", sha256), path.clone(), deadline())
+            .await
+            .unwrap();
+        assert_eq!(signature.inputs[0].shape, [None, Some(2)]);
+        assert_eq!(signature.inputs[0].scalar, TensorScalar::F32);
+        assert_eq!(signature.outputs.len(), 3);
+        let evict = |owner| {
+            inference
+                .admit_named_run()
+                .unwrap()
+                .unload(approval(owner, sha256), deadline())
+        };
+        assert!(!evict("other-plugin").await.unwrap());
+        // Replacing the file cannot change the verified session already in memory.
+        std::fs::write(&path, b"changed").unwrap();
+        let selected = run(vec!["ints".into(), "f".into()], 1, sha256)
+            .await
+            .unwrap();
+        assert_eq!(
+            selected,
+            vec![("ints".into(), ints.clone()), ("f".into(), floats.clone())]
+        );
+        let subset = run(vec!["f".into()], 1, sha256).await.unwrap();
+        assert_eq!(subset, vec![("f".into(), floats.clone())]);
+        assert!(matches!(
+            run(vec!["missing".into()], 1, sha256).await,
+            Err(InferenceError::InvalidTensors(_))
+        ));
+        assert!(matches!(
+            run(vec!["filled".into()], i64::MAX, sha256).await,
+            Err(InferenceError::InvalidTensors(
+                "selected output shape cannot be determined from the inputs"
+            ))
+        ));
+        assert!(matches!(
+            run(vec!["f".into()], 1, [0; 32]).await,
+            Err(InferenceError::Load(_))
+        ));
+        assert!(evict("test").await.unwrap());
+        assert!(!evict("test").await.unwrap());
+        assert!(matches!(
+            run(vec!["f".into()], 1, sha256).await,
+            Err(InferenceError::Load(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn named_timeout_keeps_native_slot_until_the_worker_exits() {
+        let inference = Arc::new(Inference::default());
+        let remaining = inference.admit_named_run().unwrap();
+        let running = inference.admit_named_run().unwrap();
+        let clock = Instant::now();
+        let deadline = clock + Duration::from_millis(250);
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let job = tokio::spawn(running.with_slot(deadline, move |_, control| {
+            let _ = started_tx.send(());
+            release_rx.recv().unwrap();
+            assert!(matches!(control.check(), Err(InferenceError::Cancelled)));
+            Ok(())
+        }));
+        started_rx.await.unwrap();
+        assert!(matches!(job.await.unwrap(), Err(InferenceError::Cancelled)));
+        assert!(matches!(
+            inference.admit_named_run(),
+            Err(InferenceError::Busy)
+        ));
+        release_tx.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if inference.admit_named_run().is_ok() {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        drop(remaining);
+    }
+
+    #[tokio::test]
+    async fn embedding_rejects_oversize_before_admission_and_revocation_after_waiting() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let inference = Arc::new(Inference::default());
+        let first = inference.admit_named_run().unwrap();
+        let second = inference.admit_named_run().unwrap();
+        let path = Path::new("not-a-model.onnx");
+        let mut sparse_rows = vec![vec![1]; 65];
+        sparse_rows[0].resize(2048, 2);
+        let invalid = inference.embed_tokens(
+            SEARCH.id,
+            Needs::ANY,
+            path,
+            sparse_rows,
+            EmbeddingPooling::Auto,
+        );
+        tokio::pin!(invalid);
+        assert!(matches!(
+            futures::poll!(&mut invalid),
+            std::task::Poll::Ready(Err(InferenceError::InvalidTensors(_)))
+        ));
+
+        let live = Arc::new(AtomicBool::new(true));
+        let check = Arc::clone(&live);
+        let queued = inference.embed_tokens_if(
+            SEARCH.id,
+            Needs::ANY,
+            path,
+            vec![vec![1]],
+            EmbeddingPooling::Auto,
+            move || check.load(Ordering::Acquire),
+        );
+        tokio::pin!(queued);
+        assert!(futures::poll!(&mut queued).is_pending());
+        live.store(false, Ordering::Release);
+        drop(second);
+        assert!(matches!(queued.await, Err(InferenceError::Cancelled)));
+        drop(first);
+    }
+
+    #[tokio::test]
+    async fn siglip_pinned_text_tower_matches_embedding_readout() {
+        let (Some(library), Some(path)) = (
+            std::env::var_os("ORT_DYLIB_PATH"),
+            std::env::var_os("NOFLEX_SIGLIP_TEXT_MODEL"),
+        ) else {
+            eprintln!(
+                "skipping: set ORT_DYLIB_PATH and NOFLEX_SIGLIP_TEXT_MODEL to the pinned text tower"
+            );
+            return;
+        };
+        let path = PathBuf::from(path);
+        let pin = hex::decode("3a0603d3a00c05a80a6ded4743c16aaac7b1e62cdcc7e362e7ce418659b96400")
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let inference = Arc::new(Inference::new(InferenceConfig {
+            library: Some(library.into()),
+            threads: 2,
+            ..InferenceConfig::default()
+        }));
+        inference.ensure_workload(SEARCH);
+        let tokens = vec![(1..=64).collect::<Vec<u32>>(), (101..=164).collect()];
+        let inputs = vec![(
+            "input_ids".into(),
+            Tensor {
+                shape: vec![2, 64],
+                data: TensorData::I64(tokens.iter().flatten().map(|&v| i64::from(v)).collect()),
+            },
+        )];
+        let named = inference
+            .admit_named_run()
+            .unwrap()
+            .run(
+                approval("siglip-test", pin),
+                path.clone(),
+                inputs,
+                vec!["pooler_output".into()],
+                deadline(),
+            )
+            .await
+            .unwrap();
+        let expected = inference
+            .embed_tokens(SEARCH.id, Needs::ANY, &path, tokens, EmbeddingPooling::Auto)
+            .await
+            .unwrap();
+        assert_eq!(named[0].1.shape, [2, 768]);
+        assert_eq!(expected.len(), 2);
+        let actual = named[0].1.as_f32().unwrap();
+        for (&named, legacy) in actual.iter().zip(expected.into_iter().flatten()) {
+            assert!((named - legacy).abs() <= 1e-5, "{named} != {legacy}");
+        }
     }
 
     #[test]

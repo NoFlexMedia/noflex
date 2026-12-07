@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // Test-fixture plugin for noflex-plugin-host's `host-net` suite. A
-// `work-added` notify-event for work `net` whose title is
+// `work-added` event whose title is
 // `METHOD URL [body-len]` drives
 // a host-performed HTTP request from inside the guest (an optional
 // third field generates a body of that many bytes, for the size-cap
@@ -14,7 +14,7 @@
 
 wit_bindgen::generate!({
     path: "../../../../noflex-plugin-wit/wit",
-    world: "notifier-plugin",
+    world: "event-consumer-plugin",
     generate_all,
 });
 
@@ -25,10 +25,10 @@ static NOFLEX_MANIFEST: [u8; include_bytes!("manifest.toml").len()] =
 
 use std::sync::Mutex;
 
-use exports::noflex::plugin::{background, notifier};
+use exports::noflex::plugin::{background, event_consumer};
 use noflex::plugin::{
     host_net,
-    types::{NotifyEvent, PluginError},
+    types::{EventEnvelope, EventPayload, PluginError},
 };
 
 static RECEIVED: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -62,14 +62,14 @@ async fn drive(payload: &str) -> String {
     }
 }
 
-impl notifier::Guest for Fixture {
-    async fn notify(event: NotifyEvent) -> Result<(), PluginError> {
-        let NotifyEvent::WorkAdded(added) = event else {
+impl event_consumer::Guest for Fixture {
+    async fn on_event(events: Vec<EventEnvelope>) -> Result<(), PluginError> {
+        let [event]: [EventEnvelope; 1] = events
+            .try_into()
+            .map_err(|_| PluginError::BadInput("expected one event".into()))?;
+        let EventPayload::WorkAdded(added) = event.payload else {
             return Ok(());
         };
-        if added.work != "net" {
-            return Ok(());
-        }
         let line = drive(&added.title).await;
         RECEIVED.lock().expect("received log poisoned").push(line);
         Ok(())

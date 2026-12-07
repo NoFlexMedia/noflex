@@ -602,7 +602,10 @@ async fn external_sidecar_persists_as_subtitle_track() {
 
 #[tokio::test]
 async fn scan_emits_domain_events() {
-    use noflex_core::{DomainEvent, DomainEventBus};
+    use noflex_core::{DomainEvent, DomainEventBus, WorkKind, events::EventChange};
+    use noflex_storage::domain::{
+        DurableTopic, PluginEventDisposition, PluginEventPayload, ScannedMediaFileChange,
+    };
 
     let h = common::build(LibraryKind::Movies).await;
     common::touch(
@@ -618,7 +621,7 @@ async fn scan_emits_domain_events() {
     let summary = scanner.scan_library(h.library_id).await.expect("scan");
     assert_eq!(summary.added, 1);
 
-    // Deterministic order: started → per-work creates → completed.
+    // Creation is announced before the first file, and completion after both.
     match rx.recv().await.expect("scan-started") {
         DomainEvent::ScanStarted {
             library,
@@ -641,8 +644,24 @@ async fn scan_emits_domain_events() {
         }
         other => panic!("expected WorkAdded, got {other:?}"),
     };
-    match rx.recv().await.expect("scan-completed") {
+    let (matrix_file, addition) = match rx.recv().await.expect("media-file-changed") {
+        DomainEvent::MediaFileChanged {
+            id,
+            library,
+            media_file,
+            work: Some(work),
+            change: EventChange::Added,
+            ..
+        } => {
+            assert_eq!(library, h.library_id);
+            assert_eq!(work, matrix_work);
+            (media_file, id)
+        }
+        other => panic!("expected a committed media addition, got {other:?}"),
+    };
+    let completion = match rx.recv().await.expect("scan-completed") {
         DomainEvent::ScanCompleted {
+            id,
             library,
             added,
             updated,
@@ -657,9 +676,21 @@ async fn scan_emits_domain_events() {
             assert_eq!(added_works, vec![matrix_work]);
             assert!(updated_works.is_empty());
             assert!(removed_works.is_empty());
+            id
         }
         other => panic!("expected ScanCompleted, got {other:?}"),
-    }
+    };
+    let delivery = h
+        .storage
+        .claim_plugin_event(
+            "scanner-test",
+            DurableTopic::ScanCompleted,
+            time::OffsetDateTime::now_utc(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(delivery.id, completion);
     assert!(rx.try_recv().is_err(), "no further events on first scan");
 
     // An unchanged rescan emits the lifecycle pair but no WorkAdded.
@@ -704,6 +735,16 @@ async fn scan_emits_domain_events() {
         rx.recv().await.expect("update rescan started"),
         DomainEvent::ScanStarted { .. }
     ));
+    let DomainEvent::MediaFileChanged {
+        id: update,
+        media_file,
+        change: EventChange::Updated,
+        ..
+    } = rx.recv().await.expect("media updated")
+    else {
+        panic!("expected a committed update")
+    };
+    assert_eq!(media_file, matrix_file);
     match rx.recv().await.expect("update rescan completed") {
         DomainEvent::ScanCompleted {
             added,
@@ -728,6 +769,16 @@ async fn scan_emits_domain_events() {
         rx.recv().await.expect("remove scan started"),
         DomainEvent::ScanStarted { .. }
     ));
+    let DomainEvent::MediaFileChanged {
+        id: removal,
+        media_file,
+        change: EventChange::Removed,
+        ..
+    } = rx.recv().await.expect("media removed")
+    else {
+        panic!("expected a committed removal")
+    };
+    assert_eq!(media_file, matrix_file);
     match rx.recv().await.expect("remove scan completed") {
         DomainEvent::ScanCompleted {
             removed,
@@ -739,6 +790,106 @@ async fn scan_emits_domain_events() {
         }
         other => panic!("expected ScanCompleted, got {other:?}"),
     }
+
+    let now = time::OffsetDateTime::now_utc();
+    let topic = DurableTopic::MediaFileChanged;
+    for (id, change) in [
+        (addition, EventChange::Added),
+        (update, EventChange::Updated),
+        (removal, EventChange::Removed),
+    ] {
+        let delivery = h
+            .storage
+            .claim_plugin_event("scanner-test", topic, now)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(delivery.id, id);
+        assert_eq!(delivery.library_id, h.library_id);
+        assert_eq!(
+            delivery.payload,
+            PluginEventPayload::MediaFileChanged(ScannedMediaFileChange {
+                media_file: matrix_file,
+                work: matrix_work,
+                kind: WorkKind::Movie,
+                change,
+            })
+        );
+        assert!(
+            h.storage
+                .settle_plugin_event(
+                    "scanner-test",
+                    topic,
+                    &delivery,
+                    PluginEventDisposition::Advance,
+                    now
+                )
+                .await
+                .unwrap()
+        );
+    }
+    assert!(
+        h.storage
+            .claim_plugin_event("scanner-test", topic, now)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn scan_persists_completion_and_file_changes_without_a_domain_bus() {
+    use noflex_storage::domain::{DurableTopic, PluginEventPayload};
+
+    let h = common::build(LibraryKind::Movies).await;
+    common::touch(&h.lib_root, "The Matrix (1999).mkv", b"matrix-v1");
+    let scanner = FilesystemScanner::new(h.storage.clone());
+    scanner.scan_library(h.library_id).await.expect("scan");
+    let completion = h
+        .storage
+        .claim_plugin_event(
+            "scanner-test",
+            DurableTopic::ScanCompleted,
+            time::OffsetDateTime::now_utc(),
+        )
+        .await
+        .expect("read outbox")
+        .expect("completion committed without a bus");
+    assert_eq!(completion.library_id, h.library_id);
+    let PluginEventPayload::ScanCompleted {
+        added,
+        updated,
+        removed,
+        works,
+    } = completion.payload
+    else {
+        panic!("expected a scan completion")
+    };
+    assert_eq!((added, updated, removed), (1, 0, 0));
+    let [work] = works.added[..] else {
+        panic!("expected one added work")
+    };
+    let work = h
+        .storage
+        .get_work(work)
+        .await
+        .expect("read work")
+        .expect("work committed");
+    assert_eq!(work.title, "The Matrix");
+    assert!(works.updated.is_empty() && works.removed.is_empty());
+    let file = h
+        .storage
+        .claim_plugin_event(
+            "scanner-test",
+            DurableTopic::MediaFileChanged,
+            time::OffsetDateTime::now_utc(),
+        )
+        .await
+        .unwrap()
+        .expect("file occurrence committed without a bus");
+    assert!(
+        matches!(file.payload, PluginEventPayload::MediaFileChanged(change) if change.work == work.id)
+    );
 }
 
 // ---- Versions ------------------------------------------------------------

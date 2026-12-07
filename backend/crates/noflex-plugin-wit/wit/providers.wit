@@ -1,0 +1,115 @@
+package noflex:plugin@0.1.0;
+
+// SPDX-License-Identifier: AGPL-3.0-only
+
+interface host-providers {
+    use types.{external-id, work-kind, rating};
+
+    /// A versioned operation of a qualified contract such as `owner/contract`.
+    record operation {
+        contract: string,
+        major: u16,
+        min-minor: u16,
+        name: string,
+    }
+
+    enum embedding-purpose { works, photos }
+
+    record embed-document {
+        title: string,
+        text: string,
+    }
+
+    variant embed-input {
+        query(string),
+        document(embed-document),
+    }
+
+    record embedding-model {
+        namespace: string,
+        model-id: string,
+        dimensions: u32,
+        purpose: embedding-purpose,
+    }
+
+    record candidate {
+        plugin-id: string,
+        minor: u16,
+        embedding: option<embedding-model>,
+    }
+
+    enum call-error {
+        denied,
+        invalid-request,
+        payload-too-large,
+        unavailable,
+        reentrant,
+        limit-exceeded,
+        deadline-exceeded,
+        failed,
+    }
+
+    record answer {
+        provider: candidate,
+        payload: list<u8>,
+    }
+
+    record ratings-answer {
+        provider: candidate,
+        ratings: list<rating>,
+    }
+
+    record embeddings-answer {
+        provider: candidate,
+        vectors: list<list<f32>>,
+    }
+
+    /// Compatible live providers, in operator preference order. Standard
+    /// operations are `noflex/ratings:fetch` and `noflex/text-embeddings:embed`,
+    /// both version 1.0. Use their typed calls, not opaque invoke.
+    discover: async func(op: operation) -> result<list<candidate>, call-error>;
+
+    /// Dispatch at most once. An explicit provider must also be authorized.
+    invoke: async func(op: operation, provider-id: option<string>, payload: stream<u8>) -> result<answer, call-error>;
+
+    /// Retry only with another implementation that also declares the operation
+    /// idempotent, and only after an unavailable or failed attempt.
+    invoke-fallback: async func(op: operation, payload: stream<u8>) -> result<answer, call-error>;
+
+    fetch-ratings: async func(ids: list<external-id>, kind: work-kind, provider-id: option<string>, fallback: bool)
+        -> result<ratings-answer, call-error>;
+
+    /// Supply the exact model from discovery or from the consumer's index.
+    /// Neither automatic selection nor fallback crosses model identities.
+    embed-text: async func(model: embedding-model, inputs: list<embed-input>, provider-id: option<string>, fallback: bool)
+        -> result<embeddings-answer, call-error>;
+}
+
+interface provider-operations {
+    enum invocation-origin { hook, http-route, event, background }
+
+    record invocation {
+        contract: string,
+        major: u16,
+        minor: u16,
+        operation: string,
+        caller-plugin: string,
+        origin-plugin: string,
+        origin: invocation-origin,
+        /// The host's occurrence ID when a single event initiated the call.
+        origin-event-id: option<string>,
+        /// Attribution only; this ID grants no access to user data.
+        user-id: option<string>,
+        payload: list<u8>,
+    }
+
+    handle-operation: async func(req: invocation) -> result<stream<u8>>;
+}
+
+world provider-imports {
+    import host-providers;
+}
+
+world provider-plugin {
+    export provider-operations;
+}

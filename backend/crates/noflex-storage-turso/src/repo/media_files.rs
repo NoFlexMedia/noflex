@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use noflex_core::{EditionId, LibraryId, MediaFileId, WorkId};
+use noflex_core::{EditionId, LibraryId, MediaFileId, WorkId, WorkKind, events::EventChange};
 use noflex_storage::{
-    domain::{MediaFile, MediaRemoval},
+    domain::{MediaFile, MediaRemoval, PluginEventId, ScannedMediaFileChange},
     error::{StorageError, StorageResult},
 };
 use turso::{Connection, Value};
@@ -10,10 +10,10 @@ use turso::{Connection, Value};
 use crate::{
     convert::{
         blob_to_uuid, col_blob, col_int, col_text, col_text_opt, dt_to_text, parse_json,
-        text_to_dt, to_json, uuid_to_blob,
+        text_to_dt, text_to_work_kind, to_json, uuid_to_blob,
     },
     error::map_turso,
-    repo::media_streams,
+    repo::{media_streams, plugin_events},
 };
 
 const UPSERT: &str = "INSERT INTO media_files (\
@@ -82,6 +82,86 @@ pub(crate) async fn delete(conn: &Connection, id: MediaFileId) -> StorageResult<
         .await
         .map_err(map_turso)?;
     Ok(())
+}
+
+/// Must run in the scanner's serial write transaction.
+pub(crate) async fn upsert_scanned(
+    conn: &Connection,
+    library: LibraryId,
+    media: &MediaFile,
+    id: PluginEventId,
+) -> StorageResult<Option<ScannedMediaFileChange>> {
+    let change = match scanned_scope(conn, media.id).await? {
+        Some((source, ..)) if source == library => EventChange::Updated,
+        Some(_) => {
+            return Err(StorageError::InvalidInput(
+                "scanned file is outside its library".into(),
+            ));
+        }
+        None => EventChange::Added,
+    };
+    upsert(conn, media).await?;
+    let (_, work, kind) = scanned_scope(conn, media.id)
+        .await?
+        .filter(|(source, ..)| *source == library)
+        .ok_or_else(|| StorageError::InvalidInput("scanned file is outside its library".into()))?;
+    let event = ScannedMediaFileChange {
+        media_file: media.id,
+        work,
+        kind,
+        change,
+    };
+    Ok(plugin_events::append_media_change(conn, id, library, event)
+        .await?
+        .then_some(event))
+}
+
+/// Must run in the scanner's serial write transaction.
+pub(crate) async fn remove_scanned(
+    conn: &Connection,
+    library: LibraryId,
+    media: MediaFileId,
+    id: PluginEventId,
+) -> StorageResult<Option<(MediaRemoval, Option<ScannedMediaFileChange>)>> {
+    let Some((_, work, kind)) = scanned_scope(conn, media)
+        .await?
+        .filter(|(source, ..)| *source == library)
+    else {
+        return Ok(None);
+    };
+    let pruned = remove_and_prune(conn, media).await?;
+    let event = ScannedMediaFileChange {
+        media_file: media,
+        work,
+        kind,
+        change: EventChange::Removed,
+    };
+    let published = plugin_events::append_media_change(conn, id, library, event).await?;
+    Ok(Some((pruned, published.then_some(event))))
+}
+
+async fn scanned_scope(
+    conn: &Connection,
+    media_file: MediaFileId,
+) -> StorageResult<Option<(LibraryId, WorkId, WorkKind)>> {
+    let mut rows = conn
+        .query(
+            "SELECT w.library_id, w.id, w.kind FROM media_files m \
+             JOIN editions e ON e.id = m.edition_id JOIN works w ON w.id = e.work_id \
+             WHERE m.id = ?1",
+            vec![Value::Blob(uuid_to_blob(media_file.into_uuid()))],
+        )
+        .await
+        .map_err(map_turso)?;
+    let Some(row) = rows.next().await.map_err(map_turso)? else {
+        return Ok(None);
+    };
+    let uuid = |index| blob_to_uuid(col_blob(&row.get_value(index).map_err(map_turso)?)?);
+    Ok(Some((
+        LibraryId::from_uuid(uuid(0)?),
+        WorkId::from_uuid(uuid(1)?),
+        text_to_work_kind(col_text(&row.get_value(2).map_err(map_turso)?)?)?,
+    )))
 }
 
 /// Runs inside the caller's transaction. Target-polymorphic rows have no

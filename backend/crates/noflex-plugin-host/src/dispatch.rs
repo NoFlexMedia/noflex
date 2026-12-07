@@ -19,6 +19,7 @@ use crate::{
     assets::AssetError,
     bindings::{
         embedder::noflex::plugin::{host_assets, host_inference, types as embedder_types},
+        event_consumer::noflex::plugin::{host_events, types as event_types},
         metadata_only::{
             MetadataPlugin,
             noflex::plugin::{
@@ -47,9 +48,10 @@ pub(crate) const MAX_TASK_PAYLOAD_BYTES: usize = 1024 * 1024;
 /// [`CallTable::hook`] is the store's [`TaskGroupHook`], which tracks the
 /// group whose thread the store is running. Every dispatched call registers
 /// an entry (`user: None` when unbound), so a reused group id never inherits
-/// a stale binding. [`CallRegistration`] removes the entry on drop, which
-/// makes cleanup cancel-safe; the sequence number keeps a late drop from
-/// evicting a newer call under the same id.
+/// a stale binding. [`CallRegistration`] revokes the principal on drop;
+/// ingress entries keep charging the slot until their group's last guest
+/// task exits. The sequence number prevents a late drop from affecting a
+/// newer call under the same id.
 #[derive(Clone, Default)]
 pub(crate) struct CallTable(Arc<Mutex<CallTableInner>>);
 
@@ -57,6 +59,7 @@ pub(crate) struct CallTable(Arc<Mutex<CallTableInner>>);
 struct CallTableInner {
     next_seq: u64,
     calls: HashMap<TaskGroupId, CallEntry>,
+    analysis_sources: HashMap<TaskGroupId, Arc<crate::analysis::ScopedSource>>,
     /// The group whose thread the store is running, if any.
     current: Option<TaskGroupId>,
 }
@@ -65,24 +68,95 @@ struct CallEntry {
     seq: u64,
     user: Option<noflex_core::UserId>,
     deadline: Instant,
+    route: Option<RouteAuthority>,
+    provider: ProviderAuthority,
+    provider_scope: crate::providers::ProviderScope,
+    publish_token: bool,
 }
 
-/// Live registration of one call; dropping it unregisters.
+enum ProviderAuthority {
+    Root(crate::providers::ProviderOrigin),
+    Delegated(crate::providers::ProviderTrace),
+}
+
+struct RouteAuthority {
+    lifetime: crate::http_routes::RouteLifetime,
+    _permit: Arc<crate::http_routes::RoutePermit>,
+    finished: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+impl CallEntry {
+    fn route_running(&self, now: Instant) -> bool {
+        self.route
+            .as_ref()
+            .is_none_or(|route| route.lifetime.generation_live() && now < self.deadline)
+    }
+
+    fn route_active(&self, now: Instant) -> bool {
+        self.route_running(now)
+            && self
+                .route
+                .as_ref()
+                .is_none_or(|route| route.lifetime.client_connected())
+    }
+
+    fn provider_active(&self, now: Instant) -> bool {
+        match &self.provider {
+            ProviderAuthority::Root(_) => true,
+            ProviderAuthority::Delegated(trace) => now < self.deadline && trace.is_live(),
+        }
+    }
+}
+
+/// A signed-in HTTP caller's binding, usable after an import has yielded.
+pub(crate) struct AuthenticatedRoute {
+    table: CallTable,
+    group: TaskGroupId,
+    seq: u64,
+    user: noflex_core::UserId,
+}
+
+impl AuthenticatedRoute {
+    /// The authenticated user, if the same call still owns this binding.
+    pub(crate) fn user(&self) -> Option<noflex_core::UserId> {
+        let table = self.table.lock();
+        let entry = table.calls.get(&self.group)?;
+        (entry.seq == self.seq
+            && entry.user == Some(self.user)
+            && entry.route_active(Instant::now()))
+        .then_some(self.user)
+    }
+}
+
+/// Live user binding of one call; dropping it revokes the binding.
 pub(crate) struct CallRegistration {
     table: CallTable,
     group: TaskGroupId,
     seq: u64,
+    provider_scope: crate::providers::ProviderScope,
 }
 
 impl Drop for CallRegistration {
     fn drop(&mut self) {
+        self.provider_scope.retire();
         let mut table = self.table.lock();
         if table
             .calls
             .get(&self.group)
             .is_some_and(|entry| entry.seq == self.seq)
+            && let Some(source) = table.analysis_sources.remove(&self.group)
         {
-            table.calls.remove(&self.group);
+            source.retire();
+        }
+        if let Some(entry) = table.calls.get_mut(&self.group)
+            && entry.seq == self.seq
+        {
+            if entry.route.is_some() || matches!(entry.provider, ProviderAuthority::Delegated(_)) {
+                // Keep the revoked entry until any remaining guest subtasks exit.
+                entry.user = None;
+            } else {
+                table.calls.remove(&self.group);
+            }
         }
     }
 }
@@ -96,7 +170,14 @@ impl TaskGroupHook for CallTracker {
     }
 
     fn handle_enter(&mut self, group: TaskGroupId) -> wasmtime::Result<()> {
-        self.0.lock().current = Some(group);
+        let mut table = self.0.lock();
+        if let Some(entry) = table.calls.get(&group) {
+            let now = Instant::now();
+            if !entry.route_running(now) || !entry.provider_active(now) {
+                return Err(wasmtime::Error::msg("scoped invocation ended"));
+            }
+        }
+        table.current = Some(group);
         Ok(())
     }
 
@@ -108,7 +189,19 @@ impl TaskGroupHook for CallTracker {
         Ok(())
     }
 
-    fn handle_finish(&mut self, _: TaskGroupId) -> wasmtime::Result<()> {
+    fn handle_finish(&mut self, group: TaskGroupId) -> wasmtime::Result<()> {
+        let mut table = self.0.lock();
+        if table.calls.get(&group).is_some_and(|entry| {
+            entry.route.is_some() || matches!(entry.provider, ProviderAuthority::Delegated(_))
+        }) {
+            let finished = table
+                .calls
+                .remove(&group)
+                .and_then(|entry| entry.route?.finished);
+            if let Some(finished) = finished {
+                let _ = finished.send(());
+            }
+        }
         Ok(())
     }
 }
@@ -127,12 +220,174 @@ impl CallTable {
         CallTracker(self.clone())
     }
 
+    /// Bind a core export's principal for imports and delegated calls.
     pub(crate) fn register(
         &self,
         group: TaskGroupId,
         user: Option<noflex_core::UserId>,
         deadline: Instant,
     ) -> CallRegistration {
+        self.register_root(
+            group,
+            user,
+            deadline,
+            crate::providers::ProviderOrigin::Hook,
+        )
+    }
+
+    /// Bind the source of a root export before it can initiate delegation.
+    pub(crate) fn register_root(
+        &self,
+        group: TaskGroupId,
+        user: Option<noflex_core::UserId>,
+        deadline: Instant,
+        origin: crate::providers::ProviderOrigin,
+    ) -> CallRegistration {
+        self.register_call(
+            group,
+            user,
+            deadline,
+            None,
+            ProviderAuthority::Root(origin),
+            false,
+        )
+    }
+
+    /// Give a fresh unbound timer dispatch one publication token. Enqueued,
+    /// continued and user-bound calls use `register_root` on the same hook.
+    pub(crate) fn register_event_timer(
+        &self,
+        group: TaskGroupId,
+        deadline: Instant,
+    ) -> CallRegistration {
+        self.register_call(
+            group,
+            None,
+            deadline,
+            None,
+            ProviderAuthority::Root(crate::providers::ProviderOrigin::Background),
+            true,
+        )
+    }
+
+    /// Bind a borrowed media source to just this analysis task group.
+    pub(crate) fn register_analysis(
+        &self,
+        group: TaskGroupId,
+        deadline: Instant,
+        source: Arc<crate::analysis::ScopedSource>,
+    ) -> CallRegistration {
+        let registration = self.register(group, None, deadline);
+        self.lock().analysis_sources.insert(group, source);
+        registration
+    }
+
+    /// Capture the current call's source before yielding to the executor.
+    pub(crate) fn analysis_source(&self) -> Option<Arc<crate::analysis::ScopedSource>> {
+        let table = self.lock();
+        let group = table.current?;
+        (table.calls.get(&group)?.deadline > Instant::now())
+            .then(|| table.analysis_sources.get(&group).cloned())
+            .flatten()
+    }
+
+    /// Charge the matched route generation until its task group exits. Public
+    /// routes bind no user, including in subtasks.
+    pub(crate) fn register_http_route(
+        &self,
+        group: TaskGroupId,
+        user: Option<noflex_core::UserId>,
+        deadline: Instant,
+        lifetime: crate::http_routes::RouteLifetime,
+        permit: Arc<crate::http_routes::RoutePermit>,
+        finished: Option<tokio::sync::oneshot::Sender<()>>,
+    ) -> CallRegistration {
+        self.register_call(
+            group,
+            user,
+            deadline,
+            Some(RouteAuthority {
+                lifetime,
+                _permit: permit,
+                finished,
+            }),
+            ProviderAuthority::Root(crate::providers::ProviderOrigin::HttpRoute),
+            false,
+        )
+    }
+
+    /// Delegation carries attributed identity in the trace, never a principal
+    /// or an event-publication token that a host import could exercise.
+    pub(crate) fn register_provider(
+        &self,
+        group: TaskGroupId,
+        deadline: Instant,
+        trace: crate::providers::ProviderTrace,
+    ) -> CallRegistration {
+        self.register_call(
+            group,
+            None,
+            deadline,
+            None,
+            ProviderAuthority::Delegated(trace),
+            false,
+        )
+    }
+
+    /// Charge a discovery or invocation to the initiating export's shared budget.
+    pub(crate) fn provider_context(
+        &self,
+        plugin: &PluginId,
+        context: crate::providers::ProviderContext,
+    ) -> Result<(crate::providers::ProviderTrace, Instant), crate::providers::CallError> {
+        use crate::providers::{CallError, ProviderTrace};
+
+        self.with_current(|entry| {
+            let now = Instant::now();
+            if now >= entry.deadline {
+                return Err(CallError::DeadlineExceeded);
+            }
+            if !entry.route_active(now) || !entry.provider_active(now) {
+                return Err(CallError::Denied);
+            }
+            entry.provider_scope.charge()?;
+            let trace = match &entry.provider {
+                ProviderAuthority::Root(origin) => ProviderTrace::root(
+                    plugin.clone(),
+                    context,
+                    entry.provider_scope.clone(),
+                    entry.user,
+                    origin.clone(),
+                ),
+                ProviderAuthority::Delegated(trace) => trace.clone(),
+            };
+            Ok((trace, entry.deadline))
+        })
+        .ok_or(CallError::Denied)?
+    }
+
+    /// Snapshot the current delegation before a privileged import can suspend.
+    pub(crate) fn provider_import(&self) -> Option<crate::providers::ProviderImport> {
+        self.with_current(|entry| match &entry.provider {
+            ProviderAuthority::Root(_) => None,
+            ProviderAuthority::Delegated(trace) => Some(trace.import_authority(entry.deadline)),
+        })
+        .flatten()
+    }
+
+    fn register_call(
+        &self,
+        group: TaskGroupId,
+        user: Option<noflex_core::UserId>,
+        deadline: Instant,
+        route: Option<RouteAuthority>,
+        provider: ProviderAuthority,
+        publish_token: bool,
+    ) -> CallRegistration {
+        let provider_scope = match &provider {
+            ProviderAuthority::Root(_) => crate::providers::ProviderScope::default(),
+            ProviderAuthority::Delegated(trace) => trace.scope().clone(),
+        };
         let mut table = self.lock();
         table.next_seq += 1;
         let seq = table.next_seq;
@@ -142,13 +397,50 @@ impl CallTable {
                 seq,
                 user,
                 deadline,
+                route,
+                provider,
+                provider_scope: provider_scope.clone(),
+                publish_token,
             },
         );
         CallRegistration {
             table: self.clone(),
             group,
             seq,
+            provider_scope,
         }
+    }
+
+    /// Capture authenticated ingress, not a user assigned to a job or event.
+    pub(crate) fn authenticated_route(&self) -> Option<AuthenticatedRoute> {
+        let table = self.lock();
+        let group = table.current?;
+        let entry = table.calls.get(&group)?;
+        if !matches!(
+            entry.provider,
+            ProviderAuthority::Root(crate::providers::ProviderOrigin::HttpRoute)
+        ) || entry.route.is_none()
+            || !entry.route_active(Instant::now())
+        {
+            return None;
+        }
+        Some(AuthenticatedRoute {
+            table: self.clone(),
+            group,
+            seq: entry.seq,
+            user: entry.user?,
+        })
+    }
+
+    fn take_publication_token(&self, now: Instant) -> bool {
+        let mut table = self.lock();
+        let Some(group) = table.current else {
+            return false;
+        };
+        table
+            .calls
+            .get_mut(&group)
+            .is_some_and(|entry| entry.deadline > now && std::mem::take(&mut entry.publish_token))
     }
 
     fn with_current<R>(&self, f: impl FnOnce(&CallEntry) -> R) -> Option<R> {
@@ -159,12 +451,14 @@ impl CallTable {
             .map(f)
     }
 
-    /// True when the call the store is running has passed its deadline.
-    /// Called from the epoch callback.
+    /// True when the running call exceeded its deadline or lost the authority
+    /// of its ingress generation or delegate ancestry. Used by the epoch callback.
     pub(crate) fn current_overdue(&self) -> bool {
         let now = Instant::now();
-        self.with_current(|entry| entry.deadline <= now)
-            .unwrap_or(false)
+        self.with_current(|entry| {
+            entry.deadline <= now || !entry.route_running(now) || !entry.provider_active(now)
+        })
+        .unwrap_or(false)
     }
 }
 
@@ -178,7 +472,7 @@ pub(crate) fn current_principal(
     access
         .get()
         .calls
-        .with_current(|entry| entry.user)
+        .with_current(|entry| entry.user.filter(|_| entry.route_active(Instant::now())))
         .flatten()
 }
 
@@ -228,6 +522,9 @@ pub struct PluginCtx {
     /// read-only lookups without ever exposing the trait itself to
     /// the plugin.
     pub storage: Option<Arc<dyn Storage>>,
+    /// This generation's access to the server's confined media service.
+    pub(crate) media: Option<crate::media::MediaAccess>,
+    pub(crate) analysis: Option<Arc<crate::analysis::AnalysisService>>,
     /// Where names under `models/` resolve instead; see [`crate::local_model`].
     pub models_dir: Option<PathBuf>,
     /// How `host-inference` reads vectors out of this instance's model.
@@ -246,11 +543,17 @@ pub struct PluginCtx {
     pub pressure: crate::PressureHandle,
     /// In-flight export calls: who each acts for and when it is due.
     pub(crate) calls: CallTable,
+    /// Revoked on unload or replacement, without tearing down a store mid-call.
+    pub(crate) activation: crate::activation::Activation,
+    /// The store's provider access, valid only while this load is current.
+    pub(crate) providers: Option<crate::providers::ProviderContext>,
     /// The manifest's `tag_namespaces`, the only ones `host-tags` writes.
     pub tag_namespaces: Vec<String>,
     /// Where library writes are announced, so search, recommendations and
     /// the planner hear of them.
     pub events: Option<noflex_core::DomainEventBus>,
+    event_publications: Arc<[crate::events::EventPublication]>,
+    publication_rate: Arc<crate::events::PublicationRate>,
 
     wasi: WasiCtx,
     table: ResourceTable,
@@ -271,6 +574,9 @@ pub struct PluginCtxParts {
     pub declared_tasks: Vec<String>,
     pub http_egress_hosts: Vec<String>,
     pub storage: Option<Arc<dyn Storage>>,
+    /// Shared across stores rebuilt for this generation.
+    pub(crate) media: Option<crate::media::MediaAccess>,
+    pub(crate) analysis: Option<Arc<crate::analysis::AnalysisService>>,
     pub assets: Option<crate::Assets>,
     pub models_dir: Option<PathBuf>,
     pub embedding_pooling: crate::inference::EmbeddingPooling,
@@ -286,13 +592,19 @@ pub struct PluginCtxParts {
     pub reclaim_idle: std::time::Duration,
     /// Signalled to ask the instance task to recycle an idle instance.
     pub reclaim: Arc<tokio::sync::Notify>,
+    /// Provider identity to preserve when rebuilding the store.
+    pub(crate) providers: crate::providers::ProviderContext,
+    /// Authorization survives instance recycling, but not a replacement load.
+    pub(crate) activation: crate::activation::Activation,
     pub tag_namespaces: Vec<String>,
     pub events: Option<noflex_core::DomainEventBus>,
+    pub(crate) event_publications: Arc<[crate::events::EventPublication]>,
+    pub(crate) publication_rate: Arc<crate::events::PublicationRate>,
 }
 
 impl PluginCtxParts {
     pub fn build(&self) -> PluginCtx {
-        PluginCtx::with_storage_and_secrets(
+        let mut ctx = PluginCtx::with_storage_and_secrets(
             self.plugin_id.clone(),
             self.config_toml.clone(),
             self.declared_secrets.clone(),
@@ -311,7 +623,14 @@ impl PluginCtxParts {
         .with_limits_reporting(self.limits.clone(), self.memory.clone())
         .with_pressure(self.pressure.clone())
         .with_tag_namespaces(self.tag_namespaces.clone())
-        .with_events(self.events.clone())
+        .with_events(self.events.clone());
+        ctx.event_publications = self.event_publications.clone();
+        ctx.publication_rate = self.publication_rate.clone();
+        ctx.media = self.media.clone();
+        ctx.analysis = self.analysis.clone();
+        ctx.providers = Some(self.providers.clone());
+        ctx.activation = self.activation.clone();
+        ctx
     }
 }
 
@@ -365,6 +684,8 @@ impl PluginCtx {
             declared_tasks: Vec::new(),
             http_egress_hosts: Vec::new(),
             storage,
+            media: None,
+            analysis: None,
             assets: None,
             models_dir: None,
             embedding_pooling: Default::default(),
@@ -374,8 +695,12 @@ impl PluginCtx {
             limits,
             pressure: crate::PressureHandle::unmonitored(),
             calls: CallTable::default(),
+            activation: crate::activation::Activation::default(),
+            providers: None,
             tag_namespaces: Vec::new(),
             events: None,
+            event_publications: Arc::default(),
+            publication_rate: Arc::default(),
             wasi,
             table: ResourceTable::new(),
         }
@@ -452,6 +777,68 @@ impl PluginCtx {
     pub fn with_events(mut self, events: Option<noflex_core::DomainEventBus>) -> Self {
         self.events = events;
         self
+    }
+}
+
+impl host_events::Host for PluginCtx {
+    fn publish(
+        &mut self,
+        topic: String,
+        version: u32,
+        data: Vec<u8>,
+    ) -> wasmtime::Result<Result<(), event_types::PluginError>> {
+        let result = self.publish_event(topic, version, data);
+        tracing::info!(target: crate::audit::TARGET, plugin = %self.plugin_id,
+            event = "custom_event_publish", granted = result.is_ok());
+        Ok(result)
+    }
+}
+
+impl PluginCtx {
+    fn publish_event(
+        &self,
+        topic: String,
+        version: u32,
+        data: Vec<u8>,
+    ) -> Result<(), event_types::PluginError> {
+        use event_types::PluginError;
+
+        if !self.activation.is_live()
+            || !has_capability(&self.declared_capabilities, "events.publish")
+            || crate::events::custom_namespace(&topic) != Some(self.plugin_id.0.as_str())
+        {
+            return Err(PluginError::CapabilityDenied("events.publish".into()));
+        }
+        let publication = self
+            .event_publications
+            .iter()
+            .find(|p| p.topic == topic && p.version == version)
+            .ok_or_else(|| PluginError::CapabilityDenied("events.publish".into()))?;
+        if data.len() > crate::events::MAX_CUSTOM_BYTES {
+            return Err(PluginError::BadInput("custom event exceeds 16 KiB".into()));
+        }
+        let now = Instant::now();
+        if !self.calls.take_publication_token(now) {
+            return Err(PluginError::CapabilityDenied(
+                "no event publication token".into(),
+            ));
+        }
+        let bus = self
+            .events
+            .as_ref()
+            .ok_or_else(|| PluginError::Unavailable("event bus".into()))?;
+        if self.publication_rate.admit(now)
+            && bus.try_publish_custom(noflex_core::events::CustomEvent {
+                topic,
+                version,
+                payload: data.into(),
+                subscribers: publication.subscribers.clone().into(),
+            })
+        {
+            Ok(())
+        } else {
+            Err(PluginError::RateLimited(1))
+        }
     }
 }
 
@@ -1184,59 +1571,488 @@ impl host_inference::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
     ) -> wasmtime::Result<Result<Vec<Vec<f32>>, embedder_types::PluginError>> {
         use embedder_types::PluginError;
 
-        let (plugin_id, capabilities, assets, models_dir, pooling, inference, needs, workload) =
-            accessor.with(|mut access| {
-                let ctx = access.get();
-                (
-                    ctx.plugin_id.clone(),
-                    ctx.declared_capabilities.clone(),
-                    ctx.assets.clone(),
-                    ctx.models_dir.clone(),
-                    ctx.embedding_pooling,
-                    ctx.inference.clone(),
-                    ctx.inference_needs,
-                    ctx.inference_workload,
-                )
-            });
+        let (
+            plugin_id,
+            capability,
+            assets,
+            models_dir,
+            pooling,
+            inference,
+            needs,
+            workload,
+            activation,
+            deadline,
+            delegation,
+        ) = accessor.with(|mut access| {
+            let ctx = access.get();
+            (
+                ctx.plugin_id.clone(),
+                inference_capability(&ctx.declared_capabilities),
+                ctx.assets.clone(),
+                ctx.models_dir.clone(),
+                ctx.embedding_pooling,
+                ctx.inference.clone(),
+                ctx.inference_needs,
+                ctx.inference_workload,
+                ctx.activation.clone(),
+                ctx.calls
+                    .with_current(|entry| entry.deadline)
+                    .unwrap_or_else(|| Instant::now() + std::time::Duration::from_secs(30)),
+                ctx.calls.provider_import().map(Arc::new),
+            )
+        });
+        let authorize = || {
+            check_named_live(&activation)?;
+            if delegation
+                .as_ref()
+                .is_none_or(|call| call.allows_embed_tokens())
+            {
+                Ok(())
+            } else {
+                Err(PluginError::CapabilityDenied(
+                    "legacy embedding is not authorized for this provider call".into(),
+                ))
+            }
+        };
         let sequences = tokens.len() as u64;
-        let finish = |result: Result<Vec<Vec<f32>>, PluginError>| {
-            crate::audit::inference_run(&plugin_id.0, &model, sequences, result.is_ok());
-            Ok(result)
-        };
-        if !has_capability(&capabilities, "inference.run") {
-            return finish(Err(PluginError::CapabilityDenied(
-                "host-inference requires the `inference.run` capability".into(),
-            )));
-        }
-        let Some(resolved) =
-            crate::local_model::resolve_asset(assets.as_ref(), models_dir.as_deref(), &model).await
-        else {
-            return finish(Err(PluginError::Unavailable(
-                "asset store not configured on this host".into(),
-            )));
-        };
-        let path = match resolved {
-            Ok(path) => path,
-            Err(AssetError::NotFound) => return finish(Err(PluginError::NotFound)),
-            Err(AssetError::Escapes) => {
-                return finish(Err(PluginError::CapabilityDenied(format!(
-                    "model `{model}` escapes the configured asset directory"
-                ))));
+        let overdue = || PluginError::Unavailable("embedding deadline exceeded".into());
+        let result = tokio::time::timeout_at(deadline.into(), async {
+            authorize()?;
+            capability?;
+            if Instant::now() >= deadline {
+                return Err(overdue());
             }
-            Err(AssetError::Unavailable(why)) => return finish(Err(PluginError::Unavailable(why))),
-            Err(e) => {
-                return finish(Err(PluginError::BadInput(format!(
-                    "invalid model `{model}`: {e}"
-                ))));
-            }
-        };
-        inference.ensure_workload(workload);
-        finish(
+            let resolved =
+                crate::local_model::resolve_asset(assets.as_ref(), models_dir.as_deref(), &model)
+                    .await;
+            authorize()?;
+            let path = match resolved {
+                None => {
+                    return Err(PluginError::Unavailable(
+                        "asset store not configured on this host".into(),
+                    ));
+                }
+                Some(Ok(path)) => path,
+                Some(Err(AssetError::NotFound)) => return Err(PluginError::NotFound),
+                Some(Err(AssetError::Escapes)) => {
+                    return Err(PluginError::CapabilityDenied(format!(
+                        "model `{model}` escapes the configured asset directory"
+                    )));
+                }
+                Some(Err(AssetError::Unavailable(why))) => {
+                    return Err(PluginError::Unavailable(why));
+                }
+                Some(Err(e)) => {
+                    return Err(PluginError::BadInput(format!(
+                        "invalid model `{model}`: {e}"
+                    )));
+                }
+            };
+            inference.ensure_workload(workload);
+            let generation = activation.clone();
+            let authority = delegation.clone();
             inference
-                .embed_tokens(workload.id, needs, &path, tokens, pooling)
+                .embed_tokens_if(workload.id, needs, &path, tokens, pooling, move || {
+                    Instant::now() < deadline
+                        && generation.is_live()
+                        && authority
+                            .as_ref()
+                            .is_none_or(|call| call.allows_embed_tokens())
+                })
                 .await
-                .map_err(|e| PluginError::Unavailable(e.to_string())),
-        )
+                .map_err(|e| match e {
+                    crate::InferenceError::InvalidTensors(why) => PluginError::BadInput(why.into()),
+                    _ => PluginError::Unavailable(e.to_string()),
+                })
+        })
+        .await;
+        let result = authorize().and_then(|()| {
+            if Instant::now() >= deadline {
+                return Err(overdue());
+            }
+            result.unwrap_or_else(|_| Err(overdue()))
+        });
+        crate::audit::inference_run(&plugin_id.0, &model, sequences, result.is_ok());
+        Ok(result)
+    }
+
+    async fn list_models(
+        accessor: &Accessor<PluginCtx, Self>,
+        after: Option<String>,
+    ) -> wasmtime::Result<Result<Vec<String>, embedder_types::PluginError>> {
+        let audit = NamedRunAudit::new(accessor, "list", 0, 0);
+        let result = accessor.with(|mut access| {
+            let ctx = access.get();
+            check_named_live(&ctx.activation)?;
+            inference_capability(&ctx.declared_capabilities)?;
+            let models = approved_model_page(&ctx.config_toml, after.as_deref())?;
+            check_named_live(&ctx.activation)?;
+            Ok(models)
+        });
+        Ok(audit.finish(result))
+    }
+
+    async fn load_model(
+        accessor: &Accessor<PluginCtx, Self>,
+        model: String,
+    ) -> wasmtime::Result<Result<host_inference::ModelSignature, embedder_types::PluginError>> {
+        let audit = NamedRunAudit::new(accessor, "load", 0, 0);
+        let result = async {
+            let request = NamedRequest::get(accessor, model)?;
+            let run = request.admit()?;
+            let path = request.resolve().await?;
+            let result = run.load(request.model, path, request.deadline).await;
+            check_named_live(&request.activation)?;
+            let signature = result.map_err(named_run_error)?;
+            Ok(host_inference::ModelSignature {
+                inputs: signature.inputs.into_iter().map(wit_tensor_info).collect(),
+                outputs: signature.outputs.into_iter().map(wit_tensor_info).collect(),
+            })
+        }
+        .await;
+        Ok(audit.finish(result))
+    }
+
+    async fn unload_model(
+        accessor: &Accessor<PluginCtx, Self>,
+        model: String,
+    ) -> wasmtime::Result<Result<bool, embedder_types::PluginError>> {
+        let audit = NamedRunAudit::new(accessor, "unload", 0, 0);
+        let result = async {
+            let request = NamedRequest::get(accessor, model)?;
+            let result = request
+                .admit()?
+                .unload(request.model, request.deadline)
+                .await;
+            check_named_live(&request.activation)?;
+            result.map_err(named_run_error)
+        }
+        .await;
+        Ok(audit.finish(result))
+    }
+
+    async fn run(
+        accessor: &Accessor<PluginCtx, Self>,
+        model: String,
+        inputs: Vec<host_inference::NamedTensor>,
+        outputs: Vec<String>,
+    ) -> wasmtime::Result<Result<Vec<host_inference::NamedTensor>, embedder_types::PluginError>>
+    {
+        use embedder_types::PluginError;
+        use host_inference::NamedTensor;
+
+        use crate::inference::{MAX_NAMED_RANK, MAX_NAMED_TENSORS, Tensor};
+
+        let audit = NamedRunAudit::new(accessor, "named", inputs.len(), outputs.len());
+        let result = async {
+            let request = NamedRequest::get(accessor, model)?;
+            if inputs.len() > MAX_NAMED_TENSORS
+                || outputs.is_empty()
+                || outputs.len() > MAX_NAMED_TENSORS
+                || inputs
+                    .iter()
+                    .any(|tensor| tensor.shape.len() > MAX_NAMED_RANK)
+            {
+                return Err(PluginError::BadInput("invalid tensor count or rank".into()));
+            }
+            let run = request.admit()?;
+            let path = request.resolve().await?;
+            let inputs = inputs
+                .into_iter()
+                .map(|input| {
+                    let shape = input.shape.into_iter().map(|dim| dim as usize).collect();
+                    (
+                        input.name,
+                        Tensor {
+                            shape,
+                            data: from_wit_tensor(input.data),
+                        },
+                    )
+                })
+                .collect();
+            let result = run
+                .run(request.model, path, inputs, outputs, request.deadline)
+                .await;
+            check_named_live(&request.activation)?;
+            Ok(result
+                .map_err(named_run_error)?
+                .into_iter()
+                .map(|(name, tensor)| NamedTensor {
+                    name,
+                    shape: tensor.shape.into_iter().map(|dim| dim as u32).collect(),
+                    data: to_wit_tensor(tensor.data),
+                })
+                .collect())
+        }
+        .await;
+        Ok(audit.finish(result))
+    }
+}
+
+struct NamedRequest {
+    model: crate::inference::NamedModel,
+    inference: Arc<crate::Inference>,
+    models_dir: Option<PathBuf>,
+    activation: crate::activation::Activation,
+    deadline: Instant,
+}
+
+impl NamedRequest {
+    fn get(
+        accessor: &Accessor<PluginCtx, HasSelf<PluginCtx>>,
+        model: String,
+    ) -> Result<Self, embedder_types::PluginError> {
+        accessor.with(|mut access| {
+            let ctx = access.get();
+            check_named_live(&ctx.activation)?;
+            let sha256 = approved_graph(&ctx.declared_capabilities, &ctx.config_toml, &model)?;
+            let now = Instant::now();
+            let deadline = ctx
+                .calls
+                .with_current(|entry| entry.deadline)
+                .unwrap_or(now + std::time::Duration::from_secs(30));
+            Ok(Self {
+                model: crate::inference::NamedModel {
+                    owner: ctx.plugin_id.0.clone(),
+                    name: model,
+                    sha256,
+                    needs: ctx.inference_needs,
+                    workload: ctx.inference_workload,
+                },
+                inference: ctx.inference.clone(),
+                models_dir: ctx.models_dir.clone(),
+                activation: ctx.activation.clone(),
+                deadline,
+            })
+        })
+    }
+
+    fn admit(&self) -> Result<crate::inference::NamedRun, embedder_types::PluginError> {
+        check_named_live(&self.activation)?;
+        if Instant::now() >= self.deadline {
+            return Err(named_run_error(crate::InferenceError::Cancelled));
+        }
+        self.inference.admit_named_run().map_err(named_run_error)
+    }
+
+    async fn resolve(&self) -> Result<PathBuf, embedder_types::PluginError> {
+        use embedder_types::PluginError;
+        let root = self
+            .models_dir
+            .as_deref()
+            .ok_or_else(|| PluginError::Unavailable("model assets are not configured".into()))?;
+        let asset = &self.model.name[crate::local_model::MODELS_PREFIX.len()..];
+        // Unlike the embedding helper, named requests must never trigger a download.
+        let result =
+            tokio::time::timeout_at(self.deadline.into(), crate::resolve_under(root, asset)).await;
+        check_named_live(&self.activation)?;
+        result
+            .map_err(|_| named_run_error(crate::InferenceError::Cancelled))?
+            .map_err(|e| match e {
+                AssetError::NotFound => PluginError::NotFound,
+                AssetError::Invalid | AssetError::Escapes => {
+                    PluginError::CapabilityDenied("invalid model asset".into())
+                }
+                _ => PluginError::Unavailable("model asset is not available".into()),
+            })
+    }
+}
+
+fn check_named_live(
+    activation: &crate::activation::Activation,
+) -> Result<(), embedder_types::PluginError> {
+    if !activation.is_live() {
+        return Err(embedder_types::PluginError::CapabilityDenied(
+            "plugin generation is retired".into(),
+        ));
+    }
+    Ok(())
+}
+
+macro_rules! inference_tensor_types {
+    ($($data:ident => $wire:ident : $scalar:ident),+ $(,)?) => {
+        fn from_wit_tensor(data: host_inference::TensorData) -> crate::inference::TensorData {
+            match data {
+                $(host_inference::TensorData::$wire(values) => crate::inference::TensorData::$data(values),)+
+            }
+        }
+
+        fn to_wit_tensor(data: crate::inference::TensorData) -> host_inference::TensorData {
+            match data {
+                $(crate::inference::TensorData::$data(values) => host_inference::TensorData::$wire(values),)+
+            }
+        }
+
+        fn wit_tensor_info(info: crate::inference::TensorInfo) -> host_inference::TensorInfo {
+            let scalar = match info.scalar {
+                $(crate::inference::TensorScalar::$data => host_inference::TensorScalar::$scalar,)+
+            };
+            host_inference::TensorInfo { name: info.name, scalar, shape: info.shape }
+        }
+    };
+}
+
+inference_tensor_types! {
+    F32 => F32Values: Fp32,
+    F64 => F64Values: Fp64,
+    F16 => F16Bits: Fp16,
+    I64 => I64Values: Int64,
+    I32 => I32Values: Int32,
+    I16 => I16Values: Int16,
+    I8 => I8Values: Int8,
+    U64 => U64Values: Uint64,
+    U32 => U32Values: Uint32,
+    U16 => U16Values: Uint16,
+    U8 => U8Values: Uint8,
+    Bool => BoolValues: Boolean,
+}
+
+struct NamedRunAudit {
+    plugin: PluginId,
+    op: &'static str,
+    inputs: usize,
+    outputs: usize,
+    outcome: &'static str,
+}
+
+impl NamedRunAudit {
+    fn new(
+        accessor: &Accessor<PluginCtx, HasSelf<PluginCtx>>,
+        op: &'static str,
+        inputs: usize,
+        outputs: usize,
+    ) -> Self {
+        Self {
+            plugin: accessor.with(|mut access| access.get().plugin_id.clone()),
+            op,
+            inputs,
+            outputs,
+            outcome: "cancelled",
+        }
+    }
+
+    fn finish<T>(
+        mut self,
+        result: Result<T, embedder_types::PluginError>,
+    ) -> Result<T, embedder_types::PluginError> {
+        use embedder_types::PluginError;
+        self.outcome = match &result {
+            Ok(_) => "ok",
+            Err(PluginError::CapabilityDenied(_)) => "denied",
+            Err(PluginError::BadInput(_)) => "invalid",
+            Err(PluginError::RateLimited(_)) => "busy",
+            Err(_) => "unavailable",
+        };
+        result
+    }
+}
+
+impl Drop for NamedRunAudit {
+    fn drop(&mut self) {
+        tracing::info!(
+            target: "noflex_plugin::audit",
+            plugin = %self.plugin,
+            event = "inference_run",
+            op = self.op,
+            inputs = self.inputs,
+            outputs = self.outputs,
+            outcome = self.outcome,
+        );
+    }
+}
+
+// Manifest defaults and persisted plugin settings can only supply scalars.
+// Requiring a TOML table keeps this grant in the host config, not the manifest.
+fn approved_graph(
+    capabilities: &[String],
+    config: &str,
+    model: &str,
+) -> Result<[u8; 32], embedder_types::PluginError> {
+    use embedder_types::PluginError;
+
+    inference_capability(capabilities)?;
+    let unapproved =
+        || PluginError::CapabilityDenied("model is not approved for named inference".into());
+    if !valid_model_name(model) {
+        return Err(unapproved());
+    }
+    let table = toml::from_str::<toml::Table>(config).map_err(|_| unapproved())?;
+    table
+        .get("inference_models")
+        .and_then(toml::Value::as_table)
+        .and_then(|models| approved_model_pin(model, models.get(model)?))
+        .ok_or_else(unapproved)
+}
+
+fn inference_capability(capabilities: &[String]) -> Result<(), embedder_types::PluginError> {
+    if !has_capability(capabilities, "inference.run") {
+        return Err(embedder_types::PluginError::CapabilityDenied(
+            "host-inference requires the `inference.run` capability".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn valid_model_name(model: &str) -> bool {
+    model.len() <= 512
+        && model
+            .strip_prefix(crate::local_model::MODELS_PREFIX)
+            .is_some_and(|asset| {
+                asset.ends_with(".onnx")
+                    && !asset.chars().any(|c| c == '\\' || c.is_control())
+                    && !asset.split('/').any(|part| matches!(part, "" | "." | ".."))
+            })
+}
+
+fn approved_model_pin(model: &str, digest: &toml::Value) -> Option<[u8; 32]> {
+    if !valid_model_name(model) {
+        return None;
+    }
+    let mut sha256 = [0; 32];
+    hex::decode_to_slice(digest.as_str()?, &mut sha256).ok()?;
+    Some(sha256)
+}
+
+fn approved_model_page(
+    config: &str,
+    after: Option<&str>,
+) -> Result<Vec<String>, embedder_types::PluginError> {
+    use embedder_types::PluginError;
+    if after.is_some_and(|name| !valid_model_name(name)) {
+        return Err(PluginError::BadInput("invalid model cursor".into()));
+    }
+    let config = toml::from_str::<toml::Table>(config)
+        .map_err(|_| PluginError::Unavailable("inference config is unavailable".into()))?;
+    let mut names = config
+        .get("inference_models")
+        .and_then(toml::Value::as_table)
+        .into_iter()
+        .flatten()
+        .filter(|(name, value)| {
+            after.is_none_or(|cursor| name.as_str() > cursor)
+                && approved_model_pin(name, value).is_some()
+        })
+        .map(|(name, _)| name)
+        .collect::<Vec<_>>();
+    names.sort_unstable();
+    Ok(names.into_iter().take(64).cloned().collect())
+}
+
+fn named_run_error(error: crate::InferenceError) -> embedder_types::PluginError {
+    use embedder_types::PluginError;
+
+    use crate::InferenceError;
+
+    match error {
+        InferenceError::InvalidTensors(why) => PluginError::BadInput(why.into()),
+        InferenceError::OutputLimit => {
+            PluginError::BadInput("selected outputs exceed tensor limits".into())
+        }
+        InferenceError::Busy => PluginError::RateLimited(1),
+        InferenceError::Cancelled => {
+            PluginError::Unavailable("named inference deadline exceeded".into())
+        }
+        _ => PluginError::Unavailable("approved model could not be run".into()),
     }
 }
 
@@ -1302,7 +2118,14 @@ pub fn build_linker(
         &mut linker,
         |ctx| ctx,
     )?;
+    host_events::add_to_linker::<_, wasmtime::component::HasSelf<PluginCtx>>(&mut linker, |ctx| {
+        ctx
+    })?;
     crate::library_writes::add_to_linker(&mut linker)?;
+    crate::media::add_to_linker(&mut linker)?;
+    crate::analysis::add_to_linker(&mut linker)?;
+    crate::plugin_storage::add_to_linker(&mut linker)?;
+    crate::providers::add_to_linker(&mut linker)?;
     Ok(linker)
 }
 
@@ -1322,6 +2145,66 @@ mod tests {
             None,
         );
         assert!(ctx.storage.is_none());
+    }
+
+    #[test]
+    fn named_runs_require_both_capability_and_explicit_model_approval() {
+        use embedder_types::PluginError;
+
+        let model = "models/example/model.onnx";
+        let config = format!("[inference_models]\n\"{model}\" = \"{}\"", "ab".repeat(32));
+        let capability = ["inference.run".into()];
+        assert!(matches!(
+            approved_graph(&[], &config, model),
+            Err(PluginError::CapabilityDenied(_))
+        ));
+        assert!(matches!(
+            approved_graph(&capability, "", model),
+            Err(PluginError::CapabilityDenied(_))
+        ));
+        assert!(
+            approved_graph(
+                &capability,
+                "inference_models = 'models/example/model.onnx'",
+                model
+            )
+            .is_err()
+        );
+        assert_eq!(
+            approved_graph(&capability, &config, model).unwrap(),
+            [0xab; 32]
+        );
+        assert!(approved_graph(&capability, &config, "models/example/other.onnx").is_err());
+        assert!(
+            approved_graph(&capability, &config, "models/example/../example/model.onnx").is_err()
+        );
+    }
+
+    #[test]
+    fn named_model_discovery_pages_only_valid_approvals() {
+        use std::fmt::Write;
+
+        let mut config =
+            "[inference_models]\n\"models/no-pin.onnx\" = \"not-a-hash\"\n".to_string();
+        let pin = "ab".repeat(32);
+        for n in (0..66).rev() {
+            writeln!(config, "\"models/{n:02}.onnx\" = \"{pin}\"").unwrap();
+        }
+        writeln!(config, "\"models/../escape.onnx\" = \"{pin}\"").unwrap();
+        let page = approved_model_page(&config, None).unwrap();
+        assert_eq!(page.len(), 64);
+        assert_eq!(page[0], "models/00.onnx");
+        assert_eq!(
+            approved_model_page(&config, page.last().map(String::as_str)).unwrap(),
+            ["models/64.onnx", "models/65.onnx"]
+        );
+        assert!(approved_model_page(&config, Some("https://example.com/remote.onnx")).is_err());
+        let generation = crate::activation::Activation::default();
+        generation.retire();
+        assert!(matches!(
+            check_named_live(&generation),
+            Err(embedder_types::PluginError::CapabilityDenied(_))
+        ));
     }
 
     #[test]

@@ -8,7 +8,7 @@ use std::{
     pin::Pin,
     sync::{
         Arc, RwLock,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     task::{Context, Poll},
     time::{Duration, Instant},
@@ -28,10 +28,12 @@ use wasmtime::{
 
 use crate::{
     EmbedInput, EngineConfig, HookKind, HostError, PluginCtx, PluginLimits, PluginManifest,
+    analysis::{self, AnalysisCall, AnalysisOutcome, AnalysisPlugin},
     bindings::{
         embedder::{
             EmbedderPlugin as EmbedderPluginBinding, noflex::plugin::types as embedder_types,
         },
+        event_consumer::{EventConsumerPlugin, noflex::plugin::types as event_types},
         external_auth::{
             ExternalAuthPlugin, exports::noflex::plugin::external_auth as external_auth_exports,
             noflex::plugin::types as external_auth_types,
@@ -51,10 +53,7 @@ use crate::{
                 WorkKind as WitWorkKind,
             },
         },
-        notifier::{NotifierPlugin, noflex::plugin::types as notifier_types},
-        post_scan::{PostScanPlugin, noflex::plugin::types as post_scan_types},
         ratings::{RatingsPlugin, noflex::plugin::types as ratings_types},
-        scrobbler::{ScrobblerPlugin, noflex::plugin::types as scrobbler_types},
         subtitle::{
             SubtitlePlugin, exports::noflex::plugin::subtitle as subtitle_exports,
             noflex::plugin::types as subtitle_types,
@@ -65,6 +64,8 @@ use crate::{
         },
     },
     dispatch::{CallTable, PluginCtxParts},
+    events::{EventSubscription, MAX_BATCH_BYTES, PendingEvent, batch_bytes, same_scope},
+    http_routes::{self, CompiledRoutes, HttpRoutesPlugin, RouteCall, RouteOutcome},
     manifest::{EmbeddingClaim, TaskRegistration},
     metadata_and_image::noflex::plugin::types as image_types,
     plugin_metadata::{
@@ -72,10 +73,20 @@ use crate::{
         ProviderAttribution as WitProviderAttribution,
     },
     pressure::{Level, Resource},
+    providers::{
+        self, CallError as ProviderError, Delegation, ProviderCall, ProviderContext,
+        ProviderOrigin, ProviderPlugin, ProviderPluginPre, ProviderService,
+    },
     resource_limits::MemoryGauge,
 };
 
+/// Provider rejection inside the dispatch result so it doesn't recycle a healthy store.
+type ProviderOutcome = Result<Result<Vec<u8>, ProviderError>, HostError>;
+
 const CALL_QUEUE_CAPACITY: usize = 64;
+const EVENT_QUEUE_CAPACITY: usize = 32;
+const EVENT_BATCH_COUNT: usize = 16;
+const EVENT_COALESCE: Duration = Duration::from_millis(10);
 
 /// Most export calls one instance runs at once. Past it the instance stops
 /// draining its queue, so the bounded queue fills and callers see
@@ -139,11 +150,7 @@ type ListCandidatesOutcome =
 /// `call_fetch`'s wire result: dispatch error outside, plugin error inside.
 type FetchOutcome = Result<Result<WitMetadataPayload, WitPluginError>, HostError>;
 
-/// `call_notify`'s wire result: dispatch error outside, plugin error inside.
-type NotifyOutcome = Result<Result<(), notifier_types::PluginError>, HostError>;
-
-/// `call_post_scan`'s wire result: dispatch error outside, plugin error inside.
-type PostScanOutcome = Result<Result<(), post_scan_types::PluginError>, HostError>;
+type EventOutcome = Result<Result<EventAttempt, event_types::PluginError>, HostError>;
 
 /// `call_link_start`'s wire result: dispatch error outside, plugin error inside.
 type LinkStartOutcome =
@@ -175,9 +182,6 @@ type MapInfoOutcome = Result<(Option<String>, String), HostError>;
 /// `call_ratings`'s wire result: dispatch error outside, plugin error inside.
 type RatingsOutcome =
     Result<Result<Vec<ratings_types::Rating>, ratings_types::PluginError>, HostError>;
-
-/// `call_scrobble`'s wire result: dispatch error outside, plugin error inside.
-type ScrobbleOutcome = Result<Result<(), scrobbler_types::PluginError>, HostError>;
 
 /// `call_subtitle_search`'s wire result: dispatch error outside, plugin error
 /// inside.
@@ -217,11 +221,11 @@ impl From<image_types::TaskOutcome> for TaskOutcome {
     }
 }
 
-impl From<notifier_types::TaskOutcome> for TaskOutcome {
-    fn from(o: notifier_types::TaskOutcome) -> Self {
+impl From<event_types::TaskOutcome> for TaskOutcome {
+    fn from(o: event_types::TaskOutcome) -> Self {
         match o {
-            notifier_types::TaskOutcome::Done => TaskOutcome::Done,
-            notifier_types::TaskOutcome::More(cursor) => TaskOutcome::More(cursor),
+            event_types::TaskOutcome::Done => TaskOutcome::Done,
+            event_types::TaskOutcome::More(cursor) => TaskOutcome::More(cursor),
         }
     }
 }
@@ -258,24 +262,6 @@ impl From<map_tiles_types::TaskOutcome> for TaskOutcome {
         match o {
             map_tiles_types::TaskOutcome::Done => TaskOutcome::Done,
             map_tiles_types::TaskOutcome::More(cursor) => TaskOutcome::More(cursor),
-        }
-    }
-}
-
-impl From<post_scan_types::TaskOutcome> for TaskOutcome {
-    fn from(o: post_scan_types::TaskOutcome) -> Self {
-        match o {
-            post_scan_types::TaskOutcome::Done => TaskOutcome::Done,
-            post_scan_types::TaskOutcome::More(cursor) => TaskOutcome::More(cursor),
-        }
-    }
-}
-
-impl From<scrobbler_types::TaskOutcome> for TaskOutcome {
-    fn from(o: scrobbler_types::TaskOutcome) -> Self {
-        match o {
-            scrobbler_types::TaskOutcome::Done => TaskOutcome::Done,
-            scrobbler_types::TaskOutcome::More(cursor) => TaskOutcome::More(cursor),
         }
     }
 }
@@ -322,13 +308,11 @@ macro_rules! impl_plugin_error_from {
 }
 
 impl_plugin_error_from!(image_types::PluginError);
-impl_plugin_error_from!(notifier_types::PluginError);
-impl_plugin_error_from!(post_scan_types::PluginError);
+impl_plugin_error_from!(event_types::PluginError);
 impl_plugin_error_from!(user_link_types::PluginError);
 impl_plugin_error_from!(embedder_types::PluginError);
 impl_plugin_error_from!(ratings_types::PluginError);
 impl_plugin_error_from!(map_tiles_types::PluginError);
-impl_plugin_error_from!(scrobbler_types::PluginError);
 impl_plugin_error_from!(external_auth_types::PluginError);
 impl_plugin_error_from!(subtitle_types::PluginError);
 
@@ -424,21 +408,18 @@ enum HookCall {
     },
     RunTask {
         user: Option<noflex_core::UserId>,
+        timer_publication: bool,
         task: String,
         cursor: Option<String>,
         payload: Option<String>,
         respond: oneshot::Sender<RunTaskOutcome>,
     },
-    Notify {
-        event: notifier_types::NotifyEvent,
-        respond: oneshot::Sender<NotifyOutcome>,
-    },
-    PostScan {
-        library: String,
-        added: Vec<String>,
-        updated: Vec<String>,
-        removed: Vec<String>,
-        respond: oneshot::Sender<PostScanOutcome>,
+    Event {
+        events: Vec<event_types::EventEnvelope>,
+        principal: Option<noflex_core::UserId>,
+        retired: Arc<AtomicBool>,
+        durable: Option<DurableEventCall>,
+        respond: oneshot::Sender<EventOutcome>,
     },
     LinkStart {
         user_id: String,
@@ -468,11 +449,13 @@ enum HookCall {
     },
     Embed {
         inputs: Vec<EmbedInput>,
+        delegation: Option<Delegation>,
         respond: oneshot::Sender<EmbedOutcome>,
     },
     Ratings {
         ids: Vec<ratings_types::ExternalId>,
         kind: ratings_types::WorkKind,
+        delegation: Option<Delegation>,
         respond: oneshot::Sender<RatingsOutcome>,
     },
     MapFetch {
@@ -482,10 +465,6 @@ enum HookCall {
     MapInfo {
         respond: oneshot::Sender<MapInfoOutcome>,
     },
-    Scrobble {
-        event: scrobbler_types::ScrobbleEvent,
-        respond: oneshot::Sender<ScrobbleOutcome>,
-    },
     SubtitleSearch {
         query: subtitle_exports::SubtitleQuery,
         respond: oneshot::Sender<SubtitleSearchOutcome>,
@@ -493,6 +472,18 @@ enum HookCall {
     SubtitleDownload {
         handle: String,
         respond: oneshot::Sender<SubtitleDownloadOutcome>,
+    },
+    HttpRoute {
+        call: RouteCall,
+        respond: oneshot::Sender<RouteOutcome>,
+    },
+    Provider {
+        call: ProviderCall,
+        respond: oneshot::Sender<ProviderOutcome>,
+    },
+    Analysis {
+        call: AnalysisCall,
+        respond: oneshot::Sender<AnalysisOutcome>,
     },
 }
 
@@ -507,8 +498,9 @@ impl HookCall {
             Self::FetchCandidate { respond, .. } => respond.is_closed(),
             Self::FetchMetadata { respond, .. } => respond.is_closed(),
             Self::RunTask { respond, .. } => respond.is_closed(),
-            Self::Notify { respond, .. } => respond.is_closed(),
-            Self::PostScan { respond, .. } => respond.is_closed(),
+            Self::Event {
+                retired, respond, ..
+            } => retired.load(Ordering::Acquire) || respond.is_closed(),
             Self::LinkStart { respond, .. } => respond.is_closed(),
             Self::LinkComplete { respond, .. } => respond.is_closed(),
             Self::Unlink { respond, .. } => respond.is_closed(),
@@ -518,9 +510,11 @@ impl HookCall {
             Self::Ratings { respond, .. } => respond.is_closed(),
             Self::MapFetch { respond, .. } => respond.is_closed(),
             Self::MapInfo { respond } => respond.is_closed(),
-            Self::Scrobble { respond, .. } => respond.is_closed(),
             Self::SubtitleSearch { respond, .. } => respond.is_closed(),
             Self::SubtitleDownload { respond, .. } => respond.is_closed(),
+            Self::HttpRoute { respond, .. } => respond.is_closed(),
+            Self::Provider { respond, .. } => respond.is_closed(),
+            Self::Analysis { respond, .. } => respond.is_closed(),
         }
     }
 
@@ -553,10 +547,7 @@ impl HookCall {
             HookCall::RunTask { respond, .. } => {
                 let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
             }
-            HookCall::Notify { respond, .. } => {
-                let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
-            }
-            HookCall::PostScan { respond, .. } => {
+            HookCall::Event { respond, .. } => {
                 let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
             }
             HookCall::LinkStart { respond, .. } => {
@@ -586,13 +577,19 @@ impl HookCall {
             HookCall::MapInfo { respond } => {
                 let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
             }
-            HookCall::Scrobble { respond, .. } => {
-                let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
-            }
             HookCall::SubtitleSearch { respond, .. } => {
                 let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
             }
             HookCall::SubtitleDownload { respond, .. } => {
+                let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
+            }
+            HookCall::Provider { respond, .. } => {
+                let _ = respond.send(Ok(Err(ProviderError::Unavailable)));
+            }
+            HookCall::Analysis { respond, .. } => {
+                let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
+            }
+            HookCall::HttpRoute { respond, .. } => {
                 let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
             }
         }
@@ -607,36 +604,39 @@ impl HookCall {
 struct BoundHooks {
     metadata: Option<MetadataPlugin>,
     image: Option<ImagePlugin>,
-    notifier: Option<NotifierPlugin>,
-    post_scan: Option<PostScanPlugin>,
+    event_consumer: Option<EventConsumerPlugin>,
     user_link: Option<UserLinkPlugin>,
     external_auth: Option<ExternalAuthPlugin>,
     embedder: Option<EmbedderPluginBinding>,
     ratings: Option<RatingsPlugin>,
     map_tiles: Option<MapTilesPlugin>,
-    scrobbler: Option<ScrobblerPlugin>,
     subtitle: Option<SubtitlePlugin>,
+    http_routes: Option<HttpRoutesPlugin>,
+    providers: Option<ProviderPlugin>,
+    analysis: Option<AnalysisPlugin>,
 }
 
 impl BoundHooks {
     fn any_bound(&self) -> bool {
         self.metadata.is_some()
             || self.image.is_some()
-            || self.notifier.is_some()
-            || self.post_scan.is_some()
+            || self.event_consumer.is_some()
             || self.user_link.is_some()
             || self.external_auth.is_some()
             || self.embedder.is_some()
             || self.ratings.is_some()
             || self.map_tiles.is_some()
-            || self.scrobbler.is_some()
             || self.subtitle.is_some()
+            || self.http_routes.is_some()
+            || self.providers.is_some()
+            || self.analysis.is_some()
     }
 }
 
 /// Handle to the plugin's single long-lived instance. Dropping the last
 /// handle closes the call channel, which lets the instance task drain
 /// in-flight calls and shut the store down.
+#[derive(Clone)]
 struct PluginInstance {
     calls: mpsc::Sender<HookCall>,
     /// Asks the instance task to recycle the instance if it is idle.
@@ -651,6 +651,234 @@ impl PluginInstance {
                 HostError::Wasm(format!("{id}: instance not running"))
             }
         })
+    }
+}
+
+/// Whether the durable dispatcher can acknowledge an occurrence or should retry.
+#[derive(Clone, Copy)]
+pub(crate) enum EventAttempt {
+    Delivered,
+    Filtered,
+    Failed,
+    Deferred,
+}
+
+struct EventOffer {
+    pending: Arc<PendingEvent>,
+    ack: Option<EventAck>,
+}
+
+struct EventAck {
+    call: DurableEventCall,
+    respond: oneshot::Sender<EventAttempt>,
+}
+
+struct DurableEventCall {
+    library: noflex_core::LibraryId,
+    deadline: tokio::time::Instant,
+    enter: oneshot::Sender<()>,
+}
+
+impl DurableEventCall {
+    fn is_expired(&self) -> bool {
+        self.enter.is_closed() || tokio::time::Instant::now() >= self.deadline
+    }
+
+    fn try_enter(self, deadline: Instant) -> bool {
+        tokio::time::Instant::now() < tokio::time::Instant::from_std(deadline)
+            && self.enter.send(()).is_ok()
+    }
+}
+
+/// One ordered mailbox per consumer, shared by both delivery modes.
+struct EventWorker {
+    queue: mpsc::Sender<EventOffer>,
+    retired: Arc<AtomicBool>,
+    stop: Arc<tokio::sync::Notify>,
+}
+
+impl EventWorker {
+    fn spawn(
+        id: PluginId,
+        instance: PluginInstance,
+        storage: Option<Arc<dyn noflex_storage::Storage>>,
+        subscriptions: Vec<EventSubscription>,
+        batching: bool,
+    ) -> Self {
+        let (queue, mut rx) = mpsc::channel::<EventOffer>(EVENT_QUEUE_CAPACITY);
+        let retired = Arc::new(AtomicBool::new(false));
+        let call_retired = Arc::clone(&retired);
+        let stop = Arc::new(tokio::sync::Notify::new());
+        let stopped = Arc::clone(&stop);
+        tokio::spawn(async move {
+            let mut next = None;
+            while !call_retired.load(Ordering::Acquire) {
+                let offer = match next.take() {
+                    Some(offer) => Some(offer),
+                    None => tokio::select! {
+                        offer = rx.recv() => offer,
+                        () = stopped.notified() => break,
+                    },
+                };
+                let Some(EventOffer { pending, ack }) = offer else {
+                    break;
+                };
+                if ack.as_ref().is_some_and(|ack| ack.call.is_expired()) {
+                    continue;
+                }
+                let resolved = pending.resolve(storage.as_deref(), &subscriptions).await;
+                if ack.as_ref().is_some_and(|ack| ack.call.is_expired()) {
+                    continue;
+                }
+                let Some((event, principal)) = resolved else {
+                    if let Some(ack) = ack {
+                        let attempt = if call_retired.load(Ordering::Acquire) {
+                            EventAttempt::Deferred
+                        } else {
+                            EventAttempt::Filtered
+                        };
+                        let _ = ack.respond.send(attempt);
+                    }
+                    continue;
+                };
+                let mut events = vec![event.clone()];
+                if batching && ack.is_none() && principal.is_none() {
+                    next = Self::coalesce(&pending, &mut events, &mut rx, &subscriptions, &stopped)
+                        .await;
+                    if call_retired.load(Ordering::Acquire) {
+                        break;
+                    }
+                }
+                let (durable, ack) = ack.map(|ack| (ack.call, ack.respond)).unzip();
+                let (respond, answer) = oneshot::channel();
+                let result = match instance.enqueue(
+                    &id,
+                    HookCall::Event {
+                        events,
+                        principal,
+                        retired: Arc::clone(&call_retired),
+                        durable,
+                        respond,
+                    },
+                ) {
+                    Ok(()) => answer.await.unwrap_or_else(|_| {
+                        Err(HostError::Wasm(format!("{id}: instance dropped the call")))
+                    }),
+                    Err(e) => Err(e),
+                };
+                if let Some(ack) = ack {
+                    let attempt = match result {
+                        Ok(Ok(attempt)) => attempt,
+                        _ => EventAttempt::Failed,
+                    };
+                    let _ = ack.send(attempt);
+                    continue;
+                }
+                let topic = pending.topic();
+                match result {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(e)) => {
+                        tracing::warn!(plugin = %id, topic, error = ?e, "event consumer returned an error")
+                    }
+                    Err(e) => {
+                        tracing::warn!(plugin = %id, topic, error = %e, "event dispatch failed")
+                    }
+                }
+            }
+        });
+        Self {
+            queue,
+            retired,
+            stop,
+        }
+    }
+
+    async fn deliver(
+        &self,
+        pending: Arc<PendingEvent>,
+        library: noflex_core::LibraryId,
+    ) -> EventAttempt {
+        let (respond, answer) = oneshot::channel();
+        let (enter, mut entered) = oneshot::channel();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+        let call = DurableEventCall {
+            library,
+            deadline,
+            enter,
+        };
+        if self
+            .queue
+            .try_send(EventOffer {
+                pending,
+                ack: Some(EventAck { call, respond }),
+            })
+            .is_err()
+        {
+            return EventAttempt::Deferred;
+        }
+        match tokio::time::timeout_at(deadline, answer).await {
+            Ok(Ok(EventAttempt::Failed) | Err(_)) | Err(_) => {
+                // Closing the gate makes a late guest entry lose to expiry.
+                entered.close();
+                if entered.try_recv().is_ok() {
+                    EventAttempt::Failed
+                } else {
+                    EventAttempt::Deferred
+                }
+            }
+            Ok(Ok(attempt)) => attempt,
+        }
+    }
+
+    /// Return the first offer that doesn't fit so it leads the next call.
+    async fn coalesce(
+        pending: &PendingEvent,
+        events: &mut Vec<event_types::EventEnvelope>,
+        rx: &mut mpsc::Receiver<EventOffer>,
+        subscriptions: &[EventSubscription],
+        stopped: &tokio::sync::Notify,
+    ) -> Option<EventOffer> {
+        let first = pending.batch_candidate(subscriptions)?;
+        let mut bytes = batch_bytes(first)?;
+        let timer = tokio::time::sleep(EVENT_COALESCE);
+        tokio::pin!(timer);
+        while events.len() < EVENT_BATCH_COUNT && bytes < MAX_BATCH_BYTES {
+            let offer = tokio::select! {
+                biased;
+                () = stopped.notified() => return None,
+                () = &mut timer => return None,
+                offer = rx.recv() => offer?,
+            };
+            // The dispatcher has already authorized each offer's audience and
+            // user. Reapply its exact subscription filter, not the lead's.
+            if offer.ack.is_none()
+                && offer.pending.topic() == pending.topic()
+                && let Some(event) = offer.pending.batch_candidate(subscriptions)
+                && event.version == first.version
+                && same_scope(&event.scope, &first.scope)
+                && let Some(size) = batch_bytes(event)
+                && size <= MAX_BATCH_BYTES - bytes
+            {
+                bytes += size;
+                events.push(event.clone());
+            } else {
+                return Some(offer);
+            }
+        }
+        None
+    }
+
+    fn stop(&self) {
+        // An in-flight guest may already have acted. Let its acknowledgement
+        // reach the dispatcher; only discard calls that have not started.
+        self.retired.store(true, Ordering::Release);
+        self.stop.notify_one();
+    }
+}
+
+impl Drop for EventWorker {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
@@ -705,6 +933,12 @@ pub(crate) type TaskCancel = (noflex_core::UserId, oneshot::Sender<()>);
 /// exports. One instance services every hook call; callers reach it
 /// through the async `call_*` methods.
 pub struct LoadedPlugin {
+    /// Identifies this load to the provider router independently of recycling.
+    pub(crate) providers: ProviderContext,
+    /// Whether the ratings hook can serve with only ratings service authority.
+    pub(crate) standard_ratings: bool,
+    /// Whether the embedding hook can serve without network or user authority.
+    pub(crate) standard_embeddings: bool,
     pub id: PluginId,
     pub manifest: PluginManifest,
     pub path: PathBuf,
@@ -728,10 +962,40 @@ pub struct LoadedPlugin {
     pub memory: Arc<MemoryGauge>,
     /// The cap the instance's memory can't grow past, in bytes.
     pub memory_limit_bytes: usize,
+    activation: crate::activation::Activation,
+    media: Option<crate::media::MediaAccess>,
+    /// The templates and admission state for this generation's HTTP namespace.
+    pub(crate) http_routes: CompiledRoutes,
     instance: PluginInstance,
+    event_worker: Option<EventWorker>,
 }
 
 impl LoadedPlugin {
+    /// Whether this generation can still issue or honor an analysis source.
+    pub(crate) fn analysis_live(&self) -> bool {
+        self.activation.is_live() && !self.instance_closed()
+    }
+
+    /// Dispatch one pressure-admitted analysis step through the live instance.
+    pub(crate) async fn call_analysis(&self, call: AnalysisCall) -> AnalysisOutcome {
+        let (respond, answer) = oneshot::channel();
+        self.instance
+            .enqueue(&self.id, HookCall::Analysis { call, respond })?;
+        answer
+            .await
+            .map_err(|_| HostError::Wasm(format!("{}: instance dropped the call", self.id)))?
+    }
+    /// Queue bounded provider work without retaining the plugin while the caller waits.
+    pub(crate) fn enqueue_provider(
+        &self,
+        call: ProviderCall,
+    ) -> Result<oneshot::Receiver<ProviderOutcome>, HostError> {
+        let (respond, answer) = oneshot::channel();
+        self.instance
+            .enqueue(&self.id, HookCall::Provider { call, respond })?;
+        Ok(answer)
+    }
+
     /// Ask the instance to recycle itself if it has been idle a while, to
     /// give back the memory it grew. Cheap; an instance that is busy, or
     /// was busy recently, ignores it. Counted in [`PluginHealth::reclaims`]
@@ -868,7 +1132,8 @@ impl LoadedPlugin {
         cursor: Option<String>,
         payload: Option<String>,
     ) -> RunTaskOutcome {
-        self.call_run_task_as(None, task, cursor, payload).await
+        self.call_run_task_as(None, task, cursor, payload, false)
+            .await
     }
 
     /// [`Self::call_run_task`] acting for `user`: per-user host imports
@@ -880,12 +1145,14 @@ impl LoadedPlugin {
         task: String,
         cursor: Option<String>,
         payload: Option<String>,
+        timer_publication: bool,
     ) -> RunTaskOutcome {
         let (respond, answer) = oneshot::channel();
         self.instance.enqueue(
             &self.id,
             HookCall::RunTask {
                 user,
+                timer_publication: timer_publication && user.is_none() && cursor.is_none(),
                 task,
                 cursor,
                 payload,
@@ -897,45 +1164,46 @@ impl LoadedPlugin {
             .map_err(|_| HostError::Wasm(format!("{}: instance dropped the call", self.id)))?
     }
 
-    /// Run the plugin's `notifier.notify()` export with one domain event.
-    /// Fire-and-report: the domain-event dispatcher awaits the outcome so
-    /// a trapping notifier is recycled like any other call, but a plugin
-    /// error never stops the fan-out to other notifiers.
-    pub async fn call_notify(&self, event: notifier_types::NotifyEvent) -> NotifyOutcome {
-        let (respond, answer) = oneshot::channel();
-        self.instance
-            .enqueue(&self.id, HookCall::Notify { event, respond })?;
-        answer
-            .await
-            .map_err(|_| HostError::Wasm(format!("{}: instance dropped the call", self.id)))?
+    /// Offer a transient occurrence to this generation without waiting.
+    pub(crate) fn queue_event(&self, event: Arc<PendingEvent>) {
+        if let Some(worker) = &self.event_worker
+            && let Err(mpsc::error::TrySendError::Full(offer)) = worker.queue.try_send(EventOffer {
+                pending: event,
+                ack: None,
+            })
+        {
+            tracing::warn!(plugin = %self.id, topic = offer.pending.topic(), "event queue full; occurrence dropped");
+        }
     }
 
-    /// Run the plugin's `post-scan.on-scan-complete()` export with the
-    /// work-id lists from a finished scan. Fire-and-report like
-    /// [`Self::call_notify`]: the fan-out awaits each outcome so a
-    /// trapping plugin is recycled, but one plugin's error never stops
-    /// delivery to the others.
-    pub async fn call_post_scan(
+    /// Offer a durable occurrence using the same mailbox and guest hook.
+    pub(crate) async fn deliver_event(
         &self,
-        library: String,
-        added: Vec<String>,
-        updated: Vec<String>,
-        removed: Vec<String>,
-    ) -> PostScanOutcome {
-        let (respond, answer) = oneshot::channel();
-        self.instance.enqueue(
-            &self.id,
-            HookCall::PostScan {
+        topic: &'static str,
+        library: noflex_core::LibraryId,
+        event: event_types::EventEnvelope,
+    ) -> EventAttempt {
+        let Some(worker) = &self.event_worker else {
+            return EventAttempt::Deferred;
+        };
+        worker
+            .deliver(
+                Arc::new(PendingEvent::Direct {
+                    topic: topic.into(),
+                    event,
+                    work_scope: tokio::sync::OnceCell::new(),
+                }),
                 library,
-                added,
-                updated,
-                removed,
-                respond,
-            },
-        )?;
-        answer
+            )
             .await
-            .map_err(|_| HostError::Wasm(format!("{}: instance dropped the call", self.id)))?
+    }
+
+    /// Drop queued notifications on unload, even if other hooks keep a
+    /// reference to this generation while their calls finish.
+    pub(crate) fn stop_events(&self) {
+        if let Some(worker) = &self.event_worker {
+            worker.stop();
+        }
     }
 
     /// Run the plugin's `user-link.link-start()` export: begin a per-user
@@ -1033,10 +1301,25 @@ impl LoadedPlugin {
     /// text, each of the claimed dimensionality); a mismatch is a host
     /// error, not a plugin error — the guest broke its declared contract.
     pub async fn call_embed(&self, inputs: Vec<EmbedInput>) -> EmbedOutcome {
+        self.embed_dispatch(inputs, None).await
+    }
+
+    /// Run the same embedder hook with the contract call's deadline and provenance.
+    pub(crate) async fn embed_dispatch(
+        &self,
+        inputs: Vec<EmbedInput>,
+        delegation: Option<Delegation>,
+    ) -> EmbedOutcome {
         let (respond, answer) = oneshot::channel();
         let inputs_len = inputs.len();
-        self.instance
-            .enqueue(&self.id, HookCall::Embed { inputs, respond })?;
+        self.instance.enqueue(
+            &self.id,
+            HookCall::Embed {
+                inputs,
+                delegation,
+                respond,
+            },
+        )?;
         let outcome = answer
             .await
             .map_err(|_| HostError::Wasm(format!("{}: instance dropped the call", self.id)))?;
@@ -1076,22 +1359,26 @@ impl LoadedPlugin {
         ids: Vec<ratings_types::ExternalId>,
         kind: ratings_types::WorkKind,
     ) -> RatingsOutcome {
-        let (respond, answer) = oneshot::channel();
-        self.instance
-            .enqueue(&self.id, HookCall::Ratings { ids, kind, respond })?;
-        answer
-            .await
-            .map_err(|_| HostError::Wasm(format!("{}: instance dropped the call", self.id)))?
+        self.ratings_dispatch(ids, kind, None).await
     }
 
-    /// Run the plugin's `scrobbler.scrobble()` export with one enriched
-    /// scrobble occurrence. Fire-and-report like [`Self::call_notify`]:
-    /// the scrobble dispatcher awaits the outcome so a trapping plugin is
-    /// recycled, but one scrobbler's error never stops the fan-out.
-    pub async fn call_scrobble(&self, event: scrobbler_types::ScrobbleEvent) -> ScrobbleOutcome {
+    /// Run the same ratings hook with the contract call's deadline and provenance.
+    pub(crate) async fn ratings_dispatch(
+        &self,
+        ids: Vec<ratings_types::ExternalId>,
+        kind: ratings_types::WorkKind,
+        delegation: Option<Delegation>,
+    ) -> RatingsOutcome {
         let (respond, answer) = oneshot::channel();
-        self.instance
-            .enqueue(&self.id, HookCall::Scrobble { event, respond })?;
+        self.instance.enqueue(
+            &self.id,
+            HookCall::Ratings {
+                ids,
+                kind,
+                delegation,
+                respond,
+            },
+        )?;
         answer
             .await
             .map_err(|_| HostError::Wasm(format!("{}: instance dropped the call", self.id)))?
@@ -1153,6 +1440,18 @@ impl LoadedPlugin {
             .map_err(|_| HostError::Wasm(format!("{}: instance dropped the call", self.id)))?
     }
 
+    /// Queue without waiting. A streaming caller uses this channel for the
+    /// final outcome, independently of when it receives the response head.
+    pub(crate) fn queue_http_route(
+        &self,
+        call: RouteCall,
+    ) -> Result<oneshot::Receiver<RouteOutcome>, HostError> {
+        let (respond, answer) = oneshot::channel();
+        self.instance
+            .enqueue(&self.id, HookCall::HttpRoute { call, respond })?;
+        Ok(answer)
+    }
+
     /// True once the instance channel has closed for good (plugin unloaded
     /// or circuit opened and drained). The scheduler uses this to retire
     /// its per-task loops.
@@ -1194,15 +1493,31 @@ impl LoadedPlugin {
         services: &HostServices,
         runtime_config: &EngineConfig,
     ) -> Result<Self, HostError> {
-        let bytes = std::fs::read(path)?;
+        Self::load_binary(
+            engine,
+            linker,
+            PluginBinary::read(path, None)?,
+            config_toml,
+            services,
+            runtime_config,
+        )
+    }
 
-        let binary_sha256 = {
-            let mut h = Sha256::new();
-            h.update(&bytes);
-            hex_encode(&h.finalize())
-        };
-
-        let manifest = extract_manifest(&bytes, path)?;
+    /// Compile an inspected binary and spawn its instance without reopening the path.
+    pub(crate) fn load_binary(
+        engine: &Engine,
+        linker: &Linker<PluginCtx>,
+        binary: PluginBinary<'_>,
+        config_toml: String,
+        services: &HostServices,
+        runtime_config: &EngineConfig,
+    ) -> Result<Self, HostError> {
+        let PluginBinary {
+            path,
+            bytes,
+            binary_sha256,
+            manifest,
+        } = binary;
         // Version first: an old plugin should fail with a clear mismatch,
         // not with whichever contract rule its stale manifest trips.
         manifest.check_api_compat(path)?;
@@ -1220,7 +1535,30 @@ impl LoadedPlugin {
         let component = Component::from_binary(engine, &bytes)
             .map_err(|e| HostError::Wasm(format!("loading component {}: {e}", path.display())))?;
 
+        let http_routes = manifest.compile_routes(path)?;
         let exported_hooks = detect_exported_hooks(&component, &manifest);
+        let standard_ratings = exported_hooks.contains(&HookKind::Ratings)
+            && providers::isolated(&component, &manifest, Some(ProviderService::Ratings));
+        let standard_embeddings = exported_hooks.contains(&HookKind::Embedder)
+            && providers::isolated(&component, &manifest, Some(ProviderService::Embeddings));
+        if exported_hooks.contains(&HookKind::ProviderOperations) {
+            let service = manifest.provider_service.then_some(ProviderService::Custom);
+            if !providers::isolated(&component, &manifest, service) {
+                return Err(HostError::Manifest {
+                    path: path.to_path_buf(),
+                    reason:
+                        "provider-operations imports must be isolated or limited to declared provider-owned services".into(),
+                });
+            }
+            let pre = linker.instantiate_pre(&component).map_err(|e| {
+                HostError::Wasm(format!("linking provider {}: {e}", path.display()))
+            })?;
+            ProviderPluginPre::new(pre).map_err(|_| HostError::HookNotExported {
+                id: manifest.plugin_id.clone(),
+                hook: HookKind::ProviderOperations.as_str(),
+            })?;
+        }
+        let providers = services.providers.generation();
         let id = PluginId(manifest.plugin_id.clone());
         validate_declared_hooks(
             &component_export_names(&component),
@@ -1228,6 +1566,13 @@ impl LoadedPlugin {
             path,
             &id,
         )?;
+
+        if exported_hooks.contains(&HookKind::AnalysisProvider) {
+            analysis::validate_component(&component, linker, &id, path)?;
+        }
+        if exported_hooks.contains(&HookKind::HttpRoutes) {
+            http_routes::validate_component(&component, linker, &id, path)?;
+        }
 
         // A custom model only reaches a plugin that said it can run one.
         let custom_model = manifest
@@ -1251,8 +1596,11 @@ impl LoadedPlugin {
                 .unwrap_or(runtime_config.default_memory_limit_mb),
         );
         let memory_limit_bytes = limits.max_memory_bytes;
+        let media = services.media.clone().map(crate::media::MediaAccess::new);
+        let activation = crate::activation::Activation::default();
         let parts = PluginCtxParts {
             plugin_id: id.clone(),
+            activation: activation.clone(),
             config_toml: config_toml.clone(),
             declared_secrets: manifest.secrets_read.clone(),
             declared_user_secrets: manifest.user_secrets_read.clone(),
@@ -1265,6 +1613,8 @@ impl LoadedPlugin {
                 .collect(),
             http_egress_hosts: manifest.http_egress_hosts.clone(),
             storage: services.storage.clone(),
+            media: media.clone(),
+            analysis: services.analysis.clone(),
             assets: services.assets.clone(),
             models_dir: services.models_dir.clone(),
             embedding_pooling,
@@ -1281,6 +1631,9 @@ impl LoadedPlugin {
             reclaim: Arc::default(),
             tag_namespaces: manifest.tag_namespaces.clone(),
             events: services.events.clone(),
+            event_publications: manifest.event_publications.clone().into(),
+            publication_rate: Arc::default(),
+            providers: providers.clone(),
         };
         let deadlines = Deadlines::build(&manifest, runtime_config);
         let health = Arc::new(RwLock::new(PluginHealth::from_manifest(&manifest)));
@@ -1293,7 +1646,22 @@ impl LoadedPlugin {
             Arc::clone(&health),
         );
 
+        let event_worker = (exported_hooks.contains(&HookKind::EventConsumer)
+            && manifest.has_event_subscriptions())
+        .then(|| {
+            EventWorker::spawn(
+                id.clone(),
+                instance.clone(),
+                services.storage.clone(),
+                manifest.event_subscriptions.clone(),
+                manifest.event_batching,
+            )
+        });
+
         Ok(LoadedPlugin {
+            providers,
+            standard_ratings,
+            standard_embeddings,
             id,
             manifest,
             path: path.to_path_buf(),
@@ -1306,8 +1674,21 @@ impl LoadedPlugin {
             task_cancels: std::sync::Mutex::default(),
             memory,
             memory_limit_bytes,
+            activation,
+            media,
+            http_routes,
             instance,
+            event_worker,
         })
+    }
+
+    /// Close capability admission even if a caller still holds this generation.
+    pub(crate) fn retire_capabilities(&self) {
+        self.providers.retire();
+        self.activation.retire();
+        if let Some(media) = &self.media {
+            media.revoke();
+        }
     }
 
     /// Returns true if this plugin exports the given hook.
@@ -1316,13 +1697,63 @@ impl LoadedPlugin {
     }
 }
 
+/// One on-disk read, with the manifest and digest bound to the bytes to compile.
+pub(crate) struct PluginBinary<'a> {
+    path: &'a Path,
+    bytes: Vec<u8>,
+    binary_sha256: String,
+    manifest: PluginManifest,
+}
+
+impl<'a> PluginBinary<'a> {
+    /// Refuse changed bytes before parsing when the caller already inspected a
+    /// binary at this path and derived config from its manifest.
+    pub(crate) fn read(path: &'a Path, expected_sha256: Option<&str>) -> Result<Self, HostError> {
+        let bytes = std::fs::read(path)?;
+        let binary_sha256 = binary_sha256(&bytes);
+        if expected_sha256.is_some_and(|expected| expected != binary_sha256.as_str()) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "plugin binary at {} changed since inspection",
+                    path.display()
+                ),
+            )
+            .into());
+        }
+        let manifest = extract_manifest(&bytes, path)?;
+        Ok(Self {
+            path,
+            bytes,
+            binary_sha256,
+            manifest,
+        })
+    }
+
+    /// The source path, for diagnostics only; it may no longer hold these bytes.
+    pub(crate) fn path(&self) -> &Path {
+        self.path
+    }
+
+    /// The manifest extracted from these exact bytes.
+    pub(crate) fn manifest(&self) -> &PluginManifest {
+        &self.manifest
+    }
+}
+
 /// What a loaded plugin's host imports are served from. Every part is
 /// optional for minimal embeds and tests: without storage, `host-library`
 /// misses and the write imports are unavailable.
 #[derive(Clone, Default)]
 pub struct HostServices {
+    /// Live registry access for provider imports; a minimal load routes nothing.
+    pub(crate) providers: crate::providers::ProviderHost,
     /// Backs `host-library`, the write imports and background-task state.
     pub storage: Option<Arc<dyn noflex_storage::Storage>>,
+    /// The server's confined media service, if installed.
+    pub media: Option<Arc<dyn crate::media::MediaService>>,
+    /// Durable media analysis queue, absent in minimal embeds.
+    pub analysis: Option<Arc<analysis::AnalysisService>>,
     /// Where asset names under `models/` resolve: administrators' own models.
     pub models_dir: Option<PathBuf>,
     /// Where `host-assets` and `host-inference` find files; `None` disables them.
@@ -1515,11 +1946,14 @@ fn detect_exported_hooks(_component: &Component, manifest: &PluginManifest) -> V
     if !manifest.tasks.is_empty() && !hooks.contains(&HookKind::Background) {
         hooks.push(HookKind::Background);
     }
+    if !manifest.routes.is_empty() && !hooks.contains(&HookKind::HttpRoutes) {
+        hooks.push(HookKind::HttpRoutes);
+    }
     hooks
 }
 
 /// The component's export names as strings (e.g.
-/// `noflex:plugin/metadata@0.5.0`). Gathered once at load time so
+/// `noflex:plugin/metadata@0.1.0`). Gathered once at load time so
 /// validation never instantiates.
 fn component_export_names(component: &Component) -> Vec<String> {
     component
@@ -1549,6 +1983,9 @@ fn validate_declared_hooks(
     }
     for hook in hooks {
         let exported = export_names.iter().any(|name| {
+            if *hook == HookKind::HttpRoutes {
+                return name == "noflex:plugin/http-routes@0.1.0";
+            }
             name.strip_prefix("noflex:plugin/")
                 .and_then(|rest| rest.split('@').next())
                 == Some(hook.as_str())
@@ -1719,15 +2156,16 @@ async fn serve_instance(
         let hooks = BoundHooks {
             metadata: MetadataPlugin::new(&mut store, &instance).ok(),
             image: ImagePlugin::new(&mut store, &instance).ok(),
-            notifier: NotifierPlugin::new(&mut store, &instance).ok(),
-            post_scan: PostScanPlugin::new(&mut store, &instance).ok(),
+            providers: ProviderPlugin::new(&mut store, &instance).ok(),
+            analysis: AnalysisPlugin::new(&mut store, &instance).ok(),
+            event_consumer: EventConsumerPlugin::new(&mut store, &instance).ok(),
             user_link: UserLinkPlugin::new(&mut store, &instance).ok(),
             external_auth: ExternalAuthPlugin::new(&mut store, &instance).ok(),
             embedder: EmbedderPluginBinding::new(&mut store, &instance).ok(),
             ratings: RatingsPlugin::new(&mut store, &instance).ok(),
             map_tiles: MapTilesPlugin::new(&mut store, &instance).ok(),
-            scrobbler: ScrobblerPlugin::new(&mut store, &instance).ok(),
             subtitle: SubtitlePlugin::new(&mut store, &instance).ok(),
+            http_routes: HttpRoutesPlugin::new(&mut store, &instance).ok(),
         };
         Ok::<_, wasmtime::Error>(hooks)
     }
@@ -1892,8 +2330,37 @@ impl CallEnv {
         F: FnOnce(Instant) -> Fut,
         Fut: Future<Output = Result<T, HostError>> + Send + 'a,
     {
-        let budget = self.deadlines.for_hook(hook);
-        let deadline = Instant::now() + budget;
+        self.track_until(inflight, hook, respond, None, start);
+    }
+
+    /// For ingress, time already spent on the HTTP body or in the queue also
+    /// counts against the absolute deadline.
+    fn track_until<'a, T, F, Fut>(
+        &'a self,
+        inflight: &mut Inflight<'a>,
+        hook: HookKind,
+        respond: oneshot::Sender<Result<T, HostError>>,
+        latest: Option<Instant>,
+        start: F,
+    ) where
+        T: Send + 'a,
+        F: FnOnce(Instant) -> Fut,
+        Fut: Future<Output = Result<T, HostError>> + Send + 'a,
+    {
+        let now = Instant::now();
+        let mut deadline = now + self.deadlines.for_hook(hook);
+        if let Some(latest) = latest {
+            if latest <= now {
+                let _ = respond.send(Err(HostError::DeadlineExceeded {
+                    id: self.plugin_id.0.clone(),
+                    hook: hook.as_str(),
+                    seconds: 0,
+                }));
+                return;
+            }
+            deadline = deadline.min(latest);
+        }
+        let budget = deadline - now;
         let call = start(deadline);
         // Answers from `Drop` too: the epoch callback's interrupt trap ends
         // the whole instance scope, dropping this future unanswered.
@@ -1979,16 +2446,132 @@ where
     P: ComponentNamedList + Lower + Send + Sync + 'static,
     R: ComponentNamedList + Lift + Send + Sync + 'static,
 {
+    invoke_with_scope(
+        accessor,
+        calls,
+        deadline,
+        func,
+        params,
+        Invocation {
+            user,
+            what,
+            timer_publication: false,
+            origin: ProviderOrigin::Hook,
+            delegation: None,
+        },
+    )
+    .await
+}
+
+struct Invocation {
+    user: Option<noflex_core::UserId>,
+    what: &'static str,
+    timer_publication: bool,
+    origin: ProviderOrigin,
+    delegation: Option<providers::ProviderTrace>,
+}
+
+async fn invoke_with_scope<P, R>(
+    accessor: &Accessor<PluginCtx>,
+    calls: &CallTable,
+    deadline: Instant,
+    func: TypedFunc<P, R>,
+    params: P,
+    Invocation {
+        user,
+        what,
+        timer_publication,
+        origin,
+        delegation,
+    }: Invocation,
+) -> Result<R, HostError>
+where
+    P: ComponentNamedList + Lower + Send + Sync + 'static,
+    R: ComponentNamedList + Lift + Send + Sync + 'static,
+{
     let (call, _registration) = accessor
         .with(|mut access| {
             let call = func.start_call_concurrent(&mut access, params)?;
-            let registration = calls.register(call.group(), user, deadline);
+            let registration = if let Some(trace) = delegation {
+                calls.register_provider(call.group(), deadline, trace)
+            } else if timer_publication {
+                calls.register_event_timer(call.group(), deadline)
+            } else {
+                calls.register_root(call.group(), user, deadline, origin)
+            };
             Ok::<_, wasmtime::Error>((call, registration))
         })
         .map_err(|e| HostError::Wasm(format!("call {what}: {e}")))?;
     func.finish_call_concurrent(accessor, call)
         .await
         .map_err(|e| HostError::Wasm(format!("call {what}: {e}")))
+}
+
+async fn invoke_service<P, R>(
+    accessor: &Accessor<PluginCtx>,
+    calls: &CallTable,
+    deadline: Instant,
+    func: TypedFunc<P, R>,
+    params: P,
+    delegation: Option<Delegation>,
+    what: &'static str,
+) -> Result<Option<R>, HostError>
+where
+    P: ComponentNamedList + Lower + Send + Sync + 'static,
+    R: ComponentNamedList + Lift + Send + Sync + 'static,
+{
+    let delegation = match delegation {
+        Some(call) if call.is_ready() => Some(call.trace()),
+        Some(_) => return Ok(None),
+        None => None,
+    };
+    invoke_with_scope(
+        accessor,
+        calls,
+        deadline,
+        func,
+        params,
+        Invocation {
+            user: None,
+            what,
+            timer_publication: false,
+            origin: ProviderOrigin::Hook,
+            delegation,
+        },
+    )
+    .await
+    .map(Some)
+}
+
+async fn run_provider(
+    accessor: &Accessor<PluginCtx>,
+    calls: &CallTable,
+    deadline: Instant,
+    provider: &ProviderPlugin,
+    work: ProviderCall,
+) -> ProviderOutcome {
+    if !work.delegation.is_ready() {
+        return Ok(Err(ProviderError::Unavailable));
+    }
+    let func = provider
+        .noflex_plugin_provider_operations()
+        .func_handle_operation();
+    let trace = work.delegation.trace();
+    let (call, _registration) = accessor
+        .with(|mut access| {
+            let call = func.start_call_concurrent(&mut access, (work.request,))?;
+            let registration = calls.register_provider(call.group(), deadline, trace);
+            Ok::<_, wasmtime::Error>((call, registration))
+        })
+        .map_err(|e| HostError::Wasm(format!("start provider operation: {e}")))?;
+    let (response,) = func
+        .finish_call_concurrent(accessor, call)
+        .await
+        .map_err(|e| HostError::Wasm(format!("finish provider operation: {e}")))?;
+    let Ok(stream) = response else {
+        return Ok(Err(ProviderError::Failed));
+    };
+    Ok(providers::collect(accessor, stream).await)
 }
 
 /// Parse a WIT user id into the principal a user-bound call acts for. An
@@ -2144,58 +2727,109 @@ fn dispatch_call<'a>(
         },
         HookCall::RunTask {
             user,
+            timer_publication,
             task,
             cursor,
             payload,
             respond,
         } => env.track(inflight, HookKind::Background, respond, move |deadline| {
             run_task_on(
-                accessor, calls, deadline, hooks, user, task, cursor, payload,
+                accessor,
+                calls,
+                deadline,
+                hooks,
+                Invocation {
+                    user,
+                    what: "run-task",
+                    timer_publication,
+                    origin: ProviderOrigin::Background,
+                    delegation: None,
+                },
+                task,
+                cursor,
+                payload,
             )
         }),
-        HookCall::Notify { event, respond } => match &hooks.notifier {
-            Some(notifier) => env.track(
-                inflight,
-                HookKind::Notifier,
-                respond,
-                move |deadline| async move {
-                    let func = notifier.noflex_plugin_notifier().func_notify();
-                    invoke(accessor, calls, deadline, func, (event,), None, "notify")
-                        .await
-                        .map(|(r,)| r)
-                },
-            ),
-            None => missing_export(respond, "notifier"),
-        },
-        HookCall::PostScan {
-            library,
-            added,
-            updated,
-            removed,
+        HookCall::Event {
+            events,
+            principal,
+            retired,
+            durable,
             respond,
-        } => match &hooks.post_scan {
-            Some(post_scan) => env.track(
-                inflight,
-                HookKind::PostScan,
-                respond,
-                move |deadline| async move {
-                    let func = post_scan.noflex_plugin_post_scan().func_on_scan_complete();
-                    let params = (library, added, updated, removed);
-                    invoke(
-                        accessor,
-                        calls,
-                        deadline,
-                        func,
-                        params,
-                        None,
-                        "on-scan-complete",
-                    )
-                    .await
-                    .map(|(r,)| r)
-                },
-            ),
-            None => missing_export(respond, "post-scan"),
-        },
+        } => {
+            if retired.load(Ordering::Acquire)
+                || respond.is_closed()
+                || durable.as_ref().is_some_and(DurableEventCall::is_expired)
+            {
+                return;
+            }
+            match &hooks.event_consumer {
+                Some(consumer) => env.track_until(
+                    inflight,
+                    HookKind::EventConsumer,
+                    respond,
+                    durable.as_ref().map(|call| call.deadline.into_std()),
+                    move |deadline| async move {
+                        if let Some(user) = principal {
+                            let storage = accessor.with(|mut access| access.get().storage.clone());
+                            let Some(storage) = storage else {
+                                return Ok(Ok(EventAttempt::Filtered));
+                            };
+                            let plugin = &env.plugin_id;
+                            // Account links can change while a scrobble is in either queue.
+                            match storage.list_user_plugin_secrets(user, &plugin.0).await {
+                                Ok(secrets) if secrets.is_empty() => return Ok(Ok(EventAttempt::Filtered)),
+                                Ok(_) => {}
+                                Err(e) => {
+                                    tracing::warn!(%plugin, error = %e, "scrobble: linked-account check failed");
+                                    return Ok(Ok(EventAttempt::Filtered));
+                                }
+                            }
+                        }
+                        if let Some(library) = durable.as_ref().map(|call| call.library) {
+                            // A source can become private after a replay claim leaves storage.
+                            let storage = accessor.with(|mut access| access.get().storage.clone());
+                            let Some(storage) = storage else {
+                                return Ok(Ok(EventAttempt::Deferred));
+                            };
+                            match storage.get_library(library).await {
+                                Ok(Some(library)) if library.kind != noflex_storage::domain::LibraryKind::Photos => {}
+                                Ok(_) => return Ok(Ok(EventAttempt::Filtered)),
+                                Err(error) => {
+                                    tracing::warn!(plugin = %env.plugin_id, %error, "durable event: library scope unavailable");
+                                    return Ok(Ok(EventAttempt::Deferred));
+                                }
+                            }
+                            match storage.get_photo_library(library).await {
+                                Ok(None) => {}
+                                Ok(Some(_)) => return Ok(Ok(EventAttempt::Filtered)),
+                                Err(error) => {
+                                    tracing::warn!(plugin = %env.plugin_id, %error, "durable event: library scope unavailable");
+                                    return Ok(Ok(EventAttempt::Deferred));
+                                }
+                            }
+                        }
+                        let func = consumer.noflex_plugin_event_consumer().func_on_event();
+                        let origin = ProviderOrigin::Event(match events.as_slice() {
+                            [event] => Some(event.id.clone()),
+                            _ => None,
+                        });
+                        if retired.load(Ordering::Acquire)
+                            || durable.is_some_and(|call| !call.try_enter(deadline))
+                        {
+                            return Ok(Ok(EventAttempt::Deferred));
+                        }
+                        invoke_with_scope(accessor, calls, deadline, func, (events,), Invocation {
+                            user: principal, what: "on-event", timer_publication: false,
+                            origin, delegation: None,
+                        })
+                            .await
+                            .map(|(r,)| r.map(|()| EventAttempt::Delivered))
+                    },
+                ),
+                None => missing_export(respond, "event-consumer"),
+            }
+        }
         HookCall::LinkStart { user_id, respond } => match &hooks.user_link {
             Some(user_link) => env.track(
                 inflight,
@@ -2327,38 +2961,75 @@ fn dispatch_call<'a>(
             ),
             None => missing_export(respond, "external-auth"),
         },
-        HookCall::Embed { inputs, respond } => match &hooks.embedder {
-            Some(embedder) => env.track(
+        HookCall::Embed {
+            inputs,
+            delegation,
+            respond,
+        } => match &hooks.embedder {
+            Some(embedder) => env.track_until(
                 inflight,
                 HookKind::Embedder,
                 respond,
+                delegation.as_ref().map(|d| d.deadline),
                 move |deadline| async move {
                     let func = embedder.noflex_plugin_embedder().func_embed();
-                    invoke(accessor, calls, deadline, func, (inputs,), None, "embed")
-                        .await
-                        .map(|(r,)| r)
+                    invoke_service(
+                        accessor,
+                        calls,
+                        deadline,
+                        func,
+                        (inputs,),
+                        delegation,
+                        "embed",
+                    )
+                    .await
+                    .map(|outcome| {
+                        outcome.map_or_else(
+                            || {
+                                Err(embedder_types::PluginError::Unavailable(
+                                    "provider retired".into(),
+                                ))
+                            },
+                            |(r,)| r,
+                        )
+                    })
                 },
             ),
             None => missing_export(respond, "embedder"),
         },
-        HookCall::Ratings { ids, kind, respond } => match &hooks.ratings {
-            Some(ratings) => env.track(
+        HookCall::Ratings {
+            ids,
+            kind,
+            delegation,
+            respond,
+        } => match &hooks.ratings {
+            Some(ratings) => env.track_until(
                 inflight,
                 HookKind::Ratings,
                 respond,
+                delegation.as_ref().map(|d| d.deadline),
                 move |deadline| async move {
                     let func = ratings.noflex_plugin_ratings().func_fetch();
-                    invoke(
+                    invoke_service(
                         accessor,
                         calls,
                         deadline,
                         func,
                         (ids, kind),
-                        None,
+                        delegation,
                         "ratings",
                     )
                     .await
-                    .map(|(r,)| r)
+                    .map(|outcome| {
+                        outcome.map_or_else(
+                            || {
+                                Err(ratings_types::PluginError::Unavailable(
+                                    "provider retired".into(),
+                                ))
+                            },
+                            |(r,)| r,
+                        )
+                    })
                 },
             ),
             None => missing_export(respond, "ratings"),
@@ -2402,29 +3073,6 @@ fn dispatch_call<'a>(
             ),
             None => missing_export(respond, "map-tiles"),
         },
-        HookCall::Scrobble { event, respond } => match &hooks.scrobbler {
-            Some(scrobbler) => env.track(
-                inflight,
-                HookKind::Scrobbler,
-                respond,
-                move |deadline| async move {
-                    let principal = principal_of(&event.user);
-                    let func = scrobbler.noflex_plugin_scrobbler().func_scrobble();
-                    invoke(
-                        accessor,
-                        calls,
-                        deadline,
-                        func,
-                        (event,),
-                        principal,
-                        "scrobble",
-                    )
-                    .await
-                    .map(|(r,)| r)
-                },
-            ),
-            None => missing_export(respond, "scrobbler"),
-        },
         HookCall::SubtitleSearch { query, respond } => match &hooks.subtitle {
             Some(subtitle) => env.track(
                 inflight,
@@ -2446,6 +3094,39 @@ fn dispatch_call<'a>(
                 },
             ),
             None => missing_export(respond, "subtitle"),
+        },
+        HookCall::Provider { call, respond } => match &hooks.providers {
+            Some(provider) => env.track_until(
+                inflight,
+                HookKind::ProviderOperations,
+                respond,
+                Some(call.delegation.deadline),
+                move |deadline| run_provider(accessor, calls, deadline, provider, call),
+            ),
+            None => missing_export(respond, "provider-operations"),
+        },
+        HookCall::Analysis { call, respond } => match &hooks.analysis {
+            Some(plugin) => env.track_until(
+                inflight,
+                HookKind::AnalysisProvider,
+                respond,
+                Some(call.deadline),
+                move |deadline| analysis::call(accessor, calls, deadline, plugin, call),
+            ),
+            None => missing_export(respond, "analysis-provider"),
+        },
+        HookCall::HttpRoute { call, respond } => match &hooks.http_routes {
+            Some(http) => env.track_until(
+                inflight,
+                HookKind::HttpRoutes,
+                respond,
+                Some(call.deadline),
+                move |deadline| async move {
+                    let func = http.noflex_plugin_http_routes().func_handle_request();
+                    http_routes::call(accessor, calls, deadline, func, call).await
+                },
+            ),
+            None => missing_export(respond, "http-routes"),
         },
         HookCall::SubtitleDownload { handle, respond } => match &hooks.subtitle {
             Some(subtitle) => env.track(
@@ -2496,7 +3177,7 @@ async fn run_task_on(
     calls: &CallTable,
     deadline: Instant,
     hooks: &BoundHooks,
-    user: Option<noflex_core::UserId>,
+    scope: Invocation,
     task: String,
     cursor: Option<String>,
     payload: Option<String>,
@@ -2507,7 +3188,7 @@ async fn run_task_on(
                 if let Some(binding) = &hooks.$binding {
                     let func = binding.noflex_plugin_background().func_run_task();
                     let params = (task, cursor, payload);
-                    return invoke(accessor, calls, deadline, func, params, user, "run-task")
+                    return invoke_with_scope(accessor, calls, deadline, func, params, scope)
                         .await
                         .map(|(r,)| r.map(TaskOutcome::from).map_err(WitPluginError::from));
                 }
@@ -2517,14 +3198,12 @@ async fn run_task_on(
     run_on!(
         metadata,
         image,
-        notifier,
-        post_scan,
+        event_consumer,
         user_link,
         external_auth,
         embedder,
         ratings,
         map_tiles,
-        scrobbler,
         subtitle,
     );
     // Unreachable: serve_instance rejects components with no bound hook.
@@ -2622,6 +3301,184 @@ async fn read_stream_to_end(
 mod tests {
     use super::*;
 
+    fn event_worker(batching: bool) -> (EventWorker, mpsc::Receiver<HookCall>) {
+        let (calls, rx) = mpsc::channel(1);
+        let instance = PluginInstance {
+            calls,
+            reclaim: Arc::default(),
+        };
+        (
+            EventWorker::spawn(PluginId("test".into()), instance, None, vec![], batching),
+            rx,
+        )
+    }
+
+    fn offer(topic: &str, version: u32, library: &str, title_bytes: usize) -> EventOffer {
+        EventOffer {
+            pending: Arc::new(PendingEvent::Direct {
+                topic: topic.into(),
+                event: event_types::EventEnvelope {
+                    id: uuid::Uuid::now_v7().to_string(),
+                    version,
+                    scope: event_types::EventScope {
+                        library: Some(library.into()),
+                        user: None,
+                        work: Some("work".into()),
+                        media_file: None,
+                        kind: None,
+                    },
+                    payload: event_types::EventPayload::WorkAdded(event_types::WorkAddedEvent {
+                        work: "work".into(),
+                        title: "x".repeat(title_bytes),
+                    }),
+                },
+                work_scope: tokio::sync::OnceCell::new(),
+            }),
+            ack: None,
+        }
+    }
+
+    fn enqueue_event(worker: &EventWorker, offer: EventOffer) -> String {
+        let id = offer.pending.batch_candidate(&[]).unwrap().id.clone();
+        assert!(worker.queue.try_send(offer).is_ok());
+        id
+    }
+
+    async fn next_events(calls: &mut mpsc::Receiver<HookCall>, durable: bool) -> Vec<String> {
+        let Some(HookCall::Event {
+            events,
+            durable: call,
+            respond,
+            ..
+        }) = calls.recv().await
+        else {
+            panic!("expected event call");
+        };
+        assert_eq!(call.is_some(), durable);
+        if let Some(call) = call {
+            let deadline = call.deadline.into_std();
+            assert!(call.try_enter(deadline));
+        }
+        assert!(respond.send(Ok(Ok(EventAttempt::Delivered))).is_ok());
+        events.into_iter().map(|event| event.id).collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn event_mailbox_defaults_to_singletons() {
+        let (worker, mut calls) = event_worker(false);
+        let first = enqueue_event(&worker, offer("work-added", 1, "one", 1));
+        let second = enqueue_event(&worker, offer("work-added", 1, "one", 1));
+        assert_eq!(next_events(&mut calls, false).await, [first]);
+        assert_eq!(next_events(&mut calls, false).await, [second]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn event_batches_preserve_boundaries_and_individual_durable_acknowledgements() {
+        let (worker, mut calls) = event_worker(true);
+        let first = enqueue_event(&worker, offer("work-added", 1, "one", 1));
+        let second = enqueue_event(&worker, offer("work-added", 1, "one", 1));
+        let scope = enqueue_event(&worker, offer("work-added", 1, "two", 1));
+        let version = enqueue_event(&worker, offer("work-added", 2, "two", 1));
+        let topic = enqueue_event(&worker, offer("other", 2, "two", 1));
+        let (respond, ack) = oneshot::channel();
+        let (enter, _entered) = oneshot::channel();
+        let mut durable = offer("other", 2, "two", 1);
+        durable.ack = Some(EventAck {
+            call: DurableEventCall {
+                library: noflex_core::LibraryId::new(),
+                deadline: tokio::time::Instant::now() + Duration::from_secs(60),
+                enter,
+            },
+            respond,
+        });
+        let durable = enqueue_event(&worker, durable);
+        let after = enqueue_event(&worker, offer("other", 2, "two", 1));
+        assert_eq!(next_events(&mut calls, false).await, [first, second]);
+        for id in [scope, version, topic] {
+            assert_eq!(next_events(&mut calls, false).await, [id]);
+        }
+        assert_eq!(next_events(&mut calls, true).await, [durable]);
+        assert!(matches!(ack.await.unwrap(), EventAttempt::Delivered));
+        assert_eq!(next_events(&mut calls, false).await, [after]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn durable_event_timeout_only_counts_after_guest_entry() {
+        let (worker, mut calls) = event_worker(false);
+        for start_guest in [false, true] {
+            let pending = offer("scan-completed", 1, "one", 1).pending;
+            let (attempt, ()) = tokio::join!(
+                worker.deliver(pending, noflex_core::LibraryId::new()),
+                async {
+                    let Some(HookCall::Event {
+                        durable: Some(call),
+                        respond,
+                        ..
+                    }) = calls.recv().await
+                    else {
+                        panic!("expected durable event call");
+                    };
+                    let deadline = call.deadline;
+                    let after_expiry = deadline + Duration::from_millis(1);
+                    if start_guest {
+                        assert!(call.try_enter(deadline.into_std()));
+                        tokio::time::sleep_until(after_expiry).await;
+                    } else {
+                        tokio::time::sleep_until(after_expiry).await;
+                        assert!(!call.try_enter(deadline.into_std()));
+                    }
+                    drop(respond);
+                }
+            );
+            assert!(matches!(
+                (start_guest, attempt),
+                (false, EventAttempt::Deferred) | (true, EventAttempt::Failed)
+            ));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn event_batches_flush_at_count_and_byte_caps_without_dropping_occurrences() {
+        let (worker, mut calls) = event_worker(true);
+        let mut small: Vec<_> = (0..=EVENT_BATCH_COUNT)
+            .map(|_| enqueue_event(&worker, offer("work-added", 1, "one", 1)))
+            .collect();
+        let tail = small.pop().unwrap();
+        let large: Vec<_> = (0..3)
+            .map(|_| enqueue_event(&worker, offer("work-added", 1, "two", MAX_BATCH_BYTES / 3)))
+            .collect();
+        let oversized = enqueue_event(&worker, offer("work-added", 1, "two", MAX_BATCH_BYTES));
+        assert_eq!(next_events(&mut calls, false).await, small);
+        assert_eq!(next_events(&mut calls, false).await, [tail]);
+        assert_eq!(next_events(&mut calls, false).await, large[..2]);
+        assert_eq!(next_events(&mut calls, false).await, large[2..]);
+        assert_eq!(next_events(&mut calls, false).await, [oversized]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn event_batch_timer_does_not_reset_and_retirement_discards_the_buffer() {
+        let (worker, mut calls) = event_worker(true);
+        let started = tokio::time::Instant::now();
+        let first = enqueue_event(&worker, offer("work-added", 1, "one", 1));
+        while worker.queue.capacity() < EVENT_QUEUE_CAPACITY {
+            tokio::task::yield_now().await;
+        }
+        tokio::time::advance(EVENT_COALESCE / 2).await;
+        let second = enqueue_event(&worker, offer("work-added", 1, "one", 1));
+        tokio::task::yield_now().await;
+        assert!(calls.try_recv().is_err());
+        assert_eq!(next_events(&mut calls, false).await, [first, second]);
+        assert!(started.elapsed() <= EVENT_COALESCE + Duration::from_millis(1));
+
+        enqueue_event(&worker, offer("work-added", 1, "one", 1));
+        enqueue_event(&worker, offer("work-added", 1, "one", 1));
+        while worker.queue.capacity() < EVENT_QUEUE_CAPACITY {
+            tokio::task::yield_now().await;
+        }
+        worker.stop();
+        assert!(calls.recv().await.is_none());
+    }
+
     fn claim(dimensions: u32) -> EmbeddingClaim {
         EmbeddingClaim {
             namespace: "fixture-embed".into(),
@@ -2710,6 +3567,25 @@ mod tests {
     }
 
     #[test]
+    fn expected_binary_rejects_replacement_before_manifest_parsing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("plugin.wasm");
+        let original = b"inspected contents";
+        std::fs::write(&path, original).unwrap();
+        let expected = binary_sha256(original);
+        assert!(matches!(
+            PluginBinary::read(&path, Some(&expected)),
+            Err(HostError::ManifestMissing { .. })
+        ));
+
+        std::fs::write(&path, b"replacement contents").unwrap();
+        assert!(matches!(
+            PluginBinary::read(&path, Some(&expected)),
+            Err(HostError::Io(error)) if error.kind() == std::io::ErrorKind::InvalidData
+        ));
+    }
+
+    #[test]
     fn finds_custom_section_in_minimal_module() {
         // Hand-rolled WASM module with one custom section named "demo"
         // containing the bytes "hi".
@@ -2737,8 +3613,8 @@ mod tests {
     #[test]
     fn validation_accepts_versioned_interface_names() {
         let names = vec![
-            "noflex:plugin/metadata@0.5.0".to_string(),
-            "noflex:plugin/background@0.5.0".to_string(),
+            "noflex:plugin/metadata@0.1.0".to_string(),
+            "noflex:plugin/background@0.1.0".to_string(),
             "component:adapted/plugin".to_string(),
         ];
         let id = PluginId("p".into());
@@ -2753,7 +3629,7 @@ mod tests {
 
     #[test]
     fn validation_rejects_a_claimed_but_missing_export() {
-        let names = vec!["noflex:plugin/metadata@0.5.0".to_string()];
+        let names = vec!["noflex:plugin/metadata@0.1.0".to_string()];
         let err = validate_declared_hooks(
             &names,
             &[HookKind::Metadata, HookKind::Image],
@@ -2770,7 +3646,7 @@ mod tests {
     #[test]
     fn validation_rejects_a_hookless_manifest() {
         let err = validate_declared_hooks(
-            &["noflex:plugin/metadata@0.5.0".to_string()],
+            &["noflex:plugin/metadata@0.1.0".to_string()],
             &[],
             Path::new("p.wasm"),
             &PluginId("p".into()),
@@ -2787,7 +3663,7 @@ mod tests {
             plugin_id = "p"
             display_name = "P"
             version = "0.1.0"
-            noflex_api_version = "0.5"
+            noflex_api_version = "0.1"
             hooks = ["metadata"]
             capabilities = ["background"]
 

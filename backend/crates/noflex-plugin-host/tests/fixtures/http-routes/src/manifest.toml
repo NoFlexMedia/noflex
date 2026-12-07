@@ -1,0 +1,60 @@
+manifest_version = 1
+plugin_id = "fixture-http"
+display_name = "HTTP fixture"
+version = "1"
+noflex_api_version = "0.1"
+capabilities = ["user-secrets.read", "photos.preview"]
+user_secrets_read = ["fixture"]
+
+[[routes]]
+method = "POST"
+path = "echo/{value}"
+key = "echo"
+
+[[routes]]
+method = "GET"
+path = "oversize"
+key = "oversize"
+
+[[routes]]
+method = "GET"
+path = "principal/{user}"
+key = "principal"
+
+[[routes]]
+method = "POST"
+path = "callback/{user}"
+key = "callback"
+public = true
+
+[[routes]]
+method = "GET"
+path = "stream/{mode}"
+key = "stream"
+stream_response = true
+
+[[routes]]
+method = "GET"
+path = "photo/{work}"
+key = "photo"
+
+[[routes]]
+method = "GET"
+path = "public-photo/{work}"
+key = "public-photo"
+public = true
+
+[[routes]]
+method = "POST"
+path = "upload/{mode}"
+key = "upload"
+public = true
+stream_request = true
+
+[[routes]]
+method = "PUT"
+path = "upload/{mode}"
+key = "upload-stream"
+public = true
+stream_request = true
+stream_response = true

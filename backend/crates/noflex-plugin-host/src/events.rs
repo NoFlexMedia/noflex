@@ -1,13 +1,375 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use std::path::PathBuf;
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
-use tokio::sync::broadcast;
+use noflex_core::{LibraryId, UserId, WorkId, WorkKind};
+use noflex_storage::Storage;
+use serde::{Deserialize, Serialize};
+use tokio::sync::{OnceCell, broadcast};
+use uuid::Uuid;
+use wasmtime::component::ComponentType;
 
-use crate::{HookKind, PluginId, PluginManifest};
+use crate::{
+    HookKind, PluginId, PluginManifest,
+    bindings::event_consumer::noflex::plugin::types as wit,
+    scrobbler::{Occurrence, work_kind_to_wit},
+};
 
-/// Plugin lifecycle events broadcast to all subscribers (tracing bridge,
-/// Notifier plugins, GraphQL subscription in v2).
+/// Operator grants for direct user events: plugin ID → topic → user UUIDs.
+/// `*` opts into all users for that topic, and missing grants deny delivery.
+/// The linked-account `scrobble` topic does not use this policy.
+pub type EventUserGrants = HashMap<String, HashMap<String, Vec<String>>>;
+
+/// Manifest topics that this host exposes. Domain events are private until
+/// both the payload mapping and its delivery policy are defined.
+pub(crate) const TOPICS: &[&str] = &[
+    "work-added",
+    "work-played",
+    "favorite",
+    "progress-at-stop",
+    "playback-started",
+    "playback-stopped",
+    "playback-paused",
+    "playback-resumed",
+    "library-changed",
+    "server-started",
+    "background-completed",
+    "transcode-attempted",
+    "plugin-loaded",
+    "plugin-unloaded",
+    "user-changed",
+    "user-logged-in",
+    "media-file-changed",
+    "work-metadata-changed",
+    "analysis-completed",
+    "scan-started",
+    "scan-completed",
+    "scrobble",
+];
+
+pub(crate) const BUILTIN_VERSION: u32 = 1;
+pub(crate) use noflex_core::events::MAX_CUSTOM_BYTES;
+pub(crate) const MAX_DECLARATIONS: usize = 64;
+
+/// Aggregate envelope bytes allowed when delivering more than one occurrence.
+pub(crate) const MAX_BATCH_BYTES: usize = 64 * 1024;
+
+/// Charge the fixed canonical envelope plus strings and nested list contents.
+/// Payloads without accounting and large individual events stay singletons.
+pub(crate) fn batch_bytes(event: &wit::EventEnvelope) -> Option<usize> {
+    use wit::EventPayload as P;
+
+    let scope = &event.scope;
+    let fields = [&scope.library, &scope.user, &scope.work, &scope.media_file];
+    let mut bytes = wit::EventEnvelope::SIZE32
+        + event.id.len()
+        + fields.into_iter().flatten().map(String::len).sum::<usize>();
+    let playback =
+        |e: &wit::PlaybackEvent| e.user.len() + e.work.len() + e.media_file.len() + e.title.len();
+    bytes += match &event.payload {
+        P::WorkAdded(e) => e.work.len() + e.title.len(),
+        P::WorkPlayed(e) => e.user.len() + e.work.len() + e.title.len(),
+        P::Favorite(e) => e.user.len() + e.work.len() + e.title.len(),
+        P::ProgressAtStop(e) => e.user.len() + e.work.len() + e.title.len(),
+        P::PlaybackStarted(e) | P::PlaybackStopped(e) => playback(e),
+        P::PlaybackPaused(e) | P::PlaybackResumed(e) => playback(&e.playback),
+        P::PluginLoaded(id) | P::PluginUnloaded(id) => id.len(),
+        P::Custom(e) => e.topic.len() + e.data.len(),
+        P::ScanCompleted(e) => {
+            bytes += e.library.len();
+            for id in e
+                .added_works
+                .iter()
+                .chain(&e.updated_works)
+                .chain(&e.removed_works)
+            {
+                bytes += String::SIZE32 + id.len();
+                if bytes > MAX_BATCH_BYTES {
+                    return None;
+                }
+            }
+            0
+        }
+        P::LibraryChanged(_)
+        | P::ServerStarted
+        | P::BackgroundCompleted(_)
+        | P::TranscodeAttempted(_)
+        | P::UserChanged(_)
+        | P::UserLoggedIn
+        | P::MediaFileChanged(_)
+        | P::WorkMetadataChanged
+        | P::AnalysisCompleted(_)
+        | P::ScanStarted => 0,
+        _ => return None,
+    };
+    (bytes <= MAX_BATCH_BYTES).then_some(bytes)
+}
+
+/// Compare all known scope fields, including absent versus present values.
+pub(crate) fn same_scope(a: &wit::EventScope, b: &wit::EventScope) -> bool {
+    a.library == b.library
+        && a.user == b.user
+        && a.work == b.work
+        && a.media_file == b.media_file
+        && a.kind == b.kind
+}
+
+/// Exact schema a guest publishes under `<plugin-id>:<name>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventPublication {
+    pub topic: String,
+    pub version: u32,
+    pub subscribers: Vec<String>,
+}
+
+impl EventPublication {
+    /// Require an explicit audience; the public opt-in is its own complete list.
+    pub(crate) fn valid_audience(&self) -> bool {
+        let audience = &self.subscribers;
+        matches!(audience.as_slice(), [id] if id == "*")
+            || (!audience.is_empty()
+                && audience.len() <= MAX_DECLARATIONS
+                && audience.iter().enumerate().all(|(i, id)| {
+                    id.len() <= 128
+                        && crate::manifest::validate_plugin_id(id).is_ok()
+                        && !audience[..i].contains(id)
+                }))
+    }
+}
+
+/// Exact topic and schema, with an AND across populated scope filters.
+/// Scope filters never grant access; an absent scope cannot match one.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventSubscription {
+    pub topic: String,
+    pub version: u32,
+    #[serde(default)]
+    pub libraries: Vec<LibraryId>,
+    #[serde(default)]
+    pub users: Vec<UserId>,
+    #[serde(default)]
+    pub media_kinds: Vec<WorkKind>,
+}
+
+impl EventSubscription {
+    pub(crate) fn matches_topic(&self, topic: &str, version: u32) -> bool {
+        self.topic == topic && self.version == version
+    }
+
+    pub(crate) fn validate(&self) -> bool {
+        self.libraries.len() <= MAX_DECLARATIONS
+            && self.users.len() <= MAX_DECLARATIONS
+            && self.media_kinds.len() <= MAX_DECLARATIONS
+            && !self.media_kinds.contains(&WorkKind::Photo)
+            && (TOPICS.contains(&self.topic.as_str()) || !self.scoped())
+    }
+
+    fn scoped(&self) -> bool {
+        !self.libraries.is_empty() || !self.users.is_empty() || !self.media_kinds.is_empty()
+    }
+
+    /// Reject known mismatches before they occupy a subscriber's mailbox.
+    pub(crate) fn accepts_known_scope(&self, scope: &wit::EventScope) -> bool {
+        self.matches_scope(scope, scope.work.is_some())
+    }
+
+    fn matches_scope(&self, scope: &wit::EventScope, may_enrich: bool) -> bool {
+        let library = scope
+            .library
+            .as_deref()
+            .and_then(|id| id.parse().ok())
+            .map(LibraryId::from_uuid);
+        let user = scope
+            .user
+            .as_deref()
+            .and_then(|id| id.parse().ok())
+            .map(UserId::from_uuid);
+        (self.libraries.is_empty() || library.map_or(may_enrich, |id| self.libraries.contains(&id)))
+            && (self.users.is_empty() || user.is_some_and(|id| self.users.contains(&id)))
+            && (self.media_kinds.is_empty()
+                || scope.kind.map_or(may_enrich, |kind| {
+                    self.media_kinds
+                        .iter()
+                        .any(|k| work_kind_to_wit(*k) == kind)
+                }))
+    }
+}
+
+/// Return the namespace of a bounded custom topic, never a built-in or wildcard.
+pub(crate) fn custom_namespace(topic: &str) -> Option<&str> {
+    if topic.len() > 128 {
+        return None;
+    }
+    let (namespace, name) = topic.split_once(':')?;
+    (crate::manifest::validate_plugin_id(namespace).is_ok()
+        && !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
+    .then_some(namespace)
+}
+
+/// Per-generation throttle shared by every store rebuilt for that generation.
+#[derive(Default)]
+pub(crate) struct PublicationRate(Mutex<Option<Instant>>);
+
+impl PublicationRate {
+    /// Charge at most one publication per second for this plugin generation.
+    pub(crate) fn admit(&self, now: Instant) -> bool {
+        let Ok(mut next) = self.0.lock() else {
+            return false;
+        };
+        if next.is_some_and(|next| now < next) {
+            return false;
+        }
+        *next = Some(now + Duration::from_secs(1));
+        true
+    }
+}
+
+/// An occurrence shared by the queues of its subscribers.
+pub(crate) enum PendingEvent {
+    Direct {
+        topic: String,
+        event: wit::EventEnvelope,
+        work_scope: OnceCell<Option<Box<wit::EventEnvelope>>>,
+    },
+    Scrobble {
+        id: Uuid,
+        occurrence: Occurrence,
+        enriched: OnceCell<Option<wit::EventEnvelope>>,
+    },
+}
+
+impl PendingEvent {
+    /// Manifest topic and log label; never includes payload data.
+    pub(crate) fn topic(&self) -> &str {
+        match self {
+            Self::Direct { topic, .. } => topic,
+            Self::Scrobble { .. } => "scrobble",
+        }
+    }
+
+    /// An unbound, direct occurrence whose subscription filter can be checked
+    /// from the envelope alone. Don't hold up a batch on storage or combine
+    /// scopes that could change while a work is being resolved.
+    pub(crate) fn batch_candidate(
+        &self,
+        subscriptions: &[EventSubscription],
+    ) -> Option<&wit::EventEnvelope> {
+        let Self::Direct { topic, event, .. } = self else {
+            return None;
+        };
+        subscriptions
+            .iter()
+            .find(|sub| sub.matches_topic(topic, event.version))
+            .is_none_or(|sub| sub.matches_scope(&event.scope, false))
+            .then_some(event)
+    }
+
+    /// Resolve the wire payload and the user to verify at guest entry.
+    /// A user in a direct event's scope is never a call principal.
+    pub(crate) async fn resolve(
+        &self,
+        storage: Option<&dyn Storage>,
+        subscriptions: &[EventSubscription],
+    ) -> Option<(&wit::EventEnvelope, Option<UserId>)> {
+        let version = match self {
+            Self::Direct { event, .. } => event.version,
+            Self::Scrobble { .. } => BUILTIN_VERSION,
+        };
+        let filter = subscriptions
+            .iter()
+            .find(|sub| sub.matches_topic(self.topic(), version));
+        let (event, principal) = match self {
+            Self::Direct {
+                event, work_scope, ..
+            } => {
+                let mut resolved = event;
+                if let Some(filter) = filter
+                    && ((!filter.libraries.is_empty() && event.scope.library.is_none())
+                        || (!filter.media_kinds.is_empty() && event.scope.kind.is_none()))
+                    && let Some(work) = event
+                        .scope
+                        .work
+                        .as_deref()
+                        .and_then(|id| id.parse::<Uuid>().ok())
+                        .map(WorkId::from_uuid)
+                {
+                    let storage = storage?;
+                    resolved = work_scope
+                        .get_or_init(|| async {
+                            enrich_scope(event, storage, work).await.map(Box::new)
+                        })
+                        .await
+                        .as_deref()?;
+                }
+                (resolved, None)
+            }
+            Self::Scrobble {
+                id,
+                occurrence,
+                enriched,
+            } => {
+                let storage = storage?;
+                let user = occurrence.user;
+                let event = enriched
+                    .get_or_init(|| occurrence.enrich(storage, *id))
+                    .await
+                    .as_ref()?;
+                (event, Some(user))
+            }
+        };
+        filter
+            .is_none_or(|filter| filter.matches_scope(&event.scope, false))
+            .then_some((event, principal))
+    }
+}
+
+async fn enrich_scope(
+    event: &wit::EventEnvelope,
+    storage: &dyn Storage,
+    work: WorkId,
+) -> Option<wit::EventEnvelope> {
+    let work = storage.get_work(work).await.ok()??;
+    if work.kind == WorkKind::Photo
+        || event
+            .scope
+            .library
+            .as_deref()
+            .is_some_and(|id| id != work.library_id.to_string())
+    {
+        return None;
+    }
+    let mut event = event.clone();
+    event.scope.library = Some(work.library_id.to_string());
+    event.scope.kind = Some(work_kind_to_wit(work.kind));
+    Some(event)
+}
+
+/// Version-1 wire envelope. The ID comes from the occurrence, not the topic.
+pub(crate) fn envelope(
+    id: Uuid,
+    scope: wit::EventScope,
+    payload: wit::EventPayload,
+) -> wit::EventEnvelope {
+    wit::EventEnvelope {
+        id: id.to_string(),
+        version: BUILTIN_VERSION,
+        scope,
+        payload,
+    }
+}
+
+/// Plugin lifecycle events broadcast to host-side subscribers.
 ///
 /// `Discovered` and `Loaded` carry enough information that v2's tiered-trust
 /// mode can drive its ack list off the same wire format without breaking
@@ -136,6 +498,95 @@ impl Default for LifecycleBus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subscription_filters_are_conjunctive_and_unknown_scope_fails_closed() {
+        let library = LibraryId::new();
+        let user = UserId::new();
+        let filter = EventSubscription {
+            topic: "playback-paused".into(),
+            version: 1,
+            libraries: vec![library],
+            users: vec![user],
+            media_kinds: vec![WorkKind::Movie],
+        };
+        let mut scope = wit::EventScope {
+            library: Some(library.to_string()),
+            user: Some(user.to_string()),
+            work: Some(WorkId::new().to_string()),
+            media_file: None,
+            kind: None,
+        };
+        assert!(filter.accepts_known_scope(&scope));
+        assert!(!filter.matches_scope(&scope, false));
+        scope.kind = Some(wit::WorkKind::Movie);
+        assert!(filter.matches_scope(&scope, false));
+        scope.user = Some(UserId::new().to_string());
+        assert!(!filter.accepts_known_scope(&scope));
+        assert!(!filter.matches_topic("playback-paused", 2));
+    }
+
+    #[test]
+    fn batch_candidates_recheck_scope_and_leave_storage_enrichment_to_singletons() {
+        let library = LibraryId::new();
+        let work = WorkId::new().to_string();
+        let subscriptions = [EventSubscription {
+            topic: "work-added".into(),
+            version: BUILTIN_VERSION,
+            libraries: vec![library],
+            users: vec![],
+            media_kinds: vec![WorkKind::Movie],
+        }];
+        let occurrence = |library: LibraryId, kind| PendingEvent::Direct {
+            topic: "work-added".into(),
+            event: envelope(
+                Uuid::now_v7(),
+                wit::EventScope {
+                    library: Some(library.to_string()),
+                    user: None,
+                    work: Some(work.clone()),
+                    media_file: None,
+                    kind,
+                },
+                wit::EventPayload::WorkAdded(wit::WorkAddedEvent {
+                    work: work.clone(),
+                    title: "Alien".into(),
+                }),
+            ),
+            work_scope: OnceCell::new(),
+        };
+        let known = occurrence(library, Some(wit::WorkKind::Movie));
+        assert!(known.batch_candidate(&subscriptions).is_some());
+        let unknown = occurrence(library, None);
+        assert!(unknown.batch_candidate(&subscriptions).is_none());
+        let wrong = occurrence(LibraryId::new(), Some(wit::WorkKind::Movie));
+        assert!(wrong.batch_candidate(&subscriptions).is_none());
+    }
+
+    #[test]
+    fn public_custom_audience_is_an_explicit_standalone_opt_in() {
+        let mut publication = EventPublication {
+            topic: "publisher:notice".into(),
+            version: 1,
+            subscribers: vec![],
+        };
+        assert!(!publication.valid_audience());
+        publication.subscribers.push("receiver".into());
+        assert!(publication.valid_audience());
+        publication.subscribers.push("*".into());
+        assert!(!publication.valid_audience());
+        publication.subscribers.remove(0);
+        assert!(publication.valid_audience());
+    }
+
+    #[test]
+    fn publication_rate_is_shared_across_calls() {
+        let rate = PublicationRate::default();
+        let now = Instant::now();
+        assert!(rate.admit(now));
+        assert!(!rate.admit(now + Duration::from_millis(999)));
+        assert!(rate.admit(now + Duration::from_secs(1)));
+    }
 
     #[tokio::test]
     async fn emit_and_subscribe() {

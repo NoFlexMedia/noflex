@@ -1,4 +1,4 @@
-package noflex:plugin@0.5.0;
+package noflex:plugin@0.1.0;
 
 /// Remote metadata provider — fetches metadata from external sources
 /// (TMDb, TVDB, MusicBrainz, AniDB, ...). Multiple providers compete via the
@@ -147,20 +147,6 @@ interface subtitle {
     download: async func(handle: string) -> result<tuple<string, stream<u8>>, plugin-error>;
 }
 
-/// Runs after a library scan completes, with the works it added, updated and
-/// removed. Use for: rebuilding caches, tagging new titles, syncing
-/// collections, or a notifier's digest of what arrived.
-interface post-scan {
-    use types.{library-id, work-id, plugin-error};
-
-    on-scan-complete: async func(
-        library: library-id,
-        added: list<work-id>,
-        updated: list<work-id>,
-        removed: list<work-id>,
-    ) -> result<_, plugin-error>;
-}
-
 /// Per-user account linking (Trakt-style OAuth). The plugin owns the
 /// provider dance; the host owns token storage — plugins never persist
 /// per-user tokens themselves, they hand them to the host at link time
@@ -235,25 +221,18 @@ interface external-auth {
     ) -> result<verified-identity, plugin-error>;
 }
 
-/// Receives lifecycle and library events. Notifier plugins re-emit as
-/// user-facing notifications (Gotify, Slack, Discord, etc.). They also see
-/// plugin-lifecycle events so a Discord notifier can ping admins when a new
-/// plugin appears in the search path.
-interface notifier {
-    use types.{notify-event, plugin-error};
+/// Receives only explicitly subscribed topics. User-scoped notifications
+/// also need an operator grant; only `scrobble` runs with a linked user's
+/// principal. Transient delivery is best-effort: lagging consumers can miss
+/// occurrences, and errors are not retried.
+interface event-consumer {
+    use types.{event-envelope, plugin-error};
 
-    notify: async func(event: notify-event) -> result<_, plugin-error>;
-}
-
-/// Per-user scrobbling (Trakt, ...). Events derive from the domain bus:
-/// playback-session start, pause and resume, progress-at-stop, and manual
-/// mark-played. The host enriches each event from storage, so
-/// the plugin's only lookup is `host-secrets.read-for-user` for the
-/// acting user's token; users who never linked are skipped.
-interface scrobbler {
-    use types.{scrobble-event, plugin-error};
-
-    scrobble: async func(event: scrobble-event) -> result<_, plugin-error>;
+    /// One to 16 occurrences in queue order, each with its own envelope and ID.
+    /// Multiple entries require `event_batching` and share topic, version,
+    /// principal and resolved scope. Scrobbles and durable deliveries are
+    /// always singletons; the latter are acknowledged individually.
+    on-event: async func(events: list<event-envelope>) -> result<_, plugin-error>;
 }
 
 /// Host-scheduled background work. Guests cannot run unprompted — a

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// Test-fixture plugin for the library write imports. `link-complete` acts
-// for its user, so its `callback_query` is a command channel: the guest runs
-// one import and reports the outcome as a single `result` secret, which the
-// host tests read straight off the call. Commands, `:`-separated:
+// Test-fixture plugin for the library write and storage imports.
+// `link-complete` acts for its user, so its `callback_query` is a command
+// channel: the guest runs one import and reports the outcome as a single
+// `result` secret, which the host tests read straight off the call. Commands,
+// `:`-separated:
 //
 //   find:<kind>:<value>                     -> work ids, comma-separated
 //   episode:<kind>:<value>:<season>:<ep>    -> a work id, or `none`
@@ -12,6 +13,8 @@
 //   import:<user>:<work>:<played-ms>:<rating>:<rated-ms>
 //                                           -> `ok:<changed>`
 //   history:<user>:<since-ms or ->          -> `<work>=<played-ms>/<rating>;...`
+//   storage-get:<user or plugin>:<key>      -> `ok:<value>`, `none`, or `err:<kind>`
+//   storage-apply:<key>:<value>             -> `ok`, or `err:<kind>`
 //
 // The `per-user` task writes `ticked` for whichever user it runs bound to.
 
@@ -22,10 +25,11 @@ wit_bindgen::generate!({
         package noflex:fixture-library-writes;
 
         world fixture {
-            include noflex:plugin/user-link-plugin@0.5.0;
-            import noflex:plugin/host-tags@0.5.0;
-            import noflex:plugin/host-collections@0.5.0;
-            import noflex:plugin/host-user-state@0.5.0;
+            include noflex:plugin/user-link-plugin@0.1.0;
+            import noflex:plugin/host-tags@0.1.0;
+            import noflex:plugin/host-collections@0.1.0;
+            import noflex:plugin/host-storage@0.1.0;
+            import noflex:plugin/host-user-state@0.1.0;
         }
     "#,
     path: "../../../../noflex-plugin-wit/wit",
@@ -40,7 +44,7 @@ static NOFLEX_MANIFEST: [u8; include_bytes!("manifest.toml").len()] =
 
 use exports::noflex::plugin::{background, user_link};
 use noflex::plugin::{
-    host_collections, host_library, host_secrets, host_tags, host_user_state,
+    host_collections, host_library, host_secrets, host_storage, host_tags, host_user_state,
     types::{ExternalId, ExternalIdKind, PluginError},
 };
 
@@ -156,6 +160,30 @@ async fn run(command: &str) -> String {
                     })
                     .collect::<Vec<_>>()
                     .join(";"),
+                Err(e) => format!("err:{}", error_kind(&e)),
+            }
+        }
+        ["storage-get", scope @ ("user" | "plugin"), key] => {
+            let scope = if *scope == "user" {
+                host_storage::Scope::CurrentUser
+            } else {
+                host_storage::Scope::Plugin
+            };
+            match host_storage::get(scope, key.to_string()).await {
+                Ok(Some(entry)) => format!("ok:{}", String::from_utf8_lossy(&entry.value)),
+                Ok(None) => "none".into(),
+                Err(e) => format!("err:{}", error_kind(&e)),
+            }
+        }
+        ["storage-apply", key, value] => {
+            let put = host_storage::Operation::Put(host_storage::PutValue {
+                key: key.to_string(),
+                value: value.as_bytes().to_vec(),
+                ttl_secs: None,
+            });
+            match host_storage::apply(host_storage::Scope::CurrentUser, vec![put]).await {
+                Ok(host_storage::Outcome::Applied) => "ok".into(),
+                Ok(_) => "err:not-applied".into(),
                 Err(e) => format!("err:{}", error_kind(&e)),
             }
         }

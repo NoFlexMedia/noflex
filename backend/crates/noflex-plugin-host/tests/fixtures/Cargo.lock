@@ -173,6 +173,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "noflex-fixture-http-routes"
+version = "0.0.1"
+dependencies = [
+ "wit-bindgen",
+]
+
+[[package]]
 name = "noflex-fixture-library-writes"
 version = "0.0.1"
 dependencies = [
@@ -216,6 +223,13 @@ dependencies = [
 
 [[package]]
 name = "noflex-fixture-post-scan"
+version = "0.0.1"
+dependencies = [
+ "wit-bindgen",
+]
+
+[[package]]
+name = "noflex-fixture-providers"
 version = "0.0.1"
 dependencies = [
  "wit-bindgen",

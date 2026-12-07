@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // Trakt guest: implements `user-link` (device authorization flow),
-// `scrobbler` (Trakt /scrobble/*), the `poll-link` background task that
+// the `scrobble` topic (Trakt /scrobble/*), the `poll-link` background task that
 // drives device-flow polling, and the `sync` task (`crate::sync_task`). All HTTP goes through the
 // capability-gated `host-net` import; per-user tokens live host-side
 // and move only through `host-secrets.read-for-user` /
@@ -20,25 +20,28 @@
 
 use std::collections::{HashMap, HashSet};
 
-use exports::noflex::plugin::{background, scrobbler, user_link};
+use exports::noflex::plugin::{background, event_consumer, user_link};
 use noflex::plugin::{
     host_log, host_net, host_secrets, host_tasks,
-    types::{ExternalId, ExternalIdKind, PluginError, ScrobbleAction, ScrobbleEvent, WorkKind},
+    types::{
+        EventEnvelope, EventPayload, ExternalId, ExternalIdKind, PluginError, ScrobbleAction,
+        ScrobbleEvent, WorkKind,
+    },
 };
 use noflex_plugin_sdk::Shared;
 
 use crate::api::{self, Action, IdKind, MediaKind, PollAnswer, PollCursor, Scrobble};
 
-// The canonical `scrobbler-plugin` world plus `host-user-state` for history
-// sync and WASI 0.3's monotonic clock, whose async `wait-for` paces
+// `host-user-state` serves history sync; WASI 0.3's async `wait-for` paces
 // device-token polls and POSTs without blocking the instance's other calls.
 wit_bindgen::generate!({
     inline: r#"
         package noflex:trakt;
 
         world trakt {
-            include noflex:plugin/scrobbler-plugin@0.5.0;
-            import noflex:plugin/host-user-state@0.5.0;
+            include noflex:plugin/event-consumer-plugin@0.1.0;
+            export noflex:plugin/user-link@0.1.0;
+            import noflex:plugin/host-user-state@0.1.0;
             import wasi:clocks/monotonic-clock@0.3.0;
         }
     "#,
@@ -544,8 +547,14 @@ pub(crate) async fn refresh_access_token(user: &str, client_id: &str) -> Option<
     Some(pair.access_token)
 }
 
-impl scrobbler::Guest for Trakt {
-    async fn scrobble(event: ScrobbleEvent) -> Result<(), PluginError> {
+impl event_consumer::Guest for Trakt {
+    async fn on_event(events: Vec<EventEnvelope>) -> Result<(), PluginError> {
+        let [event]: [EventEnvelope; 1] = events
+            .try_into()
+            .map_err(|_| PluginError::BadInput("expected one event".into()))?;
+        let EventPayload::Scrobble(event) = event.payload else {
+            return Ok(());
+        };
         let token =
             match host_secrets::read_for_user(event.user.clone(), "access_token".into()).await {
                 Ok(token) => token,

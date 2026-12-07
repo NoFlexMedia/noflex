@@ -2,7 +2,7 @@ manifest_version = 1
 plugin_id = "siglip"
 display_name = "Photo Search (SigLIP 2)"
 version = "0.0.1"
-noflex_api_version = "0.5"
+noflex_api_version = "0.1"
 hooks = ["embedder"]
 capabilities = ["assets.read", "inference.run"]
 # Gemma's 256k-token vocabulary parses to several times its 34MB file. The

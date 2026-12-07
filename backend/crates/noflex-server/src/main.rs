@@ -82,6 +82,7 @@ enum Exit {
     Reload,
 }
 
+mod plugin_routes;
 #[cfg(windows)]
 mod service;
 
@@ -274,18 +275,54 @@ async fn run(
                 .context("read the models administrators enabled")?,
         ),
     );
+    let ffmpeg_path = noflex_core::bundle::ffmpeg_tool("ffmpeg", "FFMPEG_BIN");
+    let photo_ingest = Arc::new(
+        noflex_server::photos::Ingest::new(storage.clone(), photo_keys, cfg.photos_dir())
+            .with_grace_days(cfg.photos.original_grace_days)
+            .with_tools(
+                ffmpeg_path.clone(),
+                noflex_core::bundle::ffmpeg_tool("ffprobe", "FFPROBE_BIN"),
+            ),
+    );
+    let plugin_media = Arc::new(
+        noflex_server::plugin_media::ServerPluginMedia::new(
+            storage.clone(),
+            cfg.plugin.media_read_libraries.clone(),
+            ffmpeg_path.clone(),
+            pressure.clone(),
+        )
+        .with_photo_previews(
+            photo_ingest.clone(),
+            cfg.plugin.photos_preview_users.clone(),
+        ),
+    );
+    let background_tasks =
+        Arc::new(noflex_plugin_host::BackgroundTasks::default().with_events(event_bus.clone()));
     let plugin_registry = Arc::new(
         PluginRegistry::new_with_config(engine.clone(), plugin_engine_cfg.clone())
             .map_err(|e| anyhow::anyhow!("init plugin registry: {e}"))?
             // Storage for `host-library` lookups and background-task state.
             .with_storage(storage.clone())
+            .with_media_service(plugin_media.clone())
+            .with_analysis(
+                storage.clone(),
+                plugin_media,
+                cfg.plugin.analysis_libraries.clone(),
+            )
             // Administrators' own models, served to plugins under `models/`.
             .with_models_dir(Some(cfg.models_dir()))
             // Model weights for `host-assets` and `host-inference`.
             .with_assets(Some(Arc::new(noflex_server::models::PluginAssets(
                 models.clone(),
             ))))
-            // Fan domain events out to notifier plugins.
+            .with_event_user_grants(cfg.plugin.event_user_grants.clone())
+            .with_durable_events(
+                cfg.plugin.durable_events.clone(),
+                cfg.plugin.durable_event_retry.clone(),
+                background_tasks
+                    .register(noflex_plugin_host::BackgroundTaskKind::PluginEventRetention),
+            )
+            .context("configure durable plugin events")?
             .with_event_bus(event_bus.clone())
             // `[plugin.overrides.<id>] disabled = true` keeps a plugin from loading.
             .with_disabled(
@@ -295,6 +332,7 @@ async fn run(
                     .filter(|(_, o)| o.disabled)
                     .map(|(id, _)| id.clone()),
             )
+            .with_provider_routes(cfg.plugin.provider_routes.clone())
             // What admin-set settings layer over in each plugin's config.
             .with_plugin_config(cfg.plugin.per_plugin_config.clone()),
     );
@@ -386,15 +424,6 @@ async fn run(
         None => info!("no embedder plugin loaded; embedding worker idles until one appears"),
     }
 
-    // Scrobble fan-out (playback events -> scrobbler plugins, per-user
-    // linked accounts only). It re-checks for scrobblers on every event,
-    // so hot-reload installs pick up work without a restart.
-    let _scrobble_dispatcher = noflex_plugin_host::spawn_scrobble_dispatcher(
-        plugin_registry.clone(),
-        storage.clone(),
-        &event_bus,
-    );
-
     let scanner = Arc::new(FilesystemScanner::new(storage.clone()).with_events(event_bus.clone()));
     let scan_registry = Arc::new(ScanRegistry::new(scanner.clone()));
     // Auto-scan on filesystem change: one watcher per watch-enabled
@@ -472,7 +501,6 @@ async fn run(
     }
     let metadata = Arc::new(MetadataSearch::new(plugin_registry.clone()));
     let export_events = Arc::new(ExportEventBroadcaster::default());
-    let ffmpeg_path = noflex_core::bundle::ffmpeg_tool("ffmpeg", "FFMPEG_BIN");
     let transcode_dir = cfg.transcode_dir();
     let transcoder = Arc::new(noflex_transcoder::FfmpegJobManager::new(
         ffmpeg_path.clone(),
@@ -516,8 +544,13 @@ async fn run(
     tracing::info!(targets = ?decoder.targets(), "hardware decoding verified");
     let image_cache_dir = cfg.image_dir();
     std::fs::create_dir_all(&image_cache_dir).ok();
-    let background_tasks = Arc::new(noflex_plugin_host::BackgroundTasks::default());
     let task = |kind| background_tasks.register(kind);
+    let _analysis_worker = plugin_registry.analysis().map(|analysis| {
+        analysis.clone().spawn(
+            pressure.clone(),
+            task(noflex_plugin_host::BackgroundTaskKind::MediaAnalysis),
+        )
+    });
     let trickplay_worker = Arc::new(
         noflex_server::trickplay::TrickplayWorker::new(
             storage.clone(),
@@ -611,14 +644,6 @@ async fn run(
                 .any(|rung| rung.video_codec == *codec)
         })
         .collect::<Vec<_>>();
-    let photo_ingest = Arc::new(
-        noflex_server::photos::Ingest::new(storage.clone(), photo_keys, cfg.photos_dir())
-            .with_grace_days(cfg.photos.original_grace_days)
-            .with_tools(
-                ffmpeg_path.clone(),
-                noflex_core::bundle::ffmpeg_tool("ffprobe", "FFPROBE_BIN"),
-            ),
-    );
     let playback_sessions = Arc::new(
         stream::ServerPlaybackSessions::new(
             storage.clone(),
@@ -929,6 +954,12 @@ async fn run(
         // Published for the auth middleware's API-key lookups.
         .layer(axum::Extension(storage.clone()))
         .layer(axum::Extension(noflex_graphql::CastSdk(cfg.cast_sdk)))
+        .merge(plugin_routes::routes(
+            plugin_registry.clone(),
+            jwt.clone(),
+            storage.clone(),
+            cfg.plugin.public_routes.clone(),
+        ))
         .merge(restricted_routes)
         .merge(photo_routes)
         .merge(photo_vault.routes())
@@ -942,10 +973,11 @@ async fn run(
     if let Some(answering) = erased {
         answering.stop().await;
     }
-    info!(bind = %cfg.bind, "noflex server listening");
     let listener = tokio::net::TcpListener::bind(&cfg.bind)
         .await
         .context("bind tcp")?;
+    info!(bind = %cfg.bind, "noflex server listening");
+    event_bus.emit(noflex_core::DomainEvent::ServerStarted);
     // Peer addresses feed the login throttle (`ClientAddr`).
     let serve = axum::serve(
         noflex_server::traffic::CountingListener::new(listener, client_traffic),

@@ -138,6 +138,7 @@ async fn resolve_event_work(
         },
     };
     match storage.get_work(work_id).await {
+        Ok(Some(work)) if work.kind == WorkKind::Photo => None,
         Ok(Some(work)) => Some((work.id, work.title)),
         Ok(None) => {
             tracing::warn!(work = %work_id, "event: work not found; skipping");

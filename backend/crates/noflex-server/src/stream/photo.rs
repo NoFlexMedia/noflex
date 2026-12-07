@@ -169,6 +169,7 @@ impl ServerPlaybackSessions {
             user,
             login,
             work,
+            event_scope: None,
             media,
             probe,
             capabilities,

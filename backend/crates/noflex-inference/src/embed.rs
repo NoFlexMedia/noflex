@@ -4,13 +4,21 @@
 // pooled the way the model was trained to be.
 
 use noflex_storage::domain::EmbeddingPooling;
-use ort::{session::Session, value::TensorRef};
+use ort::{
+    session::{RunOptions, Session},
+    value::TensorRef,
+};
 
 use crate::InferenceError;
 
 /// What an embedding graph calls its pooled vector: sentence-transformers'
 /// exports, then a CLIP-style tower's.
 const SENTENCE_OUTPUTS: [&str; 2] = ["sentence_embedding", "pooler_output"];
+
+// Keep the full 64-input search batch at the administrator's 2048-token limit.
+const MAX_ROWS: usize = 64;
+const MAX_COLUMNS: usize = 2048;
+const MAX_PADDED_TOKENS: usize = 128 * 1024;
 
 /// What a loaded graph takes and gives, beyond `input_ids`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,25 +103,50 @@ pub(crate) struct Batch {
 }
 
 impl Batch {
+    /// Reject oversized requests before admission or graph loading.
+    pub(crate) fn validate(tokens: &[Vec<u32>]) -> Result<(), InferenceError> {
+        if tokens.len() > MAX_ROWS {
+            return Err(InferenceError::InvalidTensors(
+                "too many embedding sequences",
+            ));
+        }
+        Self::padded_len(tokens.len(), Self::longest(tokens)).map(|_| ())
+    }
+
+    fn longest(tokens: &[Vec<u32>]) -> usize {
+        tokens.iter().map(Vec::len).max().unwrap_or(0)
+    }
+
+    fn padded_len(rows: usize, columns: usize) -> Result<usize, InferenceError> {
+        rows.checked_mul(columns)
+            .filter(|&cells| {
+                rows <= MAX_ROWS
+                    && columns <= MAX_COLUMNS
+                    && (1..=MAX_PADDED_TOKENS).contains(&cells)
+            })
+            .ok_or(InferenceError::InvalidTensors(
+                "invalid embedding batch size or token budget exceeded",
+            ))
+    }
+
     /// Pads to `length`, cutting anything longer, or else to the longest sequence.
-    pub(crate) fn new(tokens: &[Vec<u32>], length: Option<usize>) -> Self {
-        let columns = length
-            .or_else(|| tokens.iter().map(Vec::len).max())
-            .unwrap_or(0);
-        let mut ids = vec![0; tokens.len() * columns];
-        let mut mask = vec![0; tokens.len() * columns];
+    pub(crate) fn new(tokens: &[Vec<u32>], length: Option<usize>) -> Result<Self, InferenceError> {
+        let columns = length.unwrap_or_else(|| Self::longest(tokens));
+        let cells = Self::padded_len(tokens.len(), columns)?;
+        let mut ids = vec![0; cells];
+        let mut mask = vec![0; cells];
         for (row, sequence) in tokens.iter().enumerate() {
             for (column, token) in sequence.iter().take(columns).enumerate() {
                 ids[row * columns + column] = i64::from(*token);
                 mask[row * columns + column] = 1;
             }
         }
-        Self {
+        Ok(Self {
             rows: tokens.len(),
             columns,
             ids,
             mask,
-        }
+        })
     }
 }
 
@@ -122,6 +155,7 @@ pub(crate) fn run(
     graph: &Graph,
     readout: &Readout,
     batch: &Batch,
+    options: &RunOptions,
 ) -> Result<Vec<Vec<f32>>, InferenceError> {
     let failed = |e: ort::Error| InferenceError::Run(e.to_string());
     let shape = [batch.rows, batch.columns];
@@ -145,7 +179,7 @@ pub(crate) fn run(
                 .into(),
         ));
     }
-    let outputs = session.run(inputs).map_err(failed)?;
+    let outputs = session.run_with_options(inputs, options).map_err(failed)?;
     let name = match readout {
         Readout::SentenceEmbedding(name) | Readout::Mean(name) | Readout::Cls(name) => name,
     };
@@ -228,7 +262,7 @@ mod tests {
 
     #[test]
     fn batches_pad_to_the_longest_and_mask_the_padding() {
-        let batch = Batch::new(&[vec![5, 6, 7], vec![8]], None);
+        let batch = Batch::new(&[vec![5, 6, 7], vec![8]], None).unwrap();
         assert_eq!((batch.rows, batch.columns), (2, 3));
         assert_eq!(batch.ids, [5, 6, 7, 8, 0, 0]);
         assert_eq!(batch.mask, [1, 1, 1, 1, 0, 0]);
@@ -236,10 +270,26 @@ mod tests {
 
     #[test]
     fn static_batches_pad_or_cut_to_the_fixed_length() {
-        let batch = Batch::new(&[vec![5, 6, 7]], Some(2));
+        let batch = Batch::new(&[vec![5, 6, 7]], Some(2)).unwrap();
         assert_eq!((batch.ids, batch.mask), (vec![5, 6], vec![1, 1]));
-        let batch = Batch::new(&[vec![5]], Some(3));
+        let batch = Batch::new(&[vec![5]], Some(3)).unwrap();
         assert_eq!((batch.ids, batch.mask), (vec![5, 0, 0], vec![1, 0, 0]));
+    }
+
+    #[test]
+    fn embedding_budget_counts_padded_cells_not_just_supplied_tokens() {
+        let mut rows = vec![vec![7]; MAX_ROWS];
+        rows[0].resize(MAX_COLUMNS, 9);
+        let batch = Batch::new(&rows, None).unwrap();
+        assert_eq!(batch.ids.len(), MAX_PADDED_TOKENS);
+        assert_eq!(batch.mask.len(), MAX_PADDED_TOKENS);
+        rows.push(vec![8]);
+        assert!(rows.iter().map(Vec::len).sum::<usize>() < MAX_PADDED_TOKENS);
+        assert!(matches!(
+            Batch::new(&rows, None),
+            Err(InferenceError::InvalidTensors(_))
+        ));
+        assert!(Batch::new(&[vec![1]], Some(usize::MAX)).is_err());
     }
 
     #[test]

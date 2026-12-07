@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// Webhook guest: implements the `notifier` hook by POSTing every event
+// Webhook guest: POSTs each subscribed notification topic
 // to the operator-configured URL through the capability-gated
 // `host-net` import (guests have no socket access). Compiled only for
 // wasm32 — the host-testable mapping lives in `crate::payload`.
 
 use std::sync::OnceLock;
 
-use exports::noflex::plugin::{background, notifier};
+use exports::noflex::plugin::{background, event_consumer};
 use noflex::plugin::{
     host_config, host_log, host_net, host_secrets,
-    types::{NotifyEvent, PluginError},
+    types::{EventEnvelope, EventPayload, PluginError},
 };
 
 use crate::payload::{self, Config};
 
 wit_bindgen::generate!({
     path: "../../crates/noflex-plugin-wit/wit",
-    world: "notifier-plugin",
+    world: "event-consumer-plugin",
     generate_all,
 });
 
@@ -60,53 +60,67 @@ fn config() -> Option<Config> {
         .clone()
 }
 
-impl From<NotifyEvent> for payload::Event {
-    fn from(event: NotifyEvent) -> Self {
-        use payload::Event as E;
-        match event {
-            NotifyEvent::WorkAdded(e) => E::WorkAdded {
-                work: e.work,
-                title: e.title,
-            },
-            NotifyEvent::WorkPlayed(e) => E::WorkPlayed {
-                user: e.user,
-                work: e.work,
-                title: e.title,
-            },
-            NotifyEvent::Favorite(e) => E::Favorite {
-                user: e.user,
-                work: e.work,
-                title: e.title,
-                favorite: e.favorite,
-            },
-            NotifyEvent::ProgressAtStop(e) => E::ProgressAtStop {
-                user: e.user,
-                work: e.work,
-                title: e.title,
-                position_ms: e.position_ms,
-            },
-            NotifyEvent::PlaybackStarted(e) => E::PlaybackStarted {
-                user: e.user,
-                work: e.work,
-                title: e.title,
-                media_file: e.media_file,
-            },
-            NotifyEvent::PlaybackStopped(e) => E::PlaybackStopped {
-                user: e.user,
-                work: e.work,
-                title: e.title,
-                media_file: e.media_file,
-            },
-        }
-    }
+fn webhook_event(event: EventPayload) -> Option<payload::Event> {
+    use payload::Event as E;
+    Some(match event {
+        EventPayload::WorkAdded(e) => E::WorkAdded {
+            work: e.work,
+            title: e.title,
+        },
+        EventPayload::WorkPlayed(e) => E::WorkPlayed {
+            user: e.user,
+            work: e.work,
+            title: e.title,
+        },
+        EventPayload::Favorite(e) => E::Favorite {
+            user: e.user,
+            work: e.work,
+            title: e.title,
+            favorite: e.favorite,
+        },
+        EventPayload::ProgressAtStop(e) => E::ProgressAtStop {
+            user: e.user,
+            work: e.work,
+            title: e.title,
+            position_ms: e.position_ms,
+        },
+        EventPayload::PlaybackStarted(e) => E::PlaybackStarted {
+            user: e.user,
+            work: e.work,
+            title: e.title,
+            media_file: e.media_file,
+        },
+        EventPayload::PlaybackStopped(e) => E::PlaybackStopped {
+            user: e.user,
+            work: e.work,
+            title: e.title,
+            media_file: e.media_file,
+        },
+        EventPayload::ScanCompleted(e) => E::ScanCompleted {
+            library: e.library,
+            added: e.added,
+            updated: e.updated,
+            removed: e.removed,
+        },
+        _ => return None,
+    })
 }
 
-impl notifier::Guest for Webhook {
-    async fn notify(event: NotifyEvent) -> Result<(), PluginError> {
+impl event_consumer::Guest for Webhook {
+    async fn on_event(events: Vec<EventEnvelope>) -> Result<(), PluginError> {
+        let [event]: [EventEnvelope; 1] = events
+            .try_into()
+            .map_err(|_| PluginError::BadInput("expected one event".into()))?;
+        let event_id = event.id;
+        let Some(event) = webhook_event(event.payload) else {
+            return Ok(());
+        };
         let Some(cfg) = config() else {
             return Ok(());
         };
-        let event = payload::Event::from(event);
+        if matches!(event, payload::Event::ScanCompleted { .. }) && !cfg.scan_summaries {
+            return Ok(());
+        }
 
         // Most webhooks take no token, so only a failed read is worth a
         // warning; either way the POST goes out, as webhooks are lossy.
@@ -124,22 +138,29 @@ impl notifier::Guest for Webhook {
             }
         };
 
+        let mut headers = payload::headers(auth.as_deref());
+        headers.push(("X-NoFlex-Event-Id".into(), event_id));
         let request = host_net::HttpRequest {
             method: "POST".into(),
             url: cfg.url.clone(),
-            headers: payload::headers(auth.as_deref()),
+            headers,
             body: Some(event.body().into_bytes()),
             timeout_ms: Some(TIMEOUT_MS),
         };
-        // Delivery failures are logged, never propagated: a dead webhook
-        // endpoint must not turn into notifier errors on the host's
-        // dispatch loop.
         match host_net::request(request).await {
+            Ok(resp) if matches!(resp.status, 408 | 425 | 429 | 500..=599) => {
+                return Err(PluginError::Unavailable(
+                    "webhook endpoint unavailable".into(),
+                ));
+            }
             Ok(resp) if resp.status >= 400 => log(
                 host_log::Level::Warn,
                 &format!("webhook: endpoint answered {}", resp.status),
             ),
             Ok(_) => {}
+            Err(PluginError::Unavailable(_)) => {
+                return Err(PluginError::Unavailable("webhook POST failed".into()));
+            }
             Err(e) => log(
                 host_log::Level::Error,
                 &format!("webhook: POST failed: {e:?}"),

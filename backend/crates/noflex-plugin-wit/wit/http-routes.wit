@@ -1,0 +1,61 @@
+package noflex:plugin@0.1.0;
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/// Ingress under the declaring plugin's namespace. Requests and responses are
+/// bounded. Protected requests are always buffered and authenticated again
+/// after upload, before dispatch.
+interface http-routes {
+    enum user-role { user, admin, guest }
+
+    record principal {
+        user-id: string,
+        role: user-role,
+    }
+
+    variant request-body {
+        buffered(list<u8>),
+        /// Only for `stream_request = true` on operator-enabled public routes.
+        /// At most 8 MiB. Bytes are provisional: EOF can mean the upload failed.
+        /// The host commits the HTTP response only after the entire upload is
+        /// valid. It cannot undo guest side effects. Returning ends delivery to
+        /// the guest; response producers cannot continue reading the request.
+        streamed(stream<u8>),
+    }
+
+    record request {
+        route-key: string,
+        method: string,
+        path-params: list<tuple<string, string>>,
+        query: list<tuple<string, string>>,
+        headers: list<tuple<string, string>>,
+        /// Absent on operator-enabled public routes, even for signed-in callers.
+        caller: option<principal>,
+        body: request-body,
+    }
+
+    /// Downloads use an attachment; other formats are safe to serve without
+    /// an isolated origin. Security, caching and framing are host-owned.
+    enum body-format { json, text, download }
+
+    record response-headers {
+        /// Delta seconds, at most 86400 (one day).
+        retry-after: option<u32>,
+        /// One language tag: a 2–3 letter language, optional 4-letter script,
+        /// and optional 2-letter or 3-digit region (e.g. `zh-Hant-TW`).
+        content-language: option<string>,
+    }
+
+    record response {
+        status: u16,
+        format: body-format,
+        headers: response-headers,
+        /// Buffered by the host unless the route opts into `stream_response`.
+        body: option<stream<u8>>,
+    }
+
+    handle-request: async func(req: request) -> result<response>;
+}
+
+world http-routes-plugin {
+    export http-routes;
+}

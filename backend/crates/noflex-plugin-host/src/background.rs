@@ -29,6 +29,8 @@ pub enum BackgroundTaskKind {
     Trickplay,
     /// Finding intros, recaps and credits.
     Segments,
+    /// Running granted media analysis providers.
+    MediaAnalysis,
     /// Bringing Google Takeouts and attached folders into Photos libraries.
     PhotoImports,
     /// Making thumbnails and previews for Photos libraries.
@@ -53,6 +55,8 @@ pub enum BackgroundTaskKind {
     /// Removing what deleted accounts left behind: their activity and
     /// files on disk.
     AccountPurge,
+    /// Removing expired plugin notifications and idle delivery cursors.
+    PluginEventRetention,
 }
 
 /// What a run is doing now.
@@ -73,6 +77,8 @@ pub enum BackgroundStep {
     DetectingSegments,
     /// Reading the picture for end credits.
     ReadingCredits,
+    /// Advancing media analysis jobs by one checkpoint.
+    AnalysingMedia,
     /// Reading what an import holds and pairing Takeout's sidecars.
     ListingPhotos,
     /// Sealing and adding an import's photos and videos.
@@ -97,6 +103,8 @@ pub enum BackgroundStep {
     ConvertingPhotos,
     /// Removing a deleted account's activity and files.
     PurgingAccounts,
+    /// Removing expired plugin event delivery state.
+    PruningPluginEvents,
 }
 
 /// A sweep and how it's going.
@@ -149,13 +157,21 @@ pub struct BackgroundRunSummary {
 #[derive(Default)]
 pub struct BackgroundTasks {
     tasks: Mutex<Vec<Arc<Mutex<BackgroundTask>>>>,
+    events: Option<noflex_core::DomainEventBus>,
 }
 
 impl BackgroundTasks {
+    /// Announce aggregate completions of automatable sweeps, not personal Photos work.
+    pub fn with_events(mut self, events: noflex_core::DomainEventBus) -> Self {
+        self.events = Some(events);
+        self
+    }
+
     /// A handle for one sweep to report through. Registering a kind twice
     /// lists it twice.
     pub fn register(&self, kind: BackgroundTaskKind) -> BackgroundTaskHandle {
-        let handle = BackgroundTaskHandle::unlisted(kind);
+        let mut handle = BackgroundTaskHandle::unlisted(kind);
+        handle.events = self.events.clone();
         lock(&self.tasks).push(handle.task.clone());
         handle
     }
@@ -175,6 +191,7 @@ impl BackgroundTasks {
 #[derive(Clone)]
 pub struct BackgroundTaskHandle {
     task: Arc<Mutex<BackgroundTask>>,
+    events: Option<noflex_core::DomainEventBus>,
 }
 
 impl BackgroundTaskHandle {
@@ -186,6 +203,7 @@ impl BackgroundTaskHandle {
                 run: None,
                 last_run: None,
             })),
+            events: None,
         }
     }
 
@@ -283,15 +301,40 @@ impl Drop for RunGuard<'_> {
         let Some(run) = task.run.take() else {
             return;
         };
-        if run.done > 0 {
-            task.last_run = Some(BackgroundRunSummary {
-                started_at: run.started_at,
-                finished_at: OffsetDateTime::now_utc(),
+        if run.done == 0 {
+            return;
+        }
+        task.last_run = Some(BackgroundRunSummary {
+            started_at: run.started_at,
+            finished_at: OffsetDateTime::now_utc(),
+            done: run.done,
+            failed: run.failed,
+        });
+        let kind = task.kind;
+        drop(task);
+        if let Some(bus) = &self.task.events
+            && let Some(task) = public_task(kind)
+        {
+            bus.emit(noflex_core::DomainEvent::BackgroundCompleted {
+                task,
                 done: run.done,
                 failed: run.failed,
             });
         }
     }
+}
+
+fn public_task(kind: BackgroundTaskKind) -> Option<noflex_core::events::BackgroundEventTask> {
+    use noflex_core::events::BackgroundEventTask as Public;
+    Some(match kind {
+        BackgroundTaskKind::Metadata => Public::Metadata,
+        BackgroundTaskKind::EpisodeThumbnails => Public::EpisodeThumbnails,
+        BackgroundTaskKind::MovieArt => Public::MovieArt,
+        BackgroundTaskKind::Trickplay => Public::Trickplay,
+        BackgroundTaskKind::Segments => Public::Segments,
+        BackgroundTaskKind::MediaAnalysis => Public::MediaAnalysis,
+        _ => return None,
+    })
 }
 
 /// A title a run has taken up with [`RunGuard::take_up`].
@@ -318,6 +361,32 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn announces_aggregate_sweeps_but_not_personal_photo_activity() {
+        use noflex_core::{DomainEvent, DomainEventBus, events::BackgroundEventTask};
+
+        let bus = DomainEventBus::new(4);
+        let mut events = bus.subscribe();
+        let tasks = BackgroundTasks::default().with_events(bus);
+        tasks
+            .register(BackgroundTaskKind::MediaAnalysis)
+            .start()
+            .finished(false);
+        tasks
+            .register(BackgroundTaskKind::PhotoAnalysis)
+            .start()
+            .finished(true);
+        assert!(matches!(
+            events.try_recv().unwrap(),
+            DomainEvent::BackgroundCompleted {
+                task: BackgroundEventTask::MediaAnalysis,
+                done: 1,
+                failed: 1,
+            }
+        ));
+        assert!(events.try_recv().is_err());
+    }
 
     #[test]
     fn a_run_with_nothing_to_do_keeps_the_last_one_that_did() {

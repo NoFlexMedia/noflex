@@ -19,6 +19,7 @@ use crate::{
     local_model::{self, ModelTrial, ProbeError, TrialPhase},
     manifest::{EmbeddingClaim, EmbeddingPurpose, HookKind},
     model_store::ModelStore,
+    plugin::PluginBinary,
     priority::{Overrides, PriorityTable},
     scheduler,
     settings::{self, ConfigStanzas, PluginSetting, SettingsError},
@@ -158,11 +159,15 @@ pub struct PluginRegistry {
     /// [`Self::with_event_bus`]) can watch loads/unloads without
     /// holding the registry itself.
     plugins: Arc<RwLock<HashMap<PluginId, Arc<LoadedPlugin>>>>,
+    provider_routes: Arc<crate::ProviderRoutes>,
     /// Storage handle for `host-library` lookups and background-task
     /// state. None in minimal embeds: `host-library` misses, scheduled
     /// tasks run with in-memory state, and `host-tasks.enqueue` reports
     /// itself unavailable.
     storage: Option<Arc<dyn Storage>>,
+    /// Backs `host-media`; `None` disables both metadata and byte access.
+    media: Option<Arc<dyn crate::media::MediaService>>,
+    analysis: Option<Arc<crate::analysis::AnalysisService>>,
     /// Where administrators' own models live; asset names under `models/`
     /// resolve here.
     models_dir: Option<PathBuf>,
@@ -179,6 +184,8 @@ pub struct PluginRegistry {
     /// The domain bus, once [`Self::with_event_bus`] gave one: plugins'
     /// library writes are announced on it.
     events: Option<noflex_core::events::DomainEventBus>,
+    event_user_grants: Arc<crate::EventUserGrants>,
+    durable_subscriptions: Arc<crate::durable_events::DurableSubscriptions>,
     /// An embeddings API an administrator chose. While set, it takes the place of
     /// every embedder plugin.
     remote_embedder: RwLock<Option<Arc<RemoteEmbedder>>>,
@@ -187,9 +194,9 @@ pub struct PluginRegistry {
     /// Background-task scheduler loops, aborted on unload or hot-reload
     /// replace. JoinHandles detach on drop, so they must live here.
     task_handles: Mutex<HashMap<PluginId, Vec<JoinHandle<()>>>>,
-    /// Domain-event dispatcher loop, if [`Self::with_event_bus`] was
-    /// used. Detaches on drop like the scheduler handles.
-    dispatcher_handle: Mutex<Option<JoinHandle<()>>>,
+    /// Domain-event dispatcher loop, if [`Self::with_event_bus`] was used.
+    dispatcher_handle: Option<JoinHandle<()>>,
+    durable_dispatcher: Option<JoinHandle<()>>,
     /// Plugin ids an operator disabled, which never load.
     disabled: HashSet<String>,
     /// The server's config.toml stanzas, which admin-set settings layer
@@ -199,6 +206,25 @@ pub struct PluginRegistry {
     /// it, so a sync that read settings before a change can't load over the
     /// reload that change made.
     load_lock: tokio::sync::Mutex<()>,
+    route_budgets: crate::http_routes::RouteBudgets,
+}
+
+impl Drop for PluginRegistry {
+    fn drop(&mut self) {
+        if let Some(handle) = &self.dispatcher_handle {
+            handle.abort();
+        }
+        if let Some(handle) = &self.durable_dispatcher {
+            handle.abort();
+        }
+        if let Ok(plugins) = self.plugins.read() {
+            for plugin in plugins.values() {
+                plugin.retire_capabilities();
+                plugin.http_routes.retire();
+                plugin.stop_events();
+            }
+        }
+    }
 }
 
 impl PluginRegistry {
@@ -219,17 +245,24 @@ impl PluginRegistry {
             linker,
             runtime_config,
             plugins: Arc::new(RwLock::new(HashMap::new())),
+            provider_routes: Arc::default(),
+            route_budgets: Default::default(),
             storage: None,
+            media: None,
+            analysis: None,
             assets: None,
             models_dir: None,
             local_model: RwLock::new(None),
             model_store: Arc::new(ModelStore::new(None)),
             trial: Mutex::new(None),
             events: None,
+            event_user_grants: Arc::default(),
+            durable_subscriptions: Arc::default(),
             remote_embedder: RwLock::new(None),
             embedder_changed: Arc::new(Notify::new()),
             task_handles: Mutex::new(HashMap::new()),
-            dispatcher_handle: Mutex::new(None),
+            dispatcher_handle: None,
+            durable_dispatcher: None,
             disabled: HashSet::new(),
             config: ConfigStanzas::new(),
             load_lock: tokio::sync::Mutex::new(()),
@@ -256,10 +289,44 @@ impl PluginRegistry {
         self
     }
 
+    /// Set operator-granted provider routes for subsequent loads. Unlisted callers and
+    /// contracts cannot dispatch provider operations.
+    pub fn with_provider_routes(mut self, routes: crate::ProviderRoutes) -> Self {
+        self.provider_routes = Arc::new(routes);
+        self
+    }
+
     /// Give the registry (and every plugin it loads) a storage handle.
     pub fn with_storage(mut self, storage: Arc<dyn Storage>) -> Self {
         self.storage = Some(storage);
         self
+    }
+
+    /// Install the server's confined media service for plugins loaded here.
+    pub fn with_media_service(mut self, service: Arc<dyn crate::media::MediaService>) -> Self {
+        self.media = Some(service);
+        self
+    }
+
+    /// Install the operator's analysis grants and confined decode service.
+    pub fn with_analysis(
+        mut self,
+        storage: Arc<dyn Storage>,
+        media: Arc<dyn crate::analysis::AnalysisMedia>,
+        grants: crate::analysis::AnalysisGrants,
+    ) -> Self {
+        self.analysis = Some(Arc::new(crate::analysis::AnalysisService::new(
+            storage,
+            media,
+            grants,
+            &self.plugins,
+        )));
+        self
+    }
+
+    /// The durable analysis queue, when installed before loading plugins.
+    pub fn analysis(&self) -> Option<&Arc<crate::analysis::AnalysisService>> {
+        self.analysis.as_ref()
     }
 
     /// Give the registry the assets directory `host-assets.read-file`
@@ -289,17 +356,54 @@ impl PluginRegistry {
         &self.model_store
     }
 
-    /// Subscribe the plugin host to the domain-event bus: spawns the
-    /// dispatcher task that fans every event out to loaded plugins
-    /// exporting the `notifier` hook. Must be called within a tokio
-    /// runtime.
+    /// Set operator grants for user-scoped direct events. Call before
+    /// [`Self::with_event_bus`]; the dispatcher captures this policy at startup.
+    pub fn with_event_user_grants(mut self, grants: crate::EventUserGrants) -> Self {
+        self.event_user_grants = Arc::new(grants);
+        self
+    }
+
+    /// Start durable event delivery after attaching storage and before
+    /// subscribing to the transient bus. Must be called in a Tokio runtime.
+    pub fn with_durable_events(
+        mut self,
+        grants: crate::DurableEventGrants,
+        retry: crate::DurableEventRetry,
+        maintenance: crate::BackgroundTaskHandle,
+    ) -> Result<Self, crate::DurableEventConfigError> {
+        let Some(storage) = self
+            .storage
+            .clone()
+            .filter(|_| self.events.is_none() && self.durable_dispatcher.is_none())
+        else {
+            return Err(crate::DurableEventConfigError::Setup);
+        };
+        let subscriptions = crate::durable_events::DurableSubscriptions::new(grants, &retry)?;
+        self.durable_dispatcher = Some(crate::durable_events::spawn(
+            &subscriptions,
+            retry,
+            storage,
+            self.plugins_handle(),
+            maintenance,
+            self.pressure().gate(),
+        ));
+        self.durable_subscriptions = Arc::new(subscriptions);
+        Ok(self)
+    }
+
+    /// Subscribe to the transient domain bus. Must be called in a Tokio
+    /// runtime. Drops from the bus or a full plugin queue aren't replayed.
     pub fn with_event_bus(mut self, bus: noflex_core::events::DomainEventBus) -> Self {
-        let handle = crate::dispatcher::spawn_on(&bus, Arc::clone(&self.plugins));
+        if let Some(handle) = self.dispatcher_handle.take() {
+            handle.abort();
+        }
+        self.dispatcher_handle = Some(crate::dispatcher::spawn_on(
+            &bus,
+            self.plugins_handle(),
+            self.event_user_grants(),
+            self.durable_subscriptions(),
+        ));
         self.events = Some(bus);
-        *self
-            .dispatcher_handle
-            .lock()
-            .expect("dispatcher handle poisoned") = Some(handle);
         self
     }
 
@@ -347,30 +451,70 @@ impl PluginRegistry {
         path: &Path,
         config_toml: String,
     ) -> Result<Plugin, HostError> {
-        let manifest = crate::plugin::extract_manifest(&std::fs::read(path)?, path)?;
+        self.load_binary(PluginBinary::read(path, None)?, config_toml)
+    }
+
+    /// Load with config derived from an earlier inspection, refusing a binary
+    /// whose SHA-256 differs from that inspection.
+    pub(crate) fn load_from_matching(
+        &self,
+        path: &Path,
+        expected_sha256: &str,
+        config_toml: String,
+    ) -> Result<Plugin, HostError> {
+        self.load_binary(
+            PluginBinary::read(path, Some(expected_sha256))?,
+            config_toml,
+        )
+    }
+
+    fn load_binary(
+        &self,
+        binary: PluginBinary<'_>,
+        config_toml: String,
+    ) -> Result<Plugin, HostError> {
+        let manifest = binary.manifest();
         if self.is_disabled(&manifest.plugin_id) {
             return Err(HostError::Disabled {
-                id: manifest.plugin_id,
+                id: manifest.plugin_id.clone(),
             });
         }
-        self.check_namespace_claims(&manifest, path)?;
-        let plugin = LoadedPlugin::load_with_context(
+        self.check_namespace_claims(manifest, binary.path())?;
+        let mut plugin = LoadedPlugin::load_binary(
             &self.engine,
             &self.linker,
-            path,
+            binary,
             config_toml,
             &self.host_services(),
             &self.runtime_config,
         )?;
         let info = Plugin::from(&plugin);
         let id = plugin.id.clone();
-        let plugin = Arc::new(plugin);
-        {
-            self.embedder_changed.notify_one();
+        let plugin = {
             let mut guard = self.plugins.write().expect("registry mutex poisoned");
-            guard.insert(id.clone(), Arc::clone(&plugin));
+            self.route_budgets.attach(&id, &mut plugin.http_routes);
+            let plugin = Arc::new(plugin);
+            let old = guard.insert(id.clone(), Arc::clone(&plugin));
+            if let Some(reason) = crate::providers::dependency_cycle(&guard, &self.provider_routes)
+            {
+                if let Some(old) = old {
+                    guard.insert(id.clone(), old);
+                } else {
+                    guard.remove(&id);
+                }
+                return Err(HostError::Manifest {
+                    path: plugin.path.clone(),
+                    reason,
+                });
+            }
+            if let Some(old) = old {
+                old.retire_capabilities();
+                old.http_routes.retire();
+                old.stop_events();
+            }
             self.embedder_changed.notify_one();
-        }
+            plugin
+        };
         if (plugin.exports(HookKind::Metadata) || plugin.exports(HookKind::Ratings))
             && let Some(storage) = self.storage.clone()
         {
@@ -391,6 +535,11 @@ impl PluginRegistry {
             for handle in old {
                 handle.abort();
             }
+        }
+        if let Some(bus) = &self.events {
+            bus.emit(noflex_core::DomainEvent::PluginLoaded {
+                plugin: info.id.clone(),
+            });
         }
         Ok(info)
     }
@@ -465,9 +614,12 @@ impl PluginRegistry {
     fn host_services(&self) -> crate::plugin::HostServices {
         crate::plugin::HostServices {
             storage: self.storage.clone(),
+            media: self.media.clone(),
+            analysis: self.analysis.clone(),
             assets: self.assets.clone(),
             models_dir: self.models_dir.clone(),
             events: self.events.clone(),
+            providers: crate::providers::ProviderHost::new(&self.plugins, &self.provider_routes),
         }
     }
 
@@ -505,7 +657,7 @@ impl PluginRegistry {
                 .config_for(&plugin.manifest)
                 .await
                 .map_err(|e| HostError::Wasm(format!("{}: read settings: {e}", plugin.id)))?;
-            self.load_from_with_config(&plugin.path, config)?;
+            self.load_from_matching(&plugin.path, &plugin.binary_sha256, config)?;
         }
         self.embedder_changed.notify_one();
         Ok(())
@@ -536,10 +688,12 @@ impl PluginRegistry {
             .config_with_model(&plugin.manifest, Some(&model))
             .await
             .map_err(|e| ProbeError::Failed(e.to_string()))?;
-        let probe = LoadedPlugin::load_with_context(
+        let binary = PluginBinary::read(&plugin.path, Some(&plugin.binary_sha256))
+            .map_err(|e| ProbeError::Failed(e.to_string()))?;
+        let probe = LoadedPlugin::load_binary(
             &self.engine,
             &self.linker,
-            &plugin.path,
+            binary,
             config,
             &self.host_services(),
             &self.runtime_config,
@@ -707,7 +861,7 @@ impl PluginRegistry {
         }
         let _loading = self.load_lock().await;
         let config = self.config_for(&plugin.manifest).await?;
-        Ok(self.load_from_with_config(&plugin.path, config)?)
+        Ok(self.load_from_matching(&plugin.path, &plugin.binary_sha256, config)?)
     }
 
     pub(crate) fn loaded_matches(
@@ -738,7 +892,18 @@ impl PluginRegistry {
             }
         }
         let mut guard = self.plugins.write().expect("registry mutex poisoned");
-        guard.remove(id).is_some()
+        let Some(plugin) = guard.remove(id) else {
+            return false;
+        };
+        plugin.retire_capabilities();
+        plugin.http_routes.retire();
+        plugin.stop_events();
+        if let Some(bus) = &self.events {
+            bus.emit(noflex_core::DomainEvent::PluginUnloaded {
+                plugin: id.0.clone(),
+            });
+        }
+        true
     }
 
     /// Snapshot of all loaded plugins, in deterministic order by ID.
@@ -747,6 +912,17 @@ impl PluginRegistry {
         let mut v: Vec<Plugin> = guard.values().map(|p| Plugin::from(p.as_ref())).collect();
         v.sort_by(|a, b| a.id.cmp(&b.id));
         v
+    }
+
+    /// Resolve requirements against current routes, generations and health.
+    /// A plugin with an unmet required dependency remains loaded, but cannot
+    /// receive delegated provider calls until its requirements are met.
+    pub fn provider_dependencies(
+        &self,
+        id: &PluginId,
+    ) -> Option<Vec<crate::ProviderDependencyStatus>> {
+        let guard = self.plugins.read().expect("registry mutex poisoned");
+        crate::providers::dependency_status(&guard, &self.provider_routes, id)
     }
 
     /// Lookup a plugin by ID, returning a clone of the public info.
@@ -766,6 +942,16 @@ impl PluginRegistry {
     /// The live plugin map, shared with the domain-event dispatcher.
     pub(crate) fn plugins_handle(&self) -> Arc<RwLock<HashMap<PluginId, Arc<LoadedPlugin>>>> {
         Arc::clone(&self.plugins)
+    }
+
+    /// The dispatcher shares the startup grants, not guest-controlled settings.
+    pub(crate) fn event_user_grants(&self) -> Arc<crate::EventUserGrants> {
+        Arc::clone(&self.event_user_grants)
+    }
+
+    /// Shared with the transient dispatcher to exclude opted-in topics.
+    pub(crate) fn durable_subscriptions(&self) -> Arc<crate::durable_events::DurableSubscriptions> {
+        Arc::clone(&self.durable_subscriptions)
     }
 
     /// Enqueue a dynamic payload for one of a plugin's manifest-registered
@@ -852,19 +1038,6 @@ impl PluginRegistry {
         {
             tracing::warn!(plugin = plugin_id, %user, "background chains still running after cancel");
         }
-    }
-
-    /// Fan a finished scan's work-id lists out to every loaded plugin
-    /// exporting the `post-scan` hook. Per-plugin errors and traps are
-    /// logged and isolated (mirroring the dispatcher's notifier fan-out).
-    pub async fn post_scan(
-        &self,
-        library: noflex_core::LibraryId,
-        added: Vec<noflex_core::WorkId>,
-        updated: Vec<noflex_core::WorkId>,
-        removed: Vec<noflex_core::WorkId>,
-    ) {
-        crate::dispatcher::post_scan_fanout(&self.plugins, library, added, updated, removed).await;
     }
 
     /// IDs of plugins exporting the given hook. Used by the dispatch logic

@@ -175,7 +175,7 @@ pub async fn sync_once(registry: &PluginRegistry, bus: &LifecycleBus, search_pat
         if registry.loaded_matches(&id, &candidate.path, &candidate.sha256, &config_toml) {
             continue;
         }
-        match registry.load_from_with_config(&candidate.path, config_toml) {
+        match registry.load_from_matching(&candidate.path, &candidate.sha256, config_toml) {
             Ok(info) => {
                 bus.emit(PluginLifecycleEvent::Discovered(Box::new(
                     crate::events::DiscoveredEvent {

@@ -12,6 +12,7 @@ const taskLabels = {
   'MOVIE_ART': 'Film artwork',
   'TRICKPLAY': 'Seek previews',
   'SEGMENTS': 'Intros and credits',
+  'MEDIA_ANALYSIS': 'Media analysis',
   'PHOTO_IMPORTS': 'Photo imports',
   'PHOTO_PICTURES': 'Photo thumbnails',
   'PHOTO_OPTIMIZE': 'Storage saver',
@@ -22,6 +23,7 @@ const taskLabels = {
   'PHOTO_TRASH': 'Photos trash',
   'PHOTO_ENCRYPTION': 'Photos encryption',
   'ACCOUNT_PURGE': 'Deleted accounts',
+  'PLUGIN_EVENT_RETENTION': 'Plugin event cleanup',
 };
 
 const taskAbout = {
@@ -34,6 +36,7 @@ const taskAbout = {
       'Makes a poster and backdrop for films nothing else has art for.',
   'TRICKPLAY': 'Renders the previews shown while seeking.',
   'SEGMENTS': 'Finds intros, recaps and credits so they can be skipped.',
+  'MEDIA_ANALYSIS': 'Runs plugins with permission to analyse media.',
   'PHOTO_IMPORTS':
       'Brings Google Takeouts and attached server folders into people’s '
       'Photos libraries.',
@@ -58,6 +61,8 @@ const taskAbout = {
       'changes the setting.',
   'ACCOUNT_PURGE':
       'Removes the activity and files deleted accounts left behind.',
+  'PLUGIN_EVENT_RETENTION':
+      'Removes expired plugin notifications and idle delivery cursors.',
 };
 
 const stepLabels = {
@@ -72,6 +77,7 @@ const stepLabels = {
   'AUDIO_PRINTS': 'Fingerprinting episode audio',
   'DETECTING_SEGMENTS': 'Comparing episodes',
   'READING_CREDITS': 'Reading credits from the picture',
+  'ANALYSING_MEDIA': 'Analysing media',
   'LISTING_PHOTOS': 'Reading what an import holds',
   'IMPORTING_PHOTOS': 'Importing photos',
   'PHOTO_PICTURES': 'Making thumbnails and previews',
@@ -84,6 +90,7 @@ const stepLabels = {
   'EMPTYING_TRASH': 'Emptying the trash',
   'CONVERTING_PHOTOS': 'Encrypting or decrypting photos',
   'PURGING_ACCOUNTS': 'Removing what deleted accounts left',
+  'PRUNING_PLUGIN_EVENTS': 'Pruning plugin events',
 };
 
 /// The title a run has in hand, as its label needs it.

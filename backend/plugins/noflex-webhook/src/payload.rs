@@ -2,7 +2,7 @@
 //
 // Pure mapping core of the webhook plugin: notify-event → JSON body,
 // config-stanza parsing, request header construction. Nothing in here
-// touches the WIT bindings (the `From<types::NotifyEvent>` conversion
+// touches the WIT bindings (the event payload conversion
 // lives in the wasm-only guest module), so `cargo test` exercises this
 // file on the host target.
 
@@ -14,6 +14,7 @@ use serde_json::json;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub url: String,
+    pub scan_summaries: bool,
 }
 
 /// Parse the TOML document `host-config.read` hands over. Errors are
@@ -23,6 +24,8 @@ pub fn parse_config(raw: &str) -> Result<Config, String> {
     #[derive(Deserialize)]
     struct Stanza {
         url: Option<String>,
+        #[serde(default)]
+        scan_summaries: bool,
     }
 
     let parsed: Stanza = toml::from_str(raw).map_err(|e| format!("invalid TOML: {e}"))?;
@@ -31,7 +34,10 @@ pub fn parse_config(raw: &str) -> Result<Config, String> {
         .map(|u| u.trim().to_string())
         .filter(|u| !u.is_empty())
         .ok_or_else(|| "missing or empty `url`".to_string())?;
-    Ok(Config { url })
+    Ok(Config {
+        url,
+        scan_summaries: parsed.scan_summaries,
+    })
 }
 
 /// One outbound notification. Mirrors the WIT `notify-event` variant
@@ -72,6 +78,12 @@ pub enum Event {
         title: String,
         media_file: String,
     },
+    ScanCompleted {
+        library: String,
+        added: u64,
+        updated: u64,
+        removed: u64,
+    },
 }
 
 impl Event {
@@ -85,6 +97,7 @@ impl Event {
             Event::ProgressAtStop { .. } => "progress-at-stop",
             Event::PlaybackStarted { .. } => "playback-started",
             Event::PlaybackStopped { .. } => "playback-stopped",
+            Event::ScanCompleted { .. } => "scan-completed",
         }
     }
 
@@ -135,6 +148,17 @@ impl Event {
                 "title": title,
                 "media_file": media_file,
             }),
+            Event::ScanCompleted {
+                library,
+                added,
+                updated,
+                removed,
+            } => json!({
+                "library": library,
+                "added": added,
+                "updated": updated,
+                "removed": removed,
+            }),
         };
         json!({ "event": self.kind_str(), "data": data }).to_string()
     }
@@ -166,6 +190,22 @@ mod tests {
         let cfg =
             parse_config("url = \"https://ntfy.example.com/noflex\"\n").expect("valid stanza");
         assert_eq!(cfg.url, "https://ntfy.example.com/noflex");
+        assert!(!cfg.scan_summaries);
+    }
+
+    #[test]
+    fn scan_summary_is_opt_in_and_counts_only() {
+        let cfg = parse_config("url = 'https://example.com'\nscan_summaries = true").unwrap();
+        assert!(cfg.scan_summaries);
+        assert_eq!(
+            body_json(&Event::ScanCompleted {
+                library: "library-id".into(),
+                added: 3,
+                updated: 2,
+                removed: 1,
+            }),
+            json!({"event":"scan-completed", "data":{"library":"library-id", "added":3, "updated":2, "removed":1}})
+        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // Test-fixture plugin for noflex-plugin-host's scrobble-dispatcher
-// suite. `scrobbler::scrobble` appends a one-line encoding of each
+// suite. `event-consumer.on-event` appends a one-line encoding of each
 // received event to an instance-global log; the host reads the log back
 // through the `report` background task (the established observation
 // channel — same trick fixture-notifier uses). Every scrobble also
@@ -17,7 +17,14 @@
 
 wit_bindgen::generate!({
     path: "../../../../noflex-plugin-wit/wit",
-    world: "scrobbler-plugin",
+    inline: "
+        package noflex:fixture-scrobbler;
+        world fixture-scrobbler {
+            include noflex:plugin/event-consumer-plugin@0.1.0;
+            export noflex:plugin/user-link@0.1.0;
+        }
+    ",
+    world: "noflex:fixture-scrobbler/fixture-scrobbler",
     generate_all,
 });
 
@@ -28,10 +35,13 @@ static NOFLEX_MANIFEST: [u8; include_bytes!("manifest.toml").len()] =
 
 use std::sync::Mutex;
 
-use exports::noflex::plugin::{background, scrobbler, user_link};
+use exports::noflex::plugin::{background, event_consumer, user_link};
 use noflex::plugin::{
     host_secrets,
-    types::{ExternalIdKind, PluginError, ScrobbleAction, ScrobbleEvent, WorkKind},
+    types::{
+        EventEnvelope, EventPayload, ExternalIdKind, PluginError, ScrobbleAction, ScrobbleEvent,
+        WorkKind,
+    },
 };
 
 static RECEIVED: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -120,8 +130,24 @@ fn encode(event: &ScrobbleEvent, token_read: &str, token_write: &str) -> String 
     )
 }
 
-impl scrobbler::Guest for Fixture {
-    async fn scrobble(event: ScrobbleEvent) -> Result<(), PluginError> {
+impl event_consumer::Guest for Fixture {
+    async fn on_event(events: Vec<EventEnvelope>) -> Result<(), PluginError> {
+        let [event]: [EventEnvelope; 1] = events
+            .try_into()
+            .map_err(|_| PluginError::BadInput("expected one event".into()))?;
+        let event = match event.payload {
+            EventPayload::Scrobble(event) => event,
+            EventPayload::Favorite(event) => {
+                let outcome = host_secrets::read_for_user(event.user, "access_token".into()).await;
+                let outcome = outcome.as_ref().err().map(err_kind).unwrap_or("allowed");
+                RECEIVED
+                    .lock()
+                    .expect("received log poisoned")
+                    .push(format!("favorite|read={outcome}"));
+                return Ok(());
+            }
+            _ => return Err(PluginError::BadInput("unexpected event topic".into())),
+        };
         // Read the acting user's token, then persist a rotated value —
         // the host test asserts the stored secret changed.
         let read =

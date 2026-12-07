@@ -235,6 +235,7 @@ async fn scan_completed_triggers_another_sweep() {
     let w = work(lib.id, "Solaris", Some(1972), None);
     h.storage.upsert_work(&w).await.expect("work");
     h.bus.emit(DomainEvent::ScanCompleted {
+        id: Default::default(),
         library: lib.id,
         library_name: lib.name.clone(),
         added: 1,

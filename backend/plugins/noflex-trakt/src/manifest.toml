@@ -2,8 +2,9 @@ manifest_version = 1
 plugin_id = "trakt"
 display_name = "Trakt"
 version = "0.0.1"
-noflex_api_version = "0.5"
-hooks = ["scrobbler", "user-link", "background"]
+noflex_api_version = "0.1"
+hooks = ["event-consumer", "user-link", "background"]
+events = ["scrobble"]
 capabilities = ["http.egress", "secrets.read", "user-secrets.read", "user-secrets.write", "background", "user-state.read", "user-state.write"]
 # Trakt is a single fixed API host — no operator-configured destination,
 # so the egress allowlist can be exact.

@@ -153,6 +153,7 @@ struct Run {
     user: Option<noflex_core::UserId>,
     cursor: Option<String>,
     payload: Option<String>,
+    timer_publication: bool,
 }
 
 /// Upper bound on how long a queued dynamic payload waits before the loop
@@ -303,6 +304,7 @@ async fn run_task_loop(
                 user,
                 cursor: chains.cursor(user),
                 payload,
+                timer_publication: false,
             });
         }
         let covered = |runs: &[Run], user| runs.iter().any(|r| r.user == user);
@@ -321,6 +323,7 @@ async fn run_task_loop(
                         user: Some(user),
                         cursor: None,
                         payload: Some(user.to_string()),
+                        timer_publication: false,
                     });
                 }
             }
@@ -330,6 +333,8 @@ async fn run_task_loop(
                 user: None,
                 cursor: chains.unbound.clone(),
                 payload: reg.payload.clone(),
+                // A guest-scheduled chain cannot turn into a root by waiting for a tick.
+                timer_publication: unbound_tick && !prompt_unbound && chains.unbound.is_none(),
             });
         }
         // A tick also retries user chains an error left waiting.
@@ -344,6 +349,7 @@ async fn run_task_loop(
                     user: Some(user),
                     cursor: chains.cursor(Some(user)),
                     payload: reg.payload.clone(),
+                    timer_publication: false,
                 });
             }
         }
@@ -371,6 +377,7 @@ async fn run_task_loop(
                 reg.name.clone(),
                 run.cursor.clone(),
                 run.payload.clone(),
+                run.timer_publication,
             )
         }))
         .await;

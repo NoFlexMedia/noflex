@@ -22,9 +22,10 @@ use crate::{
         ExternalIdentity, HistoryPage, Image, ImageSource, ImageTarget, InferenceDevice, Invite,
         Library, LinkedServer, LiveTvChannel, LiveTvSource, LocalEmbeddingModel, MediaFile,
         OptimizedVersion, OptimizedVersionStats, OptimizedVersionStatus, PlaySession, Playlist,
-        PluginCollectionSync, PluginDataRemoval, PluginOverrideRow, PluginSettingWrite,
-        PluginTaskPayload, PluginTaskState, ProviderTag, Recording, RecordingSchedule,
-        RecordingStatus, RefreshTokenLookup, ScanEvent, ServerReset, Session, SmartTranscodeMark,
+        PluginCollectionSync, PluginDataRemoval, PluginKvApply, PluginKvEntry, PluginKvOp,
+        PluginKvScope, PluginKvUsage, PluginOverrideRow, PluginSettingWrite, PluginTaskPayload,
+        PluginTaskState, ProviderTag, Recording, RecordingSchedule, RecordingStatus,
+        RefreshTokenLookup, ScanEvent, ServerReset, Session, SmartTranscodeMark,
         SmartTranscodeOutcome, SmartTranscodingSettings, SourceTag, Tag, TagAssignment,
         TagMetadataMerge, TagSummary, TrickplayAsset, User, UserData, UserPluginSecret,
         UserPreference, UserRestrictions, UserStateEntry, UserStateImport, VideoScan, WatchRoom,
@@ -1530,7 +1531,45 @@ pub trait Storage:
             .into_iter()
             .find(|lib| lib.id == id))
     }
-    async fn record_scan_event(&self, event: &ScanEvent) -> StorageResult<()>;
+    /// The current library name for a public plugin event, or `None` if the
+    /// library is missing, has the Photos subtype, or has the legacy Photos kind.
+    async fn plugin_event_library_name(&self, library: LibraryId) -> StorageResult<Option<String>>;
+    /// Record a finished scan, returning `true` only when its public outbox
+    /// notification was inserted. Missing and Photos libraries still get scan
+    /// history. A repeated occurrence ID is a no-op even after outbox expiry.
+    async fn complete_scan(
+        &self,
+        id: crate::domain::PluginEventId,
+        event: &ScanEvent,
+        works: &crate::domain::ScanChanges,
+    ) -> StorageResult<bool>;
+
+    // ---- Durable plugin events -----------------------------------------
+    /// Claim at most one retained event, in commit order, for this plugin and
+    /// topic. An unexpired lease or scheduled retry holds that topic at its
+    /// head. The caller must check current plugin authorization before use.
+    async fn claim_plugin_event(
+        &self,
+        plugin: &str,
+        topic: crate::domain::DurableTopic,
+        now: OffsetDateTime,
+    ) -> StorageResult<Option<crate::domain::PluginEventDelivery>>;
+
+    /// Settle only the given lease, returning false if it has been replaced.
+    /// A guest that acted before a lost acknowledgement can receive the same
+    /// event ID again; consumers requiring exactly-once effects dedupe by ID.
+    async fn settle_plugin_event(
+        &self,
+        plugin: &str,
+        topic: crate::domain::DurableTopic,
+        delivery: &crate::domain::PluginEventDelivery,
+        disposition: crate::domain::PluginEventDisposition,
+        now: OffsetDateTime,
+    ) -> StorageResult<bool>;
+
+    /// Remove expired outbox payloads and idle cursors. Claims enforce expiry
+    /// even if this maintenance hasn't run yet.
+    async fn prune_plugin_events(&self, now: OffsetDateTime) -> StorageResult<()>;
 
     // ---- Plugin overrides -----------------------------------------------
     /// Persist a per-(plugin, hook, work_kind) priority override,
@@ -1585,6 +1624,68 @@ pub trait Storage:
         plugin_id: &str,
         writes: &[PluginSettingWrite],
     ) -> StorageResult<()>;
+
+    // ---- Plugin key-value storage --------------------------------------
+    /// Fetches a live key. Expired keys are absent.
+    async fn plugin_kv_get(
+        &self,
+        plugin: &str,
+        scope: PluginKvScope,
+        key: &str,
+    ) -> StorageResult<Option<PluginKvEntry>>;
+
+    /// Up to `limit` live entries matching the literal `prefix`, in ascending
+    /// key order. Pass the last key in a page as the exclusive `after` cursor.
+    async fn plugin_kv_list(
+        &self,
+        plugin: &str,
+        scope: PluginKvScope,
+        prefix: &str,
+        after: Option<&str>,
+        limit: u32,
+    ) -> StorageResult<Vec<PluginKvEntry>>;
+
+    /// Checks preconditions against the initial state, then applies writes in
+    /// order. Expired keys are absent, and the final live usage across all scopes
+    /// must fit both plugin-wide quotas. Nothing changes on conflict or quota.
+    async fn plugin_kv_apply(
+        &self,
+        plugin: &str,
+        scope: PluginKvScope,
+        ops: &[PluginKvOp],
+    ) -> StorageResult<PluginKvApply>;
+
+    /// Reports live usage across all scopes belonging to `plugin`.
+    async fn plugin_kv_usage(&self, plugin: &str) -> StorageResult<PluginKvUsage>;
+
+    /// Removes every key belonging to `plugin` and returns the live usage removed.
+    async fn clear_plugin_kv(&self, plugin: &str) -> StorageResult<PluginKvUsage>;
+
+    // ---- Plugin media analysis --------------------------------------------
+
+    /// Load one job for host-side authorization. Never expose this unfiltered.
+    async fn analysis_job(
+        &self,
+        id: crate::plugin_analysis::AnalysisJobId,
+    ) -> StorageResult<Option<crate::plugin_analysis::AnalysisJob>>;
+
+    /// Pick the next due checkpoint or freshness check.
+    async fn next_analysis_job(&self)
+    -> StorageResult<Option<crate::plugin_analysis::AnalysisJob>>;
+
+    /// Remove an expiry-ordered batch of analysis jobs, without touching active rows.
+    async fn prune_analysis_jobs(&self, now: OffsetDateTime) -> StorageResult<u64>;
+
+    /// Compare the job's revision, or insert if absent. Verify the typed
+    /// subject and scanned source in the same transaction for new inputs,
+    /// checkpoints and results. Without scan verification only deferral and
+    /// cancellation of an existing job are allowed. Returns false on a stale write.
+    async fn put_analysis_job(
+        &self,
+        job: &crate::plugin_analysis::AnalysisJob,
+        expected: Option<uuid::Uuid>,
+        verify_scan: bool,
+    ) -> StorageResult<bool>;
 
     // ---- Plugin background tasks ---------------------------------------
     /// Current cursor + health row for one plugin background task.
@@ -2348,6 +2449,29 @@ pub trait Transaction: Send {
     async fn upsert_work(&mut self, work: &Work) -> StorageResult<()>;
     async fn upsert_edition(&mut self, edition: &Edition) -> StorageResult<EditionId>;
     async fn upsert_media_file(&mut self, media: &MediaFile) -> StorageResult<()>;
+    /// Upsert a scanned file and append its public occurrence in this transaction.
+    /// The file's work must belong to `library`. Returns `None` for a Photos
+    /// source, where the file is written but no occurrence is published.
+    async fn upsert_scanned_media_file(
+        &mut self,
+        library: LibraryId,
+        media: &MediaFile,
+        id: crate::domain::PluginEventId,
+    ) -> StorageResult<Option<crate::domain::ScannedMediaFileChange>>;
+    /// Remove a scanned file and prune as [`Storage::remove_media_file_and_prune`] does,
+    /// recording its previous scope before it is lost. A missing file or one
+    /// no longer in `library` is left alone. Photos removals have no occurrence.
+    async fn remove_scanned_media_file(
+        &mut self,
+        library: LibraryId,
+        media: MediaFileId,
+        id: crate::domain::PluginEventId,
+    ) -> StorageResult<
+        Option<(
+            crate::domain::MediaRemoval,
+            Option<crate::domain::ScannedMediaFileChange>,
+        )>,
+    >;
     /// Deletes `edition` if no media file references it, then prunes its
     /// now-empty work ancestry as
     /// [`Storage::remove_media_file_and_prune`] does. An edition that still

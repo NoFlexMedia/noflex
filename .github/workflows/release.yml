@@ -138,6 +138,13 @@ jobs:
         run: |
           rustup toolchain install
           cargo xtask bundle "$TARGET" --web ../dist/web
+      - name: Test Windows scoped media with bundled FFmpeg
+        if: runner.os == 'Windows'
+        working-directory: backend
+        run: |
+          export NOFLEX_WEB_DIR="$(cygpath -aw ../dist/web)"
+          export FFMPEG_BIN="$(cygpath -aw "../dist/noflex-$TARGET/ffmpeg/bin/ffmpeg.exe")"
+          cargo test --release --target "$TARGET" -p noflex-server --lib scoped_media_
       # Outside the Nix shell, as someone downloading it would run it.
       - run: packaging/smoke/ffmpeg.sh "dist/noflex-$TARGET/ffmpeg/bin/ffmpeg"
       - run: packaging/smoke/server.sh "dist/noflex-$TARGET"

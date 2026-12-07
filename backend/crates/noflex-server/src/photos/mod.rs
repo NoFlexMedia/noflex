@@ -29,10 +29,12 @@ mod loopback;
 mod map;
 mod optimize;
 mod people;
+#[cfg(any(unix, windows))]
+pub(crate) mod plugin_preview;
 mod privacy;
 mod routes;
 mod saver;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod saver_bench;
 mod shared;
 mod still;
@@ -51,6 +53,8 @@ pub use edit::{EditRenderer, apply as apply_edit};
 pub use ingest::{DEFAULT_GRACE_DAYS, Ingest, IngestError};
 pub use keys::{KEY_FILE, PhotoKeyError, PhotoKeys};
 pub use loopback::Lease;
+#[cfg(any(unix, windows))]
+pub(crate) use loopback::Loopback;
 pub use map::map_routes;
 pub use optimize::Optimizer;
 pub use people::People;

@@ -100,11 +100,18 @@ impl FileKey {
     /// plaintext.
     pub fn open(&self, path: &Path, file_id: &[u8]) -> io::Result<Reader> {
         let key = self.key_for(form_of(path))?;
-        let file = std::fs::File::open(path)?;
-        match key {
-            Some(key) => Ok(Reader::Sealed(DecryptingReader::new(key, file_id, file)?)),
-            None => Reader::plain(file),
-        }
+        Reader::new(std::fs::File::open(path)?, key, file_id)
+    }
+
+    /// Read plaintext from a confined descriptor opened at a name of `form`.
+    #[cfg(any(unix, windows))]
+    pub(super) fn open_descriptor(
+        &self,
+        file: std::fs::File,
+        form: FileForm,
+        file_id: &[u8],
+    ) -> io::Result<Reader> {
+        Reader::new(file, self.key_for(form)?, file_id)
     }
 
     /// Start writing a new file at `path`, named `file_id`, which must be
@@ -148,6 +155,13 @@ pub enum Reader {
 }
 
 impl Reader {
+    fn new(file: std::fs::File, key: Option<&SecretKey>, file_id: &[u8]) -> io::Result<Self> {
+        match key {
+            Some(key) => Ok(Self::Sealed(DecryptingReader::new(key, file_id, file)?)),
+            None => Self::plain(file),
+        }
+    }
+
     fn plain(mut file: std::fs::File) -> io::Result<Self> {
         let len = file.seek(SeekFrom::End(0))?;
         file.seek(SeekFrom::Start(0))?;

@@ -6,9 +6,12 @@ use std::{
 };
 
 use async_trait::async_trait;
-use noflex_core::{EditionId, TagId, TagTarget};
+use noflex_core::{EditionId, LibraryId, MediaFileId, TagId, TagTarget};
 use noflex_storage::{
-    domain::{Edition, Image, MediaFile, MediaRemoval, Session, Tag, User, Work},
+    domain::{
+        Edition, Image, MediaFile, MediaRemoval, PluginEventId, ScannedMediaFileChange, Session,
+        Tag, User, Work,
+    },
     error::StorageResult,
     store::Transaction,
 };
@@ -172,6 +175,24 @@ impl Transaction for TursoTransaction {
 
     async fn upsert_media_file(&mut self, media: &MediaFile) -> StorageResult<()> {
         crate::repo::media_files::upsert(self.connection(), media).await
+    }
+
+    async fn upsert_scanned_media_file(
+        &mut self,
+        library: LibraryId,
+        media: &MediaFile,
+        id: PluginEventId,
+    ) -> StorageResult<Option<ScannedMediaFileChange>> {
+        crate::repo::media_files::upsert_scanned(self.connection(), library, media, id).await
+    }
+
+    async fn remove_scanned_media_file(
+        &mut self,
+        library: LibraryId,
+        media: MediaFileId,
+        id: PluginEventId,
+    ) -> StorageResult<Option<(MediaRemoval, Option<ScannedMediaFileChange>)>> {
+        crate::repo::media_files::remove_scanned(self.connection(), library, media, id).await
     }
 
     async fn prune_edition(&mut self, edition: EditionId) -> StorageResult<MediaRemoval> {

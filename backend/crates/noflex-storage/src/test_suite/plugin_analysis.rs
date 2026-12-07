@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+use time::Duration;
+use uuid::Uuid;
+
+use super::{Storage, make_edition, make_media, make_user, make_work, test_library};
+use crate::{
+    canonical::media_source_fingerprint,
+    plugin_analysis::{
+        AnalysisInput, AnalysisJob, AnalysisJobId, AnalysisOwner, AnalysisSourceKind, AnalysisSpan,
+        AnalysisState, AnalysisTarget, AnalysisValue,
+    },
+};
+
+/// Results cannot win over a cancelled job, a rescan, or a lost library grant.
+pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
+    let now = time::OffsetDateTime::now_utc() - Duration::seconds(1);
+    let library = test_library("Analysis conformance");
+    let work = make_work(library.id, "Analysis title", now);
+    let edition = make_edition(work.id, "Default");
+    let mut file = make_media(edition.id, "/srv/tx/analysis.mkv", now);
+    let user = make_user("analysis-owner", false);
+    store.upsert_library(&library).await.unwrap();
+    store.upsert_work(&work).await.unwrap();
+    store.upsert_edition(&edition).await.unwrap();
+    store.upsert_media_file(&file).await.unwrap();
+    store.upsert_user(&user).await.unwrap();
+    store
+        .grant_library_access(user.id, library.id)
+        .await
+        .unwrap();
+
+    let id = AnalysisJobId(Uuid::now_v7());
+    let interval = AnalysisSpan {
+        start_ms: 0,
+        end_ms: 15_000,
+    };
+    let mut job = AnalysisJob {
+        id,
+        revision: Uuid::now_v7(),
+        owner: AnalysisOwner {
+            user: Some(user.id),
+            caller: "client".into(),
+        },
+        target: AnalysisTarget {
+            work: work.id,
+            edition: edition.id,
+            file: file.id,
+            track: None,
+            interval: None,
+        },
+        provider: "levels".into(),
+        contract: "noflex/loudness".into(),
+        version: 1,
+        input: AnalysisInput {
+            library: library.id,
+            scan: media_source_fingerprint(&file.path, file.size_bytes, file.mtime),
+            revision: "old bytes".into(),
+            implementation: "old build".into(),
+            model: "v1".into(),
+            source: AnalysisSourceKind::Audio,
+            track: Some(0),
+            track_index: Some(1),
+            interval: Some(interval),
+        },
+        state: AnalysisState::Queued {
+            through_ms: 0,
+            checkpoint: Vec::new(),
+        },
+        due_at: now,
+    };
+    let mut old = serde_json::to_value(&job.input).unwrap();
+    old.as_object_mut().unwrap().remove("source");
+    assert_eq!(
+        serde_json::from_value::<AnalysisInput>(old).unwrap(),
+        job.input
+    );
+
+    let mut wrong = job.clone();
+    wrong.target.edition = make_edition(work.id, "Other").id;
+    assert!(!store.put_analysis_job(&wrong, None, true).await.unwrap());
+    assert!(store.put_analysis_job(&job, None, true).await.unwrap());
+    assert_eq!(store.next_analysis_job().await.unwrap(), Some(job.clone()));
+
+    let initial = job.revision;
+    job.revision = Uuid::now_v7();
+    job.state = AnalysisState::Queued {
+        through_ms: 10_000,
+        checkpoint: vec![3, 7, 9],
+    };
+    assert!(
+        store
+            .put_analysis_job(&job, Some(initial), true)
+            .await
+            .unwrap()
+    );
+    assert_eq!(store.analysis_job(id).await.unwrap(), Some(job.clone()));
+
+    let checkpoint = job.revision;
+    let mut complete = job.clone();
+    complete.revision = Uuid::now_v7();
+    complete.state = AnalysisState::Complete(AnalysisValue::Loudness {
+        rms_dbfs: -6.0,
+        peak_dbfs: -3.0,
+    });
+    store
+        .revoke_library_access(user.id, library.id)
+        .await
+        .unwrap();
+    assert!(
+        !store
+            .put_analysis_job(&complete, Some(checkpoint), true)
+            .await
+            .unwrap()
+    );
+    store
+        .grant_library_access(user.id, library.id)
+        .await
+        .unwrap();
+
+    file.mtime += Duration::seconds(1);
+    store.upsert_media_file(&file).await.unwrap();
+    assert!(
+        !store
+            .put_analysis_job(&complete, Some(checkpoint), true)
+            .await
+            .unwrap()
+    );
+
+    job.revision = Uuid::now_v7();
+    job.state = AnalysisState::Cancelled;
+    assert!(
+        store
+            .put_analysis_job(&job, Some(checkpoint), false)
+            .await
+            .unwrap()
+    );
+    assert!(store.next_analysis_job().await.unwrap().is_none());
+
+    complete.input.scan = media_source_fingerprint(&file.path, file.size_bytes, file.mtime);
+    assert!(
+        !store
+            .put_analysis_job(&complete, Some(checkpoint), true)
+            .await
+            .unwrap()
+    );
+    assert_eq!(store.analysis_job(id).await.unwrap(), Some(job.clone()));
+    assert_eq!(
+        store
+            .prune_analysis_jobs(now + Duration::days(2))
+            .await
+            .unwrap(),
+        1
+    );
+    assert!(store.analysis_job(id).await.unwrap().is_none());
+
+    job.restart(complete.input);
+    job.revision = Uuid::now_v7();
+    assert!(store.put_analysis_job(&job, None, true).await.unwrap());
+    store.delete_media_file(file.id).await.unwrap();
+    assert!(store.analysis_job(id).await.unwrap().is_none());
+    store.delete_library(library.id).await.unwrap();
+    store.delete_user(user.id).await.unwrap();
+}

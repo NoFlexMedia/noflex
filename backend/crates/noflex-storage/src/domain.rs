@@ -5,12 +5,14 @@
 // between these and the GraphQL / Jellyfin-shim wire types.
 
 use async_graphql::{Enum, SimpleObject, connection::Connection};
+pub use noflex_core::events::PluginEventId;
 use noflex_core::{
     ApiKeyId, ChannelId, CollectionId, DeviceCodeId, DeviceId, DownloadedSubtitleId, EditionId,
     EpgProgramId, ExportJobId, ExternalId, ExternalIdKind, ImageKind, InviteId, LibraryId,
     LinkedServerId, LiveTvSourceId, MediaFileId, MetadataStatus, OptimizedVersionId, PlaySessionId,
     PlayTargetKind, PlaylistId, RecordingId, RecordingScheduleId, SessionId, SubtitleCodec, TagId,
     TagTarget, UserId, VideoCodec, WatchRoomId, WorkField, WorkId, WorkKind,
+    events::{DomainEvent, EventChange},
 };
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -778,6 +780,80 @@ pub struct UserPreference {
     pub value: async_graphql::Json<serde_json::Value>,
     pub updated_at: OffsetDateTime,
 }
+
+/// Namespace within a plugin's key-value store, selected by the host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginKvScope {
+    /// Plugin-wide, not owned by any user.
+    Plugin,
+    /// Private to the identified user; removed with their account.
+    User(UserId),
+}
+
+/// A live record in a plugin's key-value store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginKvEntry {
+    /// Case-sensitive, ordered by UTF-8 bytes.
+    pub key: String,
+    /// Plugin-owned bytes.
+    pub value: Vec<u8>,
+    /// Opaque compare-and-swap token; a put never reuses a previous token.
+    pub revision: String,
+    /// The first instant at which the entry is absent, or `None` to keep it indefinitely.
+    pub expires_at: Option<OffsetDateTime>,
+}
+
+/// One precondition or mutation in an atomic key-value batch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PluginKvOp {
+    /// Compare against the live value before any writes. `None` requires absence.
+    Check {
+        /// Key to compare.
+        key: String,
+        /// Expected opaque token, or absence.
+        revision: Option<String>,
+    },
+    /// Write a new revision even if the value is unchanged.
+    Put {
+        /// Key to write.
+        key: String,
+        /// Replacement bytes.
+        value: Vec<u8>,
+        /// When the entry becomes absent, or `None` to keep it indefinitely.
+        expires_at: Option<OffsetDateTime>,
+    },
+    /// Remove the key, if present.
+    Delete {
+        /// Key to remove.
+        key: String,
+    },
+}
+
+/// Outcome of an atomic key-value batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginKvApply {
+    /// All preconditions held and all writes committed.
+    Applied,
+    /// A precondition failed; nothing changed.
+    Conflict,
+    /// The final state would exceed a plugin-wide limit; nothing changed.
+    Quota,
+}
+
+/// Live key-value usage for one plugin across all its scopes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, SimpleObject)]
+pub struct PluginKvUsage {
+    /// Number of live entries.
+    pub records: u64,
+    /// Total key and value bytes, excluding storage metadata.
+    pub bytes: u64,
+}
+
+/// Maximum number of live records per plugin, across all scopes.
+pub const PLUGIN_KV_MAX_RECORDS: u64 = 4096;
+
+/// Maximum live key and value bytes per plugin, across all scopes.
+pub const PLUGIN_KV_MAX_BYTES: u64 = 8 * 1024 * 1024;
 
 /// Host-side progress + health for one plugin background task. Written
 /// only by the plugin-host scheduler — plugins never see `Storage` — so
@@ -2191,6 +2267,101 @@ pub struct ScanEvent {
     pub updated: u32,
     pub removed: u32,
     pub errored: u32,
+}
+
+/// The scope and change captured by the scanner's file transaction. A removal
+/// keeps the original scope even after the file, edition and work are pruned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScannedMediaFileChange {
+    pub media_file: MediaFileId,
+    pub work: WorkId,
+    pub kind: WorkKind,
+    pub change: EventChange,
+}
+
+impl ScannedMediaFileChange {
+    /// The transient copy of this committed occurrence.
+    pub fn event(self, id: PluginEventId, library: LibraryId) -> DomainEvent {
+        DomainEvent::MediaFileChanged {
+            id,
+            library,
+            media_file: self.media_file,
+            work: Some(self.work),
+            kind: Some(self.kind),
+            change: self.change,
+        }
+    }
+}
+
+/// Work changes from a scan. The durable store keeps the first
+/// [`MAX_DURABLE_SCAN_WORK_IDS`] IDs of each list in the order supplied.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScanChanges {
+    pub added: Vec<WorkId>,
+    pub updated: Vec<WorkId>,
+    pub removed: Vec<WorkId>,
+}
+
+/// Cap on each work ID list in a replayable scan event. File counts stay exact.
+pub const MAX_DURABLE_SCAN_WORK_IDS: usize = 128;
+
+/// Maximum age of an event that may be offered for delivery.
+pub const PLUGIN_EVENT_RETENTION: time::Duration = time::Duration::days(7);
+
+/// Topics allowed in the outbox; transient user events have no representation here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DurableTopic {
+    ScanCompleted,
+    MediaFileChanged,
+}
+
+impl DurableTopic {
+    /// All replayable topics, excluding user, Photos and guest publications.
+    pub const ALL: [Self; 2] = [Self::ScanCompleted, Self::MediaFileChanged];
+
+    /// Existing event-consumer topic name.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ScanCompleted => "scan-completed",
+            Self::MediaFileChanged => "media-file-changed",
+        }
+    }
+}
+
+/// Version 1 of the stored event payloads, independent of guest bindings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PluginEventPayload {
+    ScanCompleted {
+        added: u32,
+        updated: u32,
+        removed: u32,
+        works: ScanChanges,
+    },
+    MediaFileChanged(ScannedMediaFileChange),
+}
+
+/// The head occurrence and its lease for one plugin and topic. The lease
+/// generation is backend-issued; only that generation can settle the attempt.
+#[derive(Debug, Clone)]
+pub struct PluginEventDelivery {
+    pub id: PluginEventId,
+    pub library_id: LibraryId,
+    pub occurred_at: OffsetDateTime,
+    pub payload: PluginEventPayload,
+    pub failures: u32,
+    pub sequence: i64,
+    pub generation: i64,
+}
+
+/// Settle a claimed occurrence after (or without) invoking the plugin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginEventDisposition {
+    /// Acknowledge success, or skip under the configured failure policy.
+    Advance,
+    /// Record a failure and hold this topic at its head until `at`.
+    RetryAt(OffsetDateTime),
+    /// Admission failed or the plugin was unloaded; don't count it as a guest failure.
+    DeferUntil(OffsetDateTime),
 }
 
 /// Append-only activity log entry. Server actions, scan

@@ -1,0 +1,150 @@
+package noflex:plugin@0.1.0;
+
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/// Reads scanned media on behalf of the bound user. The scanned media
+/// operations require `media.read`, an operator grant for the file's library,
+/// and the user's current access. They do not accept Photos assets or files.
+interface host-media {
+    use types.{work-id};
+
+    type media-file-id = string;
+    /// Opaque byte revision returned by `info`, not an authorization grant.
+    type media-revision = string;
+
+    enum container {
+        matroska,
+        iso-bmff,
+        mpeg-ts,
+        mpeg-ps,
+        avi,
+        ogg,
+        flac,
+        mp3,
+        wav,
+        aac,
+        asf,
+        jpeg,
+        png,
+        webp,
+        gif,
+    }
+
+    enum stream-kind { video, audio, subtitle }
+
+    record media-stream {
+        kind: stream-kind,
+        /// Source stream index, when the scanner retains it.
+        index: option<u32>,
+        /// Kind-relative track for decode. Video excludes attached pictures.
+        track: option<u32>,
+        /// Normalized codec name, when known. Never a tag from the file.
+        codec: option<string>,
+    }
+
+    record media-info {
+        revision: media-revision,
+        size-bytes: u64,
+        container: option<container>,
+        duration-ms: option<u64>,
+        /// Bounded scanner summary, not an exhaustive stream inventory.
+        streams: list<media-stream>,
+    }
+
+    enum media-error {
+        /// Also used for missing or inaccessible sources.
+        denied,
+        stale,
+        bad-input,
+        unavailable,
+    }
+
+    enum pixel-format { rgb24, rgba, gray8 }
+
+    record image-request {
+        width: u32,
+        height: u32,
+        format: pixel-format,
+    }
+
+    enum photo-pixel-format { rgb24, rgba }
+
+    record photo-preview-request {
+        width: u32,
+        height: u32,
+        format: photo-pixel-format,
+    }
+
+    record frame-request {
+        timestamp-ms: u64,
+        track: u32,
+        image: image-request,
+    }
+
+    enum channel-layout { mono, stereo }
+    enum sample-format { s16-le, f32-le }
+
+    record audio-request {
+        start-ms: u64,
+        duration-ms: u32,
+        track: u32,
+        sample-rate: u32,
+        layout: channel-layout,
+        format: sample-format,
+    }
+
+    record image-details {
+        /// Encoded dimensions, when known.
+        width: option<u32>,
+        height: option<u32>,
+        /// EXIF orientation (1–8); 1 if not present in the bounded header.
+        orientation: u8,
+    }
+
+    /// A bounded pull reader over the opened revision. Each read checks the
+    /// calling user again. The descriptor expires after two minutes; reopen
+    /// at the current position with the same revision to continue. Drop
+    /// retained handles to release the owning plugin's resource quota.
+    resource media-reader {
+        /// Reads at most 1 MiB, advancing by the bytes returned. Empty at EOF.
+        /// An optional offset seeks relative to the start of this range.
+        read: async func(length: u32, offset: option<u64>) -> result<list<u8>, media-error>;
+    }
+
+    info: async func(file: media-file-id) -> result<media-info, media-error>;
+
+    /// Reads at most 1 MiB. A read crossing EOF is short; a read starting
+    /// at or beyond EOF returns no bytes. Lengths above the cap are rejected.
+    read-at: async func(file: media-file-id, revision: media-revision, offset: u64, length: u32) -> result<list<u8>, media-error>;
+
+    /// Open a seekable range; `length` absent means through EOF.
+    open-range: async func(file: media-file-id, revision: media-revision, offset: u64, length: option<u64>) -> result<media-reader, media-error>;
+
+    /// One frame near the requested time (milliseconds from start). The
+    /// demuxer seeks and decodes forward; the actual presentation time is
+    /// not reported, and timestamp precision depends on the input.
+    /// Exactly the requested size, packed in row order, up to 1,048,576 output
+    /// pixels. Sources over 16,777,216 pixels are refused.
+    video-frame: async func(file: media-file-id, revision: media-revision, request: frame-request) -> result<list<u8>, media-error>;
+
+    /// At most five seconds of packed, interleaved little-endian samples.
+    /// Start is relative to the input timeline; the result may be short at
+    /// EOF. Supported sample rates are 8,000 through 48,000 Hz.
+    audio-range: async func(file: media-file-id, revision: media-revision, request: audio-request) -> result<list<u8>, media-error>;
+
+    /// First still frame or embedded cover, with the same packing and pixel
+    /// limits as `video-frame`, before applying EXIF orientation. Standalone
+    /// images must be JPEG, PNG, WebP or GIF and at most 32 MiB.
+    image-pixels: async func(file: media-file-id, revision: media-revision, request: image-request) -> result<list<u8>, media-error>;
+
+    /// Bounded embedded image details; never raw metadata, location or tags.
+    image-metadata: async func(file: media-file-id, revision: media-revision) -> result<image-details, media-error>;
+
+    /// Upright packed RGB or RGBA pixels of a managed still, by work ID.
+    /// Requires `photos.preview` and an exact operator grant for the plugin
+    /// and the authenticated owner. Trash, Locked Folder and shares are not
+    /// eligible. If edited, only its current ready preview is read. Missing
+    /// previews do not fall back to the original. The result is exactly the
+    /// requested size, with at most 1,024 pixels per edge.
+    photo-preview: async func(work: work-id, request: photo-preview-request) -> result<list<u8>, media-error>;
+}

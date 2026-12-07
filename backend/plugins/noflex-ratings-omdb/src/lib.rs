@@ -8,7 +8,8 @@
 // secret); a work without the one gets no ratings, and without the other
 // every call is `unavailable`. Films and series are looked up, episodes only
 // with the `episodes` setting, as each costs one of a free key's 1,000
-// lookups a day. A spent allowance is answered `rate-limited` for an hour
+// lookups a day. Durable cache hits save lookups even after a reload;
+// on a miss, a spent allowance is answered `rate-limited` for an hour
 // without asking OMDb again. Parsing lives in `api` so it is testable
 // off-target; this module is only the WIT glue.
 
@@ -16,14 +17,15 @@ mod api;
 
 #[cfg(target_arch = "wasm32")]
 mod guest {
-    // The canonical `ratings-plugin` world plus WASI 0.3's monotonic clock,
-    // which times the backoff after a spent allowance.
+    // The ratings world doesn't require storage or a monotonic clock; OMDb
+    // uses them to save lookups and time its allowance backoff.
     wit_bindgen::generate!({
         inline: r#"
             package noflex:omdb;
 
             world omdb {
-                include noflex:plugin/ratings-plugin@0.5.0;
+                include noflex:plugin/ratings-plugin@0.1.0;
+                import noflex:plugin/host-storage@0.1.0;
                 import wasi:clocks/monotonic-clock@0.3.0;
             }
         "#,
@@ -44,11 +46,12 @@ mod guest {
     use exports::noflex::plugin::{background, ratings};
     use noflex::plugin::{
         host_config, host_net, host_secrets,
+        host_storage::{self, Operation, PutValue, Scope},
         types::{ExternalId, ExternalIdKind, PluginError, Rating, WorkKind},
     };
     use noflex_plugin_sdk::Shared;
 
-    use crate::api::{self, Answer};
+    use crate::api::{self, Answer, CachedAnswer};
 
     const TIMEOUT_MS: u32 = 15_000;
     const SECRET_KEY: &str = "api_key";
@@ -104,7 +107,7 @@ mod guest {
         (left > 0).then(|| left.div_ceil(NANOS_PER_SEC).try_into().unwrap_or(u32::MAX))
     }
 
-    async fn lookup(url: String) -> Result<Answer, PluginError> {
+    async fn lookup(url: String) -> Result<(Answer, u16), PluginError> {
         let response = host_net::request(host_net::HttpRequest {
             method: "GET".into(),
             url,
@@ -120,12 +123,27 @@ mod guest {
         // A refusal is JSON under 200 or 401 alike; anything else that isn't
         // is OMDb having trouble.
         match api::parse(&response.body) {
-            Ok(answer) => Ok(answer),
+            Ok(answer) => Ok((answer, response.status)),
             Err(error) if response.status == 200 => Err(PluginError::Internal(error)),
             Err(_) => Err(PluginError::Unavailable(format!(
                 "omdb answered {}",
                 response.status
             ))),
+        }
+    }
+
+    fn into_ratings(answer: CachedAnswer) -> Vec<Rating> {
+        match answer {
+            CachedAnswer::Ratings(found) => found
+                .into_iter()
+                .map(|r| Rating {
+                    source: r.source,
+                    value: r.value,
+                    scale: r.scale,
+                    votes: r.votes,
+                })
+                .collect(),
+            CachedAnswer::NotFound => Vec::new(),
         }
     }
 
@@ -154,29 +172,30 @@ mod guest {
             let Some(imdb_id) = imdb_id.filter(|_| rated) else {
                 return Ok(Vec::new());
             };
-            if let Some(secs) = limited_for() {
-                return Err(PluginError::RateLimited(secs));
-            }
             let key = api_key().await?;
             let Some(url) = api::lookup_url(&imdb_id.value, &key) else {
                 return Ok(Vec::new());
             };
-            match lookup(url).await? {
-                Answer::Ratings(found) => Ok(found
-                    .into_iter()
-                    .map(|r| Rating {
-                        source: r.source,
-                        value: r.value,
-                        scale: r.scale,
-                        votes: r.votes,
-                    })
-                    .collect()),
-                Answer::NotFound => Ok(Vec::new()),
+            let cache_key = format!("ratings/v1/{}", imdb_id.value);
+            if let Ok(Some(entry)) = host_storage::get(Scope::Plugin, cache_key.clone()).await
+                && entry.expires_unix_secs.is_some()
+                && let Some(answer) = CachedAnswer::decode(&entry.value)
+            {
+                return Ok(into_ratings(answer));
+            }
+            if let Some(secs) = limited_for() {
+                return Err(PluginError::RateLimited(secs));
+            }
+
+            let (answer, status) = lookup(url).await?;
+            let answer = match answer {
+                Answer::Ratings(found) => CachedAnswer::Ratings(found),
+                Answer::NotFound => CachedAnswer::NotFound,
                 Answer::KeyRefused(error) => {
                     API_KEY.with(|k| *k = None);
-                    Err(PluginError::Unavailable(format!(
+                    return Err(PluginError::Unavailable(format!(
                         "omdb refused the API key: {error}"
-                    )))
+                    )));
                 }
                 Answer::LimitReached(_) => {
                     let secs = api::LIMIT_BACKOFF_SECS;
@@ -184,10 +203,27 @@ mod guest {
                         now().saturating_add(u64::from(secs) * NANOS_PER_SEC),
                         Relaxed,
                     );
-                    Err(PluginError::RateLimited(secs))
+                    return Err(PluginError::RateLimited(secs));
                 }
-                Answer::Refused(error) => Err(PluginError::Unavailable(format!("omdb: {error}"))),
+                Answer::Refused(error) => {
+                    return Err(PluginError::Unavailable(format!("omdb: {error}")));
+                }
+            };
+            let ttl_secs = answer
+                .ttl_secs(status)
+                .ok_or_else(|| PluginError::Unavailable(format!("omdb answered {status}")))?;
+            if let Ok(value) = serde_json::to_vec(&answer) {
+                let _ = host_storage::apply(
+                    Scope::Plugin,
+                    vec![Operation::Put(PutValue {
+                        key: cache_key,
+                        value,
+                        ttl_secs: Some(ttl_secs),
+                    })],
+                )
+                .await;
             }
+            Ok(into_ratings(answer))
         }
     }
 

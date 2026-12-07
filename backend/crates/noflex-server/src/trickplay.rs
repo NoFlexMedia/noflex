@@ -5,7 +5,7 @@ use std::{
     sync::Arc,
 };
 
-use noflex_core::{DomainEvent, DomainEventBus, EditionId, WorkKind};
+use noflex_core::{DomainEvent, DomainEventBus, EditionId, WorkKind, events::AnalysisFeature};
 use noflex_plugin_host::{
     BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, PressureHandle,
 };
@@ -130,24 +130,34 @@ impl TrickplayWorker {
     pub fn spawn(self: Arc<Self>, events: &DomainEventBus) -> JoinHandle<()> {
         let (tx, rx) = mpsc::channel(8);
         tokio::spawn(forward_events(events.clone(), tx.clone()));
-        tokio::spawn(self.run(rx, tx))
+        tokio::spawn(self.run(rx, tx, events.clone()))
     }
 
-    async fn run(self: Arc<Self>, mut rx: mpsc::Receiver<()>, _keepalive: mpsc::Sender<()>) {
+    async fn run(
+        self: Arc<Self>,
+        mut rx: mpsc::Receiver<()>,
+        _keepalive: mpsc::Sender<()>,
+        events: DomainEventBus,
+    ) {
         let mut tick = interval_at(Instant::now() + SWEEP_INTERVAL, SWEEP_INTERVAL);
-        self.run_sweep().await;
+        self.run_sweep_on(Some(&events)).await;
         loop {
             tokio::select! {
                 message = rx.recv() => match message {
-                    Some(()) => self.run_sweep().await,
+                    Some(()) => self.run_sweep_on(Some(&events)).await,
                     None => break,
                 },
-                _ = tick.tick() => self.run_sweep().await,
+                _ = tick.tick() => self.run_sweep_on(Some(&events)).await,
             }
         }
     }
 
+    /// Run a standalone sweep without an event bus.
     pub async fn run_sweep(&self) {
+        self.run_sweep_on(None).await;
+    }
+
+    async fn run_sweep_on(&self, events: Option<&DomainEventBus>) {
         let mut gate = self.pressure.gate();
         let run = self.task.start();
         run.step(BackgroundStep::Trickplay, None);
@@ -176,7 +186,19 @@ impl TrickplayWorker {
                 let work = self.storage.get_work(edition.work_id).await.ok().flatten();
                 run.working_on(work.as_ref());
                 match self.generate(&edition).await {
-                    Ok(_) => run.finished(true),
+                    Ok(_) => {
+                        run.finished(true);
+                        if let (Some(bus), Some(work)) = (events, work.as_ref())
+                            && matches!(work.kind, WorkKind::Movie | WorkKind::Episode)
+                        {
+                            bus.emit(DomainEvent::AnalysisCompleted {
+                                library: work.library_id,
+                                work: work.id,
+                                kind: work.kind,
+                                feature: AnalysisFeature::Trickplay,
+                            });
+                        }
+                    }
                     Err(TrickplayError::NotVideo) => self.park(edition.id, None),
                     Err(error) => {
                         tracing::warn!(edition = %edition.id, %error, "trickplay generation failed");

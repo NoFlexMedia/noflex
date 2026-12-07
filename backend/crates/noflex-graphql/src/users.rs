@@ -12,7 +12,7 @@ use std::{collections::BTreeSet, path::Path, sync::Arc};
 
 use async_graphql::{Context, ErrorExtensions as _, Object, SimpleObject};
 use noflex_auth::Principal;
-use noflex_core::{LibraryId, UserId, UserRole};
+use noflex_core::{DomainEvent, LibraryId, UserId, UserRole, events::EventChange};
 use noflex_storage::{
     Storage, StorageError,
     domain::{Library, ServerReset, Session, User},
@@ -234,6 +234,13 @@ impl UsersMutation {
             StorageError::Constraint(_) => async_graphql::Error::new("username already taken"),
             other => gql_err(other),
         })?;
+        crate::emit_domain_event(
+            ctx,
+            DomainEvent::UserChanged {
+                user: user.id,
+                change: EventChange::Added,
+            },
+        );
         Ok(user)
     }
 
@@ -256,6 +263,7 @@ impl UsersMutation {
             .map_err(gql_err)?
             .ok_or_else(|| async_graphql::Error::new("user not found"))?;
 
+        let changes_requested = role.is_some() || library_ids.is_some();
         if let Some(role) = role {
             if user.is_admin && role != UserRole::Admin && admin_count(storage).await? <= 1 {
                 return Err(async_graphql::Error::new(
@@ -299,6 +307,15 @@ impl UsersMutation {
                 }
             }
         }
+        if changes_requested {
+            crate::emit_domain_event(
+                ctx,
+                DomainEvent::UserChanged {
+                    user: uid,
+                    change: EventChange::Updated,
+                },
+            );
+        }
         Ok(user)
     }
 
@@ -339,6 +356,13 @@ impl UsersMutation {
             Err(other) => return Err(gql_err(other)),
         }
         deleted(ctx);
+        crate::emit_domain_event(
+            ctx,
+            DomainEvent::UserChanged {
+                user: uid,
+                change: EventChange::Removed,
+            },
+        );
         Ok(DeletedUser { user, sessions })
     }
 
@@ -428,6 +452,13 @@ impl UsersMutation {
             Err(other) => return Err(gql_err(other)),
         }
         deleted(ctx);
+        crate::emit_domain_event(
+            ctx,
+            DomainEvent::UserChanged {
+                user: user.id,
+                change: EventChange::Removed,
+            },
+        );
         Ok(DeletedAccount {
             user,
             server_erased: false,

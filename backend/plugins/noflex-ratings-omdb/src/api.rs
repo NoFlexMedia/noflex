@@ -10,7 +10,7 @@
 // Anything else answers `"Response":"False"` with an `Error` sentence, under
 // HTTP 200 or 401 alike, so the sentence is what says what went wrong.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub const API_BASE: &str = "https://www.omdbapi.com/";
 pub const USER_AGENT: &str = "NoFlex/0.0.1 (https://github.com/noflex-media/noflex)";
@@ -20,7 +20,8 @@ pub const USER_AGENT: &str = "NoFlex/0.0.1 (https://github.com/noflex-media/nofl
 pub const LIMIT_BACKOFF_SECS: u32 = 60 * 60;
 
 /// One rating as the plugin reports it, with its source's slug.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Rating {
     pub source: String,
     pub value: f32,
@@ -40,6 +41,44 @@ pub enum Answer {
     LimitReached(String),
     /// Any other refusal, in OMDb's words.
     Refused(String),
+}
+
+/// The `ratings/v1` payload excludes upstream refusals and their messages.
+#[derive(Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CachedAnswer {
+    Ratings(Vec<Rating>),
+    NotFound,
+}
+
+impl CachedAnswer {
+    /// Discard entries that the ratings parser could not have produced.
+    pub fn decode(value: &[u8]) -> Option<Self> {
+        let answer = serde_json::from_slice(value).ok()?;
+        if let Self::Ratings(ratings) = &answer
+            && ratings.iter().enumerate().any(|(i, r)| {
+                r.source.is_empty()
+                    || source_slug(&r.source) != r.source
+                    || !r.scale.is_finite()
+                    || r.scale <= 0.0
+                    || !(0.0..=r.scale).contains(&r.value)
+                    || ratings[..i].iter().any(|other| other.source == r.source)
+            })
+        {
+            return None;
+        }
+        Some(answer)
+    }
+
+    /// How long to keep a successful lookup. A 404 is accepted only if
+    /// OMDb's JSON confirms the title wasn't found.
+    pub fn ttl_secs(&self, status: u16) -> Option<u32> {
+        match (self, status) {
+            (Self::Ratings(_), 200..=299) => Some(24 * 60 * 60),
+            (Self::NotFound, 200..=299 | 404) => Some(60 * 60),
+            _ => None,
+        }
+    }
 }
 
 /// The URL looking `imdb_id` up with `key`, or `None` for an id that isn't
@@ -99,12 +138,12 @@ pub fn parse(body: &[u8]) -> Result<Answer, String> {
         let error = response.error.unwrap_or_default();
         let lower = error.to_ascii_lowercase();
         return Ok(
-            if lower.contains("not found") || lower.contains("incorrect imdb id") {
-                Answer::NotFound
-            } else if lower.contains("api key") {
+            if lower.contains("api key") {
                 Answer::KeyRefused(error)
             } else if lower.contains("limit reached") {
                 Answer::LimitReached(error)
+            } else if lower.contains("not found") || lower.contains("incorrect imdb id") {
+                Answer::NotFound
             } else {
                 Answer::Refused(error)
             },
@@ -275,6 +314,37 @@ mod tests {
     }
 
     #[test]
+    fn cache_distinguishes_empty_ratings_from_not_found() {
+        for (answer, ttl) in [
+            (
+                CachedAnswer::Ratings(vec![rating("imdb", 7.7, 10.0, Some(416_247))]),
+                86_400,
+            ),
+            (CachedAnswer::Ratings(vec![]), 86_400),
+            (CachedAnswer::NotFound, 3_600),
+        ] {
+            let encoded = serde_json::to_vec(&answer).unwrap();
+            assert_eq!(CachedAnswer::decode(&encoded).as_ref(), Some(&answer));
+            assert_eq!(answer.ttl_secs(200), Some(ttl));
+            assert_eq!(answer.ttl_secs(401), None);
+            assert_eq!(answer.ttl_secs(500), None);
+        }
+        assert_eq!(CachedAnswer::NotFound.ttl_secs(404), Some(3_600));
+        assert_eq!(CachedAnswer::Ratings(vec![]).ttl_secs(404), None);
+    }
+
+    #[test]
+    fn corrupt_and_upstream_payloads_are_cache_misses() {
+        for body in [
+            &b"{"[..],
+            MOVIE,
+            br#"{"ratings":[{"source":"imdb","value":11,"scale":10,"votes":null}]}"#,
+        ] {
+            assert_eq!(CachedAnswer::decode(body), None);
+        }
+    }
+
+    #[test]
     fn refusals_say_what_went_wrong() {
         let refusal = |error: &str| {
             parse(format!(r#"{{"Response":"False","Error":"{error}"}}"#).as_bytes()).unwrap()
@@ -285,6 +355,10 @@ mod tests {
         assert_eq!(
             refusal("Invalid API key!"),
             Answer::KeyRefused("Invalid API key!".into())
+        );
+        assert_eq!(
+            refusal("API key not found."),
+            Answer::KeyRefused("API key not found.".into())
         );
         assert_eq!(
             refusal("No API key provided."),

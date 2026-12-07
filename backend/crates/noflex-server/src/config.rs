@@ -261,6 +261,31 @@ pub struct PluginConfig {
     pub models_dir: Option<PathBuf>,
     pub overrides: std::collections::HashMap<String, PluginOverride>,
     pub per_plugin_config: std::collections::HashMap<String, toml::Table>,
+    /// Direct user-event grants, by plugin ID, topic and user UUID (or `*`).
+    #[serde(default)]
+    pub event_user_grants: noflex_plugin_host::EventUserGrants,
+    /// Opt in to durable delivery of selected existing topic subscriptions.
+    #[serde(default)]
+    pub durable_events: noflex_plugin_host::DurableEventGrants,
+    /// Backoff and exhaustion policy for durable guest failures.
+    #[serde(default)]
+    pub durable_event_retry: noflex_plugin_host::DurableEventRetry,
+    /// Provider dispatch grants, by caller and contract, in preference order.
+    #[serde(default)]
+    pub provider_routes: noflex_plugin_host::ProviderRoutes,
+    /// Public HTTP ingress grants by plugin ID and exact manifest route key.
+    #[serde(default)]
+    pub public_routes: noflex_plugin_host::http_routes::PublicRoutes,
+    /// Operator grants for `host-media`, separate from settings a guest sees.
+    /// A missing or empty list grants no access.
+    #[serde(default)]
+    pub media_read_libraries: std::collections::HashMap<String, Vec<noflex_core::LibraryId>>,
+    /// `photos.preview` grants by exact plugin ID and owner UUID. No wildcard.
+    #[serde(default)]
+    pub photos_preview_users: std::collections::HashMap<String, Vec<noflex_core::UserId>>,
+    /// Libraries each analysis provider may process through a job-scoped input.
+    #[serde(default)]
+    pub analysis_libraries: noflex_plugin_host::analysis::AnalysisGrants,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -419,6 +444,14 @@ impl Default for Config {
                 models_dir: None,
                 overrides: std::collections::HashMap::new(),
                 per_plugin_config: std::collections::HashMap::new(),
+                event_user_grants: Default::default(),
+                durable_events: Default::default(),
+                durable_event_retry: Default::default(),
+                provider_routes: Default::default(),
+                public_routes: Default::default(),
+                media_read_libraries: std::collections::HashMap::new(),
+                photos_preview_users: std::collections::HashMap::new(),
+                analysis_libraries: std::collections::HashMap::new(),
             },
             metadata: MetadataConfig::default(),
             search: SearchConfig::default(),
@@ -736,6 +769,22 @@ pub const ENV_KEYS: &[(&str, &str)] = &[
     ),
     ("PLUGIN_ASSETS_DIR", "plugin.assets_dir"),
     ("PLUGIN_MODELS_DIR", "plugin.models_dir"),
+    (
+        "PLUGIN_DURABLE_EVENT_RETRY_MAX_ATTEMPTS",
+        "plugin.durable_event_retry.max_attempts",
+    ),
+    (
+        "PLUGIN_DURABLE_EVENT_RETRY_INITIAL_BACKOFF_SECS",
+        "plugin.durable_event_retry.initial_backoff_secs",
+    ),
+    (
+        "PLUGIN_DURABLE_EVENT_RETRY_MAX_BACKOFF_SECS",
+        "plugin.durable_event_retry.max_backoff_secs",
+    ),
+    (
+        "PLUGIN_DURABLE_EVENT_RETRY_ON_FAILURE",
+        "plugin.durable_event_retry.on_failure",
+    ),
     ("MODELS_DOWNLOAD", "models.download"),
     ("MODELS_MIRROR", "models.mirror"),
     ("SEARCH_DEVICE", "search.device"),
@@ -957,6 +1006,19 @@ mod tests {
         );
         assert!(!c.plugin.overrides["tmdb"].disabled);
         assert!(c.plugin.overrides["tvdb"].disabled);
+    }
+
+    #[test]
+    fn event_user_grants_default_to_none_and_parse_per_topic() {
+        assert!(Config::default().plugin.event_user_grants.is_empty());
+        let c = Figment::from(Serialized::defaults(Config::default()))
+            .merge(Toml::string(
+                "[plugin.event_user_grants.webhook]\nwork-played = ['*']\n",
+            ))
+            .extract::<Config>()
+            .expect("parse event grants");
+        assert_eq!(c.plugin.event_user_grants["webhook"]["work-played"], ["*"]);
+        assert!(!c.plugin.event_user_grants["webhook"].contains_key("favorite"));
     }
 
     #[test]

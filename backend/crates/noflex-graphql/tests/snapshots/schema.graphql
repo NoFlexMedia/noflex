@@ -568,6 +568,10 @@ enum BackgroundStep {
 	"""
 	READING_CREDITS
 	"""
+	Advancing media analysis jobs by one checkpoint.
+	"""
+	ANALYSING_MEDIA
+	"""
 	Reading what an import holds and pairing Takeout's sidecars.
 	"""
 	LISTING_PHOTOS
@@ -615,6 +619,10 @@ enum BackgroundStep {
 	Removing a deleted account's activity and files.
 	"""
 	PURGING_ACCOUNTS
+	"""
+	Removing expired plugin event delivery state.
+	"""
+	PRUNING_PLUGIN_EVENTS
 }
 
 """
@@ -659,6 +667,10 @@ enum BackgroundTaskKind {
 	"""
 	SEGMENTS
 	"""
+	Running granted media analysis providers.
+	"""
+	MEDIA_ANALYSIS
+	"""
 	Bringing Google Takeouts and attached folders into Photos libraries.
 	"""
 	PHOTO_IMPORTS
@@ -702,6 +714,10 @@ enum BackgroundTaskKind {
 	files on disk.
 	"""
 	ACCOUNT_PURGE
+	"""
+	Removing expired plugin notifications and idle delivery cursors.
+	"""
+	PLUGIN_EVENT_RETENTION
 }
 
 input BeginPhotoUploadInput {
@@ -1834,14 +1850,18 @@ enum HookKind {
 	METADATA
 	IMAGE
 	SUBTITLE
-	POST_SCAN
-	NOTIFIER
+	EVENT_CONSUMER
 	USER_LINK
 	AUTH
-	SCROBBLER
 	EMBEDDER
 	RATINGS
 	MAP_TILES
+	HTTP_ROUTES
+	PROVIDER_OPERATIONS
+	"""
+	Background media analysis with a scoped source.
+	"""
+	ANALYSIS_PROVIDER
 	BACKGROUND
 }
 
@@ -2657,6 +2677,85 @@ enum MatchMode {
 }
 
 """
+The client-safe view, without checkpoints, paths, or provider diagnostics.
+"""
+type MediaAnalysisJob {
+	phase: MediaAnalysisPhase!
+	throughMs: Int!
+	result: MediaAnalysisResult
+}
+
+"""
+Current progress in a durable analysis job.
+"""
+enum MediaAnalysisPhase {
+	QUEUED
+	COMPLETE
+	FAILED
+	CANCELLED
+}
+
+"""
+An attributed loudness result for the exact track and interval read.
+"""
+type MediaAnalysisResult {
+	target: MediaAnalysisTarget!
+	provider: String!
+	contract: String!
+	version: Int!
+	implementation: String!
+	model: String!
+	sourceRevision: String!
+	rmsDbfs: Float!
+	peakDbfs: Float!
+}
+
+"""
+File-relative, half-open time bounds in milliseconds.
+"""
+type MediaAnalysisSpan {
+	startMs: Int!
+	endMs: Int!
+}
+
+"""
+A half-open file-relative interval in milliseconds.
+"""
+input MediaAnalysisSpanInput {
+	startMs: Int!
+	endMs: Int!
+}
+
+"""
+The exact subject an analysis caller requested.
+"""
+type MediaAnalysisTarget {
+	work: ID!
+	edition: ID!
+	file: ID!
+	track: Int
+	interval: MediaAnalysisSpan
+}
+
+"""
+The exact file, track, and interval to analyze. The host checks the work,
+edition, and media file belong together and are visible to the caller.
+"""
+input MediaAnalysisTargetInput {
+	work: ID!
+	edition: ID!
+	file: ID!
+	"""
+	Source stream index, not its position among audio tracks.
+	"""
+	track: Int
+	"""
+	Omit for the full file.
+	"""
+	interval: MediaAnalysisSpanInput
+}
+
+"""
 A physical media file on disk. Multiple files per edition = multi-part
 (CD1/CD2). Multiple editions per work = the multi-version case.
 """
@@ -3350,6 +3449,15 @@ type Mutation {
 	"""
 	revokeExternalIdentity(provider: String!): ExternalIdentity
 	"""
+	Queue analysis with an explicitly allowed provider, or reuse the
+	caller's job if the source and implementation are still current.
+	"""
+	requestMediaAnalysis(target: MediaAnalysisTargetInput!, provider: String!, contract: String!, version: Int! = 1): ID!
+	"""
+	Cancel a queued or running job and return the resulting view.
+	"""
+	cancelMediaAnalysis(id: ID!): MediaAnalysisJob!
+	"""
 	Begin linking the calling user's account with a plugin
 	(Trakt-style OAuth). Returns the provider auth URL to open; the
 	flow completes when the provider redirects to the server's
@@ -3379,6 +3487,12 @@ type Mutation {
 	them unchanged. Secret writes go in the audit log by key. Admin only.
 	"""
 	setPluginSettings(pluginId: String!, values: [PluginSettingInput!]!): Plugin!
+	"""
+	Clear a plugin's key-value storage across all scopes and report what
+	was removed. Doesn't change settings, secrets, tasks or library data.
+	Admin only.
+	"""
+	clearPluginStorage(pluginId: String!): PluginKvUsage!
 	"""
 	Delete what a plugin wrote to the library: its tags, and the
 	collections it syncs that nobody detached. Watch state it imported
@@ -6056,6 +6170,20 @@ type PluginHealthSummary {
 }
 
 """
+Live key-value usage for one plugin across all its scopes.
+"""
+type PluginKvUsage {
+	"""
+	Number of live entries.
+	"""
+	records: Int!
+	"""
+	Total key and value bytes, excluding storage metadata.
+	"""
+	bytes: Int!
+}
+
+"""
 A single lifecycle event the GQL client receives.
 `kind` is the discriminator; the other fields are filled in
 per-variant. Any field not applicable to the variant is `None`
@@ -6699,6 +6827,10 @@ type Query {
 	externalAuthProviders: [ExternalAuthProvider!]!
 	myExternalIdentities: [ExternalIdentity!]!
 	"""
+	Read progress and any current, attributed result for the caller's job.
+	"""
+	mediaAnalysisJob(id: ID!): MediaAnalysisJob!
+	"""
 	Plugins the caller can link their own account with: loaded, exporting
 	the user-link hook, and with every operator secret their manifest
 	declares set, as a link can't start without them. Ordered by id.
@@ -6711,6 +6843,11 @@ type Query {
 	no longer loaded.
 	"""
 	myPluginLinks: [PluginLink!]!
+	"""
+	Snapshot of live key-value storage for a plugin, including its user
+	scopes. Available after uninstall. Admin only.
+	"""
+	pluginStorageUsage(pluginId: String!): PluginKvUsage!
 	"""
 	Every `kind` image the loaded image providers offer for a work, to
 	pick one by hand: the library's preferred providers first, each
@@ -8078,6 +8215,10 @@ type Subscription {
 	what it's playing.
 	"""
 	connectDevices: [ConnectDevice!]!
+	"""
+	Progress and current results as the caller's analysis job changes.
+	"""
+	mediaAnalysisJob(id: ID!): MediaAnalysisJob!
 	"""
 	Stream every plugin lifecycle event the host emits.
 	Subscribers receive a flat, tagged event with

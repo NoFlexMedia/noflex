@@ -7,7 +7,9 @@
 use std::path::{Path, PathBuf};
 
 use async_graphql::ID;
-use noflex_core::{SessionId, SubtitleCodec, UserId, VideoCodec, WorkId};
+use noflex_core::{
+    DomainEvent, LibraryId, SessionId, SubtitleCodec, UserId, VideoCodec, WorkId, WorkKind,
+};
 use noflex_graphql::{
     PlaybackError, PlaybackRouteKind, PlaybackSession, PlaybackStart, SubtitleDelivery,
 };
@@ -38,6 +40,8 @@ pub(super) struct PreparedStart {
     pub(super) user: UserId,
     pub(super) login: Option<SessionId>,
     pub(super) work: WorkId,
+    /// Photos never enter the plugin event stream.
+    pub(super) event_scope: Option<(LibraryId, WorkKind)>,
     pub(super) media: MediaFile,
     pub(super) probe: ProbeReport,
     /// The client's, with the user's bitrate cap applied.
@@ -133,7 +137,18 @@ impl ServerPlaybackSessions {
             (_, Some(version)) => self.start_optimized(&start, &version).await?,
             (PlaybackRoute::Direct, None) => self.start_direct(&start).await?,
             (PlaybackRoute::Transcoding { plan, reasons }, None) => {
-                self.start_transcode(&start, plan, *reasons).await?
+                let result = self.start_transcode(&start, plan, *reasons).await;
+                if let (Some(bus), Some((library, kind))) = (&self.events, start.event_scope) {
+                    bus.emit(DomainEvent::TranscodeAttempted {
+                        user,
+                        library,
+                        work: start.work,
+                        media_file: start.media.id,
+                        kind,
+                        started: result.is_ok(),
+                    });
+                }
+                result?
             }
         };
         session.progress_token = login
@@ -244,6 +259,7 @@ impl ServerPlaybackSessions {
             user,
             login,
             work: work.id,
+            event_scope: (work.kind != WorkKind::Photo).then_some((work.library_id, work.kind)),
             media,
             probe,
             capabilities,

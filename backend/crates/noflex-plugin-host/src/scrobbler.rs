@@ -1,213 +1,112 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//
-// Scrobble dispatcher: subscribes to the core `DomainEventBus` and fans
-// playback-derived scrobble occurrences out to every loaded plugin
-// exporting the `scrobbler` hook. Mirrors the notifier dispatcher's
-// shape — the bus is lossy (a lagging dispatcher misses events rather
-// than slowing producers) and the fan-out is failure-isolated — but the
-// delivery rules differ in two ways:
-//
-// - Every event is enriched from storage once (kind, year, external ids,
-//   runtime, and for an episode its series' ids and its numbers), so
-//   scrobbler plugins match on provider ids and never need library
-//   lookups of their own. An event whose work row is already gone
-//   (delete race) is skipped.
-// - Delivery is per-user: a plugin is skipped for an event when the
-//   acting user holds no secrets for it (never linked an account). Every
-//   playback-derived kind reaches every linked scrobbler unconditionally —
-//   there is no manifest `events` filter on this path.
-//
-// A session stopping carries no position, and progress-at-stop follows it
-// with the real one, so the stop itself isn't scrobbled: a `stopped`
-// without a position would read as a title watched to the end.
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, RwLock},
-};
-
-use noflex_core::{
-    UserId, WorkId,
-    events::{DomainEvent, DomainEventBus},
-};
+use noflex_core::{MediaFileId, UserId, WorkId, events::DomainEvent};
 use noflex_storage::{Storage, domain::Work};
-use tokio::{sync::broadcast::error::RecvError, task::JoinHandle};
+use uuid::Uuid;
 
 use crate::{
-    HookKind, LoadedPlugin, PluginId, PluginRegistry,
-    bindings::scrobbler::noflex::plugin::types as wit, registry::to_wit_kind_id,
+    bindings::event_consumer::noflex::plugin::types as wit, events::envelope,
+    registry::to_wit_kind_id,
 };
 
-/// Spawn the scrobble dispatcher loop. Returns its handle; the loop
-/// exits when the bus closes (every `DomainEventBus` clone dropped).
-pub fn spawn_scrobble_dispatcher(
-    registry: Arc<PluginRegistry>,
-    storage: Arc<dyn Storage>,
-    events: &DomainEventBus,
-) -> JoinHandle<()> {
-    let plugins = registry.plugins_handle();
-    let mut rx = events.subscribe();
-    tokio::spawn(async move {
-        loop {
-            match rx.recv().await {
-                Ok(event) => {
-                    if let Some(occ) = Occurrence::from_event(&event) {
-                        dispatch(&plugins, &storage, occ).await;
-                    }
-                }
-                Err(RecvError::Lagged(missed)) => {
-                    tracing::warn!(missed, "scrobble dispatcher lagged; events dropped");
-                }
-                Err(RecvError::Closed) => break,
-            }
-        }
-    })
-}
-
-/// One scrobble occurrence before enrichment: who, which work, the state
-/// transition, and the position when the event carries one.
-struct Occurrence {
-    user: UserId,
+/// One playback-derived occurrence before storage enrichment.
+pub(crate) struct Occurrence {
+    pub(crate) user: UserId,
     work: WorkId,
+    media_file: Option<MediaFileId>,
     title: String,
     action: wit::ScrobbleAction,
     position_ms: Option<u64>,
 }
 
 impl Occurrence {
-    /// Map a domain event onto a scrobble occurrence, or `None` when it
-    /// isn't one: scrobblers see session start, pause (`paused`) and resume
-    /// (`started` again, with a position), progress-at-stop, and manual
-    /// mark-played, the last as `stopped` with no position, which means
-    /// watched to the end.
-    fn from_event(event: &DomainEvent) -> Option<Self> {
-        match event {
+    /// A session stop carries no position. Wait for progress-at-stop;
+    /// a stop without a position means the title was marked played.
+    pub(crate) fn from_event(event: &DomainEvent) -> Option<Self> {
+        use wit::ScrobbleAction::{Paused, Started, Stopped};
+        let (user, work, title, media_file, action, position_ms) = match event {
             DomainEvent::PlaybackStarted {
-                user, work, title, ..
-            } => Some(Self {
-                user: *user,
-                work: *work,
-                title: title.clone(),
-                action: wit::ScrobbleAction::Started,
-                position_ms: None,
-            }),
+                user,
+                work,
+                title,
+                media_file,
+            } => (user, work, title, Some(*media_file), Started, None),
             DomainEvent::PlaybackPaused {
                 user,
                 work,
                 title,
+                media_file,
                 position_ms,
-                ..
-            } => Some(Self {
-                user: *user,
-                work: *work,
-                title: title.clone(),
-                action: wit::ScrobbleAction::Paused,
-                position_ms: Some(*position_ms),
-            }),
-            // Trakt-style scrobbling resumes with another start.
+            } => (
+                user,
+                work,
+                title,
+                Some(*media_file),
+                Paused,
+                Some(*position_ms),
+            ),
+            // Trakt resumes with another start.
             DomainEvent::PlaybackResumed {
                 user,
                 work,
                 title,
+                media_file,
                 position_ms,
-                ..
-            } => Some(Self {
-                user: *user,
-                work: *work,
-                title: title.clone(),
-                action: wit::ScrobbleAction::Started,
-                position_ms: Some(*position_ms),
-            }),
+            } => (
+                user,
+                work,
+                title,
+                Some(*media_file),
+                Started,
+                Some(*position_ms),
+            ),
             DomainEvent::ProgressAtStop {
                 user,
                 work,
                 title,
                 position_ms,
-            } => Some(Self {
-                user: *user,
-                work: *work,
-                title: title.clone(),
-                action: wit::ScrobbleAction::Stopped,
-                position_ms: Some(*position_ms),
-            }),
-            DomainEvent::WorkPlayed { user, work, title } => Some(Self {
-                user: *user,
-                work: *work,
-                title: title.clone(),
-                action: wit::ScrobbleAction::Stopped,
-                position_ms: None,
-            }),
-            _ => None,
-        }
+            } => (user, work, title, None, Stopped, Some(*position_ms)),
+            DomainEvent::WorkPlayed { user, work, title } => {
+                (user, work, title, None, Stopped, None)
+            }
+            _ => return None,
+        };
+        Some(Self {
+            user: *user,
+            work: *work,
+            media_file,
+            title: title.clone(),
+            action,
+            position_ms,
+        })
     }
-}
 
-async fn dispatch(
-    plugins: &RwLock<HashMap<PluginId, Arc<LoadedPlugin>>>,
-    storage: &Arc<dyn Storage>,
-    occ: Occurrence,
-) {
-    // Enrich once per event, not per plugin: every target sees the same
-    // payload, and a plugin erroring can't burn storage round-trips for
-    // the others.
-    let work = match storage.get_work(occ.work).await {
-        Ok(Some(work)) => work,
-        Ok(None) => {
-            tracing::debug!(
-                work = %occ.work,
-                "scrobble skipped: work row gone (delete race)"
-            );
-            return;
-        }
-        Err(e) => {
-            tracing::warn!(work = %occ.work, error = %e, "scrobble: work fetch failed");
-            return;
-        }
-    };
-    let event = enrich(storage, &work, &occ).await;
-    let targets: Vec<(String, Arc<LoadedPlugin>)> = {
-        let guard = plugins.read().expect("registry lock poisoned");
-        guard
-            .values()
-            .filter(|p| p.exports(HookKind::Scrobbler))
-            .map(|p| (p.id.0.clone(), Arc::clone(p)))
-            .collect()
-    };
-    if targets.is_empty() {
-        return;
-    }
-    let calls = targets.into_iter().map(|(id, plugin)| {
-        let storage = Arc::clone(storage);
-        let event = event.clone();
-        let user = occ.user;
-        async move {
-            // The WIT contract: users who never linked are skipped. Any
-            // stored secret counts as linked — the plugin decides which
-            // keys it actually reads back.
-            match storage.list_user_plugin_secrets(user, &id).await {
-                Ok(secrets) if secrets.is_empty() => {
-                    tracing::debug!(plugin = %id, user = %user, "scrobble skipped: user not linked");
-                    (id, None)
-                }
-                Ok(_) => (id, Some(plugin.call_scrobble(event).await)),
-                Err(e) => {
-                    tracing::warn!(plugin = %id, error = %e,
-                        "scrobble: linked-account check failed; skipping plugin");
-                    (id, None)
-                }
+    /// Resolve the payload once a linked recipient needs it. A deleted work
+    /// no longer has enough information to scrobble.
+    pub(crate) async fn enrich(
+        &self,
+        storage: &dyn Storage,
+        id: Uuid,
+    ) -> Option<wit::EventEnvelope> {
+        let work = match storage.get_work(self.work).await {
+            Ok(work) => work?,
+            Err(e) => {
+                tracing::warn!(work = %self.work, error = %e, "scrobble: work fetch failed");
+                return None;
             }
+        };
+        if work.kind == noflex_core::WorkKind::Photo {
+            return None;
         }
-    });
-    for (id, result) in futures::future::join_all(calls).await {
-        match result {
-            Some(Ok(Ok(()))) | None => {}
-            Some(Ok(Err(e))) => {
-                tracing::warn!(plugin = %id, error = ?e, "scrobbler returned an error");
-            }
-            Some(Err(e)) => {
-                tracing::warn!(plugin = %id, error = %e, "scrobbler dispatch failed");
-            }
-        }
+        let event = enrich(storage, &work, self).await;
+        let scope = wit::EventScope {
+            library: Some(work.library_id.to_string()),
+            user: Some(event.user.clone()),
+            work: Some(event.work.clone()),
+            media_file: self.media_file.map(|file| file.to_string()),
+            kind: Some(event.kind),
+        };
+        Some(envelope(id, scope, wit::EventPayload::Scrobble(event)))
     }
 }
 
@@ -246,11 +145,7 @@ fn wit_ids(work: &Work) -> Vec<wit::ExternalId> {
         .collect()
 }
 
-/// Build the wire event: storage-sourced kind/year/external-ids plus the
-/// best-effort runtime (the first edition of the work with one set;
-/// negative values — never valid runtimes — are dropped), and an
-/// episode's series ids and numbers.
-async fn enrich(storage: &Arc<dyn Storage>, work: &Work, occ: &Occurrence) -> wit::ScrobbleEvent {
+async fn enrich(storage: &dyn Storage, work: &Work, occ: &Occurrence) -> wit::ScrobbleEvent {
     let runtime_ms = match storage.editions_for_work(work.id).await {
         Ok(editions) => editions
             .iter()
@@ -261,9 +156,8 @@ async fn enrich(storage: &Arc<dyn Storage>, work: &Work, occ: &Occurrence) -> wi
             None
         }
     };
-    let (series, season_number, episode_number) = episode_place(storage.as_ref(), work)
-        .await
-        .unwrap_or_default();
+    let (series, season_number, episode_number) =
+        episode_place(storage, work).await.unwrap_or_default();
     wit::ScrobbleEvent {
         user: occ.user.to_string(),
         work: occ.work.to_string(),
@@ -280,7 +174,8 @@ async fn enrich(storage: &Arc<dyn Storage>, work: &Work, occ: &Occurrence) -> wi
     }
 }
 
-fn work_kind_to_wit(k: noflex_core::model::WorkKind) -> wit::WorkKind {
+/// Translate the work kind without deriving authority from its payload.
+pub(crate) fn work_kind_to_wit(k: noflex_core::model::WorkKind) -> wit::WorkKind {
     use noflex_core::model::WorkKind;
     match k {
         WorkKind::Movie => wit::WorkKind::Movie,
@@ -295,9 +190,6 @@ fn work_kind_to_wit(k: noflex_core::model::WorkKind) -> wit::WorkKind {
     }
 }
 
-/// Re-tag the canonical (metadata-world) external-id kind onto the
-/// scrobbler world's copy. Every `bindgen!` emits its own `types`
-/// module; the enums are identical over the wire.
 fn retag_kind_id(k: crate::plugin_types::ExternalIdKind) -> wit::ExternalIdKind {
     use crate::plugin_types::ExternalIdKind as M;
     match k {
@@ -317,81 +209,83 @@ mod tests {
     use super::*;
 
     #[test]
-    fn event_mapping_covers_exactly_the_scrobbled_kinds() {
+    fn transitions_distinguish_positionless_mark_played_from_progress_at_stop() {
         let user = UserId::new();
         let work = WorkId::new();
-        let file = noflex_core::MediaFileId::new();
-        let title = "Alien".to_string();
-
-        let occ = Occurrence::from_event(&DomainEvent::PlaybackStarted {
-            user,
-            work,
-            title: title.clone(),
-            media_file: file,
-        })
-        .expect("playback start maps");
-        assert!(matches!(occ.action, wit::ScrobbleAction::Started));
-        assert_eq!(occ.position_ms, None);
-
+        let media_file = MediaFileId::new();
+        let title = || "Alien".into();
+        for (event, action, position, expected_file) in [
+            (
+                DomainEvent::PlaybackStarted {
+                    user,
+                    work,
+                    title: title(),
+                    media_file,
+                },
+                wit::ScrobbleAction::Started,
+                None,
+                Some(media_file),
+            ),
+            (
+                DomainEvent::PlaybackPaused {
+                    user,
+                    work,
+                    title: title(),
+                    media_file,
+                    position_ms: 61_000,
+                },
+                wit::ScrobbleAction::Paused,
+                Some(61_000),
+                Some(media_file),
+            ),
+            (
+                DomainEvent::PlaybackResumed {
+                    user,
+                    work,
+                    title: title(),
+                    media_file,
+                    position_ms: 61_000,
+                },
+                wit::ScrobbleAction::Started,
+                Some(61_000),
+                Some(media_file),
+            ),
+            (
+                DomainEvent::ProgressAtStop {
+                    user,
+                    work,
+                    title: title(),
+                    position_ms: 42_000,
+                },
+                wit::ScrobbleAction::Stopped,
+                Some(42_000),
+                None,
+            ),
+            (
+                DomainEvent::WorkPlayed {
+                    user,
+                    work,
+                    title: title(),
+                },
+                wit::ScrobbleAction::Stopped,
+                None,
+                None,
+            ),
+        ] {
+            let occurrence = Occurrence::from_event(&event).expect("playback-derived occurrence");
+            assert_eq!(
+                std::mem::discriminant(&occurrence.action),
+                std::mem::discriminant(&action)
+            );
+            assert_eq!(occurrence.position_ms, position);
+            assert_eq!(occurrence.media_file, expected_file);
+        }
         assert!(
             Occurrence::from_event(&DomainEvent::PlaybackStopped {
                 user,
                 work,
-                title: title.clone(),
-                media_file: file,
-            })
-            .is_none(),
-            "progress-at-stop carries the stop's position"
-        );
-
-        let occ = Occurrence::from_event(&DomainEvent::ProgressAtStop {
-            user,
-            work,
-            title: title.clone(),
-            position_ms: 42_000,
-        })
-        .expect("progress-at-stop maps");
-        assert!(matches!(occ.action, wit::ScrobbleAction::Stopped));
-        assert_eq!(occ.position_ms, Some(42_000));
-
-        let occ = Occurrence::from_event(&DomainEvent::PlaybackPaused {
-            user,
-            work,
-            title: title.clone(),
-            media_file: file,
-            position_ms: 61_000,
-        })
-        .expect("pause maps");
-        assert!(matches!(occ.action, wit::ScrobbleAction::Paused));
-        assert_eq!(occ.position_ms, Some(61_000));
-
-        let occ = Occurrence::from_event(&DomainEvent::PlaybackResumed {
-            user,
-            work,
-            title: title.clone(),
-            media_file: file,
-            position_ms: 61_000,
-        })
-        .expect("resume maps");
-        assert!(
-            matches!(occ.action, wit::ScrobbleAction::Started),
-            "a resume starts the scrobble again"
-        );
-        assert_eq!(occ.position_ms, Some(61_000));
-
-        let occ = Occurrence::from_event(&DomainEvent::WorkPlayed {
-            user,
-            work,
-            title: title.clone(),
-        })
-        .expect("mark-played maps");
-        assert!(matches!(occ.action, wit::ScrobbleAction::Stopped));
-        assert_eq!(occ.position_ms, None);
-
-        assert!(
-            Occurrence::from_event(&DomainEvent::ScanStarted {
-                library: noflex_core::LibraryId::new(),
-                library_name: "Movies".into(),
+                title: title(),
+                media_file
             })
             .is_none()
         );
@@ -399,16 +293,7 @@ mod tests {
             Occurrence::from_event(&DomainEvent::UserStateImported {
                 user,
                 plugin: "trakt".into(),
-                works: vec![work],
-            })
-            .is_none(),
-            "imported state is never scrobbled, to its source or anyone"
-        );
-        assert!(
-            Occurrence::from_event(&DomainEvent::WorkAdded {
-                work,
-                library: noflex_core::LibraryId::new(),
-                title,
+                works: vec![work]
             })
             .is_none()
         );

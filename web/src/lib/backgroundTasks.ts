@@ -11,6 +11,7 @@ export const TASK_LABEL: Record<string, string> = {
   MOVIE_ART: "Film artwork",
   TRICKPLAY: "Seek previews",
   SEGMENTS: "Intros and credits",
+  MEDIA_ANALYSIS: "Media analysis",
   PHOTO_IMPORTS: "Photo imports",
   PHOTO_PICTURES: "Photo thumbnails",
   PHOTO_OPTIMIZE: "Storage saver",
@@ -21,6 +22,7 @@ export const TASK_LABEL: Record<string, string> = {
   PHOTO_TRASH: "Photos trash",
   PHOTO_ENCRYPTION: "Photos encryption",
   ACCOUNT_PURGE: "Deleted accounts",
+  PLUGIN_EVENT_RETENTION: "Plugin event cleanup",
 };
 
 export const TASK_ABOUT: Record<string, string> = {
@@ -29,6 +31,7 @@ export const TASK_ABOUT: Record<string, string> = {
   MOVIE_ART: "Makes a poster and backdrop for films nothing else has art for.",
   TRICKPLAY: "Renders the previews shown while seeking.",
   SEGMENTS: "Finds intros, recaps and credits so they can be skipped.",
+  MEDIA_ANALYSIS: "Runs plugins with permission to analyse media.",
   PHOTO_IMPORTS: "Brings Google Takeouts and attached server folders into people’s Photos libraries.",
   PHOTO_PICTURES: "Makes thumbnails and previews of new photos and videos, and cuts out motion clips.",
   PHOTO_OPTIMIZE: "Makes smaller copies of photos and videos that browsers play, and removes originals once their copies check out.",
@@ -39,6 +42,7 @@ export const TASK_ABOUT: Record<string, string> = {
   PHOTO_TRASH: "Deletes photos that have been in the trash for 30 days.",
   PHOTO_ENCRYPTION: "Encrypts or decrypts a Photos library’s files on disk after its owner changes the setting.",
   ACCOUNT_PURGE: "Removes the activity and files deleted accounts left behind.",
+  PLUGIN_EVENT_RETENTION: "Removes expired plugin notifications and idle delivery cursors.",
 };
 
 export const STEP_LABEL: Record<string, string> = {
@@ -53,6 +57,7 @@ export const STEP_LABEL: Record<string, string> = {
   AUDIO_PRINTS: "Fingerprinting episode audio",
   DETECTING_SEGMENTS: "Comparing episodes",
   READING_CREDITS: "Reading credits from the picture",
+  ANALYSING_MEDIA: "Analysing media",
   LISTING_PHOTOS: "Reading what an import holds",
   IMPORTING_PHOTOS: "Importing photos",
   PHOTO_PICTURES: "Making thumbnails and previews",
@@ -65,6 +70,7 @@ export const STEP_LABEL: Record<string, string> = {
   EMPTYING_TRASH: "Emptying the trash",
   CONVERTING_PHOTOS: "Encrypting or decrypting photos",
   PURGING_ACCOUNTS: "Removing what deleted accounts left",
+  PRUNING_PLUGIN_EVENTS: "Pruning plugin events",
 };
 
 /** "Andor · S2 · E1, One Year Later" for an episode; a film or series is its title. */

@@ -38,6 +38,7 @@ pub mod optimize_worker;
 pub mod optimized_serve;
 pub mod photos;
 pub mod plugin_links;
+pub mod plugin_media;
 pub mod restricted_routes;
 pub mod scan_scheduler;
 pub mod segments;

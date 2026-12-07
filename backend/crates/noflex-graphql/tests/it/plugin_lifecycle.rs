@@ -19,7 +19,7 @@ fn sample_manifest() -> noflex_plugin_host::PluginManifest {
         plugin_id = "tmdb"
         display_name = "TMDb"
         version = "0.1.0"
-        noflex_api_version = "0.5"
+        noflex_api_version = "0.1"
         hooks = ["metadata", "image"]
     "#;
     noflex_plugin_host::PluginManifest::from_bytes(toml.as_bytes()).expect("manifest parses")
@@ -210,13 +210,13 @@ fn from_conversion_populates_correct_fields_per_variant() {
     let ev = CanonicalLifecycleEvent::Loaded {
         plugin_id: PluginId("x".into()),
         binary_sha256: "f".into(),
-        hooks: vec![HookKind::Notifier],
+        hooks: vec![HookKind::EventConsumer],
     };
     let g: PluginLifecycleEvent = ev.into();
     assert_eq!(g.kind, noflex_graphql::PluginLifecycleKind::Loaded);
     assert_eq!(g.plugin_id.as_deref(), Some("x"));
     assert_eq!(g.sha256.as_deref(), Some("f"));
-    assert_eq!(g.hooks, vec![HookKind::Notifier]);
+    assert_eq!(g.hooks, vec![HookKind::EventConsumer]);
     assert!(g.path.is_none());
     assert!(g.reason.is_none());
     assert!(g.trap.is_none());
@@ -230,8 +230,8 @@ fn from_conversion_populates_correct_fields_per_variant() {
         plugin_id = "p"
         display_name = "P"
         version = "0.1.0"
-        noflex_api_version = "0.5"
-        hooks = ["notifier", "made-up-hook"]
+        noflex_api_version = "0.1"
+        hooks = ["event-consumer", "made-up-hook"]
         "#,
     )
     .unwrap();
@@ -242,5 +242,5 @@ fn from_conversion_populates_correct_fields_per_variant() {
     }));
     let g: PluginLifecycleEvent = ev.into();
     assert_eq!(g.kind, noflex_graphql::PluginLifecycleKind::Discovered);
-    assert_eq!(g.hooks, vec![HookKind::Notifier]);
+    assert_eq!(g.hooks, vec![HookKind::EventConsumer]);
 }

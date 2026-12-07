@@ -17,7 +17,10 @@ use async_graphql::{
     Context, Enum, MergedObject, Object, Schema, SimpleObject, Subscription,
     connection::Connection, dataloader::DataLoader,
 };
-use noflex_core::{DomainEventBus, EditionId, ExportJobId, LibraryId, UserId, WatchRoomId, WorkId};
+use noflex_core::{
+    DomainEvent, DomainEventBus, EditionId, ExportJobId, LibraryId, UserId, WatchRoomId, WorkId,
+    events::EventChange,
+};
 use noflex_plugin_host::{HookKind, LifecycleBus, PluginRegistry};
 use noflex_scanner::ScanRegistry;
 use noflex_storage::{
@@ -68,6 +71,7 @@ mod paging;
 mod playback;
 mod playback_preferences;
 mod playback_session;
+mod plugin_analysis;
 mod plugin_links;
 mod plugin_settings;
 mod preferences;
@@ -132,7 +136,9 @@ pub struct Query(
     collections::CollectionsQuery,
     credentials::CredentialsQuery,
     external_auth::ExternalAuthQuery,
+    plugin_analysis::PluginAnalysisQuery,
     plugin_links::PluginLinksQuery,
+    plugin_settings::PluginSettingsQuery,
     metadata::MetadataQuery,
     sessions::SessionsQuery,
     search::SearchQuery,
@@ -179,6 +185,7 @@ pub struct Mutation(
     deletion::DeletionMutation,
     metadata::MetadataMutation,
     external_auth::ExternalAuthMutation,
+    plugin_analysis::PluginAnalysisMutation,
     plugin_links::PluginLinksMutation,
     plugin_settings::PluginSettingsMutation,
     sessions::SessionsMutation,
@@ -880,6 +887,25 @@ pub(crate) async fn server_library_only(
     }
 }
 
+/// Announce a committed mutation when the server has an event bus.
+pub(crate) fn emit_domain_event(ctx: &Context<'_>, event: DomainEvent) {
+    if let Some(bus) = ctx.data_opt::<Arc<DomainEventBus>>() {
+        bus.emit(event);
+    }
+}
+
+fn emit_library_change(ctx: &Context<'_>, library: &Library, change: EventChange) {
+    if library.kind != LibraryKind::Photos {
+        emit_domain_event(
+            ctx,
+            DomainEvent::LibraryChanged {
+                library: library.id,
+                change,
+            },
+        );
+    }
+}
+
 async fn notify_library_changed(ctx: &Context<'_>, library: LibraryId) {
     if let Ok(watch) = ctx.data::<Arc<dyn LibraryWatchControl>>() {
         watch.library_changed(library).await;
@@ -1225,6 +1251,7 @@ impl CoreMutation {
             config: LibraryConfig::default(),
         };
         storage.upsert_library(&lib).await.map_err(gql_err)?;
+        emit_library_change(ctx, &lib, EventChange::Added);
         notify_library_changed(ctx, lib.id).await;
         Ok(lib)
     }
@@ -1264,6 +1291,7 @@ impl CoreMutation {
             current.paths = p;
         }
         storage.upsert_library(&current).await.map_err(gql_err)?;
+        emit_library_change(ctx, &current, EventChange::Updated);
         notify_library_changed(ctx, current.id).await;
         Ok(current)
     }
@@ -1292,6 +1320,7 @@ impl CoreMutation {
             scans.forget(lib_id).await;
         }
         storage.delete_library(lib_id).await.map_err(gql_err)?;
+        emit_library_change(ctx, &library, EventChange::Removed);
         notify_library_changed(ctx, lib_id).await;
         Ok(library)
     }
@@ -1342,6 +1371,7 @@ impl CoreMutation {
             current.config.content_category = v;
         }
         storage.upsert_library(&current).await.map_err(gql_err)?;
+        emit_library_change(ctx, &current, EventChange::Updated);
         notify_library_changed(ctx, current.id).await;
         Ok(current)
     }
@@ -1808,6 +1838,15 @@ impl Subscription {
         >,
     > {
         connect::watch_devices(ctx).await
+    }
+
+    /// Progress and current results as the caller's analysis job changes.
+    async fn media_analysis_job(
+        &self,
+        ctx: &Context<'_>,
+        id: async_graphql::ID,
+    ) -> async_graphql::Result<plugin_analysis::AnalysisChanges> {
+        plugin_analysis::subscribe(ctx, id).await
     }
 
     /// Stream every plugin lifecycle event the host emits.

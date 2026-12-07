@@ -1,47 +1,48 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//
-// Domain-event dispatcher: subscribes to the core `DomainEventBus` and
-// fans each event a notifier hears out to every loaded plugin exporting
-// the `notifier` hook, and each finished scan to the `post-scan` hook.
-// The bus is lossy by design (a lagging dispatcher misses events
-// rather than slowing producers), and the fan-out is failure-isolated:
-// one notifier's plugin-error or trap is logged and never stops
-// delivery to the others.
 
 use std::{
+    borrow::Cow,
     collections::HashMap,
     sync::{Arc, RwLock},
 };
 
 use noflex_core::{
-    LibraryId, WorkId,
-    events::{DomainEvent, DomainEventBus},
+    MediaFileId, UserId, WorkId, WorkKind,
+    events::{AnalysisFeature, BackgroundEventTask, DomainEvent, DomainEventBus, EventChange},
 };
 use tokio::{sync::broadcast::error::RecvError, task::JoinHandle};
 
 use crate::{
-    HookKind, LoadedPlugin, PluginId, PluginRegistry,
-    bindings::notifier::noflex::plugin::types as wit,
+    EventUserGrants, HookKind, LoadedPlugin, PluginId, PluginRegistry,
+    bindings::event_consumer::noflex::plugin::types as wit,
+    durable_events::DurableSubscriptions,
+    events::{BUILTIN_VERSION, MAX_CUSTOM_BYTES, PendingEvent, custom_namespace, envelope},
+    scrobbler::{Occurrence, work_kind_to_wit},
 };
 
-/// Spawn the dispatcher loop. Returns its handle; the loop exits when
-/// the bus closes (every `DomainEventBus` clone dropped).
+/// Subscribe a registry to a transient domain bus. The caller owns the loop's
+/// handle; use [`PluginRegistry::with_event_bus`] to tie it to the registry.
 pub fn spawn(bus: &DomainEventBus, registry: Arc<PluginRegistry>) -> JoinHandle<()> {
-    spawn_on(bus, registry.plugins_handle())
+    spawn_on(
+        bus,
+        registry.plugins_handle(),
+        registry.event_user_grants(),
+        registry.durable_subscriptions(),
+    )
 }
 
-/// Shared body for [`spawn`] and [`PluginRegistry::with_event_bus`]: the
-/// loop only needs the live plugin map, so the builder can hand it over
-/// before the registry itself is wrapped in an `Arc`.
+/// Share the bus without keeping the registry alive.
 pub(crate) fn spawn_on(
     bus: &DomainEventBus,
     plugins: Arc<RwLock<HashMap<PluginId, Arc<LoadedPlugin>>>>,
+    grants: Arc<EventUserGrants>,
+    durable: Arc<DurableSubscriptions>,
 ) -> JoinHandle<()> {
     let mut rx = bus.subscribe();
     tokio::spawn(async move {
         loop {
             match rx.recv().await {
-                Ok(event) => dispatch(&plugins, event).await,
+                Ok(event) => dispatch(&plugins, &grants, &durable, event),
                 Err(RecvError::Lagged(missed)) => {
                     tracing::warn!(missed, "domain event dispatcher lagged; events dropped");
                 }
@@ -51,124 +52,164 @@ pub(crate) fn spawn_on(
     })
 }
 
-async fn dispatch(plugins: &RwLock<HashMap<PluginId, Arc<LoadedPlugin>>>, event: DomainEvent) {
-    let kind = event.kind_str();
-    if let DomainEvent::ScanCompleted {
-        library,
-        added_works,
-        updated_works,
-        removed_works,
-        ..
-    } = event
-    {
-        post_scan_fanout(plugins, library, added_works, updated_works, removed_works).await;
-        return;
-    }
-    let Some(event) = to_notify_event(&event) else {
-        return;
-    };
-    let targets: Vec<(String, Arc<LoadedPlugin>)> = {
-        let guard = plugins.read().expect("registry lock poisoned");
-        guard
-            .values()
-            .filter(|p| p.exports(HookKind::Notifier) && p.manifest.subscribed_to(kind))
-            .map(|p| (p.id.0.clone(), Arc::clone(p)))
-            .collect()
-    };
-    let calls = targets.into_iter().map(|(id, plugin)| {
-        let event = event.clone();
-        async move { (id, plugin.call_notify(event).await) }
-    });
-    for (id, result) in futures::future::join_all(calls).await {
-        match result {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => {
-                tracing::warn!(plugin = %id, event = kind, error = ?e,
-                    "notifier returned an error");
-            }
-            Err(e) => {
-                tracing::warn!(plugin = %id, event = kind, error = %e,
-                    "notifier dispatch failed");
-            }
-        }
-    }
-}
-
-/// Fan a finished scan's work-id lists out to every loaded plugin
-/// exporting the `post-scan` hook. Failure-isolated like the notifier
-/// fan-out: one plugin's plugin-error or trap is logged and never stops
-/// delivery to the others. Shared by [`dispatch`] and
-/// [`PluginRegistry::post_scan`].
-pub(crate) async fn post_scan_fanout(
+fn dispatch(
     plugins: &RwLock<HashMap<PluginId, Arc<LoadedPlugin>>>,
-    library: LibraryId,
-    added: Vec<WorkId>,
-    updated: Vec<WorkId>,
-    removed: Vec<WorkId>,
+    grants: &EventUserGrants,
+    durable: &DurableSubscriptions,
+    event: DomainEvent,
 ) {
-    let targets: Vec<(String, Arc<LoadedPlugin>)> = {
-        let guard = plugins.read().expect("registry lock poisoned");
-        guard
-            .values()
-            .filter(|p| p.exports(HookKind::PostScan))
-            .map(|p| (p.id.0.clone(), Arc::clone(p)))
-            .collect()
+    let guard = plugins.read().expect("registry lock poisoned");
+    let subscribers = |topic, version| {
+        guard.values().filter(move |plugin| {
+            plugin.exports(HookKind::EventConsumer)
+                && plugin.manifest.receives_event(topic, version)
+                && !durable.contains(&plugin.id, topic)
+        })
     };
-    if targets.is_empty() {
-        return;
-    }
-    let library = library.to_string();
-    let added: Vec<String> = added.iter().map(ToString::to_string).collect();
-    let updated: Vec<String> = updated.iter().map(ToString::to_string).collect();
-    let removed: Vec<String> = removed.iter().map(ToString::to_string).collect();
-    let calls = targets.into_iter().map(|(id, plugin)| {
-        let library = library.clone();
-        let added = added.clone();
-        let updated = updated.clone();
-        let removed = removed.clone();
-        async move {
+    let (topic, version, audience) = match &event {
+        DomainEvent::Custom(custom)
+            if custom_namespace(&custom.topic).is_some()
+                && custom.version != 0
+                && custom.payload.len() <= MAX_CUSTOM_BYTES =>
+        {
             (
-                id,
-                plugin
-                    .call_post_scan(library, added, updated, removed)
-                    .await,
+                Cow::Owned(custom.topic.clone()),
+                custom.version,
+                Some(Arc::clone(&custom.subscribers)),
             )
         }
-    });
-    for (id, result) in futures::future::join_all(calls).await {
-        match result {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => {
-                tracing::warn!(plugin = %id, error = ?e,
-                    "post-scan plugin returned an error");
-            }
-            Err(e) => {
-                tracing::warn!(plugin = %id, error = %e,
-                    "post-scan dispatch failed");
-            }
+        DomainEvent::Custom(_) => return,
+        _ => (Cow::Borrowed(event.kind_str()), BUILTIN_VERSION, None),
+    };
+    let mut direct = subscribers(topic.as_ref(), version)
+        .filter(|plugin| {
+            audience.as_ref().is_none_or(|ids| {
+                matches!(ids.as_ref(), [public] if public == "*") || ids.contains(&plugin.id.0)
+            })
+        })
+        .peekable();
+    let mut scrobble = subscribers("scrobble", BUILTIN_VERSION).peekable();
+    if direct.peek().is_none() && scrobble.peek().is_none() {
+        return;
+    }
+
+    let id = match &event {
+        DomainEvent::MediaFileChanged { id, .. } | DomainEvent::ScanCompleted { id, .. } => id.0,
+        _ => uuid::Uuid::now_v7(),
+    };
+    if scrobble.peek().is_some()
+        && let Some(occurrence) = Occurrence::from_event(&event)
+    {
+        let pending = Arc::new(PendingEvent::Scrobble {
+            id,
+            occurrence,
+            enriched: tokio::sync::OnceCell::new(),
+        });
+        for plugin in scrobble {
+            plugin.queue_event(Arc::clone(&pending));
+        }
+    }
+    if direct.peek().is_some()
+        && let Some(event) = to_envelope(id, event, version)
+        && let Some(scope) = DirectScope::of(&event)
+    {
+        let known_scope = event.scope.clone();
+        let pending = Arc::new(PendingEvent::Direct {
+            topic: topic.to_string(),
+            event,
+            work_scope: tokio::sync::OnceCell::new(),
+        });
+        for plugin in direct.filter(|plugin| {
+            scope.allows(grants, &plugin.id, &topic)
+                && plugin
+                    .manifest
+                    .event_subscriptions
+                    .iter()
+                    .find(|filter| filter.matches_topic(&topic, version))
+                    .is_none_or(|filter| filter.accepts_known_scope(&known_scope))
+        }) {
+            plugin.queue_event(Arc::clone(&pending));
         }
     }
 }
 
-/// Map a domain event onto the notifier hook's wire shape, or `None` for
-/// one notifiers don't hear: pauses and resumes are for scrobblers, a
-/// scan's changes go to `post-scan`, and plugins' own library writes and
-/// imported watch state, which happened elsewhere, must not read as news. IDs cross as hyphenated UUID strings.
-/// `WorkAdded`'s `library` has no counterpart in the WIT record and is
-/// dropped by design.
-fn to_notify_event(event: &DomainEvent) -> Option<wit::NotifyEvent> {
-    Some(match event {
-        DomainEvent::WorkAdded { work, title, .. } => {
-            wit::NotifyEvent::WorkAdded(wit::WorkAddedEvent {
+enum DirectScope {
+    Unbound,
+    User(UserId),
+}
+
+impl DirectScope {
+    fn of(event: &wit::EventEnvelope) -> Option<Self> {
+        match &event.scope.user {
+            Some(user) => user.parse().ok().map(UserId::from_uuid).map(Self::User),
+            None if matches!(
+                &event.payload,
+                wit::EventPayload::WorkAdded(_)
+                    | wit::EventPayload::LibraryChanged(_)
+                    | wit::EventPayload::ServerStarted
+                    | wit::EventPayload::BackgroundCompleted(_)
+                    | wit::EventPayload::PluginLoaded(_)
+                    | wit::EventPayload::PluginUnloaded(_)
+                    | wit::EventPayload::MediaFileChanged(_)
+                    | wit::EventPayload::WorkMetadataChanged
+                    | wit::EventPayload::AnalysisCompleted(_)
+                    | wit::EventPayload::ScanStarted
+                    | wit::EventPayload::ScanCompleted(_)
+                    | wit::EventPayload::Custom(_)
+            ) =>
+            {
+                Some(Self::Unbound)
+            }
+            None => None,
+        }
+    }
+
+    fn allows(&self, grants: &EventUserGrants, plugin: &PluginId, topic: &str) -> bool {
+        let Self::User(user) = self else { return true };
+        grants
+            .get(&plugin.0)
+            .and_then(|topics| topics.get(topic))
+            .is_some_and(|users| {
+                users.iter().any(|entry| {
+                    entry == "*"
+                        || entry
+                            .parse::<uuid::Uuid>()
+                            .is_ok_and(|granted| granted == user.into_uuid())
+                })
+            })
+    }
+}
+
+fn to_envelope(id: uuid::Uuid, event: DomainEvent, version: u32) -> Option<wit::EventEnvelope> {
+    use wit::EventPayload as P;
+
+    let mut scope = wit::EventScope {
+        library: None,
+        user: None,
+        work: None,
+        media_file: None,
+        kind: None,
+    };
+    let payload = match event {
+        DomainEvent::WorkAdded {
+            work,
+            library,
+            title,
+        } => {
+            scope.library = Some(library.to_string());
+            scope.work = Some(work.to_string());
+            P::WorkAdded(wit::WorkAddedEvent {
                 work: work.to_string(),
-                title: title.clone(),
+                title,
             })
         }
         DomainEvent::WorkPlayed { user, work, title } => {
-            wit::NotifyEvent::WorkPlayed(wit::WorkPlayedEvent {
+            scope.user = Some(user.to_string());
+            scope.work = Some(work.to_string());
+            P::WorkPlayed(wit::WorkPlayedEvent {
                 user: user.to_string(),
                 work: work.to_string(),
-                title: title.clone(),
+                title,
             })
         }
         DomainEvent::ProgressAtStop {
@@ -176,55 +217,258 @@ fn to_notify_event(event: &DomainEvent) -> Option<wit::NotifyEvent> {
             work,
             title,
             position_ms,
-        } => wit::NotifyEvent::ProgressAtStop(wit::ProgressEvent {
-            user: user.to_string(),
-            work: work.to_string(),
-            title: title.clone(),
-            position_ms: *position_ms,
-        }),
+        } => {
+            scope.user = Some(user.to_string());
+            scope.work = Some(work.to_string());
+            P::ProgressAtStop(wit::ProgressEvent {
+                user: user.to_string(),
+                work: work.to_string(),
+                title,
+                position_ms,
+            })
+        }
         DomainEvent::Favorite {
             user,
             work,
             title,
             favorite,
-        } => wit::NotifyEvent::Favorite(wit::FavoriteEvent {
-            user: user.to_string(),
-            work: work.to_string(),
-            title: title.clone(),
-            favorite: *favorite,
-        }),
+        } => {
+            scope.user = Some(user.to_string());
+            scope.work = Some(work.to_string());
+            P::Favorite(wit::FavoriteEvent {
+                user: user.to_string(),
+                work: work.to_string(),
+                title,
+                favorite,
+            })
+        }
         DomainEvent::PlaybackStarted {
             user,
             work,
             title,
             media_file,
-        } => wit::NotifyEvent::PlaybackStarted(playback_event(user, work, title, media_file)),
+        } => P::PlaybackStarted(playback_event(&mut scope, user, work, title, media_file)),
         DomainEvent::PlaybackStopped {
             user,
             work,
             title,
             media_file,
-        } => wit::NotifyEvent::PlaybackStopped(playback_event(user, work, title, media_file)),
-        DomainEvent::PlaybackPaused { .. }
-        | DomainEvent::PlaybackResumed { .. }
-        | DomainEvent::ScanStarted { .. }
-        | DomainEvent::ScanCompleted { .. }
-        | DomainEvent::PluginTagsSet { .. }
+        } => P::PlaybackStopped(playback_event(&mut scope, user, work, title, media_file)),
+        DomainEvent::PlaybackPaused {
+            user,
+            work,
+            title,
+            media_file,
+            position_ms,
+        } => P::PlaybackPaused(wit::PlaybackTransitionEvent {
+            playback: playback_event(&mut scope, user, work, title, media_file),
+            position_ms,
+        }),
+        DomainEvent::PlaybackResumed {
+            user,
+            work,
+            title,
+            media_file,
+            position_ms,
+        } => P::PlaybackResumed(wit::PlaybackTransitionEvent {
+            playback: playback_event(&mut scope, user, work, title, media_file),
+            position_ms,
+        }),
+        DomainEvent::LibraryChanged { library, change } => {
+            scope.library = Some(library.to_string());
+            P::LibraryChanged(change_to_wit(change))
+        }
+        DomainEvent::ServerStarted => P::ServerStarted,
+        DomainEvent::BackgroundCompleted { task, done, failed } => {
+            P::BackgroundCompleted(wit::BackgroundCompletedEvent {
+                task: match task {
+                    BackgroundEventTask::Metadata => wit::BackgroundEventTask::Metadata,
+                    BackgroundEventTask::EpisodeThumbnails => {
+                        wit::BackgroundEventTask::EpisodeThumbnails
+                    }
+                    BackgroundEventTask::MovieArt => wit::BackgroundEventTask::MovieArt,
+                    BackgroundEventTask::Trickplay => wit::BackgroundEventTask::Trickplay,
+                    BackgroundEventTask::Segments => wit::BackgroundEventTask::Segments,
+                    BackgroundEventTask::MediaAnalysis => wit::BackgroundEventTask::MediaAnalysis,
+                },
+                done,
+                failed,
+            })
+        }
+        DomainEvent::TranscodeAttempted {
+            user,
+            library,
+            work,
+            media_file,
+            kind,
+            started,
+        } => {
+            if kind == WorkKind::Photo {
+                return None;
+            }
+            scope.user = Some(user.to_string());
+            scope.library = Some(library.to_string());
+            scope.work = Some(work.to_string());
+            scope.media_file = Some(media_file.to_string());
+            scope.kind = Some(work_kind_to_wit(kind));
+            P::TranscodeAttempted(started)
+        }
+        DomainEvent::PluginLoaded { plugin } => P::PluginLoaded(plugin),
+        DomainEvent::PluginUnloaded { plugin } => P::PluginUnloaded(plugin),
+        DomainEvent::UserChanged { user, change } => {
+            scope.user = Some(user.to_string());
+            P::UserChanged(change_to_wit(change))
+        }
+        DomainEvent::UserLoggedIn { user } => {
+            scope.user = Some(user.to_string());
+            P::UserLoggedIn
+        }
+        DomainEvent::MediaFileChanged {
+            library,
+            media_file,
+            work,
+            kind,
+            change,
+            ..
+        } => {
+            if kind == Some(WorkKind::Photo) {
+                return None;
+            }
+            scope.library = Some(library.to_string());
+            scope.media_file = Some(media_file.to_string());
+            scope.work = work.map(|work| work.to_string());
+            scope.kind = kind.map(work_kind_to_wit);
+            P::MediaFileChanged(change_to_wit(change))
+        }
+        DomainEvent::WorkMetadataChanged {
+            library,
+            work,
+            kind,
+        }
+        | DomainEvent::AnalysisCompleted {
+            library,
+            work,
+            kind,
+            ..
+        } => {
+            if kind == WorkKind::Photo {
+                return None;
+            }
+            scope.library = Some(library.to_string());
+            scope.work = Some(work.to_string());
+            scope.kind = Some(work_kind_to_wit(kind));
+            if let DomainEvent::AnalysisCompleted { feature, .. } = event {
+                P::AnalysisCompleted(match feature {
+                    AnalysisFeature::Segments => wit::AnalysisFeature::Segments,
+                    AnalysisFeature::Trickplay => wit::AnalysisFeature::Trickplay,
+                    AnalysisFeature::Embedding => wit::AnalysisFeature::Embedding,
+                    AnalysisFeature::MediaAnalysis => wit::AnalysisFeature::MediaAnalysis,
+                })
+            } else {
+                P::WorkMetadataChanged
+            }
+        }
+        DomainEvent::ScanStarted { library, .. } => {
+            scope.library = Some(library.to_string());
+            P::ScanStarted
+        }
+        DomainEvent::ScanCompleted {
+            library,
+            added,
+            updated,
+            removed,
+            added_works,
+            updated_works,
+            removed_works,
+            ..
+        } => {
+            scope.library = Some(library.to_string());
+            let ids = |works: Vec<WorkId>| works.into_iter().map(|work| work.to_string()).collect();
+            P::ScanCompleted(wit::ScanCompletedEvent {
+                library: library.to_string(),
+                added,
+                updated,
+                removed,
+                added_works: ids(added_works),
+                updated_works: ids(updated_works),
+                removed_works: ids(removed_works),
+            })
+        }
+        DomainEvent::Custom(custom) => P::Custom(wit::CustomEvent {
+            topic: custom.topic,
+            data: custom.payload.to_vec(),
+        }),
+        DomainEvent::PluginTagsSet { .. }
         | DomainEvent::PluginCollectionSynced { .. }
         | DomainEvent::UserStateImported { .. } => return None,
+    };
+    Some(wit::EventEnvelope {
+        version,
+        ..envelope(id, scope, payload)
     })
 }
 
+/// Translate a committed domain change to the guest's change discriminator.
+pub(crate) fn change_to_wit(change: EventChange) -> wit::EventChange {
+    match change {
+        EventChange::Added => wit::EventChange::Added,
+        EventChange::Updated => wit::EventChange::Updated,
+        EventChange::Removed => wit::EventChange::Removed,
+    }
+}
+
 fn playback_event(
-    user: &noflex_core::UserId,
-    work: &noflex_core::WorkId,
-    title: &str,
-    media_file: &noflex_core::MediaFileId,
+    scope: &mut wit::EventScope,
+    user: UserId,
+    work: WorkId,
+    title: String,
+    media_file: MediaFileId,
 ) -> wit::PlaybackEvent {
-    wit::PlaybackEvent {
+    let event = wit::PlaybackEvent {
         user: user.to_string(),
         work: work.to_string(),
-        title: title.to_string(),
         media_file: media_file.to_string(),
+        title,
+    };
+    scope.user = Some(event.user.clone());
+    scope.work = Some(event.work.clone());
+    scope.media_file = Some(event.media_file.clone());
+    event
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auth_event_requires_a_grant_for_the_subject() {
+        let user = UserId::new();
+        let event =
+            to_envelope(uuid::Uuid::now_v7(), DomainEvent::UserLoggedIn { user }, 1).unwrap();
+        let scope = DirectScope::of(&event).unwrap();
+        let plugin = PluginId("subscriber".into());
+        let mut grants = EventUserGrants::default();
+        assert!(!scope.allows(&grants, &plugin, "user-logged-in"));
+        grants.insert(
+            plugin.0.clone(),
+            HashMap::from([("user-logged-in".into(), vec![UserId::new().to_string()])]),
+        );
+        assert!(!scope.allows(&grants, &plugin, "user-logged-in"));
+        grants.insert(
+            plugin.0.clone(),
+            HashMap::from([("user-logged-in".into(), vec![user.to_string()])]),
+        );
+        assert!(scope.allows(&grants, &plugin, "user-logged-in"));
+    }
+
+    #[test]
+    fn photo_analysis_is_not_a_guest_event() {
+        let event = DomainEvent::AnalysisCompleted {
+            library: noflex_core::LibraryId::new(),
+            work: WorkId::new(),
+            kind: WorkKind::Photo,
+            feature: AnalysisFeature::Trickplay,
+        };
+        assert!(to_envelope(uuid::Uuid::now_v7(), event, 1).is_none());
     }
 }

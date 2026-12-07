@@ -17,7 +17,7 @@ mod guest {
             package noflex:maptiles;
 
             world maptiles {
-                include noflex:plugin/map-tiles-plugin@0.5.0;
+                include noflex:plugin/map-tiles-plugin@0.1.0;
             }
         "#,
         path: "../../crates/noflex-plugin-wit/wit",

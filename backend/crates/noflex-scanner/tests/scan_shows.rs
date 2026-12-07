@@ -805,7 +805,9 @@ async fn scan_completed_added_works_dedupe_across_files() {
                 assert!(updated_works.is_empty());
                 break;
             }
-            DomainEvent::ScanStarted { .. } | DomainEvent::WorkAdded { .. } => {}
+            DomainEvent::ScanStarted { .. }
+            | DomainEvent::WorkAdded { .. }
+            | DomainEvent::MediaFileChanged { .. } => {}
             other => panic!("unexpected event: {other:?}"),
         }
     }

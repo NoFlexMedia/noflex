@@ -1,4 +1,4 @@
-package noflex:plugin@0.5.0;
+package noflex:plugin@0.1.0;
 
 /// Structured logging from the plugin into the host's tracing subscriber.
 /// Logs appear in the same process output as the rest of the server,
@@ -338,7 +338,7 @@ interface host-assets {
 /// Native model inference. WASM has no access to the vector instructions and
 /// accelerators a transformer needs to be usable, so the guest brings the
 /// tokenizer and the understanding of the model, and the host runs the graph.
-/// Requires the `inference.run` capability; every model load is audit-logged.
+/// Requires the `inference.run` capability; every attempt is audit-logged.
 interface host-inference {
     use types.{plugin-error};
 
@@ -354,6 +354,79 @@ interface host-inference {
         model: string,
         tokens: list<list<u32>>,
     ) -> result<list<list<f32>>, plugin-error>;
+
+    variant tensor-data {
+        f32-values(list<f32>),
+        i64-values(list<s64>),
+        u8-values(list<u8>),
+        i8-values(list<s8>),
+        u16-values(list<u16>),
+        i16-values(list<s16>),
+        u32-values(list<u32>),
+        i32-values(list<s32>),
+        u64-values(list<u64>),
+        /// IEEE 754 binary16 bit patterns, not numeric conversions to u16.
+        f16-bits(list<u16>),
+        f64-values(list<f64>),
+        bool-values(list<bool>),
+    }
+
+    enum tensor-scalar {
+        fp32, int64, uint8, int8, uint16, int16, uint32, int32, uint64, fp16, fp64, boolean,
+    }
+
+    record tensor-info {
+        name: string,
+        scalar: tensor-scalar,
+        /// `none` denotes a dynamic axis.
+        shape: list<option<u32>>,
+    }
+
+    record model-signature {
+        inputs: list<tensor-info>,
+        /// Dense outputs with a supported type and rank. A dynamic axis still
+        /// needs an input-axis binding before the output can be selected.
+        outputs: list<tensor-info>,
+    }
+
+    /// List up to 64 names approved in this plugin's host config, sorted by
+    /// name and strictly after the supplied cursor. Does not open files.
+    list-models: async func(after: option<string>) -> result<list<string>, plugin-error>;
+
+    /// Warm the host's bounded, idle-evicted cache and inspect the signature.
+    load-model: async func(model: string) -> result<model-signature, plugin-error>;
+
+    /// Remove this plugin's cached session, never its model file. Returns
+    /// false if not cached; an in-use session returns `rate-limited`.
+    unload-model: async func(model: string) -> result<bool, plugin-error>;
+
+    /// Dense row-major values. Each axis is positive; an empty shape is a scalar.
+    record named-tensor {
+        name: string,
+        shape: list<u32>,
+        data: tensor-data,
+    }
+
+    /// Run a locally installed model explicitly approved by the host. Model
+    /// names are relative asset names under `models/`; this call never fetches
+    /// models. The operator lists each self-contained graph and its SHA-256 in
+    /// `[plugin.per_plugin_config.<id>.inference_models]` in the server config.
+    /// Named loads accept ONNX IR 3–12 without external weights, training
+    /// graphs, or local ONNX functions.
+    /// The operator must trust the graph's native code paths and bound its
+    /// intermediate sizes for guest-controlled inputs; this is not a sandbox
+    /// or a limit on model, runtime, or accelerator memory.
+    /// Returns the requested outputs in order. Each output axis must be fixed
+    /// or use an ONNX dimension symbol bound by an input axis; outputs use
+    /// preallocated buffers. Names must be unique in each list. Each direction
+    /// is limited to 16 tensors, rank 8, 4 Mi elements and 16 MiB of values.
+    /// Batches, pixel layouts, and audio samples are model conventions; the
+    /// host does not decode, normalize or reshape the inputs.
+    run: async func(
+        model: string,
+        inputs: list<named-tensor>,
+        outputs: list<string>,
+    ) -> result<list<named-tensor>, plugin-error>;
 }
 
 /// Host-performed HTTP egress. Guests' WASI sockets are denied every

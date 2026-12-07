@@ -20,7 +20,7 @@ npm run build   # writes build/, which the next noflex-server build embeds
 - `src/components/ui/` — bits-ui primitives in the app's styles. Use these before writing a new control.
 - `src/lib/` — session, playback and UI state, plus helpers: `ui.svelte.ts` (`toast`, `attempt`, `confirmAction`, `poll`), `graphql.ts`, `format.ts`.
 - `src/lib/graphql/*.gql` — documents shared by loaders and `lib/`. Component-only documents sit inline in `graphql(...)`.
-- `$codecs`, `$devices`, `$quality`, `$segments` — `lib/ts/`, shared with `solidtv/`; see [`lib/AGENTS.md`](../lib/AGENTS.md).
+- `$codecs`, `$devices`, `$quality`, `$segments` — `lib/ts/`, shared with `sveltetv/`; see [`lib/AGENTS.md`](../lib/AGENTS.md).
 - `src/client.ts` — the Houdini client. `src/lib/live.ts` carries subscriptions over `graphql-ws`.
 - `src/app.css` — the canonical design tokens and shared classes (see [`DESIGN.md`](../DESIGN.md#tokens)).
 

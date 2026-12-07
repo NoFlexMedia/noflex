@@ -8,7 +8,7 @@ NoFlex has one design language across the web client, the app (phones, tablets, 
 
 - **Every client is the same product.** Destinations, terms, structure, and the moments below carry across clients. A viewer moving from the TV to their phone should find the same app, adapted to the room and the input, not a different idea of it.
 - **Match the feel, not the pixels.** A client gets as close as is practical. Where a platform has an easy, native way to the same effect, take it rather than rebuilding the web's by hand.
-- **Diverge only for what's native or what doesn't translate.** Keep a platform's own UX where its people expect it: Android's predictive back and picture-in-picture window, the Material ripple, iOS's swipe back and system PiP, Google's own Cast button, tvOS handing Back to the system. Drop or reshape what would be strange or impractical there: hover means nothing on a phone, a pointer means nothing on a TV (focus does the job), and a TV's old engines can't hold rich motion. Native touches sit on top of our tokens and components; they never swap them for a stock Material or Cupertino look.
+- **Diverge only for what's native or what doesn't translate.** Keep a platform's own UX where its people expect it: Android's predictive back and picture-in-picture window, the Material ripple, iOS's swipe back and system PiP, and Google's own Cast button. Drop or reshape what would be strange or impractical there: hover means nothing on a phone, a pointer means nothing on a TV (focus does the job), and a TV's old engines can't hold rich motion. Native touches sit on top of our tokens and components; they never swap them for a stock Material or Cupertino look.
 
 ### Artwork leads, chrome stays quiet
 
@@ -58,7 +58,7 @@ NoFlex must never look like a template or something generated. Avoid:
 | --- | --- |
 | Web | `web/src/app.css` |
 | App | `flutter/lib/theme.dart`, motion in `NfMotion` |
-| TV | `solidtv/src/theme.ts`, motion in `solidtv/src/lib/motion.ts` |
+| TV | `sveltetv/src/theme.ts`, including the motion tokens |
 | Cast receiver | `cast/receiver/v1/receiver.css`, in `vh` |
 | Site | `site/src/app.css`, with the same shared classes |
 
@@ -88,7 +88,7 @@ A poster flies between its card and the title page it opens, both ways: Home →
 | --- | --- |
 | Web | view transitions; `lib/transition.ts` hands out names, `data-morph` marks what may morph |
 | App | `PosterHero`, tagged per card |
-| TV | `lib/morph.ts`, drawn by `Morph` in `Shell` |
+| TV | `lib/posterFlight.svelte.ts`, set up in `App.svelte` |
 
 ### Rollout
 
@@ -98,7 +98,7 @@ When a screen of posters first appears (a rail, a grid, a season's episodes, a t
 | --- | --- |
 | Web | `.stagger` on the container, `style:--i` on each item |
 | App | `Rollout` and `RolloutItem` |
-| TV | `rollIn` |
+| TV | `createRollout` in `lib/rollout.ts` |
 
 ### Press, hover and focus
 
@@ -132,7 +132,7 @@ A skip by the viewer's step (N) grows the playhead dot into a pill showing the r
 | --- | --- |
 | Web | `skip()` in `Player.svelte`, the run from `skipRun` in `$player` |
 | App | `PlayerController.skipByStep`, `seek_run.dart`, `_Playhead` |
-| TV | `Timeline.tsx`, the run from `skipRun` in `$player` |
+| TV | `Timeline.svelte`, the run from `skipRun` in `$player` |
 | Cast receiver | its own copy of the run in `receiver.js` |
 
 ### Arrivals and departures

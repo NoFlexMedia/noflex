@@ -34,7 +34,7 @@ void main() {
     expect(initialsOf(null), '');
   });
 
-  // lib/ts/device.ts holds the same table, in solidtv/src/lib/device.test.ts.
+  // lib/ts/device.ts holds the same table, tested in sveltetv/src/lib/device.test.ts.
   test('a device is read from what it reports', () {
     for (final (device, client, icon) in [
       ('Google TV (Chromecast HD)', 'NoFlex TV', SimpleIcons.googletv),

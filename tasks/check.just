@@ -34,15 +34,13 @@ site:
     npm run check
     npm run build
 
-# Check both TV apps and build their web-based targets.
+# Check the TV app and build browser, Android, and staged webOS assets.
 [working-directory('..')]
 tv:
     just tv check
-    just tv build
-    just svelte-tv check
-    cd sveltetv && npm run build
-    just svelte-tv build
-    just svelte-tv build webos
+    just tv build browser
+    just tv build android
+    just tv build webos
 
 # Format-check, analyze and test the Flutter app.
 [working-directory('../flutter')]

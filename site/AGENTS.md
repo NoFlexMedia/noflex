@@ -37,7 +37,7 @@ The site follows [`DESIGN.md`](../DESIGN.md), and may move more than the app.
 
 ## Content
 
-- **Every claim is one the code backs.** When behavior changes, change the page. Platform status follows `solidtv/AGENTS.md` and `docs/PACKAGING.md`.
+- **Every claim is one the code backs.** When behavior changes, change the page. TV platform status follows [`sveltetv/README.md`](../sveltetv/README.md) and [`docs/PACKAGING.md`](../docs/PACKAGING.md#tv-app).
 - **The privacy policy describes what leaves a device or a server.** A new outbound call, SDK, permission, or stored personal data means updating `/privacy`, and `/delete-account` if it's about deletion.
 - **Artwork is Blender Studio's open movies**, credited on `/credits`. Tears of Steel's footage may not advertise, so only its poster shows (`stills`).
 - Screenshots come from `just demo up`; never publish one showing a real host's name or paths.

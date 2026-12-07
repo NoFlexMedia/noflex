@@ -27,10 +27,8 @@ services.noflex = {
 };`;
 
   const stores = [
-    { icon: AppleLogo, fill: true, name: "App Store", detail: "iPhone, iPad, Mac and Apple TV" },
-    { icon: AndroidLogo, fill: true, name: "Google Play", detail: "Phones, tablets and Android TV" },
-    { icon: Package, name: "Amazon Appstore", detail: "Fire TV" },
-    { icon: Television, name: "Samsung and LG", detail: "Tizen and webOS TVs" },
+    { icon: AppleLogo, fill: true, name: "App Store", detail: "iPhone, iPad and Mac" },
+    { icon: AndroidLogo, fill: true, name: "Google Play", detail: "Phones and tablets" },
     { icon: WindowsLogo, fill: true, name: "Windows", detail: "Microsoft Store" },
     { icon: LinuxLogo, fill: true, name: "Linux", detail: "Desktop app" },
   ];
@@ -84,6 +82,10 @@ services.noflex = {
     <div class="panel web">
       <Browser size={22} />
       <p><strong>The web client is already there.</strong> Open your server's address, such as <code>http://your-server:28793</code>, in any modern browser, phones included.</p>
+    </div>
+    <div class="panel web">
+      <Television size={22} />
+      <p><strong>The TV app is for sideloading.</strong> Build a debug-signed Android TV APK or an LG webOS package from source. See <a href={links.gettingStarted + "#run-the-tv-app"}>Getting started</a>.</p>
     </div>
     <ul class="stores">
       {#each stores as store, i}

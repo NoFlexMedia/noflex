@@ -18,7 +18,7 @@ The `noflex` binary: config, wiring, HTTP routes, and the background workers. Se
 
 ## Images and frame grabs
 
-- **Artwork is JPEG, never AVIF**: tvOS's renderer, pre-2022 Tizen and webOS, and Cast can't decode AVIF. A resize keeps its source's format (`src/images.rs`).
+- **Artwork is JPEG, never AVIF**: older webOS engines, some Android TV WebViews, and Cast lack reliable AVIF decoding. A resize keeps its source's format (`src/images.rs`).
 - **Every JPEG the server writes is jpegli's encoder, through zenjpeg** (`noflex_core::jpeg::encode_rgb`). [`docs/IMAGE_ENCODING.md`](../../../docs/IMAGE_ENCODING.md) has the measurements behind the encoder, the quality and the AVIF decision; rerun its comparison before changing any of them.
 - **ffmpeg never writes a JPEG.** A grab ends its filter chain with `subprocess::TO_RGB` and writes a PPM to stdout (`FRAME_TO_STDOUT`), and the server encodes it.
 - **Background ffmpeg goes through `subprocess::background_command`** (niceness 10) and decodes keyframes only (`keyframe_output`). Host pressure tells NoFlex's own background tools from playback by that niceness and leaves their CPU and disk traffic out (`system_status/sampler.rs`), so a tool started any other way holds every sweep back.

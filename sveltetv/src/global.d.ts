@@ -3,4 +3,4 @@
 /// <reference types="vite/client" />
 
 declare const __DEV__: boolean;
-declare const __TARGET__: "browser" | "android" | "nativescript" | "tizen" | "webos" | "firebolt";
+declare const __TARGET__: "browser" | "android" | "webos";

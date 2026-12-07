@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:noflex/models/media_probe.dart';
 import 'package:noflex/utils/tracks.dart';
 
-// The same cases as solidtv/src/lib/tracks.test.ts.
+// The same cases as sveltetv/src/lib/tracks.test.ts.
 void main() {
   // A French release with the original English beside it: the dub is flagged default.
   const dubbed = [

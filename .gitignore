@@ -43,11 +43,11 @@ cache/
 /site/build/
 /site/.svelte-kit/
 /site/.wrangler/
-/solidtv/hosts/android/.gradle/
-/solidtv/hosts/android/.kotlin/
-/solidtv/hosts/android/build/
-/solidtv/hosts/android/app/build/
-/solidtv/hosts/android/local.properties
+/*tv/hosts/android/.gradle/
+/*tv/hosts/android/.kotlin/
+/*tv/hosts/android/build/
+/*tv/hosts/android/app/build/
+/*tv/hosts/android/local.properties
 
 # Sccache / Nix dev shell artifacts
 .direnv/

@@ -29,7 +29,7 @@ function webOSPolyfills(): Plugin {
 }
 
 function publicDataUrl(path: string, type: string) {
-  return `data:${type};base64,${readFileSync(here(`../solidtv/public/${path}`)).toString("base64")}`;
+  return `data:${type};base64,${readFileSync(here(`public/${path}`)).toString("base64")}`;
 }
 
 function webOSFontAtlases() {
@@ -62,7 +62,7 @@ export default defineConfig(async ({ mode }) => {
   const webos = target === "webos";
   return {
     base: "./",
-    publicDir: here("../solidtv/public"),
+    publicDir: here("public"),
     define: {
       __DEV__: mode === "development",
       __TARGET__: JSON.stringify(target),

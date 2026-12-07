@@ -2,7 +2,6 @@
 
 import { Config, createRenderer, loadFonts, useFocusManager } from "sveltetv";
 import { PackagedWebPlatform } from "sveltetv/packaged";
-import { host } from "$lib/host.js";
 import { player } from "$lib/playback.svelte.js";
 import { start } from "$lib/session.svelte.js";
 import { sceneSize } from "$lib/viewport.js";
@@ -58,7 +57,6 @@ async function mount() {
   try {
     await loadFonts(fonts);
     scene.render(App, { originX, originY });
-    host.ready?.();
     void start();
   } catch (error) {
     stopKeys();

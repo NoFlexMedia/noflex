@@ -77,13 +77,11 @@
   const labelOf = (choices: Choice[], value: string) => choices.find((choice) => choice.value === value)?.label ?? value;
   // A language picked here goes first; any others set from a browser stay behind it.
   const putFirst = (list: readonly string[], first: string) => first ? [first, ...list.filter((item) => item !== first)] : [];
-  // App Review rejects Apple marks in the NativeScript build.
-  const appleMarks = __TARGET__ !== "nativescript";
   const BRAND_ICONS: Record<DeviceBrand, string> = {
-    android: "android-logo-fill", appletv: appleMarks ? "apple-logo-fill" : "television", archlinux: "mark-archlinux", brave: "mark-brave", browser: "browser", chrome: "mark-chrome", debian: "mark-debian", desktop: "desktop",
-    duckduckgo: "mark-duckduckgo", fedora: "mark-fedora", firefox: "mark-firefox", gamepad: "game-controller", googletv: "mark-googletv", laptop: "laptop", linux: "linux-logo-fill", linuxmint: "mark-linuxmint", mac: appleMarks ? "apple-logo-fill" : "desktop",
+    android: "android-logo-fill", appletv: "apple-logo-fill", archlinux: "mark-archlinux", brave: "mark-brave", browser: "browser", chrome: "mark-chrome", debian: "mark-debian", desktop: "desktop",
+    duckduckgo: "mark-duckduckgo", fedora: "mark-fedora", firefox: "mark-firefox", gamepad: "game-controller", googletv: "mark-googletv", laptop: "laptop", linux: "linux-logo-fill", linuxmint: "mark-linuxmint", mac: "apple-logo-fill",
     manjaro: "mark-manjaro", nixos: "mark-nixos", nvidia: "mark-nvidia", opensuse: "mark-opensuse", opera: "mark-opera", phone: "device-mobile", playstation: "mark-playstation", popos: "mark-popos",
-    safari: appleMarks ? "mark-safari" : "browser", steamdeck: "mark-steamdeck", tablet: "device-tablet", television: "television", ubuntu: "mark-ubuntu", vivaldi: "mark-vivaldi", windows: "windows-logo-fill",
+    safari: "mark-safari", steamdeck: "mark-steamdeck", tablet: "device-tablet", television: "television", ubuntu: "mark-ubuntu", vivaldi: "mark-vivaldi", windows: "windows-logo-fill",
   };
 
   interface Picker { title: string; choices: Choice[]; value: string; pick: (value: string) => void }

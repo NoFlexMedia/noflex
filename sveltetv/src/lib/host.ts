@@ -2,8 +2,7 @@
 //
 // Everything that differs between what runs this app. `src/` is written once; a
 // host answers these. The Vite targets are told apart by `__TARGET__`, which folds
-// away the others' code; NativeScript has no DOM, so its boot file calls
-// `configureHost` before importing the app.
+// away the others' code.
 
 import { browserDeviceName } from "$devices";
 import type { ClientCapabilities } from "$codecs";
@@ -35,8 +34,6 @@ export interface Host {
   createPlayer(): Promise<VideoPlayer>;
   /** Leave the app. Hosts where the system does that on an unhandled Back have none. */
   exit?(): void;
-  /** Called once the first page has drawn. */
-  ready?(): void;
   /** Hold off the screensaver during playback, where the system won't do it for a <video> or layer. */
   keepAwake?(on: boolean): void;
   /**
@@ -58,8 +55,6 @@ const webStorage: HostStorage = {
   remove: (key) => { try { localStorage.removeItem(key); } catch { /* unavailable */ } },
 };
 
-const TARGET_NAMES: Record<string, string> = { tizen: "Samsung TV", webos: "LG TV", android: "Android TV", firebolt: "RDK TV" };
-
 const declaredGlobal = (name: string): any => (globalThis as any)[name];
 
 // Android plays through the host's ExoPlayer, an APK from before it through the WebView.
@@ -68,28 +63,15 @@ const exoPlayer = __TARGET__ === "android" && !!declaredGlobal("NoFlexHost")?.pl
 function targetDeviceName(): string {
   if (__TARGET__ === "browser") return browserDeviceName(navigator);
   // An APK from before the host could say.
-  if (__TARGET__ === "android") return declaredGlobal("NoFlexHost")?.deviceName?.() ?? TARGET_NAMES.android!;
-  return TARGET_NAMES[__TARGET__] ?? "TV";
+  if (__TARGET__ === "android") return declaredGlobal("NoFlexHost")?.deviceName?.() ?? "Android TV";
+  return "LG TV";
 }
 
 function exitTarget(): (() => void) | undefined {
-  if (__TARGET__ === "tizen") return () => declaredGlobal("tizen")?.application.getCurrentApplication().exit();
   // disableBackHistoryAPI leaves leaving to us; webOS's own launcher takes it from here.
   if (__TARGET__ === "webos") return () => window.close();
   if (__TARGET__ === "android") return () => declaredGlobal("NoFlexHost")?.exit();
-  if (__TARGET__ === "firebolt") return () => { void import("@firebolt-js/sdk").then(({ Lifecycle }) => Lifecycle.close("userExit" as any)); };
   return undefined;
-}
-
-function readyTarget(): void {
-  // Without this the remote's media keys never reach the page.
-  if (__TARGET__ === "tizen") {
-    try { declaredGlobal("tizen")?.tvinputdevice.registerKeyBatch(["MediaPlay", "MediaPause", "MediaPlayPause", "MediaStop", "MediaFastForward", "MediaRewind"]); } catch { /* an older model; the arrows still seek */ }
-    // Apart from the batch, so a model refusing it can't cost the media keys.
-    try { declaredGlobal("tizen")?.tvinputdevice.registerKey("Info"); } catch { /* holding OK still opens a card's menu */ }
-  }
-  // A Firebolt platform keeps an app on its splash until told it can draw.
-  if (__TARGET__ === "firebolt") void import("@firebolt-js/sdk").then(({ Lifecycle }) => Lifecycle.ready());
 }
 
 // The Android host serves a request on its own thread and blocks it on the answer, which
@@ -139,7 +121,6 @@ export const host: Host = {
     ? () => import("$lib/player/exoplayer.js").then(({ ExoVideoPlayer }) => new ExoVideoPlayer())
     : () => import("$lib/player/html.js").then(({ HtmlVideoPlayer }) => new HtmlVideoPlayer()),
   exit: exitTarget(),
-  ready: readyTarget,
   keepAwake: __TARGET__ === "android" ? (on) => declaredGlobal("NoFlexHost")?.keepAwake(on) : undefined,
   awaitSetUp: __TARGET__ === "android" ? awaitSetUpAndroid : undefined,
   // An APK from before the host could listen, or a box with no voice input, can't.

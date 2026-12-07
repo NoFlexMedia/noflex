@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { describe, expect, it } from "vitest";
-import { mapsHdrToSdr, probeCapabilities, type ProbeEnv } from "$codecs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { mapsHdrToSdr, probeCapabilities, type DecodingConfig, type ProbeEnv } from "$codecs";
 
 const LINUX = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36";
 const chromium = (platform: string, mobile = false) => ({ brands: [{ brand: "Chromium" }, { brand: "Google Chrome" }], mobile, platform });
@@ -44,5 +44,126 @@ describe("probeCapabilities", () => {
   it("leaves HDR10 to the server's tone map where nothing presents it", async () => {
     const av1 = (await probeCapabilities(env(false))).videoCodecs.find((v) => v.codec === "AV1");
     expect(av1?.videoRanges).not.toContain("HDR10");
+  });
+});
+
+describe("webOS Dolby Vision", () => {
+  const key = "tv.config.supportDolbyHDRContents";
+  const reply = (flag: unknown, returnValue = true) => JSON.stringify({ returnValue, configs: { [key]: flag } });
+  const hevc = (type: string) => /^video\/mp4; codecs="hvc1\.[12]\.[46]\.L(30|60|63|90|93|120)\.B0"$/.test(type);
+  const p5 = 'video/mp4; codecs="dvh1.05.04"';
+  const hlsP5 = "video/mp4;codecs=dvh1.05.04";
+  const hevc1080p = (video: DecodingConfig["video"]) => !!video && hevc(video.contentType) && video.width <= 1920 && video.height <= 1080;
+
+  function browser(reply?: string, { file = hevc, mse, decodes, userAgent = "Mozilla/5.0 (Web0S; Linux/SmartTV)" }: {
+    file?: (type: string) => boolean;
+    mse?: (type: string) => boolean;
+    decodes?: (config: DecodingConfig) => Promise<{ supported: boolean; smooth: boolean }>;
+    userAgent?: string;
+  } = {}) {
+    const call = vi.fn(function (this: Bridge, _uri: string, _payload: string) {
+      if (reply !== undefined) this.onservicecallback?.(reply);
+    });
+    const cancel = vi.fn();
+    let bridge: Bridge | undefined;
+    class Bridge {
+      onservicecallback: ((response: string) => void) | null = null;
+      call = call;
+      cancel = cancel;
+      constructor() { bridge = this; }
+    }
+    vi.stubGlobal("window", { PalmServiceBridge: Bridge, MediaSource: mse && { isTypeSupported: mse } });
+    vi.stubGlobal("navigator", { userAgent, mediaCapabilities: decodes && { decodingInfo: decodes } });
+    vi.stubGlobal("document", { createElement: (tag: string) => tag === "video" ? { canPlayType: (type: string) => file(type) ? "probably" : "" } : {} });
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    return { call, cancel, get bridge() { return bridge; } };
+  }
+
+  async function ranges() {
+    const { clientCapabilities } = await import("$codecs");
+    return (await clientCapabilities()).videoCodecs.find((v) => v.codec === "H265")?.videoRanges;
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it("reads LG's flag once and uses file decoding evidence for p5 but not p8", async () => {
+    const decodes = vi.fn(async ({ type, video }: DecodingConfig) => ({ supported: type === "file" && (hevc1080p(video) || video?.contentType === p5), smooth: true }));
+    const request = browser(reply(true), { decodes, userAgent: "Mozilla/5.0 (webos; Linux/SmartTV)" });
+    expect(await ranges()).toEqual(["SDR", "DOVI"]);
+    expect(await ranges()).toEqual(["SDR", "DOVI"]);
+    expect(decodes).toHaveBeenCalledWith(expect.objectContaining({ type: "file", video: expect.objectContaining({ contentType: p5, width: 1920, height: 1080 }) }));
+    expect(request.call).toHaveBeenCalledExactlyOnceWith("luna://com.webos.service.config/getConfigs", JSON.stringify({ configNames: [key] }));
+    expect(request.cancel).toHaveBeenCalledTimes(1);
+    expect(request.bridge?.onservicecallback).toBeNull();
+  });
+
+  it("does not advertise file Dolby Vision below the overall HEVC limit", async () => {
+    browser(reply(true), { decodes: async ({ video }) => ({ supported: hevc1080p(video) || (video?.contentType === p5 && video.width <= 1280), smooth: true }) });
+    expect(await ranges()).toEqual(["SDR"]);
+  });
+
+  it("requires MSE to accept the manifest's dvh1, not just dvhe or file MIME", async () => {
+    const decodes = vi.fn(async () => ({ supported: true, smooth: true }));
+    browser(reply(true), {
+      file: (type) => hevc(type) || type === p5,
+      mse: (type) => hevc(type) || type === "video/mp4;codecs=dvhe.05.04",
+      decodes,
+    });
+    expect(await ranges()).toEqual(["SDR", "HDR10", "HDR10_PLUS", "HLG"]);
+    expect(decodes).not.toHaveBeenCalledWith(expect.objectContaining({ video: expect.objectContaining({ contentType: expect.stringMatching(/dv[he]/) }) }));
+  });
+
+  it("accepts the exact Dolby Vision codec that MSE supports", async () => {
+    browser(reply(true), { mse: (type) => hevc(type) || type === hlsP5 });
+    expect(await ranges()).toEqual(["SDR", "DOVI"]);
+  });
+
+  it("vetoes Dolby Vision without suppressing HDR10 when LG reports false", async () => {
+    browser(reply(false), { file: (type) => hevc(type) || type === p5, mse: hevc, decodes: async () => ({ supported: true, smooth: true }) });
+    expect(await ranges()).toEqual(["SDR", "HDR10", "HDR10_PLUS", "HLG"]);
+  });
+
+  it.each([
+    ["denied", reply(false, false)],
+    ["missing flag", reply(undefined)],
+    ["non-boolean flag", reply("false")],
+    ["malformed JSON", "{"],
+  ])("retains generic MIME detection for a %s reply", async (_, response) => {
+    const request = browser(response, { file: (type) => hevc(type) || type === p5, mse: hevc });
+    expect(await ranges()).toEqual(["SDR", "DOVI"]);
+    expect(request.cancel).toHaveBeenCalledTimes(1);
+    expect(request.bridge?.onservicecallback).toBeNull();
+  });
+
+  it("retains generic detection without the bridge", async () => {
+    const { call } = browser(undefined, { file: (type) => hevc(type) || type === p5, mse: hevc });
+    vi.stubGlobal("window", { MediaSource: { isTypeSupported: hevc } });
+    expect(await ranges()).toEqual(["SDR", "DOVI"]);
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("does not query the bridge on other browsers", async () => {
+    const { call } = browser(reply(false), { file: (type) => hevc(type) || type === p5, userAgent: LINUX });
+    expect(await ranges()).toEqual(["SDR", "DOVI"]);
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it("cancels a timed-out request and ignores a late reply", async () => {
+    vi.useFakeTimers();
+    const request = browser(undefined, { file: (type) => hevc(type) || type === p5, mse: hevc });
+    const { clientCapabilities } = await import("$codecs");
+    const result = clientCapabilities();
+    const callback = request.bridge?.onservicecallback;
+    expect(callback).toBeTypeOf("function");
+    await vi.advanceTimersByTimeAsync(300);
+    expect(request.cancel).toHaveBeenCalledTimes(1);
+    expect(request.bridge?.onservicecallback).toBeNull();
+    callback?.(reply(false));
+    expect((await result).videoCodecs.find((v) => v.codec === "H265")?.videoRanges).toEqual(["SDR", "DOVI"]);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

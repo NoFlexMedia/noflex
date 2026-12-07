@@ -136,28 +136,13 @@ Locally, `flutter/android/key.properties` with `storeFile`, `storePassword`, `ke
 
 ## TV app
 
-`just tv package <target>` builds one target of `solidtv/` into `dist/tv/`. It isn't part of the release workflow; [`solidtv/AGENTS.md`](../solidtv/AGENTS.md) says what each target has run on.
+From the repository root, enter the default shell with `nix develop` and run `just tv setup`. Then package the Svelte TV app for sideloading. Both packages use `dev.noflex.tv.svelte`; neither is part of the release workflow or available from a store.
 
-| Target     | Output                    | Needs                                                                                             | Install on a device                                                                        |
-| ---------- | ------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `tizen`    | signed `.wgt`             | Samsung's `tizen` CLI and a certificate made with it; without them, stops at `solidtv/dist/tizen` | Developer mode on the TV (`12345` in Apps), then `tizen install`                           |
-| `webos`    | `.ipk`                    | nothing beyond `just tv install`                                                                  | Developer Mode app, then `npx ares-install` from `solidtv/`                                |
-| `android`  | APK, debug-signed         | the `flutter-android` shell                                                                       | `adb install`; covers Android TV, Google TV and Fire TV                                    |
-| `firebolt` | `tar.gz` to host at a URL | nothing                                                                                           | Register the URL with the RDK platform                                                     |
-| `browser`  | `tar.gz` to host at a URL | nothing                                                                                           | Also how to reach TVs with no store of their own: Vizio, Hisense, Titan OS, Xbox's browser |
-| `tvos`     | built by `ns`             | a Mac with Xcode, the tvOS platform, and the `xcodeproj` gem                                      | `just tv run tvos --device <id>`, with a team ID in `App_Resources/tvOS/build.xcconfig`    |
-| `ios`      | built by `ns`             | the same                                                                                          | The same, under `App_Resources/iOS`                                                        |
+| Command | Output | Install on a device |
+| --- | --- | --- |
+| `just tv package android` | `dist/tv/noflex-tv-svelte-android.apk`, debug-signed | `just tv install` uses ADB. |
+| `just tv package webos` | `dist/tv/dev.noflex.tv.svelte_0.0.1_all.ipk` | Enable [Developer Mode](https://webostv.developer.lge.com/develop/getting-started/developer-mode-app), register the TV in the webOS CLI, then use `ares-install`. |
 
-### Svelte TV previews
+`just tv build browser` writes a development build to `sveltetv/dist/browser/`, not a TV package. It hasn't been verified on Tizen, RDK or Apple TV. See the [Svelte TV README](../sveltetv/README.md) for the commands to sideload each package.
 
-After `just svelte-tv setup`, `just svelte-tv package` builds the debug-signed Android TV APK, and `just svelte-tv package webos` builds `dist/tv/dev.noflex.tv.svelte_0.0.1_all.ipk`. Both previews use `dev.noflex.tv.svelte` and install alongside SolidTV; neither is part of the release workflow. `just svelte-tv install` uses ADB for Android only. See the [Svelte TV README](../sveltetv/README.md) for Android setup and installation.
-
-For webOS, enable [Developer Mode](https://webostv.developer.lge.com/develop/getting-started/developer-mode-app) and register the TV in the webOS CLI, then run from the repository root:
-
-```sh
-(cd sveltetv && npx ares-install --device YOUR_TV ../dist/tv/dev.noflex.tv.svelte_0.0.1_all.ipk)
-```
-
-Compatibility on physical LG TVs is unknown. `just tv package webos` still packages SolidTV.
-
-The server must allow cross-origin requests for every target except `tvos` and `ios`, which is `cross_origin`'s default. Installed webOS packages run from `file://` with a `null` origin. Create the server's first account in a browser before connecting the TV, because the server does not answer cross-origin requests until then.
+Leave the server's `cross_origin` setting enabled (the default) and create its first account in a browser before connecting the TV: the server doesn't answer cross-origin requests until then. Installed webOS packages run from `file://` with a `null` origin. Playback on physical LG TVs, including Dolby Vision, is unverified.

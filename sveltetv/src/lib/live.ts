@@ -2,8 +2,7 @@
 //
 // GraphQL subscriptions over one shared `graphql-transport-ws` socket, through
 // `graphql-ws` as on the web. The token rides in `connection_init`, because a
-// browser's WebSocket can't set headers. Only the hosts with a WebSocket can
-// use it; NativeScript's runtime has none. Retries, refusal handling and `onLive`
+// browser's WebSocket can't set headers. Retries, refusal handling and `onLive`
 // are the TV's own, and nothing here is cached.
 
 import { createClient, type Client } from "graphql-ws";

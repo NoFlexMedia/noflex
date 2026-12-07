@@ -73,14 +73,14 @@ From an Android emulator, the server on your machine is at `10.0.2.2:28793`. "Te
 
 ## Run the TV app
 
-The TV app is in `solidtv/` and runs in a browser while you work on it. Arrow keys, Enter and Backspace stand in for the remote.
+The TV app is in [`sveltetv/`](../sveltetv/README.md) and runs in a browser while you work on it. Arrow keys, Enter and Backspace stand in for the remote.
 
 ```sh
-just tv install
+just tv setup
 just tv dev          # http://localhost:5174, pointed at http://127.0.0.1:28793
 ```
 
-[`PACKAGING.md`](PACKAGING.md#tv-app) covers packaging for Samsung, LG, Android TV, RDK and Apple TV.
+[`PACKAGING.md`](PACKAGING.md#tv-app) covers sideloading on Android TV and LG webOS.
 
 ## Install plugins
 

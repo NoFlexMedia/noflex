@@ -14,9 +14,8 @@ Measured 2026-12-04 on an AMD Threadripper PRO 5955WX (16 cores, AVX2), one enco
 - **ffmpeg hands video frames over as RGB, never JPEG**: a PPM on stdout, converted from the frame's tagged matrix with chroma interpolated at full resolution (`TO_RGB` in `noflex-server/src/subprocess.rs`). See [Frames from video](#frames-from-video).
 - **HDR frames are tone-mapped to SDR first.** For a 100-tile sheet of a 4K HDR10 film that costs 4% more CPU, beside decoding.
 - **No AVIF artwork**, because TVs can't all decode it:
-  - The TV app renders with Skia under tvOS, which has no AVIF decoder.
-  - Tizen before 2022 and webOS before webOS 22 run Chromium too old for AVIF.
-  - Fire OS's WebView and RDK builds older than WPE 2.40 lack it or aren't known to have it.
+  - Older LG webOS releases run Chromium too old for AVIF.
+  - AVIF can't be assumed in the WebView on older Android TV or Fire TV devices.
   - Google's Cast documentation lists no AVIF.
 - **SVT-AV1 is the pinned ffmpeg build's everywhere**, for AV1 transcodes: v4.3.1 when this was measured. ffmpeg-builds tracks SVT-AV1's newest 4.x release and the dev shell runs the pinned build, so `packaging/ffmpeg/prebuilt.lock`'s `[components]` says which ships.
 

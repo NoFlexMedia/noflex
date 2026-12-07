@@ -8,35 +8,35 @@ script := justfile_directory() / "scripts/tasks/tv.sh"
 default:
     @just --list tv
 
-# Install the app's dependencies; `apple` adds the NativeScript project's.
-install what='':
-    @"{{ script }}" install "$@"
+# Install the app's locked dependencies.
+[working-directory('../sveltetv')]
+setup:
+    npm ci --strict-peer-deps
 
-# Serve the app in a browser on http://localhost:5174, pointed at SERVER (default: the demo server's address).
-[working-directory('../solidtv')]
-dev server='http://127.0.0.1:28793':
-    VITE_NOFLEX_SERVER={{ server }} npm run dev
-
-# Type-check, validate GraphQL documents against the schema, and run the tests.
-[working-directory('../solidtv')]
+# Check the TV app.
+[working-directory('../sveltetv')]
 check:
     npm run check
 
-# Build one target, or `all` of the web-based ones, into solidtv/dist/.
-build target='all':
+# Serve the app on http://localhost:5174, pointed at SERVER (default: the demo server's address).
+[working-directory('../sveltetv')]
+dev server='http://127.0.0.1:28793':
+    VITE_NOFLEX_SERVER="$1" npm run dev
+
+# Build Android (default), webOS, or browser assets into sveltetv/dist/.
+build target='android':
     @"{{ script }}" build "$1"
 
-# Package a target for its store or device: tizen, webos, android, firebolt, browser, tvos, ios.
-package target:
+# Build a debug-signed Android APK (default) or a webOS preview IPK into dist/tv/.
+package target='android': (build target)
     @"{{ script }}" package "$1"
 
-# Run on a booted simulator, or a paired device with --device ID: tvos or ios. Needs a Mac.
-[working-directory('../solidtv/hosts/nativescript')]
-run target='tvos' *args:
-    LC_ALL=en_US.UTF-8 npx ns run {{ target }} --no-hmr {{ args }}
+# Install the preview APK. Pass adb options such as -s SERIAL first, then -- and optional install flags.
+install *args:
+    @"{{ script }}" install "$@"
 
 # Regenerate the committed sprite sheet, launcher icons and font atlases.
-[working-directory('../solidtv')]
+[working-directory('../sveltetv')]
 assets:
     npm run assets:icons
     npm run assets:fonts

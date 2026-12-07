@@ -4,7 +4,7 @@
 
 ## `lib/ts/`
 
-- **Code shared here isn't copied into a client.** A helper both `web/` and `solidtv/` need moves here. Clients import it as source through an alias in their bundler and tsconfig (`$codecs`, `$devices`, `$quality`, `$segments`, `$format`, `$tracks`, `$player`, `$refresh`), with no package or build step.
+- **Code shared here isn't copied into a client.** A helper both `web/` and `sveltetv/` need moves here. Clients import it as source through an alias in their bundler and tsconfig (`$codecs`, `$devices`, `$quality`, `$segments`, `$format`, `$tracks`, `$player`, `$refresh`), with no package or build step.
 - **Files here import nothing from a client**, and nothing that needs an install: `lib/ts/` has no `node_modules`. They import each other by relative path without an extension (`./quality`), since each client resolves them under its own settings.
 - It keeps its own `tsconfig.json` because bundlers pick a file's tsconfig by walking up from it. Each client type-checks what it imports under its own settings.
 - **Flutter ports some of it**, so a change lands in both: `quality.ts` (`flutter/lib/features/player/quality.dart`), `segments.ts` (`segments.dart` beside it), `player.ts`'s seek-bubble run (`seek_run.dart`, and a copy in `cast/receiver/v1/receiver.js`), and `device.ts`'s table (`flutter/lib/utils/device_icon.dart`, with each client's tests of it).

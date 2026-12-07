@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// Mirrors solidtv/src/lib/quality.test.ts, which tests the policy this ports.
+// Mirrors sveltetv/src/lib/quality.test.ts, which tests the policy this ports.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noflex/features/player/quality.dart';

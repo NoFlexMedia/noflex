@@ -63,10 +63,9 @@
       { name: "Windows", detail: "Same app, not yet run on Windows", status: "dev" },
     ] },
     { group: "TV", items: [
-      { name: "Any TV browser", detail: "Vizio, Hisense, Titan OS, Xbox; verified in Chrome", status: "preview" },
-      { name: "Android TV, Google TV, Fire TV", detail: "Runs in the Android emulator; awaiting real TVs", status: "dev" },
-      { name: "Samsung and LG", detail: "Tizen 3+ and webOS 3+ builds; awaiting real TVs", status: "dev" },
-      { name: "Apple TV", detail: "Bundles; not yet run on Apple hardware", status: "dev" },
+      { name: "Android TV", detail: "Debug-signed APK for sideloading", status: "preview" },
+      { name: "LG webOS", detail: "Developer Mode package; playback on physical TVs is unverified", status: "dev" },
+      { name: "Browser build", detail: "For development, not a TV package", status: "dev" },
     ] },
     { group: "Server", items: [
       { name: "Linux (x86-64)", detail: "One bundle with our ffmpeg and the search model; published with the first release", status: "preview" },
@@ -226,7 +225,7 @@
     <header class="section-head" use:reveal>
       <p class="eyebrow">Apps</p>
       <h2>On the screens you already have.</h2>
-      <p>One app for phones, tablets, foldables and desktops, one for TVs, and a web client built into the server. Nothing is in an app store yet. Here's what each one has run on so far.</p>
+      <p>One app for phones, tablets, foldables and desktops, one for TVs, and a web client built into the server. Nothing is in an app store yet. Here's where each one stands.</p>
     </header>
     <div class="apps">
       {#each apps as group, g}

@@ -22,8 +22,7 @@ updates:
     directories:
       - /web
       - /site
-      - /solidtv
-      - /solidtv/hosts/nativescript
+      - /sveltetv
     schedule:
       interval: weekly
     open-pull-requests-limit: 15
@@ -37,7 +36,7 @@ updates:
   - package-ecosystem: gradle
     directories:
       - /flutter/android
-      - /solidtv/hosts/android
+      - /sveltetv/hosts/android
     schedule:
       interval: monthly
     open-pull-requests-limit: 10

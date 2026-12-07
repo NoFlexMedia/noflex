@@ -6,7 +6,7 @@ import 'package:noflex/graphql/__generated__/schema.schema.gql.dart';
 
 const _minute = 60000;
 
-// The same cases as solidtv/src/lib/segments.test.ts, which the TypeScript
+// The same cases as sveltetv/src/lib/segments.test.ts, which the TypeScript
 // original answers.
 void main() {
   const film = [

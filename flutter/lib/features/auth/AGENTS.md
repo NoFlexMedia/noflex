@@ -13,6 +13,6 @@
 
 These live in `features/account/`.
 
-- **TVs nearby sets up a TV with nothing typed on it** (`account/tv_setup.dart`): the TV side of the protocol is in [`solidtv/AGENTS.md`](../../../../solidtv/AGENTS.md). iOS and macOS list `_noflex-tv._tcp` under `NSBonjourServices`.
+- **TVs nearby sets up a TV with nothing typed on it** (`account/tv_setup.dart`): the TV side of the protocol is in [the TV sign-in guide](../../../../sveltetv/AGENTS.md#signing-in). iOS and macOS list `_noflex-tv._tcp` under `NSBonjourServices`.
 - **Delete account is under You → Profile** (`delete_account.dart`), as app stores require. The last administrator's deletion erases the server, so it asks twice.
 - A server being reset (`serverErased`, or a `SERVER_RESETTING` refusal at launch) forgets every account here and waits in `AppPhase.resetting` until `serverInfo` stops saying `resetting`.

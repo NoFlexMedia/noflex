@@ -102,7 +102,7 @@
   <p>If you link a friend's server, your app connects to it directly and signs in with a key it issued you. To keep what you've watched in step between them, your app shares your watch history for titles both servers have (which title, whether you finished it, and how far you got) with that server. You can turn this off for each linked server. That server's operator then holds that data under their own practices.</p>
 
   <h2 id="platforms">App stores and platforms</h2>
-  <p>When you download NoFlex from an app store, the store (such as Apple, Google, Amazon, Samsung, LG or Microsoft) handles the download under its own privacy policy. Stores may share aggregate statistics with us, such as download counts, and crash reports if you've agreed to share them with developers in your device's settings. Your device's operating system may also have its own services, such as the system web view on Android TV, that work under the platform's policies.</p>
+  <p>If you download NoFlex from an app store, the store handles the download under its own privacy policy. Stores may share aggregate statistics with us, such as download counts, and crash reports if you've agreed to share them with developers in your device's settings. Your device's operating system may also have its own services, such as the system web view on Android TV, that work under the platform's policies.</p>
 
   <h2 id="permissions">App permissions</h2>
   <ul>

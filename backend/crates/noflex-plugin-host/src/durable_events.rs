@@ -136,8 +136,16 @@ impl DurableSubscriptions {
     }
 
     /// Wake the replay workers of `event`'s topic. Producers announce on the
-    /// bus only after committing, so the worker finds the event stored.
+    /// bus only after committing, so the worker finds the event stored. A
+    /// plugin loading wakes its own workers, so a backlog kept while it was
+    /// away replays at once.
     pub(crate) fn wake(&self, event: &DomainEvent) {
+        if let DomainEvent::PluginLoaded { plugin } = event {
+            for (_, waker) in self.0.get(&PluginId(plugin.clone())).into_iter().flatten() {
+                waker.notify_one();
+            }
+            return;
+        }
         let topic = event.kind_str();
         for (granted, waker) in self.0.values().flatten() {
             if granted.as_str() == topic {

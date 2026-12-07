@@ -136,7 +136,21 @@ interface host-analysis {
     cancel: async func(job: string) -> result<bool, analysis-error>;
 }
 
+/// An analyzer with the imports a step can use: a local model, other
+/// providers (an audio fingerprinter, an image classifier), a plugin-wide
+/// cache and its own egress. A step can't write the library or queue
+/// background work, and a plugin holding users' data can't export this.
 world analysis-plugin {
     import analysis-source;
+    import host-log;
+    import host-config;
+    import host-secrets;
+    import host-metrics;
+    import host-load;
+    import host-net;
+    import host-assets;
+    import host-inference;
+    import host-storage;
+    import host-providers;
     export analysis-provider;
 }

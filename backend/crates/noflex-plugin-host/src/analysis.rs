@@ -15,8 +15,8 @@ use noflex_storage::{
     Storage, StorageError,
     canonical::media_source_fingerprint,
     plugin_analysis::{
-        AnalysisInput, AnalysisJob, AnalysisJobId, AnalysisOwner, AnalysisSourceKind, AnalysisSpan,
-        AnalysisState, AnalysisTarget, AnalysisValue,
+        AnalysisInput, AnalysisJob, AnalysisJobId, AnalysisOwner, AnalysisRevision,
+        AnalysisSourceKind, AnalysisSpan, AnalysisState, AnalysisTarget, AnalysisValue,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -402,7 +402,7 @@ impl AnalysisService {
             let expected = prior.as_ref().map(|job| job.revision);
             let mut job = prior.take().unwrap_or_else(|| AnalysisJob {
                 id,
-                revision: Uuid::now_v7(),
+                revision: AnalysisRevision::default(),
                 owner: owner.clone(),
                 target: target.clone(),
                 provider: provider.into(),
@@ -431,7 +431,7 @@ impl AnalysisService {
                 return Ok(id);
             }
             job.restart(input.clone());
-            if self.save(job, expected, true).await? {
+            if self.save(&mut job, expected, true).await? {
                 return Ok(id);
             }
             prior = self.storage.analysis_job(id).await?;
@@ -532,21 +532,27 @@ impl AnalysisService {
         Ok((work, file))
     }
 
+    /// Write `job` over `expected`, checking its source unless `scan` is
+    /// false and only its schedule changed, and give it the stored revision.
     async fn save(
         &self,
-        mut job: AnalysisJob,
-        expected: Option<Uuid>,
+        job: &mut AnalysisJob,
+        expected: Option<AnalysisRevision>,
         scan: bool,
     ) -> Result<bool, AnalysisError> {
-        job.revision = Uuid::now_v7();
-        let changed = self.storage.put_analysis_job(&job, expected, scan).await?;
-        if changed {
-            let _ = self.changes.send(job.id);
-            if matches!(job.state, AnalysisState::Queued { .. }) {
-                self.wake.notify_one();
-            }
+        let revision = match expected {
+            Some(expected) if !scan => self.storage.reschedule_analysis_job(job, expected).await?,
+            _ => self.storage.put_analysis_job(job, expected).await?,
+        };
+        let Some(revision) = revision else {
+            return Ok(false);
+        };
+        job.revision = revision;
+        let _ = self.changes.send(job.id);
+        if matches!(job.state, AnalysisState::Queued { .. }) {
+            self.wake.notify_one();
         }
-        Ok(changed)
+        Ok(true)
     }
 
     /// Run the one server worker. Aborting it leaves any unfinished step at its last checkpoint.
@@ -626,13 +632,13 @@ impl AnalysisService {
             Ok(resolved) => resolved,
             Err(_) => {
                 job.due_at = OffsetDateTime::now_utc() + RETRY;
-                self.save(job, expected, false).await?;
+                self.save(&mut job, expected, false).await?;
                 return Ok(false);
             }
         };
         if job.input != input {
             job.restart(input);
-            return self.save(job, expected, true).await;
+            return self.save(&mut job, expected, true).await;
         }
         let AnalysisState::Queued {
             through_ms,
@@ -640,7 +646,7 @@ impl AnalysisService {
         } = &job.state
         else {
             job.due_at = OffsetDateTime::now_utc() + FRESHNESS;
-            return self.save(job, expected, false).await;
+            return self.save(&mut job, expected, false).await;
         };
         let request = provider::Request {
             contract: job.contract.clone(),
@@ -687,14 +693,14 @@ impl AnalysisService {
             || current.as_ref().map(|(input, _)| input).ok() != Some(&job.input)
         {
             job.due_at = OffsetDateTime::now_utc() + RETRY;
-            self.save(job, expected, false).await?;
+            self.save(&mut job, expected, false).await?;
             return Ok(false);
         }
         let state = match outcome {
             Ok(Ok(outcome)) => validate_outcome(&job, *through_ms, outcome),
             Ok(Err(types::AnalysisError::Unavailable)) | Err(HostError::Overloaded { .. }) => {
                 job.due_at = OffsetDateTime::now_utc() + RETRY;
-                return self.save(job, expected, false).await;
+                return self.save(&mut job, expected, false).await;
             }
             _ => None,
         };
@@ -707,7 +713,7 @@ impl AnalysisService {
                 FRESHNESS
             };
         let id = job.id;
-        if !self.save(job, expected, true).await? {
+        if !self.save(&mut job, expected, true).await? {
             return Ok(false);
         }
         tracing::info!(target: crate::audit::TARGET, event = "analysis_step", job = %id.0,
@@ -1197,7 +1203,7 @@ impl Caller {
             if input != job.input {
                 let expected = job.revision;
                 job.restart(input);
-                if !self.service.save(job.clone(), Some(expected), true).await? {
+                if !self.service.save(&mut job, Some(expected), true).await? {
                     return Err(AnalysisError::Unavailable);
                 }
             } else if !self.service.is_current(&job).await {
@@ -1215,7 +1221,7 @@ impl Caller {
             }
             let expected = Some(job.revision);
             job.state = AnalysisState::Cancelled;
-            if self.service.save(job, expected, false).await? {
+            if self.service.save(&mut job, expected, false).await? {
                 return Ok(true);
             }
         }
@@ -1500,7 +1506,7 @@ mod tests {
         };
         let job = AnalysisJob {
             id: AnalysisJobId(Uuid::now_v7()),
-            revision: Uuid::now_v7(),
+            revision: AnalysisRevision::default(),
             owner: AnalysisOwner {
                 user: Some(UserId::new()),
                 caller: "example".into(),

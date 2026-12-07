@@ -7,8 +7,8 @@ use super::{Storage, make_edition, make_media, make_user, make_work, test_librar
 use crate::{
     canonical::media_source_fingerprint,
     plugin_analysis::{
-        AnalysisInput, AnalysisJob, AnalysisJobId, AnalysisOwner, AnalysisSourceKind, AnalysisSpan,
-        AnalysisState, AnalysisTarget, AnalysisValue,
+        AnalysisInput, AnalysisJob, AnalysisJobId, AnalysisOwner, AnalysisRevision,
+        AnalysisSourceKind, AnalysisSpan, AnalysisState, AnalysisTarget, AnalysisValue,
     },
 };
 
@@ -37,7 +37,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     };
     let mut job = AnalysisJob {
         id,
-        revision: Uuid::now_v7(),
+        revision: AnalysisRevision::default(),
         owner: AnalysisOwner {
             user: Some(user.id),
             caller: "client".into(),
@@ -78,40 +78,65 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
 
     let mut wrong = job.clone();
     wrong.target.edition = make_edition(work.id, "Other").id;
-    assert!(!store.put_analysis_job(&wrong, None, true).await.unwrap());
-    assert!(store.put_analysis_job(&job, None, true).await.unwrap());
+    assert!(
+        store
+            .put_analysis_job(&wrong, None)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let initial = store
+        .put_analysis_job(&job, None)
+        .await
+        .unwrap()
+        .expect("queued");
+    job.revision = initial;
     assert_eq!(store.next_analysis_job().await.unwrap(), Some(job.clone()));
 
-    let initial = job.revision;
-    job.revision = Uuid::now_v7();
     job.state = AnalysisState::Queued {
         through_ms: 10_000,
         checkpoint: vec![3, 7, 9],
     };
+    let checkpoint = store
+        .put_analysis_job(&job, Some(initial))
+        .await
+        .unwrap()
+        .expect("checkpoint");
+    assert_ne!(checkpoint, initial, "the store mints each revision");
+    job.revision = checkpoint;
+    assert_eq!(store.analysis_job(id).await.unwrap(), Some(job.clone()));
     assert!(
         store
-            .put_analysis_job(&job, Some(initial), true)
+            .put_analysis_job(&job, Some(initial))
             .await
             .unwrap()
+            .is_none(),
+        "a stale revision loses"
     );
-    assert_eq!(store.analysis_job(id).await.unwrap(), Some(job.clone()));
 
-    let checkpoint = job.revision;
     let mut complete = job.clone();
-    complete.revision = Uuid::now_v7();
     complete.state = AnalysisState::Complete(AnalysisValue::Loudness {
         rms_dbfs: -6.0,
         peak_dbfs: -3.0,
     });
+    assert!(
+        store
+            .reschedule_analysis_job(&complete, checkpoint)
+            .await
+            .unwrap()
+            .is_none(),
+        "a result is never just a schedule change"
+    );
     store
         .revoke_library_access(user.id, library.id)
         .await
         .unwrap();
     assert!(
-        !store
-            .put_analysis_job(&complete, Some(checkpoint), true)
+        store
+            .put_analysis_job(&complete, Some(checkpoint))
             .await
             .unwrap()
+            .is_none()
     );
     store
         .grant_library_access(user.id, library.id)
@@ -121,28 +146,28 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     file.mtime += Duration::seconds(1);
     store.upsert_media_file(&file).await.unwrap();
     assert!(
-        !store
-            .put_analysis_job(&complete, Some(checkpoint), true)
+        store
+            .put_analysis_job(&complete, Some(checkpoint))
             .await
             .unwrap()
+            .is_none()
     );
 
-    job.revision = Uuid::now_v7();
     job.state = AnalysisState::Cancelled;
-    assert!(
-        store
-            .put_analysis_job(&job, Some(checkpoint), false)
-            .await
-            .unwrap()
-    );
+    job.revision = store
+        .reschedule_analysis_job(&job, checkpoint)
+        .await
+        .unwrap()
+        .expect("cancelled without a source check");
     assert!(store.next_analysis_job().await.unwrap().is_none());
 
     complete.input.scan = media_source_fingerprint(&file.path, file.size_bytes, file.mtime);
     assert!(
-        !store
-            .put_analysis_job(&complete, Some(checkpoint), true)
+        store
+            .put_analysis_job(&complete, Some(checkpoint))
             .await
             .unwrap()
+            .is_none()
     );
     assert_eq!(store.analysis_job(id).await.unwrap(), Some(job.clone()));
     assert_eq!(
@@ -155,8 +180,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     assert!(store.analysis_job(id).await.unwrap().is_none());
 
     job.restart(complete.input);
-    job.revision = Uuid::now_v7();
-    assert!(store.put_analysis_job(&job, None, true).await.unwrap());
+    assert!(store.put_analysis_job(&job, None).await.unwrap().is_some());
     store.delete_media_file(file.id).await.unwrap();
     assert!(store.analysis_job(id).await.unwrap().is_none());
     store.delete_library(library.id).await.unwrap();

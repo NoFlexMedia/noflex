@@ -2435,11 +2435,20 @@ impl Storage for TursoStore {
     async fn put_analysis_job(
         &self,
         job: &noflex_storage::plugin_analysis::AnalysisJob,
-        expected: Option<uuid::Uuid>,
-        verify_scan: bool,
-    ) -> StorageResult<bool> {
+        expected: Option<noflex_storage::plugin_analysis::AnalysisRevision>,
+    ) -> StorageResult<Option<noflex_storage::plugin_analysis::AnalysisRevision>> {
         transact!(self, Lane::Serial, |conn| {
-            repo::plugin_analysis::put(conn, job, expected, verify_scan)
+            repo::plugin_analysis::put(conn, job, expected, true)
+        })
+    }
+
+    async fn reschedule_analysis_job(
+        &self,
+        job: &noflex_storage::plugin_analysis::AnalysisJob,
+        expected: noflex_storage::plugin_analysis::AnalysisRevision,
+    ) -> StorageResult<Option<noflex_storage::plugin_analysis::AnalysisRevision>> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::plugin_analysis::put(conn, job, Some(expected), false)
         })
     }
 

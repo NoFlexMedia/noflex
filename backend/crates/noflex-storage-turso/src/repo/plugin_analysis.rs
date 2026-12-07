@@ -3,11 +3,10 @@
 use noflex_storage::{
     StorageError, StorageResult,
     canonical::media_source_fingerprint,
-    plugin_analysis::{AnalysisJob, AnalysisJobId, AnalysisState},
+    plugin_analysis::{AnalysisJob, AnalysisJobId, AnalysisRevision, AnalysisState},
 };
 use time::{Duration, OffsetDateTime};
 use turso::{Connection, Row};
-use uuid::Uuid;
 
 use crate::{
     convert::{dt_to_text, text_to_dt, uuid_to_blob},
@@ -79,19 +78,21 @@ async fn load(
         .transpose()
 }
 
-/// Update only the named job version. Uses the serial lane for the source,
-/// association, user access, and quota checks.
+/// Write `job` at a freshly minted revision if the stored one is still
+/// `expected`. Without `verify_scan`, only a schedule change of an existing
+/// job passes. Uses the serial lane for the source, association, user
+/// access, and quota checks.
 pub(crate) async fn put(
     conn: &Connection,
     job: &AnalysisJob,
-    expected: Option<Uuid>,
+    expected: Option<AnalysisRevision>,
     verify_scan: bool,
-) -> StorageResult<bool> {
+) -> StorageResult<Option<AnalysisRevision>> {
     let now = OffsetDateTime::now_utc();
     let cutoff = dt_to_text(now)?;
     let previous = load(conn, job.id, &cutoff).await?;
     if previous.as_ref().map(|(job, _)| job.revision) != expected {
-        return Ok(false);
+        return Ok(None);
     }
     if let Some((old, _)) = &previous {
         if old.target != job.target
@@ -100,7 +101,7 @@ pub(crate) async fn put(
             || old.contract != job.contract
             || old.version != job.version
         {
-            return Ok(false);
+            return Ok(None);
         }
         if !verify_scan
             && (old.input != job.input
@@ -110,12 +111,17 @@ pub(crate) async fn put(
                         (AnalysisState::Queued { .. }, AnalysisState::Cancelled)
                     )))
         {
-            return Ok(false);
+            return Ok(None);
         }
     }
     if (verify_scan || expected.is_none()) && !current(conn, job).await? {
-        return Ok(false);
+        return Ok(None);
     }
+    let revision = AnalysisRevision::new();
+    let job = &AnalysisJob {
+        revision,
+        ..job.clone()
+    };
     let expires = match &previous {
         // A provider that is unavailable must not keep a job alive forever.
         Some((old, expires)) if old.input == job.input && old.state == job.state => expires.clone(),
@@ -135,7 +141,6 @@ pub(crate) async fn put(
         ));
     }
     let id = uuid_to_blob(job.id.0);
-    let revision = uuid_to_blob(job.revision);
     let due = (!matches!(job.state, AnalysisState::Cancelled))
         .then(|| dt_to_text(job.due_at))
         .transpose()?;
@@ -155,12 +160,12 @@ pub(crate) async fn put(
              expires_at = ?5, queued = ?6 WHERE id = ?1 AND revision = ?7",
             turso::params![
                 id,
-                revision,
+                uuid_to_blob(revision.0),
                 due,
                 json,
                 expires,
                 i64::from(queued),
-                uuid_to_blob(expected)
+                uuid_to_blob(expected.0)
             ],
         )
         .await
@@ -177,7 +182,7 @@ pub(crate) async fn put(
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT (id) DO NOTHING",
             turso::params![
                 id,
-                revision,
+                uuid_to_blob(revision.0),
                 due,
                 expires,
                 json,
@@ -190,7 +195,7 @@ pub(crate) async fn put(
         .await
     }
     .map_err(map_turso)?;
-    Ok(changed == 1)
+    Ok((changed == 1).then_some(revision))
 }
 
 /// Whether queueing `job` would pass the server's cap or its owner's: a
@@ -283,6 +288,7 @@ mod tests {
             AnalysisInput, AnalysisOwner, AnalysisSourceKind, AnalysisTarget, AnalysisValue,
         },
     };
+    use uuid::Uuid;
 
     use super::*;
     use crate::{TursoStore, transaction};
@@ -340,7 +346,7 @@ mod tests {
         store.upsert_media_file(&file).await.unwrap();
         let job = |user: Option<UserId>, caller: &str| AnalysisJob {
             id: AnalysisJobId(Uuid::now_v7()),
-            revision: Uuid::now_v7(),
+            revision: AnalysisRevision::default(),
             owner: AnalysisOwner {
                 user,
                 caller: caller.into(),
@@ -376,35 +382,35 @@ mod tests {
         let mut jobs = Vec::new();
         for _ in 0..MAX_SERVICE_JOBS {
             let queued = job(None, "busy");
-            assert!(store.put_analysis_job(&queued, None, true).await.unwrap());
-            jobs.push(queued);
+            let revision = store.put_analysis_job(&queued, None).await.unwrap();
+            jobs.push((queued, revision.expect("queued")));
         }
         let over = job(None, "busy");
-        assert!(store.put_analysis_job(&over, None, true).await.is_err());
+        assert!(store.put_analysis_job(&over, None).await.is_err());
         assert!(
             store
-                .put_analysis_job(&job(None, "other"), None, true)
+                .put_analysis_job(&job(None, "other"), None)
                 .await
-                .unwrap(),
+                .unwrap()
+                .is_some(),
             "another caller has its own quota"
         );
 
-        let mut done = jobs.pop().unwrap();
-        let expected = done.revision;
-        done.revision = Uuid::now_v7();
+        let (mut done, revision) = jobs.pop().unwrap();
         done.state = AnalysisState::Complete(AnalysisValue::Opaque(Vec::new()));
         assert!(
             store
-                .put_analysis_job(&done, Some(expected), true)
+                .put_analysis_job(&done, Some(revision))
                 .await
                 .unwrap()
+                .is_some()
         );
         assert!(
-            store.put_analysis_job(&over, None, true).await.unwrap(),
+            store.put_analysis_job(&over, None).await.unwrap().is_some(),
             "a finished job frees its slot"
         );
 
-        let expired = jobs.pop().unwrap();
+        let (expired, _) = jobs.pop().unwrap();
         let tx = transaction::begin(&store.writers, &store.gates, transaction::Lane::Serial)
             .await
             .unwrap();
@@ -418,9 +424,10 @@ mod tests {
         tx.finish(Ok(())).await.unwrap();
         assert!(
             store
-                .put_analysis_job(&job(None, "busy"), None, true)
+                .put_analysis_job(&job(None, "busy"), None)
                 .await
-                .unwrap(),
+                .unwrap()
+                .is_some(),
             "an expired job frees its slot before it's pruned"
         );
     }

@@ -1694,16 +1694,34 @@ pub trait Storage:
     /// Remove an expiry-ordered batch of analysis jobs, without touching active rows.
     async fn prune_analysis_jobs(&self, now: OffsetDateTime) -> StorageResult<u64>;
 
-    /// Compare the job's revision, or insert if absent. Verify the typed
-    /// subject and scanned source in the same transaction for new inputs,
-    /// checkpoints and results. Without scan verification only deferral and
-    /// cancellation of an existing job are allowed. Returns false on a stale write.
+    /// Insert `job` when `expected` is `None`, or replace the stored job if
+    /// it is still at revision `expected`. In the same transaction, checks
+    /// that `job.target` still names one file of its work, scanned as
+    /// `job.input.scan`, outside Photos and visible to the job's user.
+    /// `job.revision` is ignored: returns the revision minted for the write,
+    /// or `None` if the job changed meanwhile, its target or owner differs
+    /// from the stored one's, or a check fails.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::Constraint`](crate::error::StorageError::Constraint)
+    /// if queueing the job would pass a quota.
     async fn put_analysis_job(
         &self,
         job: &crate::plugin_analysis::AnalysisJob,
-        expected: Option<uuid::Uuid>,
-        verify_scan: bool,
-    ) -> StorageResult<bool>;
+        expected: Option<crate::plugin_analysis::AnalysisRevision>,
+    ) -> StorageResult<Option<crate::plugin_analysis::AnalysisRevision>>;
+
+    /// Replace the stored job at revision `expected` with `job` without
+    /// checking its source, which only a schedule change allows: `job` may
+    /// differ only in `due_at`, or cancel a queued job. Returns the minted
+    /// revision, or `None` if the job changed meanwhile or `job` differs in
+    /// anything else.
+    async fn reschedule_analysis_job(
+        &self,
+        job: &crate::plugin_analysis::AnalysisJob,
+        expected: crate::plugin_analysis::AnalysisRevision,
+    ) -> StorageResult<Option<crate::plugin_analysis::AnalysisRevision>>;
 
     // ---- Plugin background tasks ---------------------------------------
     /// Current cursor + health row for one plugin background task.

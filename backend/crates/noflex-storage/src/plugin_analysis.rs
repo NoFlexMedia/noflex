@@ -10,6 +10,19 @@ use uuid::Uuid;
 #[serde(transparent)]
 pub struct AnalysisJobId(pub Uuid);
 
+/// The version of a stored [`AnalysisJob`]. The store mints a new one on
+/// every write, so comparing it detects any write in between.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct AnalysisRevision(pub Uuid);
+
+impl AnalysisRevision {
+    /// A revision no write has used, for a store to mint.
+    pub fn new() -> Self {
+        Self(Uuid::now_v7())
+    }
+}
+
 /// File-relative, half-open time bounds in milliseconds.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, async_graphql::SimpleObject,
@@ -91,7 +104,7 @@ pub enum AnalysisState {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AnalysisJob {
     pub id: AnalysisJobId,
-    pub revision: Uuid,
+    pub revision: AnalysisRevision,
     pub owner: AnalysisOwner,
     pub target: AnalysisTarget,
     pub provider: String,

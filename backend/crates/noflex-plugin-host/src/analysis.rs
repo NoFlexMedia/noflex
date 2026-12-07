@@ -34,7 +34,7 @@ use crate::{
     PluginManifest, PressureHandle,
     dispatch::{CallTable, current_principal, has_capability},
     media::{
-        ChannelLayout, Container, ImageRequest, MediaError, MediaInfo, MediaRevision, PixelFormat,
+        AudioFormat, ChannelLayout, Container, ImageRequest, MediaError, MediaInfo, MediaRevision,
         SampleFormat, StreamKind, Transform,
     },
 };
@@ -52,7 +52,10 @@ mod bindings {
         path: "../noflex-plugin-wit/wit",
         world: "noflex:analysis-host/analysis",
         imports: { default: trappable },
-        with: { "noflex:plugin/analysis-source.source": crate::analysis::ScopedSource },
+        with: {
+            "noflex:plugin/analysis-source.source": crate::analysis::ScopedSource,
+            "noflex:plugin/media-types": crate::media::bindings::noflex::plugin::media_types,
+        },
     });
 }
 pub(crate) use bindings::Analysis as AnalysisPlugin;
@@ -933,9 +936,11 @@ impl ScopedSource {
                 start_ms,
                 duration_ms,
                 track,
-                sample_rate: 8000,
-                layout: ChannelLayout::Mono,
-                format: SampleFormat::S16Le,
+                format: AudioFormat {
+                    sample_rate: 8000,
+                    layout: ChannelLayout::Mono,
+                    sample: SampleFormat::S16Le,
+                },
             };
             let max = request.output_limit()?;
             let bytes = self.decode(request).await?;
@@ -1097,21 +1102,6 @@ fn scoped_source(
         .with(|mut access| access.get().calls.analysis_source())
         .filter(|_| source.rep() == 0)
         .ok_or(AnalysisError::Denied)
-}
-
-impl From<analysis_source::ImageRequest> for ImageRequest {
-    fn from(image: analysis_source::ImageRequest) -> Self {
-        let format = match image.format {
-            analysis_source::PixelFormat::Rgb24 => PixelFormat::Rgb24,
-            analysis_source::PixelFormat::Rgba => PixelFormat::Rgba,
-            analysis_source::PixelFormat::Gray8 => PixelFormat::Gray8,
-        };
-        Self {
-            width: image.width,
-            height: image.height,
-            format,
-        }
-    }
 }
 
 struct Caller {
@@ -1445,6 +1435,7 @@ mod tests {
     use noflex_storage_turso::TursoStore;
 
     use super::*;
+    use crate::media::PixelFormat;
 
     struct NoDecode;
 

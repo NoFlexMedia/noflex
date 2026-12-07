@@ -11,7 +11,7 @@ use image::{DynamicImage, ImageDecoder as _, ImageReader, imageops::FilterType};
 use noflex_core::{LibraryId, MediaFileId, UserId, WorkId, WorkKind};
 use noflex_plugin_host::{
     PluginGrants, PluginId, PressureHandle, PressureLevel,
-    media::{MediaError, PhotoPixelFormat, PhotoPreviewRequest},
+    media::{ImageRequest, MediaError, PixelFormat},
 };
 use noflex_storage::{
     FileForm, LibraryKind, PhotoDerivative, PhotoDerivativeKind, PhotoEditState, PhotoImageFormat,
@@ -149,10 +149,10 @@ impl PluginPreviews {
         plugin: &PluginId,
         owner: UserId,
         work: WorkId,
-        request: PhotoPreviewRequest,
+        request: ImageRequest,
     ) -> Result<Vec<u8>, MediaError> {
         self.check_grant(plugin, owner)?;
-        request.output_len()?;
+        request.preview_len()?;
         let permit = self
             .slots
             .clone()
@@ -227,7 +227,7 @@ impl PluginPreviews {
 fn decode(
     reader: Reader,
     preview: &PhotoDerivative,
-    request: PhotoPreviewRequest,
+    request: ImageRequest,
 ) -> Result<Vec<u8>, MediaError> {
     if reader.len() != preview.size_bytes {
         return Err(MediaError::Unavailable);
@@ -253,7 +253,8 @@ fn decode(
     let pixels = DynamicImage::from_decoder(decoder).map_err(|_| MediaError::Unavailable)?;
     let resized = pixels.resize_exact(request.width, request.height, FilterType::Triangle);
     Ok(match request.format {
-        PhotoPixelFormat::Rgb24 => resized.into_rgb8().into_raw(),
-        PhotoPixelFormat::Rgba => resized.into_rgba8().into_raw(),
+        PixelFormat::Rgb24 => resized.into_rgb8().into_raw(),
+        PixelFormat::Rgba => resized.into_rgba8().into_raw(),
+        PixelFormat::Gray8 => resized.into_luma8().into_raw(),
     })
 }

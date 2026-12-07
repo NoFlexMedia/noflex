@@ -2,11 +2,36 @@ package noflex:plugin@0.1.0;
 
 // SPDX-License-Identifier: AGPL-3.0-only
 
+/// Decoded picture and sound formats, shared by `host-media` and
+/// `analysis-source`.
+interface media-types {
+    /// Packed pixels, one byte per channel.
+    enum pixel-format { rgb24, rgba, gray8 }
+
+    /// Exactly this size and packing, in row order.
+    record image-request {
+        width: u32,
+        height: u32,
+        format: pixel-format,
+    }
+
+    enum channel-layout { mono, stereo }
+    enum sample-format { s16-le, f32-le }
+
+    /// Interleaved little-endian PCM, at 8,000 through 48,000 Hz.
+    record audio-format {
+        sample-rate: u32,
+        layout: channel-layout,
+        sample: sample-format,
+    }
+}
+
 /// Reads scanned media on behalf of the bound user. The scanned media
 /// operations require `media.read`, an operator grant for the file's library,
 /// and the user's current access. They do not accept Photos assets or files.
 interface host-media {
     use types.{work-id};
+    use media-types.{pixel-format, image-request, channel-layout, sample-format, audio-format};
 
     type media-file-id = string;
     /// Opaque byte revision returned by `info`, not an authorization grant.
@@ -63,38 +88,17 @@ interface host-media {
         expired,
     }
 
-    enum pixel-format { rgb24, rgba, gray8 }
-
-    record image-request {
-        width: u32,
-        height: u32,
-        format: pixel-format,
-    }
-
-    enum photo-pixel-format { rgb24, rgba }
-
-    record photo-preview-request {
-        width: u32,
-        height: u32,
-        format: photo-pixel-format,
-    }
-
     record frame-request {
         timestamp-ms: u64,
         track: u32,
         image: image-request,
     }
 
-    enum channel-layout { mono, stereo }
-    enum sample-format { s16-le, f32-le }
-
     record audio-request {
         start-ms: u64,
         duration-ms: u32,
         track: u32,
-        sample-rate: u32,
-        layout: channel-layout,
-        format: sample-format,
+        format: audio-format,
     }
 
     record image-details {
@@ -144,11 +148,11 @@ interface host-media {
     /// Bounded embedded image details; never raw metadata, location or tags.
     image-metadata: async func(file: media-file-id, revision: media-revision) -> result<image-details, media-error>;
 
-    /// Upright packed RGB or RGBA pixels of a managed still, by work ID.
+    /// Upright packed pixels of a managed still, by work ID.
     /// Requires `photos.preview` and an exact operator grant for the plugin
     /// and the authenticated owner. Trash, Locked Folder and shares are not
     /// eligible. If edited, only its current ready preview is read. Missing
     /// previews do not fall back to the original. The result is exactly the
     /// requested size, with at most 1,024 pixels per edge.
-    photo-preview: async func(work: work-id, request: photo-preview-request) -> result<list<u8>, media-error>;
+    photo-preview: async func(work: work-id, request: image-request) -> result<list<u8>, media-error>;
 }

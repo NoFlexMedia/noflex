@@ -13,7 +13,8 @@ use crate::{
     dispatch::{current_principal, has_capability},
 };
 
-mod bindings {
+/// Also the analysis bindings' `media-types`, so both share one set of types.
+pub(crate) mod bindings {
     wasmtime::component::bindgen!({
         inline: "
             package noflex:host-media;
@@ -28,7 +29,7 @@ mod bindings {
         with: { "noflex:plugin/host-media.media-reader": crate::media::ByteReader },
     });
 }
-use bindings::noflex::plugin::host_media as wit;
+use bindings::noflex::plugin::{host_media as wit, media_types};
 
 /// Maximum bytes requested or returned by one import.
 pub const MAX_READ_BYTES: u32 = 1024 * 1024;
@@ -124,36 +125,29 @@ pub struct ImageRequest {
     pub format: PixelFormat,
 }
 
-/// Packed pixel encoding for a managed photo preview.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PhotoPixelFormat {
-    Rgb24,
-    Rgba,
-}
-
-/// Exact output shape for an upright managed photo preview.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PhotoPreviewRequest {
-    pub width: u32,
-    pub height: u32,
-    pub format: PhotoPixelFormat,
-}
-
-impl PhotoPreviewRequest {
-    /// Return the exact byte length, rejecting zero or oversized dimensions.
+impl ImageRequest {
+    /// The exact packed length, rejecting an empty picture, one past
+    /// 1,048,576 pixels, or an edge past 4,096.
     pub fn output_len(self) -> Result<usize, MediaError> {
+        let pixels = u64::from(self.width) * u64::from(self.height);
+        if !(1..=1_048_576).contains(&pixels) || self.width > 4096 || self.height > 4096 {
+            return Err(MediaError::BadInput);
+        }
+        let packed_bytes = match self.format {
+            PixelFormat::Rgb24 => 3,
+            PixelFormat::Rgba => 4,
+            PixelFormat::Gray8 => 1,
+        };
+        Ok(pixels as usize * packed_bytes)
+    }
+
+    /// [`Self::output_len`] for a managed photo preview, which also has at
+    /// most 1,024 pixels an edge.
+    pub fn preview_len(self) -> Result<usize, MediaError> {
         if self.width > 1024 || self.height > 1024 {
             return Err(MediaError::BadInput);
         }
-        Transform::Image(ImageRequest {
-            width: self.width,
-            height: self.height,
-            format: match self.format {
-                PhotoPixelFormat::Rgb24 => PixelFormat::Rgb24,
-                PhotoPixelFormat::Rgba => PixelFormat::Rgba,
-            },
-        })
-        .output_limit()
+        self.output_len()
     }
 }
 
@@ -171,6 +165,38 @@ pub enum SampleFormat {
     F32Le,
 }
 
+/// Interleaved little-endian PCM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioFormat {
+    pub sample_rate: u32,
+    pub layout: ChannelLayout,
+    pub sample: SampleFormat,
+}
+
+impl AudioFormat {
+    /// Reject a sample rate outside 8,000 through 48,000 Hz.
+    pub fn check(self) -> Result<Self, MediaError> {
+        if (8000..=48000).contains(&self.sample_rate) {
+            Ok(self)
+        } else {
+            Err(MediaError::BadInput)
+        }
+    }
+
+    /// Bytes in one sample of every channel.
+    pub fn frame_bytes(self) -> usize {
+        let channels = match self.layout {
+            ChannelLayout::Mono => 1,
+            ChannelLayout::Stereo => 2,
+        };
+        let sample = match self.sample {
+            SampleFormat::S16Le => 2,
+            SampleFormat::F32Le => 4,
+        };
+        channels * sample
+    }
+}
+
 /// Bounded native media operation. Offsets are relative to the input timeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Transform {
@@ -183,9 +209,7 @@ pub enum Transform {
         start_ms: u64,
         duration_ms: u32,
         track: u32,
-        sample_rate: u32,
-        layout: ChannelLayout,
-        format: SampleFormat,
+        format: AudioFormat,
     },
     Image(ImageRequest),
 }
@@ -193,7 +217,7 @@ pub enum Transform {
 impl Transform {
     /// Validate the request and return the largest permitted packed output.
     pub fn output_limit(self) -> Result<usize, MediaError> {
-        let image = match self {
+        match self {
             Self::Video {
                 timestamp_ms,
                 track,
@@ -202,46 +226,26 @@ impl Transform {
                 if timestamp_ms > MAX_TIMESTAMP_MS || track > MAX_TRACK {
                     return Err(MediaError::BadInput);
                 }
-                image
+                image.output_len()
             }
-            Self::Image(image) => image,
+            Self::Image(image) => image.output_len(),
             Self::Audio {
                 start_ms,
                 duration_ms,
                 track,
-                sample_rate,
-                layout,
                 format,
             } => {
                 if start_ms > MAX_TIMESTAMP_MS
                     || !(1..=5000).contains(&duration_ms)
                     || track > MAX_TRACK
-                    || !(8000..=48000).contains(&sample_rate)
                 {
                     return Err(MediaError::BadInput);
                 }
-                let samples = (u64::from(duration_ms) * u64::from(sample_rate)).div_ceil(1000);
-                let channels = match layout {
-                    ChannelLayout::Mono => 1,
-                    ChannelLayout::Stereo => 2,
-                };
-                let sample_bytes = match format {
-                    SampleFormat::S16Le => 2,
-                    SampleFormat::F32Le => 4,
-                };
-                return Ok(samples as usize * channels * sample_bytes);
+                let frames = (u64::from(duration_ms) * u64::from(format.check()?.sample_rate))
+                    .div_ceil(1000);
+                Ok(frames as usize * format.frame_bytes())
             }
-        };
-        let pixels = u64::from(image.width) * u64::from(image.height);
-        if !(1..=1_048_576).contains(&pixels) || image.width > 4096 || image.height > 4096 {
-            return Err(MediaError::BadInput);
         }
-        let packed_bytes = match image.format {
-            PixelFormat::Rgb24 => 3,
-            PixelFormat::Rgba => 4,
-            PixelFormat::Gray8 => 1,
-        };
-        Ok(pixels as usize * packed_bytes)
     }
 }
 
@@ -320,7 +324,7 @@ pub trait MediaService: Send + Sync {
         plugin: &PluginId,
         owner: UserId,
         work: WorkId,
-        request: PhotoPreviewRequest,
+        request: ImageRequest,
     ) -> Result<Vec<u8>, MediaError>;
 }
 
@@ -693,15 +697,7 @@ impl wit::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
                 start_ms: request.start_ms,
                 duration_ms: request.duration_ms,
                 track: request.track,
-                sample_rate: request.sample_rate,
-                layout: match request.layout {
-                    wit::ChannelLayout::Mono => ChannelLayout::Mono,
-                    wit::ChannelLayout::Stereo => ChannelLayout::Stereo,
-                },
-                format: match request.format {
-                    wit::SampleFormat::S16Le => SampleFormat::S16Le,
-                    wit::SampleFormat::F32Le => SampleFormat::F32Le,
-                },
+                format: request.format.into(),
             },
         )
         .await)
@@ -759,7 +755,7 @@ impl wit::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
     async fn photo_preview(
         accessor: &Accessor<PluginCtx, Self>,
         work: String,
-        request: wit::PhotoPreviewRequest,
+        request: wit::ImageRequest,
     ) -> wasmtime::Result<Result<Vec<u8>, wit::MediaError>> {
         let (plugin, caller, started, declared, media) = accessor.with(|mut access| {
             let ctx = access.get();
@@ -784,15 +780,8 @@ impl wit::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
                 .parse::<uuid::Uuid>()
                 .map(WorkId::from_uuid)
                 .map_err(|_| MediaError::BadInput)?;
-            let request = PhotoPreviewRequest {
-                width: request.width,
-                height: request.height,
-                format: match request.format {
-                    wit::PhotoPixelFormat::Rgb24 => PhotoPixelFormat::Rgb24,
-                    wit::PhotoPixelFormat::Rgba => PhotoPixelFormat::Rgba,
-                },
-            };
-            let len = request.output_len()?;
+            let request = ImageRequest::from(request);
+            let len = request.preview_len()?;
             let pixels = media
                 .while_live(media.service.photo_preview(&plugin, owner, work, request))
                 .await;
@@ -831,15 +820,31 @@ async fn run_transform(
     result.map_err(Into::into)
 }
 
-impl From<wit::ImageRequest> for ImageRequest {
-    fn from(request: wit::ImageRequest) -> Self {
+impl From<media_types::ImageRequest> for ImageRequest {
+    fn from(request: media_types::ImageRequest) -> Self {
         Self {
             width: request.width,
             height: request.height,
             format: match request.format {
-                wit::PixelFormat::Rgb24 => PixelFormat::Rgb24,
-                wit::PixelFormat::Rgba => PixelFormat::Rgba,
-                wit::PixelFormat::Gray8 => PixelFormat::Gray8,
+                media_types::PixelFormat::Rgb24 => PixelFormat::Rgb24,
+                media_types::PixelFormat::Rgba => PixelFormat::Rgba,
+                media_types::PixelFormat::Gray8 => PixelFormat::Gray8,
+            },
+        }
+    }
+}
+
+impl From<media_types::AudioFormat> for AudioFormat {
+    fn from(format: media_types::AudioFormat) -> Self {
+        Self {
+            sample_rate: format.sample_rate,
+            layout: match format.layout {
+                media_types::ChannelLayout::Mono => ChannelLayout::Mono,
+                media_types::ChannelLayout::Stereo => ChannelLayout::Stereo,
+            },
+            sample: match format.sample {
+                media_types::SampleFormat::S16Le => SampleFormat::S16Le,
+                media_types::SampleFormat::F32Le => SampleFormat::F32Le,
             },
         }
     }
@@ -981,7 +986,7 @@ mod tests {
             _: &PluginId,
             _: UserId,
             _: WorkId,
-            _: PhotoPreviewRequest,
+            _: ImageRequest,
         ) -> Result<Vec<u8>, MediaError> {
             panic!("unexpected photo preview")
         }

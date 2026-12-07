@@ -13,8 +13,8 @@ use noflex_core::{AudioCodec, LibraryId, MediaFileId, UserId, VideoCodec, WorkId
 use noflex_plugin_host::{
     PluginGrants, PluginId, PressureHandle, PressureLevel,
     media::{
-        Container, ImageDetails, MAX_READ_BYTES, MediaError, MediaInfo, MediaReader, MediaRevision,
-        MediaService, MediaStream, PhotoPreviewRequest, StreamKind, Transform,
+        Container, ImageDetails, ImageRequest, MAX_READ_BYTES, MediaError, MediaInfo, MediaReader,
+        MediaRevision, MediaService, MediaStream, StreamKind, Transform,
     },
 };
 use noflex_storage::{
@@ -637,7 +637,7 @@ impl MediaService for ServerPluginMedia {
         plugin: &PluginId,
         owner: UserId,
         work: WorkId,
-        request: PhotoPreviewRequest,
+        request: ImageRequest,
     ) -> Result<Vec<u8>, MediaError> {
         #[cfg(any(unix, windows))]
         return self
@@ -840,7 +840,7 @@ mod tests {
     use noflex_core::{EditionId, MetadataStatus, UserRole};
     use noflex_plugin_host::{
         PluginGrant, analysis,
-        media::{ChannelLayout, ImageRequest, PixelFormat, SampleFormat},
+        media::{AudioFormat, ChannelLayout, ImageRequest, PixelFormat, SampleFormat},
     };
     use noflex_storage::{
         PhotoFidelity, PhotoImageFormat, PhotoLibrary,
@@ -1398,9 +1398,11 @@ mod tests {
             start_ms: 125,
             duration_ms,
             track: 0,
-            sample_rate: 8000,
-            layout: ChannelLayout::Stereo,
-            format: SampleFormat::F32Le,
+            format: AudioFormat {
+                sample_rate: 8000,
+                layout: ChannelLayout::Stereo,
+                sample: SampleFormat::F32Le,
+            },
         };
         let pcm = service
             .transform(&plugin, admin, wav.id, wav_info.revision, audio(123))

@@ -7,7 +7,7 @@ use noflex_core::{AlbumId, SessionId, UserId, WorkId};
 use noflex_graphql::photos::{PhotoCaller, PhotoVaultService};
 use noflex_plugin_host::{
     BackgroundTaskHandle, BackgroundTaskKind, PluginGrant, PluginGrants, PluginId, PressureHandle,
-    media::{MediaError, MediaService, PhotoPixelFormat, PhotoPreviewRequest},
+    media::{ImageRequest, MediaError, MediaService, PixelFormat},
 };
 use noflex_server::{
     photos::{Deriver, EditRenderer, Ingest, PhotoKeys, PhotoVault},
@@ -21,10 +21,10 @@ use time::OffsetDateTime;
 
 use super::photos::{Fixture, begin, fixture, jwt, send};
 
-const REQUEST: PhotoPreviewRequest = PhotoPreviewRequest {
+const REQUEST: ImageRequest = ImageRequest {
     width: 16,
     height: 8,
-    format: PhotoPixelFormat::Rgb24,
+    format: PixelFormat::Rgb24,
 };
 
 async fn ingest(f: &Fixture) -> Arc<Ingest> {
@@ -186,7 +186,7 @@ async fn photos_require_an_exact_grant_and_live_owner_outside_trash_and_locked_f
         .unwrap()
         .unwrap();
     assert_eq!(FileForm::of(&preview.path), FileForm::Sealed);
-    let oversized = PhotoPreviewRequest {
+    let oversized = ImageRequest {
         width: 1025,
         ..REQUEST
     };
@@ -198,7 +198,7 @@ async fn photos_require_an_exact_grant_and_live_owner_outside_trash_and_locked_f
         .photo_preview(&plugin, owner, work, REQUEST)
         .await
         .unwrap();
-    assert_eq!(pixels.len(), REQUEST.output_len().unwrap());
+    assert_eq!(pixels.len(), REQUEST.preview_len().unwrap());
     assert!(pixels[0] > 240 && pixels[2] < 16);
     assert!(pixels[45] < 16 && pixels[47] > 240);
 
@@ -252,8 +252,8 @@ async fn photos_use_only_the_current_ready_edited_preview() {
     let (service, grants) = service(&f, &plugin).await;
     grant_previews(&grants, &plugin.0, vec![owner]).await;
     let service = service.with_photo_previews(ingest.clone());
-    let request = PhotoPreviewRequest {
-        format: PhotoPixelFormat::Rgba,
+    let request = ImageRequest {
+        format: PixelFormat::Rgba,
         ..REQUEST
     };
     let mut crop = PhotoCrop {
@@ -281,7 +281,7 @@ async fn photos_use_only_the_current_ready_edited_preview() {
         .photo_preview(&plugin, owner, work, request)
         .await
         .unwrap();
-    assert_eq!(pixels.len(), request.output_len().unwrap());
+    assert_eq!(pixels.len(), request.preview_len().unwrap());
     assert!(
         pixels
             .as_chunks::<4>()

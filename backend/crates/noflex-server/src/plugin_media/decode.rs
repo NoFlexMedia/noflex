@@ -5,7 +5,8 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use noflex_plugin_host::{
     PressureHandle, PressureLevel,
     media::{
-        ChannelLayout, Container, ImageRequest, MediaError, PixelFormat, SampleFormat, Transform,
+        AudioFormat, ChannelLayout, Container, ImageRequest, MediaError, PixelFormat, SampleFormat,
+        Transform,
     },
 };
 use noflex_storage::domain::MediaFile;
@@ -162,19 +163,10 @@ impl Decoder {
             Transform::Audio {
                 duration_ms,
                 track,
-                sample_rate,
-                layout,
                 format,
                 ..
             } => {
-                let (layout, channels) = match layout {
-                    ChannelLayout::Mono => ("mono", 1),
-                    ChannelLayout::Stereo => ("stereo", 2),
-                };
-                let (encoding, muxer, bytes) = match format {
-                    SampleFormat::S16Le => ("pcm_s16le", "s16le", 2),
-                    SampleFormat::F32Le => ("pcm_f32le", "f32le", 4),
-                };
+                let (layout, encoding, muxer) = pcm_args(format);
                 command.args([
                     "-map",
                     &format!("0:a:{track}"),
@@ -182,7 +174,7 @@ impl Decoder {
                     "-c:a",
                     encoding,
                     "-ar",
-                    &sample_rate.to_string(),
+                    &format.sample_rate.to_string(),
                     "-ch_layout",
                     layout,
                     "-t",
@@ -191,7 +183,7 @@ impl Decoder {
                     muxer,
                     "pipe:1",
                 ]);
-                Some(channels * bytes)
+                Some(format.frame_bytes())
             }
         };
         let cancel = cancel.child_token();
@@ -244,6 +236,19 @@ fn frame_args(command: &mut Command, map: &str, request: ImageRequest) {
         "rawvideo",
         "pipe:1",
     ]);
+}
+
+/// ffmpeg's channel layout, encoder and raw muxer for `format`.
+fn pcm_args(format: AudioFormat) -> (&'static str, &'static str, &'static str) {
+    let layout = match format.layout {
+        ChannelLayout::Mono => "mono",
+        ChannelLayout::Stereo => "stereo",
+    };
+    let (encoding, muxer) = match format.sample {
+        SampleFormat::S16Le => ("pcm_s16le", "s16le"),
+        SampleFormat::F32Le => ("pcm_f32le", "f32le"),
+    };
+    (layout, encoding, muxer)
 }
 
 fn demuxer(container: Container) -> &'static str {

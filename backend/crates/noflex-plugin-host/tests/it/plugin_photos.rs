@@ -13,8 +13,8 @@ use noflex_plugin_host::{
     EngineConfig, PluginId, PluginRegistry, build_engine,
     http_routes::{AdmittedHttpRoute, RouteBody, RouteError, RouteInput, RouteRequestBody},
     media::{
-        ImageDetails, MediaError, MediaInfo, MediaReader, MediaRevision, MediaService,
-        PhotoPreviewRequest, Transform,
+        ImageDetails, ImageRequest, MediaError, MediaInfo, MediaReader, MediaRevision,
+        MediaService, Transform,
     },
 };
 use tokio::sync::Notify;
@@ -34,12 +34,12 @@ impl MediaService for PhotoService {
         plugin: &PluginId,
         user: UserId,
         work: WorkId,
-        request: PhotoPreviewRequest,
+        request: ImageRequest,
     ) -> Result<Vec<u8>, MediaError> {
         if plugin.0 != "fixture-http" || user != self.owner || work != self.work {
             return Err(MediaError::Denied);
         }
-        assert_eq!(request.output_len(), Ok(6));
+        assert_eq!(request.preview_len(), Ok(6));
         if self.pause.load(Ordering::Acquire) {
             self.started.notify_one();
             self.resume.notified().await;

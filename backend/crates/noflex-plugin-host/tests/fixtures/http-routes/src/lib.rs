@@ -121,10 +121,10 @@ impl Guest for Fixture {
                 ) {
                     return Err(());
                 }
-                let request = host_media::PhotoPreviewRequest {
+                let request = host_media::ImageRequest {
                     width: 2,
                     height: 1,
-                    format: host_media::PhotoPixelFormat::Rgb24,
+                    format: host_media::PixelFormat::Rgb24,
                 };
                 match host_media::photo_preview(work, request).await {
                     Ok(pixels) => pixels,

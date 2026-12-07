@@ -39,14 +39,7 @@ interface analysis-types {
 
 interface analysis-source {
     use analysis-types.{span, analysis-error};
-
-    enum pixel-format { rgb24, rgba, gray8 }
-
-    record image-request {
-        width: u32,
-        height: u32,
-        format: pixel-format,
-    }
+    use media-types.{pixel-format, image-request};
 
     resource source {
         /// Mono signed 16-bit PCM at 8 kHz, at most ten seconds per read.

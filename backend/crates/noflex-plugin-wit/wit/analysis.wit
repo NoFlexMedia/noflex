@@ -39,13 +39,14 @@ interface analysis-types {
 
 interface analysis-source {
     use analysis-types.{span, analysis-error};
-    use media-types.{pixel-format, image-request};
+    use media-types.{pixel-format, image-request, channel-layout, sample-format, audio-format};
 
     resource source {
-        /// Mono signed 16-bit PCM at 8 kHz, at most ten seconds per read.
-        /// Only the job's selected audio track and interval are readable.
-        /// Calls share a ten-second budget per analyze invocation.
-        pcm: async func(interval: span) -> result<list<s16>, analysis-error>;
+        /// Audio jobs only. Interleaved little-endian PCM of the job's
+        /// selected track in the requested format, at most ten seconds per
+        /// read, and only within the job's interval. An analyze invocation
+        /// may read up to eight times, ten seconds and 4 MiB in total.
+        audio: async func(interval: span, format: audio-format) -> result<list<u8>, analysis-error>;
 
         /// Video jobs only. A frame near the requested time on the job's
         /// selected track; actual presentation time is not known. The host

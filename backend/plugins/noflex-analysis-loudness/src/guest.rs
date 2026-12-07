@@ -3,7 +3,10 @@
 use exports::noflex::plugin::analysis_provider::{
     AnalysisError, Checkpoint, Guest, Outcome, Payload, Request, Source, Span,
 };
-use noflex::plugin::analysis_types::Loudness;
+use noflex::plugin::{
+    analysis_types::Loudness,
+    media_types::{AudioFormat, ChannelLayout, SampleFormat},
+};
 
 use crate::levels::Levels;
 
@@ -17,6 +20,14 @@ wit_bindgen::generate!({
 #[used]
 static NOFLEX_MANIFEST: [u8; include_bytes!("manifest.toml").len()] =
     *include_bytes!("manifest.toml");
+
+/// What the `pcm8k-rms-peak-v1` model measures: levels need no more than
+/// 8 kHz mono, and 16-bit samples are what `Levels` sums exactly.
+const PCM: AudioFormat = AudioFormat {
+    sample_rate: 8000,
+    layout: ChannelLayout::Mono,
+    sample: SampleFormat::S16Le,
+};
 
 struct AudioLevels;
 
@@ -33,12 +44,22 @@ impl Guest for AudioLevels {
         }
         let mut levels = Levels::resume(&job.checkpoint).ok_or(AnalysisError::Invalid)?;
         let end = start.saturating_add(10_000).min(job.interval.end_ms);
-        let samples = input
-            .pcm(Span {
-                start_ms: start,
-                end_ms: end,
-            })
+        let bytes = input
+            .audio(
+                Span {
+                    start_ms: start,
+                    end_ms: end,
+                },
+                PCM,
+            )
             .await?;
+        let samples: Vec<i16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(i16::from_le_bytes)
+            .collect();
         if samples.is_empty() {
             return Err(AnalysisError::Unavailable);
         }

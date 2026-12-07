@@ -34,8 +34,8 @@ use crate::{
     PluginManifest, PressureHandle,
     dispatch::{CallTable, current_principal, has_capability},
     media::{
-        AudioFormat, ChannelLayout, Container, ImageRequest, MediaError, MediaInfo, MediaRevision,
-        SampleFormat, StreamKind, Transform,
+        AudioFormat, Container, ImageRequest, MediaError, MediaInfo, MediaRevision, StreamKind,
+        Transform,
     },
 };
 
@@ -67,8 +67,10 @@ use bindings::{
 
 const LOUDNESS: &str = "noflex/loudness";
 const MAX_STATE_BYTES: usize = 16 * 1024;
-const MAX_PCM_MS: u64 = 10_000;
-const PCM_READS: u32 = 8;
+const AUDIO_MS: u32 = 10_000;
+/// Ten seconds of 48 kHz stereo f32 is 3.84 MB.
+const AUDIO_BYTES: u32 = 4 * 1024 * 1024;
+const AUDIO_READS: u32 = 8;
 const PIXEL_READS: u32 = 8;
 const PIXEL_BYTES: u32 = 8 * 1024 * 1024;
 const MAX_TARGET_MS: u64 = 24 * 60 * 60 * 1_000;
@@ -671,17 +673,11 @@ impl AnalysisService {
             through_ms: *through_ms,
             checkpoint: checkpoint.clone(),
         };
-        let source = Arc::new(ScopedSource {
-            service: self.clone(),
-            job: job.clone(),
-            plugin: Arc::downgrade(&plugin),
-            pcm_ms: AtomicU32::new(MAX_PCM_MS as u32),
-            pcm_reads: AtomicU32::new(PCM_READS),
-            pixel_bytes: AtomicU32::new(PIXEL_BYTES),
-            pixel_reads: AtomicU32::new(PIXEL_READS),
-            slot: Semaphore::new(1),
-            live: AtomicBool::new(true),
-        });
+        let source = Arc::new(ScopedSource::new(
+            self.clone(),
+            job.clone(),
+            Arc::downgrade(&plugin),
+        ));
         let deadline = Instant::now() + CALL_BUDGET;
         let outcome = plugin
             .call_analysis(AnalysisCall {
@@ -839,8 +835,9 @@ pub struct ScopedSource {
     service: Arc<AnalysisService>,
     job: AnalysisJob,
     plugin: Weak<LoadedPlugin>,
-    pcm_ms: AtomicU32,
-    pcm_reads: AtomicU32,
+    audio_ms: AtomicU32,
+    audio_bytes: AtomicU32,
+    audio_reads: AtomicU32,
     pixel_bytes: AtomicU32,
     pixel_reads: AtomicU32,
     slot: Semaphore,
@@ -848,6 +845,22 @@ pub struct ScopedSource {
 }
 
 impl ScopedSource {
+    /// A source for one analyze invocation, with its full read budgets.
+    fn new(service: Arc<AnalysisService>, job: AnalysisJob, plugin: Weak<LoadedPlugin>) -> Self {
+        Self {
+            service,
+            job,
+            plugin,
+            audio_ms: AtomicU32::new(AUDIO_MS),
+            audio_bytes: AtomicU32::new(AUDIO_BYTES),
+            audio_reads: AtomicU32::new(AUDIO_READS),
+            pixel_bytes: AtomicU32::new(PIXEL_BYTES),
+            pixel_reads: AtomicU32::new(PIXEL_READS),
+            slot: Semaphore::new(1),
+            live: AtomicBool::new(true),
+        }
+    }
+
     /// Revoke the source when its export returns, even if an import still holds it.
     pub(crate) fn retire(&self) {
         self.live.store(false, Ordering::Release);
@@ -913,22 +926,30 @@ impl ScopedSource {
         Ok(bytes)
     }
 
-    async fn pcm(&self, span: types::Span) -> Result<Vec<i16>, AnalysisError> {
+    async fn audio(
+        &self,
+        span: types::Span,
+        format: AudioFormat,
+    ) -> Result<Vec<u8>, AnalysisError> {
         let input = self.require_kind(AnalysisSourceKind::Audio)?;
         let interval = input.interval.ok_or(AnalysisError::Denied)?;
         let track = input.track.ok_or(AnalysisError::Denied)?;
+        let format = format.check()?;
         let duration = span
             .end_ms
             .checked_sub(span.start_ms)
-            .filter(|len| (1..=MAX_PCM_MS).contains(len))
+            .filter(|len| (1..=u64::from(AUDIO_MS)).contains(len))
             .ok_or(AnalysisError::Invalid)?;
         if span.start_ms < interval.start_ms || span.end_ms > interval.end_ms {
             return Err(AnalysisError::Denied);
         }
+        let frames = (duration * u64::from(format.sample_rate)).div_ceil(1000);
+        let max = frames as usize * format.frame_bytes();
         let _permit = self.slot.try_acquire().map_err(|_| AnalysisError::Limit)?;
-        charge(&self.pcm_reads, 1)?;
-        charge(&self.pcm_ms, duration as u32)?;
-        let mut pcm = Vec::with_capacity(duration as usize * 8);
+        charge(&self.audio_reads, 1)?;
+        charge(&self.audio_ms, duration as u32)?;
+        charge(&self.audio_bytes, max as u32)?;
+        let mut audio = Vec::with_capacity(max);
         let mut start_ms = span.start_ms;
         while start_ms < span.end_ms {
             let duration_ms = (span.end_ms - start_ms).min(5000) as u32;
@@ -936,31 +957,20 @@ impl ScopedSource {
                 start_ms,
                 duration_ms,
                 track,
-                format: AudioFormat {
-                    sample_rate: 8000,
-                    layout: ChannelLayout::Mono,
-                    sample: SampleFormat::S16Le,
-                },
+                format,
             };
             let max = request.output_limit()?;
             let bytes = self.decode(request).await?;
-            if bytes.len() > max || !bytes.len().is_multiple_of(2) {
+            if bytes.len() > max || !bytes.len().is_multiple_of(format.frame_bytes()) {
                 return Err(AnalysisError::Unavailable);
             }
-            pcm.extend(
-                bytes
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .copied()
-                    .map(i16::from_le_bytes),
-            );
+            audio.extend_from_slice(&bytes);
             start_ms += u64::from(duration_ms);
             if bytes.len() < max && start_ms < span.end_ms {
                 return Err(AnalysisError::Invalid);
             }
         }
-        Ok(pcm)
+        Ok(audio)
     }
 
     async fn frame(
@@ -1056,13 +1066,14 @@ impl analysis_source::HostSource for PluginCtx {
 }
 
 impl analysis_source::HostSourceWithStore<PluginCtx> for HasSelf<PluginCtx> {
-    async fn pcm(
+    async fn audio(
         accessor: &Accessor<PluginCtx, Self>,
         source: Resource<ScopedSource>,
         span: types::Span,
-    ) -> wasmtime::Result<Result<Vec<i16>, types::AnalysisError>> {
+        format: analysis_source::AudioFormat,
+    ) -> wasmtime::Result<Result<Vec<u8>, types::AnalysisError>> {
         let result = match scoped_source(accessor, source) {
-            Ok(source) => source.pcm(span).await,
+            Ok(source) => source.audio(span, format.into()).await,
             Err(error) => Err(error),
         };
         Ok(result.map_err(Into::into))
@@ -1435,7 +1446,7 @@ mod tests {
     use noflex_storage_turso::TursoStore;
 
     use super::*;
-    use crate::media::PixelFormat;
+    use crate::media::{ChannelLayout, PixelFormat, SampleFormat};
 
     struct NoDecode;
 
@@ -1463,7 +1474,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn video_source_denies_pcm_cover_and_frame_at_end() {
+    async fn video_source_denies_audio_cover_and_frame_at_end() {
         let storage = Arc::new(TursoStore::open_temp().await.unwrap());
         let plugins = Arc::new(RwLock::new(HashMap::new()));
         let service = Arc::new(AnalysisService::new(
@@ -1511,24 +1522,23 @@ mod tests {
             },
             due_at: OffsetDateTime::now_utc(),
         };
-        let source = ScopedSource {
-            service,
-            job,
-            plugin: Weak::new(),
-            pcm_ms: AtomicU32::new(MAX_PCM_MS as u32),
-            pcm_reads: AtomicU32::new(PCM_READS),
-            pixel_bytes: AtomicU32::new(PIXEL_BYTES),
-            pixel_reads: AtomicU32::new(PIXEL_READS),
-            slot: Semaphore::new(1),
-            live: AtomicBool::new(true),
-        };
+        let source = ScopedSource::new(service, job, Weak::new());
         let request = ImageRequest {
             width: 32,
             height: 32,
             format: PixelFormat::Rgb24,
         };
         assert_eq!(
-            source.pcm(interval.into()).await,
+            source
+                .audio(
+                    interval.into(),
+                    AudioFormat {
+                        sample_rate: 8000,
+                        layout: ChannelLayout::Mono,
+                        sample: SampleFormat::S16Le,
+                    }
+                )
+                .await,
             Err(AnalysisError::Denied)
         );
         assert_eq!(source.image(request).await, Err(AnalysisError::Denied));
@@ -1536,7 +1546,7 @@ mod tests {
             source.frame(interval.end_ms, request).await,
             Err(AnalysisError::Denied)
         );
-        assert_eq!(source.pcm_reads.load(Ordering::Relaxed), PCM_READS);
+        assert_eq!(source.audio_reads.load(Ordering::Relaxed), AUDIO_READS);
         assert_eq!(source.pixel_reads.load(Ordering::Relaxed), PIXEL_READS);
     }
 }

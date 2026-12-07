@@ -93,6 +93,16 @@ fragment LibraryFields on Library {
   config { preferredLanguages preferredProviders excludedFolders watchEnabled scanSchedule artworkPreference contentCategory }
 }
 
+fragment PluginAccessFields on PluginAccess {
+  userEvents { topic everyone users }
+  mediaRead { libraries }
+  photoPreviews { owners }
+  analysis { libraries }
+  providerRoutes { contract declared required providers candidates }
+  publicRoutes { key method path granted }
+  durableEvents { topic granted }
+}
+
 fragment PluginSettingFields on PluginSetting {
   key
   label

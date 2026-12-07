@@ -8,6 +8,7 @@
   import PencilSimple from "phosphor-svelte/lib/PencilSimple";
   import Play from "phosphor-svelte/lib/Play";
   import Plug from "phosphor-svelte/lib/Plug";
+  import ShieldCheck from "phosphor-svelte/lib/ShieldCheck";
   import { untrack } from "svelte";
   import { AdminPluginEventsAddedStore, AdminPluginEventsStore, ClearPluginOverrideStore, graphql } from "$houdini";
   import { webUrl } from "$lib/api.js";
@@ -22,6 +23,7 @@
   import { ago, interval } from "$components/account/relative.js";
   import { size, stamp } from "./status/fmt.js";
   import { liveStatus, useLiveStatus } from "./status/live.svelte.js";
+  import PluginAccess, { offersAccess } from "./PluginAccess.svelte";
   import PluginSettings from "./PluginSettings.svelte";
 
   /** `admin` is the page's Admin store. */
@@ -84,6 +86,11 @@
   let settingsOpen = $state(false);
   let settingsId = $state(null);
   let settingsPlugin = $derived(plugins.find((plugin) => plugin.id === settingsId) ?? null);
+
+  // ---- Access ----
+  let accessOpen = $state(false);
+  let accessId = $state(null);
+  let accessPlugin = $derived(plugins.find((plugin) => plugin.id === accessId) ?? null);
 
   // ---- Run task ----
   let run = $state({ open: false, plugin: null, task: null, payload: "" });
@@ -215,9 +222,10 @@
           </div>
         {/if}
 
-        {#if plugin.settings.length || webUrl(plugin.homepage) || writesLibrary(plugin)}
+        {#if plugin.settings.length || offersAccess(plugin.access) || webUrl(plugin.homepage) || writesLibrary(plugin)}
           <div class="foot">
             {#if plugin.settings.length}<button class="btn sm" onclick={() => { settingsId = plugin.id; settingsOpen = true; }}><GearSix size={15} />Settings</button>{/if}
+            {#if offersAccess(plugin.access)}<button class="btn sm" onclick={() => { accessId = plugin.id; accessOpen = true; }}><ShieldCheck size={15} />Access</button>{/if}
             {#if writesLibrary(plugin)}<button class="btn danger sm" onclick={() => removePluginData(plugin)}><Broom size={15} />Remove its data</button>{/if}
             {#if webUrl(plugin.homepage)}<a class="home" href={webUrl(plugin.homepage)} target="_blank" rel="noopener noreferrer"><ArrowSquareOut size={14} />Homepage</a>{/if}
           </div>
@@ -305,6 +313,7 @@
 {/if}
 
 <PluginSettings bind:open={settingsOpen} plugin={settingsPlugin} />
+<PluginAccess bind:open={accessOpen} plugin={accessPlugin} users={$admin.data?.users ?? []} libraries={$admin.data?.libraries ?? []} {plugins} />
 
 <Dialog bind:open={run.open} title="Run {run.task?.name ?? 'task'} now" description="Queues one extra run of {run.plugin?.displayName ?? 'this plugin'}’s task, outside its regular schedule." width={480}>
   <form id="task-form" class="stack" onsubmit={runTask}>

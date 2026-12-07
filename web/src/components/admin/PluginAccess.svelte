@@ -268,7 +268,11 @@
             <label class="toggle">
               <span class="what">
                 <strong>{route.key}</strong>
-                <small class="mono">{route.method} /api/plugins/{plugin.id}/{route.path.replace(/^\/+/, "")}</small>
+                {#if route.perUser}
+                  <small>Each signed-in user gets their own secret address, which acts for them</small>
+                {:else}
+                  <small class="mono">{route.method} /api/plugins/{plugin.id}/{route.path.replace(/^\/+/, "")}</small>
+                {/if}
               </span>
               <input type="checkbox" class="switch" checked={draft.publicRoutes.includes(route.key)} onchange={() => (draft.publicRoutes = toggle(draft.publicRoutes, route.key))} />
             </label>

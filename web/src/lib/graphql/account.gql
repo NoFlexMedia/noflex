@@ -11,6 +11,7 @@ query Account {
   accountDeletion { passwordRequired }
   myPluginLinks @list(name: "MyPluginLinks") { pluginId keys updatedAt }
   linkablePlugins { id displayName }
+  myPluginWebhooks { id pluginId pluginName routeKey label path createdAt }
   exportJobs(first: 100) @list(name: "ExportJobs") { edges { node { ...ExportJobFields } } }
 }
 

@@ -5,7 +5,9 @@
   import Copy from "phosphor-svelte/lib/Copy";
   import Link from "phosphor-svelte/lib/Link";
   import Plug from "phosphor-svelte/lib/Plug";
+  import Plus from "phosphor-svelte/lib/Plus";
   import User from "phosphor-svelte/lib/User";
+  import WebhooksLogo from "phosphor-svelte/lib/WebhooksLogo";
   import { graphql } from "$houdini";
   import { newExternalNonce, webUrl } from "$lib/api.js";
   import { date } from "$lib/format.js";
@@ -28,6 +30,16 @@
   const unlinkPlugin = graphql(`
     mutation UnlinkPluginAccount($plugin: String!) { unlinkPluginAccount(pluginId: $plugin) { ...MyPluginLinks_remove } }
   `);
+  const createWebhookUrl = graphql(`
+    mutation CreatePluginWebhookUrl($plugin: String!, $route: String!) {
+      createPluginWebhookUrl(pluginId: $plugin, routeKey: $route) { url webhook { id createdAt } }
+    }
+  `);
+  const revokeWebhookUrl = graphql(`
+    mutation RevokePluginWebhookUrl($plugin: String!, $route: String!) {
+      revokePluginWebhookUrl(pluginId: $plugin, routeKey: $route) { id createdAt }
+    }
+  `);
 
   let data = $derived($account.data);
   let identities = $derived(data?.myExternalIdentities ?? []);
@@ -42,9 +54,12 @@
     ...linkable.map((plugin) => ({ id: plugin.id, name: plugin.displayName, link: links.find((link) => link.pluginId === plugin.id) })),
     ...links.filter((link) => !linkable.some((plugin) => plugin.id === link.pluginId)).map((link) => ({ id: link.pluginId, name: link.pluginId, link })),
   ]);
+  let webhooks = $derived(data?.myPluginWebhooks ?? []);
   let busy = $state("");
   /** A device-flow link waiting on the user: where to go and the code to type there. */
   let pending = $state(null);
+  /** A webhook URL just made. The server keeps only its hash, so it shows until dismissed and never again. */
+  let fresh = $state(null);
 
   // The plugin finishes a device flow on its own, so watch for the link to land.
   $effect(() => { if (pending) return poll(() => refetch(account), 3000); });
@@ -116,6 +131,28 @@
     pending = null;
     // Unlinking stops the plugin waiting for the code.
     await attempt(() => unlinkPlugin.mutate({ plugin: id }));
+  }
+
+  const hookName = (hook) => hook.label ?? hook.routeKey;
+
+  async function makeWebhookUrl(hook) {
+    if (hook.createdAt && !(await confirmAction({ title: `Replace the URL for ${hookName(hook)}?`, message: "The current URL stops working at once, so update the service that sends to it.", confirmLabel: "Replace", danger: true }))) return;
+    busy = hook.id;
+    const result = await attempt(() => createWebhookUrl.mutate({ plugin: hook.pluginId, route: hook.routeKey }));
+    busy = "";
+    if (!result) return;
+    // A server without a public URL answers a path on itself.
+    fresh = { id: hook.id, url: new URL(result.data.createPluginWebhookUrl.url, location.origin).href };
+  }
+
+  async function revokeWebhookUrlFor(hook) {
+    if (!(await confirmAction({ title: `Revoke the URL for ${hookName(hook)}?`, message: "Anything still sending to it reaches nothing. You can make a new one later.", confirmLabel: "Revoke", danger: true }))) return;
+    if (fresh?.id === hook.id) fresh = null;
+    await attempt(() => revokeWebhookUrl.mutate({ plugin: hook.pluginId, route: hook.routeKey }), "URL revoked");
+  }
+
+  function copyWebhookUrl() {
+    navigator.clipboard?.writeText(fresh.url).then(() => toast("URL copied", "success"), () => toast("Couldn’t access the clipboard", "error"));
   }
 
   async function unlink(row) {
@@ -192,6 +229,40 @@
         <p class="empty-note">Nothing to connect yet. An administrator can add services like Trakt with a plugin.</p>
       {/if}
     </section>
+
+    {#if webhooks.length}
+      <section class="panel" style:--i={2}>
+        <header class="panel-head">
+          <span class="panel-icon"><WebhooksLogo size={19} /></span>
+          <div><h2>Webhooks</h2><p>Your own URLs for services that send NoFlex events for you</p></div>
+        </header>
+        <ul class="list">
+          {#each webhooks as hook (hook.id)}
+            <li>
+              <span class="mark" class:on={hook.createdAt}>{#if hook.createdAt}<Check size={16} />{:else}<WebhooksLogo size={16} />{/if}</span>
+              <span class="what"><strong>{hookName(hook)}</strong><small>{hook.pluginName} · {hook.createdAt ? `URL made ${date(hook.createdAt)}` : "No URL yet"}</small></span>
+              {#if hook.createdAt}
+                <button class="btn ghost sm" onclick={() => makeWebhookUrl(hook)} disabled={!!busy}>{#if busy === hook.id}<span class="spinner sm"></span>{/if}New URL</button>
+                <button class="btn ghost sm" onclick={() => revokeWebhookUrlFor(hook)}>Revoke</button>
+              {:else}
+                <button class="btn sm" onclick={() => makeWebhookUrl(hook)} disabled={!!busy}>{#if busy === hook.id}<span class="spinner sm"></span>{:else}<Plus size={14} />{/if}Create URL</button>
+              {/if}
+            </li>
+            {#if fresh?.id === hook.id}
+              <li class="code-card fade-up" aria-live="polite">
+                <span class="eyebrow">Copy it now: NoFlex won’t show it again</span>
+                <code class="hook-url mono">{fresh.url}</code>
+                {#if hook.path.includes("{")}<small>Replace each {"{…}"} part with what {hook.pluginName} expects.</small>{/if}
+                <div class="row">
+                  <button class="btn sm" onclick={copyWebhookUrl}><Copy size={14} />Copy URL</button>
+                  <button class="btn ghost sm" onclick={() => (fresh = null)}>Done</button>
+                </div>
+              </li>
+            {/if}
+          {/each}
+        </ul>
+      </section>
+    {/if}
   </div>
 {/if}
 
@@ -209,5 +280,6 @@
   .code-card { display: grid; justify-items: center; gap: 8px; padding: 18px; border-radius: var(--r); background: var(--surface); border: 1px dashed var(--line-strong); text-align: center; }
   .code-card small { display: inline-flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 0.84rem; }
   .code-card .row { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 4px; }
+  .hook-url { max-width: 100%; color: var(--text); font-size: 0.86rem; overflow-wrap: anywhere; user-select: all; }
   .link-code { font-size: 1.9rem; font-weight: 700; letter-spacing: 0.22em; padding-left: 0.22em; color: var(--text); overflow-wrap: anywhere; }
 </style>

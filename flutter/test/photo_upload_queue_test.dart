@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noflex/features/photos/backup/backup_index.dart';
 import 'package:noflex/features/photos/backup/upload_queue.dart';
+import 'package:signals_flutter/signals_flutter.dart';
 
 class FakeApi implements PhotoUploadApi {
   Set<String> present = {};
@@ -51,6 +52,7 @@ class _GatedApi implements PhotoUploadApi {
   _GatedApi(this.inner, this.gate);
   final FakeApi inner;
   final Future<void> gate;
+  final entered = Completer<void>();
 
   @override
   Future<Set<String>> checksumsPresent(List<String> checksums) =>
@@ -59,6 +61,7 @@ class _GatedApi implements PhotoUploadApi {
   @override
   Future<UploadStart> begin(UploadItem item) async {
     final start = await inner.begin(item);
+    entered.complete();
     await gate;
     return start;
   }
@@ -74,6 +77,7 @@ class _GatedApi implements PhotoUploadApi {
 class FakeTransport implements UploadTransport {
   final sends = <(String key, int offset)>[];
   List<SendOutcome> outcomes = [];
+  Future<void> Function()? beforeResult;
 
   @override
   int get concurrency => 2;
@@ -89,6 +93,7 @@ class FakeTransport implements UploadTransport {
   }) async {
     sends.add((key, offset));
     onProgress(size);
+    if (beforeResult case final wait?) await wait();
     final outcome = outcomes.isEmpty
         ? SendOutcome.landed
         : outcomes.removeAt(0);
@@ -106,6 +111,7 @@ void main() {
   late UploadQueue queue;
   final finished = <String, UploadStatus>{};
   final gained = <String>[];
+  late Completer<void> albumAdded;
 
   setUp(() {
     dir = Directory.systemTemp.createTempSync('noflex-upload-test');
@@ -113,13 +119,17 @@ void main() {
     transport = FakeTransport();
     finished.clear();
     gained.clear();
+    albumAdded = Completer<void>();
     queue = UploadQueue(
       api: api,
       transport: transport,
       // The file's contents stand for its checksum.
       hasher: (path) async => File(path).readAsStringSync(),
       onFinished: (source, status) => finished[source.key] = status,
-      onAlbumAdded: gained.add,
+      onAlbumAdded: (album) {
+        gained.add(album);
+        if (!albumAdded.isCompleted) albumAdded.complete();
+      },
       albumDelay: Duration.zero,
     );
   });
@@ -139,12 +149,26 @@ void main() {
     );
   }
 
-  Future<void> settle() async {
-    for (var i = 0; i < 20 && queue.busy.value; i++) {
-      await Future<void>.delayed(Duration.zero);
+  Future<void> waitFor(bool Function() ready) async {
+    final reached = Completer<void>();
+    final stop = effect(() {
+      if (ready() && !reached.isCompleted) reached.complete();
+    });
+    try {
+      await reached.future;
+    } finally {
+      stop();
     }
-    await pumpEventQueue();
   }
+
+  Future<void> settle() => waitFor(
+    () =>
+        !queue.busy.value ||
+        ((queue.paused.value || queue.halted.value != null) &&
+            queue.items.value.every(
+              (item) => !item.active || item.status == UploadStatus.waiting,
+            )),
+  );
 
   UploadItem itemOf(String key) =>
       queue.items.value.firstWhere((item) => item.source.key == key);
@@ -246,7 +270,6 @@ void main() {
     queue.paused.value = true;
     queue.add([source('a', '1')]);
     await settle();
-    await pumpEventQueue();
     expect(statusOf('a'), UploadStatus.waiting);
     expect(transport.sends, isEmpty);
     queue.paused.value = false;
@@ -268,21 +291,21 @@ void main() {
 
   test('a disposed queue doesn’t reach the server again', () async {
     final beginning = Completer<void>();
+    final gatedApi = _GatedApi(api, beginning.future);
     final gated = UploadQueue(
-      api: _GatedApi(api, beginning.future),
+      api: gatedApi,
       transport: transport,
       hasher: (path) async => File(path).readAsStringSync(),
       onFinished: (source, status) => finished[source.key] = status,
     );
     gated.add([source('a', '1')]);
-    for (var i = 0; i < 20 && api.began.isEmpty; i++) {
-      await Future<void>.delayed(Duration.zero);
-    }
+    await gatedApi.entered.future;
     expect(api.began, ['a']);
     // Switched profile while it was beginning: what it began goes no further.
     gated.dispose();
     beginning.complete();
-    await pumpEventQueue();
+    // The answer and any fake send it triggers need only microtasks now.
+    await Future<void>(() {});
     expect(transport.sends, isEmpty);
     expect(finished, isEmpty);
     expect(gated.add([source('b', '2')]), 0);
@@ -290,8 +313,15 @@ void main() {
 
   group('into an album', () {
     test('what lands joins the album it was sent into, together', () async {
+      // Let both land in one burst even if the second file takes time to read.
+      final bothSending = Completer<void>();
+      transport.beforeResult = () {
+        if (transport.sends.length == 2) bothSending.complete();
+        return bothSending.future;
+      };
       queue.add([source('a', '1'), source('b', '2')], albumId: 'trip');
       await settle();
+      await albumAdded.future;
       expect(statusOf('a'), UploadStatus.done);
       expect(api.albumAdds, ['trip: work-a, work-b']);
       expect(gained, ['trip']);
@@ -303,6 +333,8 @@ void main() {
       queue.add([source('a', '1')]);
       await settle();
       expect(statusOf('a'), UploadStatus.done);
+      // A zero-delay album flush, if scheduled, runs before the next event.
+      await Future<void>(() {});
       expect(api.albumAdds, isEmpty);
       expect(gained, isEmpty);
     });
@@ -312,6 +344,7 @@ void main() {
       api.answer = (_) => const UploadExisting(workId: 'old-work');
       queue.add([source('a', '1')], albumId: 'trip');
       await settle();
+      await albumAdded.future;
       // Not asked about: the check would only say it's there.
       expect(api.checked, isEmpty);
       expect(api.began, ['a']);
@@ -325,6 +358,7 @@ void main() {
       queue.add([source('a', '1')], albumId: 'trip');
       queue.add([source('b', '2')]);
       await settle();
+      await albumAdded.future;
       expect(api.checked.expand((batch) => batch), ['2']);
       expect(statusOf('b'), UploadStatus.skipped);
       expect(statusOf('a'), UploadStatus.done);
@@ -340,6 +374,7 @@ void main() {
         transport.outcomes = [SendOutcome.alreadyHas];
         queue.add([source('a', '1')], albumId: 'trip');
         await settle();
+        await albumAdded.future;
         expect(statusOf('a'), UploadStatus.skipped);
         expect(api.albumAdds, ['trip: old-work']);
       },
@@ -349,6 +384,7 @@ void main() {
       api.albumFailure = Exception('You can’t add to this album.');
       queue.add([source('a', '1')], albumId: 'trip');
       await settle();
+      await waitFor(() => itemOf('a').albumError != null);
       final item = itemOf('a');
       // It's in the library; only joining the album went wrong.
       expect(item.status, UploadStatus.done);
@@ -362,6 +398,7 @@ void main() {
       api.albumFailure = null;
       queue.retry();
       await settle();
+      await albumAdded.future;
       expect(itemOf('a').albumError, isNull);
       // Not sent again: only added.
       expect(transport.sends, [('a', 0)]);
@@ -373,6 +410,7 @@ void main() {
       api.albumFailure = Exception('Gone.');
       queue.add([source('a', '1')], albumId: 'trip');
       await settle();
+      await waitFor(() => itemOf('a').albumError != null);
       queue.add([source('b', '2')]);
       await settle();
       expect(itemOf('a').albumError, isNotNull);
@@ -384,6 +422,7 @@ void main() {
       api.answer = (_) => const UploadExisting(workId: 'work-a');
       expect(queue.add([source('a', '1')], albumId: 'trip'), 1);
       await settle();
+      await albumAdded.future;
       expect(api.albumAdds, ['trip: work-a']);
     });
   });

@@ -58,6 +58,7 @@ fn dispatch(
     durable: &DurableSubscriptions,
     event: DomainEvent,
 ) {
+    durable.wake(&event);
     let guard = plugins.read().expect("registry lock poisoned");
     let subscribers = |topic, version| {
         guard.values().filter(move |plugin| {

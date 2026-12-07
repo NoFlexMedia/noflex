@@ -6,6 +6,7 @@ use std::{
     time::Duration,
 };
 
+use noflex_core::events::DomainEvent;
 use noflex_storage::{
     Storage,
     domain::{
@@ -15,7 +16,10 @@ use noflex_storage::{
 };
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
-use tokio::task::{JoinHandle, JoinSet};
+use tokio::{
+    sync::Notify,
+    task::{JoinHandle, JoinSet},
+};
 
 use crate::{
     BackgroundGate, BackgroundStep, BackgroundTaskHandle, HookKind, LoadedPlugin, PluginId,
@@ -31,7 +35,9 @@ use crate::{
 pub type DurableEventGrants = HashMap<String, Vec<String>>;
 
 const MAX_SUBSCRIPTIONS: usize = 32;
-const IDLE_POLL: Duration = Duration::from_secs(1);
+/// How long an idle worker waits without a wake from the bus, which a
+/// producer without one (or a plugin loading late) relies on.
+const FALLBACK_POLL: Duration = Duration::from_secs(30);
 
 /// Bounded retry policy for calls that reach the durable dispatcher.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -79,9 +85,10 @@ pub enum DurableEventConfigError {
     InvalidRetry,
 }
 
-/// The validated set that both delivery paths consult.
+/// The validated set that both delivery paths consult, with a waker for each
+/// granted pair's replay worker.
 #[derive(Default)]
-pub(crate) struct DurableSubscriptions(HashMap<PluginId, Vec<DurableTopic>>);
+pub(crate) struct DurableSubscriptions(HashMap<PluginId, Vec<(DurableTopic, Arc<Notify>)>>);
 
 impl DurableSubscriptions {
     /// Reject bad grants before the transient dispatcher uses them as exclusions.
@@ -101,14 +108,14 @@ impl DurableSubscriptions {
             if plugin.len() > 128 || crate::manifest::validate_plugin_id(&plugin).is_err() {
                 return Err(DurableEventConfigError::InvalidPlugin(plugin));
             }
-            let mut granted = Vec::new();
+            let mut granted: Vec<(DurableTopic, Arc<Notify>)> = Vec::new();
             for topic in topics {
                 let Some(durable) = DurableTopic::ALL.into_iter().find(|t| t.as_str() == topic)
                 else {
                     return Err(DurableEventConfigError::UnsupportedTopic(topic));
                 };
-                if !granted.contains(&durable) {
-                    granted.push(durable);
+                if !granted.iter().any(|(t, _)| *t == durable) {
+                    granted.push((durable, Arc::default()));
                 }
             }
             if !granted.is_empty() {
@@ -125,7 +132,18 @@ impl DurableSubscriptions {
     pub(crate) fn contains(&self, plugin: &PluginId, topic: &str) -> bool {
         self.0
             .get(plugin)
-            .is_some_and(|topics| topics.iter().any(|t| t.as_str() == topic))
+            .is_some_and(|topics| topics.iter().any(|(t, _)| t.as_str() == topic))
+    }
+
+    /// Wake the replay workers of `event`'s topic. Producers announce on the
+    /// bus only after committing, so the worker finds the event stored.
+    pub(crate) fn wake(&self, event: &DomainEvent) {
+        let topic = event.kind_str();
+        for (granted, waker) in self.0.values().flatten() {
+            if granted.as_str() == topic {
+                waker.notify_one();
+            }
+        }
     }
 }
 
@@ -145,16 +163,17 @@ pub(crate) fn spawn(
     let subscribers: Vec<(String, DurableTopic)> = subscriptions
         .0
         .iter()
-        .flat_map(|(id, topics)| topics.iter().map(|&topic| (id.0.clone(), topic)))
+        .flat_map(|(id, topics)| topics.iter().map(|(topic, _)| (id.0.clone(), *topic)))
         .collect();
     for (id, topics) in &subscriptions.0 {
-        for &topic in topics {
+        for (topic, waker) in topics {
             workers.spawn(replay(
                 id.clone(),
-                topic,
+                *topic,
                 retry.clone(),
                 storage.clone(),
                 plugins.clone(),
+                waker.clone(),
             ));
         }
     }
@@ -201,40 +220,63 @@ fn subscriber(plugins: &Plugins, id: &PluginId, topic: DurableTopic) -> Option<A
         .cloned()
 }
 
+/// Deliver while there's a backlog, then sleep until the bus announces the
+/// topic, a retry falls due, or [`FALLBACK_POLL`] passes.
 async fn replay(
     id: PluginId,
     topic: DurableTopic,
     retry: DurableEventRetry,
     storage: Arc<dyn Storage>,
     plugins: Plugins,
+    waker: Arc<Notify>,
 ) {
+    let mut held_until = None;
     loop {
         match deliver_one(&id, topic, &retry, storage.as_ref(), &plugins).await {
-            Ok(true) => continue,
-            Ok(false) => {}
+            Ok(Some(PluginEventDisposition::Advance)) => {
+                held_until = None;
+                continue;
+            }
+            Ok(Some(
+                PluginEventDisposition::RetryAt(at) | PluginEventDisposition::DeferUntil(at),
+            )) => held_until = Some(at),
+            Ok(None) => {}
             Err(error) => {
                 tracing::warn!(plugin = %id, topic = topic.as_str(), %error, "durable event delivery: storage unavailable")
             }
         }
-        tokio::time::sleep(IDLE_POLL).await;
+        // A wake while the head is held claims nothing, so remember when it
+        // falls due rather than falling back to the slow poll.
+        let left = held_until
+            .map(|at| at - OffsetDateTime::now_utc())
+            .filter(|left| left.is_positive());
+        if left.is_none() {
+            held_until = None;
+        }
+        let wait = left.map_or(FALLBACK_POLL, |left| left.unsigned_abs().min(FALLBACK_POLL));
+        tokio::select! {
+            () = waker.notified() => {}
+            () = tokio::time::sleep(wait) => {}
+        }
     }
 }
 
+/// Deliver the head event, if any, and return how it was settled.
 async fn deliver_one(
     id: &PluginId,
     topic: DurableTopic,
     retry: &DurableEventRetry,
     storage: &dyn Storage,
     plugins: &Plugins,
-) -> noflex_storage::error::StorageResult<bool> {
+) -> noflex_storage::error::StorageResult<Option<PluginEventDisposition>> {
     if subscriber(plugins, id, topic).is_none() {
-        return Ok(false);
+        return Ok(None);
     }
     let Some(delivery) = storage
         .claim_plugin_event(&id.0, topic, OffsetDateTime::now_utc())
         .await?
     else {
-        return Ok(false);
+        return Ok(None);
     };
     let attempt = match subscriber(plugins, id, topic) {
         Some(plugin) => {
@@ -255,14 +297,15 @@ async fn deliver_one(
     let now = OffsetDateTime::now_utc();
     let disposition = disposition(retry, &delivery, attempt, now);
     if matches!(attempt, EventAttempt::Failed) {
+        let attempts = delivery.failures.saturating_add(1);
         tracing::warn!(plugin = %id, topic = topic.as_str(), event_id = %delivery.id.0,
-            attempts = delivery.failures + 1, exhausted = delivery.failures + 1 >= retry.max_attempts,
+            attempts, exhausted = attempts >= retry.max_attempts,
             "durable event consumer failed");
     }
     let settled = storage
         .settle_plugin_event(&id.0, topic, &delivery, disposition, now)
         .await?;
-    Ok(settled && matches!(disposition, PluginEventDisposition::Advance))
+    Ok(settled.then_some(disposition))
 }
 
 fn disposition(
@@ -276,7 +319,7 @@ fn disposition(
     match attempt {
         EventAttempt::Delivered | EventAttempt::Filtered => Advance,
         EventAttempt::Deferred => DeferUntil(now + time::Duration::seconds(1)),
-        EventAttempt::Failed if delivery.failures + 1 >= retry.max_attempts => {
+        EventAttempt::Failed if delivery.failures.saturating_add(1) >= retry.max_attempts => {
             match retry.on_failure {
                 DurableEventFailure::Skip => Advance,
                 DurableEventFailure::HoldUntilExpiry => {
@@ -285,8 +328,12 @@ fn disposition(
             }
         }
         EventAttempt::Failed => {
-            let secs =
-                (retry.initial_backoff_secs << delivery.failures).min(retry.max_backoff_secs);
+            let secs = 1u32
+                .checked_shl(delivery.failures)
+                .and_then(|factor| retry.initial_backoff_secs.checked_mul(factor))
+                .map_or(retry.max_backoff_secs, |secs| {
+                    secs.min(retry.max_backoff_secs)
+                });
             RetryAt(now + time::Duration::seconds(i64::from(secs)))
         }
     }
@@ -423,7 +470,13 @@ mod tests {
             &DurableEventRetry::default(),
         )
         .unwrap();
-        assert_eq!(subscriptions.0[&replay], [DurableTopic::MediaFileChanged]);
+        assert_eq!(
+            subscriptions.0[&replay]
+                .iter()
+                .map(|(topic, _)| *topic)
+                .collect::<Vec<_>>(),
+            [DurableTopic::MediaFileChanged]
+        );
         assert!(subscriptions.contains(&replay, file));
         assert!(!subscriptions.contains(&live, file));
         assert!(!subscriptions.contains(&replay, "scan-completed"));
@@ -466,6 +519,15 @@ mod tests {
             disposition(&retry, &delivery, EventAttempt::Failed, now),
             Advance
         );
+        delivery.failures = 40;
+        retry.max_attempts = u32::MAX;
+        assert_eq!(
+            disposition(&retry, &delivery, EventAttempt::Failed, now),
+            RetryAt(now + time::Duration::seconds(3)),
+            "a shift past the width saturates at the cap"
+        );
+        delivery.failures = 2;
+        retry.max_attempts = 3;
         retry.on_failure = DurableEventFailure::HoldUntilExpiry;
         assert_eq!(
             disposition(&retry, &delivery, EventAttempt::Failed, now),

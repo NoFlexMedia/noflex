@@ -260,6 +260,7 @@ async fn retries_durable_scan_summary_with_same_id_and_json() {
     store.upsert_library(&library).await.expect("library");
 
     let (base, mut rx) = spawn_sink(StatusCode::SERVICE_UNAVAILABLE).await;
+    let bus = DomainEventBus::default();
     let engine = build_engine(&EngineConfig::default()).expect("engine builds");
     let registry = PluginRegistry::new(engine)
         .expect("registry")
@@ -270,7 +271,7 @@ async fn retries_durable_scan_summary_with_same_id_and_json() {
             BackgroundTaskHandle::unlisted(BackgroundTaskKind::PluginEventRetention),
         )
         .expect("durable events")
-        .with_event_bus(DomainEventBus::default());
+        .with_event_bus(bus.clone());
     registry
         .load_from_with_config(
             &wasm,
@@ -298,6 +299,17 @@ async fn retries_durable_scan_summary_with_same_id_and_json() {
         .complete_scan(id, &scan, &changes)
         .await
         .expect("complete scan");
+    bus.emit(DomainEvent::ScanCompleted {
+        id,
+        library: library.id,
+        library_name: library.name.clone(),
+        added: 2,
+        updated: 0,
+        removed: 1,
+        added_works: changes.added.clone(),
+        updated_works: vec![],
+        removed_works: changes.removed.clone(),
+    });
 
     let first = recv(&mut rx, "first scan summary POST (503)").await;
     let replay = recv(&mut rx, "replayed scan summary POST (200)").await;

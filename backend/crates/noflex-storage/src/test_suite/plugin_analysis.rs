@@ -68,6 +68,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
             checkpoint: Vec::new(),
         },
         due_at: now,
+        attempts: 0,
     };
     let mut wrong = job.clone();
     wrong.target.edition = make_edition(work.id, "Other").id;
@@ -173,7 +174,32 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     assert!(store.analysis_job(id).await.unwrap().is_none());
 
     job.restart(complete.input);
-    assert!(store.put_analysis_job(&job, None).await.unwrap().is_some());
+    let queued = store
+        .put_analysis_job(&job, None)
+        .await
+        .unwrap()
+        .expect("queued again");
+    // A job whose source went away is retried and then given up on, all
+    // without the source check it would fail.
+    store
+        .revoke_library_access(user.id, library.id)
+        .await
+        .unwrap();
+    job.attempts += 1;
+    job.due_at += Duration::minutes(1);
+    let retried = store
+        .reschedule_analysis_job(&job, queued)
+        .await
+        .unwrap()
+        .expect("retried later");
+    job.state = AnalysisState::Failed;
+    let failed = store
+        .reschedule_analysis_job(&job, retried)
+        .await
+        .unwrap()
+        .expect("failed without a source check");
+    job.revision = failed;
+    assert_eq!(store.analysis_job(id).await.unwrap(), Some(job.clone()));
     store.delete_media_file(file.id).await.unwrap();
     assert!(store.analysis_job(id).await.unwrap().is_none());
     store.delete_library(library.id).await.unwrap();

@@ -1761,9 +1761,9 @@ pub trait Storage:
 
     /// Replace the stored job at revision `expected` with `job` without
     /// checking its source, which only a schedule change allows: `job` may
-    /// differ only in `due_at`, or cancel a queued job. Returns the minted
-    /// revision, or `None` if the job changed meanwhile or `job` differs in
-    /// anything else.
+    /// differ only in `due_at` and `attempts`, or end a queued job as
+    /// cancelled or failed. Returns the minted revision, or `None` if the job
+    /// changed meanwhile or `job` differs in anything else.
     async fn reschedule_analysis_job(
         &self,
         job: &crate::plugin_analysis::AnalysisJob,

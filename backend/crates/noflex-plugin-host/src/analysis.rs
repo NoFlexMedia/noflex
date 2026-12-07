@@ -75,7 +75,12 @@ const PIXEL_READS: u32 = 8;
 const PIXEL_BYTES: u32 = 8 * 1024 * 1024;
 const MAX_TARGET_MS: u64 = 24 * 60 * 60 * 1_000;
 const FRESHNESS: time::Duration = time::Duration::hours(1);
+/// The first retry of a step that couldn't run; each after waits twice as
+/// long, up to [`FRESHNESS`].
 const RETRY: time::Duration = time::Duration::minutes(1);
+/// Steps in a row that couldn't run before a job fails: about two hours of
+/// backing off.
+const ATTEMPTS: u32 = 8;
 const POLL: Duration = Duration::from_secs(2);
 const CALL_BUDGET: Duration = Duration::from_secs(60);
 
@@ -449,6 +454,7 @@ impl AnalysisService {
                 input: input.clone(),
                 state: AnalysisState::Cancelled,
                 due_at: OffsetDateTime::now_utc(),
+                attempts: 0,
             });
             if job.owner != owner
                 || job.target != target
@@ -680,11 +686,7 @@ impl AnalysisService {
             .await
         {
             Ok(resolved) => resolved,
-            Err(_) => {
-                job.due_at = OffsetDateTime::now_utc() + RETRY;
-                self.save(&mut job, expected, false).await?;
-                return Ok(false);
-            }
+            Err(_) => return self.retry(job).await,
         };
         if job.input != input {
             job.restart(input);
@@ -736,20 +738,21 @@ impl AnalysisService {
         if !plugin.analysis_live()
             || current.as_ref().map(|(input, _)| input).ok() != Some(&job.input)
         {
-            job.due_at = OffsetDateTime::now_utc() + RETRY;
-            self.save(&mut job, expected, false).await?;
-            return Ok(false);
+            return self.retry(job).await;
         }
         let state = match outcome {
             Ok(Ok(outcome)) => validate_outcome(&job, *through_ms, outcome),
-            Ok(Err(types::AnalysisError::Unavailable)) | Err(HostError::Overloaded { .. }) => {
-                job.due_at = OffsetDateTime::now_utc() + RETRY;
-                return self.save(&mut job, expected, false).await;
+            // A provider that can't run now, or a step that ran out of time,
+            // goes again from its last checkpoint.
+            Ok(Err(types::AnalysisError::Unavailable))
+            | Err(HostError::Overloaded { .. } | HostError::DeadlineExceeded { .. }) => {
+                return self.retry(job).await;
             }
             _ => None,
         };
         let ok = state.is_some();
         job.state = state.unwrap_or(AnalysisState::Failed);
+        job.attempts = 0;
         job.due_at = OffsetDateTime::now_utc()
             + if matches!(job.state, AnalysisState::Queued { .. }) {
                 time::Duration::ZERO
@@ -764,6 +767,33 @@ impl AnalysisService {
             provider = %plugin.id, ok);
         Ok(ok)
     }
+
+    /// Put off a step that couldn't run. A queued job backs off and fails
+    /// after [`ATTEMPTS`] in a row; a finished one keeps its freshness
+    /// check, so a source that went away doesn't loop its finished jobs.
+    async fn retry(&self, mut job: AnalysisJob) -> Result<bool, AnalysisError> {
+        let expected = Some(job.revision);
+        let now = OffsetDateTime::now_utc();
+        if matches!(job.state, AnalysisState::Queued { .. }) {
+            job.attempts += 1;
+            if job.attempts >= ATTEMPTS {
+                job.state = AnalysisState::Failed;
+                job.due_at = now + FRESHNESS;
+            } else {
+                job.due_at = now + backoff(job.attempts);
+            }
+        } else {
+            job.due_at = now + FRESHNESS;
+        }
+        self.save(&mut job, expected, false).await?;
+        Ok(false)
+    }
+}
+
+/// How long to wait after the `attempts`th step in a row that couldn't run.
+fn backoff(attempts: u32) -> time::Duration {
+    let doublings = attempts.saturating_sub(1).min(6);
+    (RETRY * 2_i32.pow(doublings)).min(FRESHNESS)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1244,37 +1274,10 @@ impl Caller {
         Ok(job)
     }
 
+    /// The stored job, once [`Self::lookup`] allows it. Freshness is the
+    /// worker's: reading never resolves the source or writes.
     async fn view(&self, id: AnalysisJobId) -> Result<AnalysisView, AnalysisError> {
-        self.current_job(id).await.map(view)
-    }
-
-    async fn current_job(&self, id: AnalysisJobId) -> Result<AnalysisJob, AnalysisError> {
-        let mut job = self.lookup(id).await?;
-        if !matches!(job.state, AnalysisState::Cancelled) {
-            let (input, plugin) = self
-                .service
-                .resolve(
-                    &self.owner,
-                    &job.target,
-                    &job.provider,
-                    &job.contract,
-                    job.version,
-                )
-                .await?;
-            if !self.is_live() || !plugin.analysis_live() {
-                return Err(AnalysisError::Denied);
-            }
-            if input != job.input {
-                let expected = job.revision;
-                job.restart(input);
-                if !self.service.save(&mut job, Some(expected), true).await? {
-                    return Err(AnalysisError::Unavailable);
-                }
-            } else if !self.service.is_current(&job).await {
-                return Err(AnalysisError::Unavailable);
-            }
-        }
-        Ok(job)
+        self.lookup(id).await.map(view)
     }
 
     async fn cancel(&self, id: AnalysisJobId) -> Result<bool, AnalysisError> {
@@ -1356,7 +1359,7 @@ impl wit::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
             // `Caller::lookup` admits only the submitting plugin and user,
             // which is all an opaque value's reader needs.
             let job = Caller::get(accessor)?
-                .current_job(AnalysisJobId(parse_id(&id)?))
+                .lookup(AnalysisJobId(parse_id(&id)?))
                 .await?;
             Ok(guest_result(job))
         }
@@ -1589,6 +1592,7 @@ mod tests {
                 checkpoint: Vec::new(),
             },
             due_at: OffsetDateTime::now_utc(),
+            attempts: 0,
         };
         let source = ScopedSource::new(service, job, Weak::new());
         let request = ImageRequest {
@@ -1616,5 +1620,141 @@ mod tests {
         );
         assert_eq!(source.audio_reads.load(Ordering::Relaxed), AUDIO_READS);
         assert_eq!(source.pixel_reads.load(Ordering::Relaxed), PIXEL_READS);
+    }
+
+    #[tokio::test]
+    async fn unreachable_sources_back_off_queued_jobs_and_spare_finished_ones() {
+        use noflex_storage::domain::{Edition, Library, MediaFile, Work};
+
+        let store = TursoStore::open_temp().await.unwrap();
+        store.migrate().await.unwrap();
+        let storage: Arc<dyn Storage> = Arc::new(store);
+        let now = OffsetDateTime::now_utc() - time::Duration::seconds(1);
+        let library = Library::default();
+        let work = Work {
+            id: WorkId::new(),
+            kind: noflex_core::WorkKind::Movie,
+            parent_id: None,
+            library_id: library.id,
+            title: "Backoff".into(),
+            sort_title: "backoff".into(),
+            year: None,
+            release_date: None,
+            overview: None,
+            external_ids: vec![],
+            index_number: None,
+            index_end: None,
+            parent_index: None,
+            metadata_status: noflex_core::MetadataStatus::Unconfirmed,
+            tagline: None,
+            original_title: None,
+            community_rating: None,
+            locked_fields: vec![],
+            metadata_provider: None,
+            added_at: now,
+            updated_at: now,
+        };
+        let edition = Edition {
+            id: EditionId::new(),
+            work_id: work.id,
+            name: "Default".into(),
+            runtime_ms: None,
+            chapters: vec![],
+        };
+        let file = MediaFile {
+            id: MediaFileId::new(),
+            edition_id: edition.id,
+            path: "/srv/analysis-backoff.mkv".into(),
+            part_index: 0,
+            size_bytes: 1024,
+            mtime: now,
+            container: None,
+            probe: serde_json::json!({}).into(),
+            subtitle_tracks: Vec::new(),
+        };
+        storage.upsert_library(&library).await.unwrap();
+        storage.upsert_work(&work).await.unwrap();
+        storage.upsert_edition(&edition).await.unwrap();
+        storage.upsert_media_file(&file).await.unwrap();
+        // No grant, so every step finds its source denied.
+        let service = Arc::new(AnalysisService::new(
+            storage.clone(),
+            Arc::new(NoDecode),
+            Arc::default(),
+            &Arc::new(RwLock::new(HashMap::new())),
+        ));
+        let job = |contract: &str| AnalysisJob {
+            id: AnalysisJobId(Uuid::now_v7()),
+            revision: AnalysisRevision::default(),
+            owner: AnalysisOwner {
+                user: None,
+                caller: String::new(),
+            },
+            target: AnalysisTarget {
+                work: work.id,
+                edition: edition.id,
+                file: file.id,
+                track: None,
+                interval: None,
+            },
+            provider: "levels".into(),
+            contract: contract.into(),
+            version: 0,
+            input: AnalysisInput {
+                library: library.id,
+                scan: media_source_fingerprint(&file.path, file.size_bytes, file.mtime),
+                revision: String::new(),
+                implementation: String::new(),
+                model: String::new(),
+                source: AnalysisSourceKind::Audio,
+                track: Some(0),
+                track_index: Some(0),
+                interval: None,
+            },
+            state: AnalysisState::Queued {
+                through_ms: 0,
+                checkpoint: Vec::new(),
+            },
+            due_at: now,
+            attempts: 0,
+        };
+        let stored = |job: &AnalysisJob| {
+            let storage = storage.clone();
+            let id = job.id;
+            async move { storage.analysis_job(id).await.unwrap().unwrap() }
+        };
+
+        let mut queued = job(LOUDNESS);
+        queued.revision = storage
+            .put_analysis_job(&queued, None)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut waits = Vec::new();
+        for _ in 0..ATTEMPTS {
+            let before = OffsetDateTime::now_utc();
+            assert!(!service.advance(queued.clone()).await.unwrap());
+            queued = stored(&queued).await;
+            waits.push((queued.due_at - before).whole_minutes());
+        }
+        assert_eq!(waits, [1, 2, 4, 8, 16, 32, 60, 60]);
+        assert_eq!(queued.state, AnalysisState::Failed);
+        assert_eq!(queued.attempts, ATTEMPTS);
+
+        let mut finished = job(LOUDNESS);
+        finished.state = AnalysisState::Complete(AnalysisValue::Loudness(Loudness {
+            rms_dbfs: -6.0,
+            peak_dbfs: -3.0,
+        }));
+        finished.revision = storage
+            .put_analysis_job(&finished, None)
+            .await
+            .unwrap()
+            .unwrap();
+        let before = OffsetDateTime::now_utc();
+        service.advance(finished.clone()).await.unwrap();
+        let checked = stored(&finished).await;
+        assert_eq!((checked.state, checked.attempts), (finished.state, 0));
+        assert!(checked.due_at - before >= FRESHNESS - time::Duration::seconds(1));
     }
 }

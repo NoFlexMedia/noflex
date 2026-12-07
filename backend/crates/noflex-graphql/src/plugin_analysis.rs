@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use async_graphql::{Context, Error, ErrorExtensions as _, ID, InputObject, Object, Result};
 use futures::stream::BoxStream;
@@ -137,7 +137,13 @@ impl PluginAnalysisMutation {
 /// A user's analysis updates, with access checked on each read.
 pub(crate) type AnalysisChanges = BoxStream<'static, Result<AnalysisView>>;
 
-/// Read once, then reread the job after its committed changes.
+/// How soon a read that failed for a passing reason is tried again.
+const REREAD: Duration = Duration::from_secs(2);
+
+/// Read once, then reread the job after its committed changes. A read that
+/// fails for a passing reason (the store busy) is retried rather than ending
+/// the stream, so the client still sees the job finish; only losing access
+/// to the job ends it.
 pub(crate) async fn subscribe(ctx: &Context<'_>, id: ID) -> Result<AnalysisChanges> {
     let (service, user) = caller(ctx)?;
     let id = parse_id(id)?;
@@ -145,19 +151,31 @@ pub(crate) async fn subscribe(ctx: &Context<'_>, id: ID) -> Result<AnalysisChang
     let initial = service.user_job(user, id).await.map_err(gql_err)?;
     Ok(Box::pin(async_stream::stream! {
         let mut last = initial;
+        let mut reread_at = None;
         yield Ok(last.clone());
         loop {
-            match changes.recv().await {
+            let changed = match reread_at {
+                Some(at) => tokio::time::timeout_at(at, changes.recv())
+                    .await
+                    .unwrap_or(Ok(id)),
+                None => changes.recv().await,
+            };
+            match changed {
                 Ok(updated) if updated != id => continue,
                 Err(RecvError::Closed) => break,
                 Ok(_) | Err(RecvError::Lagged(_)) => {}
             }
             match service.user_job(user, id).await {
-                Ok(next) if next != last => {
-                    last = next;
-                    yield Ok(last.clone());
+                Ok(next) => {
+                    reread_at = None;
+                    if next != last {
+                        last = next;
+                        yield Ok(last.clone());
+                    }
                 }
-                Ok(_) => {}
+                Err(AnalysisError::Unavailable | AnalysisError::Limit) => {
+                    reread_at = Some(tokio::time::Instant::now() + REREAD);
+                }
                 Err(error) => {
                     yield Err(gql_err(error));
                     break;

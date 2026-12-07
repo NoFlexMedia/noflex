@@ -103,12 +103,17 @@ pub(crate) async fn put(
         {
             return Ok(None);
         }
+        // Ending a queued job publishes nothing, so it needs no source check,
+        // which a job given up on because its source went away would fail.
         if !verify_scan
             && (old.input != job.input
                 || (old.state != job.state
                     && !matches!(
                         (&old.state, &job.state),
-                        (AnalysisState::Queued { .. }, AnalysisState::Cancelled)
+                        (
+                            AnalysisState::Queued { .. },
+                            AnalysisState::Cancelled | AnalysisState::Failed
+                        )
                     )))
         {
             return Ok(None);
@@ -377,6 +382,7 @@ mod tests {
                 checkpoint: Vec::new(),
             },
             due_at: now,
+            attempts: 0,
         };
 
         let mut jobs = Vec::new();

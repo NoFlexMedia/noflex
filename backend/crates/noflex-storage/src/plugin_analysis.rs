@@ -152,6 +152,9 @@ pub struct AnalysisJob {
     pub state: AnalysisState,
     /// When the worker next steps the job or checks a result is fresh.
     pub due_at: OffsetDateTime,
+    /// Steps in a row that couldn't run (the source or provider unavailable,
+    /// or a step timed out); progress or a restart resets it.
+    pub attempts: u32,
 }
 
 impl AnalysisJob {
@@ -163,5 +166,6 @@ impl AnalysisJob {
         };
         self.input = input;
         self.due_at = OffsetDateTime::now_utc();
+        self.attempts = 0;
     }
 }

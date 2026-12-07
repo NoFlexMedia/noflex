@@ -48,6 +48,7 @@ struct Call {
     storage: Option<std::sync::Arc<dyn noflex_storage::Storage>>,
     events: Option<noflex_core::DomainEventBus>,
     principal: Option<UserId>,
+    serving_others: bool,
 }
 
 impl Call {
@@ -62,11 +63,19 @@ impl Call {
                 storage: ctx.storage.clone(),
                 events: ctx.events.clone(),
                 principal,
+                serving_others: ctx.calls.serving_others(),
             }
         })
     }
 
     fn require(&self, capability: &str, import: &str) -> Result<(), types::PluginError> {
+        // Another plugin's request or an analysis step must not write the
+        // library with this plugin's authority.
+        if self.serving_others {
+            return Err(types::PluginError::CapabilityDenied(format!(
+                "{import} can't run in a provider operation or analysis"
+            )));
+        }
         if has_capability(&self.capabilities, capability) {
             Ok(())
         } else {

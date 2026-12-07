@@ -450,10 +450,6 @@ mod tests {
             eprintln!("skipping: could not build HTTP route fixture");
             return;
         };
-        storage
-            .set_user_plugin_secret(user.id, PLUGIN_ID, "fixture", "bound")
-            .await
-            .unwrap();
         let key = generate_api_key().unwrap();
         storage
             .create_api_key(user.id, "ingress", &hash_api_key(&key))

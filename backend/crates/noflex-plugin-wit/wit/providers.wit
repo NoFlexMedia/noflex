@@ -116,6 +116,21 @@ world provider-imports {
     import host-providers;
 }
 
+/// A provider with the imports an operation can use: computing, caching in
+/// plugin storage, reading media it's granted and calling other providers.
+/// Its own egress and service secrets need `provider_service`; library
+/// writes and background work are refused while it serves another plugin.
 world provider-plugin {
+    import host-log;
+    import host-config;
+    import host-secrets;
+    import host-metrics;
+    import host-load;
+    import host-net;
+    import host-assets;
+    import host-inference;
+    import host-storage;
+    import host-media;
+    import host-providers;
     export provider-operations;
 }

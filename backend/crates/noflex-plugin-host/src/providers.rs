@@ -11,7 +11,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use wasmtime::component::{Accessor, Component, HasSelf, Linker};
+use wasmtime::component::{Accessor, HasSelf, Linker};
 
 use crate::{
     EmbedInput, EmbeddingClaim, HookKind, HostError, LoadedPlugin, PluginCtx, PluginId,
@@ -244,21 +244,6 @@ pub(crate) enum ProviderService {
 }
 
 impl ProviderService {
-    fn supports(self, interface: &str) -> bool {
-        match interface {
-            "noflex:plugin/host-log@0.1.0" | "noflex:plugin/host-config@0.1.0" => true,
-            "noflex:plugin/host-assets@0.1.0" | "noflex:plugin/host-inference@0.1.0" => {
-                matches!(self, Self::Custom | Self::Embeddings)
-            }
-            "noflex:plugin/host-secrets@0.1.0"
-            | "noflex:plugin/host-net@0.1.0"
-            | "noflex:plugin/host-storage@0.1.0" => {
-                matches!(self, Self::Custom | Self::Ratings)
-            }
-            _ => false,
-        }
-    }
-
     fn for_operation(op: &Operation) -> Self {
         match (op.contract.as_str(), op.name.as_str()) {
             RATINGS => Self::Ratings,
@@ -268,35 +253,18 @@ impl ProviderService {
     }
 }
 
-/// No reachable task may use authority that a delegated export doesn't carry.
-/// Check component imports (including other exports), not just declarations.
-pub(crate) fn isolated(
-    component: &Component,
-    manifest: &PluginManifest,
-    service: Option<ProviderService>,
-) -> bool {
-    // The store is shared across exports. Even a cached user credential must
-    // not be reachable by the provider, hence the component-wide restriction.
-    if !manifest.user_secrets_read.is_empty()
+/// Whether the plugin holds authority over individual users' data: their
+/// secrets, their storage scope or their watch state. Such a plugin can't
+/// also answer callers without a user binding (provider operations,
+/// analysis, anonymous public routes): its exports share one guest memory,
+/// so what it read for one user could leave through an answer to anyone.
+pub(crate) fn per_user_authority(manifest: &PluginManifest) -> bool {
+    let has = |capability| crate::dispatch::has_capability(&manifest.capabilities, capability);
+    !manifest.user_secrets_read.is_empty()
         || !manifest.user_secrets_write.is_empty()
-        || crate::dispatch::has_capability(&manifest.capabilities, "storage.user")
-    {
-        return false;
-    }
-    component
-        .component_type()
-        .imports(component.engine())
-        .all(|(name, _)| {
-            name.starts_with("wasi:cli/")
-                || name.starts_with("wasi:clocks/")
-                || name.starts_with("wasi:filesystem/")
-                || name.starts_with("wasi:random/")
-                || matches!(
-                    name,
-                    "noflex:plugin/host-providers@0.1.0" | "noflex:plugin/types@0.1.0"
-                )
-                || service.is_some_and(|service| service.supports(name))
-        })
+        || has("storage.user")
+        || has("user-state.read")
+        || has("user-state.write")
 }
 
 type LivePlugins = RwLock<HashMap<PluginId, Arc<LoadedPlugin>>>;
@@ -806,7 +774,8 @@ impl ProviderImport {
         Instant::now() < self.deadline && self.trace.is_live()
     }
 
-    /// Egress may use only the provider's public allowlist.
+    /// Egress and service credentials (`host-secrets.read`) are for a
+    /// standard ratings provider or one that opted into `provider_service`.
     pub(crate) fn allows_egress(&self) -> bool {
         self.is_live()
             && matches!(
@@ -826,7 +795,9 @@ pub(crate) struct Delegation {
     parent: ProviderTrace,
     target: PluginId,
     destination: ProviderContext,
-    service: ProviderService,
+    /// `None` for a plugin-defined contract whose provider didn't opt into
+    /// `provider_service`: it then serves without its own credentials or egress.
+    service: Option<ProviderService>,
     /// Includes time spent receiving the request and waiting for the target.
     pub(crate) deadline: Instant,
 }
@@ -865,7 +836,7 @@ impl Delegation {
     pub(crate) fn trace(self) -> ProviderTrace {
         let mut trace = self.parent;
         let scope = trace.scope().child();
-        trace.service = Some(self.service);
+        trace.service = self.service;
         trace.path.push(Hop {
             id: self.target,
             context: self.destination,
@@ -960,7 +931,10 @@ impl Caller {
                 parent: self.trace.clone(),
                 target: plugin.id.clone(),
                 destination: plugin.providers.clone(),
-                service: ProviderService::for_operation(op),
+                service: match ProviderService::for_operation(op) {
+                    ProviderService::Custom if !plugin.manifest.provider_service => None,
+                    service => Some(service),
+                },
                 deadline: self.deadline,
             };
             let target = delegation.destination.clone();

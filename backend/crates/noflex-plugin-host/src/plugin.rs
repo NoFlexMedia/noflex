@@ -75,7 +75,7 @@ use crate::{
     pressure::{Level, Resource},
     providers::{
         self, CallError as ProviderError, Delegation, ProviderCall, ProviderContext,
-        ProviderOrigin, ProviderPlugin, ProviderPluginPre, ProviderService,
+        ProviderOrigin, ProviderPlugin, ProviderPluginPre,
     },
     resource_limits::MemoryGauge,
 };
@@ -1536,19 +1536,22 @@ impl LoadedPlugin {
 
         let mut http_routes = manifest.compile_routes(path)?;
         let exported_hooks = detect_exported_hooks(&component, &manifest);
-        let standard_ratings = exported_hooks.contains(&HookKind::Ratings)
-            && providers::isolated(&component, &manifest, Some(ProviderService::Ratings));
-        let standard_embeddings = exported_hooks.contains(&HookKind::Embedder)
-            && providers::isolated(&component, &manifest, Some(ProviderService::Embeddings));
+        let per_user = providers::per_user_authority(&manifest);
+        if per_user
+            && (exported_hooks.contains(&HookKind::ProviderOperations)
+                || exported_hooks.contains(&HookKind::AnalysisProvider)
+                || manifest.routes.iter().any(|route| route.public))
+        {
+            return Err(HostError::Manifest {
+                path: path.to_path_buf(),
+                reason: "a plugin holding users' secrets, storage or watch state can't also \
+                         export provider operations, analysis or public routes"
+                    .into(),
+            });
+        }
+        let standard_ratings = exported_hooks.contains(&HookKind::Ratings) && !per_user;
+        let standard_embeddings = exported_hooks.contains(&HookKind::Embedder) && !per_user;
         if exported_hooks.contains(&HookKind::ProviderOperations) {
-            let service = manifest.provider_service.then_some(ProviderService::Custom);
-            if !providers::isolated(&component, &manifest, service) {
-                return Err(HostError::Manifest {
-                    path: path.to_path_buf(),
-                    reason:
-                        "provider-operations imports must be isolated or limited to declared provider-owned services".into(),
-                });
-            }
             let pre = linker.instantiate_pre(&component).map_err(|e| {
                 HostError::Wasm(format!("linking provider {}: {e}", path.display()))
             })?;
@@ -1569,10 +1572,10 @@ impl LoadedPlugin {
         )?;
 
         if exported_hooks.contains(&HookKind::AnalysisProvider) {
-            analysis::validate_component(&component, linker, &id, path)?;
+            analysis::validate_component(&component, linker, &id)?;
         }
         if exported_hooks.contains(&HookKind::HttpRoutes) {
-            http_routes::validate_component(&component, linker, &id, path)?;
+            http_routes::validate_component(&component, linker, &id)?;
         }
 
         // A custom model only reaches a plugin that said it can run one.

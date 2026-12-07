@@ -5,7 +5,6 @@
 use std::{
     collections::{HashMap, HashSet},
     mem,
-    path::Path,
     pin::Pin,
     sync::{Arc, Mutex, Weak},
     task::{Context, Poll, Waker},
@@ -63,48 +62,18 @@ const MAX_RESPONSE_BODY: usize = 1024 * 1024;
 const MAX_STREAMED_RESPONSE_BODY: usize = 64 * 1024 * 1024;
 const RESPONSE_CHUNK: usize = 16 * 1024;
 
-/// An ingress export must not gain the ambient server authority of legacy
-/// library or background hooks. Keep that boundary on the component imports
-/// until those interfaces can limit authority per invocation.
+/// Check the component exports the routes it declares.
 pub(crate) fn validate_component(
     component: &Component,
     linker: &Linker<PluginCtx>,
     id: &PluginId,
-    path: &Path,
 ) -> Result<(), HostError> {
-    for (name, _) in component.component_type().imports(component.engine()) {
-        if !allowed_import(name) {
-            return Err(HostError::Manifest {
-                path: path.to_path_buf(),
-                reason: format!("HTTP route components cannot import `{name}`"),
-            });
-        }
-    }
     let pre = linker.instantiate_pre(component)?;
     bindings::HttpRoutesPluginPre::new(pre).map_err(|_| HostError::HookNotExported {
         id: id.0.clone(),
         hook: "http-routes",
     })?;
     Ok(())
-}
-
-fn allowed_import(name: &str) -> bool {
-    name.starts_with("wasi:cli/")
-        || name.starts_with("wasi:clocks/")
-        || name.starts_with("wasi:filesystem/")
-        || name.starts_with("wasi:random/")
-        || matches!(
-            name,
-            "noflex:plugin/types@0.1.0"
-                | "noflex:plugin/host-config@0.1.0"
-                | "noflex:plugin/host-load@0.1.0"
-                | "noflex:plugin/host-log@0.1.0"
-                | "noflex:plugin/host-media@0.1.0"
-                | "noflex:plugin/host-metrics@0.1.0"
-                | "noflex:plugin/host-net@0.1.0"
-                | "noflex:plugin/host-secrets@0.1.0"
-                | "noflex:plugin/host-storage@0.1.0"
-        )
 }
 
 /// One `[[routes]]` declaration, authenticated unless marked public.

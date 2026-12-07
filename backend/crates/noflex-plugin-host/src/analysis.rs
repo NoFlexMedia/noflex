@@ -226,31 +226,12 @@ pub(crate) fn check_manifest(manifest: &PluginManifest) -> Result<(), String> {
     Ok(())
 }
 
-/// Analysis must not turn an unbound call into access to unrelated library
-/// data, user state, egress, or secrets through another import.
+/// Check the component exports the analysis provider it claims.
 pub(crate) fn validate_component(
     component: &Component,
     linker: &Linker<PluginCtx>,
     id: &PluginId,
-    path: &std::path::Path,
 ) -> Result<(), HostError> {
-    if !component
-        .component_type()
-        .imports(component.engine())
-        .all(|(name, _)| {
-            name.starts_with("wasi:cli/")
-                || name.starts_with("wasi:clocks/")
-                || name.starts_with("wasi:filesystem/")
-                || name.starts_with("wasi:random/")
-                || name == "noflex:plugin/analysis-source@0.1.0"
-                || name == "noflex:plugin/analysis-types@0.1.0"
-        })
-    {
-        return Err(HostError::Manifest {
-            path: path.into(),
-            reason: "analysis-provider requires the isolated analysis-plugin imports".into(),
-        });
-    }
     let pre = linker
         .instantiate_pre(component)
         .map_err(|e| HostError::Wasm(format!("linking analysis provider {id}: {e}")))?;

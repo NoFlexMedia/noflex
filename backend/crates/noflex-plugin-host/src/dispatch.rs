@@ -282,6 +282,21 @@ impl CallTable {
         registration
     }
 
+    /// Whether the running call answers someone other than the plugin's own
+    /// hooks: a provider operation for another plugin, or an analysis step.
+    /// Such a call may compute, cache and read, but not write the library,
+    /// queue background work or use the plugin's service credentials.
+    pub(crate) fn serving_others(&self) -> bool {
+        let table = self.lock();
+        table.current.is_some_and(|group| {
+            table.analysis_sources.contains_key(&group)
+                || table
+                    .calls
+                    .get(&group)
+                    .is_some_and(|entry| matches!(entry.provider, ProviderAuthority::Delegated(_)))
+        })
+    }
+
     /// Capture the current call's source before yielding to the executor.
     pub(crate) fn analysis_source(&self) -> Option<Arc<crate::analysis::ScopedSource>> {
         let table = self.lock();
@@ -936,15 +951,23 @@ impl host_secrets::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
         accessor: &Accessor<PluginCtx, Self>,
         key: String,
     ) -> wasmtime::Result<Result<String, types::PluginError>> {
-        let (plugin_id, capabilities, declared_secrets, storage) = accessor.with(|mut access| {
-            let ctx = access.get();
-            (
-                ctx.plugin_id.clone(),
-                ctx.declared_capabilities.clone(),
-                ctx.declared_secrets.clone(),
-                ctx.storage.clone(),
-            )
-        });
+        let (plugin_id, capabilities, declared_secrets, storage, delegated) =
+            accessor.with(|mut access| {
+                let ctx = access.get();
+                (
+                    ctx.plugin_id.clone(),
+                    ctx.declared_capabilities.clone(),
+                    ctx.declared_secrets.clone(),
+                    ctx.storage.clone(),
+                    ctx.calls.provider_import(),
+                )
+            });
+        if delegated.is_some_and(|import| !import.allows_egress()) {
+            crate::audit::secret_read(&plugin_id.0, &key, false);
+            return Ok(Err(types::PluginError::CapabilityDenied(
+                "a provider operation reads service secrets only with `provider_service`".into(),
+            )));
+        }
         if !valid_secret_key(&key) {
             crate::audit::secret_read(&plugin_id.0, &key, false);
             return Ok(Err(types::PluginError::BadInput(
@@ -1413,7 +1436,7 @@ impl host_tasks::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
     ) -> wasmtime::Result<Result<(), types::PluginError>> {
         // A task enqueued by a user-bound call runs bound to that user, so
         // device-flow style links can finish in the background.
-        let (plugin_id, capabilities, declared_tasks, storage, principal) =
+        let (plugin_id, capabilities, declared_tasks, storage, principal, serving_others) =
             accessor.with(|mut access| {
                 let principal = current_principal(&mut access);
                 let ctx = access.get();
@@ -1423,8 +1446,15 @@ impl host_tasks::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
                     ctx.declared_tasks.clone(),
                     ctx.storage.clone(),
                     principal,
+                    ctx.calls.serving_others(),
                 )
             });
+        if serving_others {
+            crate::audit::task_enqueue(&plugin_id.0, &task, false);
+            return Ok(Err(types::PluginError::CapabilityDenied(
+                "provider operations and analysis can't queue background work".into(),
+            )));
+        }
         if !crate::manifest::declares_background(&capabilities) {
             crate::audit::task_enqueue(&plugin_id.0, &task, false);
             return Ok(Err(types::PluginError::CapabilityDenied(

@@ -56,6 +56,21 @@ interface http-routes {
     handle-request: async func(req: request) -> result<response>;
 }
 
+/// Routes with the imports a handler commonly needs, each still subject to
+/// its capability. A protected call acts for its signed-in caller.
 world http-routes-plugin {
+    import host-log;
+    import host-config;
+    import host-secrets;
+    import host-metrics;
+    import host-load;
+    import host-net;
+    import host-library;
+    import host-tasks;
+    import host-events;
+    import host-user-state;
+    import host-storage;
+    import host-media;
+    import host-providers;
     export http-routes;
 }

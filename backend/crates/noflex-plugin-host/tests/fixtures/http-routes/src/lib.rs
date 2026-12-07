@@ -25,7 +25,7 @@ static NOFLEX_MANIFEST: [u8; include_bytes!("manifest.toml").len()] =
 use exports::noflex::plugin::http_routes::{
     BodyFormat, Guest, Request, RequestBody, Response, ResponseHeaders, UserRole,
 };
-use noflex::plugin::{host_media, host_secrets, types::PluginError};
+use noflex::plugin::host_media;
 
 struct Fixture;
 
@@ -88,11 +88,6 @@ impl Guest for Fixture {
                 if req.caller.is_some() {
                     return Err(());
                 }
-                let user = &req.path_params.first().ok_or(())?.1;
-                match host_secrets::read_for_user(user.clone(), "fixture".into()).await {
-                    Err(PluginError::Unavailable(_)) => (),
-                    _ => return Err(()),
-                }
                 format!("anonymous; {:?}; {:?}", req.query, req.headers).into_bytes()
             }
             "upload" | "upload-stream" => {
@@ -135,14 +130,6 @@ impl Guest for Fixture {
                     Ok(pixels) => pixels,
                     Err(host_media::MediaError::Denied) => b"denied".to_vec(),
                     Err(_) => return Err(()),
-                }
-            }
-            "principal" => {
-                let value = &req.path_params.first().ok_or(())?.1;
-                match host_secrets::read_for_user(value.clone(), "fixture".into()).await {
-                    Ok(secret) => secret.into_bytes(),
-                    Err(PluginError::CapabilityDenied(_)) => b"denied".to_vec(),
-                    _ => return Err(()),
                 }
             }
             _ => return Err(()),

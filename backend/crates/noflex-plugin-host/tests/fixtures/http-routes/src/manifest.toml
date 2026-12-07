@@ -3,8 +3,7 @@ plugin_id = "fixture-http"
 display_name = "HTTP fixture"
 version = "1"
 noflex_api_version = "0.1"
-capabilities = ["user-secrets.read", "photos.preview"]
-user_secrets_read = ["fixture"]
+capabilities = ["photos.preview"]
 
 [[routes]]
 method = "POST"
@@ -15,11 +14,6 @@ key = "echo"
 method = "GET"
 path = "oversize"
 key = "oversize"
-
-[[routes]]
-method = "GET"
-path = "principal/{user}"
-key = "principal"
 
 [[routes]]
 method = "POST"

@@ -29,6 +29,9 @@ fn leb(mut n: usize, bytes: &mut Vec<u8>) {
 fn guest(dir: &Path, component: &[u8], id: &str, minor: u16, dependencies: &str) -> PathBuf {
     let capabilities = if id == "undeclared" {
         r#"["inference.run", "http.egress", "http.private-network"]"#
+    } else if id == "per-user" {
+        r#"["providers.call", "http.egress", "user-secrets.read"]
+user_secrets_read = ["token"]"#
     } else {
         r#"["providers.call", "inference.run", "http.egress", "http.private-network"]"#
     };
@@ -86,6 +89,20 @@ async fn invoke(caller: &LoadedPlugin, user: UserId, operation: &str, provider: 
         .unwrap()
         .unwrap();
     values.pop().unwrap().value
+}
+
+#[tokio::test]
+async fn a_provider_cannot_hold_users_secrets() {
+    let Some(wasm) = crate::fixtures::wasm("providers") else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let component = std::fs::read(wasm).unwrap();
+    let registry = PluginRegistry::new(build_engine(&EngineConfig::default()).unwrap()).unwrap();
+    let error = registry
+        .load_from(&guest(dir.path(), &component, "per-user", 2, ""))
+        .unwrap_err();
+    assert!(error.to_string().contains("users' secrets"), "{error}");
 }
 
 #[tokio::test]

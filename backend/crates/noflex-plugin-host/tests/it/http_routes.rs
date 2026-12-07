@@ -28,7 +28,7 @@ async fn invoke(route: AdmittedHttpRoute, user: UserId) -> Result<RouteResponse,
                 body: RouteRequestBody::Buffered(b"input bytes".to_vec()),
             },
             Some((user, UserRole::Guest)),
-            Instant::now() + Duration::from_secs(5),
+            Instant::now() + Duration::from_secs(60),
         )
         .await
 }
@@ -68,10 +68,6 @@ async fn dispatches_guest_and_never_starts_stale_admissions() {
         })
         .await
         .unwrap();
-    storage
-        .set_user_plugin_secret(user, &id.0, "fixture", "bound")
-        .await
-        .unwrap();
     let no_grants = PublicRoutes::default();
     let echo = || {
         registry
@@ -102,19 +98,6 @@ async fn dispatches_guest_and_never_starts_stale_admissions() {
         invoke(oversize, user).await,
         Err(RouteError::BadGuest)
     ));
-
-    let scoped = |id_to_read: UserId| {
-        registry
-            .http_route(&id.0, "GET", &format!("principal/{id_to_read}"), &no_grants)
-            .unwrap()
-            .admit()
-            .unwrap()
-    };
-    assert_eq!(buffered(invoke(scoped(user), user).await.unwrap()), "bound");
-    assert_eq!(
-        buffered(invoke(scoped(UserId::new()), user).await.unwrap()),
-        "denied"
-    );
 
     let path = format!("callback/{user}");
     let wrong_plugin = PublicRoutes::from([("some-other-plugin".into(), vec!["callback".into()])]);

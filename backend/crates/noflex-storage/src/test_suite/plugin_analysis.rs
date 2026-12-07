@@ -51,7 +51,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
         },
         provider: "levels".into(),
         contract: "noflex/loudness".into(),
-        version: 1,
+        version: 0,
         input: AnalysisInput {
             library: library.id,
             scan: media_source_fingerprint(&file.path, file.size_bytes, file.mtime),

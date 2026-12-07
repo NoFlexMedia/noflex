@@ -74,10 +74,12 @@ const RETRY: time::Duration = time::Duration::minutes(1);
 const POLL: Duration = Duration::from_secs(2);
 const CALL_BUDGET: Duration = Duration::from_secs(60);
 
-/// One versioned analyzer claim, with its algorithm or model revision.
+/// One analyzer claim, with its algorithm or model revision.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AnalysisClaim {
     pub contract: String,
+    /// An extension contract's version; a core `noflex/…` contract omits it (0).
+    #[serde(default)]
     pub version: u16,
     pub model: String,
     /// The only decoded source kind this contract receives. Defaults to audio.
@@ -107,14 +109,14 @@ pub struct AnalysisView {
     pub result: Option<AnalysisResult>,
 }
 
-/// A result attributed to the exact track and interval read.
+/// A result attributed to the exact track and interval read. Only core
+/// contracts' results are shown, and those carry no version of their own.
 #[derive(Debug, Clone, PartialEq, async_graphql::SimpleObject)]
 #[graphql(name = "MediaAnalysisResult")]
 pub struct AnalysisResult {
     pub target: AnalysisTarget,
     pub provider: String,
     pub contract: String,
-    pub version: u16,
     pub implementation: String,
     pub model: String,
     pub source_revision: String,
@@ -196,16 +198,22 @@ impl From<AnalysisError> for types::AnalysisError {
     }
 }
 
+/// A core `noflex/…` contract is typed in the WIT, so the API version covers
+/// it and it carries version 0; an extension contract's opaque bytes carry
+/// their own nonzero version.
 fn valid_contract(name: &str, version: u16) -> bool {
-    version != 0
-        && name.len() <= 96
+    name.len() <= 96
         && name.split_once('/').is_some_and(|(owner, name)| {
             [owner, name].into_iter().all(|part| {
                 !part.is_empty()
                     && part
                         .bytes()
                         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
-            }) && (owner != "noflex" || (name == "loudness" && version == 1))
+            }) && if owner == "noflex" {
+                name == "loudness" && version == 0
+            } else {
+                version != 0
+            }
         })
 }
 
@@ -303,6 +311,7 @@ impl AnalysisService {
 
     /// Queue one explicitly operator-granted source with no user principal.
     /// There is no equivalent guest import and no access to other files in the job.
+    /// `version` is 0 for a core `noflex/…` contract, an extension's otherwise.
     pub async fn submit_service(
         &self,
         target: AnalysisTarget,
@@ -324,7 +333,8 @@ impl AnalysisService {
         .await
     }
 
-    /// Submit or reuse a job owned by the authenticated client user.
+    /// Submit or reuse a job owned by the authenticated client user; `version`
+    /// as for [`Self::submit_service`].
     pub async fn submit_user(
         &self,
         user: UserId,
@@ -1373,7 +1383,6 @@ fn view(job: AnalysisJob) -> AnalysisView {
         target: resolved_target(&job),
         provider: job.provider,
         contract: job.contract,
-        version: job.version,
         implementation: job.input.implementation,
         model: job.input.model,
         source_revision: job.input.revision,

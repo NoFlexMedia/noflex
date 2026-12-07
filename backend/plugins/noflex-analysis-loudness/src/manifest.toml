@@ -8,5 +8,4 @@ license = "AGPL-3.0-only"
 
 [[analysis]]
 contract = "noflex/loudness"
-version = 1
 model = "pcm8k-rms-peak-v1"

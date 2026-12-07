@@ -24,7 +24,7 @@ impl Guest for AudioLevels {
     async fn analyze(input: &Source, job: Request) -> Result<Outcome, AnalysisError> {
         let start = job.through_ms;
         if job.contract != "noflex/loudness"
-            || job.version != 1
+            || job.version != 0
             || start < job.interval.start_ms
             || start >= job.interval.end_ms
             || (start == job.interval.start_ms) != job.checkpoint.is_empty()

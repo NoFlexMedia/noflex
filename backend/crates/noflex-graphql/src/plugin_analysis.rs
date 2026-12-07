@@ -101,17 +101,25 @@ pub struct PluginAnalysisMutation;
 impl PluginAnalysisMutation {
     /// Queue analysis with an explicitly allowed provider, or reuse the
     /// caller's job if the source and implementation are still current.
+    /// `version` is an extension contract's, and required for one; a core
+    /// `noflex/…` contract has none.
     async fn request_media_analysis(
         &self,
         ctx: &Context<'_>,
         target: MediaAnalysisTargetInput,
         provider: String,
         contract: String,
-        #[graphql(default = 1)] version: u16,
+        version: Option<u16>,
     ) -> Result<ID> {
         let (service, user) = caller(ctx)?;
         let id = service
-            .submit_user(user, target.into(), &provider, &contract, version)
+            .submit_user(
+                user,
+                target.into(),
+                &provider,
+                &contract,
+                version.unwrap_or(0),
+            )
             .await
             .map_err(gql_err)?;
         Ok(ID(id.0.to_string()))

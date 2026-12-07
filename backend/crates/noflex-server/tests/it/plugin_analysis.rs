@@ -13,7 +13,8 @@ use noflex_core::{
 };
 use noflex_graphql::{SchemaContext, build_schema};
 use noflex_plugin_host::{
-    BackgroundTaskKind, BackgroundTasks, EngineConfig, PluginRegistry, PressureHandle, build_engine,
+    BackgroundTaskKind, BackgroundTasks, EngineConfig, PluginRegistry, PressureHandle,
+    analysis::AnalysisError, build_engine,
 };
 use noflex_server::plugin_media::ServerPluginMedia;
 use noflex_storage::{
@@ -285,9 +286,16 @@ async fn audio_levels_publishes_one_attributed_result_across_checkpoints() {
     assert_eq!(result.input.model, "pcm8k-rms-peak-v1");
     assert_eq!(
         analysis
-            .submit_user(user, target, PROVIDER, CONTRACT, 1)
+            .submit_user(user, target.clone(), PROVIDER, CONTRACT, 0)
             .await
             .unwrap(),
         job_id
+    );
+    assert_eq!(
+        analysis
+            .submit_user(user, target, PROVIDER, CONTRACT, 1)
+            .await,
+        Err(AnalysisError::Invalid),
+        "a core contract carries no version of its own"
     );
 }

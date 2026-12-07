@@ -73,6 +73,8 @@ interface analysis-provider {
 
     record request {
         contract: string,
+        /// An extension contract's version; 0 for a core `noflex/…` contract,
+        /// which the API version covers.
         version: u16,
         /// Still jobs have no timeline and use 0..0.
         interval: span,
@@ -124,6 +126,8 @@ interface host-analysis {
 
     /// Requires analysis.request and the bound user's current access. The
     /// same caller and target reuse the same job, refreshed if inputs change.
+    /// `version` is 0 for a core `noflex/…` contract and nonzero for an
+    /// extension contract; anything else is `invalid`.
     submit: async func(subject: target, provider: string, contract: string, version: u16) -> result<string, analysis-error>;
     status: async func(job: string) -> result<job-status, analysis-error>;
     /// The result, once the job is complete. Only the plugin that submitted

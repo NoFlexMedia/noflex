@@ -2710,13 +2710,13 @@ enum MediaAnalysisPhase {
 }
 
 """
-A result attributed to the exact track and interval read.
+A result attributed to the exact track and interval read. Only core
+contracts' results are shown, and those carry no version of their own.
 """
 type MediaAnalysisResult {
 	target: MediaAnalysisTarget!
 	provider: String!
 	contract: String!
-	version: Int!
 	implementation: String!
 	model: String!
 	sourceRevision: String!
@@ -3470,8 +3470,10 @@ type Mutation {
 	"""
 	Queue analysis with an explicitly allowed provider, or reuse the
 	caller's job if the source and implementation are still current.
+	`version` is an extension contract's, and required for one; a core
+	`noflex/…` contract has none.
 	"""
-	requestMediaAnalysis(target: MediaAnalysisTargetInput!, provider: String!, contract: String!, version: Int! = 1): ID!
+	requestMediaAnalysis(target: MediaAnalysisTargetInput!, provider: String!, contract: String!, version: Int): ID!
 	"""
 	Cancel a queued or running job and return the resulting view.
 	"""

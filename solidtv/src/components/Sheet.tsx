@@ -85,7 +85,7 @@ export default function Sheet(props: { title: string; subtitle?: string; choices
       <Column ref={(node: ElementNode) => { list = node; enter(node, { alpha: 0, dx: SLIDE }, IN); }} x={SCREEN.width - WIDTH + 40} y={top} width={WIDTH - 80} height={SCREEN.height - top - 56} zIndex={151} selected={selected} gap={4} scroll="auto" clipping>
         {/* Index, not For: a choice whose label changes while open keeps its row, and focus. */}
         <Index each={props.choices}>
-          {(choice) => <Option choice={choice()} selected={choice().on ?? choice().value === props.value} onEnter={() => { props.onPick(choice().value); return true; }} />}
+          {(choice) => <Option choice={choice()} selected={choice().on ?? choice().value === props.value} onEnter={() => { if (!closing) props.onPick(choice().value); return true; }} />}
         </Index>
       </Column>
     </view>

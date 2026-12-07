@@ -9,7 +9,7 @@ import { fetch as fetchPlugin, HoudiniClient, subscription } from "$houdini";
 import type { RequestHandler } from "$houdini/runtime/plugins/fetch";
 import type { GraphQLError } from "houdini/runtime";
 import { live } from "$lib/live.js";
-import { ApiError } from "$refresh";
+import { ApiError, gatewayUnavailable, SERVER_UNAVAILABLE, UNREACHABLE } from "$refresh";
 import { activeGraphqlUrl, activeHeaders, authHeaders, currentAccessToken, GRAPHQL_URL, hasSession, refreshAccessToken, usingLinkedServer } from "$lib/tokens.js";
 
 const AUTH_ERROR = /authentication required|invalid token|token expired|unauthenticated/i;
@@ -46,11 +46,11 @@ async function post(fetch: typeof globalThis.fetch, body: string, refreshAllowed
     response = await fetch(ownServer ? GRAPHQL_URL : activeGraphqlUrl(), { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json", ...(ownServer ? authHeaders() : activeHeaders()) }, body });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") throw error;
-    return failed(new Error("NoFlex could not reach the server. Check your connection and try again."));
+    return failed(new Error(UNREACHABLE));
   }
   if (!response.ok) {
     if (mayRefresh && hasSession() && (response.status === 401 || response.status === 403)) return retry();
-    if ([502, 503, 504].includes(response.status)) return failed(new Error("NoFlex could not reach the server. Check that it is running, then try again."));
+    if (gatewayUnavailable(response.status)) return failed(new Error(SERVER_UNAVAILABLE));
     const message = `The server returned ${response.status}.`;
     return failed(response.status < 500 ? new ApiError(message) : new Error(message));
   }

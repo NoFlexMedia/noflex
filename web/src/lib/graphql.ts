@@ -10,6 +10,8 @@ import WorkWatchState from "$houdini/artifacts/WorkWatchState";
 import client, { toError } from "../client.js";
 import { hasSession } from "$lib/tokens.js";
 
+export { isConnectionError as isUnreachable } from "$refresh";
+
 type Errors = QueryResult["errors"];
 interface Fetchable<Input> { fetch(params?: { event?: LoadEvent; variables?: Input; policy?: CachePolicies }): Promise<unknown> }
 

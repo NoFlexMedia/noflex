@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 
+import '../features/downloads/leave_account.dart';
+import '../services/tokens.dart';
 import '../theme.dart';
 import 'nf_button.dart';
 
@@ -17,13 +21,14 @@ class NfState extends StatelessWidget {
     this.onAction,
     this.isError = false,
     this.child,
-  });
+  }) : _alwaysOfferChangeServer = false;
 
   const NfState.error({
     super.key,
     required this.title,
     this.message,
     required VoidCallback retry,
+    this._alwaysOfferChangeServer = false,
   }) : icon = PhosphorIconsRegular.warningCircle,
        actionLabel = 'Try again',
        onAction = retry,
@@ -37,6 +42,7 @@ class NfState extends StatelessWidget {
   final VoidCallback? onAction;
   final bool isError;
   final Widget? child;
+  final bool _alwaysOfferChangeServer;
 
   @override
   Widget build(BuildContext context) => Center(
@@ -78,7 +84,22 @@ class NfState extends StatelessWidget {
             ],
             if (actionLabel != null) ...[
               const SizedBox(height: 18),
-              NfButton(label: actionLabel!, onPressed: onAction),
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  NfButton(label: actionLabel!, onPressed: onAction),
+                  if (isError &&
+                      (_alwaysOfferChangeServer ||
+                          ServerUnreachable.matchesMessage(message)))
+                    NfButton(
+                      label: 'Change server',
+                      style: NfButtonStyle.ghost,
+                      onPressed: () => unawaited(changeServer()),
+                    ),
+                ],
+              ),
             ],
             ?child,
           ],

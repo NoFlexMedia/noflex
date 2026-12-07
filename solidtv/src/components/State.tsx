@@ -3,13 +3,16 @@
 // Every state is designed: what happened, and the next step.
 
 import { Row } from "@solidtv/solid/primitives";
-import { Show } from "solid-js";
+import { createContext, Show, useContext } from "solid-js";
 import type { NodeProps } from "@solidtv/solid";
-import { focusNavigation } from "$lib/focus.js";
+import { focusNavigation, handFocusOn } from "$lib/focus.js";
+import { isConnectionError } from "$lib/graphql.js";
 import type { IconName } from "$lib/icons.generated.js";
 import { color, radius, SCREEN, type, weight } from "../theme.js";
 import Button from "$components/Button.js";
 import Icon from "$components/Icon.js";
+
+export const ChangeServerContext = createContext<() => boolean>();
 
 interface StateProps extends NodeProps {
   kind?: "empty" | "error";
@@ -18,21 +21,23 @@ interface StateProps extends NodeProps {
   message?: string;
   action?: () => void;
   actionLabel?: string;
-  /** Another way on, beside the action: somewhere else to go when trying again won't help. */
-  alternative?: { label: string; action: () => void };
+  /** At startup even an unexpected response can mean the address is wrong. */
+  offerChangeServer?: boolean;
   /** The space to center in, when it isn't the whole screen. */
   areaWidth?: number;
 }
 
 export default function State(props: StateProps) {
+  const requestChangeServer = useContext(ChangeServerContext);
   const error = () => props.kind === "error";
+  const canChangeServer = () => !!requestChangeServer && error() && (props.offerChangeServer || isConnectionError(props.message));
   const area = () => props.areaWidth ?? SCREEN.width;
   const WIDTH = 900;
   const x = () => (area() - WIDTH) / 2;
   const actionLabel = () => props.actionLabel ?? "Try again";
   const BUTTON = 280;
   const GAP = 24;
-  const buttons = () => (props.alternative ? 2 : 1);
+  const buttons = () => (canChangeServer() ? 2 : 1);
   const rowWidth = () => BUTTON * buttons() + GAP * (buttons() - 1);
   return (
     // With nothing to do here, focus waits in the navigation rather than on nothing visible.
@@ -45,8 +50,8 @@ export default function State(props: StateProps) {
       <Show when={props.action}>
         <Row y={340} x={(WIDTH - rowWidth()) / 2} width={rowWidth()} height={64} gap={GAP} scroll="none">
           <Button width={BUTTON} label={actionLabel()} kind="primary" onEnter={() => { props.action?.(); return true; }} />
-          <Show when={props.alternative}>
-            {(alternative) => <Button width={BUTTON} label={alternative().label} onEnter={() => { alternative().action(); return true; }} />}
+          <Show when={canChangeServer()}>
+            <Button width={BUTTON} label="Change server" onEnter={requestChangeServer} onDestroy={handFocusOn} />
           </Show>
         </Row>
       </Show>

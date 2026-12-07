@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { useNavigate } from "@solidjs/router";
-import { createEffect, Match, onCleanup, onMount, Show, Switch, type ParentProps } from "solid-js";
+import { createEffect, createSignal, Match, onCleanup, onMount, Show, Switch, useContext, type ParentProps } from "solid-js";
 import { useFocusManager, useMouse } from "@solidtv/solid/primitives";
 import { clearKeepAliveRoute } from "@solidtv/solid/primitives/router";
 import type { KeyMap } from "@solidtv/solid";
@@ -13,14 +13,15 @@ import { closePlayer, player } from "$lib/playback.js";
 import { startRemote } from "$lib/remote.js";
 import { startSetUpReceiver } from "$lib/setUp.js";
 import { app, changeServer, checkSetup, start } from "$lib/session.js";
-import { serverOrigin } from "$lib/tokens.js";
+import { listAccounts, serverOrigin } from "$lib/tokens.js";
 import { poll, ui } from "$lib/ui.js";
 import Backdrop from "$components/Backdrop.js";
 import BrandMark from "$components/BrandMark.js";
 import Button from "$components/Button.js";
 import HandOff from "$components/HandOff.js";
 import Player from "$components/player/Player.js";
-import State from "$components/State.js";
+import Sheet from "$components/Sheet.js";
+import State, { ChangeServerContext } from "$components/State.js";
 import Toaster from "$components/Toaster.js";
 import Connect from "$pages/Connect.js";
 import Login from "$pages/Login.js";
@@ -30,6 +31,7 @@ const SETUP_POLL_MS = 5000;
 
 /** A server nobody has set up: that happens in a browser, and this follows along. */
 function Setup() {
+  const requestChangeServer = useContext(ChangeServerContext);
   onMount(() => onCleanup(poll(() => void checkSetup(), SETUP_POLL_MS)));
   return (
     <HandOff
@@ -40,7 +42,7 @@ function Setup() {
       url={serverOrigin() ?? ""}
     >
       <Button size="lg" kind="primary" icon="arrow-clockwise" label="Check now" onEnter={() => { void checkSetup(); return true; }} />
-      <Button size="lg" icon="globe" label="Change server" onEnter={() => { changeServer(); return true; }} />
+      <Button size="lg" icon="globe" label="Change server" onEnter={requestChangeServer} />
     </HandOff>
   );
 }
@@ -85,32 +87,55 @@ export default function App(props: ParentProps) {
   });
   // And a phone can set it up, until someone's signed in.
   startSetUpReceiver();
+  const [changeServerFrom, setChangeServerFrom] = createSignal<typeof app.phase>();
+  const requestChangeServer = () => {
+    if (listAccounts().length) setChangeServerFrom(app.phase);
+    else changeServer();
+    return true;
+  };
+  createEffect(() => {
+    if (changeServerFrom() !== app.phase) setChangeServerFrom(undefined);
+  });
   return (
     // Whatever nothing else took: Home's navigation, or a screen with none, like signing in.
     // Returning false too, so tvOS's system takes the press where there's no `exit`.
     <view x={originX} y={originY} width={SCREEN.width} height={SCREEN.height} onBack={() => { host.exit?.(); return false; }}>
       {/* Hidden rather than unmounted under the player: Back lands on the same card. */}
       {/* Back at once on leaving: the veil over it lifts instead. */}
-      <view width={SCREEN.width} height={SCREEN.height} transition={richMotion() && player.current ? { alpha: theater.dim } : undefined} alpha={player.current ? 0 : 1} forwardFocus={1}>
-        <Backdrop />
-        <Switch>
-          <Match when={app.phase === "app"}>{props.children}</Match>
-          <Match when={app.phase === "connect"}><Connect /></Match>
-          <Match when={app.phase === "profiles"}><Profiles /></Match>
-          <Match when={app.phase === "auth"}><Login /></Match>
-          <Match when={app.phase === "setup"}><Setup /></Match>
-          <Match when={app.phase === "error"}>
-            <State autofocus kind="error" title="The server is out of reach" message={app.error} action={start} alternative={{ label: "Change server", action: changeServer }} />
-          </Match>
-          <Match when={app.phase === "boot"}>
-            <BrandMark x={SCREEN.width / 2 - 56} y={SCREEN.height / 2 - 56} size={112} />
-          </Match>
-        </Switch>
-      </view>
+      <ChangeServerContext.Provider value={requestChangeServer}>
+        <view width={SCREEN.width} height={SCREEN.height} transition={richMotion() && player.current ? { alpha: theater.dim } : undefined} alpha={player.current ? 0 : 1} forwardFocus={1}>
+          <Backdrop />
+          <Switch>
+            <Match when={app.phase === "app"}>{props.children}</Match>
+            <Match when={app.phase === "connect"}><Connect /></Match>
+            <Match when={app.phase === "profiles"}><Profiles /></Match>
+            <Match when={app.phase === "auth"}><Login /></Match>
+            <Match when={app.phase === "setup"}><Setup /></Match>
+            <Match when={app.phase === "error"}>
+              <State autofocus kind="error" title="The server is out of reach" message={app.error} action={start} offerChangeServer />
+            </Match>
+            <Match when={app.phase === "boot"}>
+              <BrandMark x={SCREEN.width / 2 - 56} y={SCREEN.height / 2 - 56} size={112} />
+            </Match>
+          </Switch>
+        </view>
+      </ChangeServerContext.Provider>
       <Show when={player.current}>{(current) => <Player playback={current()} />}</Show>
       {/* Leaving playback: over the video and the controls, then lifting off the page. On the quad, for its zIndex to draw over text. */}
       <view width={SCREEN.width} height={SCREEN.height} zIndex={130} color={0x000000ff} transition={{ alpha: player.veiled ? theater.out : theater.up }} alpha={player.veiled ? 1 : 0} skipFocus />
       <Toaster />
+      <Show when={changeServerFrom()}>
+        <Sheet
+          title={`Leave ${app.server?.name ?? "this server"}?`}
+          choices={[
+            { value: "stay", label: "Stay" },
+            { value: "change", label: "Change server", hint: listAccounts().length > 1 ? `Signs all ${listAccounts().length} people out of this TV` : "Signs you out of this TV" },
+          ]}
+          value=""
+          onPick={(value) => { setChangeServerFrom(undefined); if (value === "change") changeServer(); }}
+          onClose={() => setChangeServerFrom(undefined)}
+        />
+      </Show>
     </view>
   );
 }

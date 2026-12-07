@@ -24,9 +24,13 @@ class ApiError implements Exception {
 }
 
 class ServerUnreachable implements Exception {
-  const ServerUnreachable([
-    this.message = 'NoFlex could not reach the server. Check your connection and try again.',
-  ]);
+  const ServerUnreachable([this.message = _defaultMessage]);
+
+  static const _defaultMessage =
+      'NoFlex could not reach the server. Check your connection and try again.';
+
+  static bool matchesMessage(String? message) => message == _defaultMessage;
+
   final String message;
   @override
   String toString() => message;

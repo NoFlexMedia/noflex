@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { isConnectionError } from "$refresh";
 import { configureHost } from "$lib/host.js";
 import { activeAccount, adoptSession, listAccounts, onSessionExpired, refreshAccessToken, restore, SessionExpiredError, useServer } from "$lib/tokens.js";
 
@@ -61,5 +62,16 @@ describe("accounts on a shared TV", () => {
 
     expect(reasons).toEqual(["locked", "expired"]);
     expect(listAccounts().map((account) => account.id)).toEqual(["vera"]);
+  });
+
+  it("offers connection recovery without expiring the session when the refresh gateway is down", async () => {
+    adoptSession(session("vera"), vera);
+    const expired = vi.fn();
+    onSessionExpired(expired);
+    vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }));
+
+    await expect(refreshAccessToken()).rejects.toSatisfy((error: Error) => isConnectionError(error.message));
+    expect(expired).not.toHaveBeenCalled();
+    expect(activeAccount()).toMatchObject({ id: "vera", refreshToken: "vera-refresh" });
   });
 });

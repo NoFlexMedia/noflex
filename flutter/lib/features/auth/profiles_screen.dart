@@ -26,6 +26,7 @@ import '../../widgets/nf_button.dart';
 import '../../widgets/nf_field.dart';
 import '../../widgets/nf_press.dart';
 import '../../widgets/user_avatar.dart';
+import '../downloads/downloads_screen.dart';
 import '../downloads/leave_account.dart';
 import 'connect_screen.dart';
 
@@ -113,36 +114,9 @@ class _ProfilesScreenState extends State<ProfilesScreen> {
                       child: AuthErrorLine(message),
                     ),
                   if (offline)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 18),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            PhosphorIconsRegular.cloudSlash,
-                            size: 18,
-                            color: NfColors.warning,
-                          ),
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: Text(
-                              'Can’t reach your server. Downloads still play.',
-                              style: nfText(13.5),
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: () => unawaited(_session.start()),
-                            child: Text(
-                              'Retry',
-                              style: nfText(
-                                13.5,
-                                weight: 600,
-                                color: NfColors.accent,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 18),
+                      child: OfflineServerBanner(),
                     ),
                   Wrap(
                     alignment: WrapAlignment.center,
@@ -165,14 +139,16 @@ class _ProfilesScreenState extends State<ProfilesScreen> {
                         ),
                     ],
                   ),
-                  const SizedBox(height: 28),
-                  TextButton(
-                    onPressed: () => unawaited(changeServer()),
-                    child: Text(
-                      'Change server',
-                      style: nfText(13, weight: 600, color: NfColors.text2),
+                  if (!offline) ...[
+                    const SizedBox(height: 28),
+                    TextButton(
+                      onPressed: () => unawaited(changeServer()),
+                      child: Text(
+                        'Change server',
+                        style: nfText(13, weight: 600, color: NfColors.text2),
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               );
             },

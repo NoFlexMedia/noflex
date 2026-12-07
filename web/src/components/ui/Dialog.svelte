@@ -27,22 +27,34 @@
    * "bottom" (an action sheet rising from the bottom edge, for phones).
    * `portal`: where to mount it, for a dialog over a fullscreen element.
    */
-  let { open = $bindable(false), title, description = null, variant = "center", width = 520, onclose = null, portal = undefined, children, footer = null } = $props();
+  let { open = $bindable(false), title, description = null, variant = "center", width = 520, onclose = null, portal = undefined, trigger = null, onOpenAutoFocus = undefined, children, footer = null } = $props();
+  let triggerNode = $state(null);
 
   function change(next) {
     open = next;
     if (!next) onclose?.();
   }
+
+  function restoreTrigger(event) {
+    if (!triggerNode?.isConnected) return;
+    event.preventDefault();
+    triggerNode.focus({ preventScroll: true });
+  }
 </script>
 
 <Dialog.Root {open} onOpenChange={change}>
+  {#if trigger}
+    <Dialog.Trigger bind:ref={triggerNode}>
+      {#snippet child({ props })}{@render trigger(props)}{/snippet}
+    </Dialog.Trigger>
+  {/if}
   <Dialog.Portal to={portal}>
     <Dialog.Overlay forceMount>
       {#snippet child({ props, open })}
         {#if open}<div {...props} class="overlay" transition:fade={{ duration: motionMs(200) }}></div>{/if}
       {/snippet}
     </Dialog.Overlay>
-    <Dialog.Content forceMount>
+    <Dialog.Content forceMount {onOpenAutoFocus} onCloseAutoFocus={trigger ? restoreTrigger : undefined}>
       {#snippet child({ props, open })}
         {#if open}
           <div {...props} class="dialog {variant}" style:--w="{width}px" in:variant_in out:variant_out>

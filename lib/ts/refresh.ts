@@ -9,6 +9,17 @@ export class ApiError extends Error {
   constructor(message: string, readonly codes: readonly string[] = [], readonly extensions: Record<string, unknown> = {}) { super(message); this.name = "ApiError"; }
 }
 
+export const UNREACHABLE = "NoFlex could not reach the server. Check your connection and try again.";
+export const SERVER_UNAVAILABLE = "NoFlex could not reach the server. Check that it is running, then try again.";
+
+export function isConnectionError(message?: string | null): boolean {
+  return message === UNREACHABLE || message === SERVER_UNAVAILABLE;
+}
+
+export function gatewayUnavailable(status: number): boolean {
+  return status === 502 || status === 503 || status === 504;
+}
+
 /** What `refreshSession` answers. */
 export interface RefreshedSession { token: string; refreshToken: string }
 
@@ -28,8 +39,9 @@ export async function redeemRefreshToken(graphqlUrl: string, token: string): Pro
       body: JSON.stringify({ query: REFRESH_MUTATION, variables: { token } }),
     });
   } catch {
-    throw new Error("NoFlex could not reach the server. Check your connection and try again.");
+    throw new Error(UNREACHABLE);
   }
+  if (gatewayUnavailable(response.status)) throw new Error(SERVER_UNAVAILABLE);
   if (response.status >= 400 && response.status < 500) throw new ApiError(`The server returned ${response.status}.`);
   if (!response.ok) throw new Error(`The server returned ${response.status}.`);
   let payload: { data?: { refreshSession?: RefreshedSession }; errors?: { message: string; extensions?: { code?: unknown } }[] };

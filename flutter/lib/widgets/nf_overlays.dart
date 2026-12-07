@@ -199,25 +199,26 @@ Future<bool> confirmAction({
   bool danger = false,
 }) async {
   final result = await getIt<NavService>().openSheet<bool>(
-    (context) => Padding(
+    (context) => SingleChildScrollView(
       padding: const EdgeInsets.all(22),
       child: Column(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(title, style: NfType.sectionTitle),
           const SizedBox(height: 8),
           Text(message, style: NfType.bodyMuted),
           const SizedBox(height: 20),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 10,
+            runSpacing: 8,
             children: [
               NfButton(
                 label: cancelLabel,
                 style: NfButtonStyle.ghost,
                 onPressed: () => Navigator.of(context).pop(false),
               ),
-              const SizedBox(width: 10),
               NfButton(
                 label: confirmLabel,
                 style: danger ? NfButtonStyle.danger : NfButtonStyle.primary,

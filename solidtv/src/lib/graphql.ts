@@ -7,14 +7,15 @@
 
 import { Client, createRequest, fetchExchange, type CombinedError, type OperationContext, type OperationResult, type OperationResultSource, type RequestPolicy, type TypedDocumentNode } from "@urql/core";
 import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
-import { ApiError } from "$refresh";
+import { ApiError, gatewayUnavailable, SERVER_UNAVAILABLE, UNREACHABLE } from "$refresh";
 import { normalizedCache } from "$lib/graphql/cache.js";
 import { LOOKUPS, POLICIES } from "$lib/graphql/policies.js";
 import type { ResultOf, VariablesOf } from "$lib/graphql/tada.js";
 import { authHeaders, currentAccessToken, graphqlUrl, hasSession, refreshAccessToken } from "$lib/tokens.js";
 
+export { isConnectionError } from "$refresh";
+
 const AUTH_ERROR = /authentication required|invalid token|token expired|unauthenticated/i;
-const UNREACHABLE = "NoFlex could not reach the server. Check your connection and try again.";
 
 /** An operation from `graphql/documents.ts`, which carries its result's and variables' types. */
 export type Document = TypedDocumentNode<any, any>;
@@ -42,7 +43,7 @@ const sender = (refreshAllowed: boolean) => async function send(_url: RequestInf
   }
   if (!response.ok) {
     if (refreshAllowed && hasSession() && (response.status === 401 || response.status === 403)) return retry();
-    if ([502, 503, 504].indexOf(response.status) >= 0) throw new Error("NoFlex could not reach the server. Check that it is running, then try again.");
+    if (gatewayUnavailable(response.status)) throw new Error(SERVER_UNAVAILABLE);
     const message = `The server returned ${response.status}.`;
     throw response.status < 500 ? new ApiError(message) : new Error(message);
   }

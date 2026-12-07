@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
@@ -10,7 +8,6 @@ import 'di.dart';
 import 'features/auth/connect_screen.dart';
 import 'features/auth/profiles_screen.dart';
 import 'features/downloads/downloads_screen.dart';
-import 'features/downloads/leave_account.dart';
 import 'features/onboarding/onboarding_screen.dart';
 import 'features/player/mini_player.dart';
 import 'features/shell/app_shell.dart';
@@ -44,31 +41,39 @@ class _AppFrame extends SignalWidget {
   @override
   Widget build(BuildContext context) {
     final session = getIt<SessionService>();
+    Widget phaseView(Widget child, {required bool exiting}) => IgnorePointer(
+      key: child.key,
+      ignoring: exiting,
+      child: ExcludeFocus(
+        excluding: exiting,
+        child: ExcludeSemantics(excluding: exiting, child: child),
+      ),
+    );
+
     return AnimatedSwitcher(
       duration: MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
           : NfMotion.base,
+      layoutBuilder: (current, previous) =>
+          AnimatedSwitcher.defaultLayoutBuilder(
+            current == null ? null : phaseView(current, exiting: false),
+            [for (final child in previous) phaseView(child, exiting: true)],
+          ),
       child: KeyedSubtree(
         key: ValueKey((session.phase.value, session.welcome.value)),
         child: switch (session.phase.value) {
           AppPhase.boot => const _Boot(),
           AppPhase.connect => const ConnectScreen(),
           AppPhase.error => Scaffold(
-            body: NfState(
-              icon: PhosphorIconsRegular.warningCircle,
-              isError: true,
-              title: 'NoFlex couldn’t start',
-              message: session.error.value,
-              actionLabel: 'Try again',
-              onAction: session.start,
-              // The server may be gone for good, or the address was never right.
-              child: Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: TextButton(
-                  onPressed: () => unawaited(changeServer()),
-                  child: Text(
-                    'Change server',
-                    style: nfText(13, weight: 600, color: NfColors.text2),
+            body: SafeArea(
+              child: Center(
+                child: SingleChildScrollView(
+                  child: NfState.error(
+                    title: 'NoFlex couldn’t start',
+                    message: session.error.value,
+                    retry: session.start,
+                    // The address may be wrong even if a server answered.
+                    alwaysOfferChangeServer: true,
                   ),
                 ),
               ),

@@ -6,9 +6,9 @@
 // users to a screen nobody has signed in on.
 
 import { Row } from "@solidtv/solid/primitives";
-import { createSignal, Index, Show } from "solid-js";
+import { createSignal, Index, Show, useContext } from "solid-js";
 import type { JSX } from "solid-js";
-import type { NodeProps } from "@solidtv/solid";
+import type { ElementNode, NodeProps } from "@solidtv/solid";
 import type { IconName } from "$lib/icons.generated.js";
 import { addProfile, app, chooseProfile, PinRefused, rejoin } from "$lib/session.js";
 import { serverOrigin } from "$lib/tokens.js";
@@ -17,8 +17,10 @@ import { attempt } from "$lib/ui.js";
 import { color, motion, SCREEN, STAGE, type, weight } from "../theme.js";
 import Avatar from "$components/Avatar.js";
 import BrandMark from "$components/BrandMark.js";
+import Button from "$components/Button.js";
 import Icon from "$components/Icon.js";
 import PinPad, { PIN_MIN, PIN_PAD_HEIGHT, PIN_PAD_WIDTH } from "$components/PinPad.js";
+import { ChangeServerContext } from "$components/State.js";
 
 const EDGE = 140;
 const TILE = { width: 260, height: 330, disc: 200 };
@@ -29,6 +31,7 @@ const DISC_Y = 20;
 const BADGE = 60;
 const DOT = 26;
 const DOT_GAP = 22;
+const CHANGE_WIDTH = 330;
 
 function Tile(props: NodeProps & { label: string; caption?: string; badge?: IconName; children: JSX.Element }) {
   const [focused, setFocused] = createSignal(false);
@@ -95,6 +98,9 @@ export default function Profiles() {
   const [selected, setSelected] = createSignal(chosen);
   const pick = (index: number) => { chosen = index; setSelected(index); };
   const [busy, setBusy] = createSignal(false);
+  const requestChangeServer = useContext(ChangeServerContext);
+  let tiles: ElementNode | undefined;
+  let change: ElementNode | undefined;
 
   const count = () => app.profiles.length + 1;
   const rowWidth = () => Math.min(count() * TILE.width + (count() - 1) * GAP, SCREEN.width - EDGE * 2);
@@ -116,7 +122,7 @@ export default function Profiles() {
         keyed
         fallback={(
           <view width={SCREEN.width} height={SCREEN.height} forwardFocus={0}>
-            <Row autofocus x={(SCREEN.width - rowWidth()) / 2} y={400} width={rowWidth()} height={TILE.height} gap={GAP} selected={selected()} scroll="auto">
+            <Row ref={(node: ElementNode) => { tiles = node; }} autofocus x={(SCREEN.width - rowWidth()) / 2} y={400} width={rowWidth()} height={TILE.height} gap={GAP} selected={selected()} scroll="auto" onDown={() => (change ? (change.setFocus(), true) : false)}>
               {/* By position: each refresh brings new objects, and the tile holding focus has to survive them. */}
               <Index each={app.profiles}>
                 {(profile, index) => (
@@ -141,7 +147,8 @@ export default function Profiles() {
             <Show when={app.authError}>
               <text x={EDGE} y={300} width={SCREEN.width - EDGE * 2} contain="width" maxLines={2} textAlign="center" fontSize={type.caption} color={color.danger}>{app.authError}</text>
             </Show>
-            <text x={EDGE} y={820} width={SCREEN.width - EDGE * 2} contain="width" maxLines={2} textAlign="center" lineHeight={34} fontSize={22} color={color.text3}>A profile with a PIN asks for it here. Set yours under Profile, in the web client or the apps.</text>
+            <Button ref={(node: ElementNode) => { change = node; }} x={(SCREEN.width - CHANGE_WIDTH) / 2} y={752} width={CHANGE_WIDTH} size="lg" icon="globe" label="Change server" onEnter={requestChangeServer} onUp={() => (tiles ? (tiles.setFocus(), true) : false)} />
+            <text x={EDGE} y={860} width={SCREEN.width - EDGE * 2} contain="width" maxLines={2} textAlign="center" lineHeight={34} fontSize={22} color={color.text3}>A profile with a PIN asks for it here. Set yours under Profile, in the web client or the apps.</text>
             <text x={EDGE} y={960} width={SCREEN.width - EDGE * 2} contain="width" maxLines={1} textAlign="center" fontSize={22} color={color.text3}>{app.server?.name ? `${app.server.name} · ${serverOrigin() ?? ""}` : serverOrigin() ?? ""}</text>
           </view>
         )}

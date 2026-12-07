@@ -8,6 +8,7 @@ import { makeEventListener } from "@solid-primitives/event-listener";
 import { chainRefs, Column } from "@solidtv/solid/primitives";
 import { createEffect, createSignal, For, Index, on, Show } from "solid-js";
 import type { ElementNode, NodeProps } from "@solidtv/solid";
+import { focusInAside } from "$lib/focus.js";
 import type { IconName } from "$lib/icons.generated.js";
 import { color, motion, radius, type, weight } from "../theme.js";
 import Icon from "$components/Icon.js";
@@ -117,6 +118,7 @@ export default function Keyboard(props: KeyboardProps) {
   let typing = false;
   const claim = (event: KeyboardEvent) => { event.preventDefault(); event.stopPropagation(); };
   makeEventListener(document as unknown as EventTarget, "keydown", ((event: KeyboardEvent) => {
+    if (focusInAside()) { typing = false; return; }
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     const key = event.key;
     if (key === "Tab") {

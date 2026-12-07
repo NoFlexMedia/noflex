@@ -8,7 +8,7 @@
 import { useNavigate } from "@solidjs/router";
 import { deviceBrand, type DeviceBrand } from "$devices";
 import { Column, Row } from "@solidtv/solid/primitives";
-import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show, untrack, useContext } from "solid-js";
 import type { ElementNode, NodeProps } from "@solidtv/solid";
 import { languageName } from "$format";
 import { returning } from "$lib/focus.js";
@@ -17,7 +17,7 @@ import { MY_DEVICES, MY_SMART_MARKS, PREPARED_VERSIONS, UNMARK_FOR_SMART_TRANSCO
 import { request } from "$lib/graphql.js";
 import { host } from "$lib/host.js";
 import type { IconName } from "$lib/icons.generated.js";
-import { app, changeServer, logout, savePlaybackPrefs, setShowLibraries, switchProfile, thisDeviceId } from "$lib/session.js";
+import { app, logout, savePlaybackPrefs, setShowLibraries, switchProfile, thisDeviceId } from "$lib/session.js";
 import { changeSetting, settings, SKIP_STEPS, type DeviceSettings } from "$lib/settings.js";
 import { serverOrigin } from "$lib/tokens.js";
 import type { Choice } from "$tracks";
@@ -33,6 +33,7 @@ import Page, { BODY_HEIGHT } from "$components/Page.js";
 import QrCode from "$components/QrCode.js";
 import SettingRow from "$components/SettingRow.js";
 import Sheet from "$components/Sheet.js";
+import { ChangeServerContext } from "$components/State.js";
 
 const SECTIONS_WIDTH = 340;
 const GAP = 48;
@@ -143,6 +144,7 @@ export default function Account() {
   const [marks, setMarks] = createSignal<SmartMark[]>([]);
   const [prepared, setPrepared] = createSignal<PreparedVersion[]>([]);
   const navigate = useNavigate();
+  const requestChangeServer = useContext(ChangeServerContext);
 
   createEffect(() => {
     void request(MY_DEVICES).then((data) => setDevices(data.myDevices), () => setDevices([]));
@@ -192,12 +194,6 @@ export default function Account() {
     setPicker({ title, choices, value, pick });
     return true;
   };
-  // It signs everyone out, with no way back but signing in again, so it asks first, and
-  // a stray OK keeps the server.
-  const confirmChangeServer = () => choose(`Leave ${app.server?.name ?? "this server"}?`, [
-    { value: "stay", label: "Stay" },
-    { value: "change", label: "Change server", hint: app.profiles.length > 1 ? `Signs all ${app.profiles.length} people out of this TV` : "Signs you out of this TV" },
-  ], "", (value) => { if (value === "change") changeServer(); });
   const device = <K extends keyof DeviceSettings>(key: K, value: DeviceSettings[K]) => changeSetting(key, value);
 
   const panels: Record<Section, () => any> = {
@@ -292,7 +288,7 @@ export default function Account() {
         <Row width={PANEL_WIDTH} height={84} gap={20} scroll="none">
           <Button size="lg" icon="user-switch" label="Switch profile" onEnter={() => { void switchProfile(); return true; }} />
           <Button size="lg" icon="sign-out" label="Sign out" onEnter={() => { void attempt(logout); return true; }} />
-          <Button size="lg" icon="globe" label="Change server" onEnter={confirmChangeServer} />
+          <Button size="lg" icon="globe" label="Change server" onEnter={requestChangeServer} />
         </Row>
         <Note text={app.viewer?.hasPin
           ? "Switching profile locks yours behind your PIN. Signing out takes only you off this TV; changing server signs everyone out."

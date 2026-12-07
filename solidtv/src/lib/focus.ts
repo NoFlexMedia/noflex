@@ -58,6 +58,13 @@ export function noteFocus(element: ElementNode): void {
   places.delete(page);
 }
 
+export function focusInAside(): boolean {
+  for (let node = activeElement() as ElementNode | undefined; node; node = node.parent) {
+    if (node.aside) return true;
+  }
+  return false;
+}
+
 /** A key was pressed: the viewer has moved on, and nothing arriving late takes focus from them. */
 export function settle(): void { pending = undefined; }
 

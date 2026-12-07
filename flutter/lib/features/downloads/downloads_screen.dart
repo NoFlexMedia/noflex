@@ -24,6 +24,7 @@ import '../browse/work_browser.dart';
 import '../player/playback_service.dart';
 import 'download_models.dart';
 import 'downloads_service.dart';
+import 'leave_account.dart';
 
 class DownloadsScreen extends SignalWidget {
   const DownloadsScreen({super.key, this.offline = false});
@@ -44,6 +45,18 @@ class DownloadsScreen extends SignalWidget {
     return SafeArea(
       child: CustomScrollView(
         slivers: [
+          if (offline)
+            const SliverToBoxAdapter(
+              child: ColoredBox(
+                color: NfColors.surface2,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  child: OfflineServerBanner(
+                    alignment: WrapAlignment.spaceBetween,
+                  ),
+                ),
+              ),
+            ),
           SliverPadding(
             padding: EdgeInsets.fromLTRB(gutter, 20, gutter, 8),
             sliver: SliverToBoxAdapter(
@@ -125,6 +138,8 @@ class _Heading extends StatelessWidget {
   );
 }
 
+const _itemTitleSize = 14.5;
+
 /// One column on a phone, two once there's room, split on a fold if there is one.
 class _ItemList extends StatelessWidget {
   const _ItemList({required this.items});
@@ -136,12 +151,15 @@ class _ItemList extends StatelessWidget {
     sliver: SliverLayoutBuilder(
       builder: (context, constraints) {
         final columns = constraints.crossAxisExtent >= 760 ? 2 : 1;
+        final textScale =
+            MediaQuery.textScalerOf(context).scale(_itemTitleSize) /
+            _itemTitleSize;
         return SliverGrid.builder(
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: columns,
             crossAxisSpacing: 12,
             mainAxisSpacing: 10,
-            mainAxisExtent: 104,
+            mainAxisExtent: 104 * textScale.clamp(1.0, double.infinity),
           ),
           itemCount: items.length,
           itemBuilder: (context, index) => _ItemRow(item: items[index]),
@@ -209,7 +227,7 @@ class _ItemRow extends SignalWidget {
                   item.work.heading,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: nfText(14.5, weight: 600),
+                  style: nfText(_itemTitleSize, weight: 600),
                 ),
                 if (item.work.isEpisode)
                   Text(
@@ -526,41 +544,58 @@ class OfflineShell extends StatelessWidget {
   const OfflineShell({super.key});
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: Column(
-      children: [
-        SafeArea(
-          bottom: false,
-          child: Container(
-            color: NfColors.surface2,
-            padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
-            child: Row(
-              children: [
-                const Icon(
-                  PhosphorIconsRegular.cloudSlash,
-                  size: 18,
-                  color: NfColors.warning,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Can’t reach your server. Downloads still play.',
-                    style: nfText(13.5),
-                  ),
-                ),
-                TextButton(
-                  onPressed: () => unawaited(getIt<SessionService>().start()),
-                  child: Text(
-                    'Retry',
-                    style: nfText(13.5, weight: 600, color: NfColors.accent),
-                  ),
-                ),
-              ],
+  Widget build(BuildContext context) =>
+      const Scaffold(body: DownloadsScreen(offline: true));
+}
+
+class OfflineServerBanner extends StatelessWidget {
+  const OfflineServerBanner({super.key, this.alignment = WrapAlignment.center});
+
+  final WrapAlignment alignment;
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    alignment: alignment,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    spacing: 16,
+    runSpacing: 8,
+    children: [
+      Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(
+            PhosphorIconsRegular.cloudSlash,
+            size: 18,
+            color: NfColors.warning,
+          ),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Text(
+              'Can’t reach your server. Downloads still play.',
+              style: nfText(13.5),
             ),
           ),
-        ),
-        const Expanded(child: DownloadsScreen(offline: true)),
-      ],
-    ),
+        ],
+      ),
+      Wrap(
+        alignment: alignment,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          NfButton(
+            label: 'Retry',
+            size: NfButtonSize.small,
+            style: NfButtonStyle.primary,
+            onPressed: () => unawaited(getIt<SessionService>().start()),
+          ),
+          NfButton(
+            label: 'Change server',
+            size: NfButtonSize.small,
+            style: NfButtonStyle.ghost,
+            onPressed: () => unawaited(changeServer()),
+          ),
+        ],
+      ),
+    ],
   );
 }

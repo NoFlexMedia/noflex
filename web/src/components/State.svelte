@@ -2,8 +2,11 @@
 <script>
   import Sparkle from "phosphor-svelte/lib/Sparkle";
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
+  import { isUnreachable } from "$lib/graphql.js";
+  import ChangeServer from "$components/ChangeServer.svelte";
 
-  let { kind = "empty", icon: Glyph = null, title, message = null, action = null, actionLabel = "Try again", compact = false, children = null } = $props();
+  let { kind = "empty", icon: Glyph = null, title, message = null, action = null, actionLabel = "Try again", compact = false, children = null, changeServer = false } = $props();
+  let canChangeServer = $derived(kind === "error" && (changeServer || (!compact && isUnreachable(message))));
 </script>
 
 <div class="empty-state fade-up" class:compact role={kind === "error" ? "alert" : "status"}>
@@ -14,9 +17,10 @@
   {/if}
   <h2>{title}</h2>
   {#if message}<p>{message}</p>{/if}
-  {#if action || children}
+  {#if action || children || canChangeServer}
     <div class="row">
       {#if action}<button class="btn sm" type="button" onclick={action}>{actionLabel}</button>{/if}
+      {#if canChangeServer}<ChangeServer />{/if}
       {@render children?.()}
     </div>
   {/if}

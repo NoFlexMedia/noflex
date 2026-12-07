@@ -6,9 +6,11 @@
 // TV others are already signed in on, and Back then returns to who's watching.
 
 import { Column, Row } from "@solidtv/solid/primitives";
-import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createSignal, For, onCleanup, onMount, Show, useContext } from "solid-js";
 import type { ElementNode, NodeProps } from "@solidtv/solid";
-import { app, changeServer, checkDeviceCode, leaveSignIn, removeProfile, requestDeviceCode, signIn } from "$lib/session.js";
+import { handFocusOn } from "$lib/focus.js";
+import { isConnectionError } from "$lib/graphql.js";
+import { app, checkDeviceCode, leaveSignIn, removeProfile, requestDeviceCode, signIn } from "$lib/session.js";
 import { host } from "$lib/host.js";
 import { serverOrigin } from "$lib/tokens.js";
 import { attempt } from "$lib/ui.js";
@@ -18,6 +20,7 @@ import Button from "$components/Button.js";
 import Keyboard, { KEYBOARD_HEIGHT, KEYBOARD_WIDTH } from "$components/Keyboard.js";
 import KeyRow from "$components/KeyRow.js";
 import QrCode from "$components/QrCode.js";
+import { ChangeServerContext } from "$components/State.js";
 import TextField from "$components/TextField.js";
 
 const LEFT = 140;
@@ -49,15 +52,18 @@ function Heading() {
   );
 }
 
-/** The way out of signing in: back to who's watching when anyone is, and to another server when nobody's here yet. */
-function Leave() {
+function Leave(props: { connectionError: boolean }) {
+  const requestChangeServer = useContext(ChangeServerContext);
   return (
     <>
-      <Show when={app.profiles.length} fallback={<Button size="lg" icon="globe" label="Change server" onEnter={() => { changeServer(); return true; }} />}>
+      <Show when={app.profiles.length}>
         <Button size="lg" icon="user-switch" label="Who’s watching" onEnter={() => leaveSignIn()} />
       </Show>
+      <Show when={!app.profiles.length || props.connectionError}>
+        <Button size="lg" icon="globe" label="Change server" onEnter={requestChangeServer} onDestroy={handFocusOn} />
+      </Show>
       <Show when={app.rejoining}>
-        {(profile) => <Button size="lg" kind="danger" icon="user-minus" label={`Remove ${profile().name}`} onEnter={() => { removeProfile(profile().id); return true; }} />}
+        {(profile) => <Button size="lg" width={props.connectionError ? 360 : undefined} kind="danger" icon="user-minus" label={`Remove ${profile().name}`} onEnter={() => { removeProfile(profile().id); return true; }} />}
       </Show>
     </>
   );
@@ -107,7 +113,7 @@ function CodeSignIn(props: { onPassword: () => void }) {
       <Row autofocus x={LEFT} y={850} width={SCREEN.width - LEFT * 2} height={80} gap={20} scroll="none">
         <Button size="lg" kind="primary" icon="lock-key" label="Use a password instead" onEnter={() => { props.onPassword(); return true; }} />
         <Button size="lg" icon="arrow-clockwise" label="New code" onEnter={() => { round = 0; void issue(); return true; }} />
-        <Leave />
+        <Leave connectionError={isConnectionError(problem())} />
       </Row>
       <Heading />
       <view x={LEFT} y={400} width={(CELL.width + CELL.gap) * CODE_LENGTH} height={CELL.height} display="flex" gap={CELL.gap} skipFocus>
@@ -146,6 +152,7 @@ function Field(props: NodeProps & { label: string; value: string; secret?: boole
 }
 
 function PasswordSignIn(props: { onCode: () => void }) {
+  const requestChangeServer = useContext(ChangeServerContext);
   const [username, setUsername] = createSignal("");
   const [password, setPassword] = createSignal("");
   const [active, setActive] = createSignal<"username" | "password">("username");
@@ -182,7 +189,7 @@ function PasswordSignIn(props: { onCode: () => void }) {
         </KeyRow>
         <KeyRow width={FIELD} height={80} gap={20}>
           <Button icon="television" label="Use a code instead" onEnter={() => { props.onCode(); return true; }} />
-          <Show when={app.profiles.length} fallback={<Button icon="globe" label="Change server" onEnter={() => { changeServer(); return true; }} />}>
+          <Show when={app.profiles.length} fallback={<Button icon="globe" label="Change server" onEnter={requestChangeServer} />}>
             <Button icon="user-switch" label="Who’s watching" onEnter={() => leaveSignIn()} />
           </Show>
         </KeyRow>

@@ -6,10 +6,11 @@
   import { goto } from "$app/navigation";
   import { CompleteSetupStore, ExternalProvidersStore, LoginStore, StartExternalLoginStore } from "$houdini";
   import { deviceName, newExternalNonce } from "$lib/api.js";
-  import { request } from "$lib/graphql.js";
+  import { isUnreachable, request } from "$lib/graphql.js";
   import { app, signIn, start } from "$lib/session.svelte.js";
   import { ApiError } from "$refresh";
   import BrandMark from "$components/BrandMark.svelte";
+  import ChangeServer from "$components/ChangeServer.svelte";
   import ArtWall from "$components/onboarding/ArtWall.svelte";
 
   let setup = $derived(app.phase === "setup");
@@ -85,6 +86,7 @@
       <button class="btn primary lg submit" type="submit" disabled={busy}>
         {#if busy}<span class="spinner sm"></span>{setup ? "Creating…" : "Signing in…"}{:else}{setup ? "Create administrator" : "Sign in"}<ArrowRight size={18} />{/if}
       </button>
+      {#if isUnreachable(error)}<div class="row"><ChangeServer /></div>{/if}
 
       {#if !setup && providers.length}
         <div class="or"><span>or</span></div>

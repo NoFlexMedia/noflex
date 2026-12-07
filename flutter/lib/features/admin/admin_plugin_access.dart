@@ -382,8 +382,9 @@ class _PluginAccessSheetState extends State<PluginAccessSheet> {
               for (final route in access.publicRoutes)
                 AccountToggle(
                   title: route.key,
-                  detail:
-                      '${route.method} /api/plugins/${plugin.id}/${route.path.replaceFirst(RegExp('^/+'), '')}',
+                  detail: route.perUser
+                      ? 'Each signed-in user gets their own secret address, which acts for them'
+                      : '${route.method} /api/plugins/${plugin.id}/${route.path.replaceFirst(RegExp('^/+'), '')}',
                   value: _public.value.contains(route.key),
                   onChanged: (on) =>
                       _public.value = _toggled(_public.value, route.key, on),

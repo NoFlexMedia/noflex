@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The URL is answered this once; the server keeps only its token's hash.
+mutation CreatePluginWebhookUrl($pluginId: String!, $routeKey: String!) {
+  createPluginWebhookUrl(pluginId: $pluginId, routeKey: $routeKey) { url }
+}

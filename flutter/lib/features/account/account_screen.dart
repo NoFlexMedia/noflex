@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // Sections beside the navigation with room for two panes, one above the other
-// without. Integrations stay on the web.
+// without. Integrations stay on the web, apart from webhook URLs.
 
 import 'dart:async';
 
@@ -27,6 +27,7 @@ import 'account_widgets.dart';
 import 'devices_section.dart';
 import 'exports_section.dart';
 import 'smart_marks_section.dart';
+import 'webhooks_section.dart';
 import 'history_section.dart';
 import 'profile_section.dart';
 import 'servers_section.dart';
@@ -184,7 +185,7 @@ class _SideNav extends StatelessWidget {
           builder: (context) => Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final section in _shownSections())
+              for (final section in _shownSections(controller))
                 _SideNavItem(
                   section: section,
                   selected: controller.section.value == section,
@@ -200,11 +201,17 @@ class _SideNav extends StatelessWidget {
 }
 
 /// Photos only for whoever has it: a library, the right to start one, or
-/// photos shared with them.
-List<AccountSection> _shownSections() => [
+/// photos shared with them. Webhooks only where a plugin offers one, or while
+/// it's open.
+List<AccountSection> _shownSections(AccountController controller) => [
   for (final section in AccountSection.values)
-    if (section != AccountSection.photos ||
-        getIt<SessionService>().photosAvailable.value)
+    if (switch (section) {
+      AccountSection.photos => getIt<SessionService>().photosAvailable.value,
+      AccountSection.webhooks =>
+        controller.webhooks.value.isNotEmpty ||
+            controller.section.value == section,
+      _ => true,
+    })
       section,
 ];
 
@@ -317,7 +324,7 @@ class _SectionChips extends SignalWidget {
         scrollDirection: Axis.horizontal,
         padding: EdgeInsets.fromLTRB(gutter, 6, gutter, 8),
         children: [
-          for (final section in _shownSections())
+          for (final section in _shownSections(controller))
             Padding(
               padding: const EdgeInsets.only(right: 8),
               child: NfChoiceChip(
@@ -354,6 +361,7 @@ class _SectionSliver extends StatelessWidget {
           return const SliverToBoxAdapter(child: PhotosSettingsSection());
         case AccountSection.profile ||
             AccountSection.devices ||
+            AccountSection.webhooks ||
             AccountSection.exports ||
             AccountSection.smart:
           break;
@@ -378,6 +386,7 @@ class _SectionSliver extends StatelessWidget {
       return SliverToBoxAdapter(
         child: switch (section) {
           AccountSection.devices => DevicesSection(controller: controller),
+          AccountSection.webhooks => WebhooksSection(controller: controller),
           AccountSection.exports => ExportsSection(controller: controller),
           AccountSection.smart => SmartMarksSection(controller: controller),
           _ => ProfileSection(controller: controller),

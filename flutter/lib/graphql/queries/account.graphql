@@ -14,4 +14,5 @@ query Account {
   myRestrictions { maxStreamBitrateBps maxConcurrentTranscodes allowUnrated }
   linkedServers { ...LinkedServerFields }
   exportJobs(first: 25) { nodes { ...ExportJobFields } }
+  myPluginWebhooks { id pluginId pluginName routeKey label path createdAt }
 }

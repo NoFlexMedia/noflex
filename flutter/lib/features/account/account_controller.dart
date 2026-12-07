@@ -33,6 +33,7 @@ import '../../graphql/queries/__generated__/set_profile_picture.req.gql.dart';
 import '../../graphql/queries/__generated__/update_profile.req.gql.dart';
 import '../../graphql/queries/__generated__/create_api_key.req.gql.dart';
 import '../../graphql/queries/__generated__/create_device_code.req.gql.dart';
+import '../../graphql/queries/__generated__/create_plugin_webhook_url.req.gql.dart';
 import '../../graphql/queries/__generated__/delete_export_job.req.gql.dart';
 import '../../graphql/queries/__generated__/export_jobs.req.gql.dart';
 import '../../graphql/queries/__generated__/linked_servers.req.gql.dart';
@@ -45,6 +46,7 @@ import '../../graphql/queries/__generated__/set_pin.req.gql.dart';
 import '../../graphql/queries/fragments/__generated__/user_fields.data.gql.dart';
 import '../../graphql/queries/__generated__/remove_linked_server.req.gql.dart';
 import '../../graphql/queries/__generated__/revoke_api_key.req.gql.dart';
+import '../../graphql/queries/__generated__/revoke_plugin_webhook_url.req.gql.dart';
 import '../../graphql/queries/__generated__/revoke_session.req.gql.dart';
 import '../../graphql/queries/__generated__/my_smart_marks.req.gql.dart';
 import '../../graphql/queries/__generated__/prepared_versions.data.gql.dart';
@@ -75,6 +77,7 @@ typedef AccountDeletionTerms = GAccountDeletionData_accountDeletion;
 typedef AccountDevice = GAccountData_myDevices;
 typedef ExportJob = GExportJobFields;
 typedef AccountApiKey = GAccountData_apiKeys;
+typedef AccountWebhook = GAccountData_myPluginWebhooks;
 typedef HistoryRow = GPlayHistoryData_playHistory_nodes;
 
 /// How asking to delete the account went.
@@ -93,6 +96,7 @@ enum AccountSection {
   profile('Profile', PhosphorIconsRegular.user),
   photos('Photos', PhosphorIconsRegular.images),
   devices('Devices', PhosphorIconsRegular.devices),
+  webhooks('Webhooks', PhosphorIconsRegular.webhooksLogo),
   servers('Servers', PhosphorIconsRegular.hardDrives),
   history('History', PhosphorIconsRegular.clockCounterClockwise),
   exports('Offline copies', PhosphorIconsRegular.export),
@@ -283,6 +287,11 @@ class AccountController {
     () => (_data.value?.apiKeys.length ?? 0) - apiKeys.value.length,
   );
 
+  /// Plugins' per-user webhook routes the viewer can make a URL for.
+  late final webhooks = computed<List<AccountWebhook>>(
+    () => _data.value?.myPluginWebhooks.toList() ?? const [],
+  );
+
   final _linkedExports = signal<List<ExportEntry>>(const []);
 
   late final exportJobs = computed<List<ExportEntry>>(() {
@@ -389,7 +398,9 @@ class AccountController {
         unawaited(history.refresh());
       case AccountSection.smart:
         break;
-      case AccountSection.devices || AccountSection.exports:
+      case AccountSection.devices ||
+          AccountSection.webhooks ||
+          AccountSection.exports:
         query.refetch();
       case AccountSection.profile ||
           AccountSection.photos ||
@@ -744,6 +755,38 @@ class AccountController {
     if (data == null) return null;
     query.refetch();
     return data.createApiKey.key;
+  }
+
+  /// The URL, as a service must call it, which the server keeps only a hash
+  /// of. It replaces any URL the viewer had for the route.
+  Future<String?> createWebhookUrl(AccountWebhook hook) async {
+    final data = await _toasts.attempt(
+      () => _graphql.run(
+        GCreatePluginWebhookUrlReq(
+          (b) => b.vars
+            ..pluginId = hook.pluginId
+            ..routeKey = hook.routeKey,
+        ),
+      ),
+    );
+    if (data == null) return null;
+    query.refetch();
+    // A server without a public URL answers a path on itself.
+    return getIt<TokenStore>().absolute(data.createPluginWebhookUrl.url);
+  }
+
+  Future<void> revokeWebhookUrl(AccountWebhook hook) async {
+    final data = await _toasts.attempt(
+      () => _graphql.run(
+        GRevokePluginWebhookUrlReq(
+          (b) => b.vars
+            ..pluginId = hook.pluginId
+            ..routeKey = hook.routeKey,
+        ),
+      ),
+      success: 'URL revoked',
+    );
+    if (data != null) query.refetch();
   }
 
   Future<void> revokeApiKey(String id) async {

@@ -5,6 +5,6 @@ fragment PluginAccessFields on PluginAccess {
   photoPreviews { owners }
   analysis { libraries }
   providerRoutes { contract declared required providers candidates }
-  publicRoutes { key method path granted }
+  publicRoutes { key method path perUser granted }
   durableEvents { topic granted }
 }

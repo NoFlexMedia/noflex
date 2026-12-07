@@ -28,7 +28,7 @@
     "@phosphor-icons/core": "2.1.1",
     "@resvg/resvg-js": "2.6.2",
     "@sveltejs/vite-plugin-svelte": "7.3.3",
-    "@types/node": "24.19.4",
+    "@types/node": "26.6.11",
     "@webos-tools/cli": "3.2.6",
     "abortcontroller-polyfill": "1.7.8",
     "acorn": "8.19.0",

@@ -59,7 +59,7 @@ dependencies:
   phosphor_icons: ^3.0.1
   # Device brands Phosphor doesn't draw; see utils/device_icon.dart.
   simple_icons: ^16.23.0
-  cached_network_image: ^4.0.6
+  cached_network_image: ^4.1.1
 
   device_info_plus: ^13.3.0
   package_info_plus: ^10.2.2

@@ -5,8 +5,6 @@
 // roots live in an IndexedStack so they keep their state; pages push onto one
 // content navigator beside the navigation, never over it.
 
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:signals_flutter/signals_flutter.dart';
@@ -185,28 +183,36 @@ class _ShellContentState extends State<ShellContent> {
   }
 
   @override
-  Widget build(BuildContext context) => NavigatorPopHandler(
-    onPopWithResult: (_) {
-      final nav = getIt<NavService>();
-      final navigator = contentNavigatorKey.currentState;
-      if (navigator != null && navigator.canPop()) {
-        unawaited(navigator.maybePop());
-      } else if (nav.tab.value != ShellTab.home) {
-        nav.tab.value = ShellTab.home;
-      }
-    },
-    child: HeroControllerScope(
-      controller: _heroes,
-      child: Navigator(
-        key: contentNavigatorKey,
-        observers: [getIt<NavService>().placeObserver],
-        onGenerateRoute: (settings) => MaterialPageRoute<void>(
-          settings: settings,
-          builder: (_) => widget.tabRoot,
+  Widget build(BuildContext context) {
+    final nav = getIt<NavService>();
+    return SignalBuilder(
+      builder: (_) => PopScope<void>(
+        // Keep Back in the shell off Home even when the content can't pop.
+        canPop: nav.tab.value == ShellTab.home,
+        child: NavigatorPopHandler<void>(
+          onPopWithResult: (_) async {
+            if (await contentNavigatorKey.currentState?.maybePop() == true) {
+              return;
+            }
+            if (mounted && nav.tab.value != ShellTab.home) {
+              nav.tab.value = ShellTab.home;
+            }
+          },
+          child: HeroControllerScope(
+            controller: _heroes,
+            child: Navigator(
+              key: contentNavigatorKey,
+              observers: [nav.placeObserver],
+              onGenerateRoute: (settings) => MaterialPageRoute<void>(
+                settings: settings,
+                builder: (_) => widget.tabRoot,
+              ),
+            ),
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _TabStack extends SignalWidget {

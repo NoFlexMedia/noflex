@@ -207,7 +207,14 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         child: SignalBuilder(
           builder: (context) {
             final step = _step.value;
-            return Column(
+            final previous = switch (step) {
+              _Step.storage => _Step.intro,
+              _Step.kind when !widget.skipIntro => _Step.intro,
+              _Step.folders => _Step.kind,
+              _Step.name => _Step.folders,
+              _ => null,
+            };
+            final content = Column(
               children: [
                 _TopBar(
                   step: step,
@@ -251,6 +258,13 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   ),
                 ),
               ],
+            );
+            return PopScope<void>(
+              canPop: previous == null,
+              onPopInvokedWithResult: (didPop, _) {
+                if (!didPop && previous != null) _go(previous);
+              },
+              child: content,
             );
           },
         ),

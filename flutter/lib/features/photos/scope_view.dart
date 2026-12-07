@@ -593,13 +593,16 @@ class ScopeView extends StatelessWidget {
     final controller = this.controller;
     final source = controller.source;
     final desktop = !hasCameraRoll;
+    // Hidden tabs still register PopScopes with the shared route.
+    final visible = Visibility.of(context);
     return SignalBuilder(
       builder: (context) {
         final active = controller.selection.active.value;
-        return PopScope(
-          canPop: !active,
+        final handlesBack = active && visible;
+        return PopScope<void>(
+          canPop: !handlesBack,
           onPopInvokedWithResult: (didPop, _) {
-            if (!didPop) controller.selection.clear();
+            if (!didPop && handlesBack) controller.selection.clear();
           },
           child: Stack(
             children: [
@@ -707,6 +710,8 @@ class _AddToAlbumPageState extends State<AddToAlbumPage> {
   Widget build(BuildContext context) {
     final photos = getIt<PhotosService>();
     final me = getIt<SessionService>().viewer.value?.id;
+    // A veto disables the iOS edge swipe before it can reach this page.
+    final interceptBack = Theme.of(context).platform != TargetPlatform.iOS;
     return Scaffold(
       appBar: NfPageBar(
         title: 'Add to ${widget.album.title}',
@@ -729,16 +734,27 @@ class _AddToAlbumPageState extends State<AddToAlbumPage> {
           ),
         ],
       ),
-      body: PhotoTimeline(
-        source: photos.main,
-        header: const SizedBox.shrink(),
-        headerExtent: 0,
-        gutter: context.gutter,
-        selection: _selection,
-        picking: true,
-        canPick: (photo) => photo.ownerId.isEmpty || photo.ownerId == me,
-        ownerName: photos.ownerName,
-        onOpen: (_) {},
+      body: SignalBuilder(
+        builder: (context) {
+          final handlesBack = interceptBack && _selection.active.value;
+          return PopScope<void>(
+            canPop: !handlesBack,
+            onPopInvokedWithResult: (didPop, _) {
+              if (!didPop && handlesBack) _selection.clear();
+            },
+            child: PhotoTimeline(
+              source: photos.main,
+              header: const SizedBox.shrink(),
+              headerExtent: 0,
+              gutter: context.gutter,
+              selection: _selection,
+              picking: true,
+              canPick: (photo) => photo.ownerId.isEmpty || photo.ownerId == me,
+              ownerName: photos.ownerName,
+              onOpen: (_) {},
+            ),
+          );
+        },
       ),
     );
   }

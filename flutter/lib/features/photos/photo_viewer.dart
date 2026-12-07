@@ -417,7 +417,7 @@ class _PhotoViewerState extends State<PhotoViewer> {
             ),
           ],
         );
-        return Material(
+        final body = Material(
           color: Color.fromRGBO(0, 0, 0, fade),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -443,6 +443,13 @@ class _PhotoViewerState extends State<PhotoViewer> {
                 ),
             ],
           ),
+        );
+        return PopScope<void>(
+          canPop: panel == null,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && panel != null) _panel.value = null;
+          },
+          child: body,
         );
       },
     ),

@@ -38,7 +38,6 @@ import '../../widgets/nf_field.dart';
 import '../../widgets/nf_overlays.dart';
 import '../../widgets/nf_state.dart';
 import '../../widgets/user_avatar.dart';
-import '../browse/work_browser.dart';
 import '../player/playback_service.dart';
 
 /// There's no subscription for the room list or who's in a room. A waiting area
@@ -96,6 +95,9 @@ class _WatchRoomsScreenState extends State<WatchRoomsScreen> {
     if (id != null) return list.where((room) => room.id == id).firstOrNull;
     return list.length == 1 ? list.first : null;
   });
+
+  bool get _canShowAllRooms =>
+      _focusId.value != null && _list.value.length > 1 && _focused.value != null;
 
   GraphqlService get _graphql => getIt<GraphqlService>();
   ToastService get _toasts => getIt<ToastService>();
@@ -278,8 +280,21 @@ class _WatchRoomsScreenState extends State<WatchRoomsScreen> {
   @override
   Widget build(BuildContext context) {
     final gutter = context.gutter;
-    return Scaffold(
-      appBar: const NfPageBar(title: 'Watch together'),
+    final interceptBack = Theme.of(context).platform != TargetPlatform.iOS;
+    final page = Scaffold(
+      appBar: AppBar(
+        backgroundColor: NfColors.bg,
+        surfaceTintColor: Colors.transparent,
+        foregroundColor: NfColors.text,
+        // Leave the page even when the lobby intercepts system Back.
+        leading: ModalRoute.of(context)?.impliesAppBarDismissal == true
+            ? BackButton(onPressed: () => Navigator.of(context).pop())
+            : null,
+        title: Text(
+          'Watch together',
+          style: nfText(17, weight: 650, letterSpacing: -0.3),
+        ),
+      ),
       body: RefreshIndicator(
         onRefresh: () async => _rooms.refetch(),
         child: CustomScrollView(
@@ -333,7 +348,7 @@ class _WatchRoomsScreenState extends State<WatchRoomsScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              if (_focusId.value != null && list.length > 1)
+                              if (_canShowAllRooms)
                                 Padding(
                                   padding: const EdgeInsets.only(bottom: 10),
                                   child: NfButton(
@@ -405,6 +420,16 @@ class _WatchRoomsScreenState extends State<WatchRoomsScreen> {
             ),
           ],
         ),
+      ),
+    );
+    return SignalBuilder(
+      builder: (_) => PopScope<void>(
+        // A veto disables the edge swipe entirely on iOS.
+        canPop: !interceptBack || !_canShowAllRooms,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && interceptBack && _canShowAllRooms) _focusId.value = null;
+        },
+        child: page,
       ),
     );
   }

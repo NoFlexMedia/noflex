@@ -146,48 +146,54 @@ class NavService {
     ),
   );
 
-  /// Go to a place from the navigation. It replaces whichever one you're in
-  /// rather than stacking on it, and it fades, since it's a move sideways and not
-  /// a step deeper. Going where you already are returns to its top, or starts it
-  /// over if [fresh].
+  /// Go to a place from the navigation, replacing the current place rather
+  /// than stacking on it. On iOS the stock transition enables edge-swipe back;
+  /// elsewhere it fades, since it's a move sideways and not a step deeper.
+  /// Going where you already are returns to its top, or starts it over if [fresh].
   void open(String place, Widget page, {bool fresh = false}) {
+    final content = _content;
     if (!fresh && this.place.value == place) {
-      _content.popUntil((route) => route.isFirst || _placeOf(route) == place);
+      content.popUntil((route) => route.isFirst || _placeOf(route) == place);
       return;
     }
     final still = _still;
-    unawaited(
-      _content.pushAndRemoveUntil<void>(
-        PageRouteBuilder(
-          settings: RouteSettings(arguments: _PlaceTag(place)),
-          transitionDuration: still ? Duration.zero : NfMotion.destination,
-          reverseTransitionDuration: still
-              ? Duration.zero
-              : NfMotion.destination,
-          pageBuilder: (_, _, _) => page,
-          transitionsBuilder: (_, animation, _, child) {
-            final arriving = CurvedAnimation(
-              parent: animation,
-              curve: NfMotion.easeOut,
-            );
-            return FadeTransition(
-              opacity: arriving,
-              child: AnimatedBuilder(
-                animation: arriving,
-                builder: (_, child) => Transform.translate(
-                  offset: Offset(
-                    0,
-                    NfMotion.destinationRise * (1 - arriving.value),
+    final settings = RouteSettings(arguments: _PlaceTag(place));
+    final route = Theme.of(content.context).platform == TargetPlatform.iOS
+        ? _ContentRoute<void>(
+            settings: settings,
+            builder: (_) => page,
+            still: still,
+          )
+        : PageRouteBuilder<void>(
+            settings: settings,
+            transitionDuration: still ? Duration.zero : NfMotion.destination,
+            reverseTransitionDuration: still
+                ? Duration.zero
+                : NfMotion.destination,
+            pageBuilder: (_, _, _) => page,
+            transitionsBuilder: (_, animation, _, child) {
+              final arriving = CurvedAnimation(
+                parent: animation,
+                curve: NfMotion.easeOut,
+              );
+              return FadeTransition(
+                opacity: arriving,
+                child: AnimatedBuilder(
+                  animation: arriving,
+                  builder: (_, child) => Transform.translate(
+                    offset: Offset(
+                      0,
+                      NfMotion.destinationRise * (1 - arriving.value),
+                    ),
+                    child: child,
                   ),
                   child: child,
                 ),
-                child: child,
-              ),
-            );
-          },
-        ),
-        (route) => route.isFirst,
-      ),
+              );
+            },
+          );
+    unawaited(
+      content.pushAndRemoveUntil<void>(route, (route) => route.isFirst),
     );
   }
 
@@ -494,7 +500,17 @@ class FullWindowRoute<T> extends PageRoute<T> {
 /// the page would take the gesture and go back under them. So it lets the
 /// gesture go unless the shell is on top, and the root navigator takes it.
 class _ContentRoute<T> extends MaterialPageRoute<T> {
-  _ContentRoute({required super.builder, super.settings});
+  _ContentRoute({required super.builder, super.settings, this.still = false});
+
+  final bool still;
+
+  @override
+  Duration get transitionDuration =>
+      still ? Duration.zero : super.transitionDuration;
+
+  @override
+  Duration get reverseTransitionDuration =>
+      still ? Duration.zero : super.reverseTransitionDuration;
 
   @override
   bool get popGestureEnabled {

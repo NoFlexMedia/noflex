@@ -203,6 +203,8 @@ class _SignInScreenState extends State<SignInScreen> {
   final _busy = signal(false);
   final _error = signal('');
   final _code = signal<String?>(null);
+  final _codeSigningIn = signal(false);
+  int _codeAttempt = 0;
   Timer? _poll;
 
   // As the screen opened. Signing in adds the account a moment before the
@@ -249,57 +251,100 @@ class _SignInScreenState extends State<SignInScreen> {
     return Uri.tryParse(trimmed)?.queryParameters['token'] ?? trimmed;
   }
 
+  bool _isCurrentCodeAttempt(int attempt) =>
+      attempt == _codeAttempt && _session.phase.value == AppPhase.auth;
+
+  void _cancelCode() {
+    _codeAttempt++;
+    _poll?.cancel();
+    _poll = null;
+  }
+
+  void _backToSignIn() {
+    final mode = _mode.value;
+    if (mode == _AuthMode.signIn || _codeSigningIn.value) return;
+    batch(() {
+      if (mode == _AuthMode.code) {
+        _cancelCode();
+        _code.value = null;
+        _error.value = '';
+      }
+      _mode.value = _AuthMode.signIn;
+    });
+  }
+
   Future<void> _startCode() async {
-    _mode.value = _AuthMode.code;
-    final graphql = getIt<GraphqlService>();
-    final identity = getIt<DeviceIdentity>();
-    await _run(() async {
-      final data = await graphql.run(
+    if (_mode.value == _AuthMode.code) return;
+    final attempt = ++_codeAttempt;
+    batch(() {
+      _mode.value = _AuthMode.code;
+      _error.value = '';
+    });
+    try {
+      final identity = getIt<DeviceIdentity>();
+      final data = await getIt<GraphqlService>().run(
         GCreateDeviceCodeReq(
           (b) => b.vars
             ..client = identity.clientName
             ..device = identity.name,
         ),
       );
+      if (!_isCurrentCodeAttempt(attempt)) return;
       final code = data.createDeviceCode.code;
       _code.value = code;
-      _poll?.cancel();
-      _poll = Timer.periodic(
-        const Duration(seconds: 3),
-        (_) => _checkCode(code),
-      );
-    });
+      _schedulePoll(attempt, code);
+    } on Exception catch (cause) {
+      if (_isCurrentCodeAttempt(attempt)) _error.value = cause.toString();
+    }
   }
 
-  Future<void> _checkCode(String code) async {
+  void _schedulePoll(int attempt, String code) {
+    // Polling can consume an approval, so don't overlap requests.
+    _poll = Timer(const Duration(seconds: 3), () => _checkCode(attempt, code));
+  }
+
+  Future<void> _checkCode(int attempt, String code) async {
+    if (!_isCurrentCodeAttempt(attempt)) return;
     try {
       final data = await getIt<GraphqlService>().run(
         GPollDeviceCodeReq((b) => b.vars.code = code),
       );
+      if (!_isCurrentCodeAttempt(attempt)) return;
       final result = data.pollDeviceCode;
-      if (result == null) return;
-      _poll?.cancel();
-      await _session.signIn(
-        userId: result.user.id,
-        name: result.user.name,
-        hasPin: result.user.hasPin,
-        access: result.token,
-        refresh: result.refreshToken,
-      );
-    } on ServerUnreachable {
+      if (result != null) {
+        // The session is adopted before the shell is ready, so Back can't
+        // cancel once signIn starts.
+        _codeSigningIn.value = true;
+        await _session.signIn(
+          userId: result.user.id,
+          name: result.user.name,
+          hasPin: result.user.hasPin,
+          access: result.token,
+          refresh: result.refreshToken,
+        );
+        return;
+      }
+    } on Exception catch (cause) {
+      if (!_isCurrentCodeAttempt(attempt)) return;
+      if (_codeSigningIn.value || cause is! ServerUnreachable) {
+        batch(() {
+          _code.value = null;
+          _error.value = cause.toString();
+        });
+        return;
+      }
       // Keep polling; the code outlives a blip.
-    } on ApiError catch (cause) {
-      _poll?.cancel();
-      batch(() {
-        _code.value = null;
-        _error.value = cause.message;
-      });
+    } finally {
+      if (_codeSigningIn.value && _isCurrentCodeAttempt(attempt)) {
+        _codeSigningIn.value = false;
+      }
     }
+    _schedulePoll(attempt, code);
   }
 
   @override
   void dispose() {
-    _poll?.cancel();
+    _cancelCode();
     _username.dispose();
     _password.dispose();
     _invite.dispose();
@@ -321,7 +366,7 @@ class _SignInScreenState extends State<SignInScreen> {
       final adding = _adding;
       // Or bringing back someone whose session ended.
       final returning = tokens.account(_session.signingInFor.value);
-      return _AuthFrame(
+      final frame = _AuthFrame(
         title: switch (mode) {
           _AuthMode.signIn =>
             returning != null
@@ -369,10 +414,7 @@ class _SignInScreenState extends State<SignInScreen> {
               label: 'Back to sign in',
               style: NfButtonStyle.ghost,
               expand: true,
-              onPressed: () {
-                _poll?.cancel();
-                _mode.value = _AuthMode.signIn;
-              },
+              onPressed: _codeSigningIn.value ? null : _backToSignIn,
             ),
           ] else ...[
             if (mode == _AuthMode.invite) ...[
@@ -419,9 +461,9 @@ class _SignInScreenState extends State<SignInScreen> {
               spacing: 6,
               children: [
                 TextButton(
-                  onPressed: () => _mode.value = mode == _AuthMode.invite
-                      ? _AuthMode.signIn
-                      : _AuthMode.invite,
+                  onPressed: mode == _AuthMode.invite
+                      ? _backToSignIn
+                      : () => _mode.value = _AuthMode.invite,
                   child: Text(
                     mode == _AuthMode.invite
                         ? 'I have an account'
@@ -468,6 +510,14 @@ class _SignInScreenState extends State<SignInScreen> {
             ],
           ],
         ],
+      );
+      return PopScope<void>(
+        canPop:
+            mode == _AuthMode.signIn || _session.phase.value != AppPhase.auth,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _backToSignIn();
+        },
+        child: frame,
       );
     },
   );

@@ -30,7 +30,10 @@ void main() {
   setUp(() => getIt.registerSingleton(NavService()));
   tearDown(getIt.reset);
 
-  Future<void> pumpShell(WidgetTester tester) async {
+  Future<void> pumpShell(
+    WidgetTester tester, {
+    Widget tabRoot = const Text('Settings'),
+  }) async {
     await tester.pumpWidget(
       MaterialApp(
         navigatorKey: rootNavigatorKey,
@@ -41,16 +44,68 @@ void main() {
             },
           ),
         ),
-        home: const ShellContent(tabRoot: Text('Settings')),
+        home: ShellContent(tabRoot: tabRoot),
       ),
     );
   }
 
+  testWidgets('swiping back first reaches a PopScope on the tab root', (
+    tester,
+  ) async {
+    final nav = getIt<NavService>()..tab.value = ShellTab.account;
+    var backAttempts = 0;
+    await pumpShell(
+      tester,
+      tabRoot: PopScope<void>(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) backAttempts++;
+        },
+        child: const Text('Settings'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await _swipeBack(tester);
+    expect(backAttempts, 1);
+    expect(nav.tab.value, ShellTab.account);
+
+    nav.tab.value = ShellTab.home;
+    await tester.pumpAndSettle();
+    await _swipeBack(tester);
+    expect(backAttempts, 2);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('swiping back goes to Home before handing Back to Android', (
+    tester,
+  ) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    bool? frameworkHandlesBack;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'SystemNavigator.setFrameworkHandlesBack') {
+          frameworkHandlesBack = call.arguments as bool;
+        }
+        return null;
+      },
+    );
+    final nav = getIt<NavService>()..tab.value = ShellTab.account;
+    await pumpShell(tester);
+    await tester.pumpAndSettle();
+    expect(frameworkHandlesBack, isTrue);
+
+    await _swipeBack(tester);
+    expect(nav.tab.value, ShellTab.home);
+    expect(frameworkHandlesBack, isFalse);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('swiping back closes a sheet over a page, not the page', (
     tester,
   ) async {
+    final nav = getIt<NavService>()..tab.value = ShellTab.account;
     await pumpShell(tester);
-    getIt<NavService>().push<void>(const Text('page')).ignore();
+    nav.push<void>(const Text('page')).ignore();
     await tester.pumpAndSettle();
 
     showModalBottomSheet<void>(
@@ -66,6 +121,7 @@ void main() {
 
     await _swipeBack(tester);
     expect(find.text('page'), findsNothing);
+    expect(nav.tab.value, ShellTab.account);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('swiping back closes a section before leaving Administration', (

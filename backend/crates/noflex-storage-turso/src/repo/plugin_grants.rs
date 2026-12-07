@@ -115,6 +115,9 @@ pub(crate) async fn set(conn: &Connection, plugin: &str, grant: &PluginGrant) ->
             for route in unique(routes) {
                 insert_named(conn, plugin, PUBLIC_ROUTE, route, "", 0).await?;
             }
+            // A route's users' URLs die with its grant, rather than waking
+            // again if it's ever granted back.
+            super::plugin_webhooks::keep_only(conn, plugin, routes).await?;
         }
         PluginGrant::DurableEvents { topics } => {
             for topic in unique(topics) {

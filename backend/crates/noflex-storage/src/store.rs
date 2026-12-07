@@ -24,7 +24,7 @@ use crate::{
         OptimizedVersion, OptimizedVersionStats, OptimizedVersionStatus, PlaySession, Playlist,
         PluginCollectionSync, PluginDataRemoval, PluginKvApply, PluginKvEntry, PluginKvOp,
         PluginKvScope, PluginKvUsage, PluginOverrideRow, PluginSettingWrite, PluginTaskPayload,
-        PluginTaskState, ProviderTag, Recording, RecordingSchedule, RecordingStatus,
+        PluginTaskState, PluginWebhook, ProviderTag, Recording, RecordingSchedule, RecordingStatus,
         RefreshTokenLookup, ScanEvent, ServerReset, Session, SmartTranscodeMark,
         SmartTranscodeOutcome, SmartTranscodingSettings, SourceTag, Tag, TagAssignment,
         TagMetadataMerge, TagSummary, TrickplayAsset, User, UserData, UserPluginSecret,
@@ -1651,7 +1651,8 @@ pub trait Storage:
 
     /// Replace `plugin_id`'s grant of `grant`'s kind (and topic or contract)
     /// with `grant`; an empty one removes it. Duplicates collapse, and a
-    /// provider route keeps its first occurrence's place.
+    /// provider route keeps its first occurrence's place. Public routes no
+    /// longer granted lose their users' webhooks in the same write.
     ///
     /// # Errors
     ///
@@ -1662,6 +1663,32 @@ pub trait Storage:
         plugin_id: &str,
         grant: &crate::PluginGrant,
     ) -> StorageResult<()>;
+
+    // ---- Per-user plugin webhooks ----------------------------------------
+    /// The webhook whose token has `selector`, if any. The caller still
+    /// checks the whole token against its hash.
+    async fn plugin_webhook(&self, selector: &str) -> StorageResult<Option<PluginWebhook>>;
+
+    /// Every webhook `user` holds, in no particular order.
+    async fn user_plugin_webhooks(&self, user: UserId) -> StorageResult<Vec<PluginWebhook>>;
+
+    /// Keep `webhook`, replacing what its user had for its plugin and route,
+    /// whose old token then finds nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::Constraint`](crate::StorageError::Constraint) if its
+    /// user doesn't exist or its selector is taken, changing nothing.
+    async fn put_plugin_webhook(&self, webhook: &PluginWebhook) -> StorageResult<()>;
+
+    /// Remove `user`'s webhook for `plugin_id`'s `route_key`, answering what
+    /// was removed.
+    async fn delete_plugin_webhook(
+        &self,
+        user: UserId,
+        plugin_id: &str,
+        route_key: &str,
+    ) -> StorageResult<Option<PluginWebhook>>;
 
     // ---- Plugin key-value storage --------------------------------------
     /// Fetches a live key. Expired keys are absent.

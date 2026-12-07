@@ -929,6 +929,22 @@ CREATE TABLE IF NOT EXISTS plugin_named_grants (
     PRIMARY KEY (plugin_id, kind, name, provider)
 );
 
+-- Users' secret URLs for plugins' per-user webhook routes, one per user and
+-- route. `selector` finds the row from a URL; only the whole token's SHA-256
+-- is kept. Revoking the route's public grant takes its URLs with it
+-- (`set_plugin_grant`), as does deleting the user.
+CREATE TABLE IF NOT EXISTS plugin_webhooks (
+    plugin_id  TEXT NOT NULL,
+    route_key  TEXT NOT NULL,
+    user_id    BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    selector   TEXT NOT NULL UNIQUE,
+    token_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (plugin_id, route_key, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS plugin_webhooks_user ON plugin_webhooks(user_id);
+
 -- Media analysis jobs; `state_json` is the whole job. Deleting the file
 -- deletes its jobs, so the work and edition need no column of their own.
 -- `queued`, `user_id` and `caller` are what the quotas count by.

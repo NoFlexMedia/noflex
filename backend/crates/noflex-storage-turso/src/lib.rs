@@ -2347,6 +2347,44 @@ impl Storage for TursoStore {
         ))
     }
 
+    async fn plugin_webhook(
+        &self,
+        selector: &str,
+    ) -> StorageResult<Option<noflex_storage::domain::PluginWebhook>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::plugin_webhooks::by_selector(&conn, selector).await
+    }
+
+    async fn user_plugin_webhooks(
+        &self,
+        user: UserId,
+    ) -> StorageResult<Vec<noflex_storage::domain::PluginWebhook>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::plugin_webhooks::for_user(&conn, user).await
+    }
+
+    async fn put_plugin_webhook(
+        &self,
+        webhook: &noflex_storage::domain::PluginWebhook,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Serial, |conn| repo::plugin_webhooks::put(
+            conn, webhook
+        ))
+    }
+
+    async fn delete_plugin_webhook(
+        &self,
+        user: UserId,
+        plugin_id: &str,
+        route_key: &str,
+    ) -> StorageResult<Option<noflex_storage::domain::PluginWebhook>> {
+        transact!(
+            self,
+            Lane::Concurrent,
+            |conn| repo::plugin_webhooks::delete(conn, user, plugin_id, route_key)
+        )
+    }
+
     async fn plugin_settings(
         &self,
         plugin_id: &str,

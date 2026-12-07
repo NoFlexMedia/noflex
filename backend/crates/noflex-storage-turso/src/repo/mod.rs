@@ -43,6 +43,7 @@ pub(crate) mod plugin_kv;
 pub(crate) mod plugin_overrides;
 pub(crate) mod plugin_settings;
 pub(crate) mod plugin_tasks;
+pub(crate) mod plugin_webhooks;
 pub(crate) mod provider_attributions;
 pub(crate) mod ratings;
 pub(crate) mod restrictions;

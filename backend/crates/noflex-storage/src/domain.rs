@@ -900,6 +900,21 @@ pub struct UserPluginSecret {
     pub updated_at: OffsetDateTime,
 }
 
+/// A user's secret URL for one plugin's per-user webhook route. Only the
+/// token's hash is kept, so the URL is shown once, when it's made; making
+/// another replaces it. No GQL derive: the hash stays on the server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginWebhook {
+    pub plugin_id: String,
+    pub route_key: String,
+    pub user_id: UserId,
+    /// The part of the token that finds the row. It proves nothing alone.
+    pub selector: String,
+    /// SHA-256 hex of the whole token.
+    pub token_hash: String,
+    pub created_at: OffsetDateTime,
+}
+
 /// A verified identity owned by an external-auth plugin. Identity lookup is
 /// exclusively by `(plugin_id, issuer, subject)`; profile fields are display
 /// metadata and never participate in account matching.

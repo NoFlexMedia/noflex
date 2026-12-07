@@ -45,6 +45,7 @@ mod plugin_analysis;
 mod plugin_events;
 mod plugin_grants;
 mod plugin_kv;
+mod plugin_webhooks;
 
 /// Run every conformance check against `store`. Panics on the first failure.
 pub async fn run_all<S>(store: &S)
@@ -80,6 +81,7 @@ where
     plugin_analysis::run(store).await;
     plugin_events::run(store).await;
     plugin_grants::run(store).await;
+    plugin_webhooks::run(store).await;
     plugin_task_state_round_trip(store).await;
     plugin_task_queue_fifo(store).await;
     plugin_task_delete_and_clear(store).await;

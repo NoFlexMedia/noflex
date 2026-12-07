@@ -97,7 +97,9 @@ class _WatchRoomsScreenState extends State<WatchRoomsScreen> {
   });
 
   bool get _canShowAllRooms =>
-      _focusId.value != null && _list.value.length > 1 && _focused.value != null;
+      _focusId.value != null &&
+      _list.value.length > 1 &&
+      _focused.value != null;
 
   GraphqlService get _graphql => getIt<GraphqlService>();
   ToastService get _toasts => getIt<ToastService>();
@@ -427,7 +429,8 @@ class _WatchRoomsScreenState extends State<WatchRoomsScreen> {
         // A veto disables the edge swipe entirely on iOS.
         canPop: !interceptBack || !_canShowAllRooms,
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop && interceptBack && _canShowAllRooms) _focusId.value = null;
+          if (!didPop && interceptBack && _canShowAllRooms)
+            _focusId.value = null;
         },
         child: page,
       ),

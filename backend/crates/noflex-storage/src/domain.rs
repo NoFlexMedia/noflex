@@ -2340,8 +2340,7 @@ pub enum PluginEventPayload {
     MediaFileChanged(ScannedMediaFileChange),
 }
 
-/// The head occurrence and its lease for one plugin and topic. The lease
-/// generation is backend-issued; only that generation can settle the attempt.
+/// The next event one plugin is to receive on a topic.
 #[derive(Debug, Clone)]
 pub struct PluginEventDelivery {
     pub id: PluginEventId,
@@ -2350,7 +2349,6 @@ pub struct PluginEventDelivery {
     pub payload: PluginEventPayload,
     pub failures: u32,
     pub sequence: i64,
-    pub generation: i64,
 }
 
 /// Settle a claimed occurrence after (or without) invoking the plugin.

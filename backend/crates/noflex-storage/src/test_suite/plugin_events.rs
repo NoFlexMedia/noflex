@@ -119,12 +119,14 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     };
     assert_eq!(*added, 7);
     assert_eq!(works.added, changes.added[..MAX_DURABLE_SCAN_WORK_IDS]);
-    assert!(
+    assert_eq!(
         store
             .claim_plugin_event("scan-a", topic, now)
             .await
             .unwrap()
-            .is_none()
+            .map(|again| again.id),
+        Some(a.id),
+        "claiming twice reads the same event"
     );
 
     let due = now + Duration::seconds(10);
@@ -163,12 +165,6 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     assert_eq!(retry.id, a.id);
     assert_eq!(retry.failures, 1);
     assert!(
-        !store
-            .settle_plugin_event("scan-a", topic, &a, PluginEventDisposition::Advance, due)
-            .await
-            .unwrap()
-    );
-    assert!(
         store
             .settle_plugin_event(
                 "scan-a",
@@ -179,6 +175,19 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
             )
             .await
             .unwrap()
+    );
+    assert!(
+        !store
+            .settle_plugin_event(
+                "scan-a",
+                topic,
+                &retry,
+                PluginEventDisposition::RetryAt(due + Duration::hours(1)),
+                due
+            )
+            .await
+            .unwrap(),
+        "a cursor never moves back"
     );
     assert_eq!(
         store

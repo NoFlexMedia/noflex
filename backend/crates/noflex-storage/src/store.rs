@@ -1551,9 +1551,11 @@ pub trait Storage:
     ) -> StorageResult<bool>;
 
     // ---- Durable plugin events -----------------------------------------
-    /// Claim at most one retained event, in commit order, for this plugin and
-    /// topic. An unexpired lease or scheduled retry holds that topic at its
-    /// head. The caller must check current plugin authorization before use.
+    /// The first event on `topic` after `plugin`'s cursor, in commit order,
+    /// skipping expired events and Photos libraries'. `None` while a retry or
+    /// deferral holds the cursor at that event. Claiming is a read, so asking
+    /// again returns the same event; the caller is the pair's one consumer
+    /// and checks the plugin's authorization before delivering.
     async fn claim_plugin_event(
         &self,
         plugin: &str,
@@ -1561,9 +1563,11 @@ pub trait Storage:
         now: OffsetDateTime,
     ) -> StorageResult<Option<crate::domain::PluginEventDelivery>>;
 
-    /// Settle only the given lease, returning false if it has been replaced.
-    /// A guest that acted before a lost acknowledgement can receive the same
-    /// event ID again; consumers requiring exactly-once effects dedupe by ID.
+    /// Record how delivering `delivery` went: past it, or held at it until a
+    /// time. Returns `false`, changing nothing, if the cursor is already past
+    /// it. A guest that acted before a lost acknowledgement can receive the
+    /// same event ID again; consumers requiring exactly-once effects dedupe
+    /// by ID.
     async fn settle_plugin_event(
         &self,
         plugin: &str,

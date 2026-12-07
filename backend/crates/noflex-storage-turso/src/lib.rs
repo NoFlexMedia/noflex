@@ -2270,18 +2270,8 @@ impl Storage for TursoStore {
         topic: noflex_storage::domain::DurableTopic,
         now: OffsetDateTime,
     ) -> StorageResult<Option<noflex_storage::domain::PluginEventDelivery>> {
-        {
-            let (_schema, conn) = self.reader().await?;
-            if repo::plugin_events::candidate(&conn, plugin, topic, now)
-                .await?
-                .is_none()
-            {
-                return Ok(None);
-            }
-        }
-        transact!(self, Lane::Serial, |conn| repo::plugin_events::claim(
-            conn, plugin, topic, now
-        ))
+        let (_schema, conn) = self.reader().await?;
+        repo::plugin_events::claim(&conn, plugin, topic, now).await
     }
 
     async fn settle_plugin_event(
@@ -2292,7 +2282,7 @@ impl Storage for TursoStore {
         disposition: noflex_storage::domain::PluginEventDisposition,
         now: OffsetDateTime,
     ) -> StorageResult<bool> {
-        transact!(self, Lane::Serial, |conn| repo::plugin_events::settle(
+        transact!(self, Lane::Concurrent, |conn| repo::plugin_events::settle(
             conn,
             plugin,
             topic,

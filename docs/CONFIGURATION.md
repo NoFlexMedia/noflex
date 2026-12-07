@@ -189,10 +189,10 @@ subscriptions stay best-effort.
 Delivery is ordered per plugin and topic and at least once within retention.
 Deduplicate side effects by the envelope's event ID: an interruption between
 performing an effect and acknowledging it can lead to another attempt. Restarts
-resume from the saved position (an interrupted lease can take up to five minutes
-to expire). A failing guest is retried with exponential backoff and then skipped;
-`hold_until_expiry` instead blocks later events for that pair until the failed
-one expires. Configure 1–10 total attempts and 1–3600 seconds of backoff.
+resume from the saved position. A failing guest is retried with exponential
+backoff and then skipped; `hold_until_expiry` instead blocks later events for
+that pair until the failed one expires. Configure 1–10 total attempts and 1–3600
+seconds of backoff.
 
 Replay keeps each event for seven days, or until every plugin subscribed to its
 topic has acknowledged it, whichever comes first. A topic nobody subscribes to

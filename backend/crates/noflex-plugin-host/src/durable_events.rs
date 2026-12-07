@@ -350,7 +350,6 @@ mod tests {
             },
             failures: 0,
             sequence: 1,
-            generation: 1,
         }
     }
 

@@ -7,7 +7,7 @@ use noflex_storage::{
         PluginEventDisposition, PluginEventId, PluginEventPayload, ScanChanges, ScanEvent,
         ScannedMediaFileChange,
     },
-    error::{StorageError, StorageResult},
+    error::StorageResult,
 };
 use time::{Duration, OffsetDateTime};
 use turso::{Connection, Value};
@@ -17,9 +17,7 @@ use crate::{
     error::{backend, map_turso},
 };
 
-const CURSOR_CAP: i64 = 1024;
 const CURSOR_RETENTION: Duration = Duration::days(30);
-const LEASE: Duration = Duration::minutes(5);
 
 /// Resolve the live event's name and both Photos exclusions in one snapshot.
 pub(crate) async fn library_name(
@@ -164,11 +162,8 @@ pub(crate) async fn prune(
         }
     }
     conn.execute(
-        "DELETE FROM plugin_event_cursors WHERE touched_at <= ?1 AND lease_until <= ?2",
-        [
-            (now - CURSOR_RETENTION).unix_timestamp(),
-            now.unix_timestamp(),
-        ],
+        "DELETE FROM plugin_event_cursors WHERE touched_at <= ?1",
+        [(now - CURSOR_RETENTION).unix_timestamp()],
     )
     .await
     .map_err(map_turso)?;
@@ -186,30 +181,41 @@ fn subscriber(plugin: &str, topic: DurableTopic) -> [Value; 2] {
     ]
 }
 
-/// Cheap read-only preflight; the serial claim repeats all checks before writing.
-pub(crate) async fn candidate(
+/// Read the first event after `plugin`'s cursor, unless a retry holds it.
+/// The acknowledged sequence is bound as a parameter so the topic index
+/// bounds the scan.
+pub(crate) async fn claim(
     conn: &Connection,
     plugin: &str,
     topic: DurableTopic,
     now: OffsetDateTime,
 ) -> StorageResult<Option<PluginEventDelivery>> {
-    let [plugin, topic] = subscriber(plugin, topic);
     let mut rows = conn
         .query(
-            "SELECT e.id, e.library_id, e.occurred_at, e.payload, e.sequence, \
-                    coalesce(c.generation, 0), coalesce(c.pending, 0), \
-                    coalesce(c.failures, 0), coalesce(c.retry_at, 0) \
+            "SELECT acked, pending, failures, retry_at FROM plugin_event_cursors \
+             WHERE plugin = ?1 AND topic = ?2",
+            subscriber(plugin, topic),
+        )
+        .await
+        .map_err(map_turso)?;
+    let (acked, pending, failures, retry_at) = match rows.next().await.map_err(map_turso)? {
+        Some(row) => {
+            let int = |i| col_int(&row.get_value(i).map_err(map_turso)?);
+            (int(0)?, int(1)?, int(2)?, int(3)?)
+        }
+        None => (0, 0, 0, 0),
+    };
+    let mut rows = conn
+        .query(
+            "SELECT e.sequence, e.id, e.library_id, e.occurred_at, e.payload \
              FROM plugin_events e INDEXED BY plugin_events_topic \
-             LEFT JOIN plugin_event_cursors c ON c.plugin = ?1 AND c.topic = ?2 \
-             WHERE e.topic = ?2 AND e.sequence > coalesce(c.acked, 0) \
-             AND coalesce(c.lease_until, 0) <= ?3 AND e.occurred_at > ?4 \
+             WHERE e.topic = ?1 AND e.sequence > ?2 AND e.occurred_at > ?3 \
              AND EXISTS (SELECT 1 FROM libraries l WHERE l.id = e.library_id AND l.kind <> 'photos') \
              AND NOT EXISTS (SELECT 1 FROM photo_libraries p WHERE p.library_id = e.library_id) \
              ORDER BY e.sequence LIMIT 1",
             vec![
-                plugin,
-                topic,
-                Value::Integer(now.unix_timestamp()),
+                Value::Text(topic.as_str().into()),
+                Value::Integer(acked),
                 Value::Integer(expires_before(now)),
             ],
         )
@@ -219,73 +225,31 @@ pub(crate) async fn candidate(
         return Ok(None);
     };
     let int = |i| col_int(&row.get_value(i).map_err(map_turso)?);
-    let sequence = int(4)?;
-    let pending = sequence == int(6)?;
-    if pending && int(8)? > now.unix_timestamp() {
+    let sequence = int(0)?;
+    let held = sequence == pending;
+    if held && retry_at > now.unix_timestamp() {
         return Ok(None);
     }
     Ok(Some(PluginEventDelivery {
         id: PluginEventId(blob_to_uuid(col_blob(
-            &row.get_value(0).map_err(map_turso)?,
-        )?)?),
-        library_id: LibraryId::from_uuid(blob_to_uuid(col_blob(
             &row.get_value(1).map_err(map_turso)?,
         )?)?),
-        occurred_at: OffsetDateTime::from_unix_timestamp(int(2)?).map_err(backend)?,
-        payload: parse_json(col_text(&row.get_value(3).map_err(map_turso)?)?)?,
+        library_id: LibraryId::from_uuid(blob_to_uuid(col_blob(
+            &row.get_value(2).map_err(map_turso)?,
+        )?)?),
+        occurred_at: OffsetDateTime::from_unix_timestamp(int(3)?).map_err(backend)?,
+        payload: parse_json(col_text(&row.get_value(4).map_err(map_turso)?)?)?,
         sequence,
-        generation: int(5)?,
-        failures: if pending {
-            u32::try_from(int(7)?).map_err(backend)?
+        failures: if held {
+            u32::try_from(failures).map_err(backend)?
         } else {
             0
         },
     }))
 }
 
-/// Exclusively lease the head for this plugin/topic; call in the serial lane.
-pub(crate) async fn claim(
-    conn: &Connection,
-    plugin: &str,
-    topic: DurableTopic,
-    now: OffsetDateTime,
-) -> StorageResult<Option<PluginEventDelivery>> {
-    let Some(mut delivery) = candidate(conn, plugin, topic, now).await? else {
-        return Ok(None);
-    };
-    delivery.generation += 1;
-    let [plugin, topic] = subscriber(plugin, topic);
-    let changed = conn
-        .execute(
-            "INSERT INTO plugin_event_cursors \
-            (plugin, topic, pending, generation, failures, lease_until, retry_at, touched_at) \
-         SELECT ?1, ?2, ?3, ?4, ?5, ?6, 0, ?7 \
-         WHERE ?4 > 1 OR (SELECT count(*) FROM plugin_event_cursors) < ?8 \
-         ON CONFLICT(plugin, topic) DO UPDATE SET pending = excluded.pending, \
-            generation = excluded.generation, failures = excluded.failures, \
-            lease_until = excluded.lease_until, retry_at = 0, touched_at = excluded.touched_at",
-            vec![
-                plugin,
-                topic,
-                Value::Integer(delivery.sequence),
-                Value::Integer(delivery.generation),
-                Value::Integer(i64::from(delivery.failures)),
-                Value::Integer((now + LEASE).unix_timestamp()),
-                Value::Integer(now.unix_timestamp()),
-                Value::Integer(CURSOR_CAP),
-            ],
-        )
-        .await
-        .map_err(map_turso)?;
-    if changed == 0 {
-        return Err(StorageError::Constraint(
-            "durable plugin cursor quota reached".into(),
-        ));
-    }
-    Ok(Some(delivery))
-}
-
-/// An old generation cannot advance, defer, or acknowledge a new claim.
+/// Move the cursor past `delivery` or hold it there, unless it has already
+/// passed. A row touches nothing else, so this runs on the concurrent lane.
 pub(crate) async fn settle(
     conn: &Connection,
     plugin: &str,
@@ -294,24 +258,40 @@ pub(crate) async fn settle(
     disposition: PluginEventDisposition,
     now: OffsetDateTime,
 ) -> StorageResult<bool> {
-    let (advance, failures, retry_at) = match disposition {
-        PluginEventDisposition::Advance => (1, 0, 0),
-        PluginEventDisposition::RetryAt(at) => {
-            (0, delivery.failures.saturating_add(1), at.unix_timestamp())
+    let (acked, failures, retry_at) = match disposition {
+        PluginEventDisposition::Advance => (Value::Integer(delivery.sequence), 0, 0),
+        PluginEventDisposition::RetryAt(at) => (
+            Value::Null,
+            delivery.failures.saturating_add(1),
+            at.unix_timestamp(),
+        ),
+        PluginEventDisposition::DeferUntil(at) => {
+            (Value::Null, delivery.failures, at.unix_timestamp())
         }
-        PluginEventDisposition::DeferUntil(at) => (0, delivery.failures, at.unix_timestamp()),
     };
     let [plugin, topic] = subscriber(plugin, topic);
-    let changed = conn.execute(
-        "UPDATE plugin_event_cursors SET acked = CASE WHEN ?5 = 1 THEN pending ELSE acked END, \
-            lease_until = 0, failures = ?6, retry_at = ?7, touched_at = ?8 \
-         WHERE plugin = ?1 AND topic = ?2 AND pending = ?3 AND generation = ?4 AND lease_until <> 0",
-        vec![plugin, topic, Value::Integer(delivery.sequence), Value::Integer(delivery.generation),
-            Value::Integer(advance), Value::Integer(i64::from(failures)), Value::Integer(retry_at),
-            Value::Integer(now.unix_timestamp())],
-    )
-    .await
-    .map_err(map_turso)?;
+    let changed = conn
+        .execute(
+            "INSERT INTO plugin_event_cursors \
+                (plugin, topic, acked, pending, failures, retry_at, touched_at) \
+             VALUES (?1, ?2, coalesce(?3, 0), ?4, ?5, ?6, ?7) \
+             ON CONFLICT (plugin, topic) DO UPDATE SET \
+                acked = coalesce(?3, plugin_event_cursors.acked), pending = excluded.pending, \
+                failures = excluded.failures, retry_at = excluded.retry_at, \
+                touched_at = excluded.touched_at \
+             WHERE plugin_event_cursors.acked < excluded.pending",
+            vec![
+                plugin,
+                topic,
+                acked,
+                Value::Integer(delivery.sequence),
+                Value::Integer(i64::from(failures)),
+                Value::Integer(retry_at),
+                Value::Integer(now.unix_timestamp()),
+            ],
+        )
+        .await
+        .map_err(map_turso)?;
     Ok(changed != 0)
 }
 

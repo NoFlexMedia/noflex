@@ -914,17 +914,16 @@ CREATE INDEX IF NOT EXISTS plugin_events_topic ON plugin_events(topic, sequence)
 CREATE INDEX IF NOT EXISTS plugin_events_expiry ON plugin_events(occurred_at);
 CREATE INDEX IF NOT EXISTS plugin_events_library ON plugin_events(library_id);
 
--- Each subscribing plugin's position in a topic.
+-- Each subscribing plugin's position in a topic: everything through `acked`
+-- is delivered, and `failures` and `retry_at` belong to the event `pending`.
 CREATE TABLE IF NOT EXISTS plugin_event_cursors (
-    plugin      TEXT NOT NULL CHECK (length(plugin) BETWEEN 1 AND 128),
-    topic       TEXT NOT NULL,
-    acked       INTEGER NOT NULL DEFAULT 0,
-    pending     INTEGER NOT NULL,
-    generation  INTEGER NOT NULL,
-    failures    INTEGER NOT NULL,
-    lease_until INTEGER NOT NULL,
-    retry_at    INTEGER NOT NULL,
-    touched_at  INTEGER NOT NULL,
+    plugin     TEXT NOT NULL,
+    topic      TEXT NOT NULL,
+    acked      INTEGER NOT NULL,
+    pending    INTEGER NOT NULL,
+    failures   INTEGER NOT NULL,
+    retry_at   INTEGER NOT NULL,
+    touched_at INTEGER NOT NULL,
     PRIMARY KEY (plugin, topic)
 );
 

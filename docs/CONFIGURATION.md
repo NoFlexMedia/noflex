@@ -159,17 +159,11 @@ Each user an administrator allows can keep their own Photos library, private to 
 | `plugin.assets_dir`  | a release bundle's `assets/` | Folder of files plugins read through `host-assets`, and of [models](#models) placed by hand, each in a folder named for its pin. A pinned model is used from here when its hashes match, and otherwise downloaded. `just server model-fetch <dir>` fills one with every pinned model.                |
 | `plugin.models_dir`  | `models/` under `data_dir`   | Embedding models an administrator adds from Administration → Indexing, downloaded from Hugging Face or copied in by hand: one folder per model, holding an ONNX graph and its `tokenizer.json`. Plugins read it as assets under `models/`. The server's own [models](#models) download into `pinned/` in it.      |
 
-- [`plugin.event_user_grants`](PLUGINS.md#events) assigns direct user events by plugin, topic, and user ID. Default: no grants.
-- [`plugin.media_read_libraries`](PLUGINS.md#media-access) maps plugin IDs to library IDs they may read, subject to the invocation user's access. Default: no grants.
-- [`plugin.photos_preview_users`](PLUGINS.md#managed-photos-previews) maps plugin IDs to exact owner user IDs whose managed still previews they may read while acting for that owner. Default: no grants.
-- [`plugin.provider_routes`](PLUGINS.md#providers) maps the caller and contract to an ordered list of authorized providers. Default: no grants.
+What each plugin may do beyond its sandbox (user events, libraries it reads or analyses, Photos previews, provider routes, public routes, durable events) isn't configuration: administrators [grant](PLUGINS.md#grants) it from Administration → Plugins → Access, and it applies at once.
 
 ### Durable plugin events
 
 ```toml
-[plugin.durable_events]
-webhook = ["scan-completed"]
-
 [plugin.durable_event_retry]
 max_attempts = 5
 initial_backoff_secs = 2
@@ -177,13 +171,14 @@ max_backoff_secs = 60
 on_failure = "skip"
 ```
 
-Opt in by plugin ID and topic (up to 32 subscriptions). The plugin must also
-subscribe in its manifest. The replayable topics are `scan-completed` and
-`media-file-changed` (files added, updated or removed by the library scanner).
-Managed Photos and playback events are excluded. An opt-in replaces live
-delivery for that pair and includes retained occurrences, even ones the
-plugin may have seen through the live path. Manifest scope filters still apply.
-Scan completions have a library scope, but no user or media kind. Other
+An administrator [grants](PLUGINS.md#grants) durable delivery by plugin and
+topic (up to 32 across all plugins); the plugin must subscribe in its
+manifest. `plugin.durable_event_retry` is the retry policy for every one.
+The replayable topics are `scan-completed` and `media-file-changed` (files
+added, updated or removed by the library scanner). Managed Photos and
+playback events are excluded. A grant replaces live delivery for that pair
+and includes retained occurrences, even ones the plugin may have seen through
+the live path. Manifest scope filters still apply. Scan completions have a library scope, but no user or media kind. Other
 subscriptions stay best-effort.
 
 Delivery is ordered per plugin and topic and at least once within retention.

@@ -248,7 +248,7 @@ This registers `/api/plugins/<plugin_id>/items/{id}`. Use `GET`, `HEAD`, `POST`,
 
 Protected routes take an access token or API key in a credential header, not a media token or a query API key. The guest receives the matched route, decoded captures, repeated query pairs, `Accept`, `Accept-Language`, `Content-Type` and any headers the route lists in `headers`, and body bytes. Credentials, cookies and hop-by-hop headers can't be listed and never cross the boundary. The authenticated user and role are revalidated after the upload and bound to the call. A protected route's call acts for its caller, so its imports (`host-library`, `host-tasks`, `host-user-state`, `host-storage`, `host-media`, ...) work as in any user-bound call, subject to their capabilities.
 
-A route declared `public = true` is disabled unless the operator grants its exact key, for example `[plugin.public_routes]` with `my-plugin = ["update-item"]`. Public handlers run anonymously even if credentials accompany the request. Verify the external service's signature in the handler, naming the headers it signs with in the route's `headers`, such as `headers = ["x-hub-signature-256"]`. Keep host-managed OAuth on `external-auth` and `user-link`.
+A route declared `public = true` is disabled unless an administrator [grants](#grants) its exact key. Public handlers run anonymously even if credentials accompany the request. Verify the external service's signature in the handler, naming the headers it signs with in the route's `headers`, such as `headers = ["x-hub-signature-256"]`. Keep host-managed OAuth on `external-auth` and `user-link`.
 
 Requests are buffered by default, up to 256 KiB. An operator-enabled public route can declare `stream_request = true` to receive up to 8 MiB as a backpressured byte stream. Bytes are provisional: the host validates the full upload before committing the HTTP response, not before guest code runs. EOF can also mean the upload failed. Only the handler can read the request, not its response producer. Keep buffered routes when side effects must not start until after upload validation.
 
@@ -266,46 +266,43 @@ Use the same database for backup and restore. Disable, update and uninstall keep
 
 ## Media access
 
-Import `noflex:plugin/host-media@0.1.0` and declare `media.read`. An operator must explicitly allow each library in the server config:
-
-```toml
-[plugin.media_read_libraries]
-my-plugin = ["<library UUID>"]
-```
-
-Restart after changing this grant. Calls must be bound to a user who can currently access the media. Name the **media file**, not the work or edition. `info` returns its current revision and bounded scanner summary. Use the revision for `read-at` or a seekable `open-range` reader, which answers `expired` after two minutes; reopen it to continue. Reads are capped at 1 MiB per call; a changed source is rejected rather than silently switching files.
+Import `noflex:plugin/host-media@0.1.0` and declare `media.read`. An administrator must [grant](#grants) each library it may read. Calls must be bound to a user who can currently access the media. Name the **media file**, not the work or edition. `info` returns its current revision and bounded scanner summary. Use the revision for `read-at` or a seekable `open-range` reader, which answers `expired` after two minutes; reopen it to continue. Reads are capped at 1 MiB per call; a changed source is rejected rather than silently switching files.
 
 `video-frame`, `audio-range`, and `image-pixels` return bounded native transforms with explicit output size and format. Frame seeks are approximate; no presentation timestamp is returned. Image metadata is limited to dimensions and orientation. `media.read` cannot open managed Photos files, and never exposes filesystem paths to guests. Files open the way playback opens them, confined to the library's folders.
 
 ### Managed Photos previews
 
-From a protected HTTP route, use `host-media.photo-preview` with `photos.preview` to read the authenticated owner's managed still photo by **work ID**. The operator must list the owner's UUID explicitly:
-
-```toml
-[plugin.photos_preview_users]
-my-plugin = ["<owner UUID>"]
-```
-
-Restart after changing the grant. The result is upright RGB or RGBA pixels at the requested size, up to 1,024 pixels per edge. Only the current preview is eligible: a pending edit or a missing preview does not fall back to the original. Shared photos, trash, and Locked Folder are excluded. The guest never sees original or encoded bytes, EXIF, encryption data, or file paths. The grant does not give analysis jobs access to Photos.
+From a protected HTTP route, use `host-media.photo-preview` with `photos.preview` to read the authenticated owner's managed still photo by **work ID**. An administrator must [grant](#grants) each owner by name. The result is upright RGB or RGBA pixels at the requested size, up to 1,024 pixels per edge. Only the current preview is eligible: a pending edit or a missing preview does not fall back to the original. Shared photos, trash, and Locked Folder are excluded. The guest never sees original or encoded bytes, EXIF, encryption data, or file paths. The grant does not give analysis jobs access to Photos.
 
 ## Media analysis
 
-The `analysis-provider` export declares versioned `[[analysis]]` claims. The operator configures the libraries each analyzer may use in `[plugin.analysis_libraries]`, for example `audio-levels = ["<library UUID>"]`. A job borrows only its current source: bounded PCM, video frames, or still pixels, as declared by the analyzer. Jobs checkpoint between steps. Results are tied to the target, source revision, and provider implementation and model.
+The `analysis-provider` export declares versioned `[[analysis]]` claims. An administrator [grants](#grants) the libraries each analyzer may use; Audio Levels analyses nothing until one is. A job borrows only its current source: bounded PCM, video frames, or still pixels, as declared by the analyzer. Jobs checkpoint between steps. Results are tied to the target, source revision, and provider implementation and model.
 
 Request analysis of visible media with GraphQL `requestMediaAnalysis` or the capability-gated `host-analysis` import. `mediaAnalysisJob` reads or pushes progress and typed results; `cancelMediaAnalysis` cancels work. Opaque extension results are read only by the submitting, still-authorized plugin. Audio Levels implements `noflex/loudness` version `1` and reports RMS and peak dBFS, not LUFS.
 
 ## Providers
 
-A provider exports `provider-operations.handle-operation` and declares `[[providers]]` with `contract` (for example `example/normalize-title`), `major`, `minor` and `operations`. A consumer imports `noflex:plugin/host-providers@0.1.0` and declares `providers.call`. The operator authorizes which providers can serve it, in preference order:
-
-```toml
-[plugin.provider_routes.my-consumer]
-"example/normalize-title" = ["my-provider", "another-provider"]
-```
-
-`discover` matches the operation, exact major, and minimum minor among live allowed providers. `invoke` tries the first compatible provider (or an allowed explicit ID); `invoke-fallback` retries only across providers declaring the operation idempotent. Custom payloads are byte lists of up to 8 MiB each way; pass media by reference (a media file ID and revision the provider reads through `host-media`), not as bytes. Nested calls retain the original deadline, caller budget, and causal identity, and reject cycles. Use `[[provider_dependencies]]` to declare contracts you need; missing required dependencies prevent serving provider calls until resolved.
+A provider exports `provider-operations.handle-operation` and declares `[[providers]]` with `contract` (for example `example/normalize-title`), `major`, `minor` and `operations`. A consumer imports `noflex:plugin/host-providers@0.1.0` and declares `providers.call`. An administrator [grants](#grants) which providers can serve it per contract, in preference order; a route that would close a cycle of required dependencies is refused. `discover` matches the operation, exact major, and minimum minor among live allowed providers. `invoke` tries the first compatible provider (or an allowed explicit ID); `invoke-fallback` retries only across providers declaring the operation idempotent. Custom payloads are byte lists of up to 8 MiB each way; pass media by reference (a media file ID and revision the provider reads through `host-media`), not as bytes. Nested calls retain the original deadline, caller budget, and causal identity, and reject cycles. Use `[[provider_dependencies]]` to declare contracts you need; missing required dependencies prevent serving provider calls until resolved.
 
 `noflex/ratings` and `noflex/text-embeddings` use the existing first-party hooks through `fetch-ratings` and `embed-text`. They're typed in the WIT, so they carry no version: discover or depend on them at 0.0, omitting `major`. Embedding selection and fallback require the exact model identity. A custom provider must opt in with `provider_service = true` before using its own service credentials or allowlisted egress; delegated user IDs are attribution, not permission to read user storage or media.
+
+## Grants
+
+What a manifest declares is never permission. An administrator grants each plugin what it may do beyond its own sandbox from Administration → Plugins → Access, or through GraphQL (`Plugin.access`, and `setPluginEventUsers`, `setPluginMediaLibraries`, `setPluginAnalysisLibraries`, `setPluginPhotoPreviewOwners`, `setPluginProviderRoute`, `setPluginPublicRoutes`, `setPluginDurableEvents`):
+
+| Grant                                                    | Offered when the manifest declares                  | Names                            |
+| -------------------------------------------------------- | --------------------------------------------------- | -------------------------------- |
+| [User events](#events)                                   | a consumed topic about a user                       | users, or everyone               |
+| [Media](#media-access)                                   | `media.read`                                        | libraries                        |
+| [Photos previews](#managed-photos-previews)              | `photos.preview`                                    | owners                           |
+| [Analysis](#media-analysis)                              | `[[analysis]]` claims                               | libraries                        |
+| [Providers](#providers)                                  | `providers.call`                                    | providers per contract, in order |
+| [Public routes](#http-routes)                            | `[[routes]]` with `public = true`                   | route keys                       |
+| [Durable events](CONFIGURATION.md#durable-plugin-events) | a consumed `scan-completed` or `media-file-changed` | topics                           |
+
+- A grant is refused for anything the manifest doesn't declare, and a Photos library is never granted.
+- Grants apply at once, without a reload: new work sees a grant, work already under way never gains from one made after it began, and a revocation stops the next call, event, request, read or replay.
+- Grants live in the database. They outlast a plugin's uninstall, so reinstalling it restores them, and go with a deleted user or library.
 
 ## Settings
 
@@ -482,17 +479,11 @@ Export `event-consumer.on-event` and list desired topics explicitly in the manif
 
 Delivery is best-effort by default. Each plugin has a bounded queue and can miss events without stalling playback or another plugin. Set `event_batching = true` to let the host coalesce up to 16 consecutive transient events with the same topic, version, and scope, within a 10 ms collection window and a 64 KiB batch budget. The default, scrobbles, and durable deliveries always use one envelope per call. A transient batch is not retried if its handler fails.
 
-Use `[[event_subscriptions]]` to match an exact topic/version and optionally filter by library, user, or media kind. Scope IDs are descriptive, not grants. Operators can opt into [durable delivery for scan completions or scanned file changes](CONFIGURATION.md#durable-plugin-events). Use the occurrence ID to deduplicate side effects on replay.
+Use `[[event_subscriptions]]` to match an exact topic/version and optionally filter by library, user, or media kind. Scope IDs are descriptive, not grants. Administrators can [grant](#grants) durable delivery of scan completions or scanned file changes; see [durable plugin events](CONFIGURATION.md#durable-plugin-events). Use the occurrence ID to deduplicate side effects on replay.
 
 Custom topics have a publisher namespace, explicit recipient IDs (or `"*"`), and a schema version in `[[event_publications]]`. `host-events.publish` requires `events.publish` and an independent manifest timer tick. Guest-enqueued tasks and consuming callbacks cannot republish, so chains cannot feed themselves.
 
-A direct event about a user requires a separate operator grant for that plugin and topic. List user UUIDs, or explicitly set `"*"` to include all users. Webhook notifications keep their configured outbound formats; grant only the user events you intend to forward. Restart after changing these settings.
-
-```toml
-[plugin.event_user_grants.webhook]
-work-played = ["<user UUID>"]
-playback-stopped = ["*"]
-```
+A direct event about a user requires a separate [grant](#grants) for that plugin and topic: chosen users, or everyone, those added later included. The topics about a user are `work-played`, `favorite`, `progress-at-stop`, the `playback-*` topics, `transcode-attempted`, `user-changed` and `user-logged-in`. Webhook notifications keep their configured outbound formats; grant only the user events you intend to forward.
 
 ### Scrobbling
 

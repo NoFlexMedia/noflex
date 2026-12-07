@@ -26,15 +26,7 @@ url = "https://ntfy.example.com/noflex"
 auth_token = "my-token"
 ```
 
-User activity is off until an operator grants the subscribed topics and users in `config.toml`. For example, forward marks from one user and playback-stop notifications from all users:
-
-```toml
-[plugin.event_user_grants.webhook]
-work-played = ["<user UUID>"]
-playback-stopped = ["*"]
-```
-
-Restart the server after changing these grants. `work-added` does not contain user activity and does not require this grant.
+User activity is off until an administrator grants the subscribed topics, for chosen users or everyone, in Administration → Plugins → Access. For example, forward marks from one user and playback-stop notifications from all users. Grants apply at once. `work-added` does not contain user activity and does not require a grant.
 
 ## Payload
 
@@ -57,12 +49,7 @@ Every POST carries `content-type: application/json` and a flat body:
 
 ## Delivery
 
-Live deliveries are best effort and are not retried. To enable bounded retries for scan summaries, set `scan_summaries = true` and opt in to [durable plugin events](../../../docs/CONFIGURATION.md#durable-plugin-events):
-
-```toml
-[plugin.durable_events]
-webhook = ["scan-completed"]
-```
+Live deliveries are best effort and are not retried. To enable bounded retries for scan summaries, set `scan_summaries = true` and grant [durable delivery](../../../docs/CONFIGURATION.md#durable-plugin-events) of `scan-completed` in Administration → Plugins → Access.
 
 Durable delivery retries temporary connection failures and HTTP 408, 425, 429, and 5xx responses. Other HTTP rejections (including 401 and 403) are not retried. Redirects are never followed. Retries are limited by the server's retry policy and event retention; delivery is not guaranteed.
 

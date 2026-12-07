@@ -118,7 +118,7 @@ CREATE TABLE IF NOT EXISTS scan_events (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     library_id  BLOB NOT NULL,
     started_at  TEXT NOT NULL,
-    finished_at TEXT,
+    finished_at TEXT NOT NULL,
     added       INTEGER NOT NULL,
     updated     INTEGER NOT NULL,
     removed     INTEGER NOT NULL,
@@ -862,6 +862,73 @@ CREATE TABLE IF NOT EXISTS user_plugin_secrets (
     updated_at TEXT NOT NULL,
     PRIMARY KEY (user_id, plugin_id, key)
 );
+
+-- A plugin's key-value store. The empty scope blob is plugin-wide: NULL
+-- couldn't take part in the primary key, and the nullable user_id gives a
+-- user's keys the cascade.
+CREATE TABLE IF NOT EXISTS plugin_kv (
+    plugin_id  TEXT NOT NULL,
+    scope      BLOB NOT NULL,
+    user_id    BLOB REFERENCES users(id) ON DELETE CASCADE,
+    key        BLOB NOT NULL,
+    value      BLOB NOT NULL,
+    revision   TEXT NOT NULL,
+    expires_at TEXT,
+    size_bytes INTEGER NOT NULL CHECK (size_bytes = length(key) + length(value)),
+    CHECK ((user_id IS NULL AND scope = X'') OR (user_id IS NOT NULL AND scope = user_id)),
+    PRIMARY KEY (plugin_id, scope, key)
+);
+
+CREATE INDEX IF NOT EXISTS plugin_kv_user ON plugin_kv(user_id);
+CREATE INDEX IF NOT EXISTS plugin_kv_usage ON plugin_kv(plugin_id, expires_at, size_bytes);
+
+-- Media analysis jobs; `state_json` is the whole job. Deleting the file
+-- deletes its jobs, so the work and edition need no column of their own.
+CREATE TABLE IF NOT EXISTS plugin_analysis_jobs (
+    id         BLOB PRIMARY KEY,
+    revision   BLOB NOT NULL,
+    user_id    BLOB REFERENCES users(id) ON DELETE CASCADE,
+    file_id    BLOB NOT NULL REFERENCES media_files(id) ON DELETE CASCADE,
+    due_at     TEXT,
+    expires_at TEXT NOT NULL,
+    state_json TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS plugin_analysis_due ON plugin_analysis_jobs(due_at, id);
+CREATE INDEX IF NOT EXISTS plugin_analysis_expiry ON plugin_analysis_jobs(expires_at, id);
+CREATE INDEX IF NOT EXISTS plugin_analysis_user ON plugin_analysis_jobs(user_id);
+CREATE INDEX IF NOT EXISTS plugin_analysis_file ON plugin_analysis_jobs(file_id);
+
+-- The durable outbox plugins replay: scan completions and scanned file
+-- changes, in commit order per topic.
+CREATE TABLE IF NOT EXISTS plugin_events (
+    sequence    INTEGER PRIMARY KEY AUTOINCREMENT,
+    id          BLOB NOT NULL UNIQUE CHECK (length(id) = 16),
+    topic       TEXT NOT NULL,
+    library_id  BLOB NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    occurred_at INTEGER NOT NULL,
+    payload     TEXT NOT NULL CHECK (length(CAST(payload AS BLOB)) <= 16384)
+);
+
+CREATE INDEX IF NOT EXISTS plugin_events_topic ON plugin_events(topic, sequence);
+CREATE INDEX IF NOT EXISTS plugin_events_expiry ON plugin_events(occurred_at);
+CREATE INDEX IF NOT EXISTS plugin_events_library ON plugin_events(library_id);
+
+-- Each subscribing plugin's position in a topic.
+CREATE TABLE IF NOT EXISTS plugin_event_cursors (
+    plugin      TEXT NOT NULL CHECK (length(plugin) BETWEEN 1 AND 128),
+    topic       TEXT NOT NULL,
+    acked       INTEGER NOT NULL DEFAULT 0,
+    pending     INTEGER NOT NULL,
+    generation  INTEGER NOT NULL,
+    failures    INTEGER NOT NULL,
+    lease_until INTEGER NOT NULL,
+    retry_at    INTEGER NOT NULL,
+    touched_at  INTEGER NOT NULL,
+    PRIMARY KEY (plugin, topic)
+);
+
+CREATE INDEX IF NOT EXISTS plugin_event_cursors_idle ON plugin_event_cursors(touched_at);
 
 -- Scrubbing thumbnails: one asset per edition, sprite sheets beneath it.
 -- `source_fingerprint` identifies the media it was rendered from (see the

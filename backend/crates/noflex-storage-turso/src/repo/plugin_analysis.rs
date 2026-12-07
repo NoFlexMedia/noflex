@@ -161,8 +161,8 @@ pub(crate) async fn put(
         }
         conn.execute(
             "INSERT INTO plugin_analysis_jobs \
-             (id, revision, due_at, expires_at, state_json, user_id, work_id, edition_id, file_id) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT (id) DO NOTHING",
+             (id, revision, due_at, expires_at, state_json, user_id, file_id) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (id) DO NOTHING",
             turso::params![
                 id,
                 revision,
@@ -170,8 +170,6 @@ pub(crate) async fn put(
                 expires,
                 json,
                 user,
-                uuid_to_blob(job.target.work.into_uuid()),
-                uuid_to_blob(job.target.edition.into_uuid()),
                 uuid_to_blob(job.target.file.into_uuid()),
             ],
         )

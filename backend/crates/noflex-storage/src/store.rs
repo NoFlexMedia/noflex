@@ -1534,9 +1534,15 @@ pub trait Storage:
     /// The current library name for a public plugin event, or `None` if the
     /// library is missing, has the Photos subtype, or has the legacy Photos kind.
     async fn plugin_event_library_name(&self, library: LibraryId) -> StorageResult<Option<String>>;
-    /// Record a finished scan, returning `true` only when its public outbox
-    /// notification was inserted. Missing and Photos libraries still get scan
-    /// history. A repeated occurrence ID is a no-op even after outbox expiry.
+    /// Record a finished scan and append its outbox event as `id`, returning
+    /// `true` only when the event was appended: missing and Photos libraries
+    /// get scan history alone.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::InvalidInput`](crate::error::StorageError::InvalidInput)
+    /// if `event` has no `finished_at`; an error if `id` is already in the
+    /// outbox.
     async fn complete_scan(
         &self,
         id: crate::domain::PluginEventId,

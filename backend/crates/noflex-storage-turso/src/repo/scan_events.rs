@@ -12,8 +12,8 @@ use crate::{
 };
 
 const INSERT: &str = "INSERT INTO scan_events (\
-    library_id, started_at, finished_at, added, updated, removed, errored, completion_id\
-) VALUES (?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(completion_id) DO NOTHING";
+    library_id, started_at, finished_at, added, updated, removed, errored\
+) VALUES (?1,?2,?3,?4,?5,?6,?7)";
 
 /// Record completion and publish the outbox payload in one serial transaction.
 pub(crate) async fn complete(
@@ -33,10 +33,7 @@ pub(crate) async fn complete(
         Value::Integer(i64::from(event.updated)),
         Value::Integer(i64::from(event.removed)),
         Value::Integer(i64::from(event.errored)),
-        Value::Blob(uuid_to_blob(id.0)),
     ];
-    if conn.execute(INSERT, params).await.map_err(map_turso)? == 0 {
-        return Ok(false);
-    }
+    conn.execute(INSERT, params).await.map_err(map_turso)?;
     super::plugin_events::append_scan(conn, id, event, finished, works).await
 }

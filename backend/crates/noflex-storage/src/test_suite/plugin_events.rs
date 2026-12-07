@@ -72,21 +72,11 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
         library_id: legacy.id,
         ..scan.clone()
     };
-    let legacy_id = PluginEventId::default();
     assert!(
         !store
-            .complete_scan(legacy_id, &legacy_scan, &changes)
+            .complete_scan(PluginEventId::default(), &legacy_scan, &changes)
             .await
             .unwrap()
-    );
-    legacy.kind = LibraryKind::Movies;
-    store.upsert_library(&legacy).await.unwrap();
-    assert!(
-        !store
-            .complete_scan(legacy_id, &legacy_scan, &changes)
-            .await
-            .unwrap(),
-        "suppressed completion still reserves its ID in scan history"
     );
     let topic = DurableTopic::ScanCompleted;
     assert!(
@@ -110,7 +100,6 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
             .is_err()
     );
     assert!(store.complete_scan(id, &scan, &changes).await.unwrap());
-    assert!(!store.complete_scan(id, &scan, &changes).await.unwrap());
     assert!(
         store
             .complete_scan(second_id, &scan, &changes)
@@ -210,10 +199,6 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
             .is_none()
     );
     store.prune_plugin_events(expired).await.unwrap();
-    assert!(
-        !store.complete_scan(id, &scan, &changes).await.unwrap(),
-        "pruning payloads does not erase the completion identity"
-    );
     assert!(
         store
             .claim_plugin_event("scan-fresh", topic, now)

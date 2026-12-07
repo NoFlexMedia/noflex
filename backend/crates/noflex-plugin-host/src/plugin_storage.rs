@@ -183,6 +183,8 @@ impl host_storage::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
                 .await
                 .map_err(|e| failure(&ns.plugin, e))?;
             live(&ns.activation)?;
+            tracing::info!(target: crate::audit::TARGET, plugin = %ns.plugin, event = "plugin_storage_get",
+                found = value.is_some());
             Ok(value.map(entry))
         }
         .await)
@@ -221,6 +223,8 @@ impl host_storage::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
                 .await
                 .map_err(|e| failure(&ns.plugin, e))?;
             live(&ns.activation)?;
+            tracing::info!(target: crate::audit::TARGET, plugin = %ns.plugin, event = "plugin_storage_list",
+                entries = rows.len());
             let next = if rows.len() > limit as usize {
                 rows.pop();
                 rows.last().map(|row| row.key.clone())
@@ -246,7 +250,8 @@ impl host_storage::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
             live(&ns.activation)?;
             let outcome = ns.store.plugin_kv_apply(&ns.plugin.0, ns.scope, &ops).await
                 .map_err(|e| failure(&ns.plugin, e))?;
-            tracing::debug!(target: "noflex_plugin::audit", plugin = %ns.plugin, operations = ops.len(), ?outcome, "plugin storage batch");
+            tracing::info!(target: crate::audit::TARGET, plugin = %ns.plugin, event = "plugin_storage_apply",
+                operations = ops.len(), ?outcome);
             Ok(match outcome {
                 PluginKvApply::Applied => Outcome::Applied,
                 PluginKvApply::Conflict => Outcome::Conflict,

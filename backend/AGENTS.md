@@ -44,6 +44,7 @@ A crate's `lib.rs` is the right starting point. Crates marked with an `AGENTS.md
 
 - Versions are defined once in `[workspace.dependencies]`; crates use `{ workspace = true }`, `noflex-*` crates listed first.
 - Time is `time` (`OffsetDateTime`), never `chrono`.
+- **Turso comes from `NoFlexMedia/turso`** (`[patch.crates-io]` in `Cargo.toml`), the pinned release plus fixes upstream hasn't taken. Bumping `turso` means rebasing that branch onto the new tag and moving every patched crate's `rev`; a patch whose version no longer matches is dropped with only a warning.
 - No ORMs. Storage backends write SQL and prepared statements directly.
 
 ## Code Style

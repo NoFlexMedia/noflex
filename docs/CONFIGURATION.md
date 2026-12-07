@@ -317,7 +317,14 @@ Each pack is its vendor's wheel on PyPI, pinned by checksum in `packaging/accele
 
 Every two seconds the server rates each of CPU, memory, disk and network as **normal**, **elevated** or **critical**. The highest is the host's level, shown with its reasons in Administration → Resources and exported as `noflex_host_pressure_level`.
 
-Above normal, background work waits: plugins' scheduled tasks, `more` continuations and queued payloads; the metadata, artwork, ratings and embedding sweeps; trickplay, episode thumbnails, film art, intro and credits detection; and starting an optimized version. A running optimized version continues. Work someone is waiting on (searches, identifying a title by hand, playback, sign-in) never waits.
+Pressure is how background work makes way for everything else: other programs, playback and scans. Above normal, background work waits on the resources it uses, and memory holds back all of it:
+
+- Network: the metadata, artwork and ratings sweeps.
+- CPU and disk: trickplay, episode thumbnails, film art, intro and credits detection, plugins' media analysis, Photos' pictures, edits, copies, imports and encryption, and starting an optimized version.
+- CPU: Photos' analysis and grouping, and the search embedding sweep.
+- Everything: plugins' scheduled tasks, `more` continuations, queued payloads and event deliveries.
+
+A running optimized version continues. Work someone is waiting on (searches, identifying a title by hand, playback, sign-in) never waits.
 
 | Resource | Elevated                                                                     | Critical                                     |
 | -------- | ---------------------------------------------------------------------------- | -------------------------------------------- |
@@ -326,9 +333,9 @@ Above normal, background work waits: plugins' scheduled tasks, `more` continuati
 | Disk     | a NoFlex disk ≥ 70% busy (50% during playback), or tasks stalled on IO > 25% | ≥ 95% busy, or all tasks stalled on IO > 25% |
 | Network  | ≥ 3% of TCP segments resent (2% during playback)                             | never                                        |
 
-- Other work is CPU used by everything but the server's own process; ffmpeg counts as other work.
+- Other work is CPU used by everything but the server's own process and the ffmpeg its background work starts; playback's ffmpeg counts as other work. Disk readings leave out the background work's share of the disks' traffic, so a sweep's own reads never hold back the next.
 - Under a cgroup limit lower than the host's memory (a container, a systemd `MemoryMax=`), memory is judged against that limit, counting reclaimable page cache as available.
-- Network pressure is congestion, since a link's capacity can't be known without testing it: retransmissions while sending at least 1 Mbit/s.
+- Network pressure is congestion, since a link's capacity can't be known without testing it: retransmissions, once at least 500 TCP segments went out in the sample.
 - CPU, disk and network rise after two samples in a row, memory at once. A level drops after 30 seconds below it.
 - PSI and TCP counters are Linux-only. Elsewhere memory is judged by what's available, and network never raises pressure.
 - While memory is critical, each plugin runs at most 8 calls at once, idle plugins that have grown are recycled (`pressure.reclaim`), and search models unused for a minute are unloaded.

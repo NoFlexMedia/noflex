@@ -19,7 +19,7 @@ use noflex_core::{LibraryId, WorkId};
 use noflex_graphql::PhotoConversionWake;
 use noflex_plugin_host::{
     BackgroundGate, BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, PressureHandle,
-    RunGuard,
+    RunGuard, pressure::Resource,
 };
 use noflex_storage::{PhotoAsset, ResealedFile, StorageError};
 use sha2::{Digest as _, Sha256};
@@ -111,7 +111,7 @@ impl Converter {
     pub fn spawn(self: Arc<Self>) {
         tokio::spawn(async move {
             let mut landed = self.ingest.landed();
-            let mut gate = self.pressure.gate();
+            let mut gate = self.pressure.gate(&[Resource::Cpu, Resource::Disk]);
             loop {
                 let run = self.task.start();
                 let converted = self.run_with(Some((&run, &mut gate)), None).await;

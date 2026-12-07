@@ -325,8 +325,12 @@ impl SystemStatusService {
         };
         let readings = Readings {
             // The first sample has no interval to measure CPU over.
-            cpu_others_percent: (host.cpu.usage_percent > 0.0)
-                .then(|| (host.cpu.usage_percent - host.process.cpu_percent_of_host).max(0.0)),
+            cpu_others_percent: (host.cpu.usage_percent > 0.0).then(|| {
+                (host.cpu.usage_percent
+                    - host.process.cpu_percent_of_host
+                    - host.pressure.background_cpu_percent.unwrap_or(0.0))
+                .max(0.0)
+            }),
             mem_available_bytes: host.pressure.mem_available_bytes,
             mem_limit_bytes: host.pressure.mem_limit_bytes,
             mem_psi: host.pressure.mem_psi,
@@ -336,8 +340,15 @@ impl SystemStatusService {
                 .map(|d| d.busy_percent)
                 .reduce(f32::max),
             io_psi: host.pressure.io_psi,
+            disk_background_share: background_share(
+                host.pressure.background_io_bytes_per_sec,
+                disks
+                    .devices
+                    .iter()
+                    .map(|d| d.read_bytes_per_sec + d.write_bytes_per_sec)
+                    .sum(),
+            ),
             tcp_segments: host.pressure.tcp_segments,
-            net_tx_bytes_per_sec: Some(host.network_total.tx_bytes_per_sec as u64),
             playing,
         };
         Self::lock(&self.deps.pressure).observe(readings, tokio::time::Instant::now());
@@ -822,6 +833,13 @@ async fn content_loop(service: Weak<SystemStatusService>) {
         };
         service.refresh_contents().await;
     }
+}
+
+/// The share of NoFlex's disks' traffic its background tools moved, from
+/// `background` bytes a second of `total`. Unknown with nothing moving.
+fn background_share(background: Option<f64>, total: f64) -> Option<f32> {
+    let background = background?;
+    (total > 0.0).then(|| (background / total).min(1.0) as f32)
 }
 
 fn set_content(loc: &mut StorageLocation, measured: &Measured) {

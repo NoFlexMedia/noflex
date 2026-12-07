@@ -16,7 +16,7 @@ use std::{
 use image::{RgbImage, imageops};
 use noflex_core::{DomainEvent, DomainEventBus, ImageKind, TonemapCurve, WorkId, WorkKind};
 use noflex_plugin_host::{
-    BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, PressureHandle,
+    BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, PressureHandle, pressure::Resource,
 };
 use noflex_storage::{
     Storage,
@@ -169,7 +169,7 @@ impl MovieArtWorker {
     /// Generate what's missing for every film past its grace period. Films that
     /// failed within the last day are skipped.
     pub async fn run_sweep(&self) {
-        let mut gate = self.pressure.gate();
+        let mut gate = self.pressure.gate(&[Resource::Cpu, Resource::Disk]);
         let run = self.task.start();
         run.step(BackgroundStep::MovieArt, None);
         for kind in [ImageKind::Primary, ImageKind::Backdrop] {

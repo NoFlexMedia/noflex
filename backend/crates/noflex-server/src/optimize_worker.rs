@@ -17,7 +17,7 @@ use noflex_graphql::{
     PlaybackSessionService,
     smart::{LikelyOptions, likely_watched, marked_works, playable_sources},
 };
-use noflex_plugin_host::{PluginRegistry, PressureHandle};
+use noflex_plugin_host::{PluginRegistry, PressureHandle, pressure::Resource};
 use noflex_storage::{
     RequestUser, Storage,
     domain::{
@@ -119,7 +119,7 @@ impl OptimizeWorker {
             if let Err(error) = self.storage.requeue_running_optimized_versions().await {
                 tracing::warn!(%error, "smart transcoding: requeue after restart failed");
             }
-            let mut gate = self.pressure.gate();
+            let mut gate = self.pressure.gate(&[Resource::Cpu, Resource::Disk]);
             let mut last_plan: Option<Instant> = None;
             let plan_every = Duration::from_secs(self.config.plan_interval_secs.max(60));
             let mut woken = false;

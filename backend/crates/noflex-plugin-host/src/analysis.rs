@@ -37,6 +37,7 @@ use crate::{
         AudioFormat, Container, ImageRequest, MediaError, MediaInfo, MediaRevision, StreamKind,
         Transform,
     },
+    pressure::Resource as PressureResource,
 };
 
 mod bindings {
@@ -610,7 +611,7 @@ impl AnalysisService {
         task: BackgroundTaskHandle,
     ) -> AnalysisWorker {
         AnalysisWorker(tokio::spawn(async move {
-            let mut gate = pressure.gate();
+            let mut gate = pressure.gate(&[PressureResource::Cpu, PressureResource::Disk]);
             let mut prune_at = Instant::now();
             let mut changes = self.grants.subscribe();
             loop {

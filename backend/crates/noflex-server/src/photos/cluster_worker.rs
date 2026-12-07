@@ -14,6 +14,7 @@ use std::{sync::Arc, time::Duration};
 
 use noflex_plugin_host::{
     BackgroundGate, BackgroundStep, BackgroundTaskHandle, PressureHandle, RunGuard,
+    pressure::Resource,
 };
 use noflex_storage::photo_intelligence::{ClusteringState, DetectionKind};
 use time::OffsetDateTime;
@@ -55,7 +56,7 @@ impl People {
     /// through `task`.
     pub fn spawn(self: Arc<Self>, pressure: PressureHandle, task: BackgroundTaskHandle) {
         tokio::spawn(async move {
-            let mut gate = pressure.gate();
+            let mut gate = pressure.gate(&[Resource::Cpu]);
             loop {
                 tokio::select! {
                     () = self.wake.notified() => tokio::time::sleep(SETTLE).await,

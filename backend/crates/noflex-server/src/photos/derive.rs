@@ -31,7 +31,7 @@ use image::{
 use noflex_core::{LibraryId, MediaFileId};
 use noflex_plugin_host::{
     BackgroundGate, BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, PressureHandle,
-    RunGuard,
+    RunGuard, pressure::Resource,
 };
 use noflex_storage::{
     Derivation, PhotoAsset, PhotoDerivative, PhotoDerivativeKind, PhotoFile, PhotoFileOrigin,
@@ -410,7 +410,7 @@ impl Deriver {
     pub fn spawn(self: Arc<Self>) {
         tokio::spawn(async move {
             let mut landed = self.ingest.landed();
-            let mut gate = self.pressure.gate();
+            let mut gate = self.pressure.gate(&[Resource::Cpu, Resource::Disk]);
             loop {
                 let run = self.task.start();
                 let settled = self.run_with(Some((&run, &mut gate))).await;

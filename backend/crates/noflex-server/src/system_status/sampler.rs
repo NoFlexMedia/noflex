@@ -55,6 +55,11 @@ pub struct PressureInputs {
     pub io_psi: Option<Psi>,
     /// TCP segments sent and resent since the previous sample.
     pub tcp_segments: Option<TcpSegments>,
+    /// CPU NoFlex's background tools used, in percent of the host.
+    pub background_cpu_percent: Option<f32>,
+    /// Bytes per second NoFlex's background tools read from and wrote to
+    /// storage.
+    pub background_io_bytes_per_sec: Option<f64>,
 }
 
 /// NoFlex's own byte counters at one instant, each `(received, sent)`
@@ -76,6 +81,8 @@ pub struct HostSampler {
     prev_cpu_times: HashMap<String, CpuTimes>,
     /// Each child's CPU ticks at the last sample, by pid.
     prev_child_ticks: HashMap<u32, u64>,
+    /// Each background tool's storage bytes at the last sample, by pid.
+    prev_background_io: HashMap<u32, u64>,
     /// TCP `(OutSegs, RetransSegs)` at the last sample.
     prev_tcp: Option<(u64, u64)>,
     /// NoFlex's own cgroup v2 directory, when it has one.
@@ -102,6 +109,7 @@ impl HostSampler {
             prev_io: None,
             prev_cpu_times: HashMap::new(),
             prev_child_ticks: HashMap::new(),
+            prev_background_io: HashMap::new(),
             prev_tcp: None,
             cgroup: own_cgroup(),
             prev_at: None,
@@ -160,20 +168,45 @@ impl HostSampler {
             }
             self.prev_cpu_times = times;
         }
-        if let Some(ticks) = child_ticks() {
-            out.process.child_processes = Some(u32::try_from(ticks.len()).unwrap_or(u32::MAX));
-            out.process.children_cpu_percent = elapsed.map(|dt| {
-                // A child new since the last sample started within it, so
-                // all its time falls in the interval.
-                let spent: u64 = ticks
+        if let Some(children) = child_stats() {
+            out.process.child_processes = Some(u32::try_from(children.len()).unwrap_or(u32::MAX));
+            // A child new since the last sample started within it, so all
+            // its time and I/O fall in the interval.
+            let spent = |only_background: bool| -> u64 {
+                children
                     .iter()
-                    .map(|(pid, &t)| {
-                        t.saturating_sub(self.prev_child_ticks.get(pid).copied().unwrap_or(0))
+                    .filter(|(_, c)| !only_background || c.background)
+                    .map(|(pid, c)| {
+                        c.ticks
+                            .saturating_sub(self.prev_child_ticks.get(pid).copied().unwrap_or(0))
+                    })
+                    .sum()
+            };
+            let percent =
+                |ticks: u64, dt: f64| (ticks as f64 / clock_ticks_per_sec() / dt * 100.0) as f32;
+            out.process.children_cpu_percent = elapsed.map(|dt| percent(spent(false), dt));
+            let cores = out.cpu.logical_cores.max(1) as f32;
+            out.pressure.background_cpu_percent =
+                elapsed.map(|dt| percent(spent(true), dt) / cores);
+            let background_io: HashMap<u32, u64> = children
+                .iter()
+                .filter(|(_, c)| c.background)
+                .filter_map(|(&pid, _)| Some((pid, child_io_bytes(pid)?)))
+                .collect();
+            out.pressure.background_io_bytes_per_sec = elapsed.filter(|&dt| dt > 0.0).map(|dt| {
+                let moved: u64 = background_io
+                    .iter()
+                    .map(|(pid, &bytes)| {
+                        bytes.saturating_sub(self.prev_background_io.get(pid).copied().unwrap_or(0))
                     })
                     .sum();
-                (spent as f64 / clock_ticks_per_sec() / dt * 100.0) as f32
+                moved as f64 / dt
             });
-            self.prev_child_ticks = ticks;
+            self.prev_child_ticks = children
+                .into_iter()
+                .map(|(pid, c)| (pid, c.ticks))
+                .collect();
+            self.prev_background_io = background_io;
         }
         if let Some(networks) = self.networks.as_mut() {
             networks.refresh(true);
@@ -659,17 +692,48 @@ fn child_pids() -> Option<Vec<u32>> {
     )
 }
 
-/// CPU ticks (user and system) each running child has used, by pid.
-fn child_ticks() -> Option<HashMap<u32, u64>> {
+/// A running child's CPU ticks and whether it's a background tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ChildStat {
+    /// User and system ticks used.
+    ticks: u64,
+    /// Niced, as `subprocess::background_command` starts the tools sweeps
+    /// run; playback's ffmpeg runs at the default priority.
+    background: bool,
+}
+
+/// Each running child, by pid.
+fn child_stats() -> Option<HashMap<u32, ChildStat>> {
     Some(
         child_pids()?
             .into_iter()
             .filter_map(|pid| {
                 let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-                Some((pid, parse_stat_ticks(&stat)?))
+                Some((pid, parse_child_stat(&stat)?))
             })
             .collect(),
     )
+}
+
+/// Bytes a child has read from and written to storage.
+fn child_io_bytes(pid: u32) -> Option<u64> {
+    let (read, write) = parse_proc_io(&std::fs::read_to_string(format!("/proc/{pid}/io")).ok()?)?;
+    Some(read.saturating_add(write))
+}
+
+/// [`ChildStat`] from a `/proc/<pid>/stat`.
+fn parse_child_stat(stat: &str) -> Option<ChildStat> {
+    // Fields after the command's close: state is 3rd, nice the 19th.
+    let nice: i64 = stat
+        .get(stat.rfind(')')? + 1..)?
+        .split_whitespace()
+        .nth(16)?
+        .parse()
+        .ok()?;
+    Some(ChildStat {
+        ticks: parse_stat_ticks(stat)?,
+        background: nice > 0,
+    })
 }
 
 /// utime plus stime from a `/proc/<pid>/stat`. The command name is in
@@ -1019,6 +1083,16 @@ mod tests {
     fn stat_ticks_skip_a_command_name_with_spaces() {
         let stat = "42 (ff mpeg) R 1 42 42 0 -1 4194304 340 0 0 0 7 3 0 0 20 0 1 0 1 1 1";
         assert_eq!(parse_stat_ticks(stat), Some(10));
+    }
+
+    #[test]
+    fn a_niced_child_is_a_background_tool() {
+        let stat = |nice| {
+            format!("42 (ffmpeg) R 1 42 42 0 -1 4194304 340 0 0 0 7 3 0 0 30 {nice} 1 0 1 1 1")
+        };
+        let child = |nice| parse_child_stat(&stat(nice)).map(|c| c.background);
+        assert_eq!(child(10), Some(true));
+        assert_eq!(child(0), Some(false), "playback's ffmpeg");
     }
 
     #[test]

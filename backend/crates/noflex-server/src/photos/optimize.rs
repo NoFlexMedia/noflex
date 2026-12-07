@@ -31,7 +31,7 @@ use std::{io::Write as _, sync::Arc, time::Duration};
 use noflex_core::MediaFileId;
 use noflex_plugin_host::{
     BackgroundGate, BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, PressureHandle,
-    RunGuard,
+    RunGuard, pressure::Resource,
 };
 use noflex_storage::{
     Optimization, PhotoAsset, PhotoFidelity, PhotoFile, PhotoFileOrigin, PhotoFileRole,
@@ -111,7 +111,7 @@ impl Optimizer {
     pub fn spawn(self: Arc<Self>) {
         tokio::spawn(async move {
             let mut landed = self.ingest.landed();
-            let mut gate = self.pressure.gate();
+            let mut gate = self.pressure.gate(&[Resource::Cpu, Resource::Disk]);
             loop {
                 let run = self.task.start();
                 let made = self.optimize_with(Some((&run, &mut gate))).await;

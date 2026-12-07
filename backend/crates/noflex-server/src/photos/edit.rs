@@ -71,7 +71,7 @@ use image::{DynamicImage, RgbImage};
 use noflex_core::{EditionId, MediaFileId, WorkId};
 use noflex_plugin_host::{
     BackgroundGate, BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, PressureHandle,
-    RunGuard,
+    RunGuard, pressure::Resource,
 };
 use noflex_storage::{
     EditRender, Edition, MediaFile, PhotoAdjustments, PhotoAsset, PhotoCrop, PhotoDerivative,
@@ -131,7 +131,7 @@ impl EditRenderer {
 
     pub fn spawn(mut self) {
         tokio::spawn(async move {
-            let mut gate = self.pressure.gate();
+            let mut gate = self.pressure.gate(&[Resource::Cpu, Resource::Disk]);
             loop {
                 let run = self.task.start();
                 while self.run_with(Some((&run, &mut gate))).await > 0 {}

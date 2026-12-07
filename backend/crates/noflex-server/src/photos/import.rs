@@ -30,7 +30,7 @@ use noflex_auth::Principal;
 use noflex_core::{MediaFileId, PhotoImportId, WorkId};
 use noflex_graphql::photos::{PhotoCaller, PhotoVaultError};
 use noflex_photos::takeout::{Sidecar, TakeoutJson, pair_sidecars, parse_json};
-use noflex_plugin_host::{BackgroundGate, BackgroundStep, PressureHandle};
+use noflex_plugin_host::{BackgroundGate, BackgroundStep, PressureHandle, pressure::Resource};
 use noflex_storage::{
     ImportedPhotoDetails, PhotoEditRecipe, PhotoImport, PhotoImportArchive, PhotoImportSource,
     PhotoImportState, PhotoLocation, PhotoMedia, PhotoUpload, StorageError, UploadStart,
@@ -996,7 +996,13 @@ impl PhotoVault {
             self.give_up_on_stale_imports(OffsetDateTime::now_utc())
                 .await;
             match self.storage.next_queued_photo_import().await {
-                Ok(Some(import)) => self.run_import_with(import, Some(pressure.gate())).await,
+                Ok(Some(import)) => {
+                    self.run_import_with(
+                        import,
+                        Some(pressure.gate(&[Resource::Cpu, Resource::Disk])),
+                    )
+                    .await
+                }
                 Ok(None) => {
                     let _ = tokio::time::timeout(
                         Duration::from_secs(600),

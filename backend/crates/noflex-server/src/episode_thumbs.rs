@@ -11,7 +11,7 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use noflex_core::{DomainEvent, DomainEventBus, ImageKind, WorkId, WorkKind};
 use noflex_plugin_host::{
-    BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, PressureHandle,
+    BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, PressureHandle, pressure::Resource,
 };
 use noflex_storage::{
     Storage,
@@ -132,7 +132,7 @@ impl EpisodeThumbWorker {
     /// Generate a thumb for every episode still lacking one. Episodes
     /// that failed within the last day are skipped.
     pub async fn run_sweep(&self) {
-        let mut gate = self.pressure.gate();
+        let mut gate = self.pressure.gate(&[Resource::Cpu, Resource::Disk]);
         let run = self.task.start();
         run.step(BackgroundStep::EpisodeThumbnails, None);
         let mut cursor = None;

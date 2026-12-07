@@ -7,7 +7,7 @@ use std::{
 
 use noflex_core::{DomainEvent, DomainEventBus, EditionId, WorkKind, events::AnalysisFeature};
 use noflex_plugin_host::{
-    BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, PressureHandle,
+    BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, PressureHandle, pressure::Resource,
 };
 use noflex_storage::{
     Storage,
@@ -158,7 +158,7 @@ impl TrickplayWorker {
     }
 
     async fn run_sweep_on(&self, events: Option<&DomainEventBus>) {
-        let mut gate = self.pressure.gate();
+        let mut gate = self.pressure.gate(&[Resource::Cpu, Resource::Disk]);
         let run = self.task.start();
         run.step(BackgroundStep::Trickplay, None);
         let mut cursor = None;

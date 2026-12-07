@@ -6,10 +6,14 @@
 // memory reclaimer and the `host-load` import read it through a
 // `PressureHandle`.
 //
+// Pressure is how background work yields to the foreground: other programs,
+// and NoFlex's own playback and scans. It never counts NoFlex's background
+// tools, so sweeps don't hold each other back through it.
+//
 // The host enforces it: background work waits through a `BackgroundGate`
-// whatever plugins do. Plugins see the same levels, never raw figures, so
-// thresholds stay the host's to tune and third-party code learns nothing about
-// the machine beyond "busy".
+// whatever plugins do, and only on the resources it says it uses. Plugins see
+// the same levels, never raw figures, so thresholds stay the host's to tune and
+// third-party code learns nothing about the machine beyond "busy".
 //
 // Levels are coarse and smoothed. CPU, disk and network need two samples in a
 // row over a threshold to climb, so a page load or a thumbnail doesn't defer
@@ -58,8 +62,11 @@ const IO_CRITICAL_PSI_FULL: f32 = 25.0;
 /// being indirect and noisy, it never makes network critical.
 const NET_ELEVATED_RETRANS: f64 = 0.03;
 const NET_ELEVATED_RETRANS_PLAYING: f64 = 0.02;
-/// Below 1 Mbit/s sent, a few lost segments say nothing about congestion.
-const NET_MIN_TX_BYTES_PER_SEC: u64 = 125_000;
+/// Fewest TCP segments sent in a sample for its resends to mean anything:
+/// about 3 Mbit/s over a 2 s sample. Interface bytes can't stand in for this,
+/// as UDP (QUIC, WireGuard) moves them without TCP: a server sending 200 KB/s
+/// that way sent 4 TCP segments a sample, so one resend read as 25%.
+const NET_MIN_SEGMENTS: u64 = 500;
 
 /// How much other work the host is doing, from least to most. Ordered, so
 /// the overall level is the highest of the resources'.
@@ -97,7 +104,8 @@ pub enum Resource {
 }
 
 impl Resource {
-    const ALL: [Resource; 4] = [
+    /// Every resource, for work that may lean on any of them.
+    pub const ALL: [Resource; 4] = [
         Resource::Cpu,
         Resource::Memory,
         Resource::Disk,
@@ -123,9 +131,10 @@ pub struct Psi {
 /// can't provide is `None` and judges nothing.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Readings {
-    /// CPU used by everything but NoFlex's own process, in percent of the
-    /// host. ffmpeg counts as other work, being a child process; the host's
-    /// own background batches don't, so they never hold themselves back.
+    /// CPU used by everything but NoFlex's own process and its background
+    /// tools, in percent of the host. Playback's ffmpeg counts as other work,
+    /// as background work makes way for it; the background tools' ffmpeg
+    /// doesn't, so sweeps never hold each other back.
     pub cpu_others_percent: Option<f32>,
     /// Memory still available to NoFlex: the host's, or its cgroup's when
     /// that is lower.
@@ -137,11 +146,13 @@ pub struct Readings {
     /// Utilization of the busiest disk holding NoFlex folders, in percent.
     pub disk_busy_percent: Option<f32>,
     pub io_psi: Option<Psi>,
+    /// The share of that disk's traffic NoFlex's background tools moved,
+    /// from 0 to 1. Disk judgements discount it, so a sweep's own reads
+    /// don't hold back the sweeps after it. `None` counts all of it.
+    pub disk_background_share: Option<f32>,
     /// TCP segments sent since the last sample, and how many of those were
     /// retransmissions, host-wide.
     pub tcp_segments: Option<TcpSegments>,
-    /// Bytes per second sent on non-loopback interfaces.
-    pub net_tx_bytes_per_sec: Option<u64>,
     /// Streams playing right now, paused ones not counted.
     pub playing: u32,
 }
@@ -278,12 +289,23 @@ impl PressureHandle {
         self.rx.clone()
     }
 
-    /// A gate for one stream of background work.
-    pub fn gate(&self) -> BackgroundGate {
+    /// A gate for one stream of background work, which leans on `uses`.
+    /// It waits only while one of those, or memory, is above normal: a
+    /// sweep that only calls providers needn't wait out a busy disk.
+    pub fn gate(&self, uses: &'static [Resource]) -> BackgroundGate {
         BackgroundGate {
             handle: self.clone(),
+            uses,
             blocked_since: None,
         }
+    }
+
+    /// The highest level among `uses` and memory, which everything uses.
+    pub fn level_of(&self, uses: &[Resource]) -> Level {
+        let pressure = self.rx.borrow();
+        uses.iter()
+            .map(|&resource| pressure.level(resource))
+            .fold(pressure.memory, Level::max)
     }
 }
 
@@ -294,16 +316,18 @@ impl PressureHandle {
 #[derive(Debug, Clone)]
 pub struct BackgroundGate {
     handle: PressureHandle,
+    uses: &'static [Resource],
     blocked_since: Option<Instant>,
 }
 
 impl BackgroundGate {
-    /// Whether the work may run now: at [`Level::Normal`], or once it has
+    /// Whether the work may run now: with the resources it uses at
+    /// [`Level::Normal`], or once it has
     /// waited [`PressureSettings::max_defer`] (six times that while critical)
     /// since it was first refused, so work on a host that never quiets still
     /// runs, one turn per wait. An admission restarts the wait.
     pub fn try_admit(&mut self) -> bool {
-        let level = self.handle.overall();
+        let level = self.handle.level_of(self.uses);
         let Some(limit) = self.limit(level) else {
             self.blocked_since = None;
             return true;
@@ -329,7 +353,9 @@ impl BackgroundGate {
             if self.try_admit() {
                 return;
             }
-            let limit = self.limit(self.handle.overall()).unwrap_or_default();
+            let limit = self
+                .limit(self.handle.level_of(self.uses))
+                .unwrap_or_default();
             let waited = self.blocked_since.map_or(Duration::ZERO, |s| s.elapsed());
             tokio::select! {
                 changed = rx.changed() => if changed.is_err() {
@@ -538,14 +564,21 @@ fn judge(resource: Resource, r: &Readings) -> (Level, Option<String>) {
             (level, detail.filter(|_| level > Level::Normal))
         }
         Resource::Disk => {
-            let busy = r.disk_busy_percent;
-            let psi = r.io_psi.unwrap_or_default();
+            // What's left once NoFlex's background tools are taken out. A
+            // stall doesn't split by bytes moved, but nothing better tells
+            // whose it was, and a sweep must not wait out its own reads.
+            let others = 1.0 - r.disk_background_share.unwrap_or(0.0).clamp(0.0, 1.0);
+            let busy = r.disk_busy_percent.map(|b| b * others);
+            let psi = r.io_psi.map_or_else(Psi::default, |p| Psi {
+                some_avg10: p.some_avg10 * others,
+                full_avg10: p.full_avg10 * others,
+            });
             let elevated = if playing {
                 DISK_ELEVATED_PLAYING
             } else {
                 DISK_ELEVATED
             };
-            let busy_detail = |b: f32| format!("disk {b:.0}% busy{during}");
+            let busy_detail = |b: f32| format!("disk {b:.0}% busy with other work{during}");
             let (level, detail) = if busy.is_some_and(|b| b >= DISK_CRITICAL) {
                 (Level::Critical, busy.map(busy_detail))
             } else if psi.full_avg10 > IO_CRITICAL_PSI_FULL {
@@ -572,12 +605,9 @@ fn judge(resource: Resource, r: &Readings) -> (Level, Option<String>) {
             (level, detail)
         }
         Resource::Network => {
-            let (Some(tcp), Some(tx)) = (r.tcp_segments, r.net_tx_bytes_per_sec) else {
+            let Some(tcp) = r.tcp_segments.filter(|t| t.sent >= NET_MIN_SEGMENTS) else {
                 return (Level::Normal, None);
             };
-            if tx < NET_MIN_TX_BYTES_PER_SEC || tcp.sent == 0 {
-                return (Level::Normal, None);
-            }
             let ratio = tcp.retransmitted as f64 / tcp.sent as f64;
             let elevated = if playing {
                 NET_ELEVATED_RETRANS_PLAYING
@@ -701,20 +731,42 @@ mod tests {
 
     #[test]
     fn retransmits_raise_network_only_with_real_traffic() {
-        let lossy = |tx| Readings {
+        let lossy = |sent| Readings {
             tcp_segments: Some(TcpSegments {
-                sent: 1000,
-                retransmitted: 50,
+                sent,
+                retransmitted: sent / 4,
             }),
-            net_tx_bytes_per_sec: Some(tx),
+            ..Default::default()
+        };
+        assert_eq!(levels([lossy(8), lossy(8)]).last(), Some(&Level::Normal));
+        assert_eq!(
+            levels([lossy(2000), lossy(2000)]).last(),
+            Some(&Level::Elevated)
+        );
+    }
+
+    #[test]
+    fn a_disk_busy_with_background_tools_alone_is_normal() {
+        let disk = |share| Readings {
+            disk_busy_percent: Some(90.0),
+            io_psi: Some(Psi {
+                some_avg10: 60.0,
+                full_avg10: 30.0,
+            }),
+            disk_background_share: share,
             ..Default::default()
         };
         assert_eq!(
-            levels([lossy(10_000), lossy(10_000)]).last(),
+            levels([disk(Some(1.0)), disk(Some(1.0))]).last(),
             Some(&Level::Normal)
         );
         assert_eq!(
-            levels([lossy(5_000_000), lossy(5_000_000)]).last(),
+            levels([disk(None), disk(None)]).last(),
+            Some(&Level::Critical)
+        );
+        // Playback's or another program's half still counts.
+        assert_eq!(
+            levels([disk(Some(0.5)), disk(Some(0.5))]).last(),
             Some(&Level::Elevated)
         );
     }
@@ -731,7 +783,7 @@ mod tests {
 
     fn gate(settings: PressureSettings) -> (PressureMonitor, BackgroundGate) {
         let monitor = PressureMonitor::new(settings);
-        let gate = monitor.handle().gate();
+        let gate = monitor.handle().gate(&[Resource::Cpu, Resource::Disk]);
         (monitor, gate)
     }
 
@@ -780,11 +832,39 @@ mod tests {
         assert!(!gate.try_admit(), "an admission restarts the wait");
     }
 
+    #[test]
+    fn a_gate_waits_only_on_what_its_work_uses() {
+        let (mut monitor, mut gate) = gate(DEFER);
+        let lossy = Readings {
+            tcp_segments: Some(TcpSegments {
+                sent: 2000,
+                retransmitted: 500,
+            }),
+            ..Default::default()
+        };
+        let now = Instant::now();
+        monitor.observe(lossy.clone(), now);
+        monitor.observe(lossy, now + TICK);
+        assert_eq!(monitor.handle().overall(), Level::Elevated);
+        assert!(gate.try_admit(), "disk and CPU work ignores the network");
+        assert!(!monitor.handle().gate(&[Resource::Network]).try_admit());
+
+        monitor.observe(memory(1.0), now + TICK * 2);
+        assert!(!gate.try_admit(), "memory holds everything back");
+    }
+
     #[tokio::test(start_paused = true)]
     async fn an_unmonitored_gate_never_waits() {
         let started = Instant::now();
-        PressureHandle::unmonitored().gate().admit().await;
-        assert!(PressureHandle::unmonitored().gate().try_admit());
+        PressureHandle::unmonitored()
+            .gate(&Resource::ALL)
+            .admit()
+            .await;
+        assert!(
+            PressureHandle::unmonitored()
+                .gate(&Resource::ALL)
+                .try_admit()
+        );
         assert_eq!(started.elapsed(), Duration::ZERO);
     }
 }

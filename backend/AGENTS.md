@@ -82,6 +82,7 @@ Don't break these, or those in a crate's `AGENTS.md`, without an architecture di
 - **Plugins are WASM components.** First-party providers ship as `.wasm` too; the server has no native `MetadataProvider`, so first-party code exercises the plugin ABI on every startup.
 - **Plugins own egress.** The host never fetches provider URLs itself; network access goes through `host-net`, allowlisted and audit-logged. The exceptions are the embeddings endpoint an administrator configures, the Hugging Face models they download for local embedding (`noflex-plugin-host/src/model_store.rs`), the accelerator packs they download, only from the URLs pinned in `packaging/accelerators.toml` (`noflex-inference/src/packs.rs`), and pinned model downloads ([`noflex-server`](crates/noflex-server/AGENTS.md#models)).
 - **Every background sweep reports through a `BackgroundTaskHandle`** (`noflex-plugin-host/src/background.rs`), registered in `noflex-server/src/main.rs` and listed as `serverActivity.tasks`. Waits go through `RunGuard::admit`, not `BackgroundGate::admit`, so a pressure wait shows.
+- **A sweep's gate names what it uses** (`PressureHandle::gate`), and waits only on those and memory. Pressure is for making way for other programs, playback and scans; sweeps never yield to each other through it.
 - **The scanner writes serially, in walk order**; only ffprobe runs ahead (`noflex-scanner/src/prefetch.rs`).
 
 ### Plugin ABI versioning

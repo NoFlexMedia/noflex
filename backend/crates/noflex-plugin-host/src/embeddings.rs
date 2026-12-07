@@ -31,7 +31,8 @@ use tokio::{
 };
 
 use crate::{
-    EmbedDocument, EmbedInput, PluginRegistry, PressureHandle, pressure::Level,
+    EmbedDocument, EmbedInput, PluginRegistry, PressureHandle,
+    pressure::{Level, Resource},
     registry::embed_inputs,
 };
 
@@ -146,11 +147,12 @@ async fn worker(
 
 /// What the gate reads of the host. A trait so tests can script a host.
 trait Load: Send {
-    /// CPU used by everything but this process, in percent of the host, as
-    /// of the latest sample. ffmpeg counts, being a child process; the batch
-    /// that just ran doesn't, or it would keep the next from ever starting.
+    /// CPU used by everything but this process and its background tools,
+    /// in percent of the host, as of the latest sample. Playback's ffmpeg
+    /// counts; the batch that just ran doesn't, or it would keep the next
+    /// from ever starting.
     fn others_percent(&mut self) -> f32;
-    /// The host's overall pressure.
+    /// The host's pressure on what embedding uses: CPU and memory.
     fn level(&mut self) -> Level;
 }
 
@@ -164,7 +166,7 @@ impl Load for HostLoad {
     }
 
     fn level(&mut self) -> Level {
-        self.0.overall()
+        self.0.level_of(&[Resource::Cpu])
     }
 }
 

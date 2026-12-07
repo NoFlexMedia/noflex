@@ -20,7 +20,7 @@ use noflex_core::{
 };
 use noflex_plugin_host::{
     BackgroundGate, BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, PressureHandle,
-    RunGuard,
+    RunGuard, pressure::Resource,
 };
 use noflex_segments::{
     audio::AudioPrint,
@@ -162,7 +162,7 @@ impl SegmentWorker {
     /// series that gained one, then searches every edition missing a current
     /// scan. Failures are logged and backed off.
     pub async fn sweep(&self) {
-        let mut gate = self.pressure.gate();
+        let mut gate = self.pressure.gate(&[Resource::Cpu, Resource::Disk]);
         let run = self.task.start();
         run.step(BackgroundStep::AudioPrints, None);
         let mut printed: HashSet<WorkId> = HashSet::new();

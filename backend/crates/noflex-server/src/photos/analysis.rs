@@ -34,6 +34,7 @@ use noflex_photos::places::Gazetteer;
 use noflex_plugin_host::{
     BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, Inference, PressureHandle,
     inference::{Needs, Workload},
+    pressure::Resource,
 };
 use noflex_storage::{
     PhotoAsset, PhotoDerivativeKind,
@@ -528,7 +529,7 @@ impl PhotoAnalysisWorker {
         let slots = self.slots();
         let wanted = slots.all();
         let storage = self.ingest.storage().clone();
-        let mut gate = self.pressure.gate();
+        let mut gate = self.pressure.gate(&[Resource::Cpu]);
         let mut analysed = 0;
         let mut run = None;
         // Each batch is read from past the last, so a batch of photos put off

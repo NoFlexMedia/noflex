@@ -382,7 +382,7 @@ impl PluginRegistry {
             self.plugins_handle(),
             Arc::clone(&self.grants),
             maintenance,
-            self.pressure().gate(),
+            self.pressure().gate(&crate::pressure::Resource::ALL),
         ));
         self.durable_subscriptions = subscriptions;
         Ok(self)

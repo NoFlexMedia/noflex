@@ -35,7 +35,7 @@ use crate::{
     LoadedPlugin, audit,
     manifest::TaskRegistration,
     plugin::{PluginHealth, TaskOutcome},
-    pressure::{BackgroundGate, PressureHandle},
+    pressure::{BackgroundGate, PressureHandle, Resource},
 };
 
 /// Marks a queue row written by this host's envelope encoder. Rows without
@@ -180,7 +180,7 @@ pub(crate) fn spawn_for_plugin(
             let plugin_id = plugin.id.0.clone();
             let health = Arc::clone(&plugin.health);
             let storage = storage.clone();
-            let gate = pressure.gate();
+            let gate = pressure.gate(&Resource::ALL);
             tokio::spawn(run_task_loop(weak, plugin_id, reg, health, storage, gate))
         })
         .collect()

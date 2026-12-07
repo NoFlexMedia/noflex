@@ -51,6 +51,7 @@ use crate::{
     BackgroundGate, HookKind, PluginId,
     background::{BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, RunGuard},
     metadata_service::{AutoIdentify, MetadataError, MetadataService, RatingsFetch},
+    pressure::Resource,
 };
 
 const SWEEP_PAGE: u32 = 200;
@@ -216,7 +217,7 @@ impl MetadataWorker {
     /// A worker with empty backoff memory.
     pub fn new(service: Arc<MetadataService>) -> Self {
         Self {
-            gate: tokio::sync::Mutex::new(service.pressure().gate()),
+            gate: tokio::sync::Mutex::new(service.pressure().gate(&[Resource::Network])),
             service,
             identify_backoff: Default::default(),
             art_backoff: Default::default(),

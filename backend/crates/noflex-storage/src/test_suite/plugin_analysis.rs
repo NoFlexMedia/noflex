@@ -69,13 +69,6 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
         },
         due_at: now,
     };
-    let mut old = serde_json::to_value(&job.input).unwrap();
-    old.as_object_mut().unwrap().remove("source");
-    assert_eq!(
-        serde_json::from_value::<AnalysisInput>(old).unwrap(),
-        job.input
-    );
-
     let mut wrong = job.clone();
     wrong.target.edition = make_edition(work.id, "Other").id;
     assert!(

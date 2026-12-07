@@ -63,7 +63,6 @@ pub struct AnalysisInput {
     pub revision: String,
     pub implementation: String,
     pub model: String,
-    #[serde(default)]
     pub source: AnalysisSourceKind,
     /// Ordinal among tracks of this kind, absent for a still.
     pub track: Option<u32>,

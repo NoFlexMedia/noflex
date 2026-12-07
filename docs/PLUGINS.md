@@ -1,6 +1,6 @@
 # Plugins
 
-Every integration with the outside world (metadata and artwork providers, external login, scrobblers, notifications, embeddings) is a plugin: a WebAssembly component (`.wasm`) exporting hook interfaces from the WIT package `noflex:plugin@0.1.0` in [`noflex-plugin-wit`](../backend/crates/noflex-plugin-wit/wit/). The server loads plugins at startup, hot-reloads them on change, and calls into them when it needs work done. First-party plugins cross the same boundary yours do. See [Plugin architecture](PLUGIN_ARCHITECTURE.md) for the design beyond the shipped contracts.
+Every integration with the outside world (metadata and artwork providers, external login, scrobblers, notifications, embeddings) is a plugin: a WebAssembly component (`.wasm`) exporting hook interfaces from the WIT package `noflex:plugin@0.1.0` in [`noflex-plugin-wit`](../backend/crates/noflex-plugin-wit/wit/). The server loads plugins at startup, hot-reloads them on change, and calls into them when it needs work done. First-party plugins cross the same boundary yours do.
 
 ## First-party plugins
 

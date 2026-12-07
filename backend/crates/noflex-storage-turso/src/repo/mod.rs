@@ -38,6 +38,7 @@ pub(crate) mod play_sessions;
 pub(crate) mod playlists;
 pub(crate) mod plugin_analysis;
 pub(crate) mod plugin_events;
+pub(crate) mod plugin_grants;
 pub(crate) mod plugin_kv;
 pub(crate) mod plugin_overrides;
 pub(crate) mod plugin_settings;

@@ -2332,6 +2332,21 @@ impl Storage for TursoStore {
         })
     }
 
+    async fn plugin_grants(&self) -> StorageResult<Vec<(String, noflex_storage::PluginGrant)>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::plugin_grants::list(&conn).await
+    }
+
+    async fn set_plugin_grant(
+        &self,
+        plugin_id: &str,
+        grant: &noflex_storage::PluginGrant,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Serial, |conn| repo::plugin_grants::set(
+            conn, plugin_id, grant
+        ))
+    }
+
     async fn plugin_settings(
         &self,
         plugin_id: &str,

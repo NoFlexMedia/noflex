@@ -1643,6 +1643,26 @@ pub trait Storage:
         writes: &[PluginSettingWrite],
     ) -> StorageResult<()>;
 
+    // ---- Plugin grants -------------------------------------------------
+    /// Every plugin's grants, each kind (and topic or contract) once, in no
+    /// particular order. Grants outlive their plugin's uninstall; a deleted
+    /// user or library leaves every grant naming it.
+    async fn plugin_grants(&self) -> StorageResult<Vec<(String, crate::PluginGrant)>>;
+
+    /// Replace `plugin_id`'s grant of `grant`'s kind (and topic or contract)
+    /// with `grant`; an empty one removes it. Duplicates collapse, and a
+    /// provider route keeps its first occurrence's place.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::Constraint`](crate::StorageError::Constraint) if it
+    /// names a user or library that doesn't exist, changing nothing.
+    async fn set_plugin_grant(
+        &self,
+        plugin_id: &str,
+        grant: &crate::PluginGrant,
+    ) -> StorageResult<()>;
+
     // ---- Plugin key-value storage --------------------------------------
     /// Fetches a live key. Expired keys are absent.
     async fn plugin_kv_get(

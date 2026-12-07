@@ -882,6 +882,53 @@ CREATE TABLE IF NOT EXISTS plugin_kv (
 CREATE INDEX IF NOT EXISTS plugin_kv_user ON plugin_kv(user_id);
 CREATE INDEX IF NOT EXISTS plugin_kv_usage ON plugin_kv(plugin_id, expires_at, size_bytes);
 
+-- What administrators let plugins do beyond what their manifests declare,
+-- one table per kind of target. Keyed by plugin ID with no FK, so grants
+-- outlive an uninstall as `plugin_kv` does; a grant naming a user or library
+-- goes with it.
+
+-- Libraries a plugin may read through `host-media` (`media_read`) or analyse
+-- (`analysis`).
+CREATE TABLE IF NOT EXISTS plugin_library_grants (
+    plugin_id  TEXT NOT NULL,
+    kind       TEXT NOT NULL CHECK (kind IN ('media_read', 'analysis')),
+    library_id BLOB NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+    PRIMARY KEY (plugin_id, kind, library_id)
+);
+
+CREATE INDEX IF NOT EXISTS plugin_library_grants_library ON plugin_library_grants(library_id);
+
+-- Users whose direct events on `topic` a plugin receives (`event`), and
+-- owners whose Photos previews it may read (`photos_preview`, no topic). An
+-- event grant without a user is for everyone; the empty scope keys it, as in
+-- `plugin_kv`.
+CREATE TABLE IF NOT EXISTS plugin_user_grants (
+    plugin_id TEXT NOT NULL,
+    kind      TEXT NOT NULL CHECK (kind IN ('event', 'photos_preview')),
+    topic     TEXT NOT NULL,
+    scope     BLOB NOT NULL,
+    user_id   BLOB REFERENCES users(id) ON DELETE CASCADE,
+    CHECK ((kind = 'event') = (topic <> '')),
+    CHECK ((user_id IS NULL AND scope = X'' AND kind = 'event')
+        OR (user_id IS NOT NULL AND scope = user_id)),
+    PRIMARY KEY (plugin_id, kind, topic, scope)
+);
+
+CREATE INDEX IF NOT EXISTS plugin_user_grants_user ON plugin_user_grants(user_id);
+
+-- Grants naming something of a plugin's or the host's: `public_route` keys,
+-- `durable_event` topics, and `provider_route` contracts, each row one
+-- provider the plugin's calls may reach, preferred in `position` order.
+CREATE TABLE IF NOT EXISTS plugin_named_grants (
+    plugin_id TEXT NOT NULL,
+    kind      TEXT NOT NULL CHECK (kind IN ('public_route', 'durable_event', 'provider_route')),
+    name      TEXT NOT NULL,
+    provider  TEXT NOT NULL DEFAULT '',
+    position  INTEGER NOT NULL DEFAULT 0,
+    CHECK ((kind = 'provider_route') = (provider <> '')),
+    PRIMARY KEY (plugin_id, kind, name, provider)
+);
+
 -- Media analysis jobs; `state_json` is the whole job. Deleting the file
 -- deletes its jobs, so the work and edition need no column of their own.
 -- `queued`, `user_id` and `caller` are what the quotas count by.

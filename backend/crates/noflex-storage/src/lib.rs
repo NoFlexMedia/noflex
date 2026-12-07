@@ -26,6 +26,7 @@ pub mod photo_social;
 pub mod photo_versions;
 pub mod photos;
 pub mod plugin_analysis;
+pub mod plugin_grants;
 pub mod query;
 pub mod search;
 pub mod store;
@@ -71,6 +72,7 @@ pub use photos::{
     PhotoDerivative, PhotoDerivativeKind, PhotoFidelity, PhotoLibrary, PhotoLocation, PhotoMedia,
     PhotoMonth, PhotoPolicy, PhotoServerSettings, PhotoUpload, PhotoUsage, UploadStart,
 };
+pub use plugin_grants::{EventAudience, PluginGrant};
 pub use query::{
     HybridQuery, ItemPage, ListTagsQuery, ListWorksQuery, MatchMode, Page, PageCursor, SearchMode,
     SortOrder, TagQuery, WatchedFilter, WorkFacet, WorkFacetValue, WorkFacetValues,

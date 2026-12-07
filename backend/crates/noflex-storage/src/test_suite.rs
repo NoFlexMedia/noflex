@@ -43,6 +43,7 @@ mod photo_social;
 mod photo_vault;
 mod plugin_analysis;
 mod plugin_events;
+mod plugin_grants;
 mod plugin_kv;
 
 /// Run every conformance check against `store`. Panics on the first failure.
@@ -78,6 +79,7 @@ where
     plugin_kv::run(store).await;
     plugin_analysis::run(store).await;
     plugin_events::run(store).await;
+    plugin_grants::run(store).await;
     plugin_task_state_round_trip(store).await;
     plugin_task_queue_fifo(store).await;
     plugin_task_delete_and_clear(store).await;

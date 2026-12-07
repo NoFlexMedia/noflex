@@ -1573,9 +1573,17 @@ pub trait Storage:
         now: OffsetDateTime,
     ) -> StorageResult<bool>;
 
-    /// Remove expired outbox payloads and idle cursors. Claims enforce expiry
-    /// even if this maintenance hasn't run yet.
-    async fn prune_plugin_events(&self, now: OffsetDateTime) -> StorageResult<()>;
+    /// Remove events older than
+    /// [`PLUGIN_EVENT_RETENTION`](crate::domain::PLUGIN_EVENT_RETENTION),
+    /// events every one of `subscribers` (plugin, topic) has acknowledged, and
+    /// cursors idle for 30 days. A topic none of `subscribers` names keeps its
+    /// events for the full retention. Claims skip expired events even before
+    /// this runs.
+    async fn prune_plugin_events(
+        &self,
+        now: OffsetDateTime,
+        subscribers: &[(&str, crate::domain::DurableTopic)],
+    ) -> StorageResult<()>;
 
     // ---- Plugin overrides -----------------------------------------------
     /// Persist a per-(plugin, hook, work_kind) priority override,

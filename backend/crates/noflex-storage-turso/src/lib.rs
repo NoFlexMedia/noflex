@@ -2302,9 +2302,15 @@ impl Storage for TursoStore {
         ))
     }
 
-    async fn prune_plugin_events(&self, now: OffsetDateTime) -> StorageResult<()> {
+    async fn prune_plugin_events(
+        &self,
+        now: OffsetDateTime,
+        subscribers: &[(&str, noflex_storage::domain::DurableTopic)],
+    ) -> StorageResult<()> {
         transact!(self, Lane::Serial, |conn| repo::plugin_events::prune(
-            conn, now
+            conn,
+            now,
+            subscribers
         ))
     }
 

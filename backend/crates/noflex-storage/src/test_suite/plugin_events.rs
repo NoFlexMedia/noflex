@@ -198,7 +198,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
             .unwrap()
             .is_none()
     );
-    store.prune_plugin_events(expired).await.unwrap();
+    store.prune_plugin_events(expired, &[]).await.unwrap();
     assert!(
         store
             .claim_plugin_event("scan-fresh", topic, now)
@@ -234,6 +234,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     store.delete_library(legacy.id).await.unwrap();
     scanned_file_writes_and_removals(store).await;
     scanned_files_exclude_photos(store).await;
+    acknowledged_events_are_pruned(store).await;
 }
 
 async fn scanned_file_writes_and_removals<S: Storage + ?Sized>(store: &S) {
@@ -412,4 +413,71 @@ async fn scanned_files_exclude_photos<S: Storage + ?Sized>(store: &S) {
     );
     store.delete_user(owner.id).await.unwrap();
     store.delete_library(legacy.id).await.unwrap();
+}
+
+/// Claims and acknowledges `plugin`'s events in order until `id`, returning
+/// whether it was still there.
+async fn ack_through<S: Storage + ?Sized>(
+    store: &S,
+    plugin: &str,
+    topic: DurableTopic,
+    id: PluginEventId,
+    now: OffsetDateTime,
+) -> bool {
+    while let Some(delivery) = store.claim_plugin_event(plugin, topic, now).await.unwrap() {
+        assert!(
+            store
+                .settle_plugin_event(
+                    plugin,
+                    topic,
+                    &delivery,
+                    PluginEventDisposition::Advance,
+                    now
+                )
+                .await
+                .unwrap()
+        );
+        if delivery.id == id {
+            return true;
+        }
+    }
+    false
+}
+
+async fn acknowledged_events_are_pruned<S: Storage + ?Sized>(store: &S) {
+    let library = test_library("Pruned scans");
+    store.upsert_library(&library).await.unwrap();
+    let now = OffsetDateTime::now_utc();
+    let scan = ScanEvent {
+        library_id: library.id,
+        started_at: now,
+        finished_at: Some(now),
+        added: 1,
+        updated: 0,
+        removed: 0,
+        errored: 0,
+    };
+    let (first, second) = (PluginEventId::default(), PluginEventId::default());
+    for id in [first, second] {
+        assert!(
+            store
+                .complete_scan(id, &scan, &ScanChanges::default())
+                .await
+                .unwrap()
+        );
+    }
+    let topic = DurableTopic::ScanCompleted;
+    let subscribers = [("prune-a", topic), ("prune-b", topic)];
+
+    assert!(ack_through(store, "prune-a", topic, first, now).await);
+    store.prune_plugin_events(now, &subscribers).await.unwrap();
+    assert!(
+        ack_through(store, "prune-late-1", topic, first, now).await,
+        "a subscriber that hasn't acknowledged it keeps it"
+    );
+    assert!(ack_through(store, "prune-b", topic, first, now).await);
+    store.prune_plugin_events(now, &subscribers).await.unwrap();
+    assert!(!ack_through(store, "prune-late-2", topic, first, now).await);
+    assert!(ack_through(store, "prune-late-3", topic, second, now).await);
+    store.delete_library(library.id).await.unwrap();
 }

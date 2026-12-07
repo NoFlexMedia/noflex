@@ -194,9 +194,11 @@ to expire). A failing guest is retried with exponential backoff and then skipped
 `hold_until_expiry` instead blocks later events for that pair until the failed
 one expires. Configure 1–10 total attempts and 1–3600 seconds of backoff.
 
-Replay retains at most the latest 1,024 events per topic for up to seven days. Scan file
-counts are exact, but each list of changed work IDs contains at most 128 entries.
-An unavailable plugin can miss events that reach either retention limit. Old
+Replay keeps each event for seven days, or until every plugin subscribed to its
+topic has acknowledged it, whichever comes first. A topic nobody subscribes to
+keeps the full seven days, so a new opt-in still replays the last week. Scan file counts are
+exact, but each list of changed work IDs contains at most 128 entries. A plugin
+unavailable for longer than seven days misses what expired meanwhile. Old
 cursors are removed after 30 days of inactivity.
 
 ### `plugin.overrides.<id>`

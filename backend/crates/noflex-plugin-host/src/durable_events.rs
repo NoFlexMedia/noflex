@@ -142,6 +142,11 @@ pub(crate) fn spawn(
     mut gate: BackgroundGate,
 ) -> JoinHandle<()> {
     let mut workers = JoinSet::new();
+    let subscribers: Vec<(String, DurableTopic)> = subscriptions
+        .0
+        .iter()
+        .flat_map(|(id, topics)| topics.iter().map(|&topic| (id.0.clone(), topic)))
+        .collect();
     for (id, topics) in &subscriptions.0 {
         for &topic in topics {
             workers.spawn(replay(
@@ -161,7 +166,13 @@ pub(crate) fn spawn(
             let run = maintenance.start();
             run.step(BackgroundStep::PruningPluginEvents, None);
             run.admit(&mut gate).await;
-            let result = storage.prune_plugin_events(OffsetDateTime::now_utc()).await;
+            let subscribers: Vec<_> = subscribers
+                .iter()
+                .map(|(plugin, topic)| (plugin.as_str(), *topic))
+                .collect();
+            let result = storage
+                .prune_plugin_events(OffsetDateTime::now_utc(), &subscribers)
+                .await;
             run.finished(result.is_ok());
             if let Err(error) = result {
                 tracing::warn!(%error, "durable events: retention failed");

@@ -17,7 +17,6 @@ use crate::{
     error::{backend, map_turso},
 };
 
-const EVENT_CAP: i64 = 1024;
 const CURSOR_CAP: i64 = 1024;
 const CURSOR_RETENTION: Duration = Duration::days(30);
 const LEASE: Duration = Duration::minutes(5);
@@ -121,31 +120,49 @@ async fn append(
         )
         .await
         .map_err(map_turso)?;
-    if inserted == 0 {
-        return Ok(false);
-    }
-    conn.execute(
-        "DELETE FROM plugin_events WHERE topic = ?1 AND sequence <= (\
-             SELECT sequence FROM plugin_events INDEXED BY plugin_events_topic WHERE topic = ?1 \
-             ORDER BY sequence DESC LIMIT 1 OFFSET ?2)",
-        vec![
-            Value::Text(topic.as_str().into()),
-            Value::Integer(EVENT_CAP),
-        ],
-    )
-    .await
-    .map_err(map_turso)?;
-    Ok(true)
+    Ok(inserted != 0)
 }
 
-/// Reclaim expired payloads and cursor slots independently of producer activity.
-pub(crate) async fn prune(conn: &Connection, now: OffsetDateTime) -> StorageResult<()> {
+/// Delete expired events, events every subscriber of their topic has
+/// acknowledged, and idle cursors.
+pub(crate) async fn prune(
+    conn: &Connection,
+    now: OffsetDateTime,
+    subscribers: &[(&str, DurableTopic)],
+) -> StorageResult<()> {
     conn.execute(
         "DELETE FROM plugin_events WHERE occurred_at <= ?1",
         [expires_before(now)],
     )
     .await
     .map_err(map_turso)?;
+    for topic in DurableTopic::ALL {
+        let mut floor = None::<i64>;
+        for &(plugin, _) in subscribers.iter().filter(|(_, t)| *t == topic) {
+            let mut rows = conn
+                .query(
+                    "SELECT acked FROM plugin_event_cursors WHERE plugin = ?1 AND topic = ?2",
+                    subscriber(plugin, topic),
+                )
+                .await
+                .map_err(map_turso)?;
+            let acked = match rows.next().await.map_err(map_turso)? {
+                Some(row) => col_int(&row.get_value(0).map_err(map_turso)?)?,
+                None => 0,
+            };
+            floor = Some(floor.map_or(acked, |floor| floor.min(acked)));
+        }
+        // Without a subscriber, events wait out their retention so a later
+        // grant can replay them.
+        if let Some(floor) = floor.filter(|&floor| floor > 0) {
+            conn.execute(
+                "DELETE FROM plugin_events WHERE topic = ?1 AND sequence <= ?2",
+                vec![Value::Text(topic.as_str().into()), Value::Integer(floor)],
+            )
+            .await
+            .map_err(map_turso)?;
+        }
+    }
     conn.execute(
         "DELETE FROM plugin_event_cursors WHERE touched_at <= ?1 AND lease_until <= ?2",
         [
@@ -307,7 +324,7 @@ mod tests {
     use crate::{TursoStore, transaction};
 
     #[tokio::test]
-    async fn file_retention_does_not_evict_scan_completions() {
+    async fn unread_events_outlive_a_busy_topic() {
         let store = TursoStore::open_temp().await.unwrap();
         store.migrate().await.unwrap();
         let library = Library::default();
@@ -337,20 +354,21 @@ mod tests {
             kind: WorkKind::Movie,
             change: EventChange::Added,
         };
-        let first_retained = PluginEventId::default();
-        for index in 0..=EVENT_CAP {
-            let id = if index == 1 {
-                first_retained
-            } else {
-                PluginEventId::default()
-            };
+        let first = PluginEventId::default();
+        assert!(
+            append_media_change(tx.connection(), first, library.id, file)
+                .await
+                .unwrap()
+        );
+        for _ in 0..2048 {
             assert!(
-                append_media_change(tx.connection(), id, library.id, file)
+                append_media_change(tx.connection(), PluginEventId::default(), library.id, file)
                     .await
                     .unwrap()
             );
         }
         tx.finish(Ok(())).await.unwrap();
+        store.prune_plugin_events(now, &[]).await.unwrap();
 
         let subscriber = "all-events";
         let completion = store
@@ -364,6 +382,6 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(file.id, first_retained);
+        assert_eq!(file.id, first);
     }
 }

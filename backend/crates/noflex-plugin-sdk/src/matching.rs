@@ -63,12 +63,13 @@ pub fn confidences(query: &str, query_year: Option<i32>, candidates: &[Candidate
     let base: Vec<f32> = candidates
         .iter()
         .map(|c| {
+            let (title, named_year) = disambiguated(c.title);
             let similarity = c
                 .aliases
                 .iter()
-                .map(|name| query.similarity(name))
-                .fold(query.similarity(c.title), f32::max);
-            similarity * year_factor(query_year, c.year)
+                .map(|name| query.similarity(disambiguated(name).0))
+                .fold(query.similarity(title), f32::max);
+            similarity * year_factor(query_year, named_year.or(c.year))
         })
         .collect();
     candidates
@@ -122,6 +123,90 @@ pub fn search_attempts(title: &str, year: Option<i32>) -> Vec<(&str, Option<i32>
         .collect()
 }
 
+/// `title` without a trailing disambiguator a provider adds to tell
+/// namesakes apart, `(2013)` or `(US)`, and the year one names. A year
+/// there is the provider's own pick, so it beats a first-air date that may
+/// be a pilot's or a miniseries' ("Battlestar Galactica (2003)" first aired
+/// in 2005 by its listing).
+pub fn disambiguated(title: &str) -> (&str, Option<i32>) {
+    let Some((base, inner)) = title
+        .trim_end()
+        .strip_suffix(')')
+        .and_then(|t| t.rsplit_once('('))
+    else {
+        return (title, None);
+    };
+    let base = base.trim_end();
+    let year = (inner.len() == 4)
+        .then(|| inner.parse::<i32>().ok())
+        .flatten()
+        .filter(|y| (1880..=2200).contains(y));
+    let country = (2..=3).contains(&inner.len()) && inner.bytes().all(|b| b.is_ascii_uppercase());
+    if base.is_empty() || (year.is_none() && !country) {
+        return (title, None);
+    }
+    (base, year)
+}
+
+/// One episode in a provider's listing of a series, specials included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ListedEpisode<'a> {
+    pub season: u32,
+    pub episode: u32,
+    pub title: &'a str,
+}
+
+/// The episode a file numbered `season`/`episode` and titled `title` is,
+/// with how sure that is, from the series' whole `listing`.
+///
+/// The number stands when the provider lists it and its title agrees (or
+/// one holds the other, as a multi-part file's does), or when no other
+/// episode's title clearly does: titles differ in translation
+/// more often than files are misnumbered. Otherwise a title that matches one
+/// episode confidently and leads every other names it, as when a file
+/// follows another order ("Futurama" by production) or files a special as a
+/// season's episode ("The Office - s03e01 - The Christmas Special Part 1"
+/// for Season 0's "Christmas Special (1)"). `None` when the provider lists
+/// neither.
+pub fn episode_in<'a>(
+    season: u32,
+    episode: u32,
+    title: &str,
+    listing: &[ListedEpisode<'a>],
+) -> Option<(ListedEpisode<'a>, f32)> {
+    let numbered = listing
+        .iter()
+        .find(|e| e.season == season && e.episode == episode)
+        .copied();
+    let query = Title::new(title);
+    if let Some(e) = numbered
+        && (query.similarity(e.title) >= CONFIDENT || query.overlaps(e.title))
+    {
+        return Some((e, 1.0));
+    }
+    // A provider may lead titles with a label the file leaves out
+    // ("Session #1: Asteroid Blues").
+    let similarity = |e: &ListedEpisode<'_>| {
+        let after_label = main_title(e.title)
+            .map(|head| e.title[head.len()..].trim_start_matches([' ', ':', '-', '–', '—']));
+        after_label
+            .map_or(0.0, |t| query.similarity(t))
+            .max(query.similarity(e.title))
+    };
+    let mut ranked: Vec<(f32, ListedEpisode<'a>)> =
+        listing.iter().map(|e| (similarity(e), *e)).collect();
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let by_title = match ranked.as_slice() {
+        [(best, e), rest @ ..]
+            if *best >= CONFIDENT && rest.first().is_none_or(|(next, _)| best - next >= 0.05) =>
+        {
+            Some((*e, *best))
+        }
+        _ => None,
+    };
+    by_title.or(numbered.map(|e| (e, 1.0)))
+}
+
 fn year_factor(query: Option<i32>, result: Option<i32>) -> f32 {
     match (query, result) {
         (Some(q), Some(y)) if q == y => 1.0,
@@ -147,6 +232,16 @@ impl Title {
         }
     }
 
+    /// Whether either title's words all appear in the other's, as a
+    /// multi-part file's "Sozin's Comet" does in its first part's
+    /// "Sozin's Comet (1): The Phoenix King".
+    fn overlaps(&self, title: &str) -> bool {
+        let (a, b) = (&self.words, &normalize(title));
+        let within =
+            |x: &Vec<String>, y: &Vec<String>| !x.is_empty() && x.iter().all(|w| y.contains(w));
+        within(a, b) || within(b, a)
+    }
+
     fn similarity(&self, title: &str) -> f32 {
         let (a, b) = (&self.words, &normalize(title));
         if a.is_empty() || b.is_empty() {
@@ -167,7 +262,8 @@ impl Title {
 /// `&` read as "and", apostrophes joined ("Ocean's" is "oceans"), other
 /// punctuation a word break, Roman numerals I–X as digits ("Part I" is
 /// "Part 1"; read the same way on both sides, "I, Robot" still matches), and "the",
-/// "a" and "an" dropped.
+/// "a", "an" and "part" dropped ("Christmas Special Part 1" is a provider's
+/// "Christmas Special (1)").
 pub fn normalize(title: &str) -> Vec<String> {
     let mut spelled = String::with_capacity(title.len());
     for c in title.chars().flat_map(char::to_lowercase) {
@@ -183,7 +279,7 @@ pub fn normalize(title: &str) -> Vec<String> {
     }
     spelled
         .split_whitespace()
-        .filter(|w| !matches!(*w, "the" | "a" | "an"))
+        .filter(|w| !matches!(*w, "the" | "a" | "an" | "part"))
         .map(|w| {
             let numeral = match w {
                 "i" => "1",
@@ -402,6 +498,99 @@ mod tests {
         let scores = confidences("Obsession", None, &results);
         assert_eq!(scores[2], 0.95);
         assert!(scores[3] < scores[2]);
+    }
+
+    #[test]
+    fn a_providers_disambiguator_is_no_part_of_the_title() {
+        assert_eq!(
+            disambiguated("The Americans (2013)"),
+            ("The Americans", Some(2013))
+        );
+        assert_eq!(disambiguated("The Office (US)"), ("The Office", None));
+        assert_eq!(disambiguated("Love (Actually)"), ("Love (Actually)", None));
+        assert_eq!(disambiguated("(2013)"), ("(2013)", None));
+
+        let listed = |title, year| Candidate {
+            title,
+            year: Some(year),
+            ..Candidate::default()
+        };
+        let results = [
+            listed("Battlestar Galactica", 1978),
+            listed("Battlestar Galactica (2003)", 2005),
+        ];
+        let scores = confidences("Battlestar Galactica", Some(2003), &results);
+        assert_eq!(auto_match(&scores), Some(1));
+        let results = [
+            listed("House of Cards", 1990),
+            listed("House of Cards (US)", 2013),
+        ];
+        let scores = confidences("House of Cards", Some(2013), &results);
+        assert_eq!(auto_match(&scores), Some(1));
+    }
+
+    #[test]
+    fn an_episode_is_found_by_number_then_by_title() {
+        let ep = |season, episode, title| ListedEpisode {
+            season,
+            episode,
+            title,
+        };
+        let office = [
+            ep(0, 1, "Christmas Special (1)"),
+            ep(0, 2, "Christmas Special (2)"),
+            ep(1, 1, "Downsize"),
+            ep(2, 1, "Merger"),
+        ];
+        let found = |s, e, t, listing: &[ListedEpisode<'static>]| {
+            episode_in(s, e, t, listing).map(|(e, _)| (e.season, e.episode))
+        };
+        // Filed as a season's episodes, listed as specials.
+        assert_eq!(
+            found(3, 1, "The Christmas Special Part 1", &office),
+            Some((0, 1))
+        );
+        assert_eq!(
+            found(3, 2, "The Christmas Special Part 2 + C", &office),
+            Some((0, 2))
+        );
+        // The number stands when the title agrees or settles nothing.
+        assert_eq!(found(1, 1, "Downsize", &office), Some((1, 1)));
+        assert_eq!(found(1, 1, "Episode 1", &office), Some((1, 1)));
+        assert_eq!(
+            found(1, 1, "Downsizing (Translated)", &office),
+            Some((1, 1))
+        );
+        assert_eq!(found(3, 9, "Episode 9", &office), None);
+
+        // A merged two-parter shifts the provider's numbers; the title
+        // finds the episode the file is.
+        let merged = [
+            ep(4, 1, "Fun Run"),
+            ep(4, 2, "Dunder Mifflin Infinity"),
+            ep(4, 3, "Launch Party"),
+        ];
+        assert_eq!(
+            found(4, 3, "Dunder Mifflin Infinity", &merged),
+            Some((4, 2))
+        );
+        // A label the provider leads its titles with is no part of them.
+        let bebop = [
+            ep(1, 1, "Session #2: Stray Dog Strut"),
+            ep(1, 2, "Session #3: Honky Tonk Women"),
+            ep(0, 1, "Session #1: Asteroid Blues"),
+        ];
+        assert_eq!(found(1, 1, "Asteroid Blues", &bebop), Some((0, 1)));
+        assert_eq!(found(1, 2, "Stray Dog Strut", &bebop), Some((1, 1)));
+        // A multi-part file keeps its number though a special matches better.
+        let avatar = [
+            ep(0, 30, "Sozin's Comet"),
+            ep(3, 18, "Sozin's Comet (1): The Phoenix King"),
+        ];
+        assert_eq!(found(3, 18, "Sozin's Comet", &avatar), Some((3, 18)));
+        // Two titles matching as well settle nothing.
+        let twins = [ep(4, 1, "Fun Run (1)"), ep(4, 2, "Fun Run (2)")];
+        assert_eq!(found(4, 1, "Fun Run", &twins), Some((4, 1)));
     }
 
     #[test]

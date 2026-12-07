@@ -86,6 +86,10 @@ They live in `backend/plugins/`, outside the main Cargo workspace because they b
 
    [priority]
    metadata = 50
+
+   # Optional: lead for some work kinds only (kebab-case kind names).
+   [priority_by_kind.metadata]
+   episode = 60
    ```
 
 3. Implement the hooks:
@@ -448,7 +452,7 @@ Plugins never see `Storage`. They write through three audit-logged imports, and 
 
 When several plugins implement `metadata`, the host:
 
-1. Calls `search()` on every candidate concurrently and ranks by plugin priority, then match confidence. A work is matched automatically when the best confidence is at least 0.85 and leads the runner-up by 0.05; score results with `noflex-plugin-sdk`'s `matching::confidences` so every provider agrees on what that means.
+1. Calls `search()` on every candidate concurrently and ranks by plugin priority, then match confidence. A work is matched automatically when the best confidence is at least 0.85 and leads the runner-up by 0.05; score results with `noflex-plugin-sdk`'s `matching::confidences` so every provider agrees on what that means, and pick an episode from the series' listing with `matching::episode_in`, which falls back to the file's episode title when its number names another episode or none.
 2. Calls `fetch()` on exactly one provider, the top match's source, and uses its payload as-is. Fields are never merged across providers.
 3. Falls back to the next candidate only when `fetch()` fails (unavailable, not found, rate limited, internal error, or timeout). `Overloaded` isn't a failure, as the fetch never ran: the host retries the same provider briefly, then leaves the work for later.
 

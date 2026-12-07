@@ -479,10 +479,10 @@ fn clean_title(s: &str) -> String {
 ///
 /// Supported forms, with "Season" in any language of `SEASON_WORDS`:
 ///   - `Season 1`, `Season 01`, `Season1`, `Season 1 (anything)`,
-///     `Season 1 1080p BluRay`
+///     `Season 1 1080p BluRay`, `Season 3 - Christmas Special`
 ///   - `<Show> Season 1`, with the same tails
 ///   - `3. Staffel`
-///   - `Specials` → season 0
+///   - `Specials`, `Specials (2003-04)` → season 0
 ///   - `S01`, `S1`, and a release's `<Show>.S01.1080p.WEB-DL-GRP`
 pub fn parse_season_folder(name: &str) -> Option<SeasonFolderInfo> {
     let n = name.trim();
@@ -513,8 +513,10 @@ pub fn parse_season_folder(name: &str) -> Option<SeasonFolderInfo> {
     }
 
     static SPECIALS: OnceLock<Regex> = OnceLock::new();
-    let specials = SPECIALS.get_or_init(|| Regex::new(r"(?i)^specials?\s*$").unwrap());
-    if specials.is_match(n) {
+    let specials = SPECIALS.get_or_init(|| Regex::new(r"(?i)^specials?(?P<tail>.*)$").unwrap());
+    if let Some(c) = specials.captures(n)
+        && is_season_tail(&c["tail"])
+    {
         return Some(SeasonFolderInfo {
             number: 0,
             show: None,
@@ -539,12 +541,19 @@ pub fn parse_season_folder(name: &str) -> Option<SeasonFolderInfo> {
 }
 
 /// What may follow a season number in a folder name: nothing, something
-/// bracketed, or release tags. Anything else ("Season 1 Episode 2") means
-/// the folder isn't a season's.
+/// bracketed, release tags, or a label after a spaced dash ("Season 3 -
+/// Christmas Special"). Anything else ("Season 1 Episode 2") means the
+/// folder isn't a season's.
 fn is_season_tail(tail: &str) -> bool {
+    static LABEL: OnceLock<Regex> = OnceLock::new();
+    let label = LABEL.get_or_init(|| Regex::new(r"^\s+[-–—]\s+(\w+)").unwrap());
     let t = tail.trim_start_matches([' ', '.', '_', '-', ']']);
     t.is_empty()
         || t.starts_with(['(', '['])
+        || label.captures(tail).is_some_and(|c| {
+            let word = c[1].to_lowercase();
+            !matches!(word.as_str(), "ep" | "episode" | "e")
+        })
         || junk_re()
             .find(&normalise_separators(t))
             .is_some_and(|m| m.start() == 0)
@@ -768,7 +777,19 @@ pub fn classify_episode(file: &Path, roots: &[PathBuf]) -> Option<EpisodeClassif
                 }
                 from_file.season = 0;
             }
-            let show_dir = sf.0.parent().map(Path::to_path_buf);
+            // The show folder is the nearest one above that isn't a
+            // season's too, as with "South Park/Season 24/Specials".
+            let show_dir =
+                sf.0.ancestors()
+                    .skip(1)
+                    .find(|dir| {
+                        *dir == root.as_path()
+                            || dir
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .is_none_or(|n| parse_season_folder(n).is_none())
+                    })
+                    .map(Path::to_path_buf);
             (sf.0, sf.1, show_dir)
         }
         None => {
@@ -796,6 +817,7 @@ pub fn classify_episode(file: &Path, roots: &[PathBuf]) -> Option<EpisodeClassif
     //   1. Combined form (`<Show> Season N` folder).
     //   2. The show folder: above the season folder, or holding the file.
     //   3. Filename's show prefix.
+    let show_dir = show_dir.filter(|p| p != root);
     let (show, show_year) = if let Some(combined_show) = season_info.show.clone() {
         // Combined folder may carry "Show (Year)" or "Show Name 1080p"; run it
         // through the fuzzy parser so we strip any junk and capture year.
@@ -805,8 +827,17 @@ pub fn classify_episode(file: &Path, roots: &[PathBuf]) -> Option<EpisodeClassif
         } else {
             p.title
         };
-        (title, p.year)
-    } else if let Some(show_dir) = show_dir.filter(|p| p != root) {
+        // A show folder above naming the same show may date it ("Scrubs
+        // (2001)/Scrubs Season 1 [1080p]"); one naming another is a
+        // category ("Anime/").
+        let dated = show_dir
+            .as_deref()
+            .and_then(|dir| dir.file_name()?.to_str())
+            .map(parse_filename_movie)
+            .filter(|folder| folder.title.eq_ignore_ascii_case(&title))
+            .and_then(|folder| folder.year);
+        (title, p.year.or(dated))
+    } else if let Some(show_dir) = show_dir {
         let name = show_dir.file_name().and_then(|s| s.to_str()).unwrap_or("");
         let p = parse_filename_movie(name);
         if p.title.is_empty() {
@@ -1334,13 +1365,77 @@ mod tests {
 
     #[test]
     fn season_folder_specials() {
-        assert_eq!(
-            parse_season_folder("Specials"),
-            Some(SeasonFolderInfo {
-                number: 0,
-                show: None
-            })
-        );
+        for name in ["Specials", "Specials (2003-04)", "Special"] {
+            assert_eq!(
+                parse_season_folder(name),
+                Some(SeasonFolderInfo {
+                    number: 0,
+                    show: None
+                }),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn season_folder_with_a_label() {
+        for (name, number) in [
+            ("Season 03 - Christmas Special", 3),
+            ("Season 03 - Covers Missing Episode", 3),
+            ("Season 2 – Director's Cut", 2),
+        ] {
+            assert_eq!(
+                parse_season_folder(name),
+                Some(SeasonFolderInfo { number, show: None }),
+                "{name}"
+            );
+        }
+    }
+
+    /// Library layouts whose season folders carry more than a number.
+    #[test]
+    fn classify_episodes_in_labelled_and_nested_season_folders() {
+        let root = PathBuf::from("/tv");
+        let roots = [root.clone()];
+        for (path, show, year, season, episode) in [
+            (
+                "The Office (2001)/Season 03 - Christmas Special/The Office - s03e01 - The Christmas Special Part 1.mkv",
+                "The Office",
+                Some(2001),
+                3,
+                1,
+            ),
+            (
+                "Alias (2001)/Specials (2003-04)/Alias - s00e01 - The Animated Alias - Tribunal.mp4",
+                "Alias",
+                Some(2001),
+                0,
+                1,
+            ),
+            (
+                "South Park/Season 24/Specials/South Park (1997) - s00e44 - Post COVID The Return of COVID.mkv",
+                "South Park",
+                None,
+                0,
+                44,
+            ),
+            (
+                "Scrubs (2001)/Scrubs Season 1  [1080p AI x265 10bit Joy]/Scrubs S01E01 My First Day.mkv",
+                "Scrubs",
+                Some(2001),
+                1,
+                1,
+            ),
+        ] {
+            let c = classify_episode(&root.join(path), &roots).unwrap();
+            assert_eq!(c.parsed.show, show, "{path}");
+            assert_eq!(c.parsed.show_year, year, "{path}");
+            assert_eq!(
+                (c.parsed.season, c.parsed.episode),
+                (season, episode),
+                "{path}"
+            );
+        }
     }
 
     #[test]
@@ -1377,6 +1472,8 @@ mod tests {
         assert_eq!(parse_season_folder("Movies"), None);
         assert_eq!(parse_season_folder("Season (8)"), None);
         assert_eq!(parse_season_folder("Season 1 Episode 2"), None);
+        assert_eq!(parse_season_folder("Season 1 - Episode 2"), None);
+        assert_eq!(parse_season_folder("Special Forces"), None);
         assert_eq!(parse_season_folder("S01E02"), None);
     }
 

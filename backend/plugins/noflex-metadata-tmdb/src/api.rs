@@ -649,6 +649,31 @@ struct SearchResult {
 }
 
 #[derive(Debug, Deserialize)]
+struct SeasonNumbers {
+    #[serde(default)]
+    seasons: Vec<SeasonNumber>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SeasonNumber {
+    season_number: u32,
+}
+
+#[derive(Debug, Deserialize)]
+struct ListedSeason {
+    season_number: u32,
+    #[serde(default)]
+    episodes: Vec<ListedSeasonEpisode>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ListedSeasonEpisode {
+    episode_number: u32,
+    #[serde(default)]
+    name: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct AlternativeTitles {
     #[serde(default)]
     titles: Vec<AlternativeTitle>,
@@ -768,6 +793,68 @@ pub fn parse_search(
     year: Option<i32>,
 ) -> Result<Vec<Match>, String> {
     Ok(rank_hits(&parse_search_hits(kind, body)?, query, year))
+}
+
+/// A series record, for its season numbers ([`parse_season_numbers`]).
+pub fn seasons_url(series: u64) -> String {
+    format!("{API_BASE}/tv/{series}")
+}
+
+/// Most seasons one [`listing_url`] appends: TMDb's cap per request.
+pub const SEASONS_PER_LISTING: usize = 20;
+
+/// The series record with `seasons`' episodes appended, at most
+/// [`SEASONS_PER_LISTING`] of them.
+pub fn listing_url(series: u64, seasons: &[u32]) -> String {
+    let appended: Vec<String> = seasons.iter().map(|n| format!("season/{n}")).collect();
+    format!(
+        "{API_BASE}/tv/{series}?append_to_response={}",
+        appended.join(",")
+    )
+}
+
+/// The season numbers a [`seasons_url`] response lists, specials included.
+///
+/// # Errors
+/// The body is not a series record.
+pub fn parse_season_numbers(body: &[u8]) -> Result<Vec<u32>, String> {
+    let series: SeasonNumbers = json(body, "series")?;
+    Ok(series
+        .seasons
+        .into_iter()
+        .map(|s| s.season_number)
+        .collect())
+}
+
+/// One episode of a series' listing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedEpisode {
+    pub season: u32,
+    pub episode: u32,
+    pub title: String,
+}
+
+/// The episodes of the seasons a [`listing_url`] response appended.
+///
+/// # Errors
+/// The body is not a series record.
+pub fn parse_listing(body: &[u8]) -> Result<Vec<ListedEpisode>, String> {
+    let record: serde_json::Map<String, serde_json::Value> = json(body, "series")?;
+    let mut out = Vec::new();
+    for (key, value) in record {
+        if !key.starts_with("season/") {
+            continue;
+        }
+        let season: ListedSeason = serde_json::from_value(value)
+            .map_err(|e| format!("tmdb: malformed {key} in a listing: {e}"))?;
+        out.extend(season.episodes.into_iter().map(|e| ListedEpisode {
+            season: season.season_number,
+            episode: e.episode_number,
+            title: e.name,
+        }));
+    }
+    out.sort_by_key(|e| (e.season, e.episode));
+    Ok(out)
 }
 
 /// The other titles a movie or series is known by, in any country; `None`
@@ -1324,6 +1411,7 @@ mod tests {
     use super::*;
 
     const MOVIE: &[u8] = include_bytes!("../fixtures/movie_603.json");
+    const OFFICE_US_SEASON_4: &[u8] = include_bytes!("../fixtures/tv_2316_listing_season_4.json");
     const SERIES: &[u8] = include_bytes!("../fixtures/tv_1399.json");
     const SEASON: &[u8] = include_bytes!("../fixtures/tv_1399_season_1.json");
     const EPISODE: &[u8] = include_bytes!("../fixtures/tv_1399_season_1_episode_1.json");
@@ -1610,6 +1698,27 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_merged_two_parter_does_not_shift_the_episode_a_file_names() {
+        assert_eq!(
+            listing_url(2316, &[0, 1]),
+            "https://api.themoviedb.org/3/tv/2316?append_to_response=season/0,season/1"
+        );
+        let listing = parse_listing(OFFICE_US_SEASON_4).unwrap();
+        let listed: Vec<_> = listing
+            .iter()
+            .map(|e| matching::ListedEpisode {
+                season: e.season,
+                episode: e.episode,
+                title: &e.title,
+            })
+            .collect();
+        // "The Office (2005) - s04e03-e04 - Dunder Mifflin Infinity": TMDb
+        // lists the two-part "Fun Run" as one episode.
+        let (found, _) = matching::episode_in(4, 3, "Dunder Mifflin Infinity", &listed).unwrap();
+        assert_eq!((found.season, found.episode), (4, 2));
     }
 
     #[test]

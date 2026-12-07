@@ -1,0 +1,82 @@
+{
+  "status": "success",
+  "data": {
+    "id": 78107,
+    "name": "The Office",
+    "episodes": [
+      {
+        "id": 341043,
+        "seasonNumber": 0,
+        "number": 1,
+        "name": "Christmas Special (1)",
+        "aired": "2003-12-26"
+      },
+      {
+        "id": 341044,
+        "seasonNumber": 0,
+        "number": 2,
+        "name": "Christmas Special (2)",
+        "aired": "2003-12-27"
+      },
+      {
+        "id": 4162124,
+        "seasonNumber": 0,
+        "number": 3,
+        "name": "The Office Values: Microsoft Video",
+        "aired": "2006-07-08"
+      },
+      {
+        "id": 4162125,
+        "seasonNumber": 0,
+        "number": 4,
+        "name": "The Office Values: Realising Potential",
+        "aired": "2006-07-08"
+      },
+      {
+        "id": 272170,
+        "seasonNumber": 1,
+        "number": 1,
+        "name": "Downsize",
+        "aired": "2001-07-09"
+      },
+      {
+        "id": 272171,
+        "seasonNumber": 1,
+        "number": 2,
+        "name": "Work Experience",
+        "aired": "2001-07-16"
+      },
+      {
+        "id": 272172,
+        "seasonNumber": 1,
+        "number": 3,
+        "name": "The Quiz",
+        "aired": "2001-07-23"
+      },
+      {
+        "id": 272173,
+        "seasonNumber": 1,
+        "number": 4,
+        "name": "Training",
+        "aired": "2001-07-30"
+      },
+      {
+        "id": 272174,
+        "seasonNumber": 1,
+        "number": 5,
+        "name": "New Girl",
+        "aired": "2001-08-13"
+      },
+      {
+        "id": 272175,
+        "seasonNumber": 1,
+        "number": 6,
+        "name": "Judgement",
+        "aired": "2001-08-20"
+      }
+    ]
+  },
+  "links": {
+    "next": null
+  }
+}

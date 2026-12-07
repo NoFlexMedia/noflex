@@ -20,6 +20,16 @@ image = 120
 metadata = 90
 image    = 90
 
+# TV libraries are named and numbered as TVDB lists shows (Sonarr's
+# order; TMDb merges two-parters and dates shows by other releases), so
+# TVDB leads for TV. Where it can't tell namesakes apart, having no vote
+# counts, TMDb answers next; a show it identified carries the TVDB id, so
+# TVDB still numbers its episodes.
+[priority_by_kind.metadata]
+series  = 110
+season  = 110
+episode = 110
+
 [[settings]]
 key = "api_key"
 label = "API key"

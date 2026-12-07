@@ -87,6 +87,16 @@ impl PriorityTable {
                     hook_default.insert((id.clone(), hook), *pri);
                 }
             }
+            // Manifest per-kind defaults, then server overrides over them.
+            for (hook_name, per_kind) in &manifest.priority_by_kind {
+                if let Some(hook) = HookKind::parse(hook_name) {
+                    for (kind_name, pri) in per_kind {
+                        if let Some(work_kind) = parse_work_kind(kind_name) {
+                            inner.insert((id.clone(), hook, work_kind), *pri);
+                        }
+                    }
+                }
+            }
             // Server overrides — per (plugin, hook, work_kind).
             if let Some(override_) = overrides.by_plugin.get(&id.0) {
                 for (hook_name, per_kind) in &override_.priorities {
@@ -289,6 +299,7 @@ mod tests {
             license: None,
             homepage: None,
             priority: p,
+            priority_by_kind: Default::default(),
             deadlines_secs: Default::default(),
             memory_limit_mb: None,
             tasks: vec![],
@@ -363,6 +374,50 @@ mod tests {
         // For movies, manifest default still applies — AniDB has no movie override.
         let ranked_movies = table.ranked(HookKind::Metadata, WorkKindFilter::Movie);
         assert_eq!(ranked_movies[0].0.0, "tmdb");
+    }
+
+    #[test]
+    fn manifest_per_kind_defaults_beat_the_hook_default_but_not_config() {
+        let tmdb = (
+            PluginId("tmdb".into()),
+            manifest_with_priority("tmdb", "metadata", 100),
+        );
+        let mut tvdb_manifest = manifest_with_priority("tvdb", "metadata", 90);
+        tvdb_manifest.priority_by_kind.insert(
+            "metadata".into(),
+            [("episode".to_string(), 110), ("season".to_string(), 110)]
+                .into_iter()
+                .collect(),
+        );
+        let tvdb = (PluginId("tvdb".into()), tvdb_manifest);
+        let plugins = || [(&tmdb.0, &tmdb.1), (&tvdb.0, &tvdb.1)];
+
+        let table = PriorityTable::build(plugins(), &Overrides::default());
+        let first = |kind| table.ranked(HookKind::Metadata, kind)[0].0.0.clone();
+        assert_eq!(first(WorkKindFilter::Episode), "tvdb");
+        assert_eq!(first(WorkKindFilter::Season), "tvdb");
+        assert_eq!(first(WorkKindFilter::Series), "tmdb");
+        assert_eq!(first(WorkKindFilter::Movie), "tmdb");
+
+        let mut overrides = Overrides::default();
+        overrides.by_plugin.insert(
+            "tvdb".into(),
+            PluginOverride {
+                priorities: [(
+                    "metadata".to_string(),
+                    [("episode".to_string(), 10)].into_iter().collect(),
+                )]
+                .into_iter()
+                .collect(),
+            },
+        );
+        let table = PriorityTable::build(plugins(), &overrides);
+        assert_eq!(
+            table.ranked(HookKind::Metadata, WorkKindFilter::Episode)[0]
+                .0
+                .0,
+            "tmdb"
+        );
     }
 
     #[test]

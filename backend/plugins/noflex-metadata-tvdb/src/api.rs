@@ -328,6 +328,12 @@ pub fn season_episodes_url(series: u64, season: u32, page: u32) -> String {
     format!("{API_BASE}/series/{series}/episodes/default?page={page}&season={season}")
 }
 
+/// Page `page` of every episode of the series, specials included, in its
+/// default order and titled in English where TVDB has a translation.
+pub fn series_episodes_url(series: u64, page: u32) -> String {
+    format!("{API_BASE}/series/{series}/episodes/default/eng?page={page}")
+}
+
 /// `id` is TVDB's own number for the episode, from [`parse_season_episodes`].
 pub fn episode_url(id: u64) -> String {
     format!("{API_BASE}/episodes/{id}/extended?meta=translations")
@@ -826,7 +832,6 @@ pub fn parse_search(
                 .iter()
                 .map(String::as_str)
                 .chain(r.name.as_deref())
-                .chain(r.translations.values().map(String::as_str))
                 .collect(),
             year: *year,
             votes: None,
@@ -913,6 +918,46 @@ pub fn parse_season_episodes(season: u32, body: &[u8]) -> Result<SeasonEpisodes,
             .into_iter()
             .filter(|e| e.season_number.is_none_or(|n| n == season))
             .filter_map(|e| Some((e.number?, e.id)))
+            .collect(),
+        more: page.links.and_then(|l| l.next).is_some(),
+    })
+}
+
+/// One episode of a [`series_episodes_url`] listing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedEpisode {
+    pub season: u32,
+    pub episode: u32,
+    /// Empty when TVDB has none.
+    pub title: String,
+}
+
+/// One page of a [`series_episodes_url`] listing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeriesEpisodes {
+    pub episodes: Vec<ListedEpisode>,
+    /// Another page follows.
+    pub more: bool,
+}
+
+/// The episodes a [`series_episodes_url`] page lists.
+///
+/// # Errors
+/// The body is not an episode listing.
+pub fn parse_series_episodes(body: &[u8]) -> Result<SeriesEpisodes, String> {
+    let page: Paged<EpisodeListing> = json(body, "episode listing")?;
+    Ok(SeriesEpisodes {
+        episodes: page
+            .data
+            .episodes
+            .into_iter()
+            .filter_map(|e| {
+                Some(ListedEpisode {
+                    season: e.season_number?,
+                    episode: e.number?,
+                    title: e.name.unwrap_or_default(),
+                })
+            })
             .collect(),
         more: page.links.and_then(|l| l.next).is_some(),
     })
@@ -1507,6 +1552,7 @@ mod tests {
     const EPISODE: &[u8] = include_bytes!("../fixtures/episode_3254641.json");
     const LOOKUP: &[u8] = include_bytes!("../fixtures/series_121361_episodes.json");
     const SEARCH: &[u8] = include_bytes!("../fixtures/search_series.json");
+    const OFFICE_UK_EPISODES: &[u8] = include_bytes!("../fixtures/series_78107_episodes_eng.json");
 
     /// The real shape, `null`s included. The fixtures above are written to pin
     /// down behaviour, and can't show what the API really leaves out.
@@ -1590,6 +1636,31 @@ mod tests {
             parse_login(br#"{"status":"success","data":{"token":"t"}}"#).unwrap(),
             "t"
         );
+    }
+
+    #[test]
+    fn a_special_filed_as_a_seasons_episode_is_found_by_title() {
+        assert_eq!(
+            series_episodes_url(78107, 0),
+            "https://api4.thetvdb.com/v4/series/78107/episodes/default/eng?page=0"
+        );
+        let page = parse_series_episodes(OFFICE_UK_EPISODES).unwrap();
+        assert!(!page.more);
+        let listed: Vec<_> = page
+            .episodes
+            .iter()
+            .map(|e| matching::ListedEpisode {
+                season: e.season,
+                episode: e.episode,
+                title: &e.title,
+            })
+            .collect();
+        // "The Office (2001)/Season 03 - Christmas Special/The Office - s03e01 - …"
+        let (found, _) =
+            matching::episode_in(3, 1, "The Christmas Special Part 1", &listed).unwrap();
+        assert_eq!((found.season, found.episode), (0, 1));
+        let (found, _) = matching::episode_in(1, 2, "Work Experience", &listed).unwrap();
+        assert_eq!((found.season, found.episode), (1, 2));
     }
 
     #[test]

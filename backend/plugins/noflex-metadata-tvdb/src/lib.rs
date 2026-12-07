@@ -77,6 +77,10 @@ mod guest {
     /// minutes covers the host working through one season's episodes.
     static EPISODES: Shared<TtlCache<(u64, u32), HashMap<u32, u64>>> =
         Shared::new(|| TtlCache::new(64, Duration::from_secs(600)));
+    /// Series → every episode with its English title, for finding the one a
+    /// file names. Ten minutes covers the host working through a series.
+    static LISTINGS: Shared<TtlCache<u64, Vec<api::ListedEpisode>>> =
+        Shared::new(|| TtlCache::new(64, Duration::from_secs(600)));
     /// Person id → photo URL from the credits a fetch just parsed, so the
     /// host's photo requests that follow need no person request.
     static PHOTOS: Shared<TtlCache<u64, String>> =
@@ -325,6 +329,24 @@ mod guest {
         Ok(ids)
     }
 
+    /// Every episode of the series, specials included.
+    async fn listing_of(series: u64) -> Result<Vec<api::ListedEpisode>, PluginError> {
+        if let Some(listing) = LISTINGS.with(|c| c.get(&series)) {
+            return Ok(listing);
+        }
+        let mut listing = Vec::new();
+        for page in 0..MAX_EPISODE_PAGES {
+            let body = get_api(api::series_episodes_url(series, page)).await?;
+            let listed = api::parse_series_episodes(&body).map_err(PluginError::Internal)?;
+            listing.extend(listed.episodes);
+            if !listed.more {
+                break;
+            }
+        }
+        LISTINGS.with(|c| c.put(series, listing.clone()));
+        Ok(listing)
+    }
+
     /// The record's payload and every image it lists.
     async fn details(id: TvdbId) -> Result<(api::Payload, Vec<api::ArtEntry>), PluginError> {
         match id {
@@ -472,18 +494,47 @@ mod guest {
                 metadata::WorkKind::Series => SearchKind::Series,
                 metadata::WorkKind::Season | metadata::WorkKind::Episode => {
                     let episode = query.kind == metadata::WorkKind::Episode;
-                    return Ok(api::child_from_hints(&query.hints, episode)
-                        .map(|id| metadata::MetadataMatch {
-                            external_id: ExternalId {
-                                kind: ExternalIdKind::Tvdb,
-                                value: id.path(),
-                            },
-                            title: query.title.clone(),
-                            year: query.year,
-                            confidence: 1.0,
-                        })
-                        .into_iter()
-                        .collect());
+                    let Some(id) = api::child_from_hints(&query.hints, episode) else {
+                        return Ok(Vec::new());
+                    };
+                    let (id, title, confidence) = match id {
+                        TvdbId::Episode {
+                            series,
+                            season,
+                            episode,
+                        } => {
+                            let listing = listing_of(series).await?;
+                            let listed: Vec<_> = listing
+                                .iter()
+                                .map(|e| matching::ListedEpisode {
+                                    season: e.season,
+                                    episode: e.episode,
+                                    title: &e.title,
+                                })
+                                .collect();
+                            let Some((found, confidence)) =
+                                matching::episode_in(season, episode, &query.title, &listed)
+                            else {
+                                return Ok(Vec::new());
+                            };
+                            let id = TvdbId::Episode {
+                                series,
+                                season: found.season,
+                                episode: found.episode,
+                            };
+                            (id, found.title.to_string(), confidence)
+                        }
+                        id => (id, query.title.clone(), 1.0),
+                    };
+                    return Ok(vec![metadata::MetadataMatch {
+                        external_id: ExternalId {
+                            kind: ExternalIdKind::Tvdb,
+                            value: id.path(),
+                        },
+                        title,
+                        year: query.year,
+                        confidence,
+                    }]);
                 }
                 _ => {
                     return Err(PluginError::BadInput("tvdb: unsupported work kind".into()));

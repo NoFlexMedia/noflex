@@ -78,6 +78,10 @@ mod guest {
     /// Ten minutes covers the host fetching each kind of one record.
     static LISTINGS: Shared<TtlCache<String, Images>> =
         Shared::new(|| TtlCache::new(64, Duration::from_secs(600)));
+    /// Series → every episode with its title, for finding the one a file
+    /// names. Ten minutes covers the host working through a series.
+    static EPISODES: Shared<TtlCache<u64, Vec<api::ListedEpisode>>> =
+        Shared::new(|| TtlCache::new(64, Duration::from_secs(600)));
     /// Person id → photo path from the credits a fetch just parsed, so
     /// the host's photo requests that follow need no listing request.
     static PROFILES: Shared<TtlCache<u64, String>> =
@@ -122,6 +126,22 @@ mod guest {
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case(name))
             .map(|(_, v)| v.as_str())
+    }
+
+    /// Every episode of the series, specials included.
+    async fn listing_of(series: u64) -> Result<Vec<api::ListedEpisode>, PluginError> {
+        if let Some(listing) = EPISODES.with(|c| c.get(&series)) {
+            return Ok(listing);
+        }
+        let body = get_api(api::seasons_url(series)).await?;
+        let seasons = api::parse_season_numbers(&body).map_err(PluginError::Internal)?;
+        let mut listing = Vec::new();
+        for chunk in seasons.chunks(api::SEASONS_PER_LISTING) {
+            let body = get_api(api::listing_url(series, chunk)).await?;
+            listing.extend(api::parse_listing(&body).map_err(PluginError::Internal)?);
+        }
+        EPISODES.with(|c| c.put(series, listing.clone()));
+        Ok(listing)
     }
 
     async fn get_api(url: String) -> Result<Vec<u8>, PluginError> {
@@ -380,18 +400,47 @@ mod guest {
                 metadata::WorkKind::Series => SearchKind::Series,
                 metadata::WorkKind::Season | metadata::WorkKind::Episode => {
                     let episode = query.kind == metadata::WorkKind::Episode;
-                    return Ok(api::child_from_hints(&query.hints, episode)
-                        .map(|id| metadata::MetadataMatch {
-                            external_id: ExternalId {
-                                kind: ExternalIdKind::Tmdb,
-                                value: id.path(),
-                            },
-                            title: query.title.clone(),
-                            year: query.year,
-                            confidence: 1.0,
-                        })
-                        .into_iter()
-                        .collect());
+                    let Some(id) = api::child_from_hints(&query.hints, episode) else {
+                        return Ok(Vec::new());
+                    };
+                    let (id, title, confidence) = match id {
+                        TmdbId::Episode {
+                            series,
+                            season,
+                            episode,
+                        } => {
+                            let listing = listing_of(series).await?;
+                            let listed: Vec<_> = listing
+                                .iter()
+                                .map(|e| matching::ListedEpisode {
+                                    season: e.season,
+                                    episode: e.episode,
+                                    title: &e.title,
+                                })
+                                .collect();
+                            let Some((found, confidence)) =
+                                matching::episode_in(season, episode, &query.title, &listed)
+                            else {
+                                return Ok(Vec::new());
+                            };
+                            let id = TmdbId::Episode {
+                                series,
+                                season: found.season,
+                                episode: found.episode,
+                            };
+                            (id, found.title.to_string(), confidence)
+                        }
+                        id => (id, query.title.clone(), 1.0),
+                    };
+                    return Ok(vec![metadata::MetadataMatch {
+                        external_id: ExternalId {
+                            kind: ExternalIdKind::Tmdb,
+                            value: id.path(),
+                        },
+                        title,
+                        year: query.year,
+                        confidence,
+                    }]);
                 }
                 _ => {
                     return Err(PluginError::BadInput("tmdb: unsupported work kind".into()));

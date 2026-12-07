@@ -115,6 +115,13 @@ pub struct PluginManifest {
     /// Per-hook priority defaults. Server config can override per-WorkKind.
     #[serde(default)]
     pub priority: BTreeMap<String, i32>,
+    /// Per-hook, per-work-kind priority defaults (`hook -> kind ->
+    /// priority`, kinds in kebab case) that beat [`Self::priority`] for
+    /// those kinds, as a TV provider whose episode numbering libraries
+    /// follow leads for seasons and episodes. Server config and admin
+    /// overrides still win.
+    #[serde(default)]
+    pub priority_by_kind: BTreeMap<String, BTreeMap<String, i32>>,
     /// Per-hook call deadline overrides in seconds (wall clock, measured
     /// from when the instance starts the call). Each entry applies to its
     /// own hook only; unlisted hooks keep the engine default.

@@ -1,0 +1,34 @@
+{
+  "id": 2316,
+  "name": "The Office",
+  "season/4": {
+    "season_number": 4,
+    "episodes": [
+      {
+        "episode_number": 1,
+        "name": "Fun Run",
+        "air_date": "2007-09-27"
+      },
+      {
+        "episode_number": 2,
+        "name": "Dunder Mifflin Infinity",
+        "air_date": "2007-10-04"
+      },
+      {
+        "episode_number": 3,
+        "name": "Launch Party",
+        "air_date": "2007-10-11"
+      },
+      {
+        "episode_number": 4,
+        "name": "Money",
+        "air_date": "2007-10-18"
+      },
+      {
+        "episode_number": 5,
+        "name": "Local Ad",
+        "air_date": "2007-10-25"
+      }
+    ]
+  }
+}

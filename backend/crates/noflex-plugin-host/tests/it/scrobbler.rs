@@ -28,8 +28,7 @@ use noflex_core::{
     model::{ExternalId, ExternalIdKind},
 };
 use noflex_plugin_host::{
-    EngineConfig, EventUserGrants, LoadedPlugin, PluginId, PluginRegistry, TaskOutcome,
-    build_engine,
+    EngineConfig, LoadedPlugin, PluginId, PluginRegistry, TaskOutcome, build_engine,
 };
 use noflex_storage::{
     Storage,
@@ -69,7 +68,7 @@ struct Harness {
     _dir: tempfile::TempDir,
 }
 
-async fn setup(grants: EventUserGrants) -> Option<Harness> {
+async fn setup(grants: HashMap<String, HashMap<String, Vec<String>>>) -> Option<Harness> {
     let wasm = crate::fixtures::wasm("scrobbler")?;
     let dir = tempfile::tempdir().expect("tempdir");
     let store = TursoStore::open(dir.path().join("scrobble.db"))
@@ -82,8 +81,8 @@ async fn setup(grants: EventUserGrants) -> Option<Harness> {
     let registry = PluginRegistry::new(engine)
         .expect("registry")
         .with_storage(Arc::clone(&storage))
-        .with_event_user_grants(grants)
         .with_event_bus(bus.clone());
+    super::dispatcher::grant_events(&registry, grants).await;
     registry
         .load_from(&wasm)
         .unwrap_or_else(|e| panic!("load scrobbler fixture: {e}"));

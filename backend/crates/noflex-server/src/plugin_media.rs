@@ -11,7 +11,7 @@ use std::{
 use async_trait::async_trait;
 use noflex_core::{AudioCodec, LibraryId, MediaFileId, UserId, VideoCodec, WorkId, WorkKind};
 use noflex_plugin_host::{
-    PluginId, PressureHandle, PressureLevel,
+    PluginGrants, PluginId, PressureHandle, PressureLevel,
     media::{
         Container, ImageDetails, MAX_READ_BYTES, MediaError, MediaInfo, MediaReader, MediaRevision,
         MediaService, MediaStream, PhotoPreviewRequest, StreamKind, Transform,
@@ -90,7 +90,7 @@ impl Drop for Slot {
 #[derive(Clone)]
 pub struct ServerPluginMedia {
     storage: Arc<dyn Storage>,
-    grants: Arc<HashMap<String, Vec<LibraryId>>>,
+    grants: Arc<PluginGrants>,
     #[cfg(any(unix, windows))]
     photos: Option<crate::photos::plugin_preview::PluginPreviews>,
     slots: Arc<Semaphore>,
@@ -102,10 +102,10 @@ pub struct ServerPluginMedia {
 }
 
 impl ServerPluginMedia {
-    /// Installs the operator's startup grants, not the settings sent to guests.
+    /// Checks the grants in force at each use, not the settings sent to guests.
     pub fn new(
         storage: Arc<dyn Storage>,
-        grants: HashMap<String, Vec<LibraryId>>,
+        grants: Arc<PluginGrants>,
         ffmpeg: PathBuf,
         pressure: PressureHandle,
     ) -> Self {
@@ -113,7 +113,7 @@ impl ServerPluginMedia {
         let _ = ffmpeg;
         Self {
             storage,
-            grants: Arc::new(grants),
+            grants,
             #[cfg(any(unix, windows))]
             photos: None,
             slots: Arc::new(Semaphore::new(MEDIA_OPERATIONS)),
@@ -125,44 +125,55 @@ impl ServerPluginMedia {
         }
     }
 
-    /// Install the exact owner grants for managed previews, separate from media reads.
-    pub fn with_photo_previews(
-        self,
-        ingest: Arc<crate::photos::Ingest>,
-        grants: HashMap<String, Vec<UserId>>,
-    ) -> Self {
+    /// Serve managed previews to the owners each plugin is granted, a grant
+    /// apart from media reads.
+    pub fn with_photo_previews(self, ingest: Arc<crate::photos::Ingest>) -> Self {
         #[cfg(any(unix, windows))]
         return Self {
             photos: Some(crate::photos::plugin_preview::PluginPreviews::new(
                 ingest,
-                grants,
+                self.grants.clone(),
                 self.pressure.clone(),
             )),
             ..self
         };
         #[cfg(not(any(unix, windows)))]
         {
-            let _ = (ingest, grants);
+            let _ = ingest;
             self
         }
     }
 
     /// The library the principal may read in, and the user whose access it
     /// rides on.
-    fn scope<'a>(
-        &'a self,
-        access: &'a Authority,
-    ) -> Result<(&'a [LibraryId], Option<UserId>), MediaError> {
+    fn scope(&self, access: &Authority) -> Result<(Vec<LibraryId>, Option<UserId>), MediaError> {
         Ok(match &access.principal {
-            Principal::Plugin(plugin, user) => (
-                self.grants
-                    .get(&plugin.0)
-                    .map(Vec::as_slice)
-                    .ok_or(MediaError::Denied)?,
-                Some(*user),
-            ),
-            Principal::Analysis(library, user) => (std::slice::from_ref(library), *user),
+            Principal::Plugin(plugin, user) => {
+                let libraries = self.grants.current().media_libraries(&plugin.0).to_vec();
+                if libraries.is_empty() {
+                    return Err(MediaError::Denied);
+                }
+                (libraries, Some(*user))
+            }
+            Principal::Analysis(library, user) => (vec![*library], *user),
         })
+    }
+
+    /// Whether a plugin's grant still covers `source`'s library, checked on
+    /// every read of an open range so a revocation stops the next one.
+    /// Analysis (no caller) is checked by its own service.
+    fn still_granted(&self, source: &Source) -> Result<(), MediaError> {
+        if source.caller.is_empty()
+            || self
+                .grants
+                .current()
+                .media_libraries(&source.caller)
+                .contains(&source.library.id)
+        {
+            Ok(())
+        } else {
+            Err(MediaError::Denied)
+        }
     }
 
     /// Whether the principal's user can still see `work`; checked on every
@@ -269,10 +280,7 @@ impl ServerPluginMedia {
         Fut: Future<Output = Result<T, MediaError>> + Send + 'static,
     {
         if let Principal::Plugin(plugin, _) = &access.principal
-            && !self
-                .grants
-                .get(&plugin.0)
-                .is_some_and(|ids| !ids.is_empty())
+            && self.grants.current().media_libraries(&plugin.0).is_empty()
         {
             return Err(MediaError::Denied);
         }
@@ -525,6 +533,7 @@ impl MediaReader for OpenRange {
         let offset = self.start.saturating_add(offset);
         tokio::spawn(async move {
             let _permit = permit;
+            service.still_granted(&source)?;
             service.authorize(source.user, source.work).await?;
             if Instant::now() >= expires {
                 return Err(MediaError::Expired);
@@ -830,7 +839,7 @@ fn normalized_container(raw: Option<&str>) -> Option<Container> {
 mod tests {
     use noflex_core::{EditionId, MetadataStatus, UserRole};
     use noflex_plugin_host::{
-        analysis,
+        PluginGrant, analysis,
         media::{ChannelLayout, ImageRequest, PixelFormat, SampleFormat},
     };
     use noflex_storage::{
@@ -945,17 +954,17 @@ mod tests {
         media
     }
 
-    fn service(
+    async fn service(
         store: Arc<TursoStore>,
         plugin: &PluginId,
         libraries: Vec<LibraryId>,
     ) -> ServerPluginMedia {
-        ServerPluginMedia::new(
-            store,
-            HashMap::from([(plugin.0.clone(), libraries)]),
-            ffmpeg(),
-            PressureHandle::unmonitored(),
-        )
+        let grants = Arc::new(PluginGrants::default());
+        grants
+            .set(&plugin.0, PluginGrant::MediaRead { libraries })
+            .await
+            .unwrap();
+        ServerPluginMedia::new(store, grants, ffmpeg(), PressureHandle::unmonitored())
     }
 
     fn ffmpeg() -> PathBuf {
@@ -995,7 +1004,7 @@ mod tests {
         let file_a = media(store.as_ref(), &a, WorkKind::Movie, "a.mkv").await;
         let file_b = media(store.as_ref(), &b, WorkKind::Movie, "b.mkv").await;
         let plugin = PluginId("reader".into());
-        let service = service(store.clone(), &plugin, vec![a.id]);
+        let service = service(store.clone(), &plugin, vec![a.id]).await;
         denied(&service, &PluginId("not-granted".into()), admin, file_a.id).await;
         denied(&service, &plugin, admin, file_b.id).await;
         denied(&service, &plugin, viewer, file_a.id).await;
@@ -1065,7 +1074,7 @@ mod tests {
             .await
             .unwrap();
         let plugin = PluginId("reader".into());
-        let service = service(store.clone(), &plugin, vec![typed.id, subtype.id]);
+        let service = service(store.clone(), &plugin, vec![typed.id, subtype.id]).await;
         for library in [&typed, &subtype] {
             let file = media(store.as_ref(), library, WorkKind::Movie, "photo-clip.mkv").await;
             denied(&service, &plugin, admin, file.id).await;
@@ -1094,7 +1103,7 @@ mod tests {
         store.upsert_media_file(&file).await.unwrap();
         let admin = user(store.as_ref(), "admin", UserRole::Admin).await;
         let plugin = PluginId("reader".into());
-        let service = service(store, &plugin, vec![lib.id]);
+        let service = service(store, &plugin, vec![lib.id]).await;
         let info = service.info(&plugin, admin, file.id).await.unwrap();
         assert_eq!(info.container, Some(Container::Matroska));
         assert_eq!(info.duration_ms, Some(5250));
@@ -1318,7 +1327,7 @@ mod tests {
         );
         add_png_orientation(&dir.join("tile.png"));
         let plugin = PluginId("reader".into());
-        let service = service(store.clone(), &plugin, vec![lib.id]);
+        let service = service(store.clone(), &plugin, vec![lib.id]).await;
         let admin = user(store.as_ref(), "admin", UserRole::Admin).await;
         let viewer = user(store.as_ref(), "viewer", UserRole::User).await;
         let mkv = media(store.as_ref(), &lib, WorkKind::Movie, "tracks.mkv").await;

@@ -13,7 +13,7 @@ use noflex_core::{
 use tokio::{sync::broadcast::error::RecvError, task::JoinHandle};
 
 use crate::{
-    EventUserGrants, HookKind, LoadedPlugin, PluginId, PluginRegistry,
+    GrantSet, HookKind, LoadedPlugin, PluginGrants, PluginId, PluginRegistry,
     bindings::event_consumer::noflex::plugin::types as wit,
     durable_events::DurableSubscriptions,
     events::{BUILTIN_VERSION, MAX_CUSTOM_BYTES, PendingEvent, custom_namespace, envelope},
@@ -26,7 +26,7 @@ pub fn spawn(bus: &DomainEventBus, registry: Arc<PluginRegistry>) -> JoinHandle<
     spawn_on(
         bus,
         registry.plugins_handle(),
-        registry.event_user_grants(),
+        Arc::clone(registry.grants()),
         registry.durable_subscriptions(),
     )
 }
@@ -35,14 +35,17 @@ pub fn spawn(bus: &DomainEventBus, registry: Arc<PluginRegistry>) -> JoinHandle<
 pub(crate) fn spawn_on(
     bus: &DomainEventBus,
     plugins: Arc<RwLock<HashMap<PluginId, Arc<LoadedPlugin>>>>,
-    grants: Arc<EventUserGrants>,
+    grants: Arc<PluginGrants>,
     durable: Arc<DurableSubscriptions>,
 ) -> JoinHandle<()> {
     let mut rx = bus.subscribe();
     tokio::spawn(async move {
         loop {
             match rx.recv().await {
-                Ok(event) => dispatch(&plugins, &grants, &durable, event),
+                Ok(event) => {
+                    forget_removed(&grants, &event);
+                    dispatch(&plugins, &grants.current(), &durable, event);
+                }
                 Err(RecvError::Lagged(missed)) => {
                     tracing::warn!(missed, "domain event dispatcher lagged; events dropped");
                 }
@@ -52,9 +55,31 @@ pub(crate) fn spawn_on(
     })
 }
 
+/// Storage dropped the grants naming a removed user or library; read them
+/// back so the set in force stops naming it too.
+fn forget_removed(grants: &Arc<PluginGrants>, event: &DomainEvent) {
+    if matches!(
+        event,
+        DomainEvent::UserChanged {
+            change: EventChange::Removed,
+            ..
+        } | DomainEvent::LibraryChanged {
+            change: EventChange::Removed,
+            ..
+        }
+    ) {
+        let grants = Arc::clone(grants);
+        tokio::spawn(async move {
+            if let Err(error) = grants.reload().await {
+                tracing::warn!(%error, "plugin grants: reading them back failed");
+            }
+        });
+    }
+}
+
 fn dispatch(
     plugins: &RwLock<HashMap<PluginId, Arc<LoadedPlugin>>>,
-    grants: &EventUserGrants,
+    grants: &GrantSet,
     durable: &DurableSubscriptions,
     event: DomainEvent,
 ) {
@@ -64,7 +89,7 @@ fn dispatch(
         guard.values().filter(move |plugin| {
             plugin.exports(HookKind::EventConsumer)
                 && plugin.manifest.receives_event(topic, version)
-                && !durable.contains(&plugin.id, topic)
+                && !durable.contains(grants, &plugin.id, topic)
         })
     };
     let (topic, version, audience) = match &event {
@@ -165,19 +190,9 @@ impl DirectScope {
         }
     }
 
-    fn allows(&self, grants: &EventUserGrants, plugin: &PluginId, topic: &str) -> bool {
+    fn allows(&self, grants: &GrantSet, plugin: &PluginId, topic: &str) -> bool {
         let Self::User(user) = self else { return true };
-        grants
-            .get(&plugin.0)
-            .and_then(|topics| topics.get(topic))
-            .is_some_and(|users| {
-                users.iter().any(|entry| {
-                    entry == "*"
-                        || entry
-                            .parse::<uuid::Uuid>()
-                            .is_ok_and(|granted| granted == user.into_uuid())
-                })
-            })
+        grants.user_event_allowed(&plugin.0, topic, *user)
     }
 }
 
@@ -441,25 +456,29 @@ fn playback_event(
 mod tests {
     use super::*;
 
-    #[test]
-    fn auth_event_requires_a_grant_for_the_subject() {
+    #[tokio::test]
+    async fn auth_event_requires_a_grant_for_the_subject() {
         let user = UserId::new();
         let event =
             to_envelope(uuid::Uuid::now_v7(), DomainEvent::UserLoggedIn { user }, 1).unwrap();
         let scope = DirectScope::of(&event).unwrap();
         let plugin = PluginId("subscriber".into());
-        let mut grants = EventUserGrants::default();
-        assert!(!scope.allows(&grants, &plugin, "user-logged-in"));
-        grants.insert(
-            plugin.0.clone(),
-            HashMap::from([("user-logged-in".into(), vec![UserId::new().to_string()])]),
-        );
-        assert!(!scope.allows(&grants, &plugin, "user-logged-in"));
-        grants.insert(
-            plugin.0.clone(),
-            HashMap::from([("user-logged-in".into(), vec![user.to_string()])]),
-        );
-        assert!(scope.allows(&grants, &plugin, "user-logged-in"));
+        let grants = PluginGrants::default();
+        assert!(!scope.allows(&grants.current(), &plugin, "user-logged-in"));
+        let grant = |users| crate::PluginGrant::UserEvents {
+            topic: "user-logged-in".into(),
+            users: crate::EventAudience::Users(users),
+        };
+        grants
+            .set(&plugin.0, grant(vec![UserId::new()]))
+            .await
+            .expect("grant");
+        assert!(!scope.allows(&grants.current(), &plugin, "user-logged-in"));
+        grants
+            .set(&plugin.0, grant(vec![user]))
+            .await
+            .expect("grant");
+        assert!(scope.allows(&grants.current(), &plugin, "user-logged-in"));
     }
 
     #[test]

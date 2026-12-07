@@ -11,9 +11,7 @@ use std::{
 use noflex_core::{MediaFileId, UserId, UserRole, WorkId};
 use noflex_plugin_host::{
     EngineConfig, PluginId, PluginRegistry, build_engine,
-    http_routes::{
-        AdmittedHttpRoute, PublicRoutes, RouteBody, RouteError, RouteInput, RouteRequestBody,
-    },
+    http_routes::{AdmittedHttpRoute, RouteBody, RouteError, RouteInput, RouteRequestBody},
     media::{
         ImageDetails, MediaError, MediaInfo, MediaReader, MediaRevision, MediaService,
         PhotoPreviewRequest, Transform,
@@ -141,10 +139,18 @@ async fn photo_pixels_in_wasm_use_only_the_authenticated_route_principal() {
         .unwrap()
         .with_media_service(service.clone());
     let plugin = registry.load_from(&wasm).unwrap();
-    let grants = PublicRoutes::from([(plugin.id.clone(), vec!["public-photo".into()])]);
+    registry
+        .set_grant(
+            &noflex_plugin_host::PluginId(plugin.id.clone()),
+            noflex_plugin_host::PluginGrant::PublicRoutes {
+                routes: vec!["public-photo".into()],
+            },
+        )
+        .await
+        .unwrap();
     let route = |key| {
         registry
-            .http_route(&plugin.id, "GET", &format!("{key}/{work}"), &grants)
+            .http_route(&plugin.id, "GET", &format!("{key}/{work}"))
             .unwrap()
             .admit()
             .unwrap()

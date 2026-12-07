@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use std::{
-    collections::HashMap,
     io::{Cursor, Read as _},
     path::PathBuf,
     sync::Arc,
@@ -11,7 +10,7 @@ use std::{
 use image::{DynamicImage, ImageDecoder as _, ImageReader, imageops::FilterType};
 use noflex_core::{LibraryId, MediaFileId, UserId, WorkId, WorkKind};
 use noflex_plugin_host::{
-    PluginId, PressureHandle, PressureLevel,
+    PluginGrants, PluginId, PressureHandle, PressureLevel,
     media::{MediaError, PhotoPixelFormat, PhotoPreviewRequest},
 };
 use noflex_storage::{
@@ -31,7 +30,7 @@ const MAX_PREVIEW_BYTES: u64 = 16 * 1024 * 1024;
 #[derive(Clone)]
 pub(crate) struct PluginPreviews {
     ingest: Arc<Ingest>,
-    grants: Arc<HashMap<String, Vec<UserId>>>,
+    grants: Arc<PluginGrants>,
     slots: Arc<Semaphore>,
     pressure: PressureHandle,
 }
@@ -49,26 +48,22 @@ struct Selection {
 }
 
 impl PluginPreviews {
-    /// Install immutable operator grants for this server run.
+    /// Checks the owner grants in force at each request.
     pub(crate) fn new(
         ingest: Arc<Ingest>,
-        grants: HashMap<String, Vec<UserId>>,
+        grants: Arc<PluginGrants>,
         pressure: PressureHandle,
     ) -> Self {
         Self {
             ingest,
-            grants: Arc::new(grants),
+            grants,
             slots: Arc::new(Semaphore::new(SLOTS)),
             pressure,
         }
     }
 
     fn check_grant(&self, plugin: &PluginId, user: UserId) -> Result<(), MediaError> {
-        if self
-            .grants
-            .get(&plugin.0)
-            .is_some_and(|ids| ids.contains(&user))
-        {
+        if self.grants.current().photo_preview_allowed(&plugin.0, user) {
             Ok(())
         } else {
             Err(MediaError::Denied)

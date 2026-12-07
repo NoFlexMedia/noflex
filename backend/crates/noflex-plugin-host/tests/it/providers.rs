@@ -9,8 +9,8 @@ use std::{
 
 use noflex_core::UserId;
 use noflex_plugin_host::{
-    EngineConfig, LoadedPlugin, PluginId, PluginRegistry, ProviderDependencyResolution,
-    build_engine,
+    EngineConfig, LoadedPlugin, PluginGrant, PluginGrants, PluginId, PluginRegistry,
+    ProviderDependencyResolution, build_engine,
 };
 use noflex_storage::{
     Storage,
@@ -75,6 +75,26 @@ fn load(registry: &PluginRegistry, id: &str) -> Arc<LoadedPlugin> {
     registry.get_plugin(&PluginId(id.into())).unwrap()
 }
 
+/// Provider routes by caller and contract, unchecked against manifests.
+async fn routed(routes: HashMap<String, HashMap<String, Vec<String>>>) -> Arc<PluginGrants> {
+    let grants = Arc::new(PluginGrants::default());
+    for (caller, contracts) in routes {
+        for (contract, providers) in contracts {
+            grants
+                .set(
+                    &caller,
+                    PluginGrant::ProviderRoute {
+                        contract,
+                        providers,
+                    },
+                )
+                .await
+                .expect("route");
+        }
+    }
+    grants
+}
+
 fn echo_routes(targets: &[&str]) -> HashMap<String, Vec<String>> {
     HashMap::from([(
         "fixture/echo".into(),
@@ -114,14 +134,17 @@ async fn nested_provider_calls_keep_provenance_and_reject_reentry() {
     let component = std::fs::read(wasm).unwrap();
     let registry = PluginRegistry::new(build_engine(&EngineConfig::default()).unwrap())
         .unwrap()
-        .with_provider_routes(HashMap::from([
-            (
-                "caller".into(),
-                echo_routes(&["old", "preferred", "other", "caller"]),
-            ),
-            ("preferred".into(), echo_routes(&["caller", "other"])),
-            ("undeclared".into(), echo_routes(&["preferred"])),
-        ]));
+        .with_grants(
+            routed(HashMap::from([
+                (
+                    "caller".into(),
+                    echo_routes(&["old", "preferred", "other", "caller"]),
+                ),
+                ("preferred".into(), echo_routes(&["caller", "other"])),
+                ("undeclared".into(), echo_routes(&["preferred"])),
+            ]))
+            .await,
+        );
     for (id, minor) in [
         ("caller", 3),
         ("old", 1),
@@ -222,6 +245,34 @@ async fn nested_provider_calls_keep_provenance_and_reject_reentry() {
         format!("other:caller:caller:hook:{user}:hello")
     );
 
+    let caller_id = PluginId("caller".into());
+    let route = |providers: &[&str]| PluginGrant::ProviderRoute {
+        contract: "fixture/echo".into(),
+        providers: providers.iter().map(|id| (*id).into()).collect(),
+    };
+    registry.set_grant(&caller_id, route(&[])).await.unwrap();
+    assert_eq!(
+        invoke(&caller, user, "echo", "").await,
+        "denied",
+        "a revoked route stops the next call"
+    );
+    registry
+        .set_grant(&caller_id, route(&["other"]))
+        .await
+        .unwrap();
+    assert_eq!(
+        invoke(&caller, user, "echo", "").await,
+        format!("other:caller:caller:hook:{user}:hello"),
+        "a granted route serves the next call"
+    );
+    assert!(
+        registry
+            .set_grant(&caller_id, route(&["caller"]))
+            .await
+            .is_err_and(|e| e.is_bad_input()),
+        "a plugin isn't routed to itself"
+    );
+
     registry
         .load_from(&guest(dir.path(), &component, "caller", 3, ""))
         .unwrap();
@@ -251,11 +302,14 @@ async fn dependency_status_tracks_live_choices_and_failed_cycle_updates() {
     let component = std::fs::read(wasm).unwrap();
     let registry = PluginRegistry::new(build_engine(&EngineConfig::default()).unwrap())
         .unwrap()
-        .with_provider_routes(HashMap::from([
-            ("root".into(), echo_routes(&["consumer"])),
-            ("consumer".into(), echo_routes(&["old", "target"])),
-            ("target".into(), echo_routes(&["consumer"])),
-        ]));
+        .with_grants(
+            routed(HashMap::from([
+                ("root".into(), echo_routes(&["consumer"])),
+                ("consumer".into(), echo_routes(&["old", "target"])),
+                ("target".into(), echo_routes(&["consumer"])),
+            ]))
+            .await,
+        );
     for (id, minor, deps) in [
         ("root", 3, ""),
         ("old", 1, ""),
@@ -307,6 +361,32 @@ async fn dependency_status_tracks_live_choices_and_failed_cycle_updates() {
         .unwrap_err();
     assert!(cycle.to_string().contains("dependency cycle"), "{cycle}");
     assert!(Arc::ptr_eq(&target, &load(&registry, "target")));
+    assert_eq!(
+        invoke(&root, user, "nested", "").await,
+        format!("consumer:target:consumer:root:hook:{user}:hello")
+    );
+
+    let target_id = PluginId("target".into());
+    let route = |ids: &[&str]| PluginGrant::ProviderRoute {
+        contract: "fixture/echo".into(),
+        providers: ids.iter().map(|id| (*id).into()).collect(),
+    };
+    registry.set_grant(&target_id, route(&[])).await.unwrap();
+    registry
+        .load_from(&guest(dir.path(), &component, "target", 3, REQUIRED_ECHO))
+        .unwrap();
+    let cycle = registry
+        .set_grant(&target_id, route(&["consumer"]))
+        .await
+        .unwrap_err();
+    assert!(cycle.to_string().contains("dependency cycle"), "{cycle}");
+    registry
+        .load_from(&guest(dir.path(), &component, "target", 5, ""))
+        .unwrap();
+    registry
+        .set_grant(&target_id, route(&["consumer"]))
+        .await
+        .unwrap();
     assert_eq!(
         invoke(&root, user, "nested", "").await,
         format!("consumer:target:consumer:root:hook:{user}:hello")
@@ -379,20 +459,23 @@ async fn standard_contracts_use_first_party_hooks_and_exact_vector_identity() {
     let registry = PluginRegistry::new(build_engine(&EngineConfig::default()).unwrap())
         .unwrap()
         .with_storage(storage)
-        .with_provider_routes(HashMap::from([(
-            "caller".into(),
-            HashMap::from([
-                ("noflex/ratings".into(), vec!["omdb".into()]),
-                (
-                    "noflex/text-embeddings".into(),
-                    vec![
-                        "local-embeddings".into(),
-                        "siglip".into(),
-                        "fixture-embedder".into(),
-                    ],
-                ),
-            ]),
-        )]));
+        .with_grants(
+            routed(HashMap::from([(
+                "caller".into(),
+                HashMap::from([
+                    ("noflex/ratings".into(), vec!["omdb".into()]),
+                    (
+                        "noflex/text-embeddings".into(),
+                        vec![
+                            "local-embeddings".into(),
+                            "siglip".into(),
+                            "fixture-embedder".into(),
+                        ],
+                    ),
+                ]),
+            )]))
+            .await,
+        );
     for artifact in artifacts {
         registry.load_from(&artifact).unwrap();
     }

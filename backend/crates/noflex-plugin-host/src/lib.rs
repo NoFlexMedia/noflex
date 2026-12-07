@@ -19,6 +19,7 @@ pub mod embeddings;
 mod engine;
 pub mod error;
 pub mod events;
+mod grants;
 pub mod http_routes;
 mod library_writes;
 pub mod local_model;
@@ -64,20 +65,21 @@ pub use bindings::{
 };
 pub use discovery::SearchPath;
 pub use dispatch::{PluginCtx, PluginCtxParts, build_linker};
-pub use durable_events::{
-    DurableEventConfigError, DurableEventFailure, DurableEventGrants, DurableEventRetry,
-};
+pub use durable_events::{DurableEventConfigError, DurableEventFailure, DurableEventRetry};
 pub use embeddings::spawn_embedding_worker;
 pub use engine::{EngineConfig, build_engine, spawn_epoch_ticker};
 pub use error::HostError;
-pub use events::{
-    DiscoveredEvent, EventUserGrants, LifecycleBus, PluginLifecycleEvent, UnloadReason,
+pub use events::{DiscoveredEvent, LifecycleBus, PluginLifecycleEvent, UnloadReason};
+pub use grants::{
+    GrantError, GrantSet, PluginAccess, PluginDurableTopic, PluginEventAccess, PluginGrants,
+    PluginLibraryAccess, PluginOwnerAccess, PluginProviderRoute, PluginPublicRoute,
 };
 pub use noflex_inference as inference;
 pub use noflex_inference::{
     EmbeddingPooling, Inference, InferenceConfig, InferenceDevice, InferenceError, Tensor,
     TensorData,
 };
+pub use noflex_storage::{EventAudience, PluginGrant};
 
 /// Search's text embeddings: what embedder plugins run through `host-inference`.
 pub const SEARCH_WORKLOAD: noflex_inference::Workload = noflex_inference::Workload {

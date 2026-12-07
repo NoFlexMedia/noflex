@@ -67,6 +67,8 @@ struct CallTableInner {
 struct CallEntry {
     seq: u64,
     user: Option<noflex_core::UserId>,
+    /// When the call was registered: grants made after it don't reach it.
+    started: Instant,
     deadline: Instant,
     route: Option<RouteAuthority>,
     provider: ProviderAuthority,
@@ -349,6 +351,15 @@ impl CallTable {
         )
     }
 
+    /// When the running call began, which [`crate::GrantSet`] checks so a
+    /// grant made since doesn't reach it. `None` outside any call.
+    ///
+    /// Must run before the host import's first `.await`, as
+    /// [`current_principal`] does.
+    pub(crate) fn started(&self) -> Option<Instant> {
+        self.with_current(|entry| entry.started)
+    }
+
     /// Charge a discovery or invocation to the initiating export's shared budget.
     pub(crate) fn provider_context(
         &self,
@@ -411,6 +422,7 @@ impl CallTable {
             CallEntry {
                 seq,
                 user,
+                started: Instant::now(),
                 deadline,
                 route,
                 provider,

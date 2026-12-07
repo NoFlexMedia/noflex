@@ -87,6 +87,11 @@ impl Plugin {
             async_graphql::Error::new("plugin settings are unavailable")
         })
     }
+
+    /// What the plugin can be granted beyond its manifest, and what it has.
+    async fn access(&self, ctx: &Context<'_>) -> async_graphql::Result<crate::PluginAccess> {
+        Ok(ctx.data::<Arc<PluginRegistry>>()?.access(&self.manifest))
+    }
 }
 
 /// GraphQL view of one background task's scheduler health.
@@ -159,12 +164,13 @@ pub struct PluginRegistry {
     /// [`Self::with_event_bus`]) can watch loads/unloads without
     /// holding the registry itself.
     plugins: Arc<RwLock<HashMap<PluginId, Arc<LoadedPlugin>>>>,
-    provider_routes: Arc<crate::ProviderRoutes>,
+    /// What administrators granted plugins, checked live.
+    pub(crate) grants: Arc<crate::PluginGrants>,
     /// Storage handle for `host-library` lookups and background-task
     /// state. None in minimal embeds: `host-library` misses, scheduled
     /// tasks run with in-memory state, and `host-tasks.enqueue` reports
     /// itself unavailable.
-    storage: Option<Arc<dyn Storage>>,
+    pub(crate) storage: Option<Arc<dyn Storage>>,
     /// Backs `host-media`; `None` disables both metadata and byte access.
     media: Option<Arc<dyn crate::media::MediaService>>,
     analysis: Option<Arc<crate::analysis::AnalysisService>>,
@@ -184,7 +190,6 @@ pub struct PluginRegistry {
     /// The domain bus, once [`Self::with_event_bus`] gave one: plugins'
     /// library writes are announced on it.
     events: Option<noflex_core::events::DomainEventBus>,
-    event_user_grants: Arc<crate::EventUserGrants>,
     durable_subscriptions: Arc<crate::durable_events::DurableSubscriptions>,
     /// An embeddings API an administrator chose. While set, it takes the place of
     /// every embedder plugin.
@@ -243,7 +248,7 @@ impl PluginRegistry {
             linker,
             runtime_config,
             plugins: Arc::new(RwLock::new(HashMap::new())),
-            provider_routes: Arc::default(),
+            grants: Arc::default(),
             route_budgets: Default::default(),
             storage: None,
             media: None,
@@ -254,7 +259,6 @@ impl PluginRegistry {
             model_store: Arc::new(ModelStore::new(None)),
             trial: Mutex::new(None),
             events: None,
-            event_user_grants: Arc::default(),
             durable_subscriptions: Arc::default(),
             remote_embedder: RwLock::new(None),
             embedder_changed: Arc::new(Notify::new()),
@@ -287,10 +291,11 @@ impl PluginRegistry {
         self
     }
 
-    /// Set operator-granted provider routes for subsequent loads. Unlisted callers and
-    /// contracts cannot dispatch provider operations.
-    pub fn with_provider_routes(mut self, routes: crate::ProviderRoutes) -> Self {
-        self.provider_routes = Arc::new(routes);
+    /// Check `grants` rather than an empty in-memory set. Call before
+    /// anything that shares them: [`Self::with_analysis`],
+    /// [`Self::with_durable_events`], [`Self::with_event_bus`] and loads.
+    pub fn with_grants(mut self, grants: Arc<crate::PluginGrants>) -> Self {
+        self.grants = grants;
         self
     }
 
@@ -306,17 +311,17 @@ impl PluginRegistry {
         self
     }
 
-    /// Install the operator's analysis grants and confined decode service.
+    /// Install the analysis queue and its confined decode service, which
+    /// analyse only what [`Self::grants`] allows.
     pub fn with_analysis(
         mut self,
         storage: Arc<dyn Storage>,
         media: Arc<dyn crate::analysis::AnalysisMedia>,
-        grants: crate::analysis::AnalysisGrants,
     ) -> Self {
         self.analysis = Some(Arc::new(crate::analysis::AnalysisService::new(
             storage,
             media,
-            grants,
+            Arc::clone(&self.grants),
             &self.plugins,
         )));
         self
@@ -354,18 +359,11 @@ impl PluginRegistry {
         &self.model_store
     }
 
-    /// Set operator grants for user-scoped direct events. Call before
-    /// [`Self::with_event_bus`]; the dispatcher captures this policy at startup.
-    pub fn with_event_user_grants(mut self, grants: crate::EventUserGrants) -> Self {
-        self.event_user_grants = Arc::new(grants);
-        self
-    }
-
-    /// Start durable event delivery after attaching storage and before
+    /// Start durable event delivery for the topics [`Self::grants`] opt in,
+    /// following them as they change, after attaching storage and before
     /// subscribing to the transient bus. Must be called in a Tokio runtime.
     pub fn with_durable_events(
         mut self,
-        grants: crate::DurableEventGrants,
         retry: crate::DurableEventRetry,
         maintenance: crate::BackgroundTaskHandle,
     ) -> Result<Self, crate::DurableEventConfigError> {
@@ -376,16 +374,17 @@ impl PluginRegistry {
         else {
             return Err(crate::DurableEventConfigError::Setup);
         };
-        let subscriptions = crate::durable_events::DurableSubscriptions::new(grants, &retry)?;
+        let subscriptions = Arc::new(crate::durable_events::DurableSubscriptions::new(&retry)?);
         self.durable_dispatcher = Some(crate::durable_events::spawn(
             &subscriptions,
             retry,
             storage,
             self.plugins_handle(),
+            Arc::clone(&self.grants),
             maintenance,
             self.pressure().gate(),
         ));
-        self.durable_subscriptions = Arc::new(subscriptions);
+        self.durable_subscriptions = subscriptions;
         Ok(self)
     }
 
@@ -398,7 +397,7 @@ impl PluginRegistry {
         self.dispatcher_handle = Some(crate::dispatcher::spawn_on(
             &bus,
             self.plugins_handle(),
-            self.event_user_grants(),
+            Arc::clone(&self.grants),
             self.durable_subscriptions(),
         ));
         self.events = Some(bus);
@@ -493,7 +492,8 @@ impl PluginRegistry {
             self.route_budgets.attach(&id, &mut plugin.http_routes);
             let plugin = Arc::new(plugin);
             let old = guard.insert(id.clone(), Arc::clone(&plugin));
-            if let Some(reason) = crate::providers::dependency_cycle(&guard, &self.provider_routes)
+            if let Some(reason) =
+                crate::providers::dependency_cycle(&guard, self.grants.current().provider_routes())
             {
                 if let Some(old) = old {
                     guard.insert(id.clone(), old);
@@ -615,7 +615,8 @@ impl PluginRegistry {
             assets: self.assets.clone(),
             models_dir: self.models_dir.clone(),
             events: self.events.clone(),
-            providers: crate::providers::ProviderHost::new(&self.plugins, &self.provider_routes),
+            providers: crate::providers::ProviderHost::new(&self.plugins, &self.grants),
+            grants: Arc::clone(&self.grants),
         }
     }
 
@@ -916,7 +917,7 @@ impl PluginRegistry {
         id: &PluginId,
     ) -> Option<Vec<crate::ProviderDependencyStatus>> {
         let guard = self.plugins.read().expect("registry mutex poisoned");
-        crate::providers::dependency_status(&guard, &self.provider_routes, id)
+        crate::providers::dependency_status(&guard, self.grants.current().provider_routes(), id)
     }
 
     /// Lookup a plugin by ID, returning a clone of the public info.
@@ -936,11 +937,6 @@ impl PluginRegistry {
     /// The live plugin map, shared with the domain-event dispatcher.
     pub(crate) fn plugins_handle(&self) -> Arc<RwLock<HashMap<PluginId, Arc<LoadedPlugin>>>> {
         Arc::clone(&self.plugins)
-    }
-
-    /// The dispatcher shares the startup grants, not guest-controlled settings.
-    pub(crate) fn event_user_grants(&self) -> Arc<crate::EventUserGrants> {
-        Arc::clone(&self.event_user_grants)
     }
 
     /// Shared with the transient dispatcher to exclude opted-in topics.

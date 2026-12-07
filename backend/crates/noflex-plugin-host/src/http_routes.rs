@@ -130,9 +130,6 @@ fn requestable_header(name: &str) -> bool {
         && !DENIED_HEADERS.contains(&name)
 }
 
-/// Operator grants by exact plugin ID and manifest route key. No wildcards.
-pub type PublicRoutes = HashMap<String, Vec<String>>;
-
 #[derive(Debug, PartialEq, Eq)]
 enum Segment {
     Literal(String),
@@ -530,14 +527,8 @@ pub struct HttpRoute {
 
 impl PluginRegistry {
     /// Resolve the raw relative URI path against the current generation.
-    /// Unapproved public declarations are not visible, even to signed-in users.
-    pub fn http_route(
-        &self,
-        id: &str,
-        method: &str,
-        path: &str,
-        grants: &PublicRoutes,
-    ) -> Result<HttpRoute, RouteError> {
+    /// A public route not granted now isn't visible, even to signed-in users.
+    pub fn http_route(&self, id: &str, method: &str, path: &str) -> Result<HttpRoute, RouteError> {
         if id.len() > MAX_PLUGIN_ID_BYTES {
             return Err(RouteError::NotFound);
         }
@@ -546,9 +537,10 @@ impl PluginRegistry {
         let compiled = &plugin.http_routes;
         let (route, path_params) = compiled.resolve(method, path)?;
         if route.public
-            && !grants
-                .get(&id.0)
-                .is_some_and(|keys| keys.contains(&route.key))
+            && !self
+                .grants
+                .current()
+                .public_route_allowed(&id.0, &route.key)
         {
             return Err(RouteError::NotFound);
         }

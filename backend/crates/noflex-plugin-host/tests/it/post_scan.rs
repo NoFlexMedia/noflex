@@ -186,13 +186,21 @@ async fn durable_scan_completion_replays_without_a_transient_copy() {
         .expect("registry")
         .with_storage(store.clone())
         .with_durable_events(
-            [(POST_SCAN_ID.into(), vec!["scan-completed".into()])].into(),
             DurableEventRetry::default(),
             BackgroundTaskHandle::unlisted(BackgroundTaskKind::PluginEventRetention),
         )
         .expect("durable events")
         .with_event_bus(bus.clone());
     registry.load_from(&wasm).expect("load post-scan");
+    registry
+        .set_grant(
+            &PluginId(POST_SCAN_ID.into()),
+            noflex_plugin_host::PluginGrant::DurableEvents {
+                topics: vec![noflex_storage::domain::DurableTopic::ScanCompleted],
+            },
+        )
+        .await
+        .expect("grant durable scans");
     let plugin = registry.get_plugin(&PluginId(POST_SCAN_ID.into())).unwrap();
     let id = PluginEventId::default();
     scan.added = 2;

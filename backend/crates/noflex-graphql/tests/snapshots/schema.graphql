@@ -3481,6 +3481,41 @@ type Mutation {
 	"""
 	enqueuePluginTask(pluginId: String!, task: String!, payload: String): Boolean!
 	"""
+	Which users' direct events on `topic` the plugin receives: every
+	user's with `everyone`, else exactly `users`'; neither revokes it.
+	Admin only.
+	"""
+	setPluginEventUsers(pluginId: String!, topic: String!, everyone: Boolean!, users: [ID!]!): Plugin
+	"""
+	The libraries whose files the plugin may read through `host-media`,
+	for users who can see them. Admin only.
+	"""
+	setPluginMediaLibraries(pluginId: String!, libraries: [ID!]!): Plugin
+	"""
+	The libraries the plugin's analysis claims may analyse. Admin only.
+	"""
+	setPluginAnalysisLibraries(pluginId: String!, libraries: [ID!]!): Plugin
+	"""
+	The owners whose Photos previews the plugin may read, acting for
+	them. Admin only.
+	"""
+	setPluginPhotoPreviewOwners(pluginId: String!, owners: [ID!]!): Plugin
+	"""
+	The providers the plugin's calls on `contract` may reach, preferred
+	first. Admin only.
+	"""
+	setPluginProviderRoute(pluginId: String!, contract: String!, providers: [String!]!): Plugin
+	"""
+	The `public = true` routes served without signing in, by key. Admin
+	only.
+	"""
+	setPluginPublicRoutes(pluginId: String!, routes: [String!]!): Plugin
+	"""
+	The topics delivered to the plugin from the durable outbox, retried
+	and replayed after downtime, rather than live. Admin only.
+	"""
+	setPluginDurableEvents(pluginId: String!, topics: [String!]!): Plugin
+	"""
 	Set or clear several of a loaded plugin's settings at once and reload
 	it with them. Every value is checked against the plugin's manifest
 	first, and any that fails (`INVALID_PLUGIN_SETTING`) leaves all of
@@ -6095,6 +6130,50 @@ type Plugin {
 	and where that comes from. A secret's value is never included.
 	"""
 	settings: [PluginSetting!]!
+	"""
+	What the plugin can be granted beyond its manifest, and what it has.
+	"""
+	access: PluginAccess!
+}
+
+"""
+What a plugin can be granted beyond its manifest, and what it has: only
+what the manifest declares is offered.
+"""
+type PluginAccess {
+	"""
+	Direct events about users, one per such topic the plugin consumes.
+	"""
+	userEvents: [PluginEventAccess!]!
+	"""
+	Libraries whose files it may read, when it declares `media.read`.
+	"""
+	mediaRead: PluginLibraryAccess
+	"""
+	Owners whose Photos previews it may read for them, when it declares
+	`photos.preview`.
+	"""
+	photoPreviews: PluginOwnerAccess
+	"""
+	Libraries its `[[analysis]]` claims may analyse, when it has any.
+	"""
+	analysis: PluginLibraryAccess
+	"""
+	The providers its calls may reach per contract, when it declares
+	`providers.call`: the contracts it depends on, those other loaded
+	plugins serve, and any it's granted.
+	"""
+	providerRoutes: [PluginProviderRoute!]!
+	"""
+	Its routes declared `public = true`, served without signing in only
+	when granted.
+	"""
+	publicRoutes: [PluginPublicRoute!]!
+	"""
+	The topics it consumes that can be delivered from the durable outbox,
+	retried and replayed after downtime, rather than live.
+	"""
+	durableEvents: [PluginDurableTopic!]!
 }
 
 """
@@ -6109,6 +6188,26 @@ type PluginDataRemoval {
 	Collections it still owned. Detached ones are left alone.
 	"""
 	collections: Int!
+}
+
+"""
+One durable-capable topic and whether it's delivered durably.
+"""
+type PluginDurableTopic {
+	topic: String!
+	granted: Boolean!
+}
+
+"""
+Whose direct events on one topic a plugin receives.
+"""
+type PluginEventAccess {
+	topic: String!
+	"""
+	Every user's, those created later included; `users` is then empty.
+	"""
+	everyone: Boolean!
+	users: [ID!]!
 }
 
 """
@@ -6181,6 +6280,13 @@ type PluginKvUsage {
 	Total key and value bytes, excluding storage metadata.
 	"""
 	bytes: Int!
+}
+
+"""
+Libraries granted for one purpose.
+"""
+type PluginLibraryAccess {
+	libraries: [ID!]!
 }
 
 """
@@ -6262,6 +6368,49 @@ type PluginOverrideEntry {
 	the server config; `clearPluginOverride` reverts it.
 	"""
 	adminSet: Boolean!
+}
+
+"""
+Owners whose Photos previews a plugin may read, acting for them.
+"""
+type PluginOwnerAccess {
+	owners: [ID!]!
+}
+
+"""
+The providers a plugin's calls on one contract may reach.
+"""
+type PluginProviderRoute {
+	contract: String!
+	"""
+	Whether the manifest lists it in `[[provider_dependencies]]`.
+	"""
+	declared: Boolean!
+	"""
+	Whether the plugin serves no provider calls until it's routed.
+	"""
+	required: Boolean!
+	"""
+	Granted, preferred first.
+	"""
+	providers: [String!]!
+	"""
+	Loaded plugins that serve the contract, any of which may be granted.
+	"""
+	candidates: [String!]!
+}
+
+"""
+One public route and whether it's served.
+"""
+type PluginPublicRoute {
+	key: String!
+	method: String!
+	"""
+	Under `/api/plugins/<plugin id>/`.
+	"""
+	path: String!
+	granted: Boolean!
 }
 
 """

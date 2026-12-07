@@ -264,7 +264,7 @@ impl Drop for AnalysisWorker {
 pub struct AnalysisService {
     storage: Arc<dyn Storage>,
     media: Arc<dyn AnalysisMedia>,
-    grants: AnalysisGrants,
+    grants: Arc<crate::PluginGrants>,
     plugins: Weak<Plugins>,
     wake: Notify,
     changes: broadcast::Sender<AnalysisJobId>,
@@ -275,7 +275,7 @@ impl AnalysisService {
     pub(crate) fn new(
         storage: Arc<dyn Storage>,
         media: Arc<dyn AnalysisMedia>,
-        grants: AnalysisGrants,
+        grants: Arc<crate::PluginGrants>,
         plugins: &Arc<Plugins>,
     ) -> Self {
         Self {
@@ -428,8 +428,9 @@ impl AnalysisService {
         contract: &str,
         version: u16,
     ) -> Result<(AnalysisInput, Arc<LoadedPlugin>), AnalysisError> {
-        let allowed = self
-            .grants
+        let grants = self.grants.current();
+        let allowed = grants
+            .analysis()
             .get(provider)
             .filter(|libs| !libs.is_empty())
             .ok_or(AnalysisError::Denied)?;
@@ -545,8 +546,13 @@ impl AnalysisService {
         AnalysisWorker(tokio::spawn(async move {
             let mut gate = pressure.gate();
             let mut prune_at = Instant::now();
-            let enabled = self.grants.values().any(|libraries| !libraries.is_empty());
+            let mut changes = self.grants.subscribe();
             loop {
+                let enabled = changes
+                    .borrow_and_update()
+                    .analysis()
+                    .values()
+                    .any(|libraries| !libraries.is_empty());
                 if Instant::now() >= prune_at {
                     prune_at = Instant::now() + Duration::from_secs(60 * 60);
                     if let Err(error) = self
@@ -558,7 +564,10 @@ impl AnalysisService {
                     }
                 }
                 if !enabled {
-                    tokio::time::sleep_until(tokio::time::Instant::from_std(prune_at)).await;
+                    tokio::select! {
+                        () = tokio::time::sleep_until(tokio::time::Instant::from_std(prune_at)) => {},
+                        _ = changes.changed() => {},
+                    }
                     continue;
                 }
                 match self.storage.next_analysis_job().await {
@@ -1146,6 +1155,8 @@ impl Caller {
         if !self
             .service
             .grants
+            .current()
+            .analysis()
             .get(&job.provider)
             .is_some_and(|libs| libs.contains(&work.library_id))
             || !self
@@ -1471,7 +1482,7 @@ mod tests {
         let service = Arc::new(AnalysisService::new(
             storage,
             Arc::new(NoDecode),
-            HashMap::new(),
+            Arc::default(),
             &plugins,
         ));
         let target = AnalysisTarget {

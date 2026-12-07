@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use std::{
-    collections::HashMap,
     path::PathBuf,
     sync::Mutex,
     time::{Duration, Instant},
@@ -19,11 +18,6 @@ use crate::{
     bindings::event_consumer::noflex::plugin::types as wit,
     scrobbler::{Occurrence, work_kind_to_wit},
 };
-
-/// Operator grants for direct user events: plugin ID → topic → user UUIDs.
-/// `*` opts into all users for that topic, and missing grants deny delivery.
-/// The linked-account `scrobble` topic does not use this policy.
-pub type EventUserGrants = HashMap<String, HashMap<String, Vec<String>>>;
 
 /// Manifest topics that this host exposes. Domain events are private until
 /// both the payload mapping and its delivery policy are defined.
@@ -50,6 +44,22 @@ pub(crate) const TOPICS: &[&str] = &[
     "scan-started",
     "scan-completed",
     "scrobble",
+];
+
+/// Built-in topics whose events are about one user, delivered only as an
+/// administrator grants them per user. The linked-account `scrobble` topic
+/// isn't one: a linked account is its own grant.
+pub(crate) const USER_TOPICS: &[&str] = &[
+    "work-played",
+    "favorite",
+    "progress-at-stop",
+    "playback-started",
+    "playback-stopped",
+    "playback-paused",
+    "playback-resumed",
+    "transcode-attempted",
+    "user-changed",
+    "user-logged-in",
 ];
 
 /// The `version` a built-in topic carries: none, as the plugin API version

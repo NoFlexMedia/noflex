@@ -15,8 +15,8 @@ use noflex_auth::{JwtConfig, principal_from_headers};
 use noflex_plugin_host::{
     PluginRegistry,
     http_routes::{
-        BodyFormat, MAX_REQUEST_BODY, PublicRoutes, RouteBody, RouteError, RouteInput,
-        RouteRequestBody, RouteResponse, decode_component,
+        BodyFormat, MAX_REQUEST_BODY, RouteBody, RouteError, RouteInput, RouteRequestBody,
+        RouteResponse, decode_component,
     },
 };
 use noflex_storage::Storage;
@@ -38,16 +38,15 @@ struct Ingress {
     registry: Arc<PluginRegistry>,
     jwt: Arc<JwtConfig>,
     storage: Arc<dyn Storage>,
-    public_routes: Arc<PublicRoutes>,
 }
 
-/// Public grants are fixed at startup. Protected routes use the ordinary
-/// principal resolver without the query API-key fallback for byte handlers.
+/// A public route answers while its grant stands, checked per request.
+/// Protected routes use the ordinary principal resolver without the query
+/// API-key fallback for byte handlers.
 pub(crate) fn routes(
     registry: Arc<PluginRegistry>,
     jwt: Arc<JwtConfig>,
     storage: Arc<dyn Storage>,
-    public_routes: PublicRoutes,
 ) -> Router {
     Router::new()
         .route("/api/plugins/{plugin_id}/{*route}", any(handle))
@@ -55,7 +54,6 @@ pub(crate) fn routes(
             registry,
             jwt,
             storage,
-            public_routes: Arc::new(public_routes),
         })
 }
 
@@ -74,7 +72,7 @@ async fn handle(State(state): State<Ingress>, request: Request) -> Result<Respon
             .ok_or(StatusCode::NOT_FOUND)?;
         let route = state
             .registry
-            .http_route(id, parts.method.as_str(), path, &state.public_routes)
+            .http_route(id, parts.method.as_str(), path)
             .map_err(route_status)?;
         let headers = safe_headers(&parts.headers, route.headers())?;
         let principal = if route.is_public() {
@@ -318,7 +316,7 @@ mod tests {
     use noflex_auth::{generate_api_key, hash_api_key, issue_media_token};
     use noflex_core::{UserId, UserRole};
     use noflex_plugin_host::{
-        EngineConfig, PluginId, build_engine, http_routes::MAX_STREAM_REQUEST_BODY,
+        EngineConfig, PluginGrant, PluginId, build_engine, http_routes::MAX_STREAM_REQUEST_BODY,
     };
     use noflex_storage::domain::User;
     use noflex_storage_turso::TursoStore;
@@ -331,11 +329,20 @@ mod tests {
     const ECHO: &str = "/api/plugins/fixture-http/echo/test";
     const UPLOAD: &str = "/api/plugins/fixture-http/upload/";
 
-    fn upload_grants() -> PublicRoutes {
-        PublicRoutes::from([(
-            PLUGIN_ID.into(),
-            vec!["upload".into(), "upload-stream".into()],
-        )])
+    async fn grant_public(registry: &PluginRegistry, routes: &[&str]) {
+        registry
+            .set_grant(
+                &PluginId(PLUGIN_ID.into()),
+                PluginGrant::PublicRoutes {
+                    routes: routes.iter().map(|key| (*key).into()).collect(),
+                },
+            )
+            .await
+            .unwrap();
+    }
+
+    async fn grant_uploads(registry: &PluginRegistry) {
+        grant_public(registry, &["upload", "upload-stream"]).await;
     }
 
     fn never_read_body() -> Body {
@@ -392,7 +399,7 @@ mod tests {
         let jwt = test_jwt();
         let media =
             issue_media_token(&jwt, user.id, None, "stream:test", Duration::from_secs(60)).unwrap();
-        let app = routes(registry, jwt, storage.clone(), PublicRoutes::default())
+        let app = routes(registry, jwt, storage.clone())
             .layer(noflex_server::web::cross_origin_layer(storage));
         let path = ECHO;
         for (url, credential, expected) in [
@@ -472,19 +479,12 @@ mod tests {
             }
             req.body(Body::empty()).unwrap()
         };
-        let no_grant = routes(
-            registry.clone(),
-            test_jwt(),
-            storage.clone(),
-            PublicRoutes::default(),
-        );
+        let app = routes(registry.clone(), test_jwt(), storage);
         assert_eq!(
-            no_grant.oneshot(request(true)).await.unwrap().status(),
+            app.clone().oneshot(request(true)).await.unwrap().status(),
             StatusCode::NOT_FOUND
         );
-        let grant =
-            PublicRoutes::from([(PLUGIN_ID.into(), vec!["callback".into(), "echo".into()])]);
-        let app = routes(registry, test_jwt(), storage, grant);
+        grant_public(&registry, &["callback"]).await;
         for with_credentials in [false, true] {
             let response = app
                 .clone()
@@ -502,11 +502,18 @@ mod tests {
             );
         }
         assert_eq!(
-            app.oneshot(Request::post(ECHO).body(Body::empty()).unwrap())
+            app.clone()
+                .oneshot(Request::post(ECHO).body(Body::empty()).unwrap())
                 .await
                 .unwrap()
                 .status(),
             StatusCode::UNAUTHORIZED
+        );
+        grant_public(&registry, &[]).await;
+        assert_eq!(
+            app.oneshot(request(false)).await.unwrap().status(),
+            StatusCode::NOT_FOUND,
+            "a revoked public route is gone for the next request"
         );
     }
 
@@ -523,12 +530,7 @@ mod tests {
             .await
             .unwrap()
             .id;
-        let app = routes(
-            registry,
-            test_jwt(),
-            storage.clone(),
-            PublicRoutes::default(),
-        );
+        let app = routes(registry, test_jwt(), storage.clone());
         let request = |body| {
             Request::post(ECHO)
                 .header("x-api-key", &key)
@@ -570,7 +572,7 @@ mod tests {
             .create_api_key(user.id, "ingress", &hash_api_key(&key))
             .await
             .unwrap();
-        let app = routes(registry, test_jwt(), storage, PublicRoutes::default());
+        let app = routes(registry, test_jwt(), storage);
         let response = app
             .clone()
             .oneshot(
@@ -621,16 +623,14 @@ mod tests {
             .create_api_key(user.id, "ingress", &hash_api_key(&key))
             .await
             .unwrap();
-        let app = routes(
-            registry.clone(),
-            test_jwt(),
-            storage.clone(),
-            upload_grants(),
-        );
-        let no_grant = routes(registry, test_jwt(), storage, PublicRoutes::default());
+        let app = routes(registry.clone(), test_jwt(), storage.clone());
         let path = format!("{UPLOAD}echo");
-        for (app, method) in [(no_grant, Method::POST), (app.clone(), Method::GET)] {
+        for (granted, method) in [(false, Method::POST), (true, Method::GET)] {
+            if granted {
+                grant_uploads(&registry).await;
+            }
             let response = app
+                .clone()
                 .oneshot(
                     Request::builder()
                         .uri(&path)
@@ -690,7 +690,8 @@ mod tests {
             eprintln!("skipping: could not build HTTP route fixture");
             return;
         };
-        let app = routes(registry, test_jwt(), storage, upload_grants());
+        grant_uploads(&registry).await;
+        let app = routes(registry, test_jwt(), storage);
         let frame = Bytes::from(vec![0; 64 * 1024]);
         for (tail, status) in [
             (Ok(Bytes::new()), StatusCode::OK),
@@ -735,11 +736,11 @@ mod tests {
             eprintln!("skipping: could not build HTTP route fixture");
             return;
         };
-        let grants = upload_grants();
-        let app = routes(registry.clone(), test_jwt(), storage, grants.clone());
+        grant_uploads(&registry).await;
+        let app = routes(registry.clone(), test_jwt(), storage);
         let admit = || {
             registry
-                .http_route(PLUGIN_ID, "POST", "upload/echo", &grants)
+                .http_route(PLUGIN_ID, "POST", "upload/echo")
                 .and_then(|route| route.admit())
         };
         let (polled, second_frame) = tokio::sync::oneshot::channel();

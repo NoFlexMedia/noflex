@@ -7,9 +7,12 @@ use noflex_core::{
     events::{DomainEvent, DomainEventBus},
 };
 use noflex_plugin_host::{
-    EngineConfig, EventUserGrants, LoadedPlugin, PluginId, PluginRegistry, TaskOutcome,
+    EngineConfig, EventAudience, LoadedPlugin, PluginGrant, PluginId, PluginRegistry, TaskOutcome,
     build_engine,
 };
+
+/// User-event grants by plugin, topic and user, `*` for everyone.
+type EventUserGrants = HashMap<String, HashMap<String, Vec<String>>>;
 
 const NOTIFIER: &str = "fixture-notifier";
 const FAVORITES: &str = "fixture-notifier-events";
@@ -43,7 +46,10 @@ async fn received(plugin: &LoadedPlugin) -> Vec<String> {
     log.lines().map(str::to_owned).collect()
 }
 
-fn setup(fixtures: &[&str], grants: EventUserGrants) -> Option<(DomainEventBus, PluginRegistry)> {
+async fn setup(
+    fixtures: &[&str],
+    grants: EventUserGrants,
+) -> Option<(DomainEventBus, PluginRegistry)> {
     let wasm: Option<Vec<_>> = fixtures
         .iter()
         .map(|name| crate::fixtures::wasm(name))
@@ -52,12 +58,34 @@ fn setup(fixtures: &[&str], grants: EventUserGrants) -> Option<(DomainEventBus, 
     let engine = build_engine(&EngineConfig::default()).expect("engine builds");
     let registry = PluginRegistry::new(engine)
         .expect("registry")
-        .with_event_user_grants(grants)
         .with_event_bus(bus.clone());
+    grant_events(&registry, grants).await;
     for path in wasm? {
         registry.load_from(&path).expect("load event fixture");
     }
     Some((bus, registry))
+}
+
+pub(super) async fn grant_events(registry: &PluginRegistry, grants: EventUserGrants) {
+    for (plugin, topics) in grants {
+        for (topic, users) in topics {
+            let users = if users.iter().any(|user| user == "*") {
+                EventAudience::Everyone
+            } else {
+                EventAudience::Users(
+                    users
+                        .iter()
+                        .map(|user| UserId::from_uuid(user.parse().unwrap()))
+                        .collect(),
+                )
+            };
+            registry
+                .grants()
+                .set(&plugin, PluginGrant::UserEvents { topic, users })
+                .await
+                .expect("grant");
+        }
+    }
 }
 
 fn get(registry: &PluginRegistry, id: &str) -> Arc<LoadedPlugin> {
@@ -85,7 +113,7 @@ async fn dispatcher_delivers_legacy_topics_in_order_without_import_echo() {
             "playback-stopped",
         ]),
     )]);
-    let Some((bus, registry)) = setup(&["notifier"], grants) else {
+    let Some((bus, registry)) = setup(&["notifier"], grants).await else {
         return;
     };
     let library = LibraryId::new();
@@ -163,7 +191,7 @@ async fn dispatcher_delivers_legacy_topics_in_order_without_import_echo() {
 
 #[tokio::test]
 async fn dispatcher_survives_trapping_consumer() {
-    let Some((bus, registry)) = setup(&["notifier"], Default::default()) else {
+    let Some((bus, registry)) = setup(&["notifier"], Default::default()).await else {
         return;
     };
     let library = LibraryId::new();
@@ -204,7 +232,7 @@ async fn dispatcher_filters_topics_and_shares_occurrence_ids() {
         .into_iter()
         .map(|id| (id.into(), allow_all(&["favorite", "work-played"])))
         .collect();
-    let Some((bus, registry)) = setup(&["notifier", "notifier-events"], grants) else {
+    let Some((bus, registry)) = setup(&["notifier", "notifier-events"], grants).await else {
         return;
     };
     let user = UserId::new();
@@ -258,7 +286,7 @@ async fn opting_in_batches_only_compatible_authorized_occurrences() {
             )
         })
         .collect();
-    let Some((bus, registry)) = setup(&["notifier", "notifier-events"], grants) else {
+    let Some((bus, registry)) = setup(&["notifier", "notifier-events"], grants).await else {
         return;
     };
     let work = WorkId::new();
@@ -318,7 +346,7 @@ async fn opting_in_batches_only_compatible_authorized_occurrences() {
 
 #[tokio::test]
 async fn unconfigured_user_events_are_denied_without_affecting_library_events() {
-    let Some((bus, registry)) = setup(&["notifier"], Default::default()) else {
+    let Some((bus, registry)) = setup(&["notifier"], Default::default()).await else {
         return;
     };
     let plugin = get(&registry, NOTIFIER);
@@ -359,7 +387,7 @@ async fn user_events_require_grants_for_the_plugin_topic_and_user() {
         ),
         (FAVORITES.into(), allow_all(&["work-played"])),
     ]);
-    let Some((bus, registry)) = setup(&["notifier"], grants) else {
+    let Some((bus, registry)) = setup(&["notifier"], grants).await else {
         return;
     };
     let plugin = get(&registry, NOTIFIER);
@@ -392,6 +420,83 @@ async fn user_events_require_grants_for_the_plugin_topic_and_user() {
         log.len(),
         1,
         "a manifest subscription cannot stand in for a grant: {log:?}"
+    );
+
+    let id = PluginId(NOTIFIER.into());
+    let favorites = |users| PluginGrant::UserEvents {
+        topic: "favorite".into(),
+        users,
+    };
+    registry
+        .set_grant(&id, favorites(EventAudience::Users(vec![])))
+        .await
+        .expect("revoke");
+    bus.emit(DomainEvent::Favorite {
+        user: allowed,
+        work,
+        title: "Revoked".into(),
+        favorite: true,
+    });
+    // Grants apply when the dispatcher reaches an event, so let it pass the
+    // revoked one first: a library event goes through in order.
+    bus.emit(DomainEvent::WorkAdded {
+        work,
+        library: LibraryId::new(),
+        title: "Marker".into(),
+    });
+    poll_until("the dispatcher passing the revoked event", || async {
+        received(&plugin)
+            .await
+            .iter()
+            .any(|line| line.contains(":Marker"))
+            .then_some(())
+    })
+    .await;
+    registry
+        .set_grant(&id, favorites(EventAudience::Everyone))
+        .await
+        .expect("grant everyone");
+    bus.emit(DomainEvent::Favorite {
+        user: denied,
+        work,
+        title: "Everyone".into(),
+        favorite: true,
+    });
+    let log = poll_until("a grant made live", || async {
+        let log = received(&plugin).await;
+        log.iter()
+            .any(|line| line.ends_with(":Everyone:true"))
+            .then_some(log)
+    })
+    .await;
+    assert!(
+        !log.iter().any(|line| line.ends_with(":Revoked:true")),
+        "a revocation stops the next event: {log:?}"
+    );
+    assert!(
+        registry
+            .set_grant(
+                &id,
+                PluginGrant::UserEvents {
+                    topic: "user-logged-in".into(),
+                    users: EventAudience::Everyone,
+                },
+            )
+            .await
+            .is_err_and(|e| e.is_bad_input()),
+        "a topic the manifest doesn't consume can't be granted"
+    );
+    assert!(
+        registry
+            .set_grant(
+                &id,
+                PluginGrant::MediaRead {
+                    libraries: vec![LibraryId::new()],
+                },
+            )
+            .await
+            .is_err_and(|e| e.is_bad_input()),
+        "nor can a capability it doesn't declare"
     );
 }
 
@@ -468,7 +573,7 @@ async fn custom_publication_is_bounded_and_cannot_restart_in_a_guest_hop() {
 #[tokio::test]
 async fn saturated_consumer_does_not_block_others_or_drain_when_retired() {
     let grants = HashMap::from([(FAVORITES.into(), allow_all(&["favorite"]))]);
-    let Some((bus, registry)) = setup(&["notifier", "notifier-events"], grants) else {
+    let Some((bus, registry)) = setup(&["notifier", "notifier-events"], grants).await else {
         return;
     };
     let slow = get(&registry, NOTIFIER);

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use std::{collections::HashMap, io::Cursor, sync::Arc};
+use std::{io::Cursor, sync::Arc};
 
 use axum::{body::to_bytes, http::StatusCode};
 use noflex_core::{AlbumId, SessionId, UserId, WorkId};
 use noflex_graphql::photos::{PhotoCaller, PhotoVaultService};
 use noflex_plugin_host::{
-    BackgroundTaskHandle, BackgroundTaskKind, PluginId, PressureHandle,
+    BackgroundTaskHandle, BackgroundTaskKind, PluginGrant, PluginGrants, PluginId, PressureHandle,
     media::{MediaError, MediaService, PhotoPixelFormat, PhotoPreviewRequest},
 };
 use noflex_server::{
@@ -64,13 +64,31 @@ async fn land(f: &Fixture) -> WorkId {
     serde_json::from_value(body["workId"].clone()).unwrap()
 }
 
-fn service(f: &Fixture, plugin: &PluginId) -> ServerPluginMedia {
-    ServerPluginMedia::new(
+async fn service(f: &Fixture, plugin: &PluginId) -> (ServerPluginMedia, Arc<PluginGrants>) {
+    let grants = Arc::new(PluginGrants::default());
+    grants
+        .set(
+            &plugin.0,
+            PluginGrant::MediaRead {
+                libraries: vec![f.library],
+            },
+        )
+        .await
+        .unwrap();
+    let service = ServerPluginMedia::new(
         f.store.clone(),
-        HashMap::from([(plugin.0.clone(), vec![f.library])]),
+        grants.clone(),
         f.dir.path().join("no-ffmpeg"),
         PressureHandle::unmonitored(),
-    )
+    );
+    (service, grants)
+}
+
+async fn grant_previews(grants: &PluginGrants, plugin: &str, owners: Vec<UserId>) {
+    grants
+        .set(plugin, PluginGrant::PhotoPreviews { owners })
+        .await
+        .unwrap();
 }
 
 async fn derive(ingest: &Arc<Ingest>) {
@@ -89,19 +107,15 @@ async fn photos_require_an_exact_grant_and_live_owner_outside_trash_and_locked_f
     let work = land(&f).await;
     let plugin = PluginId("preview".into());
     let ungranted = PluginId("ungranted".into());
-    let service = service(&f, &plugin);
+    let (service, grants) = service(&f, &plugin).await;
     let owner = f.owner.id;
     assert_eq!(
         service.photo_preview(&plugin, owner, work, REQUEST).await,
         Err(MediaError::Denied)
     );
-    let service = service.with_photo_previews(
-        ingest.clone(),
-        HashMap::from([
-            (plugin.0.clone(), vec![owner, f.other.id, f.admin.id]),
-            ("*".into(), vec![owner]),
-        ]),
-    );
+    grant_previews(&grants, &plugin.0, vec![owner, f.other.id, f.admin.id]).await;
+    grant_previews(&grants, "*", vec![owner]).await;
+    let service = service.with_photo_previews(ingest.clone());
     assert_eq!(
         service.photo_preview(&plugin, owner, work, REQUEST).await,
         Err(MediaError::Unavailable)
@@ -235,10 +249,9 @@ async fn photos_use_only_the_current_ready_edited_preview() {
     derive(&ingest).await;
     let plugin = PluginId("preview".into());
     let owner = f.owner.id;
-    let service = service(&f, &plugin).with_photo_previews(
-        ingest.clone(),
-        HashMap::from([(plugin.0.clone(), vec![owner])]),
-    );
+    let (service, grants) = service(&f, &plugin).await;
+    grant_previews(&grants, &plugin.0, vec![owner]).await;
+    let service = service.with_photo_previews(ingest.clone());
     let request = PhotoPreviewRequest {
         format: PhotoPixelFormat::Rgba,
         ..REQUEST

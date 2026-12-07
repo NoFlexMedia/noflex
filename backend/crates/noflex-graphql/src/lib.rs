@@ -72,6 +72,7 @@ mod playback;
 mod playback_preferences;
 mod playback_session;
 mod plugin_analysis;
+mod plugin_grants;
 mod plugin_links;
 mod plugin_settings;
 mod preferences;
@@ -187,6 +188,7 @@ pub struct Mutation(
     external_auth::ExternalAuthMutation,
     plugin_analysis::PluginAnalysisMutation,
     plugin_links::PluginLinksMutation,
+    plugin_grants::PluginGrantsMutation,
     plugin_settings::PluginSettingsMutation,
     sessions::SessionsMutation,
     restrictions::RestrictionsMutation,

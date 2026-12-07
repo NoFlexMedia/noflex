@@ -284,17 +284,20 @@ async fn run(
                 noflex_core::bundle::ffmpeg_tool("ffprobe", "FFPROBE_BIN"),
             ),
     );
+    // What administrators granted plugins, shared by everything that checks it.
+    let plugin_grants = Arc::new(
+        noflex_plugin_host::PluginGrants::load(storage.clone())
+            .await
+            .context("read plugin grants")?,
+    );
     let plugin_media = Arc::new(
         noflex_server::plugin_media::ServerPluginMedia::new(
             storage.clone(),
-            cfg.plugin.media_read_libraries.clone(),
+            plugin_grants.clone(),
             ffmpeg_path.clone(),
             pressure.clone(),
         )
-        .with_photo_previews(
-            photo_ingest.clone(),
-            cfg.plugin.photos_preview_users.clone(),
-        ),
+        .with_photo_previews(photo_ingest.clone()),
     );
     let background_tasks =
         Arc::new(noflex_plugin_host::BackgroundTasks::default().with_events(event_bus.clone()));
@@ -303,21 +306,16 @@ async fn run(
             .map_err(|e| anyhow::anyhow!("init plugin registry: {e}"))?
             // Storage for `host-library` lookups and background-task state.
             .with_storage(storage.clone())
+            .with_grants(plugin_grants)
             .with_media_service(plugin_media.clone())
-            .with_analysis(
-                storage.clone(),
-                plugin_media,
-                cfg.plugin.analysis_libraries.clone(),
-            )
+            .with_analysis(storage.clone(), plugin_media)
             // Administrators' own models, served to plugins under `models/`.
             .with_models_dir(Some(cfg.models_dir()))
             // Model weights for `host-assets` and `host-inference`.
             .with_assets(Some(Arc::new(noflex_server::models::PluginAssets(
                 models.clone(),
             ))))
-            .with_event_user_grants(cfg.plugin.event_user_grants.clone())
             .with_durable_events(
-                cfg.plugin.durable_events.clone(),
                 cfg.plugin.durable_event_retry.clone(),
                 background_tasks
                     .register(noflex_plugin_host::BackgroundTaskKind::PluginEventRetention),
@@ -332,7 +330,6 @@ async fn run(
                     .filter(|(_, o)| o.disabled)
                     .map(|(id, _)| id.clone()),
             )
-            .with_provider_routes(cfg.plugin.provider_routes.clone())
             // What admin-set settings layer over in each plugin's config.
             .with_plugin_config(cfg.plugin.per_plugin_config.clone()),
     );
@@ -958,7 +955,6 @@ async fn run(
             plugin_registry.clone(),
             jwt.clone(),
             storage.clone(),
-            cfg.plugin.public_routes.clone(),
         ))
         .merge(restricted_routes)
         .merge(photo_routes)

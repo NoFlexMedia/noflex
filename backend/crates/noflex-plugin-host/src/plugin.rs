@@ -1600,10 +1600,13 @@ impl LoadedPlugin {
                 .unwrap_or(runtime_config.default_memory_limit_mb),
         );
         let memory_limit_bytes = limits.max_memory_bytes;
-        let media = services
-            .media
-            .clone()
-            .map(|service| crate::media::MediaAccess::new(service, activation.clone()));
+        let media = services.media.clone().map(|service| {
+            crate::media::MediaAccess::new(
+                service,
+                activation.clone(),
+                Arc::clone(&services.grants),
+            )
+        });
         let parts = PluginCtxParts {
             plugin_id: id.clone(),
             activation: activation.clone(),
@@ -1763,6 +1766,8 @@ pub struct HostServices {
     pub assets: Option<crate::Assets>,
     /// Where the plugin's library writes are announced.
     pub events: Option<noflex_core::DomainEventBus>,
+    /// What administrators granted plugins, checked live.
+    pub(crate) grants: Arc<crate::PluginGrants>,
 }
 
 /// Per-call wall-clock deadlines, one per hook. Measured from when the

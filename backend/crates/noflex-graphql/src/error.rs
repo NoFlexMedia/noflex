@@ -135,6 +135,18 @@ impl ClientError for SettingsError {
     }
 }
 
+/// A grant a plugin can't be given says why, under `INVALID_PLUGIN_GRANT`.
+impl ClientError for noflex_plugin_host::GrantError {
+    fn into_client_error(self) -> async_graphql::Error {
+        use async_graphql::ErrorExtensions as _;
+        match self {
+            Self::Storage(error) => error.into_client_error(),
+            error => async_graphql::Error::new(error.to_string())
+                .extend_with(|_, ext| ext.set("code", crate::plugin_grants::INVALID_PLUGIN_GRANT)),
+        }
+    }
+}
+
 impl ClientError for MetadataError {
     fn into_client_error(self) -> async_graphql::Error {
         match self {

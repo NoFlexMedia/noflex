@@ -49,7 +49,7 @@ use imports::noflex::plugin::host_providers::{
 const MAX_NAME_BYTES: usize = 64;
 const MAX_CONTRACTS: usize = 16;
 const MAX_OPERATIONS: usize = 16;
-const MAX_CANDIDATES: usize = 16;
+pub(crate) const MAX_CANDIDATES: usize = 16;
 /// Each way, for opaque payloads. Large media moves by reference instead.
 const MAX_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
 const MAX_TYPED_ITEMS: usize = 32;
@@ -147,7 +147,31 @@ fn valid_name(s: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-fn valid_provider_id(id: &str) -> bool {
+/// A contract a route can be granted for: a plugin-defined one or a core one.
+pub(crate) fn valid_contract(contract: &str) -> bool {
+    custom_contract(contract) || [RATINGS.0, EMBEDDINGS.0].contains(&contract)
+}
+
+/// The contracts `plugin` serves to callers routed to it, at any version.
+pub(crate) fn served_contracts(plugin: &LoadedPlugin) -> Vec<String> {
+    let mut contracts = Vec::new();
+    if plugin.exports(HookKind::ProviderOperations) {
+        for provider in &plugin.manifest.providers {
+            if !contracts.contains(&provider.contract) {
+                contracts.push(provider.contract.clone());
+            }
+        }
+    }
+    if plugin.standard_ratings {
+        contracts.push(RATINGS.0.to_owned());
+    }
+    if plugin.standard_embeddings {
+        contracts.push(EMBEDDINGS.0.to_owned());
+    }
+    contracts
+}
+
+pub(crate) fn valid_provider_id(id: &str) -> bool {
     id.len() <= MAX_NAME_BYTES && crate::manifest::validate_plugin_id(id).is_ok()
 }
 
@@ -273,15 +297,16 @@ type LivePlugins = RwLock<HashMap<PluginId, Arc<LoadedPlugin>>>;
 #[derive(Clone, Default)]
 pub(crate) struct ProviderHost {
     plugins: Weak<LivePlugins>,
-    routes: Arc<ProviderRoutes>,
+    /// Read at each call, so a route granted or revoked applies to the next.
+    grants: Arc<crate::PluginGrants>,
 }
 
 impl ProviderHost {
     /// Attach the registry's current map; stores must not keep it alive.
-    pub(crate) fn new(plugins: &Arc<LivePlugins>, routes: &Arc<ProviderRoutes>) -> Self {
+    pub(crate) fn new(plugins: &Arc<LivePlugins>, grants: &Arc<crate::PluginGrants>) -> Self {
         Self {
             plugins: Arc::downgrade(plugins),
-            routes: Arc::clone(routes),
+            grants: Arc::clone(grants),
         }
     }
 
@@ -315,7 +340,8 @@ impl ProviderContext {
         model: Option<&EmbeddingModel>,
     ) -> Result<Vec<Selection>, CallError> {
         let caller = trace.caller();
-        let Some(routes) = routes_for(&self.host.routes, caller, &op.contract) else {
+        let grants = self.host.grants.current();
+        let Some(routes) = routes_for(grants.provider_routes(), caller, &op.contract) else {
             return Err(CallError::Denied);
         };
         if explicit.is_some_and(|id| !routes.iter().any(|entry| entry == id)) {
@@ -329,7 +355,7 @@ impl ProviderContext {
         if !trace.is_live() {
             return Err(CallError::Unavailable);
         }
-        let ready = DependencyGraph::new(&live, &self.host.routes).ready();
+        let ready = DependencyGraph::new(&live, grants.provider_routes()).ready();
         let mut seen = HashSet::new();
         let mut selected = Vec::new();
         let mut reentrant = false;
@@ -794,6 +820,8 @@ impl ProviderImport {
 pub(crate) struct Delegation {
     parent: ProviderTrace,
     target: PluginId,
+    /// The contract the parent's route to the target was granted for.
+    contract: String,
     destination: ProviderContext,
     /// `None` for a plugin-defined contract whose provider didn't opt into
     /// `provider_service`: it then serves without its own credentials or egress.
@@ -808,9 +836,20 @@ impl Delegation {
         self.parent.is_live() && self.destination.live.is_live()
     }
 
-    /// Dependencies may have changed while work was queued.
+    /// Dependencies, and the route itself, may have changed while work was
+    /// queued: a revoked route starts nothing.
     pub(crate) fn is_ready(&self) -> bool {
         if !self.is_current() {
+            return false;
+        }
+        let grants = self.destination.host.grants.current();
+        if !routes_for(
+            grants.provider_routes(),
+            self.parent.caller(),
+            &self.contract,
+        )
+        .is_some_and(|ids| ids.contains(&self.target.0))
+        {
             return false;
         }
         let Some(plugins) = self.destination.host.plugins.upgrade() else {
@@ -826,7 +865,7 @@ impl Delegation {
                     .provider_dependencies
                     .iter()
                     .all(|d| !d.required)
-                    || DependencyGraph::new(&plugins, &self.destination.host.routes)
+                    || DependencyGraph::new(&plugins, grants.provider_routes())
                         .ready()
                         .contains(&self.target))
         })
@@ -878,6 +917,15 @@ fn caller(
             return Err(CallError::InvalidRequest);
         }
         let context = ctx.providers.clone().ok_or(CallError::Denied)?;
+        let started = ctx.calls.started().ok_or(CallError::Denied)?;
+        // A route granted after this call began doesn't reach it.
+        if !context.host.grants.current().unchanged_since(
+            &ctx.plugin_id.0,
+            crate::grants::GrantKind::ProviderRoute,
+            started,
+        ) {
+            return Err(CallError::Denied);
+        }
         let (trace, deadline) = ctx.calls.provider_context(&ctx.plugin_id, context)?;
         Ok(Caller { trace, deadline })
     })
@@ -930,6 +978,7 @@ impl Caller {
             let delegation = Delegation {
                 parent: self.trace.clone(),
                 target: plugin.id.clone(),
+                contract: op.contract.clone(),
                 destination: plugin.providers.clone(),
                 service: match ProviderService::for_operation(op) {
                     ProviderService::Custom if !plugin.manifest.provider_service => None,

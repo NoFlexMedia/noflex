@@ -11,6 +11,12 @@ The Wasmtime runtime that loads, dispatches and audits plugins, and the services
 - Plugins in the search path load without approval; every capability use is audit-logged.
 - **Disabled means not loaded** (`PluginRegistry::with_disabled`): no hook, task, event or link reaches it. It isn't a priority of `0`.
 
+## Grants
+
+- **A declaration is never a grant** (`src/grants.rs`): what a plugin may do beyond its sandbox is an administrator's `PluginGrant`, which `PluginRegistry::set_grant` accepts only for what the manifest declares. Every use still checks the declaration too.
+- **Read `PluginGrants::current()` at each use; never copy grants into anything long-lived.** What holds authority over time checks again before each step (a durable replay, an open range's read, a queued delegation, an analysis step), so a revocation stops new work at once.
+- **A grant never widens a call already under way**: a call records when it began (`CallTable::started`), and host imports refuse a kind granted more since then (`GrantSet::unchanged_since`).
+
 ## Settings and secrets
 
 - **Admin-set settings win over `config.toml` and the secret files.** The registry rebuilds a plugin's config on every load (`config_for`), and `update_settings` reloads the plugin.

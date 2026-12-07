@@ -29,12 +29,12 @@ use noflex_core::{
     events::{DomainEvent, DomainEventBus},
 };
 use noflex_plugin_host::{
-    BackgroundTaskHandle, BackgroundTaskKind, DurableEventRetry, EngineConfig, HookKind, PluginId,
-    PluginRegistry, build_engine,
+    BackgroundTaskHandle, BackgroundTaskKind, DurableEventRetry, EngineConfig, EventAudience,
+    HookKind, PluginGrant, PluginId, PluginRegistry, build_engine,
 };
 use noflex_storage::{
     Storage,
-    domain::{Library, PluginEventId, ScanChanges, ScanEvent},
+    domain::{DurableTopic, Library, PluginEventId, ScanChanges, ScanEvent},
 };
 use noflex_storage_turso::TursoStore;
 use time::OffsetDateTime;
@@ -126,23 +126,31 @@ async fn recv(rx: &mut mpsc::Receiver<Captured>, what: &str) -> Captured {
         .expect("sink channel stays open")
 }
 
-fn registry_with_plugin(wasm: &Path, config_toml: String) -> (DomainEventBus, PluginRegistry) {
+async fn registry_with_plugin(
+    wasm: &Path,
+    config_toml: String,
+) -> (DomainEventBus, PluginRegistry) {
     let bus = DomainEventBus::default();
     let engine = build_engine(&EngineConfig::default()).expect("engine builds");
     let registry = PluginRegistry::new(engine)
         .expect("registry")
-        .with_event_user_grants(std::collections::HashMap::from([(
-            "webhook".into(),
-            std::collections::HashMap::from([
-                ("work-played".into(), vec!["*".into()]),
-                ("favorite".into(), vec!["*".into()]),
-            ]),
-        )]))
         .with_event_bus(bus.clone());
     let info = registry
         .load_from_with_config(wasm, config_toml)
         .unwrap_or_else(|e| panic!("load webhook plugin: {e}"));
     assert_eq!(info.id, "webhook", "plugin_id from embedded manifest");
+    for topic in ["work-played", "favorite"] {
+        registry
+            .set_grant(
+                &PluginId("webhook".into()),
+                PluginGrant::UserEvents {
+                    topic: topic.into(),
+                    users: EventAudience::Everyone,
+                },
+            )
+            .await
+            .expect("grant user events");
+    }
     assert!(
         info.hooks.contains(&HookKind::EventConsumer),
         "exports event-consumer hook"
@@ -157,7 +165,7 @@ async fn posts_domain_events_as_json() {
         return;
     };
     let (base, mut rx) = spawn_sink(StatusCode::OK).await;
-    let (bus, _registry) = registry_with_plugin(&wasm, format!("url = \"{base}/hook\"\n"));
+    let (bus, _registry) = registry_with_plugin(&wasm, format!("url = \"{base}/hook\"\n")).await;
 
     let user = UserId::new();
     let work = WorkId::new();
@@ -222,7 +230,8 @@ async fn live_scan_summary_preserves_occurrence_id() {
     let (bus, _registry) = registry_with_plugin(
         &wasm,
         format!("url = \"{base}/hook\"\nscan_summaries = true\n"),
-    );
+    )
+    .await;
     let id = PluginEventId::default();
     bus.emit(DomainEvent::ScanCompleted {
         id,
@@ -266,7 +275,6 @@ async fn retries_durable_scan_summary_with_same_id_and_json() {
         .expect("registry")
         .with_storage(store.clone())
         .with_durable_events(
-            [("webhook".into(), vec!["scan-completed".into()])].into(),
             DurableEventRetry::default(),
             BackgroundTaskHandle::unlisted(BackgroundTaskKind::PluginEventRetention),
         )
@@ -278,6 +286,15 @@ async fn retries_durable_scan_summary_with_same_id_and_json() {
             format!("url = \"{base}/hook\"\nscan_summaries = true\n"),
         )
         .expect("load webhook plugin");
+    registry
+        .set_grant(
+            &PluginId("webhook".into()),
+            PluginGrant::DurableEvents {
+                topics: vec![DurableTopic::ScanCompleted],
+            },
+        )
+        .await
+        .expect("grant durable scans");
 
     let id = PluginEventId::default();
     let now = OffsetDateTime::now_utc();

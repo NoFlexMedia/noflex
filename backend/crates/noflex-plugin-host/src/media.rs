@@ -330,15 +330,42 @@ pub(crate) struct MediaAccess {
     service: Arc<dyn MediaService>,
     live: crate::activation::Activation,
     readers: Arc<Semaphore>,
+    /// The service checks the grant in force; this keeps one made after a
+    /// call began from reaching it.
+    grants: Arc<crate::PluginGrants>,
 }
 
 impl MediaAccess {
     /// A fresh generation's access to the server service.
-    pub(crate) fn new(service: Arc<dyn MediaService>, live: crate::activation::Activation) -> Self {
+    pub(crate) fn new(
+        service: Arc<dyn MediaService>,
+        live: crate::activation::Activation,
+        grants: Arc<crate::PluginGrants>,
+    ) -> Self {
         Self {
             service,
             live,
             readers: Arc::new(Semaphore::new(MAX_READERS)),
+            grants,
+        }
+    }
+
+    /// Refuse a call begun before `plugin` was last granted more of `kind`.
+    fn granted_before(
+        &self,
+        plugin: &PluginId,
+        kind: crate::grants::GrantKind,
+        started: Option<std::time::Instant>,
+    ) -> Result<(), MediaError> {
+        let started = started.ok_or(MediaError::Denied)?;
+        if self
+            .grants
+            .current()
+            .unchanged_since(&plugin.0, kind, started)
+        {
+            Ok(())
+        } else {
+            Err(MediaError::Denied)
         }
     }
 
@@ -374,6 +401,7 @@ pub(crate) fn add_to_linker(linker: &mut Linker<PluginCtx>) -> wasmtime::Result<
 struct Call {
     plugin: PluginId,
     user: Option<UserId>,
+    started: Option<std::time::Instant>,
     declared: bool,
     media: Option<MediaAccess>,
 }
@@ -386,6 +414,7 @@ impl Call {
             Self {
                 plugin: ctx.plugin_id.clone(),
                 user,
+                started: ctx.calls.started(),
                 declared: has_capability(&ctx.declared_capabilities, "media.read"),
                 media: ctx.media.clone(),
             }
@@ -399,6 +428,11 @@ impl Call {
             .ok_or(MediaError::Denied)?;
         let media = self.media.as_ref().ok_or(MediaError::Unavailable)?;
         media.check()?;
+        media.granted_before(
+            &self.plugin,
+            crate::grants::GrantKind::MediaRead,
+            self.started,
+        )?;
         Ok((user, media))
     }
 
@@ -727,11 +761,12 @@ impl wit::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
         work: String,
         request: wit::PhotoPreviewRequest,
     ) -> wasmtime::Result<Result<Vec<u8>, wit::MediaError>> {
-        let (plugin, caller, declared, media) = accessor.with(|mut access| {
+        let (plugin, caller, started, declared, media) = accessor.with(|mut access| {
             let ctx = access.get();
             (
                 ctx.plugin_id.clone(),
                 ctx.calls.authenticated_route(),
+                ctx.calls.started(),
                 has_capability(&ctx.declared_capabilities, "photos.preview"),
                 ctx.media.clone(),
             )
@@ -741,6 +776,7 @@ impl wit::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
             let owner = user.filter(|_| declared).ok_or(MediaError::Denied)?;
             let media = media.ok_or(MediaError::Unavailable)?;
             media.check()?;
+            media.granted_before(&plugin, crate::grants::GrantKind::PhotoPreviews, started)?;
             if work.len() != 36 {
                 return Err(MediaError::BadInput);
             }
@@ -958,10 +994,12 @@ mod tests {
             finish: Default::default(),
         });
         let live = crate::activation::Activation::default();
-        let media = MediaAccess::new(reader.clone(), live.clone());
+        let grants = Arc::new(crate::PluginGrants::default());
+        let media = MediaAccess::new(reader.clone(), live.clone(), grants.clone());
         let mut call = Call {
             plugin: PluginId("reader".into()),
             user: None,
+            started: Some(std::time::Instant::now()),
             declared: true,
             media: Some(media.clone()),
         };
@@ -975,6 +1013,22 @@ mod tests {
             call.read_at(id, REVISION, 0, MAX_READ_BYTES + 1).await,
             Err(MediaError::BadInput)
         );
+        grants
+            .set(
+                "reader",
+                crate::PluginGrant::MediaRead {
+                    libraries: vec![noflex_core::LibraryId::new()],
+                },
+            )
+            .await
+            .expect("grant");
+        assert_eq!(
+            call.read_at(id, REVISION, 0, 1).await,
+            Err(MediaError::Denied),
+            "a grant made after the call began doesn't reach it"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        call.started = Some(std::time::Instant::now());
 
         let result = tokio::spawn(async move { call.read_at(id, REVISION, 0, 1).await });
         reader.started.notified().await;

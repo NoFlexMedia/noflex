@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use std::{
-    collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -150,19 +149,26 @@ async fn audio_levels_publishes_one_attributed_result_across_checkpoints() {
     let (library, target) =
         add_audio(store.as_ref(), dir.path().canonicalize().unwrap().as_path()).await;
     let pressure = PressureHandle::default();
+    let grants = Arc::new(noflex_plugin_host::PluginGrants::default());
+    grants
+        .set(
+            PROVIDER,
+            noflex_plugin_host::PluginGrant::Analysis {
+                libraries: vec![library],
+            },
+        )
+        .await
+        .unwrap();
     let media = Arc::new(ServerPluginMedia::new(
         store.clone(),
-        HashMap::new(),
+        grants.clone(),
         "ffmpeg".into(),
         pressure.clone(),
     ));
     let registry = PluginRegistry::new(build_engine(&EngineConfig::default()).unwrap())
         .unwrap()
-        .with_analysis(
-            store.clone(),
-            media,
-            HashMap::from([(PROVIDER.into(), vec![library])]),
-        );
+        .with_grants(grants)
+        .with_analysis(store.clone(), media);
     registry
         .load_from(&wasm)
         .expect("load the real analyzer component");

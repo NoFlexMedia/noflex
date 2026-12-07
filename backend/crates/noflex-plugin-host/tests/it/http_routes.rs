@@ -9,10 +9,9 @@ use bytes::Bytes;
 use futures::{FutureExt as _, StreamExt as _};
 use noflex_core::{UserId, UserRole};
 use noflex_plugin_host::{
-    EngineConfig, HookKind, HostError, PluginId, PluginRegistry, build_engine,
+    EngineConfig, HookKind, HostError, PluginGrant, PluginId, PluginRegistry, build_engine,
     http_routes::{
-        AdmittedHttpRoute, PublicRoutes, RouteBody, RouteError, RouteInput, RouteRequestBody,
-        RouteResponse,
+        AdmittedHttpRoute, RouteBody, RouteError, RouteInput, RouteRequestBody, RouteResponse,
     },
 };
 use noflex_storage::{Storage, domain::User};
@@ -68,10 +67,9 @@ async fn dispatches_guest_and_never_starts_stale_admissions() {
         })
         .await
         .unwrap();
-    let no_grants = PublicRoutes::default();
     let echo = || {
         registry
-            .http_route(&id.0, "POST", "echo/caf%C3%A9", &no_grants)
+            .http_route(&id.0, "POST", "echo/caf%C3%A9")
             .and_then(|route| route.admit())
     };
     assert!(matches!(echo(), Err(RouteError::NotFound)));
@@ -90,7 +88,7 @@ async fn dispatches_guest_and_never_starts_stale_admissions() {
         ),
     );
     let oversize = registry
-        .http_route(&id.0, "GET", "oversize", &no_grants)
+        .http_route(&id.0, "GET", "oversize")
         .unwrap()
         .admit()
         .unwrap();
@@ -100,16 +98,32 @@ async fn dispatches_guest_and_never_starts_stale_admissions() {
     ));
 
     let path = format!("callback/{user}");
-    let wrong_plugin = PublicRoutes::from([("some-other-plugin".into(), vec!["callback".into()])]);
-    let wrong_key = PublicRoutes::from([(id.0.clone(), vec!["Callback".into(), "*".into()])]);
-    for grants in [&no_grants, &wrong_plugin, &wrong_key] {
-        assert!(matches!(
-            registry.http_route(&id.0, "POST", &path, grants),
-            Err(RouteError::NotFound)
-        ));
+    let public = |routes: &[&str]| PluginGrant::PublicRoutes {
+        routes: routes.iter().map(|key| (*key).into()).collect(),
+    };
+    let callback = || registry.http_route(&id.0, "POST", &path);
+    assert!(matches!(callback(), Err(RouteError::NotFound)));
+    registry
+        .grants()
+        .set("some-other-plugin", public(&["callback"]))
+        .await
+        .unwrap();
+    assert!(matches!(callback(), Err(RouteError::NotFound)));
+    for wrong in [&["Callback"][..], &["*"], &["echo"]] {
+        assert!(
+            registry
+                .set_grant(&id, public(wrong))
+                .await
+                .is_err_and(|e| e.is_bad_input()),
+            "only a declared public route's exact key is granted: {wrong:?}"
+        );
     }
-    let grant = PublicRoutes::from([(id.0.clone(), vec!["callback".into(), "echo".into()])]);
-    let callback = registry.http_route(&id.0, "POST", &path, &grant).unwrap();
+    assert!(matches!(callback(), Err(RouteError::NotFound)));
+    registry
+        .set_grant(&id, public(&["callback"]))
+        .await
+        .unwrap();
+    let callback = callback().unwrap();
     assert!(callback.is_public());
     assert_eq!(
         buffered(invoke(callback.admit().unwrap(), user).await.unwrap()),
@@ -117,15 +131,27 @@ async fn dispatches_guest_and_never_starts_stale_admissions() {
     );
     assert!(
         !registry
-            .http_route(&id.0, "POST", "echo/a", &grant)
+            .http_route(&id.0, "POST", "echo/a")
             .unwrap()
             .is_public()
     );
+    registry.set_grant(&id, public(&[])).await.unwrap();
+    assert!(
+        matches!(
+            registry.http_route(&id.0, "POST", &path),
+            Err(RouteError::NotFound)
+        ),
+        "a revoked public route is gone for the next request"
+    );
+    registry
+        .set_grant(&id, public(&["callback"]))
+        .await
+        .unwrap();
 
     let admitted = echo().unwrap();
     assert!(registry.unload(&id));
     assert!(matches!(
-        registry.http_route(&id.0, "POST", &path, &grant),
+        registry.http_route(&id.0, "POST", &path),
         Err(RouteError::NotFound)
     ));
     assert!(matches!(echo(), Err(RouteError::NotFound)));
@@ -142,7 +168,7 @@ async fn dispatches_guest_and_never_starts_stale_admissions() {
         Err(HostError::Disabled { .. })
     ));
     assert!(matches!(
-        disabled.http_route(&id.0, "POST", "echo/a", &no_grants),
+        disabled.http_route(&id.0, "POST", "echo/a"),
         Err(RouteError::NotFound)
     ));
 }
@@ -155,10 +181,9 @@ async fn streams_bounded_chunks_and_keeps_disconnected_guest_charged() {
     };
     let registry = PluginRegistry::new(build_engine(&EngineConfig::default()).unwrap()).unwrap();
     registry.load_from(&wasm).unwrap();
-    let no_grants = PublicRoutes::default();
     let admit = |path: &str| {
         registry
-            .http_route("fixture-http", "GET", path, &no_grants)
+            .http_route("fixture-http", "GET", path)
             .and_then(|route| route.admit())
     };
     let user = UserId::new();
@@ -226,11 +251,20 @@ async fn unfinished_upload_outlives_neither_deadline_nor_reload() {
     };
     let registry = PluginRegistry::new(build_engine(&EngineConfig::default()).unwrap()).unwrap();
     let id = "fixture-http";
-    let grants = PublicRoutes::from([(id.into(), vec!["upload-stream".into()])]);
+    registry
+        .grants()
+        .set(
+            id,
+            PluginGrant::PublicRoutes {
+                routes: vec!["upload-stream".into()],
+            },
+        )
+        .await
+        .unwrap();
     for expected in [RouteError::TimedOut, RouteError::NotFound] {
         registry.load_from(&wasm).unwrap();
         let route = registry
-            .http_route(id, "PUT", "upload/early", &grants)
+            .http_route(id, "PUT", "upload/early")
             .and_then(|route| route.admit())
             .unwrap();
         let (body_polled, ready) = tokio::sync::oneshot::channel();
@@ -267,15 +301,12 @@ async fn aborts_committed_stream_on_reload_or_guest_trap() {
         return;
     };
     let registry = PluginRegistry::new(build_engine(&EngineConfig::default()).unwrap()).unwrap();
-    let no_grants = PublicRoutes::default();
     for (path, expected) in [
         ("stream/normal", RouteError::NotFound),
         ("stream/trap", RouteError::BadGuest),
     ] {
         registry.load_from(&wasm).unwrap();
-        let route = registry
-            .http_route("fixture-http", "GET", path, &no_grants)
-            .unwrap();
+        let route = registry.http_route("fixture-http", "GET", path).unwrap();
         let response = invoke(route.admit().unwrap(), UserId::new()).await.unwrap();
         let RouteBody::Streaming(mut body) = response.body else {
             panic!("expected streamed response");

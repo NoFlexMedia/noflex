@@ -17,12 +17,13 @@ use noflex_storage::{
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use tokio::{
-    sync::Notify,
+    sync::{Notify, watch},
     task::{JoinHandle, JoinSet},
 };
 
 use crate::{
-    BackgroundGate, BackgroundStep, BackgroundTaskHandle, HookKind, LoadedPlugin, PluginId,
+    BackgroundGate, BackgroundStep, BackgroundTaskHandle, GrantSet, HookKind, LoadedPlugin,
+    PluginGrants, PluginId,
     bindings::event_consumer::noflex::plugin::types as wit,
     dispatcher::change_to_wit,
     events::{BUILTIN_VERSION, envelope},
@@ -30,11 +31,6 @@ use crate::{
     scrobbler::work_kind_to_wit,
 };
 
-/// Explicit operator opt-in, by plugin ID and existing manifest topic name.
-/// Granting a topic includes its retained history.
-pub type DurableEventGrants = HashMap<String, Vec<String>>;
-
-const MAX_SUBSCRIPTIONS: usize = 32;
 /// How long an idle worker waits without a wake from the bus, which a
 /// producer without one (or a plugin loading late) relies on.
 const FALLBACK_POLL: Duration = Duration::from_secs(30);
@@ -75,27 +71,24 @@ pub enum DurableEventFailure {
 pub enum DurableEventConfigError {
     #[error("durable events require storage and must be configured once, before the event bus")]
     Setup,
-    #[error("durable events: invalid plugin ID {0:?}")]
-    InvalidPlugin(String),
-    #[error("durable events: {0:?} is not replayable")]
-    UnsupportedTopic(String),
-    #[error("durable events: at most {MAX_SUBSCRIPTIONS} subscriptions are supported")]
-    TooManySubscriptions,
     #[error("durable events: set 1–10 attempts and 1–3600 seconds of backoff (initial ≤ max)")]
     InvalidRetry,
 }
 
-/// The validated set that both delivery paths consult, with a waker for each
-/// granted pair's replay worker.
+/// Whether durable delivery runs, which both delivery paths consult with
+/// the grants in force, and a waker for each granted pair's replay worker.
 #[derive(Default)]
-pub(crate) struct DurableSubscriptions(HashMap<PluginId, Vec<(DurableTopic, Arc<Notify>)>>);
+pub(crate) struct DurableSubscriptions {
+    /// Without durable delivery, nothing is left out of the live bus.
+    enabled: bool,
+    /// One per pair ever granted since start, so a pair revoked and granted
+    /// again keeps its one worker: two would deliver the same event twice.
+    wakers: RwLock<HashMap<(PluginId, DurableTopic), Arc<Notify>>>,
+}
 
 impl DurableSubscriptions {
-    /// Reject bad grants before the transient dispatcher uses them as exclusions.
-    pub(crate) fn new(
-        grants: DurableEventGrants,
-        retry: &DurableEventRetry,
-    ) -> Result<Self, DurableEventConfigError> {
+    /// Reject a retry policy before any delivery relies on it.
+    pub(crate) fn new(retry: &DurableEventRetry) -> Result<Self, DurableEventConfigError> {
         if !(1..=10).contains(&retry.max_attempts)
             || retry.initial_backoff_secs == 0
             || retry.initial_backoff_secs > retry.max_backoff_secs
@@ -103,36 +96,19 @@ impl DurableSubscriptions {
         {
             return Err(DurableEventConfigError::InvalidRetry);
         }
-        let mut subscriptions = HashMap::new();
-        for (plugin, topics) in grants {
-            if plugin.len() > 128 || crate::manifest::validate_plugin_id(&plugin).is_err() {
-                return Err(DurableEventConfigError::InvalidPlugin(plugin));
-            }
-            let mut granted: Vec<(DurableTopic, Arc<Notify>)> = Vec::new();
-            for topic in topics {
-                let Some(durable) = DurableTopic::ALL.into_iter().find(|t| t.as_str() == topic)
-                else {
-                    return Err(DurableEventConfigError::UnsupportedTopic(topic));
-                };
-                if !granted.iter().any(|(t, _)| *t == durable) {
-                    granted.push((durable, Arc::default()));
-                }
-            }
-            if !granted.is_empty() {
-                subscriptions.insert(PluginId(plugin), granted);
-            }
-        }
-        if subscriptions.values().map(Vec::len).sum::<usize>() > MAX_SUBSCRIPTIONS {
-            return Err(DurableEventConfigError::TooManySubscriptions);
-        }
-        Ok(Self(subscriptions))
+        Ok(Self {
+            enabled: true,
+            wakers: RwLock::default(),
+        })
     }
 
     /// A replay subscriber never receives a lossy copy of the same topic.
-    pub(crate) fn contains(&self, plugin: &PluginId, topic: &str) -> bool {
-        self.0
-            .get(plugin)
-            .is_some_and(|topics| topics.iter().any(|(t, _)| t.as_str() == topic))
+    pub(crate) fn contains(&self, grants: &GrantSet, plugin: &PluginId, topic: &str) -> bool {
+        self.enabled
+            && DurableTopic::ALL
+                .into_iter()
+                .find(|t| t.as_str() == topic)
+                .is_some_and(|topic| grants.durable(&plugin.0, topic))
     }
 
     /// Wake the replay workers of `event`'s topic. Producers announce on the
@@ -140,51 +116,46 @@ impl DurableSubscriptions {
     /// plugin loading wakes its own workers, so a backlog kept while it was
     /// away replays at once.
     pub(crate) fn wake(&self, event: &DomainEvent) {
-        if let DomainEvent::PluginLoaded { plugin } = event {
-            for (_, waker) in self.0.get(&PluginId(plugin.clone())).into_iter().flatten() {
-                waker.notify_one();
-            }
-            return;
+        let wakers = self.wakers.read().expect("durable wakers poisoned");
+        let woken = |(plugin, topic): &(PluginId, DurableTopic)| match event {
+            DomainEvent::PluginLoaded { plugin: loaded } => &plugin.0 == loaded,
+            _ => topic.as_str() == event.kind_str(),
+        };
+        for (_, waker) in wakers.iter().filter(|(pair, _)| woken(pair)) {
+            waker.notify_one();
         }
-        let topic = event.kind_str();
-        for (granted, waker) in self.0.values().flatten() {
-            if granted.as_str() == topic {
-                waker.notify_one();
-            }
+    }
+
+    /// A waker for a pair with no worker yet, which the caller starts.
+    fn start(&self, plugin: &str, topic: DurableTopic) -> Option<Arc<Notify>> {
+        let mut wakers = self.wakers.write().expect("durable wakers poisoned");
+        let pair = (PluginId(plugin.to_owned()), topic);
+        if wakers.contains_key(&pair) {
+            return None;
         }
+        let waker = Arc::new(Notify::new());
+        wakers.insert(pair, Arc::clone(&waker));
+        Some(waker)
     }
 }
 
 type Plugins = Arc<RwLock<HashMap<PluginId, Arc<LoadedPlugin>>>>;
 
-/// Start one independent stream per granted pair and reclaim retained state
-/// even on servers without subscribers. Abort the handle to stop all streams.
+/// Start a replay worker for each pair `grants` opt in, as they're granted,
+/// and reclaim retained state even on servers without subscribers. Abort the
+/// handle to stop every worker.
 pub(crate) fn spawn(
-    subscriptions: &DurableSubscriptions,
+    subscriptions: &Arc<DurableSubscriptions>,
     retry: DurableEventRetry,
     storage: Arc<dyn Storage>,
     plugins: Plugins,
+    grants: Arc<PluginGrants>,
     maintenance: BackgroundTaskHandle,
     mut gate: BackgroundGate,
 ) -> JoinHandle<()> {
     let mut workers = JoinSet::new();
-    let subscribers: Vec<(String, DurableTopic)> = subscriptions
-        .0
-        .iter()
-        .flat_map(|(id, topics)| topics.iter().map(|(topic, _)| (id.0.clone(), *topic)))
-        .collect();
-    for (id, topics) in &subscriptions.0 {
-        for (topic, waker) in topics {
-            workers.spawn(replay(
-                id.clone(),
-                *topic,
-                retry.clone(),
-                storage.clone(),
-                plugins.clone(),
-                waker.clone(),
-            ));
-        }
-    }
+    let retention = Arc::clone(&grants);
+    let pruned = storage.clone();
     workers.spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(3600));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -193,11 +164,9 @@ pub(crate) fn spawn(
             let run = maintenance.start();
             run.step(BackgroundStep::PruningPluginEvents, None);
             run.admit(&mut gate).await;
-            let subscribers: Vec<_> = subscribers
-                .iter()
-                .map(|(plugin, topic)| (plugin.as_str(), *topic))
-                .collect();
-            let result = storage
+            let current = retention.current();
+            let subscribers: Vec<_> = current.durable_pairs().collect();
+            let result = pruned
                 .prune_plugin_events(OffsetDateTime::now_utc(), &subscribers)
                 .await;
             run.finished(result.is_ok());
@@ -206,10 +175,29 @@ pub(crate) fn spawn(
             }
         }
     });
+    let subscriptions = Arc::clone(subscriptions);
+    let mut changes = grants.subscribe();
     tokio::spawn(async move {
-        while let Some(result) = workers.join_next().await {
-            if let Err(error) = result {
-                tracing::error!(%error, "durable events: worker stopped");
+        loop {
+            let current = changes.borrow_and_update().clone();
+            for (plugin, topic) in current.durable_pairs() {
+                if let Some(waker) = subscriptions.start(plugin, topic) {
+                    workers.spawn(replay(
+                        PluginId(plugin.to_owned()),
+                        topic,
+                        retry.clone(),
+                        storage.clone(),
+                        plugins.clone(),
+                        waker,
+                        grants.subscribe(),
+                    ));
+                }
+            }
+            tokio::select! {
+                changed = changes.changed() => if changed.is_err() { break },
+                Some(result) = workers.join_next() => if let Err(error) = result {
+                    tracing::error!(%error, "durable events: worker stopped");
+                },
             }
         }
     })
@@ -229,7 +217,8 @@ fn subscriber(plugins: &Plugins, id: &PluginId, topic: DurableTopic) -> Option<A
 }
 
 /// Deliver while there's a backlog, then sleep until the bus announces the
-/// topic, a retry falls due, or [`FALLBACK_POLL`] passes.
+/// topic, a retry falls due, the grants change, or [`FALLBACK_POLL`] passes.
+/// While the pair isn't granted, deliver nothing.
 async fn replay(
     id: PluginId,
     topic: DurableTopic,
@@ -237,10 +226,17 @@ async fn replay(
     storage: Arc<dyn Storage>,
     plugins: Plugins,
     waker: Arc<Notify>,
+    mut grants: watch::Receiver<Arc<GrantSet>>,
 ) {
     let mut held_until = None;
     loop {
-        match deliver_one(&id, topic, &retry, storage.as_ref(), &plugins).await {
+        if !grants.borrow_and_update().durable(&id.0, topic) {
+            if grants.changed().await.is_err() {
+                return;
+            }
+            continue;
+        }
+        match deliver_one(&id, topic, &retry, storage.as_ref(), &plugins, &grants).await {
             Ok(Some(PluginEventDisposition::Advance)) => {
                 held_until = None;
                 continue;
@@ -265,6 +261,7 @@ async fn replay(
         tokio::select! {
             () = waker.notified() => {}
             () = tokio::time::sleep(wait) => {}
+            changed = grants.changed() => if changed.is_err() { return },
         }
     }
 }
@@ -276,6 +273,7 @@ async fn deliver_one(
     retry: &DurableEventRetry,
     storage: &dyn Storage,
     plugins: &Plugins,
+    grants: &watch::Receiver<Arc<GrantSet>>,
 ) -> noflex_storage::error::StorageResult<Option<PluginEventDisposition>> {
     if subscriber(plugins, id, topic).is_none() {
         return Ok(None);
@@ -286,6 +284,10 @@ async fn deliver_one(
     else {
         return Ok(None);
     };
+    // Claiming is a read: a revocation since leaves the event for the next grant.
+    if !grants.borrow().durable(&id.0, topic) {
+        return Ok(None);
+    }
     let attempt = match subscriber(plugins, id, topic) {
         Some(plugin) => {
             let attempt = plugin
@@ -468,38 +470,41 @@ mod tests {
         assert!(pending.resolve(None, &subscriptions).await.is_some());
     }
 
-    #[test]
-    fn replay_grants_exclude_only_the_opted_in_pair() {
+    #[tokio::test]
+    async fn replay_grants_exclude_only_the_opted_in_pair() {
         let replay = PluginId("replay".into());
         let live = PluginId("live".into());
         let file = DurableTopic::MediaFileChanged.as_str();
-        let subscriptions = DurableSubscriptions::new(
-            [(replay.0.clone(), vec![file.into(), file.into()])].into(),
-            &DurableEventRetry::default(),
-        )
-        .unwrap();
-        assert_eq!(
-            subscriptions.0[&replay]
-                .iter()
-                .map(|(topic, _)| *topic)
-                .collect::<Vec<_>>(),
-            [DurableTopic::MediaFileChanged]
+        let grants = PluginGrants::default();
+        grants
+            .set(
+                &replay.0,
+                crate::PluginGrant::DurableEvents {
+                    topics: vec![DurableTopic::MediaFileChanged],
+                },
+            )
+            .await
+            .expect("grant");
+        let current = grants.current();
+        assert!(
+            !DurableSubscriptions::default().contains(&current, &replay, file),
+            "without durable delivery the live bus keeps every topic"
         );
-        assert!(subscriptions.contains(&replay, file));
-        assert!(!subscriptions.contains(&live, file));
-        assert!(!subscriptions.contains(&replay, "scan-completed"));
-        assert!(matches!(
-            DurableSubscriptions::new(
-                (0..=MAX_SUBSCRIPTIONS / 2)
-                    .map(|index| (
-                        format!("replay-{index}"),
-                        vec![file.into(), "scan-completed".into()]
-                    ))
-                    .collect(),
-                &DurableEventRetry::default(),
-            ),
-            Err(DurableEventConfigError::TooManySubscriptions)
-        ));
+        let subscriptions = DurableSubscriptions::new(&DurableEventRetry::default()).unwrap();
+        assert!(subscriptions.contains(&current, &replay, file));
+        assert!(!subscriptions.contains(&current, &live, file));
+        assert!(!subscriptions.contains(&current, &replay, "scan-completed"));
+        assert!(
+            subscriptions
+                .start(&replay.0, DurableTopic::MediaFileChanged)
+                .is_some()
+        );
+        assert!(
+            subscriptions
+                .start(&replay.0, DurableTopic::MediaFileChanged)
+                .is_none(),
+            "a pair keeps its one worker"
+        );
     }
 
     #[test]

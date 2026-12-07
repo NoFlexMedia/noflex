@@ -33,9 +33,11 @@
   $effect(() => { reload(); });
 
   // An install runs on after its mutation returns and `inference.packs`
-  // follows it. A tick waits out a slow answer rather than cancel it, as a
-  // newer request for the same query would.
+  // follows it; a model loads when its first job runs, which may be while
+  // this tab is open, and nothing announces either. A tick waits out a slow
+  // answer rather than cancel it, as a newer request for the same query would.
   let installing = $derived(info?.packs.some((pack) => pack.state === "DOWNLOADING" || pack.state === "UNPACKING") ?? false);
+  let unloaded = $derived(!info?.runtimeError && (info?.workloads.some((workload) => !workload.inUse && !workload.error) ?? false));
   let fetching = false;
   const tick = async () => {
     if (fetching) return;
@@ -43,6 +45,7 @@
     try { await reload(); } finally { fetching = false; }
   };
   $effect(() => { if (installing) return poll(tick, 1000); });
+  $effect(() => { if (!installing && unloaded) return poll(tick, 5000); });
 
   const kindCount = (hardware, kind) => hardware.filter((device) => device.kind === kind).length;
   // The pack that would drive a device nothing drives yet.

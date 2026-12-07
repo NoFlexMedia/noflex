@@ -46,6 +46,10 @@ interface analysis-source {
         /// selected track in the requested format, at most ten seconds per
         /// read, and only within the job's interval. An analyze invocation
         /// may read up to eight times, ten seconds and 4 MiB in total.
+        /// A read shorter than its span means the track ended there, which
+        /// can be before the container's duration; nothing follows it.
+        /// Reading on from where the last read ended is cheapest: the host
+        /// keeps the job's decode running between reads.
         audio: async func(interval: span, format: audio-format) -> result<list<u8>, analysis-error>;
 
         /// Video jobs only. A frame near the requested time on the job's

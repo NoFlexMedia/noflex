@@ -4,21 +4,22 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use noflex_plugin_host::{
     PressureHandle, PressureLevel,
+    analysis::AudioSpan,
     media::{
         AudioFormat, ChannelLayout, Container, ImageRequest, MediaError, PixelFormat, SampleFormat,
         Transform,
     },
 };
-use noflex_storage::domain::MediaFile;
+use noflex_storage::{domain::MediaFile, plugin_analysis::AnalysisJobId};
 use tokio::{
     process::Command,
-    sync::{OnceCell, Semaphore},
+    sync::{OnceCell, OwnedSemaphorePermit, Semaphore},
 };
 use tokio_util::sync::CancellationToken;
 
-use super::{Descriptor, image_container, scanner_info};
+use super::{Descriptor, image_container, scanner_info, sessions::AudioSessions};
 use crate::{
-    photos::Loopback,
+    photos::{Lease, Loopback},
     subprocess::{background_command, bounded_stdout},
 };
 
@@ -30,7 +31,18 @@ const MAX_STILL_BYTES: u64 = 32 * 1024 * 1024;
 pub(super) struct Decoder {
     ffmpeg: PathBuf,
     loopback: OnceCell<Loopback>,
+    /// Held by every running decode, a one-shot run's for its life and a
+    /// job's audio session's only while a read pulls from it.
     slots: Arc<Semaphore>,
+    pub(super) sessions: AudioSessions,
+}
+
+/// What a source's bytes and its scan say it is.
+pub(super) struct Sniffed {
+    /// The picture format, for a standalone still.
+    pub(super) still: Option<Container>,
+    pub(super) container: Container,
+    pub(super) duration_ms: Option<u64>,
 }
 
 impl Decoder {
@@ -40,6 +52,7 @@ impl Decoder {
             ffmpeg,
             loopback: OnceCell::new(),
             slots: Arc::new(Semaphore::new(DECODE_JOBS)),
+            sessions: AudioSessions::new(),
         }
     }
 
@@ -57,17 +70,127 @@ impl Decoder {
         if cancel.is_cancelled() || pressure.borrow_and_update().overall != PressureLevel::Normal {
             return Err(MediaError::Unavailable);
         }
-        let slot = self
-            .slots
+        let slot = self.slot()?;
+        let sniffed = Self::sniff(media, opened).await?;
+        let mut command = self.command(sniffed.container);
+        match request {
+            Transform::Video { timestamp_ms, .. }
+            | Transform::Audio {
+                start_ms: timestamp_ms,
+                ..
+            } => {
+                if sniffed.still.is_some() {
+                    return Err(MediaError::Unavailable);
+                }
+                if sniffed.duration_ms.is_some_and(|end| timestamp_ms >= end) {
+                    return match request {
+                        Transform::Audio { .. } => Ok(Vec::new()),
+                        _ => Err(MediaError::Unavailable),
+                    };
+                }
+                seek(&mut command, timestamp_ms);
+            }
+            Transform::Image(_) => {
+                if sniffed.still.is_some() && opened.size > MAX_STILL_BYTES {
+                    return Err(MediaError::BadInput);
+                }
+                command.arg("-noautorotate");
+            }
+        }
+        let _lease = self.lend(&mut command, opened, slot).await?;
+        let alignment = match request {
+            Transform::Video { track, image, .. } => {
+                frame_args(&mut command, &format!("0:V:{track}"), image);
+                None
+            }
+            Transform::Image(image) => {
+                let map = if sniffed.still.is_some() {
+                    "0:v:0"
+                } else {
+                    "0:v:disp:attached_pic:0"
+                };
+                frame_args(&mut command, map, image);
+                None
+            }
+            Transform::Audio {
+                duration_ms,
+                track,
+                format,
+                ..
+            } => {
+                pcm_args(&mut command, track, format);
+                command.args(["-t", &seconds(u64::from(duration_ms))]);
+                command.args(["-f", muxer(format), "pipe:1"]);
+                Some(format.frame_bytes())
+            }
+        };
+        let cancel = cancel.child_token();
+        let capture = bounded_stdout(&mut command, limit, DECODE_TIMEOUT, &cancel);
+        tokio::pin!(capture);
+        let bytes = tokio::select! {
+            biased;
+            true = async { pressure.wait_for(|p| p.overall != PressureLevel::Normal).await.is_ok() } => {
+                cancel.cancel();
+                let _ = capture.await;
+                return Err(MediaError::Unavailable);
+            }
+            result = &mut capture => result.map_err(|_| MediaError::Unavailable)?,
+        };
+        if alignment.map_or(bytes.len() != limit, |frame_bytes| {
+            !bytes.len().is_multiple_of(frame_bytes)
+        }) {
+            return Err(MediaError::Unavailable);
+        }
+        Ok(bytes)
+    }
+
+    /// Read `span` of an analysis job's audio, carrying on the job's running
+    /// decode when it ended where `span` starts ([`AudioSessions`]).
+    pub(super) async fn audio(
+        &self,
+        job: AnalysisJobId,
+        media: &MediaFile,
+        opened: &Descriptor,
+        span: AudioSpan,
+        pressure: &PressureHandle,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<u8>, MediaError> {
+        self.sessions
+            .read(self, job, media, opened, span, pressure, cancel)
+            .await
+    }
+
+    /// Stop `job`'s audio decode, if it has one.
+    pub(super) fn release(&self, job: AnalysisJobId) {
+        self.sessions.release(job);
+    }
+
+    /// A decode slot, or `Unavailable` while every one is busy.
+    pub(super) fn slot(&self) -> Result<OwnedSemaphorePermit, MediaError> {
+        self.slots
             .clone()
             .try_acquire_owned()
-            .map_err(|_| MediaError::Unavailable)?;
+            .map_err(|_| MediaError::Unavailable)
+    }
+
+    pub(super) async fn sniff(
+        media: &MediaFile,
+        opened: &Descriptor,
+    ) -> Result<Sniffed, MediaError> {
         let info = scanner_info(media, opened.revision);
         let head = opened
             .read(0, noflex_photos::formats::SNIFF_LEN as u32)
             .await?;
         let still = image_container(&head);
-        let container = still.or(info.container).ok_or(MediaError::Unavailable)?;
+        Ok(Sniffed {
+            still,
+            container: still.or(info.container).ok_or(MediaError::Unavailable)?,
+            duration_ms: info.duration_ms,
+        })
+    }
+
+    /// ffmpeg with the bounds and demuxer every decode of `container` reads under.
+    pub(super) fn command(&self, container: Container) -> Command {
         let demuxer = demuxer(container);
         let mut command = background_command(&self.ffmpeg);
         command.args([
@@ -101,41 +224,26 @@ impl Decoder {
         if container == Container::IsoBmff {
             command.args(["-enable_drefs", "0", "-use_absolute_path", "0"]);
         }
-        match request {
-            Transform::Video { timestamp_ms, .. }
-            | Transform::Audio {
-                start_ms: timestamp_ms,
-                ..
-            } => {
-                if still.is_some() {
-                    return Err(MediaError::Unavailable);
-                }
-                if info.duration_ms.is_some_and(|end| timestamp_ms >= end) {
-                    return match request {
-                        Transform::Audio { .. } => Ok(Vec::new()),
-                        _ => Err(MediaError::Unavailable),
-                    };
-                }
-                if timestamp_ms != 0 {
-                    command.args(["-ss", &seconds(timestamp_ms)]);
-                }
-            }
-            Transform::Image(_) => {
-                if still.is_some() && opened.size > MAX_STILL_BYTES {
-                    return Err(MediaError::BadInput);
-                }
-                command.arg("-noautorotate");
-            }
-        }
+        command
+    }
+
+    /// Lend `opened` on the loopback listener for as long as the returned
+    /// lease lives, holding `permit`, and make it `command`'s only input.
+    pub(super) async fn lend(
+        &self,
+        command: &mut Command,
+        opened: &Descriptor,
+        permit: OwnedSemaphorePermit,
+    ) -> Result<Lease, MediaError> {
         let loopback = self
             .loopback
             .get_or_try_init(Loopback::start_confined)
             .await
             .map_err(|_| MediaError::Unavailable)?;
         let lease = loopback
-            .lend_opened(opened.file.clone(), opened.size, slot)
+            .lend_opened(opened.file.clone(), opened.size, permit)
             .map_err(|_| MediaError::Unavailable)?;
-        lease.hand_to(&mut command);
+        lease.hand_to(command);
         command.args([
             "-i",
             lease.url(),
@@ -146,64 +254,14 @@ impl Decoder {
             "-sn",
             "-dn",
         ]);
-        let alignment = match request {
-            Transform::Video { track, image, .. } => {
-                frame_args(&mut command, &format!("0:V:{track}"), image);
-                None
-            }
-            Transform::Image(image) => {
-                let map = if still.is_some() {
-                    "0:v:0"
-                } else {
-                    "0:v:disp:attached_pic:0"
-                };
-                frame_args(&mut command, map, image);
-                None
-            }
-            Transform::Audio {
-                duration_ms,
-                track,
-                format,
-                ..
-            } => {
-                let (layout, encoding, muxer) = pcm_args(format);
-                command.args([
-                    "-map",
-                    &format!("0:a:{track}"),
-                    "-vn",
-                    "-c:a",
-                    encoding,
-                    "-ar",
-                    &format.sample_rate.to_string(),
-                    "-ch_layout",
-                    layout,
-                    "-t",
-                    &seconds(u64::from(duration_ms)),
-                    "-f",
-                    muxer,
-                    "pipe:1",
-                ]);
-                Some(format.frame_bytes())
-            }
-        };
-        let cancel = cancel.child_token();
-        let capture = bounded_stdout(&mut command, limit, DECODE_TIMEOUT, &cancel);
-        tokio::pin!(capture);
-        let bytes = tokio::select! {
-            biased;
-            true = async { pressure.wait_for(|p| p.overall != PressureLevel::Normal).await.is_ok() } => {
-                cancel.cancel();
-                let _ = capture.await;
-                return Err(MediaError::Unavailable);
-            }
-            result = &mut capture => result.map_err(|_| MediaError::Unavailable)?,
-        };
-        if alignment.map_or(bytes.len() != limit, |frame_bytes| {
-            !bytes.len().is_multiple_of(frame_bytes)
-        }) {
-            return Err(MediaError::Unavailable);
-        }
-        Ok(bytes)
+        Ok(lease)
+    }
+}
+
+/// Start the input at `ms`.
+pub(super) fn seek(command: &mut Command, ms: u64) {
+    if ms != 0 {
+        command.args(["-ss", &seconds(ms)]);
     }
 }
 
@@ -238,17 +296,35 @@ fn frame_args(command: &mut Command, map: &str, request: ImageRequest) {
     ]);
 }
 
-/// ffmpeg's channel layout, encoder and raw muxer for `format`.
-fn pcm_args(format: AudioFormat) -> (&'static str, &'static str, &'static str) {
+/// Decode audio track `track` to raw PCM in `format`; the muxer and output follow.
+pub(super) fn pcm_args(command: &mut Command, track: u32, format: AudioFormat) {
     let layout = match format.layout {
         ChannelLayout::Mono => "mono",
         ChannelLayout::Stereo => "stereo",
     };
-    let (encoding, muxer) = match format.sample {
-        SampleFormat::S16Le => ("pcm_s16le", "s16le"),
-        SampleFormat::F32Le => ("pcm_f32le", "f32le"),
+    let encoding = match format.sample {
+        SampleFormat::S16Le => "pcm_s16le",
+        SampleFormat::F32Le => "pcm_f32le",
     };
-    (layout, encoding, muxer)
+    command.args([
+        "-map",
+        &format!("0:a:{track}"),
+        "-vn",
+        "-c:a",
+        encoding,
+        "-ar",
+        &format.sample_rate.to_string(),
+        "-ch_layout",
+        layout,
+    ]);
+}
+
+/// The raw muxer writing `format`'s samples.
+pub(super) fn muxer(format: AudioFormat) -> &'static str {
+    match format.sample {
+        SampleFormat::S16Le => "s16le",
+        SampleFormat::F32Le => "f32le",
+    }
 }
 
 fn demuxer(container: Container) -> &'static str {

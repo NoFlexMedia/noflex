@@ -97,8 +97,10 @@ async fn add_audio(store: &dyn Storage, root: &Path) -> (LibraryId, AnalysisTarg
     let path = root.join("sample.wav");
     pcm_fixture(&path);
     let stat = std::fs::metadata(&path).unwrap();
+    // The container claims 8 s more than the 12 s of audio it holds, so the
+    // second step's read ends short, 2 s in, at the track's end.
     let probe = ProbeReport::from_ffprobe_json(serde_json::json!({
-        "format": {"format_name": "wav", "duration": "12.0"},
+        "format": {"format_name": "wav", "duration": "20.0"},
         "streams": [{"index": 0, "codec_type": "audio", "codec_name": "pcm_s16le",
             "sample_rate": "8000", "channels": 1}]
     }))

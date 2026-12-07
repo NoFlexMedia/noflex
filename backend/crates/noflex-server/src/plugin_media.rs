@@ -12,6 +12,7 @@ use async_trait::async_trait;
 use noflex_core::{AudioCodec, LibraryId, MediaFileId, UserId, VideoCodec, WorkId, WorkKind};
 use noflex_plugin_host::{
     PluginGrants, PluginId, PressureHandle, PressureLevel,
+    analysis::AudioSpan,
     media::{
         Container, ImageDetails, ImageRequest, MAX_READ_BYTES, MediaError, MediaInfo, MediaReader,
         MediaRevision, MediaService, MediaStream, StreamKind, Transform,
@@ -20,6 +21,7 @@ use noflex_plugin_host::{
 use noflex_storage::{
     FileForm, Storage,
     domain::{Library, LibraryKind, MediaFile},
+    plugin_analysis::AnalysisJobId,
 };
 use noflex_transcoder::{ProbeReport, map_audio_codec};
 use serde::Deserialize as _;
@@ -35,6 +37,8 @@ use crate::file_serve::open_from_roots;
 
 #[cfg(any(unix, windows))]
 mod decode;
+#[cfg(any(unix, windows))]
+mod sessions;
 
 const MEDIA_OPERATIONS: usize = 8;
 /// What one caller (a plugin, or analysis as a whole) may hold of
@@ -627,6 +631,54 @@ impl noflex_plugin_host::analysis::AnalysisMedia for ServerPluginMedia {
             request,
         )
         .await
+    }
+
+    async fn audio(
+        &self,
+        user: Option<UserId>,
+        library: LibraryId,
+        file: MediaFileId,
+        revision: MediaRevision,
+        job: AnalysisJobId,
+        span: AudioSpan,
+    ) -> Result<Vec<u8>, MediaError> {
+        let service = self.clone();
+        // Each read resolves and opens the source again, so access and the
+        // revision are checked as for any decode; only ffmpeg carries on.
+        self.with_source(
+            Authority {
+                principal: Principal::Analysis(library, user),
+                file,
+            },
+            Some(revision),
+            move |source, opened, cancel| async move {
+                #[cfg(any(unix, windows))]
+                return service
+                    .decoder
+                    .audio(
+                        job,
+                        &source.media,
+                        &opened,
+                        span,
+                        &service.pressure,
+                        &cancel,
+                    )
+                    .await;
+                #[cfg(not(any(unix, windows)))]
+                {
+                    let _ = (service, source, opened, cancel, job, span);
+                    Err(MediaError::Unavailable)
+                }
+            },
+        )
+        .await
+    }
+
+    fn release(&self, job: AnalysisJobId) {
+        #[cfg(any(unix, windows))]
+        self.decoder.release(job);
+        #[cfg(not(any(unix, windows)))]
+        let _ = job;
     }
 }
 
@@ -1475,5 +1527,86 @@ mod tests {
                 .await,
             Err(MediaError::Denied)
         );
+    }
+
+    #[tokio::test]
+    async fn analysis_audio_carries_one_decode_across_reads_to_the_track_end() {
+        use analysis::{AnalysisMedia as _, AudioSpan};
+
+        let store = migrated_store().await;
+        let dir = tempfile::Builder::new()
+            .prefix("plugin-media-")
+            .tempdir()
+            .unwrap();
+        let lib = library(
+            &dir.path().canonicalize().unwrap(),
+            "audio",
+            LibraryKind::Music,
+        );
+        store.upsert_library(&lib).await.unwrap();
+        fixture(
+            Path::new(&lib.paths[0]),
+            "tone.wav",
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=16000:duration=1",
+                "-c:a",
+                "pcm_s16le",
+            ],
+        );
+        let wav = media(store.as_ref(), &lib, WorkKind::Track, "tone.wav").await;
+        let service = service(store, &PluginId("unused".into()), Vec::new()).await;
+        let revision = analysis::AnalysisMedia::info(&service, None, lib.id, wav.id)
+            .await
+            .unwrap()
+            .revision;
+        let format = AudioFormat {
+            sample_rate: 8000,
+            layout: ChannelLayout::Mono,
+            sample: SampleFormat::S16Le,
+        };
+        let span = |start_ms, end_ms| AudioSpan {
+            start_ms,
+            end_ms,
+            track: 0,
+            format,
+        };
+        let read = |job, span| service.audio(None, lib.id, wav.id, revision, job, span);
+        let started = || {
+            service
+                .decoder
+                .sessions
+                .started
+                .load(std::sync::atomic::Ordering::Relaxed)
+        };
+        let job = AnalysisJobId(uuid::Uuid::now_v7());
+
+        let first = read(job, span(0, 400)).await.unwrap();
+        let second = read(job, span(400, 800)).await.unwrap();
+        assert_eq!((first.len(), second.len()), (6400, 6400));
+        assert_eq!(
+            started(),
+            1,
+            "the second read carries on the first's decode"
+        );
+        let whole = read(AnalysisJobId(uuid::Uuid::now_v7()), span(0, 800))
+            .await
+            .unwrap();
+        assert_eq!([first, second].concat(), whole);
+        assert_eq!(started(), 2);
+
+        // The track ends 200 ms into this span: short, not an error.
+        let tail = read(job, span(800, 1300)).await.unwrap();
+        assert!(tail.len().abs_diff(3200) <= 16, "{} bytes", tail.len());
+        assert!(read(job, span(1300, 1800)).await.unwrap().is_empty());
+        assert_eq!(started(), 2);
+
+        assert_eq!(read(job, span(0, 400)).await.unwrap().len(), 6400);
+        assert_eq!(started(), 3, "a seek starts a new decode");
+        service.release(job);
+        assert_eq!(read(job, span(400, 800)).await.unwrap().len(), 6400);
+        assert_eq!(started(), 4, "a released job's decode is gone");
     }
 }

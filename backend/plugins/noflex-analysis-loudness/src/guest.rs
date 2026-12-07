@@ -60,17 +60,18 @@ impl Guest for AudioLevels {
             .copied()
             .map(i16::from_le_bytes)
             .collect();
-        if samples.is_empty() {
-            return Err(AnalysisError::Unavailable);
-        }
         levels.add(&samples).ok_or(AnalysisError::Limit)?;
-        if end < job.interval.end_ms {
+        // A short read is the end of the track, which can come before the
+        // container's duration.
+        let ended = samples.len() < (end - start) as usize * (PCM.sample_rate / 1000) as usize;
+        if end < job.interval.end_ms && !ended {
             return Ok(Outcome::More(Checkpoint {
                 through_ms: end,
                 state: levels.checkpoint(),
             }));
         }
-        let (rms_dbfs, peak_dbfs) = levels.finish().ok_or(AnalysisError::Unavailable)?;
+        // No samples at all: the track has nothing to measure.
+        let (rms_dbfs, peak_dbfs) = levels.finish().ok_or(AnalysisError::Invalid)?;
         Ok(Outcome::Complete(Payload::Loudness(Loudness {
             rms_dbfs,
             peak_dbfs,

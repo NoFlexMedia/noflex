@@ -158,6 +158,41 @@ pub trait AnalysisMedia: Send + Sync {
         revision: MediaRevision,
         request: Transform,
     ) -> Result<Vec<u8>, MediaError>;
+
+    /// Decode `span` of the authorized revision's audio for `job`, which may
+    /// carry on the decode its previous read left off where `span` starts.
+    /// Fewer bytes than [`AudioSpan::byte_len`] mean the track ended there.
+    async fn audio(
+        &self,
+        user: Option<UserId>,
+        library: LibraryId,
+        file: MediaFileId,
+        revision: MediaRevision,
+        job: AnalysisJobId,
+        span: AudioSpan,
+    ) -> Result<Vec<u8>, MediaError>;
+
+    /// Stop whatever decode `job` kept running; it reads no more.
+    fn release(&self, job: AnalysisJobId);
+}
+
+/// A span of one audio track, as an analysis job reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioSpan {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    /// Ordinal among the file's audio tracks.
+    pub track: u32,
+    pub format: AudioFormat,
+}
+
+impl AudioSpan {
+    /// The bytes the span holds: whole frames, counted from the timeline's
+    /// start so back-to-back spans add up exactly.
+    pub fn byte_len(&self) -> usize {
+        let frames = self.format.frames_at(self.end_ms) - self.format.frames_at(self.start_ms);
+        frames as usize * self.format.frame_bytes()
+    }
 }
 
 /// Safe failure returned to an analysis client.
@@ -555,6 +590,9 @@ impl AnalysisService {
         let _ = self.changes.send(job.id);
         if matches!(job.state, AnalysisState::Queued { .. }) {
             self.wake.notify_one();
+        } else {
+            // Finished, failed or cancelled: it reads no more audio.
+            self.media.release(job.id);
         }
         Ok(true)
     }
@@ -896,20 +934,21 @@ impl ScopedSource {
             .ok_or(AnalysisError::Denied)
     }
 
-    async fn decode(&self, request: Transform) -> Result<Vec<u8>, AnalysisError> {
-        let input = &self.job.input;
+    /// Run `read` on the job's source revision, failing as soon as the job
+    /// stops being current.
+    async fn decode<F>(
+        &self,
+        read: impl FnOnce(MediaRevision) -> F,
+    ) -> Result<Vec<u8>, AnalysisError>
+    where
+        F: Future<Output = Result<Vec<u8>, MediaError>>,
+    {
         let mut revision = [0; 32];
-        hex::decode_to_slice(&input.revision, &mut revision)
+        hex::decode_to_slice(&self.job.input.revision, &mut revision)
             .map_err(|_| AnalysisError::Unavailable)?;
         let mut changes = self.service.subscribe_jobs();
         self.check().await?;
-        let decode = self.service.media.transform(
-            self.job.owner.user,
-            input.library,
-            self.job.target.file,
-            MediaRevision(revision),
-            request,
-        );
+        let decode = read(MediaRevision(revision));
         tokio::pin!(decode);
         let bytes = loop {
             tokio::select! {
@@ -924,6 +963,20 @@ impl ScopedSource {
         };
         self.check().await?;
         Ok(bytes)
+    }
+
+    async fn transform(&self, request: Transform) -> Result<Vec<u8>, AnalysisError> {
+        let input = &self.job.input;
+        self.decode(|revision| {
+            self.service.media.transform(
+                self.job.owner.user,
+                input.library,
+                self.job.target.file,
+                revision,
+                request,
+            )
+        })
+        .await
     }
 
     async fn audio(
@@ -943,34 +996,35 @@ impl ScopedSource {
         if span.start_ms < interval.start_ms || span.end_ms > interval.end_ms {
             return Err(AnalysisError::Denied);
         }
-        let frames = (duration * u64::from(format.sample_rate)).div_ceil(1000);
-        let max = frames as usize * format.frame_bytes();
+        let span = AudioSpan {
+            start_ms: span.start_ms,
+            end_ms: span.end_ms,
+            track,
+            format,
+        };
+        let max = span.byte_len();
         let _permit = self.slot.try_acquire().map_err(|_| AnalysisError::Limit)?;
         charge(&self.audio_reads, 1)?;
         charge(&self.audio_ms, duration as u32)?;
         charge(&self.audio_bytes, max as u32)?;
-        let mut audio = Vec::with_capacity(max);
-        let mut start_ms = span.start_ms;
-        while start_ms < span.end_ms {
-            let duration_ms = (span.end_ms - start_ms).min(5000) as u32;
-            let request = Transform::Audio {
-                start_ms,
-                duration_ms,
-                track,
-                format,
-            };
-            let max = request.output_limit()?;
-            let bytes = self.decode(request).await?;
-            if bytes.len() > max || !bytes.len().is_multiple_of(format.frame_bytes()) {
-                return Err(AnalysisError::Unavailable);
-            }
-            audio.extend_from_slice(&bytes);
-            start_ms += u64::from(duration_ms);
-            if bytes.len() < max && start_ms < span.end_ms {
-                return Err(AnalysisError::Invalid);
-            }
+        let bytes = self
+            .decode(|revision| {
+                self.service.media.audio(
+                    self.job.owner.user,
+                    input.library,
+                    self.job.target.file,
+                    revision,
+                    self.job.id,
+                    span,
+                )
+            })
+            .await?;
+        if bytes.len() > max || !bytes.len().is_multiple_of(format.frame_bytes()) {
+            return Err(AnalysisError::Unavailable);
         }
-        Ok(audio)
+        // Short is the end of the track, which can come before the
+        // container's duration says.
+        Ok(bytes)
     }
 
     async fn frame(
@@ -1002,7 +1056,7 @@ impl ScopedSource {
         let _permit = self.slot.try_acquire().map_err(|_| AnalysisError::Limit)?;
         charge(&self.pixel_reads, 1)?;
         charge(&self.pixel_bytes, max as u32)?;
-        let bytes = self.decode(request).await?;
+        let bytes = self.transform(request).await?;
         if bytes.len() != max {
             return Err(AnalysisError::Unavailable);
         }
@@ -1471,6 +1525,20 @@ mod tests {
         ) -> Result<Vec<u8>, MediaError> {
             panic!("denied access reached the decoder");
         }
+
+        async fn audio(
+            &self,
+            _: Option<UserId>,
+            _: LibraryId,
+            _: MediaFileId,
+            _: MediaRevision,
+            _: AnalysisJobId,
+            _: AudioSpan,
+        ) -> Result<Vec<u8>, MediaError> {
+            panic!("denied access reached the decoder");
+        }
+
+        fn release(&self, _: AnalysisJobId) {}
     }
 
     #[tokio::test]

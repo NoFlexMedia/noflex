@@ -195,6 +195,14 @@ impl AudioFormat {
         };
         channels * sample
     }
+
+    /// Frames from the start of the timeline to `ms`, rounded down. Reading
+    /// `frames_at(end) - frames_at(start)` for each span keeps back-to-back
+    /// spans exact at rates like 44.1 kHz, where a millisecond isn't a whole
+    /// number of frames.
+    pub fn frames_at(self, ms: u64) -> u64 {
+        ms.saturating_mul(u64::from(self.sample_rate)) / 1000
+    }
 }
 
 /// Bounded native media operation. Offsets are relative to the input timeline.

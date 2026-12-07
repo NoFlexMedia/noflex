@@ -2568,10 +2568,10 @@ async fn run_provider(
         .finish_call_concurrent(accessor, call)
         .await
         .map_err(|e| HostError::Wasm(format!("finish provider operation: {e}")))?;
-    let Ok(stream) = response else {
-        return Ok(Err(ProviderError::Failed));
-    };
-    Ok(providers::collect(accessor, stream).await)
+    Ok(match response {
+        Ok(answer) => providers::bounded(answer),
+        Err(()) => Err(ProviderError::Failed),
+    })
 }
 
 /// Parse a WIT user id into the principal a user-bound call acts for. An

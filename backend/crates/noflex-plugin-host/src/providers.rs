@@ -3,23 +3,15 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
     future::Future,
-    pin::Pin,
     sync::{
         Arc, RwLock, Weak,
         atomic::{AtomicBool, AtomicU8, Ordering},
     },
-    task::{Context, Poll},
     time::Instant,
 };
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::oneshot;
-use wasmtime::{
-    StoreContextMut,
-    component::{
-        Accessor, Component, HasSelf, Linker, Source, StreamConsumer, StreamReader, StreamResult,
-    },
-};
+use wasmtime::component::{Accessor, Component, HasSelf, Linker};
 
 use crate::{
     EmbedInput, EmbeddingClaim, HookKind, HostError, LoadedPlugin, PluginCtx, PluginId,
@@ -58,7 +50,8 @@ const MAX_NAME_BYTES: usize = 64;
 const MAX_CONTRACTS: usize = 16;
 const MAX_OPERATIONS: usize = 16;
 const MAX_CANDIDATES: usize = 16;
-const MAX_PAYLOAD_BYTES: usize = 64 * 1024;
+/// Each way, for opaque payloads. Large media moves by reference instead.
+const MAX_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
 const MAX_TYPED_ITEMS: usize = 32;
 const MAX_VECTOR_BYTES: usize = 1024 * 1024;
 const MAX_HOPS: usize = 4;
@@ -1033,7 +1026,7 @@ impl host_providers::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
         accessor: &Accessor<PluginCtx, Self>,
         op: Operation,
         provider_id: Option<String>,
-        payload: StreamReader<u8>,
+        payload: Vec<u8>,
     ) -> wasmtime::Result<Result<Answer, CallError>> {
         let result = forward(accessor, op, provider_id.as_deref(), payload, false).await;
         audit(
@@ -1048,7 +1041,7 @@ impl host_providers::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
     async fn invoke_fallback(
         accessor: &Accessor<PluginCtx, Self>,
         op: Operation,
-        payload: StreamReader<u8>,
+        payload: Vec<u8>,
     ) -> wasmtime::Result<Result<Answer, CallError>> {
         let result = forward(accessor, op, None, payload, true).await;
         audit(
@@ -1089,10 +1082,12 @@ async fn forward(
     accessor: &Accessor<PluginCtx>,
     op: Operation,
     explicit: Option<&str>,
-    payload: StreamReader<u8>,
+    payload: Vec<u8>,
     fallback: bool,
 ) -> Result<Answer, CallError> {
-    let payload = payload.guard(accessor);
+    if payload.len() > MAX_PAYLOAD_BYTES {
+        return Err(CallError::PayloadTooLarge);
+    }
     let caller = caller(accessor, &op, explicit)?;
     if !custom_contract(&op.contract) {
         return Err(CallError::InvalidRequest);
@@ -1100,13 +1095,6 @@ async fn forward(
     if caller.candidates(&op, explicit, None)?.is_empty() {
         return Err(CallError::Unavailable);
     }
-    let payload = tokio::time::timeout_at(
-        tokio::time::Instant::from_std(caller.deadline),
-        collect(accessor, payload.into_stream()),
-    )
-    .await
-    .map_err(|_| CallError::DeadlineExceeded)??;
-    // Resolve again after streaming: the preferred generation might have changed.
     let (provider, payload) = caller
         .dispatch(
             &op,
@@ -1292,73 +1280,10 @@ fn audit<T>(
         });
     }
 }
-
-/// A capped collector checks guest slices before copying them into host memory.
-pub(crate) async fn collect(
-    accessor: &Accessor<PluginCtx>,
-    stream: StreamReader<u8>,
-) -> Result<Vec<u8>, CallError> {
-    let (tx, rx) = oneshot::channel();
-    accessor
-        .with(|access| {
-            stream.pipe(
-                access,
-                Collector {
-                    tx: Some(tx),
-                    buf: Vec::new(),
-                },
-            )
-        })
-        .map_err(|_| CallError::Failed)?;
-    rx.await.map_err(|_| CallError::Failed)?
-}
-
-struct Collector {
-    tx: Option<oneshot::Sender<Result<Vec<u8>, CallError>>>,
-    buf: Vec<u8>,
-}
-
-impl Drop for Collector {
-    fn drop(&mut self) {
-        if let Some(tx) = self.tx.take() {
-            let _ = tx.send(Ok(std::mem::take(&mut self.buf)));
-        }
+/// A provider's answer, refused when it's over the payload cap.
+pub(crate) fn bounded(answer: Vec<u8>) -> Result<Vec<u8>, CallError> {
+    if answer.len() > MAX_PAYLOAD_BYTES {
+        return Err(CallError::PayloadTooLarge);
     }
-}
-
-impl StreamConsumer<PluginCtx> for Collector {
-    type Item = u8;
-
-    fn poll_consume(
-        self: Pin<&mut Self>,
-        _: &mut Context<'_>,
-        store: StoreContextMut<PluginCtx>,
-        source: Source<'_, u8>,
-        _: bool,
-    ) -> Poll<wasmtime::Result<StreamResult>> {
-        let this = self.get_mut();
-        if this.tx.as_ref().is_none_or(oneshot::Sender::is_closed) {
-            return Poll::Ready(Ok(StreamResult::Dropped));
-        }
-        let mut source = source.as_direct(store);
-        let chunk = match source.remaining() {
-            Ok(chunk) => chunk,
-            Err(error) => {
-                if let Some(tx) = this.tx.take() {
-                    let _ = tx.send(Err(CallError::Failed));
-                }
-                return Poll::Ready(Err(error));
-            }
-        };
-        if chunk.len() > MAX_PAYLOAD_BYTES - this.buf.len() {
-            if let Some(tx) = this.tx.take() {
-                let _ = tx.send(Err(CallError::PayloadTooLarge));
-            }
-            return Poll::Ready(Ok(StreamResult::Dropped));
-        }
-        let n = chunk.len();
-        this.buf.extend_from_slice(chunk);
-        source.mark_read(n);
-        Poll::Ready(Ok(StreamResult::Completed))
-    }
+    Ok(answer)
 }

@@ -71,11 +71,15 @@ interface host-providers {
     discover: async func(op: operation) -> result<list<candidate>, call-error>;
 
     /// Dispatch at most once. An explicit provider must also be authorized.
-    invoke: async func(op: operation, provider-id: option<string>, payload: stream<u8>) -> result<answer, call-error>;
+    /// Payloads are at most 8 MiB each way. Pass media by reference (a
+    /// media file ID and revision the provider reads through `host-media`),
+    /// not as bytes.
+    invoke: async func(op: operation, provider-id: option<string>, payload: list<u8>) -> result<answer, call-error>;
 
     /// Retry only with another implementation that also declares the operation
-    /// idempotent, and only after an unavailable or failed attempt.
-    invoke-fallback: async func(op: operation, payload: stream<u8>) -> result<answer, call-error>;
+    /// idempotent, and only after an unavailable or failed attempt. The host
+    /// keeps the payload to hand to the next provider.
+    invoke-fallback: async func(op: operation, payload: list<u8>) -> result<answer, call-error>;
 
     fetch-ratings: async func(ids: list<external-id>, kind: work-kind, provider-id: option<string>, fallback: bool)
         -> result<ratings-answer, call-error>;
@@ -104,7 +108,8 @@ interface provider-operations {
         payload: list<u8>,
     }
 
-    handle-operation: async func(req: invocation) -> result<stream<u8>>;
+    /// Answer at most 8 MiB.
+    handle-operation: async func(req: invocation) -> result<list<u8>>;
 }
 
 world provider-imports {

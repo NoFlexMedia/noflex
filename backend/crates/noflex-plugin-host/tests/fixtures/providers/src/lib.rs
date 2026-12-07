@@ -28,7 +28,6 @@ use noflex::plugin::{
     host_providers::{self, CallError, EmbedInput, EmbeddingPurpose, Operation},
     types::{ExternalId, ExternalIdKind, PluginError, WorkKind},
 };
-use wit_bindgen::StreamReader;
 
 static WAITING: AtomicBool = AtomicBool::new(false);
 
@@ -56,14 +55,6 @@ fn error_tag(error: CallError) -> &'static str {
     }
 }
 
-fn stream(payload: Vec<u8>) -> StreamReader<u8> {
-    let (mut writer, reader) = wit_stream::new::<u8>();
-    wit_bindgen::spawn_local(async move {
-        writer.write_all(payload).await;
-    });
-    reader
-}
-
 fn answer(result: Result<host_providers::Answer, CallError>) -> String {
     match result {
         Ok(answer) => format!(
@@ -78,10 +69,10 @@ fn answer(result: Result<host_providers::Answer, CallError>) -> String {
 impl provider_operations::Guest for Fixture {
     async fn handle_operation(
         req: provider_operations::Invocation,
-    ) -> Result<StreamReader<u8>, ()> {
+    ) -> Result<Vec<u8>, ()> {
         match req.operation.as_str() {
             "reject" | "unsafe-reject" if req.minor == 3 => return Err(()),
-            "large-response" => return Ok(stream(vec![0; 64 * 1024 + 1])),
+            "large-response" => return Ok(vec![0; 8 * 1024 * 1024 + 1]),
             "nested" | "cycle" | "ungranted" => {
                 let provider = match req.operation.as_str() {
                     "cycle" => Some(req.origin_plugin),
@@ -89,9 +80,9 @@ impl provider_operations::Guest for Fixture {
                     _ => None,
                 };
                 let value = answer(
-                    host_providers::invoke(operation("echo"), provider, stream(req.payload)).await,
+                    host_providers::invoke(operation("echo"), provider, req.payload).await,
                 );
-                return Ok(stream(value.into_bytes()));
+                return Ok(value.into_bytes());
             }
             "budget" => {
                 for _ in 0..7 {
@@ -103,13 +94,13 @@ impl provider_operations::Guest for Fixture {
                     .await
                     .err()
                     .ok_or(())?;
-                return Ok(stream(error_tag(error).as_bytes().to_vec()));
+                return Ok(error_tag(error).as_bytes().to_vec());
             }
             "legacy-inference" => {
                 let outcome =
                     host_inference::embed_tokens("fixture-model.onnx".into(), vec![vec![1]]).await;
                 if matches!(outcome, Err(PluginError::CapabilityDenied(_))) {
-                    return Ok(stream(b"denied".to_vec()));
+                    return Ok(b"denied".to_vec());
                 }
                 return Err(());
             }
@@ -123,7 +114,7 @@ impl provider_operations::Guest for Fixture {
                 })
                 .await;
                 if matches!(outcome, Err(PluginError::CapabilityDenied(_))) {
-                    return Ok(stream(b"denied".to_vec()));
+                    return Ok(b"denied".to_vec());
                 }
                 return Err(());
             }
@@ -147,7 +138,7 @@ impl provider_operations::Guest for Fixture {
         )
         .into_bytes();
         payload.extend(req.payload);
-        Ok(stream(payload))
+        Ok(payload)
     }
 }
 
@@ -248,12 +239,12 @@ impl user_link::Guest for Fixture {
                 .await
                 .unwrap_or_else(|err| error_tag(err).into()),
             "fallback" => answer(
-                host_providers::invoke_fallback(operation(&provider), stream(b"hello".to_vec()))
+                host_providers::invoke_fallback(operation(&provider), b"hello".to_vec())
                     .await,
             ),
             _ => {
                 let payload = if name == "large-request" {
-                    vec![0; 64 * 1024 + 1]
+                    vec![0; 8 * 1024 * 1024 + 1]
                 } else {
                     b"hello".to_vec()
                 };
@@ -261,7 +252,7 @@ impl user_link::Guest for Fixture {
                     host_providers::invoke(
                         operation(&name),
                         (!provider.is_empty()).then_some(provider),
-                        stream(payload),
+                        payload,
                     )
                     .await,
                 )

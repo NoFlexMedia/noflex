@@ -6,16 +6,30 @@
 
 <script lang="ts">
   import { untrack } from "svelte";
+  import { View, type ElementNode } from "sveltetv";
   import { useNavigate } from "sveltetv/primitives/router";
   import { markedEpisodes, pickUpNext, type UpNext } from "$lib/actions.svelte.js";
+  import { showActions } from "$lib/actionSheet.svelte.js";
   import { fetchChildren } from "$lib/playback.svelte.js";
-  import type { Work } from "$lib/types.js";
+  import { canRequest, openRequest, statusLabel, type Requestable } from "$lib/requests.svelte.js";
+  import { seasonEntries, type ProviderSeason, type SeasonEntry } from "$lib/seasons.js";
+  import type { RequestChip, Work } from "$lib/types.js";
   import { setUserData, userDataOf } from "$lib/watch.svelte.js";
   import { openWorkMenu } from "$lib/workMenu.svelte.js";
+  import SeasonRail from "$components/SeasonRail.svelte";
   import WorkRail from "$components/WorkRail.svelte";
   import { color, PAGE_WIDTH, POSTER, RAIL_GAP, RAIL_HEADING, railHeight, radius, WIDE } from "../theme.js";
 
-  let { work, onUpNext }: { work: Work; onUpNext: (next: UpNext | null) => void } = $props();
+  /**
+   * A series' seasons and the chosen season's episodes, an artist's albums, an
+   * album's tracks. A series' seasons are one row of cards, joined to what the
+   * discovery provider lists (`outside`) so missing seasons show among them.
+   */
+  let { work, onUpNext, outside = null }: {
+    work: Work;
+    onUpNext: (next: UpNext | null) => void;
+    outside?: { item: Requestable; seasons: readonly ProviderSeason[]; request: RequestChip | null } | null;
+  } = $props();
   const navigate = useNavigate();
   const episodic = $derived(work.kind === "SERIES" || work.kind === "SEASON");
   let top = $state.raw<Work[]>([]);
@@ -86,11 +100,42 @@
     untrack(() => onUpNext(next));
   });
 
-  function pickSeason(season: Work) {
-    if (season.id === seasonId) open(season);
-    else {
-      seasonId = season.id;
-      pickedSeason.set(work.id, season.id);
+  const entries = $derived(seasonEntries(outside?.seasons, seasons, outside?.request));
+  const current = $derived(seasons.find((season) => season.id === seasonId)?.indexNumber ?? null);
+  let rails = $state.raw<ElementNode>();
+  let toEpisodes = $state(false);
+
+  // OK on a season shows its episodes and goes down to them.
+  $effect(() => {
+    if (!toEpisodes || episodesOf !== seasonId || !episodes.length || !rails) return;
+    toEpisodes = false;
+    const node = rails;
+    queueMicrotask(() => node.searchChildrenById("title-episodes")?.setFocus());
+  });
+
+  function showSeason(season: Work) {
+    seasonId = season.id;
+    pickedSeason.set(work.id, season.id);
+    toEpisodes = true;
+  }
+
+  // Held seasons open their episodes; missing ones, and the rest of a partial one, are requested.
+  function pickSeason(entry: SeasonEntry<Work>) {
+    const ask = outside && canRequest("SERIES") && !entry.requested && entry.state !== "full" ? outside.item : null;
+    if (entry.work && entry.state !== "partial") return showSeason(entry.work);
+    if (entry.work && !ask) return showSeason(entry.work);
+    if (entry.work && ask) {
+      const held = entry.work;
+      showActions({ title: entry.label, subtitle: `${entry.have} of ${entry.of} episodes in your library`, choices: [
+        { value: "episodes", label: "Show its episodes" },
+        { value: "request", label: `Request the rest of ${entry.label.toLowerCase().startsWith("season") ? `season ${entry.number}` : entry.label}` },
+      ], pick: (value) => { if (value === "episodes") showSeason(held); else openRequest(ask, [entry.number]); } });
+      return;
+    }
+    if (ask) return openRequest(ask, [entry.number]);
+    if (entry.requested && outside?.request) {
+      showActions({ title: entry.label, subtitle: `Requested · ${statusLabel(outside.request)}`, choices: [{ value: "requests", label: "Go to my requests" }],
+        pick: () => navigate("/requests") });
     }
   }
 </script>
@@ -110,15 +155,17 @@
 {#if !arrived && (work.kind === "SERIES" || work.kind === "ARTIST")}
   {@render skeleton(false)}
 {/if}
-{#if seasons.length}
-  <WorkRail id="title-seasons" title="Seasons" works={seasons} onOpen={pickSeason} onMenu={openWorkMenu} />
+{#if arrived && entries.length}
+  <SeasonRail {entries} request={outside?.request} {current} onPick={pickSeason} onMenu={(entry) => { if (entry.work) openWorkMenu(entry.work); }} />
 {/if}
 {#if (!arrived && (episodic || work.kind === "ALBUM")) || (seasonId && !episodesOf)}
   {@render skeleton(true)}
 {/if}
 {#if episodes.length}
   {#key episodesOf}
-    <WorkRail id="title-episodes" title={seasons.find((season) => season.id === episodesOf)?.title ?? "Episodes"} works={episodes} wide onOpen={open} onMenu={openWorkMenu} />
+    <View ref={(node) => { rails = node; }} width={PAGE_WIDTH} height={railHeight(true)} forwardFocus={0}>
+      <WorkRail id="title-episodes" title={seasons.find((season) => season.id === episodesOf)?.title ?? "Episodes"} works={episodes} wide onOpen={open} onMenu={openWorkMenu} />
+    </View>
   {/key}
 {/if}
 {#if flat.length}

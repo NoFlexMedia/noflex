@@ -32,11 +32,11 @@ query Bootstrap @cache(policy: NetworkOnly) {
     value
   }
   playbackPreferences {
-    quality
-    autoplayNext
-    audioLanguages
-    subtitles
-    subtitleLanguages
+    ...PlaybackPreferencesFields
+  }
+  navigationPreferences {
+    order
+    hidden
   }
   serverInfo {
     id
@@ -111,11 +111,7 @@ mutation SetPreference($key: String!, $value: JSON!) {
 
 mutation SetPlaybackPreferences($input: PlaybackPreferencesInput!) {
   setPlaybackPreferences(input: $input) {
-    quality
-    autoplayNext
-    audioLanguages
-    subtitles
-    subtitleLanguages
+    ...PlaybackPreferencesFields
   }
 }
 

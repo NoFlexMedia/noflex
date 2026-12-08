@@ -13,6 +13,8 @@ fragment WorkCard on Work {
   seriesId
   libraryId
   title
+  originalTitle
+  sortTitle
   year
   communityRating
   indexNumber
@@ -41,6 +43,10 @@ fragment EditionFull on Edition {
     source
     startMs
     endMs
+  }
+  segmentFetch {
+    provider
+    providerName
   }
   chapters {
     positionMs
@@ -72,6 +78,7 @@ fragment MediaFileFull on MediaFile {
   sizeBytes
   container
   probe
+  fileUrl
   subtitleTracks {
     language
     codec
@@ -201,5 +208,20 @@ fragment WorkUserData on Work {
     played
     positionMs
     favorite
+  }
+}
+
+fragment PlaybackPreferencesFields on PlaybackPreferences {
+  quality
+  autoplayNext
+  audioLanguages
+  subtitles
+  subtitleLanguages
+  audiobookSpeed
+  skip {
+    recap
+    intro
+    credits
+    preview
   }
 }

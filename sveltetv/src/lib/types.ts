@@ -10,7 +10,7 @@ import type { StreamQuality } from "$quality";
 
 type DetailWork = NonNullable<ResultOf<typeof WORK_DETAIL>["work"]>;
 /** A work as a card shows it, with whatever else the page it came from asked for. */
-export type Work = NonNullable<ResultOf<typeof WORK_CRUMB>["work"]> & Partial<Pick<DetailWork, "overview" | "tagline" | "tags" | "credits" | "ratings">> & { seriesTitle?: string | null };
+export type Work = NonNullable<ResultOf<typeof WORK_CRUMB>["work"]> & Partial<Pick<DetailWork, "overview" | "tagline" | "tags" | "credits" | "ratings" | "externalIds">> & { seriesTitle?: string | null };
 export type Image = Work["images"][number];
 export type UserData = NonNullable<Work["userData"]>;
 export type IndexingStage = NonNullable<Work["indexing"]>;
@@ -33,7 +33,7 @@ export interface Profile {
   signedOut: boolean;
 }
 export interface ServerInfo { id?: string; localUrls?: string[]; name: string; version: string; backend: string; isConfigured: boolean }
-export interface Connection<T> { nodes: T[]; pageInfo?: { hasNextPage: boolean; endCursor?: string | null } }
+export interface Connection<T> { nodes: readonly T[]; pageInfo?: { hasNextPage: boolean; endCursor?: string | null } }
 export interface SubtitleDelivery { index: number; language?: string | null; title?: string | null; forced: boolean; default: boolean; url: string }
 export interface PlaybackSession {
   sessionId: string;
@@ -93,3 +93,14 @@ export interface PreparedVersion {
   lastUsedAt?: string | null;
   work?: { id: string; title: string } | null;
 }
+
+import type { DISCOVER_HOME, DISCOVER_TITLE, MY_REQUESTS, NOTIFICATIONS, WATCHLIST } from "$lib/graphql/documents.js";
+/** A title from a discovery provider, in the library or not. */
+export type DiscoverItem = ResultOf<typeof DISCOVER_HOME>["movies"]["items"][number];
+export type DiscoverTitle = ResultOf<typeof DISCOVER_TITLE>["discoverTitle"];
+export type DiscoverSeason = DiscoverTitle["seasons"][number];
+/** Where a request is, as a card or a title page shows it. */
+export type RequestChip = NonNullable<DiscoverItem["request"]>;
+export type MediaRequest = ResultOf<typeof MY_REQUESTS>["myRequests"]["edges"][number]["node"];
+export type WatchlistItem = ResultOf<typeof WATCHLIST>["watchlist"][number];
+export type Notification = ResultOf<typeof NOTIFICATIONS>["notifications"]["nodes"][number];

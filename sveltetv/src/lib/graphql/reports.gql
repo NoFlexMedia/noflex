@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Problem reports, as a viewer makes them.
+
+query ReportingAllowed @cache(policy: NetworkOnly) {
+  requestPolicy {
+    reportProblems
+  }
+}
+
+# What reporting this problem again would join.
+query OpenProblemReport($work: ID!, $category: ProblemCategory!) @cache(policy: NetworkOnly) {
+  openProblemReport(workId: $work, category: $category) {
+    id
+    description
+    alsoReportedBy
+    mine
+    following
+  }
+}
+
+mutation ReportProblem($input: ReportProblemInput!) {
+  reportProblem(input: $input) {
+    joined
+    report {
+      id
+      status
+    }
+  }
+}

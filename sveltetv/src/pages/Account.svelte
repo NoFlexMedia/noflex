@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script module lang="ts">
-  type Section = "playback" | "player" | "tv" | "smart" | "account";
+  type Section = "playback" | "player" | "navigation" | "requests" | "tv" | "smart" | "account";
   let last: { key: string; section: Section } | undefined;
 </script>
 
@@ -11,7 +11,9 @@
   import { useNavigate, type RouteProps } from "sveltetv/primitives/router";
   import { deviceBrand, type DeviceBrand } from "$devices";
   import { languageName } from "$format";
+  import { SPEED_DEFAULT, SPEED_PRESETS, speedLabel } from "$listening";
   import { SUBTITLE_PLACES, subtitlePlace, type PlaybackPreferences } from "$player";
+  import { DEFAULT_SKIP, type SegmentSkip, type SkipMode } from "$segments";
   import type { StreamingQuality } from "$quality";
   import type { Choice } from "$tracks";
   import AuthQr from "$components/AuthQr.svelte";
@@ -31,6 +33,9 @@
   import { serverOrigin } from "$lib/tokens.js";
   import type { Device, PreparedVersion, SmartMark, SmartMarkState } from "$lib/types.js";
   import { attempt, poll } from "$lib/ui.svelte.js";
+  import { destinations, moveDestination, resetNavigation, setDestinationHidden } from "$lib/navigation.svelte.js";
+  import { arranged, HOME } from "$lib/navigationOrder.js";
+  import { discovery, loadRequestPrefs, requestPrefs, setWatchlistRequests } from "$lib/requests.svelte.js";
   import { color, PAGE_WIDTH, PAGE_X, SCREEN, type, weight } from "../theme.js";
 
   const SECTIONS_WIDTH = 340;
@@ -44,6 +49,8 @@
   const SECTIONS = [
     { id: "playback", label: "Playback", icon: "play" },
     { id: "player", label: "Player", icon: "sliders-horizontal" },
+    { id: "navigation", label: "Navigation", icon: "list-bullets" },
+    { id: "requests", label: "Requests", icon: "tray" },
     { id: "tv", label: "This TV", icon: "television" },
     { id: "smart", label: "Smart transcoding", icon: "sparkle" },
     { id: "account", label: "Account", icon: "user" },
@@ -69,6 +76,18 @@
     TOO_LARGE: "Too large for this server", NO_DEVICES: "No device has it on", NO_SPACE: "Waiting for space",
     FAILED: "Failed. Unmark to retry", DISABLED: "Off on this server",
   };
+  // Labels as the web and the apps name them.
+  const SKIP_KINDS: { key: keyof SegmentSkip; label: string; hint: string }[] = [
+    { key: "recap", label: "Recaps", hint: "“Previously on” before an episode" },
+    { key: "intro", label: "Intros", hint: "Opening titles and theme songs" },
+    { key: "credits", label: "Credits", hint: "Credits that run to the end lead to Up next either way" },
+    { key: "preview", label: "Previews", hint: "A look at the next episode" },
+  ];
+  const SKIP_MODES: Choice[] = [
+    { value: "ASK", label: "Ask", hint: "Show a Skip button" },
+    { value: "AUTO", label: "Skip", hint: "Skip it once each time you watch" },
+    { value: "NEVER", label: "Play", hint: "Never offer to skip it" },
+  ];
   const SKIPS: Choice[] = SKIP_STEPS.map((seconds) => ({ value: String(seconds), label: `${seconds} seconds` }));
   const COUNTDOWNS: Choice[] = [5, 10, 20, 30].map((seconds) => ({ value: String(seconds), label: `${seconds} seconds` }));
   const CAPTION_SIZES: Choice[] = [{ value: "small", label: "Small" }, { value: "medium", label: "Medium" }, { value: "large", label: "Large" }];
@@ -100,6 +119,9 @@
   let marksRevision = 0;
 
   const prefs = $derived(app.playbackPrefs);
+  const skipModes = $derived<SegmentSkip>({ ...DEFAULT_SKIP, ...prefs.skip });
+  const bookSpeed = $derived(prefs.audiobookSpeed ?? SPEED_DEFAULT);
+  const SPEEDS: Choice[] = SPEED_PRESETS.map((value) => ({ value: String(value), label: speedLabel(value) }));
   const here = $derived(devices?.find((item) => item.id === thisDeviceId()));
   const marksMoving = $derived(section === "smart" && marks.some((mark) => mark.state === "WAITING" || mark.state === "PREPARING"));
 
@@ -126,6 +148,17 @@
       ]);
     } finally { loadingMarks = false; }
   }
+
+  // A destination moved keeps focus on the arrow pressed; the panel's selection follows it there.
+  async function move(id: string, by: -1 | 1) {
+    if (!moveDestination(id, by)) return;
+    await tick();
+    const index = destinations().findIndex((item) => item.id === id);
+    if (panel && index >= 0) panel.selected = index + 1;
+  }
+  const NAV_ARROW = 76;
+
+  $effect(() => { if (section === "requests") void loadRequestPrefs(); });
 
   $effect(() => {
     last = { key, section };
@@ -208,15 +241,58 @@
             <SettingsRow width={PANEL_WIDTH} label="Audio language" detail="When a title has a choice" value={prefs.audioLanguages[0] ? languageName(prefs.audioLanguages[0]) : "This TV’s language"} onPress={() => choose("Audio language", languageChoices("This TV’s language"), prefs.audioLanguages[0] ?? "", (value) => void savePlayback({ audioLanguages: putFirst(prefs.audioLanguages, value) }))} />
             <SettingsRow width={PANEL_WIDTH} label="Start with subtitles on" checked={prefs.subtitles} onPress={() => void savePlayback({ subtitles: !prefs.subtitles })} />
             <SettingsRow width={PANEL_WIDTH} label="Subtitle language" value={prefs.subtitleLanguages[0] ? languageName(prefs.subtitleLanguages[0]) : "The title’s default"} onPress={() => choose("Subtitle language", languageChoices("The title’s default"), prefs.subtitleLanguages[0] ?? "", (value) => void savePlayback({ subtitleLanguages: putFirst(prefs.subtitleLanguages, value) }))} />
+            <SettingsRow width={PANEL_WIDTH} label="Audiobook speed" detail="Where a book starts until you set its own" value={speedLabel(bookSpeed)} onPress={() => choose("Audiobook speed", SPEEDS, String(bookSpeed), (value) => void savePlayback({ audiobookSpeed: Number(value) }))} />
+            {@render heading("Skipping")}
+            {@render note("Where the server knows a title’s recap, intro, credits or preview.")}
+            {#each SKIP_KINDS as kind (kind.key)}
+              {@const mode = skipModes[kind.key]}
+              <SettingsRow id={`skip:${kind.key}`} width={PANEL_WIDTH} label={kind.label} detail={kind.hint} value={labelOf(SKIP_MODES, mode)} onPress={() => choose(kind.label, SKIP_MODES, mode, (value) => void savePlayback({ skip: { ...skipModes, [kind.key]: value as SkipMode } }))} />
+            {/each}
           {:else if section === "player"}
             {@render note("These stay on this TV.")}
-            <SettingsRow width={PANEL_WIDTH} label="Skip intros and recaps" detail="Where the server has found them. Credits always ask." checked={settings.autoSkip} onPress={() => device("autoSkip", !settings.autoSkip)} />
             <SettingsRow width={PANEL_WIDTH} label="Blurred background" detail="The title’s art around a picture that doesn’t fill the screen. Off leaves it black." checked={settings.playerBackdrop} onPress={() => device("playerBackdrop", !settings.playerBackdrop)} />
             <SettingsRow width={PANEL_WIDTH} label="Skip by" detail="Each press of Left or Right" value={labelOf(SKIPS, String(settings.skipStep))} onPress={() => choose("Skip by", SKIPS, String(settings.skipStep), (value) => device("skipStep", Number(value)))} />
             <SettingsRow width={PANEL_WIDTH} label="Wait before the next episode" value={labelOf(COUNTDOWNS, String(settings.upNextSeconds))} onPress={() => choose("Wait before the next episode", COUNTDOWNS, String(settings.upNextSeconds), (value) => device("upNextSeconds", Number(value)))} />
             <SettingsRow width={PANEL_WIDTH} label="Subtitle size" value={labelOf(CAPTION_SIZES, settings.captionSize)} onPress={() => choose("Subtitle size", CAPTION_SIZES, settings.captionSize, (value) => device("captionSize", value as DeviceSettings["captionSize"]))} />
             <SettingsRow width={PANEL_WIDTH} label="Subtitle background" value={labelOf(CAPTION_BACKS, settings.captionBackground)} onPress={() => choose("Subtitle background", CAPTION_BACKS, settings.captionBackground, (value) => device("captionBackground", value as DeviceSettings["captionBackground"]))} />
             <SettingsRow width={PANEL_WIDTH} label="Subtitle position" value={labelOf(CAPTION_PLACES, settings.captionPlace)} onPress={() => choose("Subtitle position", CAPTION_PLACES, settings.captionPlace, (value) => device("captionPlace", subtitlePlace(value)))} />
+          {:else if section === "navigation"}
+            {@render note("Your order follows you to every device. Hidden destinations stay under More.")}
+            {#each destinations() as item (item.id)}
+              {#if item.id === HOME}
+                <SettingsRow id="nav-edit:home" width={PANEL_WIDTH - 2 * (NAV_ARROW + 16)} label={item.label} icon={item.icon} detail="Always first" onPress={() => {}} />
+              {:else}
+                {@const at = destinations().findIndex((other) => other.id === item.id)}
+                <Row width={PANEL_WIDTH} height={100} gap={16} scroll="none">
+                  <SettingsRow id={`nav-edit:${item.id}`} width={PANEL_WIDTH - 2 * (NAV_ARROW + 16)} label={item.label} icon={item.icon}
+                    detail={item.hidden ? "Hidden · under More" : "In the navigation"} checked={!item.hidden}
+                    onPress={() => setDestinationHidden(item.id, !item.hidden)} />
+                  <view width={NAV_ARROW} height={100} forwardFocus={0}>
+                    <view y={12} width={NAV_ARROW} height={NAV_ARROW} forwardFocus={0}>
+                      <Button id={`nav-up:${item.id}`} label={`Move ${item.label} up`} icon="arrow-up" iconOnly height={NAV_ARROW} disabled={at <= 1} onPress={() => void move(item.id, -1)} />
+                    </view>
+                  </view>
+                  <view width={NAV_ARROW} height={100} forwardFocus={0}>
+                    <view y={12} width={NAV_ARROW} height={NAV_ARROW} forwardFocus={0}>
+                      <Button id={`nav-down:${item.id}`} label={`Move ${item.label} down`} icon="arrow-down" iconOnly height={NAV_ARROW} disabled={at >= destinations().length - 1} onPress={() => void move(item.id, 1)} />
+                    </view>
+                  </view>
+                </Row>
+              {/if}
+            {/each}
+            <Row width={PANEL_WIDTH} height={84} gap={20} scroll="none">
+              <Button height={76} icon="arrow-counter-clockwise" label="Reset to default" disabled={!arranged(app.navigation.order, app.navigation.hidden)} onPress={resetNavigation} />
+            </Row>
+          {:else if section === "requests"}
+            {#if requestPrefs.watchlistAllowed}
+              <SettingsRow width={PANEL_WIDTH} label="Request what I add to my Watchlist" detail="Titles you add are requested for you, as if you’d asked"
+                checked={requestPrefs.watchlist} onPress={() => void setWatchlistRequests(!requestPrefs.watchlist)} />
+            {/if}
+            <SettingsRow width={PANEL_WIDTH} label="My requests" detail="What you’ve asked for, and where it is" value="" onPress={() => navigate("/requests")} />
+            <SettingsRow width={PANEL_WIDTH} label="Watchlist" detail="Titles you’re keeping for later" value="" onPress={() => navigate("/watchlist")} />
+            {#if !discovery.enabled}
+              {@render note("Discover is off on this server, so there’s nothing new to request from here.", 70)}
+            {/if}
           {:else if section === "tv"}
             <view width={PANEL_WIDTH} height={92} skipFocus={true}>
               <Icon name={BRAND_ICONS[deviceBrand(host.deviceName(), host.clientName)]} size={56} y={10} />

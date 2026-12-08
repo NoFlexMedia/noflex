@@ -4,7 +4,6 @@
 // signed in on it and asks who's watching: `tokens.ts` holds the sessions, and this
 // decides whose is in use and what the screen is showing because of it.
 
-import { availableCategories } from "$lib/categories.js";
 import { BOOTSTRAP, LIBRARIES, LOCK_SESSION, LOGIN, LOGOUT, CREATE_DEVICE_CODE, POLL_DEVICE_CODE, REGISTER_DEVICE, REMEMBERED_PROFILES, SET_PLAYBACK_PREFERENCES, SET_PREFERENCE, SERVER_INFO, UNLOCK_SESSION } from "$lib/graphql/documents.js";
 import { request, resetCache } from "$lib/graphql.svelte.js";
 import { resetLive } from "$lib/live.js";
@@ -30,6 +29,8 @@ class AppState {
   libraries = $state.raw<Library[]>([]);
   categories = $state.raw<{ category: string; workCount: number }[]>([]);
   showLibraries = $state(false);
+  /** The viewer's arrangement of the navigation (`navigation.svelte.ts`). */
+  navigation = $state.raw<{ order: readonly string[]; hidden: readonly string[] }>({ order: [], hidden: [] });
   /** Everyone signed in on this TV, for "Who's watching?". */
   profiles = $state.raw<Profile[]>([]);
   /** Whose tile led to the sign-in screen, when it's there to bring them back. */
@@ -39,8 +40,6 @@ class AppState {
 }
 
 export const app = new AppState();
-
-export const destinations = () => availableCategories(app.categories);
 
 let viewerSession = $state(0);
 
@@ -82,6 +81,7 @@ function dropViewerState(): void {
   app.libraries = [];
   app.categories = [];
   app.showLibraries = false;
+  app.navigation = { order: [], hidden: [] };
 }
 
 /** With nobody active: on to who's watching, or to signing in when nobody's here to choose. */
@@ -119,8 +119,10 @@ async function registerThisDevice(): Promise<void> {
 
 /** Change some of the viewer's playback preferences, which follow them to every client. */
 export async function savePlaybackPrefs(change: Partial<PlaybackPreferences>): Promise<void> {
-  const { audioLanguages, subtitleLanguages, ...rest } = change;
-  const data = await request(SET_PLAYBACK_PREFERENCES, { input: { ...rest, audioLanguages: audioLanguages && [...audioLanguages], subtitleLanguages: subtitleLanguages && [...subtitleLanguages] } });
+  const { audioLanguages, subtitleLanguages, skip, ...rest } = change;
+  // The answer's objects carry a typename the input doesn't take.
+  const skipInput = skip && { recap: skip.recap, intro: skip.intro, credits: skip.credits, preview: skip.preview };
+  const data = await request(SET_PLAYBACK_PREFERENCES, { input: { ...rest, skip: skipInput, audioLanguages: audioLanguages && [...audioLanguages], subtitleLanguages: subtitleLanguages && [...subtitleLanguages] } });
   app.playbackPrefs = data.setPlaybackPreferences;
 }
 
@@ -141,6 +143,7 @@ async function bootstrap(): Promise<void> {
     app.categories = data.contentCategories;
     app.showLibraries = data.preferences.some((item: { key: string; value: unknown }) => item.key === SHOW_LIBRARIES_KEY && item.value === true);
     app.playbackPrefs = data.playbackPreferences;
+    app.navigation = data.navigationPreferences;
     updateAccount(data.viewer.id, { name: data.viewer.name, hasPin: data.viewer.hasPin });
     syncProfiles();
     app.authError = "";

@@ -2,14 +2,22 @@
 
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig } from "vitest/config";
+import { scenePreprocess } from "sveltetv/vite";
 import appConfig from "./vite.config.js";
 
 export default defineConfig(async (env) => {
   const app = await appConfig(env);
   return {
     ...app,
-    // The tests run in Node, but service lifetimes use Svelte's client effects.
-    plugins: [svelte({ dynamicCompileOptions: () => ({ generate: "client" }) })],
+    // Component tests mount scenes with the DOM renderer, which jsdom can host.
+    define: { ...app.define, SVELTETV_DOM_RENDERING: true },
+    // The tests run in Node, but service lifetimes use Svelte's client effects;
+    // components compile for the scene renderer, as svelteTV() has them.
+    plugins: [svelte({
+      preprocess: [scenePreprocess()],
+      compilerOptions: { experimental: { customRenderer: "sveltetv/renderer" } },
+      dynamicCompileOptions: () => ({ generate: "client" }),
+    })],
     resolve: { ...app.resolve, conditions: ["svelte-custom-renderer", "browser", "svelte", "development"] },
     ssr: {
       noExternal: ["svelte", "esm-env"],
@@ -17,7 +25,7 @@ export default defineConfig(async (env) => {
     },
     test: {
       include: ["src/**/*.{test,spec}.ts"],
-      server: { deps: { inline: [/^svelte(?:\/|$)/] } },
+      server: { deps: { inline: [/^svelte(?:\/|$)/, /^sveltetv(?:\/|$)/] } },
     },
   };
 });

@@ -26,7 +26,9 @@
       "$tracks": ["../lib/ts/tracks.ts"],
       "$player": ["../lib/ts/player.ts"],
       "$refresh": ["../lib/ts/refresh.ts"],
-      "$motion": ["../lib/ts/motion.ts"]
+      "$motion": ["../lib/ts/motion.ts"],
+      "$status": ["../lib/ts/status.ts"],
+      "$listening": ["../lib/ts/listening.ts"]
     }
   },
   "include": ["src", "houdini.config.js", "vite.config.ts", "vitest.config.ts"]

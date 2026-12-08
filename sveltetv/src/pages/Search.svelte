@@ -1,8 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
-  import { hasFocus, Row, View, type ElementNode } from "sveltetv";
+  import { Column, hasFocus, Row, View, type ElementNode } from "sveltetv";
   import { useNavigate, type RouteProps } from "sveltetv/primitives/router";
-  import { SEARCH } from "$lib/graphql/documents.js";
+  import { DISCOVER_SEARCH, SEARCH } from "$lib/graphql/documents.js";
+  import { discovery } from "$lib/requests.svelte.js";
+  import type { DiscoverItem } from "$lib/types.js";
+  import DiscoverRail from "$components/discover/DiscoverRail.svelte";
   import { cacheEpoch, request } from "$lib/graphql.svelte.js";
   import { host } from "$lib/host.js";
   import type { Work } from "$lib/types.js";
@@ -30,6 +33,8 @@
   let mic: ElementNode | undefined;
   let panel: ElementNode | undefined;
   let results = $state.raw<Work[]>([]);
+  /** What the discovery provider finds that the library doesn't hold. */
+  let outside = $state.raw<DiscoverItem[]>([]);
   let error = $state("");
   let pending = $state(false);
   let retries = $state(0);
@@ -78,7 +83,8 @@
         if (!current()) return;
         const works = new Map<string, Work>();
         for (const { node } of data.search.edges) {
-          if (node.work && !works.has(node.work.id)) works.set(node.work.id, node.work);
+          // Ebooks have no reader on the TV.
+          if (node.work && node.work.kind !== "BOOK" && !works.has(node.work.id)) works.set(node.work.id, node.work);
         }
         // Only move focus if the retry control that owns it is about to disappear.
         if (error && panel && hasFocus(panel)) keyboard?.focus();
@@ -92,6 +98,26 @@
     }, DEBOUNCE_MS);
     return () => { active = false; clearTimeout(timer); };
   });
+
+  $effect(() => {
+    const value = text.trim();
+    const epoch = cacheEpoch();
+    outside = [];
+    if (!value || !discovery.enabled) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      void request(DISCOVER_SEARCH, { query: value }).then((data) => {
+        if (!active || epoch !== cacheEpoch()) return;
+        // Films and series by turns, as relevant as the provider ranked them; the library's own are above.
+        const mixed: DiscoverItem[] = [];
+        for (let index = 0; index < Math.max(data.movies.items.length, data.series.items.length); index++) {
+          for (const item of [data.movies.items[index], data.series.items[index]]) if (item && !item.work) mixed.push(item);
+        }
+        outside = mixed.slice(0, 30);
+      }, () => {});
+    }, DEBOUNCE_MS);
+    return () => { active = false; clearTimeout(timer); };
+  });
 </script>
 
 <View x={PAGE_X} width={PAGE_WIDTH} height={SCREEN.height} forwardFocus={0}
@@ -100,8 +126,17 @@
   <Row y={180} width={PAGE_WIDTH} height={SCREEN.height - 180} gap={48} scroll="none">
     <Keyboard bind:this={keyboard} id="search-keys" value={text} onChange={setText} onCaret={(index) => { caret = index; }} />
     <view id="search-results" y={-124} width={RESULTS_WIDTH} height={SCREEN.height - 56} forwardFocus={0}
-      ref={(node: ElementNode) => { panel = node; }} skipFocus={!results.length && !error}>
-      {#if results.length}
+      ref={(node: ElementNode) => { panel = node; }} skipFocus={!results.length && !outside.length && !error}>
+      {#if outside.length && !error}
+        <Column y={results.length ? 0 : 124} width={RESULTS_WIDTH} height={SCREEN.height - 56} scroll="none" gap={0}>
+          {#if results.length}
+            <view width={RESULTS_WIDTH} height={POSTER.total + 52} forwardFocus={0}>
+              <WorkGrid id="search-grid" items={results} rows={1} columns={Math.floor(RESULTS_WIDTH / (POSTER.width + 36))} />
+            </view>
+          {/if}
+          <DiscoverRail id="search-outside" title="Not in your library" items={outside} width={RESULTS_WIDTH + 64} />
+        </Column>
+      {:else if results.length}
         <WorkGrid id="search-grid" items={results} columns={Math.floor(RESULTS_WIDTH / (POSTER.width + 36))} />
       {:else if error}
         <view y={180} width={RESULTS_WIDTH} height={76} forwardFocus={0}>

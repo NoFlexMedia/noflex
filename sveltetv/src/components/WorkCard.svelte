@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import { getContext, onDestroy } from "svelte";
-  import { Text, useHold, View } from "sveltetv";
+  import { useHold, View } from "sveltetv";
   import { useLocation } from "sveltetv/primitives/router";
   import { titleCase } from "$format";
   import { pickImage } from "$lib/images.js";
@@ -11,26 +11,29 @@
   import { userDataOf } from "$lib/watch.svelte.js";
   import Artwork, { ART_FOCUS } from "./Artwork.svelte";
   import Icon from "./Icon.svelte";
+  import ScriptText from "./ScriptText.svelte";
   import { CATALOG_SCENE } from "./catalogScene.js";
-  import { color, gradient, motion, POSTER, radius, richMotion, toward, type, weight, WIDE } from "$theme";
+  import { color, gradient, motion, POSTER, radius, richMotion, SQUARE, toward, type, weight, WIDE } from "$theme";
 
   /** @typedef {import('$lib/types.js').Work} Work */
-  /** @type {{work: Work, onOpen: (work: Work) => void, onMenu?: (work: Work) => void, wide?: boolean, id?: string, autofocus?: boolean}} */
-  let { work, onOpen, onMenu, wide = false, id, autofocus = false } = $props();
+  /** @type {{work: Work, onOpen: (work: Work) => void, onMenu?: (work: Work) => void, wide?: boolean, square?: boolean, id?: string, autofocus?: boolean}} */
+  let { work, onOpen, onMenu, wide = false, square = false, id, autofocus = false } = $props();
   let focused = $state(false);
   let pressed = $state(false);
   let node = $state.raw(/** @type {import('sveltetv').ElementNode | undefined} */ (undefined));
   const flight = /** @type {import('$lib/posterFlight.svelte.js').PosterFlight | undefined} */ (getContext(POSTER_FLIGHT));
   const card = $derived(id ?? `work:${work.id}`);
-  const size = $derived(wide ? WIDE : POSTER);
+  const size = $derived(wide ? WIDE : square ? SQUARE : POSTER);
   const data = $derived(userDataOf(work));
   const progress = $derived(!data?.played && data?.positionMs && work.runtimeMs ? Math.max(0, Math.min(1, data.positionMs / work.runtimeMs)) : 0);
   const shown = $derived(latest(work));
   const episode = $derived(shown.kind === 'EPISODE');
   const title = $derived(episode ? shown.seriesTitle ?? shown.title : shown.title);
+  // What shows where no font draws the title.
+  const otherNames = $derived(episode ? [] : [shown.originalTitle, shown.sortTitle]);
   const subtitle = $derived([subtitleFor(shown),
     episode && shown.seriesTitle && !/^episode \d+$/i.test(shown.title) ? shown.title : '',
-    episode ? '' : titleCase(shown.kind),
+    episode ? '' : shown.kind === 'AUDIO_BOOK' ? 'Audiobook' : titleCase(shown.kind),
   ].filter(Boolean).join(' · '));
   const lift = { scale: motion.spring };
   const ringFade = { alpha: motion.fast };
@@ -103,14 +106,13 @@
   {#if wide}
     <View y={size.height - 110} width={size.width} height={110}
       borderRadius={[0, 0, radius.m, radius.m]} linearGradient={scrim} />
-    <Text x={18} y={size.height - 88} width={size.width - 36} contain="width" maxLines={1}
-      fontSize={type.caption} fontWeight={weight.semibold} color={color.text}>{title}</Text>
-    <Text x={18} y={size.height - 54} width={size.width - 36} contain="width" maxLines={1}
-      fontSize={22} color={color.text2}>{subtitle}</Text>
+    <ScriptText x={18} y={size.height - 88} width={size.width - 36} text={title} alternatives={otherNames}
+      fontSize={type.caption} fontWeight={weight.semibold} color={color.text} />
+    <ScriptText x={18} y={size.height - 54} width={size.width - 36} text={subtitle} fontSize={22} color={color.text2} />
   {:else}
-    <Text y={size.height + 16} width={size.width} contain="width" maxLines={1} fontSize={type.caption}
-      fontWeight={weight.semibold} color={focused ? color.text : color.text2}>{title}</Text>
-    <Text y={size.height + 50} width={size.width} contain="width" maxLines={1} fontSize={22} color={color.text3}>{subtitle}</Text>
+    <ScriptText y={size.height + 16} width={size.width} text={title} alternatives={otherNames} fontSize={type.caption}
+      fontWeight={weight.semibold} color={focused ? color.text : color.text2} />
+    <ScriptText y={size.height + 50} width={size.width} text={subtitle} fontSize={22} color={color.text3} />
   {/if}
   <View x={-RING} y={-RING} width={size.width + 2 * RING} height={size.height + 2 * RING}
     color={color.clear} borderRadius={radius.m + RING} border={{ width: 4, color: ART_FOCUS }}

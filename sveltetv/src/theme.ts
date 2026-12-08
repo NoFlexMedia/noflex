@@ -24,10 +24,16 @@ export const color = {
   danger: 0xff6b6bff,
   dangerSoft: 0xff6b6b1f,
   warning: 0xffc164ff,
+  warningSoft: 0xffc1641f,
   success: 0x6ee7a8ff,
+  successSoft: 0x6ee7a81f,
   focus: 0xffffffff,
   light: 0xffffffff,
   lightInk: 0x0b0c0fff,
+  // A studio's or network's logo tile by its tone: dark and colourful marks on soft white, mixed or unmeasured ones on mid grey.
+  logoLight: 0xebeae5ff,
+  logoMid: 0x74777eff,
+  logoInk: 0x2b2d33ff,
   live: 0xff4d5eff,
   black: 0x000000ff,
   clear: 0x00000000,
@@ -37,6 +43,18 @@ export const AMBIENT = 0x5a688cff;
 export const radius = { xs: 8, s: 12, m: 16, l: 22, xl: 30, pill: 999 } as const;
 export const type = { caption: 24, body: 28, lead: 32, title: 40, heading: 56, display: 84 } as const;
 export const weight = { regular: 400, semibold: 600, bold: 700 } as const;
+
+/**
+ * Chips and badges (DESIGN.md): type, line, inset from edge to content (the
+ * border is drawn inside it), icon and gap. Compact sits on cards and in
+ * rows, regular on title pages and in sheets.
+ */
+export const chip = {
+  compact: { font: 20, line: 24, insetY: 4, insetX: 14, icon: 20, gap: 8 },
+  regular: { font: 24, line: 28, insetY: 5, insetX: 16, icon: 24, gap: 10 },
+  border: 2,
+} as const;
+export const badge = { font: 20, line: 24, insetY: 3, insetX: 8 } as const;
 
 /** Inter's cap height, which its figures share, as a fraction of the font size. */
 export const CAP_HEIGHT = 2048 / 2816;
@@ -82,9 +100,11 @@ export const PAGE_WIDTH = SCREEN.width - PAGE_X;
 
 export const POSTER = { width: 240, height: 360, total: 460 } as const;
 export const WIDE = { width: 448, height: 252, total: 252 } as const;
+/** An audiobook's cover is square. */
+export const SQUARE = { width: 300, height: 300, total: 400 } as const;
 export const RAIL_HEADING = 72;
 export const RAIL_GAP = 32;
-export const railHeight = (wide = false) => RAIL_HEADING + (wide ? WIDE.total : POSTER.total) + 48;
+export const railHeight = (wide: boolean | "square" = false) => RAIL_HEADING + (wide === "square" ? SQUARE.total : wide ? WIDE.total : POSTER.total) + 48;
 export const SHEET_WIDTH = 860;
 export const SHEET_PAD = 40;
 export const SHEET_ROW = 92;

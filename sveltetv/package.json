@@ -37,6 +37,7 @@
     "graphql": "17.1.0",
     "houdini": "2.0.13",
     "inter-ui": "3.19.3",
+    "jsdom": "31.0.1",
     "msdf-bmfont-xml": "2.8.0",
     "parse5": "8.1.1",
     "simple-icons": "16.39.0",

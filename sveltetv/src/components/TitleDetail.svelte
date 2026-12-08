@@ -21,14 +21,23 @@
   import { userDataOf } from "$lib/watch.svelte.js";
   import Artwork from "$components/Artwork.svelte";
   import Button from "$components/Button.svelte";
+  import Chip from "$components/Chip.svelte";
   import { CATALOG_SCENE, type CatalogScene } from "$components/catalogScene.js";
   import Icon from "$components/Icon.svelte";
+  import ScriptText from "$components/ScriptText.svelte";
   import Sheet from "$components/Sheet.svelte";
   import TitleChapters from "$components/TitleChapters.svelte";
   import TitleChildren from "$components/TitleChildren.svelte";
   import TitleCredits from "$components/TitleCredits.svelte";
   import TitleFacts from "$components/TitleFacts.svelte";
-  import { color, GUTTER, PAGE_WIDTH, PAGE_X, radius, SCREEN, SHEET_PAD, SHEET_WIDTH, type, weight } from "../theme.js";
+  import { idInputs, mergeIds } from "$lib/externalIds.js";
+  import { DISCOVER_TITLE } from "$lib/graphql/documents.js";
+  import { request } from "$lib/graphql.svelte.js";
+  import { canRequest, discovery, onWatchlist, openRequest, requestFor, toggleWatchlist, watchable } from "$lib/requests.svelte.js";
+  import { missingLine, requestMissingLabel, seasonEntries, toRequest } from "$lib/seasons.js";
+  import type { DiscoverTitle } from "$lib/types.js";
+  import { openReport, REPORTABLE, reporting } from "$lib/reports.svelte.js";
+  import { chip, color, GUTTER, PAGE_WIDTH, PAGE_X, radius, SCREEN, SHEET_PAD, SHEET_WIDTH, type, weight } from "../theme.js";
 
   let { work, editions, refetch }: { work: Work; editions: Edition[]; refetch: () => Promise<void> } = $props();
   const navigate = useNavigate();
@@ -134,6 +143,28 @@
     void markWatched(work, false);
   }
   let marks = $state.raw<SmartMarks>(NO_MARKS);
+  const listable = $derived(watchable(work) ? { kind: work.kind, title: work.title, year: work.year, externalIds: work.externalIds ?? [] } : null);
+  const saved = $derived(!!listable && onWatchlist(listable));
+
+  // What the discovery provider knows of a library series: the seasons it lacks, to request.
+  let outside = $state.raw<DiscoverTitle | null>(null);
+  $effect(() => {
+    outside = null;
+    if (work.kind !== "SERIES" || !discovery.enabled) return;
+    let stale = false;
+    const ids = idInputs(work.externalIds ?? []);
+    if (!ids.length) return;
+    void request(DISCOVER_TITLE, { kind: "SERIES", ids })
+      .then((data) => { if (!stale) outside = data.discoverTitle; }, () => {});
+    return () => { stale = true; };
+  });
+  // The seasons the library lacks, by the server's count: a line under the
+  // overview, and a button beside Play that asks for them all at once.
+  const outsideItem = $derived(outside ? { ...outside.item, externalIds: mergeIds(work.externalIds, outside.item.externalIds) } : null);
+  const seriesRequest = $derived(outside ? requestFor({ ...outside.item, request: outside.item.request }) : null);
+  const provided = $derived(outside ? seasonEntries(outside.seasons, [], seriesRequest) : []);
+  const missingSummary = $derived(missingLine(provided));
+  const askFor = $derived(outsideItem && canRequest("SERIES") ? toRequest(provided) : []);
   const canMark = $derived(canSmartMark(work));
   const actionLabels = $derived({
     "title-restart": RESTART_LABEL,
@@ -144,6 +175,8 @@
     "title-mark-here": smartMarkTip(marks, true),
     "title-season": parent.data()?.work?.title ? `Go to ${parent.data()?.work?.title}` : "Go to season",
     "title-show": work.kind === "SEASON" && parent.data()?.work?.title ? `Go to ${parent.data()?.work?.title}` : "Go to show",
+    "title-watchlist": saved ? "Remove from watchlist" : "Add to watchlist",
+    "title-report": "Report a problem",
   });
   type IconAction = keyof typeof actionLabels;
   $effect(() => {
@@ -202,6 +235,10 @@
           {:else if episodic}
             <Button id="title-play" height={76} label={upNext ? upNextLabel(upNext) : "Play"} icon="play" primary autofocus onPress={playNext} />
           {/if}
+          {#if askFor.length && outsideItem}
+            {@const item = outsideItem}
+            <Button id="title-request-missing" height={76} label={requestMissingLabel(askFor.length)} icon="plus" onPress={() => openRequest(item, askFor)} />
+          {/if}
           {@render iconAction("title-favorite", known?.favorite ? "heart-fill" : "heart", () => { void setFavorite(work, !known?.favorite); }, false, !playable && !episodic)}
           {@render iconAction("title-watched", known?.played ? "check-circle" : "check", () => { void markWatched(work, !known?.played); })}
           {#if canMarkUnwatched(known) && !known?.played}
@@ -217,6 +254,13 @@
           {#if show}
             {@render iconAction("title-show", "television-simple", () => navigate(`/works/${show}`))}
           {/if}
+          {#if listable}
+            {@const entry = listable}
+            {@render iconAction("title-watchlist", saved ? "bookmark-simple-fill" : "bookmark-simple", () => { void toggleWatchlist(entry); })}
+          {/if}
+          {#if reporting.allowed && REPORTABLE.includes(work.kind)}
+            {@render iconAction("title-report", "flag", () => openReport({ work, editionId: edition?.id, mediaFileId: file?.id, version: file ? fileLabel(file) : null }))}
+          {/if}
           {#if editions.length > 1}<Button height={76} label={edition?.name || "Edition"} icon="stack" onPress={() => openPicker("edition")} />{/if}
           {#if playable && files.length > 1}<Button height={76} label="Version" icon="film-strip" onPress={() => openPicker("version")} />{/if}
           {#if playable && audioStreams.length > 1}<Button height={76} label="Audio" icon="translate" onPress={() => openPicker("audio")} />{/if}
@@ -228,7 +272,7 @@
       </view>
       <view x={INFO_X} y={HERO_TOP} width={INFO_WIDTH} height={HERO_ART} display="flex" flexDirection="column" justifyContent="flexEnd" gap={14} skipFocus>
         <text fontSize={22} fontWeight={weight.semibold} letterSpacing={3} color={color.text3}>{titleCase(work.kind).toUpperCase()}</text>
-        <text width={INFO_WIDTH} contain="width" maxLines={2} lineHeight={84} fontSize={72} fontWeight={weight.bold}>{work.title}</text>
+        <ScriptText width={INFO_WIDTH} maxLines={2} lineHeight={84} fontSize={72} fontWeight={weight.bold} text={work.title} alternatives={[work.originalTitle, work.sortTitle]} />
         <view width={INFO_WIDTH} height={36} display="flex" gap={14} alignItems="center">
           {#if work.communityRating}
             <Icon name="star" size={28} color={color.warning} />
@@ -240,19 +284,22 @@
           <text width={INFO_WIDTH} contain="width" maxLines={1} fontSize={type.caption} color={color.text3}>{genres.join(" · ")}</text>
         {/if}
         {#if badges.length}
-          <view width={INFO_WIDTH} height={34} display="flex" gap={10}>
+          <view width={INFO_WIDTH} height={chip.compact.line + 2 * chip.compact.insetY} display="flex" gap={10}>
             {#each badges as badge}
-              {@const width = Math.ceil(badge.length * 20 * 0.56) + 24}
-              <view {width} height={34} borderRadius={radius.xs} color={color.clear} border={{ width: 2, color: color.lineStrong }}>
-                <text {width} height={34} lineHeight={34} contain="both" textAlign="center" fontSize={20} fontWeight={weight.semibold} color={color.text2}>{badge}</text>
-              </view>
+              <Chip label={badge} shape="square" look="outline" />
             {/each}
           </view>
         {/if}
         {#if work.tagline}
           <text width={INFO_WIDTH} contain="width" maxLines={1} fontSize={type.body} fontWeight={weight.semibold}>{work.tagline}</text>
         {/if}
-        <text width={1180} contain="width" maxLines={work.tagline ? 2 : 3} lineHeight={40} fontSize={type.body} color={color.text2}>{work.overview ?? ""}</text>
+        <text width={1180} contain="width" maxLines={work.tagline || missingSummary ? 2 : 3} lineHeight={40} fontSize={type.body} color={color.text2}>{work.overview ?? ""}</text>
+        {#if missingSummary}
+          <view width={INFO_WIDTH} height={34} display="flex" gap={12} alignItems="center">
+            <Icon name="circle-half" size={28} color={color.warning} />
+            <text width={INFO_WIDTH - 40} contain="width" maxLines={1} fontSize={type.caption} fontWeight={weight.semibold} color={color.text}>{missingSummary}</text>
+          </view>
+        {/if}
       </view>
       {#if playable && progress > 0}
         <view x={INFO_X + 28} y={684} width={PROGRESS_WIDTH} height={6} borderRadius={3} color={color.surface3} skipFocus>
@@ -264,7 +311,8 @@
       {/if}
     </view>
     {#if episodic || work.kind === "ARTIST" || work.kind === "ALBUM"}
-      <TitleChildren {work} onUpNext={(next) => { upNext = next; nextReady = true; }} />
+      <TitleChildren {work} onUpNext={(next) => { upNext = next; nextReady = true; }}
+        outside={outside && outsideItem ? { item: outsideItem, seasons: outside.seasons, request: seriesRequest } : null} />
     {/if}
     {#if stops.length}
       <TitleChapters {stops} trick={edition?.trickplay} onChoose={(stop) => start(false, stop)} />

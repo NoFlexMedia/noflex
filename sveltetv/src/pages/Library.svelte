@@ -6,11 +6,18 @@
   import { app } from "$lib/session.svelte.js";
   import BrowseGrid from "$components/BrowseGrid.svelte";
   import CatalogPage from "./CatalogPage.svelte";
+  import AudiobookShelf from "./books/AudiobookShelf.svelte";
 
   let { params, location }: RouteProps = $props();
-  const name = $derived(app.libraries.find((library) => library.id === params.id)?.name ?? "Library");
+  const found = $derived(app.libraries.find((library) => library.id === params.id));
+  const name = $derived(found?.name ?? "Library");
 </script>
 
+{#if found?.kind === "AUDIOBOOKS"}
+  {#key location.key}
+    <AudiobookShelf title={name} library={found.id} historyKey={location.key} />
+  {/key}
+{:else}
 <CatalogPage title={name}>
   {#key location.key}
     {@const library = params.id}
@@ -18,3 +25,4 @@
       emptyTitle="This library is empty" emptyDetail="Run a scan from a browser once media is in place." errorTitle="This library is out of reach" />
   {/key}
 </CatalogPage>
+{/if}

@@ -4,6 +4,7 @@
   import { activeElement, isElementNode, onSceneSettled, View, type ElementNode } from "sveltetv";
   import { getActiveFocusScope } from "sveltetv/focusManager";
   import { player } from "$lib/playback.svelte.js";
+  import { audiobook } from "$lib/audiobook.svelte.js";
   import { useRouter, type RouteProps } from "sveltetv/primitives/router";
   import { POSTER_FLIGHT, type PosterFlight } from "$lib/posterFlight.svelte.js";
   import Nav from "./Nav.svelte";
@@ -23,7 +24,8 @@
   const path = $derived(location().pathname);
   const backdrop = $derived(preview?.key === routeKey ? preview?.src : undefined);
   const setBackdrop = getContext<BackdropSource>(BACKDROP_SOURCE);
-  $effect(() => { setBackdrop(backdrop, path.startsWith("/works/")); });
+  // A title's page has a lot to read over its art.
+  $effect(() => { setBackdrop(backdrop, path.startsWith("/works/") || /^\/(discover\/(movie|series|person)|people|book-series)\//.test(path)); });
   $effect.pre(() => {
     const key = routeKey;
     untrack(() => posters.arrive(key));
@@ -35,10 +37,13 @@
 
   function steer() { posters.cancel(); }
 
+  /** Pages reached from another page rather than the navigation: Back returns to where they were opened. */
+  const isDeep = (at: string) => at.startsWith("/works/") || at.endsWith("/all") || /^\/(discover\/|people\/|book-series\/|requests$|watchlist$)/.test(at);
+
   setContext<CatalogScene>(CATALOG_SCENE, {
     backdrop(key, src) { if (key === routeKey && (preview?.key !== key || preview.src !== src)) preview = { key, src }; },
     focusNav(key) {
-      if (key !== routeKey || path.endsWith("/all") || player.current || getActiveFocusScope()) return;
+      if (key !== routeKey || isDeep(path) && !path.startsWith("/works/") || player.current || getActiveFocusScope()) return;
       navKey = key;
       nav?.setFocus();
     },
@@ -63,7 +68,7 @@
     // Give the router and modal scopes first refusal before recovering a stranded focus.
     const stop = onSceneSettled(() => queueMicrotask(() => {
       if (!mounted || !page) return;
-      if (player.current) { played = true; return; }
+      if (player.current || audiobook.current) { played = true; return; }
       if (getActiveFocusScope()) return;
       const focused = activeElement();
       if (inNav() && navKey !== routeKey) {
@@ -127,7 +132,7 @@
       pick("/");
       return true;
     }
-    if (!path.startsWith("/works/") && !path.endsWith("/all")) return openNav();
+    if (!isDeep(path)) return openNav();
     if (navigate(-1) === false) pick("/");
     return true;
   }

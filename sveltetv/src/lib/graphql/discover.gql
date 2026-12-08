@@ -1,0 +1,392 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Titles outside the library, requests for them, the watchlist and
+# notifications, as the web asks for them.
+
+fragment RequestChipFields on MediaRequest {
+  id
+  kind
+  title
+  year
+  status
+  progress
+  quality
+  seasons
+  monitorFuture
+  mine
+  origin
+  onBehalf
+  canCancel
+  updatedAt
+  externalIds {
+    namespace
+    value
+    label
+    url
+  }
+}
+
+fragment RequestFields on MediaRequest {
+  ...RequestChipFields
+  createdAt
+  decisionNote
+  posterUrl
+  alsoRequestedBy
+  message
+  work {
+    id
+  }
+}
+
+fragment DiscoverItemFields on DiscoverItem {
+  kind
+  provider
+  externalIds {
+    namespace
+    value
+    label
+    url
+  }
+  title
+  originalTitle
+  year
+  overview
+  posterUrl
+  backdropUrl
+  rating
+  genres
+  originalLanguage
+  credit
+  onWatchlist
+  work {
+    ...WorkCard
+  }
+  request {
+    ...RequestChipFields
+  }
+}
+
+fragment DiscoverSeasonFields on DiscoverSeason {
+  number
+  title
+  airDate
+  episodeCount
+  airedEpisodeCount
+  posterUrl
+  episodesInLibrary
+  availability
+}
+
+query DiscoveryStatus @cache(policy: NetworkOnly) {
+  discoveryStatus {
+    enabled
+    canRequestMovies
+    canRequestSeries
+    canRequestUhd
+    acquisition
+    region
+  }
+}
+
+query DiscoverHome @cache(policy: CacheAndNetwork) {
+  movies: discover(kind: MOVIE, list: TRENDING_THIS_WEEK) {
+    items {
+      ...DiscoverItemFields
+    }
+  }
+  series: discover(kind: SERIES, list: TRENDING_THIS_WEEK) {
+    items {
+      ...DiscoverItemFields
+    }
+  }
+  popularMovies: discover(kind: MOVIE, list: POPULAR) {
+    items {
+      ...DiscoverItemFields
+    }
+  }
+  popularSeries: discover(kind: SERIES, list: POPULAR) {
+    items {
+      ...DiscoverItemFields
+    }
+  }
+  upcoming: discover(kind: MOVIE, list: UPCOMING) {
+    items {
+      ...DiscoverItemFields
+    }
+  }
+  airing: discover(kind: SERIES, list: NOW_SHOWING) {
+    items {
+      ...DiscoverItemFields
+    }
+  }
+}
+
+# Discover's ways in: genres, studios, networks and streaming services.
+query DiscoverBrowseBy @cache(policy: CacheOrNetwork) {
+  movieGenres: discoverChoices(kind: MOVIE, facet: GENRE) {
+    value
+    name
+    image {
+      url
+    }
+  }
+  seriesGenres: discoverChoices(kind: SERIES, facet: GENRE) {
+    value
+    name
+    image {
+      url
+    }
+  }
+  studios: discoverChoices(kind: MOVIE, facet: STUDIO) {
+    value
+    name
+    image {
+      url
+      tone
+    }
+  }
+  networks: discoverChoices(kind: SERIES, facet: NETWORK) {
+    value
+    name
+    image {
+      url
+      tone
+    }
+  }
+  services: discoverChoices(kind: MOVIE, facet: STREAMING_SERVICE) {
+    value
+    name
+    image {
+      url
+    }
+  }
+}
+
+query DiscoverChoices($kind: WorkKind!, $facet: DiscoverFacet!) @cache(policy: CacheOrNetwork) {
+  discoverChoices(kind: $kind, facet: $facet) {
+    value
+    name
+  }
+}
+
+query Discover($kind: WorkKind!, $list: DiscoverList!, $input: DiscoverInput!, $page: Int!) @cache(policy: NetworkOnly) {
+  discover(kind: $kind, list: $list, input: $input, page: $page) {
+    page
+    totalPages
+    totalResults
+    items {
+      ...DiscoverItemFields
+    }
+  }
+}
+
+query DiscoverTitle($kind: WorkKind!, $ids: [ExternalIdInput!]!) @cache(policy: CacheAndNetwork) {
+  discoverTitle(kind: $kind, ids: $ids) {
+    item {
+      ...DiscoverItemFields
+    }
+    tagline
+    runtimeMs
+    status
+    certification
+    cast {
+      name
+      role
+      externalIds {
+        namespace
+        value
+        label
+        url
+      }
+      photoUrl
+    }
+    crew {
+      name
+      role
+      externalIds {
+        namespace
+        value
+        label
+        url
+      }
+      photoUrl
+    }
+    seasons {
+      ...DiscoverSeasonFields
+    }
+    nextAirDate
+    anime
+    availability
+  }
+}
+
+query DiscoverPerson($ids: [ExternalIdInput!]!) @cache(policy: CacheAndNetwork) {
+  discoverPerson(ids: $ids) {
+    person {
+      name
+      role
+      photoUrl
+    }
+    biography
+    birthday
+    deathday
+    placeOfBirth
+    knownFor
+  }
+  movies: discover(kind: MOVIE, list: PERSON_CREDITS, input: {ids: $ids}) {
+    items {
+      ...DiscoverItemFields
+    }
+  }
+  series: discover(kind: SERIES, list: PERSON_CREDITS, input: {ids: $ids}) {
+    items {
+      ...DiscoverItemFields
+    }
+  }
+}
+
+query DiscoverSearch($query: String!) @cache(policy: NetworkOnly) {
+  movies: discover(kind: MOVIE, list: SEARCH, input: {query: $query}) {
+    items {
+      ...DiscoverItemFields
+    }
+  }
+  series: discover(kind: SERIES, list: SEARCH, input: {query: $query}) {
+    items {
+      ...DiscoverItemFields
+    }
+  }
+}
+
+query RequestPolicy @cache(policy: NetworkOnly) {
+  requestPolicy {
+    requestMovies
+    requestSeries
+    requestUhd
+    autoApproveMovies
+    autoApproveSeries
+    autoApproveUhd
+    movieQuota
+    seriesQuota
+    quotaDays
+    unlimited
+    autoRequestWatchlist
+    reportProblems
+  }
+}
+
+mutation RequestMedia($input: RequestMediaInput!) {
+  requestMedia(input: $input) {
+    joined
+    request {
+      ...RequestFields
+    }
+  }
+}
+
+mutation CancelMediaRequest($id: ID!) {
+  cancelMediaRequest(id: $id) {
+    ...RequestFields
+  }
+}
+
+query MyRequests @cache(policy: NetworkOnly) {
+  myRequests(first: 60) {
+    edges {
+      node {
+        ...RequestFields
+      }
+    }
+  }
+}
+
+subscription MediaRequestUpdates {
+  mediaRequestUpdates {
+    ...RequestChipFields
+  }
+}
+
+fragment WatchlistItemFields on WatchlistItem {
+  key
+  kind
+  title
+  year
+  externalIds {
+    namespace
+    value
+    label
+    url
+  }
+  posterUrl
+  work {
+    ...WorkCard
+  }
+  request {
+    ...RequestChipFields
+  }
+}
+
+query Watchlist @cache(policy: NetworkOnly) {
+  watchlist {
+    ...WatchlistItemFields
+  }
+}
+
+mutation AddToWatchlist($input: WatchlistInput!) {
+  addToWatchlist(input: $input) {
+    ...WatchlistItemFields
+  }
+}
+
+mutation RemoveFromWatchlist($key: String!) {
+  removeFromWatchlist(key: $key)
+}
+
+query RequestPreferences @cache(policy: NetworkOnly) {
+  requestPreferences {
+    watchlist
+    watchlistAllowed
+  }
+}
+
+mutation SetRequestPreferences($watchlist: Boolean) {
+  setRequestPreferences(watchlist: $watchlist) {
+    watchlist
+    watchlistAllowed
+  }
+}
+
+query UnreadNotifications @cache(policy: NetworkOnly) {
+  unreadNotificationCount
+}
+
+subscription UnreadNotificationUpdates {
+  unreadNotificationCount
+}
+
+query Notifications @cache(policy: NetworkOnly) {
+  notifications(first: 30) {
+    nodes {
+      id
+      kind
+      title
+      body
+      requestId
+      reportId
+      workId
+      createdAt
+      readAt
+    }
+  }
+}
+
+mutation MarkNotificationsRead($ids: [ID!]!) {
+  markNotificationsRead(ids: $ids)
+}
+
+mutation SetNavigationPreferences($input: NavigationPreferencesInput!) {
+  setNavigationPreferences(input: $input) {
+    order
+    hidden
+  }
+}

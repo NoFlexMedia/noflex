@@ -12,6 +12,7 @@
   import CatalogState from "$components/CatalogState.svelte";
   import WorkRail from "$components/WorkRail.svelte";
   import CatalogPage from "./CatalogPage.svelte";
+  import AudiobookShelf from "./books/AudiobookShelf.svelte";
   import CatalogSkeleton from "./CatalogSkeleton.svelte";
   import { PAGE_WIDTH, SCREEN } from "$theme";
 
@@ -27,6 +28,11 @@
   ]);
 </script>
 
+{#if category?.value === "AUDIOBOOKS"}
+  {#key location.key}
+    <AudiobookShelf title={category.label} category={category.value} historyKey={location.key} />
+  {/key}
+{:else}
 <CatalogPage title={category?.label ?? "Browse"}>
   {#if category}
     {@const known = category}
@@ -57,3 +63,4 @@
     <CatalogState error title="There’s nothing here" detail="This category doesn’t exist on this server." />
   {/if}
 </CatalogPage>
+{/if}

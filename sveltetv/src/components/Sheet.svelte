@@ -6,7 +6,7 @@
 </script>
 
 <script lang="ts">
-  import { Column, isElementNode, Text, View, type ElementNode, type FocusNode } from "sveltetv";
+  import { activeElement, Column, isElementNode, Text, View, type ElementNode, type FocusNode, type OnEvent } from "sveltetv";
   import type { Snippet } from "svelte";
   import { FocusScope, Portal } from "sveltetv/primitives";
   import { fade, fly } from "sveltetv/transition";
@@ -17,7 +17,10 @@
 
   interface Props {
     title: string;
+    /** Under the title; wraps to three lines, and the list starts below it. */
     subtitle?: string;
+    /** A note above the list, outside it, so scrolling never tucks it under the header. */
+    note?: string;
     onDismiss: () => void;
     children?: Snippet;
     choices?: SheetChoice[];
@@ -30,10 +33,18 @@
     selected?: number;
   }
 
-  let { title, subtitle, onDismiss, children, choices, value, onPick, portalled = true, onKeyPress, fallbackFocus, page, selected }: Props = $props();
+  let { title, subtitle, note, onDismiss, children, choices, value, onPick, portalled = true, onKeyPress, fallbackFocus, page, selected }: Props = $props();
   let list = $state.raw<ElementNode>();
   const panelWidth = $derived(choices ? 720 : SHEET_WIDTH);
-  const top = $derived(subtitle ? 168 : 128);
+  // The header grows with what it says: each wrapped line is measured, never guessed.
+  const LINE = 32;
+  let subtitleHeight = $state(LINE);
+  let noteHeight = $state(2 * 34);
+  const measure = (set: (height: number) => void): OnEvent => ({
+    loaded: (_node, event) => { if (event?.type === "text") set(Math.ceil(event.dimensions.h)); },
+  });
+  const noteY = $derived(subtitle ? 104 + subtitleHeight + 16 : 112);
+  const top = $derived(note ? noteY + noteHeight + 24 : subtitle ? 136 + subtitleHeight : 128);
   const width = $derived(panelWidth - 2 * SHEET_PAD);
   const height = $derived(SCREEN.height - top - 56);
   const choiceIndex = $derived(Math.max(0, choices?.findIndex((item) => item.value === value) ?? 0));
@@ -41,6 +52,12 @@
   const liftX = $derived(choices ? 0 : 28);
   const liftY = $derived(choices ? 0 : 12);
   const consume = () => true;
+  // A child taking focus by `autofocus` doesn't move the column's selection, and Up or Down then starts from nowhere.
+  function follow(column: ElementNode) {
+    const focused = activeElement();
+    const index = column.children.findIndex((child) => { for (let node: ElementNode | undefined = focused; node; node = node.parent) if (node === child) return true; return false; });
+    if (index >= 0) column.selected = index;
+  }
   const revealScrim = (node: ElementNode) => richMotion() ? fade(node, { duration: sideSheet.scrim, easing: expoOut }) : {};
   function revealPanel(node: ElementNode) {
     if (!richMotion()) return {};
@@ -61,11 +78,17 @@
       <Text x={SHEET_PAD} y={56} {width} contain="width" maxLines={1}
         fontSize={type.lead} fontWeight={weight.semibold} color={color.text}>{title}</Text>
       {#if subtitle}
-        <Text x={SHEET_PAD} y={104} {width} contain="width" maxLines={1} fontSize={22} color={color.text3}>{subtitle}</Text>
+        <Text x={SHEET_PAD} y={104} {width} contain="width" maxLines={3} lineHeight={LINE} fontSize={22} color={color.text3}
+          onEvent={measure((height) => { subtitleHeight = height; })}>{subtitle}</Text>
+      {/if}
+      {#if note}
+        <Text x={SHEET_PAD} y={noteY} {width} contain="width" maxLines={3} lineHeight={34} fontSize={22} color={color.text2}
+          onEvent={measure((height) => { noteHeight = height; })}>{note}</Text>
       {/if}
       <View x={SHEET_PAD - liftX} y={top - liftY} width={width + 2 * liftX} height={height + 2 * liftY} clipping forwardFocus={0}>
         {#key page}
-          <Column ref={(node) => { list = node; }} x={liftX} y={liftY} {width} {height} gap={choices ? 4 : 8} scroll="auto" selected={selected ?? (choices ? choiceIndex : undefined)}>
+          <Column ref={(node) => { list = node; }} x={liftX} y={liftY} {width} {height} gap={choices ? 4 : 8} scroll="auto" selected={selected ?? (choices ? choiceIndex : undefined)}
+            onFocusChanged={(has) => { if (has && !choices && list) { const column = list; queueMicrotask(() => follow(column)); } }}>
             {#if choices}
               {#each choices as item, index (item.value)}
                 <SettingsRow kind="choice" {width} id={item.id} label={item.label} detail={item.hint} more={item.more}

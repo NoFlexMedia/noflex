@@ -5,6 +5,7 @@
   import { WORK_DETAIL } from "$lib/graphql/documents.js";
   import { createQuery } from "$lib/graphql.svelte.js";
   import CatalogState from "$components/CatalogState.svelte";
+  import BookDetail from "$components/BookDetail.svelte";
   import TitleDetail from "$components/TitleDetail.svelte";
   import { color, PAGE_WIDTH, PAGE_X, radius, SCREEN } from "../theme.js";
 
@@ -15,7 +16,11 @@
 
 {#if work && work.id === params.id}
   {#key work.id}
-    <TitleDetail {work} editions={detail.data()?.editions ?? []} refetch={detail.refetch} />
+    {#if work.kind === "AUDIO_BOOK" || work.kind === "BOOK"}
+      <BookDetail {work} editions={detail.data()?.editions ?? []} />
+    {:else}
+      <TitleDetail {work} editions={detail.data()?.editions ?? []} refetch={detail.refetch} />
+    {/if}
   {/key}
 {:else}
   <view x={PAGE_X} width={PAGE_WIDTH} height={SCREEN.height} forwardFocus={0}>

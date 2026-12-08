@@ -16,8 +16,8 @@
 </script>
 
 <script lang="ts">
-  let { historyKey, loadPage, emptyTitle, emptyDetail, errorTitle }: {
-    historyKey: string;
+  let { historyKey, loadPage, emptyTitle, emptyDetail, errorTitle, square = false }: {
+    historyKey: string; square?: boolean;
     loadPage: (after: string | null) => Promise<{ works: Connection<Work> }>;
     emptyTitle: string; emptyDetail: string; errorTitle: string;
   } = $props();
@@ -43,7 +43,8 @@
       const { works } = await loadPage(cursor);
       if (run !== ticket || epoch !== cacheEpoch()) return;
       const items = new Map(page?.items.map((work) => [work.id, work] as const));
-      for (const work of works.nodes) items.set(work.id, work);
+      // Ebooks have no reader on the TV; a mixed library's are left out rather than leading nowhere.
+      for (const work of works.nodes) if (work.kind !== "BOOK") items.set(work.id, work);
       const next = works.pageInfo?.hasNextPage ? works.pageInfo.endCursor ?? null : null;
       page = { items: [...items.values()], cursor: next === cursor ? null : next, epoch };
       if (retryButton && hasFocus(retryButton)) viewport?.setFocus();
@@ -77,7 +78,7 @@
     <view x={-28} width={PAGE_WIDTH + 28} height={SCREEN.height - 136 - (error ? 132 : 0)} clipping forwardFocus={0}>
       <View x={28} y={28} width={PAGE_WIDTH} height={SCREEN.height - 164 - (error ? 132 : 0)} forwardFocus={0}
         ref={(node) => { viewport = node; }}>
-        <WorkGrid items={page.items} onEndReached={() => { if (!error) void load(); }} />
+        <WorkGrid items={page.items} {square} columns={square ? 5 : 6} onEndReached={() => { if (!error) void load(); }} />
       </View>
     </view>
     {#if error}

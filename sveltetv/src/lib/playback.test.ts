@@ -6,6 +6,7 @@ import type { StartLiveChannel$unmasked } from "$houdini/artifacts/StartLiveChan
 import type { StartPlayback$unmasked } from "$houdini/artifacts/StartPlayback";
 import type { WorkDetail$unmasked } from "$houdini/artifacts/WorkDetail";
 import { DEFAULT_PLAYBACK_PREFERENCES } from "$player";
+import { DEFAULT_SKIP } from "$segments";
 import { resetCache } from "$lib/graphql.svelte.js";
 import { configureHost } from "$lib/host.js";
 import { closePlayer, playChannel, player, playWork, restartSession } from "$lib/playback.svelte.js";
@@ -21,17 +22,17 @@ const kit = { id: "kit", name: "Kit", hasPin: false };
 const credentials = (name: string) => ({ token: `${name}-access`, refreshToken: `${name}-refresh` });
 const serverInfo = { __typename: "ServerInfo", id: "server", localUrls: [], name: "TV", version: "1", backend: "test", isConfigured: true };
 const work = {
-  __typename: "Work", id: "w1", title: "Sintel", kind: "MOVIE", parentId: null, seriesId: null, libraryId: "lib", year: 2010,
+  __typename: "Work", id: "w1", title: "Sintel", kind: "MOVIE", parentId: null, seriesId: null, libraryId: "lib", originalTitle: null, sortTitle: "Sintel", year: 2010,
   communityRating: null, indexNumber: null, indexEnd: null, parentIndex: null, runtimeMs: 1000, indexing: null, images: [],
-  overview: null, tagline: null, credits: [], tags: [], ratings: [],
-  userData: { __typename: "UserData", played: false, positionMs: null, favorite: false },
+  seriesTitle: null, externalIds: [], overview: null, tagline: null, credits: [], tags: [], ratings: [],
+  userData: { __typename: "UserData", played: false, positionMs: null, favorite: false, playbackSpeed: null },
 } satisfies NonNullable<WorkDetail$unmasked["work"]>;
 const detail: WorkDetail$unmasked = {
   work,
-  editions: [{ __typename: "Edition", id: "cut", workId: work.id, name: "Default", runtimeMs: 1000, segments: [], chapters: [], trickplay: null }],
+  editions: [{ __typename: "Edition", id: "cut", workId: work.id, name: "Default", runtimeMs: 1000, segments: [], segmentFetch: null, chapters: [], trickplay: null }],
 };
 const media: MediaFiles$unmasked = {
-  mediaFiles: [{ __typename: "MediaFile", id: "file", editionId: "cut", path: "/sintel.mkv", partIndex: 1, sizeBytes: 100, container: "mkv", probe: { audio: [] }, subtitleTracks: [] }],
+  mediaFiles: [{ __typename: "MediaFile", id: "file", editionId: "cut", path: "/sintel.mkv", partIndex: 1, sizeBytes: 100, container: "mkv", probe: { audio: [] }, fileUrl: null, subtitleTracks: [] }],
 };
 const unknownStream = {
   __typename: "StreamSummary", container: null, videoCodec: null, videoProfile: null, videoLevel: null, bitDepth: null,
@@ -91,7 +92,7 @@ beforeEach(() => {
     Login: () => data({ login: { __typename: "LoginResult", ...credentials("vera-new"), user: { __typename: "User", ...vera } } }),
     Bootstrap: (auth) => {
       const viewer = auth === "Bearer kit-access" ? kit : vera;
-      return data({ viewer: { __typename: "User", ...viewer, username: viewer.id, avatarUrl: null, isAdmin: false }, libraries: [], contentCategories: [], preferences: [], playbackPreferences: { __typename: "PlaybackPreferences", ...DEFAULT_PLAYBACK_PREFERENCES }, serverInfo });
+      return data({ viewer: { __typename: "User", ...viewer, username: viewer.id, avatarUrl: null, isAdmin: false }, libraries: [], contentCategories: [], preferences: [], playbackPreferences: { __typename: "PlaybackPreferences", ...DEFAULT_PLAYBACK_PREFERENCES, skip: { __typename: "SegmentSkip", ...DEFAULT_SKIP } }, navigationPreferences: { __typename: "NavigationPreferences", order: [], hidden: [] }, serverInfo });
     },
     RegisterDevice: () => data({ registerDevice: { __typename: "Device", id: "tv" } }),
   };

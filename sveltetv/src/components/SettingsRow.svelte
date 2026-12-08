@@ -15,7 +15,7 @@
   const ink = $derived(focused ? color.lightInk : section ? selected ? color.accent : color.text2 : color.text);
   const fill = $derived(focused ? color.light : section && selected ? color.surface2 : kind === "setting" ? color.surface : color.clear);
   const dim = $derived(focused ? 0x0b0c0fb3 : color.text3);
-  const textX = $derived(section ? 68 : choice ? 24 : 28);
+  const textX = $derived(section ? 68 : choice ? 24 : icon ? 72 : 28);
   const textY = $derived(section ? 0 : choice ? detail ? 12 : 26 : detail ? 16 : 34);
   const textWidth = $derived(width - (section ? 88 : choice ? 100 : checked !== undefined ? 170 : value !== undefined ? 460 : 56));
   const transition = { color: motion.fast };

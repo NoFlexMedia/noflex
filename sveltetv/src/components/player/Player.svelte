@@ -2,13 +2,14 @@
 <script lang="ts">
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { quintOut } from "svelte/easing";
-  import { activeElement, Text, type ElementNode, type OnEvent } from "sveltetv";
+  import { activeElement, type ElementNode } from "sveltetv";
   import { FocusScope, Row } from "sveltetv/primitives";
   import { fade } from "sveltetv/transition";
   import { timecode } from "$format";
+  import { clampSpeed, SPEED_DEFAULT, SPEED_PRESETS, SPEED_STEPPER, speedLabel } from "$listening";
   import { chapterStops, createSeekBubble, subtitleBottom, subtitlePlace, TRANSCODE_REACH, type SeekBubbleState, type Stop } from "$player";
   import { AutoQuality, decodeChoice, encodeChoice, frameLabel, megabits, ORIGINAL, sameChoice } from "$quality";
-  import { autoSkips, offerAt } from "$segments";
+  import { offerAt, skipAction, type Segment as SharedSegment } from "$segments";
   import { audioChoices, isImageSubtitle, subtitleChoices } from "$tracks";
   import { MARK_PLAYED, REPORT_PROGRESS, STOP_PLAYBACK } from "$lib/graphql/documents.js";
   import { request } from "$lib/graphql.svelte.js";
@@ -23,13 +24,18 @@
   import type { Work } from "$lib/types.js";
   import { poll, toast } from "$lib/ui.svelte.js";
   import { setUserData } from "$lib/watch.svelte.js";
+  import { capturedSubtitles, openReport, REPORTABLE, reporting, reportSheet } from "$lib/reports.svelte.js";
+  import ReportSheet from "$components/ReportSheet.svelte";
+  import Chip from "$components/Chip.svelte";
   import Icon from "$components/Icon.svelte";
-  import { color, duration, gradient, GUTTER, motion, radius, richMotion, SCREEN, theater, toward, type, weight } from "$theme";
+  import Sheet from "$components/Sheet.svelte";
+  import { chip, color, duration, gradient, GUTTER, motion, radius, richMotion, SCREEN, SHEET_PAD, SHEET_WIDTH, theater, toward, type, weight } from "$theme";
   import ChapterRail, { CHAPTER_HEIGHT } from "./ChapterRail.svelte";
   import ChoiceSheet, { type MenuChoice } from "./ChoiceSheet.svelte";
   import PlaybackInfo from "./PlaybackInfo.svelte";
   import Timeline from "./Timeline.svelte";
   import TransportButton, { TRANSPORT_HEIGHT } from "./TransportButton.svelte";
+  import ValueSelector from "./ValueSelector.svelte";
   import { thumbnail } from "./playerScene.js";
   import { progressQueue } from "./progressQueue.js";
 
@@ -38,6 +44,8 @@
   const SCRUB_COMMIT_MS = 600;
   const RESTART_COMMIT_MS = 350;
   const HELD_STEP = 30;
+  /** The most the playback route's chip may take, from the right edge. */
+  const ROUTE_ROOM = 600;
   const BAR_WIDTH = SCREEN.width - GUTTER * 2;
   const TRANSPORT_Y = SCREEN.height - 56 - TRANSPORT_HEIGHT;
   const TIMELINE_Y = TRANSPORT_Y - 64;
@@ -45,7 +53,6 @@
   const LIFT = CHAPTER_HEIGHT + 92;
   const SCRIM = 460;
   const CAPTION_PAD = 10;
-  const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
   const fadeAlpha = { alpha: motion.out };
   const slide = { y: motion.out };
   const topScrim = gradient([0x000000cc, 0x00000000], toward.down);
@@ -117,8 +124,6 @@
   let caption = $state("");
   let level = $state.raw<{ height: number; bitrateBps: number } | null>(null);
   let frame = $state.raw<{ width: number; height: number } | null>(null);
-  let routeWidth = $state(0);
-  const measureRoute: OnEvent = { loaded: (_node, event) => { if (event) routeWidth = event.dimensions.w; } };
 
   const art = $derived(isAudioOnly(playback?.work) ? pickImage(playback?.work?.images, "poster") : null);
   const backdropArt = $derived(!art ? pickImage(playback?.work?.images, "backdrop") : null);
@@ -152,7 +157,14 @@
   const thumbX = $derived(Math.max(GUTTER, Math.min(SCREEN.width - GUTTER - THUMB_WIDTH, GUTTER + BAR_WIDTH * fraction - THUMB_WIDTH / 2)));
   const lift = $derived(chaptersOpen ? -LIFT : 0);
   const offer = $derived(offerAt(edition?.segments, position * 1000, length * 1000, next !== null));
-  const skipping = $derived(offer?.kind === "skip" ? offer : null);
+  // AUTO skips a part once a playthrough; one sought back into asks instead.
+  const skipMode = (segment: SharedSegment) => skipAction(offer, app.playbackPrefs.skip, () => autoSkipped.has(segment.startMs));
+  const skipping = $derived(offer?.kind === "skip" && skipMode(offer.segment) === "ask" ? offer : null);
+  const markerCredit = $derived.by(() => {
+    const fetch = edition?.segmentFetch;
+    const shown = skipping && edition?.segments.find((segment) => segment.startMs === skipping.segment.startMs && segment.kind === skipping.segment.kind);
+    return shown?.source === "REMOTE" && fetch?.provider ? `Markers from ${fetch.providerName ?? fetch.provider}` : "";
+  });
 
   const captionSize = $derived(CAPTION_SIZES[settings.captionSize]);
   const captionLine = $derived(Math.round(captionSize * 1.27));
@@ -386,10 +398,10 @@
         }
         length = active.source.route === "TRANSCODE" && runtime ? runtime : active.offset + engine.duration() || runtime;
         buffered = active.offset + engine.buffered();
-        const skip = skipping;
-        if (settings.autoSkip && skip && autoSkips(skip.segment.kind) && !autoSkipped.has(skip.segment.startMs)) {
-          autoSkipped.add(skip.segment.startMs);
-          seekTo(skip.segment.endMs / 1000);
+        const due = offer;
+        if (due?.kind === "skip" && skipMode(due.segment) === "auto") {
+          autoSkipped.add(due.segment.startMs);
+          seekTo(due.segment.endMs / 1000);
         }
         if (cues.length) {
           const found = cueAt(cues, engine.position(), cueIndex);
@@ -644,7 +656,6 @@
     if (playback?.adaptive) return stepName ? `Auto · ${stepName}` : "Auto";
     return pinnedLabel || "Transcoding";
   });
-  const routeBox = $derived(Math.max(120, (routeWidth || routeLabel.length * 12) + 48));
   const qualityInfo = $derived.by(() => {
     const name = choice.kind === "auto" ? "Auto" : choice.kind === "original" ? "Original" : "Pinned";
     const step = stepName ?? pinnedLabel;
@@ -676,16 +687,16 @@
   ]);
   const moreOptions: MenuChoice[] = $derived([
     ...(canPickQuality ? [{ value: "quality", label: "Quality", hint: qualityOptions.find((item) => item.value === encodeChoice(choice))?.label, more: true, on: false }] : []),
-    ...(!live ? [{ value: "speed", label: "Speed", hint: rate === 1 ? "Normal" : `${rate}×`, more: true, on: false }, { value: "skip", label: "Skip by", hint: `${settings.skipStep} seconds`, more: true, on: false }] : []),
+    ...(!live ? [{ value: "speed", label: "Speed", hint: rate === 1 ? "Normal" : speedLabel(rate), more: true, on: false }, { value: "skip", label: "Skip by", hint: `${settings.skipStep} seconds`, more: true, on: false }] : []),
     ...(backdropArt ? [{ value: "backdrop", label: "Blurred background", hint: "The title’s art where the picture leaves bars", on: settings.playerBackdrop }] : []),
     { value: "info", label: "Playback info", on: info },
+    ...(!live && reporting.allowed && REPORTABLE.includes(playback?.work?.kind ?? "") ? [{ value: "report", label: "Report a problem", hint: "What you see, and where you are", on: false }] : []),
   ]);
   const menus = $derived({
     audio: { title: "Audio", choices: audioOptions, value: String(tracks.length > 1 ? audioTrack : playback?.audioStream ?? 0) },
     subtitle: { title: "Subtitles", choices: subtitleChoices(playback?.subtitleTracks), value: subtitleIndex == null ? "off" : String(subtitleIndex) },
     more: { title: "Playback options", choices: moreOptions, value: moreRow },
     quality: { title: "Quality", choices: qualityOptions, value: encodeChoice(choice) },
-    speed: { title: "Speed", choices: SPEEDS.map((value) => ({ value: String(value), label: value === 1 ? "Normal" : `${value}×` })), value: String(rate) },
     skip: { title: "Skip by", subtitle: "Each press of Left or Right, and the skip buttons", choices: SKIP_STEPS.map((value) => ({ value: String(value), label: `${value} seconds` })), value: String(settings.skipStep) },
   });
 
@@ -698,6 +709,27 @@
   function dismissMenu() {
     if (menu === "quality" || menu === "speed" || menu === "skip") menu = "more";
     else closeMenu();
+  }
+
+  /** Report what's playing, with where the viewer is and how it's being played. */
+  function reportProblem() {
+    const current = playback;
+    if (!current?.work) { closeMenu(); return; }
+    menu = null;
+    stream?.engine?.pause();
+    const audio = audioOptions.find((option) => option.value === String(tracks.length > 1 ? audioTrack : current.audioStream ?? 0))?.label ?? null;
+    const subtitles = capturedSubtitles(subtitleIndex, subtitleChoices(current.subtitleTracks));
+    openReport({
+      work: current.work,
+      editionId: current.edition?.id,
+      mediaFileId: current.mediaFileId,
+      playback: { positionMs: positionMs(), audio, subtitles, plan: (current.decision?.plan ?? null) as never, reasons: current.decision?.reasons.map((reason) => reason.code) ?? [] },
+    });
+  }
+
+  function setSpeed(value: number) {
+    rate = clampSpeed(value);
+    stream?.engine?.setRate(rate);
   }
 
   function closeMenu() {
@@ -725,13 +757,13 @@
         if (!sameChoice(picked, choice)) void changeStream(playback?.burnedSubtitle ?? null, positionMs(), { quality: picked });
         break;
       }
-      case "speed": rate = Number(value); stream?.engine?.setRate(rate); break;
       case "skip": changeSetting("skipStep", Number(value)); break;
       case "more":
         moreRow = value;
         if (value === "quality" || value === "speed" || value === "skip") { menu = value; return; }
         if (value === "backdrop") changeSetting("playerBackdrop", !settings.playerBackdrop);
         if (value === "info") info = !info;
+        if (value === "report") { reportProblem(); return; }
         break;
     }
     closeMenu();
@@ -768,12 +800,9 @@
       {#if live}
         <view x={GUTTER} y={150} width={16} height={16} borderRadius={8} color={color.live} skipFocus />
       {/if}
-      <view x={SCREEN.width - GUTTER - routeBox} y={56} width={routeBox} height={48} borderRadius={24} color={color.clear} border={{ width: 2, color: 0xffffff4d }} skipFocus>
-        <Text
-          x={(routeBox - (routeWidth || routeLabel.length * 12)) / 2} height={48} lineHeight={48} verticalAlign="middle"
-          fontSize={22} fontWeight={weight.semibold} color={color.text2}
-          onEvent={measureRoute}
-        >{routeLabel}</Text>
+      <!-- Right-aligned, so the chip keeps its own width. -->
+      <view x={SCREEN.width - GUTTER - ROUTE_ROOM} y={61} width={ROUTE_ROOM} height={chip.regular.line + 2 * chip.regular.insetY} display="flex" justifyContent="flexEnd" flexBoundary="fixed" skipFocus>
+        <Chip label={routeLabel} size="regular" solid maxWidth={ROUTE_ROOM} />
       </view>
 
       <view y={lift} width={SCREEN.width} height={SCREEN.height} transition={richMotion() ? slide : undefined}>
@@ -869,6 +898,9 @@
           <Icon name="skip-forward" size={32} color={controlsFocused || chaptersOpen ? color.text : color.lightInk} />
         </view>
         <text x={76} height={76} lineHeight={76} fontSize={type.body} fontWeight={weight.semibold} color={controlsFocused || chaptersOpen ? color.text : color.lightInk}>{skipping.label}</text>
+        {#if markerCredit}
+          <text x={width - 600} y={88} width={600 - 12} contain="width" maxLines={1} textAlign="right" fontSize={20} color={color.text3}>{markerCredit}</text>
+        {/if}
       </view>
     {/if}
     {#if countdown != null && next}
@@ -889,7 +921,19 @@
     {/if}
   </view>
 
-  {#if menu}
+  {#if reportSheet.target}
+    {#key reportSheet.target}
+      <ReportSheet target={reportSheet.target} portalled={false} />
+    {/key}
+  {/if}
+  {#if menu === "speed"}
+    <Sheet title="Speed" portalled={false} page="speed" onDismiss={dismissMenu} onKeyPress={mediaKey}
+      fallbackFocus={() => controls && !controls.destroyed ? controls : root}>
+      <ValueSelector width={SHEET_WIDTH - 2 * SHEET_PAD} value={rate} format={speedLabel} caption="Speed" hint="Left or Right for 0.05× · hold to go faster"
+        presets={SPEED_PRESETS} presetLabel={speedLabel} chosen={SPEED_PRESETS.includes(rate) ? rate : null} onPreset={setSpeed}
+        stepper={SPEED_STEPPER} onStep={setSpeed} reset={{ value: SPEED_DEFAULT, label: "Reset to 1×" }} />
+    </Sheet>
+  {:else if menu}
     <ChoiceSheet {...menus[menu]} onPick={pickOption} onDismiss={dismissMenu} onKeyPress={mediaKey}
       fallbackFocus={() => controls && !controls.destroyed ? controls : root} />
   {/if}

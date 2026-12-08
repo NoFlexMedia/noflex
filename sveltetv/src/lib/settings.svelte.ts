@@ -15,8 +15,6 @@ const DEFAULTS = {
   captionPlace: "below" as SubtitlePlace,
   /** Seconds the skip buttons and a press of Left or Right move. */
   skipStep: 10,
-  /** Whether recaps and intros skip themselves. Credits always ask. */
-  autoSkip: false,
   /** The title's art, blurred, in the bars a picture leaves; off leaves them black. */
   playerBackdrop: true,
   /** Seconds the next episode waits, from when the credits start. */
@@ -45,7 +43,6 @@ class Settings implements DeviceSettings {
   captionBackground = $state(initial.captionBackground);
   captionPlace = $state(initial.captionPlace);
   skipStep = $state(initial.skipStep);
-  autoSkip = $state(initial.autoSkip);
   playerBackdrop = $state(initial.playerBackdrop);
   upNextSeconds = $state(initial.upNextSeconds);
   allowHdr = $state(initial.allowHdr);

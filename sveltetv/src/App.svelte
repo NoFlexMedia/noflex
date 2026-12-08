@@ -7,6 +7,8 @@
   import { BACKDROP_SOURCE } from "$components/catalogScene.js";
   import NavLayout from "$components/NavLayout.svelte";
   import Player from "$components/player/Player.svelte";
+  import AudiobookPlayer from "$components/player/AudiobookPlayer.svelte";
+  import { audiobook, stop as stopListening } from "$lib/audiobook.svelte.js";
   import Toaster from "$components/Toaster.svelte";
   import WorkMenu from "$components/WorkMenu.svelte";
   import Connect from "$pages/Connect.svelte";
@@ -21,6 +23,21 @@
   import LiveTv from "$pages/LiveTv.svelte";
   import Title from "$pages/Title.svelte";
   import Account from "$pages/Account.svelte";
+  import Discover from "$pages/discover/Discover.svelte";
+  import DiscoverAll from "$pages/discover/DiscoverAll.svelte";
+  import DiscoverTitle from "$pages/discover/DiscoverTitle.svelte";
+  import Person from "$pages/discover/Person.svelte";
+  import Requests from "$pages/discover/Requests.svelte";
+  import Watchlist from "$pages/discover/Watchlist.svelte";
+  import BookSeries from "$pages/books/BookSeries.svelte";
+  import LibraryPerson from "$pages/books/LibraryPerson.svelte";
+  import ActionSheet from "$components/ActionSheet.svelte";
+  import NotificationsSheet from "$components/NotificationsSheet.svelte";
+  import ReportSheet from "$components/ReportSheet.svelte";
+  import RequestSheet from "$components/discover/RequestSheet.svelte";
+  import { closeNotifications, notificationsSheet } from "$lib/notifications.svelte.js";
+  import { loadReporting, reportSheet } from "$lib/reports.svelte.js";
+  import { followViewer, requestDialog } from "$lib/requests.svelte.js";
   import { app } from "$lib/session.svelte.js";
   import { closePlayer, player } from "$lib/playback.svelte.js";
   import { POSTER_FLIGHT, PosterFlight } from "$lib/posterFlight.svelte.js";
@@ -41,8 +58,10 @@
   const cover = /** @type {const} */ ({ resizeMode: { type: "cover" } });
 
   $effect(() => {
-    if (player.current) posters.cancel();
+    if (player.current || audiobook.current) posters.cancel();
   });
+  // A book started over a film takes its place; a film over a book stops the book first.
+  $effect(() => { if (audiobook.current && player.current) closePlayer(); });
   $effect(() => {
     const preference = matchMedia('(prefers-reduced-motion: reduce)');
     const changed = () => {
@@ -64,10 +83,28 @@
     { path: "live-tv", component: LiveTv },
     { path: "works/:id", component: Title },
     { path: "account", component: Account },
+    { path: "discover", component: Discover },
+    { path: "discover/all", component: DiscoverAll },
+    { path: "discover/person/:id", component: Person },
+    { path: "discover/:kind/:id", component: DiscoverTitle },
+    { path: "requests", component: Requests },
+    { path: "watchlist", component: Watchlist },
+    { path: "book-series/:id", component: BookSeries },
+    { path: "people/:id", component: LibraryPerson },
   ] }];
 
   startSetUpReceiver();
   if (__TARGET__ === "browser" || __TARGET__ === "webos") useMouse(undefined, 200, { respectClipping: true });
+
+  // What's pushed for the viewer (requests, the bell) follows them, and stops for the next.
+  $effect(() => {
+    const viewer = app.phase === "app" ? app.viewer?.id : undefined;
+    if (!viewer) return;
+    let current = true;
+    void loadReporting(() => current);
+    const stop = followViewer();
+    return () => { current = false; stop(); closeNotifications(); stopListening(); };
+  });
 
   $effect(() => {
     if (app.phase === "app") return startRemote();
@@ -82,14 +119,28 @@
 <View x={originX} y={originY} width={SCREEN.width} height={SCREEN.height}
   ref={(node) => { posters.root = node; }}
   onBack={() => { host.exit?.(); return true; }}>
-  <View width={SCREEN.width} height={SCREEN.height} alpha={player.current ? 0 : 1}
+  <View width={SCREEN.width} height={SCREEN.height} alpha={player.current || audiobook.current ? 0 : 1}
     transition={Config.animationsEnabled && player.current ? { alpha: theater.dim } : undefined}>
     <Backdrop src={backdrop} dim={backdropDim} paused={posters.busy} />
     {#if app.phase === "app"}
       <HashRouter {routes}>
         {#snippet children(router)}
-          {#if !player.current}
+          {#if !player.current && !audiobook.current}
             <WorkMenu navigate={router.navigate} />
+            <ActionSheet />
+            {#if requestDialog.item}
+              {#key requestDialog.item}
+                <RequestSheet item={requestDialog.item} seasons={requestDialog.seasons} />
+              {/key}
+            {/if}
+            {#if notificationsSheet.open}
+              <NotificationsSheet />
+            {/if}
+            {#if reportSheet.target}
+              {#key reportSheet.target}
+                <ReportSheet target={reportSheet.target} />
+              {/key}
+            {/if}
           {/if}
         {/snippet}
         {#snippet fallback()}
@@ -117,6 +168,8 @@
   </View>
   {#if player.current}
     <Player />
+  {:else if audiobook.current}
+    <AudiobookPlayer />
   {/if}
   <View width={SCREEN.width} height={SCREEN.height} zIndex={130} color={color.black}
     alpha={player.veiled ? 1 : 0} skipFocus

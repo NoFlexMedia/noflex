@@ -12,6 +12,7 @@
   import { cacheEpoch, createQuery } from "$lib/graphql.svelte.js";
   import { pickImage } from "$lib/images.js";
   import { player, playWork } from "$lib/playback.svelte.js";
+  import { audiobook } from "$lib/audiobook.svelte.js";
   import { canSubscribe, subscribe } from "$lib/live.js";
   import { app, refreshLibraries } from "$lib/session.svelte.js";
   import { serverOrigin } from "$lib/tokens.js";
@@ -24,6 +25,7 @@
   import { CATALOG_SCENE, type CatalogScene } from "$components/catalogScene.js";
   import HandOff from "$components/HandOff.svelte";
   import Icon from "$components/Icon.svelte";
+  import ScriptText from "$components/ScriptText.svelte";
   import WorkRail from "$components/WorkRail.svelte";
   import CatalogSkeleton from "./CatalogSkeleton.svelte";
   import { color, GUTTER, motion, PAGE_WIDTH, PAGE_X, SCREEN, type, weight } from "$theme";
@@ -45,11 +47,14 @@
     const withArt = pool.filter((work) => pickImage(work.images, "backdrop"));
     return (withArt.length ? withArt : pool).slice(0, 6);
   });
+  // Ebooks have no reader on the TV, and books in progress are listened to, not watched.
+  const shown = (works: readonly Work[] | undefined) => works?.filter((work) => work.kind !== "BOOK");
   const rails = $derived([
-    { id: "continue-watching", title: "Continue watching", works: data?.continueWatching.nodes, wide: true },
-    { id: "recently-added", title: "Recently added", works: data?.recentlyAdded.nodes },
-    { id: "recommended", title: "Recommended", works: data?.recommendations.nodes },
-    { id: "watch-again", title: "Watch again", works: data?.recentlyPlayed.nodes },
+    { id: "continue-watching", title: "Continue watching", works: shown(data?.continueWatching.nodes)?.filter((work) => work.kind !== "AUDIO_BOOK"), wide: true },
+    { id: "continue-listening", title: "Continue listening", works: data?.continueWatching.nodes.filter((work) => work.kind === "AUDIO_BOOK"), square: true },
+    { id: "recently-added", title: "Recently added", works: shown(data?.recentlyAdded.nodes) },
+    { id: "recommended", title: "Recommended", works: shown(data?.recommendations.nodes) },
+    { id: "watch-again", title: "Watch again", works: shown(data?.recentlyPlayed.nodes) },
   ]);
   const selectionKey = $derived(`${cacheEpoch()}:${location.key}`);
   let featuredId = $state<string | undefined>(untrack(() => selections.get(selectionKey)));
@@ -89,7 +94,7 @@
   let wasPlaying = false;
   let stale = false;
   $effect(() => {
-    const playing = !!player.current;
+    const playing = !!player.current || !!audiobook.current;
     if (wasPlaying && !playing) stale = true;
     wasPlaying = playing;
     if (stale && !playing && isAlive()) {
@@ -159,7 +164,7 @@
           </Row>
           <view y={120} width={1200} height={452} display="flex" flexDirection="column" justifyContent="flexEnd" gap={18} skipFocus>
             <text fontSize={type.caption} fontWeight={weight.semibold} color={color.text3} letterSpacing={3}>JUST ADDED</text>
-            <text width={1200} contain="width" maxLines={2} lineHeight={92} fontSize={type.display} fontWeight={weight.bold}>{hero.title}</text>
+            <ScriptText width={1200} maxLines={2} lineHeight={92} fontSize={type.display} fontWeight={weight.bold} text={hero.title} alternatives={[hero.originalTitle, hero.sortTitle]} />
             <view width={1000} height={36} display="flex" gap={14} alignItems="center">
               {#if hero.communityRating}
                 <Icon name="star" size={28} color={color.warning} />
@@ -178,7 +183,7 @@
       {/if}
       {#each rails as rail (rail.id)}
         {#if rail.works?.length}
-          <WorkRail id={rail.id} title={rail.title} works={rail.works} wide={rail.wide} onOpen={open} onMenu={openWorkMenu} />
+          <WorkRail id={rail.id} title={rail.title} works={rail.works} wide={rail.wide} square={rail.square} onOpen={open} onMenu={openWorkMenu} />
         {/if}
       {/each}
     </Column>

@@ -1,0 +1,130 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Audiobooks: the shelf, a book's series, and who wrote them.
+
+# A category's or a library's audiobooks in the order the shelf asks the
+# server for.
+query AudiobookShelf($category: ContentCategory, $library: ID, $sort: SortOrder, $after: String) @cache(policy: CacheAndNetwork) {
+  works(category: $category, libraryId: $library, filter: {recursive: false, kinds: [AUDIO_BOOK]}, sort: $sort, first: 48, after: $after) {
+    nodes {
+      ...WorkCard
+      bookSeries {
+        position
+        series {
+          id
+          display
+        }
+      }
+    }
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+  }
+}
+
+# The authors or series holding the shelf's audiobooks, each with its first
+# books for covers.
+query AudiobookGroups($by: BookGrouping!, $category: ContentCategory, $library: ID, $after: String) @cache(policy: CacheAndNetwork) {
+  bookGroups(by: $by, category: $category, libraryId: $library, samples: 3, first: 48, after: $after) {
+    nodes {
+      id
+      sortName
+      workCount
+      tag {
+        id
+        display
+      }
+      works {
+        ...WorkCard
+      }
+    }
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+  }
+}
+
+# What an audiobook's page draws beyond any title's.
+query BookExtras($id: ID!) @cache(policy: CacheAndNetwork) {
+  work(id: $id) {
+    id
+    bookSeries {
+      position
+      series {
+        id
+        display
+      }
+    }
+  }
+}
+
+# A series' books, or a person's: a tag's works.
+query TagWorks($id: ID!) @cache(policy: CacheAndNetwork) {
+  tag(id: $id) {
+    id
+    namespace
+    display
+    works(first: 100) {
+      nodes {
+        ...WorkCard
+        bookSeries {
+          position
+          series {
+            id
+          }
+        }
+      }
+    }
+  }
+}
+
+# Where the viewer left a book, read fresh: another device may have moved it.
+query ListeningPlace($id: ID!) @cache(policy: NetworkOnly) {
+  work(id: $id) {
+    id
+    userData {
+      played
+      positionMs
+      favorite
+    }
+  }
+}
+
+# An edition's chapters as an administrator changes them.
+subscription EditionChapters($edition: ID!) {
+  editionChapters(editionId: $edition) {
+    positionMs
+    title
+  }
+}
+
+# A credited person in the library: what providers say of them, and their titles here.
+query LibraryPerson($id: ID!) @cache(policy: CacheAndNetwork) {
+  tag(id: $id) {
+    id
+    display
+    person {
+      biography
+      born
+      died
+      birthplace
+      externalIds {
+        namespace
+        value
+        label
+        url
+      }
+      photo {
+        kind
+        url
+      }
+    }
+    works(first: 100) {
+      nodes {
+        ...WorkCard
+      }
+    }
+  }
+}

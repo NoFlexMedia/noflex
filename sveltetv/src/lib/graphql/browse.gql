@@ -94,6 +94,17 @@ query Collections($library: ID!, $after: String) @cache(policy: CacheAndNetwork)
 query WorkDetail($id: ID!) @cache(policy: CacheAndNetwork) {
   work(id: $id) {
     ...WorkCard
+    # A book's own speed, which only its player reads.
+    userData {
+      playbackSpeed
+    }
+    seriesTitle
+    externalIds {
+      namespace
+      value
+      label
+      url
+    }
     overview
     tagline
     credits {

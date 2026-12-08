@@ -6,27 +6,27 @@
   import WorkCard from "$components/WorkCard.svelte";
   import { useLocation } from "sveltetv/primitives/router";
   import { createRollout } from "$lib/rollout.js";
-  import { color, GUTTER, PAGE_WIDTH, POSTER, RAIL_GAP, RAIL_HEADING, railHeight, type, weight, WIDE } from "$theme";
+  import { color, GUTTER, PAGE_WIDTH, POSTER, RAIL_GAP, RAIL_HEADING, railHeight, SQUARE, type, weight, WIDE } from "$theme";
 
   /** @typedef {import('$lib/types.js').Work} Work */
-  /** @type {{title: string, works: readonly Work[], onOpen: (work: Work) => void, onMenu?: (work: Work) => void, wide?: boolean, id?: string, onMore?: () => void}} */
-  let { title, works, onOpen, onMenu, wide = false, id, onMore } = $props();
+  /** @type {{title: string, works: readonly Work[], onOpen: (work: Work) => void, onMenu?: (work: Work) => void, wide?: boolean, square?: boolean, id?: string, onMore?: () => void}} */
+  let { title, works, onOpen, onMenu, wide = false, square = false, id, onMore } = $props();
   const railId = $derived(id ?? `rail:${title}`);
-  const size = $derived(wide ? WIDE : POSTER);
+  const size = $derived(wide ? WIDE : square ? SQUARE : POSTER);
   const location = useLocation();
   const roll = untrack(() => createRollout(location().key, `rail:${railId}`, title,
     works.slice(0, Math.ceil((PAGE_WIDTH - GUTTER) / (size.width + RAIL_GAP))).map((work) => work.id)));
 </script>
 
 {#if works.length || onMore}
-  <View id={railId} width={PAGE_WIDTH} height={railHeight(wide)} forwardFocus={0} announceContext={title}>
+  <View id={railId} width={PAGE_WIDTH} height={railHeight(square ? "square" : wide)} forwardFocus={0} announceContext={title}>
     <Row id={`${railId}:items`} y={RAIL_HEADING} width={PAGE_WIDTH - GUTTER} height={size.total}
       gap={RAIL_GAP} scroll="auto" endOffset={GUTTER}>
       {#each works as work (work.id)}
         <view id={`${railId}:slot:${work.id}`} width={size.width} height={size.total} forwardFocus={0}>
           <view width={size.width} height={size.total} forwardFocus={0}
             in:roll|global={work.id}>
-            <WorkCard id={`${railId}:${work.id}`} {work} {wide} {onOpen} {onMenu} />
+            <WorkCard id={`${railId}:${work.id}`} {work} {wide} {square} {onOpen} {onMenu} />
           </view>
         </view>
       {/each}

@@ -17,6 +17,7 @@
 <script>
   import { getContext } from "svelte";
   import { Text, View } from "sveltetv";
+  import Chip from "$components/Chip.svelte";
   import Icon from "$components/Icon.svelte";
   import { INDEXING_LABEL, latest, watchIndexing } from "$lib/indexing.svelte.js";
   import { POSTER_FLIGHT, uploadedPoster } from "$lib/posterFlight.svelte.js";
@@ -60,13 +61,10 @@
     if (hidden && !held) flight?.cancel();
   });
   /** @type {Record<string, string>} */
-  const icons = { SERIES: "television", SEASON: "television", EPISODE: "television", ALBUM: "music-notes", TRACK: "music-notes", ARTIST: "music-notes", AUDIO_BOOK: "book-open", PHOTO: "image" };
+  const icons = { SERIES: "television", SEASON: "television", EPISODE: "television", ALBUM: "music-notes", TRACK: "music-notes", ARTIST: "music-notes", AUDIO_BOOK: "headphones", BOOK: "book-open", PHOTO: "image" };
   const indexing = $derived(kind === "poster" || kind === "thumb" ? shown.indexing : null);
   $effect(() => { if (indexing && work.id) return watchIndexing(work.id); });
   const showPlaceholder = $derived(kind !== 'logo' && !preview && (!src || failed === src));
-  const badgeWidth = $derived(Math.min(width - 24, 252));
-  const badgeIcon = $derived(badgeWidth >= 248);
-  const badgeTextX = $derived(badgeIcon ? 44 : 12);
   const iconSize = $derived(Math.min(72, width / 3, height / 3));
   const cover = /** @type {const} */ ({ resizeMode: { type: "cover" } });
   const contain = /** @type {const} */ ({ resizeMode: { type: "contain" } });
@@ -96,11 +94,6 @@
     {/key}
   {/if}
   {#if indexing && (kind === 'thumb' || !showPlaceholder)}
-    <View x={12} y={12} width={badgeWidth} height={44} borderRadius={22} color={0x000000b8}>
-      {#if badgeIcon}<Icon name="tag" size={26} x={10} y={9} color={color.text2} />{/if}
-      <Text x={badgeTextX} width={badgeWidth - badgeTextX - 12} height={44} lineHeight={44} contain="both" maxLines={1} fontSize={22} color={color.text}>
-        {INDEXING_LABEL[indexing]}
-      </Text>
-    </View>
+    <Chip label={INDEXING_LABEL[indexing]} icon={width >= 200 ? "tag" : undefined} solid x={12} y={12} maxWidth={width - 24} />
   {/if}
 </View>

@@ -2,15 +2,20 @@
 <script lang="ts">
   import { Column, Text, View, type ElementNode } from "sveltetv";
   import { useLocation } from "sveltetv/primitives/router";
+  import Badge from "./Badge.svelte";
   import BrandMark from "./BrandMark.svelte";
   import Icon from "./Icon.svelte";
   import ServerStatus from "./ServerStatus.svelte";
   import { CATEGORIES } from "$lib/categories.js";
   import type { IconName } from "$lib/icons.generated.js";
-  import { app, destinations, switchProfile } from "$lib/session.svelte.js";
+  import { showActions } from "$lib/actionSheet.svelte.js";
+  import { destinations } from "$lib/navigation.svelte.js";
+  import { openNotifications } from "$lib/notifications.svelte.js";
+  import { notifications } from "$lib/requests.svelte.js";
+  import { app, switchProfile } from "$lib/session.svelte.js";
   import { color, gradient, motion, NAV_FADE, NAV_OPEN_WIDTH, NAV_WIDTH, radius, SCREEN, toward, type, weight } from "$theme";
 
-  interface Entry { href: string; label: string; icon: IconName; action?: () => void }
+  interface Entry { href: string; label: string; icon: IconName; action?: () => void; badge?: number }
   let { onNode, onPick }: { onNode: (node: ElementNode) => void; onPick: (path: string) => void } = $props();
   const location = useLocation();
   const libraryIcon = Object.fromEntries(CATEGORIES.map((category) => [category.value, category.icon]));
@@ -27,21 +32,26 @@
   let open = $state(false);
   let focusedHref = $state<string>();
   let list: ElementNode;
+  const hidden = $derived(destinations().filter((destination) => destination.hidden));
+  // Hidden means out of the sidebar, not out of reach.
+  function more() {
+    showActions({ title: "More", subtitle: "What you’ve hidden from the navigation", choices: hidden.map((destination) => ({ value: destination.href, label: destination.label })), pick: onPick });
+  }
   let entries: Entry[] = $derived([
-    { href: "/", label: "Home", icon: "house" },
-    { href: "/search", label: "Search", icon: "magnifying-glass" },
-    ...destinations().map((category) => ({ href: `/browse/${category.slug}`, label: category.label, icon: category.icon })),
-    { href: "/collections", label: "Collections", icon: "cards-three" },
-    { href: "/live-tv", label: "Live TV", icon: "television" },
-    ...(app.showLibraries ? app.libraries.map((library) => ({
+    ...destinations().filter((destination) => !destination.hidden).map(({ href, label, icon }) => ({ href, label, icon })),
+    ...(hidden.length ? [{ href: "#more", label: "More", icon: "list-bullets" as const, action: more }] : []),
+    // Ebooks have no reader here, so a library of only them would lead nowhere.
+    ...(app.showLibraries ? app.libraries.filter((library) => library.kind !== "BOOKS").map((library) => ({
       href: `/libraries/${library.id}`, label: library.name, icon: libraryIcon[library.kind] ?? "books",
     })) : []),
+    { href: "#notifications", label: notifications.unread ? `Notifications, ${notifications.unread} unread` : "Notifications", icon: "bell", action: openNotifications, badge: notifications.unread },
     { href: "/account", label: app.viewer?.name ?? "Account", icon: "user" },
     { href: "", label: "Switch profile", icon: "user-switch", action: () => void switchProfile() },
   ]);
   const rowHeight = $derived(Math.max(ROW_MIN, Math.min(ROW_MAX, Math.floor((listHeight - (entries.length - 1) * gap) / entries.length))));
   let pathname = $derived(location().pathname);
-  const isCurrent = (href: string) => !!href && (pathname === href || href !== "/" && pathname.startsWith(href + "/"));
+  const isAt = (href: string) => !!href && (pathname === href || href !== "/" && pathname.startsWith(href + "/"));
+  const isCurrent = (href: string) => href === "#more" ? hidden.some((destination) => isAt(destination.href)) : isAt(href);
 
   function focusCurrent() {
     const index = entries.findIndex(({ href }) => isCurrent(href));
@@ -70,10 +80,13 @@
           <View x={18} y={(rowHeight - 36) / 2} width={36} height={36} skipFocus>
             <Icon name={entry.icon} size={36} color={ink} />
           </View>
+          {#if entry.badge}
+            <Badge count={entry.badge} x={40} y={(rowHeight - 36) / 2 - 10} />
+          {/if}
           {#if open}
             <Text x={76} width={width - 88} height={rowHeight} lineHeight={rowHeight} contain="width"
               maxLines={1} fontSize={type.caption} fontWeight={weight.semibold}
-              color={ink} skipFocus>{entry.label}</Text>
+              color={ink} skipFocus>{entry.badge ? "Notifications" : entry.label}</Text>
           {/if}
         </View>
       {/each}

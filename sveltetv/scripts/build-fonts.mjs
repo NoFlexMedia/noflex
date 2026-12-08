@@ -8,15 +8,16 @@ import { createRequire } from "node:module";
 import { promisify } from "node:util";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { ATLAS_RANGES } from "../src/lib/atlasRanges.ts";
 
 const require = createRequire(import.meta.url);
 const generate = promisify((font, options, done) => require("msdf-bmfont-xml")(font, options, (error, textures, json) => done(error, { textures, json })));
 
 const OUT = "public/fonts";
 const WEIGHTS = { Regular: 400, SemiBold: 600, Bold: 700 };
-// Common ranges for metadata titles. CJK can't fit in one atlas.
-const RANGES = [[0x20, 0x7e], [0xa0, 0x17f], [0x370, 0x3ff], [0x400, 0x45f], [0x2010, 0x2027], [0x2030, 0x203a], [0x20ac, 0x20ac], [0x2122, 0x2122], [0x2190, 0x2193], [0x2212, 0x2212], [0xd7, 0xd7]];
-const charset = RANGES.flatMap(([from, to]) => Array.from({ length: to - from + 1 }, (_, index) => String.fromCodePoint(from + index))).join("");
+// Common ranges for metadata titles, shared with the app so it knows what the
+// atlas can't draw. CJK can't fit in one atlas.
+const charset = ATLAS_RANGES.flatMap(([from, to]) => Array.from({ length: to - from + 1 }, (_, index) => String.fromCodePoint(from + index))).join("");
 
 const round = (value) => Math.round(value * 100) / 100;
 

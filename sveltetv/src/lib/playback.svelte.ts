@@ -15,6 +15,7 @@ import { isImageSubtitle, preferredAudio, preferredSubtitle } from "$tracks";
 import type { Edition, PlaybackSession, SubtitleTrack, Work } from "$lib/types.js";
 import { toast } from "$lib/ui.svelte.js";
 import { userDataOf } from "$lib/watch.svelte.js";
+import { listen, stop as stopListening } from "$lib/audiobook.svelte.js";
 
 export interface Playback extends PlaybackSession {
   workId: string | null;
@@ -118,7 +119,10 @@ export interface PlayOptions { editionId?: string; mediaFileId?: string; audioSt
  * choose, and its first part's version that this TV plays best.
  */
 export async function playWork(work: Work, options: PlayOptions = {}): Promise<boolean> {
+  // A book plays its parts as one, in its own player.
+  if (work.kind === "AUDIO_BOOK") return listen(work, { editionId: options.editionId, positionMs: options.positionMs, fromStart: options.fromStart });
   if (player.preparing) return false;
+  stopListening();
   const opening = beginPlayback();
   if (!opening) return false;
   const { isCurrent } = opening;
@@ -171,6 +175,7 @@ export async function playWork(work: Work, options: PlayOptions = {}): Promise<b
 
 export async function playChannel(channel: { id: string; name: string }): Promise<void> {
   if (player.preparing) return;
+  stopListening();
   const opening = beginPlayback();
   if (!opening) return;
   const { isCurrent } = opening;

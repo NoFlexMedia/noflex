@@ -15,7 +15,7 @@
   {#if url && failed !== url}
     {#key url}
       {@const shown = url}
-      <view width={size} height={size} borderRadius={size / 2} src={mediaUrl(shown)} alpha={dim ? 0.45 : 1} onEvent={{ failed: () => { failed = shown; } }} />
+      <view width={size} height={size} borderRadius={size / 2} src={mediaUrl(shown)} textureOptions={{ resizeMode: { type: "cover" } }} alpha={dim ? 0.45 : 1} onEvent={{ failed: () => { failed = shown; } }} />
     {/key}
   {:else}
     <text width={size} height={size} lineHeight={size} contain="both" textAlign="center" fontSize={Math.round(size / 3)} fontWeight={weight.bold} color={dim ? color.text2 : color.accentInk}>{initials}</text>

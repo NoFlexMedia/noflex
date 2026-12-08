@@ -4,6 +4,13 @@
 - Use `View` and `Text` for scene prop spreads, and `Row`, `Column` or keyed virtual lists to move and reveal focus. A key handler returns true only when it consumes the key.
 - Keep app-wide reactive services in `src/lib/*.svelte.ts`. Houdini validates `src/lib/graphql/*.gql` against the same committed SDL as web. Preserve the TV's per-viewer device sessions and pass asset/stream paths through the owning server's URL helpers.
 - Keep ten-foot layout and focus treatments in line with [DESIGN.md](../DESIGN.md). Use `src/theme.ts` and the artwork, font and icon assets in `public/`.
+- **Chips and counts are only `Chip`, `StatusChip` and `Badge`** in `src/components/` ([DESIGN.md](../DESIGN.md#chips-and-badges)). A chip is a flex row padded alike on both sides, so its width is its label as the renderer measures it: never size one from the label's length, and never build a capsule with a label of your own. `src/components/Chip.test.ts` mounts them under jsdom and holds both insets equal; `src/components/chips.test.ts` fails on a capsule with a label anywhere else.
+- **Titles and names go through `ScriptText`**, never a bare `text`. The Inter atlases hold only Latin, Greek and Cyrillic (`src/lib/atlasRanges.ts`, which `scripts/build-fonts.mjs` renders), and the renderer has no font fallback: `ScriptText` draws any other script with the platform's fonts on a canvas (`src/lib/scripts.ts`, `src/lib/canvasText.ts`), and falls back to an `alternatives` name the atlas can draw where it can't.
+- Read and send provider ids only through `src/lib/externalIds.ts`. They're opaque `{namespace, value}` pairs: send every one a title has, and never branch on a namespace.
+- A view's `color` tints its `src` texture. Put artwork in a view of its own over a coloured placeholder.
+- A `Sheet` whose list arrives after it opens passes `page`, so the list rebuilds and its `autofocus` row takes focus with the column's selection.
+- Audiobooks play in `AudiobookPlayer` through `src/lib/audiobook.svelte.ts`, which stitches a recording's parts into one book; `playWork` hands an `AUDIO_BOOK` to it.
+- The TV has no ebook reader. Ebooks stay out of its navigation, Home, search and grids, and an ebook's page says to read it on another device.
 - Keep the canvas transparent over native playback on Android. Read [`hosts/android/AGENTS.md`](hosts/android/AGENTS.md) before changing its WebView or Media3 integration.
 - The webOS and Tizen packages run from `file://`: keep the code in one classic ES5 script and embed fonts and local sprites so they need no local-file fetch. Test sign-in and playback against the server from the app's actual origin.
 

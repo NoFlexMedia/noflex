@@ -45,6 +45,18 @@ describe("documents", () => {
       SmartMarksForWork: CachePolicy.NetworkOnly,
       LiveGuide: CachePolicy.NetworkOnly,
       ServerActivity: CachePolicy.NetworkOnly,
+      DiscoveryStatus: CachePolicy.NetworkOnly,
+      Discover: CachePolicy.NetworkOnly,
+      DiscoverSearch: CachePolicy.NetworkOnly,
+      RequestPolicy: CachePolicy.NetworkOnly,
+      MyRequests: CachePolicy.NetworkOnly,
+      Watchlist: CachePolicy.NetworkOnly,
+      RequestPreferences: CachePolicy.NetworkOnly,
+      UnreadNotifications: CachePolicy.NetworkOnly,
+      Notifications: CachePolicy.NetworkOnly,
+      ReportingAllowed: CachePolicy.NetworkOnly,
+      OpenProblemReport: CachePolicy.NetworkOnly,
+      ListeningPlace: CachePolicy.NetworkOnly,
       Home: CachePolicy.CacheAndNetwork,
       CategoryShelves: CachePolicy.CacheAndNetwork,
       CategoryWorks: CachePolicy.CacheAndNetwork,
@@ -55,7 +67,17 @@ describe("documents", () => {
       MediaFiles: CachePolicy.CacheAndNetwork,
       ChildPage: CachePolicy.CacheAndNetwork,
       LiveChannels: CachePolicy.CacheAndNetwork,
+      DiscoverHome: CachePolicy.CacheAndNetwork,
+      DiscoverTitle: CachePolicy.CacheAndNetwork,
+      DiscoverPerson: CachePolicy.CacheAndNetwork,
+      AudiobookShelf: CachePolicy.CacheAndNetwork,
+      AudiobookGroups: CachePolicy.CacheAndNetwork,
+      BookExtras: CachePolicy.CacheAndNetwork,
+      TagWorks: CachePolicy.CacheAndNetwork,
+      LibraryPerson: CachePolicy.CacheAndNetwork,
       WorkCrumb: CachePolicy.CacheOrNetwork,
+      DiscoverBrowseBy: CachePolicy.CacheOrNetwork,
+      DiscoverChoices: CachePolicy.CacheOrNetwork,
     });
   });
 });
@@ -63,18 +85,18 @@ describe("documents", () => {
 // ---- the client -----------------------------------------------------------------
 
 const work = (id: string, title: string, played = false, parentId: string | null = null) => ({
-  __typename: "Work", id, kind: "MOVIE", parentId, seriesId: null, libraryId: "lib", title, year: 2008, communityRating: null,
+  __typename: "Work", id, kind: "MOVIE", parentId, seriesId: null, libraryId: "lib", title, originalTitle: null, sortTitle: title, year: 2008, communityRating: null,
   indexNumber: null, indexEnd: null, parentIndex: null, runtimeMs: 1000, indexing: null, images: [],
-  userData: { __typename: "UserData", played, positionMs: 0, favorite: false },
+  userData: { __typename: "UserData", played, positionMs: 0, favorite: false, playbackSpeed: null },
 });
 const detail = (id: string, title: string, played = false) => ({
-  work: { ...work(id, title, played), overview: null, tagline: null, credits: [], tags: [], ratings: [] },
+  work: { ...work(id, title, played), seriesTitle: null, externalIds: [], overview: null, tagline: null, credits: [], tags: [], ratings: [] },
   editions: [],
 });
 const children = (works: ReturnType<typeof work>[]) => ({
   works: { __typename: "WorkConnection", nodes: works.map((item) => ({ ...item, overview: null })), pageInfo: { __typename: "PageInfo", hasNextPage: false, endCursor: null } },
 });
-const userData = (played: boolean) => ({ __typename: "UserData", played, positionMs: 0, favorite: false });
+const userData = (played: boolean) => ({ __typename: "UserData", played, positionMs: 0, favorite: false, playbackSpeed: null });
 
 /** The server: what each operation answers, by name, and every request it heard. */
 const server = {

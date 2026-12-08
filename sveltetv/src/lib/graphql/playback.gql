@@ -27,6 +27,13 @@ mutation ReportProgress($id: ID!, $position: Int!, $state: PlaybackState!) {
   }
 }
 
+mutation SetPlaybackSpeed($id: ID!, $speed: Float) {
+  setPlaybackSpeed(target: {kind: WORK, id: $id}, speed: $speed) {
+    ...UserDataFields
+    playbackSpeed
+  }
+}
+
 mutation StartLiveChannel($id: ID!) {
   startLiveTvChannel(channelId: $id) {
     ...SessionFields

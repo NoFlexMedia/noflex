@@ -5,7 +5,7 @@ const embedded = [
   "Credit", "DeviceCodeInfo", "DeviceCommand", "EpgProgramConnection", "Image", "IndexScanRun",
   "LiveTvChannelConnection", "LoginResult", "OptimizingActivity", "PageInfo", "PlaybackDecisionInfo",
   "PlaybackPreferences", "PlaybackReason", "PlaybackSession", "Rating", "RememberedProfile",
-  "ScanActivity", "SearchHitConnection", "SearchHitEdge", "Segment", "ServerActivity", "ServerInfo",
+  "ScanActivity", "SearchHitConnection", "SearchHitEdge", "Segment", "SegmentFetch", "SegmentSkip", "ServerActivity", "ServerInfo",
   "SmartTranscodeMark", "StreamQuality", "StreamSummary", "SubtitleDelivery", "SubtitleTrack",
   "TrickplayAsset", "TrickplayChapterCue", "TrickplaySheet", "UserData", "WorkConnection",
 ];

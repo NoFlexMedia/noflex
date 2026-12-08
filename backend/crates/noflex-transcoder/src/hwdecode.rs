@@ -163,9 +163,10 @@ const CANDIDATES: [(VideoCodec, u8, &[&str]); 8] = [
 /// What `backend`'s GPU decodes, by decoding a clip of each kind in
 /// [`CANDIDATES`] that one of `encoders` (`ffmpeg -encoders`) can make. A
 /// kind none can make is left to the CPU. The decode keeps its frames on the
-/// GPU and copies them back, which only succeeds for frames the GPU decoded:
+/// GPU and passes them through a hardware-only filter (`scale_vaapi` on VAAPI,
+/// `hwdownload` elsewhere), which only succeeds for frames the GPU decoded:
 /// ffmpeg's fallback to the CPU hands back frames already in memory, which
-/// the copy refuses. Never fails; a broken ffmpeg decodes nothing.
+/// the filter refuses. Never fails; a broken ffmpeg decodes nothing.
 pub async fn probe(
     ffmpeg: &Path,
     encoders: &[String],
@@ -256,6 +257,21 @@ pub(crate) async fn make_clip(
     }
 }
 
+/// Hardware-only filter proving frames stayed on the GPU. Intel's iHD driver
+/// segfaults when `hwdownload` (`vaSyncSurface`) in the filter thread races
+/// `vaDestroyContext` as the decoder thread hits EOF on HEVC
+/// (intel/media-driver#2091); `scale_vaapi` keeps frames on VAAPI surfaces
+/// and still rejects CPU-fallback frames without calling `vaSyncSurface` from
+/// the filter thread.
+fn probe_filter(accel: HwAccel, bit_depth: u8) -> &'static str {
+    match (accel.method, bit_depth) {
+        ("vaapi", 10) => "scale_vaapi=format=p010",
+        ("vaapi", _) => "scale_vaapi=format=nv12",
+        (_, 10) => "hwdownload,format=p010",
+        _ => "hwdownload,format=nv12",
+    }
+}
+
 /// Whether decoding `clip` with `hwaccel` leaves its frames on the GPU.
 async fn decodes_on_gpu(
     ffmpeg: &Path,
@@ -264,16 +280,12 @@ async fn decodes_on_gpu(
     bit_depth: u8,
     clip: Vec<u8>,
 ) -> bool {
-    let download = if bit_depth == 10 {
-        "hwdownload,format=p010"
-    } else {
-        "hwdownload,format=nv12"
-    };
+    let filter = probe_filter(accel, bit_depth);
     let child = tokio::process::Command::new(ffmpeg)
         .args(["-hide_banner", "-loglevel", "error", "-nostdin"])
         .args(hwaccel)
         .args(["-hwaccel_output_format", accel.frames])
-        .args(["-f", "matroska", "-i", "pipe:0", "-vf", download])
+        .args(["-f", "matroska", "-i", "pipe:0", "-vf", filter])
         .args(["-f", "null", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -369,5 +381,16 @@ mod tests {
                 .targets()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn probe_filter_keeps_vaapi_on_surfaces_and_downloads_elsewhere() {
+        let vaapi = HwBackend::Vaapi.hwaccel().expect("vaapi decodes");
+        assert_eq!(probe_filter(vaapi, 8), "scale_vaapi=format=nv12");
+        assert_eq!(probe_filter(vaapi, 10), "scale_vaapi=format=p010");
+
+        let cuda = HwBackend::Nvenc.hwaccel().expect("cuda decodes");
+        assert_eq!(probe_filter(cuda, 8), "hwdownload,format=nv12");
+        assert_eq!(probe_filter(cuda, 10), "hwdownload,format=p010");
     }
 }

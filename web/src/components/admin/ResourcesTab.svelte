@@ -4,10 +4,12 @@
   import Gauge from "phosphor-svelte/lib/Gauge";
   import HardDrive from "phosphor-svelte/lib/HardDrive";
   import HardDrives from "phosphor-svelte/lib/HardDrives";
+  import ListNumbers from "phosphor-svelte/lib/ListNumbers";
   import SquaresFour from "phosphor-svelte/lib/SquaresFour";
   import Stack from "phosphor-svelte/lib/Stack";
   import { ago } from "$components/account/relative.js";
   import Chip from "$components/ui/Chip.svelte";
+  import BackgroundPriority from "./BackgroundPriority.svelte";
   import LiveBadge from "./status/LiveBadge.svelte";
   import Meter from "./status/Meter.svelte";
   import Num from "./status/Num.svelte";
@@ -65,6 +67,14 @@
     {#if pressure && !strained}<Chip label="Pressure normal" tone="success" title="Background work runs: plugin tasks, metadata and search indexing." />{/if}
     {#if s}<span class="meta">{s.host.hostname} · {s.host.osVersion ?? s.host.osName} · kernel {s.host.kernelVersion ?? "?"} · {s.host.arch} · host up {uptime(s.host.uptimeSeconds)}</span>{/if}
   </div>
+
+  <section class="panel dense">
+    <header class="panel-head">
+      <span class="panel-icon"><ListNumbers size={18} /></span>
+      <div><h2>What comes first</h2><p>Playback, pages and uploads never wait. This is how long background work waits for a busy host before running anyway.</p></div>
+    </header>
+    <BackgroundPriority />
+  </section>
 
   {#if !s}
     <div class="diag-cols">{#each Array(4) as _}<div class="panel skeleton tall"></div>{/each}</div>

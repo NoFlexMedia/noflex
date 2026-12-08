@@ -11,7 +11,7 @@
 
 use std::sync::Arc;
 
-use async_graphql::{Context, InputObject, Object};
+use async_graphql::{Context, InputObject, Object, SimpleObject};
 use noflex_core::{DomainEvent, DomainEventBus, ExternalId, MetadataStatus, WorkField, WorkId};
 pub use noflex_core::{model::WorkKind, providers::MetadataMatch};
 use noflex_plugin_host::{ArtworkCandidate, MetadataService, PluginRegistry, PriorityTable};
@@ -117,8 +117,37 @@ pub struct WorkFieldsInput {
 #[derive(Default)]
 pub struct MetadataQuery;
 
+/// One plugin in [`MetadataQuery::provider_ranking`], best first.
+#[derive(SimpleObject, Debug, Clone)]
+pub struct ProviderRank {
+    pub plugin_id: String,
+    /// Higher is asked first; set per kind with `setPluginOverride`.
+    pub priority: i32,
+}
+
 #[Object]
 impl MetadataQuery {
+    /// The plugins `hook` asks about a `workKind` title, in the order it
+    /// asks them, leaving out those that don't serve that kind. A library
+    /// that names providers of its own uses those instead. Administrator only.
+    async fn provider_ranking(
+        &self,
+        ctx: &Context<'_>,
+        hook: HookKind,
+        work_kind: WorkKind,
+    ) -> async_graphql::Result<Vec<ProviderRank>> {
+        crate::access::require_admin(ctx)?;
+        Ok(service(ctx)?
+            .ranking(hook, work_kind)
+            .await
+            .into_iter()
+            .map(|(id, priority)| ProviderRank {
+                plugin_id: id.0,
+                priority,
+            })
+            .collect())
+    }
+
     /// Every `kind` image the loaded image providers offer for a work, to
     /// pick one by hand: the library's preferred providers first, each
     /// provider's own best first. A provider that fails is left out. Each

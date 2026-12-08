@@ -21,6 +21,7 @@ import '../account/account_widgets.dart';
 import 'admin_controller.dart';
 import 'admin_format.dart';
 import 'admin_widgets.dart';
+import 'database_encryption.dart';
 import 'local_urls.dart';
 import 'storage_folders.dart';
 
@@ -103,6 +104,15 @@ class _ServerSectionState extends State<ServerSection> {
               ),
             ),
           const LocalUrlsPanel(),
+          const AccountPanel(
+            icon: PhosphorIconsRegular.lock,
+            title: 'Encryption',
+            detail:
+                'Whether the database is encrypted on disk under database.key. '
+                'Media is never touched; encrypted photos keep their own key, '
+                'backed up in Photos.',
+            child: DatabaseEncryption(),
+          ),
           const AccountPanel(
             icon: PhosphorIconsRegular.folders,
             title: 'Storage',

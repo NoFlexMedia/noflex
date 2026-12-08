@@ -53,10 +53,12 @@ mod access;
 pub mod admin_status;
 mod auth;
 mod automatic_downloads;
+mod background_priority;
 mod browse;
 mod collections;
 mod connect;
 mod credentials;
+pub mod database_encryption;
 mod deletion;
 mod devices;
 mod discover;
@@ -97,6 +99,7 @@ mod subtitles;
 mod users;
 mod watch;
 pub use admin_status::{AdminStatusError, AdminStatusService};
+pub use background_priority::{BackgroundPriorityControl, BackgroundPrioritySettings};
 pub use connect::ConnectHub;
 pub use devices::SmartTranscodingDefaults;
 pub use erasure::Erasure;
@@ -163,7 +166,9 @@ pub struct Query(
     subtitles::SubtitlesQuery,
     filesystem::FilesystemQuery,
     storage_locations::StorageLocationsQuery,
+    database_encryption::DatabaseEncryptionQuery,
     local_urls::LocalUrlsQuery,
+    background_priority::BackgroundPriorityQuery,
     segments::SegmentsQuery,
     requests::RequestsQuery,
     reports::ReportsQuery,
@@ -218,7 +223,9 @@ pub struct Mutation(
     requests::RequestsMutation,
     reports::ReportsMutation,
     storage_locations::StorageLocationsMutation,
+    database_encryption::DatabaseEncryptionMutation,
     local_urls::LocalUrlsMutation,
+    background_priority::BackgroundPriorityMutation,
     photo_saver::PhotoSaverMutation,
     photo_admin::PhotoAdminMutation,
     photos::PhotosMutation,
@@ -1022,6 +1029,9 @@ pub struct SchemaContext {
     pub reports: Option<Arc<noflex_plugin_host::reports::ReportService>>,
     /// The background sweeps `serverActivity.tasks` lists. Absent → none.
     pub background_tasks: Option<Arc<noflex_plugin_host::BackgroundTasks>>,
+    /// The wait `setBackgroundPriority` changes. Absent → an unmonitored
+    /// handle's, which nothing waits on.
+    pub background_priority: Option<Arc<BackgroundPriorityControl>>,
     /// The configured tone-mapping curve, until an administrator picks one.
     pub tonemap_curve: Option<noflex_core::TonemapCurve>,
     /// Told when a deleted account leaves something to purge, or the last
@@ -1032,6 +1042,10 @@ pub struct SchemaContext {
     /// Absent → `storageSettings` errors with "storage locations not
     /// configured".
     pub storage_locations: Option<Arc<dyn storage_locations::StorageFolderService>>,
+    /// Whether the database is encrypted, and changing it at the next start.
+    /// Absent → `databaseEncryption` errors with "database encryption not
+    /// configured".
+    pub database_encryption: Option<Arc<dyn database_encryption::DatabaseEncryptionService>>,
     /// The Locked Folder, zip downloads and imports. Absent → they error
     /// with "Photos isn't available on this server".
     pub photo_vault: Option<Arc<dyn photos::PhotoVaultService>>,
@@ -1193,12 +1207,16 @@ pub fn build_schema(ctx: SchemaContext) -> NoflexSchema {
         builder = builder.data(public_url);
     }
     builder = builder.data(ctx.photos.unwrap_or_default());
+    builder = builder.data(ctx.background_priority.unwrap_or_default());
     builder = builder.data(
         ctx.photo_video_encoders
             .unwrap_or_else(noflex_storage::PhotoVideoEncoders::software),
     );
     if let Some(storage_locations) = ctx.storage_locations {
         builder = builder.data(storage_locations);
+    }
+    if let Some(database_encryption) = ctx.database_encryption {
+        builder = builder.data(database_encryption);
     }
     if let Some(metadata_service) = ctx.metadata_service {
         builder = builder.data(metadata_service.indexing().clone());

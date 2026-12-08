@@ -382,7 +382,7 @@ impl PhotoVaultService for PhotoVault {
         };
         let mut keys = Vec::new();
         let database = database_key_path(self.ingest.keys().path());
-        // A database made before encryption has no key to back up.
+        // An unencrypted database has no key to back up.
         if database.exists() {
             keys.push(ServerKeyExport {
                 name: crate::database_key::KEY_FILE.to_string(),

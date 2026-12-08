@@ -26,8 +26,9 @@ import '../admin/admin_controller.dart';
 import '../admin/admin_screen.dart';
 import '../discover/discover_screen.dart';
 import '../discover/notifications.dart';
-import '../onboarding/library_setup.dart';
-import '../onboarding/onboarding_screen.dart';
+import '../setup/library_setup.dart';
+import '../setup/setup_guide.dart';
+import '../setup/setup_progress.dart';
 import '../player/playback_service.dart';
 import 'home_service.dart';
 
@@ -59,9 +60,11 @@ class HomeScreen extends SignalWidget {
           null,
         ),
         (true, false) => (
-          'Point NoFlex at a folder of films, shows, music or photos to get started.',
+          'Let’s add your first library. Tell NoFlex what kind of media you '
+              'have and where it lives on the server — it finds the titles, '
+              'artwork and details for you.',
           'Add your first library',
-          () => unawaited(openOnboarding()),
+          () => unawaited(openSetupGuide(step: SetupStep.libraries)),
         ),
         (true, true) => (
           'Your libraries are empty so far — run a scan once media is in place.',
@@ -90,15 +93,27 @@ class HomeScreen extends SignalWidget {
                 message: message,
                 actionLabel: action,
                 onAction: onAction,
-                child: scanning == null
-                    ? null
-                    : const Padding(
+                child: scanning != null
+                    ? const Padding(
                         padding: EdgeInsets.only(top: 18),
                         child: SizedBox.square(
                           dimension: 22,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         ),
-                      ),
+                      )
+                    : admin &&
+                          !hasLibraries &&
+                          !session.setupProgress.value.finished
+                    ? Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: NfButton(
+                          label: 'Take the setup guide',
+                          style: NfButtonStyle.ghost,
+                          icon: const Icon(PhosphorIconsRegular.compass),
+                          onPressed: () => unawaited(openSetupGuide()),
+                        ),
+                      )
+                    : null,
               ),
             ),
           ],

@@ -169,7 +169,7 @@ class _PlaybackSectionState extends State<PlaybackSection> {
               minWidth: 480,
               children: [for (final stream in list) _StreamCard(stream)],
             ),
-          _MarkerSettings(controller: widget.controller),
+          MarkerSettings(controller: widget.controller),
         ],
       );
     },
@@ -178,15 +178,22 @@ class _PlaybackSectionState extends State<PlaybackSection> {
 
 /// Where intros, recaps and credits come from: marker providers, the
 /// server's own detection, and how often providers are asked again.
-class _MarkerSettings extends StatefulWidget {
-  const _MarkerSettings({required this.controller});
+class MarkerSettings extends StatefulWidget {
+  const MarkerSettings({
+    super.key,
+    required this.controller,
+    this.framed = true,
+  });
   final AdminController controller;
 
+  /// Off inside something framed already.
+  final bool framed;
+
   @override
-  State<_MarkerSettings> createState() => _MarkerSettingsState();
+  State<MarkerSettings> createState() => _MarkerSettingsState();
 }
 
-class _MarkerSettingsState extends State<_MarkerSettings> {
+class _MarkerSettingsState extends State<MarkerSettings> {
   final _loaded = signal(false);
   final _error = signal<String?>(null);
   final _remote = signal(true);
@@ -274,6 +281,7 @@ class _MarkerSettingsState extends State<_MarkerSettings> {
 
   @override
   Widget build(BuildContext context) => AccountPanel(
+    bare: !widget.framed,
     icon: PhosphorIconsRegular.fastForward,
     title: 'Skip markers',
     detail: 'Where intros, recaps and credits come from. Providers time them on releases of the same runtime; the server finds them itself by comparing episodes.',

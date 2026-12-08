@@ -17,6 +17,7 @@ pub mod artwork_candidates;
 pub mod attributions;
 pub mod channel_logos;
 pub mod config;
+pub mod database_encryption;
 pub mod database_key;
 pub mod discover_images;
 pub mod download;

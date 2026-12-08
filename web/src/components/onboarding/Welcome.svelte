@@ -34,7 +34,8 @@
   {:else if !libraries.length}
     <p>Let’s add your first library. Tell NoFlex what kind of media you have and where it lives on the server — it finds the titles, artwork and details for you.</p>
     <div class="row">
-      <a class="btn primary lg" href="/welcome"><Plus size={18} />Add your first library</a>
+      <a class="btn primary lg" href="/welcome?step=libraries"><Plus size={18} />Add your first library</a>
+      {#if !app.setup.finished}<a class="btn ghost lg" href="/welcome">Take the setup guide</a>{/if}
     </div>
   {:else if running.length}
     <p role="status">Scanning {names(running)}. Titles appear here as they’re found; a large collection can take a while.</p>

@@ -34,6 +34,9 @@ export const SAVED_FILTERS_KEY = "browse.savedFilters";
 
 export interface SavedFilter { name: string; rules: string }
 
+/** Preference key: how far an administrator has come through the setup guide (`$lib/setup.svelte.ts`). */
+export const SETUP_GUIDE_KEY = "admin.setupGuide";
+
 /**
  * `resetting`: the server is erasing itself back to first-run setup. `gone`:
  * the viewer just deleted their own account.
@@ -58,6 +61,8 @@ export const app = $state({
    * navigation when any holds.
    */
   photos: { libraryId: null as string | null, canCreate: false, shared: false },
+  /** The setup guide's steps this viewer has seen, and whether they finished it. */
+  setup: { seen: [] as string[], finished: false },
   error: "",
   authError: "",
 });
@@ -218,6 +223,8 @@ export async function bootstrap(): Promise<void> {
     app.showLibraries = data.preferences.some((item: { key: string; value: unknown }) => item.key === SHOW_LIBRARIES_KEY && item.value === true);
     const saved = data.preferences.find((item: { key: string; value: unknown }) => item.key === SAVED_FILTERS_KEY)?.value;
     app.savedFilters = Array.isArray(saved) ? saved : [];
+    const setup = data.preferences.find((item: { key: string; value: unknown }) => item.key === SETUP_GUIDE_KEY)?.value as { seen?: unknown; finished?: unknown } | undefined;
+    app.setup = { seen: Array.isArray(setup?.seen) ? setup.seen.filter((key): key is string => typeof key === "string") : [], finished: setup?.finished === true };
     app.playbackPrefs = data.playbackPreferences;
     app.navigation = { order: [...data.navigationPreferences.order], hidden: [...data.navigationPreferences.hidden] };
     await watchLibraries();

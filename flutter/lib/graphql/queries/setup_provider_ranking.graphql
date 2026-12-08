@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The order the server asks metadata sources in, for each kind it serves, as
+# it resolves it for a library with no provider list of its own.
+query SetupProviderRanking {
+  movies: providerRanking(hook: METADATA, workKind: MOVIE) { pluginId priority }
+  series: providerRanking(hook: METADATA, workKind: SERIES) { pluginId priority }
+  albums: providerRanking(hook: METADATA, workKind: ALBUM) { pluginId priority }
+  books: providerRanking(hook: METADATA, workKind: BOOK) { pluginId priority }
+  audiobooks: providerRanking(hook: METADATA, workKind: AUDIO_BOOK) { pluginId priority }
+}

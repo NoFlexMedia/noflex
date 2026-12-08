@@ -1,0 +1,50 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* What the setup guide's steps share. Scoped under `.setup`, the guide's page. */
+
+.setup .s-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 12px; }
+.setup .s-card { position: relative; display: grid; align-content: start; gap: 10px; padding: 18px; border-radius: var(--r-l); border: 1px solid var(--line); background: var(--surface); min-width: 0; transition: border-color var(--t) var(--ease-out), background var(--t) var(--ease-out); }
+.setup .s-card.good { border-color: rgb(110 231 168 / 0.28); }
+.setup .s-card.attention { border-color: rgb(255 193 100 / 0.3); }
+.setup .s-card-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.setup .s-card-head > div { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.setup .s-card h3 { font-size: 1rem; font-weight: 650; }
+.setup .s-card p, .setup .s-card small { color: var(--text-3); font-size: 0.85rem; line-height: 1.5; }
+.setup .s-icon { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 12px; background: var(--surface-2); color: var(--text-2); }
+.setup .s-icon.on { background: var(--accent-soft); color: var(--accent); }
+.setup .s-icon.ok { background: var(--success-soft); color: var(--success); }
+.setup .s-icon.warn { background: var(--warning-soft); color: var(--warning); }
+.setup .s-section { display: grid; gap: 12px; }
+.setup .s-section > h2 { font-size: 1.05rem; font-weight: 650; letter-spacing: -0.01em; }
+.setup .s-section > p { color: var(--text-3); font-size: 0.88rem; line-height: 1.55; margin-top: -6px; max-width: 640px; }
+.setup .s-status { display: inline-flex; align-items: center; gap: 7px; font-size: 0.84rem; font-weight: 550; color: var(--text-2); }
+.setup .s-status.ok { color: var(--success); }
+.setup .s-status.warn { color: var(--warning); }
+.setup .s-status.bad { color: var(--danger); }
+.setup .s-status.busy { color: var(--accent); }
+.setup .s-status svg { flex: none; }
+.setup .s-toggle { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: var(--r); border: 1px solid var(--line); background: var(--surface); cursor: pointer; transition: border-color var(--t), background var(--t); }
+.setup .s-toggle:hover { border-color: var(--line-strong); }
+.setup .s-toggle:has(input:checked) { background: rgb(212 255 90 / 0.04); }
+.setup .s-toggle > span { display: grid; gap: 3px; flex: 1; min-width: 0; }
+.setup .s-toggle strong { font-size: 0.94rem; font-weight: 600; }
+.setup .s-toggle small { color: var(--text-3); font-size: 0.83rem; line-height: 1.45; }
+.setup .s-toggle .switch { order: 2; }
+.setup .s-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.setup .s-note { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: var(--r); background: var(--surface-2); color: var(--text-2); font-size: 0.86rem; line-height: 1.55; }
+.setup .s-note svg { flex: none; margin-top: 2px; }
+.setup .s-note.warn { background: var(--warning-soft); }
+.setup .s-note.warn svg { color: var(--warning); }
+.setup .s-sub { color: var(--text-3); font-size: 0.85rem; }
+.setup .s-sub a, .setup .s-note a { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+
+/* Diagrams in the guide's lessons: boxes joined by a line a dot travels along. */
+.setup .flow { display: flex; align-items: stretch; gap: 0; padding: 14px 4px 4px; overflow-x: auto; }
+.setup .flow-node { display: grid; justify-items: center; align-content: start; gap: 6px; min-width: 92px; padding: 10px 8px; border-radius: var(--r); background: var(--surface-2); text-align: center; font-size: 0.76rem; color: var(--text-2); }
+.setup .flow-node strong { font-size: 0.8rem; color: var(--text); font-weight: 600; }
+.setup .flow-node.lit { background: var(--accent-soft); color: var(--accent); }
+.setup .flow-node.lit strong { color: var(--accent); }
+.setup .flow-link { position: relative; flex: 1; min-width: 28px; align-self: center; height: 1.5px; background: var(--line-strong); }
+.setup .flow-link::after { content: ""; position: absolute; top: -2.5px; left: 0; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: travel 2.4s var(--ease-in-out) infinite; animation-delay: var(--d, 0s); }
+@keyframes travel { 0% { left: 0; opacity: 0; } 15% { opacity: 1; } 85% { opacity: 1; } 100% { left: calc(100% - 6px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .setup .flow-link::after { animation: none; left: calc(50% - 3px); } }

@@ -752,6 +752,46 @@ type AutomaticDownloadPlan {
 }
 
 """
+How long background work (scans, metadata, analysis, optimized copies)
+waits for a busy server before running anyway.
+"""
+enum BackgroundPriority {
+	"""
+	Background work waits up to 30 minutes while the server is busy, three
+	hours while it's very busy.
+	"""
+	WATCHING_FIRST
+	"""
+	Up to 10 minutes, an hour while very busy: the shipped default.
+	"""
+	BALANCED
+	"""
+	Up to a minute, six while very busy.
+	"""
+	CATCH_UP
+}
+
+"""
+What the server prioritizes, and the wait in force.
+"""
+type BackgroundPrioritySettings {
+	"""
+	An administrator's choice; null leaves it to the configuration's
+	`pressure.max_defer_secs`.
+	"""
+	priority: BackgroundPriority
+	"""
+	The wait in force now, in seconds (while elevated; six times this
+	while critical).
+	"""
+	maxDeferSecs: Int!
+	"""
+	What the configuration says, which applies while `priority` is null.
+	"""
+	configMaxDeferSecs: Int!
+}
+
+"""
 A sweep's run in progress.
 """
 type BackgroundRun {
@@ -778,8 +818,8 @@ type BackgroundRun {
 	failed: Int!
 	"""
 	When the run began waiting before its next item. Waiting for the
-	host, it runs one item anyway after `pressure.max_defer_secs` (six
-	times that while critical).
+	host, it runs one item anyway after `backgroundPriority.maxDeferSecs`
+	(six times that while critical).
 	"""
 	waitingSince: DateTime
 	"""
@@ -1517,6 +1557,28 @@ type Credit {
 	one is fetched, or when it has none.
 	"""
 	photo: Image
+}
+
+"""
+Whether the database is encrypted at rest, and any change waiting for the
+next start.
+"""
+type DatabaseEncryption {
+	"""
+	Whether the database open now is encrypted, under `database.key` in
+	the data folder.
+	"""
+	encrypted: Boolean!
+	"""
+	What the next start makes it, when a change is waiting; null when
+	none is.
+	"""
+	pending: Boolean
+	"""
+	Why the last change failed, which left the database as it was; null
+	once a change succeeds or another is asked for.
+	"""
+	lastError: String
 }
 
 type DatabaseStatus {
@@ -4955,12 +5017,28 @@ type Mutation {
 	"""
 	restartServer: Boolean!
 	"""
+	Encrypt the database at rest, or stop. A change restarts the server
+	in process a moment after answering, and the database is rewritten
+	whole before it opens again, so the server is unreachable for as long
+	as copying it takes: ask `serverInfo` until it answers, then
+	`databaseEncryption` for how it went. A failure leaves the database
+	and its key as they were and says why in `lastError`. Asking for what
+	it already is cancels a waiting change. Administrator only.
+	"""
+	setDatabaseEncryption(encrypted: Boolean!): DatabaseEncryption!
+	"""
 	List where clients on the server's own network reach it, best first,
 	each a scheme, host and port alone; a trailing slash is dropped. Null
 	or an empty list leaves it to the server's configuration. Clients pick
 	it up on their next connection check. Administrator only.
 	"""
 	setLocalUrls(urls: [String!]): LocalUrlSettings!
+	"""
+	Choose how long background work waits for a busy server; null leaves
+	it to the configuration's `pressure.max_defer_secs`. Takes effect at
+	once, for work already waiting too. Administrator only.
+	"""
+	setBackgroundPriority(priority: BackgroundPriority): BackgroundPrioritySettings!
 	"""
 	Set how the caller's photos and videos `workIds` are kept, each on its
 	own; null leaves each to its library's rules again. At most 1000 at
@@ -8221,7 +8299,7 @@ enum PressureLevel {
 	"""
 	NORMAL
 	"""
-	Background work waits, up to `pressure.max_defer_secs`.
+	Background work waits, up to `backgroundPriority.maxDeferSecs`.
 	"""
 	ELEVATED
 	"""
@@ -8529,6 +8607,17 @@ type ProviderAttribution {
 	credential, so `<img src>` works as is. Null without a logo.
 	"""
 	logoUrl: String
+}
+
+"""
+One plugin in [`MetadataQuery::provider_ranking`], best first.
+"""
+type ProviderRank {
+	pluginId: String!
+	"""
+	Higher is asked first; set per kind with `setPluginOverride`.
+	"""
+	priority: Int!
 }
 
 """
@@ -8948,6 +9037,12 @@ type Query {
 	"""
 	myPluginWebhooks: [PluginWebhook!]!
 	"""
+	The plugins `hook` asks about a `workKind` title, in the order it
+	asks them, leaving out those that don't serve that kind. A library
+	that names providers of its own uses those instead. Administrator only.
+	"""
+	providerRanking(hook: HookKind!, workKind: WorkKind!): [ProviderRank!]!
+	"""
 	Every `kind` image the loaded image providers offer for a work, to
 	pick one by hand: the library's preferred providers first, each
 	provider's own best first. A provider that fails is left out. Each
@@ -9075,10 +9170,19 @@ type Query {
 	"""
 	storageSettings: StorageSettings!
 	"""
+	Whether the database is encrypted at rest. Administrator only.
+	"""
+	databaseEncryption: DatabaseEncryption!
+	"""
 	Where clients on the server's own network are sent for media.
 	Administrator only.
 	"""
 	localUrlSettings: LocalUrlSettings!
+	"""
+	How long background work waits for a busy server before running
+	anyway. Administrator only.
+	"""
+	backgroundPriority: BackgroundPrioritySettings!
 	"""
 	How marker providers and the server's own detection are set up.
 	Admin only.

@@ -15,6 +15,7 @@ class NfButton extends StatelessWidget {
     required this.label,
     this.onPressed,
     this.icon,
+    this.trailing,
     this.style = NfButtonStyle.surface,
     this.size = NfButtonSize.medium,
     this.busy = false,
@@ -25,6 +26,9 @@ class NfButton extends StatelessWidget {
   final String label;
   final VoidCallback? onPressed;
   final Widget? icon;
+
+  /// After the label: an arrow saying where it goes. Hidden while [busy].
+  final Widget? trailing;
   final NfButtonStyle style;
   final NfButtonSize size;
   final bool busy;
@@ -83,6 +87,13 @@ class NfButton extends StatelessWidget {
             ),
           ),
         ),
+        if (trailing != null && !busy) ...[
+          const SizedBox(width: 8),
+          IconTheme.merge(
+            data: IconThemeData(color: foreground, size: fontSize + 4),
+            child: trailing!,
+          ),
+        ],
       ],
     );
     return Semantics(

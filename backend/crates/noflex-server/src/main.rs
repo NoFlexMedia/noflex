@@ -180,9 +180,19 @@ async fn run(
         .with_context(|| format!("create data dir {}", cfg.data_dir.display()))?;
     let db_path = cfg.data_dir.join("noflex.db");
 
-    let encryption_key = noflex_server::database_key::database_key(&cfg.data_dir, &db_path)
-        .context("open the database key")?
-        .map(|key| *key.as_bytes());
+    // Before anything opens the database, which an encryption change replaces.
+    noflex_server::database_encryption::apply_request(&cfg.data_dir, &db_path).await;
+    let encryption_key =
+        noflex_server::database_key::database_key(&cfg.data_dir, &db_path, cfg.database_encryption)
+            .context("open the database key")?
+            .map(|key| *key.as_bytes());
+    let database_encryption = Arc::new(
+        noflex_server::database_encryption::ServerDatabaseEncryption::new(
+            cfg.data_dir.clone(),
+            encryption_key.is_some(),
+            reload.clone(),
+        ),
+    );
     let store = TursoStore::open_with_options(
         &db_path,
         noflex_storage_turso::TursoOptions {
@@ -222,6 +232,12 @@ async fn run(
     // the host reads as normal.
     let pressure_monitor = noflex_plugin_host::PressureMonitor::new(cfg.pressure.settings());
     let pressure = pressure_monitor.handle();
+    let background_priority = Arc::new(noflex_graphql::BackgroundPriorityControl::new(
+        pressure.clone(),
+    ));
+    if let Err(error) = background_priority.restore(storage.as_ref()).await {
+        tracing::warn!(%error, "can't read the background priority; using the configuration's");
+    }
     let plugin_engine_cfg = EngineConfig {
         pressure: pressure.clone(),
         inference: Arc::new(noflex_plugin_host::Inference::new(
@@ -861,9 +877,11 @@ async fn run(
             wake: segment_fetch_wake.clone(),
         }),
         background_tasks: Some(background_tasks.clone()),
+        background_priority: Some(background_priority),
         erasure: Some(erasure.clone()),
         photo_edit_wake: Some(photo_edit_wake),
         photo_conversion_wake: Some(photo_conversion_wake.clone()),
+        database_encryption: Some(database_encryption),
         storage_locations: Some(Arc::new(ServerStorageLocations::new(
             cfg.clone(),
             reload.clone(),

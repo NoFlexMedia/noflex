@@ -27,26 +27,128 @@ import '../home/home_service.dart';
 
 typedef SystemStatus = GSystemStatusFields;
 
-enum AdminSection {
-  overview('Overview', PhosphorIconsRegular.squaresFour),
-  activity('Activity', PhosphorIconsRegular.trendUp),
-  playback('Playback', PhosphorIconsRegular.play),
-  libraries('Libraries', PhosphorIconsRegular.books),
-  indexing('Indexing', PhosphorIconsRegular.magnifyingGlass),
-  transcoding('Transcoding', PhosphorIconsRegular.filmStrip),
-  acceleration('Acceleration', PhosphorIconsRegular.cpu),
-  resources('Resources', PhosphorIconsRegular.gauge),
-  plugins('Plugins', PhosphorIconsRegular.plug),
-  requests('Requests', PhosphorIconsRegular.tray),
-  reports('Reports', PhosphorIconsRegular.flag),
-  users('Users', PhosphorIconsRegular.users),
-  photos('Photos', PhosphorIconsRegular.images),
-  logs('Logs', PhosphorIconsRegular.listDashes),
-  server('Server', PhosphorIconsRegular.hardDrives);
+/// Administration's sections grouped by what an administrator comes to do,
+/// as the web's `GROUPS` (`AdminNav.svelte`): see what's going on, look after
+/// the media, look after people, tune the machine.
+enum AdminGroup {
+  overview(null),
+  watching('Watching'),
+  media('Media'),
+  people('People'),
+  server('Server');
 
-  const AdminSection(this.label, this.icon);
+  const AdminGroup(this.label);
+
+  /// Null for the group of Overview alone, which needs no heading.
+  final String? label;
+
+  List<AdminSection> get sections => [
+    for (final section in AdminSection.values)
+      if (section.group == this) section,
+  ];
+}
+
+/// In the order the navigation lists them. Each name matches the web's
+/// `?tab=` value, `server` being "General".
+enum AdminSection {
+  overview(
+    AdminGroup.overview,
+    'Overview',
+    PhosphorIconsRegular.squaresFour,
+    'What needs attention, and what’s happening now.',
+  ),
+  playback(
+    AdminGroup.watching,
+    'Now playing',
+    PhosphorIconsRegular.monitorPlay,
+    'Streams playing now, and where skip markers come from.',
+  ),
+  activity(
+    AdminGroup.watching,
+    'Activity',
+    PhosphorIconsRegular.chartBar,
+    'What’s been watched, by whom, over time.',
+  ),
+  reports(
+    AdminGroup.watching,
+    'Reports',
+    PhosphorIconsRegular.flag,
+    'Problems people have reported with titles.',
+  ),
+  libraries(
+    AdminGroup.media,
+    'Libraries',
+    PhosphorIconsRegular.books,
+    'Each library’s folders, scanning and metadata.',
+  ),
+  indexing(
+    AdminGroup.media,
+    'Scans and search',
+    PhosphorIconsRegular.listMagnifyingGlass,
+    'Scans, background work and the search index.',
+  ),
+  requests(
+    AdminGroup.media,
+    'Requests',
+    PhosphorIconsRegular.handPointing,
+    'Approvals, Discover, and the services requests go to.',
+  ),
+  plugins(
+    AdminGroup.media,
+    'Plugins',
+    PhosphorIconsRegular.plug,
+    'What each plugin does, its keys and connections.',
+  ),
+  users(
+    AdminGroup.people,
+    'Users',
+    PhosphorIconsRegular.users,
+    'Accounts, invites, restrictions and sign-ins.',
+  ),
+  photos(
+    AdminGroup.people,
+    'Photos',
+    PhosphorIconsRegular.images,
+    'Who keeps photos, how they’re stored, and the keys.',
+  ),
+  transcoding(
+    AdminGroup.server,
+    'Transcoding',
+    PhosphorIconsRegular.filmStrip,
+    'Converting video, its hardware, and optimized copies.',
+  ),
+  acceleration(
+    AdminGroup.server,
+    'Acceleration',
+    PhosphorIconsRegular.graphicsCard,
+    'Graphics hardware, accelerator packs, and where models run.',
+  ),
+  resources(
+    AdminGroup.server,
+    'Resources',
+    PhosphorIconsRegular.gauge,
+    'Load on the host, and what comes first when it’s busy.',
+  ),
+  server(
+    AdminGroup.server,
+    'General',
+    PhosphorIconsRegular.gearSix,
+    'Downloads, local network, storage and configuration.',
+  ),
+  logs(
+    AdminGroup.server,
+    'Logs',
+    PhosphorIconsRegular.terminalWindow,
+    'What the server has been saying.',
+  );
+
+  const AdminSection(this.group, this.label, this.icon, this.about);
+  final AdminGroup group;
   final String label;
   final IconData icon;
+
+  /// What it's for, under its title.
+  final String about;
 }
 
 enum LiveMode {
@@ -241,15 +343,17 @@ class LiveStatus {
 }
 
 class AdminController {
-  /// Null on a phone's section list; side by side it reads as the overview.
-  final section = signal<AdminSection?>(null);
+  final section = signal(AdminSection.overview);
 
   final admin = Query(
     getIt<GraphqlService>().client,
     GAdminReq((b) => b..fetchPolicy = FetchPolicy.NetworkOnly),
   );
 
-  final live = LiveStatus();
+  /// Made when a section first draws from it, as the setup guide's steps
+  /// never do.
+  LiveStatus get live => _live ??= LiveStatus();
+  LiveStatus? _live;
 
   void open(AdminSection next) => section.value = next;
 
@@ -261,6 +365,6 @@ class AdminController {
 
   void dispose() {
     admin.dispose();
-    live.dispose();
+    _live?.dispose();
   }
 }

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// Libraries added through onboarding, and their first scans. The onboarding
-// screen lists them and home says what's still scanning, so both read this
-// rather than polling for themselves. Reset with the session, which stops it.
+// Libraries added through the setup guide, and their first scans, as the web's
+// guide follows them with its ScanWatch. The guide lists every library's scan
+// and home says what's still scanning, so both read this rather than polling
+// for themselves. Reset with the session, which stops it.
 
 import 'dart:async';
 
@@ -61,9 +62,22 @@ class LibrarySetup {
     ],
   );
 
-  /// Whether the onboarding screen is up, where the list says what a toast
-  /// would.
+  /// Whether the setup guide is up, where its list says what a toast would.
   final onScreen = signal(false);
+
+  /// Each followed library's scan as last heard.
+  ReadonlySignal<Map<String, GScanStatusFields>> get scans => _scans.byLibrary;
+
+  /// Whether any followed library is scanning.
+  ReadonlySignal<bool> get running => _scans.running;
+
+  /// Follows libraries made elsewhere too, so the guide shows their scans.
+  void follow(Iterable<String> libraryIds) {
+    final known = _scans.byLibrary.peek();
+    for (final id in libraryIds) {
+      if (!known.containsKey(id)) unawaited(_scans.read(id));
+    }
+  }
 
   /// So a long scan shows what it's found, without reading home on every push.
   static const _fillGap = Duration(seconds: 4);
@@ -136,9 +150,16 @@ class LibrarySetup {
   }
 
   void _finished(String libraryId, GScanStatusFields scan) {
-    final name = _libraries.value
-        .firstWhere((library) => library.id == libraryId)
-        .name;
+    final name =
+        _libraries.value
+            .where((library) => library.id == libraryId)
+            .firstOrNull
+            ?.name ??
+        getIt<SessionService>().libraries.value
+            .where((library) => library.id == libraryId)
+            .firstOrNull
+            ?.name ??
+        'A library';
     _changed();
     final toasts = getIt<ToastService>();
     if (scan.state == GScanState.FAILED) {

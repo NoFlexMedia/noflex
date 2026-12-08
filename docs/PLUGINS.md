@@ -714,7 +714,7 @@ The server rates its host's pressure every 2 s as `normal`, `elevated` or `criti
 
 | Level      | What the host does                                                                                                                                                                                                                |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `elevated` | Holds background calls back: scheduled `run-task`s, `more(cursor)` continuations, queued payloads, and the host's metadata, artwork, ratings and embedding sweeps. Each runs anyway after `pressure.max_defer_secs` (10 minutes). |
+| `elevated` | Holds background calls back: scheduled `run-task`s, `more(cursor)` continuations, queued payloads, and the host's metadata, artwork, ratings and embedding sweeps. Each runs anyway after `pressure.max_defer_secs` (10 minutes), or the wait an administrator picked in Administration → Resources. |
 | `critical` | The same, waiting six times as long. When memory is the cause, it also runs at most 8 calls at once per plugin, recycles idle plugins that grew, and unloads idle models.                                                         |
 
 Calls someone is waiting on (searches, identifying a title by hand, subtitles, linking, sign-in) and `on-event` deliveries aren't held at the background pressure gate.

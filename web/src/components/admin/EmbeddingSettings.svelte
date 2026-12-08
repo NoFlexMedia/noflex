@@ -12,7 +12,8 @@
    * What computes the search index's vectors: the embedder's built-in model,
    * a model the admin chose, or an embeddings API; and where a local one
    * runs. `onchange` runs after anything that changes the index's status;
-   * `navigate(tab)` switches the admin page's tab.
+   * `navigate(tab)` switches the admin page's tab; without it, the link to
+   * Acceleration isn't offered, as where the page already shows that.
    */
   let { onchange, navigate } = $props();
 
@@ -243,7 +244,7 @@
   {#if local && source !== "api" && shown !== "api" && (local.builtinModelId || local.model)}
     <div class="device-status">
       <p>{#if searchWorkload?.inUse}Runs on <span class="mono">{searchWorkload.inUse}</span>{:else}Not loaded yet{/if}</p>
-      <button class="btn sm ghost" onclick={() => navigate("acceleration")}>Change in Acceleration</button>
+      {#if navigate}<button class="btn sm ghost" onclick={() => navigate("acceleration")}>Change in Acceleration</button>{/if}
     </div>
     {#if searchWorkload?.fellBack}<p class="warn-note"><WarningCircle size={14} />It asked for an accelerator but runs on the CPU. Install an accelerator pack in Acceleration.</p>{/if}
   {/if}

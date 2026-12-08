@@ -16,7 +16,8 @@ import '../di.dart';
 import '../features/discover/requests.dart';
 import '../features/downloads/downloads_service.dart';
 import '../features/home/home_service.dart';
-import '../features/onboarding/library_setup.dart';
+import '../features/setup/library_setup.dart';
+import '../features/setup/setup_progress.dart';
 import '../features/photos/locked/locked_folder.dart';
 import '../features/photos/photos_service.dart';
 import '../features/player/capabilities.dart';
@@ -123,6 +124,9 @@ class SessionService {
   final navigation = signal<NavArrangement>((order: [], hidden: []));
   final showLibraries = signal(false);
 
+  /// How far this administrator has come through the setup guide.
+  final setupProgress = signal(const SetupProgress());
+
   /// The viewer's own Photos library, and whether they may start one: Photos
   /// is a destination for whoever has either.
   final photoLibraryId = signal<String?>(null);
@@ -140,8 +144,8 @@ class SessionService {
   final device = signal<GDeviceFields?>(null);
   final error = signal('');
 
-  /// Whether to open on onboarding rather than home: the viewer has just made
-  /// this server, so it has nothing in it yet.
+  /// Whether to open on the setup guide rather than home: the viewer has just
+  /// made this server, so it has nothing in it yet.
   final welcome = signal(false);
 
   /// What went wrong on the way in, for the sign-in screen and "Who's watching?".
@@ -262,6 +266,9 @@ class SessionService {
             data.photoPartners.incoming.isNotEmpty ||
             data.photoAlbums.any((album) => album.access != GAlbumAccess.OWNER);
         showLibraries.value = _preference(data, showLibrariesKey) == true;
+        setupProgress.value = SetupProgress.fromJson(
+          _preference(data, setupGuideKey),
+        );
         playbackPrefs.value = PlaybackPrefs.fromFields(
           data.playbackPreferences,
         );
@@ -732,6 +739,7 @@ class SessionService {
       canCreatePhotos.value = false;
       photosShared.value = false;
       navigation.value = (order: [], hidden: []);
+      setupProgress.value = const SetupProgress();
       device.value = null;
       authError.value = message;
       signingInFor.value = null;

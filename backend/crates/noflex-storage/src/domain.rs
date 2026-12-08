@@ -1325,6 +1325,47 @@ pub struct SmartTranscodingSettings {
     pub max_version_gb: Option<u64>,
 }
 
+/// How long background work (scans, metadata, analysis, optimized copies)
+/// waits for a busy server before running anyway.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Enum)]
+pub enum BackgroundPriority {
+    /// Background work waits up to 30 minutes while the server is busy, three
+    /// hours while it's very busy.
+    WatchingFirst,
+    /// Up to 10 minutes, an hour while very busy: the shipped default.
+    Balanced,
+    /// Up to a minute, six while very busy.
+    CatchUp,
+}
+
+impl BackgroundPriority {
+    /// Longest background work waits for an elevated host; six times this
+    /// while critical.
+    pub fn max_defer(self) -> std::time::Duration {
+        std::time::Duration::from_secs(match self {
+            Self::WatchingFirst => 30 * 60,
+            Self::Balanced => 10 * 60,
+            Self::CatchUp => 60,
+        })
+    }
+
+    /// The name it's stored under.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::WatchingFirst => "watching_first",
+            Self::Balanced => "balanced",
+            Self::CatchUp => "catch_up",
+        }
+    }
+
+    /// The priority [`Self::as_str`] names; `None` for any other text.
+    pub fn parse(text: &str) -> Option<Self> {
+        [Self::WatchingFirst, Self::Balanced, Self::CatchUp]
+            .into_iter()
+            .find(|p| p.as_str() == text)
+    }
+}
+
 /// The model a vector index is built with. Vectors from different models can't be
 /// compared, so anything that changes a model's output must change this.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

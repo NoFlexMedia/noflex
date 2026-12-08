@@ -69,11 +69,14 @@ use turso::Value;
 
 mod connection;
 mod convert;
+mod copy;
 mod error;
 mod migrate;
 mod pool;
 mod repo;
 mod transaction;
+
+pub use copy::{copy_database, side_files};
 
 const DEFAULT_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -135,8 +138,8 @@ pub struct TursoOptions {
     /// How long a write keeps retrying conflicts, and a statement waits on a
     /// lock, before failing with [`StorageError::Transient`].
     pub busy_timeout: Duration,
-    /// Encrypts the database at rest. A database is made encrypted or not and
-    /// stays that way: it opens only with the key it was made with.
+    /// Encrypts the database at rest. A database opens only with the key it's
+    /// sealed under, or plain without one; [`copy_database`] changes which.
     pub encryption_key: Option<[u8; 32]>,
 }
 
@@ -2486,6 +2489,20 @@ impl Storage for TursoStore {
     async fn set_local_urls(&self, urls: Option<Vec<String>>) -> StorageResult<()> {
         transact!(self, Lane::Concurrent, |conn| {
             repo::server_settings::set_local_urls(conn, urls.as_deref())
+        })
+    }
+    async fn background_priority(
+        &self,
+    ) -> StorageResult<Option<noflex_storage::BackgroundPriority>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::server_settings::background_priority(&conn).await
+    }
+    async fn set_background_priority(
+        &self,
+        priority: Option<noflex_storage::BackgroundPriority>,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::server_settings::set_background_priority(conn, priority)
         })
     }
     async fn enabled_models(&self) -> StorageResult<Vec<String>> {

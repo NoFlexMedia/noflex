@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+fragment PhotoAnalysisModelFields on PhotoAnalysisModel {
+  name kinds license source needsAcceptance accepted state downloadedBytes totalBytes error downloadable
+}

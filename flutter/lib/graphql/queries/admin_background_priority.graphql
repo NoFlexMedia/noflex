@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# How long background work waits for a busy server; Resources and the setup guide.
+query AdminBackgroundPriority {
+  backgroundPriority { priority maxDeferSecs configMaxDeferSecs }
+}

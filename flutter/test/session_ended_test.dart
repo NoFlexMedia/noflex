@@ -12,7 +12,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:noflex/di.dart';
 import 'package:noflex/features/home/home_service.dart';
-import 'package:noflex/features/onboarding/library_setup.dart';
+import 'package:noflex/features/setup/library_setup.dart';
 import 'package:noflex/features/photos/locked/locked_folder.dart';
 import 'package:noflex/features/photos/photos_service.dart';
 import 'package:noflex/features/player/decoder_probe.dart';

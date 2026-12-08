@@ -380,7 +380,13 @@ class _FolderBrowserState extends State<FolderBrowser> {
                 children: [
                   Expanded(flex: 3, child: picked),
                   const SizedBox(width: 10),
-                  Flexible(flex: 2, child: button),
+                  Flexible(
+                    flex: 2,
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: button,
+                    ),
+                  ),
                 ],
               );
             },

@@ -47,6 +47,10 @@ pub struct Config {
     /// scripts from Google, which a server that never casts has no need of.
     #[serde(default)]
     pub cast_sdk: bool,
+    /// Make a new database encrypted at rest, with a fresh `database.key`.
+    /// Only a database not made yet follows it; an administrator changes an
+    /// existing one's.
+    pub database_encryption: bool,
     pub log: LogConfig,
     pub transcoder: TranscoderConfig,
     pub plugin: PluginConfig,
@@ -396,6 +400,7 @@ impl Default for Config {
             cache_dir,
             cross_origin: true,
             cast_sdk: false,
+            database_encryption: true,
             log: LogConfig {
                 level: "info".to_string(),
                 file: None,
@@ -697,6 +702,7 @@ pub const ENV_KEYS: &[(&str, &str)] = &[
     ("LOG_FILE", "log.file"),
     ("CROSS_ORIGIN", "cross_origin"),
     ("CAST_SDK", "cast_sdk"),
+    ("DATABASE_ENCRYPTION", "database_encryption"),
     ("TRANSCODER_HWACCEL", "transcoder.hwaccel"),
     ("TRANSCODER_FALLBACK", "transcoder.fallback"),
     ("TRANSCODER_TONEMAP_CURVE", "transcoder.tonemap_curve"),

@@ -25,7 +25,7 @@
 
   // Neither key is made until something needs it.
   const missing = (file) => file.name === "database.key"
-    ? "None: this database was made before NoFlex encrypted its database, so it isn’t encrypted."
+    ? "None: the database isn’t encrypted."
     : "Not made yet: it’s made when an encrypted library stores its first photo or a Locked Folder is set up.";
 
   let open = $state(false);

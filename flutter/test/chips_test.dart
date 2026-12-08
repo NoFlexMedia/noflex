@@ -27,7 +27,6 @@ const pillsAllowed = {
   'lib/features/photos/editor/editor_page.dart': 'the tool tabs',
   'lib/features/shell/app_shell.dart': 'the navigation bar’s indicator',
   'lib/features/detail/work_detail_screen.dart': 'a rating meter',
-  'lib/features/onboarding/onboarding_screen.dart': 'the step progress bar',
   'lib/features/rooms/watch_rooms_screen.dart':
       'the wait that stands in for the Start button',
 };

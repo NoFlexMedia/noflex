@@ -5,6 +5,7 @@
 // tick; when it goes quiet (socket down, proxy without upgrade) the feed
 // falls back to polling the query, and the tabs say which they're on.
 
+import { untrack } from "svelte";
 import { AdminStatusUpdatesStore, AdminSystemStatusStore } from "$houdini";
 import type { AdminSystemStatus$result } from "$houdini";
 import { request } from "$lib/graphql.js";
@@ -106,7 +107,10 @@ function start(): () => void {
  */
 export function useLiveStatus(): () => void {
   users += 1;
-  if (users === 1) stop = start();
+  // Starting replays the last pushed sample into the feed, synchronously.
+  // Read inside the caller's effect, that would make the effect depend on
+  // the feed it just wrote and restart it on every sample.
+  if (users === 1) stop = untrack(start);
   return () => {
     users -= 1;
     if (users === 0) {

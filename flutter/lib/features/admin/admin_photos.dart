@@ -43,6 +43,7 @@ import 'admin_controller.dart';
 import 'admin_format.dart';
 import 'admin_users.dart';
 import 'admin_widgets.dart';
+import 'photo_models.dart';
 
 typedef _Row = GAdminPhotoUsageData_photoUsageByUser;
 typedef _KeyFile = GServerKeyFilesData_serverKeyFiles;
@@ -159,7 +160,12 @@ class _PhotosSectionState extends State<PhotosSection> {
       // The section pane scrolls already.
       return AdminStack(
         gap: 24,
-        children: [usage, const _VideoPolicy(), const _KeyBackup()],
+        children: [
+          usage,
+          const PhotoVideoPolicy(),
+          const PhotoModels(),
+          const PhotoKeyBackup(),
+        ],
       );
     },
   );
@@ -233,14 +239,17 @@ typedef _VideoSettings = GPhotoVideoSettingsData_photoVideoSettings;
 /// What every library may make its video copies with, as the web's
 /// `PhotoVideoPolicy.svelte`: which encodings people may pick, which this
 /// server's hardware runs, and the most effort on the processor.
-class _VideoPolicy extends StatefulWidget {
-  const _VideoPolicy();
+class PhotoVideoPolicy extends StatefulWidget {
+  const PhotoVideoPolicy({super.key, this.framed = true});
+
+  /// Off inside something framed already.
+  final bool framed;
 
   @override
-  State<_VideoPolicy> createState() => _VideoPolicyState();
+  State<PhotoVideoPolicy> createState() => _PhotoVideoPolicyState();
 }
 
-class _VideoPolicyState extends State<_VideoPolicy> {
+class _PhotoVideoPolicyState extends State<PhotoVideoPolicy> {
   final _current = signal<_VideoSettings?>(null);
   final _allowed = signal<Set<GPhotoVideoEncoding>>({});
   final _maxEffort = signal(GPhotoVideoEffort.BALANCED);
@@ -331,7 +340,8 @@ class _VideoPolicyState extends State<_VideoPolicy> {
   };
 
   @override
-  Widget build(BuildContext context) => NfPanel(
+  Widget build(BuildContext context) => _Frame(
+    framed: widget.framed,
     child: SignalBuilder(
       builder: (context) {
         final current = _current.value;
@@ -499,14 +509,14 @@ class _EncodingToggle extends StatelessWidget {
 /// The server's key files, and saving a copy of each: without them its
 /// encrypted libraries and Locked Folders can't be read, and with them and
 /// its disks anyone can. An unencrypted library's files need neither.
-class _KeyBackup extends StatefulWidget {
-  const _KeyBackup();
+class PhotoKeyBackup extends StatefulWidget {
+  const PhotoKeyBackup({super.key});
 
   @override
-  State<_KeyBackup> createState() => _KeyBackupState();
+  State<PhotoKeyBackup> createState() => _PhotoKeyBackupState();
 }
 
-class _KeyBackupState extends State<_KeyBackup> {
+class _PhotoKeyBackupState extends State<PhotoKeyBackup> {
   final _files = signal<List<_KeyFile>?>(null);
   final _error = signal<String?>(null);
 
@@ -529,8 +539,7 @@ class _KeyBackupState extends State<_KeyBackup> {
 
   // Neither key is made until something needs it.
   static String _missing(_KeyFile file) => file.name == 'database.key'
-      ? 'None: this database was made before NoFlex encrypted its database, '
-            'so it isn’t encrypted.'
+      ? 'None: the database isn’t encrypted.'
       : 'Not made yet: it’s made when an encrypted library stores its first '
             'photo or a Locked Folder is set up.';
 
@@ -745,4 +754,14 @@ class _ExportKeysState extends State<_ExportKeys> {
       ),
     ),
   );
+}
+
+/// A panel, or just its content where it sits in a frame already.
+class _Frame extends StatelessWidget {
+  const _Frame({required this.framed, required this.child});
+  final bool framed;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => framed ? NfPanel(child: child) : child;
 }

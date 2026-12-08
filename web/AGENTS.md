@@ -59,7 +59,11 @@ npm run build   # writes build/, which the next noflex-server build embeds
 
 ## Setup and admin
 
-- First run is `/welcome`. The TV links to it by QR code, so keep the path.
+- First run is `/welcome`, the setup guide. The TV links to it by QR code, so keep the path; `?step=` names a step.
+- **The guide's steps and their order live in `$lib/setup.svelte.ts` (`STEPS`)**, one component each in `components/setup/steps/`. The order is the lesson: what the server can do, where details come from, then media, then people. A step's controls are Administration's own components (or call the same mutations), so a setting has one home and the guide never drifts from it.
+- A step drives the footer only through the `setNav` it's given (a `StepNav.claim()`), kept once at mount with `untrack`: a step animating out keeps running, what it sets then is dropped, and a prop read later would be the next step's. `action` resolving to `true` keeps the guide on the step.
+- How far an administrator has come is the `admin.setupGuide` preference (`app.setup`), so it follows them between browsers; Administration offers the rest (`remaining`).
+- **Administration's sections are `GROUPS` in `components/admin/AdminNav.svelte`**: a grouped list beside the page, a sheet on narrow screens. Add a section there; its `?tab=` value is a link others keep, so never rename one.
 - Server paths are picked by browsing (`FolderBrowser`, `FolderPicker`), never only typed: the browser can't see the server's disk.
 
 ## Discovery and requests

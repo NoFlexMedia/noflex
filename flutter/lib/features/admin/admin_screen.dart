@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// The server's administration: a list of sections that sits beside the open one
-// when there's room, and leads to it when there isn't. Which section is open
-// stays a signal rather than a route, so unfolding a phone keeps the place.
+// The server's administration, as the web's: its sections grouped in a list
+// beside the open one when there's room, and in a sheet opened from a picker
+// on a phone. Which section is open stays a signal rather than a route, so
+// unfolding a phone keeps the place.
+
+import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
@@ -14,16 +17,17 @@ import '../../services/nav_service.dart';
 import '../../services/session.dart';
 import '../../theme.dart';
 import '../../widgets/nf_button.dart';
-import '../../widgets/nf_chip.dart';
+import '../../widgets/nf_press.dart';
 import '../../widgets/nf_state.dart';
 import '../browse/work_browser.dart';
-import '../reports/reports.dart';
+import '../setup/setup_guide.dart';
 import 'admin_acceleration.dart';
 import 'admin_activity.dart';
 import 'admin_controller.dart';
 import 'admin_indexing.dart';
 import 'admin_libraries.dart';
 import 'admin_logs.dart';
+import 'admin_nav.dart';
 import 'admin_overview.dart';
 import 'admin_photos.dart';
 import 'admin_playback.dart';
@@ -79,58 +83,43 @@ class _AdminScreenState extends State<AdminScreen> {
         );
       }
       final controller = _controller ??= AdminController()
-        ..section.value = widget.initial;
+        ..section.value = widget.initial ?? AdminSection.overview;
       return LayoutBuilder(
         builder: (context, constraints) {
-          final width = constraints.maxWidth;
-          if (width >= _twoPaneWidth) {
+          if (constraints.maxWidth >= _twoPaneWidth) {
             return Scaffold(
               appBar: const NfPageBar(title: 'Administration'),
               body: AdaptivePanes(
                 minWidth: _twoPaneWidth,
                 primaryFits: true,
                 splitOnFlatFold: false,
-                primary: _SectionList(controller: controller, panes: true),
+                primary: _Side(controller: controller),
                 secondary: SignalBuilder(
                   builder: (context) => _SectionPane(
                     controller: controller,
-                    section: controller.section.value ?? AdminSection.overview,
+                    section: controller.section.value,
                   ),
                 ),
               ),
             );
           }
-          return SignalBuilder(
-            builder: (context) {
-              final section = controller.section.value;
-              if (section == null) {
-                return Scaffold(
-                  appBar: const NfPageBar(title: 'Administration'),
-                  body: _SectionList(controller: controller, panes: false),
-                );
-              }
-              return PopScope(
-                canPop: false,
-                onPopInvokedWithResult: (didPop, _) {
-                  if (!didPop) controller.section.value = null;
-                },
-                child: Scaffold(
-                  appBar: AppBar(
-                    backgroundColor: NfColors.bg,
-                    surfaceTintColor: Colors.transparent,
-                    foregroundColor: NfColors.text,
-                    leading: BackButton(
-                      onPressed: () => controller.section.value = null,
-                    ),
-                    title: Text(
-                      section.label,
-                      style: nfText(17, weight: 650, letterSpacing: -0.3),
-                    ),
-                  ),
-                  body: _SectionPane(controller: controller, section: section),
-                ),
-              );
-            },
+          return Scaffold(
+            appBar: AppBar(
+              backgroundColor: NfColors.bg,
+              surfaceTintColor: Colors.transparent,
+              foregroundColor: NfColors.text,
+              titleSpacing: 0,
+              title: Align(
+                alignment: Alignment.centerLeft,
+                child: _Picker(controller: controller),
+              ),
+            ),
+            body: SignalBuilder(
+              builder: (context) => _SectionPane(
+                controller: controller,
+                section: controller.section.value,
+              ),
+            ),
           );
         },
       );
@@ -138,72 +127,119 @@ class _AdminScreenState extends State<AdminScreen> {
   );
 }
 
-class _SectionList extends SignalWidget {
-  const _SectionList({required this.controller, required this.panes});
+/// The grouped list beside the open section, under who's being administered.
+class _Side extends SignalWidget {
+  const _Side({required this.controller});
   final AdminController controller;
-
-  /// Beside the section, so one is always selected.
-  final bool panes;
 
   @override
   Widget build(BuildContext context) {
     final data = controller.admin.data.value;
     final info = data?.serverInfo;
-    final selected = panes
-        ? controller.section.value ?? AdminSection.overview
-        : null;
-    final openReports = getIt<ReportsService>().openCount.value;
-    int? countOf(AdminSection section) => switch (section) {
-      AdminSection.libraries => data?.libraries.length,
-      AdminSection.plugins => data?.plugins.length,
-      AdminSection.users => data?.users.length,
-      _ => null,
-    };
     return DecoratedBox(
-      decoration: BoxDecoration(
-        border: panes
-            ? const Border(right: BorderSide(color: NfColors.line))
-            : null,
+      decoration: const BoxDecoration(
+        border: Border(right: BorderSide(color: NfColors.line)),
       ),
-      child: ConstrainedBox(
-        constraints: panes
-            ? const BoxConstraints(minWidth: 170, maxWidth: 280)
-            : const BoxConstraints(),
+      child: SizedBox(
+        width: 248,
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 12, 24),
-          child: _fitWhenBeside(
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (info != null && !panes)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 0, 10, 14),
-                    child: Text(
-                      '${info.name} · v${info.version} · ${info.backend} storage',
-                      style: NfType.caption,
+          padding: const EdgeInsets.fromLTRB(12, 18, 12, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 22),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('ADMINISTRATION', style: NfType.eyebrow),
+                    if (info != null) ...[
+                      const SizedBox(height: 4),
+                      Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(text: info.name),
+                            TextSpan(
+                              text: ' · v${info.version}',
+                              style: nfText(13, color: NfColors.text3),
+                            ),
+                          ],
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: nfText(13.5, weight: 600, color: NfColors.text2),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (data == null && controller.admin.error.value != null)
+                NfState.error(
+                  title: 'Couldn’t read the server’s state',
+                  message: controller.admin.error.value.toString(),
+                  retry: controller.admin.refetch,
+                ),
+              AdminNav(controller: controller),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// On a phone, the sections open from a sheet named by the current one.
+class _Picker extends SignalWidget {
+  const _Picker({required this.controller});
+  final AdminController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final section = controller.section.value;
+    return Semantics(
+      button: true,
+      label: 'Administration sections',
+      value: section.label,
+      excludeSemantics: true,
+      child: NfPressable(
+        builder: (context, onPress) => Material(
+          color: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(NfRadii.s),
+            side: const BorderSide(color: NfColors.lineStrong),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onHighlightChanged: onPress,
+            onTap: () => unawaited(_open(context)),
+            child: Container(
+              height: 36,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AnimatedSwitcher(
+                    duration: NfMotion.base,
+                    child: Icon(
+                      section.icon,
+                      key: ValueKey(section),
+                      size: 18,
+                      color: NfColors.accent,
                     ),
                   ),
-                if (data == null && controller.admin.error.value != null)
-                  NfState.error(
-                    title: 'Couldn’t read the server’s state',
-                    message: controller.admin.error.value.toString(),
-                    retry: controller.admin.refetch,
+                  const SizedBox(width: 8),
+                  Text(
+                    'Administration',
+                    style: nfText(14, weight: 600, color: NfColors.text2),
                   ),
-                for (final section in AdminSection.values)
-                  _SectionItem(
-                    section: section,
-                    selected: section == selected,
-                    count: countOf(section),
-                    // What waits for someone, rather than how many there are.
-                    badge:
-                        section == AdminSection.reports &&
-                            (openReports ?? 0) > 0
-                        ? openReports
-                        : null,
-                    chevron: !panes,
-                    onTap: () => controller.open(section),
+                  const SizedBox(width: 6),
+                  const Icon(
+                    PhosphorIconsRegular.caretUpDown,
+                    size: 14,
+                    color: NfColors.text2,
                   ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -211,85 +247,130 @@ class _SectionList extends SignalWidget {
     );
   }
 
-  // Beside a section it takes what its labels need and leaves the rest; a
-  // ListView couldn't measure them. Alone on a phone it spans the screen, so
-  // rows reach the edge with their chevrons.
-  Widget _fitWhenBeside(Widget list) =>
-      panes ? IntrinsicWidth(child: list) : list;
-}
-
-class _SectionItem extends StatelessWidget {
-  const _SectionItem({
-    required this.section,
-    required this.selected,
-    required this.count,
-    required this.chevron,
-    required this.onTap,
-    this.badge,
-  });
-
-  final AdminSection section;
-  final bool selected;
-  final int? count;
-  final int? badge;
-  final bool chevron;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 1),
-    child: Semantics(
-      selected: selected,
-      button: true,
-      child: Material(
-        color: selected ? NfColors.surface3 : Colors.transparent,
-        borderRadius: BorderRadius.circular(NfRadii.s),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: 10,
-              vertical: chevron ? 13 : 10,
-            ),
-            child: Row(
+  Future<void> _open(BuildContext context) =>
+      getIt<NavService>().openSheet<void>(
+        (sheet) => SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(12, 20, 12, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Icon(
-                  section.icon,
-                  size: 19,
-                  color: selected ? NfColors.accent : NfColors.text2,
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+                  child: Text('Administration', style: NfType.sectionTitle),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    section.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: nfText(
-                      14,
-                      weight: selected ? 600 : 500,
-                      color: selected ? NfColors.text : NfColors.text2,
-                    ),
-                  ),
+                AdminNav(
+                  controller: controller,
+                  onPick: () => Navigator.of(sheet).pop(),
                 ),
-                if (count != null) Text('$count', style: NfType.caption),
-                if (badge case final badge?)
-                  NfBadge(badge, label: '$badge open'),
-                if (chevron) ...[
-                  const SizedBox(width: 6),
-                  const Icon(
-                    PhosphorIconsRegular.caretRight,
-                    size: 15,
-                    color: NfColors.text3,
-                  ),
-                ],
               ],
             ),
           ),
         ),
-      ),
-    ),
+      );
+}
+
+/// The open section's title and what it's for, rising in as it changes.
+class _SectionHead extends StatelessWidget {
+  const _SectionHead({required this.section});
+  final AdminSection section;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(section.label, style: NfType.pageTitle),
+      const SizedBox(height: 6),
+      Text(section.about, style: NfType.bodyMuted),
+    ],
   );
+}
+
+/// What's left of the setup guide, offered on the overview until it's done.
+class _Resume extends SignalWidget {
+  const _Resume();
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = getIt<SessionService>().setupProgress.value;
+    final left = progress.remaining;
+    if (left == 0 || progress.seen.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 22),
+      child: Semantics(
+        button: true,
+        child: NfPressable(
+          scale: 0.985,
+          builder: (context, onPress) => Material(
+            color: const Color(0x0DD4FF5A),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(NfRadii.l),
+              side: const BorderSide(color: Color(0x40D4FF5A)),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onHighlightChanged: onPress,
+              hoverColor: const Color(0x0AD4FF5A),
+              onTap: () => unawaited(openSetupGuide()),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 2,
+                        children: [
+                          Text(
+                            'Finish setting up',
+                            style: nfText(15, weight: 650),
+                          ),
+                          Text(
+                            '$left ${left == 1 ? 'step' : 'steps'} of the setup guide left, each a minute or two.',
+                            style: NfType.small,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Text(
+                      'Continue',
+                      style: nfText(14, weight: 650, color: NfColors.accent),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Fades a section up a little as it opens.
+class _Arrive extends StatelessWidget {
+  const _Arrive({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.disableAnimationsOf(context)) return child;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: NfMotion.slow,
+      curve: NfMotion.easeOut,
+      builder: (context, t, child) => Opacity(
+        opacity: t,
+        child: Transform.translate(
+          offset: Offset(0, NfMotion.rise * (1 - t)),
+          child: child,
+        ),
+      ),
+      child: child,
+    );
+  }
 }
 
 class _SectionPane extends StatelessWidget {
@@ -304,24 +385,36 @@ class _SectionPane extends StatelessWidget {
       // A fresh position per section: one's scroll offset means nothing to the
       // next.
       key: ValueKey(section),
-      padding: EdgeInsets.fromLTRB(gutter, 16, gutter, 32),
-      child: switch (section) {
-        AdminSection.overview => OverviewSection(controller: controller),
-        AdminSection.activity => ActivitySection(controller: controller),
-        AdminSection.playback => PlaybackSection(controller: controller),
-        AdminSection.libraries => LibrariesSection(controller: controller),
-        AdminSection.indexing => IndexingSection(controller: controller),
-        AdminSection.transcoding => const TranscodingSection(),
-        AdminSection.acceleration => const AccelerationSection(),
-        AdminSection.resources => ResourcesSection(live: controller.live),
-        AdminSection.plugins => PluginsSection(controller: controller),
-        AdminSection.requests => RequestsSection(controller: controller),
-        AdminSection.reports => ReportsSection(controller: controller),
-        AdminSection.users => UsersSection(controller: controller),
-        AdminSection.photos => PhotosSection(controller: controller),
-        AdminSection.logs => const LogsSection(),
-        AdminSection.server => ServerSection(controller: controller),
-      },
+      padding: EdgeInsets.fromLTRB(gutter, 20, gutter, 32),
+      child: _Arrive(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _SectionHead(section: section),
+            if (section == AdminSection.overview) const _Resume(),
+            const SizedBox(height: 26),
+            _body(),
+          ],
+        ),
+      ),
     );
   }
+
+  Widget _body() => switch (section) {
+    AdminSection.overview => OverviewSection(controller: controller),
+    AdminSection.activity => ActivitySection(controller: controller),
+    AdminSection.playback => PlaybackSection(controller: controller),
+    AdminSection.libraries => LibrariesSection(controller: controller),
+    AdminSection.indexing => IndexingSection(controller: controller),
+    AdminSection.transcoding => const TranscodingSection(),
+    AdminSection.acceleration => const AccelerationSection(),
+    AdminSection.resources => ResourcesSection(live: controller.live),
+    AdminSection.plugins => PluginsSection(controller: controller),
+    AdminSection.requests => RequestsSection(controller: controller),
+    AdminSection.reports => ReportsSection(controller: controller),
+    AdminSection.users => UsersSection(controller: controller),
+    AdminSection.photos => PhotosSection(controller: controller),
+    AdminSection.logs => const LogsSection(),
+    AdminSection.server => ServerSection(controller: controller),
+  };
 }

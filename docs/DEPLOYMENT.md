@@ -150,10 +150,18 @@ Set `backup.dir` to a folder on another volume ([keys](CONFIGURATION.md#backups)
 
 - Each `backup-<RFC3339>.sql` is a complete copy of the database, despite the extension, encrypted as the database is.
 - To restore, stop the server, move `noflex.db` and any `noflex.db-*` files out of `data_dir`, copy the backup in as `noflex.db`, and start the server.
-- **`database.key` in `data_dir` encrypts the database and its backups.** Back it up apart from them: without it neither opens, and the server refuses to start rather than make a new one. A database made before NoFlex encrypted its database stays unencrypted, and so do its backups, which hold each user's keys to the servers they've linked: store those as you would passwords.
+- **`database.key` in `data_dir` encrypts the database and its backups.** Back it up apart from them: without it neither opens, and the server refuses to start rather than make a new one. An unencrypted database has no key, and neither do its backups, which hold each user's keys to the servers they've linked: store those as you would passwords.
 - `jwt.key` in `data_dir` signs sessions; without it, everyone signs in again. `optimized/` can be left out, as the server prepares versions again as needed.
 - **`photos.key` in `data_dir` is the only way into every encrypted Photos library.** Back it up with the photos folder (`photos.dir`), but keep the copies apart: either alone is useless, together they're everyone's pictures. Lose the key and the encrypted photos are gone for good; the server refuses to start rather than make a new one. See [Photos](#photos) for saving a copy from the web client.
 - **A scheduled backup is the database alone.** Once anyone keeps photos, back it up with the photos folder as one, as [Backing up Photos](#backing-up-photos) says.
+
+### Encryption at rest
+
+A new database is encrypted (AEGIS-256) under a fresh `database.key`, unless `database_encryption` is `false` ([keys](CONFIGURATION.md#server)). An administrator can encrypt an existing database, or stop, from the admin UI (`setDatabaseEncryption`):
+
+- **The change happens at the next start**, which the server begins a moment after it's asked. Before the database opens, it's copied whole into `noflex-converting.db` beside it, sealed the new way, checked table by table and synced, and only then renamed over `noflex.db`. The server is unreachable while the copy is made, and needs free space for a second copy of the database.
+- **The key follows the database.** Encrypting makes a fresh key as `database.key.new`, which becomes `database.key` once the encrypted database is in place; back it up then. Decrypting renames `database.key` to `database.key.retired-<unix seconds>` once the plain database is in place: backups made while it was encrypted open only with that key, so keep it (and its backed-up copy) for as long as you keep those backups.
+- **A change that fails leaves the database and its key as they were.** The server starts as before, logs why, and `databaseEncryption.lastError` says it failed; it isn't tried again until asked.
 
 ## Photos
 

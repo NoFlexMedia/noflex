@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use noflex_storage::{
-    PhotoVideoEffort, PhotoVideoEncoding, PhotoVideoPolicy,
+    BackgroundPriority, PhotoVideoEffort, PhotoVideoEncoding, PhotoVideoPolicy,
     error::{StorageError, StorageResult},
 };
 use turso::{Connection, Value};
@@ -58,6 +58,40 @@ pub(crate) async fn set_local_urls(
         "INSERT INTO server_settings (id, local_urls) VALUES (1, ?1) \
          ON CONFLICT(id) DO UPDATE SET local_urls = excluded.local_urls",
         vec![urls],
+    )
+    .await
+    .map_err(map_turso)?;
+    Ok(())
+}
+
+pub(crate) async fn background_priority(
+    conn: &Connection,
+) -> StorageResult<Option<BackgroundPriority>> {
+    let mut rows = conn
+        .query("SELECT background_priority FROM server_settings", ())
+        .await
+        .map_err(map_turso)?;
+    let Some(row) = rows.next().await.map_err(map_turso)? else {
+        return Ok(None);
+    };
+    col_text_opt(&row.get_value(0).map_err(map_turso)?)?
+        .map(|priority| {
+            BackgroundPriority::parse(&priority).ok_or_else(|| {
+                StorageError::Backend(format!("unknown background priority: {priority}").into())
+            })
+        })
+        .transpose()
+}
+
+pub(crate) async fn set_background_priority(
+    conn: &Connection,
+    priority: Option<BackgroundPriority>,
+) -> StorageResult<()> {
+    let priority = priority.map_or(Value::Null, |p| Value::Text(p.as_str().into()));
+    conn.execute(
+        "INSERT INTO server_settings (id, background_priority) VALUES (1, ?1) \
+         ON CONFLICT(id) DO UPDATE SET background_priority = excluded.background_priority",
+        vec![priority],
     )
     .await
     .map_err(map_turso)?;

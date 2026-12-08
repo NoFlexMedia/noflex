@@ -21,7 +21,7 @@
 // anything; memory climbs at once, as running out of it is what does damage.
 // Every resource steps down only after `COOL_DOWN` below its threshold.
 
-use std::{fmt, time::Duration};
+use std::{fmt, sync::Arc, time::Duration};
 
 use async_graphql::{Enum, SimpleObject};
 use time::OffsetDateTime;
@@ -77,7 +77,7 @@ pub enum Level {
     /// Background work runs.
     #[default]
     Normal,
-    /// Background work waits, up to `pressure.max_defer_secs`.
+    /// Background work waits, up to `backgroundPriority.maxDeferSecs`.
     Elevated,
     /// Background work waits longer, plugins run fewer calls at once, and
     /// idle memory is reclaimed when memory is the cause.
@@ -228,12 +228,13 @@ impl Pressure {
     }
 }
 
-/// How background work yields to pressure.
+/// How background work yields to pressure, as a monitor starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PressureSettings {
     /// Longest a [`BackgroundGate`] holds work back while the host is
     /// elevated; six times this while critical. A host that never quiets
-    /// still makes progress, slowly.
+    /// still makes progress, slowly. [`PressureHandle::set_max_defer`]
+    /// changes it later.
     pub max_defer: Duration,
 }
 
@@ -245,12 +246,13 @@ impl Default for PressureSettings {
     }
 }
 
-/// Read side of the host's pressure. Cheap to clone; every clone sees the
-/// same monitor.
+/// Read side of the host's pressure, and how long background work waits
+/// it out. Cheap to clone; every clone sees the same monitor and the same
+/// wait.
 #[derive(Debug, Clone)]
 pub struct PressureHandle {
     rx: watch::Receiver<Pressure>,
-    settings: PressureSettings,
+    max_defer: Arc<watch::Sender<Duration>>,
 }
 
 impl Default for PressureHandle {
@@ -266,8 +268,25 @@ impl PressureHandle {
         let (_, rx) = watch::channel(Pressure::default());
         Self {
             rx,
-            settings: PressureSettings::default(),
+            max_defer: Arc::new(watch::channel(PressureSettings::default().max_defer).0),
         }
+    }
+
+    /// Longest a gate holds work back while what it uses is elevated; six
+    /// times this while critical.
+    pub fn max_defer(&self) -> Duration {
+        *self.max_defer.borrow()
+    }
+
+    /// Changes [`Self::max_defer`] for every handle of this monitor. Gates
+    /// take it from their next check, and one already waiting checks again
+    /// at once, counting the time it has waited so far.
+    pub fn set_max_defer(&self, max_defer: Duration) {
+        self.max_defer.send_if_modified(|current| {
+            let changed = *current != max_defer;
+            *current = max_defer;
+            changed
+        });
     }
 
     /// The latest judgement.
@@ -324,7 +343,7 @@ pub struct BackgroundGate {
 impl BackgroundGate {
     /// Whether the work may run now: with the resources it uses at
     /// [`Level::Normal`], or once it has
-    /// waited [`PressureSettings::max_defer`] (six times that while critical)
+    /// waited [`PressureHandle::max_defer`] (six times that while critical)
     /// since it was first refused, so work on a host that never quiets still
     /// runs, one turn per wait. An admission restarts the wait.
     pub fn try_admit(&mut self) -> bool {
@@ -349,8 +368,10 @@ impl BackgroundGate {
     /// handle whose monitor is gone.
     pub async fn admit(&mut self) {
         let mut rx = self.handle.subscribe();
+        let mut max_defer = self.handle.max_defer.subscribe();
         loop {
             rx.borrow_and_update();
+            max_defer.borrow_and_update();
             if self.try_admit() {
                 return;
             }
@@ -362,13 +383,15 @@ impl BackgroundGate {
                 changed = rx.changed() => if changed.is_err() {
                     return;
                 },
+                // Never an error: this gate's handle holds the sender.
+                _ = max_defer.changed() => {}
                 () = sleep(limit.saturating_sub(waited)) => {}
             }
         }
     }
 
     fn limit(&self, level: Level) -> Option<Duration> {
-        let max_defer = self.handle.settings.max_defer;
+        let max_defer = self.handle.max_defer();
         match level {
             Level::Normal => None,
             Level::Elevated => Some(max_defer),
@@ -381,7 +404,7 @@ impl BackgroundGate {
 #[derive(Debug)]
 pub struct PressureMonitor {
     tx: watch::Sender<Pressure>,
-    settings: PressureSettings,
+    max_defer: Arc<watch::Sender<Duration>>,
     states: [Smoothed; 4],
 }
 
@@ -390,7 +413,7 @@ impl PressureMonitor {
         let (tx, _) = watch::channel(Pressure::default());
         Self {
             tx,
-            settings,
+            max_defer: Arc::new(watch::channel(settings.max_defer).0),
             states: Default::default(),
         }
     }
@@ -399,7 +422,7 @@ impl PressureMonitor {
     pub fn handle(&self) -> PressureHandle {
         PressureHandle {
             rx: self.tx.subscribe(),
-            settings: self.settings,
+            max_defer: self.max_defer.clone(),
         }
     }
 
@@ -831,6 +854,25 @@ mod tests {
         sleep(DEFER.max_defer / 2).await;
         assert!(gate.try_admit());
         assert!(!gate.try_admit(), "an admission restarts the wait");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_new_wait_reaches_gates_already_waiting() {
+        let (mut monitor, mut gate) = gate(DEFER);
+        monitor.observe(memory(1.2), Instant::now());
+        let handle = monitor.handle();
+        let started = Instant::now();
+        let shorten = async {
+            sleep(Duration::from_secs(10)).await;
+            handle.set_max_defer(Duration::from_secs(20));
+        };
+        tokio::join!(gate.admit(), shorten);
+        assert_eq!(started.elapsed(), Duration::from_secs(20));
+
+        handle.set_max_defer(Duration::from_secs(120));
+        let started = Instant::now();
+        gate.admit().await;
+        assert_eq!(started.elapsed(), Duration::from_secs(120));
     }
 
     #[test]

@@ -8,7 +8,7 @@ import 'di.dart';
 import 'features/auth/connect_screen.dart';
 import 'features/auth/profiles_screen.dart';
 import 'features/downloads/downloads_screen.dart';
-import 'features/onboarding/onboarding_screen.dart';
+import 'features/setup/guide_screen.dart';
 import 'features/player/mini_player.dart';
 import 'features/shell/app_shell.dart';
 import 'services/nav_service.dart';
@@ -82,7 +82,7 @@ class _AppFrame extends SignalWidget {
           AppPhase.setup => const SetupScreen(),
           AppPhase.profiles => const ProfilesScreen(),
           AppPhase.auth => const SignInScreen(),
-          AppPhase.app when session.welcome.value => OnboardingScreen(
+          AppPhase.app when session.welcome.value => SetupGuideScreen(
             onDone: () => session.welcome.value = false,
           ),
           AppPhase.app => const AppShell(),

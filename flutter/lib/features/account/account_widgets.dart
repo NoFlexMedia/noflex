@@ -17,6 +17,7 @@ class AccountPanel extends StatelessWidget {
     this.detail,
     this.trailing,
     this.trailingFits = false,
+    this.bare = false,
   });
 
   final IconData icon;
@@ -33,11 +34,17 @@ class AccountPanel extends StatelessWidget {
   final bool trailingFits;
   final Widget child;
 
+  /// Without its frame, inside something framed already (a setup guide's
+  /// fold), so it isn't a card inside a card.
+  final bool bare;
+
   @override
-  Widget build(BuildContext context) => NfPanel(
-    padding: const EdgeInsets.all(18),
-    child: LayoutBuilder(builder: _build),
-  );
+  Widget build(BuildContext context) => bare
+      ? LayoutBuilder(builder: _build)
+      : NfPanel(
+          padding: const EdgeInsets.all(18),
+          child: LayoutBuilder(builder: _build),
+        );
 
   Widget _build(BuildContext context, BoxConstraints constraints) {
     final narrow = constraints.maxWidth <= 480;

@@ -7,6 +7,7 @@ The `noflex` binary: config, wiring, HTTP routes, and the background workers. Se
 - **Storage folders are edited in the user-tier config file** (`src/storage_locations.rs`, with `toml_edit` so comments survive). Never write the system-tier file.
 - **A new data folder is filled at start, never by the mutation** (`relocate_data`, before every `run`), so a server can't come up on an empty folder while its data sits in the old one.
 - **`restartServer` is `Exit::Reload`**: `run` starts again in process with the config files reread.
+- **Database encryption changes at a start, never in the mutation** (`src/database_encryption.rs`): `setDatabaseEncryption` leaves a marker in the data folder and reloads, and `apply_request` copies the database sealed the other way before `run` opens it. Only a copy that's checked and synced replaces it, and the key changes only after the swap; any failure before that leaves both as they were and clears the marker.
 
 ## Streaming sessions
 

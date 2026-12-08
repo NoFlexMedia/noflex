@@ -326,6 +326,23 @@ impl MetadataService {
         out
     }
 
+    /// The plugins `hook` asks about a `kind` work in a library that names
+    /// no providers of its own, best first, each with its priority: what
+    /// [`Self::candidates`] gives such a library.
+    pub async fn ranking(&self, hook: HookKind, kind: WorkKind) -> Vec<(PluginId, i32)> {
+        let ids = self.default_candidates(hook, kind).await;
+        let Some(table) = &self.priority else {
+            return ids.into_iter().map(|id| (id, 0)).collect();
+        };
+        let table = table.read().await;
+        ids.into_iter()
+            .map(|id| {
+                let priority = table.priority(&id, hook, work_kind_filter(kind));
+                (id, priority)
+            })
+            .collect()
+    }
+
     async fn default_candidates(&self, hook: HookKind, kind: WorkKind) -> Vec<PluginId> {
         let mut out = Vec::new();
         // A ranking holds every exporter of the hook, whatever it serves: one

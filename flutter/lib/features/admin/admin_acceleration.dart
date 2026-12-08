@@ -14,7 +14,6 @@ import '../../di.dart';
 import '../../graphql/__generated__/schema.schema.gql.dart';
 import '../../graphql/queries/__generated__/admin_inference.data.gql.dart';
 import '../../graphql/queries/__generated__/admin_inference.req.gql.dart';
-import '../../graphql/queries/__generated__/admin_inference.var.gql.dart';
 import '../../graphql/queries/__generated__/cancel_accelerator_pack_install.req.gql.dart';
 import '../../graphql/queries/__generated__/install_accelerator_pack.req.gql.dart';
 import '../../graphql/queries/__generated__/remove_accelerator_pack.req.gql.dart';
@@ -74,47 +73,73 @@ class AccelerationSection extends StatefulWidget {
   State<AccelerationSection> createState() => _AccelerationSectionState();
 }
 
-class _AccelerationSectionState extends State<AccelerationSection>
-    implements AccelerationActions {
-  late final Query<GAdminInferenceData, GAdminInferenceVars> _inference;
+class _AccelerationSectionState extends State<AccelerationSection> {
+  final _inference = InferenceController();
+
+  @override
+  void dispose() {
+    _inference.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SignalBuilder(
+    builder: (context) {
+      final query = _inference.query;
+      if (query.waiting.value) return const NfSkeletonRows(count: 3);
+      final info = query.data.value?.inference;
+      if (info == null) {
+        return NfState.error(
+          title: 'Couldn’t read where models run',
+          message: query.error.value?.toString(),
+          retry: query.refetch,
+        );
+      }
+      return AccelerationView(info: info, actions: _inference);
+    },
+  );
+}
+
+/// The server's answer to `inference` and what can be done about it: packs
+/// installed and removed, workloads moved. Asking loads ONNX Runtime on the
+/// server, so only what's about exactly that makes one.
+class InferenceController implements AccelerationActions {
+  InferenceController() {
+    _stopFollowing = effect(() {
+      final packs = query.data.value?.inference.packs;
+      untracked(() => _follow(packs?.any(_packMoving) ?? false));
+    });
+  }
+
+  final query = Query(
+    getIt<GraphqlService>().client,
+    GAdminInferenceReq((b) => b..fetchPolicy = FetchPolicy.NoCache),
+  );
   late final void Function() _stopFollowing;
   Poller? _poll;
+  var _closed = false;
 
   @override
   final Signal<Set<String>> busyPacks = signal(const {});
   @override
   final Signal<Set<String>> savingWorkloads = signal(const {});
 
-  @override
-  void initState() {
-    super.initState();
-    _inference = Query(
-      getIt<GraphqlService>().client,
-      GAdminInferenceReq((b) => b..fetchPolicy = FetchPolicy.NoCache),
-    );
-    _stopFollowing = effect(() {
-      final packs = _inference.data.value?.inference.packs;
-      untracked(() => _follow(packs?.any(_packMoving) ?? false));
-    });
-  }
-
   /// Nothing pushes a download's progress, and the server cuts every request
   /// at 10 s, so a running install is polled rather than awaited.
   void _follow(bool moving) {
     if (moving) {
-      _poll ??= Poller(_inference.refetch, const Duration(seconds: 1));
+      _poll ??= Poller(query.refetch, const Duration(seconds: 1));
     } else {
       _poll?.cancel();
       _poll = null;
     }
   }
 
-  @override
   void dispose() {
+    _closed = true;
     _stopFollowing();
     _poll?.cancel();
-    _inference.dispose();
-    super.dispose();
+    query.dispose();
   }
 
   Future<void> _busy(
@@ -124,9 +149,9 @@ class _AccelerationSectionState extends State<AccelerationSection>
   ) async {
     set.value = {...set.value, id};
     await action();
-    if (!mounted) return;
+    if (_closed) return;
     set.value = {...set.value}..remove(id);
-    _inference.refetch();
+    query.refetch();
   }
 
   @override
@@ -168,7 +193,7 @@ class _AccelerationSectionState extends State<AccelerationSection>
       confirmLabel: 'Remove',
       danger: true,
     );
-    if (!confirmed || !mounted) return;
+    if (!confirmed || _closed) return;
     await _busy(
       busyPacks,
       pack.id,
@@ -199,22 +224,6 @@ class _AccelerationSectionState extends State<AccelerationSection>
           ),
         ),
       );
-
-  @override
-  Widget build(BuildContext context) => SignalBuilder(
-    builder: (context) {
-      if (_inference.waiting.value) return const NfSkeletonRows(count: 3);
-      final info = _inference.data.value?.inference;
-      if (info == null) {
-        return NfState.error(
-          title: 'Couldn’t read where models run',
-          message: _inference.error.value?.toString(),
-          retry: _inference.refetch,
-        );
-      }
-      return AccelerationView(info: info, actions: this);
-    },
-  );
 }
 
 /// Asks before downloading a pack whose terms are more than an open license.
@@ -367,12 +376,58 @@ class AccelerationView extends SignalWidget {
         if (info.packs.isEmpty)
           Text('No packs for this platform.', style: NfType.small)
         else
-          _rows([for (final pack in info.packs) _pack(pack)]),
+          _rows([
+            for (final pack in info.packs)
+              AcceleratorPackTile(pack: pack, info: info, actions: actions),
+          ]),
       ],
     ),
   );
 
-  Widget _pack(AcceleratorPack pack) {
+  Widget _workloadsPanel() => AccountPanel(
+    icon: PhosphorIconsRegular.cpu,
+    title: 'Where models run',
+    detail: 'Each kind of model runs on its own choice of device.',
+    child: info.workloads.isEmpty
+        ? Text('No models run on this server.', style: NfType.small)
+        : _rows([
+            for (final workload in info.workloads)
+              InferenceWorkloadTile(workload: workload, actions: actions),
+          ]),
+  );
+
+  /// Rows split by hairlines.
+  Widget _rows(List<Widget> rows) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      for (final (index, row) in rows.indexed) ...[
+        if (index > 0)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 14),
+            child: Divider(height: 1, color: NfColors.line),
+          ),
+        row,
+      ],
+    ],
+  );
+}
+
+/// One accelerator pack: what it drives, where it stands, and installing or
+/// removing it.
+class AcceleratorPackTile extends SignalWidget {
+  const AcceleratorPackTile({
+    super.key,
+    required this.pack,
+    required this.info,
+    required this.actions,
+  });
+
+  final AcceleratorPack pack;
+  final InferenceInfo info;
+  final AccelerationActions actions;
+
+  @override
+  Widget build(BuildContext context) {
     final busy = actions.busyPacks.value.contains(pack.id);
     final state = pack.state;
     final installable =
@@ -384,7 +439,7 @@ class AccelerationView extends SignalWidget {
       GAcceleratorSource.SYSTEM => 'Provided by the system',
       _ => '${size(pack.downloadBytes)} download',
     };
-    final status = _status(pack);
+    final status = _status();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 8,
@@ -423,7 +478,7 @@ class AccelerationView extends SignalWidget {
             ),
           ],
         ),
-        if (state == GAcceleratorState.DOWNLOADING) _progress(pack),
+        if (state == GAcceleratorState.DOWNLOADING) _progress(),
         if (state == GAcceleratorState.LOAD_FAILED)
           Notice(
             'Couldn’t load: ${pack.error ?? 'no reason given'}',
@@ -469,7 +524,7 @@ class AccelerationView extends SignalWidget {
     );
   }
 
-  Widget? _status(AcceleratorPack pack) => switch (pack.state) {
+  Widget? _status() => switch (pack.state) {
     GAcceleratorState.LOADED => NfChip(
       'Loaded · ${plural(pack.devices ?? 0, 'device')}',
       tone: ChipTone.success,
@@ -492,7 +547,7 @@ class AccelerationView extends SignalWidget {
     _ => null,
   };
 
-  Widget _progress(AcceleratorPack pack) {
+  Widget _progress() {
     final done = pack.bytesDone ?? 0;
     final total = pack.bytesTotal;
     return Column(
@@ -512,20 +567,48 @@ class AccelerationView extends SignalWidget {
       ],
     );
   }
+}
 
-  Widget _workloadsPanel() => AccountPanel(
-    icon: PhosphorIconsRegular.cpu,
-    title: 'Where models run',
-    detail: 'Each kind of model runs on its own choice of device.',
-    child: info.workloads.isEmpty
-        ? Text('No models run on this server.', style: NfType.small)
-        : _rows([for (final workload in info.workloads) _workload(workload)]),
-  );
+/// One kind of model and the device it runs on.
+class InferenceWorkloadTile extends SignalWidget {
+  const InferenceWorkloadTile({
+    super.key,
+    required this.workload,
+    required this.actions,
+    this.compact = false,
+  });
 
-  Widget _workload(InferenceWorkload workload) {
+  final InferenceWorkload workload;
+  final AccelerationActions actions;
+
+  /// Just what it is and where it runs, for a list of them in the setup guide.
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
     final saving = actions.savingWorkloads.value.contains(workload.id);
     final inUse = workload.inUse;
     final minMemory = workload.minMemoryBytes;
+    final segments = AdminSegments<GInferenceDevice>(
+      items: [
+        for (final device in const [
+          GInferenceDevice.CPU,
+          GInferenceDevice.GPU,
+          GInferenceDevice.NPU,
+          GInferenceDevice.AUTO,
+        ])
+          (device, deviceLabel(device)),
+      ],
+      value: workload.device,
+      disabled: workload.gpuOnly
+          ? const {GInferenceDevice.CPU, GInferenceDevice.NPU}
+          : const {},
+      onChanged: (device) {
+        if (saving || device == workload.device) return;
+        actions.setDevice(workload, device);
+      },
+    );
+    if (compact) return _compact(segments);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: 4,
@@ -543,25 +626,7 @@ class AccelerationView extends SignalWidget {
         ),
         Text(workload.description, style: NfType.small),
         const SizedBox(height: 6),
-        AdminSegments<GInferenceDevice>(
-          items: [
-            for (final device in const [
-              GInferenceDevice.CPU,
-              GInferenceDevice.GPU,
-              GInferenceDevice.NPU,
-              GInferenceDevice.AUTO,
-            ])
-              (device, deviceLabel(device)),
-          ],
-          value: workload.device,
-          disabled: workload.gpuOnly
-              ? const {GInferenceDevice.CPU, GInferenceDevice.NPU}
-              : const {},
-          onChanged: (device) {
-            if (saving || device == workload.device) return;
-            actions.setDevice(workload, device);
-          },
-        ),
+        segments,
         Wrap(
           spacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
@@ -597,18 +662,42 @@ class AccelerationView extends SignalWidget {
     );
   }
 
-  /// Rows split by hairlines.
-  Widget _rows(List<Widget> rows) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      for (final (index, row) in rows.indexed) ...[
-        if (index > 0)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 14),
-            child: Divider(height: 1, color: NfColors.line),
-          ),
-        row,
-      ],
-    ],
+  /// What it is on the left and where it runs on the right, stacked when
+  /// there's no room for both.
+  Widget _compact(Widget segments) => LayoutBuilder(
+    builder: (context, constraints) {
+      final about = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 2,
+        children: [
+          Text(workload.label, style: nfText(14, weight: 600)),
+          Text(workload.description, style: NfType.caption),
+        ],
+      );
+      final narrow = constraints.maxWidth < 560;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 8,
+        children: [
+          if (narrow) ...[
+            about,
+            segments,
+          ] else
+            Row(
+              children: [
+                Expanded(child: about),
+                const SizedBox(width: 16),
+                segments,
+              ],
+            ),
+          if (workload.fellBack)
+            const Notice(
+              'It asked for an accelerator but runs on the CPU. Install an accelerator pack on This server.',
+              warn: true,
+            ),
+          if (workload.error case final error?) Notice(error, warn: true),
+        ],
+      );
+    },
   );
 }

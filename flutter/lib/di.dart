@@ -14,7 +14,7 @@ import 'features/photos/backup/backup_service.dart';
 import 'features/photos/locked/locked_folder.dart';
 import 'features/photos/photos_service.dart';
 import 'features/photos/scoped_timeline.dart';
-import 'features/onboarding/library_setup.dart';
+import 'features/setup/library_setup.dart';
 import 'services/indexing_service.dart';
 import 'features/player/decoder_probe.dart';
 import 'features/player/playback_service.dart';

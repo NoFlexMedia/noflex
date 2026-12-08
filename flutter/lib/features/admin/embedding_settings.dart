@@ -60,14 +60,16 @@ class EmbeddingSettings extends StatefulWidget {
   const EmbeddingSettings({
     super.key,
     required this.onChanged,
-    required this.onOpenAcceleration,
+    this.onOpenAcceleration,
   });
 
   /// The index's status may have moved: a new model or source.
   final VoidCallback onChanged;
 
   /// Switches to the Acceleration section, where the device is chosen.
-  final VoidCallback onOpenAcceleration;
+  /// Without it the link isn't offered: the setup guide shows where models run
+  /// on the same page.
+  final VoidCallback? onOpenAcceleration;
 
   @override
   State<EmbeddingSettings> createState() => _EmbeddingSettingsState();
@@ -668,12 +670,13 @@ class _EmbeddingSettingsState extends State<EmbeddingSettings> {
                 inUse == null ? 'Not loaded yet' : 'Runs on $inUse',
                 style: nfText(13.5, color: NfColors.text2),
               ),
-            NfButton(
-              label: 'Change in Acceleration',
-              style: NfButtonStyle.ghost,
-              size: NfButtonSize.small,
-              onPressed: widget.onOpenAcceleration,
-            ),
+            if (widget.onOpenAcceleration case final open?)
+              NfButton(
+                label: 'Change in Acceleration',
+                style: NfButtonStyle.ghost,
+                size: NfButtonSize.small,
+                onPressed: open,
+              ),
           ],
         ),
         if (search?.fellBack ?? false)

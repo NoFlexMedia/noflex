@@ -19,6 +19,7 @@
   import Chip from "$components/ui/Chip.svelte";
   import { size, stamp, uptime } from "./status/fmt.js";
   import { liveStatus, useLiveStatus } from "./status/live.svelte.js";
+  import DatabaseEncryption from "./DatabaseEncryption.svelte";
   import StorageFolders from "./StorageFolders.svelte";
 
   $effect(() => useLiveStatus());
@@ -108,6 +109,14 @@
         <div class="grow"><h2>Storage</h2><p>Where NoFlex keeps its data and caches. A folder set by the server’s environment or a read-only config file, as on NixOS, is changed where the server is deployed.</p></div>
       </header>
       <StorageFolders />
+    </section>
+
+    <section class="panel dense">
+      <header class="panel-head">
+        <span class="panel-icon"><Lock size={18} /></span>
+        <div class="grow"><h2>Encryption</h2><p>Whether the database is encrypted on disk under <code>database.key</code>. Media is never touched; encrypted photos keep their own key, backed up in Photos.</p></div>
+      </header>
+      <DatabaseEncryption />
     </section>
 
     <div class="diag-cols">

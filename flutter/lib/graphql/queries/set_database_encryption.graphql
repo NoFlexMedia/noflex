@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+mutation SetDatabaseEncryption($encrypted: Boolean!) {
+  setDatabaseEncryption(encrypted: $encrypted) { encrypted pending lastError }
+}

@@ -9,7 +9,7 @@ use crate::error::{backend_msg, map_turso};
 
 /// The cipher an encrypted database is sealed with: AEGIS-256, the fastest
 /// Turso offers on CPUs with AES instructions.
-const CIPHER: &str = "aegis256";
+pub(crate) const CIPHER: &str = "aegis256";
 
 /// Open `path` in MVCC mode, which `BEGIN CONCURRENT` needs. Index methods
 /// back the Tantivy full-text indexes the migrations create. With `key`,

@@ -174,8 +174,8 @@ pub struct BackgroundRun {
     /// Of `done`, those that failed. They're retried after a day.
     pub failed: u32,
     /// When the run began waiting before its next item. Waiting for the
-    /// host, it runs one item anyway after `pressure.max_defer_secs` (six
-    /// times that while critical).
+    /// host, it runs one item anyway after `backgroundPriority.maxDeferSecs`
+    /// (six times that while critical).
     pub waiting_since: Option<OffsetDateTime>,
     /// What it's waiting for, while it waits.
     pub waiting_for: Option<BackgroundWait>,

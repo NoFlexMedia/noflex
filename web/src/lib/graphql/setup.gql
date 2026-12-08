@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+mutation SaveSetupGuide($value: JSON!) {
+  setPreference(key: "admin.setupGuide", value: $value) { userId key value }
+}
+
+# How long background work waits for a busy server; shared by the guide and Administration → Resources.
+query AdminBackgroundPriority @cache(policy: NetworkOnly) {
+  backgroundPriority { priority maxDeferSecs configMaxDeferSecs }
+}
+
+mutation SetAdminBackgroundPriority($priority: BackgroundPriority) {
+  setBackgroundPriority(priority: $priority) { priority maxDeferSecs configMaxDeferSecs }
+}
+
+# Whether the database is encrypted at rest; shared by the guide and Administration → General.
+query AdminDatabaseEncryption @cache(policy: NetworkOnly) {
+  databaseEncryption { encrypted pending lastError }
+}
+
+mutation SetAdminDatabaseEncryption($encrypted: Boolean!) {
+  setDatabaseEncryption(encrypted: $encrypted) { encrypted pending lastError }
+}

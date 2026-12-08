@@ -124,6 +124,7 @@ where
     smart_transcoding_settings_round_trip(store).await;
     downloads_allowed_round_trip(store).await;
     local_urls_round_trip(store).await;
+    background_priority_round_trip(store).await;
     enabled_models_round_trip(store).await;
     invites_can_only_be_spent_while_valid(store).await;
     linked_servers_belong_to_their_user(store).await;
@@ -4658,6 +4659,32 @@ async fn local_urls_round_trip<S: Storage + ?Sized>(store: &S) {
     store.set_local_urls(None).await.expect("clear");
     assert_eq!(store.local_urls().await.expect("cleared"), None);
     assert!(store.downloads_allowed().await.expect("kept"));
+}
+
+async fn background_priority_round_trip<S: Storage + ?Sized>(store: &S) {
+    use crate::BackgroundPriority;
+
+    assert_eq!(store.background_priority().await.expect("default"), None);
+    for priority in [
+        BackgroundPriority::WatchingFirst,
+        BackgroundPriority::Balanced,
+        BackgroundPriority::CatchUp,
+    ] {
+        store
+            .set_background_priority(Some(priority))
+            .await
+            .expect("set");
+        assert_eq!(
+            store.background_priority().await.expect("set"),
+            Some(priority)
+        );
+    }
+    // Each setting keeps to its own column.
+    store.set_downloads_allowed(false).await.expect("refuse");
+    assert!(store.background_priority().await.expect("kept").is_some());
+    store.set_downloads_allowed(true).await.expect("allow");
+    store.set_background_priority(None).await.expect("clear");
+    assert_eq!(store.background_priority().await.expect("cleared"), None);
 }
 
 async fn smart_transcoding_settings_round_trip<S: Storage + ?Sized>(store: &S) {

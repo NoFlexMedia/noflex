@@ -1650,7 +1650,10 @@ CREATE TABLE IF NOT EXISTS server_settings (
     -- with (`PhotoVideoEncoding`); null allows every one. And the most
     -- effort a library may ask of the processor's encoders.
     photo_video_allowed    TEXT,
-    photo_video_max_effort TEXT
+    photo_video_max_effort TEXT,
+    -- How long background work waits for a busy host (`BackgroundPriority`);
+    -- null leaves it to the configuration's `pressure.max_defer_secs`.
+    background_priority    TEXT
 );
 
 -- Transcoding choices an administrator made from the web UI. A null column falls

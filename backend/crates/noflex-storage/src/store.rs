@@ -1769,6 +1769,13 @@ pub trait Storage:
     /// listed them; `None` until they do, leaving it to the configuration.
     async fn local_urls(&self) -> StorageResult<Option<Vec<String>>>;
     async fn set_local_urls(&self, urls: Option<Vec<String>>) -> StorageResult<()>;
+    /// How long background work waits for a busy host, as an administrator
+    /// chose it; `None` until they do, leaving it to the configuration.
+    async fn background_priority(&self) -> StorageResult<Option<crate::BackgroundPriority>>;
+    async fn set_background_priority(
+        &self,
+        priority: Option<crate::BackgroundPriority>,
+    ) -> StorageResult<()>;
     /// The pinned models an administrator allowed the server to download
     /// despite their terms, by dir; empty until one does.
     async fn enabled_models(&self) -> StorageResult<Vec<String>>;

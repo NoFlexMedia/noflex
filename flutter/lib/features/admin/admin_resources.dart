@@ -17,6 +17,7 @@ import 'admin_controller.dart';
 import 'admin_format.dart';
 import 'admin_overview.dart';
 import 'admin_widgets.dart';
+import 'background_priority.dart';
 
 /// Above normal, background work (plugin tasks, metadata and search
 /// indexing) waits.
@@ -108,6 +109,7 @@ class _ResourcesSectionState extends State<ResourcesSection> {
           ),
           if (status.pressure.overall != GPressureLevel.NORMAL)
             _pressure(status.pressure),
+          const _WhatComesFirst(),
           AdminColumns(
             children: [
               AccountPanel(
@@ -628,6 +630,19 @@ class _ResourcesSectionState extends State<ResourcesSection> {
     final shown = addresses.take(2).join(', ');
     return addresses.length > 2 ? '$shown +${addresses.length - 2}' : shown;
   }
+}
+
+/// How long background work waits for a busy host, chosen here.
+class _WhatComesFirst extends StatelessWidget {
+  const _WhatComesFirst();
+
+  @override
+  Widget build(BuildContext context) => const AccountPanel(
+    icon: PhosphorIconsRegular.listNumbers,
+    title: 'What comes first',
+    detail: backgroundPriorityAbout,
+    child: BackgroundPriority(),
+  );
 }
 
 Widget _pressure(GSystemStatusFields_pressure pressure) => AccountPanel(

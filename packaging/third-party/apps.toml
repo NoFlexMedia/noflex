@@ -7,7 +7,7 @@
 
 # The libmpv-builds release this describes, as packaging/libmpv/prebuilt.lock
 # pins it.
-libmpv = "0.42.0-r3"
+libmpv = "0.42.0-r5"
 
 # Full license texts that notices refer to.
 [text."LGPL-2.1"]
@@ -131,6 +131,29 @@ name = "libdovi"
 license = "MIT"
 files = ["LICENSE"]
 
+# JPEG XL, with what libjxl's pin carries as submodules: the app decodes
+# photos through libmpv (flutter/lib/utils/stills/).
+[library.libjxl]
+name = "libjxl"
+license = "BSD-3-Clause"
+files = ["LICENSE"]
+
+[library.brotli]
+name = "Brotli"
+license = "MIT"
+files = ["LICENSE"]
+
+# Apache-2.0 or BSD-3-Clause; the BSD license, which every FFmpeg flavor takes.
+[library.highway]
+name = "Highway"
+license = "BSD-3-Clause"
+files = ["LICENSE-BSD3"]
+
+[library.skcms]
+name = "skcms"
+license = "BSD-3-Clause"
+files = ["LICENSE"]
+
 # Each header carries its own MIT notice; the archive has no license file.
 [library.ffnvcodec]
 name = "nv-codec-headers"
@@ -182,9 +205,9 @@ platforms = ["android", "ios", "macos", "windows", "linux"]
 [[build.app.library]]
 id = "inter"
 
-# Every platform's libmpv is a libmpv-builds 0.42.0-r3 asset: mpv with
+# Every platform's libmpv is a libmpv-builds 0.42.0-r5 asset: mpv with
 # -Dgpl=false, linked against ffmpeg-builds' static LGPL FFmpeg SDK
-# (sdk-9.0.3-r2) and the libraries it holds, which differ by platform. Each
+# (sdk-9.0.3-r4) and the libraries it holds, which differ by platform. Each
 # platform's notices/*/SOURCE.txt in its asset names them. `source` is the
 # release's libmpv-corresponding-source.tar.gz: libmpv-builds' scripts and
 # patches, ffmpeg-builds' at the SDK's tag (FFmpeg's patches among them), and
@@ -196,7 +219,7 @@ id = "inter"
 # whose license Flutter's registry shows with media_kit's.
 [build.android]
 platforms = ["android"]
-source = { url = "https://github.com/GodTamIt/libmpv-builds/releases/download/0.42.0-r3/libmpv-corresponding-source.tar.gz", sha256 = "cd77f2acf89b97dce636ab954c4fffc22eb74de45682e44e8f276a4935d4f8f3" }
+source = { url = "https://github.com/GodTamIt/libmpv-builds/releases/download/0.42.0-r5/libmpv-corresponding-source.tar.gz", sha256 = "9349e89f4f52d90974ccf0969a8a0549673e58e46b75ddded762e57e63a1fc57" }
 
 [[build.android.library]]
 id = "mpv"
@@ -259,6 +282,30 @@ url = "https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.x
 sha256 = "ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e"
 
 [[build.android.library]]
+id = "libjxl"
+version = "0.13.0"
+url = "https://github.com/libjxl/libjxl/archive/refs/tags/v0.13.0.tar.gz"
+sha256 = "24d18c9af2d1f5a17730b3f8d3f70a5c16e5ac303f5d9d5fe9dc00cf7ca82af2"
+
+[[build.android.library]]
+id = "brotli"
+version = "1.2.1"
+url = "https://github.com/google/brotli/archive/refs/tags/v1.2.1.tar.gz"
+sha256 = "98d35d11a78dc453aebb7d10c3748f3f73ff78c8267c0dc697b8631f67bf7e8f"
+
+[[build.android.library]]
+id = "highway"
+version = "1.2.0"
+url = "https://github.com/google/highway/archive/refs/tags/1.2.0.tar.gz"
+sha256 = "7e0be78b8318e8bdbf6fa545d2ecb4c90f947df03f7aadc42c1967f019e63343"
+
+[[build.android.library]]
+id = "skcms"
+version = "96d9171"
+url = "https://github.com/google/skcms/archive/96d9171c94b937a1b5f0293de7309ac16311b722.tar.gz"
+sha256 = "9bb4b5bba0b7c04f6c2bce9ff713d61e23c9a20c4945161ae16290498ad74627"
+
+[[build.android.library]]
 id = "libxml2"
 version = "2.15.4"
 url = "https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz"
@@ -280,7 +327,7 @@ sha256 = "8eac4d1c3134f53e8eb216db6450307a737425844113e480d1e9713c142a9fa2"
 # SpatialAudioBridge, which only iOS links.
 [build.ios]
 platforms = ["ios"]
-source = { url = "https://github.com/GodTamIt/libmpv-builds/releases/download/0.42.0-r3/libmpv-corresponding-source.tar.gz", sha256 = "cd77f2acf89b97dce636ab954c4fffc22eb74de45682e44e8f276a4935d4f8f3" }
+source = { url = "https://github.com/GodTamIt/libmpv-builds/releases/download/0.42.0-r5/libmpv-corresponding-source.tar.gz", sha256 = "9349e89f4f52d90974ccf0969a8a0549673e58e46b75ddded762e57e63a1fc57" }
 
 [[build.ios.library]]
 id = "mpv"
@@ -349,6 +396,30 @@ url = "https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.x
 sha256 = "ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e"
 
 [[build.ios.library]]
+id = "libjxl"
+version = "0.13.0"
+url = "https://github.com/libjxl/libjxl/archive/refs/tags/v0.13.0.tar.gz"
+sha256 = "24d18c9af2d1f5a17730b3f8d3f70a5c16e5ac303f5d9d5fe9dc00cf7ca82af2"
+
+[[build.ios.library]]
+id = "brotli"
+version = "1.2.1"
+url = "https://github.com/google/brotli/archive/refs/tags/v1.2.1.tar.gz"
+sha256 = "98d35d11a78dc453aebb7d10c3748f3f73ff78c8267c0dc697b8631f67bf7e8f"
+
+[[build.ios.library]]
+id = "highway"
+version = "1.2.0"
+url = "https://github.com/google/highway/archive/refs/tags/1.2.0.tar.gz"
+sha256 = "7e0be78b8318e8bdbf6fa545d2ecb4c90f947df03f7aadc42c1967f019e63343"
+
+[[build.ios.library]]
+id = "skcms"
+version = "96d9171"
+url = "https://github.com/google/skcms/archive/96d9171c94b937a1b5f0293de7309ac16311b722.tar.gz"
+sha256 = "9bb4b5bba0b7c04f6c2bce9ff713d61e23c9a20c4945161ae16290498ad74627"
+
+[[build.ios.library]]
 id = "libxml2"
 version = "2.15.4"
 url = "https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz"
@@ -363,7 +434,7 @@ sha256 = "8eac4d1c3134f53e8eb216db6450307a737425844113e480d1e9713c142a9fa2"
 # libmpv-macos.zip: one universal Mpv.framework.
 [build.macos]
 platforms = ["macos"]
-source = { url = "https://github.com/GodTamIt/libmpv-builds/releases/download/0.42.0-r3/libmpv-corresponding-source.tar.gz", sha256 = "cd77f2acf89b97dce636ab954c4fffc22eb74de45682e44e8f276a4935d4f8f3" }
+source = { url = "https://github.com/GodTamIt/libmpv-builds/releases/download/0.42.0-r5/libmpv-corresponding-source.tar.gz", sha256 = "9349e89f4f52d90974ccf0969a8a0549673e58e46b75ddded762e57e63a1fc57" }
 
 [[build.macos.library]]
 id = "mpv"
@@ -424,6 +495,30 @@ id = "dav1d"
 version = "1.5.5"
 url = "https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz"
 sha256 = "ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e"
+
+[[build.macos.library]]
+id = "libjxl"
+version = "0.13.0"
+url = "https://github.com/libjxl/libjxl/archive/refs/tags/v0.13.0.tar.gz"
+sha256 = "24d18c9af2d1f5a17730b3f8d3f70a5c16e5ac303f5d9d5fe9dc00cf7ca82af2"
+
+[[build.macos.library]]
+id = "brotli"
+version = "1.2.1"
+url = "https://github.com/google/brotli/archive/refs/tags/v1.2.1.tar.gz"
+sha256 = "98d35d11a78dc453aebb7d10c3748f3f73ff78c8267c0dc697b8631f67bf7e8f"
+
+[[build.macos.library]]
+id = "highway"
+version = "1.2.0"
+url = "https://github.com/google/highway/archive/refs/tags/1.2.0.tar.gz"
+sha256 = "7e0be78b8318e8bdbf6fa545d2ecb4c90f947df03f7aadc42c1967f019e63343"
+
+[[build.macos.library]]
+id = "skcms"
+version = "96d9171"
+url = "https://github.com/google/skcms/archive/96d9171c94b937a1b5f0293de7309ac16311b722.tar.gz"
+sha256 = "9bb4b5bba0b7c04f6c2bce9ff713d61e23c9a20c4945161ae16290498ad74627"
 
 [[build.macos.library]]
 id = "libxml2"
@@ -442,7 +537,7 @@ sha256 = "8eac4d1c3134f53e8eb216db6450307a737425844113e480d1e9713c142a9fa2"
 # pinned) are in the x86_64 DLL only.
 [build.windows]
 platforms = ["windows"]
-source = { url = "https://github.com/GodTamIt/libmpv-builds/releases/download/0.42.0-r3/libmpv-corresponding-source.tar.gz", sha256 = "cd77f2acf89b97dce636ab954c4fffc22eb74de45682e44e8f276a4935d4f8f3" }
+source = { url = "https://github.com/GodTamIt/libmpv-builds/releases/download/0.42.0-r5/libmpv-corresponding-source.tar.gz", sha256 = "9349e89f4f52d90974ccf0969a8a0549673e58e46b75ddded762e57e63a1fc57" }
 
 [[build.windows.library]]
 id = "mpv"
@@ -503,6 +598,30 @@ id = "dav1d"
 version = "1.5.5"
 url = "https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz"
 sha256 = "ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e"
+
+[[build.windows.library]]
+id = "libjxl"
+version = "0.13.0"
+url = "https://github.com/libjxl/libjxl/archive/refs/tags/v0.13.0.tar.gz"
+sha256 = "24d18c9af2d1f5a17730b3f8d3f70a5c16e5ac303f5d9d5fe9dc00cf7ca82af2"
+
+[[build.windows.library]]
+id = "brotli"
+version = "1.2.1"
+url = "https://github.com/google/brotli/archive/refs/tags/v1.2.1.tar.gz"
+sha256 = "98d35d11a78dc453aebb7d10c3748f3f73ff78c8267c0dc697b8631f67bf7e8f"
+
+[[build.windows.library]]
+id = "highway"
+version = "1.2.0"
+url = "https://github.com/google/highway/archive/refs/tags/1.2.0.tar.gz"
+sha256 = "7e0be78b8318e8bdbf6fa545d2ecb4c90f947df03f7aadc42c1967f019e63343"
+
+[[build.windows.library]]
+id = "skcms"
+version = "96d9171"
+url = "https://github.com/google/skcms/archive/96d9171c94b937a1b5f0293de7309ac16311b722.tar.gz"
+sha256 = "9bb4b5bba0b7c04f6c2bce9ff713d61e23c9a20c4945161ae16290498ad74627"
 
 [[build.windows.library]]
 id = "libxml2"
@@ -538,7 +657,7 @@ id = "winpthreads"
 # PulseAudio, VA-API, libdrm). nv-codec-headers is in the x86_64 build only.
 [build.linux]
 platforms = ["linux"]
-source = { url = "https://github.com/GodTamIt/libmpv-builds/releases/download/0.42.0-r3/libmpv-corresponding-source.tar.gz", sha256 = "cd77f2acf89b97dce636ab954c4fffc22eb74de45682e44e8f276a4935d4f8f3" }
+source = { url = "https://github.com/GodTamIt/libmpv-builds/releases/download/0.42.0-r5/libmpv-corresponding-source.tar.gz", sha256 = "9349e89f4f52d90974ccf0969a8a0549673e58e46b75ddded762e57e63a1fc57" }
 
 [[build.linux.library]]
 id = "mpv"
@@ -599,6 +718,30 @@ id = "dav1d"
 version = "1.5.5"
 url = "https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz"
 sha256 = "ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e"
+
+[[build.linux.library]]
+id = "libjxl"
+version = "0.13.0"
+url = "https://github.com/libjxl/libjxl/archive/refs/tags/v0.13.0.tar.gz"
+sha256 = "24d18c9af2d1f5a17730b3f8d3f70a5c16e5ac303f5d9d5fe9dc00cf7ca82af2"
+
+[[build.linux.library]]
+id = "brotli"
+version = "1.2.1"
+url = "https://github.com/google/brotli/archive/refs/tags/v1.2.1.tar.gz"
+sha256 = "98d35d11a78dc453aebb7d10c3748f3f73ff78c8267c0dc697b8631f67bf7e8f"
+
+[[build.linux.library]]
+id = "highway"
+version = "1.2.0"
+url = "https://github.com/google/highway/archive/refs/tags/1.2.0.tar.gz"
+sha256 = "7e0be78b8318e8bdbf6fa545d2ecb4c90f947df03f7aadc42c1967f019e63343"
+
+[[build.linux.library]]
+id = "skcms"
+version = "96d9171"
+url = "https://github.com/google/skcms/archive/96d9171c94b937a1b5f0293de7309ac16311b722.tar.gz"
+sha256 = "9bb4b5bba0b7c04f6c2bce9ff713d61e23c9a20c4945161ae16290498ad74627"
 
 [[build.linux.library]]
 id = "libxml2"

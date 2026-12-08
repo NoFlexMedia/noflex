@@ -78,6 +78,34 @@
         ]
       },
       {
+        "name": "libjxl",
+        "version": "0.13.0",
+        "files": [
+          "libjxl.txt"
+        ]
+      },
+      {
+        "name": "Brotli",
+        "version": "1.2.1",
+        "files": [
+          "brotli.txt"
+        ]
+      },
+      {
+        "name": "Highway",
+        "version": "1.2.0",
+        "files": [
+          "highway.txt"
+        ]
+      },
+      {
+        "name": "skcms",
+        "version": "96d9171",
+        "files": [
+          "skcms.txt"
+        ]
+      },
+      {
         "name": "libxml2",
         "version": "2.15.4",
         "files": [
@@ -202,6 +230,34 @@
         ]
       },
       {
+        "name": "libjxl",
+        "version": "0.13.0",
+        "files": [
+          "libjxl.txt"
+        ]
+      },
+      {
+        "name": "Brotli",
+        "version": "1.2.1",
+        "files": [
+          "brotli.txt"
+        ]
+      },
+      {
+        "name": "Highway",
+        "version": "1.2.0",
+        "files": [
+          "highway.txt"
+        ]
+      },
+      {
+        "name": "skcms",
+        "version": "96d9171",
+        "files": [
+          "skcms.txt"
+        ]
+      },
+      {
         "name": "libxml2",
         "version": "2.15.4",
         "files": [
@@ -303,6 +359,34 @@
         "version": "1.5.5",
         "files": [
           "dav1d.txt"
+        ]
+      },
+      {
+        "name": "libjxl",
+        "version": "0.13.0",
+        "files": [
+          "libjxl.txt"
+        ]
+      },
+      {
+        "name": "Brotli",
+        "version": "1.2.1",
+        "files": [
+          "brotli.txt"
+        ]
+      },
+      {
+        "name": "Highway",
+        "version": "1.2.0",
+        "files": [
+          "highway.txt"
+        ]
+      },
+      {
+        "name": "skcms",
+        "version": "96d9171",
+        "files": [
+          "skcms.txt"
         ]
       },
       {
@@ -421,6 +505,34 @@
         "version": "1.5.5",
         "files": [
           "dav1d.txt"
+        ]
+      },
+      {
+        "name": "libjxl",
+        "version": "0.13.0",
+        "files": [
+          "libjxl.txt"
+        ]
+      },
+      {
+        "name": "Brotli",
+        "version": "1.2.1",
+        "files": [
+          "brotli.txt"
+        ]
+      },
+      {
+        "name": "Highway",
+        "version": "1.2.0",
+        "files": [
+          "highway.txt"
+        ]
+      },
+      {
+        "name": "skcms",
+        "version": "96d9171",
+        "files": [
+          "skcms.txt"
         ]
       },
       {
@@ -557,6 +669,34 @@
         "version": "1.5.5",
         "files": [
           "dav1d.txt"
+        ]
+      },
+      {
+        "name": "libjxl",
+        "version": "0.13.0",
+        "files": [
+          "libjxl.txt"
+        ]
+      },
+      {
+        "name": "Brotli",
+        "version": "1.2.1",
+        "files": [
+          "brotli.txt"
+        ]
+      },
+      {
+        "name": "Highway",
+        "version": "1.2.0",
+        "files": [
+          "highway.txt"
+        ]
+      },
+      {
+        "name": "skcms",
+        "version": "96d9171",
+        "files": [
+          "skcms.txt"
         ]
       },
       {

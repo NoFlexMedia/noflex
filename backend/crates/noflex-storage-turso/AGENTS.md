@@ -13,8 +13,8 @@ The Turso implementation of `Storage`, with its migrations in `migrations/`. The
 - **`photo_assets_timeline` ends with `work_id`**, so `ORDER BY taken_at DESC, work_id DESC` reads in order and stops at the `LIMIT`. Turso's sorter (`USE TEMP B-TREE FOR ORDER BY`) is slow: never sort a whole library or set for one page.
 - **A page of a place's or a person's photos is `member_page`**: down the timeline while the set is large next to the page's end, else each of its photos looked up from the set (`CROSS JOIN` keeps that join order) and ordered in Rust.
 - **A correlated subquery in a grouped `SELECT` runs for every row, not every group**: the per-place cover that did so made Places quadratic. Aggregate in one pass and merge in Rust (`places`, `cluster_summary`).
+- **A correlated scalar subquery in a `SELECT` list can be materialized without an index** (`MATERIALIZE scalar_subquery_tN` in the plan) and scanned whole for every row, depending on the order of the `WHERE` filters: `work_features`' runtime took 1.3 s for 1k works. Read the aggregate in its own grouped query and merge in Rust.
 - **Turso picks between two single-column indexes blindly** (`photo_detections` by cluster or by work inside an `EXISTS`): name the one that's selective with `INDEXED BY`.
-- **An `IN` list on a column after the first of an index can scan it** (`embeddings.target_id`): drive indexed equality lookups from a bounded `VALUES` list (`photo_vectors.rs`).
 - **A shelf of books reads down `works_author_shelf`, `works_series_shelf` or `tags_sorted` with `INDEXED BY`** and checks each book's scope through `book_shelf_groups` joined `CROSS JOIN works`, with `+works.library_id`: offered an index on the library, Turso reads the whole library once per author (`shelf_scale_tests.rs`).
 - Check a new Photos read's plan with `EXPLAIN QUERY PLAN` against a library of tens of thousands of photos; `photo_scale_tests.rs` bounds Places and people at a thousand.
 

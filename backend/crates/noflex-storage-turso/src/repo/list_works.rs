@@ -324,10 +324,11 @@ pub(crate) async fn work_features(
         push_access_filter(&mut clauses, &mut params, user);
     }
     push_kind_filter(&mut clauses, &mut params, kinds);
+    // Runtimes come from a second, grouped read: as a correlated subquery
+    // here, Turso can materialize it unindexed and scan every edition for
+    // every work, depending on the order of the filters (1.3 s for ~1k works).
     let sql = format!(
-        "SELECT id, kind, year, community_rating, added_at, \
-            (SELECT MAX(e.runtime_ms) FROM editions e WHERE e.work_id = works.id) \
-         FROM works WHERE {}",
+        "SELECT id, kind, year, community_rating, added_at FROM works WHERE {}",
         clauses.join(" AND ")
     );
     let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
@@ -344,9 +345,26 @@ pub(crate) async fn work_features(
             year: col_int_opt(&row.get_value(2).map_err(map_turso)?)?.map(|year| year as i32),
             community_rating: col_real_opt(&row.get_value(3).map_err(map_turso)?)?,
             added_at: text_to_dt(col_text(&row.get_value(4).map_err(map_turso)?)?)?,
-            runtime_ms: col_int_opt(&row.get_value(5).map_err(map_turso)?)?,
+            runtime_ms: None,
             tags: Vec::new(),
         });
+    }
+    let mut rows = conn
+        .query(
+            "SELECT e.work_id, MAX(e.runtime_ms) FROM editions e \
+             JOIN works w ON w.id = e.work_id \
+             WHERE w.parent_id IS NULL AND e.runtime_ms IS NOT NULL GROUP BY e.work_id",
+            (),
+        )
+        .await
+        .map_err(map_turso)?;
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        let work = WorkId::from_uuid(blob_to_uuid(col_blob(
+            &row.get_value(0).map_err(map_turso)?,
+        )?)?);
+        if let Some(position) = positions.get(&work) {
+            out[*position].runtime_ms = col_int_opt(&row.get_value(1).map_err(map_turso)?)?;
+        }
     }
     if tag_namespaces.is_empty() {
         return Ok(out);

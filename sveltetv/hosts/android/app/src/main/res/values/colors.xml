@@ -3,4 +3,6 @@
 <resources>
     <!-- The mark's lime, from web/static/favicon.svg. -->
     <color name="launcher_background">#D4FF5A</color>
+    <!-- The page's background, the bg token in web/src/app.css. -->
+    <color name="page">#07080B</color>
 </resources>

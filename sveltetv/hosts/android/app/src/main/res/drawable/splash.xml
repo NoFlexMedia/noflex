@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- The launch window: the page's background and the mark where the scene draws it, 128 of
+     the 2133-wide design on a 960 dp wide TV. MainActivity sizes it exactly for the panel. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/page" />
+    <item android:width="58dp" android:height="58dp" android:gravity="center" android:drawable="@drawable/splash_mark" />
+</layer-list>

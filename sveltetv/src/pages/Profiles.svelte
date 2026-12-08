@@ -17,7 +17,11 @@
   import { serverOrigin } from "$lib/tokens.js";
   import type { Profile } from "$lib/types.js";
   import { attempt } from "$lib/ui.svelte.js";
-  import { color, SCREEN, STAGE, type, weight } from "../theme.js";
+  import { opening } from "$lib/opening.svelte.js";
+  import { expoOut } from "svelte/easing";
+  import type { ElementNode } from "svelte-tv-native";
+  import type { SceneTransitionConfig } from "svelte-tv-native/transition";
+  import { color, richMotion, rolloutTiming, SCREEN, STAGE, type, weight } from "../theme.js";
 
   const EDGE = 140;
   const TILE_WIDTH = 260;
@@ -32,6 +36,16 @@
   const dotsWidth = $derived(slots * DOT + (slots - 1) * DOT_GAP);
   let busy = $state(false);
   let problem = $state("");
+
+  // The people rise into place one after another, once the opening mark has nearly landed.
+  const settleAfter = opening.landing === "profiles" ? 420 : 0;
+  function rise(node: ElementNode, step: number): SceneTransitionConfig {
+    if (!richMotion()) return {};
+    return {
+      delay: settleAfter + Math.min(step, rolloutTiming.cap + 2) * 70, duration: 560, easing: expoOut,
+      hidden: { y: (node.y ?? 0) + 40, alpha: 0, scale: 0.94 },
+    };
+  }
 
   function choose(profile: Profile, index: number) {
     if (busy) return;
@@ -93,21 +107,25 @@
   <Column x={EDGE} y={400} width={SCREEN.width - 2 * EDGE} height={440} gap={22} scroll="none">
     <Row x={(SCREEN.width - rowWidth) / 2 - EDGE} width={rowWidth} height={330} gap={GAP} {selected} scroll="auto">
       {#each app.profiles as profile, index (profile.id)}
-        <ProfileTile label={profile.name} caption={profile.signedOut ? "Sign in again" : ""} locked={!profile.signedOut && profile.hasPin} autofocus={index === selected} onPress={() => choose(profile, index)}>
-          <ProfileAvatar size={200} name={profile.name} url={profile.avatarUrl} dim={profile.signedOut} />
-        </ProfileTile>
-      {/each}
-      <ProfileTile label="Add someone" autofocus={selected === app.profiles.length} onPress={() => { if (!busy) { chosen = app.profiles.length; addProfile(); } }}>
-        <view width={200} height={200} borderRadius={100} color={color.surface2} border={{ width: 2, color: color.lineStrong }}>
-          <Icon name="plus" size={72} x={64} y={64} color={color.text2} />
+        <view width={260} height={330} forwardFocus={0} in:rise|global={index}>
+          <ProfileTile label={profile.name} caption={profile.signedOut ? "Sign in again" : ""} locked={!profile.signedOut && profile.hasPin} autofocus={index === selected} onPress={() => choose(profile, index)}>
+            <ProfileAvatar size={200} name={profile.name} url={profile.avatarUrl} dim={profile.signedOut} />
+          </ProfileTile>
         </view>
-      </ProfileTile>
+      {/each}
+      <view width={260} height={330} forwardFocus={0} in:rise|global={app.profiles.length}>
+        <ProfileTile label="Add someone" autofocus={selected === app.profiles.length} onPress={() => { if (!busy) { chosen = app.profiles.length; addProfile(); } }}>
+          <view width={200} height={200} borderRadius={100} color={color.surface2} border={{ width: 2, color: color.lineStrong }}>
+            <Icon name="plus" size={72} x={64} y={64} color={color.text2} />
+          </view>
+        </ProfileTile>
+      </view>
     </Row>
     <Row x={(SCREEN.width - 340) / 2 - EDGE} width={340} height={76} scroll="none">
       <ChangeServerButton width={340} disabled={busy} />
     </Row>
   </Column>
-  <view x={(SCREEN.width - 72) / 2} y={96} width={72} height={72} skipFocus><BrandMark size={72} /></view>
+  <view x={(SCREEN.width - 72) / 2} y={96} width={72} height={72} skipFocus><BrandMark size={72} spot="profiles" /></view>
   <text y={204} width={SCREEN.width} contain="width" textAlign="center" fontSize={type.heading} fontWeight={weight.bold}>Who’s watching?</text>
   {#if app.authError}
     <text x={EDGE} y={300} width={SCREEN.width - 2 * EDGE} contain="width" maxLines={2} textAlign="center" fontSize={type.caption} color={color.danger}>{app.authError}</text>

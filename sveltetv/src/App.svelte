@@ -6,6 +6,7 @@
   import Backdrop from "$components/Backdrop.svelte";
   import { BACKDROP_SOURCE } from "$components/catalogScene.js";
   import NavLayout from "$components/NavLayout.svelte";
+  import Opening from "$components/Opening.svelte";
   import Player from "$components/player/Player.svelte";
   import AudiobookPlayer from "$components/player/AudiobookPlayer.svelte";
   import { audiobook, stop as stopListening } from "$lib/audiobook.svelte.js";
@@ -166,6 +167,7 @@
       <Connect />
     {/if}
   </View>
+  <Opening />
   {#if player.current}
     <Player />
   {:else if audiobook.current}

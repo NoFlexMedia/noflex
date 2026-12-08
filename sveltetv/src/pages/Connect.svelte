@@ -57,10 +57,6 @@
       <text x={LEFT} y={672} width={FIELD} contain="width" lineHeight={38} fontSize={type.caption} color={color.text3}>Or skip the typing: on a phone signed in to NoFlex, open Devices in your account and choose this TV under TVs nearby.</text>
     {/if}
   </View>
-{:else if app.phase === "boot"}
-  <view width={SCREEN.width} height={SCREEN.height} skipFocus>
-    <view x={(SCREEN.width - 112) / 2} y={(SCREEN.height - 112) / 2} width={112} height={112}><BrandMark size={112} /></view>
-  </view>
 {:else if app.phase === "error"}
   <view width={SCREEN.width} height={SCREEN.height} forwardFocus={0}>
     <Row x={(SCREEN.width - 688) / 2} y={654} width={688} height={76} gap={24} scroll="none" forwardFocus={0}>

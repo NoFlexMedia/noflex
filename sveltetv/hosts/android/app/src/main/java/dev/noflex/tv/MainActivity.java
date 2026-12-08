@@ -16,10 +16,15 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LayerDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.speech.RecognizerIntent;
+import android.util.DisplayMetrics;
 import android.util.Log;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.SurfaceView;
 import android.view.View;
@@ -66,7 +71,8 @@ public class MainActivity extends Activity {
         // chrome://inspect, on the debug APK.
         WebView.setWebContentsDebuggingEnabled((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0);
         webView = new WebView(this);
-        webView.setBackgroundColor(PAGE);
+        // Clear until the page paints, so the launch window's mark shows through.
+        webView.setBackgroundColor(Color.TRANSPARENT);
         webView.setFocusable(true);
         webView.setFocusableInTouchMode(true);
         WebSettings settings = webView.getSettings();
@@ -94,9 +100,9 @@ public class MainActivity extends Activity {
                 return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
             }
         });
-        // The window's black shows around a picture that doesn't fill the screen.
+        // The splash until the page paints; black around a playing picture that doesn't fill the screen.
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.BLACK);
+        root.setBackground(splash());
         SurfaceView surface = new SurfaceView(this);
         surface.setFocusable(false);
         surface.setVisibility(View.GONE);
@@ -110,6 +116,7 @@ public class MainActivity extends Activity {
 
             @Override
             public void showVideo(boolean shown) {
+                if (shown) root.setBackgroundColor(Color.BLACK);
                 webView.setBackgroundColor(shown ? Color.TRANSPARENT : PAGE);
             }
         });
@@ -124,6 +131,20 @@ public class MainActivity extends Activity {
             });
         }
         webView.loadUrl("http://appassets.androidplatform.net/assets/index.html");
+    }
+
+    /**
+     * The launch window's splash, with the mark at the exact size the page's splash
+     * (styles.css) and then the scene draw it: 128 of the 2133 × 1200 design, fitted to
+     * the panel. The theme's drawable can only assume a 960 dp wide screen.
+     */
+    private Drawable splash() {
+        DisplayMetrics metrics = getResources().getDisplayMetrics();
+        int size = Math.round(128 * Math.min(metrics.widthPixels / 2133f, metrics.heightPixels / 1200f));
+        LayerDrawable splash = new LayerDrawable(new Drawable[] {new ColorDrawable(PAGE), getDrawable(R.drawable.splash_mark)});
+        splash.setLayerGravity(1, Gravity.CENTER);
+        splash.setLayerSize(1, size, size);
+        return splash;
     }
 
     private void hideSystemBars() {

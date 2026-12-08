@@ -125,6 +125,14 @@ Count badges are 18 tall on the web and in the app (type 0.66rem/10.5, weight 75
 
 The signature interactions every client has. Each names the pieces that build it, so a change lands in all of them.
 
+### Opening
+
+Starting the app is one continuous shot of the mark. The launcher's splash, the page's first paint and the first frame all draw it at the same size and place, so nothing blinks between them. A start that takes a beat sets the wordmark beside it, and one that keeps waiting says which server it's reaching. When the first screen is ready, the mark flies to where that screen draws its own (the navigation's corner, or above who's watching) while the screen comes up behind it, and the profiles rise into place after it lands. A quick start flies straight from the centre; nobody waits on the opening.
+
+| Client | Built by |
+| --- | --- |
+| TV | `components/Opening.svelte` and `lib/opening.svelte.ts`; the page's splash in `public/styles.css`; the Android host's launch window (`res/drawable/splash.xml`, `MainActivity.splash()`) |
+
 ### Theater dim
 
 Playback starts and ends in the dark, like a cinema's lights. Going in, the page dims to black before the picture fades up into it; leaving, the picture fades to black before the page comes back. Moving to the next episode keeps the lights down. Moving between the full player and the mini player keeps the quick fade the picture flies through, without a dim.
@@ -158,13 +166,14 @@ When a screen of posters first appears (a rail, a grid, a season's episodes, a t
 ### Press, hover and focus
 
 - A press sinks on a spring and springs back on release; a scroll taking over the gesture lifts it again.
-- On the web a hover lifts a card and reveals its menu (also a right click); on touch a long press opens that menu as a bottom sheet; on a TV focus lifts it and holding OK opens it.
+- On the web a hover lifts a card and reveals its menu (also a right click); on touch a long press opens that menu as a bottom sheet; on a TV focus lifts it, casting a soft shadow, and holding OK opens it.
 - On the TV, **white means focused and nothing else**; the primary action rests in the accent.
 - Tabs and segmented controls move one indicator that springs to the new choice.
 
 ### The player
 
 - **Controls fade in and out quickly** and get out of the way: they hide on their own while playing, and touching a control keeps them up.
+- **The transport is round, icon-only buttons**: play and the skips on the left, the picture's options (subtitles, audio, settings) on the right, play the largest. On the TV the focused button turns white and names itself beneath; the others stay unlabelled.
 - **Touch drives the player from the middle.** A tap shows or hides the controls rather than pausing; a second tap on one half skips, and each further tap adds another step.
 - **The seek bubble** shows how far a run of skips has gone (below).
 - **A phone held upright gets a page, not a picture**: the picture at the top, its details and tabs (episodes, chapters, cast, more like this) scrolling beneath. Turned sideways, it's the full-screen player.
@@ -200,6 +209,6 @@ A skip by the viewer's step (N) grows the playhead dot into a pill showing the r
 
 - **Web** is the reference. Hover and keyboard are first-class; layouts work at phone width, where submenus open in place as a page of the same menu.
 - **App** follows the web's design and motion with native route transitions, the Material ripple alongside our press, the system's back gestures and picture-in-picture, and layouts that adapt by width: more room shows more cards, not bigger ones; folds never split content; tabletop posture puts the picture above the controls.
-- **TV** is ten-foot: larger type, focus in place of hover, D-pad paths that never wander, and restraint for the renderer (see *The TV moves less*). What a remote is bad at (typing an address, approving a sign-in) is handed to a phone or a browser by QR code.
+- **TV** is ten-foot: larger type, focus in place of hover, D-pad paths that never wander, and restraint for the renderer (see *The TV moves less*). Search gives its results the room: smaller posters beside the keyboard while typing, and the whole width under the field once the viewer moves into them. What a remote is bad at (typing an address, approving a sign-in) is handed to a phone or a browser by QR code.
 - **Cast receiver** is our own player, not Google's: the NoFlex look over the video, artwork while loading, a spinner only after a delay.
 - **Site** may move more than the app (scroll-driven 3D, demos that loop once in view), but every motion honours reduced motion and every page reads without JavaScript.

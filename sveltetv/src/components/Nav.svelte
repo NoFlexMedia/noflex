@@ -93,7 +93,7 @@
     </Column>
   </View>
   <View x={28} y={44} width={300} height={56} skipFocus>
-    <BrandMark size={56} wordmark={open} />
+    <BrandMark size={56} wordmark={open} spot="nav" />
   </View>
   <View x={28} y={SCREEN.height - 78} width={340} height={36} skipFocus>
     <ServerStatus {open} />

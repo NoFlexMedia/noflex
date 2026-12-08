@@ -25,7 +25,7 @@
         android:banner="@drawable/banner"
         android:hardwareAccelerated="true"
         android:usesCleartextTraffic="true"
-        android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+        android:theme="@style/Launch">
 
         <activity
             android:name=".MainActivity"

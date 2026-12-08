@@ -1,0 +1,17 @@
+manifest_version = 1
+plugin_id = "theintrodb"
+display_name = "TheIntroDB"
+version = "0.0.1"
+noflex_api_version = "0.1"
+hooks = ["segments"]
+capabilities = ["http.egress", "secrets.read", "storage.plugin"]
+http_egress_hosts = ["api.theintrodb.org"]
+secrets_read = ["api_key"]
+license = "AGPL-3.0-only"
+homepage = "https://theintrodb.org"
+
+[[settings]]
+key = "api_key"
+label = "API key"
+description = "Optional key from theintrodb.org. Without one, this server may make 5,000 lookups a day."
+kind = "secret"

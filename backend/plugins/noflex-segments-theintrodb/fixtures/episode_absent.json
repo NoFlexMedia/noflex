@@ -1,0 +1,18 @@
+{
+  "tvdb_id": 81189,
+  "type": "tv",
+  "season": 3,
+  "episode": 7,
+  "recap": [
+    {"start_ms": null, "end_ms": 0, "confidence": 1.0, "submission_count": 3}
+  ],
+  "intro": [
+    {"start_ms": 5000, "end_ms": 35000, "confidence": 1.0, "submission_count": 3}
+  ],
+  "credits": [
+    {"start_ms": 0, "end_ms": null, "confidence": 1.0, "submission_count": 1}
+  ],
+  "preview": [
+    {"start_ms": null, "end_ms": null, "confidence": 1.0, "submission_count": 3}
+  ]
+}

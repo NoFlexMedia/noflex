@@ -1,0 +1,18 @@
+{
+  "tvdb_id": 169,
+  "type": "movie",
+  "group_duration_ms": 8460000,
+  "intro": [
+    {"start_ms": null, "end_ms": 23000, "confidence": 0.9, "submission_count": 14}
+  ],
+  "recap": [
+    {"start_ms": 25000, "end_ms": 134000, "confidence": 0.5, "submission_count": 2}
+  ],
+  "credits": [
+    {"start_ms": 8408000, "end_ms": null, "confidence": 0.6, "submission_count": 5},
+    {"start_ms": 7801777, "end_ms": 8371111, "confidence": 0.8, "submission_count": 9}
+  ],
+  "preview": [
+    {"start_ms": 8380000, "end_ms": 8400000, "confidence": 0.4, "submission_count": 1}
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "tvdb_id": 121361,
+  "type": "tv",
+  "season": 1,
+  "episode": 2,
+  "intro": [
+    {"start_ms": 0, "end_ms": 52000, "confidence": 0.87, "submission_count": 12},
+    {"start_ms": 700000, "end_ms": 650000, "confidence": 0.2, "submission_count": 1},
+    {"start_ms": 30000, "end_ms": 60000, "confidence": 0.1, "submission_count": 1},
+    {"start_ms": 600000, "end_ms": 640000, "confidence": 0.3, "submission_count": 2}
+  ],
+  "credits": [
+    {"start_ms": 1330000, "end_ms": null, "confidence": 0.7, "submission_count": 6},
+    {"start_ms": null, "end_ms": null, "confidence": 0.1, "submission_count": 1}
+  ],
+  "preview": [
+    {"start_ms": 0, "end_ms": 30000, "confidence": 0.5, "submission_count": 1}
+  ]
+}

@@ -12,6 +12,7 @@
   import PhotoFolderAttach from "./PhotoFolderAttach.svelte";
   import PhotoKeyBackup from "./PhotoKeyBackup.svelte";
   import PhotoModels from "./PhotoModels.svelte";
+  import PhotoVideoPolicy from "./PhotoVideoPolicy.svelte";
   import RestrictionsSheet from "./RestrictionsSheet.svelte";
   import Meter from "./status/Meter.svelte";
   import { ratio, size } from "./status/fmt.js";
@@ -89,6 +90,7 @@
   {/if}
 </div>
 
+<div class="keys"><PhotoVideoPolicy /></div>
 <div class="keys"><PhotoModels /></div>
 <div class="keys"><PhotoKeyBackup /></div>
 

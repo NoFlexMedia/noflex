@@ -18,6 +18,7 @@
   import State from "$components/State.svelte";
   import DownloadStep from "$components/photos/DownloadStep.svelte";
   import EncryptionChoice from "$components/photos/EncryptionChoice.svelte";
+  import VideoEncodingChoice from "$components/photos/VideoEncodingChoice.svelte";
   import PassphraseDialog from "$components/photos/PassphraseDialog.svelte";
   import TakeoutImport from "$components/photos/TakeoutImport.svelte";
   import { downloadPhotos } from "$components/photos/download.js";
@@ -61,6 +62,8 @@
       encrypted: library.encrypted,
       format: library.saverFormat,
       size: library.saverMaxSize,
+      video: library.videoEncoding,
+      effort: library.videoEffort,
     };
   });
 
@@ -121,6 +124,10 @@
           encrypted: form.encrypted || !!policy?.requireEncryption,
           saverFormat: form.format,
           saverMaxSize: form.size,
+          // Sent only when changed, so a library that never chose keeps
+          // following what the server recommends.
+          videoEncoding: form.video !== library.videoEncoding ? form.video : null,
+          videoEffort: form.effort !== library.videoEffort ? form.effort : null,
         },
       }),
       "Photos settings saved",
@@ -200,6 +207,10 @@
               Largest copy
               <Segmented bind:value={form.size} items={SIZES} label="Largest copy" size="sm" />
               <small>{sizeNote(form)}</small>
+            </div>
+            <div class="field">
+              Videos are made as
+              <VideoEncodingChoice choices={library.videoChoices} bind:value={form.video} bind:effort={form.effort} />
             </div>
             <p class="note saver">These apply to copies made from now on; ones already made stay as they are. RAW files always keep their originals. HEIC, JPEG XL and TIFF photos are converted so every device can show them; other photos keep their originals when a copy would save little.</p>
             <label class="field">Keep originals for<span class="suffix"><input type="number" min="0" max={library.maxOriginalGraceDays} step="1" inputmode="numeric" bind:value={form.grace} placeholder={String(library.maxOriginalGraceDays)} /><span>days</span></span><small>Time to change your mind and keep one at full size, up to {library.maxOriginalGraceDays} days.</small></label>

@@ -31,7 +31,8 @@
   import Sheet from "$components/Sheet.svelte";
   import { chip, color, duration, gradient, GUTTER, motion, radius, richMotion, SCREEN, SHEET_PAD, SHEET_WIDTH, theater, toward, type, weight } from "$theme";
   import ChapterRail, { CHAPTER_HEIGHT } from "./ChapterRail.svelte";
-  import ChoiceSheet, { type MenuChoice } from "./ChoiceSheet.svelte";
+  import type { MenuChoice } from "./ChoiceSheet.svelte";
+  import QuickMenu, { type QuickChoice } from "./QuickMenu.svelte";
   import PlaybackInfo from "./PlaybackInfo.svelte";
   import Timeline from "./Timeline.svelte";
   import TransportButton, { TRANSPORT_HEIGHT, transportWidth } from "./TransportButton.svelte";
@@ -47,10 +48,14 @@
   /** The most the playback route's chip may take, from the right edge. */
   const ROUTE_ROOM = 600;
   const BAR_WIDTH = SCREEN.width - GUTTER * 2;
-  // Room under the row for the focused button's name, clear of the chapters hint.
-  const TRANSPORT_Y = SCREEN.height - 112 - TRANSPORT_HEIGHT;
-  const TIMELINE_Y = TRANSPORT_Y - 72;
-  const TRANSPORT_GAP = 20;
+  // Room under the row for the focused button's name.
+  const TRANSPORT_Y = SCREEN.height - 84 - TRANSPORT_HEIGHT;
+  const TIMELINE_Y = TRANSPORT_Y - 60;
+  const TRANSPORT_GAP = 12;
+  /** The time beside the skips, as on the web. */
+  const CLOCK_WIDTH = 420;
+  /** A quick menu's bottom edge: over the timeline, clear of the row it opened from. */
+  const MENU_BOTTOM = TRANSPORT_Y - 20;
   const THUMB_WIDTH = 384;
   const LIFT = CHAPTER_HEIGHT + 92;
   const SCRIM = 460;
@@ -60,7 +65,7 @@
   const topScrim = gradient([0x000000cc, 0x00000000], toward.down);
   const bottomScrim = gradient([0x00000000, 0x000000a6, 0x000000eb, 0x000000f2], toward.down, [0, (SCRIM * 0.45) / (SCRIM + LIFT), (SCRIM * 0.8) / (SCRIM + LIFT), 1]);
 
-  type Menu = "audio" | "subtitle" | "more" | "speed" | "skip" | "quality";
+  type Menu = "audio" | "subtitle" | "settings" | "speed" | "fineSpeed" | "skip" | "quality";
   type Progress = "PLAYING" | "PAUSED" | "STOPPED";
   interface Stream {
     source: Playback;
@@ -115,7 +120,8 @@
   let tracks = $state.raw<AudioTrack[]>([]);
   let audioTrack = $state(-1);
   let menu = $state<Menu | null>(null);
-  let moreRow = $state("quality");
+  let settingsRow = $state("quality");
+  let elapsedWidth = $state(0);
   let info = $state(false);
   let rate = $state(1);
   let controlsFocused = $state(false);
@@ -615,7 +621,7 @@
 
   function mediaKey(event: KeyboardEvent, key?: string) {
     switch (key) {
-      case "Menu": if (!event.repeat && !menu) openMenu("more"); return true;
+      case "Menu": if (!event.repeat && !menu) openMenu("settings"); return true;
       case "PlayPause": case "MediaPlayPause": if (!event.repeat) toggle(); return true;
       case "Play": case "MediaPlay": transport.play(); return true;
       case "Pause": case "MediaPause": transport.pause(); return true;
@@ -681,29 +687,54 @@
   });
 
   const audioOptions = $derived(tracks.length > 1 ? tracks.map((track) => ({ value: String(track.id), label: track.label })) : audioChoices(playback?.audioStreams));
+  /** The picture's options, right to left from the edge, as on the web. */
+  const options = $derived([
+    "settings",
+    ...(!live && playback?.subtitleTracks?.length ? ["subtitle"] : []),
+    ...(!live && audioOptions.length > 1 ? ["audio"] : []),
+    ...(!live && stops.length ? ["chapters"] : []),
+  ]);
   const transportSpacer = $derived.by(() => {
-    const small = [!live, !live, !!next, !live && !!playback?.subtitleTracks?.length, !live && audioOptions.length > 1, true].filter(Boolean).length;
-    return Math.max(0, BAR_WIDTH - transportWidth(true) - small * transportWidth(false) - (small + 1) * TRANSPORT_GAP);
+    const playing = [!live, !live, !!next].filter(Boolean).length;
+    const buttons = playing + options.length;
+    return Math.max(0, BAR_WIDTH - transportWidth(true) - buttons * transportWidth(false) - CLOCK_WIDTH - (buttons + 1) * TRANSPORT_GAP);
   });
+  /** The centre of an option's button, for its menu to open over. */
+  const optionCentre = (option: string) => {
+    const index = Math.max(0, options.indexOf(option));
+    return GUTTER + BAR_WIDTH - transportWidth(false) / 2 - index * (transportWidth(false) + TRANSPORT_GAP);
+  };
   const canPickQuality = $derived(!live && (playback?.qualities?.length ?? 0) > 0);
   const qualityOptions: MenuChoice[] = $derived([
     { value: "original", label: "Original", hint: [frameLabel(playback?.decision?.source?.width, playback?.decision?.source?.height), megabits(playback?.decision?.source?.bitrateBps)].filter(Boolean).join(" · ") },
     { value: "auto", label: "Auto", hint: "Adapts to your connection" },
     ...(playback?.qualities ?? []).map((quality) => ({ value: encodeChoice({ kind: "pinned", bitrateBps: quality.bitrateBps }), label: quality.label, hint: megabits(quality.bitrateBps) })),
   ]);
-  const moreOptions: MenuChoice[] = $derived([
-    ...(canPickQuality ? [{ value: "quality", label: "Quality", hint: qualityOptions.find((item) => item.value === encodeChoice(choice))?.label, more: true, on: false }] : []),
-    ...(!live ? [{ value: "speed", label: "Speed", hint: rate === 1 ? "Normal" : speedLabel(rate), more: true, on: false }, { value: "skip", label: "Skip by", hint: `${settings.skipStep} seconds`, more: true, on: false }] : []),
-    ...(backdropArt ? [{ value: "backdrop", label: "Blurred background", hint: "The title’s art where the picture leaves bars", on: settings.playerBackdrop }] : []),
-    { value: "info", label: "Playback info", on: info },
-    ...(!live && reporting.allowed && REPORTABLE.includes(playback?.work?.kind ?? "") ? [{ value: "report", label: "Report a problem", hint: "What you see, and where you are", on: false }] : []),
+  const settingsOptions: QuickChoice[] = $derived([
+    ...(canPickQuality ? [{ value: "quality", label: "Quality", icon: "sliders-horizontal", hint: qualityOptions.find((item) => item.value === encodeChoice(choice))?.label, more: true, on: false }] : []),
+    ...(!live ? [
+      { value: "speed", label: "Speed", icon: "gauge", hint: rate === 1 ? "Normal" : speedLabel(rate), more: true, on: false },
+      { value: "skip", label: "Skip by", icon: "clock-counter-clockwise", hint: `${settings.skipStep} seconds`, more: true, on: false },
+    ] : []),
+    { value: "info", label: "Playback info", icon: "info", on: info },
+    ...(backdropArt ? [{ value: "backdrop", label: "Blurred background", icon: "image", on: settings.playerBackdrop }] : []),
+    ...(!live && reporting.allowed && REPORTABLE.includes(playback?.work?.kind ?? "") ? [{ value: "report", label: "Report a problem", icon: "flag", on: false }] : []),
   ]);
   const menus = $derived({
     audio: { title: "Audio", choices: audioOptions, value: String(tracks.length > 1 ? audioTrack : playback?.audioStream ?? 0) },
     subtitle: { title: "Subtitles", choices: subtitleChoices(playback?.subtitleTracks), value: subtitleIndex == null ? "off" : String(subtitleIndex) },
-    more: { title: "Playback options", choices: moreOptions, value: moreRow },
+    settings: { title: "Settings", choices: settingsOptions, value: settingsRow },
     quality: { title: "Quality", choices: qualityOptions, value: encodeChoice(choice) },
-    skip: { title: "Skip by", subtitle: "Each press of Left or Right, and the skip buttons", choices: SKIP_STEPS.map((value) => ({ value: String(value), label: `${value} seconds` })), value: String(settings.skipStep) },
+    skip: { title: "Skip by", choices: SKIP_STEPS.map((value) => ({ value: String(value), label: `${value} seconds` })), value: String(settings.skipStep) },
+    speed: {
+      title: "Speed",
+      choices: [
+        ...[...SPEED_PRESETS, ...(SPEED_PRESETS.includes(rate) ? [] : [rate])].sort((a, b) => a - b)
+          .map((value) => ({ value: String(value), label: value === 1 ? "Normal" : speedLabel(value) })),
+        { value: "fine", label: "Fine-tune", hint: "In 0.05× steps", more: true, on: false },
+      ],
+      value: String(rate),
+    },
   });
 
   function openMenu(view: Menu) {
@@ -713,7 +744,8 @@
   }
 
   function dismissMenu() {
-    if (menu === "quality" || menu === "speed" || menu === "skip") menu = "more";
+    if (menu === "fineSpeed") menu = "speed";
+    else if (menu === "quality" || menu === "speed" || menu === "skip") menu = "settings";
     else closeMenu();
   }
 
@@ -764,8 +796,12 @@
         break;
       }
       case "skip": changeSetting("skipStep", Number(value)); break;
-      case "more":
-        moreRow = value;
+      case "speed":
+        if (value === "fine") { menu = "fineSpeed"; return; }
+        setSpeed(Number(value));
+        break;
+      case "settings":
+        settingsRow = value;
         if (value === "quality" || value === "speed" || value === "skip") { menu = value; return; }
         if (value === "backdrop") changeSetting("playerBackdrop", !settings.playerBackdrop);
         if (value === "info") info = !info;
@@ -813,13 +849,11 @@
 
       <view y={lift} width={SCREEN.width} height={SCREEN.height} transition={richMotion() ? slide : undefined}>
         {#if !live}
-          <text x={GUTTER} y={TIMELINE_Y - 32} fontSize={type.caption} fontWeight={weight.semibold}>{timecode(shown * 1000)} / {timecode(length * 1000)}</text>
-          <text x={SCREEN.width / 2 - 500} y={TIMELINE_Y - 32} width={1000} contain="width" textAlign="center" maxLines={1} fontSize={type.caption} color={color.text2}>{chapterName}</text>
-          <text x={SCREEN.width - GUTTER - 240} y={TIMELINE_Y - 32} width={240} contain="width" textAlign="right" fontSize={type.caption} color={color.text2}>−{timecode(Math.max(0, length - shown) * 1000)}</text>
+          <text x={SCREEN.width / 2 - 500} y={TIMELINE_Y - 24} width={1000} contain="width" textAlign="center" maxLines={1} fontSize={type.caption} color={color.text2}>{chapterName}</text>
           <Timeline
             x={GUTTER} y={TIMELINE_Y} width={BAR_WIDTH} played={fraction}
             buffered={length > 0 ? Math.min(1, buffered / length) : 0} {marks} {zones}
-            active={!controlsFocused && !chaptersOpen} {seekBubble}
+            active={!controlsFocused && !chaptersOpen && !menu} {seekBubble}
           />
           {#if preview}
             <view x={thumbX} y={TIMELINE_Y - 50 - thumbHeight} width={THUMB_WIDTH} height={thumbHeight} borderRadius={radius.s} texture={preview} skipFocus />
@@ -843,25 +877,34 @@
               {#if next}
                 <TransportButton icon="skip-forward" label="Next" onPress={() => void playNext()} />
               {/if}
+              <!-- Where it's at beside the skips, its length dimmed, as on the web. -->
+              <view width={CLOCK_WIDTH} height={TRANSPORT_HEIGHT} skipFocus>
+                {#if live}
+                  <view x={12} y={(TRANSPORT_HEIGHT - 14) / 2} width={14} height={14} borderRadius={7} color={color.live} />
+                  <text x={36} height={TRANSPORT_HEIGHT} lineHeight={TRANSPORT_HEIGHT} fontSize={type.caption} fontWeight={weight.semibold}>LIVE</text>
+                {:else}
+                  <text x={12} height={TRANSPORT_HEIGHT} lineHeight={TRANSPORT_HEIGHT} fontSize={type.caption} fontWeight={weight.semibold}
+                    onEvent={{ loaded: (_node, event) => { if (event?.type === "text") elapsedWidth = Math.ceil(event.dimensions.w); } }}>{timecode(shown * 1000)}</text>
+                  <text x={12 + elapsedWidth} height={TRANSPORT_HEIGHT} lineHeight={TRANSPORT_HEIGHT} fontSize={type.caption} color={color.text3}>{` / ${timecode(length * 1000)}`}</text>
+                {/if}
+              </view>
               <!-- Playing on the left, the picture's options on the right, as on the web. -->
               <view width={transportSpacer} height={TRANSPORT_HEIGHT} skipFocus />
-              {#if !live && playback?.subtitleTracks?.length}
-                <TransportButton icon="subtitles" label="Subtitles" onPress={() => openMenu("subtitle")} />
+              {#if !live && stops.length}
+                <TransportButton icon="stack" label={realChapters.length ? "Chapters" : "Scenes"} on={chaptersOpen}
+                  onPress={() => { chaptersOpen = true; showChrome(); }} />
               {/if}
               {#if !live && audioOptions.length > 1}
-                <TransportButton icon="translate" label="Audio" onPress={() => openMenu("audio")} />
+                <TransportButton icon="translate" label="Audio" open={menu === "audio"} onPress={() => openMenu("audio")} />
               {/if}
-              <TransportButton icon="dots-three-vertical" label="More" onPress={() => openMenu("more")} />
+              {#if !live && playback?.subtitleTracks?.length}
+                <TransportButton icon="subtitles" label="Subtitles" on={subtitleIndex != null} open={menu === "subtitle"} onPress={() => openMenu("subtitle")} />
+              {/if}
+              <TransportButton icon="gear" label="Settings" open={menu === "settings" || menu === "quality" || menu === "skip" || menu === "speed" || menu === "fineSpeed"} onPress={() => openMenu("settings")} />
             </Row>
           </view>
         {/if}
         {#if !live && stops.length}
-          <view x={GUTTER} y={SCREEN.height - 48} width={400} height={36} skipFocus>
-            {#if !chaptersOpen}
-              <view y={5} width={26} height={26}><Icon name="caret-down" size={26} color={color.text3} /></view>
-            {/if}
-            <text x={chaptersOpen ? 0 : 34} height={36} lineHeight={36} fontSize={22} fontWeight={weight.semibold} color={color.text3}>{realChapters.length ? "Chapters" : "Scenes"}</text>
-          </view>
           {#if chaptersOpen}
             <ChapterRail
               x={GUTTER} y={SCREEN.height} width={BAR_WIDTH} {stops} scenes={!realChapters.length}
@@ -934,7 +977,7 @@
       <ReportSheet target={reportSheet.target} portalled={false} />
     {/key}
   {/if}
-  {#if menu === "speed"}
+  {#if menu === "fineSpeed"}
     <Sheet title="Speed" portalled={false} page="speed" onDismiss={dismissMenu} onKeyPress={mediaKey}
       fallbackFocus={() => controls && !controls.destroyed ? controls : root}>
       <ValueSelector width={SHEET_WIDTH - 2 * SHEET_PAD} value={rate} format={speedLabel} caption="Speed" hint="Left or Right for 0.05× · hold to go faster"
@@ -942,7 +985,12 @@
         stepper={SPEED_STEPPER} onStep={setSpeed} reset={{ value: SPEED_DEFAULT, label: "Reset to 1×" }} />
     </Sheet>
   {:else if menu}
-    <ChoiceSheet {...menus[menu]} onPick={pickOption} onDismiss={dismissMenu} onKeyPress={mediaKey}
+    {@const open = menus[menu]}
+    <!-- Opened over its button, as the web's menus are; Quality and Skip by are pages of Settings. -->
+    <QuickMenu
+      anchor={optionCentre(menu === "audio" || menu === "subtitle" ? menu : "settings")} bottom={MENU_BOTTOM + lift} maxHeight={MENU_BOTTOM - 180} gutter={GUTTER}
+      title={open.title} choices={open.choices} value={open.value} back={menu === "quality" || menu === "skip" || menu === "speed" ? dismissMenu : undefined}
+      onPick={pickOption} onDismiss={dismissMenu} onKeyPress={mediaKey}
       fallbackFocus={() => controls && !controls.destroyed ? controls : root} />
   {/if}
 </FocusScope>

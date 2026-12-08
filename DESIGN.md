@@ -173,7 +173,8 @@ When a screen of posters first appears (a rail, a grid, a season's episodes, a t
 ### The player
 
 - **Controls fade in and out quickly** and get out of the way: they hide on their own while playing, and touching a control keeps them up.
-- **The transport is round, icon-only buttons**: play and the skips on the left, the picture's options (subtitles, audio, settings) on the right, play the largest. On the TV the focused button turns white and names itself beneath; the others stay unlabelled.
+- **The transport is round, icon-only buttons**, bare until hovered or focused: play, the skips and the time on the left, the picture's options (chapters, audio, subtitles, settings) on the right, play the largest. On the TV the focused button turns white and names itself beneath; the others stay unlabelled.
+- **The picture's options open as a small menu over their button**, not a sheet, so switching subtitles, audio or quality is quick and the picture stays in view. Quality, speed and skip step are pages of Settings, opened in place: Right opens one, Left comes back.
 - **Touch drives the player from the middle.** A tap shows or hides the controls rather than pausing; a second tap on one half skips, and each further tap adds another step.
 - **The seek bubble** shows how far a run of skips has gone (below).
 - **A phone held upright gets a page, not a picture**: the picture at the top, its details and tabs (episodes, chapters, cast, more like this) scrolling beneath. Turned sideways, it's the full-screen player.

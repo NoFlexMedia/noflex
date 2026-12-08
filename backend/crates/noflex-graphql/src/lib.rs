@@ -58,6 +58,7 @@ mod connect;
 mod credentials;
 mod deletion;
 mod devices;
+mod discover;
 mod embedding;
 mod erasure;
 mod error;
@@ -67,6 +68,7 @@ mod inference;
 mod live;
 mod live_tv;
 mod local_urls;
+mod navigation_preferences;
 mod paging;
 mod playback;
 mod playback_preferences;
@@ -79,6 +81,8 @@ mod plugin_webhooks;
 mod preferences;
 mod profile;
 mod recommend;
+mod reports;
+mod requests;
 mod restrictions;
 mod search;
 mod segments;
@@ -106,7 +110,7 @@ pub use playback_session::{
 };
 pub use plugin_links::{LinkablePlugin, PluginLink, PluginLinkChallenge, PluginLinkService};
 pub use plugin_webhooks::{PluginWebhook, PluginWebhookUrl, PublicUrl, UNKNOWN_PLUGIN_WEBHOOK};
-pub use segments::SegmentDetection;
+pub use segments::{SegmentDetection, SegmentProvidersHandle};
 pub use subscriptions::{ExportEvent, ExportEventBroadcaster};
 pub use watch::{WatchRoomAction, WatchRoomBus, WatchRoomEvent};
 
@@ -136,6 +140,7 @@ pub struct Query(
     auth::AuthQuery,
     preferences::PreferencesQuery,
     playback_preferences::PlaybackPreferencesQuery,
+    navigation_preferences::NavigationPreferencesQuery,
     collections::CollectionsQuery,
     credentials::CredentialsQuery,
     external_auth::ExternalAuthQuery,
@@ -157,6 +162,10 @@ pub struct Query(
     filesystem::FilesystemQuery,
     storage_locations::StorageLocationsQuery,
     local_urls::LocalUrlsQuery,
+    segments::SegmentsQuery,
+    requests::RequestsQuery,
+    reports::ReportsQuery,
+    discover::DiscoverQuery,
     photos::PhotosQuery,
     photo_admin::PhotoAdminQuery,
     photos::LockedFolderQuery,
@@ -184,6 +193,7 @@ pub struct Mutation(
     profile::ProfileMutation,
     preferences::PreferencesMutation,
     playback_preferences::PlaybackPreferencesMutation,
+    navigation_preferences::NavigationPreferencesMutation,
     collections::CollectionsMutation,
     credentials::CredentialsMutation,
     deletion::DeletionMutation,
@@ -201,6 +211,9 @@ pub struct Mutation(
     live_tv::LiveTvMutation,
     subtitles::SubtitlesMutation,
     segments::SegmentsMutation,
+    segments::SegmentProvidersMutation,
+    requests::RequestsMutation,
+    reports::ReportsMutation,
     storage_locations::StorageLocationsMutation,
     local_urls::LocalUrlsMutation,
     photo_saver::PhotoSaverMutation,
@@ -996,6 +1009,13 @@ pub struct SchemaContext {
     pub smart_transcode_wake: Option<Arc<tokio::sync::Notify>>,
     /// Wakes segment detection when an administrator asks for it again.
     pub segment_detection: Option<SegmentDetection>,
+    /// Asks marker providers about editions; absent, nothing does.
+    pub segment_providers: Option<SegmentProvidersHandle>,
+    /// Discovery and requests; absent, they answer that they're unavailable.
+    pub requests: Option<Arc<noflex_plugin_host::requests::RequestService>>,
+    /// Viewers' problem reports; absent, they answer that they're
+    /// unavailable.
+    pub reports: Option<Arc<noflex_plugin_host::reports::ReportService>>,
     /// The background sweeps `serverActivity.tasks` lists. Absent → none.
     pub background_tasks: Option<Arc<noflex_plugin_host::BackgroundTasks>>,
     /// The configured tone-mapping curve, until an administrator picks one.
@@ -1090,11 +1110,22 @@ pub fn build_schema(ctx: SchemaContext) -> NoflexSchema {
     if let Some(detection) = ctx.segment_detection {
         builder = builder.data(detection);
     }
+    if let Some(providers) = ctx.segment_providers {
+        builder = builder.data(providers);
+    }
+    if let Some(requests) = ctx.requests {
+        builder = builder.data(requests);
+    }
+    if let Some(reports) = ctx.reports {
+        builder = builder.data(reports);
+    }
     if let Some(tasks) = ctx.background_tasks {
         builder = builder.data(tasks);
     }
     if let Some(plugins) = ctx.plugins {
-        builder = builder.data(plugins);
+        // Ids and ratings are shown as the loaded plugins describe them.
+        let vocabulary: Arc<dyn noflex_core::Vocabulary> = plugins.clone();
+        builder = builder.data(vocabulary).data(plugins);
     }
     if let Some(scanner) = ctx.scanner {
         builder = builder.data(scanner);
@@ -1732,6 +1763,130 @@ impl From<noflex_plugin_host::PluginLifecycleEvent> for PluginLifecycleEvent {
 
 #[Subscription]
 impl Subscription {
+    /// The caller's requests (every request, for an administrator) as they
+    /// change: status, progress, decisions.
+    async fn media_request_updates(
+        &self,
+        ctx: &Context<'_>,
+    ) -> async_graphql::Result<
+        std::pin::Pin<Box<dyn futures::Stream<Item = requests::MediaRequestView> + Send + 'static>>,
+    > {
+        let user = access::request_user(ctx)?;
+        let storage = ctx.data::<Arc<dyn Storage>>()?.clone();
+        let mut rx = requests::service(ctx)?.subscribe();
+        Ok(Box::pin(async_stream::stream! {
+            loop {
+                match rx.recv().await {
+                    Ok(noflex_plugin_host::requests::RequestChange::Request(id)) => {
+                        let Ok(Some(request)) = storage.get_media_request(id).await else {
+                            continue;
+                        };
+                        let visible = user.is_admin
+                            || request.requested_by == Some(user.user_id)
+                            || storage
+                                .request_watchers(id)
+                                .await
+                                .is_ok_and(|w| w.contains(&user.user_id));
+                        if visible {
+                            yield requests::MediaRequestView(request);
+                        }
+                    }
+                    Ok(_) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        }))
+    }
+
+    /// How many of the caller's notifications are unread, now and as new
+    /// ones arrive.
+    async fn unread_notification_count(
+        &self,
+        ctx: &Context<'_>,
+    ) -> async_graphql::Result<std::pin::Pin<Box<dyn futures::Stream<Item = u32> + Send + 'static>>>
+    {
+        let user = access::user(ctx)?;
+        let storage = ctx.data::<Arc<dyn Storage>>()?.clone();
+        let mut rx = requests::service(ctx)?.subscribe();
+        Ok(Box::pin(async_stream::stream! {
+            let mut last = storage.unread_notification_count(user).await.unwrap_or(0);
+            yield last;
+            loop {
+                match rx.recv().await {
+                    Ok(noflex_plugin_host::requests::RequestChange::Notification(to)) if to == user => {
+                        let count = storage.unread_notification_count(user).await.unwrap_or(last);
+                        if count != last {
+                            last = count;
+                            yield count;
+                        }
+                    }
+                    Ok(_) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        }))
+    }
+
+    /// Problem reports as they change: the caller's own and those they
+    /// joined, or every report on what they can see, for an administrator.
+    async fn problem_report_updates(
+        &self,
+        ctx: &Context<'_>,
+    ) -> async_graphql::Result<
+        std::pin::Pin<Box<dyn futures::Stream<Item = reports::ProblemReportView> + Send + 'static>>,
+    > {
+        let user = requests::caller(ctx).await?;
+        let service = reports::service(ctx)?.clone();
+        let storage = ctx.data::<Arc<dyn Storage>>()?.clone();
+        let mut rx = service.subscribe();
+        Ok(Box::pin(async_stream::stream! {
+            loop {
+                match rx.recv().await {
+                    Ok(id) => {
+                        let Ok(Some(report)) = storage.get_problem_report(id).await else {
+                            continue;
+                        };
+                        if service.can_see(&user, &report).await.unwrap_or(false) {
+                            yield reports::ProblemReportView(report);
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        }))
+    }
+
+    /// How many problem reports are open, now and as reports change.
+    /// Administrators only.
+    async fn open_problem_report_count(
+        &self,
+        ctx: &Context<'_>,
+    ) -> async_graphql::Result<std::pin::Pin<Box<dyn futures::Stream<Item = u32> + Send + 'static>>>
+    {
+        let admin = access::require_admin(ctx)?;
+        let storage = ctx.data::<Arc<dyn Storage>>()?.clone();
+        let mut rx = reports::service(ctx)?.subscribe();
+        Ok(Box::pin(async_stream::stream! {
+            let mut last = storage.count_open_problem_reports(admin.user_id).await.unwrap_or(0);
+            yield last;
+            while let Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) =
+                rx.recv().await
+            {
+                let count = storage
+                    .count_open_problem_reports(admin.user_id)
+                    .await
+                    .unwrap_or(last);
+                if count != last {
+                    last = count;
+                    yield count;
+                }
+            }
+        }))
+    }
+
     async fn export_job_status(
         &self,
         ctx: &Context<'_>,
@@ -1888,6 +2043,21 @@ impl Subscription {
                 }
             }
         }))
+    }
+
+    /// An edition's chapters now, and again whenever they change: an
+    /// administrator's edit, a scan or a metadata match. What a player
+    /// already playing an audiobook follows.
+    async fn edition_chapters(
+        &self,
+        ctx: &Context<'_>,
+        edition_id: EditionId,
+    ) -> async_graphql::Result<
+        std::pin::Pin<
+            Box<dyn futures::Stream<Item = Vec<noflex_storage::domain::Chapter>> + Send + 'static>,
+        >,
+    > {
+        segments::chapters_stream(ctx, edition_id).await
     }
 
     /// What happened in an album now, and again whenever that changes:

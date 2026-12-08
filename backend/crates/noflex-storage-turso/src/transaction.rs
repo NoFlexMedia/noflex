@@ -9,8 +9,8 @@ use async_trait::async_trait;
 use noflex_core::{EditionId, LibraryId, MediaFileId, TagId, TagTarget};
 use noflex_storage::{
     domain::{
-        Edition, Image, MediaFile, MediaRemoval, PluginEventId, ScannedMediaFileChange, Session,
-        Tag, User, Work,
+        Edition, EditionBook, Image, MediaFile, MediaRemoval, PluginEventId, ProviderTag,
+        ScannedMediaFileChange, Session, Tag, TagMetadataMerge, User, Work,
     },
     error::StorageResult,
     store::Transaction,
@@ -201,6 +201,25 @@ impl Transaction for TursoTransaction {
 
     async fn upsert_tag(&mut self, tag: &Tag) -> StorageResult<TagId> {
         crate::repo::tags::upsert(self.connection(), tag).await
+    }
+
+    async fn set_edition_book(
+        &mut self,
+        edition: EditionId,
+        book: &EditionBook,
+    ) -> StorageResult<()> {
+        crate::repo::editions::set_book(self.connection(), edition, book).await
+    }
+
+    async fn replace_provider_tags(
+        &mut self,
+        target: TagTarget,
+        source: &str,
+        tags: &[ProviderTag],
+        merge: TagMetadataMerge,
+    ) -> StorageResult<Vec<TagId>> {
+        crate::repo::tags::replace_provider_tags(self.connection(), target, source, tags, merge)
+            .await
     }
 
     async fn assign_tag(

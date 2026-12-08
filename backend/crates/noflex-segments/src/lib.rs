@@ -8,6 +8,7 @@ pub mod audio;
 pub mod chapters;
 pub mod consensus;
 pub mod detect;
+pub mod remote;
 pub mod video;
 
 use noflex_core::Segment;

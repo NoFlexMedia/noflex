@@ -24,8 +24,8 @@ use crate::{
 // that set it, so a plugin's sync reads it as this server's.
 const UPSERT: &str = "INSERT INTO user_data (\
     user_id, target_kind, target_id, played, position_ms, play_count, rating, favorite, \
-    last_played, played_at\
-) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) \
+    last_played, played_at, book_locator, book_progress, playback_speed\
+) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13) \
 ON CONFLICT(user_id, target_kind, target_id) DO UPDATE SET \
     played_source = CASE WHEN excluded.played IS user_data.played \
         AND excluded.played_at IS user_data.played_at THEN user_data.played_source END, \
@@ -39,15 +39,18 @@ ON CONFLICT(user_id, target_kind, target_id) DO UPDATE SET \
     rating = excluded.rating, \
     favorite = excluded.favorite, \
     last_played = excluded.last_played, \
-    played_at = excluded.played_at";
+    played_at = excluded.played_at, \
+    book_locator = excluded.book_locator, \
+    book_progress = excluded.book_progress, \
+    playback_speed = excluded.playback_speed";
 
-const GET: &str = "SELECT played, position_ms, play_count, rating, favorite, last_played, played_at \
-    FROM user_data WHERE user_id = ?1 AND target_kind = ?2 AND target_id = ?3";
+const GET: &str = "SELECT played, position_ms, play_count, rating, favorite, last_played, played_at, \
+    book_locator, book_progress, playback_speed FROM user_data WHERE user_id = ?1 AND target_kind = ?2 AND target_id = ?3";
 
 const RESUMABLE_NON_EPISODES: &str = "SELECT ud.target_id, ud.last_played \
     FROM user_data ud JOIN works w ON w.id = ud.target_id \
-    WHERE ud.user_id = ?1 AND ud.target_kind = 'work' AND ud.played = 0 AND ud.position_ms > 0 \
-        AND ud.last_played IS NOT NULL AND w.kind <> 'episode'";
+    WHERE ud.user_id = ?1 AND ud.target_kind = 'work' AND ud.played = 0 \
+        AND (ud.position_ms > 0 OR ud.book_progress > 0) AND ud.last_played IS NOT NULL AND w.kind <> 'episode'";
 
 const EPISODE_ACTIVITY: &str = "SELECT e.id, season.parent_id, e.parent_index, e.index_number, \
     e.index_end, ud.played, ud.last_played \
@@ -81,7 +84,8 @@ const WATCHED_WORKS: &str = "SELECT w.id, parent.id, grandparent.id, ud.last_pla
     LEFT JOIN works parent ON parent.id = w.parent_id \
     LEFT JOIN works grandparent ON grandparent.id = parent.parent_id \
     WHERE ud.user_id = ?1 AND ud.target_kind = 'work' \
-        AND (ud.played = 1 OR ud.position_ms > 0 OR ud.favorite = 1 OR ud.rating IS NOT NULL)";
+        AND (ud.played = 1 OR ud.position_ms > 0 OR ud.book_progress > 0 OR ud.favorite = 1 \
+            OR ud.rating IS NOT NULL)";
 
 /// A series' latest episode activity.
 struct LatestEpisode {
@@ -136,6 +140,9 @@ pub(crate) async fn write(
         Value::Integer(data.favorite as i64),
         optional_dt(data.last_played)?,
         optional_dt(data.played_at)?,
+        text_or_null(data.book_locator.as_deref()),
+        data.book_progress.map(Value::Real).unwrap_or(Value::Null),
+        data.playback_speed.map(Value::Real).unwrap_or(Value::Null),
     ];
     conn.execute(UPSERT, params).await.map_err(map_turso)?;
     Ok(())
@@ -331,6 +338,9 @@ fn row_to_user_data(row: &turso::Row) -> UserData {
     let favorite = row.get_value(4).map_err(map_turso).unwrap_or(Value::Null);
     let last_played = row.get_value(5).map_err(map_turso).unwrap_or(Value::Null);
     let played_at = row.get_value(6).map_err(map_turso).unwrap_or(Value::Null);
+    let book_locator = row.get_value(7).map_err(map_turso).unwrap_or(Value::Null);
+    let book_progress = row.get_value(8).map_err(map_turso).unwrap_or(Value::Null);
+    let playback_speed = row.get_value(9).map_err(map_turso).unwrap_or(Value::Null);
     let dt = |value: &Value| match col_text_opt(value).unwrap_or(None) {
         Some(s) => crate::convert::text_to_dt(&s).ok(),
         None => None,
@@ -344,6 +354,17 @@ fn row_to_user_data(row: &turso::Row) -> UserData {
         favorite: col_int(&favorite).unwrap_or(0) != 0,
         last_played: dt(&last_played),
         played_at: dt(&played_at),
+        book_locator: col_text_opt(&book_locator).unwrap_or(None),
+        book_progress: real_opt(&book_progress),
+        playback_speed: real_opt(&playback_speed),
+    }
+}
+
+/// A REAL column at full precision, which `col_real_opt` rounds to `f32`.
+fn real_opt(value: &Value) -> Option<f64> {
+    match value {
+        Value::Real(real) => Some(*real),
+        _ => None,
     }
 }
 
@@ -356,7 +377,7 @@ fn optional_dt(at: Option<OffsetDateTime>) -> StorageResult<Value> {
 
 // Total order for history paging: newest first, ties broken by target.
 const HISTORY: &str = "SELECT target_kind, target_id, played, position_ms, play_count, rating, \
-    favorite, last_played, played_at FROM user_data \
+    favorite, last_played, played_at, book_locator, book_progress, playback_speed FROM user_data \
     WHERE user_id = ?1 AND last_played IS NOT NULL AND (?2 IS NULL OR last_played < ?2 \
         OR (last_played = ?2 AND (target_kind < ?3 OR (target_kind = ?3 AND target_id < ?4)))) \
     ORDER BY last_played DESC, target_kind DESC, target_id DESC LIMIT ?5";
@@ -453,6 +474,9 @@ pub(crate) async fn play_history(
                 played_at: col_text_opt(&row.get_value(8).map_err(map_turso)?)?
                     .map(|text| text_to_dt(&text))
                     .transpose()?,
+                book_locator: col_text_opt(&row.get_value(9).map_err(map_turso)?)?,
+                book_progress: real_opt(&row.get_value(10).map_err(map_turso)?),
+                playback_speed: real_opt(&row.get_value(11).map_err(map_turso)?),
             },
             // Re-render so rows written before timestamp normalization
             // still yield a cursor that compares correctly.

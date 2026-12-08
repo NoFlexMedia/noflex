@@ -11,7 +11,7 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use noflex_auth::{JwtConfig, issue_jwt, issue_media_token};
-use noflex_core::{ExternalId, ExternalIdKind, ImageKind, LibraryId, SessionId, UserId, WorkId};
+use noflex_core::{ExternalId, ImageKind, LibraryId, SessionId, UserId, WorkId};
 use noflex_plugin_host::{EngineConfig, MetadataService, PluginRegistry, build_engine};
 use noflex_server::{
     artwork_candidates::{ArtworkCandidateState, routes},
@@ -131,7 +131,7 @@ async fn previews_are_for_administrators_and_offered_candidates_only() {
         original_title: None,
         community_rating: None,
         external_ids: vec![ExternalId {
-            kind: ExternalIdKind::Tmdb,
+            namespace: "tmdb".into(),
             value: "movie/heat".into(),
         }],
         index_number: None,
@@ -140,6 +140,7 @@ async fn previews_are_for_administrators_and_offered_candidates_only() {
         metadata_status: noflex_core::MetadataStatus::Confirmed,
         locked_fields: vec![],
         metadata_provider: None,
+        scan_key: None,
         added_at: now,
         updated_at: now,
     };

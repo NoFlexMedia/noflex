@@ -4,10 +4,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    error::PluginResult,
-    model::{ExternalId, WorkKind},
-};
+use crate::{error::PluginResult, external_id::ExternalId, model::WorkKind};
 
 /// What to find subtitles for. Hash matches often miss, so it carries all a
 /// provider might search by: the file's fingerprint, then ids, then title.

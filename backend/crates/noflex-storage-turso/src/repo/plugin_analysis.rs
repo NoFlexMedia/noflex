@@ -324,10 +324,12 @@ mod tests {
             community_rating: None,
             locked_fields: vec![],
             metadata_provider: None,
+            scan_key: None,
             added_at: now,
             updated_at: now,
         };
         let edition = Edition {
+            chapters_source: Default::default(),
             id: EditionId::new(),
             work_id: work.id,
             name: "Default".into(),

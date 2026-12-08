@@ -95,6 +95,7 @@ fn seed_work(library: LibraryId, title: &str) -> Work {
         community_rating: None,
         locked_fields: vec![],
         metadata_provider: None,
+        scan_key: None,
         added_at: now,
         updated_at: now,
     }
@@ -102,6 +103,7 @@ fn seed_work(library: LibraryId, title: &str) -> Work {
 
 fn seed_edition(work: WorkId) -> noflex_storage::domain::Edition {
     noflex_storage::domain::Edition {
+        chapters_source: Default::default(),
         id: noflex_core::EditionId::new(),
         work_id: work,
         name: "Default".to_string(),

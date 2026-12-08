@@ -273,6 +273,7 @@ fn arb_probe_report() -> impl Strategy<Value = ProbeReport> {
                 format_bit_rate,
                 duration_ms: None,
                 chapters: Vec::new(),
+                tags: Default::default(),
             },
         )
 }

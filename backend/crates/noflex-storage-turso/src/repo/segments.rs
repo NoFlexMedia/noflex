@@ -2,14 +2,18 @@
 
 use noflex_core::{EditionId, MediaFileId, Segment, SegmentSource, WorkId};
 use noflex_storage::{
-    domain::{AudioPrints, Edition, EpisodeAudioPrints, VideoScan},
+    domain::{AudioPrints, Edition, EpisodeAudioPrints, SegmentFetch, VideoScan},
     error::{StorageError, StorageResult},
     query::{Page, PageCursor},
 };
+use time::OffsetDateTime;
 use turso::{Connection, Value};
 
 use crate::{
-    convert::{blob_to_uuid, col_blob, col_int, col_text, dt_to_text, text_to_dt, uuid_to_blob},
+    convert::{
+        blob_to_uuid, col_blob, col_int, col_text, col_text_opt, dt_to_text, text_to_dt,
+        uuid_to_blob,
+    },
     error::{backend_msg, map_turso},
     repo::{editions::row_to_edition, search::parse_missing_cursor},
 };
@@ -209,7 +213,7 @@ async fn missing(
     cursor: Option<&PageCursor>,
 ) -> StorageResult<Page<Edition>> {
     let mut sql = format!(
-        "SELECT e.id, e.work_id, e.name, e.runtime_ms, e.chapters_json \
+        "SELECT e.id, e.work_id, e.name, e.runtime_ms, e.chapters_json, e.chapters_source \
          FROM editions e JOIN works w ON w.id = e.work_id AND w.kind IN ({kinds}) \
          JOIN media_files m ON {FIRST_PART} \
          LEFT JOIN {table} p ON p.media_file_id = m.id \
@@ -285,4 +289,139 @@ pub(crate) async fn for_series(
         });
     }
     Ok(out)
+}
+
+pub(crate) async fn fetch(
+    conn: &Connection,
+    edition: EditionId,
+) -> StorageResult<Option<SegmentFetch>> {
+    let mut rows = conn
+        .query(
+            "SELECT provider, fetched_at, next_fetch_at, outcome, failures, message, \
+             provider_name, provider_url FROM edition_segment_fetches WHERE edition_id = ?1",
+            vec![edition_blob(edition)],
+        )
+        .await
+        .map_err(map_turso)?;
+    let Some(row) = rows.next().await.map_err(map_turso)? else {
+        return Ok(None);
+    };
+    let value = |i| row.get_value(i).map_err(map_turso);
+    Ok(Some(SegmentFetch {
+        edition_id: edition,
+        provider: col_text_opt(&value(0)?)?,
+        fetched_at: text_to_dt(col_text(&value(1)?)?)?,
+        next_fetch_at: text_to_dt(col_text(&value(2)?)?)?,
+        outcome: col_text(&value(3)?)?.parse().map_err(backend_msg)?,
+        failures: u32::try_from(col_int(&value(4)?)?).unwrap_or(u32::MAX),
+        message: col_text_opt(&value(5)?)?,
+        provider_name: col_text_opt(&value(6)?)?,
+        provider_url: col_text_opt(&value(7)?)?,
+    }))
+}
+
+pub(crate) async fn record_fetch(
+    conn: &Connection,
+    fetch: &SegmentFetch,
+    segments: Option<&[Segment]>,
+) -> StorageResult<()> {
+    if let Some(segments) = segments {
+        replace(conn, fetch.edition_id, SegmentSource::Remote, segments).await?;
+    }
+    conn.execute(
+        "INSERT INTO edition_segment_fetches \
+         (edition_id, provider, fetched_at, next_fetch_at, outcome, failures, message, \
+         provider_name, provider_url) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT(edition_id) DO UPDATE SET \
+         provider = excluded.provider, provider_name = excluded.provider_name, \
+         provider_url = excluded.provider_url, fetched_at = excluded.fetched_at, \
+         next_fetch_at = excluded.next_fetch_at, outcome = excluded.outcome, \
+         failures = excluded.failures, message = excluded.message",
+        vec![
+            edition_blob(fetch.edition_id),
+            fetch.provider.clone().map_or(Value::Null, Value::Text),
+            Value::Text(dt_to_text(fetch.fetched_at)?),
+            Value::Text(dt_to_text(fetch.next_fetch_at)?),
+            Value::Text(fetch.outcome.as_str().into()),
+            Value::Integer(i64::from(fetch.failures)),
+            fetch.message.clone().map_or(Value::Null, Value::Text),
+            fetch.provider_name.clone().map_or(Value::Null, Value::Text),
+            fetch.provider_url.clone().map_or(Value::Null, Value::Text),
+        ],
+    )
+    .await
+    .map_err(map_turso)?;
+    Ok(())
+}
+
+pub(crate) async fn due_fetches(
+    conn: &Connection,
+    now: OffsetDateTime,
+    limit: u32,
+) -> StorageResult<Vec<EditionId>> {
+    let mut rows = conn
+        .query(
+            "SELECT e.id FROM editions e JOIN works w ON w.id = e.work_id \
+             LEFT JOIN edition_segment_fetches f ON f.edition_id = e.id \
+             WHERE w.kind IN ('movie', 'episode') AND e.runtime_ms IS NOT NULL \
+             AND (f.edition_id IS NULL OR f.next_fetch_at <= ?1) \
+             ORDER BY f.next_fetch_at IS NOT NULL, f.next_fetch_at, e.id LIMIT ?2",
+            vec![
+                Value::Text(dt_to_text(now)?),
+                Value::Integer(i64::from(limit)),
+            ],
+        )
+        .await
+        .map_err(map_turso)?;
+    let mut due = Vec::new();
+    while let Some(row) = rows.next().await.map_err(map_turso)? {
+        due.push(EditionId::from_uuid(blob_to_uuid(col_blob(
+            &row.get_value(0).map_err(map_turso)?,
+        )?)?));
+    }
+    Ok(due)
+}
+
+pub(crate) async fn reset_fetches(conn: &Connection) -> StorageResult<u64> {
+    conn.execute("DELETE FROM edition_segment_fetches", ())
+        .await
+        .map_err(map_turso)
+}
+
+pub(crate) async fn integration_setting(
+    conn: &Connection,
+    key: &str,
+) -> StorageResult<Option<String>> {
+    let mut rows = conn
+        .query(
+            "SELECT value FROM integration_settings WHERE key = ?1",
+            vec![Value::Text(key.into())],
+        )
+        .await
+        .map_err(map_turso)?;
+    match rows.next().await.map_err(map_turso)? {
+        Some(row) => Ok(Some(
+            col_text(&row.get_value(0).map_err(map_turso)?)?.to_string(),
+        )),
+        None => Ok(None),
+    }
+}
+
+pub(crate) async fn set_integration_setting(
+    conn: &Connection,
+    key: &str,
+    value: &str,
+) -> StorageResult<()> {
+    conn.execute(
+        "INSERT INTO integration_settings (key, value, updated_at) VALUES (?1, ?2, ?3) \
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        vec![
+            Value::Text(key.into()),
+            Value::Text(value.into()),
+            Value::Text(dt_to_text(OffsetDateTime::now_utc())?),
+        ],
+    )
+    .await
+    .map_err(map_turso)?;
+    Ok(())
 }

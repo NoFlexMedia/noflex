@@ -30,6 +30,11 @@ async fn authed_schema() -> (
 ) {
     let store = Arc::new(TursoStore::open_temp().await.expect("temp store"));
     store.migrate().await.expect("migrate");
+    // What a server with the usual ratings plugins ranks.
+    store
+        .set_rating_sources(&["imdb", "tmdb", "tvdb", "musicbrainz"].map(String::from))
+        .await
+        .expect("rating sources");
     let jwt = Arc::new(JwtConfig::dev(TEST_JWT_SECRET).expect("JWT config"));
     let schema = build_schema(SchemaContext {
         storage: Some(store.clone()),
@@ -104,6 +109,7 @@ fn seed_work(library: LibraryId, kind: WorkKind, title: &str, year: Option<i32>)
         community_rating: None,
         locked_fields: vec![],
         metadata_provider: None,
+        scan_key: None,
         added_at: now,
         updated_at: now,
     }
@@ -397,6 +403,7 @@ async fn playback_reporting_flow() {
 
 fn seed_edition(work: WorkId) -> noflex_storage::domain::Edition {
     noflex_storage::domain::Edition {
+        chapters_source: Default::default(),
         id: noflex_core::EditionId::new(),
         work_id: work,
         name: "Default".to_string(),

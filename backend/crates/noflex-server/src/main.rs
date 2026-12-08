@@ -199,11 +199,6 @@ async fn run(
         Some(_) => finish_reset(cfg, storage.as_ref()).await?,
         None => None,
     };
-    // Every start, as the configuration may have changed since the last.
-    storage
-        .set_rating_sources(&cfg.metadata.rating_sources)
-        .await
-        .context("set the rating sources")?;
 
     // Separate by purpose, so a deployer can put the transcode cache on a fast
     // scratch disk without putting the image cache next to it.
@@ -428,6 +423,7 @@ async fn run(
     let scanner = Arc::new(
         FilesystemScanner::new(storage.clone())
             .with_events(event_bus.clone())
+            .with_image_dir(cfg.image_dir())
             .with_turns(media_turns.clone()),
     );
     let scan_registry = Arc::new(ScanRegistry::new(scanner.clone()));
@@ -481,6 +477,12 @@ async fn run(
         let registry = plugin_registry.clone();
         let host_overrides = build_host_overrides(&cfg.plugin);
         let mut events = lifecycle_bus.subscribe();
+        let ratings_storage = storage.clone();
+        let configured_sources = cfg.metadata.rating_sources.clone();
+        // Every start, as the configuration may have changed since the last.
+        set_rating_sources(storage.as_ref(), &configured_sources, &plugin_registry)
+            .await
+            .context("set the rating sources")?;
         tokio::spawn(async move {
             use noflex_plugin_host::PluginLifecycleEvent as Event;
             use tokio::sync::broadcast::error::RecvError;
@@ -497,6 +499,16 @@ async fn run(
                             .write()
                             .await
                             .rebuild(plugins.iter().map(|(id, m)| (id, m)), &host_overrides);
+                        if configured_sources.is_empty()
+                            && let Err(error) = set_rating_sources(
+                                ratings_storage.as_ref(),
+                                &configured_sources,
+                                &registry,
+                            )
+                            .await
+                        {
+                            tracing::warn!(%error, "rating sources not updated");
+                        }
                     }
                     Ok(_) => {}
                     Err(RecvError::Closed) => break,
@@ -618,6 +630,47 @@ async fn run(
         &event_bus,
         task(noflex_plugin_host::BackgroundTaskKind::Metadata),
     );
+    // Marker providers (TheIntroDB, ...) time intros and credits beside the
+    // server's own detection.
+    let segment_providers = Arc::new(
+        noflex_plugin_host::segment_providers::SegmentProviders::new(
+            storage.clone(),
+            metadata_service.clone(),
+        ),
+    );
+    let segment_fetch_wake = Arc::new(tokio::sync::Notify::new());
+    let _segment_fetch_worker = Arc::new(
+        noflex_server::segment_fetch::SegmentFetchWorker::new(
+            storage.clone(),
+            segment_providers.clone(),
+        )
+        .with_pressure(pressure.clone())
+        .with_task(task(
+            noflex_plugin_host::BackgroundTaskKind::SegmentProviders,
+        )),
+    )
+    .spawn(&event_bus, segment_fetch_wake.clone());
+    // Titles outside the library, and viewers' requests for them.
+    let catalog = Arc::new(noflex_plugin_host::catalog::Catalog::new(
+        metadata_service.clone(),
+    ));
+    let request_service = Arc::new(
+        noflex_plugin_host::requests::RequestService::new(
+            storage.clone(),
+            metadata_service.clone(),
+            catalog.clone(),
+        )
+        .with_events(event_bus.clone())
+        .with_image_dir(Some(cfg.image_dir())),
+    );
+    let report_service = Arc::new(
+        noflex_plugin_host::reports::ReportService::new(storage.clone(), request_service.clone())
+            .with_events(event_bus.clone()),
+    );
+    let _request_worker =
+        noflex_server::request_worker::RequestWorker::new(request_service.clone())
+            .with_task(task(noflex_plugin_host::BackgroundTaskKind::Requests))
+            .spawn(&event_bus);
     // Downloaded subtitles live in the server's cache, never beside the media.
     let subtitles = Arc::new(noflex_plugin_host::SubtitleService::new(
         plugin_registry.clone(),
@@ -794,6 +847,12 @@ async fn run(
         }),
         smart_transcode_wake: Some(smart_transcode_wake.clone()),
         segment_detection: Some(noflex_graphql::SegmentDetection(segment_wake)),
+        requests: Some(request_service.clone()),
+        reports: Some(report_service.clone()),
+        segment_providers: Some(noflex_graphql::SegmentProvidersHandle {
+            providers: segment_providers.clone(),
+            wake: segment_fetch_wake.clone(),
+        }),
         background_tasks: Some(background_tasks.clone()),
         erasure: Some(erasure.clone()),
         photo_edit_wake: Some(photo_edit_wake),
@@ -976,7 +1035,14 @@ async fn run(
         .merge(restricted_routes)
         .merge(photo_routes)
         .merge(photo_vault.routes())
-        .merge(artwork_candidate_routes);
+        .merge(artwork_candidate_routes)
+        .merge(noflex_server::discover_images::routes(
+            noflex_server::discover_images::DiscoverImageState {
+                catalog: catalog.clone(),
+                jwt: jwt.clone(),
+                requests: request_service.clone(),
+            },
+        ));
     let app = if cfg.cross_origin {
         app.layer(noflex_server::web::cross_origin_layer(storage.clone()))
     } else {
@@ -1492,6 +1558,22 @@ async fn graphiql() -> impl IntoResponse {
             .subscription_endpoint("/graphql/ws")
             .finish(),
     )
+}
+
+/// Tell storage which rating sources a work's single rating comes from:
+/// those `configured`, else the community sources the loaded plugins'
+/// manifests rank.
+async fn set_rating_sources(
+    storage: &dyn Storage,
+    configured: &[String],
+    registry: &PluginRegistry,
+) -> Result<(), noflex_storage::StorageError> {
+    let sources = if configured.is_empty() {
+        registry.ranked_rating_sources()
+    } else {
+        configured.to_vec()
+    };
+    storage.set_rating_sources(&sources).await
 }
 
 #[cfg(test)]

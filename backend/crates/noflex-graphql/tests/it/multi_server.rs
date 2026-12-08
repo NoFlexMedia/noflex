@@ -7,9 +7,7 @@ use std::sync::Arc;
 
 use async_graphql::{Request, Variables};
 use noflex_auth::Principal;
-use noflex_core::{
-    ExternalId, ExternalIdKind, LibraryId, MetadataStatus, PlayTarget, UserId, WorkId, WorkKind,
-};
+use noflex_core::{ExternalId, LibraryId, MetadataStatus, PlayTarget, UserId, WorkId, WorkKind};
 use noflex_graphql::{NoflexSchema, SchemaContext, build_schema};
 use noflex_storage::{
     RequestUser,
@@ -132,11 +130,19 @@ impl Server {
             community_rating: None,
             locked_fields: vec![],
             metadata_provider: None,
+            scan_key: None,
             added_at: now,
             updated_at: now,
         };
         self.store.upsert_work(&work).await.expect("work");
         work.id
+    }
+
+    /// Give `work` the scanner's key, which never leaves the server.
+    async fn scan_keyed(&self, work: WorkId, key: &str) {
+        let mut work = self.store.get_work(work).await.expect("get").expect("work");
+        work.scan_key = Some(key.to_string());
+        self.store.upsert_work(&work).await.expect("keyed");
     }
 
     /// A series the scanner's way, with one episode.
@@ -176,7 +182,7 @@ impl Server {
         self.run(
             Some(self.admin),
             r#"query($since: DateTime!) { watchSyncItems(since: $since) {
-                externalIds { kind value } season episode played positionMs lastPlayed
+                externalIds { namespace value } season episode played positionMs lastPlayed
             } }"#,
             json!({ "since": since.format(&Rfc3339).unwrap() }),
         )
@@ -198,7 +204,7 @@ impl Server {
 
 fn tmdb_id(value: &str) -> ExternalId {
     ExternalId {
-        kind: ExternalIdKind::Tmdb,
+        namespace: "tmdb".into(),
         value: value.to_string(),
     }
 }
@@ -343,20 +349,17 @@ async fn episodes_match_by_series_and_number() {
 #[tokio::test]
 async fn an_episode_names_its_series_but_never_local_ids() {
     let server = Server::start().await;
-    let scanner_id = ExternalId {
-        kind: ExternalIdKind::Custom,
-        value: "scan:same-key".to_string(),
-    };
     let series = server
         .work(
             WorkKind::Series,
             "Show",
             None,
-            vec![tmdb_id("tv/42"), scanner_id],
+            vec![tmdb_id("tv/42")],
             None,
             None,
         )
         .await;
+    server.scan_keyed(series, "scan:same-key").await;
     let season = server
         .work(
             WorkKind::Season,
@@ -383,7 +386,7 @@ async fn an_episode_names_its_series_but_never_local_ids() {
             server
                 .run(
                     Some(server.admin),
-                    r#"query($id: ID!) { work(id: $id) { seriesTitle seriesExternalIds { kind value } } }"#,
+                    r#"query($id: ID!) { work(id: $id) { seriesTitle seriesExternalIds { namespace value } } }"#,
                     json!({ "id": work.to_string() }),
                 )
                 .await["work"]
@@ -395,7 +398,7 @@ async fn an_episode_names_its_series_but_never_local_ids() {
         series_ids(episode).await,
         json!({
             "seriesTitle": "Show",
-            "seriesExternalIds": [{ "kind": "TMDB", "value": "tv/42" }],
+            "seriesExternalIds": [{ "namespace": "tmdb", "value": "tv/42" }],
         })
     );
     assert_eq!(
@@ -481,30 +484,14 @@ async fn seasons_and_episodes_name_the_series_to_go_to() {
 #[tokio::test]
 async fn only_provider_ids_ever_match() {
     let (home, friend) = (Server::start().await, Server::start().await);
-    let scanner_id = ExternalId {
-        kind: ExternalIdKind::Custom,
-        value: "scan:same-key".to_string(),
-    };
     let at_home = home
-        .work(
-            WorkKind::Movie,
-            "Movie",
-            None,
-            vec![scanner_id.clone()],
-            None,
-            None,
-        )
+        .work(WorkKind::Movie, "Movie", None, vec![], None, None)
         .await;
+    home.scan_keyed(at_home, "scan:same-key").await;
     let at_friend = friend
-        .work(
-            WorkKind::Movie,
-            "Unrelated",
-            None,
-            vec![scanner_id.clone()],
-            None,
-            None,
-        )
+        .work(WorkKind::Movie, "Unrelated", None, vec![], None, None)
         .await;
+    friend.scan_keyed(at_friend, "scan:same-key").await;
     home.store
         .mark_played(home.admin.user_id, PlayTarget::Work(at_home), true)
         .await
@@ -518,7 +505,7 @@ async fn only_provider_ids_ever_match() {
 
     // Nor accepted, whatever a client sends.
     let forged = json!([{
-        "externalIds": [{ "kind": "CUSTOM", "value": "scan:same-key" }],
+        "externalIds": [{ "namespace": "scan", "value": "scan:same-key" }],
         "played": true,
         "lastPlayed": OffsetDateTime::now_utc().format(&Rfc3339).unwrap(),
     }]);

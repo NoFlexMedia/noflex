@@ -289,6 +289,22 @@ impl noflex_storage::MediaUrlSigner for JwtMediaUrlSigner {
         .map_err(|error| error.to_string())
     }
 
+    fn sign_file_token(
+        &self,
+        user: UserId,
+        session: Option<SessionId>,
+        media: noflex_core::MediaFileId,
+    ) -> Result<String, String> {
+        issue_media_token(
+            &self.jwt,
+            user,
+            session,
+            &format!("file:{media}"),
+            MEDIA_TOKEN_TTL,
+        )
+        .map_err(|error| error.to_string())
+    }
+
     fn sign_photo_upload_token(
         &self,
         user: UserId,
@@ -1668,6 +1684,22 @@ impl PlaybackSessionService for ServerPlaybackSessions {
         media: &MediaFile,
         capabilities: &ClientCapabilities,
     ) -> Result<Option<SmartDownloadFile>, PlaybackError> {
+        // A book's file is kept as stored: the reader and the audiobook
+        // player open it as it is, whatever the device decodes.
+        if let Some(work) = self.storage.work_for_media_file(media.id).await?
+            && matches!(
+                work.kind,
+                noflex_core::WorkKind::Book | noflex_core::WorkKind::AudioBook
+            )
+        {
+            let token = self.download_token(user, login, &format!("file:{}", media.id))?;
+            return Ok(Some(SmartDownloadFile {
+                url: format!("/stream/{}/file?token={token}", media.id),
+                size_bytes: media.size_bytes,
+                optimized: false,
+                subtitles: Vec::new(),
+            }));
+        }
         let Ok(probe) = ProbeReport::deserialize(&media.probe.0) else {
             return Ok(None);
         };

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use std::str::FromStr;
+use std::{collections::BTreeMap, str::FromStr};
 
 use noflex_core::{
     AudioCodec, ChannelLayout, ColorPrimaries, DolbyVisionProfile, HdrTransfer, MatrixCoefficients,
@@ -28,7 +28,17 @@ pub struct ProbeReport {
     /// when it has none.
     #[serde(default)]
     pub chapters: Vec<ChapterProbe>,
+    /// The container's tags (`format.tags`), keys lower-cased, with those of
+    /// the first audio stream filling keys the container lacks, as Ogg keeps
+    /// its comments there. Values are trimmed and capped at
+    /// [`MAX_TAG_BYTES`]; empty ones are left out.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tags: BTreeMap<String, String>,
 }
+
+/// A tag value's cap: an audiobook's description runs to a few kilobytes,
+/// and a probe is kept on every file's row.
+pub const MAX_TAG_BYTES: usize = 16 * 1024;
 
 /// One chapter as the container lists it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -192,6 +202,14 @@ impl ProbeReport {
             .unwrap_or_default();
         chapters.sort_by_key(|c| c.start_ms);
 
+        let mut tags = BTreeMap::new();
+        let first_audio = streams
+            .iter()
+            .find(|s| s.get("codec_type").and_then(|v| v.as_str()) == Some("audio"));
+        for raw in [format_obj, first_audio].into_iter().flatten() {
+            collect_tags(raw, &mut tags);
+        }
+
         Ok(ProbeReport {
             container,
             video,
@@ -200,7 +218,26 @@ impl ProbeReport {
             format_bit_rate,
             duration_ms,
             chapters,
+            tags,
         })
+    }
+}
+
+/// Add `raw`'s `tags` to `into`, keeping keys already there.
+fn collect_tags(raw: &serde_json::Value, into: &mut BTreeMap<String, String>) {
+    let Some(tags) = raw.get("tags").and_then(|t| t.as_object()) else {
+        return;
+    };
+    for (key, value) in tags {
+        let Some(value) = value.as_str().map(str::trim).filter(|v| !v.is_empty()) else {
+            continue;
+        };
+        let mut end = value.len().min(MAX_TAG_BYTES);
+        while !value.is_char_boundary(end) {
+            end -= 1;
+        }
+        into.entry(key.to_lowercase())
+            .or_insert_with(|| value[..end].to_string());
     }
 }
 
@@ -869,6 +906,37 @@ mod tests {
                     start_ms: 1_290_500,
                     title: Some("End Credits".into())
                 },
+            ]
+        );
+    }
+
+    #[test]
+    fn container_tags_win_and_ogg_comments_fill_in() {
+        let v = serde_json::json!({
+            "streams": [{
+                "index": 0,
+                "codec_type": "audio",
+                "codec_name": "opus",
+                "channels": 1,
+                "tags": {"ARTIST": "Stream Artist", "NARRATOR": " Kate Reading "}
+            }],
+            "format": {
+                "format_name": "ogg",
+                "tags": {"artist": "Container Artist", "comment": "", "Album": "Book"}
+            }
+        });
+        let r = parse(v).expect("parse");
+        let tags: Vec<_> = r
+            .tags
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        assert_eq!(
+            tags,
+            [
+                ("album", "Book"),
+                ("artist", "Container Artist"),
+                ("narrator", "Kate Reading")
             ]
         );
     }

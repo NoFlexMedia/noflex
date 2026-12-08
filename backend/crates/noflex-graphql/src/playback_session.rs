@@ -329,8 +329,8 @@ pub trait PlaybackSessionService: Send + Sync {
     async fn active_streams(&self) -> Result<Vec<ActiveStreamRecord>, PlaybackError>;
 
     /// What a device with `capabilities` should download for `media`: the file
-    /// itself when it plays directly, otherwise a ready optimized version it can
-    /// play. `None` when neither exists yet. The URL's media token is bound to
+    /// itself when it plays directly or belongs to a book, otherwise a ready
+    /// optimized version it can play. `None` when neither exists yet. The URL's media token is bound to
     /// `login`, as for playback.
     async fn smart_download(
         &self,

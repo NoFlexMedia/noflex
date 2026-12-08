@@ -117,11 +117,13 @@ async fn seed_edition(store: &TursoStore, media: &Path) -> Edition {
         community_rating: None,
         locked_fields: vec![],
         metadata_provider: None,
+        scan_key: None,
         added_at: now,
         updated_at: now,
     };
     store.upsert_work(&work).await.expect("work");
     let edition = Edition {
+        chapters_source: Default::default(),
         id: noflex_core::EditionId::new(),
         work_id: work.id,
         name: "Default".to_string(),

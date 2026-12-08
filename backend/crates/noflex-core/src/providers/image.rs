@@ -4,10 +4,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    error::PluginResult,
-    model::{ExternalId, ImageKind},
-};
+use crate::{error::PluginResult, external_id::ExternalId, model::ImageKind};
 
 /// One image a provider offers for a record, for an administrator choosing
 /// artwork by hand. Mirrors the WIT `image-candidate`.

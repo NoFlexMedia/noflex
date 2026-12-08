@@ -24,11 +24,11 @@ pub use auth::{AuthCredentials, AuthProvider, AuthVerdict};
 pub use embedder::{EmbedRequest, EmbedResult, Embedder};
 pub use external_auth::{ExternalAuthProvider, VerifiedIdentity};
 pub use image::{ImageCandidate, ImageProvider};
-pub use metadata::{MetadataMatch, MetadataPayload, MetadataProvider, SearchQuery};
-pub use ratings::{
-    DEFAULT_RATING_SOURCES, Rating, RatingsProvider, is_source_slug, rating_display,
-    rating_source_name,
+pub use metadata::{
+    BookDetails, BookSeries, ChapterMark, MetadataMatch, MetadataPayload, MetadataPerson,
+    MetadataProvider, PersonDetails, SearchQuery,
 };
+pub use ratings::{Rating, RatingsProvider, is_source_slug, rating_display, rating_source_info};
 pub use resolver::{ItemResolver, ResolvedItem};
 pub use search::{SearchHit, SearchProvider};
 pub use subtitle::{SubtitleFile, SubtitleMatch, SubtitleProvider, SubtitleQuery};

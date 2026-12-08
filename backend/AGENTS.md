@@ -85,7 +85,7 @@ Don't break these, or those in a crate's `AGENTS.md`, without an architecture di
 - **Every background sweep reports through a `BackgroundTaskHandle`** (`noflex-plugin-host/src/background.rs`), registered in `noflex-server/src/main.rs` and listed as `serverActivity.tasks`. Waits go through `RunGuard::admit`, not `BackgroundGate::admit`, so a pressure wait shows.
 - **A sweep's gate names what it uses** (`PressureHandle::gate`), and waits only on those and memory. Pressure is for making way for other programs, playback and scans; sweeps never yield to each other through it.
 - **A sweep that reads media files whole takes a turn per item** (`RunGuard::take_turn`, with the one `noflex_core::turns::Turns` from `main.rs`): one at a time across sweeps, none while a scan runs, ranked by `BackgroundTaskKind::turn_rank`.
-- **The scanner writes serially, in walk order**; only ffprobe runs ahead (`noflex-scanner/src/prefetch.rs`).
+- **The scanner writes serially, in walk order**; only ffprobe runs ahead (`noflex-scanner/src/prefetch.rs`). A book is written whole, in one transaction, at its first file (`noflex-scanner/src/scan/books.rs`): its parts' order, runtime and chapters depend on all of them.
 
 ### Plugin ABI versioning
 

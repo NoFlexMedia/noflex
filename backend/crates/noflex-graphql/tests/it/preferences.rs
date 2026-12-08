@@ -94,6 +94,8 @@ async fn preference_surfaces_reject_anonymous() {
         r#"mutation { deletePreference(key: "theme") { key } }"#,
         r#"{ playbackPreferences { quality } }"#,
         r#"mutation { setPlaybackPreferences(input: { autoplayNext: false }) { quality } }"#,
+        r#"{ navigationPreferences { order } }"#,
+        r#"mutation { setNavigationPreferences(input: { hidden: [] }) { order } }"#,
     ] {
         let resp = schema.execute(query).await;
         assert!(
@@ -153,13 +155,13 @@ async fn playback_preferences_change_only_what_is_sent_and_stay_out_of_the_gener
     };
 
     let (data, errors) = run(
-        r#"{ playbackPreferences { quality autoplayNext audioLanguages subtitles subtitleLanguages } }"#,
+        r#"{ playbackPreferences { quality autoplayNext audioLanguages subtitles subtitleLanguages audiobookSpeed } }"#,
     )
     .await;
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(
         data["playbackPreferences"],
-        serde_json::json!({ "quality": "AUTO", "autoplayNext": true, "audioLanguages": [], "subtitles": false, "subtitleLanguages": [] })
+        serde_json::json!({ "quality": "AUTO", "autoplayNext": true, "audioLanguages": [], "subtitles": false, "subtitleLanguages": [], "audiobookSpeed": 1.0 })
     );
 
     let (_, errors) = run(
@@ -168,12 +170,12 @@ async fn playback_preferences_change_only_what_is_sent_and_stay_out_of_the_gener
     .await;
     assert!(errors.is_empty(), "{errors:?}");
     let (data, errors) =
-        run(r#"mutation { setPlaybackPreferences(input: { autoplayNext: false }) { quality autoplayNext subtitleLanguages } }"#)
+        run(r#"mutation { setPlaybackPreferences(input: { autoplayNext: false, audiobookSpeed: 1.5 }) { quality autoplayNext subtitleLanguages audiobookSpeed } }"#)
             .await;
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(
         data["setPlaybackPreferences"],
-        serde_json::json!({ "quality": "UP_TO_720P", "autoplayNext": false, "subtitleLanguages": ["ja", "en"] })
+        serde_json::json!({ "quality": "UP_TO_720P", "autoplayNext": false, "subtitleLanguages": ["ja", "en"], "audiobookSpeed": 1.5 })
     );
 
     let (data, errors) = run(r#"{ preferences { key } }"#).await;
@@ -182,6 +184,52 @@ async fn playback_preferences_change_only_what_is_sent_and_stay_out_of_the_gener
     for query in [
         r#"mutation { setPreference(key: "playback", value: {}) { key } }"#,
         r#"mutation { deletePreference(key: "playback") { key } }"#,
+    ] {
+        let (_, errors) = run(query).await;
+        assert!(!errors.is_empty(), "{query} must be refused");
+    }
+}
+
+#[tokio::test]
+async fn navigation_is_one_record_on_every_device_and_stays_out_of_the_generic_api() {
+    let (schema, jwt, _store) = authed_schema().await;
+    let admin = setup_admin(&schema, &jwt).await;
+    let run = |query: &'static str| {
+        let schema = schema.clone();
+        async move {
+            let resp = schema
+                .execute(Request::new(query).data(admin).data(as_request_user(admin)))
+                .await;
+            (resp.data.into_json().unwrap(), resp.errors)
+        }
+    };
+
+    let (data, errors) = run(r#"{ navigationPreferences { order hidden } }"#).await;
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(
+        data["navigationPreferences"],
+        serde_json::json!({ "order": [], "hidden": [] })
+    );
+    let (_, errors) = run(
+        r#"mutation { setNavigationPreferences(input: { order: ["category:MOVIES", "home", "photos"], hidden: ["home", "discover"] }) { order } }"#,
+    )
+    .await;
+    assert!(errors.is_empty(), "{errors:?}");
+    let (data, errors) = run(
+        r#"mutation { setNavigationPreferences(input: { hidden: ["live-tv"] }) { order hidden } }"#,
+    )
+    .await;
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(
+        data["setNavigationPreferences"],
+        serde_json::json!({ "order": ["home", "category:MOVIES", "photos"], "hidden": ["live-tv"] })
+    );
+
+    let (data, _) = run(r#"{ preferences { key } }"#).await;
+    assert_eq!(data["preferences"], serde_json::json!([]));
+    for query in [
+        r#"mutation { setPreference(key: "navigation", value: {}) { key } }"#,
+        r#"mutation { deletePreference(key: "navigation") { key } }"#,
     ] {
         let (_, errors) = run(query).await;
         assert!(!errors.is_empty(), "{query} must be refused");

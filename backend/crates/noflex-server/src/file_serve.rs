@@ -112,6 +112,14 @@ pub fn content_type_for(path: &Path) -> &'static str {
         Some("flac") => "audio/flac",
         Some("ogg" | "oga" | "opus") => "audio/ogg",
         Some("wav") => "audio/wav",
+        Some("m4b") => "audio/mp4",
+        Some("wma") => "audio/x-ms-wma",
+        Some("epub") => "application/epub+zip",
+        Some("pdf") => "application/pdf",
+        Some("mobi") => "application/x-mobipocket-ebook",
+        Some("azw3") => "application/vnd.amazon.ebook",
+        Some("cbz") => "application/vnd.comicbook+zip",
+        Some("cbr") => "application/vnd.comicbook-rar",
         Some("jpg" | "jpeg") => "image/jpeg",
         Some("png") => "image/png",
         Some("webp") => "image/webp",
@@ -605,6 +613,20 @@ mod tests {
     fn content_type_guesses_audio() {
         assert_eq!(content_type_for(Path::new("a.mp3")), "audio/mpeg");
         assert_eq!(content_type_for(Path::new("a.flac")), "audio/flac");
+        assert_eq!(content_type_for(Path::new("book.M4B")), "audio/mp4");
+    }
+
+    #[test]
+    fn content_type_guesses_ebooks() {
+        assert_eq!(
+            content_type_for(Path::new("book.epub")),
+            "application/epub+zip"
+        );
+        assert_eq!(content_type_for(Path::new("book.pdf")), "application/pdf");
+        assert_eq!(
+            content_type_for(Path::new("comic.cbz")),
+            "application/vnd.comicbook+zip"
+        );
     }
 
     #[test]

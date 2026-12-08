@@ -24,6 +24,31 @@ pub struct PluginSettingInput {
     pub value: Option<String>,
 }
 
+/// A new or changed connection for `savePluginConnection`.
+#[derive(InputObject, Debug)]
+pub struct PluginConnectionInput {
+    /// The connection to change; null adds one.
+    pub id: Option<String>,
+    pub name: String,
+    /// Fields to set or clear, as for `setPluginSettings`. Fields left out
+    /// keep their value.
+    pub values: Vec<PluginSettingInput>,
+}
+
+fn settings_error(plugin_id: &str, e: noflex_plugin_host::SettingsError) -> async_graphql::Error {
+    if e.is_bad_input() {
+        gql_err(e).extend_with(|_, ext| ext.set("code", INVALID_PLUGIN_SETTING))
+    } else {
+        tracing::warn!(plugin = %plugin_id, error = %e, "saving plugin settings failed");
+        async_graphql::Error::new("saving plugin settings failed")
+    }
+}
+
+fn registry<'a>(ctx: &'a Context<'_>) -> async_graphql::Result<&'a Arc<PluginRegistry>> {
+    ctx.data::<Arc<PluginRegistry>>()
+        .map_err(|_| async_graphql::Error::new("plugin registry not configured"))
+}
+
 #[derive(Default)]
 pub struct PluginSettingsQuery;
 
@@ -80,6 +105,61 @@ impl PluginSettingsMutation {
                     async_graphql::Error::new("saving plugin settings failed")
                 }
             })
+    }
+
+    /// Add a connection to a plugin that takes them (`id` null), or change
+    /// one, and reload the plugin. Values are checked against its
+    /// `connectionSchema` first; any that fails (`INVALID_PLUGIN_SETTING`)
+    /// leaves everything unchanged. Returns the plugin. Admin only.
+    async fn save_plugin_connection(
+        &self,
+        ctx: &Context<'_>,
+        plugin_id: String,
+        connection: PluginConnectionInput,
+    ) -> async_graphql::Result<Plugin> {
+        let admin = access::require_admin(ctx)?;
+        let registry = registry(ctx)?;
+        let id = PluginId(plugin_id.clone());
+        let changes = connection
+            .values
+            .into_iter()
+            .map(|v| (v.key, v.value))
+            .collect();
+        registry
+            .save_connection(
+                &id,
+                connection.id.as_deref(),
+                &connection.name,
+                changes,
+                &admin.user_id.to_string(),
+            )
+            .await
+            .map_err(|e| settings_error(&plugin_id, e))?;
+        registry
+            .get_plugin(&id)
+            .map(|p| Plugin::from(p.as_ref()))
+            .ok_or_else(|| async_graphql::Error::new("the plugin isn't loaded"))
+    }
+
+    /// Delete one of a plugin's connections and the secrets it held, and
+    /// reload the plugin. Admin only.
+    async fn delete_plugin_connection(
+        &self,
+        ctx: &Context<'_>,
+        plugin_id: String,
+        id: String,
+    ) -> async_graphql::Result<Plugin> {
+        let admin = access::require_admin(ctx)?;
+        let registry = registry(ctx)?;
+        let plugin = PluginId(plugin_id.clone());
+        registry
+            .delete_connection(&plugin, &id, &admin.user_id.to_string())
+            .await
+            .map_err(|e| settings_error(&plugin_id, e))?;
+        registry
+            .get_plugin(&plugin)
+            .map(|p| Plugin::from(p.as_ref()))
+            .ok_or_else(|| async_graphql::Error::new("the plugin isn't loaded"))
     }
 
     /// Clear a plugin's key-value storage across all scopes and report what

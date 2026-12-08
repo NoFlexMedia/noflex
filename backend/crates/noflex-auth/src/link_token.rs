@@ -56,6 +56,23 @@ pub fn verify_link_token(cfg: &JwtConfig, purpose: &str, token: &str) -> Option<
     bool::from(bytes[16..].ct_eq(&expected[..TAG_LEN])).then_some(id)
 }
 
+/// A token carrying `payload` itself, signed for `purpose`: for links to
+/// things that have no id of their own (a provider's image handle). Hex,
+/// so it fits a URL path.
+pub fn sign_payload(cfg: &JwtConfig, purpose: &str, payload: &[u8]) -> String {
+    let mac = hmac_sha256(&cfg.secret, &[purpose.as_bytes(), &[1], payload]);
+    format!("{}.{}", hex::encode(payload), hex::encode(&mac[..TAG_LEN]))
+}
+
+/// The payload `token` carries for `purpose`, if this server signed it.
+pub fn verify_payload(cfg: &JwtConfig, purpose: &str, token: &str) -> Option<Vec<u8>> {
+    let (payload, tag) = token.split_once('.')?;
+    let payload = hex::decode(payload).ok()?;
+    let tag = hex::decode(tag).ok()?;
+    let expected = hmac_sha256(&cfg.secret, &[purpose.as_bytes(), &[1], &payload]);
+    (tag.len() == TAG_LEN && bool::from(tag.ct_eq(&expected[..TAG_LEN]))).then_some(payload)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,6 +85,20 @@ mod tests {
             hex::encode(mac),
             "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
         );
+    }
+
+    #[test]
+    fn a_payload_token_carries_only_what_was_signed() {
+        let cfg = JwtConfig::dev(b"a test signing key, long enough!!").expect("key");
+        let token = sign_payload(&cfg, "image", b"tmdb\nposter:/x.jpg");
+        assert_eq!(
+            verify_payload(&cfg, "image", &token).as_deref(),
+            Some(&b"tmdb\nposter:/x.jpg"[..])
+        );
+        assert_eq!(verify_payload(&cfg, "other", &token), None);
+        let (_, tag) = token.split_once('.').unwrap();
+        let forged = format!("{}.{tag}", hex::encode(b"tmdb\nposter:/y.jpg"));
+        assert_eq!(verify_payload(&cfg, "image", &forged), None);
     }
 
     #[test]

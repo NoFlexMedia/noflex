@@ -71,6 +71,7 @@ pub fn start(
     library: LibraryId,
     roots: Vec<PathBuf>,
     events: Option<DomainEventBus>,
+    image_dir: Option<PathBuf>,
     turns: Option<Turns>,
 ) -> anyhow::Result<Watcher> {
     let (event_tx, mut event_rx) = mpsc::unbounded_channel::<()>();
@@ -116,7 +117,13 @@ pub fn start(
                     // it ends the rescan at the next file.
                     let stop = CancellationToken::new();
                     let _scanning = turns.as_ref().map(Turns::scanning);
-                    let rescan = scan::run(storage.as_ref(), library, events.as_ref(), &stop);
+                    let rescan = scan::run(
+                        storage.as_ref(),
+                        library,
+                        events.as_ref(),
+                        image_dir.as_deref(),
+                        &stop,
+                    );
                     tokio::pin!(rescan);
                     let (result, stopping) = tokio::select! {
                         biased;

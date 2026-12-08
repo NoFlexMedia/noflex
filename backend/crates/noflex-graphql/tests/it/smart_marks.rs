@@ -67,6 +67,7 @@ fn work(library: LibraryId, kind: WorkKind, title: &str, now: OffsetDateTime) ->
         community_rating: None,
         locked_fields: vec![],
         metadata_provider: None,
+        scan_key: None,
         added_at: now,
         updated_at: now,
     }
@@ -360,6 +361,7 @@ async fn prepared_versions_list_ready_titles_a_viewer_can_see() {
     let fixture = fixture().await;
     let now = OffsetDateTime::now_utc();
     let edition = Edition {
+        chapters_source: Default::default(),
         id: EditionId::new(),
         work_id: fixture.film,
         name: "Theatrical".into(),
@@ -453,6 +455,7 @@ async fn an_administrator_sees_who_a_version_is_for_and_can_clear_it() {
     let fixture = fixture().await;
     let now = OffsetDateTime::now_utc();
     let edition = Edition {
+        chapters_source: Default::default(),
         id: EditionId::new(),
         work_id: fixture.film,
         name: "Theatrical".into(),

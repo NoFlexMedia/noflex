@@ -78,11 +78,13 @@ async fn seed(root: &std::path::Path) -> (Arc<dyn Storage>, Edition, MediaFile) 
         metadata_status: MetadataStatus::Unconfirmed,
         locked_fields: Vec::new(),
         metadata_provider: None,
+        scan_key: None,
         added_at: now,
         updated_at: now,
     };
     store.upsert_work(&work).await.expect("work");
     let edition = Edition {
+        chapters_source: Default::default(),
         id: EditionId::new(),
         work_id: work.id,
         name: "Default".to_string(),

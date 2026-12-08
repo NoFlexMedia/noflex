@@ -9,7 +9,8 @@ Pure detection of an edition's recap, intro and credits: callers decode media wi
 
 ## Storage and display
 
-- **An edition's segments are rows per source** (`edition_segments`), and `Edition::segments_shown` shows each kind from its most trusted source: manual, chapter, audio, video. A source replaces only its own rows (`replace_edition_segments`); chapter segments are read from `chapters_json`, never stored.
+- **An edition's segments are rows per source** (`edition_segments`), and `Edition::segments_shown` shows each kind from its most trusted source: manual, chapter, remote (a marker provider's), audio, video.
+- **A provider's answer goes through `remote::accept`** before it's stored: it times a release, not this file, so credits and previews from a release more than `RELEASE_TOLERANCE_MS` away are dropped. A source replaces only its own rows (`replace_edition_segments`); chapter segments are read from `chapters_json`, never stored.
 - **A source may have several segments of a kind**, never overlapping. A manual segment from 0 to 0 says the edition has none of its kind, hiding what detection found.
 - **Clients decide skip and Up Next with `lib/ts/segments.ts`** (`offerAt`; Flutter ports it). Play completion is the first credits' start.
 - **Prints and picture scans are per media file version** (`audio_prints`, `video_scans`, keyed by `media_source_fingerprint`), and detection runs per series from stored prints, so a new episode costs one decode.

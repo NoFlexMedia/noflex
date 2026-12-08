@@ -2,7 +2,7 @@
 
 use std::str::FromStr;
 
-use async_graphql::{Enum, InputObject, SimpleObject};
+use async_graphql::{Enum, SimpleObject};
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{EditionId, MediaFileId, WorkId};
@@ -19,6 +19,8 @@ pub enum WorkKind {
     Artist,
     AudioBook,
     Photo,
+    /// An ebook.
+    Book,
 }
 
 /// Confidence level on a Work's canonical metadata (`title`, `year`,
@@ -69,6 +71,8 @@ pub enum WorkField {
     Studios,
     People,
     ParentalRating,
+    /// A book's series and its place in them.
+    Series,
     PrimaryImage,
     BackdropImage,
     BannerImage,
@@ -89,26 +93,6 @@ impl WorkField {
             _ => return None,
         })
     }
-}
-
-/// Cross-references to external metadata sources.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
-pub enum ExternalIdKind {
-    Tmdb,
-    Tvdb,
-    Imdb,
-    MusicBrainzReleaseGroup,
-    MusicBrainzArtist,
-    MusicBrainzRecording,
-    AniDb,
-    Custom,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, SimpleObject, InputObject)]
-#[graphql(input_name = "ExternalIdInput")]
-pub struct ExternalId {
-    pub kind: ExternalIdKind,
-    pub value: String,
 }
 
 /// Image kinds that can be attached to a target (work, edition, or person).
@@ -1069,6 +1053,9 @@ pub enum SegmentSource {
     Manual,
     /// The file's chapter titles ("Opening", "End Credits").
     Chapter,
+    /// A marker provider plugin (TheIntroDB, ...), timed on a release of the
+    /// same runtime. Which one is the edition's segment fetch's.
+    Remote,
     /// Audio the edition shares with other episodes of its series.
     Audio,
     /// The picture: credits rolling over black.
@@ -1080,6 +1067,7 @@ impl SegmentSource {
         match self {
             Self::Manual => "manual",
             Self::Chapter => "chapter",
+            Self::Remote => "remote",
             Self::Audio => "audio",
             Self::Video => "video",
         }
@@ -1093,6 +1081,7 @@ impl FromStr for SegmentSource {
         match s {
             "manual" => Ok(Self::Manual),
             "chapter" => Ok(Self::Chapter),
+            "remote" => Ok(Self::Remote),
             "audio" => Ok(Self::Audio),
             "video" => Ok(Self::Video),
             other => Err(format!("unknown segment source `{other}`")),

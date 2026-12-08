@@ -8,10 +8,10 @@ use async_graphql::{Enum, SimpleObject, connection::Connection};
 pub use noflex_core::events::PluginEventId;
 use noflex_core::{
     ApiKeyId, ChannelId, CollectionId, DeviceCodeId, DeviceId, DownloadedSubtitleId, EditionId,
-    EpgProgramId, ExportJobId, ExternalId, ExternalIdKind, ImageKind, InviteId, LibraryId,
-    LinkedServerId, LiveTvSourceId, MediaFileId, MetadataStatus, OptimizedVersionId, PlaySessionId,
-    PlayTargetKind, PlaylistId, RecordingId, RecordingScheduleId, SessionId, SubtitleCodec, TagId,
-    TagTarget, UserId, VideoCodec, WatchRoomId, WorkField, WorkId, WorkKind,
+    EpgProgramId, ExportJobId, ExternalId, ExternalIdView, IdScope, IdSubject, ImageKind, InviteId,
+    LibraryId, LinkedServerId, LiveTvSourceId, MediaFileId, MetadataStatus, OptimizedVersionId,
+    PlaySessionId, PlayTargetKind, PlaylistId, RecordingId, RecordingScheduleId, SessionId,
+    SubtitleCodec, TagId, TagTarget, UserId, VideoCodec, WatchRoomId, WorkField, WorkId, WorkKind,
     events::{DomainEvent, EventChange},
 };
 use serde::{Deserialize, Serialize};
@@ -41,6 +41,9 @@ pub struct Work {
     /// `COMMUNITY_RATING` is locked. Each source's is in `ratings`.
     #[serde(default)]
     pub community_rating: Option<f32>,
+    /// What providers and the work's own files identify it by, in any
+    /// namespace. Clients read them through the `externalIds` resolver.
+    #[graphql(skip)]
     pub external_ids: Vec<ExternalId>,
     pub index_number: Option<i32>,
     /// Inclusive last index in a range. `None` for a normal single-indexed
@@ -63,6 +66,12 @@ pub struct Work {
     #[serde(default)]
     #[graphql(skip)]
     pub metadata_provider: Option<String>,
+    /// The scanner's own key for what it found this work as (a folder, a
+    /// file's tags), which a rescan finds it by. Never a provider's id, and
+    /// never shown.
+    #[serde(default)]
+    #[graphql(skip)]
+    pub scan_key: Option<String>,
     pub added_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
 }
@@ -79,6 +88,80 @@ pub struct Edition {
     pub name: String,
     pub runtime_ms: Option<i64>,
     pub chapters: Vec<Chapter>,
+    /// Where `chapters` came from, which decides what may replace them.
+    #[serde(default)]
+    pub chapters_source: ChaptersSource,
+}
+
+/// Where an edition's chapters came from. A provider's replace only the
+/// files' and an earlier provider's; an administrator's are replaced only
+/// by an administrator.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum ChaptersSource {
+    /// Read from the media files by the scanner, or none at all.
+    #[default]
+    File,
+    /// A metadata provider's, timed against this edition's runtime.
+    Provider,
+    /// Set by an administrator.
+    Manual,
+}
+
+/// What a book's or an audiobook recording's edition says of itself: the
+/// printing or recording that the files hold. Absent for every other
+/// edition.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, SimpleObject)]
+pub struct EditionBook {
+    pub subtitle: Option<String>,
+    /// The edition's own name, like "Anniversary Edition".
+    pub edition_title: Option<String>,
+    pub publisher: Option<String>,
+    pub imprint: Option<String>,
+    /// ISO 639-1.
+    pub language: Option<String>,
+    /// When this edition or recording came out: `YYYY`, `YYYY-MM` or
+    /// `YYYY-MM-DD`. The book's first publication is the work's
+    /// `releaseDate`.
+    pub release_date: Option<String>,
+    pub page_count: Option<u32>,
+    /// Null when nobody says.
+    pub abridged: Option<bool>,
+    /// A full-cast production rather than a reading.
+    pub dramatized: bool,
+    /// ISBN-13, digits only.
+    pub isbn: Option<String>,
+    /// Upper-case.
+    pub asin: Option<String>,
+    /// The files' format, lower-case: an ebook's best (`epub`, `azw3`,
+    /// `mobi`, `pdf`, `cbz`, `cbr`), or an audiobook's container (`m4b`,
+    /// `mp3`, ...).
+    pub format: Option<String>,
+}
+
+impl EditionBook {
+    /// `self` with each field `over` has taken from it.
+    #[must_use]
+    pub fn overlaid(mut self, over: &EditionBook) -> Self {
+        fn take<T: Clone>(into: &mut Option<T>, from: &Option<T>) {
+            if from.is_some() {
+                into.clone_from(from);
+            }
+        }
+        take(&mut self.subtitle, &over.subtitle);
+        take(&mut self.edition_title, &over.edition_title);
+        take(&mut self.publisher, &over.publisher);
+        take(&mut self.imprint, &over.imprint);
+        take(&mut self.language, &over.language);
+        take(&mut self.release_date, &over.release_date);
+        take(&mut self.page_count, &over.page_count);
+        take(&mut self.abridged, &over.abridged);
+        take(&mut self.isbn, &over.isbn);
+        take(&mut self.asin, &over.asin);
+        take(&mut self.format, &over.format);
+        self.dramatized |= over.dramatized;
+        self
+    }
 }
 
 impl Edition {
@@ -105,6 +188,21 @@ impl Edition {
 
 #[async_graphql::ComplexObject]
 impl Edition {
+    /// The printing or recording a book's or an audiobook's edition holds;
+    /// null for any other edition, and for one nothing is known of.
+    async fn book(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<EditionBook>> {
+        let storage = ctx
+            .data::<std::sync::Arc<dyn crate::Storage>>()
+            .map_err(|_| async_graphql::Error::new("storage not configured"))?;
+        storage.edition_book(self.id).await.map_err(|e| {
+            tracing::error!(edition = %self.id, error = %e, "edition book lookup failed");
+            async_graphql::Error::new("storage error")
+        })
+    }
+
     /// The recap, intro, credits and preview, where found, in order. Clients
     /// offer to skip each.
     async fn segments(
@@ -115,6 +213,22 @@ impl Edition {
             .data::<std::sync::Arc<dyn crate::Storage>>()
             .map_err(|_| async_graphql::Error::new("storage not configured"))?;
         self.segments_shown(storage.as_ref())
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))
+    }
+
+    /// When marker providers were last asked about this edition, whose
+    /// answer its remote segments are, and when they're asked again. Null
+    /// before they ever were.
+    async fn segment_fetch(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<SegmentFetch>> {
+        let storage = ctx
+            .data::<std::sync::Arc<dyn crate::Storage>>()
+            .map_err(|_| async_graphql::Error::new("storage not configured"))?;
+        storage
+            .segment_fetch(self.id)
             .await
             .map_err(|e| async_graphql::Error::new(e.to_string()))
     }
@@ -191,6 +305,14 @@ pub trait MediaUrlSigner: Send + Sync {
         user: UserId,
         session: Option<SessionId>,
         work: WorkId,
+    ) -> Result<String, String>;
+    /// Token for one library file's bytes as stored, which lasts as long as
+    /// a direct-play URL does.
+    fn sign_file_token(
+        &self,
+        user: UserId,
+        session: Option<SessionId>,
+        media: MediaFileId,
     ) -> Result<String, String>;
     /// Token for sending upload `upload`, which lasts long enough for a
     /// phone to finish it in the background.
@@ -299,6 +421,62 @@ pub struct AudioPrints {
     pub tail_start_ms: i64,
     pub runtime_ms: i64,
     pub printed_at: OffsetDateTime,
+}
+
+/// What came of asking an edition's marker providers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, async_graphql::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum SegmentFetchOutcome {
+    /// A provider answered with segments, which are the edition's remote ones.
+    Found,
+    /// Every provider answered and none knows the edition.
+    Unknown,
+    /// No provider could answer (down, rate-limited, unset); what was found
+    /// before stays.
+    Failed,
+}
+
+impl SegmentFetchOutcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Found => "found",
+            Self::Unknown => "unknown",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+impl std::str::FromStr for SegmentFetchOutcome {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "found" => Ok(Self::Found),
+            "unknown" => Ok(Self::Unknown),
+            "failed" => Ok(Self::Failed),
+            other => Err(format!("unknown segment fetch outcome `{other}`")),
+        }
+    }
+}
+
+/// When an edition's marker providers were last asked and what came of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, SimpleObject)]
+pub struct SegmentFetch {
+    #[graphql(skip)]
+    pub edition_id: EditionId,
+    /// The plugin whose answer the remote segments are.
+    pub provider: Option<String>,
+    /// Its name and homepage when it answered, for crediting it wherever
+    /// its markers are used.
+    pub provider_name: Option<String>,
+    pub provider_url: Option<String>,
+    pub fetched_at: OffsetDateTime,
+    pub next_fetch_at: OffsetDateTime,
+    pub outcome: SegmentFetchOutcome,
+    /// Failed fetches in a row, which back off the next.
+    pub failures: u32,
+    /// Why the last fetch failed, for administrators.
+    pub message: Option<String>,
 }
 
 /// A media file version whose picture has been searched for credits. What the
@@ -466,7 +644,7 @@ impl DownloadedSubtitle {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, SimpleObject)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, SimpleObject)]
 pub struct Chapter {
     pub position_ms: i64,
     pub title: Option<String>,
@@ -510,6 +688,51 @@ impl MediaFile {
 
 #[async_graphql::ComplexObject]
 impl MediaFile {
+    /// A book's file as stored, with byte ranges: what a reader opens an
+    /// ebook's EPUB or PDF by, and what a player plays an audiobook's part
+    /// by when it plays the file as it is. Relative to the server; it lasts
+    /// six hours, so ask again for a fresh one. Null for anything but a
+    /// book's file, as films and photos have their own ways out.
+    async fn file_url(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<String>> {
+        let user = crate::access::request_user(ctx)?;
+        let storage = complex_storage(ctx)?;
+        let internal = |e: crate::StorageError| {
+            tracing::error!(media = %self.id, error = %e, "file URL lookup failed");
+            async_graphql::Error::new("storage error")
+        };
+        let Some(edition) = storage
+            .get_edition(self.edition_id)
+            .await
+            .map_err(internal)?
+        else {
+            return Ok(None);
+        };
+        let Some(work) = storage.get_work(edition.work_id).await.map_err(internal)? else {
+            return Ok(None);
+        };
+        if !matches!(work.kind, WorkKind::Book | WorkKind::AudioBook)
+            || !crate::access::user_can_access_work(storage.as_ref(), user, work.id)
+                .await
+                .map_err(internal)?
+        {
+            return Ok(None);
+        }
+        let Some(signer) = ctx.data_opt::<std::sync::Arc<dyn MediaUrlSigner>>() else {
+            return Ok(None);
+        };
+        let token = signer
+            .sign_file_token(user.user_id, crate::access::caller_session(ctx), self.id)
+            .map_err(async_graphql::Error::new)?;
+        Ok(Some(format!(
+            "/stream/{}/file?token={}",
+            self.id,
+            percent_encode(&token)
+        )))
+    }
+
     /// Every subtitle track there is to pick: muxed in, sidecars beside the
     /// file, then those downloaded from a provider, oldest first. A track's
     /// position here is the index `burnSubtitle` and `subtitles` use.
@@ -941,6 +1164,16 @@ pub struct UserData {
     pub last_played: Option<OffsetDateTime>,
     /// When it was last played to the end, here or as an import says.
     pub played_at: Option<OffsetDateTime>,
+    /// Where the reader left an ebook, as the reader wrote it: an EPUB CFI,
+    /// or a page of a PDF or comic. Opaque to the server. Null until it's
+    /// opened, and once marked unread.
+    pub book_locator: Option<String>,
+    /// How far through the ebook the locator is, from 0 to 1.
+    pub book_progress: Option<f64>,
+    /// The speed the viewer plays this title at, from 0.5 to 4, on every
+    /// device. Null until they change it there, when their
+    /// `playbackPreferences.audiobookSpeed` applies.
+    pub playback_speed: Option<f64>,
 }
 
 /// One title's state as a plugin imports it for a user, through
@@ -1589,9 +1822,19 @@ impl Default for LibraryConfig {
 /// Tag namespace for [`ContentCategory`] classification.
 pub const CATEGORY_TAG_NAMESPACE: &str = "category";
 
+/// Tag namespace of the series a book belongs to. Its assignment's metadata
+/// holds the book's place in it as `position`, written as its source writes
+/// it (`"3"`, `"2.5"`).
+pub const SERIES_TAG_NAMESPACE: &str = "series";
+
+/// Tag namespace of a book's publisher: a publisher isn't a film's studio,
+/// and browsing either shouldn't turn up the other.
+pub const PUBLISHER_TAG_NAMESPACE: &str = "publisher";
+
 /// Tag namespaces the server itself writes or reserves, which no plugin may
 /// claim: metadata providers' (`genre`, `keyword`, `scale`, `studio`,
-/// `person`, `parental`), [`CATEGORY_TAG_NAMESPACE`], and those kept for
+/// `person`, `parental`, [`SERIES_TAG_NAMESPACE`],
+/// [`PUBLISHER_TAG_NAMESPACE`]), [`CATEGORY_TAG_NAMESPACE`], and those kept for
 /// moods, quality and edition labels, people's own tags, and Photos' places and
 /// labels.
 pub const CORE_TAG_NAMESPACES: &[&str] = &[
@@ -1601,6 +1844,8 @@ pub const CORE_TAG_NAMESPACES: &[&str] = &[
     "studio",
     "person",
     "parental",
+    SERIES_TAG_NAMESPACE,
+    PUBLISHER_TAG_NAMESPACE,
     CATEGORY_TAG_NAMESPACE,
     "mood",
     "quality",
@@ -1645,16 +1890,19 @@ pub enum ContentCategory {
     Anime,
     Music,
     Audiobooks,
+    /// Ebooks.
+    Books,
     Photos,
 }
 
 impl ContentCategory {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Movies,
         Self::Shows,
         Self::Anime,
         Self::Music,
         Self::Audiobooks,
+        Self::Books,
         Self::Photos,
     ];
 
@@ -1667,6 +1915,7 @@ impl ContentCategory {
             Self::Anime => &[WorkKind::Movie, WorkKind::Series],
             Self::Music => &[WorkKind::Artist, WorkKind::Album, WorkKind::Track],
             Self::Audiobooks => &[WorkKind::AudioBook],
+            Self::Books => &[WorkKind::Book],
             Self::Photos => &[WorkKind::Photo],
         }
     }
@@ -1789,6 +2038,8 @@ pub enum LibraryKind {
     Shows,
     Music,
     Audiobooks,
+    /// Ebooks: EPUB, PDF and comic archives.
+    Books,
     Photos,
     Mixed,
 }
@@ -1820,6 +2071,31 @@ pub struct TagSummary {
 #[async_graphql::ComplexObject]
 impl TagSummary {
     /// The tag's id, which a listing shows once, so it identifies the summary too.
+    async fn id(&self) -> TagId {
+        self.tag.id
+    }
+}
+
+/// An author or a series on a shelf of books: how many of the shelf's
+/// books it holds, and the first of them.
+#[derive(Debug, Clone, SimpleObject)]
+#[graphql(complex)]
+pub struct BookGroup {
+    /// The author's `person` tag or the series' `series` tag.
+    pub tag: Tag,
+    /// The name as the shelf orders and heads it: an author's surname first
+    /// ("Le Guin, Ursula K."), a series' as written.
+    pub sort_name: String,
+    /// How many of the shelf's books it holds.
+    pub work_count: u32,
+    /// Its first books in its own order: a series' by position, an
+    /// author's by series, position and title.
+    pub works: Vec<Work>,
+}
+
+#[async_graphql::ComplexObject]
+impl BookGroup {
+    /// The tag's id, which a shelf lists once, so it identifies the group too.
     async fn id(&self) -> TagId {
         self.tag.id
     }
@@ -2074,6 +2350,26 @@ pub struct AttributionLogo {
     pub bytes: Vec<u8>,
 }
 
+/// A field of a work, or of one of its editions, that a provider filled
+/// while it was empty, rather than the provider that matched the work: the
+/// work credits it, and only it replaces the value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkFill {
+    /// A work field (`overview`) or an edition's (`edition/<id>/publisher`).
+    pub field: String,
+    /// The plugin id.
+    pub provider: String,
+}
+
+/// A work waiting for providers to fill what its match left empty
+/// ([`crate::Storage::queue_work_fill`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QueuedFill {
+    pub work: WorkId,
+    /// Changes whenever the work is queued again.
+    pub ticket: i64,
+}
+
 /// One source's rating of a work, as a plugin reported it. A work keeps one
 /// per source, and its `communityRating` is the one from the first of the
 /// server's rating sources it has.
@@ -2096,20 +2392,30 @@ pub struct WorkRating {
 
 #[async_graphql::ComplexObject]
 impl WorkRating {
-    /// The source's name, to show beside its rating.
-    async fn name(&self) -> String {
-        noflex_core::providers::rating_source_name(&self.source)
+    /// The source's name, to show beside its rating, as the plugin
+    /// reporting it names it.
+    async fn name(&self, ctx: &async_graphql::Context<'_>) -> String {
+        self.info(ctx).label
     }
 
     /// `value` as the source writes it: "7.8", "74", or "87%" for a share.
-    async fn display(&self) -> String {
-        noflex_core::providers::rating_display(&self.source, self.value, self.scale).0
+    async fn display(&self, ctx: &async_graphql::Context<'_>) -> String {
+        noflex_core::providers::rating_display(self.info(ctx).format, self.value, self.scale).0
     }
 
     /// What `display` is out of, as written after it ("/10", "/100"); null
     /// when `display` already says, as a percentage does.
-    async fn out_of(&self) -> Option<String> {
-        noflex_core::providers::rating_display(&self.source, self.value, self.scale).1
+    async fn out_of(&self, ctx: &async_graphql::Context<'_>) -> Option<String> {
+        noflex_core::providers::rating_display(self.info(ctx).format, self.value, self.scale).1
+    }
+}
+
+impl WorkRating {
+    fn info(&self, ctx: &async_graphql::Context<'_>) -> noflex_core::RatingSourceInfo {
+        noflex_core::providers::rating_source_info(
+            noflex_core::external_id::vocabulary(ctx),
+            &self.source,
+        )
     }
 }
 
@@ -2760,8 +3066,10 @@ async fn load_visible_work(
 #[async_graphql::ComplexObject]
 impl Work {
     /// Who to credit for what this work shows: the provider of its metadata,
-    /// then the providers of any artwork in use from elsewhere, then those of
-    /// its ratings. A provider that asked for no credit is left out.
+    /// then those that filled in what it left empty (fields, tags,
+    /// chapters), then the providers of any artwork in use from elsewhere,
+    /// then those of its ratings. A provider that asked for no credit is
+    /// left out.
     #[graphql(complexity = 5)]
     async fn attributions(
         &self,
@@ -2786,9 +3094,23 @@ impl Work {
             .await
             .map_err(|e| async_graphql::Error::new(e.to_string()))?;
         let rated_by = ratings.into_iter().map(|rating| rating.provider);
-        for provider in images
+        let filled_by = storage
+            .work_fills(self.id)
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?
             .into_iter()
-            .filter_map(|image| image.provider)
+            .map(|fill| fill.provider);
+        // Every provider-sourced tag is a provider's answer, the matching
+        // one's or one that filled in a namespace it left empty.
+        let tagged_by = storage
+            .tag_assignments_for_target(TagTarget::Work(self.id))
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+            .into_iter()
+            .filter_map(|a| a.source.strip_prefix("provider:").map(str::to_string));
+        for provider in filled_by
+            .chain(tagged_by)
+            .chain(images.into_iter().filter_map(|image| image.provider))
             .chain(rated_by)
         {
             if !providers.contains(&provider) {
@@ -2806,6 +3128,117 @@ impl Work {
             .iter()
             .filter_map(|id| known.iter().find(|a| a.provider == *id).cloned())
             .collect())
+    }
+
+    /// The series this book belongs to, each with the book's place in it;
+    /// a series' `works` are its books, whose own places order them. Empty
+    /// for anything else.
+    #[graphql(complexity = 5)]
+    async fn book_series(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Vec<SeriesPlace>> {
+        crate::access::request_user(ctx)?;
+        let assignments = complex_storage(ctx)?
+            .tag_assignments_for_target(TagTarget::Work(self.id))
+            .await
+            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
+        Ok(assignments
+            .into_iter()
+            .filter(|a| a.tag.namespace == SERIES_TAG_NAMESPACE)
+            .map(|a| SeriesPlace {
+                position: a
+                    .metadata
+                    .0
+                    .get("position")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string),
+                series: a.tag,
+            })
+            .collect())
+    }
+
+    /// The same book in this server's other formats or libraries: an
+    /// ebook's audiobooks and an audiobook's ebooks. Found by an identifier
+    /// both carry (any id of the work itself, an ISBN, an ASIN), or by the
+    /// same title, subtitle aside, from the same author. Only what the caller may see; empty for anything but a
+    /// book.
+    #[graphql(complexity = 10)]
+    async fn other_formats(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Vec<Work>> {
+        let user = crate::access::request_user(ctx)?;
+        let is_book = |kind: WorkKind| matches!(kind, WorkKind::Book | WorkKind::AudioBook);
+        if !is_book(self.kind) {
+            return Ok(Vec::new());
+        }
+        let storage = complex_storage(ctx)?;
+        let internal = |e: crate::StorageError| {
+            tracing::error!(work = %self.id, error = %e, "other formats lookup failed");
+            async_graphql::Error::new("storage error")
+        };
+        let mut candidates: Vec<Work> = Vec::new();
+        let vocabulary = noflex_core::external_id::vocabulary(ctx);
+        for id in self
+            .external_ids
+            .iter()
+            .filter(|id| shared_book_id(vocabulary, id))
+        {
+            candidates.extend(storage.works_by_external_id(id).await.map_err(internal)?);
+        }
+        let title = book_title_key(&self.title);
+        let authors: Vec<TagId> = storage
+            .tag_assignments_for_target(TagTarget::Work(self.id))
+            .await
+            .map_err(internal)?
+            .into_iter()
+            .filter(|a| {
+                a.tag.namespace == "person"
+                    && a.metadata
+                        .0
+                        .get("credits")
+                        .and_then(serde_json::Value::as_array)
+                        .is_some_and(|credits| {
+                            credits.iter().any(|credit| {
+                                credit.get("role").and_then(serde_json::Value::as_str)
+                                    == Some("Author")
+                            })
+                        })
+            })
+            .map(|a| a.tag.id)
+            .collect();
+        for author in authors.into_iter().take(MAX_AUTHORS_COMPARED) {
+            let page = storage
+                .list_works(&crate::query::ListWorksQuery {
+                    access_user_id: Some(user.user_id),
+                    tag: Some(author),
+                    kinds: vec![WorkKind::Book, WorkKind::AudioBook],
+                    recursive: true,
+                    limit: 200,
+                    ..Default::default()
+                })
+                .await
+                .map_err(internal)?;
+            candidates.extend(
+                page.items
+                    .into_iter()
+                    .filter(|work| !title.is_empty() && book_title_key(&work.title) == title),
+            );
+        }
+        let mut found: Vec<Work> = Vec::new();
+        for work in candidates {
+            if work.id == self.id || !is_book(work.kind) || found.iter().any(|w| w.id == work.id) {
+                continue;
+            }
+            if let Some(work) = crate::access::visible_work(storage.as_ref(), user, work)
+                .await
+                .map_err(internal)?
+            {
+                found.push(work);
+            }
+        }
+        Ok(found)
     }
 
     /// Every source's rating of this work, on its own scale: the server's
@@ -2932,15 +3365,24 @@ impl Work {
     async fn series_external_ids(
         &self,
         ctx: &async_graphql::Context<'_>,
-    ) -> async_graphql::Result<Vec<ExternalId>> {
+    ) -> async_graphql::Result<Vec<ExternalIdView>> {
         crate::access::request_user(ctx)?;
         let series = self
             .series_of_episode(complex_storage(ctx)?.as_ref())
             .await
             .map_err(|e| async_graphql::Error::new(e.to_string()))?;
         Ok(series
-            .map(|series| series.provider_ids())
+            .map(|series| {
+                ExternalIdView::list(ctx, &series.external_ids, IdSubject::Work(WorkKind::Series))
+            })
             .unwrap_or_default())
+    }
+
+    /// What providers and the work's own files identify it by, in any
+    /// namespace, each with its label and link. Paths and other
+    /// server-local keys never appear.
+    async fn external_ids(&self, ctx: &async_graphql::Context<'_>) -> Vec<ExternalIdView> {
+        ExternalIdView::list(ctx, &self.external_ids, IdSubject::Work(self.kind))
     }
 
     /// Title of the series this season or episode belongs to, for showing it
@@ -3002,11 +3444,59 @@ impl Work {
     }
 }
 
+/// A book's place in a series.
+#[derive(Debug, Clone, SimpleObject)]
+pub struct SeriesPlace {
+    /// The series' tag, in the `series` namespace.
+    pub series: Tag,
+    /// As its source writes it (`"3"`, `"2.5"`); null when it doesn't say.
+    pub position: Option<String>,
+}
+
+/// The most of a book's authors [`Work::other_formats`] looks through.
+const MAX_AUTHORS_COMPARED: usize = 3;
+
+/// Whether `id` names a book across its formats: an id of the work itself,
+/// or a standard identifier a printing and a recording may share. A
+/// provider's id for one edition doesn't.
+fn shared_book_id(vocabulary: Option<&dyn noflex_core::Vocabulary>, id: &ExternalId) -> bool {
+    id.is(noflex_core::external_id::ISBN)
+        || id.is(noflex_core::external_id::ASIN)
+        || noflex_core::external_id::scope_of(vocabulary, &id.namespace) == IdScope::Work
+}
+
+/// A book's title as compared across formats: lower-case letters and
+/// digits, without its subtitle, bracketed notes or leading article.
+fn book_title_key(title: &str) -> String {
+    let mut main = String::new();
+    let mut depth = 0_u32;
+    for c in title.split([':', ';']).next().unwrap_or_default().chars() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            c if depth == 0 => main.extend(c.to_lowercase()),
+            _ => {}
+        }
+    }
+    let words: Vec<String> = main
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect();
+    let skip = usize::from(
+        matches!(words.first().map(String::as_str), Some("the" | "a" | "an")) && words.len() > 1,
+    );
+    words[skip..].join(" ")
+}
+
 impl Work {
-    /// Unconfirmed, of a kind providers match automatically, and without
-    /// provider ids: what the metadata sweep looks for.
+    /// Unconfirmed, of a kind providers match automatically, and never
+    /// matched by a provider: what the metadata sweep looks for. Ids the
+    /// scanner read from a book's files don't count: they're how a provider
+    /// finds it, not a match.
     pub fn awaits_identification(&self) -> bool {
         self.metadata_status == MetadataStatus::Unconfirmed
+            && self.metadata_provider.is_none()
             && matches!(
                 self.kind,
                 WorkKind::Movie
@@ -3016,20 +3506,8 @@ impl Work {
                     | WorkKind::Artist
                     | WorkKind::Album
                     | WorkKind::AudioBook
+                    | WorkKind::Book
             )
-            && self
-                .external_ids
-                .iter()
-                .all(|id| id.kind == ExternalIdKind::Custom)
-    }
-
-    /// External IDs that mean the same title on any server.
-    pub fn provider_ids(&self) -> Vec<ExternalId> {
-        self.external_ids
-            .iter()
-            .filter(|id| id.kind != ExternalIdKind::Custom)
-            .cloned()
-            .collect()
     }
 
     /// The series above an episode, through its season. `None` for anything else.
@@ -3206,8 +3684,74 @@ impl User {
     }
 }
 
+/// Where a person tag's metadata keeps what providers said of them: their
+/// ids (a list of [`ExternalId`]s) and their details.
+pub const PERSON_IDS_KEY: &str = "external_ids";
+pub const PERSON_BIOGRAPHY_KEY: &str = "biography";
+pub const PERSON_BORN_KEY: &str = "born";
+pub const PERSON_DIED_KEY: &str = "died";
+pub const PERSON_BIRTHPLACE_KEY: &str = "birthplace";
+
+/// What the library keeps of a person, as providers described them. It
+/// stays when those providers are gone.
+#[derive(Debug, Clone, SimpleObject)]
+pub struct PersonInfo {
+    pub biography: Option<String>,
+    /// ISO 8601: `YYYY`, `YYYY-MM` or `YYYY-MM-DD`.
+    pub born: Option<String>,
+    pub died: Option<String>,
+    pub birthplace: Option<String>,
+    /// What providers know them by, each with its label and link.
+    pub external_ids: Vec<ExternalIdView>,
+    /// Their photo as the library keeps it; null until one is fetched, or
+    /// when no provider had one.
+    pub photo: Option<Image>,
+}
+
 #[async_graphql::ComplexObject]
 impl Tag {
+    /// For a person, what the library keeps of them; null for any other
+    /// tag.
+    async fn person(
+        &self,
+        ctx: &async_graphql::Context<'_>,
+    ) -> async_graphql::Result<Option<PersonInfo>> {
+        if self.namespace != "person" {
+            return Ok(None);
+        }
+        let photo = Credit {
+            person_id: self.id,
+            name: self.display.clone(),
+            role: None,
+            character: None,
+        }
+        .photo(ctx)
+        .await?;
+        let meta = &self.metadata.0;
+        let text = |key: &str| {
+            meta.get(key)
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+        };
+        let ids: Vec<ExternalId> = meta
+            .get(PERSON_IDS_KEY)
+            .and_then(serde_json::Value::as_array)
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(|id| serde_json::from_value(id.clone()).ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(Some(PersonInfo {
+            biography: text(PERSON_BIOGRAPHY_KEY),
+            born: text(PERSON_BORN_KEY),
+            died: text(PERSON_DIED_KEY),
+            birthplace: text(PERSON_BIRTHPLACE_KEY),
+            external_ids: ExternalIdView::list(ctx, &ids, IdSubject::Person),
+            photo,
+        }))
+    }
+
     /// Works carrying this tag (a person's filmography, a genre's
     /// members, …), newest `addedAt` first like the top-level `works`
     /// query. `first` defaults to 50, max 200.
@@ -3560,5 +4104,100 @@ mod variant_tests {
         ] {
             assert_eq!(describe_variant(key), words);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn work(kind: WorkKind, ids: &[(&str, &str)]) -> Work {
+        let now = OffsetDateTime::now_utc();
+        Work {
+            id: WorkId::new(),
+            kind,
+            parent_id: None,
+            library_id: LibraryId::new(),
+            title: "Mistborn".into(),
+            sort_title: "mistborn".into(),
+            year: None,
+            release_date: None,
+            overview: None,
+            tagline: None,
+            original_title: None,
+            community_rating: None,
+            external_ids: ids
+                .iter()
+                .map(|(namespace, value)| ExternalId::new(*namespace, *value))
+                .collect(),
+            index_number: None,
+            index_end: None,
+            parent_index: None,
+            metadata_status: MetadataStatus::Unconfirmed,
+            locked_fields: vec![],
+            metadata_provider: None,
+            scan_key: Some("fs:book:x".into()),
+            added_at: now,
+            updated_at: now,
+        }
+    }
+
+    #[test]
+    fn book_titles_compare_without_subtitles_notes_or_articles() {
+        assert_eq!(book_title_key("The Hobbit"), "hobbit");
+        assert_eq!(
+            book_title_key("The Hobbit: or There and Back Again"),
+            book_title_key("Hobbit (Unabridged)")
+        );
+        assert_ne!(book_title_key("Dune"), book_title_key("Dune Messiah"));
+        assert_eq!(book_title_key("The"), "the");
+    }
+
+    #[test]
+    fn a_books_own_identifiers_still_leave_it_to_identify() {
+        let scanned = [
+            ("isbn", "9780765311788"),
+            ("asin", "B002UZMLXM"),
+            ("gutenberg", "1342"),
+        ];
+        assert!(work(WorkKind::Book, &scanned).awaits_identification());
+        assert!(work(WorkKind::AudioBook, &scanned).awaits_identification());
+        let mut matched = work(
+            WorkKind::Book,
+            &[("isbn", "9780765311788"), ("examplecat", "shelf/42")],
+        );
+        matched.metadata_provider = Some("examplecat".into());
+        matched.metadata_status = MetadataStatus::Confirmed;
+        assert!(!matched.awaits_identification());
+        let mut edited = work(WorkKind::Movie, &[]);
+        edited.metadata_status = MetadataStatus::UserEdited;
+        assert!(!edited.awaits_identification());
+    }
+
+    #[test]
+    fn books_pair_by_work_ids_and_shared_standards_never_by_an_edition() {
+        assert!(shared_book_id(
+            None,
+            &ExternalId::new("isbn", "9780765311788")
+        ));
+        assert!(shared_book_id(None, &ExternalId::new("examplecat", "w/1")));
+        struct Editions;
+        impl noflex_core::Vocabulary for Editions {
+            fn namespace(&self, namespace: &str) -> Option<noflex_core::IdNamespace> {
+                (namespace == "examplecat-edition").then(|| noflex_core::IdNamespace {
+                    label: "Example edition".into(),
+                    scope: IdScope::Edition,
+                    link: None,
+                    links: Default::default(),
+                })
+            }
+            fn rating_source(&self, _: &str) -> Option<noflex_core::RatingSourceInfo> {
+                None
+            }
+        }
+        assert!(!shared_book_id(
+            Some(&Editions),
+            &ExternalId::new("examplecat-edition", "e/1")
+        ));
     }
 }

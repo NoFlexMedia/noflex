@@ -8,7 +8,7 @@
 // the library root holds loose files: in both, each title and year is its
 // own Movie.
 
-use noflex_core::{ExternalIdKind, MetadataStatus};
+use noflex_core::MetadataStatus;
 use noflex_scanner::{FilesystemScanner, ScanSummary, slugify};
 use noflex_storage::domain::LibraryKind;
 
@@ -82,11 +82,9 @@ async fn plex_strict_layout_basic() {
     // Matrix: one Work, one Default edition.
     let matrix = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &folder_key(lib_uuid, "The Matrix (1999)"),
-        )
+        .work_by_scan_key(&folder_key(lib_uuid, "The Matrix (1999)"))
         .await
+        .map(Vec::from_iter)
         .expect("matrix lookup");
     assert_eq!(matrix.len(), 1);
     let editions = h.storage.editions_for_work(matrix[0].id).await.unwrap();
@@ -96,11 +94,9 @@ async fn plex_strict_layout_basic() {
     // Inception: same Work (folder identity), two editions.
     let inception = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &folder_key(lib_uuid, "Inception (2010)"),
-        )
+        .work_by_scan_key(&folder_key(lib_uuid, "Inception (2010)"))
         .await
+        .map(Vec::from_iter)
         .expect("inception lookup");
     assert_eq!(inception.len(), 1);
     let inception_eds = h.storage.editions_for_work(inception[0].id).await.unwrap();
@@ -111,11 +107,9 @@ async fn plex_strict_layout_basic() {
     // Blade Runner: one Work, one Default edition, two parts.
     let br = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &folder_key(lib_uuid, "Blade Runner (1982)"),
-        )
+        .work_by_scan_key(&folder_key(lib_uuid, "Blade Runner (1982)"))
         .await
+        .map(Vec::from_iter)
         .expect("br lookup");
     assert_eq!(br.len(), 1);
     let br_eds = h.storage.editions_for_work(br[0].id).await.unwrap();
@@ -152,11 +146,9 @@ async fn concurrent_scans_for_one_library_are_serialized() {
     assert_eq!(summaries[1].added, 1);
     let works = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &folder_key(h.library_id.into_uuid(), "The Matrix (1999)"),
-        )
+        .work_by_scan_key(&folder_key(h.library_id.into_uuid(), "The Matrix (1999)"))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(works.len(), 1);
 }
@@ -194,11 +186,9 @@ async fn plex_strict_remove_detected() {
         .expect("first scan");
     let inception = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &folder_key(h.library_id.into_uuid(), "Inception (2010)"),
-        )
+        .work_by_scan_key(&folder_key(h.library_id.into_uuid(), "Inception (2010)"))
         .await
+        .map(Vec::from_iter)
         .unwrap()
         .pop()
         .unwrap();
@@ -310,16 +300,15 @@ async fn bare_file_and_folder_candidate_stay_separate() {
     let lib_uuid = h.library_id.into_uuid();
     let folder = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &folder_key(lib_uuid, "Inception (2010)"),
-        )
+        .work_by_scan_key(&folder_key(lib_uuid, "Inception (2010)"))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     let bare = h
         .storage
-        .works_by_external_id(ExternalIdKind::Custom, &bare_key(lib_uuid, "Inception"))
+        .work_by_scan_key(&bare_key(lib_uuid, "Inception"))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(folder.len(), 1, "folder candidate exists");
     assert_eq!(bare.len(), 1, "bare candidate exists");
@@ -362,8 +351,9 @@ async fn multi_dash_torrent_title_preserved() {
     let key = bare_key(lib_uuid, "Mission - Impossible - Ghost Protocol");
     let hit = h
         .storage
-        .works_by_external_id(ExternalIdKind::Custom, &key)
+        .work_by_scan_key(&key)
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(hit.len(), 1, "bare candidate registered");
     assert_eq!(
@@ -391,11 +381,9 @@ async fn dot_separated_scene_release() {
     let lib_uuid = h.library_id.into_uuid();
     let candidates = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &bare_key(lib_uuid, "Inception (2010)"),
-        )
+        .work_by_scan_key(&bare_key(lib_uuid, "Inception (2010)"))
         .await
+        .map(Vec::from_iter)
         .unwrap();
 
     assert_eq!(candidates.len(), 1);
@@ -421,8 +409,9 @@ async fn group_bracket_prefix_stripped() {
     let key = bare_key(lib_uuid, "Inception (2010)");
     let hit = h
         .storage
-        .works_by_external_id(ExternalIdKind::Custom, &key)
+        .work_by_scan_key(&key)
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(hit.len(), 1);
     assert_eq!(
@@ -452,8 +441,9 @@ async fn movie_folder_with_torrent_junk_inside() {
     let lib_uuid = h.library_id.into_uuid();
     let hit = h
         .storage
-        .works_by_external_id(ExternalIdKind::Custom, &folder_key(lib_uuid, "Dune (2021)"))
+        .work_by_scan_key(&folder_key(lib_uuid, "Dune (2021)"))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(hit.len(), 1);
     assert_eq!(hit[0].title, "Dune");
@@ -489,30 +479,27 @@ async fn three_distinct_candidates_for_same_title() {
     let lib_uuid = h.library_id.into_uuid();
     assert_eq!(
         h.storage
-            .works_by_external_id(
-                ExternalIdKind::Custom,
-                &folder_key(lib_uuid, "Inception (2010)")
-            )
+            .work_by_scan_key(&folder_key(lib_uuid, "Inception (2010)"))
             .await
+            .map(Vec::from_iter)
             .unwrap()
             .len(),
         1
     );
     assert_eq!(
         h.storage
-            .works_by_external_id(ExternalIdKind::Custom, &bare_key(lib_uuid, "Inception"))
+            .work_by_scan_key(&bare_key(lib_uuid, "Inception"))
             .await
+            .map(Vec::from_iter)
             .unwrap()
             .len(),
         1
     );
     assert_eq!(
         h.storage
-            .works_by_external_id(
-                ExternalIdKind::Custom,
-                &bare_key(lib_uuid, "Inception (2010)")
-            )
+            .work_by_scan_key(&bare_key(lib_uuid, "Inception (2010)"))
             .await
+            .map(Vec::from_iter)
             .unwrap()
             .len(),
         1
@@ -553,11 +540,9 @@ async fn external_sidecar_persists_as_subtitle_track() {
     let lib_uuid = h.library_id.into_uuid();
     let work = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &folder_key(lib_uuid, "Inception (2010)"),
-        )
+        .work_by_scan_key(&folder_key(lib_uuid, "Inception (2010)"))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(work.len(), 1);
     let editions = h.storage.editions_for_work(work[0].id).await.unwrap();
@@ -920,11 +905,9 @@ async fn quality_versions_share_one_edition() {
     let lib_uuid = h.library_id.into_uuid();
     let zodiac = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &folder_key(lib_uuid, "Zodiac (2007)"),
-        )
+        .work_by_scan_key(&folder_key(lib_uuid, "Zodiac (2007)"))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(zodiac.len(), 1);
     assert_eq!(
@@ -943,11 +926,9 @@ async fn quality_versions_share_one_edition() {
 
     let br = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &folder_key(lib_uuid, "Blade Runner 2049 (2017)"),
-        )
+        .work_by_scan_key(&folder_key(lib_uuid, "Blade Runner 2049 (2017)"))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(
         (br[0].title.as_str(), br[0].year),
@@ -998,11 +979,9 @@ async fn collection_folder_holds_one_work_per_movie() {
     ] {
         let works = h
             .storage
-            .works_by_external_id(
-                ExternalIdKind::Custom,
-                &collection_key(lib_uuid, "Guardians of the Galaxy", movie),
-            )
+            .work_by_scan_key(&collection_key(lib_uuid, "Guardians of the Galaxy", movie))
             .await
+            .map(Vec::from_iter)
             .unwrap();
         assert_eq!(works.len(), 1, "{movie}");
         assert_eq!(
@@ -1035,11 +1014,12 @@ async fn loose_versions_at_the_root_share_one_work() {
 
     let works = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &bare_key(h.library_id.into_uuid(), "A Beautiful Mind (2001)"),
-        )
+        .work_by_scan_key(&bare_key(
+            h.library_id.into_uuid(),
+            "A Beautiful Mind (2001)",
+        ))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(works.len(), 1);
     let editions = h.storage.editions_for_work(works[0].id).await.unwrap();

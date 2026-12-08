@@ -119,12 +119,22 @@ pub enum SortOrder {
     #[default]
     DateAddedDesc,
     DateAddedAsc,
+    /// By title, ignoring case, accents and a leading "The", "A" or "An",
+    /// so "The Expanse" sorts under E.
     TitleAsc,
+    /// `TITLE_ASC` backwards.
     TitleDesc,
     YearDesc,
     YearAsc,
     DateReleasedDesc,
     Random,
+    /// Books and audiobooks by their first author's surname, then series,
+    /// position in it and title; books without an author last. Lists only
+    /// books and audiobooks: nothing else has an author to order by.
+    AuthorAsc,
+    /// Books and audiobooks by series name, then position in it and title;
+    /// books in no series last, by title. Lists only books and audiobooks.
+    SeriesAsc,
 }
 
 /// Per-user watched-state filter. `watched = false` selects works the
@@ -283,6 +293,31 @@ pub struct ListWorksQuery {
     pub viewer: Option<UserId>,
     pub recursive: bool,
     pub sort: SortOrder,
+    pub limit: u32,
+    pub cursor: Option<PageCursor>,
+}
+
+/// What a shelf of books gathers its books under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, Enum)]
+pub enum BookGrouping {
+    /// The people credited as a book's authors, by surname.
+    #[default]
+    Author,
+    /// The series a book is in, by name.
+    Series,
+}
+
+/// A page of the authors or series holding books a caller can see, in one
+/// library or one content category.
+#[derive(Debug, Clone, Default)]
+pub struct BookGroupsQuery {
+    /// Apply library grants and parental restrictions for this user.
+    pub access_user_id: Option<UserId>,
+    pub library: Option<LibraryId>,
+    pub category: Option<crate::domain::ContentCategory>,
+    pub by: BookGrouping,
+    /// How many of each group's books to read, in the group's order.
+    pub samples: u32,
     pub limit: u32,
     pub cursor: Option<PageCursor>,
 }

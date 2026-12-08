@@ -18,7 +18,11 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use crate::{
-    ids::{CollectionId, LibraryId, MediaFileId, UserId, WorkId},
+    external_id::ExternalId,
+    ids::{
+        CollectionId, EditionId, LibraryId, MediaFileId, MediaRequestId, ProblemReportId, UserId,
+        WorkId,
+    },
     model::WorkKind,
 };
 
@@ -58,6 +62,82 @@ pub enum BackgroundEventTask {
     Trickplay,
     Segments,
     MediaAnalysis,
+}
+
+/// What happened to a viewer's request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestAction {
+    Created,
+    Joined,
+    Approved,
+    Rejected,
+    /// An administrator changed what it asks for or where it goes.
+    Edited,
+    /// Its acquisition moved on: handed over, searching, downloading, ...
+    StatusChanged,
+    PartlyAvailable,
+    Available,
+    Failed,
+    Cancelled,
+    Retried,
+}
+
+/// A request as it is after a transition, for `request-changed`.
+#[derive(Debug, Clone)]
+pub struct RequestChange {
+    pub request: MediaRequestId,
+    pub action: RequestAction,
+    /// `Movie` or `Series`.
+    pub kind: WorkKind,
+    pub title: String,
+    pub year: Option<i32>,
+    pub external_ids: Vec<ExternalId>,
+    pub quality_4k: bool,
+    pub seasons: Vec<u32>,
+    /// The request's status as storage names it (`partially_available`).
+    pub status: &'static str,
+    /// Who acted; `None` for the server.
+    pub actor: Option<UserId>,
+    /// Who asked; `None` for a mirrored request without an account here.
+    pub requester: Option<UserId>,
+    /// The library work that fulfils it, once there is one.
+    pub work: Option<WorkId>,
+    pub note: Option<String>,
+    pub detail: Option<String>,
+}
+
+/// What happened to a problem report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReportAction {
+    Created,
+    /// Another viewer saw the same problem and joined the report.
+    Joined,
+    Commented,
+    Resolved,
+    Reopened,
+}
+
+/// A problem report as it is after a transition, for `report-changed`.
+/// Names only NoFlex's own ids, never a provider's.
+#[derive(Debug, Clone)]
+pub struct ReportChange {
+    pub report: ProblemReportId,
+    pub action: ReportAction,
+    /// The category as storage names it (`playback`, `metadata`).
+    pub category: &'static str,
+    /// What was reported: a film, a series, or an episode.
+    pub work: WorkId,
+    pub kind: WorkKind,
+    pub library: LibraryId,
+    pub edition: Option<EditionId>,
+    pub media_file: Option<MediaFileId>,
+    /// The work's title as a viewer reads it: an episode's with its series
+    /// and number.
+    pub title: String,
+    /// Who acted; `None` for the server.
+    pub actor: Option<UserId>,
+    /// Who reported it; `None` once their account is gone.
+    pub reporter: Option<UserId>,
 }
 
 /// Maximum bytes in a custom plugin publication.
@@ -229,6 +309,12 @@ pub enum DomainEvent {
         plugin: String,
         works: Vec<WorkId>,
     },
+    /// A viewer's request moved: made, decided, edited, or on its way
+    /// through acquisition. Once per transition, never per progress report.
+    RequestChanged(Box<RequestChange>),
+    /// A viewer's problem report moved: made, joined, commented on,
+    /// resolved or reopened.
+    ReportChanged(Box<ReportChange>),
     /// An explicitly declared plugin publication with no inherited authority.
     Custom(CustomEvent),
 }
@@ -261,6 +347,8 @@ impl DomainEvent {
             DomainEvent::PluginTagsSet { .. } => "plugin-tags-set",
             DomainEvent::PluginCollectionSynced { .. } => "plugin-collection-synced",
             DomainEvent::UserStateImported { .. } => "user-state-imported",
+            DomainEvent::RequestChanged(_) => "request-changed",
+            DomainEvent::ReportChanged(_) => "report-changed",
             DomainEvent::Custom(_) => "custom",
         }
     }

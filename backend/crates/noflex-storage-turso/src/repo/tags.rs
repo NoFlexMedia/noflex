@@ -17,14 +17,15 @@ use crate::{
     error::map_turso,
 };
 
-const UPSERT: &str = "INSERT INTO tags (id, namespace, slug, display, parent_id, metadata) \
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+const UPSERT: &str = "INSERT INTO tags (id, namespace, slug, display, parent_id, metadata, sort_key) \
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
     ON CONFLICT(id) DO UPDATE SET \
         namespace = excluded.namespace, \
         slug = excluded.slug, \
         display = excluded.display, \
         parent_id = excluded.parent_id, \
-        metadata = excluded.metadata";
+        metadata = excluded.metadata, \
+        sort_key = excluded.sort_key";
 
 const GET_BY_ID: &str = "SELECT id, namespace, slug, display, parent_id, metadata \
     FROM tags WHERE id = ?1";
@@ -69,7 +70,24 @@ const LIST: &str = "SELECT t.id, t.namespace, t.slug, t.display, t.parent_id, t.
     LOWER(t.display) \
     FROM tags t";
 
+/// Write `tag`, deriving its sort key; a book shelved under it moves when
+/// that changes.
 pub(crate) async fn upsert(conn: &Connection, tag: &Tag) -> StorageResult<TagId> {
+    let sort_key = crate::repo::book_shelf::tag_sort_key(&tag.namespace, &tag.display);
+    let previous = match conn
+        .query(
+            "SELECT sort_key FROM tags WHERE id = ?1",
+            vec![Value::Blob(uuid_to_blob(tag.id.into_uuid()))],
+        )
+        .await
+        .map_err(map_turso)?
+        .next()
+        .await
+        .map_err(map_turso)?
+    {
+        Some(row) => Some(col_text(&row.get_value(0).map_err(map_turso)?)?.to_string()),
+        None => None,
+    };
     let params: Vec<Value> = vec![
         Value::Blob(uuid_to_blob(tag.id.into_uuid())),
         Value::Text(tag.namespace.clone()),
@@ -80,8 +98,12 @@ pub(crate) async fn upsert(conn: &Connection, tag: &Tag) -> StorageResult<TagId>
             None => Value::Null,
         },
         Value::Text(to_json(&tag.metadata)?),
+        Value::Text(sort_key.clone()),
     ];
     conn.execute(UPSERT, params).await.map_err(map_turso)?;
+    if previous.is_some_and(|previous| previous != sort_key) {
+        crate::repo::book_shelf::refresh_tag(conn, tag.id).await?;
+    }
     Ok(tag.id)
 }
 
@@ -117,7 +139,42 @@ pub(crate) async fn get_by_slug(
     }
 }
 
+/// Assign `tag` to `target`, then reshelve it if it's a book.
 pub(crate) async fn assign(
+    conn: &Connection,
+    tag: TagId,
+    target: TagTarget,
+    weight: f32,
+    source: &str,
+    metadata: &serde_json::Value,
+) -> StorageResult<()> {
+    assign_only(conn, tag, target, weight, source, metadata).await?;
+    reshelve(conn, target).await
+}
+
+/// Remove `tag` from `target`, then reshelve it if it's a book.
+pub(crate) async fn unassign(
+    conn: &Connection,
+    tag: TagId,
+    target: TagTarget,
+) -> StorageResult<()> {
+    unassign_only(conn, tag, target).await?;
+    reshelve(conn, target).await
+}
+
+/// Derive a work's shelf keys again after its tags changed; anything but a
+/// work has none.
+async fn reshelve(conn: &Connection, target: TagTarget) -> StorageResult<()> {
+    match target {
+        TagTarget::Work(work) => {
+            crate::repo::book_shelf::refresh(conn, &uuid_to_blob(work.into_uuid())).await
+        }
+        TagTarget::Edition(_) | TagTarget::MediaFile(_) => Ok(()),
+    }
+}
+
+/// [`assign`], leaving the caller to [`reshelve`] once it's done.
+async fn assign_only(
     conn: &Connection,
     tag: TagId,
     target: TagTarget,
@@ -138,11 +195,7 @@ pub(crate) async fn assign(
     Ok(())
 }
 
-pub(crate) async fn unassign(
-    conn: &Connection,
-    tag: TagId,
-    target: TagTarget,
-) -> StorageResult<()> {
+async fn unassign_only(conn: &Connection, tag: TagId, target: TagTarget) -> StorageResult<()> {
     let (kind, id) = tag_target_parts(&target);
     let params: Vec<Value> = vec![
         Value::Blob(uuid_to_blob(tag.into_uuid())),
@@ -170,7 +223,7 @@ pub(crate) async fn replace_provider_tags(
         if assignment.source.starts_with("provider:")
             && namespaces.contains(&assignment.tag.namespace.as_str())
         {
-            unassign(conn, assignment.tag.id, target).await?;
+            unassign_only(conn, assignment.tag.id, target).await?;
         }
     }
     let mut ids = Vec::with_capacity(tags.len());
@@ -200,9 +253,10 @@ pub(crate) async fn replace_provider_tags(
                 })?
             }
         };
-        assign(conn, id, target, 1.0, source, &wanted.assignment).await?;
+        assign_only(conn, id, target, 1.0, source, &wanted.assignment).await?;
         ids.push(id);
     }
+    reshelve(conn, target).await?;
     Ok(ids)
 }
 
@@ -446,18 +500,19 @@ pub(crate) async fn set_source_tags(
     .await?;
     for id in held {
         if !wanted.iter().any(|(wanted, _)| *wanted == id) {
-            unassign(conn, id, target).await?;
+            unassign_only(conn, id, target).await?;
         }
     }
     for (id, weight) in wanted {
-        assign(conn, id, target, weight, source, &serde_json::json!({})).await?;
+        assign_only(conn, id, target, weight, source, &serde_json::json!({})).await?;
     }
-    Ok(())
+    reshelve(conn, target).await
 }
 
 /// Delete `source`'s assignments, then whichever of their tags nothing else
 /// holds. Returns how many assignments went.
 pub(crate) async fn remove_source(conn: &Connection, source: &str) -> StorageResult<u64> {
+    let books = crate::repo::book_shelf::books_tagged_by(conn, source).await?;
     let source = Value::Text(source.to_string());
     let ids = tag_ids(conn, SOURCE_TAG_IDS, vec![source.clone()]).await?;
     let removed = conn
@@ -472,6 +527,9 @@ pub(crate) async fn remove_source(conn: &Connection, source: &str) -> StorageRes
         .await
         .map_err(map_turso)?;
     }
+    for book in books {
+        crate::repo::book_shelf::refresh(conn, &book).await?;
+    }
     Ok(removed)
 }
 
@@ -483,7 +541,7 @@ fn tag_target_parts(target: &TagTarget) -> (&'static str, Uuid) {
     }
 }
 
-fn row_to_tag(row: &turso::Row) -> StorageResult<Tag> {
+pub(crate) fn row_to_tag(row: &turso::Row) -> StorageResult<Tag> {
     let id = row.get_value(0).map_err(map_turso)?;
     let namespace = row.get_value(1).map_err(map_turso)?;
     let slug = row.get_value(2).map_err(map_turso)?;

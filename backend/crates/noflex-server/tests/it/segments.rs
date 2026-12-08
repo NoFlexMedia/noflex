@@ -94,6 +94,7 @@ fn work(library: LibraryId, kind: WorkKind, parent: Option<WorkId>, number: Opti
         metadata_status: MetadataStatus::Unconfirmed,
         locked_fields: Vec::new(),
         metadata_provider: None,
+        scan_key: None,
         added_at: now,
         updated_at: now,
     }
@@ -129,6 +130,7 @@ async fn season(dir: &Path) -> (Arc<dyn Storage>, Vec<EditionId>) {
         );
         store.upsert_work(&episode).await.expect("episode");
         let edition = Edition {
+            chapters_source: Default::default(),
             id: EditionId::new(),
             work_id: episode.id,
             name: "Default".to_string(),
@@ -230,6 +232,7 @@ async fn film(dir: &Path) -> (Arc<dyn Storage>, EditionId) {
     let movie = work(library.id, WorkKind::Movie, None, None);
     store.upsert_work(&movie).await.expect("movie");
     let edition = Edition {
+        chapters_source: Default::default(),
         id: EditionId::new(),
         work_id: movie.id,
         name: "Default".to_string(),

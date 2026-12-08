@@ -1069,10 +1069,12 @@ fn build_asset(
         metadata_status: MetadataStatus::Confirmed,
         locked_fields: Vec::new(),
         metadata_provider: None,
+        scan_key: None,
         added_at: now,
         updated_at: now,
     };
     let edition = Edition {
+        chapters_source: Default::default(),
         id: EditionId::new(),
         work_id: work.id,
         name: "Original".to_string(),

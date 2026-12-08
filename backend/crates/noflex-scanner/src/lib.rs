@@ -16,6 +16,8 @@ use noflex_storage::Storage;
 use tokio_util::sync::CancellationToken;
 
 mod artwork;
+pub mod book_layout;
+mod books;
 pub mod ffprobe;
 pub mod parser;
 mod prefetch;
@@ -31,6 +33,7 @@ pub use parser::{
     slugify,
 };
 pub use registry::{ScanRegistry, ScanStatus, ScanStatusReader};
+pub use scan::BOOK_COVER_DIR;
 pub use walker::VIDEO_EXTS;
 pub use watcher::Watcher;
 
@@ -56,6 +59,7 @@ pub struct ScanSummary {
 pub struct FilesystemScanner {
     storage: Arc<dyn Storage>,
     events: Option<DomainEventBus>,
+    image_dir: Option<PathBuf>,
     turns: Option<Turns>,
 }
 
@@ -64,8 +68,18 @@ impl FilesystemScanner {
         Self {
             storage,
             events: None,
+            image_dir: None,
             turns: None,
         }
+    }
+
+    /// The image cache, under which a book's cover found inside its files
+    /// (an EPUB's, an audiobook's attached picture) is kept, as
+    /// [`BOOK_COVER_DIR`]`/<work id>.<ext>`. Without one, only covers
+    /// beside the files are found.
+    pub fn with_image_dir(mut self, dir: PathBuf) -> Self {
+        self.image_dir = Some(dir);
+        self
     }
 
     /// Hold background media work back while a scan runs, so a library's
@@ -95,7 +109,14 @@ impl FilesystemScanner {
         stop: &CancellationToken,
     ) -> anyhow::Result<ScanSummary> {
         let _scanning = self.turns.as_ref().map(Turns::scanning);
-        scan::run(self.storage.as_ref(), library, self.events.as_ref(), stop).await
+        scan::run(
+            self.storage.as_ref(),
+            library,
+            self.events.as_ref(),
+            self.image_dir.as_deref(),
+            stop,
+        )
+        .await
     }
 
     /// Start a `notify`-based watcher on every root of the library. The
@@ -113,6 +134,7 @@ impl FilesystemScanner {
             library,
             roots,
             self.events.clone(),
+            self.image_dir.clone(),
             self.turns.clone(),
         )
     }

@@ -2,6 +2,7 @@
 
 pub(crate) mod activity;
 pub(crate) mod api_keys;
+pub(crate) mod book_shelf;
 pub(crate) mod collections;
 pub(crate) mod device_codes;
 pub(crate) mod devices;
@@ -46,6 +47,8 @@ pub(crate) mod plugin_tasks;
 pub(crate) mod plugin_webhooks;
 pub(crate) mod provider_attributions;
 pub(crate) mod ratings;
+pub(crate) mod reports;
+pub(crate) mod requests;
 pub(crate) mod restrictions;
 pub(crate) mod scan_events;
 pub(crate) mod search;
@@ -60,5 +63,6 @@ pub(crate) mod user_plugin_secrets;
 pub(crate) mod user_preferences;
 pub(crate) mod users;
 pub(crate) mod watch_rooms;
+pub(crate) mod work_fills;
 pub(crate) mod work_filters;
 pub(crate) mod works;

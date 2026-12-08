@@ -339,6 +339,7 @@ impl EditRenderer {
             }
         }
         let edition = Edition {
+            chapters_source: Default::default(),
             id: EditionId::new(),
             work_id: asset.work_id,
             name: "Edited".to_string(),

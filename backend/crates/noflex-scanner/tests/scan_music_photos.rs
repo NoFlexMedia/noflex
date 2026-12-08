@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use noflex_core::{ExternalIdKind, WorkKind};
+use noflex_core::WorkKind;
 use noflex_scanner::{FilesystemScanner, ScanSummary, slugify};
 use noflex_storage::domain::LibraryKind;
 
@@ -39,22 +39,18 @@ async fn music_builds_artist_album_track_hierarchy() {
     let library = h.library_id.into_uuid();
     let artist = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &key("artist", library, "Miles Davis"),
-        )
+        .work_by_scan_key(&key("artist", library, "Miles Davis"))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(artist.len(), 1);
     assert_eq!(artist[0].kind, WorkKind::Artist);
 
     let album = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &key("album", library, "Miles Davis/Kind of Blue"),
-        )
+        .work_by_scan_key(&key("album", library, "Miles Davis/Kind of Blue"))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(album.len(), 1);
     assert_eq!(album[0].kind, WorkKind::Album);
@@ -62,11 +58,13 @@ async fn music_builds_artist_album_track_hierarchy() {
 
     let track = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &key("track", library, "Miles Davis/Kind of Blue/01 - So What"),
-        )
+        .work_by_scan_key(&key(
+            "track",
+            library,
+            "Miles Davis/Kind of Blue/01 - So What",
+        ))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(track.len(), 1);
     assert_eq!(track[0].kind, WorkKind::Track);
@@ -118,15 +116,13 @@ async fn photos_create_one_playable_work_per_supported_file() {
 
     let photo = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &key(
-                "photo",
-                h.library_id.into_uuid(),
-                "Trips/2024-06-12_Beach_Sunset",
-            ),
-        )
+        .work_by_scan_key(&key(
+            "photo",
+            h.library_id.into_uuid(),
+            "Trips/2024-06-12_Beach_Sunset",
+        ))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(photo.len(), 1);
     assert_eq!(photo[0].kind, WorkKind::Photo);

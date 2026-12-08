@@ -285,6 +285,7 @@ mod tests {
             format_bit_rate: Some(50_000_000),
             duration_ms: None,
             chapters: Vec::new(),
+            tags: Default::default(),
         }
     }
 

@@ -21,7 +21,9 @@ use noflex_core::{
 };
 use noflex_plugin_host::{
     BackgroundGate, BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, PressureHandle,
-    RunGuard, pressure::Resource,
+    RunGuard,
+    pressure::Resource,
+    segment_providers::{LocalDetection, SegmentSettings},
 };
 use noflex_segments::{
     audio::AudioPrint,
@@ -30,7 +32,7 @@ use noflex_segments::{
 };
 use noflex_storage::{
     Storage, StorageError,
-    domain::{AudioPrints, Edition, EpisodeAudioPrints, MediaFile, VideoScan},
+    domain::{AudioPrints, Edition, EpisodeAudioPrints, MediaFile, SegmentFetchOutcome, VideoScan},
 };
 use noflex_transcoder::hwdecode::HwDecoder;
 use time::OffsetDateTime;
@@ -172,6 +174,13 @@ impl SegmentWorker {
     /// series that gained one, then searches every edition missing a current
     /// scan. Failures are logged and backed off.
     pub async fn sweep(&self) {
+        let settings = SegmentSettings::load(self.storage.as_ref())
+            .await
+            .unwrap_or_default();
+        if settings.local_detection == LocalDetection::Off {
+            return;
+        }
+        let fallback = settings.local_detection == LocalDetection::Fallback && settings.remote;
         let mut gate = self.pressure.gate(&[Resource::Cpu, Resource::Disk]);
         let run = self.task.start();
         run.step(BackgroundStep::AudioPrints, None);
@@ -190,7 +199,9 @@ impl SegmentWorker {
                 }
             };
             for edition in &page.items {
-                if self.backed_off(Pass::Audio, edition.id) {
+                if self.backed_off(Pass::Audio, edition.id)
+                    || (fallback && self.provider_times(edition.id).await)
+                {
                     continue;
                 }
                 let _turn = run.take_turn(&self.turns, &mut gate).await;
@@ -227,7 +238,17 @@ impl SegmentWorker {
                 tracing::warn!(%series, %error, "segments: detecting a series failed");
             }
         }
-        self.scan_missing(&run, &mut gate).await;
+        self.scan_missing(&run, &mut gate, fallback).await;
+    }
+
+    /// Whether a marker provider has, or may yet have, `edition`'s markers:
+    /// in fallback mode the server detects only what none of them knows.
+    async fn provider_times(&self, edition: EditionId) -> bool {
+        match self.storage.segment_fetch(edition).await {
+            Ok(Some(fetch)) => fetch.outcome != SegmentFetchOutcome::Unknown,
+            Ok(None) => true,
+            Err(_) => false,
+        }
     }
 
     /// Shows `work` as the one in hand, when it can be read.
@@ -236,7 +257,7 @@ impl SegmentWorker {
         run.working_on(work.as_ref());
     }
 
-    async fn scan_missing(&self, run: &RunGuard<'_>, gate: &mut BackgroundGate) {
+    async fn scan_missing(&self, run: &RunGuard<'_>, gate: &mut BackgroundGate, fallback: bool) {
         run.step(BackgroundStep::ReadingCredits, None);
         let mut cursor = None;
         loop {
@@ -252,7 +273,9 @@ impl SegmentWorker {
                 }
             };
             for edition in &page.items {
-                if self.backed_off(Pass::Video, edition.id) {
+                if self.backed_off(Pass::Video, edition.id)
+                    || (fallback && self.provider_times(edition.id).await)
+                {
                     continue;
                 }
                 let _turn = run.take_turn(&self.turns, gate).await;

@@ -5,31 +5,33 @@ use std::future::Future;
 use async_trait::async_trait;
 use noflex_core::{
     AlbumCommentId, AlbumId, ApiKeyId, ChannelId, CollectionId, DeviceCodeId, DeviceId,
-    DownloadedSubtitleId, EditionId, EmbeddingTarget, EpgProgramId, ExportJobId, ExternalIdKind,
-    ImageKind, InviteId, LibraryId, LinkedServerId, LiveTvSourceId, MediaFileId,
-    OptimizedVersionId, PhotoClusterId, PhotoFolderId, PhotoImportId, PlaySessionId, PlayTarget,
-    PlaylistId, RecordingId, RecordingScheduleId, Segment, SegmentSource, SessionId, ShareLinkId,
-    TagId, TagTarget, UserId, WatchRoomId, WorkId, WorkKind,
+    DownloadedSubtitleId, EditionId, EmbeddingTarget, EpgProgramId, ExportJobId, ExternalId,
+    ImageKind, InviteId, LibraryId, LinkedServerId, LiveTvSourceId, MediaFileId, MediaRequestId,
+    NotificationId, OptimizedVersionId, PhotoClusterId, PhotoFolderId, PhotoImportId,
+    PlaySessionId, PlayTarget, PlaylistId, ProblemReportId, RecordingId, RecordingScheduleId,
+    Segment, SegmentSource, SessionId, ShareLinkId, TagId, TagTarget, UserId, WatchRoomId, WorkId,
+    WorkKind,
 };
 use time::OffsetDateTime;
 use tokio::io::AsyncWrite;
 
 use crate::{
     domain::{
-        AccountPurge, ActivityEntry, ActivityKind, ApiKey, AudioPrints, Collection,
-        ContentCategoryCount, Device, DeviceCode, DownloadedSubtitle, Edition, EmbeddingEndpoint,
-        EmbeddingModel, EpgProgram, EpisodeAudioPrints, ExportFormat, ExportJob, ExportJobStatus,
-        ExternalIdentity, HistoryPage, Image, ImageSource, ImageTarget, InferenceDevice, Invite,
-        Library, LinkedServer, LiveTvChannel, LiveTvSource, LocalEmbeddingModel, MediaFile,
-        OptimizedVersion, OptimizedVersionStats, OptimizedVersionStatus, PlaySession, Playlist,
-        PluginCollectionSync, PluginDataRemoval, PluginKvApply, PluginKvEntry, PluginKvOp,
-        PluginKvScope, PluginKvUsage, PluginOverrideRow, PluginSettingWrite, PluginTaskPayload,
-        PluginTaskState, PluginWebhook, ProviderTag, Recording, RecordingSchedule, RecordingStatus,
-        RefreshTokenLookup, ScanEvent, ServerReset, Session, SmartTranscodeMark,
-        SmartTranscodeOutcome, SmartTranscodingSettings, SourceTag, Tag, TagAssignment,
-        TagMetadataMerge, TagSummary, TrickplayAsset, User, UserData, UserPluginSecret,
-        UserPreference, UserRestrictions, UserStateEntry, UserStateImport, VideoScan, WatchRoom,
-        WatchRoomMember, WatchRoomState, WatchedWork, Work, WorkFeatures,
+        AccountPurge, ActivityEntry, ActivityKind, ApiKey, AudioPrints, BookGroup, ChaptersSource,
+        Collection, ContentCategoryCount, Device, DeviceCode, DownloadedSubtitle, Edition,
+        EditionBook, EmbeddingEndpoint, EmbeddingModel, EpgProgram, EpisodeAudioPrints,
+        ExportFormat, ExportJob, ExportJobStatus, ExternalIdentity, HistoryPage, Image,
+        ImageSource, ImageTarget, InferenceDevice, Invite, Library, LinkedServer, LiveTvChannel,
+        LiveTvSource, LocalEmbeddingModel, MediaFile, OptimizedVersion, OptimizedVersionStats,
+        OptimizedVersionStatus, PlaySession, Playlist, PluginCollectionSync, PluginDataRemoval,
+        PluginKvApply, PluginKvEntry, PluginKvOp, PluginKvScope, PluginKvUsage, PluginOverrideRow,
+        PluginSettingWrite, PluginTaskPayload, PluginTaskState, PluginWebhook, ProviderTag,
+        Recording, RecordingSchedule, RecordingStatus, RefreshTokenLookup, ScanEvent, SegmentFetch,
+        ServerReset, Session, SmartTranscodeMark, SmartTranscodeOutcome, SmartTranscodingSettings,
+        SourceTag, Tag, TagAssignment, TagMetadataMerge, TagSummary, TrickplayAsset, User,
+        UserData, UserPluginSecret, UserPreference, UserRestrictions, UserStateEntry,
+        UserStateImport, VideoScan, WatchRoom, WatchRoomMember, WatchRoomState, WatchedWork, Work,
+        WorkFeatures,
     },
     error::StorageResult,
     photo_edits::{EditRender, PhotoEdit, PhotoEditRecipe},
@@ -49,8 +51,13 @@ use crate::{
         PhotoLibrary, PhotoMonth, PhotoPolicy, PhotoUpload, PhotoUsage, UploadStart,
     },
     query::{
-        HybridQuery, ItemPage, ListTagsQuery, ListWorksQuery, Page, PageCursor, PlaySessionQuery,
-        TagQuery, WorkFacetValues, WorkFacetsQuery,
+        BookGroupsQuery, HybridQuery, ItemPage, ListTagsQuery, ListWorksQuery, Page, PageCursor,
+        PlaySessionQuery, TagQuery, WorkFacetValues, WorkFacetsQuery,
+    },
+    reports::{FiledReport, ProblemCategory, ProblemReport, ReportEntry, ReportFilter},
+    requests::{
+        MediaRequest, Notification, RequestEvent, RequestFilter, RequestPolicyOverride,
+        WatchlistItem,
     },
     search::{HealthReport, SearchHit, VectorHit},
 };
@@ -101,6 +108,13 @@ pub trait Storage:
     /// `q.cursor` and never reports `has_next`.
     async fn list_works(&self, q: &ListWorksQuery) -> StorageResult<ItemPage<Work>>;
 
+    /// Keyset page of the authors or series holding books `q` selects, in
+    /// [`BookGroup::sort_name`] order, each with its count and first
+    /// `q.samples` books. A group is a book's `person` tag credited as
+    /// Author, or its `series` tag; one with none of the caller's books in
+    /// scope is left out. A malformed cursor starts from the top.
+    async fn list_book_groups(&self, q: &BookGroupsQuery) -> StorageResult<ItemPage<BookGroup>>;
+
     /// The values each [`WorkFacet`](crate::query::WorkFacet) takes among the
     /// top-level works `q` selects, for offering as filters. A facet with none is
     /// left out, as are those with no list to offer: years are offered by decade,
@@ -112,11 +126,11 @@ pub trait Storage:
     /// ratings (see [`Storage::replace_work_ratings`]).
     async fn upsert_work(&self, work: &Work) -> StorageResult<()>;
     async fn delete_work(&self, id: WorkId) -> StorageResult<()>;
-    async fn works_by_external_id(
-        &self,
-        kind: ExternalIdKind,
-        value: &str,
-    ) -> StorageResult<Vec<Work>>;
+    /// Every work carrying `id`, in any library. Matching is exact, so
+    /// callers pass ids as [`ExternalId::normalized`] makes them.
+    async fn works_by_external_id(&self, id: &ExternalId) -> StorageResult<Vec<Work>>;
+    /// The work the scanner keyed `key` ([`Work::scan_key`]).
+    async fn work_by_scan_key(&self, key: &str) -> StorageResult<Option<Work>>;
 
     // ---- Editions / Media files ----------------------------------------
     async fn editions_for_work(&self, work: WorkId) -> StorageResult<Vec<Edition>>;
@@ -140,6 +154,24 @@ pub trait Storage:
     /// [`StorageError::Constraint`].
     async fn upsert_edition(&self, edition: &Edition) -> StorageResult<EditionId>;
     async fn delete_edition(&self, id: EditionId) -> StorageResult<()>;
+    /// What `edition` says of itself as a book's or an audiobook's; `None`
+    /// for any other edition, and for one nothing was recorded of.
+    async fn edition_book(&self, edition: EditionId) -> StorageResult<Option<EditionBook>>;
+    /// Record `book` as what `edition` says of itself, replacing what was.
+    /// An unknown edition is a [`StorageError::Constraint`].
+    async fn set_edition_book(&self, edition: EditionId, book: &EditionBook) -> StorageResult<()>;
+    /// Replace `edition`'s chapters with `chapters`, from `source`, but only
+    /// while what it has came from one of `replacing`: the check and the
+    /// write are one, so an administrator's chapters saved meanwhile stay.
+    /// Returns whether they were written; an unknown edition, or an empty
+    /// `replacing`, writes nothing.
+    async fn set_edition_chapters(
+        &self,
+        edition: EditionId,
+        chapters: &[crate::domain::Chapter],
+        source: ChaptersSource,
+        replacing: &[ChaptersSource],
+    ) -> StorageResult<bool>;
 
     async fn media_files_for_edition(&self, edition: EditionId) -> StorageResult<Vec<MediaFile>>;
     async fn upsert_media_file(&self, media: &MediaFile) -> StorageResult<()>;
@@ -253,6 +285,175 @@ pub trait Storage:
         limit: u32,
         cursor: Option<PageCursor>,
     ) -> StorageResult<Page<Edition>>;
+    /// When `edition`'s marker providers were last asked, and what came of
+    /// it; `None` before they ever were.
+    async fn segment_fetch(&self, edition: EditionId) -> StorageResult<Option<SegmentFetch>>;
+    /// Record `fetch`, and when `segments` is given, replace the edition's
+    /// [`SegmentSource::Remote`] segments with them in the same
+    /// transaction. `None` keeps the remote segments it had, as a failed
+    /// fetch must.
+    ///
+    /// # Errors
+    /// [`StorageError::InvalidInput`] as for
+    /// [`replace_edition_segments`](Self::replace_edition_segments).
+    async fn record_segment_fetch(
+        &self,
+        fetch: &SegmentFetch,
+        segments: Option<&[Segment]>,
+    ) -> StorageResult<()>;
+    /// Up to `limit` movie and episode editions with a known runtime whose
+    /// marker providers were never asked, then those due again by `now`,
+    /// soonest due first.
+    async fn editions_due_for_segment_fetch(
+        &self,
+        now: OffsetDateTime,
+        limit: u32,
+    ) -> StorageResult<Vec<EditionId>>;
+    /// Forget every edition's segment fetch, so each is asked again; the
+    /// remote segments stay until a new answer replaces them.
+    async fn reset_segment_fetches(&self) -> StorageResult<u64>;
+
+    // ---- Requests -------------------------------------------------------
+    /// Inserts or replaces `request` whole. The caller holds the request's
+    /// lock across its read and this write.
+    async fn upsert_media_request(&self, request: &MediaRequest) -> StorageResult<()>;
+    async fn get_media_request(&self, id: MediaRequestId) -> StorageResult<Option<MediaRequest>>;
+    /// Newest first, keyset-paginated.
+    async fn list_media_requests(
+        &self,
+        filter: &RequestFilter,
+    ) -> StorageResult<Page<MediaRequest>>;
+    /// Every request of `kind` that isn't final and carries any of `ids`:
+    /// the open requests for that title. Empty `ids` find none.
+    async fn open_media_requests(
+        &self,
+        kind: WorkKind,
+        ids: &[ExternalId],
+    ) -> StorageResult<Vec<MediaRequest>>;
+    /// Requests the reconciler should look at by `now`, soonest due first.
+    async fn media_requests_due(
+        &self,
+        now: OffsetDateTime,
+        limit: u32,
+    ) -> StorageResult<Vec<MediaRequest>>;
+    /// The request mirrored from `plugin`'s `connection` as `upstream_ref`.
+    async fn media_request_by_upstream(
+        &self,
+        plugin: &str,
+        connection: &str,
+        upstream_ref: &str,
+    ) -> StorageResult<Option<MediaRequest>>;
+    /// Requests of `kind` `user` made since `since`, rejected and cancelled
+    /// ones aside: what their quota counts.
+    async fn count_user_requests(
+        &self,
+        user: UserId,
+        kind: WorkKind,
+        since: OffsetDateTime,
+    ) -> StorageResult<u32>;
+    /// Add `user` to those who asked for `request`; false when they had.
+    async fn add_request_watcher(
+        &self,
+        request: MediaRequestId,
+        user: UserId,
+    ) -> StorageResult<bool>;
+    async fn request_watchers(&self, request: MediaRequestId) -> StorageResult<Vec<UserId>>;
+    async fn append_request_event(&self, event: &RequestEvent) -> StorageResult<()>;
+    /// Oldest first.
+    async fn request_events(&self, request: MediaRequestId) -> StorageResult<Vec<RequestEvent>>;
+    async fn user_request_policy(
+        &self,
+        user: UserId,
+    ) -> StorageResult<Option<RequestPolicyOverride>>;
+    /// `None` clears it, so the defaults apply again.
+    async fn set_user_request_policy(
+        &self,
+        user: UserId,
+        policy: Option<&RequestPolicyOverride>,
+    ) -> StorageResult<()>;
+
+    // ---- Problem reports ------------------------------------------------
+    /// File `report`, unless an open report of the same category about the
+    /// same work is there already, in which case its reporter joins that
+    /// one and `report.description` goes in its thread. Either way the
+    /// thread records it, in the same serial transaction as the check.
+    async fn file_problem_report(&self, report: &ProblemReport) -> StorageResult<FiledReport>;
+    async fn get_problem_report(&self, id: ProblemReportId)
+    -> StorageResult<Option<ProblemReport>>;
+    /// Newest first, keyset-paginated, and only reports on works
+    /// `filter.viewer` can see.
+    async fn list_problem_reports(
+        &self,
+        filter: &ReportFilter,
+    ) -> StorageResult<Page<ProblemReport>>;
+    /// The open report of `category` about `work`, if there is one.
+    async fn open_problem_report(
+        &self,
+        work: WorkId,
+        category: ProblemCategory,
+    ) -> StorageResult<Option<ProblemReport>>;
+    /// How many reports are open on works `viewer` can see.
+    async fn count_open_problem_reports(&self, viewer: UserId) -> StorageResult<u32>;
+    /// Write `report`'s new state and add `entry` to its thread together.
+    /// Reopening one fails with [`crate::StorageError::Conflict`] while
+    /// another report of its category about its work is open.
+    async fn update_problem_report(
+        &self,
+        report: &ProblemReport,
+        entry: &ReportEntry,
+    ) -> StorageResult<()>;
+    async fn append_report_entry(&self, entry: &ReportEntry) -> StorageResult<()>;
+    /// Oldest first.
+    async fn report_entries(&self, report: ProblemReportId) -> StorageResult<Vec<ReportEntry>>;
+    /// Everyone who joined `report`, its reporter aside, in the order they
+    /// did.
+    async fn report_watchers(&self, report: ProblemReportId) -> StorageResult<Vec<UserId>>;
+
+    // ---- Notifications --------------------------------------------------
+    async fn insert_notification(&self, notification: &Notification) -> StorageResult<()>;
+    /// Newest first, keyset-paginated.
+    async fn list_notifications(
+        &self,
+        user: UserId,
+        unread_only: bool,
+        limit: u32,
+        cursor: Option<PageCursor>,
+    ) -> StorageResult<Page<Notification>>;
+    async fn unread_notification_count(&self, user: UserId) -> StorageResult<u32>;
+    /// Mark `ids` of `user`'s notifications read, or all of them when
+    /// empty. Returns how many changed.
+    async fn mark_notifications_read(
+        &self,
+        user: UserId,
+        ids: &[NotificationId],
+    ) -> StorageResult<u64>;
+
+    // ---- Watchlist ------------------------------------------------------
+    /// Inserts or replaces `item`, by its user and key.
+    async fn upsert_watchlist_item(&self, item: &WatchlistItem) -> StorageResult<()>;
+    /// The item on `user`'s watchlist of `kind` carrying any of `ids`.
+    async fn watchlist_item_matching(
+        &self,
+        user: UserId,
+        kind: WorkKind,
+        ids: &[ExternalId],
+    ) -> StorageResult<Option<WatchlistItem>>;
+    /// Takes `key` off `user`'s watchlist and returns what it was; `None`
+    /// when it wasn't on it.
+    async fn remove_watchlist_item(
+        &self,
+        user: UserId,
+        key: &str,
+    ) -> StorageResult<Option<WatchlistItem>>;
+    /// Newest first.
+    async fn watchlist(&self, user: UserId) -> StorageResult<Vec<WatchlistItem>>;
+
+    // ---- Integration settings -------------------------------------------
+    /// The JSON document an administrator saved under `key` (request
+    /// defaults, segment settings, acquisition routes), or `None`.
+    async fn integration_setting(&self, key: &str) -> StorageResult<Option<String>>;
+    /// Save `value` (JSON) under `key`, replacing what was there.
+    async fn set_integration_setting(&self, key: &str, value: &str) -> StorageResult<()>;
 
     // ---- Tags -----------------------------------------------------------
     async fn upsert_tag(&self, tag: &Tag) -> StorageResult<TagId>;
@@ -1286,7 +1487,27 @@ pub trait Storage:
         target: PlayTarget,
         position_ms: i64,
     ) -> StorageResult<()>;
-    /// `played: false` also clears the resume position: unwatched starts over.
+    /// Where the reader left an ebook (`locator`, opaque) and how far through
+    /// it that is (`progress`, 0 to 1), stamping `last_played` as progress on
+    /// anything that plays does.
+    async fn record_reading_progress(
+        &self,
+        user: UserId,
+        target: PlayTarget,
+        locator: &str,
+        progress: f64,
+    ) -> StorageResult<()>;
+    /// The speed `user` plays `target` at, or `None` to follow their default.
+    /// Leaves everything else as it is, `last_played` included: a change of
+    /// speed isn't activity.
+    async fn set_playback_speed(
+        &self,
+        user: UserId,
+        target: PlayTarget,
+        speed: Option<f64>,
+    ) -> StorageResult<()>;
+    /// `played: false` also clears the resume position and the reading place:
+    /// unwatched starts over.
     async fn mark_played(
         &self,
         user: UserId,
@@ -1985,6 +2206,25 @@ pub trait Storage:
         provider: &str,
         ratings: &[noflex_core::providers::Rating],
     ) -> StorageResult<()>;
+    // ---- Fills ---------------------------------------------------------
+    /// What providers other than the matching one filled in on `work`
+    /// ([`crate::domain::WorkFill`]), by field.
+    async fn work_fills(&self, work: WorkId) -> StorageResult<Vec<crate::domain::WorkFill>>;
+    /// Makes `fills` everything recorded as filled on `work`, one per field
+    /// (a later duplicate wins). A missing work is [`StorageError::NotFound`].
+    async fn replace_work_fills(
+        &self,
+        work: WorkId,
+        fills: &[crate::domain::WorkFill],
+    ) -> StorageResult<()>;
+    /// Queues `work` for providers to fill in, with a new ticket if it's
+    /// queued already. A missing work is [`StorageError::NotFound`].
+    async fn queue_work_fill(&self, work: WorkId) -> StorageResult<()>;
+    /// Up to `limit` queued works, longest waiting first.
+    async fn queued_work_fills(&self, limit: u32) -> StorageResult<Vec<crate::domain::QueuedFill>>;
+    /// Takes `fill` off the queue unless its work was queued again since it
+    /// was read; `true` when it was.
+    async fn finish_work_fill(&self, fill: crate::domain::QueuedFill) -> StorageResult<bool>;
     /// `work`'s ratings: [`Storage::set_rating_sources`]' sources in their
     /// order, then the rest by source.
     async fn work_ratings(&self, work: WorkId) -> StorageResult<Vec<crate::domain::WorkRating>>;
@@ -1992,11 +2232,9 @@ pub trait Storage:
     /// preferred: the normalized rating of the first it has, else none.
     /// Sources not listed never supply it. Every work whose
     /// [`noflex_core::WorkField::CommunityRating`] isn't locked is
-    /// rederived. A fresh store starts with
-    /// [`noflex_core::providers::DEFAULT_RATING_SOURCES`].
+    /// rederived. A fresh store has none until the server sets them.
     async fn set_rating_sources(&self, sources: &[String]) -> StorageResult<()>;
-    /// Works carrying at least one non-[`ExternalIdKind::Custom`] external
-    /// id that `provider` hasn't rated through
+    /// Works carrying at least one external id that `provider` hasn't rated through
     /// [`Storage::replace_work_ratings`], keyset-paginated by work id.
     /// Malformed cursors are a [`StorageError::InvalidInput`].
     async fn identified_works_unrated_by(
@@ -2049,8 +2287,7 @@ pub trait Storage:
         limit: u32,
         cursor: Option<PageCursor>,
     ) -> StorageResult<Page<Work>>;
-    /// Works carrying at least one non-[`ExternalIdKind::Custom`]
-    /// external id and no image row of any kind from `source`,
+    /// Works carrying at least one external id and no image row of any kind from `source`,
     /// keyset-paginated by work id. A page may hold fewer than `limit`
     /// items while `next_cursor` is still set. Malformed cursors are a
     /// [`StorageError::InvalidInput`].
@@ -2564,6 +2801,12 @@ pub trait Transaction: Send {
         &mut self,
         edition: EditionId,
     ) -> StorageResult<crate::domain::MediaRemoval>;
+    /// [`Storage::set_edition_book`], in this transaction.
+    async fn set_edition_book(
+        &mut self,
+        edition: EditionId,
+        book: &EditionBook,
+    ) -> StorageResult<()>;
     async fn upsert_tag(&mut self, tag: &Tag) -> StorageResult<TagId>;
     async fn assign_tag(
         &mut self,
@@ -2572,6 +2815,14 @@ pub trait Transaction: Send {
         weight: f32,
         source: &str,
     ) -> StorageResult<()>;
+    /// [`Storage::replace_provider_tags`], in this transaction.
+    async fn replace_provider_tags(
+        &mut self,
+        target: TagTarget,
+        source: &str,
+        tags: &[ProviderTag],
+        merge: TagMetadataMerge,
+    ) -> StorageResult<Vec<TagId>>;
 
     async fn upsert_user(&mut self, user: &User) -> StorageResult<()>;
     async fn create_session(&mut self, session: &Session) -> StorageResult<()>;

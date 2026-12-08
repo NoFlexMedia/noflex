@@ -968,6 +968,7 @@ mod tests {
                 metadata_status: MetadataStatus::Unconfirmed,
                 locked_fields: Vec::new(),
                 metadata_provider: None,
+                scan_key: None,
                 added_at: now,
                 updated_at: now,
             })
@@ -975,6 +976,7 @@ mod tests {
             .unwrap();
         let edition = store
             .upsert_edition(&Edition {
+                chapters_source: Default::default(),
                 id: EditionId::new(),
                 work_id: work,
                 name: "Original".into(),

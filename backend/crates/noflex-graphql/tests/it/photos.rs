@@ -390,10 +390,12 @@ pub(crate) async fn land_in_burst(
         metadata_status: noflex_core::MetadataStatus::Confirmed,
         locked_fields: Vec::new(),
         metadata_provider: None,
+        scan_key: None,
         added_at: taken,
         updated_at: taken,
     };
     let edition = Edition {
+        chapters_source: Default::default(),
         id: noflex_core::EditionId::new(),
         work_id: work.id,
         name: "Original".into(),

@@ -55,8 +55,46 @@ impl StreamingQuality {
     }
 }
 
+/// What a player does when a recap, intro, credits or preview starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum SkipMode {
+    /// Offer a button to skip it.
+    #[default]
+    Ask,
+    /// Skip it unasked, once per playthrough: seeking back into it plays it.
+    Auto,
+    /// Neither: play it through.
+    Never,
+}
+
+/// What a player does with each kind of segment.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, SimpleObject, InputObject,
+)]
+#[serde(default, rename_all = "camelCase")]
+#[graphql(input_name = "SegmentSkipInput")]
+pub struct SegmentSkip {
+    pub recap: SkipMode,
+    pub intro: SkipMode,
+    /// Credits that run to the end lead to Up Next rather than skipping.
+    pub credits: SkipMode,
+    pub preview: SkipMode,
+}
+
+/// The slowest and fastest a title plays.
+const SPEED_RANGE: std::ops::RangeInclusive<f64> = 0.5..=4.0;
+
+/// `speed` on the 0.05 grid players step along, or an error outside 0.5 to 4.
+pub(crate) fn speed_on_grid(speed: f64) -> async_graphql::Result<f64> {
+    if !SPEED_RANGE.contains(&speed) {
+        return Err(async_graphql::Error::new("a speed is from 0.5 to 4"));
+    }
+    Ok((speed * 20.0).round() / 20.0)
+}
+
 /// What the viewer asked of playback, on every device they use.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, SimpleObject)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, SimpleObject)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PlaybackPreferences {
     /// The quality a device starts at until the viewer picks one there.
@@ -71,6 +109,11 @@ pub struct PlaybackPreferences {
     pub subtitles: bool,
     /// Subtitle languages to start on, most preferred first.
     pub subtitle_languages: Vec<String>,
+    /// What to do as each kind of segment starts.
+    pub skip: SegmentSkip,
+    /// The speed an audiobook starts at until the viewer sets one for it,
+    /// from 0.5 to 4.
+    pub audiobook_speed: f64,
 }
 
 impl Default for PlaybackPreferences {
@@ -81,6 +124,8 @@ impl Default for PlaybackPreferences {
             audio_languages: Vec::new(),
             subtitles: false,
             subtitle_languages: Vec::new(),
+            skip: SegmentSkip::default(),
+            audiobook_speed: 1.0,
         }
     }
 }
@@ -94,17 +139,27 @@ pub struct PlaybackPreferencesInput {
     pub audio_languages: Option<Vec<String>>,
     pub subtitles: Option<bool>,
     pub subtitle_languages: Option<Vec<String>>,
+    pub skip: Option<SegmentSkip>,
+    pub audiobook_speed: Option<f64>,
 }
 
 impl PlaybackPreferences {
-    fn apply(&mut self, change: PlaybackPreferencesInput) {
+    fn apply(&mut self, change: PlaybackPreferencesInput) -> async_graphql::Result<()> {
         let PlaybackPreferencesInput {
             quality,
             autoplay_next,
             audio_languages,
             subtitles,
             subtitle_languages,
+            skip,
+            audiobook_speed,
         } = change;
+        if let Some(speed) = audiobook_speed {
+            self.audiobook_speed = speed_on_grid(speed)?;
+        }
+        if let Some(skip) = skip {
+            self.skip = skip;
+        }
         if let Some(quality) = quality {
             self.quality = quality;
         }
@@ -120,6 +175,7 @@ impl PlaybackPreferences {
         if let Some(languages) = subtitle_languages {
             self.subtitle_languages = languages_of(languages);
         }
+        Ok(())
     }
 
     /// Hold `capabilities` to the viewer's ceiling.
@@ -200,7 +256,7 @@ impl PlaybackPreferencesMutation {
         let principal = authed_principal(ctx)?;
         let storage = storage(ctx)?;
         let mut preferences = playback_preferences(storage, principal.user_id).await;
-        preferences.apply(input);
+        preferences.apply(input)?;
         let value = serde_json::to_value(&preferences).map_err(gql_err)?;
         storage
             .set_user_preference(&UserPreference {
@@ -225,15 +281,26 @@ mod tests {
             subtitle_languages: vec!["ja".into()],
             ..Default::default()
         };
-        preferences.apply(PlaybackPreferencesInput {
-            autoplay_next: Some(false),
-            audio_languages: Some(vec![" en ".into(), "".into(), "en".into(), "fr".into()]),
-            ..Default::default()
-        });
+        preferences
+            .apply(PlaybackPreferencesInput {
+                autoplay_next: Some(false),
+                audio_languages: Some(vec![" en ".into(), "".into(), "en".into(), "fr".into()]),
+                audiobook_speed: Some(1.33),
+                ..Default::default()
+            })
+            .expect("a valid change");
+        assert_eq!(preferences.audiobook_speed, 1.35);
         assert!(!preferences.autoplay_next);
         assert_eq!(preferences.audio_languages, ["en", "fr"]);
         assert_eq!(preferences.subtitle_languages, ["ja"]);
         assert_eq!(preferences.quality, StreamingQuality::Auto);
+
+        let refused = preferences.apply(PlaybackPreferencesInput {
+            audiobook_speed: Some(4.5),
+            ..Default::default()
+        });
+        assert!(refused.is_err());
+        assert_eq!(preferences.audiobook_speed, 1.35);
     }
 
     #[test]

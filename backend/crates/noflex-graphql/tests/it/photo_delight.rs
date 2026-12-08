@@ -59,6 +59,7 @@ async fn land_video(store: &dyn Storage, library: LibraryId) -> WorkId {
             ..work
         },
         edition: Edition {
+            chapters_source: Default::default(),
             id: EditionId::new(),
             work_id: WorkId::new(),
             name: "Original".into(),
@@ -168,6 +169,7 @@ async fn an_edit_shows_in_place_of_the_original_until_reverted() {
         .expect("edit")
         .expect("saved");
     let edition = Edition {
+        chapters_source: Default::default(),
         id: EditionId::new(),
         work_id: work,
         name: "Edited".into(),

@@ -42,13 +42,12 @@ const DELETE: &str =
 pub(crate) const WORK_COLUMNS: &str = "w.id, w.kind, w.parent_id, w.library_id, w.title, \
     w.sort_title, w.year, w.release_date, w.overview, w.external_ids_json, w.index_number, \
     w.index_end, w.parent_index, w.metadata_status, w.added_at, w.updated_at, w.tagline, \
-    w.original_title, w.community_rating, w.locked_fields_json, w.metadata_provider";
+    w.original_title, w.community_rating, w.locked_fields_json, w.metadata_provider, w.scan_key";
 
-/// serde writes ids as `{"kind":"Tmdb","value":…}` without spaces and
-/// escapes quotes inside values, so a `"kind":"` that survives removing
-/// every `"kind":"Custom"` means some id has another kind.
+/// A work carrying any external id: its index rows say so without parsing
+/// the JSON.
 pub(crate) const HAS_PROVIDER_ID: &str =
-    r#"REPLACE(w.external_ids_json, '"kind":"Custom"', '') LIKE '%"kind":"%'"#;
+    "EXISTS (SELECT 1 FROM work_external_ids x WHERE x.work_id = w.id)";
 
 /// `?{first}, …` placeholders for `n` values.
 fn placeholders(first: usize, n: usize) -> String {

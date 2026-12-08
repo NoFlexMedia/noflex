@@ -273,25 +273,16 @@ pub struct PluginOverride {
     pub priorities: std::collections::HashMap<String, std::collections::HashMap<String, i32>>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MetadataConfig {
     /// The rating sources a work's single rating (what filters, smart lists
     /// and recommendations compare) is taken from, first preferred:
     /// slugs such as `imdb`, `tmdb` or `metacritic`. A source not listed is
-    /// still shown beside the others, but never supplies it.
+    /// still shown beside the others, but never supplies it. Empty, the
+    /// default, follows the loaded plugins: the community sources their
+    /// manifests rank, in that order.
     pub rating_sources: Vec<String>,
-}
-
-impl Default for MetadataConfig {
-    fn default() -> Self {
-        Self {
-            rating_sources: noflex_core::providers::DEFAULT_RATING_SOURCES
-                .iter()
-                .map(|source| source.to_string())
-                .collect(),
-        }
-    }
 }
 
 /// How indexing and semantic search share the host. See

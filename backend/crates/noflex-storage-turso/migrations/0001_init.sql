@@ -65,7 +65,20 @@ CREATE TABLE IF NOT EXISTS works (
     metadata_provider   TEXT,
     -- The top of the work's parent chain, itself for a top-level work: what
     -- a file or a play counts towards, without walking up to it.
-    root_id             BLOB
+    root_id             BLOB,
+    -- A book's place on a shelf ordered by author (then series, position and
+    -- title) and by series (then position and title), derived by the store
+    -- from its `person` and `series` tags (`repo/book_shelf.rs`). Null for
+    -- anything but a book or an audiobook.
+    author_key          TEXT,
+    series_key          TEXT,
+    -- What a title sort orders by: the title folded and without a leading
+    -- article (`noflex_core::text::title_sort_key`), so "The Expanse" sorts
+    -- under E. Written by the store with every write of `title`.
+    title_key           TEXT NOT NULL DEFAULT '',
+    -- The scanner's key for what it found this work as, which a rescan finds
+    -- it by. Never a provider's id.
+    scan_key            TEXT
 );
 
 CREATE INDEX IF NOT EXISTS works_library_kind     ON works(library_id, kind);
@@ -73,15 +86,24 @@ CREATE INDEX IF NOT EXISTS works_parent_idx       ON works(parent_id, parent_ind
 CREATE INDEX IF NOT EXISTS works_root ON works(root_id);
 -- These let a grid sorted by them read in order and stop once a page is full.
 CREATE INDEX IF NOT EXISTS works_added ON works(added_at, id);
+CREATE INDEX IF NOT EXISTS works_title ON works(title_key, id);
 CREATE INDEX IF NOT EXISTS works_year ON works(year, id);
 CREATE INDEX IF NOT EXISTS works_released ON works(release_date, id);
 CREATE INDEX IF NOT EXISTS works_rating ON works(community_rating, id);
+-- A shelf reads down these from the first key (`author_key >= ''`, past every
+-- non-book's null) and stops once its page is full.
+CREATE INDEX IF NOT EXISTS works_author_shelf ON works(author_key, id);
+CREATE INDEX IF NOT EXISTS works_series_shelf ON works(series_key, id);
+CREATE INDEX IF NOT EXISTS works_scan_key ON works(scan_key);
 
+-- Several works may carry one id: a film in two libraries, a book's ebook and
+-- its audiobook. A namespace is open: `isbn`, `asin` and `imdb` are core's,
+-- any other a plugin's, kept whether or not that plugin is still loaded.
 CREATE TABLE IF NOT EXISTS work_external_ids (
-    kind    TEXT NOT NULL,
-    value   TEXT NOT NULL,
-    work_id BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
-    PRIMARY KEY (kind, value)
+    namespace TEXT NOT NULL,
+    value     TEXT NOT NULL,
+    work_id   BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+    PRIMARY KEY (namespace, value, work_id)
 );
 
 CREATE INDEX IF NOT EXISTS work_external_ids_work ON work_external_ids(work_id);
@@ -93,12 +115,32 @@ CREATE TABLE IF NOT EXISTS editions (
     work_id                    BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
     name                       TEXT NOT NULL,
     runtime_ms                 INTEGER,
-    chapters_json              TEXT NOT NULL DEFAULT '[]'
+    chapters_json              TEXT NOT NULL DEFAULT '[]',
+    -- `file`, `provider` or `manual`: what may replace the chapters.
+    chapters_source            TEXT NOT NULL DEFAULT 'file'
 );
 
 -- One edition per name within a work; also serves work_id lookups.
 CREATE UNIQUE INDEX IF NOT EXISTS editions_work_name ON editions(work_id, name);
 CREATE INDEX IF NOT EXISTS editions_name ON editions(name);
+
+-- The `editions` subtype of a book's or an audiobook's edition: the printing
+-- or recording its files hold.
+CREATE TABLE IF NOT EXISTS edition_books (
+    edition_id     BLOB PRIMARY KEY REFERENCES editions(id) ON DELETE CASCADE,
+    subtitle       TEXT,
+    edition_title  TEXT,
+    publisher      TEXT,
+    imprint        TEXT,
+    language       TEXT,
+    release_date   TEXT,
+    page_count     INTEGER,
+    abridged       INTEGER,
+    dramatized     INTEGER NOT NULL DEFAULT 0,
+    isbn           TEXT,
+    asin           TEXT,
+    format         TEXT
+);
 
 CREATE TABLE IF NOT EXISTS media_files (
     id          BLOB PRIMARY KEY,
@@ -207,6 +249,13 @@ CREATE TABLE IF NOT EXISTS user_data (
     -- When it was last played to the end; `last_played` is any activity.
     played_at    TEXT,
     rated_at     TEXT,
+    -- Where a reader left an ebook, as the reader wrote it, and how far
+    -- through it that is (0 to 1); `position_ms` is for what plays.
+    book_locator  TEXT,
+    book_progress REAL,
+    -- The speed the viewer plays this title at (0.5 to 4); NULL follows
+    -- their default.
+    playback_speed REAL,
     -- The plugin whose import set the play, rating or favorite, so its own
     -- sync never reads them back as new; NULL once this server changes them.
     played_source   TEXT,
@@ -235,10 +284,14 @@ CREATE TABLE IF NOT EXISTS tags (
     display    TEXT NOT NULL,
     parent_id  BLOB REFERENCES tags(id) ON DELETE SET NULL,
     metadata   TEXT NOT NULL DEFAULT '{}',
+    -- What the display name is ordered by, derived as the tag is written: a
+    -- person's surname first, a title without its article, both folded.
+    sort_key   TEXT NOT NULL DEFAULT '',
     UNIQUE (namespace, slug)
 );
 
 CREATE INDEX IF NOT EXISTS tags_namespace ON tags(namespace);
+CREATE INDEX IF NOT EXISTS tags_sorted ON tags(namespace, sort_key, id);
 
 CREATE TABLE IF NOT EXISTS tag_assignments (
     tag_id      BLOB NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
@@ -258,6 +311,21 @@ CREATE INDEX IF NOT EXISTS tag_assignments_target
 -- Removing a plugin's data finds its assignments by source.
 CREATE INDEX IF NOT EXISTS tag_assignments_source
     ON tag_assignments(source);
+
+-- A book's authors and series, as a shelf groups them: derived by the store
+-- from the book's `person` tags credited as Author and its `series` tags
+-- (`repo/book_shelf.rs`), so listing a shelf's authors passes over the
+-- actors in `person` with one probe each.
+CREATE TABLE IF NOT EXISTS book_shelf_groups (
+    tag_id   BLOB NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    work_id  BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+    -- The book's place within the group: a series' by position, an author's
+    -- by series, position and title.
+    work_key TEXT NOT NULL,
+    PRIMARY KEY (tag_id, work_id)
+);
+
+CREATE INDEX IF NOT EXISTS book_shelf_groups_work ON book_shelf_groups(work_id);
 
 -- `source` is part of the primary key, so a work can hold a local and a
 -- provider poster at once and readers choose between them by preference. The
@@ -302,6 +370,26 @@ CREATE TABLE IF NOT EXISTS work_ratings (
     PRIMARY KEY (work_id, source)
 );
 
+-- What a provider other than the one that matched a work filled while it was
+-- empty: a work field (`overview`) or one of its editions'
+-- (`edition/<id>/publisher`). The work credits it for them, and only it
+-- replaces them.
+CREATE TABLE IF NOT EXISTS work_fills (
+    work_id  BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+    field    TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    PRIMARY KEY (work_id, field)
+);
+
+-- Works matched or refreshed since the providers that fill in what a match
+-- left empty were last asked, oldest first. `ticket` changes each time a
+-- work is queued again, so finishing an older pass leaves the new one queued.
+CREATE TABLE IF NOT EXISTS work_fill_queue (
+    work_id BLOB PRIMARY KEY REFERENCES works(id) ON DELETE CASCADE,
+    ticket  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS work_fill_queue_order ON work_fill_queue (ticket);
+
 -- The plugins that have rated a work, whether or not they had a rating, so one
 -- loaded later is asked about the works it hasn't seen.
 CREATE TABLE IF NOT EXISTS work_rating_checks (
@@ -311,15 +399,12 @@ CREATE TABLE IF NOT EXISTS work_rating_checks (
 );
 
 -- The sources `works.community_rating` is taken from, `rank` 0 first. The
--- server writes its configured list at every start; these are its defaults
--- (`DEFAULT_RATING_SOURCES`).
+-- server writes them whenever its configuration or its plugins change: the
+-- configured list, else what the loaded plugins' manifests rank.
 CREATE TABLE IF NOT EXISTS rating_sources (
     rank   INTEGER PRIMARY KEY,
     source TEXT NOT NULL UNIQUE
 );
-
-INSERT INTO rating_sources (rank, source) VALUES
-    (0, 'imdb'), (1, 'tmdb'), (2, 'tvdb'), (3, 'musicbrainz');
 
 -- Lexical search ranks with BM25 over Tantivy indexes. Names index every
 -- 1- to 3-gram so part of a word finds them as someone types; a synopsis
@@ -1033,6 +1118,219 @@ CREATE TABLE IF NOT EXISTS edition_segments (
     start_ms    INTEGER NOT NULL,
     end_ms      INTEGER NOT NULL,
     PRIMARY KEY (edition_id, kind, source, start_ms)
+);
+
+-- When an edition's marker providers were last asked. Its remote segments
+-- are in `edition_segments` under source 'remote'; `provider` says whose.
+CREATE TABLE IF NOT EXISTS edition_segment_fetches (
+    edition_id     BLOB PRIMARY KEY REFERENCES editions(id) ON DELETE CASCADE,
+    provider       TEXT,
+    provider_name  TEXT,
+    provider_url   TEXT,
+    fetched_at     TEXT NOT NULL,
+    next_fetch_at  TEXT NOT NULL,
+    outcome        TEXT NOT NULL,
+    failures       INTEGER NOT NULL DEFAULT 0,
+    message        TEXT
+);
+
+CREATE INDEX IF NOT EXISTS edition_segment_fetches_due
+    ON edition_segment_fetches(next_fetch_at);
+
+-- Viewers' requests for titles outside the library. Requests of a kind
+-- sharing any id in `media_request_ids` are for the same title, so a second
+-- request joins the first. Status is NoFlex's; `upstream_state` is the
+-- service's own word.
+CREATE TABLE IF NOT EXISTS media_requests (
+    id                 BLOB PRIMARY KEY,
+    kind               TEXT NOT NULL,
+    title              TEXT NOT NULL,
+    year               INTEGER,
+    external_ids_json  TEXT NOT NULL DEFAULT '[]',
+    quality            TEXT NOT NULL,
+    seasons_json       TEXT NOT NULL DEFAULT '[]',
+    episodes_json      TEXT NOT NULL DEFAULT '[]',
+    monitor_future     INTEGER NOT NULL DEFAULT 0,
+    status             TEXT NOT NULL,
+    origin             TEXT NOT NULL DEFAULT 'noflex',
+    requested_by       BLOB REFERENCES users(id) ON DELETE SET NULL,
+    requested_by_name  TEXT,
+    -- The administrator who made it for its requester; such a request
+    -- charges no quota.
+    made_by            BLOB REFERENCES users(id) ON DELETE SET NULL,
+    created_at         TEXT NOT NULL,
+    updated_at         TEXT NOT NULL,
+    decided_by         BLOB REFERENCES users(id) ON DELETE SET NULL,
+    decided_at         TEXT,
+    decision_note      TEXT,
+    comment            TEXT,
+    -- The poster's file name in the image cache's `title-art/`.
+    poster             TEXT,
+    -- Season number to episodes aired, as discovery last said.
+    aired_json         TEXT NOT NULL DEFAULT '{}',
+    aired_checked_at   TEXT,
+    anime              INTEGER NOT NULL DEFAULT 0,
+    language           TEXT,
+    library_id         BLOB REFERENCES libraries(id) ON DELETE SET NULL,
+    plugin_id          TEXT,
+    connection_id      TEXT,
+    options_json       TEXT NOT NULL DEFAULT '{}',
+    upstream_ref       TEXT,
+    upstream_url       TEXT,
+    upstream_state     TEXT,
+    monitored          INTEGER NOT NULL DEFAULT 0,
+    progress           REAL,
+    downloads_json     TEXT NOT NULL DEFAULT '[]',
+    message            TEXT,
+    attempts           INTEGER NOT NULL DEFAULT 0,
+    next_sync_at       TEXT,
+    last_synced_at     TEXT,
+    work_id            BLOB REFERENCES works(id) ON DELETE SET NULL
+);
+
+-- Every id a request's title carries, so requests and watchlists find each
+-- other by any of them, whichever providers are loaded.
+CREATE TABLE IF NOT EXISTS media_request_ids (
+    request_id BLOB NOT NULL REFERENCES media_requests(id) ON DELETE CASCADE,
+    namespace  TEXT NOT NULL,
+    value      TEXT NOT NULL,
+    PRIMARY KEY (request_id, namespace, value)
+);
+
+CREATE INDEX IF NOT EXISTS media_request_ids_id ON media_request_ids(namespace, value);
+CREATE INDEX IF NOT EXISTS media_requests_due ON media_requests(next_sync_at);
+CREATE INDEX IF NOT EXISTS media_requests_user ON media_requests(requested_by, id);
+CREATE INDEX IF NOT EXISTS media_requests_upstream
+    ON media_requests(plugin_id, connection_id, upstream_ref);
+
+-- Everyone else who asked for a request's title: they're told too, and it
+-- counts toward nobody's quota but its requester's.
+CREATE TABLE IF NOT EXISTS media_request_watchers (
+    request_id  BLOB NOT NULL REFERENCES media_requests(id) ON DELETE CASCADE,
+    user_id     BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    added_at    TEXT NOT NULL,
+    PRIMARY KEY (request_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS media_request_watchers_user ON media_request_watchers(user_id);
+
+-- What was done to each request and by whom; append-only.
+CREATE TABLE IF NOT EXISTS media_request_events (
+    request_id   BLOB NOT NULL REFERENCES media_requests(id) ON DELETE CASCADE,
+    seq          INTEGER NOT NULL,
+    at           TEXT NOT NULL,
+    actor        BLOB,
+    action       TEXT NOT NULL,
+    from_status  TEXT,
+    to_status    TEXT,
+    detail       TEXT,
+    changes_json TEXT NOT NULL DEFAULT '[]',
+    PRIMARY KEY (request_id, seq)
+);
+
+-- What an administrator lets one user request beyond the defaults.
+CREATE TABLE IF NOT EXISTS user_request_policies (
+    user_id     BLOB PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    policy_json TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+
+-- Viewers' reports of problems with something in the library. Only NoFlex's
+-- own ids: a report goes with its work, and keeps `file_signature` when its
+-- file goes, so it can say the file changed since. One open report per
+-- work and category; whoever reports it again joins it.
+CREATE TABLE IF NOT EXISTS problem_reports (
+    id               BLOB PRIMARY KEY,
+    category         TEXT NOT NULL,
+    status           TEXT NOT NULL,
+    work_id          BLOB NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+    edition_id       BLOB REFERENCES editions(id) ON DELETE SET NULL,
+    media_file_id    BLOB REFERENCES media_files(id) ON DELETE SET NULL,
+    file_signature   TEXT,
+    reported_by      BLOB REFERENCES users(id) ON DELETE SET NULL,
+    description      TEXT,
+    playback_json    TEXT,
+    client           TEXT,
+    device           TEXT,
+    created_at       TEXT NOT NULL,
+    updated_at       TEXT NOT NULL,
+    resolved_at      TEXT,
+    resolved_by      BLOB REFERENCES users(id) ON DELETE SET NULL,
+    resolution_note  TEXT
+);
+
+CREATE INDEX IF NOT EXISTS problem_reports_open ON problem_reports(work_id, category, status);
+CREATE INDEX IF NOT EXISTS problem_reports_status ON problem_reports(status, id);
+CREATE INDEX IF NOT EXISTS problem_reports_user ON problem_reports(reported_by, id);
+
+-- Everyone else who reported the same problem: they follow its thread too.
+CREATE TABLE IF NOT EXISTS problem_report_watchers (
+    report_id  BLOB NOT NULL REFERENCES problem_reports(id) ON DELETE CASCADE,
+    user_id    BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    added_at   TEXT NOT NULL,
+    PRIMARY KEY (report_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS problem_report_watchers_user ON problem_report_watchers(user_id);
+
+-- A report's thread: its filing, joins, comments, resolving and reopening.
+-- Append-only.
+CREATE TABLE IF NOT EXISTS problem_report_entries (
+    report_id  BLOB NOT NULL REFERENCES problem_reports(id) ON DELETE CASCADE,
+    seq        INTEGER NOT NULL,
+    at         TEXT NOT NULL,
+    actor      BLOB REFERENCES users(id) ON DELETE SET NULL,
+    kind       TEXT NOT NULL,
+    body       TEXT,
+    PRIMARY KEY (report_id, seq)
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+    id          BLOB PRIMARY KEY,
+    user_id     BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL,
+    title       TEXT NOT NULL,
+    body        TEXT,
+    request_id  BLOB REFERENCES media_requests(id) ON DELETE SET NULL,
+    report_id   BLOB REFERENCES problem_reports(id) ON DELETE SET NULL,
+    work_id     BLOB REFERENCES works(id) ON DELETE SET NULL,
+    created_at  TEXT NOT NULL,
+    read_at     TEXT
+);
+
+CREATE INDEX IF NOT EXISTS notifications_user ON notifications(user_id, id);
+
+-- A user's watchlist: titles in the library or not, each under a key of
+-- NoFlex's own. One user's items of a kind share no id.
+CREATE TABLE IF NOT EXISTS watchlist_items (
+    user_id            BLOB NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    key                TEXT NOT NULL,
+    kind               TEXT NOT NULL,
+    title              TEXT NOT NULL,
+    year               INTEGER,
+    external_ids_json  TEXT NOT NULL DEFAULT '[]',
+    -- The poster's file name in the image cache's `title-art/`.
+    poster             TEXT,
+    added_at           TEXT NOT NULL,
+    PRIMARY KEY (user_id, key)
+);
+
+-- Every id a watchlist item's title carries, as `media_request_ids`.
+CREATE TABLE IF NOT EXISTS watchlist_item_ids (
+    user_id   BLOB NOT NULL,
+    key       TEXT NOT NULL,
+    namespace TEXT NOT NULL,
+    value     TEXT NOT NULL,
+    PRIMARY KEY (user_id, namespace, value, key),
+    FOREIGN KEY (user_id, key) REFERENCES watchlist_items(user_id, key) ON DELETE CASCADE
+);
+
+-- Typed JSON documents administrators save for integrations (marker
+-- settings, request defaults, acquisition routes), one per key.
+CREATE TABLE IF NOT EXISTS integration_settings (
+    key         TEXT PRIMARY KEY,
+    value       TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
 );
 
 -- Chromaprints of the start and end of a media file's audio, kept so an

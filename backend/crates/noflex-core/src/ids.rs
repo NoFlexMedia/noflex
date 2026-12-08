@@ -148,3 +148,12 @@ typed_id!(
     PhotoClusterId,
     "Identifier for a person or pet: the faces or animals taken to be one."
 );
+typed_id!(
+    MediaRequestId,
+    "Identifier for a viewer's request for a title."
+);
+typed_id!(NotificationId, "Identifier for a notification to one user.");
+typed_id!(
+    ProblemReportId,
+    "Identifier for a viewer's report of a problem with something in the library."
+);

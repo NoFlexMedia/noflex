@@ -95,11 +95,13 @@ async fn fixture() -> Fixture {
         community_rating: None,
         locked_fields: vec![],
         metadata_provider: None,
+        scan_key: None,
         added_at: now,
         updated_at: now,
     };
     store.upsert_work(&work).await.expect("work");
     let edition = Edition {
+        chapters_source: Default::default(),
         id: noflex_core::EditionId::new(),
         work_id: work.id,
         name: "Default".into(),
@@ -306,6 +308,7 @@ fn probe() -> ProbeReport {
         format_bit_rate: Some(5_000_000),
         duration_ms: None,
         chapters: Vec::new(),
+        tags: Default::default(),
     }
 }
 

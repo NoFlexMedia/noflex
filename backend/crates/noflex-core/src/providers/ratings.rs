@@ -5,14 +5,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     error::PluginResult,
-    model::{ExternalId, WorkKind},
+    external_id::{ExternalId, RatingFormat, RatingSourceInfo, Vocabulary},
+    model::WorkKind,
     providers::metadata::Attribution,
 };
-
-/// The sources a work's single rating is taken from when nothing configures
-/// them, first preferred. Community scores only: a critics' aggregate or a
-/// share of positive reviews is not the same measure.
-pub const DEFAULT_RATING_SOURCES: &[&str] = &["imdb", "tmdb", "tvdb", "musicbrainz"];
 
 /// Longest source slug accepted.
 const MAX_SOURCE_LEN: usize = 64;
@@ -47,13 +43,14 @@ impl Rating {
     }
 }
 
-/// `value` written as `source` writes it, and the scale written after it:
-/// `("7.8", Some("/10"))`, `("74", Some("/100"))`, or `("87%", None)` for a
-/// share like Rotten Tomatoes'. A scale of 10 or less gets one decimal.
-pub fn rating_display(source: &str, value: f32, scale: f32) -> (String, Option<String>) {
+/// `value` written as its source writes it, and the scale written after
+/// it: `("7.8", Some("/10"))`, `("74", Some("/100"))`, or `("87%", None)` for
+/// a [`RatingFormat::Percent`] source out of 100. A scale of 10 or less gets
+/// one decimal.
+pub fn rating_display(format: RatingFormat, value: f32, scale: f32) -> (String, Option<String>) {
     let decimals = if scale <= 10.0 { 1 } else { 0 };
     let number = |n: f32, decimals: usize| format!("{n:.decimals$}");
-    if source == "rotten-tomatoes" && scale == 100.0 {
+    if format == RatingFormat::Percent && scale == 100.0 {
         return (format!("{}%", number(value, 0)), None);
     }
     let scale_text = if scale.fract() == 0.0 {
@@ -75,27 +72,13 @@ pub fn is_source_slug(source: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-/// What to call `source` where its rating shows. A slug nobody named here
-/// is spelled out from its words ("anime-planet" is "Anime Planet").
-pub fn rating_source_name(source: &str) -> String {
-    let known = match source {
-        "imdb" => "IMDb",
-        "tmdb" => "TMDb",
-        "tvdb" => "TheTVDB",
-        "musicbrainz" => "MusicBrainz",
-        "rotten-tomatoes" => "Rotten Tomatoes",
-        "metacritic" => "Metacritic",
-        "trakt" => "Trakt",
-        "letterboxd" => "Letterboxd",
-        "anidb" => "AniDB",
-        "myanimelist" => "MyAnimeList",
-        "anilist" => "AniList",
-        _ => "",
-    };
-    if !known.is_empty() {
-        return known.to_string();
+/// How `source` is shown: as a loaded plugin's manifest describes it, else
+/// spelled out from its slug's words ("anime-planet" is "Anime Planet").
+pub fn rating_source_info(vocabulary: Option<&dyn Vocabulary>, source: &str) -> RatingSourceInfo {
+    if let Some(info) = vocabulary.and_then(|v| v.rating_source(source)) {
+        return info;
     }
-    source
+    let label = source
         .split('-')
         .filter(|word| !word.is_empty())
         .map(|word| {
@@ -106,7 +89,11 @@ pub fn rating_source_name(source: &str) -> String {
                 .unwrap_or_default()
         })
         .collect::<Vec<_>>()
-        .join(" ")
+        .join(" ");
+    RatingSourceInfo {
+        label,
+        format: RatingFormat::Score,
+    }
 }
 
 /// A provider that only adds ratings to works another provider described
@@ -163,28 +150,37 @@ mod tests {
 
     #[test]
     fn each_source_is_written_as_it_writes_itself() {
-        let shown = |source, value, scale| {
-            let (value, out_of) = rating_display(source, value, scale);
+        let shown = |format, value, scale| {
+            let (value, out_of) = rating_display(format, value, scale);
             (value, out_of.unwrap_or_default())
         };
-        assert_eq!(shown("imdb", 7.8, 10.0), ("7.8".into(), "/10".into()));
-        assert_eq!(shown("imdb", 8.0, 10.0), ("8.0".into(), "/10".into()));
         assert_eq!(
-            shown("rotten-tomatoes", 87.0, 100.0),
+            shown(RatingFormat::Score, 7.8, 10.0),
+            ("7.8".into(), "/10".into())
+        );
+        assert_eq!(
+            shown(RatingFormat::Score, 8.0, 10.0),
+            ("8.0".into(), "/10".into())
+        );
+        assert_eq!(
+            shown(RatingFormat::Percent, 87.0, 100.0),
             ("87%".into(), "".into())
         );
         assert_eq!(
-            shown("metacritic", 74.0, 100.0),
+            shown(RatingFormat::Score, 74.0, 100.0),
             ("74".into(), "/100".into())
         );
-        assert_eq!(shown("musicbrainz", 4.4, 5.0), ("4.4".into(), "/5".into()));
+        assert_eq!(
+            shown(RatingFormat::Score, 4.4, 5.0),
+            ("4.4".into(), "/5".into())
+        );
     }
 
     #[test]
-    fn unknown_sources_are_named_from_their_slug() {
-        assert_eq!(rating_source_name("imdb"), "IMDb");
-        assert_eq!(rating_source_name("rotten-tomatoes"), "Rotten Tomatoes");
-        assert_eq!(rating_source_name("anime-planet"), "Anime Planet");
-        assert_eq!(rating_source_name("kinopoisk"), "Kinopoisk");
+    fn undescribed_sources_are_named_from_their_slug() {
+        let name = |s| rating_source_info(None, s).label;
+        assert_eq!(name("rotten-tomatoes"), "Rotten Tomatoes");
+        assert_eq!(name("anime-planet"), "Anime Planet");
+        assert_eq!(name("kinopoisk"), "Kinopoisk");
     }
 }

@@ -15,6 +15,7 @@ The Turso implementation of `Storage`, with its migrations in `migrations/`. The
 - **A correlated subquery in a grouped `SELECT` runs for every row, not every group**: the per-place cover that did so made Places quadratic. Aggregate in one pass and merge in Rust (`places`, `cluster_summary`).
 - **Turso picks between two single-column indexes blindly** (`photo_detections` by cluster or by work inside an `EXISTS`): name the one that's selective with `INDEXED BY`.
 - **An `IN` list on a column after the first of an index is a scan** (`embeddings.target_id`): look each id up alone.
+- **A shelf of books reads down `works_author_shelf`, `works_series_shelf` or `tags_sorted` with `INDEXED BY`** and checks each book's scope through `book_shelf_groups` joined `CROSS JOIN works`, with `+works.library_id`: offered an index on the library, Turso reads the whole library once per author (`shelf_scale_tests.rs`).
 - Check a new Photos read's plan with `EXPLAIN QUERY PLAN` against a library of tens of thousands of photos; `photo_scale_tests.rs` bounds Places and people at a thousand.
 
 ## Lexical search
@@ -26,6 +27,8 @@ The Turso implementation of `Storage`, with its migrations in `migrations/`. The
 
 ## Derived and guarded data
 
+- **A book's place on a shelf is the store's to derive** (`repo/book_shelf.rs`): `works.author_key` and `series_key`, `book_shelf_groups` and `tags.sort_key` follow every write to a work, its `person` or `series` assignments, or such a tag's name. A new write path that changes those calls `book_shelf::refresh` (or `refresh_tag`); never compute them in a service.
+- **`works.title_key` is the store's to derive** from `title` in `upsert_work` (`title_sort_key`), and every title sort reads it: never order by `title` itself.
 - **`works.community_rating` is the store's to derive** from `work_ratings` in `rating_sources` order (`repo/ratings.rs`). `upsert_work` writes the caller's value only while `WorkField::CommunityRating` is locked. Never compute it in a service.
 - **A Photos library is its owner's alone.** `photo_libraries` is the `libraries` subtype that makes it so: `accessible_work_predicate` and `visible_library_ids` let an administrator's pass stop there, and a grant to it does nothing. Deleting a user deletes their library first; the owner FK restricts so nothing can leave it behind as a server library.
 - **A locked photo is no one's.** `accessible_work_predicate` refuses `photo_assets.locked` works to their owner too, and the timeline, checksum, derive and optimize reads leave them out; only `locked_photo_assets`, `locked_photo_assets_to_derive` and the saver's reads given `open_locked` read them. A new read of photos adds itself to `locked_photos_are_hidden_everywhere` in the conformance suite. Organizing writes (`change_assets`, the owner's `purge_trashed`, albums, links) skip them too, as `owner_changes_leave_locked_photos_alone` checks. Uploads, pairing and bursts match only on their own side of the folder: a checksum is unique per library and side (`UNIQUE (library_id, locked, checksum)`), so an upload from outside can't learn what's inside.

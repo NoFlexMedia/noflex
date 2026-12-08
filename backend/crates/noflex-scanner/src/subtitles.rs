@@ -243,6 +243,7 @@ mod tests {
             format_bit_rate: None,
             duration_ms: None,
             chapters: Vec::new(),
+            tags: Default::default(),
         };
         let tracks = embedded_tracks(&probe);
         assert_eq!(

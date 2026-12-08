@@ -996,6 +996,7 @@ mod tests {
             format_bit_rate: Some(5_000_000),
             duration_ms: None,
             chapters: Vec::new(),
+            tags: Default::default(),
         }
     }
 
@@ -1575,6 +1576,7 @@ mod tests {
             format_bit_rate: None,
             duration_ms: None,
             chapters: Vec::new(),
+            tags: Default::default(),
         };
         let mut caps = ClientCapabilities::web();
         let (plan, reasons) = transcoding(&decide_default(&p, &caps));

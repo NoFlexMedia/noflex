@@ -11,6 +11,7 @@ mod access_watch;
 mod active_streams;
 mod admin_status;
 mod auth;
+mod books;
 mod canonical_identity;
 mod client_contract;
 mod collections;

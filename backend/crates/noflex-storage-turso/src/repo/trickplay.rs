@@ -33,7 +33,7 @@ const UPSERT: &str = "INSERT INTO trickplay_assets (edition_id, vtt_path, thumb_
 
 // The printf mirrors `noflex_storage::canonical::media_source_fingerprint`;
 // `m.mtime` is already stored as `canonical_timestamp` text.
-const MISSING: &str = "SELECT e.id, e.work_id, e.name, e.runtime_ms, e.chapters_json \
+const MISSING: &str = "SELECT e.id, e.work_id, e.name, e.runtime_ms, e.chapters_json, e.chapters_source \
     FROM editions e JOIN media_files m ON m.id = (SELECT pm.id FROM media_files pm \
     WHERE pm.edition_id = e.id ORDER BY pm.part_index ASC, pm.id ASC LIMIT 1) \
     LEFT JOIN trickplay_assets t ON t.edition_id = e.id \

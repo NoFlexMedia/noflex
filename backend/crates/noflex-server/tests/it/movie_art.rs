@@ -64,6 +64,7 @@ fn movie(library: LibraryId, title: &str, age: Duration) -> Work {
         metadata_status: MetadataStatus::Unconfirmed,
         locked_fields: Vec::new(),
         metadata_provider: None,
+        scan_key: None,
         added_at: added,
         updated_at: added,
     }
@@ -107,6 +108,7 @@ impl Fixture {
         let work = movie(self.library, title, age);
         self.storage.upsert_work(&work).await.expect("work");
         let edition = Edition {
+            chapters_source: Default::default(),
             id: EditionId::new(),
             work_id: work.id,
             name: "Default".to_string(),

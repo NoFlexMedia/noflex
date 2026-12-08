@@ -72,6 +72,7 @@ async fn cards_follow_indexing_only_for_works_the_viewer_can_see() {
         metadata_status: MetadataStatus::Unconfirmed,
         locked_fields: vec![],
         metadata_provider: None,
+        scan_key: None,
         added_at: now,
         updated_at: now,
     };

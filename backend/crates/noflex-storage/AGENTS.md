@@ -13,6 +13,7 @@ The backend-agnostic `Storage` trait, the storage-shape domain types, and the co
 - **Every read on a caller's behalf is filtered for them, administrators included** (`RequestUser::access_user_id` is always `Some`). An administrator's pass over every library is the backend's to apply, since it stops at other users' Photos libraries; never short-circuit a visibility check on `is_admin`. Only the server's own work reads unfiltered.
 - Search is lexical, vector or hybrid (the default, by reciprocal rank fusion); every backend implements all three.
 - **"Is it still indexing" is `Work.indexing`, never `metadataStatus`**: a work with no match stays `Unconfirmed` for good.
+- **External ids are open `{namespace, value}` pairs**, read leniently: an entry that doesn't parse is skipped, an unknown namespace kept. The scanner's own keys are `Work.scan_key`, never an external id.
 
 ## Adding a storage backend
 

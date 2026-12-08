@@ -62,12 +62,14 @@ async fn seed_with_real_file(
         community_rating: None,
         locked_fields: vec![],
         metadata_provider: None,
+        scan_key: None,
         added_at: now,
         updated_at: now,
     };
     store.upsert_work(&work).await.expect("work");
 
     let edition = noflex_storage::domain::Edition {
+        chapters_source: Default::default(),
         id: noflex_core::EditionId::new(),
         work_id: work.id,
         name: "Default".to_string(),
@@ -327,11 +329,13 @@ async fn worker_marks_missing_media_file_as_failed() {
         community_rating: None,
         locked_fields: vec![],
         metadata_provider: None,
+        scan_key: None,
         added_at: now,
         updated_at: now,
     };
     store.upsert_work(&work).await.expect("work");
     let edition = noflex_storage::domain::Edition {
+        chapters_source: Default::default(),
         id: noflex_core::EditionId::new(),
         work_id: work.id,
         name: "X".to_string(),

@@ -32,7 +32,7 @@ fn registry<'a>(ctx: &'a Context<'a>) -> async_graphql::Result<&'a Arc<PluginReg
         .map_err(|_| async_graphql::Error::new("metadata providers unavailable"))
 }
 
-fn notify_metadata_changed(ctx: &Context<'_>, work: &Work) {
+pub(crate) fn notify_metadata_changed(ctx: &Context<'_>, work: &Work) {
     if work.kind != WorkKind::Photo
         && let Some(bus) = ctx.data_opt::<Arc<DomainEventBus>>()
     {

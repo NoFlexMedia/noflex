@@ -45,6 +45,7 @@ async fn land<S: Storage + ?Sized>(
 
 fn rendered(work: WorkId, size_bytes: u64) -> (EditRender, MediaFileId) {
     let edition = Edition {
+        chapters_source: Default::default(),
         id: EditionId::new(),
         work_id: work,
         name: "Edited".into(),

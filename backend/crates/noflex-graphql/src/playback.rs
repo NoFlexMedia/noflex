@@ -267,6 +267,10 @@ async fn past_completion_point(
         .is_some_and(|point| position_ms >= point)
 }
 
+/// Long enough for an EPUB CFI deep into a nested document, short enough
+/// that a row can't be used to store anything else.
+const MAX_BOOK_LOCATOR_BYTES: usize = 1024;
+
 /// Where a title counts as finished: the start of the credits, else 90% of
 /// the runtime. Credits detected in the first half are a false positive and
 /// are ignored. `None` without a usable runtime.
@@ -383,6 +387,72 @@ impl PlaybackMutation {
             state,
         )
         .await
+    }
+
+    /// Report where the viewer is in an ebook. `locator` is the reader's own
+    /// and opaque to the server (an EPUB CFI, or a page of a PDF or comic),
+    /// at most 1024 bytes; `progress` is how far through the book it is, from
+    /// 0 to 1. Reaching 1 marks the book read, as a play's end does.
+    async fn report_reading_progress(
+        &self,
+        ctx: &Context<'_>,
+        target: PlayTargetInput,
+        locator: String,
+        progress: f64,
+    ) -> async_graphql::Result<UserData> {
+        let user = authed_user(ctx)?;
+        let storage = ctx
+            .data::<Arc<dyn Storage>>()
+            .map_err(|_| async_graphql::Error::new("storage not configured"))?;
+        if !(0.0..=1.0).contains(&progress) {
+            return Err(async_graphql::Error::new("progress is from 0 to 1"));
+        }
+        if locator.is_empty() || locator.len() > MAX_BOOK_LOCATOR_BYTES {
+            return Err(async_graphql::Error::new(
+                "a locator is 1 to 1024 bytes long",
+            ));
+        }
+        let target = target.to_play_target()?;
+        authorize_target(ctx, storage, target).await?;
+        storage
+            .record_reading_progress(user, target, &locator, progress)
+            .await
+            .map_err(gql_err)?;
+        if progress >= 1.0
+            && !storage
+                .user_data(user, target)
+                .await
+                .map_err(gql_err)?
+                .played
+        {
+            complete_play(ctx, storage, user, target).await?;
+        }
+        storage.user_data(user, target).await.map_err(gql_err)
+    }
+
+    /// Set the speed the caller plays a title at, on every device: from 0.5
+    /// to 4, kept to the nearest 0.05. Null goes back to following
+    /// `playbackPreferences.audiobookSpeed`.
+    async fn set_playback_speed(
+        &self,
+        ctx: &Context<'_>,
+        target: PlayTargetInput,
+        speed: Option<f64>,
+    ) -> async_graphql::Result<UserData> {
+        let user = authed_user(ctx)?;
+        let storage = ctx
+            .data::<Arc<dyn Storage>>()
+            .map_err(|_| async_graphql::Error::new("storage not configured"))?;
+        let speed = speed
+            .map(crate::playback_preferences::speed_on_grid)
+            .transpose()?;
+        let target = target.to_play_target()?;
+        authorize_target(ctx, storage, target).await?;
+        storage
+            .set_playback_speed(user, target, speed)
+            .await
+            .map_err(gql_err)?;
+        storage.user_data(user, target).await.map_err(gql_err)
     }
 
     /// Report progress using only the grant from `startPlaybackSession`.

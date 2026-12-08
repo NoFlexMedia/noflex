@@ -64,6 +64,7 @@ fn work(library: LibraryId, kind: WorkKind, parent: Option<WorkId>, title: &str)
         metadata_status: MetadataStatus::Unconfirmed,
         locked_fields: Vec::new(),
         metadata_provider: None,
+        scan_key: None,
         added_at: now,
         updated_at: now,
     }
@@ -71,6 +72,7 @@ fn work(library: LibraryId, kind: WorkKind, parent: Option<WorkId>, title: &str)
 
 async fn attach_media(storage: &dyn Storage, work: WorkId, runtime_ms: Option<i64>, path: &Path) {
     let edition = Edition {
+        chapters_source: Default::default(),
         id: EditionId::new(),
         work_id: work,
         name: "Default".to_string(),

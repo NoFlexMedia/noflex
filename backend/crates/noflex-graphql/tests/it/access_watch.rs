@@ -92,6 +92,7 @@ mod fixture {
             community_rating: None,
             locked_fields: vec![],
             metadata_provider: None,
+            scan_key: None,
             added_at: now,
             updated_at: now,
         }
@@ -99,6 +100,7 @@ mod fixture {
 
     pub fn edition(work_id: WorkId) -> Edition {
         Edition {
+            chapters_source: Default::default(),
             id: EditionId::new(),
             work_id,
             name: "Default".to_string(),

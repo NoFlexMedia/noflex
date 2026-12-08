@@ -28,20 +28,22 @@ pub mod photos;
 pub mod plugin_analysis;
 pub mod plugin_grants;
 pub mod query;
+pub mod reports;
+pub mod requests;
 pub mod search;
 pub mod store;
 pub mod test_suite;
 
 pub use access::{CallerSession, RequestUser};
 pub use domain::{
-    ActivityEntry, ActivityKind, ArtworkPreference, Chapter, Collection, Edition, EpgProgram,
-    ExportFormat, ExportJob, ExportJobStatus, HistoryPage, HistoryRow, Image, ImageSource,
-    ImageTarget, Library, LibraryConfig, LibraryKind, LibraryScanStatus, LiveTvChannel,
-    LiveTvSource, MediaFile, MediaUrlSigner, PLUGIN_KV_MAX_BYTES, PLUGIN_KV_MAX_RECORDS, Playlist,
-    PluginKvApply, PluginKvEntry, PluginKvOp, PluginKvScope, PluginKvUsage, PluginTaskPayload,
-    PluginTaskState, Recording, RecordingSchedule, RecordingScheduleStatus, RecordingStatus,
-    ScanEvent, ScanState, ScanSummary, Session, Tag, TagSummary, TrickplayAsset,
-    TrickplayChapterCue, TrickplaySheet, User, UserData, Work,
+    ActivityEntry, ActivityKind, ArtworkPreference, BookGroup, Chapter, Collection, Edition,
+    EpgProgram, ExportFormat, ExportJob, ExportJobStatus, HistoryPage, HistoryRow, Image,
+    ImageSource, ImageTarget, Library, LibraryConfig, LibraryKind, LibraryScanStatus,
+    LiveTvChannel, LiveTvSource, MediaFile, MediaUrlSigner, PLUGIN_KV_MAX_BYTES,
+    PLUGIN_KV_MAX_RECORDS, Playlist, PluginKvApply, PluginKvEntry, PluginKvOp, PluginKvScope,
+    PluginKvUsage, PluginTaskPayload, PluginTaskState, Recording, RecordingSchedule,
+    RecordingScheduleStatus, RecordingStatus, ScanEvent, ScanState, ScanSummary, Session, Tag,
+    TagSummary, TrickplayAsset, TrickplayChapterCue, TrickplaySheet, User, UserData, Work,
 };
 pub use error::{StorageError, StorageResult};
 pub use indexing::{IndexingProgress, IndexingStage};
@@ -74,9 +76,9 @@ pub use photos::{
 };
 pub use plugin_grants::{EventAudience, PluginGrant};
 pub use query::{
-    HybridQuery, ItemPage, ListTagsQuery, ListWorksQuery, MatchMode, Page, PageCursor, SearchMode,
-    SortOrder, TagQuery, WatchedFilter, WorkFacet, WorkFacetValue, WorkFacetValues,
-    WorkFacetsQuery, WorkRule, WorkRules,
+    BookGrouping, BookGroupsQuery, HybridQuery, ItemPage, ListTagsQuery, ListWorksQuery, MatchMode,
+    Page, PageCursor, SearchMode, SortOrder, TagQuery, WatchedFilter, WorkFacet, WorkFacetValue,
+    WorkFacetValues, WorkFacetsQuery, WorkRule, WorkRules,
 };
 pub use search::{HealthReport, SearchHit, VectorHit};
 pub use store::{Storage, Transaction};

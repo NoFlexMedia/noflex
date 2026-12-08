@@ -9,23 +9,24 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use async_trait::async_trait;
 use noflex_core::{
     AlbumCommentId, AlbumId, ApiKeyId, ChannelId, CollectionId, DeviceCodeId, EditionId,
-    EmbeddingTarget, EpgProgramId, ExportJobId, ExternalIdKind, ImageKind, LibraryId,
-    LiveTvSourceId, MediaFileId, PhotoClusterId, PhotoFolderId, PhotoImportId, PlayTarget,
-    PlaylistId, RecordingId, RecordingScheduleId, Segment, SegmentSource, SessionId, ShareLinkId,
-    TagId, TagTarget, UserId, WatchRoomId, WorkId, WorkKind,
+    EmbeddingTarget, EpgProgramId, ExportJobId, ExternalId, ImageKind, LibraryId, LiveTvSourceId,
+    MediaFileId, MediaRequestId, NotificationId, PhotoClusterId, PhotoFolderId, PhotoImportId,
+    PlayTarget, PlaylistId, ProblemReportId, RecordingId, RecordingScheduleId, Segment,
+    SegmentSource, SessionId, ShareLinkId, TagId, TagTarget, UserId, WatchRoomId, WorkId, WorkKind,
 };
 use noflex_storage::{
     domain::{
-        AccountPurge, ActivityKind, ApiKey, AudioPrints, Collection, DeviceCode, Edition,
-        EpgProgram, EpisodeAudioPrints, ExportJob, ExportJobStatus, ExternalIdentity, Image,
-        ImageSource, ImageTarget, Library, LiveTvChannel, LiveTvSource, MediaFile, MediaRemoval,
-        Playlist, PluginCollectionSync, PluginDataRemoval, PluginKvApply, PluginKvEntry,
-        PluginKvOp, PluginKvScope, PluginKvUsage, PluginOverrideRow, PluginSettingWrite,
-        PluginTaskPayload, PluginTaskState, ProviderTag, Recording, RecordingSchedule,
-        RecordingStatus, RefreshTokenLookup, ScanEvent, ServerReset, Session, SourceTag, Tag,
-        TagAssignment, TagMetadataMerge, TagSummary, TrickplayAsset, User, UserData,
-        UserPluginSecret, UserPreference, UserRestrictions, UserStateEntry, UserStateImport,
-        VideoScan, WatchRoom, WatchRoomMember, WatchRoomState, Work,
+        AccountPurge, ActivityKind, ApiKey, AudioPrints, Chapter, ChaptersSource, Collection,
+        DeviceCode, Edition, EditionBook, EpgProgram, EpisodeAudioPrints, ExportJob,
+        ExportJobStatus, ExternalIdentity, Image, ImageSource, ImageTarget, Library, LiveTvChannel,
+        LiveTvSource, MediaFile, MediaRemoval, Playlist, PluginCollectionSync, PluginDataRemoval,
+        PluginKvApply, PluginKvEntry, PluginKvOp, PluginKvScope, PluginKvUsage, PluginOverrideRow,
+        PluginSettingWrite, PluginTaskPayload, PluginTaskState, ProviderTag, Recording,
+        RecordingSchedule, RecordingStatus, RefreshTokenLookup, ScanEvent, SegmentFetch,
+        ServerReset, Session, SourceTag, Tag, TagAssignment, TagMetadataMerge, TagSummary,
+        TrickplayAsset, User, UserData, UserPluginSecret, UserPreference, UserRestrictions,
+        UserStateEntry, UserStateImport, VideoScan, WatchRoom, WatchRoomMember, WatchRoomState,
+        Work,
     },
     error::{StorageError, StorageResult},
     photo_edits::{EditRender, PhotoEdit, PhotoEditRecipe},
@@ -48,6 +49,11 @@ use noflex_storage::{
     query::{
         HybridQuery, ItemPage, ListTagsQuery, ListWorksQuery, Page, PageCursor, SearchMode,
         TagQuery,
+    },
+    reports::{FiledReport, ProblemCategory, ProblemReport, ReportEntry, ReportFilter},
+    requests::{
+        MediaRequest, Notification, RequestEvent, RequestFilter, RequestPolicyOverride,
+        WatchlistItem,
     },
     search::{HealthReport, SearchHit, VectorHit},
     store::{ExportJobCancellation, ExportJobLease, Storage, Transaction},
@@ -117,6 +123,8 @@ mod photo_privacy;
 #[cfg(test)]
 mod photo_scale_tests;
 mod photo_vectors;
+#[cfg(test)]
+mod shelf_scale_tests;
 
 #[derive(Clone, Debug)]
 pub struct TursoOptions {
@@ -297,6 +305,13 @@ impl Storage for TursoStore {
         let (_schema, conn) = self.reader().await?;
         repo::list_works::list(&conn, q).await
     }
+    async fn list_book_groups(
+        &self,
+        q: &noflex_storage::BookGroupsQuery,
+    ) -> StorageResult<ItemPage<noflex_storage::domain::BookGroup>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::book_shelf::groups(&conn, q).await
+    }
     async fn work_facets(
         &self,
         q: &noflex_storage::WorkFacetsQuery,
@@ -312,13 +327,13 @@ impl Storage for TursoStore {
     async fn delete_work(&self, id: WorkId) -> StorageResult<()> {
         transact!(self, Lane::Serial, |conn| repo::works::delete(conn, id))
     }
-    async fn works_by_external_id(
-        &self,
-        kind: ExternalIdKind,
-        value: &str,
-    ) -> StorageResult<Vec<Work>> {
+    async fn works_by_external_id(&self, id: &ExternalId) -> StorageResult<Vec<Work>> {
         let (_schema, conn) = self.reader().await?;
-        repo::works::by_external_id(&conn, kind, value).await
+        repo::works::by_external_id(&conn, id).await
+    }
+    async fn work_by_scan_key(&self, key: &str) -> StorageResult<Option<Work>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::works::by_scan_key(&conn, key).await
     }
 
     // ---- Editions / Media files ----------------------------------------
@@ -341,6 +356,26 @@ impl Storage for TursoStore {
     }
     async fn delete_edition(&self, id: EditionId) -> StorageResult<()> {
         transact!(self, Lane::Serial, |conn| repo::editions::delete(conn, id))
+    }
+    async fn edition_book(&self, edition: EditionId) -> StorageResult<Option<EditionBook>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::editions::book(&conn, edition).await
+    }
+    async fn set_edition_book(&self, edition: EditionId, book: &EditionBook) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| repo::editions::set_book(
+            conn, edition, book
+        ))
+    }
+    async fn set_edition_chapters(
+        &self,
+        edition: EditionId,
+        chapters: &[Chapter],
+        source: ChaptersSource,
+        replacing: &[ChaptersSource],
+    ) -> StorageResult<bool> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::editions::set_chapters(conn, edition, chapters, source, replacing)
+        })
     }
     async fn media_files_for_edition(&self, edition: EditionId) -> StorageResult<Vec<MediaFile>> {
         let (_schema, conn) = self.reader().await?;
@@ -502,6 +537,240 @@ impl Storage for TursoStore {
     ) -> StorageResult<Page<Edition>> {
         let (_schema, conn) = self.reader().await?;
         repo::segments::missing_scans(&conn, limit, cursor.as_ref()).await
+    }
+    async fn segment_fetch(&self, edition: EditionId) -> StorageResult<Option<SegmentFetch>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::segments::fetch(&conn, edition).await
+    }
+    async fn record_segment_fetch(
+        &self,
+        fetch: &SegmentFetch,
+        segments: Option<&[Segment]>,
+    ) -> StorageResult<()> {
+        if let Some(segments) = segments {
+            repo::segments::validate(SegmentSource::Remote, segments)?;
+        }
+        transact!(self, Lane::Concurrent, |conn| repo::segments::record_fetch(
+            conn, fetch, segments
+        ))
+    }
+    async fn editions_due_for_segment_fetch(
+        &self,
+        now: OffsetDateTime,
+        limit: u32,
+    ) -> StorageResult<Vec<EditionId>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::segments::due_fetches(&conn, now, limit).await
+    }
+    async fn reset_segment_fetches(&self) -> StorageResult<u64> {
+        transact!(
+            self,
+            Lane::Concurrent,
+            |conn| repo::segments::reset_fetches(conn)
+        )
+    }
+    async fn upsert_media_request(&self, request: &MediaRequest) -> StorageResult<()> {
+        transact!(self, Lane::Serial, |conn| repo::requests::upsert(
+            conn, request
+        ))
+    }
+    async fn get_media_request(&self, id: MediaRequestId) -> StorageResult<Option<MediaRequest>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::requests::get(&conn, id).await
+    }
+    async fn list_media_requests(
+        &self,
+        filter: &RequestFilter,
+    ) -> StorageResult<Page<MediaRequest>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::requests::list(&conn, filter).await
+    }
+    async fn open_media_requests(
+        &self,
+        kind: WorkKind,
+        ids: &[ExternalId],
+    ) -> StorageResult<Vec<MediaRequest>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::requests::open_for(&conn, kind, ids).await
+    }
+    async fn media_requests_due(
+        &self,
+        now: OffsetDateTime,
+        limit: u32,
+    ) -> StorageResult<Vec<MediaRequest>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::requests::due(&conn, now, limit).await
+    }
+    async fn media_request_by_upstream(
+        &self,
+        plugin: &str,
+        connection: &str,
+        upstream_ref: &str,
+    ) -> StorageResult<Option<MediaRequest>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::requests::by_upstream(&conn, plugin, connection, upstream_ref).await
+    }
+    async fn count_user_requests(
+        &self,
+        user: UserId,
+        kind: WorkKind,
+        since: OffsetDateTime,
+    ) -> StorageResult<u32> {
+        let (_schema, conn) = self.reader().await?;
+        repo::requests::count_user(&conn, user, kind, since).await
+    }
+    async fn add_request_watcher(
+        &self,
+        request: MediaRequestId,
+        user: UserId,
+    ) -> StorageResult<bool> {
+        transact!(self, Lane::Serial, |conn| repo::requests::add_watcher(
+            conn, request, user
+        ))
+    }
+    async fn request_watchers(&self, request: MediaRequestId) -> StorageResult<Vec<UserId>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::requests::watchers(&conn, request).await
+    }
+    async fn append_request_event(&self, event: &RequestEvent) -> StorageResult<()> {
+        transact!(self, Lane::Serial, |conn| repo::requests::append_event(
+            conn, event
+        ))
+    }
+    async fn request_events(&self, request: MediaRequestId) -> StorageResult<Vec<RequestEvent>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::requests::events(&conn, request).await
+    }
+    async fn user_request_policy(
+        &self,
+        user: UserId,
+    ) -> StorageResult<Option<RequestPolicyOverride>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::requests::policy(&conn, user).await
+    }
+    async fn set_user_request_policy(
+        &self,
+        user: UserId,
+        policy: Option<&RequestPolicyOverride>,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Serial, |conn| repo::requests::set_policy(
+            conn, user, policy
+        ))
+    }
+    async fn file_problem_report(&self, report: &ProblemReport) -> StorageResult<FiledReport> {
+        transact!(self, Lane::Serial, |conn| repo::reports::file(conn, report))
+    }
+    async fn get_problem_report(
+        &self,
+        id: ProblemReportId,
+    ) -> StorageResult<Option<ProblemReport>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::reports::get(&conn, id).await
+    }
+    async fn list_problem_reports(
+        &self,
+        filter: &ReportFilter,
+    ) -> StorageResult<Page<ProblemReport>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::reports::list(&conn, filter).await
+    }
+    async fn open_problem_report(
+        &self,
+        work: WorkId,
+        category: ProblemCategory,
+    ) -> StorageResult<Option<ProblemReport>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::reports::open_for(&conn, work, category, None).await
+    }
+    async fn count_open_problem_reports(&self, viewer: UserId) -> StorageResult<u32> {
+        let (_schema, conn) = self.reader().await?;
+        repo::reports::count_open(&conn, viewer).await
+    }
+    async fn update_problem_report(
+        &self,
+        report: &ProblemReport,
+        entry: &ReportEntry,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Serial, |conn| repo::reports::update(
+            conn, report, entry
+        ))
+    }
+    async fn append_report_entry(&self, entry: &ReportEntry) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::reports::append_entry(conn, entry)
+        })
+    }
+    async fn report_entries(&self, report: ProblemReportId) -> StorageResult<Vec<ReportEntry>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::reports::entries(&conn, report).await
+    }
+    async fn report_watchers(&self, report: ProblemReportId) -> StorageResult<Vec<UserId>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::reports::watchers(&conn, report).await
+    }
+    async fn insert_notification(&self, notification: &Notification) -> StorageResult<()> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::requests::insert_notification(conn, notification)
+        })
+    }
+    async fn list_notifications(
+        &self,
+        user: UserId,
+        unread_only: bool,
+        limit: u32,
+        cursor: Option<PageCursor>,
+    ) -> StorageResult<Page<Notification>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::requests::notifications(&conn, user, unread_only, limit, cursor.as_ref()).await
+    }
+    async fn unread_notification_count(&self, user: UserId) -> StorageResult<u32> {
+        let (_schema, conn) = self.reader().await?;
+        repo::requests::unread_count(&conn, user).await
+    }
+    async fn mark_notifications_read(
+        &self,
+        user: UserId,
+        ids: &[NotificationId],
+    ) -> StorageResult<u64> {
+        transact!(self, Lane::Concurrent, |conn| repo::requests::mark_read(
+            conn, user, ids
+        ))
+    }
+    async fn upsert_watchlist_item(&self, item: &WatchlistItem) -> StorageResult<()> {
+        transact!(self, Lane::Serial, |conn| repo::requests::upsert_watchlist(
+            conn, item
+        ))
+    }
+    async fn watchlist_item_matching(
+        &self,
+        user: UserId,
+        kind: WorkKind,
+        ids: &[ExternalId],
+    ) -> StorageResult<Option<WatchlistItem>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::requests::watchlist_matching(&conn, user, kind, ids).await
+    }
+    async fn remove_watchlist_item(
+        &self,
+        user: UserId,
+        key: &str,
+    ) -> StorageResult<Option<WatchlistItem>> {
+        transact!(self, Lane::Serial, |conn| {
+            repo::requests::remove_watchlist(conn, user, key)
+        })
+    }
+    async fn watchlist(&self, user: UserId) -> StorageResult<Vec<WatchlistItem>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::requests::watchlist(&conn, user).await
+    }
+    async fn integration_setting(&self, key: &str) -> StorageResult<Option<String>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::segments::integration_setting(&conn, key).await
+    }
+    async fn set_integration_setting(&self, key: &str, value: &str) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| {
+            repo::segments::set_integration_setting(conn, key, value)
+        })
     }
 
     // ---- Tags -----------------------------------------------------------
@@ -1768,6 +2037,33 @@ impl Storage for TursoStore {
             repo::user_data::write(conn, user, target, &data).await
         })
     }
+    async fn record_reading_progress(
+        &self,
+        user: UserId,
+        target: PlayTarget,
+        locator: &str,
+        progress: f64,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| async {
+            let mut data = repo::user_data::get(conn, user, target).await?;
+            data.book_locator = Some(locator.to_string());
+            data.book_progress = Some(progress);
+            data.last_played = Some(time::OffsetDateTime::now_utc());
+            repo::user_data::write(conn, user, target, &data).await
+        })
+    }
+    async fn set_playback_speed(
+        &self,
+        user: UserId,
+        target: PlayTarget,
+        speed: Option<f64>,
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| async {
+            let mut data = repo::user_data::get(conn, user, target).await?;
+            data.playback_speed = speed;
+            repo::user_data::write(conn, user, target, &data).await
+        })
+    }
     async fn mark_played(
         &self,
         user: UserId,
@@ -1780,6 +2076,8 @@ impl Storage for TursoStore {
             // Unwatched means starting over, not resuming.
             if !played {
                 data.position_ms = None;
+                data.book_locator = None;
+                data.book_progress = None;
             }
             // Bumps on the 0 -> 1 transition only; re-marking after an
             // unmark, or repeat calls, leave play_count alone. A
@@ -2682,7 +2980,7 @@ impl Storage for TursoStore {
                         year, release_date, overview, external_ids_json, \
                         index_number, index_end, parent_index, metadata_status, \
                         added_at, updated_at, tagline, original_title, \
-                        community_rating, locked_fields_json, metadata_provider \
+                        community_rating, locked_fields_json, metadata_provider, scan_key \
                  FROM works \
                  WHERE parent_id IS NULL \
                  ORDER BY added_at DESC \
@@ -2712,7 +3010,7 @@ impl Storage for TursoStore {
                         w.year, w.release_date, w.overview, w.external_ids_json, \
                         w.index_number, w.index_end, w.parent_index, w.metadata_status, \
                         w.added_at, w.updated_at, w.tagline, w.original_title, \
-                        w.community_rating, w.locked_fields_json, w.metadata_provider \
+                        w.community_rating, w.locked_fields_json, w.metadata_provider, w.scan_key \
                  FROM user_data ud \
                  JOIN works w ON w.id = ud.target_id \
                  WHERE ud.user_id = ?1 AND ud.target_kind = 'work' AND ud.last_played IS NOT NULL \
@@ -2801,6 +3099,48 @@ impl Storage for TursoStore {
     ) -> StorageResult<Vec<noflex_storage::domain::WorkRating>> {
         let (_schema, conn) = self.reader().await?;
         repo::ratings::list(&conn, work).await
+    }
+
+    // ---- Fills ---------------------------------------------------------
+    async fn work_fills(
+        &self,
+        work: WorkId,
+    ) -> StorageResult<Vec<noflex_storage::domain::WorkFill>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::work_fills::list(&conn, work).await
+    }
+
+    async fn replace_work_fills(
+        &self,
+        work: WorkId,
+        fills: &[noflex_storage::domain::WorkFill],
+    ) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| repo::work_fills::replace(
+            conn, work, fills
+        ))
+    }
+
+    async fn queue_work_fill(&self, work: WorkId) -> StorageResult<()> {
+        transact!(self, Lane::Concurrent, |conn| repo::work_fills::queue(
+            conn, work
+        ))
+    }
+
+    async fn queued_work_fills(
+        &self,
+        limit: u32,
+    ) -> StorageResult<Vec<noflex_storage::domain::QueuedFill>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::work_fills::queued(&conn, limit).await
+    }
+
+    async fn finish_work_fill(
+        &self,
+        fill: noflex_storage::domain::QueuedFill,
+    ) -> StorageResult<bool> {
+        transact!(self, Lane::Concurrent, |conn| repo::work_fills::finish(
+            conn, fill
+        ))
     }
 
     async fn set_rating_sources(&self, sources: &[String]) -> StorageResult<()> {

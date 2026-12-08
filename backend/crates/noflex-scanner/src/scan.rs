@@ -17,8 +17,7 @@ use std::{
 };
 
 use noflex_core::{
-    DomainEvent, DomainEventBus, EditionId, ExternalId, ExternalIdKind, ImageKind, LibraryId,
-    MetadataStatus, WorkId, WorkKind,
+    DomainEvent, DomainEventBus, EditionId, ImageKind, LibraryId, MetadataStatus, WorkId, WorkKind,
 };
 use noflex_storage::{
     Storage,
@@ -38,6 +37,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     ScanSummary,
     artwork::{ArtClaims, ArtRole},
+    book_layout::{UNAMBIGUOUS_BOOK_EXTS, has_ext},
     parser::{
         EpisodeClassification, MovieClassification, MovieIdentity, MusicClassification,
         PhotoClassification, classify_episode, classify_movie, classify_music, classify_photo,
@@ -47,8 +47,14 @@ use crate::{
     walker::{MediaFileCandidate, normalize_excluded_folder, walk_media},
 };
 
+mod books;
+
 static SCAN_LOCKS: LazyLock<Mutex<HashMap<LibraryId, Arc<Mutex<()>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Directory under the image cache holding the covers found inside books'
+/// files, as `<work id>.<ext>`.
+pub const BOOK_COVER_DIR: &str = "book-covers";
 
 pub(crate) struct ScanRun<'a> {
     storage: &'a dyn Storage,
@@ -67,6 +73,13 @@ pub(crate) struct ScanRun<'a> {
     removed_works: HashSet<WorkId>,
     /// Local-artwork claims from every walked file, changed or not.
     art: ArtClaims,
+    /// Where covers found inside books' files are kept; `None` keeps none.
+    image_dir: Option<PathBuf>,
+    /// How many stored files each edition has, to tell a book that lost a
+    /// part from one that's unchanged.
+    stored_per_edition: HashMap<EditionId, usize>,
+    /// Books written this scan whose cover may be inside their files.
+    book_covers: Vec<(WorkId, books::EmbeddedCover)>,
 }
 
 impl<'a> ScanRun<'a> {
@@ -74,6 +87,7 @@ impl<'a> ScanRun<'a> {
         storage: &'a dyn Storage,
         library_id: LibraryId,
         events: Option<&DomainEventBus>,
+        image_dir: Option<&Path>,
     ) -> anyhow::Result<Self> {
         let libs = storage.list_libraries().await?;
         let library = libs
@@ -89,12 +103,16 @@ impl<'a> ScanRun<'a> {
             .map(|path| normalize_excluded_folder(path).map_err(anyhow::Error::msg))
             .collect::<anyhow::Result<Vec<_>>>()?;
 
-        let existing = storage
+        let existing: HashMap<String, MediaFile> = storage
             .list_media_files_for_library(library.id)
             .await?
             .into_iter()
             .map(|mf| (mf.path.clone(), mf))
             .collect();
+        let mut stored_per_edition = HashMap::new();
+        for file in existing.values() {
+            *stored_per_edition.entry(file.edition_id).or_default() += 1;
+        }
 
         let events = events
             .filter(|_| library.kind != LibraryKind::Photos)
@@ -113,6 +131,9 @@ impl<'a> ScanRun<'a> {
             updated_works: HashSet::new(),
             removed_works: HashSet::new(),
             art: ArtClaims::default(),
+            image_dir: image_dir.map(Path::to_path_buf),
+            stored_per_edition,
+            book_covers: Vec::new(),
         })
     }
 
@@ -137,9 +158,15 @@ impl<'a> ScanRun<'a> {
         'roots: for root in self.library_roots.clone() {
             let kind = self.library.kind;
             let excluded_folders = self.excluded_folders.clone();
-            let files =
+            let walked =
                 tokio::task::spawn_blocking(move || walk_media(&root, kind, &excluded_folders))
                     .await?;
+            let (book_files, files): (Vec<_>, Vec<_>) =
+                walked.into_iter().partition(|vf| match kind {
+                    LibraryKind::Audiobooks | LibraryKind::Books => true,
+                    LibraryKind::Mixed => has_ext(&vf.path, UNAMBIGUOUS_BOOK_EXTS),
+                    _ => false,
+                });
             let classified: Vec<_> = files.iter().map(|vf| self.classify(&vf.path)).collect();
             let mut probes = Prefetch::new(
                 files
@@ -164,6 +191,10 @@ impl<'a> ScanRun<'a> {
                     tracing::warn!(path = ?vf.path, %err, "scan: file errored");
                     self.summary.errored += 1;
                 }
+            }
+            if !book_files.is_empty() && self.scan_books(book_files, stop).await? {
+                stopped = true;
+                break 'roots;
             }
         }
 
@@ -201,6 +232,9 @@ impl<'a> ScanRun<'a> {
         // Artwork is cosmetic: never let it fail or count against the scan.
         if let Err(err) = self.reconcile_artwork().await {
             tracing::warn!(%err, "scan: artwork discovery failed");
+        }
+        if let Err(err) = self.extract_book_covers().await {
+            tracing::warn!(%err, "scan: book covers not kept");
         }
 
         let event = ScanEvent {
@@ -691,10 +725,10 @@ impl<'a> ScanRun<'a> {
                 })
                 .await?;
             for work in &page.items {
-                for ext in &work.external_ids {
-                    if ext.kind == ExternalIdKind::Custom && keys.contains(ext.value.as_str()) {
-                        out.insert(ext.value.clone(), work.id);
-                    }
+                if let Some(key) = work.scan_key.as_deref()
+                    && keys.contains(key)
+                {
+                    out.insert(key.to_string(), work.id);
                 }
             }
             cursor = page.next_cursor();
@@ -948,10 +982,7 @@ impl<'a> ScanRun<'a> {
             year,
             release_date: None,
             overview: None,
-            external_ids: vec![ExternalId {
-                kind: ExternalIdKind::Custom,
-                value: key.to_string(),
-            }],
+            external_ids: Vec::new(),
             index_number,
             index_end,
             parent_index,
@@ -962,6 +993,7 @@ impl<'a> ScanRun<'a> {
             community_rating: None,
             locked_fields: vec![],
             metadata_provider: None,
+            scan_key: Some(key.to_string()),
             added_at: now,
             updated_at: now,
         };
@@ -970,11 +1002,7 @@ impl<'a> ScanRun<'a> {
     }
 
     async fn find_work_by_key(&self, key: &str) -> anyhow::Result<Option<Work>> {
-        let mut hits = self
-            .storage
-            .works_by_external_id(ExternalIdKind::Custom, key)
-            .await?;
-        Ok(hits.pop())
+        Ok(self.storage.work_by_scan_key(key).await?)
     }
 
     /// Returns `(edition_id, write)`. `write` is `None` when the edition
@@ -994,6 +1022,7 @@ impl<'a> ScanRun<'a> {
             return Ok((found.id, None));
         }
         let edition = Edition {
+            chapters_source: Default::default(),
             id: EditionId::new(),
             work_id,
             name: name.to_string(),
@@ -1182,6 +1211,7 @@ pub(crate) async fn run(
     storage: &dyn Storage,
     library: LibraryId,
     events: Option<&DomainEventBus>,
+    image_dir: Option<&Path>,
     stop: &CancellationToken,
 ) -> anyhow::Result<ScanSummary> {
     let lock = {
@@ -1197,7 +1227,7 @@ pub(crate) async fn run(
         guard = lock.lock_owned() => guard,
         () = stop.cancelled() => return Ok(ScanSummary::default()),
     };
-    let run = ScanRun::new(storage, library, events).await?;
+    let run = ScanRun::new(storage, library, events, image_dir).await?;
     run.run(stop).await
 }
 
@@ -1250,7 +1280,9 @@ mod tests {
             store.upsert_library(&library).await.unwrap();
             let bus = DomainEventBus::default();
             let mut rx = bus.subscribe();
-            let run = ScanRun::new(&store, library.id, Some(&bus)).await.unwrap();
+            let run = ScanRun::new(&store, library.id, Some(&bus), None)
+                .await
+                .unwrap();
             if managed {
                 store
                     .create_photo_library(
@@ -1297,6 +1329,7 @@ mod tests {
     #[test]
     fn a_probe_gives_a_new_edition_its_runtime_and_chapters() {
         let edition = Edition {
+            chapters_source: Default::default(),
             id: EditionId::new(),
             work_id: WorkId::new(),
             name: "Default".into(),

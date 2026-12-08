@@ -51,6 +51,13 @@ pub(crate) enum ArtRole {
     },
     AlbumFolder,
     ArtistFolder,
+    /// A folder that is one book's alone.
+    BookFolder,
+    /// A book sharing its folder; `stem` is one of its files' stems, and
+    /// only names after it count.
+    BookFile {
+        stem: String,
+    },
 }
 
 impl ArtRole {
@@ -127,6 +134,18 @@ pub(crate) fn match_art(role: &ArtRole, file_name: &str) -> Option<(ImageKind, u
                 &["cover", "folder", "front", "album", "poster"],
             )],
         ),
+        ArtRole::BookFolder => generic(
+            stem,
+            &[
+                (ImageKind::Primary, &["cover", "folder", "front", "poster"]),
+                (ImageKind::Backdrop, &["fanart", "background", "backdrop"]),
+            ],
+        ),
+        ArtRole::BookFile { stem: file } => match stem.strip_prefix(file.as_str())? {
+            "" => Some((ImageKind::Primary, 0)),
+            "-cover" | "-poster" => Some((ImageKind::Primary, 1)),
+            _ => None,
+        },
         ArtRole::ArtistFolder => generic(
             stem,
             &[

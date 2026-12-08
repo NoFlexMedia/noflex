@@ -5,8 +5,7 @@ use std::sync::Arc;
 use async_graphql::Request;
 use noflex_auth::{JwtConfig, Principal, verify_jwt};
 use noflex_core::{
-    EmbeddingTarget, ExternalId, ExternalIdKind, LibraryId, MetadataStatus, SessionId, UserId,
-    WorkId, WorkKind,
+    EmbeddingTarget, ExternalId, LibraryId, MetadataStatus, SessionId, UserId, WorkId, WorkKind,
 };
 use noflex_graphql::{SchemaContext, build_schema};
 use noflex_plugin_host::{EngineConfig, PluginRegistry, build_engine};
@@ -106,6 +105,7 @@ fn seed_work(library: LibraryId, title: &str) -> Work {
         community_rating: None,
         locked_fields: vec![],
         metadata_provider: None,
+        scan_key: None,
         added_at: now,
         updated_at: now,
     }
@@ -247,7 +247,7 @@ async fn refresh_metadata_guards() {
     let lib = seed_library(&store, "Films").await;
     let mut work = seed_work(lib.id, "Alien");
     work.external_ids = vec![ExternalId {
-        kind: ExternalIdKind::Tmdb,
+        namespace: "tmdb".into(),
         value: "348".into(),
     }];
     store.upsert_work(&work).await.expect("work");
@@ -406,6 +406,41 @@ async fn attributions_credit_metadata_then_art_in_use() {
         .map(|credit| credit["provider"].as_str().expect("id").to_string())
         .collect();
     assert_eq!(names, ["meta"]);
+
+    // What another provider filled in, a field or a tag, credits it too.
+    store
+        .replace_work_fills(
+            work.id,
+            &[noflex_storage::domain::WorkFill {
+                field: "overview".into(),
+                provider: "other".into(),
+            }],
+        )
+        .await
+        .expect("fills");
+    store
+        .replace_provider_tags(
+            noflex_core::TagTarget::Work(work.id),
+            "provider:art",
+            &[noflex_storage::domain::ProviderTag {
+                namespace: "series".into(),
+                slug: "saga".into(),
+                display: "Saga".into(),
+                metadata: serde_json::json!({}),
+                assignment: serde_json::json!({}),
+            }],
+            |_, _| None,
+        )
+        .await
+        .expect("tag");
+    let names: Vec<String> = credits(schema.clone())
+        .await
+        .as_array()
+        .expect("list")
+        .iter()
+        .map(|credit| credit["provider"].as_str().expect("id").to_string())
+        .collect();
+    assert_eq!(names, ["meta", "other", "art"]);
 }
 
 #[tokio::test]
@@ -416,6 +451,29 @@ async fn ratings_show_each_source_and_a_lock_stands_in_for_them() {
     let (schema, jwt, store) = authed_schema().await;
     let admin = setup_admin(&schema, &jwt).await;
     let lib = seed_library(&store, "Films").await;
+    store
+        .set_rating_sources(&["imdb", "tmdb"].map(String::from))
+        .await
+        .expect("sources");
+    // How the loaded plugins' manifests name and format their sources.
+    struct Manifests;
+    impl noflex_core::Vocabulary for Manifests {
+        fn namespace(&self, _: &str) -> Option<noflex_core::IdNamespace> {
+            None
+        }
+        fn rating_source(&self, source: &str) -> Option<noflex_core::RatingSourceInfo> {
+            let (label, format) = match source {
+                "imdb" => ("IMDb", noflex_core::RatingFormat::Score),
+                "rotten-tomatoes" => ("Rotten Tomatoes", noflex_core::RatingFormat::Percent),
+                _ => return None,
+            };
+            Some(noflex_core::RatingSourceInfo {
+                label: label.into(),
+                format,
+            })
+        }
+    }
+    let vocabulary: Arc<dyn noflex_core::Vocabulary> = Arc::new(Manifests);
     for provider in ["meta", "omdb"] {
         store
             .upsert_provider_attribution(
@@ -459,9 +517,15 @@ async fn ratings_show_each_source_and_a_lock_stands_in_for_them() {
 
     let run = |query: String| {
         let schema = schema.clone();
+        let vocabulary = vocabulary.clone();
         async move {
             let resp = schema
-                .execute(Request::new(query).data(admin).data(as_request_user(admin)))
+                .execute(
+                    Request::new(query)
+                        .data(admin)
+                        .data(as_request_user(admin))
+                        .data(vocabulary),
+                )
                 .await;
             assert!(resp.errors.is_empty(), "{:?}", resp.errors);
             resp.data.into_json().expect("json")
@@ -478,12 +542,13 @@ async fn ratings_show_each_source_and_a_lock_stands_in_for_them() {
             "communityRating": 8.5,
             "ratings": [
                 { "source": "imdb", "name": "IMDb", "display": "8.5", "outOf": "/10", "value": 8.5, "scale": 10.0, "normalized": 8.5, "votes": 1000, "provider": "omdb" },
-                { "source": "tmdb", "name": "TMDb", "display": "7.5", "outOf": "/10", "value": 7.5, "scale": 10.0, "normalized": 7.5, "votes": null, "provider": "meta" },
+                { "source": "tmdb", "name": "Tmdb", "display": "7.5", "outOf": "/10", "value": 7.5, "scale": 10.0, "normalized": 7.5, "votes": null, "provider": "meta" },
                 { "source": "rotten-tomatoes", "name": "Rotten Tomatoes", "display": "75%", "outOf": null, "value": 75.0, "scale": 100.0, "normalized": 7.5, "votes": null, "provider": "omdb" },
             ],
             "attributions": [{ "provider": "meta" }, { "provider": "omdb" }],
         }),
-        "the rating sources' order, each on its own scale, and whoever rated it credited"
+        "the rating sources' order, each on its own scale and named as its plugin names it \
+         (an undescribed one by its slug), and whoever rated it credited"
     );
 
     let edit = |fields: &str| {
@@ -526,7 +591,7 @@ async fn identify_work_rejects_unknown_provider() {
     store.upsert_work(&work).await.expect("work");
 
     let identify = format!(
-        r#"mutation {{ identifyWork(workId: "{}", provider: "ghost", externalId: {{ kind: TMDB, value: "348" }}) {{ id }} }}"#,
+        r#"mutation {{ identifyWork(workId: "{}", provider: "ghost", externalId: {{ namespace: "tmdb", value: "348" }}) {{ id }} }}"#,
         work.id
     );
     let resp = schema
@@ -559,7 +624,7 @@ async fn metadata_mutations_require_authentication() {
             work.id
         ),
         format!(
-            r#"mutation {{ identifyWork(workId: "{}", provider: "tmdb", externalId: {{ kind: TMDB, value: "348" }}) {{ id }} }}"#,
+            r#"mutation {{ identifyWork(workId: "{}", provider: "tmdb", externalId: {{ namespace: "tmdb", value: "348" }}) {{ id }} }}"#,
             work.id
         ),
         format!(

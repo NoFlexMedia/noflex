@@ -7,22 +7,38 @@ use noflex_storage::{Storage, domain::UserPreference};
 use serde_json::Value;
 use time::OffsetDateTime;
 
-use crate::{error::gql_err, playback_preferences, users::authed_principal};
+use crate::{
+    error::gql_err, navigation_preferences, playback_preferences, users::authed_principal,
+};
 
 fn storage<'a>(ctx: &'a Context<'a>) -> async_graphql::Result<&'a Arc<dyn Storage>> {
     ctx.data::<Arc<dyn Storage>>()
         .map_err(|_| async_graphql::Error::new("storage not configured"))
 }
 
-/// Refuse an empty key, and the key the typed playback preferences own.
+/// Keys a typed record owns, each with the mutation that sets it.
+const TYPED: &[(&str, &str)] = &[
+    (
+        playback_preferences::KEY,
+        "playback preferences are set with setPlaybackPreferences",
+    ),
+    (
+        navigation_preferences::KEY,
+        "navigation preferences are set with setNavigationPreferences",
+    ),
+    (
+        noflex_plugin_host::requests::PREFERENCES_KEY,
+        "request preferences are set with setRequestPreferences",
+    ),
+];
+
+/// Refuse an empty key, and the keys typed records own.
 fn check_key(key: &str) -> async_graphql::Result<()> {
     if key.is_empty() {
         return Err(async_graphql::Error::new("preference key is required"));
     }
-    if key == playback_preferences::KEY {
-        return Err(async_graphql::Error::new(
-            "playback preferences are set with setPlaybackPreferences",
-        ));
+    if let Some((_, message)) = TYPED.iter().find(|(typed, _)| *typed == key) {
+        return Err(async_graphql::Error::new(*message));
     }
     Ok(())
 }
@@ -38,7 +54,7 @@ impl PreferencesQuery {
             .list_user_preferences(principal.user_id)
             .await
             .map_err(gql_err)?;
-        preferences.retain(|preference| preference.key != playback_preferences::KEY);
+        preferences.retain(|preference| !TYPED.iter().any(|(key, _)| *key == preference.key));
         Ok(preferences)
     }
 }

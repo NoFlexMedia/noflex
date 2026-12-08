@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use noflex_core::{ExternalIdKind, ImageKind};
+use noflex_core::ImageKind;
 use noflex_scanner::{FilesystemScanner, slugify};
 use noflex_storage::domain::{Image, ImageSource, ImageTarget, LibraryKind};
 
@@ -22,8 +22,9 @@ fn key(kind: &str, h: &Harness, rest: &str) -> String {
 async fn art(h: &Harness, key: &str) -> BTreeMap<&'static str, String> {
     let works = h
         .storage
-        .works_by_external_id(ExternalIdKind::Custom, key)
+        .work_by_scan_key(key)
         .await
+        .map(Vec::from_iter)
         .expect("lookup");
     assert_eq!(works.len(), 1, "exactly one work for {key}");
     h.storage
@@ -209,8 +210,9 @@ async fn rescan_tracks_added_and_removed_artwork_for_unchanged_media() {
     // the same kind and are never touched by reconcile.
     let work = h
         .storage
-        .works_by_external_id(ExternalIdKind::Custom, &heat)
+        .work_by_scan_key(&heat)
         .await
+        .map(Vec::from_iter)
         .expect("lookup")
         .remove(0);
     for (kind, path) in [

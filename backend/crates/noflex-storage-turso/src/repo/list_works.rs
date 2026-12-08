@@ -22,7 +22,7 @@ use crate::{
 const SELECT_BASE: &str = "SELECT id, kind, parent_id, library_id, title, sort_title, \
     year, release_date, overview, external_ids_json, index_number, index_end, \
     parent_index, metadata_status, added_at, updated_at, tagline, original_title, \
-    community_rating, locked_fields_json, metadata_provider FROM works";
+    community_rating, locked_fields_json, metadata_provider, scan_key FROM works";
 
 /// Whether a row of `works` is anime: its library says so, or its library
 /// defers to per-work tags and it carries the anime tag. The tag values match
@@ -34,22 +34,41 @@ const IS_ANIME: &str = "(library_id IN (SELECT id FROM libraries \
             WHERE ta.target_kind = 'work' AND ta.target_id = works.id \
                 AND t.namespace = 'category' AND t.slug = 'anime')))";
 
-/// Index of the extra `LOWER(title)` column appended for title sorts;
-/// `row_to_work` reads fixed indices 0..20, so it rides along unused.
-const LOWERED_TITLE_COL: usize = 21;
+/// Index of the extra sort-key column appended for title, author and
+/// series sorts; `row_to_work` reads fixed indices 0..21, so it rides
+/// along unused.
+const KEY_COL: usize = 22;
 
 pub(crate) async fn list(conn: &Connection, q: &ListWorksQuery) -> StorageResult<ItemPage<Work>> {
-    // Title sorts need the cursor key exactly as SQLite compares it:
-    // `LOWER()` folds ASCII only, while Rust's `to_lowercase` folds
-    // full Unicode, so the lowered title is selected alongside and
-    // read back at LOWERED_TITLE_COL instead of recomputed here.
-    let title_sorted = matches!(q.sort, SortOrder::TitleAsc | SortOrder::TitleDesc);
+    // A cursor carries the key exactly as stored, selected alongside and
+    // read back at KEY_COL rather than derived again here.
+    let key_column = match q.sort {
+        SortOrder::TitleAsc | SortOrder::TitleDesc => Some("title_key"),
+        SortOrder::AuthorAsc => Some("author_key"),
+        SortOrder::SeriesAsc => Some("series_key"),
+        _ => None,
+    };
     let mut sql = String::from(SELECT_BASE);
-    if title_sorted {
-        sql.insert_str(SELECT_BASE.len() - " FROM works".len(), ", LOWER(title)");
+    if let Some(column) = key_column {
+        sql.insert_str(
+            SELECT_BASE.len() - " FROM works".len(),
+            &format!(", {column}"),
+        );
+    }
+    // A shelf reads down its key's index, past every non-book's null, and
+    // stops with the page; any other index would sort the whole library.
+    match q.sort {
+        SortOrder::AuthorAsc => sql.push_str(" INDEXED BY works_author_shelf"),
+        SortOrder::SeriesAsc => sql.push_str(" INDEXED BY works_series_shelf"),
+        _ => {}
     }
     let mut where_clauses: Vec<String> = Vec::new();
     let mut params: Vec<Value> = Vec::new();
+    match q.sort {
+        SortOrder::AuthorAsc => where_clauses.push("author_key >= ''".to_string()),
+        SortOrder::SeriesAsc => where_clauses.push("series_key >= ''".to_string()),
+        _ => {}
+    }
 
     let matcher = match &q.rules {
         Some(rules) => work_filters::compile(conn, rules, q.viewer).await?,
@@ -146,7 +165,7 @@ pub(crate) async fn list(conn: &Connection, q: &ListWorksQuery) -> StorageResult
 
     let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
     let mut items: Vec<Work> = Vec::new();
-    let mut lowered_titles: Vec<String> = Vec::new();
+    let mut keys: Vec<String> = Vec::new();
     while let Some(row) = rows.next().await.map_err(map_turso)? {
         if let Some(matcher) = &matcher {
             if items.len() as i64 > limit {
@@ -157,9 +176,9 @@ pub(crate) async fn list(conn: &Connection, q: &ListWorksQuery) -> StorageResult
                 continue;
             }
         }
-        if title_sorted {
-            let lowered = row.get_value(LOWERED_TITLE_COL).map_err(map_turso)?;
-            lowered_titles.push(col_text(&lowered)?.to_string());
+        if key_column.is_some() {
+            let key = row.get_value(KEY_COL).map_err(map_turso)?;
+            keys.push(col_text(&key)?.to_string());
         }
         items.push(row_to_work(&row)?);
     }
@@ -168,7 +187,7 @@ pub(crate) async fn list(conn: &Connection, q: &ListWorksQuery) -> StorageResult
         // Drop the look-ahead row; cursors key off rows the caller
         // actually receives, not the extra one.
         items.pop();
-        lowered_titles.pop();
+        keys.pop();
     }
     let item_cursors = items
         .iter()
@@ -178,7 +197,10 @@ pub(crate) async fn list(conn: &Connection, q: &ListWorksQuery) -> StorageResult
                 SortOrder::DateAddedDesc | SortOrder::DateAddedAsc => {
                     Some(dt_to_text(work.added_at)?)
                 }
-                SortOrder::TitleAsc | SortOrder::TitleDesc => lowered_titles.get(i).cloned(),
+                SortOrder::TitleAsc
+                | SortOrder::TitleDesc
+                | SortOrder::AuthorAsc
+                | SortOrder::SeriesAsc => keys.get(i).cloned(),
                 SortOrder::YearAsc | SortOrder::YearDesc => work.year.map(|y| y.to_string()),
                 SortOrder::DateReleasedDesc => work.release_date.clone(),
                 SortOrder::Random => None,
@@ -230,7 +252,10 @@ pub(crate) fn push_category_filter(
         ContentCategory::Movies | ContentCategory::Shows => {
             clauses.push(format!("NOT ({IS_ANIME})"));
         }
-        ContentCategory::Music | ContentCategory::Audiobooks | ContentCategory::Photos => {}
+        ContentCategory::Music
+        | ContentCategory::Audiobooks
+        | ContentCategory::Books
+        | ContentCategory::Photos => {}
     }
 }
 
@@ -370,12 +395,14 @@ fn order_by_clause(sort: SortOrder) -> &'static str {
     match sort {
         SortOrder::DateAddedDesc => " ORDER BY added_at DESC, id DESC",
         SortOrder::DateAddedAsc => " ORDER BY added_at ASC, id ASC",
-        SortOrder::TitleAsc => " ORDER BY LOWER(title) ASC, id ASC",
-        SortOrder::TitleDesc => " ORDER BY LOWER(title) DESC, id DESC",
+        SortOrder::TitleAsc => " ORDER BY title_key ASC, id ASC",
+        SortOrder::TitleDesc => " ORDER BY title_key DESC, id DESC",
         SortOrder::YearDesc => " ORDER BY year DESC, id DESC",
         SortOrder::YearAsc => " ORDER BY year ASC, id ASC",
         SortOrder::DateReleasedDesc => " ORDER BY release_date DESC, id DESC",
         SortOrder::Random => " ORDER BY RANDOM()",
+        SortOrder::AuthorAsc => " ORDER BY author_key ASC, id ASC",
+        SortOrder::SeriesAsc => " ORDER BY series_key ASC, id ASC",
     }
 }
 
@@ -388,6 +415,8 @@ fn sort_tag(sort: SortOrder) -> Option<&'static str> {
         SortOrder::YearAsc | SortOrder::YearDesc => Some("y"),
         SortOrder::DateReleasedDesc => Some("r"),
         SortOrder::Random => None,
+        SortOrder::AuthorAsc => Some("w"),
+        SortOrder::SeriesAsc => Some("s"),
     }
 }
 
@@ -472,7 +501,7 @@ fn push_cursor_clause(
         }
         (SortOrder::TitleAsc, CursorKey::Text(key)) => {
             clauses.push(format!(
-                "(LOWER(title), id) > (?{}, ?{})",
+                "(title_key, id) > (?{}, ?{})",
                 params.len() + 1,
                 params.len() + 2
             ));
@@ -480,7 +509,7 @@ fn push_cursor_clause(
         }
         (SortOrder::TitleDesc, CursorKey::Text(key)) => {
             clauses.push(format!(
-                "(LOWER(title), id) < (?{}, ?{})",
+                "(title_key, id) < (?{}, ?{})",
                 params.len() + 1,
                 params.len() + 2
             ));
@@ -524,6 +553,22 @@ fn push_cursor_clause(
                 params.len() + 2
             ));
             params.extend([Value::Text(date), id]);
+        }
+        (SortOrder::AuthorAsc, CursorKey::Text(key)) => {
+            clauses.push(format!(
+                "(author_key, id) > (?{}, ?{})",
+                params.len() + 1,
+                params.len() + 2
+            ));
+            params.extend([Value::Text(key), id]);
+        }
+        (SortOrder::SeriesAsc, CursorKey::Text(key)) => {
+            clauses.push(format!(
+                "(series_key, id) > (?{}, ?{})",
+                params.len() + 1,
+                params.len() + 2
+            ));
+            params.extend([Value::Text(key), id]);
         }
         (SortOrder::DateReleasedDesc, CursorKey::Null) => {
             clauses.push(format!(

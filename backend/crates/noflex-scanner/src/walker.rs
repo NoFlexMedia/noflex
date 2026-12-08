@@ -11,6 +11,8 @@ use std::{
 use noflex_storage::domain::LibraryKind;
 use walkdir::WalkDir;
 
+use crate::book_layout::{AUDIOBOOK_EXTS, EBOOK_EXTS, UNAMBIGUOUS_BOOK_EXTS};
+
 /// Lower-case extensions, compared case-insensitively.
 pub const VIDEO_EXTS: &[&str] = &[
     "mkv", "mp4", "m4v", "mov", "avi", "webm", "ts", "wmv", "flv", "ogv", "asf", "mxf", "mpeg",
@@ -128,12 +130,19 @@ fn has_media_extension(path: &Path, kind: LibraryKind) -> bool {
         return false;
     };
     let lower = ext.to_ascii_lowercase();
-    let extensions = match kind {
-        LibraryKind::Music => AUDIO_EXTS,
-        LibraryKind::Photos => PHOTO_EXTS,
-        _ => VIDEO_EXTS,
+    let extensions: &[&[&str]] = match kind {
+        LibraryKind::Music => &[AUDIO_EXTS],
+        LibraryKind::Photos => &[PHOTO_EXTS],
+        LibraryKind::Audiobooks => &[AUDIOBOOK_EXTS],
+        LibraryKind::Books => &[EBOOK_EXTS],
+        // What only a book is can sit among films and shows unmistaken.
+        LibraryKind::Mixed => &[VIDEO_EXTS, UNAMBIGUOUS_BOOK_EXTS],
+        _ => &[VIDEO_EXTS],
     };
-    extensions.iter().any(|e| *e == lower)
+    extensions
+        .iter()
+        .flat_map(|set| set.iter())
+        .any(|e| *e == lower)
 }
 
 #[cfg(test)]
@@ -173,6 +182,26 @@ mod tests {
         assert!(!has_media_extension(
             Path::new("notes.txt"),
             LibraryKind::Photos
+        ));
+        assert!(has_media_extension(
+            Path::new("book.M4B"),
+            LibraryKind::Audiobooks
+        ));
+        assert!(has_media_extension(
+            Path::new("book.epub"),
+            LibraryKind::Books
+        ));
+        assert!(!has_media_extension(
+            Path::new("film.mkv"),
+            LibraryKind::Books
+        ));
+        assert!(has_media_extension(
+            Path::new("book.m4b"),
+            LibraryKind::Mixed
+        ));
+        assert!(!has_media_extension(
+            Path::new("track.mp3"),
+            LibraryKind::Mixed
         ));
     }
 

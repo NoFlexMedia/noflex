@@ -40,6 +40,7 @@ fn seed_work(library: LibraryId, kind: WorkKind, title: &str) -> Work {
         community_rating: None,
         locked_fields: vec![],
         metadata_provider: None,
+        scan_key: None,
         added_at: now,
         updated_at: now,
     }

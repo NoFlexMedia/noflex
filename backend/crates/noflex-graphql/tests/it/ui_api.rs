@@ -74,6 +74,7 @@ fn work(library_id: LibraryId, title: &str) -> Work {
         community_rating: None,
         locked_fields: vec![],
         metadata_provider: None,
+        scan_key: None,
         added_at: now,
         updated_at: now,
     }
@@ -81,6 +82,7 @@ fn work(library_id: LibraryId, title: &str) -> Work {
 
 fn edition(work_id: WorkId, runtime_ms: Option<i64>) -> Edition {
     Edition {
+        chapters_source: Default::default(),
         id: EditionId::new(),
         work_id,
         name: "Default".to_string(),

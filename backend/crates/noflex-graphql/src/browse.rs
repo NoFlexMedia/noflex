@@ -9,10 +9,11 @@ use std::sync::Arc;
 use async_graphql::{Context, Enum, ID, InputObject, Object, connection::Connection};
 use noflex_core::{EditionId, LibraryId, TagId, UserId, WorkId, WorkKind};
 use noflex_storage::{
-    ListTagsQuery, ListWorksQuery, MatchMode, SortOrder, Storage, TagSummary, WatchedFilter,
-    WorkFacet, WorkFacetValues, WorkFacetsQuery, WorkRule, WorkRules,
+    BookGrouping, BookGroupsQuery, ListTagsQuery, ListWorksQuery, MatchMode, SortOrder, Storage,
+    TagSummary, WatchedFilter, WorkFacet, WorkFacetValues, WorkFacetsQuery, WorkRule, WorkRules,
     domain::{
-        ContentCategory, ContentCategoryCount, Edition, Image, ImageTarget, MediaFile, Tag, Work,
+        BookGroup, ContentCategory, ContentCategoryCount, Edition, Image, ImageTarget, MediaFile,
+        Tag, Work,
     },
 };
 use noflex_transcoder::{ClientCapabilities, ProbeReport, version_rank};
@@ -22,6 +23,8 @@ use time::OffsetDateTime;
 use crate::{access, error::gql_err, paging, parse_id};
 
 const MAX_WORKS_BY_ID: usize = 60;
+/// The most books a shelf's group shows of itself.
+const MAX_GROUP_SAMPLES: i32 = 12;
 
 #[derive(InputObject, Default)]
 pub struct WorkFilterInput {
@@ -194,6 +197,47 @@ impl BrowseQuery {
                 viewer: Some(request_user.user_id),
                 recursive: filter.recursive.unwrap_or(true),
                 sort: sort.unwrap_or_default(),
+                limit: window.first,
+                cursor: window.after,
+            })
+            .await
+            .map_err(gql_err)?;
+        Ok(paging::from_item_page(page, resumed))
+    }
+
+    /// The authors or series holding books the caller can see, in one library
+    /// or one category (`BOOKS`, `AUDIOBOOKS`), ordered as a shelf heads them:
+    /// authors by surname, series by name without a leading article. Each
+    /// comes with how many of those books it holds and its first `samples`
+    /// in its own order (default 3, at most 12). `first` defaults to 50,
+    /// max 100. The books themselves, in the same order, are `works` sorted
+    /// `AUTHOR_ASC` or `SERIES_ASC`.
+    // Each parameter is one GraphQL field argument.
+    #[allow(clippy::too_many_arguments)]
+    #[graphql(complexity = "paging::cost(first, 50, 100, child_complexity)")]
+    async fn book_groups(
+        &self,
+        ctx: &Context<'_>,
+        by: BookGrouping,
+        library_id: Option<LibraryId>,
+        category: Option<ContentCategory>,
+        samples: Option<i32>,
+        first: Option<i32>,
+        after: Option<String>,
+    ) -> async_graphql::Result<Connection<String, BookGroup>> {
+        let window = paging::Window::new(first, after, 50, 100)?;
+        let storage = ctx
+            .data::<Arc<dyn Storage>>()
+            .map_err(|_| async_graphql::Error::new("storage not configured"))?;
+        let request_user = access::request_user(ctx)?;
+        let resumed = window.after.is_some();
+        let page = storage
+            .list_book_groups(&BookGroupsQuery {
+                access_user_id: request_user.access_user_id(),
+                library: library_id,
+                category,
+                by,
+                samples: samples.unwrap_or(3).clamp(0, MAX_GROUP_SAMPLES) as u32,
                 limit: window.first,
                 cursor: window.after,
             })

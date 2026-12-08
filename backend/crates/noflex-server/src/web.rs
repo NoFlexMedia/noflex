@@ -140,6 +140,9 @@ fn is_client_route(path: &str) -> bool {
             | "/photos"
             | "/photos/locked"
             | "/watch-rooms"
+            | "/discover"
+            | "/discover/all"
+            | "/watchlist"
             | "/account"
             | "/admin"
             | "/invite"
@@ -152,6 +155,19 @@ fn is_client_route(path: &str) -> bool {
         || has_single_parameter(path, "/works/")
         || is_photos_route(path)
         || has_single_parameter(path, "/s/")
+        || has_single_parameter(path, "/people/")
+        || has_single_parameter(path, "/read/")
+        || has_single_parameter(path, "/book-series/")
+        || is_discover_title(path)
+}
+
+/// `/discover/{kind}/{source}/{id}`, a title outside the library. Its
+/// images are the server's (`/discover/images/{token}`), one segment short.
+fn is_discover_title(path: &str) -> bool {
+    path.strip_prefix("/discover/").is_some_and(|rest| {
+        let parts: Vec<&str> = rest.split('/').collect();
+        parts.len() == 3 && parts.iter().all(|p| !p.is_empty()) && parts[0] != "images"
+    })
 }
 
 /// `/photos/…`'s own pages; `/photos/uploads` and `/photos/assets` are the

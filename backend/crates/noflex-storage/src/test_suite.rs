@@ -4,9 +4,9 @@
 // store; behavioral divergence shows up as a test failure, not a runtime
 // surprise.
 use noflex_core::{
-    CollectionId, DeviceCodeId, EditionId, EmbeddingTarget, ExternalId, ExternalIdKind, LibraryId,
-    MediaFileId, MetadataStatus, PlayTarget, PlaylistId, SessionId, TagId, TagTarget, UserId,
-    WatchRoomId, WorkField, WorkId, WorkKind,
+    CollectionId, DeviceCodeId, EditionId, EmbeddingTarget, ExternalId, LibraryId, MediaFileId,
+    MetadataStatus, PlayTarget, PlaylistId, SessionId, TagId, TagTarget, UserId, WatchRoomId,
+    WorkField, WorkId, WorkKind,
 };
 use time::OffsetDateTime;
 
@@ -15,10 +15,11 @@ mod photo_edits;
 use crate::{
     RequestUser,
     domain::{
-        ActivityKind, AudioPrints, Chapter, Collection, DeviceCode, Edition, ExternalIdentity,
-        ImageSource, Library, LibraryKind, MediaFile, Playlist, RefreshTokenLookup, Session,
-        SubtitleTrack, TrickplayAsset, TrickplayChapterCue, TrickplaySheet, User, UserPreference,
-        UserRestrictions, VideoScan, WatchRoom, WatchRoomMember, WatchRoomState, Work,
+        ActivityKind, AudioPrints, Chapter, ChaptersSource, Collection, DeviceCode, Edition,
+        EditionBook, ExternalIdentity, ImageSource, Library, LibraryKind, MediaFile, Playlist,
+        RefreshTokenLookup, Session, SubtitleTrack, TrickplayAsset, TrickplayChapterCue,
+        TrickplaySheet, User, UserPreference, UserRestrictions, VideoScan, WatchRoom,
+        WatchRoomMember, WatchRoomState, Work,
     },
     error::{StorageError, StorageResult},
     photo_locked::SealedUnder,
@@ -46,6 +47,7 @@ mod plugin_events;
 mod plugin_grants;
 mod plugin_kv;
 mod plugin_webhooks;
+mod problem_reports;
 
 /// Run every conformance check against `store`. Panics on the first failure.
 pub async fn run_all<S>(store: &S)
@@ -53,6 +55,12 @@ where
     S: Storage + ?Sized,
 {
     migrate_is_idempotent(store).await;
+    // A fresh store names no rating sources: the server sets them from its
+    // configuration and plugins. These checks rate with the usual ones.
+    store
+        .set_rating_sources(&["imdb", "tmdb", "tvdb", "musicbrainz"].map(String::from))
+        .await
+        .expect("rating sources");
     health_reports_backend(store).await;
     create_initial_admin_only_on_empty(store).await;
     round_trip_library(store).await;
@@ -92,6 +100,8 @@ where
     session_lifecycle(store).await;
     user_delete_cascades_sessions(store).await;
     record_progress_roundtrip(store).await;
+    reading_progress_resumes_and_starts_over(store).await;
+    playback_speed_outlasts_progress(store).await;
     mark_played_play_count(store).await;
     set_favorite_roundtrip(store).await;
     continue_watching_resumes_unfinished_works(store).await;
@@ -124,6 +134,7 @@ where
     get_tag_round_trip(store).await;
     list_tags_filters_counts_and_paginates(store).await;
     list_works_tag_filter(store).await;
+    book_shelves_order_by_author_and_series(store).await;
     image_work_roundtrip(store).await;
     image_tag_covers_people(store).await;
     image_unique_per_kind(store).await;
@@ -135,6 +146,7 @@ where
     works_missing_image_honors_sources(store).await;
     identified_works_missing_image_source_sweep(store).await;
     ratings_derive_the_community_rating(store).await;
+    work_fills_are_replaced_whole_and_queued_by_ticket(store).await;
     identified_works_unrated_by_sweep(store).await;
     image_source_order_follows_library_preference(store).await;
     search_lexical_match(store).await;
@@ -182,6 +194,7 @@ where
     work_facets_list_what_filters_can_match(store).await;
     list_works_rating_and_added_filters(store).await;
     list_works_title_sort_pagination(store).await;
+    list_works_title_sort_ignores_leading_articles(store).await;
     list_works_year_sort_pagination_with_nulls(store).await;
     list_works_random_sort_mints_no_cursor(store).await;
     list_works_item_cursors_resume_after_each_item(store).await;
@@ -192,10 +205,17 @@ where
     recently_played_filters_by_user(store).await;
     play_history_paginates_and_filters_unplayed(store).await;
     get_edition_round_trip(store).await;
+    edition_book_round_trip(store).await;
+    edition_chapters_replace_only_what_they_may(store).await;
     trickplay_round_trip_sweep_and_staleness(store).await;
     play_sessions_round_trip_filter_and_page(store).await;
     trickplay_cascades_with_edition(store).await;
     segments_replace_only_their_source(store).await;
+    segment_fetches_keep_remote_segments_through_failures(store).await;
+    integration_settings_round_trip(store).await;
+    media_requests_round_trip_and_dedupe(store).await;
+    notifications_and_watchlist_belong_to_their_user(store).await;
+    problem_reports::run(store).await;
     audio_prints_sweep_by_version_and_list_by_series(store).await;
     video_scans_sweep_movies_and_episodes_by_version(store).await;
     collection_crud_round_trip(store).await;
@@ -858,6 +878,7 @@ async fn round_trip_work_edition_media<S: Storage + ?Sized>(store: &S) {
         community_rating: None,
         locked_fields: vec![],
         metadata_provider: None,
+        scan_key: None,
         added_at: now,
         updated_at: now,
     };
@@ -873,6 +894,7 @@ async fn round_trip_work_edition_media<S: Storage + ?Sized>(store: &S) {
     assert_eq!(fetched.library_id, library.id);
 
     let edition = Edition {
+        chapters_source: Default::default(),
         id: noflex_core::EditionId::new(),
         work_id: work.id,
         name: "Final Cut".to_string(),
@@ -1032,10 +1054,7 @@ async fn works_by_external_id_roundtrip<S: Storage + ?Sized>(store: &S) {
         year: Some(1999),
         release_date: None,
         overview: None,
-        external_ids: vec![ExternalId {
-            kind: ExternalIdKind::Custom,
-            value: key.clone(),
-        }],
+        external_ids: vec![],
         index_number: None,
         index_end: None,
         parent_index: None,
@@ -1045,18 +1064,65 @@ async fn works_by_external_id_roundtrip<S: Storage + ?Sized>(store: &S) {
         community_rating: None,
         locked_fields: vec![],
         metadata_provider: None,
+        scan_key: Some(key.clone()),
         added_at: now,
         updated_at: now,
     };
     store.upsert_work(&work).await.expect("upsert work");
 
     let found = store
-        .works_by_external_id(ExternalIdKind::Custom, &key)
+        .work_by_scan_key(&key)
         .await
-        .expect("works_by_external_id");
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].id, work.id);
-    assert_eq!(found[0].title, "The Matrix");
+        .expect("work_by_scan_key")
+        .expect("found by its scan key");
+    assert_eq!(found.id, work.id);
+    assert_eq!(found.title, "The Matrix");
+    assert_eq!(found.scan_key.as_deref(), Some(key.as_str()));
+    assert!(
+        store
+            .works_by_external_id(&ExternalId::new("custom", &key))
+            .await
+            .expect("works_by_external_id")
+            .is_empty(),
+        "a scan key is no external id"
+    );
+
+    // An ebook and its audiobook share an id in a namespace no plugin need
+    // describe, and each is found by it whichever was written last.
+    let shared = ExternalId::new("examplecat", "works/42");
+    let ebook = Work {
+        id: WorkId::new(),
+        kind: WorkKind::Book,
+        external_ids: vec![shared.clone()],
+        scan_key: None,
+        ..work.clone()
+    };
+    let audiobook = Work {
+        id: WorkId::new(),
+        kind: WorkKind::AudioBook,
+        ..ebook.clone()
+    };
+    for w in [&ebook, &audiobook, &ebook] {
+        store.upsert_work(w).await.expect("upsert book");
+    }
+    let mut found: Vec<WorkId> = store
+        .works_by_external_id(&shared)
+        .await
+        .expect("shared id")
+        .into_iter()
+        .map(|w| w.id)
+        .collect();
+    found.sort_by_key(|id| id.into_uuid());
+    let mut both = vec![ebook.id, audiobook.id];
+    both.sort_by_key(|id| id.into_uuid());
+    assert_eq!(found, both);
+    store.delete_work(audiobook.id).await.expect("cleanup");
+    let found = store
+        .works_by_external_id(&shared)
+        .await
+        .expect("shared id");
+    assert_eq!(found.len(), 1, "a deleted work's ids go with it");
+    store.delete_work(ebook.id).await.expect("cleanup");
 
     // Cleanup.
     store.delete_work(work.id).await.expect("cleanup work");
@@ -1106,6 +1172,7 @@ async fn index_end_roundtrip<S: Storage + ?Sized>(store: &S) {
         community_rating: None,
         locked_fields: vec![],
         metadata_provider: None,
+        scan_key: None,
         added_at: now,
         updated_at: now,
     };
@@ -1139,6 +1206,7 @@ async fn index_end_roundtrip<S: Storage + ?Sized>(store: &S) {
         community_rating: None,
         locked_fields: vec![],
         metadata_provider: None,
+        scan_key: None,
         added_at: now,
         updated_at: now,
     };
@@ -1216,6 +1284,7 @@ async fn metadata_status_roundtrip<S: Storage + ?Sized>(store: &S) {
         community_rating: None,
         locked_fields: vec![],
         metadata_provider: None,
+        scan_key: None,
         added_at: now,
         updated_at: now,
     };
@@ -1485,6 +1554,268 @@ async fn atomic_helper_rolls_back_on_err<S: Storage + ?Sized>(store: &S) {
     store.delete_library(library.id).await.ok();
 }
 
+/// A shelf orders books by author's surname, then series, position and
+/// title, or by series and position, from their tags, and lists the authors
+/// and series holding the caller's books; a renamed or removed credit moves
+/// the books it shelves.
+async fn book_shelves_order_by_author_and_series<S: Storage + ?Sized>(store: &S) {
+    use crate::{
+        domain::ProviderTag,
+        query::{BookGrouping, BookGroupsQuery, ListWorksQuery, SortOrder},
+    };
+
+    let lib = Library {
+        kind: LibraryKind::Books,
+        ..test_library("Shelf Lib")
+    };
+    store.upsert_library(&lib).await.expect("library");
+    let films = test_library("Shelf Films");
+    store.upsert_library(&films).await.expect("films");
+    let now = OffsetDateTime::now_utc();
+    let tag = |namespace: &str, display: &str, assignment: serde_json::Value| ProviderTag {
+        namespace: namespace.to_string(),
+        slug: noflex_core::text::slugify(display),
+        display: display.to_string(),
+        metadata: serde_json::json!({}),
+        assignment,
+    };
+    let author = |name: &str| {
+        tag(
+            "person",
+            name,
+            serde_json::json!({ "order": 0, "credits": [{ "role": "Author" }] }),
+        )
+    };
+    let series = |name: &str, position: &str| {
+        tag(
+            crate::domain::SERIES_TAG_NAMESPACE,
+            name,
+            serde_json::json!({ "position": position }),
+        )
+    };
+    let books: [(&str, Vec<ProviderTag>); 6] = [
+        (
+            "A Wizard of Earthsea",
+            vec![author("Ursula K. Le Guin"), series("Shelf Earthsea", "1")],
+        ),
+        (
+            "The Tombs of Atuan",
+            vec![author("Ursula K. Le Guin"), series("Shelf Earthsea", "2")],
+        ),
+        ("The Dispossessed", vec![author("Ursula K. Le Guin")]),
+        (
+            "Caliban's War",
+            vec![
+                author("James S. A. Corey"),
+                series("The Shelf Expanse", "2"),
+            ],
+        ),
+        (
+            "Leviathan Wakes",
+            vec![
+                author("James S. A. Corey"),
+                tag(
+                    "person",
+                    "Shelf Narrator",
+                    serde_json::json!({ "order": 1, "credits": [{ "role": "Narrator" }] }),
+                ),
+                series("The Shelf Expanse", "1"),
+            ],
+        ),
+        ("Anonymous Verses", Vec::new()),
+    ];
+    let mut ids = std::collections::HashMap::new();
+    for (title, tags) in &books {
+        let book = make_work_of_kind(lib.id, WorkKind::Book, title, now);
+        store.upsert_work(&book).await.expect("book");
+        store
+            .replace_provider_tags(TagTarget::Work(book.id), "provider:shelf", tags, |_, _| {
+                None
+            })
+            .await
+            .expect("tags");
+        ids.insert(*title, book.id);
+    }
+    let film = make_work(films.id, "Shelf Film", now);
+    store.upsert_work(&film).await.expect("film");
+    store
+        .replace_provider_tags(
+            TagTarget::Work(film.id),
+            "provider:shelf",
+            &[tag(
+                "person",
+                "Aaron Shelf Actor",
+                serde_json::json!({ "order": 0, "credits": [{ "role": "Actor" }] }),
+            )],
+            |_, _| None,
+        )
+        .await
+        .expect("film tags");
+
+    let titles = |page: &[Work]| page.iter().map(|w| w.title.clone()).collect::<Vec<_>>();
+    let shelf = |sort: SortOrder, cursor: Option<PageCursor>, limit: u32| ListWorksQuery {
+        library: Some(lib.id),
+        recursive: true,
+        sort,
+        limit,
+        cursor,
+        ..Default::default()
+    };
+    let read_all = |sort: SortOrder| async move {
+        let mut out = Vec::new();
+        let mut cursor = None;
+        loop {
+            let page = store
+                .list_works(&shelf(sort, cursor, 2))
+                .await
+                .expect("page");
+            out.extend(titles(&page.items));
+            if !page.has_next {
+                return out;
+            }
+            cursor = page.end_cursor;
+        }
+    };
+    assert_eq!(
+        read_all(SortOrder::AuthorAsc).await,
+        [
+            "Leviathan Wakes",
+            "Caliban's War",
+            "A Wizard of Earthsea",
+            "The Tombs of Atuan",
+            "The Dispossessed",
+            "Anonymous Verses",
+        ],
+        "by surname, series, position and title, the unattributed last"
+    );
+    assert_eq!(
+        read_all(SortOrder::SeriesAsc).await,
+        [
+            "A Wizard of Earthsea",
+            "The Tombs of Atuan",
+            "Leviathan Wakes",
+            "Caliban's War",
+            "Anonymous Verses",
+            "The Dispossessed",
+        ],
+        "by series without its article, then the rest by title"
+    );
+    let everywhere = store
+        .list_works(&ListWorksQuery {
+            library: Some(films.id),
+            recursive: true,
+            sort: SortOrder::AuthorAsc,
+            limit: 10,
+            ..Default::default()
+        })
+        .await
+        .expect("films by author");
+    assert!(everywhere.items.is_empty(), "a film has no author");
+
+    let groups = |by: BookGrouping, access_user_id: Option<UserId>| BookGroupsQuery {
+        access_user_id,
+        library: Some(lib.id),
+        by,
+        samples: 2,
+        limit: 1,
+        ..Default::default()
+    };
+    let mut authors = Vec::new();
+    let mut q = groups(BookGrouping::Author, None);
+    loop {
+        let page = store.list_book_groups(&q).await.expect("authors");
+        for group in &page.items {
+            authors.push((
+                group.sort_name.clone(),
+                group.work_count,
+                titles(&group.works),
+            ));
+        }
+        if !page.has_next {
+            break;
+        }
+        q.cursor = page.end_cursor;
+    }
+    assert_eq!(
+        authors,
+        [
+            (
+                "Corey, James S. A.".to_string(),
+                2,
+                vec!["Leviathan Wakes".to_string(), "Caliban's War".to_string()]
+            ),
+            (
+                "Le Guin, Ursula K.".to_string(),
+                3,
+                vec![
+                    "A Wizard of Earthsea".to_string(),
+                    "The Tombs of Atuan".to_string()
+                ]
+            ),
+        ],
+        "narrators and actors aren't authors"
+    );
+    let series_groups = store
+        .list_book_groups(&BookGroupsQuery {
+            limit: 10,
+            ..groups(BookGrouping::Series, None)
+        })
+        .await
+        .expect("series");
+    assert_eq!(
+        series_groups
+            .items
+            .iter()
+            .map(|g| (g.sort_name.as_str(), g.work_count))
+            .collect::<Vec<_>>(),
+        [("Shelf Earthsea", 2), ("The Shelf Expanse", 2)]
+    );
+
+    let stranger = make_user(&format!("shelf-{}", UserId::new()), false);
+    store.upsert_user(&stranger).await.expect("user");
+    let hidden = store
+        .list_book_groups(&groups(BookGrouping::Author, Some(stranger.id)))
+        .await
+        .expect("stranger's authors");
+    assert!(hidden.items.is_empty(), "no grant, no authors");
+
+    // Renaming an author reshelves their books; losing one unshelves it.
+    let mut corey = store
+        .tag_by_slug("person", "james-s-a-corey")
+        .await
+        .expect("read")
+        .expect("corey");
+    corey.display = "Ziggy Zyx".to_string();
+    store.upsert_tag(&corey).await.expect("rename");
+    store
+        .replace_provider_tags(
+            TagTarget::Work(ids["The Dispossessed"]),
+            "provider:shelf",
+            &[tag(
+                "person",
+                "Shelf Narrator",
+                serde_json::json!({ "order": 0, "credits": [{ "role": "Narrator" }] }),
+            )],
+            |_, _| None,
+        )
+        .await
+        .expect("retag");
+    assert_eq!(
+        read_all(SortOrder::AuthorAsc).await,
+        [
+            "A Wizard of Earthsea",
+            "The Tombs of Atuan",
+            "Leviathan Wakes",
+            "Caliban's War",
+            "Anonymous Verses",
+            "The Dispossessed",
+        ]
+    );
+
+    store.delete_library(lib.id).await.ok();
+    store.delete_library(films.id).await.ok();
+}
+
 fn test_library(name: &str) -> Library {
     Library {
         id: LibraryId::new(),
@@ -1525,6 +1856,7 @@ fn make_work_of_kind(
         community_rating: None,
         locked_fields: vec![],
         metadata_provider: None,
+        scan_key: None,
         added_at: now,
         updated_at: now,
     }
@@ -1537,6 +1869,7 @@ fn make_edition(work_id: WorkId, name: &str) -> Edition {
         name: name.to_string(),
         runtime_ms: None,
         chapters: vec![],
+        chapters_source: ChaptersSource::File,
     }
 }
 
@@ -3185,6 +3518,96 @@ async fn record_progress_roundtrip<S: Storage + ?Sized>(store: &S) {
     assert!(!after_10m.played, "progress does not mark played");
 
     store.delete_work(work.id).await.ok();
+    store.delete_user(user.id).await.ok();
+    store.delete_library(library.id).await.ok();
+}
+
+/// An ebook's place keeps the reader's locator as written, puts the book in
+/// Continue watching, and goes when it's marked unread.
+async fn reading_progress_resumes_and_starts_over<S: Storage + ?Sized>(store: &S) {
+    let library = test_library("Reading Lib");
+    store.upsert_library(&library).await.expect("library");
+    let user = make_user("reading-user", false);
+    store.upsert_user(&user).await.expect("user");
+    let book = make_work_of_kind(
+        library.id,
+        WorkKind::Book,
+        "Reading Book",
+        OffsetDateTime::now_utc(),
+    );
+    store.upsert_work(&book).await.expect("work");
+    let target = PlayTarget::Work(book.id);
+
+    let cfi = "epubcfi(/6/14!/4/2/10)";
+    store
+        .record_reading_progress(user.id, target, cfi, 0.123_456_789)
+        .await
+        .expect("reading progress");
+    let data = store.user_data(user.id, target).await.expect("user_data");
+    assert_eq!(data.book_locator.as_deref(), Some(cfi));
+    assert_eq!(
+        data.book_progress,
+        Some(0.123_456_789),
+        "kept at full precision"
+    );
+    assert_eq!(data.position_ms, None, "reading isn't playing");
+    assert!(data.last_played.is_some());
+    assert_eq!(continuing(store, user.id).await, [book.id]);
+
+    store
+        .mark_played(user.id, target, false)
+        .await
+        .expect("mark unread");
+    let data = store.user_data(user.id, target).await.expect("user_data");
+    assert_eq!((data.book_locator, data.book_progress), (None, None));
+    assert!(continuing(store, user.id).await.is_empty());
+
+    store.delete_user(user.id).await.ok();
+    store.delete_library(library.id).await.ok();
+}
+
+/// A title's speed survives the progress written after it and starting over,
+/// isn't activity, and clears back to the viewer's default.
+async fn playback_speed_outlasts_progress<S: Storage + ?Sized>(store: &S) {
+    let library = test_library("Speed Lib");
+    store.upsert_library(&library).await.expect("library");
+    let user = make_user("speed-user", false);
+    store.upsert_user(&user).await.expect("user");
+    let book = make_work_of_kind(
+        library.id,
+        WorkKind::AudioBook,
+        "Listening Book",
+        OffsetDateTime::now_utc(),
+    );
+    store.upsert_work(&book).await.expect("work");
+    let target = PlayTarget::Work(book.id);
+
+    store
+        .set_playback_speed(user.id, target, Some(1.35))
+        .await
+        .expect("speed");
+    let data = store.user_data(user.id, target).await.expect("user_data");
+    assert_eq!(data.playback_speed, Some(1.35));
+    assert!(data.last_played.is_none(), "a speed isn't activity");
+
+    store
+        .record_playback_progress(user.id, target, 90_000)
+        .await
+        .expect("progress");
+    store
+        .mark_played(user.id, target, false)
+        .await
+        .expect("start over");
+    let data = store.user_data(user.id, target).await.expect("user_data");
+    assert_eq!(data.playback_speed, Some(1.35));
+
+    store
+        .set_playback_speed(user.id, target, None)
+        .await
+        .expect("clear");
+    let data = store.user_data(user.id, target).await.expect("user_data");
+    assert_eq!(data.playback_speed, None);
+
     store.delete_user(user.id).await.ok();
     store.delete_library(library.id).await.ok();
 }
@@ -5923,24 +6346,19 @@ async fn identified_works_missing_image_source_sweep<S: Storage + ?Sized>(store:
     let lib = test_library("Identified Missing Lib");
     store.upsert_library(&lib).await.expect("library");
     let now = OffsetDateTime::now_utc();
-    let id = |kind: ExternalIdKind, value: &str| ExternalId {
-        kind,
-        value: value.to_string(),
-    };
-    // A quote-laden value must not fool the backend into seeing a kind.
+    let id = ExternalId::new;
+    // Only a scan key: not identified, however its key reads.
     let mut custom_only = make_work(lib.id, "Custom Only", now);
-    custom_only.external_ids = vec![id(ExternalIdKind::Custom, "scan:\"kind\":\"Tmdb\"")];
+    custom_only.scan_key = Some("scan:\"namespace\":\"tmdb\"".into());
     let mut bare = make_work(lib.id, "Tmdb Bare", now);
-    bare.external_ids = vec![id(ExternalIdKind::Tmdb, "movie/1")];
+    bare.external_ids = vec![id("tmdb", "movie/1")];
     let mut has_provider = make_work(lib.id, "Has Provider", now);
-    has_provider.external_ids = vec![id(ExternalIdKind::Tmdb, "movie/2")];
+    has_provider.external_ids = vec![id("tmdb", "movie/2")];
     let mut local_only = make_work(lib.id, "Local Only", now);
-    local_only.external_ids = vec![id(ExternalIdKind::Imdb, "tt3")];
+    local_only.external_ids = vec![id("imdb", "tt3")];
     let mut mixed = make_work_of_kind(lib.id, WorkKind::Series, "Mixed", now);
-    mixed.external_ids = vec![
-        id(ExternalIdKind::Custom, "scan:mixed"),
-        id(ExternalIdKind::Tvdb, "4"),
-    ];
+    mixed.scan_key = Some("scan:mixed".into());
+    mixed.external_ids = vec![id("examplecat", "4")];
     let none = make_work(lib.id, "No Ids", now);
     let works = [
         &custom_only,
@@ -6023,6 +6441,85 @@ async fn rate<S: Storage + ?Sized>(store: &S, work: &Work) {
             .await
             .expect("rate");
     }
+}
+
+/// A work's fills are replaced as a whole; its place in the fill queue is
+/// finished only by the pass that read its latest ticket, and both go with
+/// the work.
+async fn work_fills_are_replaced_whole_and_queued_by_ticket<S: Storage + ?Sized>(store: &S) {
+    use crate::domain::WorkFill;
+    let lib = test_library("Fills Lib");
+    store.upsert_library(&lib).await.expect("library");
+    let first = make_work(lib.id, "Filled", OffsetDateTime::now_utc());
+    let second = make_work(lib.id, "Queued", OffsetDateTime::now_utc());
+    store.upsert_work(&first).await.expect("work");
+    store.upsert_work(&second).await.expect("work");
+    let fill = |field: &str, provider: &str| WorkFill {
+        field: field.into(),
+        provider: provider.into(),
+    };
+
+    store
+        .replace_work_fills(
+            first.id,
+            &[
+                fill("overview", "a"),
+                fill("year", "b"),
+                fill("overview", "c"),
+            ],
+        )
+        .await
+        .expect("fills");
+    assert_eq!(
+        store.work_fills(first.id).await.expect("read"),
+        [fill("overview", "c"), fill("year", "b")],
+        "one per field, the later winning"
+    );
+    store
+        .replace_work_fills(first.id, &[fill("edition/x/publisher", "b")])
+        .await
+        .expect("replace");
+    assert_eq!(
+        store.work_fills(first.id).await.expect("read"),
+        [fill("edition/x/publisher", "b")]
+    );
+    assert!(matches!(
+        store
+            .replace_work_fills(WorkId::new(), &[fill("overview", "a")])
+            .await,
+        Err(StorageError::NotFound)
+    ));
+
+    store.queue_work_fill(first.id).await.expect("queue");
+    store.queue_work_fill(second.id).await.expect("queue");
+    let queued = store.queued_work_fills(10).await.expect("queued");
+    assert_eq!(
+        queued.iter().map(|q| q.work).collect::<Vec<_>>(),
+        [first.id, second.id],
+        "longest waiting first"
+    );
+    assert_eq!(store.queued_work_fills(1).await.expect("queued").len(), 1);
+
+    store.queue_work_fill(first.id).await.expect("again");
+    assert!(
+        !store.finish_work_fill(queued[0]).await.expect("finish"),
+        "queued again meanwhile: stays for the next pass"
+    );
+    let again = store.queued_work_fills(10).await.expect("queued");
+    assert_eq!(again[0].work, second.id);
+    assert_ne!(again[1].ticket, queued[0].ticket);
+    assert!(store.finish_work_fill(again[1]).await.expect("finish"));
+
+    store.delete_work(second.id).await.expect("delete");
+    store.delete_work(first.id).await.expect("delete");
+    assert!(
+        store
+            .queued_work_fills(10)
+            .await
+            .expect("queued")
+            .is_empty()
+    );
+    assert!(store.work_fills(first.id).await.expect("read").is_empty());
 }
 
 /// A work keeps one rating per source, each plugin's replaced only by that
@@ -6146,7 +6643,7 @@ async fn ratings_derive_the_community_rating<S: Storage + ?Sized>(store: &S) {
             row("tmdb", 7.2, "tmdb"),
         ]
     );
-    let defaults: Vec<String> = noflex_core::providers::DEFAULT_RATING_SOURCES
+    let defaults: Vec<String> = ["imdb", "tmdb", "tvdb", "musicbrainz"]
         .iter()
         .map(|s| s.to_string())
         .collect();
@@ -6178,10 +6675,7 @@ async fn identified_works_unrated_by_sweep<S: Storage + ?Sized>(store: &S) {
     let now = OffsetDateTime::now_utc();
     let identified = |title: &str, value: &str| {
         let mut work = make_work(lib.id, title, now);
-        work.external_ids = vec![ExternalId {
-            kind: ExternalIdKind::Imdb,
-            value: value.to_string(),
-        }];
+        work.external_ids = vec![ExternalId::new("imdb", value)];
         work
     };
     let rated = identified("Rated", "tt1");
@@ -6189,10 +6683,7 @@ async fn identified_works_unrated_by_sweep<S: Storage + ?Sized>(store: &S) {
     let unrated = identified("Unrated", "tt3");
     let rated_elsewhere = identified("Rated Elsewhere", "tt4");
     let mut unidentified = make_work(lib.id, "Unidentified", now);
-    unidentified.external_ids = vec![ExternalId {
-        kind: ExternalIdKind::Custom,
-        value: "scan:unidentified".to_string(),
-    }];
+    unidentified.scan_key = Some("scan:unidentified".into());
     let works = [
         &rated,
         &answered_empty,
@@ -8578,7 +9069,7 @@ async fn list_works_rating_and_added_filters<S: Storage + ?Sized>(store: &S) {
     store.delete_library(lib.id).await.ok();
 }
 
-/// Title sorts paginate by the lowered-title keyset: a full walk in
+/// Title sorts paginate by the title-key keyset: a full walk in
 /// both directions visits every work exactly once, in order, over
 /// mixed-case titles.
 async fn list_works_title_sort_pagination<S: Storage + ?Sized>(store: &S) {
@@ -8626,6 +9117,67 @@ async fn list_works_title_sort_pagination<S: Storage + ?Sized>(store: &S) {
     .await;
     let titles: Vec<&str> = desc.iter().map(|w| w.title.as_str()).collect();
     assert_eq!(titles, ["echo", "Delta", "charlie", "Bravo", "alpha"]);
+
+    for w in &works {
+        store.delete_work(w.id).await.ok();
+    }
+    store.delete_library(lib.id).await.ok();
+}
+
+/// A title sort orders "The Expanse" under E and "Á Bout" under B, as a
+/// shelf's series do, and pages by that key without repeating or skipping;
+/// renaming a work moves it.
+async fn list_works_title_sort_ignores_leading_articles<S: Storage + ?Sized>(store: &S) {
+    use crate::query::{ListWorksQuery, SortOrder};
+
+    let lib = test_library("Title Article Lib");
+    store.upsert_library(&lib).await.expect("library");
+    let now = OffsetDateTime::now_utc();
+    let mut works = Vec::new();
+    for title in [
+        "The Expanse",
+        "Anathem",
+        "A Wizard of Earthsea",
+        "Dune",
+        "Á Bout",
+        "Them!",
+        "An Ember",
+    ] {
+        let w = make_work(lib.id, title, now);
+        store.upsert_work(&w).await.expect("work");
+        works.push(w);
+    }
+    let query = |sort| ListWorksQuery {
+        library: Some(lib.id),
+        recursive: true,
+        limit: 3,
+        sort,
+        ..Default::default()
+    };
+    let titles = |page: Vec<Work>| page.into_iter().map(|w| w.title).collect::<Vec<_>>();
+
+    let asc = titles(collect_all_pages(store, &query(SortOrder::TitleAsc)).await);
+    assert_eq!(
+        asc,
+        [
+            "Anathem",
+            "Á Bout",
+            "Dune",
+            "An Ember",
+            "The Expanse",
+            "Them!",
+            "A Wizard of Earthsea"
+        ],
+        "a leading article is passed over; a word that only starts like one isn't"
+    );
+    let desc = titles(collect_all_pages(store, &query(SortOrder::TitleDesc)).await);
+    assert_eq!(desc, asc.iter().rev().cloned().collect::<Vec<_>>());
+
+    let mut renamed = works[3].clone();
+    renamed.title = "The Zebra".into();
+    store.upsert_work(&renamed).await.expect("rename");
+    let asc = titles(collect_all_pages(store, &query(SortOrder::TitleAsc)).await);
+    assert_eq!(asc.last().map(String::as_str), Some("The Zebra"));
 
     for w in &works {
         store.delete_work(w.id).await.ok();
@@ -9192,6 +9744,164 @@ async fn get_edition_round_trip<S: Storage + ?Sized>(store: &S) {
         .await
         .expect("get_edition missing");
     assert!(missing.is_none());
+
+    store.delete_work(work.id).await.ok();
+    store.delete_library(lib.id).await.ok();
+}
+
+async fn edition_book_round_trip<S: Storage + ?Sized>(store: &S) {
+    let lib = test_library("Edition Book Lib");
+    store.upsert_library(&lib).await.expect("library");
+    let now = OffsetDateTime::now_utc();
+    let work = make_work_of_kind(lib.id, WorkKind::AudioBook, "Edition Book", now);
+    store.upsert_work(&work).await.expect("work");
+    let edition = make_edition(work.id, "Default");
+    store.upsert_edition(&edition).await.expect("edition");
+
+    assert_eq!(store.edition_book(edition.id).await.expect("read"), None);
+    let book = EditionBook {
+        subtitle: Some("A Novel".into()),
+        publisher: Some("Tor".into()),
+        language: Some("en".into()),
+        release_date: Some("2008-07-25".into()),
+        page_count: Some(541),
+        abridged: Some(false),
+        dramatized: true,
+        isbn: Some("9780765311788".into()),
+        asin: Some("B002UZMLXM".into()),
+        format: Some("m4b".into()),
+        ..Default::default()
+    };
+    store
+        .set_edition_book(edition.id, &book)
+        .await
+        .expect("set book");
+    assert_eq!(
+        store.edition_book(edition.id).await.expect("read"),
+        Some(book.clone())
+    );
+    let replaced = EditionBook {
+        abridged: None,
+        ..book
+    };
+    atomic(store, |tx| {
+        let replaced = replaced.clone();
+        Box::pin(async move { tx.set_edition_book(edition.id, &replaced).await })
+    })
+    .await
+    .expect("set book in a transaction");
+    assert_eq!(
+        store.edition_book(edition.id).await.expect("read"),
+        Some(replaced),
+        "a write replaces every field, unknowns included"
+    );
+    assert!(
+        store
+            .set_edition_book(EditionId::new(), &EditionBook::default())
+            .await
+            .is_err(),
+        "an unknown edition is refused"
+    );
+
+    store.delete_work(work.id).await.expect("delete work");
+    assert_eq!(
+        store.edition_book(edition.id).await.expect("read"),
+        None,
+        "the book goes with its edition"
+    );
+    store.delete_library(lib.id).await.ok();
+}
+
+async fn edition_chapters_replace_only_what_they_may<S: Storage + ?Sized>(store: &S) {
+    let lib = test_library("Edition Chapters Lib");
+    store.upsert_library(&lib).await.expect("library");
+    let now = OffsetDateTime::now_utc();
+    let work = make_work_of_kind(lib.id, WorkKind::AudioBook, "Edition Chapters", now);
+    store.upsert_work(&work).await.expect("work");
+    let edition = make_edition(work.id, "Default");
+    store.upsert_edition(&edition).await.expect("edition");
+    let chapters = |title: &str| {
+        vec![
+            Chapter {
+                position_ms: 0,
+                title: Some(format!("{title} 1")),
+            },
+            Chapter {
+                position_ms: 60_000,
+                title: Some(format!("{title} 2")),
+            },
+        ]
+    };
+    let shown = || async {
+        let edition = store
+            .get_edition(edition.id)
+            .await
+            .expect("read")
+            .expect("edition");
+        (
+            edition.chapters_source,
+            edition.chapters.first().and_then(|c| c.title.clone()),
+        )
+    };
+    let not_manual = [ChaptersSource::File, ChaptersSource::Provider];
+
+    assert!(
+        store
+            .set_edition_chapters(
+                edition.id,
+                &chapters("Provider"),
+                ChaptersSource::Provider,
+                &not_manual
+            )
+            .await
+            .expect("provider over file")
+    );
+    assert_eq!(
+        shown().await,
+        (ChaptersSource::Provider, Some("Provider 1".into()))
+    );
+    assert!(
+        store
+            .set_edition_chapters(
+                edition.id,
+                &chapters("Manual"),
+                ChaptersSource::Manual,
+                &[
+                    ChaptersSource::File,
+                    ChaptersSource::Provider,
+                    ChaptersSource::Manual
+                ]
+            )
+            .await
+            .expect("manual over anything")
+    );
+    assert!(
+        !store
+            .set_edition_chapters(
+                edition.id,
+                &chapters("Provider"),
+                ChaptersSource::Provider,
+                &not_manual
+            )
+            .await
+            .expect("provider over manual"),
+        "a provider never replaces an administrator's chapters"
+    );
+    assert_eq!(
+        shown().await,
+        (ChaptersSource::Manual, Some("Manual 1".into()))
+    );
+    assert!(
+        !store
+            .set_edition_chapters(
+                EditionId::new(),
+                &chapters("Lost"),
+                ChaptersSource::Manual,
+                &not_manual
+            )
+            .await
+            .expect("unknown edition")
+    );
 
     store.delete_work(work.id).await.ok();
     store.delete_library(lib.id).await.ok();
@@ -13501,5 +14211,565 @@ async fn photo_timeline_and_derivations<S: Storage + ?Sized>(store: &S) {
             .await
             .expect("gone"),
         None
+    );
+}
+
+async fn segment_fetches_keep_remote_segments_through_failures<S: Storage + ?Sized>(store: &S) {
+    use noflex_core::{Segment, SegmentKind, SegmentSource};
+
+    use crate::domain::{SegmentFetch, SegmentFetchOutcome};
+
+    let lib = test_library("Segment Fetch Lib");
+    store.upsert_library(&lib).await.expect("library");
+    let now = OffsetDateTime::now_utc();
+    let work = make_work(lib.id, "Fetched", now);
+    store.upsert_work(&work).await.expect("work");
+    let edition = Edition {
+        runtime_ms: Some(1_400_000),
+        ..make_edition(work.id, "Default")
+    };
+    store.upsert_edition(&edition).await.expect("edition");
+    let untimed = make_edition(work.id, "Untimed");
+    store
+        .upsert_edition(&untimed)
+        .await
+        .expect("untimed edition");
+
+    let due = store
+        .editions_due_for_segment_fetch(now, 100)
+        .await
+        .expect("due");
+    assert!(due.contains(&edition.id), "never asked is due");
+    assert!(
+        !due.contains(&untimed.id),
+        "no runtime, nothing to check against"
+    );
+
+    let intro = Segment {
+        kind: SegmentKind::Intro,
+        source: SegmentSource::Remote,
+        start_ms: 0,
+        end_ms: 30_000,
+    };
+    let found = SegmentFetch {
+        edition_id: edition.id,
+        provider: Some("theintrodb".into()),
+        provider_name: Some("TheIntroDB".into()),
+        provider_url: Some("https://theintrodb.org".into()),
+        fetched_at: now,
+        next_fetch_at: now + time::Duration::days(30),
+        outcome: SegmentFetchOutcome::Found,
+        failures: 0,
+        message: None,
+    };
+    store
+        .record_segment_fetch(&found, Some(&[intro]))
+        .await
+        .expect("found");
+    assert_eq!(store.edition_segments(edition.id).await.unwrap(), [intro]);
+    assert!(
+        !store
+            .editions_due_for_segment_fetch(now, 100)
+            .await
+            .unwrap()
+            .contains(&edition.id),
+        "not due until next_fetch_at"
+    );
+
+    let failed = SegmentFetch {
+        outcome: SegmentFetchOutcome::Failed,
+        failures: 1,
+        message: Some("rate limited".into()),
+        next_fetch_at: now,
+        ..found.clone()
+    };
+    store
+        .record_segment_fetch(&failed, None)
+        .await
+        .expect("failed");
+    assert_eq!(
+        store.edition_segments(edition.id).await.unwrap(),
+        [intro],
+        "a failure keeps what was found"
+    );
+    assert_eq!(store.segment_fetch(edition.id).await.unwrap(), Some(failed));
+    assert!(
+        store
+            .editions_due_for_segment_fetch(now, 100)
+            .await
+            .unwrap()
+            .contains(&edition.id)
+    );
+
+    let manual = Segment {
+        kind: SegmentKind::Credits,
+        source: SegmentSource::Manual,
+        start_ms: 1_300_000,
+        end_ms: 1_400_000,
+    };
+    assert!(
+        matches!(
+            store.record_segment_fetch(&found, Some(&[manual])).await,
+            Err(StorageError::InvalidInput(_))
+        ),
+        "only remote segments are a fetch's"
+    );
+    assert!(store.reset_segment_fetches().await.unwrap() >= 1);
+    assert_eq!(store.segment_fetch(edition.id).await.unwrap(), None);
+}
+
+async fn integration_settings_round_trip<S: Storage + ?Sized>(store: &S) {
+    assert_eq!(store.integration_setting("segments").await.unwrap(), None);
+    store
+        .set_integration_setting("segments", r#"{"local":"fallback"}"#)
+        .await
+        .unwrap();
+    store
+        .set_integration_setting("segments", r#"{"local":"off"}"#)
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .integration_setting("segments")
+            .await
+            .unwrap()
+            .as_deref(),
+        Some(r#"{"local":"off"}"#)
+    );
+}
+
+fn make_request(user: UserId, key: &str) -> crate::requests::MediaRequest {
+    make_request_for(user, vec![noflex_core::ExternalId::new("examplecat", key)])
+}
+
+fn make_request_for(
+    user: UserId,
+    external_ids: Vec<noflex_core::ExternalId>,
+) -> crate::requests::MediaRequest {
+    use crate::requests::{
+        MediaRequest, RequestOptions, RequestOrigin, RequestQuality, RequestStatus,
+    };
+    let now = OffsetDateTime::now_utc();
+    MediaRequest {
+        id: noflex_core::MediaRequestId::new(),
+        kind: noflex_core::WorkKind::Series,
+        title: "Requested".into(),
+        year: Some(2024),
+        external_ids,
+        quality: RequestQuality::Standard,
+        seasons: vec![1, 2],
+        episodes: vec![],
+        monitor_future: false,
+        status: RequestStatus::Pending,
+        origin: RequestOrigin::Noflex,
+        requested_by: Some(user),
+        requested_by_name: None,
+        made_by: None,
+        created_at: now,
+        updated_at: now,
+        decided_by: None,
+        decided_at: None,
+        decision_note: None,
+        comment: Some("please".into()),
+        poster: Some("0f3c.jpg".into()),
+        aired: std::collections::BTreeMap::from([(1, 10), (2, 3)]),
+        aired_checked_at: Some(now.replace_nanosecond(0).unwrap_or(now)),
+        anime: false,
+        language: None,
+        library_id: None,
+        plugin_id: None,
+        connection_id: None,
+        options: RequestOptions::default(),
+        upstream_ref: None,
+        upstream_url: None,
+        upstream_state: None,
+        monitored: false,
+        progress: None,
+        downloads: vec![],
+        message: None,
+        attempts: 0,
+        next_sync_at: None,
+        last_synced_at: None,
+        work_id: None,
+    }
+}
+
+async fn media_requests_round_trip_and_dedupe<S: Storage + ?Sized>(store: &S) {
+    use crate::requests::{RequestEvent, RequestFilter, RequestPolicyOverride, RequestStatus};
+
+    let asker = make_user("requester", false);
+    let other = make_user("also-wants", false);
+    store.upsert_user(&asker).await.expect("asker");
+    store.upsert_user(&other).await.expect("other");
+    use noflex_core::{ExternalId, WorkKind};
+    let series = vec![
+        ExternalId::new("examplecat", "show/1399"),
+        ExternalId::new("imdb", "tt0944947"),
+    ];
+    let mut request = make_request_for(asker.id, series.clone());
+    store.upsert_media_request(&request).await.expect("insert");
+    assert_eq!(
+        store.get_media_request(request.id).await.unwrap().as_ref(),
+        Some(&request)
+    );
+    // Found by any id it carries, in any namespace, but only for its kind.
+    for ids in [
+        &series[..1],
+        &series[1..],
+        &[ExternalId::new("other", "x"), series[1].clone()][..],
+    ] {
+        assert_eq!(
+            store
+                .open_media_requests(WorkKind::Series, ids)
+                .await
+                .unwrap()
+                .iter()
+                .map(|r| r.id)
+                .collect::<Vec<_>>(),
+            [request.id],
+            "{ids:?}"
+        );
+    }
+    assert!(
+        store
+            .open_media_requests(WorkKind::Movie, &series)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .open_media_requests(WorkKind::Series, &[])
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    // A request's ids change with it.
+    request.external_ids = vec![series[1].clone()];
+    store.upsert_media_request(&request).await.unwrap();
+    assert!(
+        store
+            .open_media_requests(WorkKind::Series, &series[..1])
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    request.external_ids = series.clone();
+    store.upsert_media_request(&request).await.unwrap();
+
+    assert!(
+        store
+            .add_request_watcher(request.id, other.id)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !store
+            .add_request_watcher(request.id, other.id)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        store.request_watchers(request.id).await.unwrap(),
+        [other.id]
+    );
+    let for_other = store
+        .list_media_requests(&RequestFilter {
+            user: Some(other.id),
+            limit: 10,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        for_other.items.len(),
+        1,
+        "a watcher sees what they asked for"
+    );
+
+    let since = OffsetDateTime::now_utc() - time::Duration::days(1);
+    assert_eq!(
+        store
+            .count_user_requests(asker.id, noflex_core::WorkKind::Series, since)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        store
+            .count_user_requests(other.id, noflex_core::WorkKind::Series, since)
+            .await
+            .unwrap(),
+        0,
+        "joining counts toward nobody's quota"
+    );
+
+    let now = OffsetDateTime::now_utc();
+    request.status = RequestStatus::Approved;
+    request.next_sync_at = Some(now);
+    request.plugin_id = Some("sonarr".into());
+    request.connection_id = Some("c1".into());
+    request.upstream_ref = Some("series:5".into());
+    store.upsert_media_request(&request).await.expect("update");
+    assert!(
+        store
+            .media_requests_due(now, 10)
+            .await
+            .unwrap()
+            .iter()
+            .any(|r| r.id == request.id)
+    );
+    assert_eq!(
+        store
+            .media_request_by_upstream("sonarr", "c1", "series:5")
+            .await
+            .unwrap()
+            .map(|r| r.id),
+        Some(request.id)
+    );
+    let edit = vec![
+        crate::requests::RequestFieldChange {
+            field: crate::requests::RequestField::Quality,
+            key: None,
+            label: None,
+            from: Some("Standard".into()),
+            to: Some("4K".into()),
+        },
+        crate::requests::RequestFieldChange {
+            field: crate::requests::RequestField::Option,
+            key: Some("profile".into()),
+            label: Some("Quality profile".into()),
+            from: None,
+            to: Some("Ultra-HD".into()),
+        },
+    ];
+    for (action, to, changes) in [
+        ("created", RequestStatus::Pending, Vec::new()),
+        ("edited", RequestStatus::Pending, edit.clone()),
+        ("approved", RequestStatus::Approved, Vec::new()),
+    ] {
+        store
+            .append_request_event(&RequestEvent {
+                request_id: request.id,
+                at: now,
+                actor: Some(asker.id),
+                action: action.into(),
+                from_status: None,
+                to_status: Some(to),
+                detail: None,
+                changes,
+            })
+            .await
+            .unwrap();
+    }
+    let events = store.request_events(request.id).await.unwrap();
+    assert_eq!(
+        events.iter().map(|e| e.action.as_str()).collect::<Vec<_>>(),
+        ["created", "edited", "approved"]
+    );
+    assert_eq!(events[1].changes, edit, "an edit keeps what it changed");
+    let pending = store
+        .list_media_requests(&RequestFilter {
+            statuses: vec![RequestStatus::Pending],
+            limit: 10,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(pending.items.iter().all(|r| r.id != request.id));
+
+    request.status = RequestStatus::Available;
+    store.upsert_media_request(&request).await.unwrap();
+    assert!(
+        store
+            .open_media_requests(WorkKind::Series, &series)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        store.request_watchers(request.id).await.unwrap(),
+        [other.id],
+        "updating a request keeps who else asked"
+    );
+    assert_eq!(
+        store.request_events(request.id).await.unwrap().len(),
+        3,
+        "and its audit trail"
+    );
+
+    let policy = RequestPolicyOverride {
+        request_uhd: Some(true),
+        movie_quota: Some(3),
+        ..Default::default()
+    };
+    store
+        .set_user_request_policy(asker.id, Some(&policy))
+        .await
+        .unwrap();
+    assert_eq!(
+        store.user_request_policy(asker.id).await.unwrap(),
+        Some(policy)
+    );
+    store.set_user_request_policy(asker.id, None).await.unwrap();
+    assert_eq!(store.user_request_policy(asker.id).await.unwrap(), None);
+
+    // Pages are newest first and resume after the cursor.
+    for i in 0..3 {
+        store
+            .upsert_media_request(&make_request(asker.id, &format!("movie/{i}")))
+            .await
+            .unwrap();
+    }
+    let first = store
+        .list_media_requests(&RequestFilter {
+            user: Some(asker.id),
+            limit: 2,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(first.items.len(), 2);
+    let rest = store
+        .list_media_requests(&RequestFilter {
+            user: Some(asker.id),
+            limit: 10,
+            cursor: first.next_cursor.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(rest.items.len(), 2);
+    assert!(
+        rest.items
+            .iter()
+            .all(|r| first.items.iter().all(|f| f.id != r.id))
+    );
+}
+
+async fn notifications_and_watchlist_belong_to_their_user<S: Storage + ?Sized>(store: &S) {
+    use crate::requests::{Notification, NotificationKind, WatchlistItem};
+
+    let me = make_user("notified", false);
+    let them = make_user("not-me", false);
+    store.upsert_user(&me).await.unwrap();
+    store.upsert_user(&them).await.unwrap();
+    let now = OffsetDateTime::now_utc();
+    for (i, user) in [me.id, me.id, them.id].into_iter().enumerate() {
+        store
+            .insert_notification(&Notification {
+                id: noflex_core::NotificationId::new(),
+                user_id: user,
+                kind: NotificationKind::RequestAvailable,
+                title: format!("Ready {i}"),
+                body: None,
+                request_id: None,
+                report_id: None,
+                work_id: None,
+                created_at: now,
+                read_at: None,
+            })
+            .await
+            .unwrap();
+    }
+    assert_eq!(store.unread_notification_count(me.id).await.unwrap(), 2);
+    let page = store
+        .list_notifications(me.id, true, 10, None)
+        .await
+        .unwrap();
+    assert_eq!(page.items.len(), 2);
+    assert_eq!(page.items[0].title, "Ready 1", "newest first");
+    assert_eq!(
+        store
+            .mark_notifications_read(them.id, &[page.items[0].id])
+            .await
+            .unwrap(),
+        0,
+        "nobody marks another's"
+    );
+    assert_eq!(
+        store
+            .mark_notifications_read(me.id, &[page.items[0].id])
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(store.unread_notification_count(me.id).await.unwrap(), 1);
+    assert_eq!(store.mark_notifications_read(me.id, &[]).await.unwrap(), 1);
+    assert_eq!(store.unread_notification_count(them.id).await.unwrap(), 1);
+
+    use noflex_core::{ExternalId, WorkKind};
+    let ids = vec![
+        ExternalId::new("examplecat", "film/603"),
+        ExternalId::new("imdb", "tt0133093"),
+    ];
+    let mut item = WatchlistItem {
+        user_id: me.id,
+        key: "0193b3c2-0000-7000-8000-000000000001".into(),
+        kind: WorkKind::Movie,
+        title: "The Matrix".into(),
+        year: Some(1999),
+        external_ids: ids.clone(),
+        poster: Some("4be1.jpg".into()),
+        added_at: now.replace_nanosecond(0).unwrap_or(now),
+    };
+    store.upsert_watchlist_item(&item).await.unwrap();
+    store.upsert_watchlist_item(&item).await.unwrap();
+    assert_eq!(
+        store.watchlist(me.id).await.unwrap(),
+        std::slice::from_ref(&item)
+    );
+    assert!(store.watchlist(them.id).await.unwrap().is_empty());
+    for probe in [&ids[..1], &ids[1..]] {
+        assert_eq!(
+            store
+                .watchlist_item_matching(me.id, WorkKind::Movie, probe)
+                .await
+                .unwrap()
+                .map(|i| i.key),
+            Some(item.key.clone()),
+            "found by any of its ids"
+        );
+    }
+    assert!(
+        store
+            .watchlist_item_matching(me.id, WorkKind::Series, &ids)
+            .await
+            .unwrap()
+            .is_none(),
+        "only of its kind"
+    );
+    assert!(
+        store
+            .watchlist_item_matching(them.id, WorkKind::Movie, &ids)
+            .await
+            .unwrap()
+            .is_none(),
+        "only on its user's list"
+    );
+    item.external_ids = ids[1..].to_vec();
+    store.upsert_watchlist_item(&item).await.unwrap();
+    assert!(
+        store
+            .watchlist_item_matching(me.id, WorkKind::Movie, &ids[..1])
+            .await
+            .unwrap()
+            .is_none(),
+        "an item's ids change with it"
+    );
+    assert_eq!(
+        store.remove_watchlist_item(me.id, &item.key).await.unwrap(),
+        Some(item.clone())
+    );
+    assert_eq!(
+        store.remove_watchlist_item(me.id, &item.key).await.unwrap(),
+        None
+    );
+    assert!(
+        store
+            .watchlist_item_matching(me.id, WorkKind::Movie, &ids)
+            .await
+            .unwrap()
+            .is_none()
     );
 }

@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use async_graphql::{Context, InputObject, Object, SimpleObject};
 use noflex_core::{
-    ExternalId, ExternalIdKind, InviteId, LibraryId, LinkedServerId, PlayTarget, PlayTargetKind,
-    UserId, UserRole, WorkId, WorkKind,
+    ExternalId, ExternalIdView, IdSubject, InviteId, LibraryId, LinkedServerId, PlayTarget,
+    PlayTargetKind, UserId, UserRole, WorkId, WorkKind,
 };
 use noflex_storage::{
     Storage,
@@ -67,10 +67,12 @@ pub struct CreatedInvite {
 
 /// One title's watch state, in terms another server can match.
 #[derive(SimpleObject, InputObject, Debug, Clone)]
-#[graphql(input_name = "WatchSyncItemInput")]
+#[graphql(input_name = "WatchSyncItemInput", complex)]
 pub struct WatchSyncItem {
-    /// Provider IDs of the movie, or of the series for an episode. Paths and
-    /// other server-local IDs never appear here, so nothing syncs on a guess.
+    /// Provider IDs of the movie, or of the series for an episode, in any
+    /// namespace. Paths and other server-local IDs never appear here, so
+    /// nothing syncs on a guess.
+    #[graphql(skip_output)]
     pub external_ids: Vec<ExternalId>,
     /// Set for an episode, with `episode`.
     pub season: Option<i32>,
@@ -80,6 +82,21 @@ pub struct WatchSyncItem {
     pub last_played: OffsetDateTime,
 }
 
+#[async_graphql::ComplexObject]
+impl WatchSyncItem {
+    /// Provider IDs of the movie, or of the series for an episode, in any
+    /// namespace. Paths and other server-local IDs never appear here, so
+    /// nothing syncs on a guess.
+    async fn external_ids(&self, ctx: &async_graphql::Context<'_>) -> Vec<ExternalIdView> {
+        let kind = if self.season.is_some() {
+            WorkKind::Series
+        } else {
+            WorkKind::Movie
+        };
+        ExternalIdView::list(ctx, &self.external_ids, IdSubject::Work(kind))
+    }
+}
+
 /// The series or movie to match on: `work` itself unless it's an episode, and the
 /// season and episode number within it.
 async fn sync_identity(
@@ -87,7 +104,7 @@ async fn sync_identity(
     work: &Work,
 ) -> async_graphql::Result<Option<(Vec<ExternalId>, Option<(i32, i32)>)>> {
     if work.kind != WorkKind::Episode {
-        return Ok(Some((work.provider_ids(), None)));
+        return Ok(Some((work.external_ids.clone(), None)));
     }
     let (Some(season), Some(episode)) = (work.parent_index, work.index_number) else {
         return Ok(None);
@@ -96,7 +113,7 @@ async fn sync_identity(
         .series_of_episode(storage.as_ref())
         .await
         .map_err(gql_err)?;
-    Ok(series.map(|series| (series.provider_ids(), Some((season, episode)))))
+    Ok(series.map(|series| (series.external_ids, Some((season, episode)))))
 }
 
 /// The local work an incoming item means, if exactly one provider ID leads to it.
@@ -104,15 +121,8 @@ async fn sync_target(
     storage: &Arc<dyn Storage>,
     item: &WatchSyncItem,
 ) -> async_graphql::Result<Option<WorkId>> {
-    for id in item
-        .external_ids
-        .iter()
-        .filter(|id| id.kind != ExternalIdKind::Custom)
-    {
-        let matches = storage
-            .works_by_external_id(id.kind, &id.value)
-            .await
-            .map_err(gql_err)?;
+    for id in ExternalId::normalize_all(item.external_ids.iter().cloned()) {
+        let matches = storage.works_by_external_id(&id).await.map_err(gql_err)?;
         let wanted_kinds: &[WorkKind] = if item.season.is_some() {
             &[WorkKind::Series]
         } else {

@@ -111,6 +111,240 @@ type AccountDeletion {
 }
 
 """
+One acquisition service connection.
+"""
+type AcquisitionConnection {
+	pluginId: String!
+	pluginName: String!
+	connectionId: String!
+	name: String!
+	quality4K: Boolean!
+	anime: Boolean!
+	"""
+	Null when it can't be reached; `error` says why.
+	"""
+	service: String
+	version: String
+	kinds: [WorkKind!]!
+	"""
+	The id namespaces it finds titles by; empty for any.
+	"""
+	namespaces: [String!]!
+	"""
+	What may be chosen about how it fetches, as it describes it.
+	"""
+	options: [AcquisitionOptionField!]!
+	"""
+	What it can do: `MOVIES`, `SEASONS`, `QUALITY_4K`, `CANCEL`,
+	`MIRROR`, ...
+	"""
+	capabilities: [String!]!
+	warnings: [String!]!
+	error: String
+}
+
+"""
+One value an acquisition option offers.
+"""
+type AcquisitionOptionChoice {
+	value: String!
+	label: String!
+	"""
+	Free space for a folder, a profile's cutoff.
+	"""
+	detail: String
+	"""
+	Offered only for these kinds; empty for any.
+	"""
+	kinds: [WorkKind!]!
+	"""
+	Offered only for a 4K request (true) or a standard one (false);
+	null for either.
+	"""
+	quality4K: Boolean
+	"""
+	Offered only while the option `dependsOn` names holds this value;
+	with that option unset, its default choice counts.
+	"""
+	parent: String
+	"""
+	What the service uses when nothing is chosen.
+	"""
+	isDefault: Boolean!
+}
+
+"""
+Something a route, or a requester allowed to, may choose about how a
+connection fetches a title, as the connection describes it.
+"""
+type AcquisitionOptionField {
+	"""
+	What its value is set under, in `AcquisitionOptionValueInput.key`.
+	"""
+	key: String!
+	label: String!
+	description: String
+	kind: AcquisitionOptionKind!
+	"""
+	Asked only of requests for these kinds; empty for any.
+	"""
+	kinds: [WorkKind!]!
+	"""
+	Another option's key whose value narrows `choices` by their `parent`.
+	"""
+	dependsOn: String
+	choices: [AcquisitionOptionChoice!]!
+}
+
+"""
+How an acquisition option is set, which picks its form field.
+"""
+enum AcquisitionOptionKind {
+	"""
+	One of its choices.
+	"""
+	CHOICE
+	"""
+	Any number of its choices.
+	"""
+	MULTI_CHOICE
+	"""
+	`true` or `false`.
+	"""
+	SWITCH
+	TEXT
+}
+
+"""
+One option chosen for a request, for showing.
+"""
+type AcquisitionOptionSetting {
+	key: String!
+	"""
+	What the connection calls the option ("Quality profile"); its key
+	when it can't say.
+	"""
+	label: String!
+	values: [String!]!
+	"""
+	`values` as the connection names them, in the same order.
+	"""
+	labels: [String!]!
+}
+
+"""
+What was chosen for one of a connection's options.
+"""
+type AcquisitionOptionValue {
+	key: String!
+	"""
+	One value for a choice, a switch (`true` or `false`) or text; any
+	number for a multi-choice.
+	"""
+	values: [String!]!
+}
+
+"""
+What was chosen for one of a connection's options.
+"""
+input AcquisitionOptionValueInput {
+	key: String!
+	"""
+	One value for a choice, a switch (`true` or `false`) or text; any
+	number for a multi-choice.
+	"""
+	values: [String!]!
+}
+
+"""
+Where requests matching it go, and how. Routes are tried in order; the
+first whose conditions all hold takes the request.
+"""
+type AcquisitionRoute {
+	name: String!
+	enabled: Boolean!
+	"""
+	`MOVIE` and/or `SERIES`; empty for both.
+	"""
+	kinds: [WorkKind!]!
+	"""
+	Null for either.
+	"""
+	quality: RequestQuality
+	"""
+	True for anime only, false for anything but; null for either.
+	"""
+	anime: Boolean
+	"""
+	ISO 639-1 original languages; empty for any.
+	"""
+	languages: [String!]!
+	"""
+	Requests aimed at this library; null for any.
+	"""
+	libraryId: ID
+	"""
+	Requests from these users; empty for anyone.
+	"""
+	users: [ID!]!
+	pluginId: String!
+	connectionId: String!
+	"""
+	Search at once; null leaves it to the connection's default.
+	"""
+	searchNow: Boolean
+	"""
+	The connection's own options, by the keys it describes them under;
+	one left out is its default.
+	"""
+	options: [AcquisitionOptionValue!]!
+}
+
+"""
+Where requests matching it go, and how. Routes are tried in order; the
+first whose conditions all hold takes the request.
+"""
+input AcquisitionRouteInput {
+	name: String!
+	enabled: Boolean!
+	"""
+	`MOVIE` and/or `SERIES`; empty for both.
+	"""
+	kinds: [WorkKind!]!
+	"""
+	Null for either.
+	"""
+	quality: RequestQuality
+	"""
+	True for anime only, false for anything but; null for either.
+	"""
+	anime: Boolean
+	"""
+	ISO 639-1 original languages; empty for any.
+	"""
+	languages: [String!]!
+	"""
+	Requests aimed at this library; null for any.
+	"""
+	libraryId: ID
+	"""
+	Requests from these users; empty for anyone.
+	"""
+	users: [ID!]!
+	pluginId: String!
+	connectionId: String!
+	"""
+	Search at once; null leaves it to the connection's default.
+	"""
+	searchNow: Boolean
+	"""
+	The connection's own options, by the keys it describes them under;
+	one left out is its default.
+	"""
+	options: [AcquisitionOptionValueInput!]!
+}
+
+"""
 An active playback, for the admin dashboard.
 """
 type ActiveStream {
@@ -556,6 +790,11 @@ enum BackgroundStep {
 	MATCHING_EPISODES
 	FETCHING_ARTWORK
 	FETCHING_RATINGS
+	"""
+	Asking more providers for what a title's match left empty, such as
+	a book's series.
+	"""
+	FILLING_IN_DETAILS
 	EPISODE_THUMBNAILS
 	MOVIE_ART
 	TRICKPLAY
@@ -571,6 +810,18 @@ enum BackgroundStep {
 	Reading the picture for end credits.
 	"""
 	READING_CREDITS
+	"""
+	Asking marker providers about films and episodes.
+	"""
+	FETCHING_MARKERS
+	"""
+	Submitting and syncing requests with acquisition services.
+	"""
+	SYNCING_REQUESTS
+	"""
+	Checking requests against what the library now holds.
+	"""
+	CHECKING_REQUESTS
 	"""
 	Advancing media analysis jobs by one checkpoint.
 	"""
@@ -670,6 +921,16 @@ enum BackgroundTaskKind {
 	Finding intros, recaps and credits.
 	"""
 	SEGMENTS
+	"""
+	Asking marker providers (TheIntroDB, ...) for intros, recaps and
+	credits.
+	"""
+	SEGMENT_PROVIDERS
+	"""
+	Handing approved requests to acquisition services and following
+	them until the library plays them.
+	"""
+	REQUESTS
 	"""
 	Running granted media analysis providers.
 	"""
@@ -797,9 +1058,109 @@ type BinaryInfo {
 	error: String
 }
 
+"""
+An author or a series on a shelf of books: how many of the shelf's
+books it holds, and the first of them.
+"""
+type BookGroup {
+	"""
+	The author's `person` tag or the series' `series` tag.
+	"""
+	tag: Tag!
+	"""
+	The name as the shelf orders and heads it: an author's surname first
+	("Le Guin, Ursula K."), a series' as written.
+	"""
+	sortName: String!
+	"""
+	How many of the shelf's books it holds.
+	"""
+	workCount: Int!
+	"""
+	Its first books in its own order: a series' by position, an
+	author's by series, position and title.
+	"""
+	works: [Work!]!
+	"""
+	The tag's id, which a shelf lists once, so it identifies the group too.
+	"""
+	id: ID!
+}
+
+type BookGroupConnection {
+	"""
+	Information to aid in pagination.
+	"""
+	pageInfo: PageInfo!
+	"""
+	A list of edges.
+	"""
+	edges: [BookGroupEdge!]!
+	"""
+	A list of nodes.
+	"""
+	nodes: [BookGroup!]!
+}
+
+"""
+An edge in a connection.
+"""
+type BookGroupEdge {
+	"""
+	The item at the end of the edge
+	"""
+	node: BookGroup!
+	"""
+	A cursor for use in pagination
+	"""
+	cursor: String!
+}
+
+"""
+What a shelf of books gathers its books under.
+"""
+enum BookGrouping {
+	"""
+	The people credited as a book's authors, by surname.
+	"""
+	AUTHOR
+	"""
+	The series a book is in, by name.
+	"""
+	SERIES
+}
+
 type Chapter {
 	positionMs: Int!
 	title: String
+}
+
+"""
+A chapter an administrator sets by hand.
+"""
+input ChapterInput {
+	positionMs: Int!
+	title: String
+}
+
+"""
+Where an edition's chapters came from. A provider's replace only the
+files' and an earlier provider's; an administrator's are replaced only
+by an administrator.
+"""
+enum ChaptersSource {
+	"""
+	Read from the media files by the scanner, or none at all.
+	"""
+	FILE
+	"""
+	A metadata provider's, timed against this edition's runtime.
+	"""
+	PROVIDER
+	"""
+	Set by an administrator.
+	"""
+	MANUAL
 }
 
 """
@@ -976,6 +1337,10 @@ enum ContentCategory {
 	ANIME
 	MUSIC
 	AUDIOBOOKS
+	"""
+	Ebooks.
+	"""
+	BOOKS
 	PHOTOS
 }
 
@@ -1382,6 +1747,378 @@ type DirectoryListing {
 	truncated: Boolean!
 }
 
+type DiscoverChoice {
+	"""
+	What `DiscoverFilterInput` takes. Not an `id`: the same value names
+	different things across facets (genre 35, service 35), and clients'
+	caches merge objects by their `id`.
+	"""
+	value: String!
+	name: String!
+	"""
+	A studio's, network's or streaming service's logo in its own
+	colours, or a backdrop from a title in a genre.
+	"""
+	image: DiscoverImage
+}
+
+type DiscoverCollection {
+	id: ExternalId!
+	name: String!
+	overview: String
+	posterUrl: String
+	backdropUrl: String
+	"""
+	Every part in release order, each marked as in the library or not,
+	which shows what's missing from a franchise.
+	"""
+	parts: [DiscoverItem!]!
+}
+
+type DiscoverEpisode {
+	season: Int!
+	episode: Int!
+	title: String!
+	airDate: String
+	runtimeMs: Int
+	overview: String
+	stillUrl: String
+	"""
+	Whether the library holds it.
+	"""
+	inLibrary: Boolean!
+}
+
+"""
+What a filter can name.
+"""
+enum DiscoverFacet {
+	GENRE
+	"""
+	Production companies.
+	"""
+	STUDIO
+	"""
+	Where a series airs or premieres.
+	"""
+	NETWORK
+	KEYWORD
+	"""
+	Where titles stream in the server's discovery region.
+	"""
+	STREAMING_SERVICE
+	"""
+	ISO 639-1 original languages.
+	"""
+	LANGUAGE
+	"""
+	ISO 3166-1 regions the provider knows releases and streaming for.
+	"""
+	REGION
+}
+
+"""
+A slice of the catalogue. Ids come from `discoverChoices`; empty lists
+and absent bounds don't narrow it. Studios, networks, keywords and
+streaming services each match a title carrying any one of theirs.
+"""
+input DiscoverFilterInput {
+	genres: [String!]! = []
+	genreMatch: DiscoverMatch! = ANY
+	studios: [String!]! = []
+	"""
+	Series only.
+	"""
+	networks: [String!]! = []
+	keywords: [String!]! = []
+	"""
+	Streaming in the server's discovery region.
+	"""
+	streamingServices: [String!]! = []
+	"""
+	`YYYY-MM-DD`, inclusive: a film's first release, a series' first
+	air date.
+	"""
+	releasedFrom: String
+	releasedTo: String
+	"""
+	Out of 10.
+	"""
+	minRating: Float
+	minVotes: Int
+	"""
+	Minutes, inclusive; a series' episode runtime.
+	"""
+	minRuntime: Int
+	maxRuntime: Int
+	"""
+	ISO 639-1.
+	"""
+	originalLanguage: String
+	sort: DiscoverSort! = POPULARITY
+	ascending: Boolean! = false
+}
+
+type DiscoverImage {
+	"""
+	A card-sized rendition; add `?size=full` for the original.
+	"""
+	url: String!
+	"""
+	How light the image's marks are, which says what tile a logo shows
+	on. The server measures it from the image's own pixels the first
+	time it's asked, so asking costs a fetch then; select it only for
+	logos. Null when it couldn't be measured in time: draw a mid tile.
+	"""
+	tone: ImageTone
+}
+
+"""
+Where a list is aimed.
+"""
+input DiscoverInput {
+	"""
+	For `RECOMMENDED`, `SIMILAR`, `PERSON_CREDITS` and `COLLECTION`:
+	every id the client has for the title, person or collection, in any
+	namespace. Each is tried in turn until a provider knows one.
+	"""
+	ids: [ExternalIdInput!]! = []
+	"""
+	For `SEARCH`.
+	"""
+	query: String
+	"""
+	For `FILTERED`.
+	"""
+	filter: DiscoverFilterInput
+}
+
+type DiscoverItem {
+	"""
+	`MOVIE` or `SERIES`.
+	"""
+	kind: WorkKind!
+	"""
+	The plugin that described it.
+	"""
+	provider: String!
+	"""
+	Every id the provider knows it by, which `discoverTitle`,
+	`requestMedia` and `addToWatchlist` take back.
+	"""
+	externalIds: [ExternalId!]!
+	title: String!
+	originalTitle: String
+	year: Int
+	releaseDate: String
+	overview: String
+	posterUrl: String
+	backdropUrl: String
+	"""
+	Out of 10.
+	"""
+	rating: Float
+	genres: [String!]!
+	originalLanguage: String
+	"""
+	For a person's credits: their role or character.
+	"""
+	credit: String
+	"""
+	The library's work for it, when the caller can see one.
+	"""
+	work: Work
+	"""
+	The open request for it the caller can see, if any.
+	"""
+	request: MediaRequest
+	"""
+	Whether it's on the caller's watchlist.
+	"""
+	onWatchlist: Boolean!
+}
+
+"""
+A list to browse.
+"""
+enum DiscoverList {
+	TRENDING_TODAY
+	TRENDING_THIS_WEEK
+	POPULAR
+	"""
+	Not yet released, soonest first.
+	"""
+	UPCOMING
+	"""
+	In cinemas, or airing now.
+	"""
+	NOW_SHOWING
+	TOP_RATED
+	"""
+	Recommended for viewers of `id`.
+	"""
+	RECOMMENDED
+	"""
+	Like `id`.
+	"""
+	SIMILAR
+	"""
+	Everything the person `id` is credited on.
+	"""
+	PERSON_CREDITS
+	"""
+	The parts of the collection `id`.
+	"""
+	COLLECTION
+	"""
+	Titles matching `query`.
+	"""
+	SEARCH
+	"""
+	The titles `filter` lets through.
+	"""
+	FILTERED
+}
+
+"""
+Whether a title must carry every genre a filter names, or any one.
+"""
+enum DiscoverMatch {
+	ANY
+	ALL
+}
+
+type DiscoverPage {
+	items: [DiscoverItem!]!
+	page: Int!
+	totalPages: Int!
+	"""
+	How many titles the whole list holds, when the provider says.
+	"""
+	totalResults: Int
+}
+
+type DiscoverPerson {
+	name: String!
+	"""
+	The character played, or the job.
+	"""
+	role: String
+	externalIds: [ExternalId!]!
+	photoUrl: String
+}
+
+type DiscoverPersonDetails {
+	person: DiscoverPerson!
+	biography: String
+	birthday: String
+	deathday: String
+	placeOfBirth: String
+	knownFor: String
+}
+
+type DiscoverSeason {
+	"""
+	`0` for specials.
+	"""
+	number: Int!
+	title: String!
+	airDate: String
+	"""
+	Every episode listed, aired or not; `0` when it isn't known.
+	"""
+	episodeCount: Int!
+	"""
+	How many of its episodes have aired, when known: what `availability`
+	counts against, so `FULL` means every aired episode.
+	"""
+	airedEpisodeCount: Int
+	overview: String
+	posterUrl: String
+	"""
+	How many of its episodes the library holds.
+	"""
+	episodesInLibrary: Int!
+	"""
+	How much of the season the library holds: `FULL` once every aired
+	episode is here.
+	"""
+	availability: LibraryAvailability!
+	"""
+	Filled by `discoverSeason`; empty in `discoverTitle`.
+	"""
+	episodes: [DiscoverEpisode!]!
+}
+
+"""
+How a filtered list is ordered.
+"""
+enum DiscoverSort {
+	POPULARITY
+	RATING
+	"""
+	A film's release, a series' first air date.
+	"""
+	RELEASE_DATE
+	TITLE
+}
+
+type DiscoverTitle {
+	item: DiscoverItem!
+	tagline: String
+	runtimeMs: Int
+	"""
+	"Released", "Returning Series", "Ended", ...
+	"""
+	status: String
+	certification: String
+	studios: [String!]!
+	cast: [DiscoverPerson!]!
+	crew: [DiscoverPerson!]!
+	"""
+	Each season, with how much of it the library holds.
+	"""
+	seasons: [DiscoverSeason!]!
+	collection: DiscoverCollection
+	nextAirDate: String
+	"""
+	Anime, which requests route to anime configurations.
+	"""
+	anime: Boolean!
+	trailerUrl: String
+	"""
+	How much of it the library holds for the caller: for a series,
+	against the episodes that have aired.
+	"""
+	availability: LibraryAvailability!
+}
+
+"""
+What clients check before showing Discover and Request.
+"""
+type DiscoveryStatus {
+	"""
+	Show Discover: the caller may browse and a provider is set up.
+	"""
+	enabled: Boolean!
+	canRequestMovies: Boolean!
+	canRequestSeries: Boolean!
+	canRequestUhd: Boolean!
+	"""
+	A discovery provider is loaded.
+	"""
+	providers: Boolean!
+	"""
+	An acquisition service connection is set up.
+	"""
+	acquisition: Boolean!
+	"""
+	Where discovery counts upcoming and in-cinema films and streaming services: an
+	ISO 3166-1 alpha-2 code.
+	"""
+	region: String!
+}
+
 """
 Drive throughput, read from the OS's block device counters. Linux
 only: elsewhere `devices` is empty and `server` `None`.
@@ -1528,11 +2265,74 @@ type Edition {
 	runtimeMs: Int
 	chapters: [Chapter!]!
 	"""
+	Where `chapters` came from, which decides what may replace them.
+	"""
+	chaptersSource: ChaptersSource!
+	"""
+	The printing or recording a book's or an audiobook's edition holds;
+	null for any other edition, and for one nothing is known of.
+	"""
+	book: EditionBook
+	"""
 	The recap, intro, credits and preview, where found, in order. Clients
 	offer to skip each.
 	"""
 	segments: [Segment!]!
+	"""
+	When marker providers were last asked about this edition, whose
+	answer its remote segments are, and when they're asked again. Null
+	before they ever were.
+	"""
+	segmentFetch: SegmentFetch
 	trickplay: TrickplayAsset
+}
+
+"""
+What a book's or an audiobook recording's edition says of itself: the
+printing or recording that the files hold. Absent for every other
+edition.
+"""
+type EditionBook {
+	subtitle: String
+	"""
+	The edition's own name, like "Anniversary Edition".
+	"""
+	editionTitle: String
+	publisher: String
+	imprint: String
+	"""
+	ISO 639-1.
+	"""
+	language: String
+	"""
+	When this edition or recording came out: `YYYY`, `YYYY-MM` or
+	`YYYY-MM-DD`. The book's first publication is the work's
+	`releaseDate`.
+	"""
+	releaseDate: String
+	pageCount: Int
+	"""
+	Null when nobody says.
+	"""
+	abridged: Boolean
+	"""
+	A full-cast production rather than a reading.
+	"""
+	dramatized: Boolean!
+	"""
+	ISBN-13, digits only.
+	"""
+	isbn: String
+	"""
+	Upper-case.
+	"""
+	asin: String
+	"""
+	The files' format, lower-case: an ebook's best (`epub`, `azw3`,
+	`mobi`, `pdf`, `cbz`, `cbr`), or an audiobook's container (`m4b`,
+	`mp3`, ...).
+	"""
+	format: String
 }
 
 """
@@ -1643,6 +2443,19 @@ type EpgProgramEdge {
 	A cursor for use in pagination
 	"""
 	cursor: String!
+}
+
+"""
+One episode a request names.
+"""
+type EpisodeNumber {
+	season: Int!
+	episode: Int!
+}
+
+input EpisodeNumberInput {
+	season: Int!
+	episode: Int!
 }
 
 """
@@ -1760,28 +2573,37 @@ type ExternalAuthStart {
 	authorizationUrl: String!
 }
 
+"""
+An id as clients show it: opaque, with its label and link worked out by
+the server.
+"""
 type ExternalId {
-	kind: ExternalIdKind!
+	namespace: String!
 	value: String!
+	"""
+	What to call it ("TMDB"); the namespace itself when nothing loaded
+	describes it.
+	"""
+	label: String!
+	"""
+	Where it leads, when its namespace says.
+	"""
+	url: String
 }
 
+"""
+An identifier in a namespace: a provider's record of something, or a
+standard identifier. Two ids name the same thing only when both parts are
+equal, and an id is always read together with the kind of what it names,
+as one provider's film and series ids may overlap.
+"""
 input ExternalIdInput {
-	kind: ExternalIdKind!
+	"""
+	Lowercase ASCII letters, digits and inner hyphens: `isbn`, `imdb`,
+	or a plugin's (`tmdb`, `musicbrainz-release-group`).
+	"""
+	namespace: String!
 	value: String!
-}
-
-"""
-Cross-references to external metadata sources.
-"""
-enum ExternalIdKind {
-	TMDB
-	TVDB
-	IMDB
-	MUSIC_BRAINZ_RELEASE_GROUP
-	MUSIC_BRAINZ_ARTIST
-	MUSIC_BRAINZ_RECORDING
-	ANI_DB
-	CUSTOM
 }
 
 """
@@ -1872,6 +2694,18 @@ enum HookKind {
 	METADATA
 	IMAGE
 	SUBTITLE
+	"""
+	Remote recap, intro and credits markers.
+	"""
+	SEGMENTS
+	"""
+	Titles outside the library.
+	"""
+	DISCOVERY
+	"""
+	Services that fetch what viewers request.
+	"""
+	ACQUISITION
 	EVENT_CONSUMER
 	USER_LINK
 	AUTH
@@ -2010,6 +2844,24 @@ enum ImageTargetKind {
 	WORK
 	EDITION
 	TAG
+}
+
+"""
+How light an image's marks are.
+"""
+enum ImageTone {
+	"""
+	Light marks: draw it on a dark tile.
+	"""
+	LIGHT
+	"""
+	Dark or colourful marks: draw it on a light tile.
+	"""
+	DARK
+	"""
+	Light and dark both meet its edge: draw it on a mid tone.
+	"""
+	MIXED
 }
 
 type IndexScanRun {
@@ -2232,6 +3084,15 @@ type Library {
 }
 
 """
+How much of a title the library holds for the caller.
+"""
+enum LibraryAvailability {
+	NONE
+	PARTIAL
+	FULL
+}
+
+"""
 A library-level override of per-work anime classification.
 """
 enum LibraryCategory {
@@ -2304,6 +3165,10 @@ enum LibraryKind {
 	SHOWS
 	MUSIC
 	AUDIOBOOKS
+	"""
+	Ebooks: EPUB, PDF and comic archives.
+	"""
+	BOOKS
 	PHOTOS
 	MIXED
 }
@@ -2437,6 +3302,21 @@ type LoadAverage {
 	one: Float!
 	five: Float!
 	fifteen: Float!
+}
+
+"""
+When the server's own detection runs beside marker providers.
+"""
+enum LocalDetection {
+	"""
+	Always; a provider's markers outrank what it finds.
+	"""
+	ALWAYS
+	"""
+	Only for editions no provider has markers for.
+	"""
+	FALLBACK
+	OFF
 }
 
 """
@@ -2815,11 +3695,203 @@ type MediaFile {
 	"""
 	probe: JSON!
 	"""
+	A book's file as stored, with byte ranges: what a reader opens an
+	ebook's EPUB or PDF by, and what a player plays an audiobook's part
+	by when it plays the file as it is. Relative to the server; it lasts
+	six hours, so ask again for a fresh one. Null for anything but a
+	book's file, as films and photos have their own ways out.
+	"""
+	fileUrl: String
+	"""
 	Every subtitle track there is to pick: muxed in, sidecars beside the
 	file, then those downloaded from a provider, oldest first. A track's
 	position here is the index `burnSubtitle` and `subtitles` use.
 	"""
 	subtitleTracks: [SubtitleTrack!]!
+}
+
+type MediaRequest {
+	id: ID!
+	"""
+	`MOVIE` or `SERIES`.
+	"""
+	kind: WorkKind!
+	title: String!
+	year: Int
+	"""
+	Every id the title carries, in any namespace.
+	"""
+	externalIds: [ExternalId!]!
+	quality: RequestQuality!
+	"""
+	Seasons asked for; empty for a film or a whole series.
+	"""
+	seasons: [Int!]!
+	episodes: [EpisodeNumber!]!
+	monitorFuture: Boolean!
+	"""
+	Where the request is. Only the library makes it available.
+	"""
+	status: RequestStatus!
+	origin: RequestOrigin!
+	createdAt: DateTime!
+	updatedAt: DateTime!
+	decidedAt: DateTime
+	"""
+	What an administrator said approving or rejecting it.
+	"""
+	decisionNote: String
+	comment: String
+	"""
+	Its poster, as kept when it was asked for.
+	"""
+	posterUrl: String
+	"""
+	Download progress in [0, 1] while the service downloads it.
+	"""
+	progress: Float
+	downloads: [RequestDownload!]!
+	"""
+	What went wrong, or what the service says about it.
+	"""
+	message: String
+	"""
+	The acquisition service's own state (`downloading`, `missing`).
+	"""
+	upstreamState: String
+	"""
+	Whether the service watches for it.
+	"""
+	monitored: Boolean!
+	"""
+	Whether the caller made it.
+	"""
+	mine: Boolean!
+	"""
+	Who asked for it. Viewers see only whether it was them; for
+	administrators, the requester.
+	"""
+	requestedBy: User
+	"""
+	The administrator who made it for its requester. Administrators
+	only.
+	"""
+	madeBy: User
+	"""
+	An administrator made it for its requester.
+	"""
+	onBehalf: Boolean!
+	"""
+	A mirrored request's requester as the service named them, when
+	they have no account here. Administrators only.
+	"""
+	requestedByName: String
+	"""
+	How many others also asked for it.
+	"""
+	alsoRequestedBy: Int!
+	"""
+	The library work that fulfils it, once the viewer can play some.
+	"""
+	work: Work
+	"""
+	Which service acquires it, and its link there. Administrators only.
+	"""
+	acquisition: RequestAcquisition
+	"""
+	How it's to be fetched: the route's options and anyone's choices,
+	set before it's handed over too. Administrators only.
+	"""
+	options: RequestOptions
+	"""
+	The series' seasons as any discovery provider that knows its ids
+	lists them, else as the request and the library know them, with how
+	much of each the library holds: what an administrator picks from
+	when changing it. Empty for a film. Administrators only.
+	"""
+	seasonChoices: [DiscoverSeason!]!
+	"""
+	What was done to it and by whom. Administrators see all of it; the
+	requester sees what happened to it, not who did it.
+	"""
+	history: [RequestEvent!]!
+	"""
+	Whether the caller can withdraw it.
+	"""
+	canCancel: Boolean!
+}
+
+"""
+An administrator's change to a request; a field left out stays as it
+is.
+"""
+input MediaRequestChangesInput {
+	quality: RequestQuality
+	"""
+	Seasons wanted; empty for the whole series.
+	"""
+	seasons: [Int!]
+	"""
+	Keep watching for seasons still to come.
+	"""
+	monitorFuture: Boolean
+	"""
+	Left out, it stays where it is, unless the quality changes: then
+	the routes choose again, as a 4K request usually belongs on another
+	server.
+	"""
+	target: RequestTargetInput
+	"""
+	Replaces every option. Left out, they stay, except the
+	connection's own when it moves to another, as those name things on
+	the old one.
+	"""
+	options: RequestOptionsInput
+}
+
+type MediaRequestConnection {
+	"""
+	Information to aid in pagination.
+	"""
+	pageInfo: PageInfo!
+	"""
+	A list of edges.
+	"""
+	edges: [MediaRequestEdge!]!
+	"""
+	A list of nodes.
+	"""
+	nodes: [MediaRequest!]!
+}
+
+"""
+An edge in a connection.
+"""
+type MediaRequestEdge {
+	"""
+	The item at the end of the edge
+	"""
+	node: MediaRequest!
+	"""
+	A cursor for use in pagination
+	"""
+	cursor: String!
+}
+
+"""
+What `updateMediaRequest` did.
+"""
+type MediaRequestUpdate {
+	"""
+	The request as it is now; when `merged`, the open request it
+	joined.
+	"""
+	request: MediaRequest!
+	"""
+	The change made it a duplicate of an open request for the same
+	title and quality: it closed, and its requesters joined that one.
+	"""
+	merged: Boolean!
 }
 
 type MemoryStatus {
@@ -2836,7 +3908,6 @@ type MemoryStatus {
 }
 
 type MetadataMatch {
-	externalId: ExternalId!
 	title: String!
 	year: Int
 	"""
@@ -2848,6 +3919,10 @@ type MetadataMatch {
 	plugin id for WASM providers).
 	"""
 	provider: String!
+	"""
+	The provider's id for the match, which `identifyWork` takes back.
+	"""
+	externalId: ExternalId!
 }
 
 """
@@ -2973,6 +4048,19 @@ type Mutation {
 	row so the activity feed reflects the session end.
 	"""
 	reportProgress(target: PlayTargetInput!, positionMs: Int!, state: PlaybackState!): UserData!
+	"""
+	Report where the viewer is in an ebook. `locator` is the reader's own
+	and opaque to the server (an EPUB CFI, or a page of a PDF or comic),
+	at most 1024 bytes; `progress` is how far through the book it is, from
+	0 to 1. Reaching 1 marks the book read, as a play's end does.
+	"""
+	reportReadingProgress(target: PlayTargetInput!, locator: String!, progress: Float!): UserData!
+	"""
+	Set the speed the caller plays a title at, on every device: from 0.5
+	to 4, kept to the nearest 0.05. Null goes back to following
+	`playbackPreferences.audiobookSpeed`.
+	"""
+	setPlaybackSpeed(target: PlayTargetInput!, speed: Float): UserData!
 	"""
 	Report progress using only the grant from `startPlaybackSession`.
 	The grant fixes the user, target and playback session; STOPPED cleans
@@ -3327,6 +4415,12 @@ type Mutation {
 	"""
 	setPlaybackPreferences(input: PlaybackPreferencesInput!): PlaybackPreferences!
 	"""
+	Change the caller's arrangement of the navigation. Fields left out
+	keep their value; empty lists put the default back. Returns the
+	whole record.
+	"""
+	setNavigationPreferences(input: NavigationPreferencesInput!): NavigationPreferences!
+	"""
 	Create a collection in a library. `sortTitle` defaults to
 	`title`. Admin only.
 	"""
@@ -3566,6 +4660,18 @@ type Mutation {
 	"""
 	setPluginSettings(pluginId: String!, values: [PluginSettingInput!]!): Plugin!
 	"""
+	Add a connection to a plugin that takes them (`id` null), or change
+	one, and reload the plugin. Values are checked against its
+	`connectionSchema` first; any that fails (`INVALID_PLUGIN_SETTING`)
+	leaves everything unchanged. Returns the plugin. Admin only.
+	"""
+	savePluginConnection(pluginId: String!, connection: PluginConnectionInput!): Plugin!
+	"""
+	Delete one of a plugin's connections and the secrets it held, and
+	reload the plugin. Admin only.
+	"""
+	deletePluginConnection(pluginId: String!, id: String!): Plugin!
+	"""
 	Clear a plugin's key-value storage across all scopes and report what
 	was removed. Doesn't change settings, secrets, tasks or library data.
 	Admin only.
@@ -3660,6 +4766,14 @@ type Mutation {
 	"""
 	setEditionSegments(editionId: ID!, segments: [SegmentInput!]!, without: [SegmentKind!]! = []): Edition!
 	"""
+	Replace `editionId`'s chapters with an administrator's, which no
+	scan or metadata provider replaces (`chaptersSource` `MANUAL`).
+	Chapters start in order, at 0 or later and before the runtime. An
+	empty list hands the chapters back to the files and providers, which
+	fill them when the book next changes or is matched. Admin only.
+	"""
+	setEditionChapters(editionId: ID!, chapters: [ChapterInput!]!): Edition!
+	"""
 	Detect `editionId`'s segments again: its audio is printed afresh and
 	its series compared again, and its picture searched for credits, in
 	the background. What it shows stays
@@ -3667,6 +4781,113 @@ type Mutation {
 	found. Admin only.
 	"""
 	detectEditionSegments(editionId: ID!): Edition!
+	"""
+	Change how marker providers and detection are set up. Turning
+	providers on, or changing how often they're asked, starts a sweep.
+	Admin only.
+	"""
+	setSegmentSettings(input: SegmentSettingsInput!): SegmentSettings!
+	"""
+	Ask marker providers about `editionId` again now, in the background;
+	what it shows stays until an answer replaces it. Admin only.
+	"""
+	fetchEditionSegments(editionId: ID!): Edition!
+	"""
+	Ask marker providers about every film and episode again, starting
+	now. Returns how many editions are due. Admin only.
+	"""
+	refetchAllSegments: Int!
+	"""
+	Request a film or series, or join the open request for it. Refusals
+	(no permission, quota reached, already in the library) carry code
+	`REQUEST_REFUSED` and a message for the viewer.
+	"""
+	requestMedia(input: RequestMediaInput!): RequestMediaResult!
+	"""
+	Approve a request, after making `changes` to it: a pending one, or
+	a rejected or cancelled one, which reopens. When reopening it would
+	duplicate an open request, its requesters join that one instead,
+	which is returned. Administrators only.
+	"""
+	approveMediaRequest(id: ID!, changes: MediaRequestChangesInput, note: String): MediaRequest!
+	"""
+	Change any request, in any status: what it asks for, where it goes
+	and how it's fetched. One a service already has is changed there
+	now, or moved to another service. `note` is shown to its
+	requesters. Refusals carry code `REQUEST_REFUSED`. Administrators
+	only.
+	"""
+	updateMediaRequest(id: ID!, changes: MediaRequestChangesInput!, note: String): MediaRequestUpdate!
+	"""
+	Reject a pending request, saying why. Administrators only.
+	"""
+	rejectMediaRequest(id: ID!, note: String): MediaRequest!
+	"""
+	Withdraw a request: its requester or an administrator. The service
+	stops acquiring it; nothing it already has is deleted.
+	"""
+	cancelMediaRequest(id: ID!): MediaRequest!
+	"""
+	Try a failed request again. Administrators only.
+	"""
+	retryMediaRequest(id: ID!): MediaRequest!
+	"""
+	Change how discovery and requests are set up. Administrators only.
+	"""
+	setRequestSettings(input: RequestSettingsInput!): RequestSettings!
+	"""
+	Replace the routes requests take, in order. Administrators only.
+	"""
+	setAcquisitionRoutes(routes: [AcquisitionRouteInput!]!): [AcquisitionRoute!]!
+	"""
+	Set what `userId` may request over the defaults; null clears every
+	override. Administrators only.
+	"""
+	setUserRequestPolicy(userId: ID!, policy: UserRequestPolicyInput): UserRequestPolicy!
+	"""
+	Change what the caller chooses for their own requests; fields left
+	out keep their value.
+	"""
+	setRequestPreferences(watchlist: Boolean): RequestPreferences!
+	"""
+	Mark the caller's notifications read: `ids`, or all of them when
+	empty. Returns how many changed.
+	"""
+	markNotificationsRead(ids: [ID!]! = []): Int!
+	"""
+	Put a title on the caller's watchlist, in the library or not. When
+	their policy allows it and they opted in (`requestPreferences`), it's
+	requested for them as they would request it, and a refusal comes as
+	a `WATCHLIST_NOT_REQUESTED` notification, never as an error.
+	"""
+	addToWatchlist(input: WatchlistInput!): WatchlistItem!
+	"""
+	Take a title off the caller's watchlist; returns its key, or null
+	when it wasn't on it. A request the watchlist made for it is
+	withdrawn while it's still pending and nobody else has joined it.
+	"""
+	removeFromWatchlist(key: String!): String
+	"""
+	Report a problem with a title or an episode. The app and device come
+	from the caller's session. When an open report of the same problem
+	with the same work is there already, the caller joins it instead,
+	and their description goes in its thread.
+	"""
+	reportProblem(input: ReportProblemInput!): ReportProblemResult!
+	"""
+	Write in a report's thread, as its reporter, someone who joined it,
+	or an administrator.
+	"""
+	commentOnProblemReport(id: ID!, body: String!): ProblemReport!
+	"""
+	Mark a report dealt with, with an optional note its followers see.
+	Administrators only.
+	"""
+	resolveProblemReport(id: ID!, note: String): ProblemReport!
+	"""
+	Open a resolved report again. Administrators only.
+	"""
+	reopenProblemReport(id: ID!, note: String): ProblemReport!
 	"""
 	Moves a storage location at the next start; a null `path` goes back to
 	the default. The data folder must be empty or not exist yet, and is
@@ -4069,6 +5290,37 @@ type Mutation {
 	downloadPhotoAnalysisModel(name: String!): PhotoAnalysisModel!
 }
 
+"""
+The viewer's own arrangement of the navigation, on every device they
+use. Ids are the clients' stable names for destinations: `home`,
+`search`, `discover`, `photos`, `collections`, `live-tv`,
+`watch-together`, and `category:` with a `ContentCategory` for each
+category (`category:MOVIES`). A client ignores ids it doesn't know,
+puts a destination the order leaves out where it goes by default (after
+the destination it follows by default), and skips one that isn't
+available to the viewer. `home` always comes first and is never hidden.
+Both lists empty is the default arrangement.
+"""
+type NavigationPreferences {
+	"""
+	The destinations in the viewer's order.
+	"""
+	order: [String!]!
+	"""
+	The destinations the viewer has hidden.
+	"""
+	hidden: [String!]!
+}
+
+"""
+A change to the viewer's navigation: fields left out keep their value;
+empty lists put the default back.
+"""
+input NavigationPreferencesInput {
+	order: [String!]
+	hidden: [String!]
+}
+
 type NetworkInterface {
 	name: String!
 	loopback: Boolean!
@@ -4099,6 +5351,87 @@ type NormalizedBox {
 	y: Float!
 	width: Float!
 	height: Float!
+}
+
+"""
+Something one user is told.
+"""
+type Notification {
+	id: ID!
+	kind: NotificationKind!
+	title: String!
+	body: String
+	requestId: ID
+	"""
+	The problem report it's about.
+	"""
+	reportId: ID
+	workId: ID
+	createdAt: DateTime!
+	readAt: DateTime
+}
+
+type NotificationConnection {
+	"""
+	Information to aid in pagination.
+	"""
+	pageInfo: PageInfo!
+	"""
+	A list of edges.
+	"""
+	edges: [NotificationEdge!]!
+	"""
+	A list of nodes.
+	"""
+	nodes: [Notification!]!
+}
+
+"""
+An edge in a connection.
+"""
+type NotificationEdge {
+	"""
+	The item at the end of the edge
+	"""
+	node: Notification!
+	"""
+	A cursor for use in pagination
+	"""
+	cursor: String!
+}
+
+"""
+What a notification is about.
+"""
+enum NotificationKind {
+	REQUEST_APPROVED
+	REQUEST_REJECTED
+	REQUEST_AVAILABLE
+	REQUEST_PARTIALLY_AVAILABLE
+	REQUEST_FAILED
+	"""
+	For administrators: a request waits for a decision.
+	"""
+	REQUEST_PENDING
+	"""
+	What a request asks for changed: an administrator edited it, or
+	someone else asking for more of the title widened it.
+	"""
+	REQUEST_CHANGED
+	"""
+	A title added to the watchlist wasn't requested, and why.
+	"""
+	WATCHLIST_NOT_REQUESTED
+	"""
+	For administrators: a viewer reported a problem.
+	"""
+	REPORT_CREATED
+	"""
+	Someone wrote in a report's thread, or joined it.
+	"""
+	REPORT_COMMENTED
+	REPORT_RESOLVED
+	REPORT_REOPENED
 }
 
 """
@@ -4317,6 +5650,29 @@ type PartnerShare {
 	people: [PhotoCluster!]!
 	owner: PhotoPerson
 	partner: PhotoPerson
+}
+
+"""
+What the library keeps of a person, as providers described them. It
+stays when those providers are gone.
+"""
+type PersonInfo {
+	biography: String
+	"""
+	ISO 8601: `YYYY`, `YYYY-MM` or `YYYY-MM-DD`.
+	"""
+	born: String
+	died: String
+	birthplace: String
+	"""
+	What providers know them by, each with its label and link.
+	"""
+	externalIds: [ExternalId!]!
+	"""
+	Their photo as the library keeps it; null until one is fetched, or
+	when no provider had one.
+	"""
+	photo: Image
 }
 
 """
@@ -5938,6 +7294,15 @@ type PlaybackPreferences {
 	Subtitle languages to start on, most preferred first.
 	"""
 	subtitleLanguages: [String!]!
+	"""
+	What to do as each kind of segment starts.
+	"""
+	skip: SegmentSkip!
+	"""
+	The speed an audiobook starts at until the viewer sets one for it,
+	from 0.5 to 4.
+	"""
+	audiobookSpeed: Float!
 }
 
 """
@@ -5950,6 +7315,8 @@ input PlaybackPreferencesInput {
 	audioLanguages: [String!]
 	subtitles: Boolean
 	subtitleLanguages: [String!]
+	skip: SegmentSkipInput
+	audiobookSpeed: Float
 }
 
 type PlaybackReason {
@@ -6184,6 +7551,16 @@ type Plugin {
 	"""
 	settings: [PluginSetting!]!
 	"""
+	What each connection holds, when the plugin takes any (several
+	servers of one service).
+	"""
+	connectionSchema: PluginConnectionSchema
+	"""
+	The connections an administrator added, in order. A secret's value
+	is never included.
+	"""
+	connections: [PluginConnection!]!
+	"""
 	What the plugin can be granted beyond its manifest, and what it has.
 	"""
 	access: PluginAccess!
@@ -6227,6 +7604,45 @@ type PluginAccess {
 	retried and replayed after downtime, rather than live.
 	"""
 	durableEvents: [PluginDurableTopic!]!
+}
+
+"""
+One connection as clients see it.
+"""
+type PluginConnection {
+	id: String!
+	name: String!
+	"""
+	Each field of the plugin's connection schema with its value here; a
+	secret's value is never included, only whether it's set.
+	"""
+	values: [PluginSetting!]!
+}
+
+"""
+A new or changed connection for `savePluginConnection`.
+"""
+input PluginConnectionInput {
+	"""
+	The connection to change; null adds one.
+	"""
+	id: String
+	name: String!
+	"""
+	Fields to set or clear, as for `setPluginSettings`. Fields left out
+	keep their value.
+	"""
+	values: [PluginSettingInput!]!
+}
+
+"""
+What each connection of a plugin holds, for drawing its form.
+"""
+type PluginConnectionSchema {
+	label: String!
+	description: String
+	max: Int!
+	fields: [PluginSetting!]!
 }
 
 """
@@ -6648,6 +8064,224 @@ enum PressureResource {
 }
 
 """
+What kind of problem a viewer reports.
+"""
+enum ProblemCategory {
+	VIDEO
+	AUDIO
+	SUBTITLES
+	"""
+	It won't play at all.
+	"""
+	PLAYBACK
+	"""
+	The wrong title or details: a bad match, wrong artwork or
+	description.
+	"""
+	METADATA
+	OTHER
+}
+
+"""
+What the player was doing when a problem was reported from it.
+"""
+type ProblemPlayback {
+	"""
+	Where in the file, from its start.
+	"""
+	positionMs: Int
+	"""
+	The audio and subtitle tracks chosen, as the player named them.
+	"""
+	audio: String
+	subtitles: String
+	"""
+	How it was served; null when the player didn't say.
+	"""
+	plan: PlaybackPlanKind
+	"""
+	Why it wasn't played as it is.
+	"""
+	reasons: [PlaybackReason!]!
+}
+
+"""
+What the player was doing, as a client reports it.
+"""
+input ProblemPlaybackInput {
+	positionMs: Int
+	"""
+	The audio track playing, as the player names it ("English 5.1").
+	"""
+	audio: String
+	"""
+	The subtitle track showing, named the same way ("English SDH");
+	null when none is. Each name is trimmed to 200 characters, and an
+	empty one is null.
+	"""
+	subtitles: String
+	"""
+	The session's `decision.plan` and its reasons' codes: ids, never
+	labels.
+	"""
+	plan: PlaybackPlanKind
+	reasons: [TranscodeReason!]! = []
+}
+
+type ProblemReport {
+	id: ID!
+	category: ProblemCategory!
+	status: ProblemReportStatus!
+	"""
+	What the reporter said, if anything.
+	"""
+	description: String
+	createdAt: DateTime!
+	updatedAt: DateTime!
+	resolvedAt: DateTime
+	"""
+	What the administrator said resolving it.
+	"""
+	resolutionNote: String
+	"""
+	The app and the device it was reported from. Administrators and
+	whoever is following it.
+	"""
+	client: String
+	device: String
+	"""
+	What was reported, while the caller can see it: a film, a series, or
+	an episode.
+	"""
+	work: Work
+	"""
+	The work as a viewer reads it: a film's with its year, an episode's
+	with its series and number.
+	"""
+	title: String!
+	"""
+	The version it was about, while it's there.
+	"""
+	edition: Edition
+	"""
+	The file it was about, while it's there.
+	"""
+	mediaFile: MediaFile
+	"""
+	Whether the file it was about was replaced, removed or analysed
+	again since: what was reported may be fixed.
+	"""
+	fileChanged: Boolean!
+	"""
+	What the player was doing, when it was reported from the player.
+	"""
+	playback: ProblemPlayback
+	"""
+	Who reported it. Administrators only; see `mine`.
+	"""
+	reportedBy: User
+	"""
+	Whether the caller reported it.
+	"""
+	mine: Boolean!
+	"""
+	Whether the caller reported it or joined it, and so hears of it.
+	"""
+	following: Boolean!
+	"""
+	How many others reported the same problem.
+	"""
+	alsoReportedBy: Int!
+	"""
+	Its thread, oldest first: the report, who joined, comments, and
+	resolving and reopening. Empty for anyone not following it.
+	"""
+	thread: [ProblemReportEntry!]!
+}
+
+"""
+What one entry in a report's thread is.
+"""
+enum ProblemReportAction {
+	"""
+	The report itself, with its description.
+	"""
+	CREATED
+	"""
+	Someone else seeing the same problem, with what they see.
+	"""
+	JOINED
+	COMMENTED
+	"""
+	With the administrator's note.
+	"""
+	RESOLVED
+	REOPENED
+}
+
+type ProblemReportConnection {
+	"""
+	Information to aid in pagination.
+	"""
+	pageInfo: PageInfo!
+	"""
+	A list of edges.
+	"""
+	edges: [ProblemReportEdge!]!
+	"""
+	A list of nodes.
+	"""
+	nodes: [ProblemReport!]!
+}
+
+"""
+An edge in a connection.
+"""
+type ProblemReportEdge {
+	"""
+	The item at the end of the edge
+	"""
+	node: ProblemReport!
+	"""
+	A cursor for use in pagination
+	"""
+	cursor: String!
+}
+
+"""
+One entry in a report's thread.
+"""
+type ProblemReportEntry {
+	at: DateTime!
+	action: ProblemReportAction!
+	"""
+	The description, comment or note.
+	"""
+	body: String
+	"""
+	Who wrote it, by the name they show; null once their account is
+	gone.
+	"""
+	author: String
+	"""
+	Whether an administrator wrote it.
+	"""
+	fromAdmin: Boolean!
+	"""
+	Whether the caller wrote it.
+	"""
+	mine: Boolean!
+}
+
+"""
+Whether anyone still has to look at a report.
+"""
+enum ProblemReportStatus {
+	OPEN
+	RESOLVED
+}
+
+"""
 The NoFlex server process itself.
 """
 type ProcessStatus {
@@ -6890,6 +8524,16 @@ type Query {
 	"""
 	works(libraryId: ID, category: ContentCategory, filter: WorkFilterInput, sort: SortOrder, first: Int, after: String): WorkConnection!
 	"""
+	The authors or series holding books the caller can see, in one library
+	or one category (`BOOKS`, `AUDIOBOOKS`), ordered as a shelf heads them:
+	authors by surname, series by name without a leading article. Each
+	comes with how many of those books it holds and its first `samples`
+	in its own order (default 3, at most 12). `first` defaults to 50,
+	max 100. The books themselves, in the same order, are `works` sorted
+	`AUTHOR_ASC` or `SERIES_ASC`.
+	"""
+	bookGroups(by: BookGrouping!, libraryId: ID, category: ContentCategory, samples: Int, first: Int, after: String): BookGroupConnection!
+	"""
 	The values worth offering as `WorkRuleInput`s among the top-level works
 	the caller can access, optionally in one library or category. Facets with
 	nothing to offer are left out. Walks every file in scope, so ask for it
@@ -6987,8 +8631,9 @@ type Query {
 	"""
 	One media file as the caller's device should hold it, for a title the
 	viewer chose to keep: the file itself when it plays directly, otherwise
-	a ready optimized version. Null while neither exists; an export job can
-	stand in. Answers regardless of the device's smart downloads setting.
+	a ready optimized version. A book's file always comes as stored. Null
+	while neither exists; an export job can stand in. Answers regardless of
+	the device's smart downloads setting.
 	"""
 	deviceDownload(deviceId: ID!, mediaFileId: ID!): SmartDownload
 	"""
@@ -7043,6 +8688,10 @@ type Query {
 	The caller's playback preferences.
 	"""
 	playbackPreferences: PlaybackPreferences!
+	"""
+	The caller's arrangement of the navigation.
+	"""
+	navigationPreferences: NavigationPreferences!
 	"""
 	Collections in a library, ordered by sort title. `first`
 	defaults to 50, max 100.
@@ -7232,6 +8881,129 @@ type Query {
 	Administrator only.
 	"""
 	localUrlSettings: LocalUrlSettings!
+	"""
+	How marker providers and the server's own detection are set up.
+	Admin only.
+	"""
+	segmentSettings: SegmentSettings!
+	"""
+	What the caller may discover and request.
+	"""
+	requestPolicy: RequestPolicy!
+	"""
+	The caller's requests and those they also asked for, newest first.
+	"""
+	myRequests(statuses: [RequestStatus!]! = [], first: Int, after: String): MediaRequestConnection!
+	"""
+	Every request, newest first: the approval queue with
+	`statuses: [PENDING]`. Administrators only.
+	"""
+	mediaRequests(statuses: [RequestStatus!]! = [], kind: WorkKind, userId: ID, first: Int, after: String): MediaRequestConnection!
+	"""
+	One request the caller made, asked for too, or, for an
+	administrator, any.
+	"""
+	mediaRequest(id: ID!): MediaRequest
+	"""
+	How discovery and requests are set up. Administrators only.
+	"""
+	requestSettings: RequestSettings!
+	"""
+	Where requests go, tried in order. Administrators only.
+	"""
+	acquisitionRoutes: [AcquisitionRoute!]!
+	"""
+	Every acquisition service connection and what it offers: its
+	version, kinds and the options it describes, or why it can't be
+	reached. `fresh` asks each again now. Administrators only.
+	"""
+	acquisitionConnections(fresh: Boolean! = false): [AcquisitionConnection!]!
+	"""
+	The options a request of `kind` at `quality` can choose from, for a
+	user allowed advanced requests: each connection that could take it,
+	by name, without its address, with only the options and choices
+	that apply to it.
+	"""
+	requestChoices(kind: WorkKind!, quality: RequestQuality! = STANDARD): [AcquisitionConnection!]!
+	"""
+	What an administrator set for `userId`, over the defaults; null
+	fields follow them. Administrators only.
+	"""
+	userRequestPolicy(userId: ID!): UserRequestPolicy!
+	"""
+	What the caller chooses for their own requests.
+	"""
+	requestPreferences: RequestPreferences!
+	"""
+	The caller's notifications, newest first.
+	"""
+	notifications(unreadOnly: Boolean! = false, first: Int, after: String): NotificationConnection!
+	unreadNotificationCount: Int!
+	"""
+	The caller's watchlist, newest first: titles in the library and not.
+	"""
+	watchlist: [WatchlistItem!]!
+	"""
+	Every report on what the caller can see, newest first, narrowed by
+	status, category and library. Administrators only.
+	"""
+	problemReports(status: ProblemReportStatus, category: ProblemCategory, libraryId: ID, first: Int, after: String): ProblemReportConnection!
+	"""
+	The caller's reports and those they joined, newest first.
+	"""
+	myProblemReports(status: ProblemReportStatus, first: Int, after: String): ProblemReportConnection!
+	"""
+	One report the caller made or joined, or, for an administrator,
+	any.
+	"""
+	problemReport(id: ID!): ProblemReport
+	"""
+	The open report of `category` about `workId`, which reporting it
+	again would join; null when there's none, or the caller can't see
+	the work.
+	"""
+	openProblemReport(workId: ID!, category: ProblemCategory!): ProblemReport
+	"""
+	How many reports are open. Administrators only.
+	"""
+	openProblemReportCount: Int!
+	"""
+	One page (from 1) of a list of `kind` titles from the discovery
+	providers. Needs discovery turned on for the caller.
+	"""
+	discover(kind: WorkKind!, list: DiscoverList!, input: DiscoverInput! = {ids: [], query: null, filter: null}, page: Int! = 1, language: String): DiscoverPage!
+	"""
+	What a filter of `kind` titles can name for `facet`, best known
+	first: those matching `query` when given, else those `ids` name
+	when given, else what the provider offers before anything is typed
+	(every genre and language, the server region's streaming services,
+	well-known studios and networks; no keywords). Needs discovery
+	turned on for the caller.
+	"""
+	discoverChoices(kind: WorkKind!, facet: DiscoverFacet!, query: String, ids: [String!], language: String): [DiscoverChoice!]!
+	"""
+	Everything the discovery providers know of one title, by any of
+	`ids` (every id the client has for it, in any namespace, each tried
+	in turn), with how much of it the library holds for the caller.
+	"""
+	discoverTitle(kind: WorkKind!, ids: [ExternalIdInput!]!, language: String): DiscoverTitle!
+	"""
+	One season of a series, by any of the series' `ids`, with its
+	episodes, each marked as in the library for the caller or not:
+	what's missing, to request.
+	"""
+	discoverSeason(series: [ExternalIdInput!]!, number: Int!, language: String): DiscoverSeason!
+	"""
+	Who a person is, by any of `ids` (each tried in turn);
+	`discover(list: PERSON_CREDITS)` lists their work.
+	"""
+	discoverPerson(ids: [ExternalIdInput!]!, language: String): DiscoverPersonDetails!
+	"""
+	Whether the caller may browse outside the library and request, and
+	whether any discovery provider is set up: what clients check before
+	showing Discover.
+	"""
+	discoveryStatus: DiscoveryStatus!
 	"""
 	The caller's own Photos library; null until they create one.
 	"""
@@ -7456,7 +9228,8 @@ type Rating {
 	"""
 	provider: String!
 	"""
-	The source's name, to show beside its rating.
+	The source's name, to show beside its rating, as the plugin
+	reporting it names it.
 	"""
 	name: String!
 	"""
@@ -7589,6 +9362,446 @@ type RememberedProfile {
 	session is locked, since it's what the lock screen shows.
 	"""
 	avatarUrl: String
+}
+
+input ReportProblemInput {
+	"""
+	A film, a series, or an episode.
+	"""
+	workId: ID!
+	"""
+	The version and file it's about, when one was playing or chosen.
+	"""
+	editionId: ID
+	mediaFileId: ID
+	category: ProblemCategory!
+	description: String
+	"""
+	From the player: what it was doing.
+	"""
+	playback: ProblemPlaybackInput
+}
+
+type ReportProblemResult {
+	report: ProblemReport!
+	"""
+	It joined an open report of the same problem rather than making
+	one.
+	"""
+	joined: Boolean!
+}
+
+"""
+Where a request is being acquired.
+"""
+type RequestAcquisition {
+	pluginId: String!
+	"""
+	The plugin's display name; null once it's gone.
+	"""
+	pluginName: String
+	connectionId: String
+	upstreamUrl: String
+	"""
+	The connection's own options as chosen for it, named as the
+	connection names them.
+	"""
+	options: [AcquisitionOptionSetting!]!
+	"""
+	Search at once; null leaves it to the connection's default.
+	"""
+	searchNow: Boolean
+	attempts: Int!
+	lastSyncedAt: DateTime
+}
+
+"""
+One download the acquisition service reports.
+"""
+type RequestDownload {
+	title: String!
+	"""
+	In [0, 1].
+	"""
+	progress: Float!
+	sizeBytes: Int
+	remainingBytes: Int
+	etaSeconds: Int
+	message: String
+	failed: Boolean!
+	season: Int
+	episode: Int
+}
+
+"""
+What was done to a request, by whom: the audit trail.
+"""
+type RequestEvent {
+	at: DateTime!
+	"""
+	The user who acted; null for the server (a sync, a scan).
+	"""
+	actor: ID
+	"""
+	`created`, `mirrored`, `approved`, `rejected`, `edited`, `merged`,
+	`submitted`, `status`, `cancelled`, `left`, `retried`, `joined`,
+	`available`, `failed`.
+	"""
+	action: String!
+	fromStatus: RequestStatus
+	toStatus: RequestStatus
+	detail: String
+	"""
+	What an administrator's edit changed, field by field.
+	"""
+	changes: [RequestFieldChange!]!
+}
+
+"""
+What an administrator can change on a request.
+"""
+enum RequestField {
+	QUALITY
+	SEASONS
+	MONITOR_FUTURE
+	"""
+	The acquisition connection.
+	"""
+	SERVICE
+	SEARCH_NOW
+	"""
+	One of the connection's own options; the change's `key` says which.
+	"""
+	OPTION
+}
+
+"""
+One field an edit changed, as it read before and after; null is the
+default (the route's or the connection's).
+"""
+type RequestFieldChange {
+	field: RequestField!
+	"""
+	For an `OPTION`, its key on the connection.
+	"""
+	key: String
+	"""
+	What the field is called, as the connection named an option then.
+	"""
+	label: String
+	from: String
+	to: String
+}
+
+"""
+What to request.
+"""
+input RequestMediaInput {
+	"""
+	`MOVIE` or `SERIES`.
+	"""
+	kind: WorkKind!
+	"""
+	Every id `discover` lists for it, in any namespace; at least one
+	that identifies the title.
+	"""
+	externalIds: [ExternalIdInput!]!
+	title: String!
+	year: Int
+	quality: RequestQuality! = STANDARD
+	"""
+	Seasons wanted; empty for a whole series.
+	"""
+	seasons: [Int!]! = []
+	episodes: [EpisodeNumberInput!]! = []
+	"""
+	Keep watching for seasons still to come.
+	"""
+	monitorFuture: Boolean! = false
+	comment: String
+	"""
+	The poster `discover` offered for it, by its URL.
+	"""
+	posterUrl: String
+	anime: Boolean! = false
+	"""
+	ISO 639-1 original language.
+	"""
+	language: String
+	libraryId: ID
+	options: RequestOptionsInput
+	"""
+	Request it for this user instead of the caller. Administrators only:
+	it's the user's request, approved as the administrator's own are, and
+	charges none of their quota.
+	"""
+	forUser: ID
+}
+
+"""
+What `requestMedia` did.
+"""
+type RequestMediaResult {
+	request: MediaRequest!
+	"""
+	Someone else had asked already: the caller joined their request.
+	"""
+	joined: Boolean!
+}
+
+"""
+How a request is acquired: the route's and anyone's choices of how its
+service fetches it. Null and empty leave each to the connection.
+"""
+type RequestOptions {
+	"""
+	Search at once; null leaves it to the connection's default.
+	"""
+	searchNow: Boolean
+	"""
+	The connection's own options (a profile, a folder, tags, a server),
+	by the keys it describes them under; one left out is its default.
+	"""
+	values: [AcquisitionOptionValue!]!
+}
+
+"""
+Acquisition choices; only a user allowed advanced requests may make them.
+"""
+input RequestOptionsInput {
+	searchNow: Boolean
+	"""
+	Values for the options the connection describes
+	(`AcquisitionConnection.options`), by key.
+	"""
+	values: [AcquisitionOptionValueInput!]! = []
+}
+
+"""
+Where a request was made.
+"""
+enum RequestOrigin {
+	"""
+	In NoFlex.
+	"""
+	NOFLEX
+	"""
+	In the acquisition service itself (Seerr), and mirrored here.
+	"""
+	UPSTREAM
+	"""
+	By the requester adding the title to their watchlist.
+	"""
+	WATCHLIST
+}
+
+"""
+What a user may do, once defaults and their override are combined.
+"""
+type RequestPolicy {
+	"""
+	See titles outside the library.
+	"""
+	discover: Boolean!
+	requestMovies: Boolean!
+	requestSeries: Boolean!
+	"""
+	Ask for 4K configurations.
+	"""
+	requestUhd: Boolean!
+	autoApproveMovies: Boolean!
+	autoApproveSeries: Boolean!
+	autoApproveUhd: Boolean!
+	"""
+	Choose how a service fetches what they request (its profiles,
+	folders, servers, as each service describes its options).
+	"""
+	advanced: Boolean!
+	"""
+	Requests allowed per period; null for no limit.
+	"""
+	movieQuota: Int
+	seriesQuota: Int
+	"""
+	The period quotas count over, in days.
+	"""
+	quotaDays: Int!
+	"""
+	No quota at all, whatever the numbers say.
+	"""
+	unlimited: Boolean!
+	"""
+	May have what they add to their watchlist requested for them, once
+	they opt in themselves.
+	"""
+	autoRequestWatchlist: Boolean!
+	"""
+	May report problems with what's in the library. Guests never may.
+	"""
+	reportProblems: Boolean!
+}
+
+"""
+What a user may do, once defaults and their override are combined.
+"""
+input RequestPolicyInput {
+	"""
+	See titles outside the library.
+	"""
+	discover: Boolean!
+	requestMovies: Boolean!
+	requestSeries: Boolean!
+	"""
+	Ask for 4K configurations.
+	"""
+	requestUhd: Boolean!
+	autoApproveMovies: Boolean!
+	autoApproveSeries: Boolean!
+	autoApproveUhd: Boolean!
+	"""
+	Choose how a service fetches what they request (its profiles,
+	folders, servers, as each service describes its options).
+	"""
+	advanced: Boolean!
+	"""
+	Requests allowed per period; null for no limit.
+	"""
+	movieQuota: Int
+	seriesQuota: Int
+	"""
+	The period quotas count over, in days.
+	"""
+	quotaDays: Int!
+	"""
+	No quota at all, whatever the numbers say.
+	"""
+	unlimited: Boolean!
+	"""
+	May have what they add to their watchlist requested for them, once
+	they opt in themselves.
+	"""
+	autoRequestWatchlist: Boolean!
+	"""
+	May report problems with what's in the library. Guests never may.
+	"""
+	reportProblems: Boolean!
+}
+
+"""
+What a viewer chooses for their own requests.
+"""
+type RequestPreferences {
+	"""
+	Request what they add to their watchlist. Takes effect only while
+	`watchlistAllowed`.
+	"""
+	watchlist: Boolean!
+	"""
+	Whether their request policy lets the watchlist request for them.
+	"""
+	watchlistAllowed: Boolean!
+}
+
+"""
+Which acquisition configuration a request asks for.
+"""
+enum RequestQuality {
+	STANDARD
+	"""
+	A 4K configuration, where one is set up.
+	"""
+	UHD
+}
+
+"""
+How the server's discovery and requests are set up.
+"""
+type RequestSettings {
+	"""
+	Let viewers browse titles outside the library. Off until an
+	administrator turns it on: browsing sends what viewers look at to
+	the discovery providers.
+	"""
+	discoveryEnabled: Boolean!
+	"""
+	Where discovery counts upcoming and in-cinema films and streaming
+	services: an ISO 3166-1 alpha-2 code.
+	"""
+	discoveryRegion: String!
+	"""
+	Let viewers request titles.
+	"""
+	requestsEnabled: Boolean!
+	"""
+	What a user may do unless an administrator says otherwise for them.
+	"""
+	defaults: RequestPolicy!
+	"""
+	Mirror requests made in services with requests of their own (Seerr)
+	into the approval queue.
+	"""
+	mirrorUpstream: Boolean!
+}
+
+"""
+A change to [`RequestSettings`]; fields left out keep their value.
+"""
+input RequestSettingsInput {
+	discoveryEnabled: Boolean
+	"""
+	ISO 3166-1 alpha-2.
+	"""
+	discoveryRegion: String
+	requestsEnabled: Boolean
+	defaults: RequestPolicyInput
+	mirrorUpstream: Boolean
+}
+
+"""
+Where a request is in its life. NoFlex's library, never the acquisition
+service, decides [`Self::Available`] and [`Self::PartiallyAvailable`].
+"""
+enum RequestStatus {
+	"""
+	Waiting for an administrator.
+	"""
+	PENDING
+	"""
+	Approved; not yet handed to an acquisition service.
+	"""
+	APPROVED
+	REJECTED
+	"""
+	The service has it and will look when it's due.
+	"""
+	SUBMITTED
+	SEARCHING
+	"""
+	Not released yet; the service watches for it.
+	"""
+	AWAITING_RELEASE
+	QUEUED
+	DOWNLOADING
+	IMPORTING
+	"""
+	Part of it plays in the library.
+	"""
+	PARTIALLY_AVAILABLE
+	"""
+	All of it plays in the library.
+	"""
+	AVAILABLE
+	FAILED
+	CANCELLED
+}
+
+"""
+Where an edited request goes: a connection, or both fields null for
+wherever the routes send it.
+"""
+input RequestTargetInput {
+	pluginId: String
+	connectionId: String
 }
 
 """
@@ -7757,6 +9970,52 @@ type Segment {
 }
 
 """
+When an edition's marker providers were last asked and what came of it.
+"""
+type SegmentFetch {
+	"""
+	The plugin whose answer the remote segments are.
+	"""
+	provider: String
+	"""
+	Its name and homepage when it answered, for crediting it wherever
+	its markers are used.
+	"""
+	providerName: String
+	providerUrl: String
+	fetchedAt: DateTime!
+	nextFetchAt: DateTime!
+	outcome: SegmentFetchOutcome!
+	"""
+	Failed fetches in a row, which back off the next.
+	"""
+	failures: Int!
+	"""
+	Why the last fetch failed, for administrators.
+	"""
+	message: String
+}
+
+"""
+What came of asking an edition's marker providers.
+"""
+enum SegmentFetchOutcome {
+	"""
+	A provider answered with segments, which are the edition's remote ones.
+	"""
+	FOUND
+	"""
+	Every provider answered and none knows the edition.
+	"""
+	UNKNOWN
+	"""
+	No provider could answer (down, rate-limited, unset); what was found
+	before stays.
+	"""
+	FAILED
+}
+
+"""
 A segment an administrator marks by hand.
 """
 input SegmentInput {
@@ -7791,6 +10050,61 @@ enum SegmentKind {
 }
 
 """
+How an administrator set marker providers and detection up.
+"""
+type SegmentSettings {
+	"""
+	Ask marker provider plugins at all.
+	"""
+	remote: Boolean!
+	localDetection: LocalDetection!
+	"""
+	Days before asking again about an edition a provider had markers for.
+	"""
+	refreshFoundDays: Int!
+	"""
+	Days before asking again about one no provider knew.
+	"""
+	refreshUnknownDays: Int!
+}
+
+"""
+A change to [`SegmentSettings`]; fields left out keep their value.
+"""
+input SegmentSettingsInput {
+	remote: Boolean
+	localDetection: LocalDetection
+	refreshFoundDays: Int
+	refreshUnknownDays: Int
+}
+
+"""
+What a player does with each kind of segment.
+"""
+type SegmentSkip {
+	recap: SkipMode!
+	intro: SkipMode!
+	"""
+	Credits that run to the end lead to Up Next rather than skipping.
+	"""
+	credits: SkipMode!
+	preview: SkipMode!
+}
+
+"""
+What a player does with each kind of segment.
+"""
+input SegmentSkipInput {
+	recap: SkipMode!
+	intro: SkipMode!
+	"""
+	Credits that run to the end lead to Up Next rather than skipping.
+	"""
+	credits: SkipMode!
+	preview: SkipMode!
+}
+
+"""
 Who found a segment. Declared most trusted first: an edition shows each
 kind of segment from the most trusted source that found one.
 """
@@ -7804,6 +10118,11 @@ enum SegmentSource {
 	"""
 	CHAPTER
 	"""
+	A marker provider plugin (TheIntroDB, ...), timed on a release of the
+	same runtime. Which one is the edition's segment fetch's.
+	"""
+	REMOTE
+	"""
 	Audio the edition shares with other episodes of its series.
 	"""
 	AUDIO
@@ -7811,6 +10130,20 @@ enum SegmentSource {
 	The picture: credits rolling over black.
 	"""
 	VIDEO
+}
+
+"""
+A book's place in a series.
+"""
+type SeriesPlace {
+	"""
+	The series' tag, in the `series` namespace.
+	"""
+	series: Tag!
+	"""
+	As its source writes it (`"3"`, `"2.5"`); null when it doesn't say.
+	"""
+	position: String
 }
 
 """
@@ -8071,6 +10404,24 @@ type SharedPhoto {
 }
 
 """
+What a player does when a recap, intro, credits or preview starts.
+"""
+enum SkipMode {
+	"""
+	Offer a button to skip it.
+	"""
+	ASK
+	"""
+	Skip it unasked, once per playthrough: seeking back into it plays it.
+	"""
+	AUTO
+	"""
+	Neither: play it through.
+	"""
+	NEVER
+}
+
+"""
 One file a device should hold.
 """
 type SmartDownload {
@@ -8170,12 +10521,30 @@ type SmartTranscoding {
 enum SortOrder {
 	DATE_ADDED_DESC
 	DATE_ADDED_ASC
+	"""
+	By title, ignoring case, accents and a leading "The", "A" or "An",
+	so "The Expanse" sorts under E.
+	"""
 	TITLE_ASC
+	"""
+	`TITLE_ASC` backwards.
+	"""
 	TITLE_DESC
 	YEAR_DESC
 	YEAR_ASC
 	DATE_RELEASED_DESC
 	RANDOM
+	"""
+	Books and audiobooks by their first author's surname, then series,
+	position in it and title; books without an author last. Lists only
+	books and audiobooks: nothing else has an author to order by.
+	"""
+	AUTHOR_ASC
+	"""
+	Books and audiobooks by series name, then position in it and title;
+	books in no series last, by title. Lists only books and audiobooks.
+	"""
+	SERIES_ASC
 }
 
 enum StatsBucket {
@@ -8453,6 +10822,26 @@ enum StreamingQuality {
 }
 
 type Subscription {
+	"""
+	The caller's requests (every request, for an administrator) as they
+	change: status, progress, decisions.
+	"""
+	mediaRequestUpdates: MediaRequest!
+	"""
+	How many of the caller's notifications are unread, now and as new
+	ones arrive.
+	"""
+	unreadNotificationCount: Int!
+	"""
+	Problem reports as they change: the caller's own and those they
+	joined, or every report on what they can see, for an administrator.
+	"""
+	problemReportUpdates: ProblemReport!
+	"""
+	How many problem reports are open, now and as reports change.
+	Administrators only.
+	"""
+	openProblemReportCount: Int!
 	exportJobStatus(id: ID!): ExportStatusEvent!
 	watchRoomEvents(roomId: ID!): WatchRoomEvent!
 	"""
@@ -8480,6 +10869,12 @@ type Subscription {
 	bus is closed (server shutdown).
 	"""
 	pluginLifecycle: PluginLifecycleEvent!
+	"""
+	An edition's chapters now, and again whenever they change: an
+	administrator's edit, a scan or a metadata match. What a player
+	already playing an audiobook follows.
+	"""
+	editionChapters(editionId: ID!): [Chapter!]!
 	"""
 	What happened in an album now, and again whenever that changes:
 	`photoAlbumActivity`'s answer, for as long as the caller is its owner
@@ -8779,6 +11174,11 @@ type Tag {
 	Free-form per-tag metadata (e.g., role/character for people, photo URL).
 	"""
 	metadata: JSON!
+	"""
+	For a person, what the library keeps of them; null for any other
+	tag.
+	"""
+	person: PersonInfo
 	"""
 	Works carrying this tag (a person's filmography, a genre's
 	members, …), newest `addedAt` first like the top-level `works`
@@ -9120,6 +11520,22 @@ type UserData {
 	When it was last played to the end, here or as an import says.
 	"""
 	playedAt: DateTime
+	"""
+	Where the reader left an ebook, as the reader wrote it: an EPUB CFI,
+	or a page of a PDF or comic. Opaque to the server. Null until it's
+	opened, and once marked unread.
+	"""
+	bookLocator: String
+	"""
+	How far through the ebook the locator is, from 0 to 1.
+	"""
+	bookProgress: Float
+	"""
+	The speed the viewer plays this title at, from 0.5 to 4, on every
+	device. Null until they change it there, when their
+	`playbackPreferences.audiobookSpeed` applies.
+	"""
+	playbackSpeed: Float
 }
 
 """
@@ -9174,6 +11590,50 @@ type UserPreference {
 	key: String!
 	value: JSON!
 	updatedAt: DateTime!
+}
+
+"""
+An administrator's settings for one user, and what they come to.
+"""
+type UserRequestPolicy {
+	discover: Boolean
+	requestMovies: Boolean
+	requestSeries: Boolean
+	requestUhd: Boolean
+	autoApproveMovies: Boolean
+	autoApproveSeries: Boolean
+	autoApproveUhd: Boolean
+	advanced: Boolean
+	movieQuota: Int
+	seriesQuota: Int
+	quotaDays: Int
+	unlimited: Boolean
+	autoRequestWatchlist: Boolean
+	reportProblems: Boolean
+	"""
+	With the defaults filled in.
+	"""
+	effective: RequestPolicy!
+}
+
+"""
+A user's settings over the defaults; null follows the default.
+"""
+input UserRequestPolicyInput {
+	discover: Boolean
+	requestMovies: Boolean
+	requestSeries: Boolean
+	requestUhd: Boolean
+	autoApproveMovies: Boolean
+	autoApproveSeries: Boolean
+	autoApproveUhd: Boolean
+	advanced: Boolean
+	movieQuota: Int
+	seriesQuota: Int
+	quotaDays: Int
+	unlimited: Boolean
+	autoRequestWatchlist: Boolean
+	reportProblems: Boolean
 }
 
 """
@@ -9404,11 +11864,6 @@ One title's watch state, in terms another server can match.
 """
 type WatchSyncItem {
 	"""
-	Provider IDs of the movie, or of the series for an episode. Paths and
-	other server-local IDs never appear here, so nothing syncs on a guess.
-	"""
-	externalIds: [ExternalId!]!
-	"""
 	Set for an episode, with `episode`.
 	"""
 	season: Int
@@ -9416,6 +11871,12 @@ type WatchSyncItem {
 	played: Boolean!
 	positionMs: Int
 	lastPlayed: DateTime!
+	"""
+	Provider IDs of the movie, or of the series for an episode, in any
+	namespace. Paths and other server-local IDs never appear here, so
+	nothing syncs on a guess.
+	"""
+	externalIds: [ExternalId!]!
 }
 
 """
@@ -9423,8 +11884,9 @@ One title's watch state, in terms another server can match.
 """
 input WatchSyncItemInput {
 	"""
-	Provider IDs of the movie, or of the series for an episode. Paths and
-	other server-local IDs never appear here, so nothing syncs on a guess.
+	Provider IDs of the movie, or of the series for an episode, in any
+	namespace. Paths and other server-local IDs never appear here, so
+	nothing syncs on a guess.
 	"""
 	externalIds: [ExternalIdInput!]!
 	"""
@@ -9460,6 +11922,41 @@ enum WatcherState {
 }
 
 """
+A title to add to the watchlist.
+"""
+input WatchlistInput {
+	kind: WorkKind!
+	externalIds: [ExternalIdInput!]!
+	title: String!
+	year: Int
+	posterUrl: String
+}
+
+type WatchlistItem {
+	"""
+	NoFlex's own key for the item, for removing it.
+	"""
+	key: String!
+	kind: WorkKind!
+	title: String!
+	year: Int
+	externalIds: [ExternalId!]!
+	addedAt: DateTime!
+	"""
+	Its poster, as kept when it was added.
+	"""
+	posterUrl: String
+	"""
+	The library's work for it, once the caller can play it.
+	"""
+	work: Work
+	"""
+	The open request for it the caller can see, if any.
+	"""
+	request: MediaRequest
+}
+
+"""
 A logical work — the abstract thing a user thinks of as "the movie" or
 "the episode," regardless of how many files it's stored as.
 """
@@ -9481,7 +11978,6 @@ type Work {
 	`COMMUNITY_RATING` is locked. Each source's is in `ratings`.
 	"""
 	communityRating: Float
-	externalIds: [ExternalId!]!
 	indexNumber: Int
 	"""
 	Inclusive last index in a range. `None` for a normal single-indexed
@@ -9507,10 +12003,26 @@ type Work {
 	updatedAt: DateTime!
 	"""
 	Who to credit for what this work shows: the provider of its metadata,
-	then the providers of any artwork in use from elsewhere, then those of
-	its ratings. A provider that asked for no credit is left out.
+	then those that filled in what it left empty (fields, tags,
+	chapters), then the providers of any artwork in use from elsewhere,
+	then those of its ratings. A provider that asked for no credit is
+	left out.
 	"""
 	attributions: [ProviderAttribution!]!
+	"""
+	The series this book belongs to, each with the book's place in it;
+	a series' `works` are its books, whose own places order them. Empty
+	for anything else.
+	"""
+	bookSeries: [SeriesPlace!]!
+	"""
+	The same book in this server's other formats or libraries: an
+	ebook's audiobooks and an audiobook's ebooks. Found by an identifier
+	both carry (any id of the work itself, an ISBN, an ASIN), or by the
+	same title, subtitle aside, from the same author. Only what the caller may see; empty for anything but a
+	book.
+	"""
+	otherFormats: [Work!]!
 	"""
 	Every source's rating of this work, on its own scale: the server's
 	rating sources first, in their order, then the rest by source. Empty
@@ -9552,6 +12064,12 @@ type Work {
 	appear.
 	"""
 	seriesExternalIds: [ExternalId!]!
+	"""
+	What providers and the work's own files identify it by, in any
+	namespace, each with its label and link. Paths and other
+	server-local keys never appear.
+	"""
+	externalIds: [ExternalId!]!
 	"""
 	Title of the series this season or episode belongs to, for showing it
 	away from its series. Null for other works or when no series is found.
@@ -9759,6 +12277,10 @@ enum WorkField {
 	STUDIOS
 	PEOPLE
 	PARENTAL_RATING
+	"""
+	A book's series and its place in them.
+	"""
+	SERIES
 	PRIMARY_IMAGE
 	BACKDROP_IMAGE
 	BANNER_IMAGE
@@ -9846,6 +12368,10 @@ enum WorkKind {
 	ARTIST
 	AUDIO_BOOK
 	PHOTO
+	"""
+	An ebook.
+	"""
+	BOOK
 }
 
 enum WorkKindFilter {
@@ -9858,6 +12384,7 @@ enum WorkKindFilter {
 	ARTIST
 	AUDIO_BOOK
 	PHOTO
+	BOOK
 }
 
 """

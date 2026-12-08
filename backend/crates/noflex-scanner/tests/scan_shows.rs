@@ -6,7 +6,7 @@
 // `Season 1 (1080p)` / `Season 1 (4K)` folders for the same show produce ONE
 // Season, and each episode's files become versions of ONE Episode.
 
-use noflex_core::{ExternalIdKind, MetadataStatus, WorkKind};
+use noflex_core::{MetadataStatus, WorkKind};
 use noflex_scanner::{FilesystemScanner, ScanSummary, slugify};
 use noflex_storage::{
     domain::{LibraryKind, MediaFile, Work},
@@ -78,11 +78,9 @@ async fn plex_strict_layout_multi_season() {
     // Breaking Bad: one Series, two Seasons, three Episodes.
     let bb = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &series_key(lib_uuid, "Breaking Bad"),
-        )
+        .work_by_scan_key(&series_key(lib_uuid, "Breaking Bad"))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(bb.len(), 1);
     assert_eq!(bb[0].kind, WorkKind::Series);
@@ -92,8 +90,9 @@ async fn plex_strict_layout_multi_season() {
         let key = season_key(lib_uuid, "Breaking Bad", season_num);
         let s = h
             .storage
-            .works_by_external_id(ExternalIdKind::Custom, &key)
+            .work_by_scan_key(&key)
             .await
+            .map(Vec::from_iter)
             .unwrap();
         assert_eq!(s.len(), 1, "season {season_num}");
         assert_eq!(s[0].parent_id, Some(bb[0].id));
@@ -104,8 +103,9 @@ async fn plex_strict_layout_multi_season() {
         let key = episode_key(lib_uuid, "Breaking Bad", s, e);
         let ep = h
             .storage
-            .works_by_external_id(ExternalIdKind::Custom, &key)
+            .work_by_scan_key(&key)
             .await
+            .map(Vec::from_iter)
             .unwrap();
         assert_eq!(ep.len(), 1, "s{s:02}e{e:02}");
         assert_eq!(ep[0].kind, WorkKind::Episode);
@@ -116,8 +116,9 @@ async fn plex_strict_layout_multi_season() {
     // Severance: show without year, multi-episode is one Episode candidate.
     let sev = h
         .storage
-        .works_by_external_id(ExternalIdKind::Custom, &series_key(lib_uuid, "Severance"))
+        .work_by_scan_key(&series_key(lib_uuid, "Severance"))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(sev.len(), 1);
     assert_eq!(sev[0].year, None);
@@ -183,8 +184,9 @@ async fn specials_folder_treated_as_season_zero() {
     let lib_uuid = h.library_id.into_uuid();
     let special = h
         .storage
-        .works_by_external_id(ExternalIdKind::Custom, &season_key(lib_uuid, "Show", 0))
+        .work_by_scan_key(&season_key(lib_uuid, "Show", 0))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(special.len(), 1, "Specials registered as season 0");
     assert_eq!(special[0].index_number, Some(0));
@@ -223,11 +225,9 @@ async fn mixed_library_keeps_season_folders_to_episodes() {
     let lib_uuid = h.library_id.into_uuid();
     let special = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &episode_key(lib_uuid, "Monster", 0, 1),
-        )
+        .work_by_scan_key(&episode_key(lib_uuid, "Monster", 0, 1))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(special.len(), 1, "the extra is a special");
     assert_eq!(special[0].title, "Origin");
@@ -281,11 +281,9 @@ async fn torrent_flat_show_layout() {
     // " Season 1 (junk)" suffix stripped).
     let series = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &series_key(lib_uuid, "Game of Thrones"),
-        )
+        .work_by_scan_key(&series_key(lib_uuid, "Game of Thrones"))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(series.len(), 1);
     assert_eq!(series[0].title, "Game of Thrones");
@@ -293,11 +291,9 @@ async fn torrent_flat_show_layout() {
     // Season identified by the torrent folder path.
     let season = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &season_key(lib_uuid, "Game of Thrones", 1),
-        )
+        .work_by_scan_key(&season_key(lib_uuid, "Game of Thrones", 1))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(season.len(), 1);
     assert_eq!(season[0].parent_id, Some(series[0].id));
@@ -307,8 +303,9 @@ async fn torrent_flat_show_layout() {
         let key = episode_key(lib_uuid, "Game of Thrones", 1, ep_num);
         let ep = h
             .storage
-            .works_by_external_id(ExternalIdKind::Custom, &key)
+            .work_by_scan_key(&key)
             .await
+            .map(Vec::from_iter)
             .unwrap();
         assert_eq!(ep.len(), 1);
         assert_eq!(ep[0].parent_id, Some(season[0].id));
@@ -321,8 +318,9 @@ async fn torrent_flat_show_layout() {
 async fn versions(h: &common::Harness, key: &str) -> (Work, Vec<MediaFile>) {
     let mut works = h
         .storage
-        .works_by_external_id(ExternalIdKind::Custom, key)
+        .work_by_scan_key(key)
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(works.len(), 1, "{key}");
     let work = works.remove(0);
@@ -375,22 +373,18 @@ async fn quality_split_season_folders_merge() {
     let lib_uuid = h.library_id.into_uuid();
     let series = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &series_key(lib_uuid, "Game of Thrones"),
-        )
+        .work_by_scan_key(&series_key(lib_uuid, "Game of Thrones"))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(series.len(), 1);
     assert_eq!(series[0].year, Some(2011));
 
     let season = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &season_key(lib_uuid, "Game of Thrones", 1),
-        )
+        .work_by_scan_key(&season_key(lib_uuid, "Game of Thrones", 1))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(season.len(), 1, "one Season for both folders");
     assert_eq!(season[0].parent_id, Some(series[0].id));
@@ -432,15 +426,17 @@ async fn mixed_season_layouts_converge() {
     let lib_uuid = h.library_id.into_uuid();
     let series = &h
         .storage
-        .works_by_external_id(ExternalIdKind::Custom, &series_key(lib_uuid, "Show"))
+        .work_by_scan_key(&series_key(lib_uuid, "Show"))
         .await
+        .map(Vec::from_iter)
         .unwrap()[0];
     assert_eq!(child_ids(&h, series).await.len(), 2, "seasons 1 and 2");
 
     let s1 = &h
         .storage
-        .works_by_external_id(ExternalIdKind::Custom, &season_key(lib_uuid, "Show", 1))
+        .work_by_scan_key(&season_key(lib_uuid, "Show", 1))
         .await
+        .map(Vec::from_iter)
         .unwrap()[0];
     assert_eq!(child_ids(&h, s1).await.len(), 3);
     for (e, title, count) in [(1, "Episode 1", 2), (2, "Episode 2", 1), (3, "Finale", 1)] {
@@ -495,11 +491,9 @@ async fn multi_episode_file_records_index_end() {
     // key. The single-ep key returns no hits — there is no s01e01-only work.
     let single_e1 = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &episode_key(lib_uuid, "Severance", 1, 1),
-        )
+        .work_by_scan_key(&episode_key(lib_uuid, "Severance", 1, 1))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert!(
         single_e1.is_empty(),
@@ -508,11 +502,9 @@ async fn multi_episode_file_records_index_end() {
 
     let range = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &episode_range_key(lib_uuid, "Severance", 1, 1, 2),
-        )
+        .work_by_scan_key(&episode_range_key(lib_uuid, "Severance", 1, 1, 2))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(range.len(), 1, "range candidate present");
     let ep = &range[0];
@@ -538,11 +530,9 @@ async fn single_episode_has_no_index_end() {
     let lib_uuid = h.library_id.into_uuid();
     let hits = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &episode_key(lib_uuid, "Severance", 1, 1),
-        )
+        .work_by_scan_key(&episode_key(lib_uuid, "Severance", 1, 1))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].index_number, Some(1));
@@ -574,19 +564,15 @@ async fn single_and_multi_episode_files_stay_distinct() {
 
     let single = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &episode_key(lib_uuid, "Severance", 1, 1),
-        )
+        .work_by_scan_key(&episode_key(lib_uuid, "Severance", 1, 1))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     let range = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &episode_range_key(lib_uuid, "Severance", 1, 1, 2),
-        )
+        .work_by_scan_key(&episode_range_key(lib_uuid, "Severance", 1, 1, 2))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(single.len(), 1);
     assert_eq!(range.len(), 1);
@@ -625,11 +611,9 @@ async fn three_episode_range() {
     let lib_uuid = h.library_id.into_uuid();
     let hits = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &episode_range_key(lib_uuid, "Show", 1, 5, 7),
-        )
+        .work_by_scan_key(&episode_range_key(lib_uuid, "Show", 1, 5, 7))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].index_number, Some(5));
@@ -652,8 +636,9 @@ async fn show_folder_without_year() {
     let lib_uuid = h.library_id.into_uuid();
     let series = h
         .storage
-        .works_by_external_id(ExternalIdKind::Custom, &series_key(lib_uuid, "Severance"))
+        .work_by_scan_key(&series_key(lib_uuid, "Severance"))
         .await
+        .map(Vec::from_iter)
         .unwrap();
     assert_eq!(series.len(), 1);
     assert_eq!(series[0].year, None);
@@ -678,27 +663,21 @@ async fn scanner_creates_unconfirmed_works_at_every_level() {
     let lib_uuid = h.library_id.into_uuid();
     let series = &h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &series_key(lib_uuid, "Breaking Bad"),
-        )
+        .work_by_scan_key(&series_key(lib_uuid, "Breaking Bad"))
         .await
+        .map(Vec::from_iter)
         .unwrap()[0];
     let season = &h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &season_key(lib_uuid, "Breaking Bad", 1),
-        )
+        .work_by_scan_key(&season_key(lib_uuid, "Breaking Bad", 1))
         .await
+        .map(Vec::from_iter)
         .unwrap()[0];
     let episode = &h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &episode_key(lib_uuid, "Breaking Bad", 1, 1),
-        )
+        .work_by_scan_key(&episode_key(lib_uuid, "Breaking Bad", 1, 1))
         .await
+        .map(Vec::from_iter)
         .unwrap()[0];
 
     assert_eq!(series.metadata_status, MetadataStatus::Unconfirmed);
@@ -727,11 +706,9 @@ async fn rescan_does_not_downgrade_confirmed_or_user_edited() {
     let lib_uuid = h.library_id.into_uuid();
     let series_id = h
         .storage
-        .works_by_external_id(
-            ExternalIdKind::Custom,
-            &series_key(lib_uuid, "Breaking Bad"),
-        )
+        .work_by_scan_key(&series_key(lib_uuid, "Breaking Bad"))
         .await
+        .map(Vec::from_iter)
         .unwrap()[0]
         .id;
 
@@ -844,8 +821,9 @@ async fn quality_versions_share_one_episode() {
     for (e, title) in [(1, "Episode 1"), (2, "Pilot"), (3, "Episode 3")] {
         let ep = h
             .storage
-            .works_by_external_id(ExternalIdKind::Custom, &episode_key(lib_uuid, "Show", 1, e))
+            .work_by_scan_key(&episode_key(lib_uuid, "Show", 1, e))
             .await
+            .map(Vec::from_iter)
             .unwrap();
         assert_eq!(ep.len(), 1, "s01e0{e}");
         assert_eq!(ep[0].title, title);

@@ -273,8 +273,9 @@ impl DevicesQuery {
 
     /// One media file as the caller's device should hold it, for a title the
     /// viewer chose to keep: the file itself when it plays directly, otherwise
-    /// a ready optimized version. Null while neither exists; an export job can
-    /// stand in. Answers regardless of the device's smart downloads setting.
+    /// a ready optimized version. A book's file always comes as stored. Null
+    /// while neither exists; an export job can stand in. Answers regardless of
+    /// the device's smart downloads setting.
     async fn device_download(
         &self,
         ctx: &Context<'_>,

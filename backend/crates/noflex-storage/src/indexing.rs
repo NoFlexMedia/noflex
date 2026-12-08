@@ -60,6 +60,11 @@ impl IndexingProgress {
         self.with(|state| state.scans.clear());
     }
 
+    /// Whether a library scan is under way.
+    pub fn scanning(&self) -> bool {
+        self.state.lock().is_ok_and(|state| !state.scans.is_empty())
+    }
+
     /// A metadata sweep is queued or running.
     pub fn sweep_begun(&self) {
         self.with(|state| state.sweeps += 1);
@@ -131,6 +136,7 @@ mod tests {
             metadata_status: MetadataStatus::Unconfirmed,
             locked_fields: vec![],
             metadata_provider: None,
+            scan_key: None,
             added_at,
             updated_at: added_at,
         }

@@ -3,7 +3,7 @@
 // Type ↔ row mapping helpers. Keep these in one place so SQL strings can
 // rely on consistent column shapes.
 
-use noflex_core::{ExternalIdKind, MetadataStatus, WorkKind};
+use noflex_core::{ExternalId, MetadataStatus, WorkKind};
 use noflex_storage::{
     canonical::canonical_timestamp,
     domain::LibraryKind,
@@ -42,6 +42,7 @@ pub(crate) fn library_kind_to_text(k: LibraryKind) -> &'static str {
         LibraryKind::Shows => "shows",
         LibraryKind::Music => "music",
         LibraryKind::Audiobooks => "audiobooks",
+        LibraryKind::Books => "books",
         LibraryKind::Photos => "photos",
         LibraryKind::Mixed => "mixed",
     }
@@ -53,6 +54,7 @@ pub(crate) fn text_to_library_kind(s: &str) -> StorageResult<LibraryKind> {
         "shows" => LibraryKind::Shows,
         "music" => LibraryKind::Music,
         "audiobooks" => LibraryKind::Audiobooks,
+        "books" => LibraryKind::Books,
         "photos" => LibraryKind::Photos,
         "mixed" => LibraryKind::Mixed,
         other => return Err(backend_msg(format!("unknown library kind {other}"))),
@@ -70,6 +72,7 @@ pub(crate) fn work_kind_to_text(k: WorkKind) -> &'static str {
         WorkKind::Artist => "artist",
         WorkKind::AudioBook => "audio_book",
         WorkKind::Photo => "photo",
+        WorkKind::Book => "book",
     }
 }
 
@@ -84,6 +87,7 @@ pub(crate) fn text_to_work_kind(s: &str) -> StorageResult<WorkKind> {
         "artist" => WorkKind::Artist,
         "audio_book" => WorkKind::AudioBook,
         "photo" => WorkKind::Photo,
+        "book" => WorkKind::Book,
         other => return Err(backend_msg(format!("unknown work kind {other}"))),
     })
 }
@@ -105,17 +109,15 @@ pub(crate) fn text_to_metadata_status(s: &str) -> StorageResult<MetadataStatus> 
     })
 }
 
-pub(crate) fn ext_id_kind_to_text(k: ExternalIdKind) -> &'static str {
-    match k {
-        ExternalIdKind::Tmdb => "tmdb",
-        ExternalIdKind::Tvdb => "tvdb",
-        ExternalIdKind::Imdb => "imdb",
-        ExternalIdKind::MusicBrainzReleaseGroup => "music_brainz_release_group",
-        ExternalIdKind::MusicBrainzArtist => "music_brainz_artist",
-        ExternalIdKind::MusicBrainzRecording => "music_brainz_recording",
-        ExternalIdKind::AniDb => "ani_db",
-        ExternalIdKind::Custom => "custom",
-    }
+/// External ids as a JSON column stores them, read leniently: an entry that
+/// isn't one is skipped rather than failing the row, and an unknown
+/// namespace is kept as the data it is.
+pub(crate) fn parse_external_ids(text: &str) -> Vec<ExternalId> {
+    serde_json::from_str::<Vec<serde_json::Value>>(text)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|entry| serde_json::from_value(entry).ok())
+        .collect()
 }
 
 /// Read a `BLOB`/`TEXT` column where the value is known not to be NULL.

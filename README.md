@@ -88,6 +88,7 @@ just           # every other command
 - [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md): installing in a container, from a .deb or .rpm, on Windows or NixOS; remote access, backups, hardware transcoding.
 - [`docs/PACKAGING.md`](docs/PACKAGING.md): release bundles, client builds, and NoFlex's own ffmpeg.
 - [`docs/PLUGINS.md`](docs/PLUGINS.md): the plugin model, and how to write a plugin.
+- [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md): discovery and requests (Sonarr, Radarr, Seerr), problem reports, skip markers (TheIntroDB), and book and audiobook metadata.
 - [`docs/PLUGIN_LICENSING.md`](docs/PLUGIN_LICENSING.md): how the AGPL applies to plugins.
 - [`docs/GIT_WORKTREES.md`](docs/GIT_WORKTREES.md): working in several checkouts at once.
 - [`CONTRIBUTING.md`](CONTRIBUTING.md): how changes land.

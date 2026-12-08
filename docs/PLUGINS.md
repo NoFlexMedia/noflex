@@ -8,9 +8,9 @@ They live in `backend/plugins/`, outside the main Cargo workspace because they b
 
 | Path                              | Plugin ID       | Purpose                                                                   |
 | --------------------------------- | --------------- | ------------------------------------------------------------------------- |
-| `noflex-metadata-tmdb/`           | `tmdb`          | The Movie Database: movie and series metadata and artwork                 |
+| `noflex-metadata-tmdb/`           | `tmdb`          | The Movie Database: movie and series metadata, artwork and discovery      |
 | `noflex-metadata-tvdb/`           | `tvdb`          | TheTVDB: series and movie metadata and artwork                            |
-| `noflex-metadata-musicbrainz/`    | `musicbrainz`   | MusicBrainz: albums, artists, tracks                                      |
+| `noflex-metadata-musicbrainz/`    | `musicbrainz`   | MusicBrainz: albums, artists, tracks; audiobooks with readers, series and chapters |
 | `noflex-ratings-omdb/`            | `omdb`          | OMDb: IMDb, Rotten Tomatoes and Metacritic ratings; needs your own key    |
 | `noflex-auth-oidc/`               | `oidc`          | OpenID Connect login and local-account linking                            |
 | `noflex-embeddings-local/`        | `local-embeddings` | Embeddings for vector search from an ONNX model on this server         |
@@ -20,17 +20,34 @@ They live in `backend/plugins/`, outside the main Cargo workspace because they b
 | `noflex-webhook/`                 | `webhook`       | Outbound webhooks for domain events (Gotify, ntfy, Discord, Slack, ...)   |
 | `noflex-trakt/`                   | `trakt`         | Trakt scrobbling and two-way history sync, linked per user by device flow |
 | `noflex-subtitles-opensubtitles/` | `opensubtitles` | OpenSubtitles.com subtitle search; needs the operator's own API key       |
+| `noflex-segments-theintrodb/`     | `theintrodb`    | TheIntroDB: crowd-timed recap, intro, credits and preview markers; optional key |
+| `noflex-acquisition-radarr/`      | `radarr`        | Radarr: hands approved film requests to your Radarr servers and reports progress |
+| `noflex-acquisition-sonarr/`      | `sonarr`        | Sonarr: hands approved series, season and episode requests to your Sonarr servers |
+| `noflex-acquisition-seerr/`       | `seerr`         | Seerr, Jellyseerr or Overseerr: approved requests in the requester's name; mirrors and decides Seerr's own requests |
+| `noflex-metadata-openlibrary/`    | `openlibrary`   | Open Library: ebook metadata and covers by ISBN or title; audiobooks by ISBN only |
+| `noflex-metadata-gutenberg/`      | `gutenberg`     | Project Gutenberg: metadata and covers for its ebooks, matched by ebook number |
+| `noflex-metadata-itunes/`         | `itunes`        | Apple Books: audiobook metadata and covers                                |
+| `noflex-metadata-audnexus/`       | `audnexus`      | Audnexus: audiobooks by ASIN, with readers, series, chapters, covers and author photos |
+| `noflex-metadata-googlebooks/`    | `googlebooks`   | Google Books: ebook metadata and covers by ISBN or title; audiobooks by ISBN; needs the operator's own API key |
+| `noflex-metadata-wikidata/`       | `wikidata`      | Wikidata: series and their order, and other catalogues' ids, for books it can resolve by id |
+| `noflex-metadata-bookbrainz/`     | `bookbrainz`    | BookBrainz: works and editions by BookBrainz ids, for the other catalogues' ids they link |
+| `noflex-metadata-isfdb/`          | `isfdb`         | ISFDB: science fiction, fantasy and horror titles, series and their order, by ISBN or ISFDB id |
 
-`noflex-embeddings-local`, `noflex-webhook` and `noflex-subtitles-opensubtitles` have READMEs with setup steps. NoFlex ships no shared OpenSubtitles key, so that plugin answers `unavailable` until an administrator sets one.
+`noflex-embeddings-local`, `noflex-webhook` and `noflex-subtitles-opensubtitles` have READMEs with setup steps. NoFlex ships no shared OpenSubtitles or Google Books key, so those plugins answer `unavailable`, without a request, until an administrator sets one; the NixOS module leaves Google Books off until it's turned on.
+
+The acquisition plugins (`radarr`, `sonarr`, `seerr`) do nothing until an administrator adds a connection, so the NixOS module leaves them off. Discovery (`tmdb`'s `discovery` hook) answers viewers only once an administrator turns discovery on in Administration → Requests, as browsing sends what viewers look at to the provider.
 
 ## Hooks
 
 | Hook            | Exports                                                        | Called                                                           |
 | --------------- | -------------------------------------------------------------- | ---------------------------------------------------------------- |
-| `metadata`      | `attribution`, `supports`, `search`, `fetch`, `fetch-children` | Identifying and refreshing works                                 |
+| `metadata`      | `attribution`, `supports`, `search`, `fetch`, `fetch-children`, `fetch-person` | Identifying and refreshing works; what it knows of a person it credited |
 | `image`         | `fetch`, `list-candidates`, `fetch-candidate`                  | A work's artwork, a credited person's photo, a hand-picked image |
 | `ratings`       | `attribution`, `fetch`                                         | After a work's metadata is applied; for works it hasn't rated    |
 | `subtitle`      | `search`, `download`                                           | A viewer searches online for a file's subtitles                  |
+| `segments`      | `fetch(segment-query)`                                         | Timing an edition's recap, intro, credits and preview remotely   |
+| `discovery`     | `supports`, `browse`, `choices`, `details`, `season`, `person` | Viewers browsing titles outside the library                      |
+| `acquisition`   | `describe`, `inspect`, `submit`, `update`, `status`, `cancel`, `retry`, `list-requests`, `decide` | Handing approved requests to Sonarr, Radarr, Seerr, ... |
 | `event-consumer` | `on-event(event-envelope)`                                   | A subscribed library, playback, or derived scrobble event        |
 | `http-routes`   | `handle-request(request)`                                      | An authenticated request for a declared plugin route             |
 | `provider-operations` | `handle-operation(invocation)`                          | An authorized call from another plugin                           |
@@ -199,6 +216,8 @@ The manifest is TOML in a `.wasm` custom section named `noflex:manifest`. Keep i
 | `secrets_read`                             | optional   | Keys for `host-secrets.read`, at most 128 bytes each                                                            |
 | `user_secrets_read` / `user_secrets_write` | optional   | Keys for `host-secrets.read-for-user` / `write-for-user`                                                        |
 | `tag_namespaces`                           | optional   | Namespaces `host-tags` writes: lowercase letters, digits, `-`; see [Tags](#tags)                                |
+| `id_namespaces`                            | optional   | `[[id_namespaces]]`: the external-id namespaces the plugin issues and how they're shown; see [External ids](#external-ids) |
+| `rating_sources`                           | optional   | `[[rating_sources]]`: the rating sources the plugin reports and how they're shown and ranked; see [Ratings](#ratings) |
 | `settings`                                 | optional   | `[[settings]]`; see [Settings](#settings)                                                                       |
 | `tasks`                                    | optional   | `[[tasks]]`: `name`, `interval_ms`, optional `payload` or `per_user`; see [Background tasks](#background-tasks) |
 | `embedding`                                | `embedder` | `[embedding]`: `namespace` vectors are stored under, `model_id`, `dimensions` every vector must have, `custom_models` (see [Custom embedding models](#custom-embedding-models)), and `purpose`: `works` (default) or `photos` (photo-search queries, compared with the image model named by `namespace`) |
@@ -206,6 +225,8 @@ The manifest is TOML in a `.wasm` custom section named `noflex:manifest`. Keep i
 | `routes`                                   | optional   | `[[routes]]` for `http-routes`. See [HTTP routes](#http-routes).                                                  |
 | `providers`                                | optional   | `[[providers]]` for `provider-operations`. See [Providers](#providers).                                        |
 | `priority.<hook>`                          | optional   | Per-hook default priority; server config can override                                                           |
+| `priority_by_kind.<hook>.<kind>`           | optional   | A hook's priority for one work kind (`audio-book`, `book`, `episode`, ...), over `priority.<hook>`              |
+| `enrich`                                   | `metadata` | `true`: also asked, by a work's ids, to fill in what the provider that matched it left empty; see [Filling in](#filling-in) |
 | `deadlines_secs.<hook>`                    | optional   | Per-hook call deadline in seconds, default 30                                                                   |
 | `memory_limit_mb`                          | optional   | Linear memory cap, default 64                                                                                   |
 | `inference`                                | optional   | `[inference]`: what the models the plugin runs through `host-inference` need of the hardware. `gpu_only = true`: they run only on a GPU, never falling back to the CPU. `min_memory_gb = N` (1 to 1024): they won't load with less than N GiB free where they'd run, a discrete GPU's VRAM or else the system's RAM. A device that falls short is skipped; with none left the call fails, and Administration → Acceleration says why. |
@@ -234,6 +255,41 @@ The manifest is TOML in a `.wasm` custom section named `noflex:manifest`. Keep i
 - An unknown or duplicate capability fails the load, and so does a list field (`http_egress_hosts`, `secrets_read`, `tag_namespaces`, `[[tasks]]`, ...) without its capability.
 - `[embedding]` is required with the `embedder` hook and allowed only with it.
 - Calling an import without its capability answers `capability-denied`.
+
+## Provider independence
+
+No provider is the core's. Whether it's first-party, shipped by default or the only one installed, NoFlex's storage and behaviour never depend on a particular plugin, so any of them (TMDb, TheTVDB, MusicBrainz, Open Library, a request service) can be removed with nothing lost but what only it could do. When you change the host or a client:
+
+- Never name a provider, its namespace or its plugin id in core code, storage, GraphQL or a client: no `if namespace == "tmdb"`, no preferred order of providers, no provider name in UI text. Read labels and links from GraphQL, which takes them from the loaded plugins' manifests.
+- Keep what you get from a provider in NoFlex: titles, ids, aired episode counts, posters, a person's biography. Never fetch it live where the library shows it; a provider that's gone must leave it showing.
+- Match things by any id they share in a namespace, never by one provider's.
+- Treat a plugin id stored anywhere (a route, a request's service, a library's preferred providers, a work's `metadata_provider`) as possibly gone: skip it and fall back to what's loaded.
+- Data from a plugin that isn't loaded is inert, never an error: an unknown namespace or rating source still loads and shows.
+
+`noflex-plugin-host`'s `provider_independence` tests run requests, watchlists, matching and markers with only a fixture provider in an invented namespace; a change that breaks independence should break them.
+
+## External ids
+
+An external id is a `namespace` and a `value`, read together with the kind of what it names (a provider's film and series ids may overlap). Namespaces are open: any plugin may issue ids in one of its own, and the host stores, indexes and matches them without knowing it.
+
+- **Namespaces are lowercase** ASCII letters, digits and inner hyphens, named for the provider and what the id names: `tmdb`, `tvdb`, `musicbrainz-release-group`, `open-library`, `open-library-edition`.
+- **Core owns only the standards** `isbn` (ISBN-13 digits; ISBN-10s are converted), `asin` (upper-case) and `imdb` (`tt…`, `nm…`), and normalizes and checks those. Every other value is kept as written, trimmed.
+- **Declare the namespaces you issue** in the manifest. A namespace nobody describes is still stored and matched, and shown bare.
+
+```toml
+[[id_namespaces]]
+namespace = "tmdb"
+label = "TMDB"                              # what clients call it
+scope = "work"                              # or "edition"; default "work"
+link = "https://www.themoviedb.org/{value}" # optional, http(s), one {value}
+[id_namespaces.links]                       # optional, per subject over `link`
+person = "https://www.themoviedb.org/{value}"
+```
+
+- **`scope`** says what an id identifies. `work` ids name the work itself, whatever edition: requests, watchlists, the library's "in library" and an ebook's audiobook are matched by any shared one of the same kind. `edition` ids name only one printing or release (Open Library's `books/OL…M`, an iTunes Store product), and nothing is matched by them alone. `isbn` and `asin` are core's edition-scoped ids, though a book's formats are still paired by them.
+- **`links`** are keyed by subject: `movie`, `series`, `season`, `episode`, `album`, `track`, `artist`, `audio_book`, `book`, `photo`, `person`, `collection`. `{value}` is filled in percent-encoded, `/` kept.
+- **When two loaded plugins describe one namespace**, the one of higher priority (its highest hook priority, then its id) is shown. You may describe a core namespace too.
+- Answer ids in namespaces you don't know with `not-found`, never `bad-input`: the host asks providers in turn with every id a work carries.
 
 ## HTTP routes
 
@@ -362,6 +418,35 @@ kind = "secret"
 - **Precedence:** the admin UI's value, then `config.toml` (for a secret, the secret files), then `default`. Clearing a value in the admin UI falls back.
 - **A change reloads the plugin**, secrets included, so read config and secrets once at start.
 
+### Connections
+
+A plugin for a service that people often run more than once (a standard, a 4K and an anime Sonarr) declares `[connections]` instead of putting the service's address in `[[settings]]`. Administrators then add as many connections as `max` allows, each with the same fields:
+
+```toml
+secrets_read = ["api_key"]
+
+[connections]
+label = "Server"
+max = 8
+
+[[connections.fields]]
+key = "url"
+label = "URL"
+kind = "url"
+required = true
+
+[[connections.fields]]
+key = "api_key"
+label = "API key"
+kind = "secret"
+required = true
+```
+
+- Fields take the same keys as `[[settings]]`; `id` and `name` are reserved, and a secret field's key must be in `secrets_read`.
+- `host-config.read` lists them under the reserved key `connections`: an array of tables, each with the host's `id`, the administrator's `name`, and every non-secret field's value or default. Without any added in the admin UI, a `[[connections]]` array in config.toml passes through as written.
+- A secret field is read with `host-secrets.read("connection/<id>/<field>")`.
+- Adding, changing or deleting one reloads the plugin; deleting one deletes its secrets. GraphQL: `Plugin.connectionSchema`, `Plugin.connections`, `savePluginConnection`, `deletePluginConnection`.
+
 ### Custom embedding models
 
 An embedder plugin that sets `[embedding] custom_models = true` can run an ONNX model an administrator picks in Administration → Indexing instead of its own; the rest of its `[embedding]` table describes its built-in model. The host then puts the model in the plugin's config, under a key reserved for it (whatever config.toml sets there is replaced), and reloads the plugin:
@@ -448,22 +533,40 @@ Plugins never see `Storage`. They write through three audit-logged imports, and 
 - **Remove its data** on the plugin's card in the admin Plugins tab (`removePluginData`, which takes any plugin id, installed or not) deletes its tags and the collections it still owns. Detached collections and imported watch state (the users' own) stay.
 - A plugin that's still installed writes its data again at its next sync.
 
+## Discovery
+
+- **`browse(kind, request, page, language, region)`** answers one page of a list: the provider's own (trending, popular, upcoming, now showing, top rated), one aimed at a title or person (recommended, similar, person credits, collection), a search, or `filtered(title-filter)`: genres (any or all), studios, networks, keywords, streaming services, a release window, minimum rating and votes, a runtime range, original language, and a sort (popularity, rating, release date, title) either way. Studios, networks, keywords and services match a title carrying any one of theirs. `region` (ISO 3166-1) places upcoming and in-cinema films and streaming services; the host passes the server's discovery region. Fill `total-results` when the provider counts the whole list, and leave it out when it only bounds it.
+- **`choices(kind, facet, query, language, region)`** names what a filter can hold for one `facet` (genre, studio, network, keyword, streaming service, language, region): `featured` is what to offer before anything is typed, `search(text)` matches names, and `ids(list)` names the ids a shared filter carries. Ids are the provider's own and mean nothing to another; the host never mixes providers within a browse.
+- Every image (poster, backdrop, photo, a studio's, network's or service's logo, a genre's backdrop) is a handle `image.fetch-candidate` answers. A handle must name only what the plugin will fetch from its own provider: clients hand it back through the server's signed `/discover/images/…` URLs.
+- The host caches pages for 30 minutes and choices for six hours, except searches; cache in the plugin too where the provider is slow or rate-limited.
+
 ## Priority and fallback
 
 When several plugins implement `metadata`, the host:
 
 1. Calls `search()` on every candidate concurrently and ranks by plugin priority, then match confidence. A work is matched automatically when the best confidence is at least 0.85 and leads the runner-up by 0.05; score results with `noflex-plugin-sdk`'s `matching::confidences` so every provider agrees on what that means, and pick an episode from the series' listing with `matching::episode_in`, which falls back to the file's episode title when its number names another episode or none.
-2. Calls `fetch()` on exactly one provider, the top match's source, and uses its payload as-is. Fields are never merged across providers.
+2. Calls `fetch()` on exactly one provider, the top match's source, and uses its payload as-is. Other providers only [fill in](#filling-in) what it left empty, and only those that ask to.
 3. Falls back to the next candidate only when `fetch()` fails (unavailable, not found, rate limited, internal error, or timeout). `Overloaded` isn't a failure, as the fetch never ran: the host retries the same provider briefly, then leaves the work for later.
 
 `image` has its own priority, so one plugin can lead for metadata and another for artwork. A library's provider order (admin UI) and `[plugin.overrides]` in the server config both reorder candidates.
+
+### Filling in
+
+A provider that knows one thing well (a book's series and its place in it) rarely beats a whole catalogue on the whole record. With `enrich = true` in its manifest it's asked anyway, after the match, to fill in what the matching provider left empty:
+
+- Every match, refresh and re-match queues the work. The metadata worker's last step, **Filling in details**, asks each `enrich` provider in the library's candidate order, passing over the one that matched, to `fetch()` the work by its ids: the work's, then its editions' ISBN and ASIN. Each answer's ids go to the providers after it, so one that links many catalogues (Wikidata) opens the work to those that know only their own.
+- **An answer fills only what's empty and unlocked**: the overview, original title, year and first publication date; tag namespaces nobody else has tagged the work in (a series with its position, genres, people, publisher); the edition's subtitle, publisher, imprint, language, date and page count; and a recording's chapters while they're still its files' generic ones. Its ids are merged and its ratings kept as its own.
+- **It replaces only its own earlier contributions.** The matching provider's next answer takes back any field or namespace it now has; an `enrich` provider that no longer knows any of the work's ids has what it filled taken back; one that fails or is rate-limited keeps it, and the work waits.
+- Everything it filled is credited to it in the work's attributions.
+
+Answer an id you can't resolve with `not-found` without a request, and a timeout or outage as `unavailable`, never `not-found`, so what you filled before stays. Only book providers say `enrich` so far; a film or music provider may, as nothing in the host is particular to books.
 
 ## Artwork and people
 
 - **`image.fetch(id, kind, language)`** returns the best `kind` image of the record `id` names, up to 32 MiB. After applying a payload, the host calls it for each kind the payload's `images` named (or the work kind's defaults), trying the winning provider first, then the library's other image providers.
 - **`list-candidates(id, kind)`** lists every image a provider has, best first, for an administrator picking artwork by hand. Each `ImageCandidate` carries a `handle` the host passes back unchanged to **`fetch-candidate(handle, preview)`**; `preview` asks for a picker-sized rendition, otherwise the original. Clients only see a host-made id for the handle, valid for 30 minutes.
 - A picked image is locked on the work (`*_IMAGE` fields), so refreshes and backfills leave it alone until it's unlocked.
-- **People.** Each `metadata-person` carries `external-ids` in the provider's work-id path style (TMDb `person/<id>`, TheTVDB `people/<id>`). After applying a payload, the host asks the supplying plugin for photos of the first 20 people billed who have none: `image.fetch` with one of those ids and kind `primary`. It runs in the background and never fails the payload; answer `not-found` for someone with no photo. The host keeps every provider's ids on the person's tag.
+- **People.** Each `metadata-person` carries `external-ids` in the provider's own namespace (TMDb `tmdb` `person/<id>`), and may carry their `biography`, `born` and `died` (ISO 8601 dates, as precise as known) and `birthplace` when the same answer has them. After applying a payload, the host asks the supplying plugin, for the first 20 people billed, for a photo of each who has none (`image.fetch` with one of their ids and kind `primary`) and for the details of each it keeps none of (`metadata.fetch-person`). Both run in the background and never fail the payload; answer `not-found` for someone you don't know. The host keeps every provider's ids and what they said with the person, so a person's page shows it after the plugin is gone.
 
 ## Ratings
 
@@ -478,14 +581,25 @@ Rating {
 }
 ```
 
-- **`source` is a slug** of lowercase letters, digits and hyphens: `imdb`, `tmdb`, `tvdb`, `musicbrainz`, `rotten-tomatoes`, `metacritic`. A new source needs no interface change. The host names the sources it knows ("Rotten Tomatoes") and spells out the rest from the slug.
+- **`source` is a slug** of lowercase letters, digits and hyphens: `imdb`, `tmdb`, `tvdb`, `musicbrainz`, `rotten-tomatoes`, `metacritic`. A new source needs no interface change.
+- **Declare the sources you report** in the manifest, so they're named and ranked. One nobody declares is spelled out from its slug ("anime-planet" is "Anime Planet") and never supplies the single rating unless configured.
+
+```toml
+[[rating_sources]]
+source = "rotten-tomatoes"
+label = "Rotten Tomatoes"
+community = false   # a critics' aggregate: shown, never the single rating; default true
+rank = 10           # order among community sources, lowest first; default 0
+format = "percent"  # "87%"; default "score" ("7.8/10")
+```
+
 - A rating whose source isn't a slug, whose value is outside `0..=scale`, or that repeats a source is dropped with a warning.
 - **A metadata provider reports its own** in `metadata-payload.ratings` (TMDb its users' average out of 10, MusicBrainz out of 5).
 - **`ratings.fetch(ids, kind)` is for providers that only add ratings** to works someone else described, as OMDb adds IMDb's, Rotten Tomatoes' and Metacritic's. Target the `ratings-plugin` world; `noflex-ratings-omdb` is the reference.
   - After any payload is applied, the host asks every ratings plugin at once with the work's ids. Answer empty when you can look up none of them.
   - The metadata worker also asks each ratings plugin about every identified work it hasn't rated, so one installed later still rates the library. Answer `rate-limited` or `unavailable` when you can't answer now; the rest wait for the next sweep.
 - **An answer replaces only what that plugin reported before.** A failed call keeps its last ratings and changes nobody else's. When two plugins report the same source, the later report holds it.
-- **The single rating is picked, not merged**: the first source in the server's [`metadata.rating_sources`](CONFIGURATION.md#metadatarating_sources) the work has, out of 10. An unlisted source never supplies it. An administrator's rating, set from the title's admin sheet, is locked and stands in until unlocked.
+- **The single rating is picked, not merged**: the first source the work has, out of 10, in the server's [`metadata.rating_sources`](CONFIGURATION.md#metadatarating_sources), or when that's unset, in the loaded plugins' community sources by `rank`. An unlisted source never supplies it. An administrator's rating, set from the title's admin sheet, is locked and stands in until unlocked.
 - `ratings.attribution()` credits a ratings plugin as `metadata.attribution()` does a metadata one, and `Work.attributions` names it on every title it rated.
 
 ## Account linking
@@ -506,7 +620,28 @@ Use `[[event_subscriptions]]` to match an exact topic/version and optionally fil
 
 Custom topics have a publisher namespace, explicit recipient IDs (or `"*"`), and a schema version in `[[event_publications]]`. `host-events.publish` requires `events.publish` and an independent manifest timer tick. Guest-enqueued tasks and consuming callbacks cannot republish, so chains cannot feed themselves.
 
-A direct event about a user requires a separate [grant](#grants) for that plugin and topic: chosen users, or everyone, those added later included. The topics about a user are `work-played`, `favorite`, `progress-at-stop`, the `playback-*` topics, `transcode-attempted`, `user-changed` and `user-logged-in`. Webhook notifications keep their configured outbound formats; grant only the user events you intend to forward.
+A direct event about a user requires a separate [grant](#grants) for that plugin and topic: chosen users, or everyone, those added later included. The topics about a user are `work-played`, `favorite`, `progress-at-stop`, the `playback-*` topics, `transcode-attempted`, `user-changed`, `user-logged-in`, `request-changed` and `report-changed`. Webhook notifications keep their configured outbound formats; grant only the user events you intend to forward.
+
+### Requests
+
+Subscribe to `request-changed` to announce viewers' requests ([Requests](INTEGRATIONS.md#requests)). It comes once per transition, never per download progress report, with `action` saying what happened: `created`, `joined`, `approved`, `rejected`, `edited`, `status-changed` (handed over, searching, queued, downloading, importing), `partly-available`, `available`, `failed`, `cancelled` or `retried`.
+
+- The payload names the request, its title, year, kind, every id the title carries (in any namespace), quality and seasons, the `status` it's now in, the acting user (none for the server) and the requester, by user id, and the administrator's `note` on an approval, rejection or edit. `detail` says what an edit changed (`Quality: Standard → 4K`) or why it failed.
+- The scope's user is the requester, so a plugin receives a request only for the users an administrator grants it. A request an administrator makes for someone else has the administrator as `actor` and that user as `requester`. A request someone made in Seerr itself, without an account here, names no user: only a grant for everyone covers it. The scope's work is the library work that fulfils it, once there is one.
+- Delivery is transient: a plugin that's away or behind misses transitions.
+
+### Problem reports
+
+Subscribe to `report-changed` to announce viewers' reports of problems ([Problem reports](INTEGRATIONS.md#problem-reports)). `action` says what happened: `created`, `joined` (someone else saw the same problem), `commented`, `resolved` or `reopened`.
+
+- The payload names the report, its `category` (`video`, `audio`, `subtitles`, `playback` for won't play, `metadata` for the wrong title or details, `other`), the `work` reported (a film, a series or an episode), the `edition` and `media-file` when there was one, the work's `title` as a viewer reads it (an episode's with its series and number), the acting user and the reporter. Only NoFlex's own ids: look anything else up through `host-library`.
+- The scope's user is the reporter, so a plugin receives a report only for the users an administrator grants it, as with `request-changed`; a report whose reporter's account is gone names no user, and only a grant for everyone covers it. The scope also carries the library, work and file.
+- Comments, descriptions and notes aren't in the payload: they're the household's conversation, read in NoFlex.
+- Delivery is transient.
+
+### Acquisition options
+
+What can be chosen about how a service fetches a title (a quality profile, a folder, tags, a series type, a server behind the service) is the plugin's to describe, in `connection-info.options`; the host and clients know none of them. Each `option-field` has a `key`, a `label`, a `kind` (`choice`, `multi-choice`, `switch`, `text`), the work `kinds` it applies to, and `choices`. A choice may apply to some kinds or one quality only, may be the service's default (`is-default`), and may depend on another field's value (`depends-on` and `parent`: Seerr's profiles belong to one of its servers). Routes, requesters allowed advanced requests and administrators' edits set values by key, which reach `submit` and `update` as `acquisition-options.values`; a key left out is the service's default, and one the connection no longer describes is ignored. A request moved to another connection loses the old one's values. `connection-info.namespaces` lists the id namespaces the service finds titles by, so a request it can't look up goes elsewhere.
 
 ### Scrobbling
 
@@ -514,7 +649,7 @@ Subscribe to `scrobble` for playback transitions and mark-played events. The hos
 
 - `action` is `started` when playback starts, and `stopped` with `position-ms` for the progress reported when it stops. A `stopped` without a position is a title marked played. The session's end isn't scrobbled otherwise.
 - When a session's progress reports turn from playing to paused, `paused` comes once with `position-ms`, and `started` again with one when they turn back (Trakt's `/scrobble/pause` and `/scrobble/start`). Heartbeats in the same state send nothing.
-- `external-ids` are the work's provider ids, without the scanner's own keys. Match on these, never on titles.
+- `external-ids` are every id the work carries, in any namespace. Match on these, never on titles.
 - For an episode, `series-external-ids`, `season-number` and `episode-number` name it by its show, since an episode's provider ids are paths through its series.
 - `runtime-ms` is the edition's runtime when known; derive your own progress percent and watched threshold.
 
@@ -540,7 +675,7 @@ Call `host-events.publish(topic, version, data)` from a fresh unbound timer tick
 
 The host asks every subtitle plugin at once, so one that's down or out of quota hides nothing the others offer.
 
-- **`search(subtitle-query)`** gets the OpenSubtitles `moviehash` and `file-size` (the host reads the file; plugins never see it), `file-name`, `title`, `year`, `kind`, `external-ids` (without the scanner's own keys), for an episode `series-external-ids`, `season` and `episode`, and the wanted `languages` as ISO 639-2/T (`eng`, `deu`; empty for any). Search by hash, then ids, then title: a hash match often misses.
+- **`search(subtitle-query)`** gets the OpenSubtitles `moviehash` and `file-size` (the host reads the file; plugins never see it), `file-name`, `title`, `year`, `kind`, `external-ids` (every id the work carries), for an episode `series-external-ids`, `season` and `episode`, and the wanted `languages` as ISO 639-2/T (`eng`, `deu`; empty for any). Search by hash, then ids, then title: a hash match often misses.
 - Answer `subtitle-match`es with your own `handle`, the `language` in the same spelling (a `locale` like `pt-BR` where regions differ), the `format` `download` will return, `release`, `hearing-impaired`, `forced`, `hash-match`, and `download-count` and `score` when the provider has them. The host ranks hash matches first, then by downloads.
 - **`download(handle)`** returns the format (`srt`, `vtt`, `ass` or `ssa`) and the bytes, up to 8 MiB. The host decodes them to UTF-8 and keeps them in its subtitle cache (`cache.subtitle_dir`), never the media folder, as a track of the file for everyone who can see the title. It plays and burns in like a sidecar, and is deleted once unused for `cache.subtitle_keep_days`.
 - A used-up quota is `rate-limited(seconds-until-reset)`, which the player shows as when to retry. A provider that isn't set up is `unavailable` with a sentence saying what's missing.

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Third-party code the apps ship that their package managers don't track: each
-# platform's libmpv, Windows' ANGLE, and the bundled font. Kept by reading each
+# platform's libmpv, Windows' ANGLE, PDFium, and the bundled font. Kept by reading each
 # build, not generated from it; AGENTS.md here says how.
 # `cargo xtask third-party sync` turns it into flutter/assets/licenses/.
 
@@ -161,6 +161,14 @@ license_urls = ["https://raw.githubusercontent.com/KhronosGroup/Vulkan-Loader/ma
 name = "Inter"
 license = "OFL-1.1"
 notice = "inter.txt"
+
+# PDFium and what its builds link (Abseil, AGG, FreeType, HarfBuzz, ICU, Little
+# CMS, libjpeg-turbo, OpenJPEG, libpng, zlib and others), each license as the
+# build ships it, gathered in one notice.
+[library.pdfium]
+name = "PDFium"
+license = "BSD-3-Clause AND Apache-2.0 AND MIT AND BSD-2-Clause AND BSL-1.0 AND FTL AND IJG AND Zlib AND libpng-2.0 AND Unicode-3.0"
+notice = "pdfium.txt"
 
 # What each platform's build carries. `source` is the build's own source; each
 # library's `url` and `sha256` pin the source it was built from, which a
@@ -638,3 +646,15 @@ id = "vulkan-loader"
 [[build.angle.library]]
 id = "zlib"
 version = "1.2.12"
+
+# The reader's PDFs: pdfrx's pdfium_flutter downloads a prebuilt PDFium when the
+# app builds, bblanchon/pdfium-binaries' chromium/8125 on Android, Windows and
+# Linux, and espresso3389/pdfium-xcframework's build of the same revision on iOS
+# and macOS. Both are binary releases of Chromium's PDFium with no source of
+# their own to pin; pdfium_dart and pdfium_flutter name the release they take.
+[build.pdfium]
+platforms = ["android", "ios", "macos", "windows", "linux"]
+
+[[build.pdfium.library]]
+id = "pdfium"
+version = "chromium/8125"

@@ -263,13 +263,13 @@ token_endpoint_auth_method = "client_secret_basic" # or "client_secret_post"; un
 
 ```toml
 [metadata]
-rating_sources = ["imdb", "metacritic", "tmdb"] # default: ["imdb", "tmdb", "tvdb", "musicbrainz"]
+rating_sources = ["imdb", "metacritic", "tmdb"] # default: unset, from the plugins
 ```
 
 - A title's one rating, out of 10, comes from the first source in this list that it has. That rating is what the rating filter, smart lists and recommendations compare, and what a card shows.
 - Every source a plugin reports (`imdb`, `tmdb`, `rotten-tomatoes`, `metacritic`, ...) is still shown on the title's page on its own scale. An unlisted source never supplies the one rating, and a title with no listed source has none.
-- The default is community scores, since a critics' aggregate or a share of positive reviews measures something else.
-- Changes apply to every title at the next start. A rating set by hand from a title's admin sheet is locked and stays.
+- Unset, the list is the community scores the loaded plugins rank in their manifests, which for the shipped plugins is `["imdb", "tmdb", "tvdb", "musicbrainz"]`. A critics' aggregate or a share of positive reviews measures something else, so none is ranked. It follows plugins as they're installed and removed.
+- Changes to the list apply to every title at the next start. A rating set by hand from a title's admin sheet is locked and stays.
 - Each entry must be a slug: lowercase letters, digits and hyphens.
 
 ## Models

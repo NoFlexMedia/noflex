@@ -8,7 +8,7 @@ let
   firstPartyPlugins = import ./plugins.nix;
   # Once loaded, each offers viewers something or acts on every event, which
   # only works after the operator has set it up.
-  offByDefault = [ "oidc" "trakt" "webhook" "maptiles" "audio-levels" ];
+  offByDefault = [ "oidc" "trakt" "webhook" "maptiles" "audio-levels" "radarr" "sonarr" "seerr" "googlebooks" ];
   enabledPlugins = lib.filterAttrs (_: plugin: plugin.enable) cfg.plugins;
   pluginDir = pkgs.linkFarm "noflex-plugins" (lib.mapAttrsToList
     (id: plugin: {

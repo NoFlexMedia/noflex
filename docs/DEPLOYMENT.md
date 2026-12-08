@@ -99,7 +99,7 @@ The flake's module, [`nix/module.nix`](../nix/module.nix), lists every option.
 ```
 
 - The unit is hardened: `ProtectSystem=strict`, `PrivateTmp`, `NoNewPrivileges`, `ReadWritePaths` limited to `dataDir`, `cacheDir` and `backupDir`, and `ReadOnlyPaths` covering `mediaPaths`.
-- The module loads the first-party plugins from the flake, with the embedding model. All but `oidc`, `trakt` and `webhook` are on by default, since those three need setting up first:
+- The module loads the first-party plugins from the flake, with the embedding model. All but `oidc`, `trakt`, `webhook`, `maptiles`, `audio-levels`, `radarr`, `sonarr`, `seerr` and `googlebooks` are on by default, since those need setting up first:
 
   ```nix
   {

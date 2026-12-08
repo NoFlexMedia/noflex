@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script module>
-  import { getRenderer } from "sveltetv";
-  import { createSpriteMap } from "sveltetv/primitives";
+  import { getRenderer } from "svelte-tv-native";
+  import { createSpriteMap } from "svelte-tv-native/primitives";
   import { bundledImage } from "$lib/bundledImage.js";
   import { ICON_CELL, ICON_CELLS } from "$lib/icons.generated.js";
 
@@ -25,7 +25,7 @@
 </script>
 
 <script>
-  import { View } from "sveltetv";
+  import { View } from "svelte-tv-native";
   import { color as palette } from "$theme";
 
   /** @type {{name: string, size?: number, color?: number, x?: number, y?: number}} */

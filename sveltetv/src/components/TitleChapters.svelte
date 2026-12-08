@@ -2,8 +2,8 @@
 
 <script lang="ts">
   import { untrack } from "svelte";
-  import { Row, renderer } from "sveltetv";
-  import { useLocation } from "sveltetv/primitives/router";
+  import { Row, renderer } from "svelte-tv-native";
+  import { useLocation } from "svelte-tv-native/primitives/router";
   import { timecode } from "$format";
   import { createRollout } from "$lib/rollout.js";
   import { mediaUrl } from "$lib/tokens.js";

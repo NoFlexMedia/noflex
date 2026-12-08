@@ -2,9 +2,9 @@
 <script lang="ts">
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { quintOut } from "svelte/easing";
-  import { activeElement, type ElementNode } from "sveltetv";
-  import { FocusScope, Row } from "sveltetv/primitives";
-  import { fade } from "sveltetv/transition";
+  import { activeElement, type ElementNode } from "svelte-tv-native";
+  import { FocusScope, Row } from "svelte-tv-native/primitives";
+  import { fade } from "svelte-tv-native/transition";
   import { timecode } from "$format";
   import { clampSpeed, SPEED_DEFAULT, SPEED_PRESETS, SPEED_STEPPER, speedLabel } from "$listening";
   import { chapterStops, createSeekBubble, subtitleBottom, subtitlePlace, TRANSCODE_REACH, type SeekBubbleState, type Stop } from "$player";

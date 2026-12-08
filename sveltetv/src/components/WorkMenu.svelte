@@ -2,8 +2,8 @@
 
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
-  import { afterLayout } from "sveltetv";
-  import { useLocation, type Router } from "sveltetv/primitives/router";
+  import { afterLayout } from "svelte-tv-native";
+  import { useLocation, type Router } from "svelte-tv-native/primitives/router";
   import { closeWorkMenu, openedWorkMenu } from "$lib/workMenu.svelte.js";
   import TitleWorkMenu from "$components/TitleWorkMenu.svelte";
 

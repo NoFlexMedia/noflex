@@ -21,7 +21,7 @@
     "hls.js": "1.7.4",
     "qrcode-generator": "2.0.4",
     "svelte": "5.60.2",
-    "sveltetv": "https://github.com/GodTamIt/svelte-tv/releases/download/v0.1.0/sveltetv-0.1.0.tgz"
+    "svelte-tv-native": "0.1.0"
   },
   "devDependencies": {
     "@babel/core": "8.1.5",

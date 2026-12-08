@@ -4,9 +4,9 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import houdini from "houdini/vite";
-import { classicPage } from "sveltetv/build";
-import { legacyProps } from "sveltetv/legacy";
-import { svelteTV } from "sveltetv/vite";
+import { classicPage } from "svelte-tv-native/build";
+import { legacyProps } from "svelte-tv-native/legacy";
+import { svelteTV } from "svelte-tv-native/vite";
 import { defineConfig, type Plugin } from "vite";
 import tsconfig from "./tsconfig.json" with { type: "json" };
 
@@ -44,9 +44,9 @@ function frameworkNotices(packaged: boolean): Plugin {
     name: "noflex-tv-notices",
     apply: "build",
     generateBundle() {
-      const packageDir = dirname(fileURLToPath(import.meta.resolve("sveltetv/package.json")));
+      const packageDir = dirname(fileURLToPath(import.meta.resolve("svelte-tv-native/package.json")));
       for (const file of ["LICENSE", "NOTICE", "LICENSES/Apache-2.0.txt", "LICENSES/Svelte-MIT.txt"]) {
-        this.emitFile({ type: "asset", fileName: `licenses/sveltetv/${file}`, source: readFileSync(join(packageDir, file)) });
+        this.emitFile({ type: "asset", fileName: `licenses/svelte-tv-native/${file}`, source: readFileSync(join(packageDir, file)) });
       }
       this.emitFile({ type: "asset", fileName: "licenses/solidtv-renderer/NOTICE", source: readFileSync(join(packageDir, "engine/NOTICE")) });
       if (packaged) {

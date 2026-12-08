@@ -22,7 +22,7 @@
 
 <script lang="ts">
   import { untrack, type Snippet } from "svelte";
-  import { Row, type ElementNode } from "sveltetv";
+  import { Row, type ElementNode } from "svelte-tv-native";
   import { nudge, STEP_REPEAT_MS, type Stepper } from "$listening";
   import Button from "$components/Button.svelte";
   import Icon from "$components/Icon.svelte";

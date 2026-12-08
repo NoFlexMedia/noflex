@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
-  import type { RouteProps } from "sveltetv/primitives/router";
+  import type { RouteProps } from "svelte-tv-native/primitives/router";
   import { loadWatchlist, watchlist } from "$lib/requests.svelte.js";
   import CatalogState from "$components/CatalogState.svelte";
   import DiscoverGrid from "$components/discover/DiscoverGrid.svelte";

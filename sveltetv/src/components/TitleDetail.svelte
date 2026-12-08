@@ -2,8 +2,8 @@
 
 <script lang="ts">
   import { getContext, untrack } from "svelte";
-  import { Column, Row, View, type ElementNode } from "sveltetv";
-  import { useLocation, useNavigate } from "sveltetv/primitives/router";
+  import { Column, Row, View, type ElementNode } from "svelte-tv-native";
+  import { useLocation, useNavigate } from "svelte-tv-native/primitives/router";
   import { audioFormat, codecName, dynamicRange, levelName, probedCodec, profileName, runtime, techBadges, titleCase } from "$format";
   import { audioChoices, preferredAudio, preferredSubtitle, subtitleChoices } from "$tracks";
   import { chapterStops, type Stop } from "$player";

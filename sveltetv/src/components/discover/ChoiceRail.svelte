@@ -7,8 +7,8 @@
 
 <script lang="ts">
   import { untrack } from "svelte";
-  import { Row, Text, View } from "sveltetv";
-  import { useLocation } from "sveltetv/primitives/router";
+  import { Row, Text, View } from "svelte-tv-native";
+  import { useLocation } from "svelte-tv-native/primitives/router";
   import { sized } from "$lib/images.js";
   import { createRollout } from "$lib/rollout.js";
   import { mediaUrl } from "$lib/tokens.js";

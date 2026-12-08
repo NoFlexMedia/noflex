@@ -6,7 +6,7 @@
 
 <script lang="ts">
   import { untrack } from "svelte";
-  import { Column, Row, View } from "sveltetv";
+  import { Column, Row, View } from "svelte-tv-native";
   import BrandMark from "$components/BrandMark.svelte";
   import ChangeServerButton from "$components/ChangeServerButton.svelte";
   import Icon from "$components/Icon.svelte";

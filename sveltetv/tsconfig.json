@@ -10,7 +10,7 @@
     "allowJs": true,
     "checkJs": true,
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "types": ["vite/client", "node", "sveltetv"],
+    "types": ["vite/client", "node", "svelte-tv-native"],
     "paths": {
       "$lib/*": ["./src/lib/*"],
       "$components/*": ["./src/components/*"],

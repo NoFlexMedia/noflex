@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
-  import { Column, Row, View, type ElementNode } from "sveltetv";
+  import { Column, Row, View, type ElementNode } from "svelte-tv-native";
   import AuthQr from "$components/AuthQr.svelte";
   import BrandMark from "$components/BrandMark.svelte";
   import Button from "$components/Button.svelte";

@@ -6,7 +6,7 @@
 </script>
 
 <script lang="ts">
-  import type { ElementNode, FocusNode } from "sveltetv";
+  import type { ElementNode, FocusNode } from "svelte-tv-native";
   import Sheet from "$components/Sheet.svelte";
 
   let { title, choices, ...props }: {

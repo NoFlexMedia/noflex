@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { expoOut } from "svelte/easing";
-import { hasFocus, renderer, type ElementNode } from "sveltetv";
-import { fly, type SceneTransitionConfig } from "sveltetv/transition";
+import { hasFocus, renderer, type ElementNode } from "svelte-tv-native";
+import { fly, type SceneTransitionConfig } from "svelte-tv-native/transition";
 import { richMotion, rolloutTiming } from "$theme";
 
 const entries = new Map<string, Map<string, string>>();

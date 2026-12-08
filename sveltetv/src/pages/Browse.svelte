@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
-  import { Column } from "sveltetv";
-  import { useNavigate, type RouteProps } from "sveltetv/primitives/router";
+  import { Column } from "svelte-tv-native";
+  import { useNavigate, type RouteProps } from "svelte-tv-native/primitives/router";
   import { categoryBySlug } from "$lib/categories.js";
   import { CATEGORY_SHELVES, CATEGORY_WORKS } from "$lib/graphql/documents.js";
   import { createQuery, request } from "$lib/graphql.svelte.js";

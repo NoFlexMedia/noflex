@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts" module>
   import { untrack } from "svelte";
-  import { Column, View, hasFocus, type ElementNode } from "sveltetv";
+  import { Column, View, hasFocus, type ElementNode } from "svelte-tv-native";
   import Button from "$components/Button.svelte";
   import CatalogState from "$components/CatalogState.svelte";
   import WorkGrid from "$components/WorkGrid.svelte";

@@ -6,8 +6,8 @@
 
 <script lang="ts">
   import { untrack } from "svelte";
-  import { View, type ElementNode } from "sveltetv";
-  import { useNavigate } from "sveltetv/primitives/router";
+  import { View, type ElementNode } from "svelte-tv-native";
+  import { useNavigate } from "svelte-tv-native/primitives/router";
   import { markedEpisodes, pickUpNext, type UpNext } from "$lib/actions.svelte.js";
   import { showActions } from "$lib/actionSheet.svelte.js";
   import { fetchChildren } from "$lib/playback.svelte.js";

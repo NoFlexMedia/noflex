@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
-  import { isElementText, Text, View, type OnEvent, type ViewProps } from "sveltetv";
+  import { isElementText, Text, View, type OnEvent, type ViewProps } from "svelte-tv-native";
   import Icon from "$components/Icon.svelte";
   import { color, radius, type, weight } from "$theme";
 

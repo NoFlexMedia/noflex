@@ -3,7 +3,7 @@
 // Design tokens, ported from web/src/app.css. The renderer takes 0xRRGGBBAA.
 // Type and spacing are the web's scaled for a screen ten feet away.
 
-import { Config } from "sveltetv";
+import { Config } from "svelte-tv-native";
 import { prefersReducedMotion } from "$motion";
 
 export const color = {

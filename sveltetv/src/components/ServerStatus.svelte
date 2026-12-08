@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
-  import { View } from "sveltetv";
+  import { View } from "svelte-tv-native";
   import { SERVER_ACTIVITY, SERVER_ACTIVITY_UPDATES } from "$lib/graphql/documents.js";
   import { request } from "$lib/graphql.svelte.js";
   import type { ResultOf } from "$lib/graphql/document.js";

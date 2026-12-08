@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import qrcode from "qrcode-generator";
-  import { Text, View } from "sveltetv";
+  import { Text, View } from "svelte-tv-native";
   import { color, radius, type, weight } from "../theme.js";
 
   /** @type {{url: string, title?: string, detail?: string}} */

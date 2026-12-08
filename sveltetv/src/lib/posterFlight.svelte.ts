@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { activeElement, getRenderer, type ElementNode } from "sveltetv";
-import type { RouteLocation } from "sveltetv/primitives/router";
+import { activeElement, getRenderer, type ElementNode } from "svelte-tv-native";
+import type { RouteLocation } from "svelte-tv-native/primitives/router";
 import { ease, richMotion } from "$theme";
 
 export const POSTER_FLIGHT = Symbol("poster flight");

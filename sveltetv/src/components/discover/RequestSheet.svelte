@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
-  import { Row } from "sveltetv";
+  import { Row } from "svelte-tv-native";
   import { idInputs } from "$lib/externalIds.js";
   import { DISCOVER_TITLE, REQUEST_MEDIA, REQUEST_POLICY } from "$lib/graphql/documents.js";
   import type { ResultOf } from "$lib/graphql/document.js";

@@ -3,7 +3,7 @@
   import { onDestroy, untrack } from "svelte";
   import { backOut, expoOut } from "svelte/easing";
   import { Tween } from "svelte/motion";
-  import { isElementText, Text, type OnEvent } from "sveltetv";
+  import { isElementText, Text, type OnEvent } from "svelte-tv-native";
   import type { SeekBubbleState } from "$player";
   import { color, duration, motion, richMotion, type, weight } from "$theme";
 

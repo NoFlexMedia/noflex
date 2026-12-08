@@ -4,7 +4,7 @@
 // platform's fonts, white on clear, for a view to tint as text is tinted.
 // Each distinct run is drawn once and kept as a texture.
 
-import { renderer } from "sveltetv";
+import { renderer } from "svelte-tv-native";
 import { readsRightToLeft, wrapLines } from "$lib/scripts.js";
 import { SCREEN } from "$theme";
 

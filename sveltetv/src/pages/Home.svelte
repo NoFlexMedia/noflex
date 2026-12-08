@@ -5,8 +5,8 @@
 
 <script lang="ts">
   import { getContext, untrack } from "svelte";
-  import { Column, Row, View } from "sveltetv";
-  import { useNavigate, type RouteProps } from "sveltetv/primitives/router";
+  import { Column, Row, View } from "svelte-tv-native";
+  import { useNavigate, type RouteProps } from "svelte-tv-native/primitives/router";
   import { runtime, titleCase } from "$format";
   import { HOME, SERVER_ACTIVITY_UPDATES } from "$lib/graphql/documents.js";
   import { cacheEpoch, createQuery } from "$lib/graphql.svelte.js";

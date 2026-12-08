@@ -7,8 +7,8 @@
 
 <script lang="ts">
   import { untrack } from "svelte";
-  import { Column, Row } from "sveltetv";
-  import { useNavigate } from "sveltetv/primitives/router";
+  import { Column, Row } from "svelte-tv-native";
+  import { useNavigate } from "svelte-tv-native/primitives/router";
   import { AUDIOBOOK_GROUPS, AUDIOBOOK_SHELF } from "$lib/graphql/documents.js";
   import { request } from "$lib/graphql.svelte.js";
   import type { ContentCategory } from "$lib/types.js";

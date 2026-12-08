@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
-  import { Text, View } from "sveltetv";
+  import { Text, View } from "svelte-tv-native";
   import { bundledImage } from "$lib/bundledImage.js";
   import { color, weight } from "../theme.js";
 

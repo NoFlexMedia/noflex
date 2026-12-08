@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
-  import { Text, View } from "sveltetv";
+  import { Text, View } from "svelte-tv-native";
   import Button from "$components/Button.svelte";
   import { color, PAGE_WIDTH, type, weight } from "../theme.js";
 

@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
   import { untrack } from "svelte";
-  import { VirtualGrid, type KeyHandler, type NavigableElement } from "sveltetv";
-  import { useLocation, useNavigate } from "sveltetv/primitives/router";
+  import { VirtualGrid, type KeyHandler, type NavigableElement } from "svelte-tv-native";
+  import { useLocation, useNavigate } from "svelte-tv-native/primitives/router";
   import WorkCard from "$components/WorkCard.svelte";
   import { createRollout } from "$lib/rollout.js";
   import { openWorkMenu } from "$lib/workMenu.svelte.js";

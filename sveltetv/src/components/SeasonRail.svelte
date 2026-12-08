@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts" generics="W extends { id: string; kind: string; images: readonly { kind: string; url: string }[] }">
   import { untrack } from "svelte";
-  import { Row, Text, useHold, View, type ElementNode } from "sveltetv";
-  import { useLocation } from "sveltetv/primitives/router";
+  import { Row, Text, useHold, View, type ElementNode } from "svelte-tv-native";
+  import { useLocation } from "svelte-tv-native/primitives/router";
   import { createRollout } from "$lib/rollout.js";
   import type { SeasonEntry } from "$lib/seasons.js";
   import type { RequestChip } from "$lib/types.js";

@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
   import { getContext, tick } from "svelte";
-  import { View } from "sveltetv";
-  import { useLocation } from "sveltetv/primitives/router";
+  import { View } from "svelte-tv-native";
+  import { useLocation } from "svelte-tv-native/primitives/router";
   import Button from "./Button.svelte";
   import Icon from "./Icon.svelte";
   import { CATALOG_SCENE, type CatalogScene } from "./catalogScene.js";

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import type { FontLoadOptions } from "sveltetv";
+import type { FontLoadOptions } from "svelte-tv-native";
 
 type Weight = 400 | 600 | 700;
 declare const __PACKAGED_FONT_ATLASES__: Record<Weight, { atlasUrl: string; atlasDataUrl: string }> | undefined;

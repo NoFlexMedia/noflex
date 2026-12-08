@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
   import { untrack } from "svelte";
-  import { Column, Row } from "sveltetv";
-  import { useNavigate, type RouteProps } from "sveltetv/primitives/router";
+  import { Column, Row } from "svelte-tv-native";
+  import { useNavigate, type RouteProps } from "svelte-tv-native/primitives/router";
   import { confirm, showActions } from "$lib/actionSheet.svelte.js";
   import { titlePath } from "$lib/externalIds.js";
   import { ago } from "$lib/format.js";

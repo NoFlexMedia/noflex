@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import { getContext, onDestroy } from "svelte";
-  import { useHold, View } from "sveltetv";
-  import { useLocation } from "sveltetv/primitives/router";
+  import { useHold, View } from "svelte-tv-native";
+  import { useLocation } from "svelte-tv-native/primitives/router";
   import { titleCase } from "$format";
   import { pickImage } from "$lib/images.js";
   import { latest } from "$lib/indexing.svelte.js";
@@ -20,7 +20,7 @@
   let { work, onOpen, onMenu, wide = false, square = false, id, autofocus = false } = $props();
   let focused = $state(false);
   let pressed = $state(false);
-  let node = $state.raw(/** @type {import('sveltetv').ElementNode | undefined} */ (undefined));
+  let node = $state.raw(/** @type {import('svelte-tv-native').ElementNode | undefined} */ (undefined));
   const flight = /** @type {import('$lib/posterFlight.svelte.js').PosterFlight | undefined} */ (getContext(POSTER_FLIGHT));
   const card = $derived(id ?? `work:${work.id}`);
   const size = $derived(wide ? WIDE : square ? SQUARE : POSTER);

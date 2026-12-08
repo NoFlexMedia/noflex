@@ -1,11 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
   import { getContext, onMount, setContext, tick, untrack } from "svelte";
-  import { activeElement, isElementNode, onSceneSettled, View, type ElementNode } from "sveltetv";
-  import { getActiveFocusScope } from "sveltetv/focusManager";
+  import { activeElement, isElementNode, onSceneSettled, View, type ElementNode } from "svelte-tv-native";
+  import { getActiveFocusScope } from "svelte-tv-native/focusManager";
   import { player } from "$lib/playback.svelte.js";
   import { audiobook } from "$lib/audiobook.svelte.js";
-  import { useRouter, type RouteProps } from "sveltetv/primitives/router";
+  import { useRouter, type RouteProps } from "svelte-tv-native/primitives/router";
   import { POSTER_FLIGHT, type PosterFlight } from "$lib/posterFlight.svelte.js";
   import Nav from "./Nav.svelte";
   import { BACKDROP_SOURCE, CATALOG_SCENE, type BackdropSource, type CatalogScene } from "./catalogScene.js";

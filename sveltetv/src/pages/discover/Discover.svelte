@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
-  import { Column, Row } from "sveltetv";
-  import { useNavigate, type RouteProps } from "sveltetv/primitives/router";
+  import { Column, Row } from "svelte-tv-native";
+  import { useNavigate, type RouteProps } from "svelte-tv-native/primitives/router";
   import { facetPath, listPath, type Kind } from "$lib/discoverFilter.js";
   import { DISCOVER_BROWSE_BY, DISCOVER_HOME } from "$lib/graphql/documents.js";
   import { createQuery } from "$lib/graphql.svelte.js";

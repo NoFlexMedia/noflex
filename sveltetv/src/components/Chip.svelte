@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
-  import type { OnEvent } from "sveltetv";
+  import type { OnEvent } from "svelte-tv-native";
   import type { ChipTone } from "$status";
   import Icon from "$components/Icon.svelte";
   import { chip, color, radius, weight } from "$theme";

@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
-  import { Row, View } from "sveltetv";
+  import { Row, View } from "svelte-tv-native";
   import BrandMark from "$components/BrandMark.svelte";
   import Button from "$components/Button.svelte";
   import ChangeServerButton from "$components/ChangeServerButton.svelte";

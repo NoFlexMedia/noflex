@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { isElementNode } from "sveltetv";
-  import { FocusScope, Row } from "sveltetv/primitives";
+  import { isElementNode } from "svelte-tv-native";
+  import { FocusScope, Row } from "svelte-tv-native/primitives";
   import { timecode } from "$format";
   import {
     CHAPTERS_STEPPER, chaptersLabel, countdownLabel, durationLabel, SLEEP_COARSE_STEPPER, SLEEP_FINE_STEPPER, SLEEP_PRESETS, SPEED_DEFAULT,
@@ -35,9 +35,9 @@
 
   type Menu = "chapters" | "speed" | "sleep";
   let menu = $state<Menu | null>(null);
-  let root = $state.raw<import("sveltetv").ElementNode>();
-  let controls: import("sveltetv").ElementNode | undefined;
-  let sleepRow = $state.raw<import("sveltetv").ElementNode>();
+  let root = $state.raw<import("svelte-tv-native").ElementNode>();
+  let controls: import("svelte-tv-native").ElementNode | undefined;
+  let sleepRow = $state.raw<import("svelte-tv-native").ElementNode>();
   let now = $state(Date.now());
   /** The custom timer being set, and how many chapters "End of" counts. */
   let draftMinutes = $state(30);

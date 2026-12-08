@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
-  import { Text, View } from "sveltetv";
+  import { Text, View } from "svelte-tv-native";
   import { canDrawRuns, drawRun } from "$lib/canvasText.js";
   import { atlasCovers, drawableName } from "$lib/scripts.js";
   import { color as palette, type as sizes, weight as weights } from "$theme";

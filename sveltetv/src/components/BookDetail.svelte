@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
   import { getContext } from "svelte";
-  import { Column, Row, View } from "sveltetv";
-  import { useLocation, useNavigate } from "sveltetv/primitives/router";
+  import { Column, Row, View } from "svelte-tv-native";
+  import { useLocation, useNavigate } from "svelte-tv-native/primitives/router";
   import { timecode } from "$format";
   import { favoriteLabel, markWatched, setFavorite } from "$lib/actions.svelte.js";
   import { audiobook, listen } from "$lib/audiobook.svelte.js";

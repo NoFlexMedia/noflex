@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
-  import { Column, Text, View, type ElementNode } from "sveltetv";
-  import { useLocation } from "sveltetv/primitives/router";
+  import { Column, Text, View, type ElementNode } from "svelte-tv-native";
+  import { useLocation } from "svelte-tv-native/primitives/router";
   import Badge from "./Badge.svelte";
   import BrandMark from "./BrandMark.svelte";
   import Icon from "./Icon.svelte";

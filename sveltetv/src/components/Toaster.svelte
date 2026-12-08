@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
-  import { View } from "sveltetv";
+  import { View } from "svelte-tv-native";
   import { ui } from "$lib/ui.svelte.js";
   import { color, GUTTER, radius, SCREEN, type } from "$theme";
 </script>

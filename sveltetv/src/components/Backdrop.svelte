@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import { untrack } from "svelte";
-  import { View } from "sveltetv";
+  import { View } from "svelte-tv-native";
   import { ambientColor, sized } from "$lib/images.js";
   import { AMBIENT, color, duration, ease, gradient, richMotion, SCREEN, toward } from "$theme";
 

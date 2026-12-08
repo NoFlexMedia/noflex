@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
-  import { useLocation } from "sveltetv/primitives/router";
+  import { useLocation } from "svelte-tv-native/primitives/router";
   import { closeActions, shownActions } from "$lib/actionSheet.svelte.js";
   import Sheet from "$components/Sheet.svelte";
 

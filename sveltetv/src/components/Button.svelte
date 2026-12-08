@@ -1,13 +1,13 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import { onDestroy } from "svelte";
-  import { isElementText, Text, View } from "sveltetv";
+  import { isElementText, Text, View } from "svelte-tv-native";
   import Icon from "$components/Icon.svelte";
   import { baselineIn, CAP_HEIGHT, color, duration, motion, richMotion, type, weight } from "../theme.js";
 
   /** @type {{label: string, onPress: () => void, primary?: boolean, disabled?: boolean, width?: number, height?: number, icon?: string, iconOnly?: boolean, iconSize?: number, iconText?: string, autofocus?: boolean, id?: string}} */
   let { label, onPress, primary = false, disabled = false, width, height = 64, icon, iconOnly = false, iconSize, iconText, autofocus = false, id } = $props();
-  /** @type {import('sveltetv').ElementNode | undefined} */
+  /** @type {import('svelte-tv-native').ElementNode | undefined} */
   let node = $state.raw();
   let focused = $state(false);
   let pressed = $state(false);
@@ -33,7 +33,7 @@
   const fill = $derived(focused ? color.focus : primary ? color.accent : color.lineStrong);
   const ink = $derived(focused ? color.lightInk : primary ? color.accentInk : color.text);
   const transition = { scale: motion.spring, color: motion.fast };
-  /** @type {import('sveltetv').OnEvent} */
+  /** @type {import('svelte-tv-native').OnEvent} */
   const measureLabel = {
     loaded(text, event) {
       if (width === undefined && isElementText(text) && typeof text.fontSize === 'number' && event?.type === 'text' && !event.truncated) {

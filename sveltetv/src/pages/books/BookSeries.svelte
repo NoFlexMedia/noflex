@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
-  import type { RouteProps } from "sveltetv/primitives/router";
+  import type { RouteProps } from "svelte-tv-native/primitives/router";
   import { positionValue } from "$lib/books.js";
   import { TAG_WORKS } from "$lib/graphql/documents.js";
   import { createQuery } from "$lib/graphql.svelte.js";

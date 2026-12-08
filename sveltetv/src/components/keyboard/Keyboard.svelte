@@ -9,8 +9,8 @@
 
 <script lang="ts">
   import { untrack } from "svelte";
-  import { activeElement, Column, type ElementNode, type ViewProps } from "sveltetv";
-  import { suppressKeyUntilRelease } from "sveltetv/focusManager";
+  import { activeElement, Column, type ElementNode, type ViewProps } from "svelte-tv-native";
+  import { suppressKeyUntilRelease } from "svelte-tv-native/focusManager";
   import EntryKey from "./EntryKey.svelte";
   import KeyRow from "./KeyRow.svelte";
   import { shortcutsFor, textKeys, type InputKind } from "./input.js";

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
-  import { Text, useHold, View, type ElementNode } from "sveltetv";
-  import { useNavigate } from "sveltetv/primitives/router";
+  import { Text, useHold, View, type ElementNode } from "svelte-tv-native";
+  import { useNavigate } from "svelte-tv-native/primitives/router";
   import { showActions } from "$lib/actionSheet.svelte.js";
   import { titlePath } from "$lib/externalIds.js";
   import { canRequest, onWatchlist, openRequest, requestFor, toggleWatchlist, watchable } from "$lib/requests.svelte.js";

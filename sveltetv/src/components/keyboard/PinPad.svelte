@@ -9,7 +9,7 @@
 </script>
 
 <script lang="ts">
-  import { Column, type ColumnProps } from "sveltetv";
+  import { Column, type ColumnProps } from "svelte-tv-native";
   import EntryKey from "./EntryKey.svelte";
   import KeyRow from "./KeyRow.svelte";
   import { textKeys } from "./input.js";

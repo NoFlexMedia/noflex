@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { Config, createRenderer, loadFonts, useFocusManager } from "sveltetv";
-import { PackagedWebPlatform } from "sveltetv/packaged";
+import { Config, createRenderer, loadFonts, useFocusManager } from "svelte-tv-native";
+import { PackagedWebPlatform } from "svelte-tv-native/packaged";
 import { player } from "$lib/playback.svelte.js";
 import { start } from "$lib/session.svelte.js";
 import { registerTizenKeys } from "$lib/tizen.js";

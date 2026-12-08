@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
-  import { Row } from "sveltetv";
-  import { useNavigate } from "sveltetv/primitives/router";
+  import { Row } from "svelte-tv-native";
+  import { useNavigate } from "svelte-tv-native/primitives/router";
   import { personPath } from "$lib/externalIds.js";
   import type { DiscoverTitle } from "$lib/types.js";
   import { ART_FOCUS } from "$components/Artwork.svelte";

@@ -6,10 +6,10 @@
 </script>
 
 <script lang="ts">
-  import { activeElement, Column, isElementNode, Text, View, type ElementNode, type FocusNode, type OnEvent } from "sveltetv";
+  import { activeElement, Column, isElementNode, Text, View, type ElementNode, type FocusNode, type OnEvent } from "svelte-tv-native";
   import type { Snippet } from "svelte";
-  import { FocusScope, Portal } from "sveltetv/primitives";
-  import { fade, fly } from "sveltetv/transition";
+  import { FocusScope, Portal } from "svelte-tv-native/primitives";
+  import { fade, fly } from "svelte-tv-native/transition";
   import { expoOut } from "svelte/easing";
   import SettingsRow from "$components/SettingsRow.svelte";
   import { sideSheet } from "$motion";

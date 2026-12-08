@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
-  import { FocusScope, Portal } from "sveltetv/primitives";
+  import { FocusScope, Portal } from "svelte-tv-native/primitives";
   import Keyboard, { KEYBOARD_HEIGHT, KEYBOARD_WIDTH } from "$components/keyboard/Keyboard.svelte";
   import TextField from "$components/keyboard/TextField.svelte";
   import { color, OVERLAY_Z, SCREEN, type, weight } from "$theme";

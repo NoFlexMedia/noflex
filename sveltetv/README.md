@@ -10,13 +10,13 @@ sideloading, not a claim of device or store support.
 | Primary | LG webOS | Sideload preview: packaged web app and HTML video. |
 | Primary | Samsung Tizen | Sideload preview: signed web widget and HTML video. Start device testing with Tizen 6.0 (2021 models). |
 | Primary | Amazon Fire TV | Fire OS can reuse the Android APK, pending device testing. [Vega OS](https://developer.amazon.com/apps-and-games/vega) devices need a separate host. |
-| Primary | Apple TV | Planned: [Svelte TV's native canvas host](https://github.com/GodTamIt/svelte-tv/blob/v0.1.0/hosts/README.md#tvos-and-ios) with AVPlayer. A web wrapper won't work on tvOS. |
+| Primary | Apple TV | Planned: [Svelte TV's native canvas host](https://github.com/GodTamIt/svelte-tv-native/blob/v0.1.0/hosts/README.md#tvos-and-ios) with AVPlayer. A web wrapper won't work on tvOS. |
 | Primary | Xbox One / Series X\|S | Planned: packaged [WebView2 host](https://learn.microsoft.com/en-us/microsoft-edge/webview2/get-started/winui2); verify the renderer, controller input and playback in Xbox Dev Mode. |
 | Secondary | VIZIO OS (SmartCast) | Candidate for the hosted web app, subject to [partner onboarding](https://developer.vizio.com/) and on-device testing. |
 | Secondary | VIDAA | Candidate for the hosted web app, subject to [partner onboarding](https://vidaasupport.freshdesk.com/support/solutions/articles/80001216175-new-app-partner-onboarding) and on-device testing. |
 
 From the NoFlex worktree, enter the default Nix shell and install the locked
-dependencies, including the pinned [Svelte TV v0.1.0 release](https://github.com/GodTamIt/svelte-tv/releases/tag/v0.1.0):
+dependencies, including [`svelte-tv-native` 0.1.0](https://www.npmjs.com/package/svelte-tv-native/v/0.1.0) from npm:
 
 ```sh
 nix develop

@@ -6,9 +6,9 @@
 
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { hasFocus, type ElementNode } from "sveltetv";
-  import { Column, Row } from "sveltetv/primitives";
-  import { useNavigate, type RouteProps } from "sveltetv/primitives/router";
+  import { hasFocus, type ElementNode } from "svelte-tv-native";
+  import { Column, Row } from "svelte-tv-native/primitives";
+  import { useNavigate, type RouteProps } from "svelte-tv-native/primitives/router";
   import { deviceBrand, type DeviceBrand } from "$devices";
   import { languageName } from "$format";
   import { SPEED_DEFAULT, SPEED_PRESETS, speedLabel } from "$listening";

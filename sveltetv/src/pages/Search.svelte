@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
-  import { Column, hasFocus, Row, View, type ElementNode } from "sveltetv";
-  import { useNavigate, type RouteProps } from "sveltetv/primitives/router";
+  import { Column, hasFocus, Row, View, type ElementNode } from "svelte-tv-native";
+  import { useNavigate, type RouteProps } from "svelte-tv-native/primitives/router";
   import { DISCOVER_SEARCH, SEARCH } from "$lib/graphql/documents.js";
   import { discovery } from "$lib/requests.svelte.js";
   import type { DiscoverItem } from "$lib/types.js";

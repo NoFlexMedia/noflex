@@ -16,14 +16,14 @@
 
 <script>
   import { getContext } from "svelte";
-  import { Text, View } from "sveltetv";
+  import { Text, View } from "svelte-tv-native";
   import Chip from "$components/Chip.svelte";
   import Icon from "$components/Icon.svelte";
   import { INDEXING_LABEL, latest, watchIndexing } from "$lib/indexing.svelte.js";
   import { POSTER_FLIGHT, uploadedPoster } from "$lib/posterFlight.svelte.js";
   import { color, duration, ease, radius, richMotion } from "$theme";
 
-  /** @typedef {import('sveltetv').ElementNode} ElementNode */
+  /** @typedef {import('svelte-tv-native').ElementNode} ElementNode */
   /** @typedef {import('$lib/posterFlight.svelte.js').PosterAddress & {owner?: ElementNode}} Poster */
   /** @typedef {import('$lib/posterFlight.svelte.js').PosterImage} PosterImage */
   /** @type {{work: ArtWork, kind?: ArtKind, width: number, height: number, rounded?: number, poster?: Poster}} */

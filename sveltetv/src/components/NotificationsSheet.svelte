@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
-  import { useNavigate } from "sveltetv/primitives/router";
+  import { useNavigate } from "svelte-tv-native/primitives/router";
   import { ago } from "$lib/format.js";
   import { MARK_NOTIFICATIONS_READ, NOTIFICATIONS } from "$lib/graphql/documents.js";
   import { request } from "$lib/graphql.svelte.js";

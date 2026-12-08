@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
-  import { View, VirtualGrid } from "sveltetv";
-  import { Image } from "sveltetv/primitives";
-  import type { RouteProps } from "sveltetv/primitives/router";
+  import { View, VirtualGrid } from "svelte-tv-native";
+  import { Image } from "svelte-tv-native/primitives";
+  import type { RouteProps } from "svelte-tv-native/primitives/router";
   import { LIVE_CHANNELS, LIVE_GUIDE } from "$lib/graphql/documents.js";
   import { createQuery, request } from "$lib/graphql.svelte.js";
   import type { ResultOf } from "$lib/graphql/document.js";

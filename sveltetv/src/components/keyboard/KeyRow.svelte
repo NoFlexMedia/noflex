@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
   import { activeElement, getElementScreenRect, handleNavigation, navigableForwardFocus,
-    spatialForwardFocus, View, type ElementNode, type ViewProps } from "sveltetv";
+    spatialForwardFocus, View, type ElementNode, type ViewProps } from "svelte-tv-native";
 
   let { ref = $bindable(), ...props }: ViewProps = $props();
   const onLeft = handleNavigation("left");

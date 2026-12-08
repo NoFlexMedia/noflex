@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { renderer } from "sveltetv";
+import { renderer } from "svelte-tv-native";
 import { thumbAt } from "$lib/player/trickplay.js";
 import type { Trickplay } from "$lib/types.js";
 

@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import { setContext } from "svelte";
-  import { Config, View, useMouse } from "sveltetv";
-  import { HashRouter } from "sveltetv/primitives/router";
+  import { Config, View, useMouse } from "svelte-tv-native";
+  import { HashRouter } from "svelte-tv-native/primitives/router";
   import Backdrop from "$components/Backdrop.svelte";
   import { BACKDROP_SOURCE } from "$components/catalogScene.js";
   import NavLayout from "$components/NavLayout.svelte";
@@ -72,7 +72,7 @@
     return () => preference.removeEventListener?.('change', changed);
   });
 
-  /** @type {import("sveltetv/primitives/router").RouteDefinition[]} */
+  /** @type {import("svelte-tv-native/primitives/router").RouteDefinition[]} */
   const routes = [{ path: "/", component: NavLayout, children: [
     { path: "", component: Home },
     { path: "browse/:category", component: Browse },

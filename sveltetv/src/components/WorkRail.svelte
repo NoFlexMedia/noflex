@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import { untrack } from "svelte";
-  import { Row, Text, View } from "sveltetv";
+  import { Row, Text, View } from "svelte-tv-native";
   import Button from "$components/Button.svelte";
   import WorkCard from "$components/WorkCard.svelte";
-  import { useLocation } from "sveltetv/primitives/router";
+  import { useLocation } from "svelte-tv-native/primitives/router";
   import { createRollout } from "$lib/rollout.js";
   import { color, GUTTER, PAGE_WIDTH, POSTER, RAIL_GAP, RAIL_HEADING, railHeight, SQUARE, type, weight, WIDE } from "$theme";
 

@@ -5,7 +5,7 @@
 
 <script>
   import { onDestroy } from "svelte";
-  import { Text, View } from "sveltetv";
+  import { Text, View } from "svelte-tv-native";
   import Icon from "$components/Icon.svelte";
   import { baselineIn, CAP_HEIGHT, color, duration, motion, radius, richMotion, type, weight } from "$theme";
 

@@ -7,7 +7,7 @@
 
 import type { Component } from "svelte";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { Config, createRenderer, type ElementNode } from "sveltetv";
+import { Config, createRenderer, type ElementNode } from "svelte-tv-native";
 import Badge from "$components/Badge.svelte";
 import Chip from "$components/Chip.svelte";
 import StatusChip from "$components/StatusChip.svelte";

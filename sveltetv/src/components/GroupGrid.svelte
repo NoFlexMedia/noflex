@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
   import { untrack } from "svelte";
-  import { Text, VirtualGrid, View } from "sveltetv";
-  import { useLocation } from "sveltetv/primitives/router";
+  import { Text, VirtualGrid, View } from "svelte-tv-native";
+  import { useLocation } from "svelte-tv-native/primitives/router";
   import { createRollout } from "$lib/rollout.js";
   import type { Work } from "$lib/types.js";
   import Artwork, { ART_FOCUS } from "./Artwork.svelte";

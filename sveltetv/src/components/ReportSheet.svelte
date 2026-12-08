@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
-  import { Row } from "sveltetv";
+  import { Row } from "svelte-tv-native";
   import { OPEN_PROBLEM_REPORT, REPORT_PROBLEM } from "$lib/graphql/documents.js";
   import type { ResultOf } from "$lib/graphql/document.js";
   import { request } from "$lib/graphql.svelte.js";

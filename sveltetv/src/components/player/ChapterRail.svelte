@@ -7,9 +7,9 @@
 
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { View, type ElementNode, type ViewProps } from "sveltetv";
-  import { Row } from "sveltetv/primitives";
-  import { fly } from "sveltetv/transition";
+  import { View, type ElementNode, type ViewProps } from "svelte-tv-native";
+  import { Row } from "svelte-tv-native/primitives";
+  import { fly } from "svelte-tv-native/transition";
   import { expoOut } from "svelte/easing";
   import { timecode } from "$format";
   import type { Stop } from "$player";

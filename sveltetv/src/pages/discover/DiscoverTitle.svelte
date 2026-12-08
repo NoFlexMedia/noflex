@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
   import { getContext } from "svelte";
-  import { Column, Row } from "sveltetv";
-  import { useNavigate, type RouteProps } from "sveltetv/primitives/router";
+  import { Column, Row } from "svelte-tv-native";
+  import { useNavigate, type RouteProps } from "svelte-tv-native/primitives/router";
   import { runtime } from "$format";
   import { confirm } from "$lib/actionSheet.svelte.js";
   import { idInputs, parseIdSegment } from "$lib/externalIds.js";

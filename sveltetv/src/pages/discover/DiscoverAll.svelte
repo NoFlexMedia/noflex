@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script lang="ts">
   import { untrack } from "svelte";
-  import { Column, Row } from "sveltetv";
-  import { useNavigate, type RouteProps } from "sveltetv/primitives/router";
+  import { Column, Row } from "svelte-tv-native";
+  import { useNavigate, type RouteProps } from "svelte-tv-native/primitives/router";
   import { activeCount, filterHeading, emptyFilter, filterInput, filterOfList, filterPath, FIXED_LISTS, isFiltered, kindOf, LISTS, listOf, parseFilter, SORTS, yearsLabel, type DiscoverFilter } from "$lib/discoverFilter.js";
   import { titleKeys } from "$lib/externalIds.js";
   import { DISCOVER, DISCOVER_BROWSE_BY, DISCOVER_CHOICES } from "$lib/graphql/documents.js";

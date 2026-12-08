@@ -2,7 +2,7 @@
 
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig } from "vitest/config";
-import { scenePreprocess } from "sveltetv/vite";
+import { scenePreprocess } from "svelte-tv-native/vite";
 import appConfig from "./vite.config.js";
 
 export default defineConfig(async (env) => {
@@ -15,7 +15,7 @@ export default defineConfig(async (env) => {
     // components compile for the scene renderer, as svelteTV() has them.
     plugins: [svelte({
       preprocess: [scenePreprocess()],
-      compilerOptions: { experimental: { customRenderer: "sveltetv/renderer" } },
+      compilerOptions: { experimental: { customRenderer: "svelte-tv-native/renderer" } },
       dynamicCompileOptions: () => ({ generate: "client" }),
     })],
     resolve: { ...app.resolve, conditions: ["svelte-custom-renderer", "browser", "svelte", "development"] },
@@ -25,7 +25,7 @@ export default defineConfig(async (env) => {
     },
     test: {
       include: ["src/**/*.{test,spec}.ts"],
-      server: { deps: { inline: [/^svelte(?:\/|$)/, /^sveltetv(?:\/|$)/] } },
+      server: { deps: { inline: [/^svelte(?:\/|$)/, /^svelte-tv-native(?:\/|$)/] } },
     },
   };
 });

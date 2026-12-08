@@ -3,6 +3,8 @@
 //! Likes and comments in shared albums, the album's activity feed they join,
 //! and what's new for each of its people.
 
+use std::collections::HashMap;
+
 use noflex_core::{AlbumCommentId, AlbumId, ShareLinkId, UserId, WorkId};
 use noflex_storage::{
     error::{StorageError, StorageResult},
@@ -65,10 +67,6 @@ async fn one_value(conn: &Connection, sql: &str, params: Vec<Value>) -> StorageR
         Some(row) => row.get_value(0).map_err(map_turso),
         None => Ok(Value::Null),
     }
-}
-
-async fn count(conn: &Connection, sql: &str, params: Vec<Value>) -> StorageResult<u32> {
-    Ok(u32::try_from(col_int(&one_value(conn, sql, params).await?)?).unwrap_or(u32::MAX))
 }
 
 /// Whether `album` shows `work` now.
@@ -410,71 +408,66 @@ pub(crate) async fn mark_seen(
     Ok(())
 }
 
-pub(crate) async fn unread(
+/// What's new for `user` in the requested albums they own or have joined.
+pub(crate) async fn unread_many(
     conn: &Connection,
-    album: AlbumId,
     user: UserId,
-) -> StorageResult<Option<AlbumUnread>> {
-    if album_access(conn, album, user).await?.is_none() {
-        return Ok(None);
-    }
-    let (album_param, user_param) = (id(album.into_uuid()), id(user.into_uuid()));
-    let seen = one_value(
-        conn,
-        "SELECT seen_at FROM album_reads WHERE album_id = ?1 AND user_id = ?2",
-        vec![album_param.clone(), user_param.clone()],
-    )
-    .await?;
-    let last_seen_at = match &seen {
-        Value::Null => None,
-        value => Some(text_to_dt(col_text(value)?)?),
-    };
-    // Never looked: what's new is everything since they were given it.
-    let since = match seen {
-        Value::Null => {
-            one_value(
-                conn,
-                "SELECT COALESCE((SELECT added_at FROM album_members \
-                     WHERE album_id = ?1 AND user_id = ?2), \
-                     (SELECT created_at FROM albums WHERE id = ?1))",
-                vec![album_param.clone(), user_param.clone()],
-            )
-            .await?
-        }
-        value => value,
-    };
-    let since_at = text_to_dt(col_text(&since)?)?;
-    let params = vec![album_param, user_param, since];
-    let activity = count(
-        conn,
-        "SELECT COUNT(*) FROM album_activity WHERE album_id = ?1 AND actor_id != ?2 AND at > ?3",
-        params.clone(),
-    )
-    .await?;
-    let comments = count(
-        conn,
-        &format!(
-            "SELECT COUNT(*) FROM album_comments x \
-             WHERE x.album_id = ?1 AND x.author_id != ?2 AND x.at > ?3 AND {SHOWN}"
-        ),
-        params.clone(),
-    )
-    .await?;
-    let likes = count(
-        conn,
-        &format!(
-            "SELECT COUNT(*) FROM album_likes x \
-             WHERE x.album_id = ?1 AND x.user_id != ?2 AND x.at > ?3 AND {SHOWN} AND {}",
+    albums: &[AlbumId],
+) -> StorageResult<HashMap<AlbumId, AlbumUnread>> {
+    let mut out = HashMap::new();
+    let user = id(user.into_uuid());
+    for chunk in albums.chunks(200) {
+        let ids = (2..2 + chunk.len())
+            .map(|i| format!("(?{i})"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!(
+            "WITH requested(id) AS (VALUES {ids}), \
+             visible(id, seen_at, since) AS (\
+                 SELECT a.id, r.seen_at, COALESCE(r.seen_at, m.added_at, a.created_at) \
+                 FROM requested q CROSS JOIN albums a ON a.id = q.id \
+                 LEFT JOIN album_members m INDEXED BY sqlite_autoindex_album_members_1 \
+                     ON m.album_id = a.id AND m.user_id = ?1 \
+                 LEFT JOIN album_reads r ON r.album_id = a.id AND r.user_id = ?1 \
+                 WHERE a.owner_id = ?1 OR m.user_id IS NOT NULL\
+             ) \
+             SELECT v.id, v.seen_at, v.since, \
+                 (SELECT COUNT(*) FROM album_activity x INDEXED BY album_activity_album \
+                  WHERE x.album_id = v.id AND x.at > v.since AND x.actor_id != ?1), \
+                 (SELECT COUNT(*) FROM album_comments x INDEXED BY album_comments_album \
+                  WHERE x.album_id = v.id AND x.at > v.since AND x.author_id != ?1 AND {SHOWN}), \
+                 (SELECT COUNT(*) FROM album_likes x INDEXED BY sqlite_autoindex_album_likes_2 \
+                  WHERE x.album_id = v.id AND x.at > v.since AND x.user_id != ?1 AND {SHOWN} AND {}) \
+             FROM visible v",
             in_album("x.user_id")
-        ),
-        params,
-    )
-    .await?;
-    Ok(Some(AlbumUnread {
-        last_seen_at,
-        since: since_at,
-        count: activity.saturating_add(comments).saturating_add(likes),
-    }))
+        );
+        let mut params = vec![user.clone()];
+        params.extend(chunk.iter().map(|album| id(album.into_uuid())));
+        let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
+        while let Some(row) = rows.next().await.map_err(map_turso)? {
+            let get = |index| row.get_value(index).map_err(map_turso);
+            let album = AlbumId::from_uuid(uuid_of(&get(0)?)?);
+            let last_seen_at = match get(1)? {
+                Value::Null => None,
+                value => Some(text_to_dt(col_text(&value)?)?),
+            };
+            let since = text_to_dt(col_text(&get(2)?)?)?;
+            let count = |index| {
+                Ok::<_, StorageError>(u32::try_from(col_int(&get(index)?)?).unwrap_or(u32::MAX))
+            };
+            out.insert(
+                album,
+                AlbumUnread {
+                    last_seen_at,
+                    since,
+                    count: count(3)?
+                        .saturating_add(count(4)?)
+                        .saturating_add(count(5)?),
+                },
+            );
+        }
+    }
+    Ok(out)
 }
 
 // ---- Public links ------------------------------------------------------

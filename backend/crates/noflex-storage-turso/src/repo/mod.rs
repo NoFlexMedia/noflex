@@ -57,6 +57,7 @@ pub(crate) mod server_settings;
 pub(crate) mod sessions;
 pub(crate) mod smart_transcode_marks;
 pub(crate) mod tags;
+mod title_matches;
 pub(crate) mod trickplay;
 pub(crate) mod user_data;
 pub(crate) mod user_plugin_secrets;

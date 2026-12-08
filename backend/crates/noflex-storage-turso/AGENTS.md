@@ -14,7 +14,7 @@ The Turso implementation of `Storage`, with its migrations in `migrations/`. The
 - **A page of a place's or a person's photos is `member_page`**: down the timeline while the set is large next to the page's end, else each of its photos looked up from the set (`CROSS JOIN` keeps that join order) and ordered in Rust.
 - **A correlated subquery in a grouped `SELECT` runs for every row, not every group**: the per-place cover that did so made Places quadratic. Aggregate in one pass and merge in Rust (`places`, `cluster_summary`).
 - **Turso picks between two single-column indexes blindly** (`photo_detections` by cluster or by work inside an `EXISTS`): name the one that's selective with `INDEXED BY`.
-- **An `IN` list on a column after the first of an index is a scan** (`embeddings.target_id`): look each id up alone.
+- **An `IN` list on a column after the first of an index can scan it** (`embeddings.target_id`): drive indexed equality lookups from a bounded `VALUES` list (`photo_vectors.rs`).
 - **A shelf of books reads down `works_author_shelf`, `works_series_shelf` or `tags_sorted` with `INDEXED BY`** and checks each book's scope through `book_shelf_groups` joined `CROSS JOIN works`, with `+works.library_id`: offered an index on the library, Turso reads the whole library once per author (`shelf_scale_tests.rs`).
 - Check a new Photos read's plan with `EXPLAIN QUERY PLAN` against a library of tens of thousands of photos; `photo_scale_tests.rs` bounds Places and people at a thousand.
 

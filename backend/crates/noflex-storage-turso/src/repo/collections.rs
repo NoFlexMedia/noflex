@@ -3,7 +3,7 @@
 use noflex_core::{CollectionId, LibraryId, WorkId};
 use noflex_storage::{
     RequestUser,
-    domain::{Collection, PluginCollectionSync},
+    domain::{Collection, PluginCollectionSync, Work},
     error::{StorageError, StorageResult},
     query::{ITEM_PAGE_MAX, ItemPage, PageCursor},
 };
@@ -16,6 +16,10 @@ use crate::{
         uuid_to_blob,
     },
     error::map_turso,
+    repo::{
+        images::WORK_COLUMNS, photos::visible_library_predicate,
+        restrictions::accessible_work_predicate, works::row_to_work,
+    },
 };
 
 const INSERT: &str = "INSERT INTO collections (\
@@ -48,12 +52,17 @@ const DELETE_ITEMS: &str = "DELETE FROM collection_items WHERE collection_id = ?
 const INSERT_ITEM: &str =
     "INSERT INTO collection_items (collection_id, work_id, position) VALUES (?1, ?2, ?3)";
 
-/// The principal's id is `?4`, which every item query binds.
-fn item_sql(select: &str, cursor_clause: &str, limit_clause: &str) -> String {
-    let access = crate::repo::restrictions::accessible_work_predicate("w", 4);
+fn item_sql() -> String {
+    let visible = visible_library_predicate("c.library_id", "pl.owner_id", 4);
+    let access = accessible_work_predicate("w", 4);
     format!(
-        "SELECT {select} FROM collection_items ci JOIN works w ON w.id = ci.work_id \
-         WHERE ci.collection_id = ?1 {cursor_clause} AND {access} {limit_clause}"
+        "SELECT {WORK_COLUMNS}, ci.position FROM collection_items ci \
+         JOIN works w ON w.id = ci.work_id \
+         JOIN collections c ON c.id = ci.collection_id \
+         LEFT JOIN photo_libraries pl ON pl.library_id = c.library_id \
+         WHERE ci.collection_id = ?1 AND {visible} AND {access} \
+           AND (?2 IS NULL OR ci.position > ?2 OR (ci.position = ?2 AND ci.work_id > ?3)) \
+         ORDER BY ci.position, ci.work_id LIMIT ?5"
     )
 }
 
@@ -293,47 +302,31 @@ pub(crate) async fn items(
     principal: RequestUser,
     limit: u32,
     cursor: Option<PageCursor>,
-) -> StorageResult<ItemPage<WorkId>> {
+) -> StorageResult<ItemPage<Work>> {
     let limit = limit.clamp(1, ITEM_PAGE_MAX);
     let decoded = cursor.as_ref().map(decode_cursor).transpose()?;
     let (position, work_id) = decoded.unzip();
-    let sql = item_sql(
-        "ci.work_id, ci.position",
-        "AND (?2 IS NULL OR ci.position > ?2 OR (ci.position = ?2 AND ci.work_id > ?3))",
-        "ORDER BY ci.position, ci.work_id LIMIT ?5",
-    );
-    let mut params = vec![
+    let sql = item_sql();
+    let params = vec![
         Value::Blob(uuid_to_blob(id.into_uuid())),
         position.map(Value::Integer).unwrap_or(Value::Null),
         work_id
             .map(|id| Value::Blob(uuid_to_blob(id.into_uuid())))
             .unwrap_or(Value::Null),
+        Value::Blob(uuid_to_blob(principal.user_id.into_uuid())),
+        Value::Integer(i64::from(limit) + 1),
     ];
-    params.push(Value::Blob(uuid_to_blob(principal.user_id.into_uuid())));
-    params.push(Value::Integer(i64::from(limit) + 1));
     let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
     let mut out = Vec::with_capacity(limit as usize + 1);
     while let Some(row) = rows.next().await.map_err(map_turso)? {
-        let work_id = row.get_value(0).map_err(map_turso)?;
-        let position = row.get_value(1).map_err(map_turso)?;
-        out.push((
-            WorkId::from_uuid(blob_to_uuid(col_blob(&work_id)?)?),
-            col_int(&position)?,
-        ));
+        let work = row_to_work(&row)?;
+        let position = col_int(&row.get_value(22).map_err(map_turso)?)?;
+        out.push((work, position));
     }
-    let has_next = out.len() > limit as usize;
-    out.truncate(limit as usize);
-    let item_cursors = out
-        .iter()
-        .map(|(id, position)| encode_cursor(*position, *id))
-        .collect::<Vec<_>>();
-    let end_cursor = item_cursors.last().cloned();
-    Ok(ItemPage {
-        items: out.into_iter().map(|(id, _)| id).collect(),
-        item_cursors,
-        end_cursor,
-        has_next,
+    Ok(ItemPage::from_lookahead(out, limit, |(work, position)| {
+        encode_cursor(*position, work.id)
     })
+    .map(|(work, _)| work))
 }
 
 const WORK_LIBRARY: &str = "SELECT library_id FROM works WHERE id = ?1";

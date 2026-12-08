@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use noflex_core::{ExternalId, LibraryId, WorkField, WorkId, text::title_sort_key};
-use noflex_storage::{domain::Work, error::StorageResult};
+use noflex_core::{ExternalId, LibraryId, UserId, WorkField, WorkId, text::title_sort_key};
+use noflex_storage::{domain::Work, error::StorageResult, requests::TitleMatch};
 use turso::{Connection, Value};
 
+use super::{restrictions, title_matches};
 use crate::{
     convert::{
-        blob_to_uuid, col_blob, col_blob_opt, col_int_opt, col_real_opt, col_text, col_text_opt,
-        dt_to_text, metadata_status_to_text, parse_external_ids, parse_json, text_to_dt,
-        text_to_metadata_status, text_to_work_kind, to_json, uuid_to_blob, work_kind_to_text,
+        blob_to_uuid, col_blob, col_blob_opt, col_int, col_int_opt, col_real_opt, col_text,
+        col_text_opt, dt_to_text, metadata_status_to_text, parse_external_ids, parse_json,
+        text_to_dt, text_to_metadata_status, text_to_work_kind, to_json, uuid_to_blob,
+        work_kind_to_text,
     },
     error::map_turso,
 };
@@ -291,6 +293,59 @@ pub(crate) async fn by_external_id(conn: &Connection, id: &ExternalId) -> Storag
         out.push(row_to_work(&row)?);
     }
     Ok(out)
+}
+
+/// Match top-level works first; a hidden winner is not replaced by another work.
+pub(crate) async fn visible_library_works_for_titles(
+    conn: &Connection,
+    user: UserId,
+    titles: &[TitleMatch],
+) -> StorageResult<Vec<Option<Work>>> {
+    let mut winners = vec![None; titles.len()];
+    for (cte, params) in title_matches::batches(titles, &[]) {
+        let sql = format!(
+            "{cte} SELECT t.slot, t.id_rank, w.id FROM wanted t \
+             CROSS JOIN work_external_ids x INDEXED BY sqlite_autoindex_work_external_ids_1 \
+                 ON x.namespace = t.namespace AND x.value = t.value \
+             CROSS JOIN works w ON w.id = x.work_id AND w.kind = t.kind \
+             WHERE w.parent_id IS NULL"
+        );
+        let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
+        while let Some(row) = rows.next().await.map_err(map_turso)? {
+            let slot = title_matches::position(col_int(&row.get_value(0).map_err(map_turso)?)?)?;
+            let rank = col_int(&row.get_value(1).map_err(map_turso)?)?;
+            let id = blob_to_uuid(col_blob(&row.get_value(2).map_err(map_turso)?)?)?;
+            let candidate = (rank, id);
+            if winners[slot].is_none_or(|current| candidate < current) {
+                winners[slot] = Some(candidate);
+            }
+        }
+    }
+    let mut ids: Vec<_> = winners
+        .iter()
+        .flatten()
+        .map(|&(_, id)| WorkId::from_uuid(id))
+        .collect();
+    ids.sort_unstable_by_key(|id| id.into_uuid());
+    ids.dedup();
+    let mut works = HashMap::new();
+    for chunk in ids.chunks(192) {
+        let found = get_many(conn, chunk).await?;
+        let visible = restrictions::accessible_work_ids(conn, user, chunk)
+            .await?
+            .into_iter()
+            .collect::<HashSet<_>>();
+        works.extend(
+            found
+                .into_iter()
+                .filter(|w| visible.contains(&w.id))
+                .map(|w| (w.id, w)),
+        );
+    }
+    Ok(winners
+        .into_iter()
+        .map(|candidate| candidate.and_then(|(_, id)| works.get(&WorkId::from_uuid(id)).cloned()))
+        .collect())
 }
 
 const EPISODES_NUMBERED: &str = "SELECT e.id, e.kind, e.parent_id, e.library_id, e.title, \

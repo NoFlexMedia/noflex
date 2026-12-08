@@ -3779,38 +3779,20 @@ impl Collection {
         )?;
         let storage = complex_storage(ctx)?;
         let user = crate::access::request_user(ctx)?;
-        if !crate::access::user_can_see_library(storage.as_ref(), user, self.library_id)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?
+        let resumed = window.after.is_some();
+        // A hidden collection returns an empty connection without examining its cursor.
+        if resumed
+            && !crate::access::user_can_see_library(storage.as_ref(), user, self.library_id)
+                .await
+                .map_err(|e| async_graphql::Error::new(e.to_string()))?
         {
             return Ok(crate::connection::empty());
         }
-        let resumed = window.after.is_some();
         let page = storage
             .collection_items(self.id, user, window.first, window.after)
             .await
             .map_err(|e| async_graphql::Error::new(e.to_string()))?;
-        let works = storage
-            .get_works(&page.items)
-            .await
-            .map_err(|e| async_graphql::Error::new(e.to_string()))?;
-        let by_id = works
-            .into_iter()
-            .map(|work| (work.id, work))
-            .collect::<std::collections::HashMap<_, _>>();
-        let edges = page
-            .item_cursors
-            .into_iter()
-            .zip(page.items)
-            .map(|(cursor, id)| {
-                by_id
-                    .get(&id)
-                    .cloned()
-                    .map(|work| (cursor.0, work))
-                    .ok_or_else(|| async_graphql::Error::new("collection item disappeared"))
-            })
-            .collect::<async_graphql::Result<Vec<_>>>()?;
-        Ok(crate::connection::from_edges(edges, resumed, page.has_next))
+        Ok(crate::connection::from_item_page(page, resumed))
     }
 }
 

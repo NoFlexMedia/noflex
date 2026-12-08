@@ -9,12 +9,17 @@
 //! they come back with it. A comment outlives its author's membership, marked
 //! as a former member's; a like counts only while its author is in the album.
 
-use async_graphql::{ComplexObject, Context, SimpleObject};
+use std::{collections::HashMap, sync::Arc};
+
+use async_graphql::{
+    ComplexObject, Context, Error, ErrorExtensions, SimpleObject,
+    dataloader::{DataLoader, Loader},
+};
 use noflex_core::{AlbumCommentId, AlbumId, UserId, WorkId};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
-use crate::{access::request_user, domain::complex_storage, photo_sharing::PhotoPerson};
+use crate::{Storage, access::request_user, domain::complex_storage, photo_sharing::PhotoPerson};
 
 /// The longest comment, in characters.
 pub const MAX_COMMENT_CHARS: usize = 2000;
@@ -127,6 +132,53 @@ pub struct AlbumUnread {
     pub count: u32,
 }
 
+/// Unread activity in an album for a particular viewer.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct PhotoUnreadKey(UserId, AlbumId);
+
+/// Batches unread counts for each viewer without sharing results across viewers.
+pub struct PhotoUnreadLoader {
+    storage: Arc<dyn Storage>,
+}
+
+impl PhotoUnreadLoader {
+    /// Loads through `storage`; install with [`DataLoader::new`] to avoid caching.
+    pub fn new(storage: Arc<dyn Storage>) -> Self {
+        Self { storage }
+    }
+}
+
+impl Loader<PhotoUnreadKey> for PhotoUnreadLoader {
+    type Value = AlbumUnread;
+    type Error = Error;
+
+    async fn load(
+        &self,
+        keys: &[PhotoUnreadKey],
+    ) -> Result<HashMap<PhotoUnreadKey, Self::Value>, Self::Error> {
+        let mut by_user: HashMap<_, Vec<_>> = HashMap::new();
+        for &PhotoUnreadKey(user, album) in keys {
+            by_user.entry(user).or_default().push(album);
+        }
+        let mut unread = HashMap::new();
+        for (user, albums) in by_user {
+            unread.extend(
+                self.storage
+                    .photo_albums_unread(user, &albums)
+                    .await
+                    .map_err(|error| {
+                        tracing::error!(%error, "photo album unread batch failed");
+                        Error::new("internal server error")
+                            .extend_with(|_, ext| ext.set("code", "INTERNAL"))
+                    })?
+                    .into_iter()
+                    .map(|(album, unread)| (PhotoUnreadKey(user, album), unread)),
+            );
+        }
+        Ok(unread)
+    }
+}
+
 /// [`PhotoAlbum.likes`](crate::photo_sharing::PhotoAlbum): who likes `album`
 /// or `work` in it, for a reader who's one of its people.
 pub(crate) async fn likes_for(
@@ -162,6 +214,9 @@ pub(crate) async fn unread_for(
     album: AlbumId,
 ) -> async_graphql::Result<Option<AlbumUnread>> {
     let reader = request_user(ctx)?.user_id;
+    if let Some(loader) = ctx.data_opt::<DataLoader<PhotoUnreadLoader>>() {
+        return loader.load_one(PhotoUnreadKey(reader, album)).await;
+    }
     Ok(complex_storage(ctx)?
         .photo_album_unread(album, reader)
         .await?)

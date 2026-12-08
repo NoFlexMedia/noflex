@@ -56,7 +56,7 @@ use crate::{
     },
     reports::{FiledReport, ProblemCategory, ProblemReport, ReportEntry, ReportFilter},
     requests::{
-        MediaRequest, Notification, RequestEvent, RequestFilter, RequestPolicyOverride,
+        MediaRequest, Notification, RequestEvent, RequestFilter, RequestPolicyOverride, TitleMatch,
         WatchlistItem,
     },
     search::{HealthReport, SearchHit, VectorHit},
@@ -129,6 +129,14 @@ pub trait Storage:
     /// Every work carrying `id`, in any library. Matching is exact, so
     /// callers pass ids as [`ExternalId::normalized`] makes them.
     async fn works_by_external_id(&self, id: &ExternalId) -> StorageResult<Vec<Work>>;
+    /// One result per title, in input order. Pick the top-level work from
+    /// the first matching identity (lowest work id on a tie), then apply
+    /// visibility. A hidden match is not replaced with a different work.
+    async fn visible_library_works_for_titles(
+        &self,
+        user: UserId,
+        titles: &[TitleMatch],
+    ) -> StorageResult<Vec<Option<Work>>>;
     /// The work the scanner keyed `key` ([`Work::scan_key`]).
     async fn work_by_scan_key(&self, key: &str) -> StorageResult<Option<Work>>;
 
@@ -333,6 +341,13 @@ pub trait Storage:
         kind: WorkKind,
         ids: &[ExternalId],
     ) -> StorageResult<Vec<MediaRequest>>;
+    /// For each title in input order, the oldest open request the caller can
+    /// see: their own, one they watch, or any if they administer the server.
+    async fn first_visible_open_requests_for_titles(
+        &self,
+        user: crate::RequestUser,
+        titles: &[TitleMatch],
+    ) -> StorageResult<Vec<Option<MediaRequest>>>;
     /// Requests the reconciler should look at by `now`, soonest due first.
     async fn media_requests_due(
         &self,
@@ -441,6 +456,13 @@ pub trait Storage:
         kind: WorkKind,
         ids: &[ExternalId],
     ) -> StorageResult<Option<WatchlistItem>>;
+    /// For each title in input order, whether any of its identities match
+    /// an item of the same kind on `user`'s watchlist.
+    async fn watchlisted_titles(
+        &self,
+        user: UserId,
+        titles: &[TitleMatch],
+    ) -> StorageResult<Vec<bool>>;
     /// Takes `key` off `user`'s watchlist and returns what it was; `None`
     /// when it wasn't on it.
     async fn remove_watchlist_item(
@@ -1155,7 +1177,19 @@ pub trait Storage:
         &self,
         album: AlbumId,
         user: UserId,
-    ) -> StorageResult<Option<AlbumUnread>>;
+    ) -> StorageResult<Option<AlbumUnread>> {
+        Ok(self
+            .photo_albums_unread(user, &[album])
+            .await?
+            .remove(&album))
+    }
+    /// Unread activity for albums the viewer owns or has joined. Missing
+    /// or inaccessible albums are absent; a readable album may have zero.
+    async fn photo_albums_unread(
+        &self,
+        user: UserId,
+        albums: &[AlbumId],
+    ) -> StorageResult<HashMap<AlbumId, AlbumUnread>>;
     /// Whether `link` shows its album's comments. Only an album's link can;
     /// for another, turning it on is
     /// [`StorageError::InvalidInput`](crate::StorageError::InvalidInput).
@@ -2517,15 +2551,15 @@ pub trait Storage:
     async fn set_collection_items(&self, id: CollectionId, items: &[WorkId]) -> StorageResult<()>;
 
     /// A keyset page of the collection's visible works in membership order.
-    /// The principal must be authenticated; administrators bypass grants and
-    /// restrictions.
+    /// A collection in a library the principal cannot see returns no items,
+    /// even if the principal can see some of its member works.
     async fn collection_items(
         &self,
         id: CollectionId,
         principal: crate::RequestUser,
         limit: u32,
         cursor: Option<PageCursor>,
-    ) -> StorageResult<ItemPage<WorkId>>;
+    ) -> StorageResult<ItemPage<Work>>;
 
     // ---- Plugin-owned library data --------------------------------------
     /// Replace the tags `source` assigned in `namespace` on `work` with

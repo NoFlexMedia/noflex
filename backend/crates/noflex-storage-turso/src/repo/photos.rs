@@ -285,19 +285,33 @@ pub(crate) async fn delete_library_of(conn: &Connection, owner: UserId) -> Stora
     Ok(())
 }
 
+/// Tests whether `?{user_param}` can see `library_id`. `photo_owner_id` must
+/// be the owner's id from a left join on `photo_libraries` for that library.
+pub(crate) fn visible_library_predicate(
+    library_id: &str,
+    photo_owner_id: &str,
+    user_param: usize,
+) -> String {
+    format!(
+        "CASE WHEN {photo_owner_id} IS NOT NULL THEN {photo_owner_id} = ?{user_param} \
+         ELSE EXISTS (SELECT 1 FROM users u WHERE u.id = ?{user_param} AND u.is_admin = 1) \
+             OR EXISTS (SELECT 1 FROM user_library_access ula \
+                 WHERE ula.user_id = ?{user_param} AND ula.library_id = {library_id}) END"
+    )
+}
+
 pub(crate) async fn visible_library_ids(
     conn: &Connection,
     user: UserId,
 ) -> StorageResult<Vec<LibraryId>> {
+    let visible = visible_library_predicate("l.id", "pl.owner_id", 1);
     let mut rows = conn
         .query(
-            "SELECT l.id FROM libraries l \
-             LEFT JOIN photo_libraries pl ON pl.library_id = l.id \
-             WHERE CASE WHEN pl.owner_id IS NOT NULL THEN pl.owner_id = ?1 \
-                 ELSE EXISTS (SELECT 1 FROM users u WHERE u.id = ?1 AND u.is_admin = 1) \
-                     OR EXISTS (SELECT 1 FROM user_library_access ula \
-                         WHERE ula.user_id = ?1 AND ula.library_id = l.id) END \
-             ORDER BY l.name, l.id",
+            &format!(
+                "SELECT l.id FROM libraries l \
+                 LEFT JOIN photo_libraries pl ON pl.library_id = l.id \
+                 WHERE {visible} ORDER BY l.name, l.id"
+            ),
             vec![id(user.into_uuid())],
         )
         .await

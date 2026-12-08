@@ -22,6 +22,7 @@ pub(super) async fn run<S: Storage + ?Sized>(store: &S) {
     a_photos_likes_and_comments_follow_the_photo(store).await;
     a_former_members_comments_stay_and_likes_rest(store).await;
     unread_is_what_others_did_since_each_last_looked(store).await;
+    unread_batch_omits_hidden_albums_and_keeps_each_cutoff(store).await;
     an_erased_account_takes_its_likes_and_comments(store).await;
     a_link_shows_comments_only_when_its_owner_says(store).await;
 }
@@ -659,6 +660,58 @@ async fn unread_is_what_others_did_since_each_last_looked<S: Storage + ?Sized>(s
     assert_eq!(unread(stranger).await, None);
 
     for user in [owner, member, stranger] {
+        store.delete_user(user).await.expect("delete");
+    }
+}
+
+async fn unread_batch_omits_hidden_albums_and_keeps_each_cutoff<S: Storage + ?Sized>(store: &S) {
+    let (owner, _) = photographer(store, "unread-batch-owner", false).await;
+    let (viewer, _) = photographer(store, "unread-batch-viewer", true).await;
+    let t = now();
+    let joined = t + Duration::seconds(1);
+    let looked = t + Duration::seconds(2);
+    let own = shared_album(store, viewer, &[], &[], t).await;
+    let unseen = shared_album(store, owner, &[], &[], t).await;
+    let seen = shared_album(store, owner, &[], &[(viewer, AlbumRole::Viewer)], t).await;
+    let hidden = shared_album(store, owner, &[], &[], t).await;
+    store
+        .set_photo_album_member(&AlbumMember {
+            album_id: unseen,
+            user_id: viewer,
+            role: AlbumRole::Viewer,
+            added_at: joined,
+        })
+        .await
+        .expect("member");
+    store
+        .mark_photo_album_seen(seen, viewer, looked)
+        .await
+        .expect("seen");
+    for album in [unseen, seen, hidden] {
+        store
+            .add_photo_album_comment(&comment(album, None, owner, "Look", looked))
+            .await
+            .expect("comment");
+    }
+
+    let unread = store
+        .photo_albums_unread(viewer, &[seen, hidden, unseen, AlbumId::new(), own, seen])
+        .await
+        .expect("unread batch");
+    assert_eq!(unread.len(), 3, "only visible albums, once each");
+    for (album, last_seen_at, since, count) in [
+        (own, None, t, 0),
+        (unseen, None, joined, 1),
+        (seen, Some(looked), looked, 0),
+    ] {
+        let state = unread.get(&album).expect("visible");
+        assert_eq!(
+            (state.last_seen_at, state.since, state.count),
+            (last_seen_at, since, count)
+        );
+    }
+
+    for user in [owner, viewer] {
         store.delete_user(user).await.expect("delete");
     }
 }

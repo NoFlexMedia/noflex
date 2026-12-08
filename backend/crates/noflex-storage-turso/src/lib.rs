@@ -52,7 +52,7 @@ use noflex_storage::{
     },
     reports::{FiledReport, ProblemCategory, ProblemReport, ReportEntry, ReportFilter},
     requests::{
-        MediaRequest, Notification, RequestEvent, RequestFilter, RequestPolicyOverride,
+        MediaRequest, Notification, RequestEvent, RequestFilter, RequestPolicyOverride, TitleMatch,
         WatchlistItem,
     },
     search::{HealthReport, SearchHit, VectorHit},
@@ -331,6 +331,14 @@ impl Storage for TursoStore {
         let (_schema, conn) = self.reader().await?;
         repo::works::by_external_id(&conn, id).await
     }
+    async fn visible_library_works_for_titles(
+        &self,
+        user: UserId,
+        titles: &[TitleMatch],
+    ) -> StorageResult<Vec<Option<Work>>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::works::visible_library_works_for_titles(&conn, user, titles).await
+    }
     async fn work_by_scan_key(&self, key: &str) -> StorageResult<Option<Work>> {
         let (_schema, conn) = self.reader().await?;
         repo::works::by_scan_key(&conn, key).await
@@ -597,6 +605,14 @@ impl Storage for TursoStore {
         let (_schema, conn) = self.reader().await?;
         repo::requests::open_for(&conn, kind, ids).await
     }
+    async fn first_visible_open_requests_for_titles(
+        &self,
+        user: noflex_storage::RequestUser,
+        titles: &[TitleMatch],
+    ) -> StorageResult<Vec<Option<MediaRequest>>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::requests::first_visible_open_requests_for_titles(&conn, user, titles).await
+    }
     async fn media_requests_due(
         &self,
         now: OffsetDateTime,
@@ -753,6 +769,14 @@ impl Storage for TursoStore {
     ) -> StorageResult<Option<WatchlistItem>> {
         let (_schema, conn) = self.reader().await?;
         repo::requests::watchlist_matching(&conn, user, kind, ids).await
+    }
+    async fn watchlisted_titles(
+        &self,
+        user: UserId,
+        titles: &[TitleMatch],
+    ) -> StorageResult<Vec<bool>> {
+        let (_schema, conn) = self.reader().await?;
+        repo::requests::watchlisted_titles(&conn, user, titles).await
     }
     async fn remove_watchlist_item(
         &self,
@@ -1392,13 +1416,13 @@ impl Storage for TursoStore {
             repo::photo_social::mark_seen(conn, album, user, at)
         })
     }
-    async fn photo_album_unread(
+    async fn photo_albums_unread(
         &self,
-        album: AlbumId,
         user: UserId,
-    ) -> StorageResult<Option<AlbumUnread>> {
+        albums: &[AlbumId],
+    ) -> StorageResult<HashMap<AlbumId, AlbumUnread>> {
         let (_schema, conn) = self.reader().await?;
-        repo::photo_social::unread(&conn, album, user).await
+        repo::photo_social::unread_many(&conn, user, albums).await
     }
     async fn set_share_link_comments(&self, link: ShareLinkId, show: bool) -> StorageResult<()> {
         transact!(self, Lane::Serial, |conn| {
@@ -3477,7 +3501,7 @@ impl Storage for TursoStore {
         principal: noflex_storage::RequestUser,
         limit: u32,
         cursor: Option<PageCursor>,
-    ) -> StorageResult<ItemPage<WorkId>> {
+    ) -> StorageResult<ItemPage<Work>> {
         let (_schema, conn) = self.reader().await?;
         repo::collections::items(&conn, id, principal, limit, cursor).await
     }

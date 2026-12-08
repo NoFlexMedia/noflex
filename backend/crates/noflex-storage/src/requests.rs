@@ -15,6 +15,14 @@ use time::OffsetDateTime;
 
 use crate::query::PageCursor;
 
+/// A title to match by any of its normalized, work-scoped ids of the same kind.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TitleMatch {
+    pub kind: WorkKind,
+    /// In first-seen order; an empty list has no matches.
+    pub ids: Vec<ExternalId>,
+}
+
 /// Where a request is in its life. NoFlex's library, never the acquisition
 /// service, decides [`Self::Available`] and [`Self::PartiallyAvailable`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Enum)]

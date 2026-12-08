@@ -219,6 +219,11 @@ impl RequestService {
         self.metadata.registry().as_ref()
     }
 
+    /// The normalized ids that name the title itself, in the caller's order.
+    pub fn title_identity(&self, ids: &[ExternalId]) -> Vec<ExternalId> {
+        identity(Some(self.vocabulary()), ids)
+    }
+
     /// The file a kept poster named `name` is at, when posters are kept and
     /// `name` is one this service wrote.
     pub fn poster_path(&self, name: &str) -> Option<std::path::PathBuf> {
@@ -1506,7 +1511,7 @@ impl RequestService {
     /// The top-level library work of `kind` carrying any id `ids` identify
     /// the title by, in whatever namespace.
     pub async fn library_work(&self, kind: WorkKind, ids: &[ExternalId]) -> Option<WorkId> {
-        for id in identity(Some(self.vocabulary()), ids) {
+        for id in self.title_identity(ids) {
             let Ok(works) = self.storage.works_by_external_id(&id).await else {
                 continue;
             };

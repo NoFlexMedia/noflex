@@ -6,10 +6,13 @@
 // whether the library holds it (for the caller), whether it's requested, and
 // whether it's on the caller's watchlist, so clients mark them the same way.
 
-use std::sync::Arc;
+use std::{collections::HashMap, hash::Hash, sync::Arc};
 
-use async_graphql::{Context, Enum, InputObject, Object, SimpleObject};
-use noflex_core::{ExternalId, ExternalIdView, IdSubject, WorkKind};
+use async_graphql::{
+    Context, Enum, InputObject, Object, SimpleObject,
+    dataloader::{DataLoader, Loader},
+};
+use noflex_core::{ExternalId, ExternalIdView, IdSubject, UserId, Vocabulary, WorkKind};
 use noflex_plugin_host::{
     catalog::{
         BrowseList, CatalogChoice, CatalogCollection, CatalogDetails, CatalogEpisode, CatalogError,
@@ -23,11 +26,11 @@ use noflex_plugin_host::{
         policy,
     },
 };
-use noflex_storage::{Storage, domain::Work};
+use noflex_storage::{RequestUser, Storage, domain::Work, requests::TitleMatch};
 
 use crate::{
     access,
-    error::gql_err,
+    error::{gql_err, internal},
     requests::{MediaRequestView, caller, image_url, service},
 };
 
@@ -200,8 +203,129 @@ pub(crate) async fn open_request(
     Ok(None)
 }
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct DiscoverWorkKey(UserId, TitleMatch);
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct DiscoverRequestKey(RequestUser, TitleMatch);
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct DiscoverWatchlistKey(UserId, TitleMatch);
+
+/// Batches selected title fields independently, without caching viewer state.
+pub(crate) struct DiscoverLoader {
+    storage: Arc<dyn Storage>,
+}
+
+impl DiscoverLoader {
+    /// Install with [`DataLoader::new`] so reads aren't cached across requests.
+    pub(crate) fn new(storage: Arc<dyn Storage>) -> Self {
+        Self { storage }
+    }
+}
+
+fn group_titles<'a, U: Eq + Hash>(
+    keys: impl IntoIterator<Item = (U, &'a TitleMatch)>,
+) -> HashMap<U, Vec<TitleMatch>> {
+    let mut by_user: HashMap<_, Vec<_>> = HashMap::new();
+    for (user, title) in keys {
+        by_user.entry(user).or_default().push(title.clone());
+    }
+    by_user
+}
+
+impl Loader<DiscoverWorkKey> for DiscoverLoader {
+    type Value = Work;
+    type Error = async_graphql::Error;
+
+    async fn load(
+        &self,
+        keys: &[DiscoverWorkKey],
+    ) -> Result<HashMap<DiscoverWorkKey, Self::Value>, Self::Error> {
+        let mut out = HashMap::new();
+        for (user, titles) in group_titles(keys.iter().map(|key| (key.0, &key.1))) {
+            let works = self
+                .storage
+                .visible_library_works_for_titles(user, &titles)
+                .await
+                .map_err(internal)?;
+            out.extend(
+                titles.into_iter().zip(works).filter_map(|(title, work)| {
+                    work.map(|work| (DiscoverWorkKey(user, title), work))
+                }),
+            );
+        }
+        Ok(out)
+    }
+}
+
+impl Loader<DiscoverRequestKey> for DiscoverLoader {
+    type Value = MediaRequestView;
+    type Error = async_graphql::Error;
+
+    async fn load(
+        &self,
+        keys: &[DiscoverRequestKey],
+    ) -> Result<HashMap<DiscoverRequestKey, Self::Value>, Self::Error> {
+        let mut out = HashMap::new();
+        for (user, titles) in group_titles(keys.iter().map(|key| (key.0, &key.1))) {
+            let requests = self
+                .storage
+                .first_visible_open_requests_for_titles(user, &titles)
+                .await
+                .map_err(internal)?;
+            out.extend(
+                titles
+                    .into_iter()
+                    .zip(requests)
+                    .filter_map(|(title, request)| {
+                        request.map(|request| {
+                            (DiscoverRequestKey(user, title), MediaRequestView(request))
+                        })
+                    }),
+            );
+        }
+        Ok(out)
+    }
+}
+
+impl Loader<DiscoverWatchlistKey> for DiscoverLoader {
+    type Value = bool;
+    type Error = async_graphql::Error;
+
+    async fn load(
+        &self,
+        keys: &[DiscoverWatchlistKey],
+    ) -> Result<HashMap<DiscoverWatchlistKey, Self::Value>, Self::Error> {
+        let mut out = HashMap::new();
+        for (user, titles) in group_titles(keys.iter().map(|key| (key.0, &key.1))) {
+            let watchlisted = self
+                .storage
+                .watchlisted_titles(user, &titles)
+                .await
+                .map_err(internal)?;
+            out.extend(
+                titles
+                    .into_iter()
+                    .zip(watchlisted)
+                    .map(|(title, yes)| (DiscoverWatchlistKey(user, title), yes)),
+            );
+        }
+        Ok(out)
+    }
+}
+
 /// A title outside the library, or in it.
 pub struct DiscoverItem(pub CatalogItem);
+
+impl DiscoverItem {
+    fn title_match(&self, vocabulary: Option<&dyn Vocabulary>) -> TitleMatch {
+        TitleMatch {
+            kind: self.0.kind,
+            ids: identity(vocabulary, &self.0.external_ids),
+        }
+    }
+}
 
 #[Object]
 impl DiscoverItem {
@@ -255,28 +379,44 @@ impl DiscoverItem {
     }
     /// The library's work for it, when the caller can see one.
     async fn work(&self, ctx: &Context<'_>) -> async_graphql::Result<Option<Work>> {
-        library_work(ctx, self.0.kind, &self.0.external_ids).await
+        let Ok(service) = service(ctx) else {
+            return Ok(None);
+        };
+        let title = TitleMatch {
+            kind: self.0.kind,
+            ids: service.title_identity(&self.0.external_ids),
+        };
+        if title.ids.is_empty() {
+            return Ok(None);
+        }
+        let user = access::user(ctx)?;
+        ctx.data::<DataLoader<DiscoverLoader>>()?
+            .load_one(DiscoverWorkKey(user, title))
+            .await
     }
     /// The open request for it the caller can see, if any.
     async fn request(&self, ctx: &Context<'_>) -> async_graphql::Result<Option<MediaRequestView>> {
-        open_request(ctx, self.0.kind, &self.0.external_ids).await
+        let title = self.title_match(noflex_core::external_id::vocabulary(ctx));
+        if title.ids.is_empty() {
+            return Ok(None);
+        }
+        let user = access::request_user(ctx)?;
+        ctx.data::<DataLoader<DiscoverLoader>>()?
+            .load_one(DiscoverRequestKey(user, title))
+            .await
     }
     /// Whether it's on the caller's watchlist.
     async fn on_watchlist(&self, ctx: &Context<'_>) -> async_graphql::Result<bool> {
-        let ids = identity(
-            noflex_core::external_id::vocabulary(ctx),
-            &self.0.external_ids,
-        );
-        if ids.is_empty() {
+        let title = self.title_match(noflex_core::external_id::vocabulary(ctx));
+        if title.ids.is_empty() {
             return Ok(false);
         }
         let user = access::user(ctx)?;
         Ok(ctx
-            .data::<Arc<dyn Storage>>()?
-            .watchlist_item_matching(user, self.0.kind, &ids)
-            .await
-            .map_err(gql_err)?
-            .is_some())
+            .data::<DataLoader<DiscoverLoader>>()?
+            .load_one(DiscoverWatchlistKey(user, title))
+            .await?
+            .unwrap_or(false))
     }
 }
 

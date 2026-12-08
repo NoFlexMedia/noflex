@@ -17,7 +17,7 @@
 //! searched go first once all of them pass [`BUDGET`].
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -27,12 +27,12 @@ use noflex_storage::{
     error::{StorageError, StorageResult},
     photo_intelligence::PHOTO_EMBEDDING_TARGET,
 };
-use turso::{Connection, Value};
+use turso::{Connection, Row, Value};
 
 use crate::{
     convert::{blob_to_uuid, col_blob, uuid_to_blob},
     error::map_turso,
-    repo::photo_intelligence::decode,
+    repo::photo_intelligence::{LISTED, decode, encode},
 };
 
 /// How long an index is kept without a search.
@@ -43,6 +43,8 @@ const BUDGET: usize = 512 << 20;
 /// The fewest candidates a search asks the database to score exactly; with
 /// int8's error, the true best 20 sit well inside the best 200 it finds.
 const MIN_CANDIDATES: usize = 200;
+/// Cap the statement size even when a retry needs many more candidates.
+const CANDIDATE_BATCH: usize = 200;
 
 /// One library's vectors under one model.
 #[derive(Default)]
@@ -336,19 +338,34 @@ async fn read_all(
         .await
         .map_err(map_turso)?;
     while let Some(row) = rows.next().await.map_err(map_turso)? {
-        let work = WorkId::from_uuid(blob_to_uuid(col_blob(
-            &row.get_value(0).map_err(map_turso)?,
-        )?)?);
         flat.upsert(
-            work,
+            work_at(&row)?,
             &decode(col_blob(&row.get_value(1).map_err(map_turso)?)?),
         );
     }
     Ok(())
 }
 
+fn work_at(row: &Row) -> StorageResult<WorkId> {
+    let id = row.get_value(0).map_err(map_turso)?;
+    Ok(WorkId::from_uuid(blob_to_uuid(col_blob(&id)?)?))
+}
+
+/// Bind the work IDs and return the rows of a single-column `VALUES` CTE.
+fn bind_candidates(works: &[WorkId], params: &mut Vec<Value>) -> String {
+    let first = params.len() + 1;
+    params.extend(
+        works
+            .iter()
+            .map(|work| Value::Blob(uuid_to_blob(work.into_uuid()))),
+    );
+    (first..=params.len())
+        .map(|i| format!("(?{i})"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 /// The listed ones of `works`, scored exactly against `vector`, best first.
-/// Each is looked up alone: Turso reads `embeddings` whole for an `IN` list.
 async fn score(
     conn: &Connection,
     library: LibraryId,
@@ -356,35 +373,41 @@ async fn score(
     vector: &[f32],
     works: &[WorkId],
 ) -> StorageResult<Vec<(WorkId, f32)>> {
-    let query = crate::repo::photo_intelligence::encode(vector)?;
-    let sql = format!(
-        "SELECT vector_distance_cos(e.vector_blob, ?2) \
-         FROM embeddings e JOIN photo_assets a ON a.work_id = e.target_id \
-         WHERE e.target_kind = 'photo' AND e.target_id = ?5 AND e.namespace = ?1 \
-         AND e.dimensions = ?3 AND a.library_id = ?4 AND {}",
-        crate::repo::photo_intelligence::LISTED
-    );
-    let mut out = Vec::with_capacity(works.len());
-    for work in works {
-        let mut rows = conn
-            .query(
-                &sql,
-                vec![
-                    Value::Text(namespace.to_string()),
-                    query.clone(),
-                    Value::Integer(vector.len() as i64),
-                    Value::Blob(uuid_to_blob(library.into_uuid())),
-                    Value::Blob(uuid_to_blob(work.into_uuid())),
-                ],
-            )
-            .await
-            .map_err(map_turso)?;
-        if let Some(row) = rows.next().await.map_err(map_turso)?
-            && let Value::Real(distance) = row.get_value(0).map_err(map_turso)?
-        {
-            out.push((*work, (1.0 - distance) as f32));
+    let query = encode(vector)?;
+    let mut by_work = HashMap::new();
+    for chunk in works.chunks(CANDIDATE_BATCH) {
+        let mut params = vec![
+            Value::Text(namespace.to_string()),
+            query.clone(),
+            Value::Integer(vector.len() as i64),
+            Value::Blob(uuid_to_blob(library.into_uuid())),
+        ];
+        let ids = bind_candidates(chunk, &mut params);
+        // An IN list scans embeddings; drive both index probes from candidates.
+        let sql = format!(
+            "WITH candidates(work_id) AS (VALUES {ids}) \
+             SELECT c.work_id, vector_distance_cos(e.vector_blob, ?2) \
+             FROM candidates c \
+             CROSS JOIN embeddings e INDEXED BY sqlite_autoindex_embeddings_1 \
+                 ON e.target_kind = 'photo' AND e.target_id = c.work_id AND e.namespace = ?1 \
+             CROSS JOIN photo_assets a INDEXED BY sqlite_autoindex_photo_assets_1 \
+                 ON a.work_id = c.work_id \
+             WHERE e.dimensions = ?3 AND a.library_id = ?4 AND {LISTED}"
+        );
+        let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
+        while let Some(row) = rows.next().await.map_err(map_turso)? {
+            if let Value::Real(distance) = row.get_value(1).map_err(map_turso)? {
+                by_work
+                    .entry(work_at(&row)?)
+                    .or_insert((1.0 - distance) as f32);
+            }
         }
     }
+    // Keep candidate order on exact ties, including across chunks.
+    let mut out: Vec<_> = works
+        .iter()
+        .filter_map(|work| by_work.remove(work).map(|score| (*work, score)))
+        .collect();
     out.sort_by(|a, b| b.1.total_cmp(&a.1));
     Ok(out)
 }
@@ -397,22 +420,25 @@ async fn missing(
     candidates: &[WorkId],
     scored: &[(WorkId, f32)],
 ) -> StorageResult<Vec<WorkId>> {
-    let listed: std::collections::HashSet<WorkId> = scored.iter().map(|(w, _)| *w).collect();
+    let listed: HashSet<WorkId> = scored.iter().map(|(w, _)| *w).collect();
+    let unscored: Vec<_> = candidates
+        .iter()
+        .copied()
+        .filter(|work| !listed.contains(work))
+        .collect();
     let mut gone = Vec::new();
-    for work in candidates.iter().filter(|w| !listed.contains(w)) {
-        let mut rows = conn
-            .query(
-                "SELECT 1 FROM embeddings WHERE target_kind = 'photo' \
-                 AND target_id = ?2 AND namespace = ?1",
-                vec![
-                    Value::Text(namespace.to_string()),
-                    Value::Blob(uuid_to_blob(work.into_uuid())),
-                ],
-            )
-            .await
-            .map_err(map_turso)?;
-        if rows.next().await.map_err(map_turso)?.is_none() {
-            gone.push(*work);
+    for chunk in unscored.chunks(CANDIDATE_BATCH) {
+        let mut params = vec![Value::Text(namespace.to_string())];
+        let ids = bind_candidates(chunk, &mut params);
+        let sql = format!(
+            "WITH candidates(work_id) AS (VALUES {ids}) \
+             SELECT c.work_id FROM candidates c WHERE NOT EXISTS \
+                 (SELECT 1 FROM embeddings e INDEXED BY sqlite_autoindex_embeddings_1 \
+                  WHERE e.target_kind = 'photo' AND e.target_id = c.work_id AND e.namespace = ?1)"
+        );
+        let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
+        while let Some(row) = rows.next().await.map_err(map_turso)? {
+            gone.push(work_at(&row)?);
         }
     }
     Ok(gone)
@@ -420,7 +446,10 @@ async fn missing(
 
 #[cfg(test)]
 mod tests {
+    use noflex_storage::Storage;
+
     use super::*;
+    use crate::TursoStore;
 
     #[test]
     fn int8_codes_keep_cosines_close() {
@@ -451,5 +480,105 @@ mod tests {
         assert_eq!(flat.candidates(&[0.0, 0.0, 1.0, 0.0], 1), vec![works[2]]);
         assert_eq!(flat.candidates(&[0.0, 1.0, 0.0, 0.0], 1), vec![works[1]]);
         assert_eq!(flat.ids.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn retries_across_batches_without_losing_ties_or_live_vectors() {
+        let store = TursoStore::open_temp().await.unwrap();
+        store.migrate().await.unwrap();
+        let conn = store.writers.acquire().await.unwrap();
+        let library = LibraryId::new();
+        let library_blob = Value::Blob(uuid_to_blob(library.into_uuid()));
+        let works: Vec<_> = (0..MIN_CANDIDATES + 3).map(|_| WorkId::new()).collect();
+        let tied = &works[MIN_CANDIDATES - 1..=MIN_CANDIDATES];
+        let blob = |work: WorkId| Value::Blob(uuid_to_blob(work.into_uuid()));
+
+        conn.execute("BEGIN", ()).await.unwrap();
+        conn.execute(
+            "INSERT INTO libraries (id, name, kind, paths_json) VALUES (?1, 'p', 'photos', '[]')",
+            vec![library_blob.clone()],
+        )
+        .await
+        .unwrap();
+        for (i, &work) in works.iter().enumerate() {
+            let (locked, vector) = if tied.contains(&work) {
+                (false, [0.6, if work == tied[0] { 0.8 } else { -0.8 }])
+            } else if i < MIN_CANDIDATES - 1 {
+                (i >= 3, [1.0, 0.0])
+            } else {
+                (true, [0.0, 1.0])
+            };
+            conn.execute(
+                "INSERT INTO works (id, kind, library_id, title, sort_title, added_at, updated_at) \
+                 VALUES (?1, 'photo', ?2, 'p', 'p', '2026-01-01', '2026-01-01')",
+                vec![blob(work), library_blob.clone()],
+            )
+            .await
+            .unwrap();
+            conn.execute(
+                "INSERT INTO photo_assets (work_id, library_id, media, taken_at, fidelity, \
+                 checksum, taken_month, locked) \
+                 VALUES (?1, ?2, 'still', '2026-01-01', 'original', ?1, '2026-01', ?3)",
+                vec![
+                    blob(work),
+                    library_blob.clone(),
+                    Value::Integer(i64::from(locked)),
+                ],
+            )
+            .await
+            .unwrap();
+            conn.execute(
+                "INSERT INTO embeddings (target_kind, target_id, namespace, model_id, dimensions, \
+                 vector_blob, updated_at) VALUES ('photo', ?1, 'model', 'model', 2, ?2, '2026-01-01')",
+                vec![blob(work), encode(&vector).unwrap()],
+            )
+            .await
+            .unwrap();
+        }
+        conn.execute("COMMIT", ()).await.unwrap();
+
+        let vectors = PhotoVectors::default();
+        let flat = vectors.index(&conn, library, "model").await.unwrap();
+        let query = [1.0, 0.0];
+        // Only one of the exact ties fits in the first round; the retry needs both batches.
+        let expected: Vec<_> = flat
+            .lock()
+            .await
+            .candidates(&query, works.len())
+            .into_iter()
+            .filter(|work| tied.contains(work))
+            .collect();
+        conn.execute(
+            "UPDATE embeddings SET target_kind = 'detection' WHERE target_id = ?1",
+            vec![blob(works[0])],
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "UPDATE embeddings SET namespace = 'other', model_id = 'other' WHERE target_id = ?1",
+            vec![blob(works[1])],
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "UPDATE embeddings SET dimensions = 3, vector_blob = ?2 WHERE target_id = ?1",
+            vec![blob(works[2]), encode(&[1.0, 0.0, 0.0]).unwrap()],
+        )
+        .await
+        .unwrap();
+
+        let hits = vectors
+            .nearest(&conn, library, "model", &query, 2)
+            .await
+            .unwrap();
+        assert_eq!(
+            hits.iter().map(|(work, _)| *work).collect::<Vec<_>>(),
+            expected
+        );
+        assert!(hits.iter().all(|(_, score)| (score - 0.6).abs() < 1e-5));
+        let flat = flat.lock().await;
+        assert_eq!(flat.ids.len(), works.len() - 2);
+        assert!(!flat.slot.contains_key(&works[0]));
+        assert!(!flat.slot.contains_key(&works[1]));
     }
 }

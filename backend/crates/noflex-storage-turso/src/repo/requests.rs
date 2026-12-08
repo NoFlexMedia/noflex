@@ -5,10 +5,11 @@ use noflex_core::{
     WorkKind,
 };
 use noflex_storage::{
+    RequestUser,
     error::StorageResult,
     query::{Page, PageCursor},
     requests::{
-        MediaRequest, Notification, RequestEvent, RequestFilter, RequestPolicyOverride,
+        MediaRequest, Notification, RequestEvent, RequestFilter, RequestPolicyOverride, TitleMatch,
         WatchlistItem,
     },
 };
@@ -16,6 +17,7 @@ use time::OffsetDateTime;
 use turso::{Connection, Row, Value};
 use uuid::Uuid;
 
+use super::title_matches;
 use crate::{
     convert::{
         blob_to_uuid, col_blob, col_blob_opt, col_int, col_int_opt, col_real_opt, col_text,
@@ -66,8 +68,8 @@ const REQUEST_COLUMNS: &str = "id, kind, title, year, external_ids_json, quality
     upstream_state, monitored, progress, downloads_json, message, attempts, next_sync_at, \
     last_synced_at, work_id, made_by, aired_json, aired_checked_at";
 
-fn row_to_request(row: &Row) -> StorageResult<MediaRequest> {
-    let v = |i: usize| row.get_value(i).map_err(map_turso);
+fn row_to_request(row: &Row, offset: usize) -> StorageResult<MediaRequest> {
+    let v = |i: usize| row.get_value(i + offset).map_err(map_turso);
     Ok(MediaRequest {
         id: MediaRequestId::from_uuid(blob_to_uuid(col_blob(&v(0)?)?)?),
         kind: text_to_work_kind(col_text(&v(1)?)?)?,
@@ -216,7 +218,7 @@ async fn query_requests(
     let mut rows = conn.query(sql, params).await.map_err(map_turso)?;
     let mut out = Vec::new();
     while let Some(row) = rows.next().await.map_err(map_turso)? {
-        out.push(row_to_request(&row)?);
+        out.push(row_to_request(&row, 0)?);
     }
     Ok(out)
 }
@@ -342,6 +344,47 @@ pub(crate) async fn open_for(
         );
     }
     out.sort_by_key(|r| r.id.into_uuid());
+    Ok(out)
+}
+
+/// The oldest open request each title names that the viewer may see.
+pub(crate) async fn first_visible_open_requests_for_titles(
+    conn: &Connection,
+    user: RequestUser,
+    titles: &[TitleMatch],
+) -> StorageResult<Vec<Option<MediaRequest>>> {
+    let mut out: Vec<Option<MediaRequest>> = vec![None; titles.len()];
+    let lead = [
+        blob(user.user_id.into_uuid()),
+        Value::Integer(i64::from(user.is_admin)),
+    ];
+    for (cte, params) in title_matches::batches(titles, &lead) {
+        let sql = format!(
+            "{cte}, winners(slot, request_id) AS (\
+             SELECT t.slot, MIN(r.id) FROM wanted t \
+             CROSS JOIN media_request_ids x INDEXED BY media_request_ids_id \
+                 ON x.namespace = t.namespace AND x.value = t.value \
+             CROSS JOIN media_requests r ON r.id = x.request_id AND r.kind = t.kind \
+             WHERE r.status NOT IN ('rejected', 'available', 'cancelled') \
+                 AND (?2 = 1 OR r.requested_by = ?1 OR EXISTS (\
+                     SELECT 1 FROM media_request_watchers w \
+                     WHERE w.request_id = r.id AND w.user_id = ?1)) \
+             GROUP BY t.slot) \
+             SELECT winner.slot, {REQUEST_COLUMNS} FROM winners winner \
+             CROSS JOIN media_requests ON media_requests.id = winner.request_id"
+        );
+        let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
+        while let Some(row) = rows.next().await.map_err(map_turso)? {
+            let slot = title_matches::position(col_int(&row.get_value(0).map_err(map_turso)?)?)?;
+            let request = row_to_request(&row, 1)?;
+            if out[slot]
+                .as_ref()
+                .is_none_or(|current| request.id.into_uuid() < current.id.into_uuid())
+            {
+                out[slot] = Some(request);
+            }
+        }
+    }
     Ok(out)
 }
 
@@ -775,6 +818,30 @@ pub(crate) async fn watchlist_matching(
         }
     }
     Ok(None)
+}
+
+/// Whether each title is on the viewer's watchlist.
+pub(crate) async fn watchlisted_titles(
+    conn: &Connection,
+    user: UserId,
+    titles: &[TitleMatch],
+) -> StorageResult<Vec<bool>> {
+    let mut out = vec![false; titles.len()];
+    for (cte, params) in title_matches::batches(titles, &[blob(user.into_uuid())]) {
+        let sql = format!(
+            "{cte} SELECT DISTINCT t.slot FROM wanted t \
+             CROSS JOIN watchlist_item_ids x INDEXED BY sqlite_autoindex_watchlist_item_ids_1 \
+                 ON x.user_id = ?1 AND x.namespace = t.namespace AND x.value = t.value \
+             CROSS JOIN watchlist_items i ON i.user_id = x.user_id AND i.key = x.key \
+                 AND i.kind = t.kind"
+        );
+        let mut rows = conn.query(&sql, params).await.map_err(map_turso)?;
+        while let Some(row) = rows.next().await.map_err(map_turso)? {
+            let slot = title_matches::position(col_int(&row.get_value(0).map_err(map_turso)?)?)?;
+            out[slot] = true;
+        }
+    }
+    Ok(out)
 }
 
 pub(crate) async fn remove_watchlist(

@@ -10,6 +10,7 @@ use noflex_core::{
 };
 use time::OffsetDateTime;
 
+mod discover_titles;
 mod photo_edits;
 
 use crate::{
@@ -216,11 +217,13 @@ where
     integration_settings_round_trip(store).await;
     media_requests_round_trip_and_dedupe(store).await;
     notifications_and_watchlist_belong_to_their_user(store).await;
+    discover_titles::run(store).await;
     problem_reports::run(store).await;
     audio_prints_sweep_by_version_and_list_by_series(store).await;
     video_scans_sweep_movies_and_episodes_by_version(store).await;
     collection_crud_round_trip(store).await;
     collection_items_order_and_dedupe(store).await;
+    collection_items_require_collection_library_access(store).await;
     visible_item_pagination(store).await;
     collection_items_cascade(store).await;
     source_tags_replace_only_their_own(store).await;
@@ -10632,6 +10635,7 @@ async fn plugin_collections_follow_their_list<S: Storage + ?Sized>(store: &S) {
             .collection_items(id, admin_principal(store).await, 50, None)
             .await
             .expect("items")
+            .map(|work| work.id)
             .items
     };
 
@@ -11100,7 +11104,9 @@ async fn collection_items_order_and_dedupe<S: Storage + ?Sized>(store: &S) {
         .collection_items(collection.id, admin_principal(store).await, 1, None)
         .await
         .expect("first page");
-    assert_eq!(first.items, vec![w2.id]);
+    assert_eq!(first.items.len(), 1);
+    assert_eq!(first.items[0].id, w2.id);
+    assert_eq!(first.items[0].title, w2.title);
     assert!(first.has_next);
     let cursor_for_another_collection = first.end_cursor.clone().expect("first cursor");
     let foreign = store
@@ -11121,7 +11127,8 @@ async fn collection_items_order_and_dedupe<S: Storage + ?Sized>(store: &S) {
             first.end_cursor,
         )
         .await
-        .expect("middle page");
+        .expect("middle page")
+        .map(|work| work.id);
     assert_eq!(middle.items, vec![w1.id]);
     assert!(middle.has_next);
     let final_page = store
@@ -11132,7 +11139,8 @@ async fn collection_items_order_and_dedupe<S: Storage + ?Sized>(store: &S) {
             middle.end_cursor,
         )
         .await
-        .expect("final page");
+        .expect("final page")
+        .map(|work| work.id);
     assert_eq!(final_page.items, vec![w3.id]);
     assert!(!final_page.has_next);
 
@@ -11155,7 +11163,8 @@ async fn collection_items_order_and_dedupe<S: Storage + ?Sized>(store: &S) {
     let items = store
         .collection_items(collection.id, admin_principal(store).await, 10, None)
         .await
-        .expect("reordered");
+        .expect("reordered")
+        .map(|work| work.id);
     assert_eq!(items.items, vec![w3.id, w2.id]);
 
     // Duplicates collapse to their first occurrence.
@@ -11166,7 +11175,8 @@ async fn collection_items_order_and_dedupe<S: Storage + ?Sized>(store: &S) {
     let items = store
         .collection_items(collection.id, admin_principal(store).await, u32::MAX, None)
         .await
-        .expect("deduped");
+        .expect("deduped")
+        .map(|work| work.id);
     assert_eq!(items.items, vec![w1.id, w3.id, w2.id]);
 
     // set on a missing collection is NotFound.
@@ -11181,6 +11191,80 @@ async fn collection_items_order_and_dedupe<S: Storage + ?Sized>(store: &S) {
     }
     store.delete_collection(collection.id).await.ok();
     store.delete_library(lib.id).await.ok();
+}
+
+async fn collection_items_require_collection_library_access<S: Storage + ?Sized>(store: &S) {
+    let owner = make_user("collection-photo-owner", false);
+    store.upsert_user(&owner).await.expect("owner");
+    let (library, photos) = make_photo_library(owner.id, "Private Collection Photos");
+    store
+        .create_photo_library(&library, &photos)
+        .await
+        .expect("private library");
+    let server = Library {
+        kind: LibraryKind::Photos,
+        ..test_library("Server Collection Photos")
+    };
+    store.upsert_library(&server).await.expect("server library");
+    store
+        .grant_library_access(owner.id, server.id)
+        .await
+        .expect("grant");
+    let mut work = make_work_of_kind(
+        library.id,
+        WorkKind::Photo,
+        "Beach",
+        OffsetDateTime::now_utc(),
+    );
+    store.upsert_work(&work).await.expect("photo");
+    let collection = make_collection(library.id, "Beach", "beach");
+    store
+        .create_collection(&collection)
+        .await
+        .expect("collection");
+    store
+        .set_collection_items(collection.id, &[work.id])
+        .await
+        .expect("set items");
+
+    work.library_id = server.id;
+    store
+        .upsert_work(&work)
+        .await
+        .expect("move to server library");
+    let principal = RequestUser {
+        user_id: owner.id,
+        is_admin: false,
+    };
+    let page = store
+        .collection_items(collection.id, principal, 10, None)
+        .await
+        .expect("owner page")
+        .map(|work| work.id);
+    assert_eq!(page.items, vec![work.id]);
+
+    let admin = admin_principal(store).await;
+    assert!(
+        store
+            .user_can_access_work(admin.user_id, work.id)
+            .await
+            .expect("admin sees the moved work")
+    );
+    let page = store
+        .collection_items(collection.id, admin, 10, None)
+        .await
+        .expect("admin page");
+    assert!(page.items.is_empty(), "the collection stays private");
+
+    store
+        .delete_user(admin.user_id)
+        .await
+        .expect("delete admin");
+    store.delete_user(owner.id).await.expect("delete owner");
+    store
+        .delete_library(server.id)
+        .await
+        .expect("delete server library");
 }
 
 async fn visible_item_pagination<S: Storage + ?Sized>(store: &S) {
@@ -11284,13 +11368,15 @@ async fn visible_item_pagination<S: Storage + ?Sized>(store: &S) {
     let first = store
         .collection_items(collection.id, principal, 1, None)
         .await
-        .expect("visible first page");
+        .expect("visible first page")
+        .map(|work| work.id);
     assert_eq!(first.items, vec![visible_one.id]);
     assert!(first.has_next);
     let second = store
         .collection_items(collection.id, principal, 1, first.end_cursor)
         .await
-        .expect("visible second page");
+        .expect("visible second page")
+        .map(|work| work.id);
     assert_eq!(second.items, vec![visible_two.id]);
     assert!(!second.has_next, "an all-hidden tail is not a continuation");
     assert_eq!(
@@ -11387,7 +11473,8 @@ async fn collection_items_cascade<S: Storage + ?Sized>(store: &S) {
     let items = store
         .collection_items(collection.id, admin_principal(store).await, 10, None)
         .await
-        .expect("items after work delete");
+        .expect("items after work delete")
+        .map(|work| work.id);
     assert_eq!(items.items, vec![w1.id]);
 
     // Deleting the collection takes the items with it.

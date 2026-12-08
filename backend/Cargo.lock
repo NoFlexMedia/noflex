@@ -127,6 +127,49 @@ dependencies = [
 ]
 
 [[package]]
+name = "anodized"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "76be0784ccd6185d62569cc96d018d725ea14b549aace4ab9debbfe3556465a6"
+dependencies = [
+ "anodized-logic",
+ "anodized-macros",
+]
+
+[[package]]
+name = "anodized-core"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c262446e9ac1e80911ba63c43912d2318b5f1880e09695b86a803c540dc6ea8"
+dependencies = [
+ "bitflags",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.117",
+]
+
+[[package]]
+name = "anodized-logic"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d41949d7fd211327956314e1d2b566b4074528b96b2a229229be4ad3b74cb810"
+dependencies = [
+ "num-bigint",
+]
+
+[[package]]
+name = "anodized-macros"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1f2794c23bd8f66b97494e438daa4d5d00a4eff39ae57938e192bc8b19071891"
+dependencies = [
+ "anodized-core",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.117",
+]
+
+[[package]]
 name = "antithesis_sdk"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -648,7 +691,7 @@ version = "3.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "519bd3116aeeb42d5372c29d982d16d0170d3d4a5ed85fc7dd91642ffff3c67c"
 dependencies = [
- "darling 0.20.11",
+ "darling 0.23.0",
  "ident_case",
  "prettyplease",
  "proc-macro2",
@@ -3481,6 +3524,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "num-bigint"
+version = "0.4.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367"
+dependencies = [
+ "num-integer",
+ "num-traits",
+]
+
+[[package]]
 name = "num-complex"
 version = "0.4.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5891,8 +5944,8 @@ dependencies = [
 
 [[package]]
 name = "turso"
-version = "0.9.0-pre.8"
-source = "git+https://github.com/NoFlexMedia/turso?rev=6ecaf3f25a7d125faa33bd96575106c30510675a#6ecaf3f25a7d125faa33bd96575106c30510675a"
+version = "0.9.0-pre.9"
+source = "git+https://github.com/NoFlexMedia/turso?rev=3a5f50c7c30f72a594311644d5118cec3fb5afc2#3a5f50c7c30f72a594311644d5118cec3fb5afc2"
 dependencies = [
  "hyper-rustls",
  "mimalloc",
@@ -5907,8 +5960,8 @@ dependencies = [
 
 [[package]]
 name = "turso_ast"
-version = "0.9.0-pre.8"
-source = "git+https://github.com/NoFlexMedia/turso?rev=6ecaf3f25a7d125faa33bd96575106c30510675a#6ecaf3f25a7d125faa33bd96575106c30510675a"
+version = "0.9.0-pre.9"
+source = "git+https://github.com/NoFlexMedia/turso?rev=3a5f50c7c30f72a594311644d5118cec3fb5afc2#3a5f50c7c30f72a594311644d5118cec3fb5afc2"
 dependencies = [
  "bitflags",
  "miette",
@@ -5920,13 +5973,14 @@ dependencies = [
 
 [[package]]
 name = "turso_core"
-version = "0.9.0-pre.8"
-source = "git+https://github.com/NoFlexMedia/turso?rev=6ecaf3f25a7d125faa33bd96575106c30510675a#6ecaf3f25a7d125faa33bd96575106c30510675a"
+version = "0.9.0-pre.9"
+source = "git+https://github.com/NoFlexMedia/turso?rev=3a5f50c7c30f72a594311644d5118cec3fb5afc2#3a5f50c7c30f72a594311644d5118cec3fb5afc2"
 dependencies = [
  "aegis",
  "aes",
  "aes-gcm",
  "allocator-api2 0.4.0",
+ "anodized",
  "antithesis_sdk",
  "arc-swap",
  "aristo",
@@ -5994,8 +6048,8 @@ dependencies = [
 
 [[package]]
 name = "turso_ext"
-version = "0.9.0-pre.8"
-source = "git+https://github.com/NoFlexMedia/turso?rev=6ecaf3f25a7d125faa33bd96575106c30510675a#6ecaf3f25a7d125faa33bd96575106c30510675a"
+version = "0.9.0-pre.9"
+source = "git+https://github.com/NoFlexMedia/turso?rev=3a5f50c7c30f72a594311644d5118cec3fb5afc2#3a5f50c7c30f72a594311644d5118cec3fb5afc2"
 dependencies = [
  "chrono",
  "getrandom 0.4.3",
@@ -6004,8 +6058,8 @@ dependencies = [
 
 [[package]]
 name = "turso_macros"
-version = "0.9.0-pre.8"
-source = "git+https://github.com/NoFlexMedia/turso?rev=6ecaf3f25a7d125faa33bd96575106c30510675a#6ecaf3f25a7d125faa33bd96575106c30510675a"
+version = "0.9.0-pre.9"
+source = "git+https://github.com/NoFlexMedia/turso?rev=3a5f50c7c30f72a594311644d5118cec3fb5afc2#3a5f50c7c30f72a594311644d5118cec3fb5afc2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -6014,8 +6068,8 @@ dependencies = [
 
 [[package]]
 name = "turso_parser"
-version = "0.9.0-pre.8"
-source = "git+https://github.com/NoFlexMedia/turso?rev=6ecaf3f25a7d125faa33bd96575106c30510675a#6ecaf3f25a7d125faa33bd96575106c30510675a"
+version = "0.9.0-pre.9"
+source = "git+https://github.com/NoFlexMedia/turso?rev=3a5f50c7c30f72a594311644d5118cec3fb5afc2#3a5f50c7c30f72a594311644d5118cec3fb5afc2"
 dependencies = [
  "memchr",
  "turso_ast",
@@ -6024,8 +6078,8 @@ dependencies = [
 
 [[package]]
 name = "turso_sdk_kit"
-version = "0.9.0-pre.8"
-source = "git+https://github.com/NoFlexMedia/turso?rev=6ecaf3f25a7d125faa33bd96575106c30510675a#6ecaf3f25a7d125faa33bd96575106c30510675a"
+version = "0.9.0-pre.9"
+source = "git+https://github.com/NoFlexMedia/turso?rev=3a5f50c7c30f72a594311644d5118cec3fb5afc2#3a5f50c7c30f72a594311644d5118cec3fb5afc2"
 dependencies = [
  "bindgen",
  "env_logger",
@@ -6042,8 +6096,8 @@ dependencies = [
 
 [[package]]
 name = "turso_sdk_kit_macros"
-version = "0.9.0-pre.8"
-source = "git+https://github.com/NoFlexMedia/turso?rev=6ecaf3f25a7d125faa33bd96575106c30510675a#6ecaf3f25a7d125faa33bd96575106c30510675a"
+version = "0.9.0-pre.9"
+source = "git+https://github.com/NoFlexMedia/turso?rev=3a5f50c7c30f72a594311644d5118cec3fb5afc2#3a5f50c7c30f72a594311644d5118cec3fb5afc2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -6052,8 +6106,8 @@ dependencies = [
 
 [[package]]
 name = "turso_sqlite"
-version = "0.9.0-pre.8"
-source = "git+https://github.com/NoFlexMedia/turso?rev=6ecaf3f25a7d125faa33bd96575106c30510675a#6ecaf3f25a7d125faa33bd96575106c30510675a"
+version = "0.9.0-pre.9"
+source = "git+https://github.com/NoFlexMedia/turso?rev=3a5f50c7c30f72a594311644d5118cec3fb5afc2#3a5f50c7c30f72a594311644d5118cec3fb5afc2"
 dependencies = [
  "turso_core",
  "turso_parser",
@@ -6061,8 +6115,8 @@ dependencies = [
 
 [[package]]
 name = "turso_sync_engine"
-version = "0.9.0-pre.8"
-source = "git+https://github.com/NoFlexMedia/turso?rev=6ecaf3f25a7d125faa33bd96575106c30510675a#6ecaf3f25a7d125faa33bd96575106c30510675a"
+version = "0.9.0-pre.9"
+source = "git+https://github.com/NoFlexMedia/turso?rev=3a5f50c7c30f72a594311644d5118cec3fb5afc2#3a5f50c7c30f72a594311644d5118cec3fb5afc2"
 dependencies = [
  "aristo",
  "base64 0.22.1",
@@ -6086,8 +6140,8 @@ dependencies = [
 
 [[package]]
 name = "turso_sync_sdk_kit"
-version = "0.9.0-pre.8"
-source = "git+https://github.com/NoFlexMedia/turso?rev=6ecaf3f25a7d125faa33bd96575106c30510675a#6ecaf3f25a7d125faa33bd96575106c30510675a"
+version = "0.9.0-pre.9"
+source = "git+https://github.com/NoFlexMedia/turso?rev=3a5f50c7c30f72a594311644d5118cec3fb5afc2#3a5f50c7c30f72a594311644d5118cec3fb5afc2"
 dependencies = [
  "bindgen",
  "env_logger",

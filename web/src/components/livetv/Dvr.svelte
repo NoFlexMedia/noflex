@@ -12,6 +12,7 @@
   import { refetch } from "$lib/graphql.js";
   import { app } from "$lib/session.svelte.js";
   import { ask, attempt, confirmAction, toast } from "$lib/ui.svelte.js";
+  import Chip from "$components/ui/Chip.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
   import Select from "$components/ui/Select.svelte";
   import { saveFile } from "$components/account/save-file.js";
@@ -29,8 +30,8 @@
   const scheduleRecording = new ScheduleRecordingStore();
 
   const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-  const SCHEDULE_STATUS = { SCHEDULED: ["Scheduled", "accent"], TRIGGERED: ["Started", ""], CANCELLED: ["Cancelled", ""] };
-  const RECORDING_STATUS = { SCHEDULED: ["Waiting", ""], RUNNING: ["Recording", "danger"], COMPLETED: ["Ready", "ready"], FAILED: ["Failed", "danger"], CANCELLED: ["Cancelled", ""] };
+  const SCHEDULE_STATUS = { SCHEDULED: ["Scheduled", "progress"], TRIGGERED: ["Started", "neutral"], CANCELLED: ["Cancelled", "neutral"] };
+  const RECORDING_STATUS = { SCHEDULED: ["Waiting", "neutral"], RUNNING: ["Recording", "danger"], COMPLETED: ["Ready", "success"], FAILED: ["Failed", "danger"], CANCELLED: ["Cancelled", "neutral"] };
 
   let channelById = $derived(new Map(channels.map((channel) => [channel.id, channel])));
   let programById = $derived(new Map(programs.map((program) => [program.id, program])));
@@ -106,7 +107,7 @@
       {#if schedules.length}
         <ul class="list">
           {#each [...upcoming, ...past.slice(0, 10)] as item (item.id)}
-            {@const [label, tone] = SCHEDULE_STATUS[item.status] ?? [item.status, ""]}
+            {@const [label, tone] = SCHEDULE_STATUS[item.status] ?? [item.status, "neutral"]}
             {@const channel = channelOf(item.channelId)}
             <li class:dim={item.status !== "SCHEDULED"}>
               <ChannelLogo {channel} size={36} />
@@ -114,7 +115,7 @@
                 <strong>{titleOf(item) ?? channel.name}</strong>
                 <small>{titleOf(item) ? `${channel.name} · ` : ""}{span(item.startAt, item.endAt)}{item.paddingBeforeSecs || item.paddingAfterSecs ? ` · +${Math.round((item.paddingBeforeSecs + item.paddingAfterSecs) / 60)}m padding` : ""}</small>
               </span>
-              <span class="chip {tone}">{label}</span>
+              <span class="status"><Chip {label} {tone} /></span>
               {#if item.status === "SCHEDULED"}<button class="icon-btn sm" aria-label="Cancel recording on {channel.name}" onclick={() => cancel(item)}><X size={16} /></button>{/if}
             </li>
           {/each}
@@ -132,7 +133,7 @@
       {#if recordings.length}
         <ul class="list">
           {#each recordings as recording (recording.id)}
-            {@const [label, tone] = RECORDING_STATUS[recording.status] ?? [recording.status, ""]}
+            {@const [label, tone] = RECORDING_STATUS[recording.status] ?? [recording.status, "neutral"]}
             {@const channel = channelOf(recording.channelId)}
             {@const title = titleOf(scheduleById.get(recording.scheduleId))}
             <li>
@@ -145,7 +146,7 @@
                   <small>{title ? `${channel.name} · ` : ""}{recording.startedAt ? date(recording.startedAt, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "Not started"}{recording.startedAt && recording.completedAt ? ` · ${runtime(Date.parse(recording.completedAt) - Date.parse(recording.startedAt))}` : ""}{recording.sizeBytes ? ` · ${bytes(recording.sizeBytes)}` : ""}</small>
                 {/if}
               </span>
-              <span class="chip {tone}">{#if recording.status === "RUNNING"}<span class="dot live"></span>{/if}{label}</span>
+              <span class="status"><Chip {label} {tone} icon={recording.status === "RUNNING" ? Record : undefined} /></span>
               {#if recording.status === "COMPLETED"}
                 {#if app.server?.downloadsAllowed}<button class="icon-btn sm" aria-label="Download recording" onclick={() => download(recording)} disabled={downloading === recording.id}>{#if downloading === recording.id}<span class="spinner sm"></span>{:else}<DownloadSimple size={16} />{/if}</button>{/if}
               {/if}
@@ -188,11 +189,9 @@
   .what small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .what small.error, .error { color: var(--danger); white-space: normal; font-size: 0.84rem; }
   .dim { opacity: 0.55; }
-  .chip { height: 24px; font-size: 0.74rem; }
-  .chip.ready { background: rgb(110 231 168 / 0.12); color: var(--success); }
-  .chip .dot { width: 6px; height: 6px; }
+  .status { display: contents; }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .suffix { position: relative; display: block; }
   .suffix span { position: absolute; right: 13px; top: 50%; translate: 0 -50%; color: var(--text-3); font-size: 0.84rem; pointer-events: none; }
-  @media (max-width: 480px) { .two { grid-template-columns: 1fr; } .chip { display: none; } }
+  @media (max-width: 480px) { .two { grid-template-columns: 1fr; } .status { display: none; } }
 </style>

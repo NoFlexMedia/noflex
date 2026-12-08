@@ -18,6 +18,7 @@
   import { EditCanvas, loadBitmap } from "$lib/photos/edit/render.js";
   import { mediaUrl } from "$lib/tokens.js";
   import { attempt, toast } from "$lib/ui.svelte.js";
+  import Chip from "$components/ui/Chip.svelte";
   import AdjustSlider from "./AdjustSlider.svelte";
   import CropFrame from "./CropFrame.svelte";
   import TrimBar from "./TrimBar.svelte";
@@ -301,7 +302,7 @@
         {#if source && tab === "crop" && !comparing}
           <CropFrame crop={recipe.crop ?? R.FULL} {shape} valid={inside} onchange={(crop) => live({ ...recipe, crop })} oncommit={land} />
         {/if}
-        {#if comparing}<span class="badge">Original</span>{/if}
+        {#if comparing}<span class="original"><Chip label="Original" solid /></span>{/if}
       </div>
       {#if !source}<div class="loading" aria-busy="true"><span class="spinner"></span></div>{/if}
     {/if}
@@ -326,7 +327,7 @@
         </div>
         <div class="ratios" role="radiogroup" aria-label="Aspect ratio">
           {#each RATIOS as item (item.label)}
-            <button class="chip" type="button" role="radio" aria-checked={ratio === item.value} class:on={ratio === item.value} onclick={() => pickRatio(item.value)}>{item.label}</button>
+            <Chip label={item.label} size="regular" role="radio" aria-checked={ratio === item.value} selected={ratio === item.value} onclick={() => pickRatio(item.value)} />
           {/each}
         </div>
         <AdjustSlider label="Straighten" value={recipe.straighten} min={-R.MAX_STRAIGHTEN} max={R.MAX_STRAIGHTEN} step={0.1} scale={1} unit="°" oninput={straighten} onchange={land} />
@@ -368,7 +369,7 @@
   .canvas { position: relative; }
   canvas { display: block; width: 100%; height: 100%; opacity: 0; transition: opacity 200ms var(--ease-out); }
   canvas.ready { opacity: 1; }
-  .badge { position: absolute; top: 10px; left: 10px; padding: 4px 10px; border-radius: 999px; background: rgb(0 0 0 / 0.6); font-size: 0.78rem; font-weight: 600; }
+  .original { position: absolute; top: 10px; left: 10px; display: flex; }
   .loading { position: absolute; inset: 0; display: grid; place-items: center; }
   .error { color: var(--text-2); max-width: 420px; text-align: center; }
   .dock { display: grid; gap: 12px; padding: 12px clamp(12px, 3vw, 28px) max(16px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--bg-raised); max-height: 42vh; overflow-y: auto; }
@@ -379,8 +380,7 @@
   .tools { display: grid; gap: 12px; width: min(760px, 100%); margin: 0 auto; }
   .tools.sliders { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); column-gap: 28px; row-gap: 6px; }
   .row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
-  .ratios { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; justify-content: safe center; scrollbar-width: none; }
-  .chip.on { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+  .ratios { display: grid; grid-auto-flow: column; grid-auto-columns: max-content; gap: 6px; overflow-x: auto; padding-bottom: 2px; justify-content: safe center; scrollbar-width: none; }
   .filters { display: flex; gap: 12px; overflow-x: auto; padding: 2px 2px 6px; justify-content: safe center; scrollbar-width: none; }
   .filters button { display: grid; justify-items: center; gap: 6px; flex: none; color: var(--text-2); font-size: 0.8rem; font-weight: 600; }
   .filters canvas { width: 76px; height: 76px; object-fit: cover; border-radius: 12px; opacity: 1; outline: 2px solid transparent; outline-offset: 2px; transition: outline-color var(--t-fast), transform var(--t-fast) var(--ease-out); background: var(--surface-2); }

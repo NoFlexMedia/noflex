@@ -7,6 +7,7 @@
   import { attempt } from "$lib/ui.svelte.js";
   import Artwork from "$components/Artwork.svelte";
   import State from "$components/State.svelte";
+  import Chip from "$components/ui/Chip.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
   import { ago } from "$components/account/relative.js";
   import { RANGES, hours, playedTitle, utcOffset } from "./fmt.js";
@@ -63,7 +64,7 @@
             <small title={when(row.startedAt)}>{ago(row.startedAt)} · {hours(row.watchedMs)} watched{row.device ? ` · ${row.device}` : ""}</small>
             {#if progress(row) != null}<div class="progress-bar" aria-label="Stopped at {Math.round(progress(row))}%"><span style:width="{progress(row)}%"></span></div>{/if}
           </div>
-          {#if !row.ended && Date.now() - Date.parse(row.lastSeenAt) < 120_000}<span class="state accent"><span class="dot live"></span>Live</span>{/if}
+          {#if !row.ended && Date.now() - Date.parse(row.lastSeenAt) < 120_000}<Chip label="Live" tone="progress" />{/if}
         </li>
       {/each}
     </ol>

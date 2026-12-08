@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Problem reports: viewers telling administrators what's wrong with a title,
+# and the thread they work it through in.
+
+fragment ProblemReportFields on ProblemReport {
+  id
+  category
+  status
+  description
+  title
+  createdAt
+  updatedAt
+  resolvedAt
+  resolutionNote
+  client
+  device
+  mine
+  following
+  alsoReportedBy
+  fileChanged
+  work { id kind title year libraryId parentId seriesId seriesTitle indexNumber parentIndex }
+  edition { id name }
+  mediaFile { id path partIndex container sizeBytes probe }
+  playback { positionMs audio subtitles plan reasons { code description } }
+  thread { at action body author fromAdmin mine }
+}
+
+# Administrators see who reported it besides.
+fragment AdminProblemReportFields on ProblemReport {
+  ...ProblemReportFields
+  reportedBy { id name username avatarUrl }
+}
+
+query ProblemReports($status: ProblemReportStatus, $category: ProblemCategory, $library: ID) {
+  problemReports(status: $status, category: $category, libraryId: $library, first: 40) @paginate(name: "ProblemReports") {
+    edges { node { ...AdminProblemReportFields } }
+  }
+}
+
+query MyProblemReports {
+  myProblemReports(first: 40) @paginate(name: "MyProblemReports") {
+    edges { node { ...ProblemReportFields } }
+  }
+}
+
+query ProblemReport($id: ID!) @cache(policy: NetworkOnly) {
+  problemReport(id: $id) { ...AdminProblemReportFields }
+}
+
+# What reporting this problem again would join.
+query OpenProblemReport($work: ID!, $category: ProblemCategory!) @cache(policy: NetworkOnly) {
+  openProblemReport(workId: $work, category: $category) { id description alsoReportedBy mine following }
+}
+
+query ReportingAllowed @cache(policy: NetworkOnly) {
+  requestPolicy { reportProblems }
+}
+
+query OpenProblemReportCount @cache(policy: NetworkOnly) {
+  openProblemReportCount
+}
+
+subscription OpenProblemReportCountUpdates {
+  openProblemReportCount
+}
+
+subscription ProblemReportUpdates {
+  problemReportUpdates { ...AdminProblemReportFields }
+}
+
+mutation ReportProblem($input: ReportProblemInput!) {
+  reportProblem(input: $input) { joined report { ...ProblemReportFields } }
+}
+
+mutation CommentOnProblemReport($id: ID!, $body: String!) {
+  commentOnProblemReport(id: $id, body: $body) { ...AdminProblemReportFields }
+}
+
+mutation ResolveProblemReport($id: ID!, $note: String) {
+  resolveProblemReport(id: $id, note: $note) { ...AdminProblemReportFields }
+}
+
+mutation ReopenProblemReport($id: ID!, $note: String) {
+  reopenProblemReport(id: $id, note: $note) { ...AdminProblemReportFields }
+}
+
+# How the dialog names what's reported: an episode with its series.
+query ReportWork($id: ID!) {
+  work(id: $id) { id kind title year seriesTitle indexNumber parentIndex }
+}

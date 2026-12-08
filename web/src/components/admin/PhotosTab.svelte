@@ -7,6 +7,7 @@
   import { failure, fetchQuery, refetch } from "$lib/graphql.js";
   import Avatar from "$components/Avatar.svelte";
   import State from "$components/State.svelte";
+  import Chip from "$components/ui/Chip.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
   import PhotoFolderAttach from "./PhotoFolderAttach.svelte";
   import PhotoKeyBackup from "./PhotoKeyBackup.svelte";
@@ -41,9 +42,9 @@
 
 <div class="diag">
   <div class="diag-bar">
-    <span class="state">{size(total)} stored</span>
-    <span class="state ok">{libraries} {libraries === 1 ? "library" : "libraries"}</span>
-    <span class="state info">{allowed} may keep photos</span>
+    <Chip label="{size(total)} stored" />
+    <Chip label="{libraries} {libraries === 1 ? 'library' : 'libraries'}" tone="success" />
+    <Chip label="{allowed} may keep photos" />
   </div>
 
   {#if !$usage.data && failure($usage)}

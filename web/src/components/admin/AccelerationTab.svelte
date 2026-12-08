@@ -9,6 +9,7 @@
   import { failure, refetch } from "$lib/graphql.js";
   import { poll } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
+  import Chip from "$components/ui/Chip.svelte";
   import AcceleratorPack from "./AcceleratorPack.svelte";
   import InferenceWorkload from "./InferenceWorkload.svelte";
 
@@ -74,7 +75,7 @@
             <li class="row">
               <div class="row-head">
                 <strong>{device.label}</strong>
-                <span class="badge">{device.kind}</span>
+                <Chip label={device.kind} shape="square" look="outline" />
                 {#if device.location && kindCount(info.hardware, device.kind) > 1}<span class="mono faint small">{device.location}</span>{/if}
                 <span class="spacer"></span>
                 {#if device.memoryTotal}
@@ -83,7 +84,7 @@
               </div>
               {#if device.backends.length}
                 <div class="chips" aria-label="What can drive it, best first">
-                  {#each device.backends as backend (backend)}<span class="chip">{backend}</span>{/each}
+                  {#each device.backends as backend (backend)}<Chip label={backend} />{/each}
                 </div>
               {:else}
                 <p class="small faint">Nothing can drive it yet{#if pack}; install {pack.name} below{/if}.</p>
@@ -140,7 +141,6 @@
   .row-head strong { font-weight: 600; overflow-wrap: anywhere; }
   .spacer { flex: 1; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .chips .chip { height: 22px; font-size: 0.74rem; }
   .packs { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
   .note { margin-bottom: 12px; }
   .small { font-size: 0.8rem; }

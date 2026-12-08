@@ -22,6 +22,8 @@ query Admin {
     memoryLimitBytes
     circuitOpen
     settings { ...PluginSettingFields }
+    connectionSchema { label description max fields { ...PluginSettingFields } }
+    connections { id name values { ...PluginSettingFields } }
     access { ...PluginAccessFields }
   }
   pluginOverrides { pluginId hook workKind priority adminSet }

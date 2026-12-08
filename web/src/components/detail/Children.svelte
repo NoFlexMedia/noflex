@@ -12,6 +12,7 @@
   import Artwork from "$components/Artwork.svelte";
   import PosterSkeleton from "$components/PosterSkeleton.svelte";
   import WorkCard from "$components/WorkCard.svelte";
+  import Chip from "$components/ui/Chip.svelte";
   import Segmented from "$components/ui/Segmented.svelte";
 
   /**
@@ -156,10 +157,10 @@
               <button class="thumb" onclick={() => playWork(item)} aria-label="Play {item.title}" disabled={player.preparing === item.id}>
                 <Artwork work={item} kind="thumb" width={300} fallback={art} />
                 <span class="play-overlay">{#if player.preparing === item.id}<span class="spinner"></span>{:else}<span class="play-disc"><Play size={18} weight="fill" /></span>{/if}</span>
-                <span class="ep-badge tabular">E{item.indexNumber ?? index + 1}</span>
-                {#if item.id === upNextId}<span class="next-badge">Up next</span>{/if}
-                {#if item.userData?.played}<span class="seen-badge" title="Watched"><Check size={12} weight="bold" /></span>{/if}
-                {#if item.runtimeMs}<span class="dur tabular">{runtime(item.runtimeMs)}</span>{/if}
+                <span class="at-ep"><Chip label="E{item.indexNumber ?? index + 1}" solid /></span>
+                {#if item.id === upNextId}<span class="at-next"><Chip label="Up next" icon={Play} tone="progress" solid /></span>{/if}
+                {#if item.userData?.played}<span class="seen-mark" title="Watched"><Check size={12} weight="bold" /></span>{/if}
+                {#if item.runtimeMs}<span class="at-dur"><Chip label={runtime(item.runtimeMs)} solid /></span>{/if}
                 {#if progress(item)}<span class="bar"><span style:width="{progress(item) * 100}%"></span></span>{/if}
               </button>
               <a href="/works/{item.id}" class="tile-title" title={item.overview ?? item.title}>{item.title}</a>
@@ -224,13 +225,14 @@
   .tile.next .thumb { outline: 2px solid var(--accent); outline-offset: 2px; }
   .play-disc { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: rgb(255 255 255 / 0.92); color: #0b0c0f; box-shadow: var(--shadow-2); }
   .play-disc :global(svg) { margin-left: 2px; }
-  .ep-badge, .dur, .next-badge { position: absolute; top: 7px; height: 21px; padding: 0 7px; display: inline-flex; align-items: center; border-radius: 6px; font-size: 0.72rem; font-weight: 700; background: rgb(7 8 11 / 0.72); backdrop-filter: blur(6px); color: var(--text); }
-  .ep-badge { left: 7px; }
-  .next-badge { left: auto; right: 7px; background: var(--accent); color: var(--accent-ink); }
-  .dur { top: auto; bottom: 8px; right: 7px; font-weight: 600; color: var(--text-2); transition: opacity var(--t); }
-  .tile .thumb:hover .dur { opacity: 0; }
-  .seen-badge { position: absolute; top: 7px; right: 7px; display: grid; place-items: center; width: 21px; height: 21px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); }
-  .tile.next .seen-badge { display: none; }
+  /* Chips over the thumbnail, placed. */
+  .at-ep, .at-dur, .at-next { position: absolute; display: flex; max-width: calc(100% - 14px); }
+  .at-ep { top: 7px; left: 7px; }
+  .at-next { top: 7px; right: 7px; }
+  .at-dur { bottom: 8px; right: 7px; transition: opacity var(--t); }
+  .tile .thumb:hover .at-dur { opacity: 0; }
+  .seen-mark { position: absolute; top: 7px; right: 7px; display: grid; place-items: center; width: 21px; height: 21px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); }
+  .tile.next .seen-mark { display: none; }
   .tile .bar { bottom: 0; left: 0; right: 0; border-radius: 0; height: 3px; }
   .tile-title { font-size: 0.88rem; font-weight: 600; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); transition: color var(--t-fast); }
   .tile-title:hover { color: var(--text); }

@@ -50,14 +50,6 @@ button.tile:hover, a.tile:hover { border-color: var(--line-strong); background: 
 .dtable tr.dim td { opacity: 0.5; }
 .dtable .wrap { overflow-wrap: anywhere; min-width: 160px; }
 
-/* State pills. */
-.state { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px; border-radius: 999px; font-size: 0.74rem; font-weight: 650; white-space: nowrap; background: var(--surface-2); color: var(--text-2); }
-.state.ok { background: rgb(110 231 168 / 0.12); color: var(--success); }
-.state.warn { background: rgb(255 193 100 / 0.12); color: var(--warning); }
-.state.bad { background: var(--danger-soft); color: var(--danger); }
-.state.accent { background: var(--accent-soft); color: var(--accent); }
-.state.info { background: rgb(165 220 255 / 0.12); color: var(--focus); }
-
 .yes { color: var(--success); }
 .no { color: var(--text-3); }
 

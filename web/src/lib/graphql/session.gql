@@ -14,6 +14,7 @@ query Bootstrap @cache(policy: NetworkOnly) {
   contentCategories { category workCount }
   preferences { userId key value }
   playbackPreferences { ...PlaybackPreferencesFields }
+  navigationPreferences { order hidden }
   linkedServers { id origin name apiKey syncEnabled syncedUntil }
   serverInfo { name version backend isConfigured resetting downloadsAllowed castSdk }
 }
@@ -32,6 +33,10 @@ query PhotoAccess @cache(policy: NetworkOnly) {
 # cached libraries field follows along.
 query Libraries @cache(policy: CacheOnly) {
   libraries @list(name: "Libraries") { ...LibraryFields }
+}
+
+mutation SetNavigationPreferences($input: NavigationPreferencesInput!) {
+  setNavigationPreferences(input: $input) { order hidden }
 }
 
 query LinkedServers @cache(policy: NetworkOnly) {
@@ -56,7 +61,7 @@ mutation LinkedServerSynced($id: ID!, $until: DateTime!) {
 
 query WatchSyncItems($since: DateTime!) @cache(policy: NetworkOnly) {
   watchSyncItems(since: $since) {
-    externalIds { kind value }
+    externalIds { namespace value }
     season
     episode
     played

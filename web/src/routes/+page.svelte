@@ -11,6 +11,7 @@
   import { askServersForLists, connectedServers } from "$lib/servers.svelte.js";
   import { failure, fetchQuery, refetch } from "$lib/graphql.js";
   import { player } from "$lib/playback.svelte.js";
+  import { audiobook } from "$lib/audiobook.svelte.js";
   import { ScanWatch } from "$lib/scans.svelte.js";
   import { app } from "$lib/session.svelte.js";
   import { toast } from "$lib/ui.svelte.js";
@@ -18,10 +19,13 @@
   import { titleCase } from "$format";
   import { date } from "$lib/format.js";
   import { pickImage } from "$lib/images.js";
+  import { isBook } from "$lib/books.js";
   import Hero from "$components/Hero.svelte";
   import Rail from "$components/Rail.svelte";
   import State from "$components/State.svelte";
   import Welcome from "$components/onboarding/Welcome.svelte";
+  import WatchlistRail from "$components/discover/WatchlistRail.svelte";
+  import { ensureWatchlist } from "$lib/requests.svelte.js";
 
   let { data: route } = $props();
   let home = $derived(route.home);
@@ -40,6 +44,13 @@
     if (wasPlaying && !playing) untrack(() => { refetch(home); if (connectedServers().length) askAllShelves(); });
     wasPlaying = playing;
   });
+  // A book put down joins Continue listening without a reload.
+  let wasListening = false;
+  $effect(() => {
+    const listening = !!audiobook.current;
+    if (wasListening && !listening) untrack(() => refetch(home));
+    wasListening = listening;
+  });
   // Marked watched or not from a card's menu, a title joins or leaves Continue watching.
   let marksSeen = watchMarks.version;
   $effect(() => {
@@ -47,6 +58,7 @@
     marksSeen = watchMarks.version;
     untrack(() => refetch(home));
   });
+  $effect(() => { ensureWatchlist(); });
   const TOP_LEVEL = new Set(["MOVIE", "SERIES", "ALBUM", "AUDIO_BOOK"]);
 
   // Every shelf is a connection; the rails only need its nodes.
@@ -79,6 +91,10 @@
     return (withArt.length ? withArt : pool).slice(0, 6);
   });
   let empty = $derived(data && !data.recentlyAdded.length && !data.continueWatching.length);
+  // Books carry on in rails of their own, as covers: a page or a chapter has no still to show.
+  let watching = $derived(data?.continueWatching.filter((work) => !isBook(work)) ?? []);
+  let readingNow = $derived(data?.continueWatching.filter((work) => work.kind === "BOOK") ?? []);
+  let listeningNow = $derived(data?.continueWatching.filter((work) => work.kind === "AUDIO_BOOK") ?? []);
 
   // A first scan fills this page as it goes, rather than after a reload.
   const scans = new ScanWatch((libraryId, scan) => {
@@ -129,7 +145,10 @@
     <div class="rails" class:flush={!featured.length}>
       {#if unreachable.length}<p class="away" role="status">{unreachable.join(", ")} can’t be reached right now.</p>{/if}
       {#if scanning.length}<p class="away scanning" role="status"><span class="spinner sm"></span>Scanning {scanning.map((library) => library.name).join(", ")} — more titles appear as they’re found.</p>{/if}
-      {#if data.continueWatching.length}<Rail title="Continue watching" items={data.continueWatching} wide />{/if}
+      {#if watching.length}<Rail title="Continue watching" items={watching} wide />{/if}
+      {#if readingNow.length}<Rail title="Continue reading" items={readingNow} />{/if}
+      {#if listeningNow.length}<Rail title="Continue listening" items={listeningNow} />{/if}
+      <WatchlistRail />
       {#if data.recentlyAdded.length}<Rail title="Recently added" items={data.recentlyAdded} />{/if}
       {#if data.recommendations.length}<Rail title="Recommended" eyebrow="Because of what you watch" items={data.recommendations} />{/if}
       {#if data.recentlyPlayed.length}<Rail title="Watch again" items={data.recentlyPlayed} />{/if}

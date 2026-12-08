@@ -9,14 +9,14 @@ Run inside `nix develop` from `web/`:
 ```bash
 npm install
 npm run dev     # Vite dev server; proxies the API to http://127.0.0.1:28793
-npm run check   # svelte-kit sync + svelte-check — CI gate
+npm run check   # svelte-kit sync, svelte-check and the node tests in tests/ — CI gate
 npm run build   # writes build/, which the next noflex-server build embeds
 ```
 
 ## Layout
 
 - `src/routes/` — one route per page; `+page.ts` loaders start the query so hover-preloaded links paint from the cache.
-- `src/components/` — shell, cards, rails, `Player.svelte`, and one folder per feature (`admin/`, `account/`, `detail/`, `livetv/`, `filters/`, `onboarding/`).
+- `src/components/` — shell, cards, rails, `Player.svelte`, and one folder per feature (`admin/`, `account/`, `books/`, `detail/`, `livetv/`, `filters/`, `onboarding/`, `reader/`).
 - `src/components/ui/` — bits-ui primitives in the app's styles. Use these before writing a new control.
 - `src/lib/` — session, playback and UI state, plus helpers: `ui.svelte.ts` (`toast`, `attempt`, `confirmAction`, `poll`), `graphql.ts`, `format.ts`.
 - `src/lib/graphql/*.gql` — documents shared by loaders and `lib/`. Component-only documents sit inline in `graphql(...)`.
@@ -29,6 +29,7 @@ npm run build   # writes build/, which the next noflex-server build embeds
 - **Import through aliases**: `$components/...` or `$lib/...` for anything outside the current feature folder, never `../../`.
 - Components use plain-JS `<script>`; `src/lib/` is TypeScript.
 - Style with the tokens in `app.css`; never hard-code colors or radii.
+- **Chips and badges come only from `components/ui/Chip.svelte`, `Badge.svelte` and `StatusChip.svelte`** ([`DESIGN.md`](../DESIGN.md#chips-and-badges)); `tests/chips.test.mjs` fails on a chip styled anywhere else. A `class` passed to them only places them (position, margin, alignment, `max-width`); a capsule that isn't a chip goes in that test's `CAPSULES` with why.
 - **The CSP is strict** (`style-src 'self'`, no `data:`): never write a static `style="…"`; use `style:prop={…}`, which Svelte applies through the CSSOM.
 - Layouts work at phone width; check the mobile nav and sheets when you change a page. A submenu opens in place as a page of its menu there, as the player's Settings → Quality does. A side submenu's `SubContent` needs its own `DropdownMenu.Portal`, or the parent's `overflow` clips it.
 - **Title actions live in `$lib/workActions.svelte.ts`**, shared by the title page and every card's menu; never add one to just one of them. Cards share one `WorkMenu` (`openWorkMenu`), since Home draws dozens.
@@ -52,14 +53,34 @@ npm run build   # writes build/, which the next noflex-server build embeds
 - **Tabs never share tokens**: two tabs spending one refresh token read as replay and the server revokes both. A new tab gets its own session from an open tab over `BroadcastChannel` (`lib/tabs.ts`). So there's no profile switcher either.
 - **The device id is per user** (`deviceId`, keyed by who's signed in): the server refuses a device id that belongs to someone else.
 
+## Navigation
+
+- **`$lib/navigation.svelte.ts` is the navigation's one source**: every destination's stable id, the default order, and the viewer's arrangement (`navigationPreferences`, the same record the app reads). The sidebar, the phone bar (Home, the first `PHONE_SLOTS`, Browse, You), Browse's More (`browseMore`: what the bar has no room for, hidden ones included, so hiding never puts a destination out of reach) and `SidebarEditor` draw `destinations()`/`shown()`; add a destination there, never to one of them. The app's `navigation.dart` ports it: change both together.
+
 ## Setup and admin
 
 - First run is `/welcome`. The TV links to it by QR code, so keep the path.
 - Server paths are picked by browsing (`FolderBrowser`, `FolderPicker`), never only typed: the browser can't see the server's disk.
 
+## Discovery and requests
+
+- **`$lib/requests.svelte.ts` is the one home for titles outside the library**: whether Discover shows (`discovery`, from `discoveryStatus`), what a request's status reads as (`statusLabel`), the single `RequestDialog` the layout mounts (`openRequest`), and the session's watchlist (`toggleWatchlist`, `onWatchlist`). Cards, pages and menus call these; never a dialog, status map or watchlist of their own.
+- A `DiscoverItem` has no id, so the cache never updates its `request`: draw `requestFor(item)`, which prefers what `mediaRequestUpdates` pushed. The layout follows that subscription for the whole session; lists that mirror requests read themselves again on `requestPushes()`.
+- **Ids are opaque** (`namespace`, `value`, and the server's `label` and `url`): never branch on a namespace, rank one provider over another, or name or link one yourself. Pass every id a title or person has to discovery (`idInputs`), and treat two titles as one when they share any id of the same kind (`distinctTitles`).
+- A discovered title opens `/discover/{movie|series}/{namespace}/{value}` (`titleHref`, its first id), or its library page once it has a `work`; a person outside the library opens `/people/{namespace}:{value}` (`personHref`), where a library person's segment is their tag's UUID. Encode values whole: they may hold a slash (`movie/603`).
+- **A connection's acquisition options are drawn only by `AcquisitionOptions`** (rules in `$lib/acquisitionOptions.ts`), for routes, requests and approvals alike; never a field of a particular service.
+- Discovery artwork is served from `/discover/images/…` (the dev server proxies it); `?size=full` asks for a backdrop's full size.
+- **A Discover filter lives in the URL** (`$lib/discoverFilter.svelte.ts`: `parseFilter`, `filterHref`), so `/discover/all` is shareable; a tweak replaces its history entry. Name a provider's ids through `choiceOf`, never by storing names in the URL.
+- **A `DiscoverChoice` is keyed by `value`, not `id`**: the same value names different things across facets (genre 35, service 35), and Houdini would merge them. `asChoices` maps it to the client's `id`.
+
+## Problem reports
+
+- **`$lib/reports.svelte.ts` is the one home for reporting a problem**: titles' menus and the title page call `openReport`; the player mounts its own `ReportDialog`, as it does subtitle search, since a dialog opened over it must live in it. Never a dialog of a page's own.
+- Administration → Reports and Account → Reports share `components/reports/`, and follow `problemReportUpdates`; the tab's badge is `openProblemReportCount`'s query and subscription.
+
 ## Photos
 
-- **`/photos` is the viewer's own library** (`photoLibrary`), not one of `libraries`, which leaves it out; Photos shows in the navigation when `app.photos` says they have one or may create one, and takes Live's place in the phone bar.
+- **`/photos` is the viewer's own library** (`photoLibrary`), not one of `libraries`, which leaves it out; Photos shows in the navigation when `app.photos` says they have one or may create one, wherever the viewer puts it (`$lib/navigation.svelte.ts`).
 - **The timeline is laid out whole and drawn near the screen** (`components/photos/Timeline.svelte`): `photoTimeline` gives every month's count up front, so the page is its full height at once; a month's photos (`photoMonth`) are read when it comes within a screen or two, rows are justified (`lib/photos/layout.ts`), and only rows near the window are in the DOM. As months above the screen settle from estimated to real heights, the month at the top of the screen is held in place.
 - ThumbHashes paint onto a canvas (`lib/photos/thumbhash.ts`): the CSP has no `data:` images.
 - **Uploads** (`lib/photos/upload.svelte.ts`) hash in a worker (WebCrypto whole up to 256 MB, a streaming SHA-256 past that), skip what `photoChecksumsPresent` says the library has where each is going (`locked` for the Locked Folder), and go up three at a time as one `PUT` each to the signed URL, carrying on from `HEAD`'s `Upload-Offset` after a drop. Over quota stops the queue until it's retried. `RESTORE` sends the file to bring back an original the storage saver discarded, which the tray counts apart; the check asks with `restore: true`, so such a photo counts as missing and is sent. A file bound for the Locked Folder that's out in the library is begun anyway, which moves it in. The web sends no `takenAt`: a file's modified time isn't when it was taken, and the server would trust it over a camera with no zone.
@@ -96,6 +117,16 @@ npm run build   # writes build/, which the next noflex-server build embeds
 - **Places' map is MapLibre, loaded only there** (`PlacesMap`): its worker loads from this origin (`?url`), which `script-src 'self'` allows, so the CSP needs nothing more. The style's `noflex-map://` URLs go through `addProtocol` to `/photos/map/`, with the session's headers; nothing reaches the map's host from the browser. Clicking a dot picks it: its photos (`getClusterLeaves`, read by id through `photoAssets`) fill the column beside it behind a chip that clears the pick, and the map never moves by itself. Without a pick the column lists the places.
 - **Every Photos card opens one menu** (`CardMenu`, mounted by the Photos layout, opened through `lib/photos/cardMenu.svelte.ts`): the kebab over its cover, a right click, or a long press as a bottom sheet, as `WorkCard` does. An album's rows follow the viewer's role there and open the album page's own sheets; a person's are rename, hide and merge into. A new card kind adds its rows there, not a menu of its own.
 - Faces are cut from the cover photo's thumbnail by its box with `style:` directives (`FaceCover`), not a separate image. "Not this person" rejects each picked photo's detections in that person, which the server never puts back.
+
+## Books
+
+- **`$lib/books.ts` is what books share**: credits by role, series lines, file formats, and an audiobook's parts as one timeline (`timeline`, `locate`, `chaptersOf`). An edition's chapters and a reported position are whole-book; only the player maps them onto parts.
+- **An audiobook plays in `AudiobookPlayer`, never `Player`**: `$lib/audiobook.svelte.ts` owns two detached `<audio>` elements (the part playing and the next, loaded a minute early), the Media Session, the sleep timer and `reportProgress` with the whole-book position. A video starting pauses it; `listen()` and `resume()` close a video through `transport.current.stop()`, and a pause wins over a part still loading (`wanted`).
+- **Speed and the sleep timer are tuned with `StepSelector`** on `$listening`'s rules (`lib/ts/listening.ts`). A book's speed is the viewer's on the server (`setPlaybackSpeed`, `userData.playbackSpeed`, else `playbackPreferences.audiobookSpeed`), never the browser's.
+- **The reader draws EPUBs into a shadow root, never a frame** (`lib/reader/epub.ts`): the CSP allows no frames, inline styles or `data:`, so a book's CSS becomes constructed stylesheets (`html`/`body` scoped to `.nf-body`), its `style` attributes go through the CSSOM, its resources become blob URLs, and handlers are stripped from the markup before it's parsed. Every format is an `Engine` (`lib/reader/types.ts`); add a format as another engine.
+- **A reading place is `reportReadingProgress`**: an EPUB CFI (`epubcfi(...)`, so other readers find it) or `page:N`, with a 0–1 fraction that is exactly 1 on the last page, which marks the book read. A locator of another format falls back to the fraction. Theme, type and layout are per device (`lib/reader/settings.svelte.ts`).
+- Book files are fetched only from the server (`MediaFile.fileUrl`, six hours); never hand a book's bytes or URL to anything else.
+- **The shelf (`BookShelf`) pages in the server's order**: `works` sorted `AUTHOR_ASC` or `SERIES_ASC` for Books, `bookGroups` for Series and Authors (`sortName` heads an author by surname). Never read a whole library to sort or group it in the browser.
 
 ## Playback
 

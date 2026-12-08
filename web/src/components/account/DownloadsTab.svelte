@@ -9,6 +9,7 @@
   import { connectedServers, serverRequest } from "$lib/servers.svelte.js";
   import { attempt, confirmAction, poll, toast } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
+  import Chip from "$components/ui/Chip.svelte";
   import { ago } from "./relative.js";
   import { saveFile } from "./save-file.js";
 
@@ -23,12 +24,12 @@
 
   const ACTIVE = ["QUEUED", "RUNNING", "CANCEL_REQUESTED"];
   const STATUS = {
-    QUEUED: ["Queued", ""],
-    RUNNING: ["Encoding", "accent"],
-    CANCEL_REQUESTED: ["Cancelling", ""],
-    COMPLETED: ["Ready", "ready"],
+    QUEUED: ["Queued", "neutral"],
+    RUNNING: ["Encoding", "progress"],
+    CANCEL_REQUESTED: ["Cancelling", "neutral"],
+    COMPLETED: ["Ready", "success"],
     FAILED: ["Failed", "danger"],
-    CANCELLED: ["Cancelled", ""],
+    CANCELLED: ["Cancelled", "neutral"],
   };
 
   // An export lives on the server that made it, so a linked server's title leaves one there.
@@ -93,14 +94,16 @@
 {:else}
   <ul class="jobs stagger">
     {#each jobs as job, index (`${job.server?.id ?? "home"}-${job.id}`)}
-      {@const [label, tone] = STATUS[job.status] ?? [job.status, ""]}
+      {@const [label, tone] = STATUS[job.status] ?? [job.status, "neutral"]}
       <li class="panel job" style:--i={index}>
         <span class="icon" class:ready={job.status === "COMPLETED"} class:failed={job.status === "FAILED"}>{#if job.status === "FAILED"}<WarningCircle size={19} />{:else if job.status === "COMPLETED"}<Check size={19} />{:else}<DownloadSimple size={19} />{/if}</span>
         <div class="body">
           <div class="title-row">
             <strong>{job.work?.title ?? "Untitled"} · {formatLabel(job)}</strong>
-            <span class="chip {tone}">{#if job.status === "RUNNING" || job.status === "QUEUED"}<span class="dot" class:on={job.status === "RUNNING"}></span>{/if}{label}</span>
-            {#if job.server}<span class="chip">{job.server.name}</span>{/if}
+            <Chip {label} {tone}>
+              {#snippet leading()}{#if job.status === "RUNNING"}<span class="spinner icon" aria-hidden="true"></span>{/if}{/snippet}
+            </Chip>
+            {#if job.server}<Chip label={job.server.name} />{/if}
           </div>
           {#if job.status === "FAILED"}
             <p class="error">{job.error || "The encoder stopped unexpectedly."}</p>
@@ -139,9 +142,6 @@
   .body { flex: 1; display: grid; gap: 4px; min-width: 0; }
   .title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .title-row strong { font-weight: 600; }
-  .chip { height: 22px; font-size: 0.72rem; }
-  .chip.ready { background: rgb(110 231 168 / 0.12); color: var(--success); }
-  .chip .dot { width: 6px; height: 6px; }
   .body p { color: var(--text-3); font-size: 0.84rem; }
   .body p.error { color: var(--danger); overflow-wrap: anywhere; }
   .progress { display: flex; align-items: center; gap: 12px; margin-top: 6px; }

@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import ArrowsClockwise from "phosphor-svelte/lib/ArrowsClockwise";
+  import Book from "phosphor-svelte/lib/Book";
   import BookOpen from "phosphor-svelte/lib/BookOpen";
   import Books from "phosphor-svelte/lib/Books";
   import FilmStrip from "phosphor-svelte/lib/FilmStrip";
@@ -19,8 +20,9 @@
   import { attempt } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
   import { ago } from "$components/account/relative.js";
+  import Chip from "$components/ui/Chip.svelte";
   import EmbeddingSettings from "./EmbeddingSettings.svelte";
-  import { ratio, stamp } from "./status/fmt.js";
+  import { chipTone, ratio, stamp } from "./status/fmt.js";
   import Meter from "./status/Meter.svelte";
 
   /** `navigate(tab)` switches the admin page's tab. */
@@ -48,7 +50,7 @@
     return () => clearInterval(tick);
   });
 
-  const KIND_ICON = { MOVIES: FilmStrip, SHOWS: Television, MUSIC: MusicNotes, AUDIOBOOKS: BookOpen, PHOTOS: ImageIcon, MIXED: Stack };
+  const KIND_ICON = { MOVIES: FilmStrip, SHOWS: Television, MUSIC: MusicNotes, AUDIOBOOKS: BookOpen, BOOKS: Book, PHOTOS: ImageIcon, MIXED: Stack };
   const EVERY = { HOURLY: 3_600_000, DAILY: 86_400_000, WEEKLY: 604_800_000 };
   const SCHEDULE = { DISABLED: "Manual only", HOURLY: "Hourly", DAILY: "Daily", WEEKLY: "Weekly" };
 
@@ -131,7 +133,7 @@
           <span class="panel-icon"><Gear size={18} /></span>
           <div><h2 id="background-work">Background work</h2><p>What the server does with new files after a scan. A title still finding details is waiting on Metadata.</p></div>
           <span class="spacer"></span>
-          {#if active.length}<span class="state accent"><span class="spinner sm"></span>{active.length} running</span>{:else}<span class="state ok">All caught up</span>{/if}
+          {#if active.length}<Chip label="{active.length} running" tone="progress">{#snippet leading()}<span class="spinner icon" aria-hidden="true"></span>{/snippet}</Chip>{:else}<Chip label="All caught up" tone="success" />{/if}
         </header>
         <ul class="tasks">
           {#each tasks as task (task.kind)}
@@ -140,7 +142,7 @@
             <li class="task" class:running={!!run}>
               <div class="task-head">
                 <strong>{TASK_LABEL[task.kind] ?? titleCase(task.kind)}</strong>
-                <span class="state {st.tone}" aria-live="polite">{st.label}</span>
+                <Chip label={st.label} tone={chipTone(st.tone)} aria-live="polite" />
               </div>
               {#if run}
                 <p class="step">
@@ -182,7 +184,9 @@
           <span class="panel-icon"><Glyph size={18} /></span>
           <div class="title"><h2><a href="/libraries/{lib.id}">{lib.name}</a></h2><p>{titleCase(lib.kind)} · {lib.paths.length} {lib.paths.length === 1 ? "folder" : "folders"}</p></div>
           <span class="spacer"></span>
-          <span class="state {st.tone}" aria-live="polite">{#if running}<span class="spinner sm"></span>{/if}{st.label}{#if running} <span class="tabular">{elapsed(entry)}</span>{/if}</span>
+          <Chip label={st.label} detail={running ? elapsed(entry) : undefined} tone={chipTone(st.tone)} aria-live="polite">
+            {#snippet leading()}{#if running}<span class="spinner icon" aria-hidden="true"></span>{/if}{/snippet}
+          </Chip>
           {#if entry.scan.state === "RUNNING"}
             <button class="btn sm" onclick={() => cancel(entry)} disabled={stopping === lib.id}>
               {#if stopping === lib.id}<span class="spinner sm"></span>{:else}<StopCircle size={14} />{/if}Cancel scan
@@ -198,7 +202,7 @@
           <div><dt>Schedule</dt><dd>{SCHEDULE[lib.config.scanSchedule] ?? lib.config.scanSchedule}</dd></div>
           <div><dt>Next scan</dt><dd title={next.detail || undefined}>{next.label}</dd></div>
           <div><dt>Last scan</dt><dd title={lastAt(entry) ? stamp(lastAt(entry)) : undefined}>{lastAt(entry) ? ago(lastAt(entry), now) : "Never"}</dd></div>
-          <div><dt>Watcher</dt><dd><span class="state {w.tone}" title={w.detail || undefined}>{w.label}</span></dd></div>
+          <div><dt>Watcher</dt><dd><Chip label={w.label} tone={chipTone(w.tone)} title={w.detail || undefined} /></dd></div>
         </dl>
         {#if entry.watcher.state === "FAILED" && entry.watcher.error}<p class="error"><WarningCircle size={14} />{entry.watcher.error}</p>{/if}
         {#if entry.scan.state === "FAILED" && entry.scan.error}<p class="error"><WarningCircle size={14} />Scan failed {ago(entry.scan.finishedAt)}: {entry.scan.error}</p>{/if}
@@ -228,9 +232,9 @@
                 <tr>
                   <td class="mono wrap span-all">{root.path}</td>
                   <td class="num span-all">
-                    {#if root.readable}<span class="state ok">Readable</span>
-                    {:else if root.exists}<span class="state bad" title={root.error ?? undefined}>{root.isDir ? "Unreadable" : "Not a folder"}</span>
-                    {:else}<span class="state bad" title={root.error ?? undefined}>Missing</span>{/if}
+                    {#if root.readable}<Chip label="Readable" tone="success" />
+                    {:else if root.exists}<Chip label={root.isDir ? "Unreadable" : "Not a folder"} tone="danger" title={root.error ?? undefined} />
+                    {:else}<Chip label="Missing" tone="danger" title={root.error ?? undefined} />{/if}
                   </td>
                 </tr>
                 {#if root.error && !root.readable}<tr class="note"><td colspan="2" class="error-cell span-all">{root.error}</td></tr>{/if}
@@ -265,9 +269,9 @@
           <span class="panel-icon"><MagnifyingGlass size={18} /></span>
           <div><h2>Search index</h2><p>{#if search.remoteHost}Vector embeddings for hybrid search, computed by the API at {search.remoteHost}.{:else}Vector embeddings for hybrid search, computed on this server while it's idle.{/if}</p></div>
           <span class="spacer"></span>
-          {#if !search.namespace}<span class="state warn">No embedder</span>
-          {:else if search.pendingWorks}<span class="state accent">Backfilling</span>
-          {:else}<span class="state ok">Up to date</span>{/if}
+          {#if !search.namespace}<Chip label="No embedder" tone="warning" />
+          {:else if search.pendingWorks}<Chip label="Backfilling" tone="progress" />
+          {:else}<Chip label="Up to date" tone="success" />{/if}
         </header>
         {#if search.namespace}
           <dl class="kv">

@@ -2,10 +2,14 @@
 <script>
   import Books from "phosphor-svelte/lib/Books";
   import { availableCategories } from "$lib/categories.js";
+  import { browseMore } from "$lib/navigation.svelte.js";
   import { app } from "$lib/session.svelte.js";
   import State from "$components/State.svelte";
 
   let categories = $derived(availableCategories(app.categories));
+  // Where else the navigation goes, categories aside (they're the tiles): on a
+  // phone what the bar has no room for, beside the sidebar only what's hidden.
+  let more = $derived(browseMore().filter((destination) => !destination.id.startsWith("category:")));
 </script>
 
 <svelte:head><title>Browse · NoFlex</title></svelte:head>
@@ -21,6 +25,11 @@
   {:else}
     <State icon={Books} title="Nothing to browse yet" message={app.viewer.isAdmin ? "Add a library and run a scan." : "An administrator hasn’t shared a library with you yet."} />
   {/if}
+  {#if more.length}
+    <nav class="more" aria-label="More">
+      {#each more as destination (destination.id)}<a href={destination.href} class:hidden={destination.hidden}><destination.icon size={20} /><span>{destination.label}</span></a>{/each}
+    </nav>
+  {/if}
   {#if app.libraries.length}<p class="alt"><a class="btn ghost sm" href="/libraries"><Books size={16} />Browse by library</a></p>{/if}
 </div>
 
@@ -31,4 +40,11 @@
   .tile span { display: grid; gap: 2px; }
   .tile small { color: var(--text-3); }
   .alt { margin-top: 22px; }
+  .more { display: grid; gap: 2px; margin-top: 22px; }
+  .more a { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-radius: var(--r); color: var(--text-2); font-weight: 560; transition: background var(--t), color var(--t); }
+  .more a:hover { background: var(--surface); color: var(--text); }
+  .more a:active { background: var(--surface-2); color: var(--text); }
+  @media (min-width: 760px) {
+    .more:not(:has(.hidden)), .more a:not(.hidden) { display: none; }
+  }
 </style>

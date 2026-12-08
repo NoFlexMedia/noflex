@@ -1,0 +1,108 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Administration → Requests: the approval queue, every request, how
+# discovery and requests are set up, and where requests go.
+
+query AdminRequests($statuses: [RequestStatus!]!, $kind: WorkKind, $user: ID) {
+  mediaRequests(statuses: $statuses, kind: $kind, userId: $user, first: 40) @paginate(name: "AdminRequests") {
+    edges { node { ...AdminRequestFields } }
+  }
+}
+
+mutation ApproveMediaRequest($id: ID!, $changes: MediaRequestChangesInput, $note: String) {
+  approveMediaRequest(id: $id, changes: $changes, note: $note) { ...AdminRequestFields }
+}
+
+mutation UpdateMediaRequest($id: ID!, $changes: MediaRequestChangesInput!, $note: String) {
+  updateMediaRequest(id: $id, changes: $changes, note: $note) { merged request { ...AdminRequestFields } }
+}
+
+# A series' seasons for the editor, read only when it opens: each one asks
+# the discovery providers.
+query AdminRequestSeasons($id: ID!) @cache(policy: NetworkOnly) {
+  mediaRequest(id: $id) { id seasonChoices { number title episodeCount episodesInLibrary availability } }
+}
+
+mutation RejectMediaRequest($id: ID!, $note: String) {
+  rejectMediaRequest(id: $id, note: $note) { ...AdminRequestFields }
+}
+
+mutation RetryMediaRequest($id: ID!) {
+  retryMediaRequest(id: $id) { ...AdminRequestFields }
+}
+
+mutation AdminCancelMediaRequest($id: ID!) {
+  cancelMediaRequest(id: $id) { ...AdminRequestFields }
+}
+
+fragment RequestPolicyFields on RequestPolicy {
+  discover requestMovies requestSeries requestUhd autoApproveMovies autoApproveSeries autoApproveUhd advanced movieQuota seriesQuota quotaDays unlimited autoRequestWatchlist reportProblems
+}
+
+query RequestSettings @cache(policy: NetworkOnly) {
+  requestSettings { discoveryEnabled discoveryRegion requestsEnabled mirrorUpstream defaults { ...RequestPolicyFields } }
+}
+
+mutation SetRequestSettings($input: RequestSettingsInput!) {
+  setRequestSettings(input: $input) { discoveryEnabled discoveryRegion requestsEnabled mirrorUpstream defaults { ...RequestPolicyFields } }
+}
+
+fragment AcquisitionConnectionFields on AcquisitionConnection {
+  pluginId
+  pluginName
+  connectionId
+  name
+  quality4K
+  anime
+  service
+  version
+  kinds
+  options { ...AcquisitionOptionFieldFields }
+  capabilities
+  warnings
+  error
+}
+
+query AcquisitionConnections($fresh: Boolean!) @cache(policy: NetworkOnly) {
+  acquisitionConnections(fresh: $fresh) { ...AcquisitionConnectionFields }
+}
+
+fragment AcquisitionRouteFields on AcquisitionRoute {
+  name enabled kinds quality anime languages libraryId users pluginId connectionId searchNow options { key values }
+}
+
+query AcquisitionRoutes @cache(policy: NetworkOnly) {
+  acquisitionRoutes { ...AcquisitionRouteFields }
+}
+
+mutation SetAcquisitionRoutes($routes: [AcquisitionRouteInput!]!) {
+  setAcquisitionRoutes(routes: $routes) { ...AcquisitionRouteFields }
+}
+
+query UserRequestPolicy($user: ID!) @cache(policy: NetworkOnly) {
+  userRequestPolicy(userId: $user) {
+    discover requestMovies requestSeries requestUhd autoApproveMovies autoApproveSeries autoApproveUhd advanced movieQuota seriesQuota quotaDays unlimited autoRequestWatchlist reportProblems
+    effective { ...RequestPolicyFields }
+  }
+}
+
+mutation SetUserRequestPolicy($user: ID!, $policy: UserRequestPolicyInput) {
+  setUserRequestPolicy(userId: $user, policy: $policy) {
+    discover requestMovies requestSeries requestUhd autoApproveMovies autoApproveSeries autoApproveUhd advanced movieQuota seriesQuota quotaDays unlimited autoRequestWatchlist reportProblems
+    effective { ...RequestPolicyFields }
+  }
+}
+
+# Skip markers: providers and the server's own detection.
+
+query SegmentSettings @cache(policy: NetworkOnly) {
+  segmentSettings { remote localDetection refreshFoundDays refreshUnknownDays }
+}
+
+mutation SetSegmentSettings($input: SegmentSettingsInput!) {
+  setSegmentSettings(input: $input) { remote localDetection refreshFoundDays refreshUnknownDays }
+}
+
+mutation RefetchAllSegments {
+  refetchAllSegments
+}

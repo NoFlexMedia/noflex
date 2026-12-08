@@ -45,6 +45,8 @@ export const app = $state({
   server: null as any,
   viewer: null as any,
   playbackPrefs: DEFAULT_PLAYBACK_PREFERENCES as PlaybackPreferences,
+  /** The viewer's own arrangement of the navigation (`$lib/navigation.svelte.ts`). */
+  navigation: { order: [] as string[], hidden: [] as string[] },
   libraries: [] as any[],
   /** `contentCategories` rows: what the viewer has anything to browse in. */
   categories: [] as { category: string; workCount: number }[],
@@ -217,6 +219,7 @@ export async function bootstrap(): Promise<void> {
     const saved = data.preferences.find((item: { key: string; value: unknown }) => item.key === SAVED_FILTERS_KEY)?.value;
     app.savedFilters = Array.isArray(saved) ? saved : [];
     app.playbackPrefs = data.playbackPreferences;
+    app.navigation = { order: [...data.navigationPreferences.order], hidden: [...data.navigationPreferences.hidden] };
     await watchLibraries();
     app.authError = "";
     app.phase = "app";

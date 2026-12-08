@@ -23,6 +23,9 @@ import {
 import type { CachePolicies } from "houdini/runtime";
 import { clientCapabilities } from "$codecs";
 import { versionLabel } from "$format";
+import { listen } from "$lib/audiobook.svelte.js";
+import { markWords } from "$lib/books.js";
+import { openReport, reporting } from "$lib/reports.svelte.js";
 import { addToCollection } from "$lib/collections.js";
 import { request, writeUserData, writeWatchState } from "$lib/graphql.js";
 import { fetchChildren, player, playWork, type PlayOptions } from "$lib/playback.svelte.js";
@@ -37,7 +40,7 @@ export const RESUME_AFTER_MS = 30_000;
 /** Where Play picks up, in ms: nowhere for a title already watched. */
 export const resumeAt = (userData: any): number => (userData && !userData.played ? userData.positionMs ?? 0 : 0);
 /** Watched, or partway through: either way "Mark unwatched" is what undoes it. */
-export const started = (userData: any): boolean => !!userData && (!!userData.played || (userData.positionMs ?? 0) > 0);
+export const started = (userData: any): boolean => !!userData && (!!userData.played || (userData.positionMs ?? 0) > 0 || (userData.bookProgress ?? 0) > 0);
 
 /**
  * Bumped whenever titles are marked watched or not. Lists the server orders by
@@ -60,7 +63,7 @@ export async function toggleFavorite(work: any): Promise<boolean> {
  * forgets where the viewer was: it starts over and leaves Continue watching.
  * Optimistic like favorites. Resolves the server's user data, or null.
  */
-export async function setWatched(work: any, played: boolean, message = played ? "Marked as watched" : "Marked as unwatched"): Promise<any | null> {
+export async function setWatched(work: any, played: boolean, message = played ? markWords(work).doneToast : markWords(work).undoToast): Promise<any | null> {
   const before = work.userData ?? {};
   writeWatchState(work.id, played ? { ...before, played } : { ...before, played, positionMs: 0 });
   const result = await attempt(() => request(new (played ? MarkPlayedStore : MarkUnplayedStore)(), { id: work.id }), message);
@@ -81,8 +84,16 @@ export function placeOf(work: any): { season: string | null; show: string | null
   return { season, show };
 }
 
-/** Play a card's title on whichever server it came from. */
+/** Play a card's title on whichever server it came from: a book opens to read, an audiobook to listen. */
 export async function playTitle(work: any, options: PlayOptions = {}): Promise<void> {
+  if (work.kind === "BOOK") {
+    await goto(work.server ? `/read/${work.id}?server=${work.server.id}` : `/read/${work.id}`);
+    return;
+  }
+  if (work.kind === "AUDIO_BOOK" && !work.server) {
+    await listen(work, { editionId: options.editionId, fromStart: options.fromStart, positionMs: options.positionMs });
+    return;
+  }
   if (work.server) activateServer(work.server.id);
   await playWork(work, options);
   if (work.server && !player.current) deactivateServer();
@@ -127,6 +138,16 @@ export async function startWatchRoom(mediaFileId: string): Promise<void> {
 
 export function copyLink(url: string): void {
   navigator.clipboard?.writeText(url).then(() => toast("Link copied", "success"), () => toast("Couldn’t access the clipboard", "error"));
+}
+
+// ---- problem reports -----------------------------------------------------------
+
+/** Films, series and episodes on this server, for a viewer allowed to report. */
+export const canReport = (work: any, elsewhere = false): boolean => reporting.allowed && !elsewhere && !work?.server && ["MOVIE", "SERIES", "EPISODE"].includes(work?.kind);
+
+/** Report a problem with a title, about the version picked where one was. */
+export function reportProblem(work: any, version: { editionId?: string | null; mediaFileId?: string | null; label?: string | null } = {}): void {
+  openReport({ work, editionId: version.editionId ?? null, mediaFileId: version.mediaFileId ?? null, version: version.label ?? null });
 }
 
 // ---- smart transcoding marks ------------------------------------------------

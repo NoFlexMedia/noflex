@@ -51,6 +51,7 @@ export const STEP_LABEL: Record<string, string> = {
   MATCHING_EPISODES: "Matching episodes",
   FETCHING_ARTWORK: "Fetching artwork",
   FETCHING_RATINGS: "Fetching ratings",
+  FILLING_IN_DETAILS: "Filling in details",
   EPISODE_THUMBNAILS: "Making episode thumbnails",
   MOVIE_ART: "Making film artwork",
   TRICKPLAY: "Rendering seek previews",

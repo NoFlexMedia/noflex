@@ -10,6 +10,7 @@
   import Stack from "phosphor-svelte/lib/Stack";
   import { thumbhash } from "$lib/photos/thumbhash.js";
   import { mediaUrl } from "$lib/tokens.js";
+  import Chip from "$components/ui/Chip.svelte";
 
   /**
    * `asset` is a `PhotoTile`. `onopen(asset, event)` is a click or tap.
@@ -49,11 +50,11 @@
     {:else if !asset.thumbhash}
       <span class="pending" aria-hidden="true"></span>
     {/if}
-    {#if asset.media === "VIDEO"}<span class="badge" aria-hidden="true"><Play size={14} weight="fill" /></span>
-    {:else if asset.burstCount > 1}<span class="badge count" aria-hidden="true"><Stack size={13} weight="bold" />{asset.burstCount}</span>
-    {:else if asset.hasMotion}<span class="badge" aria-hidden="true"><Aperture size={14} weight="bold" /></span>
-    {:else if asset.isAnimated}<span class="badge" aria-hidden="true"><Gif size={16} weight="bold" /></span>
-    {:else if asset.isPanorama}<span class="badge" aria-hidden="true"><Panorama size={14} weight="bold" /></span>{/if}
+    {#if asset.media === "VIDEO"}<span class="type" aria-hidden="true"><Play size={14} weight="fill" /></span>
+    {:else if asset.burstCount > 1}<Chip label={String(asset.burstCount)} icon={Stack} solid class="burst" aria-hidden="true" />
+    {:else if asset.hasMotion}<span class="type" aria-hidden="true"><Aperture size={14} weight="bold" /></span>
+    {:else if asset.isAnimated}<span class="type" aria-hidden="true"><Gif size={16} weight="bold" /></span>
+    {:else if asset.isPanorama}<span class="type" aria-hidden="true"><Panorama size={14} weight="bold" /></span>{/if}
     {#if asset.favorite && !owner}<span class="fav" aria-hidden="true"><Heart size={14} weight="fill" /></span>{/if}
     {#if owner}<span class="owner" title={`Shared by ${owner}`}>{owner.slice(0, 1).toUpperCase()}</span>{/if}
   </button>
@@ -76,9 +77,9 @@
   .tile:not(.selecting):hover img { transform: scale(1.025); }
   .pending { position: absolute; inset: 0; background: linear-gradient(110deg, transparent 30%, rgb(255 255 255 / 0.05) 50%, transparent 70%) var(--surface-2); background-size: 200% 100%; animation: sheen 1.4s linear infinite; }
   @keyframes sheen { to { background-position: -200% 0; } }
-  .badge, .fav, .owner { position: absolute; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: rgb(0 0 0 / 0.45); color: #fff; backdrop-filter: blur(6px); }
-  .badge { top: 6px; right: 6px; }
-  .badge.count { width: auto; gap: 3px; padding: 0 7px; border-radius: 11px; font-size: 0.72rem; font-weight: 600; }
+  .type, .fav, .owner { position: absolute; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: rgb(0 0 0 / 0.45); color: #fff; backdrop-filter: blur(6px); }
+  .type { top: 6px; right: 6px; }
+  .open :global(.burst) { position: absolute; top: 8px; right: 8px; }
   .fav { bottom: 6px; left: 6px; color: var(--danger); }
   .owner { bottom: 6px; right: 6px; font-size: 0.7rem; font-weight: 700; color: var(--accent-ink); background: linear-gradient(135deg, var(--accent), #8de2c5); }
   .pick { position: absolute; top: 4px; left: 4px; z-index: 2; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; color: #fff; filter: drop-shadow(0 1px 3px rgb(0 0 0 / 0.6)); opacity: 0; transition: opacity var(--t) var(--ease-out), transform var(--t-fast) var(--ease-spring); }

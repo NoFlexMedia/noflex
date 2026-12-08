@@ -7,11 +7,12 @@
   import SquaresFour from "phosphor-svelte/lib/SquaresFour";
   import Stack from "phosphor-svelte/lib/Stack";
   import { ago } from "$components/account/relative.js";
+  import Chip from "$components/ui/Chip.svelte";
   import LiveBadge from "./status/LiveBadge.svelte";
   import Meter from "./status/Meter.svelte";
   import Num from "./status/Num.svelte";
   import Spark from "./status/Spark.svelte";
-  import { percent, rate, ratio, size, stamp, throughput, tone, uptime } from "./status/fmt.js";
+  import { chipTone, percent, rate, ratio, size, stamp, throughput, tone, uptime } from "./status/fmt.js";
   import { liveStatus, useLiveStatus } from "./status/live.svelte.js";
 
   $effect(() => useLiveStatus());
@@ -56,12 +57,12 @@
   const memLimit = (m) => m.cgroupLimitBytes ?? m.totalBytes;
 </script>
 
-{#snippet level(value)}{#if value !== "NORMAL"} <span class="state {LEVEL[value].tone} level">{LEVEL[value].label}</span>{/if}{/snippet}
+{#snippet level(value)}{#if value !== "NORMAL"} <Chip label={LEVEL[value].label} tone={chipTone(LEVEL[value].tone)} class="level" />{/if}{/snippet}
 
 <div class="diag">
   <div class="diag-bar">
     <LiveBadge />
-    {#if pressure && !strained}<span class="state ok" title="Background work runs: plugin tasks, metadata and search indexing.">Pressure normal</span>{/if}
+    {#if pressure && !strained}<Chip label="Pressure normal" tone="success" title="Background work runs: plugin tasks, metadata and search indexing." />{/if}
     {#if s}<span class="meta">{s.host.hostname} · {s.host.osVersion ?? s.host.osName} · kernel {s.host.kernelVersion ?? "?"} · {s.host.arch} · host up {uptime(s.host.uptimeSeconds)}</span>{/if}
   </div>
 
@@ -79,7 +80,7 @@
         </header>
         <ul class="reasons">
           {#each pressure.reasons as reason (reason.resource)}
-            <li><span class="state {LEVEL[reason.level].tone}">{RESOURCE[reason.resource]} · {LEVEL[reason.level].label.toLowerCase()}</span><span>{reason.detail}</span></li>
+            <li><Chip label="{RESOURCE[reason.resource]} · {LEVEL[reason.level].label.toLowerCase()}" tone={chipTone(LEVEL[reason.level].tone)} /><span>{reason.detail}</span></li>
           {/each}
         </ul>
       </section>
@@ -199,7 +200,7 @@
             {#each nics as nic (nic.name)}
               <tr class:dim={nic.state === "down"}>
                 <td class="strong mono span-2">{nic.name}{#if nic.loopback} <span class="faint">(loopback)</span>{/if}</td>
-                <td class="end"><span class="state" class:ok={nic.state === "up"}>{nic.state}</span></td>
+                <td class="end"><Chip label={nic.state} tone={nic.state === "up" ? "success" : "neutral"} /></td>
                 <td class="mono addr span-all">{nic.addresses.slice(0, 2).join(", ") || "—"}{nic.addresses.length > 2 ? ` +${nic.addresses.length - 2}` : ""}</td>
                 <td class="num" data-label="↓ Receive"><Num value={nic.rxBytesPerSec} format={rate} /></td>
                 <td class="num" data-label="↑ Transmit"><Num value={nic.txBytesPerSec} format={rate} /></td>
@@ -285,7 +286,7 @@
                 </td>
                 <td class="drive-col span-all">
                   {#if location.error}
-                    <span class="state" class:bad={location.exists || location.kind === "LIBRARY_ROOT"} title={location.error}>{location.exists ? "Error" : location.kind === "LIBRARY_ROOT" ? "Missing" : "Not created"}</span>
+                    <Chip label={location.exists ? "Error" : location.kind === "LIBRARY_ROOT" ? "Missing" : "Not created"} tone={location.exists || location.kind === "LIBRARY_ROOT" ? "danger" : "neutral"} title={location.error} />
                   {:else if location.totalBytes}
                     <div class="drive-bar {tone(bar.used)}" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(bar.used)} aria-label="{location.mountPoint ?? location.path}: {percent(bar.used)} used, this folder {percent(bar.mine, 1)}">
                       <span class="other" style:width="{bar.used}%"></span>
@@ -377,6 +378,6 @@
   .pressure.bad { border-color: var(--danger); }
   .reasons { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 0.84rem; color: var(--text-2); }
   .reasons li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-  h2 .level { margin-left: 8px; vertical-align: 2px; }
+  h2 :global(.level) { margin-left: 8px; vertical-align: 2px; }
   @media (max-width: 560px) { .bar-row { grid-template-columns: 40px 1fr; } .bar-row > span:last-child { grid-column: 2; text-align: left; } .own, .cpu-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .folder, .size, .drive-col, .usage-col { min-width: 0; width: auto; } .dtable.cards.folders tr { grid-template-columns: minmax(0, 1fr) auto; } .dtable.cards.folders td.size { text-align: right; overflow-wrap: normal; } .dtable.cards.folders td.folder { display: grid; } .nics .addr { max-width: none; } .rates { display: flex; gap: 14px; } .spacer + .big { text-align: left; } }
 </style>

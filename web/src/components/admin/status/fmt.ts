@@ -4,6 +4,7 @@
 // is a real reading here ("0 B", "0%"), and only null means unknown.
 
 import { codecName } from "$format";
+import type { ChipTone } from "$status";
 import { frameLabel } from "$quality";
 
 const UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];
@@ -60,6 +61,10 @@ export function bitrate(bps?: number | null): string {
 export function tone(pct: number, warn = 80, bad = 92): "ok" | "warn" | "bad" {
   return pct >= bad ? "bad" : pct >= warn ? "warn" : "ok";
 }
+
+/** A diagnostics state ("ok", "warn", "bad", "accent") as a chip's tone; anything else is neutral. */
+export const chipTone = (state?: string | null): ChipTone => CHIP_TONES[state ?? ""] ?? "neutral";
+const CHIP_TONES: Record<string, ChipTone> = { ok: "success", warn: "warning", bad: "danger", accent: "progress" };
 
 /** Fixed-width 24-hour time of day, so timestamp columns line up. */
 export function clock(value?: string | null): string {

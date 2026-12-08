@@ -9,6 +9,7 @@
   import { thumbhash } from "$lib/photos/thumbhash.js";
   import { mediaUrl } from "$lib/tokens.js";
   import { prefersReducedMotion } from "$lib/ui.svelte.js";
+  import Chip from "$components/ui/Chip.svelte";
 
   /**
    * Memories as stories, from `memories[start]`: each photo shows for a few
@@ -152,7 +153,7 @@
         </div>
       {/key}
       {#if asset}
-        <span class="when">{takenDay(asset)}</span>
+        <span class="when"><Chip label={takenDay(asset)} solid /></span>
       {/if}
     </div>
   </div>
@@ -180,6 +181,6 @@
   .photo.moving img { animation: drift 5s linear forwards; }
   .photo.paused img { animation-play-state: paused; }
   @keyframes drift { from { transform: scale(1); } to { transform: scale(1.06); } }
-  .when { position: absolute; left: 16px; bottom: max(16px, env(safe-area-inset-bottom)); padding: 4px 10px; border-radius: 999px; background: rgb(0 0 0 / 0.45); font-size: 0.82rem; pointer-events: none; }
+  .when { position: absolute; left: 16px; bottom: max(16px, env(safe-area-inset-bottom)); display: flex; pointer-events: none; }
   @media (prefers-reduced-motion: reduce) { .story { animation: none; } }
 </style>

@@ -4,6 +4,7 @@
   import { splitList } from "$lib/format.js";
   import { fetchQuery, request } from "$lib/graphql.js";
   import { attempt } from "$lib/ui.svelte.js";
+  import Chip from "$components/ui/Chip.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
 
   let { open = $bindable(false), user = null } = $props();
@@ -103,7 +104,7 @@
         {:else if tags.length}
           <div class="ratings" role="group" aria-label="Allowed ratings">
             {#each tags as tag (tag.id)}
-              <button type="button" class="rating" class:on={form.ids.includes(tag.id)} aria-pressed={form.ids.includes(tag.id)} onclick={() => toggle(tag.id)}>{tag.display}</button>
+              <Chip label={tag.display} size="regular" selected={form.ids.includes(tag.id)} onclick={() => toggle(tag.id)} />
             {/each}
           </div>
         {:else}
@@ -153,9 +154,6 @@
   .skeleton.line { height: 42px; border-radius: 10px; }
   .chips-skel { height: 32px; border-radius: 99px; width: 70%; }
   .ratings { display: flex; flex-wrap: wrap; gap: 6px; }
-  .rating { height: 32px; padding: 0 13px; border-radius: 99px; border: 1px solid var(--line-strong); font-size: 0.84rem; font-weight: 600; color: var(--text-2); transition: all var(--t) var(--ease-out); }
-  .rating:hover { border-color: var(--text-3); color: var(--text); }
-  .rating.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
   .link { color: var(--accent); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
   details summary { cursor: pointer; color: var(--text-2); font-size: 0.86rem; font-weight: 550; margin-bottom: 8px; }
   .toggle { display: flex; align-items: center; gap: 12px; cursor: pointer; margin-top: 4px; }

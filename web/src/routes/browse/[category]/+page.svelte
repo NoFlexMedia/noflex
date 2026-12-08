@@ -7,6 +7,7 @@
   import { mergeRanked } from "$lib/merge.js";
   import { askServersForLists, connectedServers } from "$lib/servers.svelte.js";
   import CategoryGrid from "$components/CategoryGrid.svelte";
+  import BookShelf from "$components/books/BookShelf.svelte";
   import CategoryTabs from "$components/CategoryTabs.svelte";
   import Rail from "$components/Rail.svelte";
   import State from "$components/State.svelte";
@@ -47,7 +48,9 @@
 
 <svelte:head><title>{route.category.label} · NoFlex</title></svelte:head>
 
-{#if !route.category.shelves}
+{#if route.category.books}
+  <BookShelf scope={{ category: route.category.value }} title={route.category.label} eyebrow="Browse" audio={route.category.value === "AUDIOBOOKS"} />
+{:else if !route.category.shelves}
   <CategoryGrid category={route.category} works={route.works} />
 {:else}
   <div class="page full-bleed">

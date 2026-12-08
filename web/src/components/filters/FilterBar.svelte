@@ -1,7 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import BookmarkSimple from "phosphor-svelte/lib/BookmarkSimple";
-  import CaretDown from "phosphor-svelte/lib/CaretDown";
   import Check from "phosphor-svelte/lib/Check";
   import Plus from "phosphor-svelte/lib/Plus";
   import SlidersHorizontal from "phosphor-svelte/lib/SlidersHorizontal";
@@ -17,6 +16,7 @@
   import { app, SAVED_FILTERS_KEY } from "$lib/session.svelte.js";
   import { attempt, prefersReducedMotion } from "$lib/ui.svelte.js";
   import { newGroup, newRule, pruned, ruleValues, serializeRules } from "$lib/workFilters.js";
+  import Chip from "$components/ui/Chip.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
   import Menu from "$components/ui/Menu.svelte";
   import MenuItem from "$components/ui/MenuItem.svelte";
@@ -155,12 +155,14 @@
       {#each pills as field (field.facet)}
         {@const active = isFiltering(field.facet)}
         {@const operator = operatorOf(field, field.operators[0].id)}
-        <span class="pill-wrap" class:active transition:fade={{ duration: motion / 2 }}>
+        <span class="facet" transition:fade={{ duration: motion / 2 }}>
           {#if operator.input === "none"}
-            <button class="pill" aria-pressed={active} onclick={() => (active ? clearPill(field) : setSimple(field.facet, operator.encode([])))}>{field.label}</button>
+            <Chip label={field.label} size="regular" selected={active} onclick={() => (active ? clearPill(field) : setSimple(field.facet, operator.encode([])))} />
           {:else}
             <Popover.Root open={openPill === field.facet} onOpenChange={(next) => { openPill = next ? field.facet : ""; if (next) wanted = true; }}>
-              <Popover.Trigger class="pill">{pillText(field)}{#if !active}<CaretDown size={13} />{/if}</Popover.Trigger>
+              <Popover.Trigger>
+                {#snippet child({ props })}<Chip {...props} label={pillText(field)} size="regular" selected={active} />{/snippet}
+              </Popover.Trigger>
               <Popover.Portal>
                 <Popover.Content class="nf-menu picker-pop" sideOffset={8} align="start" collisionPadding={12}>
                   {#if field.hint}<p class="pop-hint">{field.hint}</p>{/if}
@@ -180,13 +182,15 @@
                 </Popover.Content>
               </Popover.Portal>
             </Popover.Root>
+            {#if active}<button class="clear" aria-label="Clear {field.label.toLowerCase()}" onclick={() => clearPill(field)}><X size={12} weight="bold" /></button>{/if}
           {/if}
-          {#if active}<button class="pill-clear" aria-label="Clear {field.label.toLowerCase()}" onclick={() => clearPill(field)}><X size={12} weight="bold" /></button>{/if}
         </span>
       {/each}
 
       <Popover.Root bind:open={moreOpen}>
-        <Popover.Trigger class="pill quiet"><Plus size={13} />More</Popover.Trigger>
+        <Popover.Trigger>
+          {#snippet child({ props })}<Chip {...props} label="More" icon={Plus} look="outline" size="regular" />{/snippet}
+        </Popover.Trigger>
         <Popover.Portal>
           <Popover.Content class="nf-menu more-pop" sideOffset={8} align="start" collisionPadding={12}>
             {#each [...new Set(moreFields.map((field) => field.section))] as section}
@@ -247,7 +251,7 @@
       <div class="starters" transition:fade={{ duration: motion / 2 }}>
         <span class="faint">Or start from one of these:</span>
         {#each TEMPLATES as template (template.name)}
-          <button class="pill" onclick={() => editor.replace(serializeRules(template.tree()))}>{template.name}</button>
+          <Chip label={template.name} size="regular" onclick={() => editor.replace(serializeRules(template.tree()))} />
         {/each}
       </div>
     {/if}
@@ -282,14 +286,11 @@
   .bar { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px 16px; margin: -10px 0 22px; }
   .pills { flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
   .ends { flex: none; display: flex; align-items: center; gap: 4px; }
-  .pill-wrap { position: relative; display: inline-flex; align-items: center; border-radius: 99px; transition: background var(--t-fast); }
-  .pill-wrap :global(.pill), .pill, .pills :global(.pill) { display: inline-flex; align-items: center; gap: 6px; height: 32px; max-width: 220px; padding: 0 12px; border: 1px solid var(--line); border-radius: 99px; color: var(--text-2); font-size: 0.84rem; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: border-color var(--t-fast), color var(--t-fast), background var(--t-fast), transform var(--t) var(--ease-spring); }
-  .pills :global(.pill:hover), .starters .pill:hover { border-color: var(--line-strong); color: var(--text); }
-  .pills :global(.pill:active), .starters .pill:active { transform: scale(0.95); }
-  .pills :global(.pill.quiet) { border-style: dashed; color: var(--text-3); }
-  .pill-wrap.active :global(.pill) { padding-right: 30px; border-color: rgb(212 255 90 / 0.4); background: var(--accent-soft); color: var(--text); }
-  .pill-clear { position: absolute; right: 6px; top: 50%; translate: 0 -50%; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; color: var(--text-2); transition: background var(--t-fast), color var(--t-fast); }
-  .pill-clear:hover { background: var(--surface-3); color: var(--text); }
+  .facet { display: inline-flex; align-items: center; gap: 2px; min-width: 0; max-width: 220px; }
+  .clear { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; color: var(--text-2); transition: background var(--t-fast), color var(--t-fast); }
+  .clear:hover { background: var(--surface-3); color: var(--text); }
+  /* A select beside the chips (`extra`) stands as tall as they do. */
+  .pills :global(.nf-select) { min-height: 30px; }
   :global(.picker-pop) { width: min(300px, calc(100vw - 24px)); padding: 10px !important; }
   :global(.more-pop) { width: min(340px, calc(100vw - 24px)); padding: 6px 10px 10px !important; }
   .pop-hint { padding: 2px 4px 8px; font-size: 0.78rem; line-height: 1.4; color: var(--text-3); }

@@ -11,6 +11,7 @@
   import { RestartServerStore, ServerInfoStore, SetStorageFolderStore, StorageSettingsStore } from "$houdini";
   import { request } from "$lib/graphql.js";
   import { attempt, toast } from "$lib/ui.svelte.js";
+  import Chip from "$components/ui/Chip.svelte";
   import FolderPicker from "./FolderPicker.svelte";
 
   /** Where the server keeps its data, and moving it. `fresh` is for a server just set up. */
@@ -82,7 +83,7 @@
       <li class:locked={!location.editable}>
         <span class="glyph"><Glyph size={18} /></span>
         <div class="body">
-          <div class="head"><strong>{about.title}</strong><span class="chip" title="Where this value comes from">{SOURCE[location.source]}</span></div>
+          <div class="head"><strong>{about.title}</strong><Chip label={SOURCE[location.source]} title="Where this value comes from" /></div>
           <p>{about.text}</p>
           <code>{location.path}</code>
           {#if moving}<p class="moving"><ArrowRight size={13} />Moves to <code>{location.pending}</code> after a restart</p>{/if}
@@ -116,7 +117,6 @@
   .body { display: grid; gap: 4px; flex: 1; min-width: 0; }
   .head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .head strong { font-size: 0.95rem; font-weight: 600; }
-  .head .chip { height: 20px; font-size: 0.7rem; }
   .body > p { margin: 0; color: var(--text-3); font-size: 0.82rem; }
   .body > code { overflow-wrap: anywhere; color: var(--text-2); font-size: 0.82rem; }
   .moving { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--accent) !important; }

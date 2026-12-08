@@ -20,6 +20,10 @@
   import Dialog from "$components/ui/Dialog.svelte";
   import DeleteAccount from "./DeleteAccount.svelte";
   import Select from "$components/ui/Select.svelte";
+  import Segmented from "$components/ui/Segmented.svelte";
+  import { DEFAULT_SKIP } from "$segments";
+  import { SPEED_STEPPER, speedLabel } from "$listening";
+  import StepSelector from "$components/StepSelector.svelte";
 
   let { account } = $props();
 
@@ -160,7 +164,16 @@
     subtitles: prefs.subtitles,
     subtitleLanguages: prefs.subtitleLanguages.join(", "),
     audioLanguages: prefs.audioLanguages.join(", "),
+    skip: { ...DEFAULT_SKIP, ...prefs.skip },
+    audiobookSpeed: prefs.audiobookSpeed ?? 1,
   });
+  const SKIPS = [
+    { key: "recap", label: "Recaps", hint: "“Previously on” before an episode." },
+    { key: "intro", label: "Intros", hint: "Opening titles and theme songs." },
+    { key: "credits", label: "Credits", hint: "Credits that run to the end lead to Up next either way." },
+    { key: "preview", label: "Previews", hint: "A look at the next episode." },
+  ];
+  const MODES = [{ value: "ASK", label: "Ask" }, { value: "AUTO", label: "Skip" }, { value: "NEVER", label: "Play" }];
   let playback = $state(formOf(app.playbackPrefs));
   let savingPlayback = $state(false);
 
@@ -172,6 +185,8 @@
       subtitles: playback.subtitles,
       subtitleLanguages: splitList(playback.subtitleLanguages),
       audioLanguages: splitList(playback.audioLanguages),
+      skip: { recap: playback.skip.recap, intro: playback.skip.intro, credits: playback.skip.credits, preview: playback.skip.preview },
+      audiobookSpeed: playback.audiobookSpeed,
     };
     savingPlayback = true;
     const saved = await attempt(() => setPlaybackPreferences.mutate({ input }), "Playback preferences saved");
@@ -330,6 +345,21 @@
           <label class="toggle"><input type="checkbox" class="switch" bind:checked={playback.autoplayNext} /><span><strong>Autoplay next episode</strong><small>Roll straight into the next episode or track.</small></span></label>
           <label class="toggle"><input type="checkbox" class="switch" bind:checked={playback.subtitles} /><span><strong>Subtitles on by default</strong><small>Pick a matching track when one exists.</small></span></label>
         </div>
+        <div class="skips" id="skip" role="group" aria-labelledby="skip-head">
+          <div class="skip-head"><strong id="skip-head">Recaps, intros and credits</strong><small>Ask shows a button to skip; Skip jumps past it once, so going back plays it; Play shows nothing.</small></div>
+          {#each SKIPS as row (row.key)}
+            <div class="skip-row">
+              <span><strong>{row.label}</strong><small>{row.hint}</small></span>
+              <Segmented bind:value={playback.skip[row.key]} size="sm" label={row.label} items={MODES} />
+            </div>
+          {/each}
+        </div>
+        <div class="skips">
+          <div class="skip-row">
+            <span><strong>Audiobook speed</strong><small>Where a book starts until you set its own speed in the player.</small></span>
+            <StepSelector compact value={playback.audiobookSpeed} stepper={SPEED_STEPPER} format={speedLabel} onchange={(speed) => (playback.audiobookSpeed = speed)} label="Audiobook speed" />
+          </div>
+        </div>
         <div class="form-actions"><button class="btn primary sm" disabled={savingPlayback}>{#if savingPlayback}<span class="spinner sm"></span>{/if}Save preferences</button></div>
       </form>
 
@@ -434,4 +464,10 @@
   .raw .form-actions { grid-column: 1 / -1; }
   textarea.mono { font-size: 0.84rem; }
   @media (max-width: 620px) { .raw, .facts { grid-template-columns: 1fr; } .when { display: none; } }
+  .skips { display: grid; gap: 10px; margin-top: 4px; padding-top: 16px; border-top: 1px solid var(--line); min-width: 0; }
+  .skip-head { display: grid; gap: 2px; margin-bottom: 6px; }
+  .skip-head strong, .skip-row strong { font-size: 0.92rem; font-weight: 600; }
+  .skips small { color: var(--text-3); font-size: 0.82rem; font-weight: 400; }
+  .skip-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .skip-row > span { display: grid; gap: 1px; min-width: 0; }
 </style>

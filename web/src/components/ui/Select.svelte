@@ -15,7 +15,7 @@
 </script>
 
 <Select.Root type="single" bind:value {items} {name} {disabled} onValueChange={(next) => onchange?.(next)}>
-  <Select.Trigger class="nf-select {pill ? 'pill' : ''}" aria-label={label ?? placeholder} {id}>
+  <Select.Trigger class="nf-select {pill ? 'round' : ''}" aria-label={label ?? placeholder} {id}>
     <span class:placeholder={!selected}>{selected?.label ?? placeholder}</span>
     <CaretDown size={16} />
   </Select.Trigger>

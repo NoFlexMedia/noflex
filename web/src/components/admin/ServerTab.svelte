@@ -16,6 +16,7 @@
   import { attempt } from "$lib/ui.svelte.js";
   import { fetchQuery, refetch } from "$lib/graphql.js";
   import { ago } from "$components/account/relative.js";
+  import Chip from "$components/ui/Chip.svelte";
   import { size, stamp, uptime } from "./status/fmt.js";
   import { liveStatus, useLiveStatus } from "./status/live.svelte.js";
   import StorageFolders from "./StorageFolders.svelte";
@@ -129,7 +130,7 @@
           <span class="panel-icon"><Stack size={18} /></span>
           <div><h2>Database</h2><p>{db.backend || "Storage"} engine {db.engineVersion}</p></div>
           <span class="spacer"></span>
-          <span class="state" class:ok={db.healthy && !db.error} class:bad={!db.healthy || db.error}>{db.error ? "Unreachable" : db.healthy ? "Healthy" : "Unhealthy"}</span>
+          <Chip label={db.error ? "Unreachable" : db.healthy ? "Healthy" : "Unhealthy"} tone={db.healthy && !db.error ? "success" : "danger"} />
         </header>
         {#if db.error}<p class="error"><WarningCircle size={14} />{db.error}</p>{/if}
         <dl class="kv">
@@ -170,7 +171,7 @@
             {#each config as row (row.key)}
               <tr>
                 <td class="mono key span-all">{row.key}</td>
-                <td class="mono wrap span-all">{#if row.redacted}<span class="state warn"><Lock size={11} />hidden</span>{:else if row.value == null}<span class="faint">unset</span>{:else if row.value === ""}<span class="faint">empty</span>{:else}{row.value}{/if}</td>
+                <td class="mono wrap span-all">{#if row.redacted}<Chip label="hidden" tone="warning" icon={Lock} />{:else if row.value == null}<span class="faint">unset</span>{:else if row.value === ""}<span class="faint">empty</span>{:else}{row.value}{/if}</td>
               </tr>
             {:else}
               <tr><td colspan="2" class="faint span-all">No keys match.</td></tr>

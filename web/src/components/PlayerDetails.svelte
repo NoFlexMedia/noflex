@@ -9,7 +9,8 @@
   import { fetchChildren, player, subtitleFor } from "$lib/playback.svelte.js";
   import { usingLinkedServer } from "$lib/tokens.js";
   import Artwork from "$components/Artwork.svelte";
-  import Face, { searchFor } from "$components/detail/Face.svelte";
+  import Face from "$components/detail/Face.svelte";
+  import Chip from "$components/ui/Chip.svelte";
   import Tabs from "$components/ui/Tabs.svelte";
   import PosterSkeleton from "$components/PosterSkeleton.svelte";
   import WorkCard from "$components/WorkCard.svelte";
@@ -182,7 +183,7 @@
         <BitsTabs.Content value="episodes" class="tab-body">
           {#if seasons.length > 1}
             <div class="seasons" role="radiogroup" aria-label="Season">
-              {#each seasons as item (item.id)}<button role="radio" aria-checked={item.id === season} class:on={item.id === season} onclick={() => (season = item.id)}>{seasonName(item)}</button>{/each}
+              {#each seasons as item (item.id)}<Chip label={seasonName(item)} size="regular" role="radio" aria-checked={item.id === season} selected={item.id === season} onclick={() => (season = item.id)} />{/each}
             </div>
           {/if}
           {#if episodes == null}
@@ -244,7 +245,7 @@
             {#each people as person (`${person.personId}\n${person.role}\n${person.character ?? ""}`)}
               {@const crew = CREW.includes(person.role)}
               <li>
-                <a class="person" href={searchFor(person.name)}>
+                <a class="person" href="/people/{person.personId}">
                   <Face {person} size={48} />
                   <span class="text">
                     <strong>{person.name}</strong>
@@ -288,9 +289,8 @@
   .tabbed :global(.tab-body) { min-height: calc(100dvh - var(--stage-h, 0px) - 44px); padding: 8px 0 24px; }
   .note { padding: 8px 16px; }
 
-  .seasons { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 6px 16px 10px; }
-  .seasons button { flex: none; height: 32px; padding: 0 13px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--text-2); font-size: 0.84rem; font-weight: 600; transition: background var(--t), color var(--t), border-color var(--t); }
-  .seasons button.on { background: var(--text); border-color: var(--text); color: var(--bg); }
+  /* A row that scrolls, each chip its full width. */
+  .seasons { display: grid; grid-auto-flow: column; grid-auto-columns: max-content; justify-content: start; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 6px 16px 10px; }
   .rows { display: grid; }
   .row { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 12px; align-items: center; width: 100%; padding: 7px 16px; text-align: left; transition: background var(--t-fast); }
   .row:active:not(:disabled) { background: var(--surface-2); }

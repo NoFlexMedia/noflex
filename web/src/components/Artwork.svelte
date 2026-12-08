@@ -1,13 +1,15 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script module>
+  import Book from "phosphor-svelte/lib/Book";
   import BookOpen from "phosphor-svelte/lib/BookOpen";
   import FilmStrip from "phosphor-svelte/lib/FilmStrip";
   import ImageIcon from "phosphor-svelte/lib/ImageIcon";
   import MusicNotes from "phosphor-svelte/lib/MusicNotes";
   import Tag from "phosphor-svelte/lib/Tag";
   import Television from "phosphor-svelte/lib/Television";
+  import Chip from "$components/ui/Chip.svelte";
 
-  const KIND_ICON = { MOVIE: FilmStrip, SERIES: Television, SEASON: Television, EPISODE: Television, ALBUM: MusicNotes, TRACK: MusicNotes, ARTIST: MusicNotes, AUDIO_BOOK: BookOpen, PHOTO: ImageIcon };
+  const KIND_ICON = { MOVIE: FilmStrip, SERIES: Television, SEASON: Television, EPISODE: Television, ALBUM: MusicNotes, TRACK: MusicNotes, ARTIST: MusicNotes, AUDIO_BOOK: BookOpen, BOOK: Book, PHOTO: ImageIcon };
 
   function hue(text = "") {
     let hash = 0;
@@ -24,17 +26,20 @@
    * `width` is the rendered CSS width, used to pick srcset candidates. `children`
    * replaces the placeholder drawn until the art loads and when there is none.
    */
-  let { work, kind = "poster", width = 220, eager = false, rounded = true, fallback = null, children = null } = $props();
+  /**
+   * `contain` shows the whole image over a blurred fill of itself rather than
+   * cropping it to the box, for an audiobook's square cover in a poster's place.
+   */
+  let { work, kind = "poster", width = 220, eager = false, rounded = true, fallback = null, children = null, contain = false } = $props();
   let Glyph = $derived(KIND_ICON[work?.kind] ?? FilmStrip);
 
-  const RATIO = { poster: 1.5, backdrop: 0.5625, thumb: 0.5625, logo: undefined, photo: 1 };
-  // Headshots are portraits: made square, the middle would cut off the head.
-  const ANCHOR = { photo: "top" };
+  // A headshot is asked for whole (no ratio), and cropped here on the face: providers' portraits
+  // come at whatever shape they are, and a server that ignores the box sends them so anyway.
+  const RATIO = { poster: 1.5, backdrop: 0.5625, thumb: 0.5625, logo: undefined, photo: undefined };
   // `fallback` lends its art (e.g. a show's) to children that have none.
   let url = $derived(pickImage(work?.images, kind) ?? pickImage(fallback?.images, kind === "thumb" ? "backdrop" : kind));
   let ratio = $derived(RATIO[kind]);
-  let anchor = $derived(ANCHOR[kind]);
-  let src = $derived(url ? sized(url, width, ratio ? width * ratio : undefined, anchor) : null);
+  let src = $derived(url ? sized(url, width, ratio && !contain ? width * ratio : undefined) : null);
   // Kept by the src they're about, so a new image starts over without an effect to reset them.
   let loadedSrc = $state(null);
   let failedSrc = $state(null);
@@ -57,11 +62,12 @@
   $effect(() => { if (indexing && workId) return watchIndexing(workId); });
 </script>
 
-<div class="art {kind}" class:rounded class:loaded class:cached={loaded && cachedSrc === src} style:--h={h}>
+<div class="art {kind}" class:rounded class:loaded class:contain class:cached={loaded && cachedSrc === src} style:--h={h}>
+  {#if url && !failed && contain}<img class="fill" {src} alt="" aria-hidden="true" loading={eager ? "eager" : "lazy"} decoding="async" />{/if}
   {#if url && !failed}
     <img
       {src}
-      srcset={srcset(url, width, ratio, anchor)}
+      srcset={contain ? undefined : srcset(url, width, ratio)}
       sizes="{width}px"
       alt=""
       loading={eager ? "eager" : "lazy"}
@@ -82,9 +88,11 @@
       {/if}
     </div>
   {/if}
-  {#if indexing}
-    <div class="indexing" class:on-art={url && !failed} role="status">
-      <span class="tag"><Tag size={url && !failed ? 14 : 24} weight="duotone" /></span>
+  {#if indexing && url && !failed}
+    <span class="indexing-on-art"><Chip label={INDEXING_LABEL[indexing]} icon={Tag} tone="progress" solid role="status" /></span>
+  {:else if indexing}
+    <div class="indexing" role="status">
+      <span class="tag"><Tag size={24} weight="duotone" /></span>
       <span class="stage">{INDEXING_LABEL[indexing]}</span>
     </div>
   {/if}
@@ -102,22 +110,20 @@
   .indexing::before { content: ""; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 30%, rgb(255 255 255 / 0.09) 50%, transparent 70%); transform: translateX(-100%); animation: index-sheen 2600ms ease-in-out infinite; }
   .tag { position: relative; display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; background: rgb(255 255 255 / 0.09); }
   .tag::after { content: ""; position: absolute; inset: 0; border-radius: inherit; border: 1.5px solid currentColor; animation: index-ring 2000ms var(--ease-out) infinite; }
-  .indexing.on-art { inset: 8px auto auto 8px; grid-auto-flow: column; align-items: center; gap: 6px; padding: 4px 10px 4px 6px; border-radius: 99px; background: rgb(0 0 0 / 0.7); color: var(--text); backdrop-filter: blur(6px); }
+  .indexing-on-art { position: absolute; z-index: 1; top: 8px; left: 8px; right: 8px; display: flex; animation: index-in 320ms var(--ease-out); }
   /* A wide card's title sits along its bottom. */
-  .thumb .indexing:not(.on-art) { place-content: start; grid-auto-flow: column; align-items: center; justify-items: start; padding: 14px; }
-  .on-art::before { display: none; }
-  .on-art .tag { width: 20px; height: 20px; background: none; }
-  .on-art .tag::after { display: none; }
-  .on-art .tag :global(svg) { animation: index-breathe 1600ms ease-in-out infinite; }
+  .thumb .indexing { place-content: start; grid-auto-flow: column; align-items: center; justify-items: start; padding: 14px; }
   @container (max-width: 120px) { .stage { display: none; } }
   @keyframes index-in { from { opacity: 0; } }
   @keyframes index-sheen { to { transform: translateX(100%); } }
   @keyframes index-ring { from { transform: scale(1); opacity: 0.55; } to { transform: scale(1.55); opacity: 0; } }
-  @keyframes index-breathe { 50% { opacity: 0.45; } }
   img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transform: scale(1.04); filter: blur(10px); transition: opacity 520ms var(--ease-out), transform 900ms var(--ease-out), filter 520ms var(--ease-out); }
   .logo img { object-fit: contain; object-position: left bottom; }
-  /* A photo back taller than its box, from a server that doesn't crop it, still shows the face. */
-  .photo img { object-position: top; }
+  .contain img { object-fit: contain; }
+  .contain img.fill { object-fit: cover; transform: scale(1.3); filter: blur(18px) brightness(0.55) saturate(1.2); }
+  .contain.loaded img.fill { transform: scale(1.3); filter: blur(18px) brightness(0.55) saturate(1.2); }
+  /* A portrait fills its square, cut a quarter of the way down: where a headshot's face is. */
+  .photo img { object-position: 50% 25%; }
   .loaded img { opacity: 1; transform: none; filter: none; }
   .cached img { transition: none; }
   .fallback {

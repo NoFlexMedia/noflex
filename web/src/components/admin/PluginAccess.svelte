@@ -7,6 +7,7 @@
 </script>
 
 <script>
+  import Chip from "$components/ui/Chip.svelte";
   import ArrowDown from "phosphor-svelte/lib/ArrowDown";
   import ArrowUp from "phosphor-svelte/lib/ArrowUp";
   import Plus from "phosphor-svelte/lib/Plus";
@@ -230,7 +231,7 @@
             <div class="group">
               <div class="row">
                 <code class="contract">{route.contract}</code>
-                {#if route.required}<span class="chip">Required</span>{/if}
+                {#if route.required}<Chip label="Required" />{/if}
               </div>
               {#if chosen.length}
                 <ol class="providers" aria-label="Providers for {route.contract}">
@@ -250,7 +251,7 @@
               {/if}
               {#if available.length}
                 <div class="suggest" role="group" aria-label="Add a provider for {route.contract}">
-                  {#each available as id (id)}<button type="button" class="chip outline" onclick={() => (draft.routes[route.contract] = [...chosen, id])}><Plus size={12} weight="bold" />{pluginName.get(id) ?? id}</button>{/each}
+                  {#each available as id (id)}<Chip label={pluginName.get(id) ?? id} icon={Plus} look="outline" onclick={() => (draft.routes[route.contract] = [...chosen, id])} />{/each}
                 </div>
               {:else if !route.candidates.length}
                 <p class="hint">No loaded plugin provides this.</p>
@@ -321,7 +322,6 @@
   .id { flex: 1; min-width: 0; font-size: 0.88rem; font-weight: 550; overflow-wrap: anywhere; }
   .id.missing { color: var(--text-3); text-decoration: line-through; }
   .suggest { display: flex; flex-wrap: wrap; gap: 6px; }
-  .suggest .chip { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; transition: border-color var(--t), color var(--t); }
   .toggle { display: flex; align-items: center; gap: 12px; min-height: 42px; cursor: pointer; }
   .what { flex: 1; display: grid; gap: 1px; min-width: 0; }
   .what strong { font-size: 0.9rem; font-weight: 600; }

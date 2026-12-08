@@ -6,6 +6,8 @@
   import { cardMenu, MenuPress, openCardMenu } from "$lib/photos/cardMenu.svelte.js";
   import { thumbhash } from "$lib/photos/thumbhash.js";
   import { mediaUrl } from "$lib/tokens.js";
+  import Badge from "$components/ui/Badge.svelte";
+  import Chip from "$components/ui/Chip.svelte";
 
   /**
    * `album` is a `PhotoAlbumCard`. Its kebab, a right click or a long press
@@ -16,7 +18,8 @@
   let loaded = $state(false);
   let shared = $derived(album.access !== "OWNER");
   // New since they last looked: a count, or "New" for one shared with them they've never opened.
-  let fresh = $derived(album.unread?.count ? `${album.unread.count > 99 ? "99+" : album.unread.count} new` : shared && album.unread && !album.unread.lastSeenAt ? "New" : null);
+  // How many are new since the viewer last looked; 0 when a shared album was never opened, which is new as a whole.
+  let fresh = $derived(album.unread?.count ? album.unread.count : shared && album.unread && !album.unread.lastSeenAt ? 0 : null);
 
   let card = $state();
   let link = $state();
@@ -32,7 +35,7 @@
       {#if album.cover?.thumbhash}<canvas use:thumbhash={album.cover.thumbhash} aria-hidden="true"></canvas>{/if}
       {#if album.cover?.thumbUrl}<img src={mediaUrl(album.cover.thumbUrl)} alt="" loading="lazy" class:loaded onload={() => (loaded = true)} />{:else if !album.cover}<span class="none"><Images size={28} /></span>{/if}
       {#if album.memberCount || shared}<span class="shared" title="Shared"><UsersThree size={14} /></span>{/if}
-      {#if fresh}<span class="fresh" title="New since you last looked">{fresh}</span>{/if}
+      {#if fresh != null}<span class="fresh" title="New since you last looked">{#if fresh}<Badge count={fresh} label="{fresh} new" />{:else}<Chip label="New" tone="progress" solid />{/if}</span>{/if}
     </span>
     <strong>{album.title}</strong>
     <small>{album.itemCount} {album.itemCount === 1 ? "item" : "items"}{shared ? ` · ${album.owner?.name ?? "Shared"}` : ""}</small>
@@ -55,7 +58,7 @@
   img.loaded { opacity: 1; }
   .none { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-3); }
   .shared { position: absolute; right: 8px; bottom: 8px; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: rgb(0 0 0 / 0.5); color: #fff; backdrop-filter: blur(6px); }
-  .fresh { position: absolute; left: 8px; top: 8px; height: 22px; padding: 0 9px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 0.72rem; font-weight: 700; line-height: 22px; box-shadow: var(--shadow-1); animation: fresh-in 420ms var(--ease-spring); }
+  .fresh { position: absolute; left: 8px; top: 8px; display: flex; animation: fresh-in 420ms var(--ease-spring); }
   @keyframes fresh-in { from { scale: 0.6; opacity: 0; } }
   strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   small { color: var(--text-3); font-size: 0.8rem; margin-top: -4px; }

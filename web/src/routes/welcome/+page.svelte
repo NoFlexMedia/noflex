@@ -2,6 +2,7 @@
 <script>
   import ArrowLeft from "phosphor-svelte/lib/ArrowLeft";
   import ArrowRight from "phosphor-svelte/lib/ArrowRight";
+  import Book from "phosphor-svelte/lib/Book";
   import BookOpen from "phosphor-svelte/lib/BookOpen";
   import Books from "phosphor-svelte/lib/Books";
   import CaretDown from "phosphor-svelte/lib/CaretDown";
@@ -34,7 +35,8 @@
     { value: "MOVIES", label: "Movies", name: "Movies", hint: "Films, one folder or file each", icon: FilmStrip },
     { value: "SHOWS", label: "TV shows", name: "TV Shows", hint: "Series, sorted into seasons", icon: Television },
     { value: "MUSIC", label: "Music", name: "Music", hint: "Artists, albums and tracks", icon: MusicNotes },
-    { value: "AUDIOBOOKS", label: "Audiobooks", name: "Audiobooks", hint: "Books, chapter by chapter", icon: BookOpen },
+    { value: "BOOKS", label: "Books", name: "Books", hint: "EPUB, PDF and comics, one folder each", icon: Book },
+    { value: "AUDIOBOOKS", label: "Audiobooks", name: "Audiobooks", hint: "Recordings, one folder per book", icon: BookOpen },
     { value: "PHOTOS", label: "Photos", name: "Photos", hint: "Pictures and home videos", icon: ImageIcon },
     { value: "MIXED", label: "A bit of everything", name: "Media", hint: "NoFlex sorts out each title", icon: Stack },
   ];

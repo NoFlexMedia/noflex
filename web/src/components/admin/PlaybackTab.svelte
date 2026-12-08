@@ -7,8 +7,10 @@
   import { timecode, titleCase } from "$format";
   import { LiveQuery } from "$lib/liveQuery.svelte.js";
   import State from "$components/State.svelte";
+  import Chip from "$components/ui/Chip.svelte";
   import Tip from "$components/ui/Tip.svelte";
   import { ago } from "$components/account/relative.js";
+  import MarkerSettings from "./MarkerSettings.svelte";
   import Meter from "./status/Meter.svelte";
   import Num from "./status/Num.svelte";
   import { bitrate, channels, codec, range, ratio, resolution } from "./status/fmt.js";
@@ -25,7 +27,7 @@
   });
 
   const PLAN = { DIRECT_PLAY: "Direct play", REMUX: "Remux", TRANSCODE_AUDIO: "Audio transcode", TRANSCODE_VIDEO: "Video transcode", TRANSCODE: "Full transcode" };
-  const planTone = (plan) => (plan === "DIRECT_PLAY" ? "ok" : plan === "REMUX" ? "info" : "accent");
+  const planTone = (plan) => (plan === "DIRECT_PLAY" ? "success" : plan === "REMUX" ? "neutral" : "progress");
 
   function video(summary) {
     if (!summary.videoCodec) return "—";
@@ -59,10 +61,10 @@
 
 <div class="diag">
   <div class="diag-bar">
-    <span class="state">{list.length} active</span>
-    <span class="state ok">{counts.direct} direct</span>
-    <span class="state accent">{counts.transcode} transcoding</span>
-    <span class="state info">{counts.hardware} on hardware</span>
+    <Chip label="{list.length} active" />
+    <Chip label="{counts.direct} direct" tone="success" />
+    <Chip label="{counts.transcode} transcoding" tone="progress" />
+    <Chip label="{counts.hardware} on hardware" />
     <span class="spacer"></span>
     <span class="meta">Refreshes every 3 s</span>
   </div>
@@ -87,9 +89,9 @@
               <p>{stream.user.name}{stream.device ? ` · ${stream.device}` : ""} · started {ago(stream.startedAt)}{#if idle(stream)}{" · "}<span class="warn-text">idle {ago(stream.lastActiveAt)}</span>{/if}</p>
             </div>
             <span class="spacer"></span>
-            <span class="state {planTone(d.plan)}">{PLAN[d.plan] ?? titleCase(d.plan)}</span>
-            {#if d.route === "TRANSCODE"}<span class="state" class:accent={d.hardware}>{d.hardware ? "Hardware" : "Software"}</span>{/if}
-            {#if d.tonemap}<span class="state warn">Tonemap</span>{/if}
+            <Chip label={PLAN[d.plan] ?? titleCase(d.plan)} tone={planTone(d.plan)} />
+            {#if d.route === "TRANSCODE"}<Chip label={d.hardware ? "Hardware" : "Software"} tone={d.hardware ? "progress" : "neutral"} />{/if}
+            {#if d.tonemap}<Chip label="Tonemap" tone="warning" />{/if}
           </header>
 
           <div class="position">
@@ -101,7 +103,7 @@
           {#if d.reasons.length}
             <div class="reasons">
               {#each d.reasons as reason (reason.code)}
-                <Tip text={reason.code}>{#snippet children(props)}<span {...props} class="chip">{reason.description}</span>{/snippet}</Tip>
+                <Tip text={reason.code}>{#snippet children(props)}<Chip {...props} label={reason.description} />{/snippet}</Tip>
               {/each}
             </div>
           {/if}
@@ -127,7 +129,7 @@
               <div><dt>Video encoder</dt><dd class="mono">{d.encoder ?? "—"}</dd></div>
               <div><dt>Audio encoder</dt><dd class="mono">{d.audioEncoder ?? "—"}</dd></div>
               {#if t}
-                <div><dt>Job</dt><dd><span class="state" class:ok={t.status === "running"} class:bad={t.status === "failed"}>{t.status}</span></dd></div>
+                <div><dt>Job</dt><dd><Chip label={t.status} tone={t.status === "running" ? "success" : t.status === "failed" ? "danger" : "neutral"} /></dd></div>
                 <div><dt>Speed</dt><dd class:warn-text={t.speed != null && t.speed < 1}>{#if t.speed != null}<Num value={t.speed} format={(n) => `${n.toFixed(2)}×`} />{:else}—{/if}</dd></div>
                 <div><dt>Frame rate</dt><dd>{#if t.fps != null}<Num value={t.fps} format={(n) => `${n.toFixed(0)} fps`} />{:else}—{/if}</dd></div>
                 <div><dt>Encoded to</dt><dd>{t.outTimeMs != null ? timecode(t.outTimeMs) : "—"}</dd></div>
@@ -142,6 +144,8 @@
   {/if}
 </div>
 
+<MarkerSettings />
+
 <style>
   .streams { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr)); align-items: start; }
   .year { margin-left: 0.35em; font-weight: 500; }
@@ -155,7 +159,6 @@
   .head .spacer { flex: 0 0 0; }
   .position { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; font-size: 0.8rem; color: var(--text-2); }
   .reasons { display: flex; flex-wrap: wrap; gap: 6px; }
-  .reasons .chip { height: auto; min-height: 26px; padding-block: 4px; white-space: normal; }
   .row-label { font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); font-weight: 600; padding-left: 0 !important; width: 1%; white-space: nowrap; border-top: 1px solid var(--line); }
   .arrow { color: var(--accent); width: 1%; padding-inline: 2px !important; }
   .ffmpeg { padding-top: 12px; border-top: 1px solid var(--line); grid-template-columns: repeat(auto-fill, minmax(min(100%, 120px), 1fr)); }

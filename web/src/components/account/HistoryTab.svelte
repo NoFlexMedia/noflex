@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
+  import { kindLabel } from "$lib/books.js";
   import Check from "phosphor-svelte/lib/Check";
   import ClockCounterClockwise from "phosphor-svelte/lib/ClockCounterClockwise";
   import { graphql } from "$houdini";
@@ -65,7 +66,7 @@
     if (row.data.playCount > 1) parts.push(`played ${row.data.playCount}×`);
     return parts.join(" · ") || "Started";
   }
-  const meta = (work) => [work.kind === "EPISODE" ? subtitleFor(work) : work.year, titleCase(work.kind)].filter(Boolean).join(" · ");
+  const meta = (work) => [work.kind === "EPISODE" ? subtitleFor(work) : work.year, kindLabel(work.kind)].filter(Boolean).join(" · ");
 </script>
 
 {#if loading && !rows.length}

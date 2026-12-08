@@ -142,7 +142,7 @@
               <button class="tile" type="button" style:top="{row.y}px" style:left="{tile.x}px" style:width="{tile.width}px" style:height="{row.height}px" aria-label={`${tile.item.media === "VIDEO" ? "Video" : "Photo"}, ${when(tile.item.takenAt)}`} data-item={tile.item.id} onclick={() => (viewing = index)} disabled={!tile.item.previewUrl}>
                 {#if tile.item.thumbhash}<canvas use:thumbhash={tile.item.thumbhash} aria-hidden="true"></canvas>{/if}
                 {#if tile.item.thumbUrl}<img src={tile.item.thumbUrl} alt="" loading="lazy" decoding="async" draggable="false" />{/if}
-                {#if tile.item.media === "VIDEO"}<span class="badge" aria-hidden="true"><Play size={14} weight="fill" /></span>{/if}
+                {#if tile.item.media === "VIDEO"}<span class="type" aria-hidden="true"><Play size={14} weight="fill" /></span>{/if}
               </button>
             {/each}
           {/each}
@@ -236,7 +236,7 @@
   .body { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; margin-top: 3px; }
   .about { position: relative; display: block; width: 48px; height: 48px; margin-top: 6px; border-radius: var(--r-xs); overflow: hidden; background: var(--surface-2); }
   .about canvas, .about img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-  .badge { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: rgb(0 0 0 / 0.45); color: #fff; }
+  .type { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: rgb(0 0 0 / 0.45); color: #fff; }
   .viewer:focus { outline: none; }
   .viewer { position: fixed; inset: 0; z-index: 70; background: #000; animation: viewer-in 200ms var(--ease-out); }
   @keyframes viewer-in { from { opacity: 0; } }

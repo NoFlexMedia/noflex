@@ -8,8 +8,9 @@
   import { graphql } from "$houdini";
   import { bytes } from "$lib/format.js";
   import { attempt, confirmAction } from "$lib/ui.svelte.js";
+  import Chip from "$components/ui/Chip.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
-  import { ratio } from "./status/fmt.js";
+  import { chipTone, ratio } from "./status/fmt.js";
   import Meter from "./status/Meter.svelte";
 
   /**
@@ -76,11 +77,11 @@
 <li class="pack" class:active={pack.state === "DOWNLOADING" || pack.state === "UNPACKING"}>
   <div class="head">
     <strong>{pack.name}</strong>
-    {#if pack.recommended}<span class="state accent">Recommended for your hardware</span>{/if}
+    {#if pack.recommended}<Chip label="Recommended for your hardware" tone="progress" />{/if}
   </div>
   <p class="summary">{pack.summary}</p>
   <div class="meta">
-    {#each pack.vendors as vendor (vendor)}<span class="chip">{vendor}</span>{/each}
+    {#each pack.vendors as vendor (vendor)}<Chip label={vendor} />{/each}
     <span class="small faint tabular">{bytes(pack.downloadBytes)} download</span>
   </div>
 
@@ -100,8 +101,8 @@
 
   {#if status || SOURCE[pack.source]}
     <div class="status">
-      {#if SOURCE[pack.source]}<span class="state">{SOURCE[pack.source]}</span>{/if}
-      {#if status}<span class="state {status.tone}">{status.label}</span>{/if}
+      {#if SOURCE[pack.source]}<Chip label={SOURCE[pack.source]} />{/if}
+      {#if status}<Chip label={status.label} tone={chipTone(status.tone)} />{/if}
     </div>
   {/if}
   {#if pack.state === "LOAD_FAILED"}
@@ -139,7 +140,6 @@
   .head strong { font-weight: 600; }
   .summary { font-size: 0.86rem; color: var(--text-2); }
   .meta, .status, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
-  .meta .chip { height: 22px; font-size: 0.74rem; }
   .progress { display: grid; gap: 6px; }
   .progress-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .unpacking { display: flex; align-items: center; gap: 8px; font-size: 0.84rem; color: var(--text-2); }

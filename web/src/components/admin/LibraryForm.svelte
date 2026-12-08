@@ -10,6 +10,7 @@
   import Plus from "phosphor-svelte/lib/Plus";
   import X from "phosphor-svelte/lib/X";
   import ProviderLogo from "$components/ProviderLogo.svelte";
+  import Chip from "$components/ui/Chip.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
   import Select from "$components/ui/Select.svelte";
   import FolderList from "./FolderList.svelte";
@@ -17,7 +18,7 @@
   /** `library` null → create (centered dialog); otherwise edit (sheet). */
   let { open = $bindable(false), library = null, providers = [], credits = new Map(), onsaved } = $props();
 
-  const KINDS = ["MOVIES", "SHOWS", "MUSIC", "AUDIOBOOKS", "PHOTOS", "MIXED"].map((value) => ({ value, label: titleCase(value) }));
+  const KINDS = ["MOVIES", "SHOWS", "MUSIC", "BOOKS", "AUDIOBOOKS", "PHOTOS", "MIXED"].map((value) => ({ value, label: titleCase(value) }));
   const SCHEDULES = [
     { value: "DISABLED", label: "Manual only" },
     { value: "HOURLY", label: "Every hour" },
@@ -140,7 +141,11 @@
         {/if}
         {#if available.length}
           <div class="suggest" role="group" aria-label="Add a metadata provider">
-            {#each available as id (id)}<button type="button" class="chip outline" class:named={credits.has(id)} onclick={() => addProvider(id)}><Plus size={12} weight="bold" />{#if credits.get(id)?.logoUrl}<ProviderLogo credit={credits.get(id)} height={14} />{/if}{credits.get(id)?.name ?? id}</button>{/each}
+            {#each available as id (id)}
+              <Chip label={credits.get(id)?.name ?? id} look="outline" mono={!credits.has(id)} onclick={() => addProvider(id)}>
+                {#snippet leading()}<Plus class="icon" weight="bold" aria-hidden="true" />{#if credits.get(id)?.logoUrl}<ProviderLogo credit={credits.get(id)} height={14} />{/if}{/snippet}
+              </Chip>
+            {/each}
           </div>
         {/if}
         <small>Only these providers are used, in this order. The first that matches a title supplies all of its metadata; the next is tried only if it fails.</small>
@@ -176,9 +181,5 @@
   .id.missing { color: var(--text-3); text-decoration: line-through; }
   .none { margin: 0; color: var(--text-3); font-size: 0.86rem; }
   .suggest { display: flex; flex-wrap: wrap; gap: 6px; }
-  .suggest .chip { display: inline-flex; align-items: center; gap: 4px; }
-  .suggest .chip { cursor: pointer; font-family: ui-monospace, "SF Mono", Menlo, monospace; transition: border-color var(--t), color var(--t); }
-  .suggest .chip.named { font-family: inherit; }
-  .suggest .chip:hover { border-color: var(--text-3); color: var(--text); }
   @media (max-width: 520px) { .two { grid-template-columns: 1fr; } }
 </style>

@@ -8,6 +8,8 @@
   import { titleCase } from "$format";
   import { date } from "$lib/format.js";
   import { failure, refetch } from "$lib/graphql.js";
+  import { reporting } from "$lib/reports.svelte.js";
+  import { discovery } from "$lib/requests.svelte.js";
   import { app, logout } from "$lib/session.svelte.js";
   import State from "$components/State.svelte";
   import DevicesTab from "$components/account/DevicesTab.svelte";
@@ -15,14 +17,21 @@
   import HistoryTab from "$components/account/HistoryTab.svelte";
   import IntegrationsTab from "$components/account/IntegrationsTab.svelte";
   import PhotosTab from "$components/account/PhotosTab.svelte";
+  import ReportsTab from "$components/account/ReportsTab.svelte";
+  import RequestsTab from "$components/account/RequestsTab.svelte";
   import ProfileTab from "$components/account/ProfileTab.svelte";
   import ServersTab from "$components/account/ServersTab.svelte";
   import SmartTranscodingTab from "$components/account/SmartTranscodingTab.svelte";
+  import SidebarEditor from "$components/SidebarEditor.svelte";
   import Tabs from "$components/ui/Tabs.svelte";
 
   // Photos is there for anyone with a library, who may make one, or whom others share with.
   let photos = $derived(!!(app.photos.libraryId || app.photos.canCreate || app.photos.shared));
-  let tabs = $derived(["profile", "devices", "smart", ...(photos ? ["photos"] : []), "servers", "integrations", "downloads", "history"]);
+  // Requests are there wherever Discover is, and for anyone who already made some.
+  let requests = $derived(discovery.enabled || page.url.searchParams.get("tab") === "requests");
+  // Reports are there for anyone who may report, and for a notification about one.
+  let reports = $derived(reporting.allowed || page.url.searchParams.get("tab") === "reports");
+  let tabs = $derived(["profile", ...(requests ? ["requests"] : []), ...(reports ? ["reports"] : []), "devices", "smart", ...(photos ? ["photos"] : []), "sidebar", "servers", "integrations", "downloads", "history"]);
   let tab = $derived(tabs.includes(page.url.searchParams.get("tab") ?? "") ? page.url.searchParams.get("tab") : "profile");
 
   let { data: route } = $props();
@@ -31,9 +40,12 @@
   let activeJobs = $derived((data?.exportJobs.edges ?? []).filter(({ node: job }) => ["QUEUED", "RUNNING", "CANCEL_REQUESTED"].includes(job.status)).length);
   let items = $derived([
     { value: "profile", label: "Profile" },
+    ...(requests ? [{ value: "requests", label: "Requests" }] : []),
+    ...(reports ? [{ value: "reports", label: "Reports" }] : []),
     { value: "devices", label: "Devices & keys", count: data ? data.mySessions.length : null },
     { value: "smart", label: "Smart transcoding" },
     ...(photos ? [{ value: "photos", label: "Photos" }] : []),
+    { value: "sidebar", label: "Sidebar" },
     { value: "servers", label: "Servers" },
     { value: "integrations", label: "Integrations" },
     { value: "downloads", label: "Offline copies", count: activeJobs || null },
@@ -67,10 +79,13 @@
       <div class="panel-body"><State kind="error" title="Your account didn’t load" message={failure($account)} action={() => refetch(account)} /></div>
     {:else}
       <BitsTabs.Content value="profile" class="panel-body"><ProfileTab {account} /></BitsTabs.Content>
+      {#if requests}<BitsTabs.Content value="requests" class="panel-body">{#if tab === "requests"}<RequestsTab />{/if}</BitsTabs.Content>{/if}
+      {#if reports}<BitsTabs.Content value="reports" class="panel-body">{#if tab === "reports"}<ReportsTab />{/if}</BitsTabs.Content>{/if}
       <BitsTabs.Content value="devices" class="panel-body"><DevicesTab {account} /></BitsTabs.Content>
       <BitsTabs.Content value="smart" class="panel-body"><SmartTranscodingTab /></BitsTabs.Content>
       <!-- Read only while it shows: it asks after several things, and follows a conversion. -->
       {#if photos}<BitsTabs.Content value="photos" class="panel-body">{#if tab === "photos"}<PhotosTab />{/if}</BitsTabs.Content>{/if}
+      <BitsTabs.Content value="sidebar" class="panel-body"><SidebarEditor /></BitsTabs.Content>
       <BitsTabs.Content value="servers" class="panel-body"><ServersTab /></BitsTabs.Content>
       <BitsTabs.Content value="integrations" class="panel-body"><IntegrationsTab {account} /></BitsTabs.Content>
       <BitsTabs.Content value="downloads" class="panel-body"><DownloadsTab {account} /></BitsTabs.Content>

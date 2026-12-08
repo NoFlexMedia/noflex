@@ -8,6 +8,7 @@
   import PencilSimple from "phosphor-svelte/lib/PencilSimple";
   import Play from "phosphor-svelte/lib/Play";
   import Plug from "phosphor-svelte/lib/Plug";
+  import PlugsConnected from "phosphor-svelte/lib/PlugsConnected";
   import ShieldCheck from "phosphor-svelte/lib/ShieldCheck";
   import { untrack } from "svelte";
   import { AdminPluginEventsAddedStore, AdminPluginEventsStore, ClearPluginOverrideStore, graphql } from "$houdini";
@@ -18,12 +19,14 @@
   import { attempt, confirmAction, toast } from "$lib/ui.svelte.js";
   import ProviderLogo from "$components/ProviderLogo.svelte";
   import State from "$components/State.svelte";
+  import Chip from "$components/ui/Chip.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
   import Select from "$components/ui/Select.svelte";
   import { ago, interval } from "$components/account/relative.js";
-  import { size, stamp } from "./status/fmt.js";
+  import { chipTone, size, stamp } from "./status/fmt.js";
   import { liveStatus, useLiveStatus } from "./status/live.svelte.js";
   import PluginAccess, { offersAccess } from "./PluginAccess.svelte";
+  import PluginConnections from "./PluginConnections.svelte";
   import PluginSettings from "./PluginSettings.svelte";
 
   /** `admin` is the page's Admin store. */
@@ -58,7 +61,7 @@
     if (removed) toast(`Removed ${count(removed.tagAssignments, "tag", "tags")} and ${count(removed.collections, "collection", "collections")}`, "success");
   }
 
-  const HOOKS = ["METADATA", "IMAGE", "SUBTITLE", "EVENT_CONSUMER", "USER_LINK", "AUTH", "EMBEDDER", "RATINGS", "MAP_TILES", "HTTP_ROUTES", "PROVIDER_OPERATIONS", "BACKGROUND"];
+  const HOOKS = ["METADATA", "IMAGE", "SUBTITLE", "SEGMENTS", "DISCOVERY", "ACQUISITION", "EVENT_CONSUMER", "USER_LINK", "AUTH", "EMBEDDER", "RATINGS", "MAP_TILES", "HTTP_ROUTES", "PROVIDER_OPERATIONS", "BACKGROUND"];
   const KINDS = ["MOVIE", "SERIES", "SEASON", "EPISODE", "ALBUM", "TRACK", "ARTIST", "AUDIO_BOOK", "PHOTO"];
   const HOOK_LABEL = {
     EVENT_CONSUMER: "Event consumer",
@@ -67,6 +70,9 @@
     HTTP_ROUTES: "HTTP routes",
     PROVIDER_OPERATIONS: "Provider operations",
     ANALYSIS_PROVIDER: "Analysis provider",
+    SEGMENTS: "Skip markers",
+    DISCOVERY: "Discovery",
+    ACQUISITION: "Requests",
   };
   const hookLabel = (hook) => HOOK_LABEL[hook] ?? titleCase(hook);
 
@@ -86,6 +92,11 @@
   let settingsOpen = $state(false);
   let settingsId = $state(null);
   let settingsPlugin = $derived(plugins.find((plugin) => plugin.id === settingsId) ?? null);
+
+  // ---- Connections ----
+  let connectionsOpen = $state(false);
+  let connectionsId = $state(null);
+  let connectionsPlugin = $derived(plugins.find((plugin) => plugin.id === connectionsId) ?? null);
 
   // ---- Access ----
   let accessOpen = $state(false);
@@ -171,11 +182,11 @@
 {:else}
   {#if pluginHealth}
     <div class="summary">
-      <span class="state ok">{pluginHealth.loaded - pluginHealth.circuitOpen} healthy</span>
-      {#if pluginHealth.circuitOpen}<span class="state bad">{pluginHealth.circuitOpen} disabled</span>{/if}
-      <span class="state" class:warn={pluginHealth.instanceRestarts}>{pluginHealth.instanceRestarts} restarts</span>
-      <span class="state" class:bad={pluginHealth.traps}>{pluginHealth.traps} traps since start</span>
-      <span class="state" class:bad={pluginHealth.loadFailures}>{pluginHealth.loadFailures} load failures</span>
+      <Chip label="{pluginHealth.loaded - pluginHealth.circuitOpen} healthy" tone="success" />
+      {#if pluginHealth.circuitOpen}<Chip label="{pluginHealth.circuitOpen} disabled" tone="danger" />{/if}
+      <Chip label="{pluginHealth.instanceRestarts} restarts" tone={pluginHealth.instanceRestarts ? "warning" : "neutral"} />
+      <Chip label="{pluginHealth.traps} traps since start" tone={pluginHealth.traps ? "danger" : "neutral"} />
+      <Chip label="{pluginHealth.loadFailures} load failures" tone={pluginHealth.loadFailures ? "danger" : "neutral"} />
     </div>
   {/if}
   <div class="plugins stagger">
@@ -194,7 +205,7 @@
         </header>
         {#if vital.detail}<p class="detail" class:bad={plugin.circuitOpen}>{vital.detail}</p>{/if}
 
-        <div class="hooks">{#each plugin.hooks as hook}<span class="chip">{hookLabel(hook)}</span>{/each}</div>
+        <div class="hooks">{#each plugin.hooks as hook}<Chip label={hookLabel(hook)} />{/each}</div>
 
         <dl class="facts">
           <div><dt>Plugin API</dt><dd class="mono">{plugin.apiVersion}</dd></div>
@@ -222,8 +233,20 @@
           </div>
         {/if}
 
-        {#if plugin.settings.length || offersAccess(plugin.access) || webUrl(plugin.homepage) || writesLibrary(plugin)}
+        {#if plugin.connectionSchema}
+          <div class="links">
+            <p class="eyebrow">{plugin.connectionSchema.label}s</p>
+            {#if plugin.connections.length}
+              <ul>{#each plugin.connections as connection (connection.id)}<li><Chip label={connection.name} /></li>{/each}</ul>
+            {:else}
+              <p class="faint none">None yet. Add one to send requests to it.</p>
+            {/if}
+          </div>
+        {/if}
+
+        {#if plugin.settings.length || plugin.connectionSchema || offersAccess(plugin.access) || webUrl(plugin.homepage) || writesLibrary(plugin)}
           <div class="foot">
+            {#if plugin.connectionSchema}<button class="btn sm" onclick={() => { connectionsId = plugin.id; connectionsOpen = true; }}><PlugsConnected size={15} />{plugin.connectionSchema.label}s</button>{/if}
             {#if plugin.settings.length}<button class="btn sm" onclick={() => { settingsId = plugin.id; settingsOpen = true; }}><GearSix size={15} />Settings</button>{/if}
             {#if offersAccess(plugin.access)}<button class="btn sm" onclick={() => { accessId = plugin.id; accessOpen = true; }}><ShieldCheck size={15} />Access</button>{/if}
             {#if writesLibrary(plugin)}<button class="btn danger sm" onclick={() => removePluginData(plugin)}><Broom size={15} />Remove its data</button>{/if}
@@ -252,7 +275,7 @@
                   <td><strong>{pluginName.get(row.pluginId) ?? row.pluginId}</strong></td>
                   <td>{hookLabel(row.hook)}</td>
                   <td>{titleCase(row.workKind)}</td>
-                  <td>{#if row.adminSet}<span class="state accent">Admin</span>{:else}<span class="faint">Default</span>{/if}</td>
+                  <td>{#if row.adminSet}<Chip label="Admin" tone="progress" />{:else}<span class="faint">Default</span>{/if}</td>
                   <td class="num tabular">{row.priority}</td>
                   <td class="num actions">
                     <button class="icon-btn sm" aria-label="Edit override for {pluginName.get(row.pluginId) ?? row.pluginId}" onclick={() => edit(row)}><PencilSimple size={15} /></button>
@@ -290,7 +313,7 @@
             {@const kind = EVENT[node.event.kind] ?? { tone: "", label: node.event.kind }}
             <li>
               <time class="tabular" datetime={node.at} title={stamp(node.at)}>{ago(node.at)}</time>
-              <span class="state {kind.tone}">{kind.label}</span>
+              <Chip label={kind.label} tone={chipTone(kind.tone)} />
               <span class="ev">
                 <strong>{node.event.pluginId ? (pluginName.get(node.event.pluginId) ?? node.event.pluginId) : fileName(node.event.path)}</strong>
                 <small>
@@ -313,6 +336,7 @@
 {/if}
 
 <PluginSettings bind:open={settingsOpen} plugin={settingsPlugin} />
+<PluginConnections bind:open={connectionsOpen} plugin={connectionsPlugin} />
 <PluginAccess bind:open={accessOpen} plugin={accessPlugin} users={$admin.data?.users ?? []} libraries={$admin.data?.libraries ?? []} {plugins} />
 
 <Dialog bind:open={run.open} title="Run {run.task?.name ?? 'task'} now" description="Queues one extra run of {run.plugin?.displayName ?? 'this plugin'}’s task, outside its regular schedule." width={480}>
@@ -348,6 +372,9 @@
   .caps { display: flex; flex-wrap: wrap; gap: 5px; }
   .caps code { padding: 3px 8px; border-radius: 6px; background: rgb(0 0 0 / 0.25); color: var(--text-2); font-size: 0.76rem; }
   .tasks { border-top: 1px solid var(--line); padding-top: 12px; }
+  .links { border-top: 1px solid var(--line); padding-top: 12px; }
+  .links ul { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .links .none { font-size: 0.84rem; margin-top: 6px; }
   .tasks .list li { padding-block: 10px; }
   .what { flex: 1; display: grid; gap: 1px; min-width: 0; }
   .what strong { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.86rem; }
@@ -367,7 +394,6 @@
   .events li { display: grid; grid-template-columns: 9rem 7.5rem minmax(0, 1fr); align-items: baseline; gap: 12px; padding: 9px 2px; border-top: 1px solid var(--line); font-size: 0.86rem; }
   .events li:first-child { border-top: 0; }
   .events time { color: var(--text-3); font-size: 0.8rem; }
-  .events .state { justify-self: start; }
   .ev { min-width: 0; }
   .events small { display: block; color: var(--text-3); font-size: 0.8rem; overflow-wrap: anywhere; }
   .events strong { font-weight: 600; }

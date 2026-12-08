@@ -20,6 +20,8 @@
   import { ago } from "$components/account/relative.js";
   import Artwork from "$components/Artwork.svelte";
   import State from "$components/State.svelte";
+  import Badge from "$components/ui/Badge.svelte";
+  import Chip from "$components/ui/Chip.svelte";
 
   let { data: route } = $props();
   let rooms = $derived(route.rooms);
@@ -144,14 +146,14 @@
       </div>
 
       <aside class="people">
-        <header><UsersThree size={18} /><h3>In this room</h3><span class="faint tabular">{focused.members?.length ?? 0}</span></header>
+        <header><UsersThree size={18} /><h3>In this room</h3><Badge quiet count={focused.members?.length ?? 0} label="{focused.members?.length ?? 0} in this room" /></header>
         <ul>
           {#each focused.members ?? [] as member (member.userId)}
             <li>
               <Avatar user={{ name: memberName(member), avatarUrl: member.avatarUrl }} />
               <span class="who"><strong>{memberName(member)}</strong><small>{member.userId === focused.hostUserId ? `Opened ${ago(member.joinedAt)}` : `Joined ${ago(member.joinedAt)}`}</small></span>
-              {#if member.userId === app.viewer.id}<span class="chip">You</span>{/if}
-              {#if member.userId === focused.hostUserId}<span class="chip accent">Host</span>{/if}
+              {#if member.userId === app.viewer.id}<Chip label="You" />{/if}
+              {#if member.userId === focused.hostUserId}<Chip label="Host" tone="progress" />{/if}
             </li>
           {/each}
         </ul>
@@ -163,7 +165,7 @@
 
   {#if !focused || others.length}
     <section class="section">
-      <div class="section-head"><h2>{focused ? "Other rooms" : "Open rooms"}</h2>{#if others.length}<span class="faint">{others.length}</span>{/if}</div>
+      <div class="section-head"><h2>{focused ? "Other rooms" : "Open rooms"}</h2>{#if others.length}<Badge quiet count={others.length} label="{others.length} {others.length === 1 ? 'room' : 'rooms'}" />{/if}</div>
       {#if $rooms.fetching && !$rooms.data}
         <div class="grid" aria-hidden="true">{#each Array(3) as _}<div class="room"><div class="skeleton thumb-skel"></div><div class="meta"><div><div class="skeleton line-skel"></div><div class="skeleton line-skel short"></div></div></div></div>{/each}</div>
       {:else if failure($rooms) && !$rooms.data}
@@ -176,7 +178,7 @@
             <article class="room" style:--i={index}>
               <button class="thumb" onclick={() => open(room)} aria-label="Open room for {room.work?.title ?? 'this title'}">
                 {#if room.work}<Artwork work={room.work} kind="thumb" width={360} />{:else}<div class="blank"><Broadcast size={30} /></div>{/if}
-                <span class="state"><span class="dot {room.state === 'PLAYING' ? 'live' : 'on'}"></span>{titleCase(room.state)}</span>
+                <span class="state"><Chip label={titleCase(room.state)} icon={room.state === "PLAYING" ? Play : undefined} tone={room.state === "PLAYING" ? "progress" : "neutral"} solid /></span>
                 <span class="go">Open room</span>
               </button>
               <div class="meta">
@@ -217,7 +219,6 @@
   .who { display: grid; flex: 1; min-width: 0; }
   .who strong { font-weight: 600; font-size: 0.92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .who small { color: var(--text-3); font-size: 0.78rem; }
-  .people .chip { height: 22px; font-size: 0.72rem; flex: none; }
   .alone { color: var(--text-3); font-size: 0.86rem; }
   .invite { width: 100%; justify-content: center; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 20px; }
@@ -226,7 +227,7 @@
   .thumb { position: relative; display: block; width: 100%; }
   .thumb :global(.art) { border-radius: 0; }
   .blank { display: grid; place-items: center; aspect-ratio: 16 / 9; height: 100%; background: var(--surface-2); color: var(--text-3); }
-  .state { position: absolute; left: 12px; top: 12px; display: inline-flex; align-items: center; gap: 8px; height: 26px; padding: 0 10px; border-radius: 99px; background: rgb(0 0 0 / 0.6); backdrop-filter: blur(10px); font-size: 0.76rem; font-weight: 650; }
+  .state { position: absolute; left: 12px; top: 12px; display: flex; max-width: calc(100% - 24px); }
   .go { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(0 0 0 / 0.35); font-weight: 650; opacity: 0; transition: opacity var(--t); }
   .thumb:hover .go, .thumb:focus-visible .go { opacity: 1; }
   .meta { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 16px; }

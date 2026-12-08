@@ -2,6 +2,7 @@
 <script>
   import ArrowRight from "phosphor-svelte/lib/ArrowRight";
   import ArrowsClockwise from "phosphor-svelte/lib/ArrowsClockwise";
+  import Book from "phosphor-svelte/lib/Book";
   import BookOpen from "phosphor-svelte/lib/BookOpen";
   import Books from "phosphor-svelte/lib/Books";
   import CaretRight from "phosphor-svelte/lib/CaretRight";
@@ -23,6 +24,7 @@
   import { ScanWatch } from "$lib/scans.svelte.js";
   import { ask, attempt, toast } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
+  import Chip from "$components/ui/Chip.svelte";
   import Menu from "$components/ui/Menu.svelte";
   import MenuItem from "$components/ui/MenuItem.svelte";
   import Tip from "$components/ui/Tip.svelte";
@@ -37,7 +39,7 @@
   `);
   const updateConfig = new UpdateLibraryConfigStore();
 
-  const KIND_ICON = { MOVIES: FilmStrip, SHOWS: Television, MUSIC: MusicNotes, AUDIOBOOKS: BookOpen, PHOTOS: ImageIcon, MIXED: Stack };
+  const KIND_ICON = { MOVIES: FilmStrip, SHOWS: Television, MUSIC: MusicNotes, AUDIOBOOKS: BookOpen, BOOKS: Book, PHOTOS: ImageIcon, MIXED: Stack };
   const SCHEDULE = { DISABLED: "Manual only", HOURLY: "Hourly", DAILY: "Daily", WEEKLY: "Weekly" };
 
   let libraries = $derived($admin.data?.libraries ?? []);
@@ -136,13 +138,13 @@
           <span class="spacer"></span>
           <span class="status" aria-live="polite">
             {#if isRunning}
-              <span class="chip accent"><span class="spinner sm"></span>Scanning <span class="tabular">{elapsed(scanState)}</span></span>
+              <Chip label="Scanning" detail={elapsed(scanState)} tone="progress" size="regular">{#snippet leading()}<span class="spinner icon" aria-hidden="true"></span>{/snippet}</Chip>
             {:else if scanState?.state === "FAILED"}
-              <Tip text={scanState.error ?? "Unknown error"}>{#snippet children(props)}<button {...props} class="chip danger" onclick={() => status(library)}><WarningCircle size={13} />Scan failed</button>{/snippet}</Tip>
+              <Tip text={scanState.error ?? "Unknown error"}>{#snippet children(props)}<Chip {...props} label="Scan failed" icon={WarningCircle} tone="danger" size="regular" onclick={() => status(library)} />{/snippet}</Tip>
             {:else if scanState?.state === "COMPLETED"}
-              <Tip text={summary(scanState.summary)}>{#snippet children(props)}<button {...props} class="chip" onclick={() => status(library)}><span class="dot on"></span>Scanned {ago(scanState.finishedAt)}</button>{/snippet}</Tip>
+              <Tip text={summary(scanState.summary)}>{#snippet children(props)}<Chip {...props} label="Scanned {ago(scanState.finishedAt)}" icon={CheckCircle} size="regular" onclick={() => status(library)} />{/snippet}</Tip>
             {:else if scanState?.state === "CANCELLED"}
-              <Tip text={summary(scanState.summary)}>{#snippet children(props)}<button {...props} class="chip" onclick={() => status(library)}><StopCircle size={13} />Scan cancelled {ago(scanState.finishedAt)}</button>{/snippet}</Tip>
+              <Tip text={summary(scanState.summary)}>{#snippet children(props)}<Chip {...props} label="Scan cancelled {ago(scanState.finishedAt)}" icon={StopCircle} size="regular" onclick={() => status(library)} />{/snippet}</Tip>
             {/if}
           </span>
           <Menu width={220}>
@@ -167,7 +169,7 @@
           <div>
             <dt>Metadata</dt>
             <dd class="chain">
-              {#each library.config.preferredProviders as provider, position}{#if position}<CaretRight size={13} />{/if}<span class="chip">{provider}</span>{:else}<span class="faint">Default order</span>{/each}
+              {#each library.config.preferredProviders as provider, position}{#if position}<CaretRight size={13} />{/if}<Chip label={provider} mono />{:else}<span class="faint">Default order</span>{/each}
             </dd>
           </div>
           <div><dt>Rescans</dt><dd>{SCHEDULE[library.config.scanSchedule] ?? titleCase(library.config.scanSchedule)}</dd></div>
@@ -216,10 +218,6 @@
   .title h2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .title a:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--text-3); }
   .status { display: contents; }
-  .status .chip { height: 28px; }
-  .status button.chip { cursor: pointer; }
-  .chip .spinner { width: 12px; height: 12px; border-width: 1.6px; }
-  .chip .dot { width: 6px; height: 6px; box-shadow: none; }
   .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px 22px; flex: 1; }
   .facts .full { grid-column: 1 / -1; }
   dt { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-3); margin-bottom: 5px; }
@@ -228,7 +226,6 @@
   .paths { display: grid; gap: 4px; }
   .paths code { display: block; padding: 6px 10px; border-radius: 8px; background: rgb(0 0 0 / 0.25); color: var(--text-2); overflow-wrap: anywhere; }
   .chain { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; color: var(--text-3); }
-  .chain .chip { height: 24px; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
   .summary { display: flex; align-items: center; gap: 7px; margin-top: 16px; color: var(--text-3); font-size: 0.82rem; }
   .summary :global(svg) { color: var(--success); }
   footer { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }

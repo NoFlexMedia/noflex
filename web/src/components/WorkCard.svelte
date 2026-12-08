@@ -3,9 +3,12 @@
   import Check from "phosphor-svelte/lib/Check";
   import DotsThreeVertical from "phosphor-svelte/lib/DotsThreeVertical";
   import Play from "phosphor-svelte/lib/Play";
+  import BookOpen from "phosphor-svelte/lib/BookOpen";
+  import Headphones from "phosphor-svelte/lib/Headphones";
   import { tilt } from "$lib/actions/index.js";
-  import { titleCase } from "$format";
+  import { kindLabel, readFraction } from "$lib/books.js";
   import { player, subtitleFor } from "$lib/playback.svelte.js";
+  import { audiobook } from "$lib/audiobook.svelte.js";
   import { markMorph } from "$lib/transition.js";
   import { isContainer, playTitle } from "$lib/workActions.svelte.js";
   import { openWorkMenu, pointAnchor, workMenu } from "$lib/workMenu.svelte.js";
@@ -19,19 +22,22 @@
   let more = $state();
   let progress = $derived.by(() => {
     const data = work.userData;
+    if (work.kind === "BOOK") return readFraction(data);
     if (!data || data.played || !data.positionMs || !work.runtimeMs) return null;
     return Math.min(1, data.positionMs / work.runtimeMs);
   });
+  let verb = $derived(work.kind === "BOOK" ? "Read" : work.kind === "AUDIO_BOOK" ? "Listen to" : "Play");
+  let PlayGlyph = $derived(work.kind === "BOOK" ? BookOpen : work.kind === "AUDIO_BOOK" ? Headphones : Play);
   // Where a list asks for the series, an episode leads with it: "Low Water" means
   // nothing on its own. Unmatched episodes are only titled with their number.
   let series = $derived(work.kind === "EPISODE" ? work.seriesTitle : null);
   let heading = $derived(series ?? work.title);
   let episodeTitle = $derived(series && !/^episode \d+$/i.test(work.title) ? work.title : "");
   let label = $derived(series ? [series, subtitleFor(work), episodeTitle].filter(Boolean).join(", ") : work.title);
-  let line = $derived(meta ?? ([subtitleFor(work), episodeTitle, work.kind !== "EPISODE" ? titleCase(work.kind) : "", work.server?.name].filter(Boolean).join(" · ")));
+  let line = $derived(meta ?? ([subtitleFor(work), episodeTitle, work.kind !== "EPISODE" ? kindLabel(work.kind) : "", work.server?.name].filter(Boolean).join(" · ")));
   let href = $derived(work.server ? `/works/${work.id}?server=${work.server.id}` : `/works/${work.id}`);
 
-  let playing = $derived(player.preparing === work.id);
+  let playing = $derived(player.preparing === work.id || audiobook.preparing === work.id);
   let playable = $derived(!isContainer(work));
 
   // ---- the card's menu: the kebab, a right click, or a long press -------------
@@ -92,11 +98,11 @@
   <!-- Preloading a linked server's title would switch servers for a page we may not open. -->
   <a class="hit" {href} bind:this={link} data-sveltekit-preload-data={work.server ? "off" : undefined} onclick={open} aria-label={label}>
     <div class="frame" use:tilt>
-      <Artwork {work} kind={wide ? "thumb" : "poster"} {width} {eager} />
+      <Artwork {work} kind={wide ? "thumb" : "poster"} {width} {eager} contain={!wide && work.kind === "AUDIO_BOOK"} />
       <span class="glare" aria-hidden="true"></span>
       {#if work.userData?.played}<span class="watched" title="Watched"><Check size={13} weight="bold" /></span>{/if}
       {#if wide}<span class="wide-title"><strong>{heading}</strong>{#if line}<small>{line}</small>{/if}</span>{/if}
-      {#if progress != null}<span class="progress" aria-label="{Math.round(progress * 100)}% watched"><span style:width="{progress * 100}%"></span></span>{/if}
+      {#if progress != null}<span class="progress" aria-label="{Math.round(progress * 100)}% {work.kind === "BOOK" ? "read" : work.kind === "AUDIO_BOOK" ? "listened" : "watched"}"><span style:width="{progress * 100}%"></span></span>{/if}
     </div>
     {#if !wide}
       <span class="caption"><strong>{heading}</strong>{#if line}<small>{line}</small>{/if}</span>
@@ -105,8 +111,8 @@
   <!-- Over the artwork, whichever shape it is, and beside the link rather than in it. -->
   <div class="over">
     {#if playable}
-      <button class="quick-play" class:busy={playing} aria-label="Play {label}" onclick={() => playTitle(work)} disabled={playing}>
-        {#if playing}<span class="spinner sm"></span>{:else}<Play size={16} weight="fill" />{/if}
+      <button class="quick-play" class:busy={playing} class:book={PlayGlyph !== Play} aria-label="{verb} {label}" onclick={() => playTitle(work)} disabled={playing}>
+        {#if playing}<span class="spinner sm"></span>{:else}<PlayGlyph size={16} weight="fill" />{/if}
       </button>
     {/if}
     <button class="more" bind:this={more} aria-label="More for {label}" aria-haspopup="menu" aria-expanded={menuOpen} onclick={() => menu(more, false)}><DotsThreeVertical size={18} weight="bold" /></button>
@@ -162,6 +168,7 @@
     transition: opacity 260ms var(--ease-out), transform 360ms var(--ease-spring), background var(--t);
   }
   .quick-play :global(svg) { margin-left: 2px; }
+  .quick-play.book :global(svg) { margin-left: 0; }
   .card:hover .quick-play, .quick-play:focus-visible, .quick-play.busy { opacity: 1; transform: none; }
   .quick-play:hover { background: var(--accent); }
   .quick-play:active { transform: scale(0.9); }

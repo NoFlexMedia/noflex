@@ -1,7 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import MapPin from "phosphor-svelte/lib/MapPin";
-  import X from "phosphor-svelte/lib/X";
   import { PhotoAssetsByIdStore } from "$houdini";
   import { failure, refetch, request } from "$lib/graphql.js";
   import { ListTimeline } from "$lib/photos/list.svelte.js";
@@ -12,6 +11,7 @@
   import PhotosHeader from "$components/photos/PhotosHeader.svelte";
   import PlacesMap from "$components/photos/PlacesMap.svelte";
   import ScopeView from "$components/photos/ScopeView.svelte";
+  import Chip from "$components/ui/Chip.svelte";
 
   let { data } = $props();
   let store = $derived(data.places);
@@ -83,7 +83,7 @@
       <div class="side-col">
         {#if picked}
           <div class="filter">
-            <span class="pill"><MapPin size={15} weight="fill" />{picked.count.toLocaleString()} {picked.count === 1 ? "photo" : "photos"} here<button class="pill-clear" type="button" aria-label="Show all places" title="Show all places" onclick={clear}><X size={12} weight="bold" /></button></span>
+            <span class="arrive"><Chip label="{picked.count.toLocaleString()} {picked.count === 1 ? 'photo' : 'photos'} here" icon={MapPin} size="regular" selected title="Show all places" onremove={clear} /></span>
           </div>
           {#if picked.error && !picked.timeline.loaded}
             <State kind="error" compact title="These photos couldn’t load" message={picked.error} action={() => { picked.error = ""; picked.timeline.refresh().catch((cause) => (picked.error = cause.message)); }} />
@@ -142,11 +142,8 @@
   .side-col { min-width: 0; }
   .lead { color: var(--text-2); font-size: 0.92rem; margin-bottom: 18px; }
   .filter { position: sticky; top: calc(var(--topbar-h) + 8px); z-index: 3; display: flex; margin-bottom: 6px; }
-  .pill { position: relative; display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 34px 0 12px; border: 1px solid rgb(212 255 90 / 0.4); border-radius: 99px; background: var(--accent-soft); color: var(--text); font-size: 0.86rem; font-weight: 600; backdrop-filter: blur(14px); animation: pill-in 300ms var(--ease-spring); }
-  .pill :global(svg:first-child) { color: var(--accent); }
-  @keyframes pill-in { from { scale: 0.9; opacity: 0; } }
-  .pill-clear { position: absolute; right: 6px; top: 50%; translate: 0 -50%; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: var(--text-2); transition: background var(--t-fast), color var(--t-fast); }
-  .pill-clear:hover { background: var(--surface-3); color: var(--text); }
+  .arrive { display: flex; animation: arrive 300ms var(--ease-spring); }
+  @keyframes arrive { from { scale: 0.9; opacity: 0; } }
   .more { display: grid; justify-items: center; gap: 10px; margin-top: 20px; color: var(--text-3); font-size: 0.88rem; }
   section + section { margin-top: 30px; }
   h2 { font-size: 1.05rem; font-weight: 650; margin-bottom: 14px; display: flex; align-items: baseline; gap: 10px; }
@@ -163,5 +160,5 @@
   .credit { margin-top: 30px; color: var(--text-3); font-size: 0.8rem; }
   .credit a { text-decoration: underline; }
   @media (max-width: 759px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; } }
-  @media (prefers-reduced-motion: reduce) { .pill { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { .arrive { animation: none; } }
 </style>

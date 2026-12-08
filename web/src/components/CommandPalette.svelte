@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
+  import { kindLabel as workKindLabel } from "$lib/books.js";
   import ArrowRight from "phosphor-svelte/lib/ArrowRight";
   import Books from "phosphor-svelte/lib/Books";
   import Broadcast from "phosphor-svelte/lib/Broadcast";
@@ -166,7 +167,7 @@
                       <span class="text"><strong>Search photos for “{query}”</strong>{#if photoFirst}<small>Enter</small>{/if}</span>
                     {:else if entry.kind === "work"}
                       <span class="thumb"><Artwork work={entry.work} width={36} /></span>
-                      <span class="text"><strong>{entry.work.title}</strong><small>{[subtitleFor(entry.work), titleCase(entry.work.kind)].filter(Boolean).join(" · ")}</small></span>
+                      <span class="text"><strong>{entry.work.title}</strong><small>{[subtitleFor(entry.work), workKindLabel(entry.work.kind)].filter(Boolean).join(" · ")}</small></span>
                     {:else}
                       <span class="icon"><entry.icon size={18} /></span>
                       <span class="text"><strong>{entry.label}</strong>{#if entry.hint}<small>{entry.hint}</small>{/if}</span>

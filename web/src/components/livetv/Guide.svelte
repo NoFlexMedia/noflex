@@ -80,7 +80,7 @@
           {#each slots as slot (slot.x)}
             <span class="slot" style:--x={slot.x}>{#if slot.day}<b>{slot.day}</b>{/if}{slot.label}</span>
           {/each}
-          {#if nowX >= 0 && nowX <= span}<span class="now-pill" style:--x={nowX}>{time.format(now)}</span>{/if}
+          {#if nowX >= 0 && nowX <= span}<span class="now-mark" style:--x={nowX}>{time.format(now)}</span>{/if}
         </div>
       </div>
 
@@ -143,7 +143,7 @@
   .times { position: relative; flex: none; width: calc(var(--span) * var(--ppm)); }
   .slot { position: absolute; top: 0; bottom: 0; left: calc(var(--x) * var(--ppm)); display: flex; align-items: center; gap: 6px; padding-left: 10px; font-size: 0.78rem; font-weight: 600; color: var(--text-3); white-space: nowrap; border-left: 1px solid var(--line); }
   .slot b { color: var(--accent); font-weight: 700; }
-  .now-pill { position: absolute; bottom: 6px; left: calc(var(--x) * var(--ppm)); translate: -50% 0; padding: 2px 7px; border-radius: 99px; background: #ff4d5e; color: #fff; font-size: 0.7rem; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; transition: left var(--t-slow) var(--ease-out); }
+  .now-mark { position: absolute; bottom: 6px; left: calc(var(--x) * var(--ppm)); translate: -50% 0; padding: 2px 7px; border-radius: 99px; background: #ff4d5e; color: #fff; font-size: 0.7rem; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; transition: left var(--t-slow) var(--ease-out); }
   .row { display: flex; height: var(--row); border-bottom: 1px solid var(--line); }
   .row:last-of-type { border-bottom: 0; }
   .ch { position: sticky; left: 0; z-index: 2; display: flex; align-items: center; gap: 11px; width: var(--ch); flex: none; padding: 0 12px; background: var(--bg-raised); border-right: 1px solid var(--line); text-align: left; transition: background var(--t); }

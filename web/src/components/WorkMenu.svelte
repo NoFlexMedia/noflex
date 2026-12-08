@@ -4,6 +4,7 @@
   import { DropdownMenu } from "bits-ui";
   import ArrowCounterClockwise from "phosphor-svelte/lib/ArrowCounterClockwise";
   import Books from "phosphor-svelte/lib/Books";
+  import BookmarkSimple from "phosphor-svelte/lib/BookmarkSimple";
   import Broadcast from "phosphor-svelte/lib/Broadcast";
   import CardsThree from "phosphor-svelte/lib/CardsThree";
   import CaretLeft from "phosphor-svelte/lib/CaretLeft";
@@ -13,10 +14,13 @@
   import DownloadSimple from "phosphor-svelte/lib/DownloadSimple";
   import FilmStrip from "phosphor-svelte/lib/FilmStrip";
   import Heart from "phosphor-svelte/lib/Heart";
+  import Flag from "phosphor-svelte/lib/Flag";
   import Info from "phosphor-svelte/lib/Info";
   import Link from "phosphor-svelte/lib/Link";
   import ListNumbers from "phosphor-svelte/lib/ListNumbers";
   import Play from "phosphor-svelte/lib/Play";
+  import BookOpen from "phosphor-svelte/lib/BookOpen";
+  import Headphones from "phosphor-svelte/lib/Headphones";
   import Plus from "phosphor-svelte/lib/Plus";
   import Sparkle from "phosphor-svelte/lib/Sparkle";
   import Television from "phosphor-svelte/lib/Television";
@@ -27,6 +31,8 @@
   import { bytes } from "$lib/format.js";
   import { fetchQuery, refetch } from "$lib/graphql.js";
   import { resolvePlayable, subtitleFor } from "$lib/playback.svelte.js";
+  import { isBook, markWords, readFraction } from "$lib/books.js";
+  import { ensureWatchlist, onWatchlist, toggleWatchlist, watchable } from "$lib/requests.svelte.js";
   import { servers } from "$lib/servers.svelte.js";
   import { app } from "$lib/session.svelte.js";
   import { markMorph } from "$lib/transition.js";
@@ -34,6 +40,7 @@
   import {
     addToLibraryCollection,
     addToPlaylist,
+    canReport,
     copyLink,
     exportEdition,
     fileLabel,
@@ -48,6 +55,7 @@
     RESUME_AFTER_MS,
     setWatched,
     started,
+    reportProblem,
     startWatchRoom,
     toggleFavorite,
     toggleSmartMark,
@@ -90,6 +98,7 @@
 
   // Read when the menu opens or a page needs it, never per card.
   let upNext = $state(undefined);
+  $effect(() => { if (workMenu.open && watchable(work)) ensureWatchlist(); });
   $effect(() => {
     upNext = undefined;
     if (!workMenu.open || !work || !["SERIES", "SEASON"].includes(work.kind)) return;
@@ -213,6 +222,11 @@
     const list = [];
     if (container) {
       if (["SERIES", "SEASON"].includes(work.kind)) list.push({ icon: Play, fill: true, label: upNext ? `${upNextVerb(upNext)} ${subtitleFor(upNext.work)}`.trim() : "Play", run: playUpNext });
+    } else if (work.kind === "BOOK") {
+      list.push({ icon: BookOpen, label: readFraction(work.userData) != null ? "Continue reading" : "Read", run: () => playTitle(work) });
+    } else if (work.kind === "AUDIO_BOOK") {
+      list.push({ icon: Headphones, label: resumeMs > RESUME_AFTER_MS ? `Resume from ${timecode(resumeMs)}` : "Listen", run: () => playTitle(work) });
+      if (resumeMs > RESUME_AFTER_MS) list.push({ icon: ClockCounterClockwise, label: "Listen from the beginning", run: () => playTitle(work, { fromStart: true }) });
     } else {
       list.push({ icon: Play, fill: true, label: resumeMs > RESUME_AFTER_MS ? `Resume from ${timecode(resumeMs)}` : "Play", run: () => playTitle(work) });
       if (resumeMs > RESUME_AFTER_MS) list.push({ icon: ClockCounterClockwise, label: "Play from the beginning", run: () => playTitle(work, { fromStart: true }) });
@@ -221,9 +235,13 @@
     if (!elsewhere) {
       list.push({ sep: true });
       list.push(started(work.userData)
-        ? { icon: ArrowCounterClockwise, label: "Mark unwatched", detail: work.userData.played ? null : "Clears your progress", run: () => setWatched(work, false) }
-        : { icon: Check, label: "Mark watched", run: () => setWatched(work, true) });
+        ? { icon: ArrowCounterClockwise, label: markWords(work).undo, detail: work.userData.played ? null : "Clears your progress", run: () => setWatched(work, false) }
+        : { icon: Check, label: markWords(work).done, run: () => setWatched(work, true) });
       list.push({ icon: Heart, fill: !!work.userData?.favorite, label: work.userData?.favorite ? "Remove from favorites" : "Add to favorites", run: () => toggleFavorite(work) });
+      if (watchable(work) && !servers.active) {
+        const saved = onWatchlist(work);
+        list.push({ icon: BookmarkSimple, fill: saved, label: saved ? "Remove from watchlist" : "Add to watchlist", run: () => toggleWatchlist(work) });
+      }
       list.push({ sep: true });
       list.push({ icon: CardsThree, label: "Add to playlist", opens: "playlists" });
       if (manageable) list.push({ icon: Books, label: "Add to collection", opens: "collections" });
@@ -231,7 +249,7 @@
         list.push({ icon: markForDevices ? Check : Sparkle, label: "Mark for smart transcoding", detail: markState(markForDevices) || null, run: () => smartMark(null) });
         if (thisDevice) list.push({ icon: markForHere ? Check : Sparkle, label: "Smart transcode for this device", detail: markState(markForHere) || null, run: () => smartMark(thisDevice) });
       }
-      if (!container) {
+      if (!container && !isBook(work)) {
         list.push({ icon: Broadcast, label: "Start a watch room", run: watchRoom });
         if (downloadsAllowed) {
           list.push({ icon: DownloadSimple, label: "Make an offline copy (MP4)", run: () => offlineCopy("MP4") });
@@ -240,6 +258,7 @@
       }
     }
     list.push({ icon: Link, label: "Copy link", run: () => copyLink(new URL(href, location.origin).href) });
+    if (canReport(work, elsewhere)) list.push({ icon: Flag, label: "Report a problem", run: () => reportProblem(work) });
     list.push({ sep: true });
     list.push({ icon: Info, label: "Go to title", run: goToTitle });
     if (place.season) list.push({ icon: ListNumbers, label: "Go to season", run: () => goto(pageOf(place.season)) });

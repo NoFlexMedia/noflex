@@ -2,6 +2,7 @@
 <script>
   import Trash from "phosphor-svelte/lib/Trash";
   import { ago } from "$components/account/relative.js";
+  import Chip from "$components/ui/Chip.svelte";
 
   /**
    * One comment (`AlbumCommentFields`). `ondelete(comment)` is offered when
@@ -18,7 +19,7 @@
   <div class="text">
     <header>
       <strong>{comment.mine ? "You" : name}</strong>
-      {#if comment.formerMember}<span class="former" title="No longer in this album">Former member</span>{/if}
+      {#if comment.formerMember}<Chip label="Former member" title="No longer in this album" />{/if}
       <time datetime={comment.at} title={full(comment.at)}>{ago(comment.at)}</time>
     </header>
     {@render children?.()}
@@ -37,7 +38,6 @@
   header { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 0.84rem; }
   strong { font-weight: 650; }
   time { color: var(--text-3); font-size: 0.76rem; }
-  .former { font-size: 0.7rem; font-weight: 600; color: var(--text-3); padding: 1px 7px; border-radius: 999px; background: var(--surface-2); }
   p { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); line-height: 1.45; }
   .delete { position: absolute; top: -6px; right: 0; opacity: 0; color: var(--text-3); transition: opacity var(--t-fast); }
   .comment:hover .delete, .delete:focus-visible { opacity: 1; }

@@ -1,0 +1,272 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Titles outside the library, requests for them, the watchlist and
+# notifications.
+
+fragment RequestChipFields on MediaRequest {
+  id
+  kind
+  title
+  year
+  status
+  progress
+  quality
+  seasons
+  monitorFuture
+  mine
+  origin
+  onBehalf
+  canCancel
+  updatedAt
+}
+
+fragment RequestFields on MediaRequest {
+  ...RequestChipFields
+  externalIds { namespace value }
+  episodes { season episode }
+  createdAt
+  decidedAt
+  decisionNote
+  comment
+  posterUrl
+  downloads { title progress sizeBytes remainingBytes etaSeconds message failed season episode }
+  message
+  upstreamState
+  monitored
+  alsoRequestedBy
+  work { id }
+  history { at actor action fromStatus toStatus detail changes { field key label from to } }
+}
+
+# What administrators see besides: who asked, and where it's acquired.
+fragment AdminRequestFields on MediaRequest {
+  ...RequestFields
+  requestedBy { id name username avatarUrl }
+  requestedByName
+  madeBy { id name }
+  acquisition { pluginId pluginName connectionId upstreamUrl options { key label values labels } searchNow attempts lastSyncedAt }
+  options { searchNow values { key values } }
+}
+
+fragment DiscoverItemFields on DiscoverItem {
+  kind
+  provider
+  externalIds { namespace value }
+  title
+  originalTitle
+  year
+  releaseDate
+  overview
+  posterUrl
+  backdropUrl
+  rating
+  genres
+  originalLanguage
+  credit
+  onWatchlist
+  work { ...WorkCard }
+  request { ...RequestChipFields }
+}
+
+query DiscoveryStatus @cache(policy: NetworkOnly) {
+  discoveryStatus { enabled canRequestMovies canRequestSeries canRequestUhd providers acquisition region }
+}
+
+query Discover($kind: WorkKind!, $list: DiscoverList!, $input: DiscoverInput!, $page: Int!) {
+  discover(kind: $kind, list: $list, input: $input, page: $page) {
+    page
+    totalPages
+    totalResults
+    items { ...DiscoverItemFields }
+  }
+}
+
+# What a filter can name: every genre or language, a search's studios or
+# keywords, or the ones a shared filter's ids name. With logos, each
+# image's tone too, which the server measures on first ask.
+query DiscoverChoices($kind: WorkKind!, $facet: DiscoverFacet!, $query: String, $ids: [String!], $logos: Boolean! = false) @cache(policy: CacheOrNetwork) {
+  discoverChoices(kind: $kind, facet: $facet, query: $query, ids: $ids) { value name image { url tone @include(if: $logos) } }
+}
+
+# Discover's rails of ways in: genres, studios, networks and streaming services.
+query DiscoverBrowseBy {
+  movieGenres: discoverChoices(kind: MOVIE, facet: GENRE) { value name image { url } }
+  seriesGenres: discoverChoices(kind: SERIES, facet: GENRE) { value name image { url } }
+  studios: discoverChoices(kind: MOVIE, facet: STUDIO) { value name image { url tone } }
+  networks: discoverChoices(kind: SERIES, facet: NETWORK) { value name image { url tone } }
+  services: discoverChoices(kind: MOVIE, facet: STREAMING_SERVICE) { value name image { url } }
+}
+
+query DiscoverHome {
+  movies: discover(kind: MOVIE, list: TRENDING_THIS_WEEK) { items { ...DiscoverItemFields } }
+  series: discover(kind: SERIES, list: TRENDING_THIS_WEEK) { items { ...DiscoverItemFields } }
+  popularMovies: discover(kind: MOVIE, list: POPULAR) { items { ...DiscoverItemFields } }
+  popularSeries: discover(kind: SERIES, list: POPULAR) { items { ...DiscoverItemFields } }
+  upcoming: discover(kind: MOVIE, list: UPCOMING) { items { ...DiscoverItemFields } }
+  airing: discover(kind: SERIES, list: NOW_SHOWING) { items { ...DiscoverItemFields } }
+}
+
+fragment DiscoverSeasonFields on DiscoverSeason {
+  number
+  title
+  airDate
+  episodeCount
+  airedEpisodeCount
+  overview
+  posterUrl
+  episodesInLibrary
+  availability
+}
+
+query DiscoverTitle($kind: WorkKind!, $ids: [ExternalIdInput!]!) {
+  discoverTitle(kind: $kind, ids: $ids) {
+    item { ...DiscoverItemFields }
+    tagline
+    runtimeMs
+    status
+    certification
+    studios
+    cast { name role externalIds { namespace value } photoUrl }
+    crew { name role externalIds { namespace value } photoUrl }
+    seasons { ...DiscoverSeasonFields }
+    collection { id { namespace value } name overview posterUrl backdropUrl parts { ...DiscoverItemFields } }
+    nextAirDate
+    anime
+    trailerUrl
+    availability
+  }
+}
+
+query DiscoverSeason($series: [ExternalIdInput!]!, $number: Int!) {
+  discoverSeason(series: $series, number: $number) {
+    ...DiscoverSeasonFields
+    episodes { season episode title airDate runtimeMs overview stillUrl inLibrary }
+  }
+}
+
+# Who someone is and what they've made, by every id the client has for
+# them; only while discovery is on.
+query DiscoverPerson($ids: [ExternalIdInput!]!) {
+  discoverPerson(ids: $ids) {
+    person { name role externalIds { namespace value } photoUrl }
+    biography
+    birthday
+    deathday
+    placeOfBirth
+    knownFor
+  }
+  movies: discover(kind: MOVIE, list: PERSON_CREDITS, input: { ids: $ids }) { items { ...DiscoverItemFields } }
+  series: discover(kind: SERIES, list: PERSON_CREDITS, input: { ids: $ids }) { items { ...DiscoverItemFields } }
+}
+
+query RequestPolicy @cache(policy: NetworkOnly) {
+  requestPolicy { discover requestMovies requestSeries requestUhd autoApproveMovies autoApproveSeries autoApproveUhd advanced movieQuota seriesQuota quotaDays unlimited autoRequestWatchlist reportProblems }
+}
+
+mutation RequestMedia($input: RequestMediaInput!) {
+  requestMedia(input: $input) { joined request { ...RequestFields } }
+}
+
+mutation CancelMediaRequest($id: ID!) {
+  cancelMediaRequest(id: $id) { ...RequestFields }
+}
+
+query MyRequests($statuses: [RequestStatus!]!) {
+  myRequests(statuses: $statuses, first: 50) @paginate(name: "MyRequests") {
+    edges { node { ...RequestFields } }
+  }
+}
+
+subscription MediaRequestUpdates {
+  mediaRequestUpdates { ...AdminRequestFields }
+}
+
+# Watchlist ------------------------------------------------------------------
+
+fragment WatchlistItemFields on WatchlistItem {
+  key
+  kind
+  title
+  year
+  externalIds { namespace value }
+  addedAt
+  posterUrl
+  work { ...WorkCard }
+  request { ...RequestChipFields }
+}
+
+query Watchlist {
+  watchlist { ...WatchlistItemFields }
+}
+
+mutation AddToWatchlist($input: WatchlistInput!) {
+  addToWatchlist(input: $input) { ...WatchlistItemFields }
+}
+
+mutation RemoveFromWatchlist($key: String!) {
+  removeFromWatchlist(key: $key)
+}
+
+# Notifications --------------------------------------------------------------
+
+query UnreadNotifications @cache(policy: NetworkOnly) {
+  unreadNotificationCount
+}
+
+subscription UnreadNotificationUpdates {
+  unreadNotificationCount
+}
+
+query Notifications {
+  notifications(first: 30) {
+    nodes { id kind title body requestId reportId workId createdAt readAt }
+  }
+}
+
+mutation MarkNotificationsRead($ids: [ID!]!) {
+  markNotificationsRead(ids: $ids)
+}
+
+# How to credit each provider, for what a page shows from one outside the
+# library and for the player's markers.
+query ProviderCredits {
+  providerAttributions { provider name text url logoMime logoUrl }
+}
+
+query DiscoverSearch($query: String!) {
+  movies: discover(kind: MOVIE, list: SEARCH, input: { query: $query }) { items { ...DiscoverItemFields } }
+  series: discover(kind: SERIES, list: SEARCH, input: { query: $query }) { items { ...DiscoverItemFields } }
+}
+
+# A credited person's tag: what the library keeps of them, their library
+# filmography, and the ids providers know them by.
+query PersonTag($id: ID!) {
+  tag(id: $id) {
+    id
+    display
+    person { biography born died birthplace photo { kind url } externalIds { namespace value label url } }
+    works(first: 100) { edges { node { ...WorkCard } } }
+  }
+}
+
+# What a request may be fetched by: an acquisition connection and the
+# options it describes. Houdini takes one definition per inline document, so
+# it lives here.
+fragment RequestChoice on AcquisitionConnection {
+  pluginId connectionId name kinds quality4K error
+  options { ...AcquisitionOptionFieldFields }
+}
+
+# One option a connection describes, as AcquisitionOptions draws it.
+fragment AcquisitionOptionFieldFields on AcquisitionOptionField {
+  key label description kind kinds dependsOn
+  choices { value label detail kinds quality4K parent isDefault }
+}
+
+query RequestPreferences @cache(policy: NetworkOnly) {
+  requestPreferences { watchlist watchlistAllowed }
+}
+
+mutation SetRequestPreferences($watchlist: Boolean) {
+  setRequestPreferences(watchlist: $watchlist) { watchlist watchlistAllowed }
+}

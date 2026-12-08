@@ -38,3 +38,7 @@ export function pixelTier(pixels: number): string {
   const [, name] = tiers.find(([size]) => pixels >= size * 0.9) ?? [0, `${Math.round(Math.sqrt((pixels * 9) / 16))}p`];
   return `~${name}`;
 }
+
+/** Names as a sentence lists them: "A, B and C", or with "or". */
+export const listed = (names: readonly string[], joiner: "and" | "or" = "and"): string =>
+  new Intl.ListFormat("en", { type: joiner === "or" ? "disjunction" : "conjunction" }).format(names);

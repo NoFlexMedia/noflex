@@ -7,6 +7,7 @@
   import { CreatePhotoShareLinkStore, DeletePhotoShareLinkStore, SetPhotoShareLinkCommentsStore, UpdatePhotoShareLinkStore } from "$houdini";
   import { request } from "$lib/graphql.js";
   import { attempt, confirmAction, toast } from "$lib/ui.svelte.js";
+  import Chip from "$components/ui/Chip.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
   import Select from "$components/ui/Select.svelte";
 
@@ -100,8 +101,8 @@
             <button class="icon-btn" type="button" aria-label="Copy the link" onclick={() => copy(link)}><Copy /></button>
           </div>
           <div class="meta">
-            <span class="chip">{link.expiresAt ? `Until ${when(link.expiresAt)}` : "No expiry"}</span>
-            {#if link.hasPassword}<span class="chip"><LockSimple size={13} />Password</span>{/if}
+            <Chip label={link.expiresAt ? `Until ${when(link.expiresAt)}` : "No expiry"} />
+            {#if link.hasPassword}<Chip label="Password" icon={LockSimple} />{/if}
             <label class="check small"><input type="checkbox" checked={link.allowDownload} onchange={(event) => setDownload(link, event.currentTarget.checked)} />Saving allowed</label>
             {#if link.albumId}<label class="check small" title="Shows the album’s comments, with their authors’ names, to whoever opens the link"><input type="checkbox" checked={link.showComments} onchange={(event) => setComments(link, event.currentTarget.checked)} />Comments shown</label>{/if}
             <span class="spacer"></span>

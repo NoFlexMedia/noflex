@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import Avatar from "$components/Avatar.svelte";
+  import Book from "phosphor-svelte/lib/Book";
   import BookOpen from "phosphor-svelte/lib/BookOpen";
   import CaretRight from "phosphor-svelte/lib/CaretRight";
   import Clock from "phosphor-svelte/lib/Clock";
@@ -19,6 +20,7 @@
   import { failure, fetchQuery, refetch } from "$lib/graphql.js";
   import Artwork from "$components/Artwork.svelte";
   import State from "$components/State.svelte";
+  import Chip from "$components/ui/Chip.svelte";
   import Segmented from "$components/ui/Segmented.svelte";
   import Select from "$components/ui/Select.svelte";
   import { ago } from "$components/account/relative.js";
@@ -63,7 +65,7 @@
   let topWatched = $derived(Math.max(1, ...leaders.map((row) => row.watchedMs)));
   let filtered = $derived(Boolean(library || user));
 
-  const libraryIcon = { MOVIES: FilmStrip, SHOWS: Television, MUSIC: MusicNotes, AUDIOBOOKS: BookOpen, PHOTOS: ImageIcon, MIXED: Folder };
+  const libraryIcon = { MOVIES: FilmStrip, SHOWS: Television, MUSIC: MusicNotes, AUDIOBOOKS: BookOpen, BOOKS: Book, PHOTOS: ImageIcon, MIXED: Folder };
   const sub = (item) => `${item.plays} ${item.plays === 1 ? "play" : "plays"} · ${item.users} ${item.users === 1 ? "viewer" : "viewers"}`;
 
   function openSessions(row, entry = null) {
@@ -168,7 +170,7 @@
                 {#each group.items as item, index (item.work?.id ?? index)}
                   <li style:--i={index}>
                     <a class="top-item" href={item.work ? `/works/${item.work.id}` : undefined} title="{item.work?.title}: {sub(item)}">
-                      <span class="poster"><Artwork work={item.work ?? { title: "?" }} width={96} /><span class="badge-rank tabular">{index + 1}</span></span>
+                      <span class="poster"><Artwork work={item.work ?? { title: "?" }} width={96} /><span class="rank"><Chip label={String(index + 1)} solid /></span></span>
                       <strong class="clamp-2">{item.work?.title ?? "Removed title"}</strong>
                       <small class="tabular">{sub(item)}</small>
                     </a>
@@ -228,7 +230,7 @@
   .top-item { display: grid; gap: 6px; scroll-snap-align: start; }
   .poster { position: relative; display: block; border-radius: var(--r-s); overflow: hidden; transition: transform var(--t) var(--ease-out), box-shadow var(--t); }
   .top-item:hover .poster { transform: translateY(-3px); box-shadow: var(--shadow-2); }
-  .badge-rank { position: absolute; left: 6px; bottom: 6px; min-width: 22px; height: 22px; padding: 0 6px; display: grid; place-items: center; border-radius: 7px; background: rgb(7 8 11 / 0.78); backdrop-filter: blur(6px); font-size: 0.74rem; font-weight: 750; }
+  .rank { position: absolute; left: 6px; bottom: 6px; display: flex; }
   .top-item strong { font-size: 0.82rem; font-weight: 600; line-height: 1.25; }
   .top-item small { color: var(--text-3); font-size: 0.72rem; margin-top: -3px; }
   @media (max-width: 560px) {

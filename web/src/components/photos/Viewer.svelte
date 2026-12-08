@@ -32,6 +32,7 @@
   import { modal } from "$lib/modal.js";
   import { mediaUrl } from "$lib/tokens.js";
   import { attempt } from "$lib/ui.svelte.js";
+  import Chip from "$components/ui/Chip.svelte";
   import Menu from "$components/ui/Menu.svelte";
   import MenuItem from "$components/ui/MenuItem.svelte";
   import { downloadFile, downloadPhotos } from "./download.js";
@@ -341,7 +342,7 @@
   <div class="bar">
     <button class="icon-btn" type="button" aria-label="Back" onclick={onclose}><ArrowLeft /></button>
     <span class="spacer"></span>
-    {#if raw}<span class="tag" title="Shot with a RAW file beside it">RAW</span>{/if}
+    {#if raw}<Chip label="RAW" shape="square" look="outline" title="Shot with a RAW file beside it" />{/if}
     {#if detail?.isPanorama && !isVideo}
       <button class="icon-btn" type="button" aria-label={sphere ? "Show it flat" : "Look around in 360°"} title={sphere ? "Show it flat" : "Look around in 360°"} aria-pressed={sphere} class:on={sphere} onclick={() => (sphere = !sphere)}><Globe /></button>
     {/if}
@@ -553,7 +554,6 @@
   .frame video.motion { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; object-fit: contain; opacity: 0; transition: opacity 160ms var(--ease-out); }
   .frame video.motion.shown { opacity: 1; }
   @keyframes motion-in { from { opacity: 0; } }
-  .tag { padding: 3px 8px; border-radius: 6px; background: rgb(255 255 255 / 0.14); color: #fff; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; }
   .burst { position: absolute; bottom: 14px; left: 50%; translate: -50% 0; display: flex; gap: 6px; max-width: calc(100% - 24px); padding: 6px; overflow-x: auto; border-radius: 12px; background: rgb(0 0 0 / 0.45); backdrop-filter: blur(10px); }
   .burst button { position: relative; flex: none; width: 52px; height: 52px; padding: 0; border: 2px solid transparent; border-radius: 8px; overflow: hidden; background: var(--surface-2); cursor: pointer; transition: transform var(--t) var(--ease-out), border-color var(--t); }
   .burst button:hover { transform: translateY(-2px); }

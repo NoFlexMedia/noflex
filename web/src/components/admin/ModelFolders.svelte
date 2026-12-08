@@ -9,6 +9,7 @@
   import { bytes } from "$lib/format.js";
   import { request } from "$lib/graphql.js";
   import { attempt, confirmAction } from "$lib/ui.svelte.js";
+  import Chip from "$components/ui/Chip.svelte";
   import Select from "$components/ui/Select.svelte";
   import { ratio } from "./status/fmt.js";
   import Meter from "./status/Meter.svelte";
@@ -158,9 +159,9 @@
         </div>
         <div class="folder-meta">
           <small class="faint tabular">{bytes(folder.sizeBytes)} · {fileCount(folder.modelFiles.length)}</small>
-          {#if folder.name === inUse}<span class="state ok">In use</span>{/if}
-          {#if busy}<span class="state accent">Downloading</span>
-          {:else if !folder.tokenizerFile}<span class="state warn">No tokenizer.json</span>{/if}
+          {#if folder.name === inUse}<Chip label="In use" tone="success" />{/if}
+          {#if busy}<Chip label="Downloading" tone="progress" />
+          {:else if !folder.tokenizerFile}<Chip label="No tokenizer.json" tone="warning" />{/if}
           <button class="btn sm ghost" onclick={() => remove(folder)} disabled={folder.name === inUse || busy || deleting === folder.name} title={folder.name === inUse ? "Search uses this model" : undefined} aria-label="Delete {folder.name}">
             {#if deleting === folder.name}<span class="spinner sm"></span>{:else}<Trash size={14} />{/if}Delete
           </button>

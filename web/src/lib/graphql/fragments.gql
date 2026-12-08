@@ -15,9 +15,9 @@ fragment WorkCard on Work {
   parentIndex
   runtimeMs
   indexing
-  externalIds { kind value }
+  externalIds { namespace value }
   images { kind url }
-  userData { played positionMs favorite }
+  userData { played positionMs bookProgress favorite }
 }
 
 fragment UserDataFields on UserData {
@@ -27,6 +27,9 @@ fragment UserDataFields on UserData {
   rating
   favorite
   lastPlayed
+  playbackSpeed
+  bookLocator
+  bookProgress
 }
 
 # Written into the cache after a playback-state mutation, which returns
@@ -51,7 +54,7 @@ fragment WorkFull on Work {
   metadataStatus
   lockedFields
   addedAt
-  externalIds { kind value }
+  externalIds { namespace value }
   userData { ...UserDataFields }
 }
 
@@ -61,7 +64,10 @@ fragment EditionFull on Edition {
   name
   runtimeMs
   segments { kind source startMs endMs }
+  segmentFetch { provider providerName providerUrl fetchedAt nextFetchAt outcome failures message }
   chapters { positionMs title }
+  chaptersSource
+  book { subtitle editionTitle publisher imprint language releaseDate pageCount abridged dramatized isbn asin format }
   trickplay {
     intervalMs
     thumbWidth
@@ -82,6 +88,7 @@ fragment MediaFileFull on MediaFile {
   mtime
   container
   probe
+  fileUrl
   subtitleTracks { language codec default forced external title srtCompatible path }
 }
 
@@ -173,5 +180,6 @@ fragment ScanStatusFields on LibraryScanStatus {
 }
 
 fragment PlaybackPreferencesFields on PlaybackPreferences {
-  quality autoplayNext audioLanguages subtitles subtitleLanguages
+  quality autoplayNext audioLanguages subtitles subtitleLanguages audiobookSpeed
+  skip { recap intro credits preview }
 }

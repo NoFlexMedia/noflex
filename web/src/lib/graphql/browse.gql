@@ -2,7 +2,7 @@
 
 query Home {
   contentCategories { category workCount }
-  continueWatching(first: 16) { nodes { ...WorkCard seriesTitle seriesExternalIds { kind value } } }
+  continueWatching(first: 16) { nodes { ...WorkCard seriesTitle seriesExternalIds { namespace value } } }
   recentlyAdded(first: 24) { nodes { ...WorkFull } }
   recentlyPlayed(first: 16) { nodes { ...WorkCard seriesTitle } }
   recommendations(first: 16) { nodes { ...WorkCard } }
@@ -29,6 +29,7 @@ query LibraryWorks($library: ID!, $filter: WorkFilterInput, $sort: SortOrder) {
 query WorkDetail($id: ID!) {
   work(id: $id) {
     ...WorkFull
+    externalIds { namespace value label url }
     credits { personId name role character photo { kind url } }
     tags(namespaces: ["parental", "genre"]) { id namespace display }
     ratings { source name display outOf normalized votes }
@@ -68,7 +69,7 @@ query ChildPage($library: ID!, $parent: ID!, $after: String) {
 # A newer keystroke supersedes the search in flight.
 query Search($text: String!, $mode: SearchMode!, $kinds: [WorkKind!]) @dedupe(cancelFirst: true, match: Operation) {
   search(text: $text, mode: $mode, kinds: $kinds, first: 48) @paginate {
-    edges { node { id score similarity matchedFields work { ...WorkCard overview seriesTitle seriesExternalIds { kind value } } } }
+    edges { node { id score similarity matchedFields work { ...WorkCard overview seriesTitle seriesExternalIds { namespace value } } } }
   }
 }
 

@@ -33,6 +33,7 @@
   import ScopeView from "$components/photos/ScopeView.svelte";
   import AlbumPanel from "$components/photos/social/AlbumPanel.svelte";
   import LikeButton from "$components/photos/social/LikeButton.svelte";
+  import Badge from "$components/ui/Badge.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
   import MenuItem from "$components/ui/MenuItem.svelte";
 
@@ -181,7 +182,7 @@
         {/if}
         <button class="icon-btn solid panel-toggle" type="button" aria-label={unseen ? `Activity and comments, ${unseen} new` : "Activity and comments"} title="Activity and comments" aria-pressed={panelOpen} onclick={() => (panelOpen = !panelOpen)}>
           <ChatsCircle />
-          {#if unseen}<span class="unseen">{unseen > 99 ? "99+" : unseen}</span>{/if}
+          {#if unseen}<Badge count={unseen} class="unseen" aria-hidden="true" />{/if}
         </button>
       {/snippet}
       {#snippet menu()}
@@ -255,6 +256,6 @@
   @keyframes side-in { from { opacity: 0; translate: 16px 0; } }
   .sheet-panel { height: calc(100dvh - 150px); }
   .panel-toggle { position: relative; }
-  .unseen { position: absolute; top: -3px; right: -3px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 0.68rem; font-weight: 700; line-height: 18px; text-align: center; }
+  .panel-toggle :global(.unseen) { position: absolute; top: -3px; right: -3px; }
   @media (prefers-reduced-motion: reduce) { .side { animation: none; } }
 </style>

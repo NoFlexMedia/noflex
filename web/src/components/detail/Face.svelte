@@ -1,9 +1,4 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<script module>
-  /** Exact words: a filmography, without the nearest neighbours a name also has. */
-  export const searchFor = (name) => `/search?q=${encodeURIComponent(name)}&mode=LEXICAL`;
-</script>
-
 <script>
   import Artwork from "$components/Artwork.svelte";
 

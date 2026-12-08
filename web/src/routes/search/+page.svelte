@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
+  import { kindLabel as workKindLabel } from "$lib/books.js";
   import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
   import Sparkle from "phosphor-svelte/lib/Sparkle";
   import X from "phosphor-svelte/lib/X";
@@ -8,22 +9,25 @@
   import { page } from "$app/state";
   import { untrack } from "svelte";
   import { ToggleGroup } from "bits-ui";
-  import { SearchStore } from "$houdini";
+  import { DiscoverSearchStore, SearchStore } from "$houdini";
   import { inview } from "$lib/actions/index.js";
   import { mergeSearchHits } from "$lib/merge.js";
   import { connectedServers, serverRequest, tagged } from "$lib/servers.svelte.js";
   import { titleCase } from "$format";
-  import { failure, fetchQuery, nextPage } from "$lib/graphql.js";
+  import { failure, fetchQuery, nextPage, request } from "$lib/graphql.js";
   import { kindLabel, PhotoFinder, searchesPhotos } from "$lib/photos/find.svelte.js";
+  import { discovery, itemKey } from "$lib/requests.svelte.js";
   import { mediaUrl } from "$lib/tokens.js";
   import { attempt } from "$lib/ui.svelte.js";
   import PosterSkeleton from "$components/PosterSkeleton.svelte";
   import State from "$components/State.svelte";
   import WorkCard from "$components/WorkCard.svelte";
   import FaceCover from "$components/photos/FaceCover.svelte";
+  import DiscoverCard from "$components/discover/DiscoverCard.svelte";
+  import Chip from "$components/ui/Chip.svelte";
 
   const MODES = [["HYBRID", "Balanced"], ["LEXICAL", "Exact words"], ["VECTOR", "Meaning"]];
-  const KINDS = ["MOVIE", "SERIES", "EPISODE", "ALBUM", "TRACK", "ARTIST", "AUDIO_BOOK", "PHOTO"];
+  const KINDS = ["MOVIE", "SERIES", "EPISODE", "ALBUM", "TRACK", "ARTIST", "BOOK", "AUDIO_BOOK", "PHOTO"];
   const EXAMPLES = ["a rainy detective story", "heist gone wrong", "feel-good 90s comedy", "space survival", "jazz for a late night"];
 
   let text = $state(page.url.searchParams.get("q") ?? "");
@@ -136,6 +140,28 @@
     pushState("", { photo: hit.asset.workId });
   }
 
+  // Titles the providers know that the library doesn't, after the library's own.
+  let outside = $state({ query: "", items: [], loading: false });
+  let outsideWanted = $derived(discovery.enabled && query.length >= 2 && (!kinds.length || kinds.includes("MOVIE") || kinds.includes("SERIES")));
+  $effect(() => {
+    const asked = query;
+    const wantMovies = !kinds.length || kinds.includes("MOVIE");
+    const wantSeries = !kinds.length || kinds.includes("SERIES");
+    if (!outsideWanted) { untrack(() => (outside = { query: "", items: [], loading: false })); return; }
+    untrack(() => (outside = { ...outside, loading: true }));
+    const timer = setTimeout(() => {
+      request(new DiscoverSearchStore(), { query: asked }).then((data) => {
+        if (asked !== query) return;
+        // Interleaved, so neither kind buries the other; what the library has is above already.
+        const lists = [wantMovies ? data.movies.items : [], wantSeries ? data.series.items : []];
+        const merged = [];
+        for (let index = 0; index < Math.max(...lists.map((list) => list.length)); index++) for (const list of lists) if (list[index] && !list[index].work) merged.push(list[index]);
+        outside = { query: asked, items: merged.slice(0, 18), loading: false };
+      }, () => { if (asked === query) outside = { query: asked, items: [], loading: false }; });
+    }, 350);
+    return () => clearTimeout(timer);
+  });
+
   const toggleKind = (kind) => (kinds = kinds.includes(kind) ? kinds.filter((item) => item !== kind) : [...kinds, kind]);
 </script>
 
@@ -154,7 +180,7 @@
         {#each MODES as [value, label]}<ToggleGroup.Item {value} class="mode">{label}</ToggleGroup.Item>{/each}
       </ToggleGroup.Root>
       <div class="kinds" role="group" aria-label="Media types">
-        {#each KINDS as kind}<button class="chip" class:on={kinds.includes(kind)} aria-pressed={kinds.includes(kind)} onclick={() => toggleKind(kind)}>{titleCase(kind)}</button>{/each}
+        {#each KINDS as kind}<Chip label={workKindLabel(kind)} size="regular" selected={kinds.includes(kind)} onclick={() => toggleKind(kind)} />{/each}
       </div>
     </div>
   </header>
@@ -169,10 +195,9 @@
         <ul class="named">
           {#each photos.collections as hit (hit.kind + hit.id)}
             <li>
-              <a class="chip outline" href={hit.href}>
-                {#if hit.face}<FaceCover cover={hit.face} kind={hit.kind === "pet" ? "PET" : "FACE"} size={24} />{:else if hit.thumbUrl}<img src={mediaUrl(hit.thumbUrl)} alt="" />{/if}
-                <span>{hit.name}</span><small>{kindLabel(hit)}</small>
-              </a>
+              <Chip label={hit.name} detail={kindLabel(hit)} look="outline" size="regular" href={hit.href}>
+                {#snippet leading()}{#if hit.face}<FaceCover cover={hit.face} kind={hit.kind === "pet" ? "PET" : "FACE"} size={18} />{:else if hit.thumbUrl}<img src={mediaUrl(hit.thumbUrl)} alt="" />{/if}{/snippet}
+              </Chip>
             </li>
           {/each}
         </ul>
@@ -194,7 +219,7 @@
       <span class="glyph"><Sparkle size={26} /></span>
       <h2>Search the way you remember things.</h2>
       <p>Balanced search blends exact metadata with meaning, so a half-remembered plot still finds its film.</p>
-      <div class="examples">{#each EXAMPLES as example}<button class="chip outline" onclick={() => (text = example)}>{example}</button>{/each}</div>
+      <div class="examples">{#each EXAMPLES as example}<Chip label={example} look="outline" size="regular" onclick={() => (text = example)} />{/each}</div>
     </section>
   {:else if loading && !results.length}
     <div class="summary" aria-hidden="true"><div class="skeleton summary-skel"></div></div>
@@ -215,18 +240,30 @@
       {#key position}<div class="sentinel" use:inview={{ callback: loadMore }}>{#if more}<span class="spinner"></span>{/if}</div>{/key}
     {/if}
   {/if}
+
+  {#if outsideWanted && !error && (outside.items.length || (outside.loading && !outside.items.length && searched))}
+    <section class="outside" aria-label="Not in your library">
+      <div class="summary"><h2>Not in your library</h2>{#if outside.items.length}<span class="faint">{discovery.canRequestMovies || discovery.canRequestSeries ? "Request one, or keep it on your watchlist" : "Keep one on your watchlist"}</span>{/if}</div>
+      {#if outside.items.length}
+        <div class="poster-grid stagger" class:stale={outside.query !== query}>
+          {#each outside.items as item, index (itemKey(item))}<div style:--i={index}><DiscoverCard {item} key="outside:{itemKey(item)}" /></div>{/each}
+        </div>
+      {:else}
+        <div class="poster-grid" aria-busy="true"><PosterSkeleton count={6} /></div>
+      {/if}
+    </section>
+  {/if}
 </div>
 
 <style>
   .sentinel { display: grid; place-items: center; height: 120px; }
+  .outside { margin-top: 48px; padding-top: 28px; border-top: 1px solid var(--line); }
   .photos { margin-bottom: 36px; }
   .photos header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
   .photos h2 { font-size: 1.1rem; }
   .all { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-size: 0.88rem; font-weight: 600; }
   .named { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; padding: 0; list-style: none; }
-  .named a { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px 0 6px; }
-  .named img { width: 24px; height: 24px; border-radius: 6px; object-fit: cover; }
-  .named small { color: var(--text-3); font-size: 0.76rem; }
+  .named img { width: 18px; height: 18px; flex: none; border-radius: 4px; object-fit: cover; }
   /* As many as fit in one row (two on a phone); the rest are a click away. */
   .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); grid-template-rows: auto; grid-auto-rows: 0; overflow: hidden; margin: 0 -3px; padding: 0; list-style: none; }
   .thumbs li { padding: 3px; }
@@ -243,16 +280,11 @@
   .options :global(.mode) { height: 32px; padding: 0 14px; border-radius: 99px; font-size: 0.86rem; font-weight: 600; color: var(--text-3); transition: background var(--t), color var(--t); }
   .options :global(.mode[data-state="on"]) { background: var(--surface-3); color: var(--text); }
   .kinds { display: flex; flex-wrap: wrap; gap: 6px; }
-  .kinds .chip { cursor: pointer; transition: background var(--t), color var(--t); }
-  .kinds .chip:hover { color: var(--text); }
-  .kinds .chip.on { background: var(--accent-soft); color: var(--accent); }
   .prompt { display: grid; justify-items: center; text-align: center; gap: 12px; padding: 7vh 0; max-width: 560px; margin: 0 auto; }
   .glyph { display: grid; place-items: center; width: 60px; height: 60px; border-radius: 20px; background: var(--accent-soft); color: var(--accent); margin-bottom: 4px; }
   .prompt h2 { font-size: 1.5rem; }
   .prompt p { color: var(--text-2); }
   .examples { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
-  .examples .chip { height: 32px; cursor: pointer; transition: border-color var(--t), color var(--t); }
-  .examples .chip:hover { border-color: var(--text-3); color: var(--text); }
   .summary { display: flex; align-items: baseline; gap: 10px; margin-bottom: 18px; }
   .summary h2 { font-size: 1.1rem; }
   .summary-skel { width: 180px; height: 18px; margin: 2px 0 3px; border-radius: 6px; }

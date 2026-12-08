@@ -7,6 +7,7 @@
   import ShieldCheck from "phosphor-svelte/lib/ShieldCheck";
   import SignOut from "phosphor-svelte/lib/SignOut";
   import Trash from "phosphor-svelte/lib/Trash";
+  import Tray from "phosphor-svelte/lib/Tray";
   import Users from "phosphor-svelte/lib/Users";
   import { untrack } from "svelte";
   import { graphql } from "$houdini";
@@ -16,6 +17,7 @@
   import { app } from "$lib/session.svelte.js";
   import { attempt, confirmAction } from "$lib/ui.svelte.js";
   import Avatar from "$components/Avatar.svelte";
+  import Chip from "$components/ui/Chip.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
   import Menu from "$components/ui/Menu.svelte";
   import MenuItem from "$components/ui/MenuItem.svelte";
@@ -23,6 +25,7 @@
   import RestrictionsSheet from "./RestrictionsSheet.svelte";
   import SessionsPanel from "./SessionsPanel.svelte";
   import UserDevicesSheet from "./UserDevicesSheet.svelte";
+  import UserPolicySheet from "./requests/UserPolicySheet.svelte";
 
   /** `admin` is the page's Admin store. */
   let { admin, creating = $bindable(false) } = $props();
@@ -113,6 +116,7 @@
 
   // ---- Restrictions ----
   let restricting = $state({ open: false, user: null });
+  let requesting = $state({ open: false, user: null });
 
   // ---- Destructive ----
   async function revokeAll(user) {
@@ -154,14 +158,15 @@
           <li>
             <Avatar {user} />
             <span class="what">
-              <strong>{user.name}{#if user.id === app.viewer.id}<span class="chip outline">You</span>{/if}</strong>
+              <strong>{user.name}{#if user.id === app.viewer.id}<Chip label="You" look="outline" />{/if}</strong>
               <small>{#if user.username !== user.name}{user.username} · {/if}{grants(user)} · joined {date(user.createdAt)}{#if sessionCount.get(user.id)}{" · "}{sessionCount.get(user.id)} signed in{/if}</small>
             </span>
-            <span class="chip" class:accent={user.role === "ADMIN"}>{titleCase(user.role)}</span>
+            <Chip label={titleCase(user.role)} tone={user.role === "ADMIN" ? "progress" : "neutral"} />
             <Menu width={240}>
               {#snippet trigger(props)}<button {...props} class="icon-btn sm" aria-label="Manage {user.name}"><DotsThree size={18} weight="bold" /></button>{/snippet}
               <MenuItem icon={Books} onSelect={() => openAccess(user)}>Role & library access…</MenuItem>
               <MenuItem icon={ShieldCheck} onSelect={() => (restricting = { open: true, user })}>Restrictions…</MenuItem>
+              <MenuItem icon={Tray} onSelect={() => (requesting = { open: true, user })}>Discover and requests…</MenuItem>
               <MenuItem icon={Devices} onSelect={() => (devicesFor = { open: true, user })}>Devices…</MenuItem>
               <MenuItem icon={SignOut} disabled={!sessionCount.get(user.id)} onSelect={() => revokeAll(user)}>Sign out everywhere</MenuItem>
               <div class="nf-menu-sep"></div>
@@ -245,6 +250,7 @@
 
 <RestrictionsSheet bind:open={restricting.open} user={restricting.user} />
 <UserDevicesSheet bind:open={devicesFor.open} user={devicesFor.user} />
+<UserPolicySheet bind:open={requesting.open} user={requesting.user} />
 
 <style>
   .layout { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 18px; align-items: start; }
@@ -253,7 +259,6 @@
   .row-skel .bar { flex: 1; height: 18px; border-radius: 6px; }
   .what { flex: 1; display: grid; gap: 1px; min-width: 0; }
   .what strong { display: flex; align-items: center; gap: 8px; }
-  .what .chip { height: 20px; font-size: 0.68rem; }
   .what small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .libs { display: grid; gap: 12px; margin: 6px 0 0; padding: 0; border: 0; }
   .libs legend { padding: 0; margin-bottom: 10px; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-3); }

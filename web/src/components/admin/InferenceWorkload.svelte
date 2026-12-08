@@ -4,6 +4,7 @@
   import { graphql } from "$houdini";
   import { bytes } from "$lib/format.js";
   import { attempt } from "$lib/ui.svelte.js";
+  import Chip from "$components/ui/Chip.svelte";
   import Segmented from "$components/ui/Segmented.svelte";
 
   /** One kind of model and where it runs. `reload` refetches `inference`. */
@@ -36,7 +37,7 @@
 <li>
   <div class="head">
     <strong>{workload.label}</strong>
-    {#if workload.gpuOnly}<span class="state info">GPU only</span>{/if}
+    {#if workload.gpuOnly}<Chip label="GPU only" />{/if}
   </div>
   <p class="description">{workload.description}</p>
   <div class="control">

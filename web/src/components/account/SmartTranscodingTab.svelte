@@ -9,6 +9,7 @@
   import { subtitleFor } from "$lib/playback.svelte.js";
   import { attempt, poll } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
+  import Chip from "$components/ui/Chip.svelte";
   import { ago } from "./relative.js";
 
   const marks = new MySmartMarksStore();
@@ -18,15 +19,15 @@
 
   // [label, chip tone, what it means when that isn't obvious]
   const STATES = {
-    WAITING: ["In the queue", "", "It’s next, once nobody is watching anything."],
-    PREPARING: ["Preparing", "accent", ""],
-    READY: ["Ready", "ready", ""],
-    NOT_NEEDED: ["Plays as it is", "ready", "Nothing to prepare: the original already plays there."],
+    WAITING: ["In the queue", "neutral", "It’s next, once nobody is watching anything."],
+    PREPARING: ["Preparing", "progress", ""],
+    READY: ["Ready", "success", ""],
+    NOT_NEEDED: ["Plays as it is", "success", "Nothing to prepare: the original already plays there."],
     TOO_LARGE: ["Too large", "danger", "It’s bigger than this server allows a prepared version to be."],
     NO_DEVICES: ["No devices", "danger", "None of your devices has smart transcoding on. Turn it on under Devices & keys."],
-    NO_SPACE: ["Waiting for space", "", "Other marked titles are using all the space this server sets aside."],
+    NO_SPACE: ["Waiting for space", "neutral", "Other marked titles are using all the space this server sets aside."],
     FAILED: ["Failed", "danger", "The server couldn’t prepare this. Unmark it and mark it again to retry."],
-    DISABLED: ["Off on this server", "", "Smart transcoding is off in this server’s configuration."],
+    DISABLED: ["Off on this server", "neutral", "Smart transcoding is off in this server’s configuration."],
   };
 
   let list = $derived($marks.data?.mySmartTranscodeMarks ?? []);
@@ -60,14 +61,16 @@
   <ul class="marks stagger">
     {#each list as mark, index (`${mark.work.id}-${mark.device?.id ?? "all"}`)}
       {@const title = mark.work.kind === "SEASON" && mark.work.seriesTitle ? `${mark.work.seriesTitle} · ${mark.work.title}` : mark.work.title}
-      {@const [label, tone, detail] = STATES[mark.state] ?? [mark.state, "", ""]}
+      {@const [label, tone, detail] = STATES[mark.state] ?? [mark.state, "neutral", ""]}
       {@const done = mark.state === "READY" || mark.state === "NOT_NEEDED"}
       <li class="panel mark" style:--i={index}>
         <span class="icon" class:ready={done} class:failed={tone === "danger"}>{#if tone === "danger"}<WarningCircle size={19} />{:else if done}<Check size={19} />{:else}<Sparkle size={19} />{/if}</span>
         <div class="body">
           <div class="title-row">
             <a class="title" href="/works/{mark.work.id}">{title}{#if mark.work.kind === "EPISODE" && subtitleFor(mark.work)}<small> {subtitleFor(mark.work)}</small>{/if}</a>
-            <span class="chip {tone}">{#if mark.state === "PREPARING"}<span class="dot on"></span>{/if}{label}</span>
+            <Chip {label} {tone}>
+              {#snippet leading()}{#if mark.state === "PREPARING"}<span class="spinner icon" aria-hidden="true"></span>{/if}{/snippet}
+            </Chip>
           </div>
           <p>{mark.device ? `For ${mark.device.name} only` : "For your devices with smart transcoding on"} · marked {ago(mark.markedAt)}</p>
           {#if detail}<p class:error={tone === "danger"}>{detail}</p>{/if}
@@ -98,7 +101,7 @@
             {:else}
               <span class="title">A removed title</span>
             {/if}
-            <span class="chip">{bytes(version.sizeBytes)}</span>
+            <Chip label={bytes(version.sizeBytes)} />
           </div>
           <p>{[version.description, version.finishedAt ? `prepared ${ago(version.finishedAt)}` : "", version.lastUsedAt ? `last played ${ago(version.lastUsedAt)}` : "not played yet"].filter(Boolean).join(" · ")}</p>
         </div>
@@ -123,10 +126,6 @@
   .title { font-weight: 600; }
   .title:hover { text-decoration: underline; text-underline-offset: 3px; }
   .title small { color: var(--text-3); font-weight: 500; }
-  .chip { height: 22px; font-size: 0.72rem; }
-  .chip.ready { background: rgb(110 231 168 / 0.12); color: var(--success); }
-  .chip.danger { background: var(--danger-soft); color: var(--danger); }
-  .chip .dot { width: 6px; height: 6px; }
   .body p { color: var(--text-3); font-size: 0.84rem; }
   .body p.error { color: var(--danger); }
   .progress { display: flex; align-items: center; gap: 12px; margin-top: 6px; }

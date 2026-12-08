@@ -15,7 +15,8 @@
     value; items.length;
     if (!root) return;
     const place = () => {
-      const active = root.querySelector('[data-state="on"]');
+      // Its frame can land after the switch is gone.
+      const active = root?.querySelector('[data-state="on"]');
       if (active) thumb = { x: active.offsetLeft, w: active.offsetWidth, ready: true };
     };
     requestAnimationFrame(place);

@@ -5,9 +5,11 @@
 
 const RRF_K = 60;
 
-type ProviderIds = readonly { kind: string; value: string }[] | null | undefined;
+type ProviderIds = readonly { namespace: string; value: string }[] | null | undefined;
 
-const idKeys = (ids: ProviderIds): string[] => (ids ?? []).filter((id) => id.kind !== "CUSTOM").map((id) => `${id.kind}:${id.value}`);
+// An id names a title only together with its kind: one provider's film and
+// series ids may overlap.
+const idKeys = (kind: string, ids: ProviderIds): string[] => (ids ?? []).map((id) => `${kind}:${id.namespace}:${id.value}`);
 
 /**
  * What makes two works the same title: a shared provider ID. Paths and other
@@ -16,9 +18,9 @@ const idKeys = (ids: ProviderIds): string[] => (ids ?? []).filter((id) => id.kin
  * series' IDs and their numbers identify them too.
  */
 function providerKeys(work: any): string[] {
-  const own = idKeys(work.externalIds);
+  const own = idKeys(work.kind, work.externalIds);
   if (work.parentIndex == null || work.indexNumber == null) return own;
-  return [...own, ...idKeys(work.seriesExternalIds).map((key) => `${key}/S${work.parentIndex}E${work.indexNumber}`)];
+  return [...own, ...idKeys("SERIES", work.seriesExternalIds).map((key) => `${key}/S${work.parentIndex}E${work.indexNumber}`)];
 }
 
 /**
@@ -106,5 +108,5 @@ function furtherAlong(candidate: unknown, current: unknown): boolean {
  * further along is where the viewer actually is.
  */
 export function mergeContinueWatching<Work extends { id: string }>(lists: readonly (readonly Work[])[]): Work[] {
-  return mergeRanked(lists, (work: any) => [...idKeys(work.seriesExternalIds), ...providerKeys(work)], furtherAlong);
+  return mergeRanked(lists, (work: any) => [...idKeys("SERIES", work.seriesExternalIds), ...providerKeys(work)], furtherAlong);
 }

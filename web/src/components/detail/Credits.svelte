@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
-  import Face, { searchFor } from "./Face.svelte";
+  import Face from "./Face.svelte";
 
   /** `credits`: one entry per part, in billing order. */
   let { credits = [] } = $props();
@@ -20,7 +20,7 @@
         {#each crew as group (group.label)}
           <div>
             <dt>{group.label}</dt>
-            <dd>{#each group.people as person, index (person.personId)}{index ? ", " : ""}<a href={searchFor(person.name)}>{person.name}</a>{/each}</dd>
+            <dd>{#each group.people as person, index (person.personId)}{index ? ", " : ""}<a href="/people/{person.personId}">{person.name}</a>{/each}</dd>
           </div>
         {/each}
       </dl>
@@ -29,7 +29,7 @@
       <ul class="cast">
         {#each cast as person (person.personId + (person.character ?? ""))}
           <li>
-            <a href={searchFor(person.name)}>
+            <a href="/people/{person.personId}">
               <Face {person} size={84} />
               <strong>{person.name}</strong>
               {#if person.character || person.role}<small>{person.character ?? person.role}</small>{/if}

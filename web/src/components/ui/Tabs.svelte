@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import { Tabs } from "bits-ui";
+  import Badge from "./Badge.svelte";
 
   /**
-   * `items`: [{ value, label, count? }]. Panels go in `children` as <Tabs.Content>.
+   * `items`: [{ value, label, count?, countLabel?, alert? }]; `countLabel` names what's counted ("2 open"), and `alert` draws a count that waits on the viewer in the accent rather than as a quiet total. Panels go in `children` as <Tabs.Content>.
    * `line` is a page's own sections: a bar across it, the chosen label underlined.
    */
   let { value = $bindable(), items = [], onchange = null, label, line = false, children = null } = $props();
@@ -45,7 +46,7 @@
       <div {...props} bind:this={list} class="{props.class} {line ? 'line' : ''} {edges.start && !line ? 'fade-start' : ''} {edges.end && !line ? 'fade-end' : ''}" onscroll={measure}>
         <span class="indicator" class:ready={indicator.ready} style:width="{indicator.w}px" style:transform="translateX({indicator.x}px)"></span>
         {#each items as item (item.value)}
-          <Tabs.Trigger value={item.value}><span class="label">{item.label}</span>{#if item.count != null}<span class="count">{item.count}</span>{/if}</Tabs.Trigger>
+          <Tabs.Trigger value={item.value}><span class="label">{item.label}</span>{#if item.count != null}<Badge count={item.count} label={item.countLabel} quiet={!item.alert} />{/if}</Tabs.Trigger>
         {/each}
       </div>
     {/snippet}

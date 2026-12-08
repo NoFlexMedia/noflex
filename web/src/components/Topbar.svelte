@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import Avatar from "$components/Avatar.svelte";
+  import BookmarkSimple from "phosphor-svelte/lib/BookmarkSimple";
+  import Tray from "phosphor-svelte/lib/Tray";
   import CaretDown from "phosphor-svelte/lib/CaretDown";
   import Sparkle from "phosphor-svelte/lib/Sparkle";
   import ClockCounterClockwise from "phosphor-svelte/lib/ClockCounterClockwise";
@@ -13,12 +15,14 @@
   import User from "phosphor-svelte/lib/User";
   import { page } from "$app/state";
   import { inPhotos, SETTINGS_HREF } from "$lib/photos/nav.js";
+  import { discovery } from "$lib/requests.svelte.js";
   import { app, logout } from "$lib/session.svelte.js";
   import { palette, sidebar, toggleSidebar } from "$lib/ui.svelte.js";
   import { titleCase } from "$format";
   import BrandMark from "$components/BrandMark.svelte";
   import CastButton from "$components/CastButton.svelte";
   import ConnectPicker from "$components/ConnectPicker.svelte";
+  import NotificationBell from "$components/NotificationBell.svelte";
   import PhotosUpload from "$components/photos/PhotosUpload.svelte";
   import Menu from "$components/ui/Menu.svelte";
   import MenuItem from "$components/ui/MenuItem.svelte";
@@ -51,6 +55,7 @@
   {#if photos}<PhotosUpload />{/if}
   <ConnectPicker />
   <CastButton />
+  <NotificationBell />
   <Menu width={240}>
     {#snippet trigger(props)}
       <button {...props} class="account" aria-label="Account menu for {app.viewer.name}">
@@ -64,6 +69,8 @@
     <MenuItem icon={Devices} href="/account?tab=devices">Devices & keys</MenuItem>
     <MenuItem icon={Sparkle} href="/account?tab=smart">Smart transcoding</MenuItem>
     <MenuItem icon={ClockCounterClockwise} href="/account?tab=history">Watch history</MenuItem>
+    <MenuItem icon={BookmarkSimple} href="/watchlist">Watchlist</MenuItem>
+    {#if discovery.enabled}<MenuItem icon={Tray} href="/account?tab=requests">My requests</MenuItem>{/if}
     {#if photoSettings}<MenuItem icon={Images} href={SETTINGS_HREF}>Photos settings</MenuItem>{/if}
     {#if app.viewer.isAdmin}<MenuItem icon={ShieldCheck} href="/admin">Administration</MenuItem>{/if}
     <div class="nf-menu-sep"></div>

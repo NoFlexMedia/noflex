@@ -23,6 +23,7 @@
   import PosterSkeleton from "$components/PosterSkeleton.svelte";
   import State from "$components/State.svelte";
   import WorkCard from "$components/WorkCard.svelte";
+  import Chip from "$components/ui/Chip.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
   import Menu from "$components/ui/Menu.svelte";
   import MenuItem from "$components/ui/MenuItem.svelte";
@@ -149,7 +150,7 @@
         <section class="shelf" style:--i={index}>
           <header>
             <div>
-              <h2>{item.title}{#if item.pluginId}<span class="chip synced"><Plug size={13} />Synced by {titleCase(item.pluginId)}</span>{/if}</h2>
+              <h2>{item.title}{#if item.pluginId}<Chip label="Synced by {titleCase(item.pluginId)}" icon={Plug} />{/if}</h2>
               <p>{item.overview || `${item.entries.length}${item.more ? "+" : ""} ${item.entries.length === 1 && !item.more ? "title" : "titles"}`}</p>
             </div>
             <div class="row">
@@ -221,7 +222,6 @@
   .shelf { margin-bottom: 44px; }
   .shelf header { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 14px; }
   .shelf h2 { font-size: 1.2rem; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-  .synced { height: 22px; font-size: 0.72rem; }
   .shelf p { color: var(--text-3); font-size: 0.88rem; margin-top: 2px; }
   .head-skel { width: 220px; height: 22px; border-radius: 8px; }
   .sub-skel { width: 140px; height: 13px; margin-top: 9px; border-radius: 5px; }

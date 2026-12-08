@@ -2,11 +2,16 @@
 <script>
   import Info from "phosphor-svelte/lib/Info";
   import Play from "phosphor-svelte/lib/Play";
+  import BookOpen from "phosphor-svelte/lib/BookOpen";
+  import Headphones from "phosphor-svelte/lib/Headphones";
   import Star from "phosphor-svelte/lib/Star";
   import { onDestroy } from "svelte";
   import { ambientColor, pickImage } from "$lib/images.js";
-  import { runtime, titleCase } from "$format";
-  import { player, playWork } from "$lib/playback.svelte.js";
+  import { runtime } from "$format";
+  import { player } from "$lib/playback.svelte.js";
+  import { audiobook } from "$lib/audiobook.svelte.js";
+  import { kindLabel, readFraction } from "$lib/books.js";
+  import { playTitle } from "$lib/workActions.svelte.js";
   import { ambient } from "$lib/ui.svelte.js";
   import Artwork from "$components/Artwork.svelte";
 
@@ -35,6 +40,8 @@
 
   function resumeLabel(work) {
     const data = work.userData;
+    if (work.kind === "BOOK") return readFraction(data) != null ? "Continue reading" : "Read";
+    if (work.kind === "AUDIO_BOOK" && !(data && !data.played && data.positionMs > 60_000)) return "Listen";
     if (data && !data.played && data.positionMs > 60_000) return `Resume · ${runtime(work.runtimeMs ? work.runtimeMs - data.positionMs : 0) || "in progress"}${work.runtimeMs ? " left" : ""}`;
     return "Play";
   }
@@ -61,12 +68,12 @@
         {/if}
         <p class="meta">
           {#if current.communityRating}<span class="rating"><Star size={13} weight="fill" />{current.communityRating.toFixed(1)}</span>{/if}
-          {#each [current.year, titleCase(current.kind), runtime(current.runtimeMs)].filter(Boolean) as part}<span>{part}</span>{/each}
+          {#each [current.year, kindLabel(current.kind), runtime(current.runtimeMs)].filter(Boolean) as part}<span>{part}</span>{/each}
         </p>
         {#if current.overview}<p class="overview clamp-3">{current.overview}</p>{/if}
         <div class="row actions">
-          <button class="btn light lg" onclick={() => playWork(current)} disabled={player.preparing === current.id}>
-            {#if player.preparing === current.id}<span class="spinner sm"></span>{:else}<Play size={18} weight="fill" />{/if}{resumeLabel(current)}
+          <button class="btn light lg" onclick={() => playTitle(current)} disabled={player.preparing === current.id || audiobook.preparing === current.id}>
+            {#if player.preparing === current.id || audiobook.preparing === current.id}<span class="spinner sm"></span>{:else if current.kind === "BOOK"}<BookOpen size={18} weight="fill" />{:else if current.kind === "AUDIO_BOOK"}<Headphones size={18} weight="fill" />{:else}<Play size={18} weight="fill" />{/if}{resumeLabel(current)}
           </button>
           <a class="btn glass lg" href="/works/{current.id}"><Info size={18} />More info</a>
         </div>

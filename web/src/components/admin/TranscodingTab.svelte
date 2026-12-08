@@ -20,6 +20,7 @@
   import { attempt } from "$lib/ui.svelte.js";
   import Avatar from "$components/Avatar.svelte";
   import State from "$components/State.svelte";
+  import Chip from "$components/ui/Chip.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
   import Select from "$components/ui/Select.svelte";
   import DeviceIcon from "$components/DeviceIcon.svelte";
@@ -246,7 +247,7 @@
             <span class="panel-icon"><FilmStrip size={18} /></span>
             <div><h2>{name}</h2><p>{bin.version?.replace(/\s+Copyright.*$/, "") ?? "Version unknown"}</p></div>
             <span class="spacer"></span>
-            <span class="state" class:ok={!bin.error} class:bad={bin.error}>{bin.error ? "Unavailable" : "Found"}</span>
+            <Chip label={bin.error ? "Unavailable" : "Found"} tone={bin.error ? "danger" : "success"} />
           </header>
           {#if bin.error}<p class="error"><WarningCircle size={14} />{bin.error}</p>{/if}
           <dl class="kv wide">
@@ -291,7 +292,7 @@
                   {#if version.status === "FAILED"}<small class="failed"><WarningCircle size={14} />{version.error ?? "Failed"}</small>{/if}
                 </div>
                 <div class="version-side">
-                  <span class="state" class:accent={version.status === "RUNNING"}>{version.status === "RUNNING" ? `${STATUS_LABEL.RUNNING} ${Math.round(version.progress * 100)}%` : STATUS_LABEL[version.status]}</span>
+                  <Chip label={version.status === "RUNNING" ? `${STATUS_LABEL.RUNNING} ${Math.round(version.progress * 100)}%` : STATUS_LABEL[version.status]} tone={version.status === "RUNNING" ? "progress" : "neutral"} />
                   {#if version.status === "READY"}<small class="tabular">{bytes(version.sizeBytes)} · {version.lastUsedAt ? `last played ${ago(version.lastUsedAt)}` : "not played yet"}</small>{/if}
                 </div>
                 <div class="version-actions">
@@ -324,7 +325,7 @@
         <span class="panel-icon"><Sparkle size={18} /></span>
         <div><h2>Hardware acceleration</h2><p>Resolved once at startup from <code>transcoder.hwaccel</code> and what ffmpeg reports.</p></div>
         <span class="spacer"></span>
-        <span class="state" class:accent={info.hardwareAccelerated}>{info.hardwareAccelerated ? "Hardware" : "Software only"}</span>
+        <Chip label={info.hardwareAccelerated ? "Hardware" : "Software only"} tone={info.hardwareAccelerated ? "progress" : "neutral"} />
       </header>
       {#if info.fellBack}
         <p class="error warn"><WarningCircle size={14} />The configured <strong>{info.configuredHwaccel}</strong> backend wasn’t available, so the <strong>{info.fallback}</strong> fallback picked {backendLabel(info.resolvedBackend)}.</p>
@@ -341,7 +342,7 @@
             <dd><Select value={$curve.data.tonemapCurve} items={CURVES.map((item) => ({ ...item, disabled: item.gpu && !info.gpuTonemap, hint: item.gpu && !info.gpuTonemap ? "Needs GPU tone-mapping" : item.hint }))} label="Tone-mapping curve" onchange={chooseCurve} /></dd>
           </div>
         {/if}
-        <div class="full"><dt>ffmpeg hwaccels</dt><dd class="chips">{#each info.hwaccels as accel (accel)}<span class="chip">{accel}</span>{:else}<span class="faint">None</span>{/each}</dd></div>
+        <div class="full"><dt>ffmpeg hwaccels</dt><dd class="chips">{#each info.hwaccels as accel (accel)}<Chip label={accel} />{:else}<span class="faint">None</span>{/each}</dd></div>
         <div class="full"><dt>Transcode cache</dt><dd class="mono">{info.transcodeDir}</dd></div>
       </dl>
     </section>
@@ -389,8 +390,8 @@
                 <td data-label="Audio">{rung.audioCodec}</td>
                 <td class="mono" data-label="Container">{rung.container}</td>
                 <td class="num" data-label="Bitrate">{(rung.bitrateKbps / 1000).toFixed(1)} Mb/s</td>
-                <td class="nowrap span-2" data-label="Encoder"><code>{rung.encoder}</code> {#if rung.encoderAvailable}<span class="state ok">available</span>{:else}<span class="state bad">missing</span>{/if}</td>
-                <td data-label="This browser">{#if browserPlays(rung) === null}<span class="faint">—</span>{:else if browserPlays(rung)}<span class="state ok">plays</span>{:else}<span class="faint">can’t decode</span>{/if}</td>
+                <td class="nowrap span-2" data-label="Encoder"><code>{rung.encoder}</code> {#if rung.encoderAvailable}<Chip label="available" tone="success" />{:else}<Chip label="missing" tone="danger" />{/if}</td>
+                <td data-label="This browser">{#if browserPlays(rung) === null}<span class="faint">—</span>{:else if browserPlays(rung)}<Chip label="plays" tone="success" />{:else}<span class="faint">can’t decode</span>{/if}</td>
               </tr>
             {/each}
           </tbody>

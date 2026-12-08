@@ -2,42 +2,43 @@
 <script>
   import Books from "phosphor-svelte/lib/Books";
   import BookOpen from "phosphor-svelte/lib/BookOpen";
-  import Broadcast from "phosphor-svelte/lib/Broadcast";
-  import CardsThree from "phosphor-svelte/lib/CardsThree";
   import FilmStrip from "phosphor-svelte/lib/FilmStrip";
   import GearSix from "phosphor-svelte/lib/GearSix";
-  import House from "phosphor-svelte/lib/House";
   import ImageIcon from "phosphor-svelte/lib/ImageIcon";
-  import Images from "phosphor-svelte/lib/Images";
-  import MagnifyingGlass from "phosphor-svelte/lib/MagnifyingGlass";
   import MusicNotes from "phosphor-svelte/lib/MusicNotes";
   import ShieldCheck from "phosphor-svelte/lib/ShieldCheck";
   import Stack from "phosphor-svelte/lib/Stack";
   import Television from "phosphor-svelte/lib/Television";
   import { page } from "$app/state";
-  import { LinkPreview } from "bits-ui";
+  import SlidersHorizontal from "phosphor-svelte/lib/SlidersHorizontal";
+  import { DropdownMenu, LinkPreview } from "bits-ui";
   import { inPhotos, isHere, placesFor, SETTINGS_HREF } from "$lib/photos/nav.js";
-  import { availableCategories } from "$lib/categories.js";
+  import { shown } from "$lib/navigation.svelte.js";
   import { connectedServers, loadServerLibraries, servers } from "$lib/servers.svelte.js";
   import { app } from "$lib/session.svelte.js";
   import { poll, sidebar } from "$lib/ui.svelte.js";
   import BrandMark from "$components/BrandMark.svelte";
   import ServerStatus from "$components/ServerStatus.svelte";
   import Tip from "$components/ui/Tip.svelte";
+  import Dialog from "$components/ui/Dialog.svelte";
+  import MenuItem from "$components/ui/MenuItem.svelte";
+  import SidebarEditor from "$components/SidebarEditor.svelte";
+  import { pointAnchor } from "$lib/workMenu.svelte.js";
 
   const LIBRARY_ICON = { MOVIES: FilmStrip, SHOWS: Television, MUSIC: MusicNotes, AUDIOBOOKS: BookOpen, PHOTOS: ImageIcon, MIXED: Stack };
-  const primary = [
-    { href: "/", label: "Home", icon: House },
-    { href: "/search", label: "Search", icon: MagnifyingGlass },
-  ];
-  const secondary = [
-    { href: "/collections", label: "Collections", icon: CardsThree },
-    { href: "/live-tv", label: "Live TV", icon: Television },
-    { href: "/watch-rooms", label: "Watch together", icon: Broadcast },
-  ];
-  let categories = $derived(availableCategories(app.categories).map((category) => ({ href: `/browse/${category.slug}`, label: category.label, icon: category.icon })));
-  // The viewer's own photos, apart from the server's media; a server's photo folders stay under Browse.
-  let photos = $derived(app.photos.libraryId || app.photos.canCreate || app.photos.shared ? [{ href: "/photos", label: "Photos", icon: Images }] : []);
+  // The viewer's own order, without what they've hid or can't reach (Discover
+  // off, no Photos), so nothing shows empty.
+  let entries = $derived(shown());
+
+  // Right-clicking the sidebar offers to arrange it; Shift keeps the browser's own menu.
+  let menu = $state({ open: false, anchor: null });
+  let customizing = $state(false);
+  function contextMenu(event) {
+    if (event.shiftKey) return;
+    event.preventDefault();
+    const keyboard = event.button !== 2 || (!event.clientX && !event.clientY);
+    menu = { open: true, anchor: keyboard ? event.target : pointAnchor(event.clientX, event.clientY) };
+  }
 
   const LINKED_LIBRARIES_MS = 5 * 60_000;
   // Not only for the list below: the palette and the libraries page read these too.
@@ -130,14 +131,14 @@
   </div>
 {/snippet}
 
-<aside class="sidebar" aria-label="Primary">
+<aside class="sidebar" aria-label="Primary" oncontextmenu={contextMenu}>
   <a class="brand" href="/" aria-label="NoFlex home">
     <span class="mark"><BrandMark /></span>
     <span class="wordmark">NoFlex</span>
   </a>
   <nav>
-    {#each [...primary, ...photos, ...categories, ...secondary] as entry (entry.href)}
-      {#if entry.href === "/photos"}{@render photosGroup(entry)}{:else}{@render item(entry)}{/if}
+    {#each entries as entry (entry.id)}
+      {#if entry.id === "photos"}{@render photosGroup(entry)}{:else}{@render item(entry)}{/if}
     {/each}
     {#if app.showLibraries}
       {#each libraryGroups as group (group.key)}
@@ -152,6 +153,18 @@
     <ServerStatus />
   </div>
 </aside>
+
+<DropdownMenu.Root bind:open={menu.open}>
+  <DropdownMenu.Portal>
+    <DropdownMenu.Content class="nf-menu" customAnchor={menu.anchor} align="start" sideOffset={6} collisionPadding={12} style="--menu-w: 220px">
+      <MenuItem icon={SlidersHorizontal} onSelect={() => (customizing = true)}>Customize sidebar</MenuItem>
+    </DropdownMenu.Content>
+  </DropdownMenu.Portal>
+</DropdownMenu.Root>
+
+<Dialog bind:open={customizing} title="Customize sidebar" description="Your order and choices follow you to every device." width={560}>
+  <SidebarEditor />
+</Dialog>
 
 <style>
   /* Insets that center the brand mark, icons, and status dot on the

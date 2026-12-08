@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# What a book's or an audiobook's page draws beyond any title's.
+query BookExtras($id: ID!) {
+  work(id: $id) {
+    id
+    bookSeries { position series { id display } }
+    otherFormats { ...WorkCard }
+    tags(namespaces: ["publisher"]) { id namespace display }
+  }
+}
+
+# A series' books, each with its place in it.
+query BookSeries($id: ID!) {
+  tag(id: $id) {
+    id
+    namespace
+    display
+    works(first: 100) {
+      nodes { ...WorkCard overview credits { personId name role } bookSeries { position series { id } } }
+    }
+  }
+}
+
+# A category's or a library's books in the order the shelf asks the server
+# for: by title, author, series, when added or when released.
+query BookShelf($category: ContentCategory, $library: ID, $sort: SortOrder) {
+  works(category: $category, libraryId: $library, filter: { recursive: false, kinds: [BOOK, AUDIO_BOOK] }, sort: $sort, first: 48) @paginate {
+    edges { node { ...WorkCard credits { personId name role } bookSeries { position series { id display } } } }
+  }
+}
+
+# The authors or series holding a category's or a library's books, each with
+# its first few books for covers.
+query BookShelfGroups($by: BookGrouping!, $category: ContentCategory, $library: ID) {
+  bookGroups(by: $by, category: $category, libraryId: $library, samples: 5, first: 48) @paginate {
+    edges { node { id sortName workCount tag { id display } works { ...WorkCard credits { personId name role } } } }
+  }
+}
+
+# Where the viewer left a book, read fresh: another device may have moved it.
+query ReadingPlace($id: ID!) @cache(policy: NetworkOnly) {
+  work(id: $id) { id userData { ...UserDataFields } }
+}
+
+mutation ReportReadingProgress($id: ID!, $locator: String!, $progress: Float!) {
+  reportReadingProgress(target: { kind: WORK, id: $id }, locator: $locator, progress: $progress) { ...UserDataFields }
+}
+
+mutation SetEditionChapters($edition: ID!, $chapters: [ChapterInput!]!) {
+  setEditionChapters(editionId: $edition, chapters: $chapters) { ...EditionFull }
+}

@@ -33,6 +33,10 @@ mutation ReportProgress($id: ID!, $position: Int!, $state: PlaybackState!) {
   reportProgress(target: { kind: WORK, id: $id }, positionMs: $position, state: $state) { ...UserDataFields }
 }
 
+mutation SetPlaybackSpeed($id: ID!, $speed: Float) {
+  setPlaybackSpeed(target: { kind: WORK, id: $id }, speed: $speed) { ...UserDataFields }
+}
+
 mutation SetFavorite($id: ID!, $favorite: Boolean!) {
   setFavorite(target: { kind: WORK, id: $id }, favorite: $favorite) { ...UserDataFields }
 }

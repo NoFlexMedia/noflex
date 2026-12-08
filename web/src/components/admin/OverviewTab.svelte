@@ -19,6 +19,7 @@
   import { fetchQuery } from "$lib/graphql.js";
   import { LiveQuery } from "$lib/liveQuery.svelte.js";
   import { ago } from "$components/account/relative.js";
+  import Chip from "$components/ui/Chip.svelte";
   import LiveBadge from "./status/LiveBadge.svelte";
   import Meter from "./status/Meter.svelte";
   import Num from "./status/Num.svelte";
@@ -210,9 +211,9 @@
               <Avatar user={stream.user} />
               <span class="what"><strong>{stream.work?.title ?? (stream.channelId ? "Live TV" : "Unknown title")}</strong><small>{stream.user.name}{stream.device ? ` · ${stream.device}` : ""} · started {ago(stream.startedAt)}</small></span>
               {#if stream.decision.route === "DIRECT"}
-                <span class="state ok">Direct</span>
+                <Chip label="Direct" tone="success" />
               {:else}
-                <span class="state" class:accent={stream.decision.hardware} class:info={!stream.decision.hardware}>{stream.decision.hardware ? "HW" : "SW"} transcode{#if stream.transcode?.speed != null}{` · ${stream.transcode.speed.toFixed(1)}×`}{/if}</span>
+                <Chip label="{stream.decision.hardware ? 'HW' : 'SW'} transcode{stream.transcode?.speed != null ? ` · ${stream.transcode.speed.toFixed(1)}×` : ''}" tone={stream.decision.hardware ? "progress" : "neutral"} />
               {/if}
             </li>
           {/each}

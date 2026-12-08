@@ -1,11 +1,14 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
   import { untrack } from "svelte";
+  import { replaceState } from "$app/navigation";
+  import { page } from "$app/state";
   import Check from "phosphor-svelte/lib/Check";
   import Sparkle from "phosphor-svelte/lib/Sparkle";
   import CheckCircle from "phosphor-svelte/lib/CheckCircle";
   import Heart from "phosphor-svelte/lib/Heart";
   import Books from "phosphor-svelte/lib/Books";
+  import BookmarkSimple from "phosphor-svelte/lib/BookmarkSimple";
   import Broadcast from "phosphor-svelte/lib/Broadcast";
   import CardsThree from "phosphor-svelte/lib/CardsThree";
   import CaretRight from "phosphor-svelte/lib/CaretRight";
@@ -13,6 +16,7 @@
   import ClockCounterClockwise from "phosphor-svelte/lib/ClockCounterClockwise";
   import DotsThree from "phosphor-svelte/lib/DotsThree";
   import DownloadSimple from "phosphor-svelte/lib/DownloadSimple";
+  import Flag from "phosphor-svelte/lib/Flag";
   import Info from "phosphor-svelte/lib/Info";
   import Link from "phosphor-svelte/lib/Link";
   import ListNumbers from "phosphor-svelte/lib/ListNumbers";
@@ -27,6 +31,7 @@
   import {
     CachePolicy,
     CollectionMenuStore,
+    DiscoverTitleStore,
     SmartMarksForWorkStore,
     MediaFilesStore,
     PlaylistMenuStore,
@@ -35,10 +40,12 @@
   } from "$houdini";
   import { tilt } from "$lib/actions/index.js";
   import { clientCapabilities } from "$codecs";
-  import { runtime, techBadges, timecode, titleCase } from "$format";
+  import { runtime, techBadges, timecode, titleCase, versionLabel } from "$format";
   import { bytes, count } from "$lib/format.js";
-  import { failure, fetchQuery, refetch } from "$lib/graphql.js";
+  import { failure, fetchQuery, refetch, request } from "$lib/graphql.js";
+  import { discovery, ensureWatchlist, idInputs, onWatchlist, toggleWatchlist, watchable } from "$lib/requests.svelte.js";
   import { ambientColor, pickImage } from "$lib/images.js";
+  import { isBook } from "$lib/books.js";
   import { player, playWork, subtitleFor } from "$lib/playback.svelte.js";
   import { app } from "$lib/session.svelte.js";
   import { deviceId } from "$lib/device.js";
@@ -48,6 +55,7 @@
   import {
     addToLibraryCollection,
     addToPlaylist,
+    canReport,
     copyLink,
     exportEdition,
     fileLabel,
@@ -58,6 +66,7 @@
     markState,
     onlyParts,
     placeOf,
+    reportProblem,
     resumeAt,
     RESUME_AFTER_MS,
     setWatched,
@@ -67,6 +76,7 @@
     upNextVerb,
   } from "$lib/workActions.svelte.js";
   import Artwork from "$components/Artwork.svelte";
+  import BookDetail from "$components/books/BookDetail.svelte";
   import State from "$components/State.svelte";
   import AdminSheet from "$components/detail/AdminSheet.svelte";
   import Attributions from "$components/detail/Attributions.svelte";
@@ -74,6 +84,9 @@
   import Credits from "$components/detail/Credits.svelte";
   import NewListDialog from "$components/detail/NewListDialog.svelte";
   import TechSpecs from "$components/detail/TechSpecs.svelte";
+  import Franchise from "$components/discover/Franchise.svelte";
+  import Seasons from "$components/discover/Seasons.svelte";
+  import Chip from "$components/ui/Chip.svelte";
   import Menu from "$components/ui/Menu.svelte";
   import MenuItem from "$components/ui/MenuItem.svelte";
   import Select from "$components/ui/Select.svelte";
@@ -103,7 +116,7 @@
   const media = new MediaFilesStore();
   let browser = $state(null);
   clientCapabilities().then((profile) => { browser = profile; }, () => { browser = undefined; });
-  $effect(() => { if (editionId && browser !== null) fetchQuery(media, { edition: editionId, bestFor: browser }); });
+  $effect(() => { if (editionId && browser !== null && !isBook(work)) fetchQuery(media, { edition: editionId, bestFor: browser }); });
   let mediaFiles = $derived(editionId && $media.variables?.edition === editionId ? $media.data?.mediaFiles ?? [] : []);
   let mediaId = $state("");
   let multiPart = $derived(isMultiPart(mediaFiles));
@@ -175,7 +188,31 @@
   $effect(() => { fetchQuery(info); });
   let downloadsAllowed = $derived($info.data?.serverInfo.downloadsAllowed ?? true);
 
+  // What the discovery providers know of it: a series' missing seasons, a film's collection.
+  let outside = $state.raw(null);
+  let canWatchlist = $derived(!servers.active && watchable(work));
+  $effect(() => { if (canWatchlist) ensureWatchlist(); });
+  $effect(() => {
+    outside = null;
+    const ids = idInputs(work?.externalIds);
+    if (!discovery.enabled || servers.active || !ids.length || !["MOVIE", "SERIES"].includes(workKind)) return;
+    let stale = false;
+    request(new DiscoverTitleStore(), { kind: workKind, ids }).then((data) => { if (!stale) outside = data.discoverTitle; }, () => {});
+    return () => { stale = true; };
+  });
+
   let adminOpen = $state(false);
+  // A problem report's shortcut opens this sheet: `?manage` once the title is
+  // here, dropped from the address so a reload or Back doesn't open it again.
+  $effect(() => {
+    if (!manageable || !work || !page.url.searchParams.has("manage")) return;
+    untrack(() => {
+      adminOpen = true;
+      const url = new URL(page.url);
+      url.searchParams.delete("manage");
+      replaceState(url, page.state);
+    });
+  });
   let expanded = $state(false);
   let heartBurst = $state(0);
   let isContainer = $derived(containerKind(work));
@@ -210,6 +247,7 @@
   });
 
   $effect(() => {
+    if (isBook(work)) return;
     const url = pickImage(backdropWork?.images, "backdrop") ?? pickImage(backdropWork?.images, "poster");
     if (!url) { ambient.color = null; return; }
     let stale = false;
@@ -270,6 +308,8 @@
   <div class="page"><State kind="error" title="Couldn’t open this title" message={failure($detail)} action={() => refetch(detail)} /></div>
 {:else if !work}
   <div class="page"><State icon={MagnifyingGlass} title="This title isn’t here" message="It may have been removed, or you don’t have access to its library."><a class="btn sm" href="/">Go home</a></State></div>
+{:else if isBook(work)}
+  <BookDetail {work} {editions} onchanged={() => refetch(detail)} />
 {:else}
   <div class="backdrop" aria-hidden="true">
     {#key backdropWork?.id}<Artwork work={backdropWork} kind="backdrop" width={1600} eager rounded={false} />{/key}
@@ -300,11 +340,11 @@
         <div class="meta">
           {#if work.communityRating}<span class="rating"><Star size={14} weight="fill" />{work.communityRating.toFixed(1)}</span>{/if}
           {#each [subtitleFor(work) !== String(work.year) ? subtitleFor(work) : "", work.year, runtime(duration)].filter(Boolean) as part}<span class="part">{part}</span>{/each}
-          {#if parental}<span class="badge">{parental}</span>{/if}
+          {#if parental}<Chip label={parental} shape="square" look="outline" class="rated" />{/if}
         </div>
         {#if genres.length}<p class="genres">{genres.join(" · ")}</p>{/if}
         {#if !isContainer && edition}
-          <div class="tech" aria-label="Video and audio format">{#each techBadges(mediaFile?.probe, chosenAudio) as badge}<span class="badge">{badge}</span>{/each}</div>
+          <div class="tech" aria-label="Video and audio format">{#each techBadges(mediaFile?.probe, chosenAudio) as mark}<Chip label={mark} shape="square" look="outline" />{/each}</div>
         {/if}
 
         {#if work.tagline}<p class="tagline">{work.tagline}</p>{/if}
@@ -344,6 +384,12 @@
           <Tip text={userData?.played ? "Mark unwatched" : "Mark watched"}>
             {#snippet children(props)}<button {...props} class="icon-btn glass lg-icon watched-btn" class:on={userData?.played} aria-pressed={userData?.played} aria-label="Watched" onclick={() => markWatched(!userData?.played)}>{#key playedPop}<span class="burst accent" class:go={playedPop > 0}></span><span class="pop" class:go={playedPop > 0}>{#if userData?.played}<CheckCircle size={20} />{:else}<Check size={20} />{/if}</span>{/key}</button>{/snippet}
           </Tip>
+          {#if canWatchlist}
+            {@const saved = onWatchlist(work)}
+            <Tip text={saved ? "Remove from watchlist" : "Add to watchlist"}>
+              {#snippet children(props)}<button {...props} class="icon-btn glass lg-icon" class:on={saved} aria-pressed={saved} aria-label="Watchlist" onclick={() => toggleWatchlist(work)}><BookmarkSimple size={20} weight={saved ? "fill" : "regular"} /></button>{/snippet}
+            </Tip>
+          {/if}
           <Menu width={290} align="start">
             {#snippet trigger(props)}<button {...props} class="icon-btn glass lg-icon" aria-label="More actions"><DotsThree size={20} weight="bold" /></button>{/snippet}
             {#if userData && !userData.played && userData.positionMs > 0}
@@ -387,6 +433,9 @@
               {/if}
             {/if}
             <MenuItem icon={Link} onSelect={() => copyLink(location.href)}>Copy link</MenuItem>
+            {#if canReport(work, !!servers.active)}
+              <MenuItem icon={Flag} onSelect={() => reportProblem(work, isContainer ? {} : { editionId, mediaFileId: mediaId, label: !mediaFile ? null : mediaFiles.length > 1 ? fileLabel(mediaFile, mediaFiles) : versionLabel(mediaFile.probe) })}>Report a problem</MenuItem>
+            {/if}
             {#if place.show}
               <div class="nf-menu-sep"></div>
               {#if place.season}<MenuItem icon={ListNumbers} href="/works/{place.season}">Go to season</MenuItem>{/if}
@@ -416,7 +465,7 @@
               <div class="choice" role="radiogroup" aria-label="Edition">
                 <span class="eyebrow">Edition</span>
                 {#each editions as item (item.id)}
-                  <button role="radio" aria-checked={item.id === editionId} class:on={item.id === editionId} onclick={() => (editionId = item.id)}>{item.name}{#if item.runtimeMs}<small>{runtime(item.runtimeMs)}</small>{/if}</button>
+                  <Chip label={item.name} detail={item.runtimeMs ? runtime(item.runtimeMs) : undefined} size="regular" role="radio" aria-checked={item.id === editionId} selected={item.id === editionId} onclick={() => (editionId = item.id)} />
                 {/each}
               </div>
             {/if}
@@ -424,7 +473,7 @@
               <div class="choice" role="radiogroup" aria-label={multiPart ? "Part" : "Version"}>
                 <span class="eyebrow">{onlyParts(mediaFiles) ? "Part" : "Version"}</span>
                 {#each mediaFiles as file (file.id)}
-                  <button role="radio" aria-checked={file.id === mediaId} class:on={file.id === mediaId} onclick={() => { mediaId = file.id; versionPicked = true; }}>{fileLabel(file, mediaFiles)}<small>{file.container?.toUpperCase() ?? ""} · {bytes(file.sizeBytes)}</small></button>
+                  <Chip label={fileLabel(file, mediaFiles)} detail="{file.container?.toUpperCase() ?? ''} · {bytes(file.sizeBytes)}" size="regular" role="radio" aria-checked={file.id === mediaId} selected={file.id === mediaId} onclick={() => { mediaId = file.id; versionPicked = true; }} />
                 {/each}
               </div>
             {/if}
@@ -439,7 +488,11 @@
       <Children {work} art={backdropWork} {seasonStats} upNextId={upNext && !upNext.rewatch ? upNext.work.id : null} onmarkseason={markSeason} />
     {/if}
 
+    {#if outside && work.kind === "SERIES"}<Seasons title={outside} ids={work.externalIds} missing />{/if}
+
     <Credits {credits} />
+
+    {#if outside?.collection}<Franchise collection={outside.collection} />{/if}
 
     {#if work.ratings.length || work.communityRating || parental}
       <section class="section ratings">
@@ -511,7 +564,7 @@
   .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; color: var(--text-2); font-weight: 550; font-size: 0.94rem; }
   .meta .part + .part::before { content: "·"; margin-right: 14px; color: var(--text-3); }
   .rating { display: inline-flex; align-items: center; gap: 5px; color: var(--warning); }
-  .meta .badge { margin-left: 2px; }
+  .meta :global(.rated) { margin-left: 2px; }
   .genres { color: var(--text-3); font-size: 0.92rem; margin-top: -6px; }
   .tech { display: flex; flex-wrap: wrap; gap: 6px; }
   .tracks { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
@@ -552,11 +605,6 @@
   .versions { display: grid; gap: 12px; margin-top: 10px; }
   .choice { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .choice .eyebrow { width: 72px; }
-  .choice button { display: inline-flex; align-items: baseline; gap: 8px; height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--text-2); font-weight: 600; font-size: 0.86rem; transition: all var(--t) var(--ease-out); align-items: center; }
-  .choice button small { color: var(--text-3); font-weight: 500; }
-  .choice button:hover { border-color: rgb(255 255 255 / 0.3); color: var(--text); }
-  .choice button.on { background: var(--text); color: #0b0c0f; border-color: var(--text); }
-  .choice button.on small { color: rgb(0 0 0 / 0.55); }
   .note { display: flex; gap: 8px; align-items: center; color: var(--text-3); font-size: 0.9rem; }
   @media (max-width: 759px) {
     .layout { grid-template-columns: 1fr; }

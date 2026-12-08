@@ -9,6 +9,8 @@
   import { connect } from "$lib/connect.svelte.js";
   import { player } from "$lib/playback.svelte.js";
   import { useReceiver } from "$lib/receiver.svelte.js";
+  import { followReports, loadReporting } from "$lib/reports.svelte.js";
+  import { followRequests, loadDiscovery } from "$lib/requests.svelte.js";
   import { app, start } from "$lib/session.svelte.js";
   import { forgetMorph, nameSource, nameTarget, settleMorph } from "$lib/transition.js";
   import { ambient, palette, prefersReducedMotion, toggleSidebar } from "$lib/ui.svelte.js";
@@ -19,7 +21,11 @@
   import MobileNav from "$components/MobileNav.svelte";
   import NavProgress from "$components/NavProgress.svelte";
   import RemoteBar from "$components/RemoteBar.svelte";
+  import RequestDialog from "$components/discover/RequestDialog.svelte";
+  import ReportDialog from "$components/reports/ReportDialog.svelte";
   import Player from "$components/Player.svelte";
+  import AudiobookPlayer from "$components/books/AudiobookPlayer.svelte";
+  import { audiobook } from "$lib/audiobook.svelte.js";
   import Sidebar from "$components/Sidebar.svelte";
   import State from "$components/State.svelte";
   import { navigating, page } from "$app/state";
@@ -35,21 +41,29 @@
   // says where we came from, so go by where we're headed.
   $effect(() => {
     const url = navigating.to?.url ?? page.url;
-    const onServer = url.pathname.startsWith("/works/") || (url.pathname.startsWith("/libraries/") && url.searchParams.has("server"));
+    const onServer = url.pathname.startsWith("/works/") || url.pathname.startsWith("/read/") || (url.pathname.startsWith("/libraries/") && url.searchParams.has("server"));
     if (servers.active && !player.current && !onServer) deactivateServer();
   });
 
   start();
+  // A library title's page, or one outside the library: both morph from and to their cards.
+  const TITLE = /^\/(works|discover\/(movie|series))\//;
 
   // The viewer's other devices, for as long as they are signed in.
   $effect(() => { if (app.phase === "app") return connect.run(); });
   $effect(() => { if (app.phase === "app") return useReceiver(); });
   $effect(() => { if (app.phase === "app") return cast.run(); });
+  // Request status shows live on every card and page, for as long as the viewer is signed in.
+  $effect(() => { if (app.phase === "app") return followRequests(); });
+  $effect(() => { if (app.phase === "app" && app.viewer?.id) void loadDiscovery(); });
+  // So are problem reports, which the bell and Administration → Reports follow.
+  $effect(() => { if (app.phase === "app") return followReports(); });
+  $effect(() => { if (app.phase === "app" && app.viewer?.id) void loadReporting(); });
 
   onNavigate((navigation) => {
     const from = navigation.from?.url.pathname ?? "";
     const to = navigation.to?.url.pathname ?? "";
-    if (!from.startsWith("/works/") && !to.startsWith("/works/")) forgetMorph();
+    if (!TITLE.test(from) && !TITLE.test(to)) forgetMorph();
     if (!document.startViewTransition || prefersReducedMotion() || from === to) return;
     const morphing = nameSource();
     return new Promise((resolve) => {
@@ -115,19 +129,23 @@
     {@render children()}
   {:else if app.phase === "auth" || app.phase === "setup"}
     <AuthScreen />
-  {:else if app.viewer && page.url.pathname === "/welcome"}
+  {:else if app.viewer && (page.url.pathname === "/welcome" || page.url.pathname.startsWith("/read/"))}
+    <!-- The reader is the whole screen: no navigation around the page. -->
     {@render children()}
   {:else if app.viewer}
     <div class="ambient" style:--ambient={ambient.color ?? undefined} aria-hidden="true"></div>
     <a class="skip" href="#main">Skip to content</a>
     <Sidebar />
     <Topbar />
-    <main id="main" class="main nav-follow" tabindex="-1">{@render children()}</main>
+    <main id="main" class="main nav-follow" class:listening={!!audiobook.current} tabindex="-1">{@render children()}</main>
     <MobileNav />
     {#if !player.current}<RemoteBar />{/if}
     <CommandPalette bind:open={palette.open} />
     <WorkMenu />
+    <RequestDialog />
+    <ReportDialog />
     {#if player.current}<Player playback={player.current} />{/if}
+    <AudiobookPlayer />
   {/if}
   <NavProgress />
   <Toaster />
@@ -143,5 +161,7 @@
   .ambient { position: fixed; inset: 0 0 auto 0; height: 90vh; z-index: -1; pointer-events: none; background-color: rgb(var(--ambient) / 0.34); mask-image: radial-gradient(120% 70% at 60% -10%, #000 0%, transparent 70%); transition: background-color 1.2s var(--ease-out); }
   .skip { position: fixed; z-index: 200; left: 12px; top: -60px; padding: 10px 14px; border-radius: 10px; background: var(--accent); color: var(--accent-ink); font-weight: 650; transition: top var(--t); }
   .skip:focus { top: 12px; }
-  @media (max-width: 759px) { .main { padding-bottom: 72px; } }
+  /* Room for the audiobook's bar, so it never covers the end of a page. */
+  .main.listening { padding-bottom: 88px; }
+  @media (max-width: 759px) { .main { padding-bottom: 72px; } .main.listening { padding-bottom: 148px; } }
 </style>

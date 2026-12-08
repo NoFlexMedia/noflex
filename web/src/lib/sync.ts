@@ -16,11 +16,11 @@ let running: Promise<void> | null = null;
 
 const raw = (Store: new () => { artifact: { raw: string } }) => new Store().artifact.raw;
 
-interface SyncItem { externalIds: { kind: string; value: string }[]; season: number | null; episode: number | null; played: boolean; positionMs: number | null; lastPlayed: string }
+interface SyncItem { externalIds: { namespace: string; value: string }[]; season: number | null; episode: number | null; played: boolean; positionMs: number | null; lastPlayed: string }
 
 /** Houdini selects `__typename` everywhere, which an input type refuses, so an answer can't go straight back as input. */
 const asInput = (items: SyncItem[]): SyncItem[] => items.map(({ externalIds, season, episode, played, positionMs, lastPlayed }) => ({
-  externalIds: externalIds.map(({ kind, value }) => ({ kind, value })),
+  externalIds: externalIds.map(({ namespace, value }) => ({ namespace, value })),
   season,
   episode,
   played,

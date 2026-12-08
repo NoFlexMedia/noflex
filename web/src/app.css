@@ -20,7 +20,9 @@
   --danger: #ff6b6b;
   --danger-soft: rgb(255 107 107 / 0.12);
   --warning: #ffc164;
+  --warning-soft: rgb(255 193 100 / 0.12);
   --success: #6ee7a8;
+  --success-soft: rgb(110 231 168 / 0.12);
   --focus: #a5dcff;
   /* Per-page tint sampled from artwork, as an "r g b" triplet. */
   --ambient: 90 104 140;
@@ -58,6 +60,38 @@
   --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
   --shadow-2: 0 12px 32px -12px rgb(0 0 0 / 0.75);
   --shadow-3: 0 30px 80px -24px rgb(0 0 0 / 0.9);
+
+  /* The reader's paper, the one place the page is light: a book's own colours, picked by the reader. */
+  --paper-dark: #111214;
+  --paper-dark-ink: #d8d9d3;
+  --paper-dark-link: #9fc7ff;
+  --paper-sepia: #f3e9d2;
+  --paper-sepia-ink: #4b3a2a;
+  --paper-sepia-link: #8a4b14;
+  --paper-light: #fbfaf6;
+  --paper-light-ink: #1d1e20;
+  --paper-light-link: #1f5fbf;
+  --paper-mark: rgb(255 214 0 / 0.38);
+
+  /* A studio's or network's logo keeps its colours on the tile its tone reads on: light marks on --surface, dark and colourful ones on soft white, the rest on a mid grey. */
+  --logo-light: #ebeae5;
+  --logo-light-hover: #f5f4f0;
+  --logo-mid: #74777e;
+  --logo-mid-hover: #80838a;
+  --logo-ink: #2b2d33;
+
+  /* Chips (DESIGN.md, Chips and badges): type, block × inline padding, icon and gap; compact on cards and in lists, regular on pages and sheets. */
+  /* Lines in px, so heights land on the spec (24, 30, 18) whatever the type does. */
+  --chip-compact-font: 600 0.72rem / 16px var(--font);
+  --chip-compact-pad: 3px 8px;
+  --chip-compact-icon: 12px;
+  --chip-compact-gap: 5px;
+  --chip-regular-font: 600 0.8rem / 18px var(--font);
+  --chip-regular-pad: 5px 10px;
+  --chip-regular-icon: 14px;
+  --chip-regular-gap: 6px;
+  --badge-font: 750 0.66rem / 14px var(--font);
+  --badge-pad: 2px 5px;
 
   --rail-w: 76px;
   --sidebar-w: 236px;
@@ -264,11 +298,6 @@ label.toggle small { color: var(--text-3); font-size: 0.82rem; }
 .empty-note { color: var(--text-3); font-size: 0.9rem; padding: 6px 0; }
 .empty-panel { padding: 8px; background: transparent; border-style: dashed; border-color: var(--line-strong); }
 
-.chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; background: var(--surface-2); color: var(--text-2); font-size: 0.78rem; font-weight: 550; white-space: nowrap; }
-.chip.accent { background: var(--accent-soft); color: var(--accent); }
-.chip.danger { background: var(--danger-soft); color: var(--danger); }
-.chip.outline { background: transparent; border: 1px solid var(--line-strong); }
-.badge { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: 5px; border: 1px solid rgb(255 255 255 / 0.28); font-size: 0.68rem; font-weight: 700; letter-spacing: 0.04em; color: var(--text-2); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex: none; }
 .dot.on { background: var(--success); box-shadow: 0 0 0 4px rgb(110 231 168 / 0.14); }
 .dot.warn { background: var(--warning); }
@@ -331,7 +360,6 @@ html[data-morph="out"]::view-transition-old(poster) { animation: vt-poster-out 2
 .tabs.line { display: flex; gap: 4px; width: 100%; padding: 0 6px; border: 0; border-radius: 0; background: var(--bg); box-shadow: inset 0 -1px var(--line); }
 .tabs.line button { flex: none; height: 44px; padding: 0 10px; border-radius: 0; font-size: 0.92rem; }
 .tabs.line .indicator { top: auto; bottom: 0; height: 2px; border-radius: 2px; background: var(--accent); box-shadow: none; }
-.tabs .count { font-size: 0.72rem; font-weight: 650; color: var(--text-3); background: var(--surface-2); border-radius: 99px; padding: 1px 7px; }
 
 .nf-menu {
   z-index: 90;
@@ -404,8 +432,8 @@ html[data-morph="out"]::view-transition-old(poster) { animation: vt-poster-out 2
 .nf-select[data-state="open"] svg { transform: rotate(180deg); }
 .nf-select:hover { border-color: var(--line-strong); }
 .nf-select[data-state="open"], .nf-select:focus-visible { outline: none; border-color: rgb(165 220 255 / 0.6); box-shadow: 0 0 0 4px rgb(165 220 255 / 0.12); }
-.nf-select.pill { width: auto; min-height: 38px; border-radius: 999px; padding: 0 12px 0 15px; font-weight: 550; font-size: 0.88rem; background: var(--surface-2); border-color: transparent; }
-.nf-select.pill:hover { background: var(--surface-3); }
+.nf-select.round { width: auto; min-height: 38px; border-radius: 999px; padding: 0 12px 0 15px; font-weight: 550; font-size: 0.88rem; background: var(--surface-2); border-color: transparent; }
+.nf-select.round:hover { background: var(--surface-3); }
 
 .nf-tip { z-index: 95; display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; background: #f4f5f1; color: #0b0c0f; font-size: 0.78rem; font-weight: 600; box-shadow: var(--shadow-2); animation: pop-in 140ms var(--ease-out); }
 :root:not([data-sidebar="collapsed"]) .nf-tip.rail-tip { display: none; }

@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
+  import ArrowSquareOut from "phosphor-svelte/lib/ArrowSquareOut";
   import ArrowsClockwise from "phosphor-svelte/lib/ArrowsClockwise";
   import Copy from "phosphor-svelte/lib/Copy";
   import FastForward from "phosphor-svelte/lib/FastForward";
@@ -16,21 +17,26 @@
   import { goto } from "$app/navigation";
   import { cache, graphql } from "$houdini";
   import { timecode, titleCase } from "$format";
+  import { webUrl } from "$lib/api.js";
   import { parseTimecode } from "$lib/format.js";
   import { request } from "$lib/graphql.js";
+  import { credits as providerCredits, ensureCredits } from "$lib/requests.svelte.js";
   import { ask, attempt, toast } from "$lib/ui.svelte.js";
+  import { ago } from "$components/account/relative.js";
   import ProviderLogo from "$components/ProviderLogo.svelte";
+  import Chip from "$components/ui/Chip.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
   import Select from "$components/ui/Select.svelte";
   import Tip from "$components/ui/Tip.svelte";
   import ArtworkPicker, { PICKABLE } from "./ArtworkPicker.svelte";
+  import ChapterEditor from "$components/books/ChapterEditor.svelte";
 
   /** Edits land in the cache by themselves; `onremoved` follows an edition or file removal. */
   let { open = $bindable(false), work, edition = null, media = null, onremoved } = $props();
 
   const metadataSearch = graphql(`
     query MetadataSearch($query: String!, $kind: WorkKind!, $year: Int) @cache(policy: NetworkOnly) {
-      searchMetadata(query: $query, kind: $kind, year: $year) { externalId { kind value } title year confidence provider }
+      searchMetadata(query: $query, kind: $kind, year: $year) { externalId { namespace value label } title year confidence provider }
       providerAttributions { provider name logoUrl }
     }
   `);
@@ -38,8 +44,8 @@
     query WorkFolder($id: ID!) @cache(policy: NetworkOnly) { workFolder(id: $id) }
   `);
   const identifyWork = graphql(`
-    mutation IdentifyWork($id: ID!, $provider: String!, $kind: ExternalIdKind!, $value: String!) {
-      identifyWork(workId: $id, provider: $provider, externalId: { kind: $kind, value: $value }) {
+    mutation IdentifyWork($id: ID!, $provider: String!, $externalId: ExternalIdInput!) {
+      identifyWork(workId: $id, provider: $provider, externalId: $externalId) {
         ...WorkFull
         attributions { provider name text url logoUrl }
       }
@@ -74,6 +80,9 @@
       setEditionSegments(editionId: $id, segments: $segments, without: $without) { ...EditionFull }
     }
   `);
+  const fetchSegments = graphql(`
+    mutation FetchEditionSegments($id: ID!) { fetchEditionSegments(editionId: $id) { ...EditionFull } }
+  `);
   const detectSegments = graphql(`
     mutation DetectEditionSegments($id: ID!) { detectEditionSegments(editionId: $id) { ...EditionFull } }
   `);
@@ -86,7 +95,7 @@
   const lockOf = (key) => key.replace(/[A-Z]/g, (c) => `_${c}`).toUpperCase();
   const LOCKS = ["GENRES", "STUDIOS", "PEOPLE", "PARENTAL_RATING"];
   // Picking artwork locks its kind; these unlock it for refreshes again.
-  let locks = $derived([...LOCKS, ...(PICKABLE[work.kind] ?? ["PRIMARY"]).map((kind) => `${kind}_IMAGE`)]);
+  let locks = $derived([...LOCKS, ...(["BOOK", "AUDIO_BOOK"].includes(work.kind) ? ["SERIES"] : []), ...(PICKABLE[work.kind] ?? ["PRIMARY"]).map((kind) => `${kind}_IMAGE`)]);
 
   // What the title was found as: the chosen file, or for a series or season the folder its files share.
   // A lock or an edit hands over a new `work`; only another title asks again.
@@ -115,7 +124,12 @@
   }
 
   const KINDS = [{ value: "RECAP", label: "Recap" }, { value: "INTRO", label: "Intro" }, { value: "CREDITS", label: "Credits" }, { value: "PREVIEW", label: "Preview" }];
-  const SOURCES = { MANUAL: "set by hand", CHAPTER: "chapter title", AUDIO: "shared audio", VIDEO: "picture" };
+  const SOURCES = { MANUAL: "set by hand", CHAPTER: "chapter title", REMOTE: "provider", AUDIO: "shared audio", VIDEO: "picture" };
+  // When marker providers were last asked about this edition, and what they said.
+  let lastFetch = $derived(edition?.segmentFetch);
+  $effect(() => { if (open && lastFetch?.provider) ensureCredits(); });
+  let fetchedFrom = $derived(lastFetch?.provider ? lastFetch.providerName ?? providerCredits.byProvider[lastFetch.provider]?.name ?? lastFetch.provider : null);
+  const OUTCOME = { FOUND: "had markers", UNKNOWN: "had none", FAILED: "couldn’t be asked" };
   // Tenths where an edge has them: detected edges rarely fall on a whole second.
   const clock = (ms) => (ms % 1000 >= 100 ? `${timecode(ms)}.${Math.floor((ms % 1000) / 100)}` : timecode(ms));
   const asRow = (segment) => ({ kind: segment.kind, start: clock(segment.startMs), end: clock(segment.endMs), source: segment.source, from: segment });
@@ -140,7 +154,7 @@
 
   async function identify(match) {
     busy = "identify";
-    const result = await attempt(() => identifyWork.mutate({ id: work.id, provider: match.provider, kind: match.externalId.kind, value: match.externalId.value }), `Matched to “${match.title}”`);
+    const result = await attempt(() => identifyWork.mutate({ id: work.id, provider: match.provider, externalId: { namespace: match.externalId.namespace, value: match.externalId.value } }), `Matched to “${match.title}”`);
     busy = "";
     if (result) matches = [];
   }
@@ -195,6 +209,12 @@
     busy = "";
   }
 
+  async function askProviders() {
+    busy = "fetch";
+    await attempt(() => fetchSegments.mutate({ id: edition.id }), "Asking marker providers again in the background");
+    busy = "";
+  }
+
   async function useDetection() {
     busy = "segments";
     await attempt(() => setSegments.mutate({ id: edition.id, segments: [], without: [] }), "Back to what detection finds");
@@ -233,6 +253,15 @@
         <Tip text="Copy path">{#snippet children(tip)}<button {...tip} type="button" class="icon-btn sm" aria-label="Copy path" onclick={copyPath}><Copy size={16} /></button>{/snippet}</Tip>
       </div>
     {/if}
+    {#if work.externalIds?.length}
+      <!-- Named and linked as the server describes each id, whichever provider it's from. -->
+      <ul class="ids" aria-label="Known as">
+        {#each work.externalIds as id (id.namespace + ":" + id.value)}
+          {@const href = webUrl(id.url)}
+          <li>{#if href}<Chip label={id.label ?? id.namespace} detail={id.value} icon={ArrowSquareOut} look="outline" size="regular" {href} target="_blank" rel="noopener noreferrer" />{:else}<Chip label={id.label ?? id.namespace} detail={id.value} look="outline" size="regular" />{/if}</li>
+        {/each}
+      </ul>
+    {/if}
     <form class="identify" onsubmit={search}>
       <label class="field">Title<input bind:value={query} placeholder={work.title} /></label>
       <label class="field">Year<input bind:value={year} type="number" placeholder={work.year ?? "Any"} /></label>
@@ -244,8 +273,8 @@
           {@const credit = credits.get(match.provider)}
           <li style:--i={index}>
             <button onclick={() => identify(match)} disabled={busy === "identify"}>
-              <span class="match"><strong>{match.title}</strong><small>{#if credit?.logoUrl}<ProviderLogo {credit} height={16} />{:else}{credit?.name ?? match.provider} ·{/if} {match.externalId.value}</small></span>
-              <span class="conf"><span>{match.year ?? "—"}</span><span class="pct" style:--p={match.confidence}>{Math.round(match.confidence * 100)}%</span></span>
+              <span class="match"><strong>{match.title}</strong><small>{#if credit?.logoUrl}<ProviderLogo {credit} height={16} />{:else}{credit?.name ?? match.externalId.label} ·{/if} {match.externalId.value}</small></span>
+              <span class="conf"><span>{match.year ?? "—"}</span><Chip label="{Math.round(match.confidence * 100)}%" tone={match.confidence >= 0.85 ? "success" : "neutral"} /></span>
             </button>
           </li>
         {/each}
@@ -286,10 +315,20 @@
     {/key}
   </section>
 
-  {#if edition}
+  {#if edition && work.kind === "AUDIO_BOOK"}
+    <ChapterEditor {edition} {work} />
+  {:else if edition && work.kind !== "BOOK"}
     <section>
       <h3><FastForward size={16} />Skippable parts</h3>
-      <p class="hint">What players offer to skip in the “{edition.name}” edition. Intros and credits are found from audio a series' episodes share and from chapter titles; what you save here wins over both.</p>
+      <p class="hint">What players offer to skip in the “{edition.name}” edition. Intros and credits come from marker providers, from audio a series' episodes share and from chapter titles; what you save here wins over all of them.</p>
+      <div class="fetch">
+        <p>
+          {#if !lastFetch}Marker providers haven’t been asked about it yet.
+          {:else}{fetchedFrom ?? "Marker providers"} {OUTCOME[lastFetch.outcome]} {ago(lastFetch.fetchedAt)}{#if lastFetch.failures > 1} ({lastFetch.failures} times in a row){/if}; asked again {ago(lastFetch.nextFetchAt)}.{/if}
+          {#if lastFetch?.message}<small class="why">{lastFetch.message}</small>{/if}
+        </p>
+        <button type="button" class="btn sm ghost" onclick={askProviders} disabled={!!busy}>{#if busy === "fetch"}<span class="spinner sm"></span>{:else}<ArrowsClockwise size={15} />{/if}Ask providers again</button>
+      </div>
       <form class="segments" onsubmit={saveSegments}>
         {#each rows as row, index}
           <div class="segment">
@@ -317,9 +356,7 @@
     <p class="hint">For what has no field above. Locked fields are never overwritten by provider refreshes.</p>
     <div class="locks">
       {#each locks as field}
-        <button class:on={work.lockedFields.includes(field)} aria-pressed={work.lockedFields.includes(field)} onclick={() => toggleLock(field)}>
-          {#if work.lockedFields.includes(field)}<Lock size={13} />{:else}<LockOpen size={13} />{/if}{titleCase(field)}
-        </button>
+        <Chip label={titleCase(field)} icon={work.lockedFields.includes(field) ? Lock : LockOpen} size="regular" selected={work.lockedFields.includes(field)} onclick={() => toggleLock(field)} />
       {/each}
     </div>
   </section>
@@ -357,7 +394,6 @@
   .matches span:first-child { display: grid; }
   .matches small { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-top: 2px; color: var(--text-3); font-size: 0.8rem; }
   .conf { display: flex; gap: 12px; align-items: center; color: var(--text-2); font-size: 0.86rem; }
-  .pct { padding: 2px 8px; border-radius: 99px; font-weight: 650; background: color-mix(in srgb, var(--accent) calc(var(--p) * 30%), transparent); color: var(--text); }
   .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .fields .full { grid-column: 1 / -1; }
   .field .label { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px; }
@@ -367,6 +403,8 @@
   .lock:active { transform: scale(0.94); }
   .lock.on { opacity: 1; color: var(--accent); background: var(--accent-soft); }
   @media (hover: none) { .lock { opacity: 1; } }
+  .ids { display: flex; flex-wrap: wrap; gap: 6px; }
+  .ids li { display: flex; min-width: 0; max-width: 100%; }
   .on-disk { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 8px 10px 13px; border-radius: 12px; background: var(--surface); color: var(--text-3); }
   .where { display: grid; gap: 2px; min-width: 0; }
   .where strong { color: var(--text); font-size: 0.9rem; font-weight: 600; overflow-wrap: anywhere; user-select: text; }
@@ -374,11 +412,12 @@
   .where small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; font-size: 0.8rem; user-select: text; }
   .hint { color: var(--text-3); font-size: 0.86rem; margin-top: -6px; }
   .locks { display: flex; flex-wrap: wrap; gap: 6px; }
-  .locks button { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border-radius: 99px; border: 1px solid var(--line-strong); font-size: 0.8rem; font-weight: 550; color: var(--text-2); transition: all var(--t); }
-  .locks button.on { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
   .segments { display: grid; gap: 8px; }
   .segment { display: grid; grid-template-columns: 130px 1fr 1fr 96px auto; gap: 8px; align-items: center; }
   .segment small { color: var(--text-3); font-size: 0.8rem; }
   .segment input { font-variant-numeric: tabular-nums; }
   @media (max-width: 520px) { .identify, .fields { grid-template-columns: 1fr; } .segment { grid-template-columns: 1fr 1fr; } .segment small { display: none; } }
+  .fetch { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; padding: 10px 12px; border-radius: var(--r-s); background: var(--surface); font-size: 0.86rem; color: var(--text-2); }
+  .fetch p { flex: 1 1 240px; display: grid; gap: 2px; }
+  .why { color: var(--danger); font-size: 0.8rem; }
 </style>

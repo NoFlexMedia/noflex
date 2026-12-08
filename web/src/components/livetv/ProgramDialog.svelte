@@ -1,8 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <script>
+  import Broadcast from "phosphor-svelte/lib/Broadcast";
   import Play from "phosphor-svelte/lib/Play";
   import Record from "phosphor-svelte/lib/Record";
   import { runtime } from "$format";
+  import Chip from "$components/ui/Chip.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
   import ChannelLogo from "./ChannelLogo.svelte";
 
@@ -40,12 +42,12 @@
       </div>
       {#if live}
         <div class="live">
-          <span class="chip danger"><span class="dot live"></span>On now</span>
+          <Chip label="On now" icon={Broadcast} tone="danger" />
           <div class="progress-bar"><span style:width="{progress * 100}%"></span></div>
           <small class="tabular">{runtime(to - now) || "<1m"} left</small>
         </div>
       {/if}
-      {#if program.category}<div class="row">{#each program.category.split(/\s*[,;/]\s*/).filter(Boolean) as category}<span class="chip">{category}</span>{/each}</div>{/if}
+      {#if program.category}<div class="row">{#each program.category.split(/\s*[,;/]\s*/).filter(Boolean) as category}<Chip label={category} />{/each}</div>{/if}
       <p class="description">{program.description || "No description in the guide for this programme."}</p>
     </div>
   {/if}
@@ -68,7 +70,6 @@
   .live { display: flex; align-items: center; gap: 12px; }
   .live .progress-bar { flex: 1; }
   .live small { color: var(--text-2); font-size: 0.82rem; white-space: nowrap; }
-  .live .dot { width: 6px; height: 6px; }
   .description { color: var(--text-2); line-height: 1.6; }
   .scheduled { display: inline-flex; align-items: center; gap: 8px; margin-right: auto; color: var(--text-2); font-size: 0.88rem; font-weight: 550; }
   .dot.rec { background: #ff4d5e; }

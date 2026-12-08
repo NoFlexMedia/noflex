@@ -35,6 +35,7 @@ export default {
     AlbumMember: { keys: ["albumId", "userId"] },
     PartnerShare: { keys: ["ownerId", "partnerId"] },
     PhotoPlace: { keys: ["tagId"] },
+    WatchlistItem: { keys: ["key"] },
   },
   plugins: {
     "houdini-svelte": { static: true, forceRunesMode: true },

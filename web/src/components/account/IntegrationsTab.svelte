@@ -226,7 +226,7 @@
           {/each}
         </ul>
       {:else}
-        <p class="empty-note">Nothing to connect yet. An administrator can add services like Trakt with a plugin.</p>
+        <p class="empty-note">Nothing to connect yet. An administrator can add services to connect with plugins.</p>
       {/if}
     </section>
 

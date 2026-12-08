@@ -9,6 +9,7 @@
   import { graphql } from "$houdini";
   import { request } from "$lib/graphql.js";
   import State from "$components/State.svelte";
+  import Chip from "$components/ui/Chip.svelte";
   import Select from "$components/ui/Select.svelte";
 
   /**
@@ -154,7 +155,7 @@
   {#if places.length}
     <div class="places" role="group" aria-label="Places on the server">
       {#each places as place (place.path)}
-        <button type="button" class="chip outline" class:on={current?.path === place.path} title={place.path} onclick={() => go(place.path)}><HardDrives size={13} />{place.name}</button>
+        <Chip label={place.name} icon={HardDrives} look="outline" selected={current?.path === place.path} title={place.path} onclick={() => go(place.path)} />
       {/each}
     </div>
   {/if}
@@ -176,7 +177,7 @@
             <button type="button" class="entry" class:hidden={entry.hidden} onclick={() => go(entry.path)}>
               {#if drives}<HardDrives size={18} />{:else}<FolderSimple size={18} weight="fill" />{/if}
               <span class="name">{entry.name}</span>
-              {#if added}<span class="chip accent">Added</span>{/if}
+              {#if added}<Chip label="Added" tone="progress" />{/if}
               {#if entry.hidden && roots.length}<small>Skipped already</small>{:else if entry.hidden}<EyeSlash size={15} />{/if}
             </button>
           </li>
@@ -204,9 +205,6 @@
   .bar input { flex: 1; min-width: 0; font-size: 0.86rem; }
   .bar .icon-btn:disabled { opacity: 0.35; }
   .places { display: flex; flex-wrap: wrap; gap: 6px; }
-  .places .chip { cursor: pointer; transition: border-color var(--t), color var(--t); }
-  .places .chip:hover { color: var(--text); border-color: var(--text-3); }
-  .places .chip.on { color: var(--accent); border-color: var(--accent); }
   .entries { height: min(300px, 40dvh); overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); padding: 4px; }
   .entries :global(.empty-state) { height: 100%; align-content: center; }
   ul { display: grid; align-content: start; margin: 0; padding: 0; list-style: none; transition: opacity var(--t) var(--ease-out); }
@@ -217,7 +215,6 @@
   .entry:hover :global(svg:first-child) { color: var(--accent); }
   .entry:active { transform: scale(0.985); }
   .entry.hidden { color: var(--text-2); }
-  .entry .chip { height: 22px; }
   .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .entry small { color: var(--text-3); font-size: 0.76rem; }
   .row-skel { height: 28px; margin: 6px; border-radius: var(--r-s); }

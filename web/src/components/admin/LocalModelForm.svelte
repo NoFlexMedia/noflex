@@ -2,6 +2,7 @@
 <script>
   import WarningCircle from "phosphor-svelte/lib/WarningCircle";
   import { graphql } from "$houdini";
+  import Chip from "$components/ui/Chip.svelte";
   import Select from "$components/ui/Select.svelte";
 
   /**
@@ -86,7 +87,7 @@
     <div class="wide presets">
       <span class="faint">Templates</span>
       {#each PRESETS as preset (preset.name)}
-        <button type="button" class="chip" class:accent={draft.queryTemplate === preset.query && draft.documentTemplate === preset.document} onclick={() => applyPreset(preset)}>{preset.name}</button>
+        <Chip label={preset.name} selected={draft.queryTemplate === preset.query && draft.documentTemplate === preset.document} onclick={() => applyPreset(preset)} />
       {/each}
     </div>
     <label class="field">Query template<input class="mono" bind:value={draft.queryTemplate} spellcheck="false" autocomplete="off" required /><small>Must include <code>{"{query}"}</code>, the search.</small></label>
@@ -109,8 +110,6 @@
   .wide, .actions { grid-column: 1 / -1; }
   .presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 0.84rem; }
   .presets span { margin-right: 4px; }
-  .presets .chip { cursor: pointer; transition: background var(--t) var(--ease-out), color var(--t); }
-  .presets .chip:not(.accent):hover { background: var(--surface-3); color: var(--text); }
   .note { color: var(--text-3); font-size: 0.84rem; }
   .error { display: flex; align-items: flex-start; gap: 8px; color: var(--danger); font-size: 0.84rem; overflow-wrap: anywhere; }
   .error :global(svg) { margin-top: 3px; flex: none; }

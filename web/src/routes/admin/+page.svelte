@@ -6,6 +6,7 @@
   import { page } from "$app/state";
   import { Tabs as BitsTabs } from "bits-ui";
   import { failure, refetch } from "$lib/graphql.js";
+  import { openCount } from "$lib/reports.svelte.js";
   import { app } from "$lib/session.svelte.js";
   import State from "$components/State.svelte";
   import AccelerationTab from "$components/admin/AccelerationTab.svelte";
@@ -17,6 +18,8 @@
   import PhotosTab from "$components/admin/PhotosTab.svelte";
   import PlaybackTab from "$components/admin/PlaybackTab.svelte";
   import PluginsTab from "$components/admin/PluginsTab.svelte";
+  import ReportsTab from "$components/admin/ReportsTab.svelte";
+  import RequestsTab from "$components/admin/RequestsTab.svelte";
   import ResourcesTab from "$components/admin/ResourcesTab.svelte";
   import ServerTab from "$components/admin/ServerTab.svelte";
   import TranscodingTab from "$components/admin/TranscodingTab.svelte";
@@ -24,13 +27,16 @@
   import "$components/admin/status/diag.css";
   import Tabs from "$components/ui/Tabs.svelte";
 
-  const TABS = ["overview", "activity", "playback", "libraries", "indexing", "transcoding", "acceleration", "resources", "plugins", "users", "photos", "logs", "server"];
+  const TABS = ["overview", "activity", "playback", "libraries", "indexing", "transcoding", "acceleration", "resources", "plugins", "requests", "reports", "users", "photos", "logs", "server"];
   let tab = $derived(TABS.includes(page.url.searchParams.get("tab") ?? "") ? page.url.searchParams.get("tab") : "overview");
 
   let { data: route } = $props();
   let admin = $derived(route.admin);
   let data = $derived($admin.data);
   let creating = $state({ library: false, user: false });
+  // Open problem reports, pushed as they change, for the tab's badge.
+  const reports = openCount();
+  $effect(() => { if (app.viewer.isAdmin) return reports.start(); });
 
   function setTab(next) {
     goto(next === "overview" ? "?" : `?tab=${next}`, { replaceState: true, noScroll: true, keepFocus: true });
@@ -67,6 +73,8 @@
       { value: "acceleration", label: "Acceleration" },
       { value: "resources", label: "Resources" },
       { value: "plugins", label: "Plugins", count: data?.plugins.length ?? null },
+      { value: "requests", label: "Requests" },
+      { value: "reports", label: "Reports", count: reports.data?.openProblemReportCount || null, countLabel: `${reports.data?.openProblemReportCount} open`, alert: true },
       { value: "users", label: "Users", count: data?.users.length ?? null },
       { value: "photos", label: "Photos" },
       { value: "logs", label: "Logs" },
@@ -87,6 +95,9 @@
         <BitsTabs.Content value="libraries" class="panel-body"><LibrariesTab {admin} bind:creating={creating.library} /></BitsTabs.Content>
         <BitsTabs.Content value="users" class="panel-body"><UsersTab {admin} bind:creating={creating.user} /></BitsTabs.Content>
         <BitsTabs.Content value="plugins" class="panel-body"><PluginsTab {admin} /></BitsTabs.Content>
+        <!-- Read only while it shows: it asks the services, which can be slow to answer. -->
+        <BitsTabs.Content value="requests" class="panel-body">{#if tab === "requests"}<RequestsTab {admin} navigate={setTab} />{/if}</BitsTabs.Content>
+        <BitsTabs.Content value="reports" class="panel-body">{#if tab === "reports"}<ReportsTab {admin} />{/if}</BitsTabs.Content>
         <BitsTabs.Content value="photos" class="panel-body"><PhotosTab /></BitsTabs.Content>
       {/if}
     </Tabs>

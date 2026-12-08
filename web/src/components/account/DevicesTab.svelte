@@ -18,6 +18,7 @@
   import { fetchQuery, refetch, request } from "$lib/graphql.js";
   import { app, logout } from "$lib/session.svelte.js";
   import { attempt, confirmAction, poll, toast } from "$lib/ui.svelte.js";
+  import Chip from "$components/ui/Chip.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
   import Select from "$components/ui/Select.svelte";
   import DeviceIcon from "$components/DeviceIcon.svelte";
@@ -263,7 +264,7 @@
         <ul class="list smart-devices">
           {#each devices as device (device.id)}
             <li>
-              <label class="toggle"><input type="checkbox" class="switch" checked={device.smartTranscode} onchange={(event) => setSmart(device, event.currentTarget.checked)} /><span class="what"><strong>{device.name}{#if device.id === thisDevice}<span class="chip accent">This browser</span>{/if}</strong><small>Last seen {ago(device.lastSeenAt)}</small></span></label>
+              <label class="toggle"><input type="checkbox" class="switch" checked={device.smartTranscode} onchange={(event) => setSmart(device, event.currentTarget.checked)} /><span class="what"><strong>{device.name}{#if device.id === thisDevice}<Chip label="This browser" tone="progress" />{/if}</strong><small>Last seen {ago(device.lastSeenAt)}</small></span></label>
               <Select value={device.maxBitrateBps ? String(device.maxBitrateBps) : ""} items={QUALITY} label="Quality limit for {device.name}" onchange={(value) => setLimit(device, value)} />
               {#if device.id !== thisDevice}<button class="btn ghost sm" onclick={() => forget(device)} aria-label="Forget {device.name}">Forget</button>{/if}
             </li>
@@ -286,7 +287,7 @@
           <li class:current={session.id === currentId}>
             <span class="glyph"><DeviceIcon device={session.device} client={session.client} /></span>
             <span class="what">
-              <strong>{session.device || "Unknown device"}{#if session.id === currentId}<span class="chip accent">This browser</span>{/if}{#if session.lockedAt}<span class="chip" title="Waiting for your PIN since {date(session.lockedAt, { dateStyle: "medium", timeStyle: "short" })}"><LockKey size={12} />Locked</span>{/if}</strong>
+              <strong>{session.device || "Unknown device"}{#if session.id === currentId}<Chip label="This browser" tone="progress" />{/if}{#if session.lockedAt}<Chip label="Locked" icon={LockKey} title="Waiting for your PIN since {date(session.lockedAt, { dateStyle: 'medium', timeStyle: 'short' })}" />{/if}</strong>
               <small>{[session.client, session.appVersion && `v${session.appVersion}`].filter(Boolean).join(" ") || "NoFlex client"} · signed in {date(session.createdAt)}</small>
             </span>
             <span class="seen">
@@ -330,7 +331,6 @@
   .current .glyph { background: var(--accent-soft); color: var(--accent); }
   .what { flex: 1; display: grid; gap: 1px; min-width: 0; }
   .what strong { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .what .chip { height: 21px; font-size: 0.7rem; }
   .what small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* A switch's note is a sentence to read, not a label to clip. */
   .toggle .what small { white-space: normal; }

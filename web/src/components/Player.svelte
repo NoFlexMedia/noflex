@@ -17,6 +17,7 @@
   import CornersIn from "phosphor-svelte/lib/CornersIn";
   import CornersOut from "phosphor-svelte/lib/CornersOut";
   import DeviceRotate from "phosphor-svelte/lib/DeviceRotate";
+  import Flag from "phosphor-svelte/lib/Flag";
   import Gear from "phosphor-svelte/lib/Gear";
   import ImageSquare from "phosphor-svelte/lib/ImageSquare";
   import Pause from "phosphor-svelte/lib/Pause";
@@ -33,7 +34,7 @@
   import { DropdownMenu, Slider } from "bits-ui";
   import { siAirplayvideo } from "simple-icons";
   import { CachePolicy, ControlWatchRoomStore, MarkPlayedStore, MediaFilesStore, ReportProgressStore, StopPlaybackStore, WatchRoomEventsStore, WatchRoomStore } from "$houdini";
-  import { reportOnExit } from "$lib/api.js";
+  import { reportOnExit, webUrl } from "$lib/api.js";
   import { chapterStops, createSeekBubble, PLAN_LABELS, SUBTITLE_PLACES, subtitleBottom, subtitlePlace, TRANSCODE_REACH } from "$player";
   import { codecName, languageName, levelName, profileName, timecode } from "$format";
   import { audioChoices, subtitleLabel } from "$tracks";
@@ -43,15 +44,20 @@
   import { onReconnect } from "$lib/live.js";
   import { canMinimize, closePlayer, measured, miniPlayer, nextSibling, player, playWork, rememberQuality, restartSession, setMiniPlayer, stopSession } from "$lib/playback.svelte.js";
   import { AutoQuality, frameLabel, megabits, sameChoice } from "$quality";
-  import { autoSkips, offerAt } from "$segments";
+  import { offerAt, skipAction } from "$segments";
   import { reportSoon } from "$lib/receiver.svelte.js";
+  import { openReport } from "$lib/reports.svelte.js";
+  import { servers } from "$lib/servers.svelte.js";
   import { app } from "$lib/session.svelte.js";
   import { transport } from "$lib/transport.svelte.js";
+  import { canReport } from "$lib/workActions.svelte.js";
   import { motionMs, poll, prefersReducedMotion, toast } from "$lib/ui.svelte.js";
   import Artwork from "$components/Artwork.svelte";
   import PlayerDetails from "$components/PlayerDetails.svelte";
+  import ReportDialog from "$components/reports/ReportDialog.svelte";
   import SkipIcon from "$components/SkipIcon.svelte";
   import SubtitleSearch from "$components/SubtitleSearch.svelte";
+  import Chip from "$components/ui/Chip.svelte";
   import Menu from "$components/ui/Menu.svelte";
   import MenuItem from "$components/ui/MenuItem.svelte";
   import Tip from "$components/ui/Tip.svelte";
@@ -195,9 +201,14 @@
   let segments = $derived(edition?.segments ?? []);
   // Skip what's playing, or play what's next once the credits run to the end.
   let offer = $derived(offerAt(segments, current * 1000, duration * 1000, next != null));
-  // Recaps and intros skip themselves where a viewer asks, each once a playback.
-  let autoSkip = $state(readAutoSkip());
+  // Each kind skips itself, shows its button or neither, as the viewer set it
+  // in Playback preferences. What skipped itself does so once a playback:
+  // seeking back into it plays it, with the button.
   let autoSkipped = new Set();
+  let skipNow = $derived(isGuest ? null : skipAction(offer, app.playbackPrefs.skip, (segment) => autoSkipped.has(segment.startMs)));
+  // Whose markers these are, when a provider's: credited beside the button by the
+  // name and homepage it had when it answered, which outlive the plugin.
+  let markerCredit = $derived(offer?.kind === "skip" && offer.segment.source === "REMOTE" && edition?.segmentFetch?.provider ? { name: edition.segmentFetch.providerName ?? edition.segmentFetch.provider, url: edition.segmentFetch.providerUrl ?? null } : null);
   // Skip buttons, Left and Right, and double taps all move by this much.
   const SKIP_STEPS = [5, 10, 15, 30];
   let skipStep = $state(readSkipStep());
@@ -226,10 +237,6 @@
     try { const value = Number(localStorage.getItem("noflex.volume")); return Number.isFinite(value) && value > 0 ? Math.min(1, value) : 1; } catch { return 1; }
   }
   $effect(() => { try { localStorage.setItem("noflex.volume", String(volume)); } catch { /* storage unavailable */ } });
-  function readAutoSkip() {
-    try { return localStorage.getItem("noflex.autoSkip") === "1"; } catch { return false; }
-  }
-  $effect(() => { try { localStorage.setItem("noflex.autoSkip", autoSkip ? "1" : "0"); } catch { /* storage unavailable */ } });
   function readSkipStep() {
     try { const value = Number(localStorage.getItem("noflex.skipStep")); return SKIP_STEPS.includes(value) ? value : 10; } catch { return 10; }
   }
@@ -634,7 +641,7 @@
     if (!scrubbing) current = mediaTime();
     if (video.buffered.length) buffered = offset + video.buffered.end(video.buffered.length - 1);
     if (app.playbackPrefs.autoplayNext && offer?.kind === "next" && countdown == null && !countdownTimer && !video.paused && !mini) startCountdown();
-    if (autoSkip && !isGuest && offer?.kind === "skip" && autoSkips(offer.segment.kind) && !autoSkipped.has(offer.segment.startMs)) {
+    if (skipNow === "auto" && offer?.kind === "skip") {
       autoSkipped.add(offer.segment.startMs);
       skipSegment();
     }
@@ -907,6 +914,25 @@
 
   const trackLabel = (track) => subtitleLabel(track, track.index);
 
+  /** Report a problem with what's playing, with where it is and how it's playing. */
+  function reportHere() {
+    const showing = burned ?? subtitleIndex;
+    const subtitle = showing == null ? null : subtitleTracks.find((track) => track.index === showing) ?? delivered.find((track) => track.index === showing);
+    openReport({
+      work: playback.work,
+      editionId: playback.edition?.id ?? null,
+      mediaFileId: playback.mediaFileId ?? null,
+      playback: {
+        positionMs: positionMs(),
+        audio: audioOptions.find((option) => option.value === audioPlaying)?.label ?? null,
+        subtitles: subtitle ? trackLabel(subtitle) : null,
+        plan: playback.decision?.plan ?? null,
+        reasons: playback.decision?.reasons?.map((reason) => reason.code) ?? [],
+      },
+      player: true,
+    });
+  }
+
   // ---- playback info ------------------------------------------------------
   function videoText(s) {
     if (!s?.videoCodec) return "none";
@@ -940,6 +966,9 @@
     // The subtitle search sits inside the player so it shows in fullscreen;
     // its keys are its own.
     if (event.target instanceof HTMLInputElement || searchingSubtitles || mini) return;
+    // So are those of a dialog mounted in it, a problem report's among them.
+    const dialog = event.target.closest?.("[role=dialog]");
+    if (dialog && dialog !== root) return;
     // Its menus mount inside it too, and their arrows and Escape are theirs, as
     // the arrows are the tabs' under the picture.
     if (event.target.closest?.("[role=menu], [role=tablist]")) return;
@@ -1217,10 +1246,10 @@
         <div class="nf-menu-sep"></div>
       {/if}
       <MenuItem icon={infoOpen ? Check : Info} hint="i" onSelect={() => (infoOpen = !infoOpen)}>Playback info</MenuItem>
-      {#if !live}<MenuItem icon={autoSkip ? Check : SkipForward} onSelect={() => (autoSkip = !autoSkip)}>Skip intros and recaps</MenuItem>{/if}
       <MenuItem icon={backdrop ? Check : ImageSquare} onSelect={() => (backdrop = !backdrop)}>Blurred background</MenuItem>
       <MenuItem icon={miniPlayer.enabled ? Check : ArrowsInSimple} onSelect={() => setMiniPlayer(!miniPlayer.enabled)}>Keep playing when I go back</MenuItem>
       {#if canLockRotation && !rotationRefused}<MenuItem icon={rotationLocked ? Check : DeviceRotate} onSelect={toggleRotationLock}>Lock rotation</MenuItem>{/if}
+      {#if !live && canReport(playback.work, !!servers.active)}<div class="nf-menu-sep"></div><MenuItem icon={Flag} onSelect={reportHere}>Report a problem</MenuItem>{/if}
       {#if !live && !isGuest}
         <div class="nf-menu-sep"></div>
         <div class="nf-menu-label">Skip by</div>
@@ -1325,7 +1354,7 @@
         <strong>{playback.title}</strong>
         {#if playback.subtitle || playback.room}<small>{#if playback.room}<span class="dot live"></span>Watch room · {playback.room.isHost ? "you’re hosting" : "synced to host"}{#if playback.subtitle}{" · "}{/if}{/if}{playback.subtitle ?? ""}</small>{/if}
       </div>
-      <button class="route" aria-pressed={infoOpen} aria-label="Playback info" onclick={() => (infoOpen = !infoOpen)}>{routeLabel}</button>
+      <Chip label={routeLabel} fullLabel="Playback info: {routeLabel}" look="outline" selected={infoOpen} onclick={() => (infoOpen = !infoOpen)} />
       {#if pageMode}{@render subtitleMenu("bottom")}{@render settingsMenu("bottom")}{/if}
       {#if canMinimize()}<button class="icon-btn glass" aria-label="Close player" onclick={close}><X size={20} /></button>{/if}
     </header>
@@ -1341,8 +1370,11 @@
       </div>
     {/if}
 
-    {#if offer?.kind === "skip" && !isGuest}
-      {#key offer.segment.startMs}<button class="pill skip" onclick={skipSegment}><SkipForward size={16} />{offer.label}</button>{/key}
+    {#if offer?.kind === "skip" && skipNow === "ask"}
+      {#key offer.segment.startMs}
+        <button class="skip-offer" onclick={skipSegment}><SkipForward size={16} />{offer.label}</button>
+        {#if markerCredit}<span class="marker-credit">Markers from {#if webUrl(markerCredit.url)}<a href={webUrl(markerCredit.url)} target="_blank" rel="noopener noreferrer">{markerCredit.name}</a>{:else}{markerCredit.name}{/if}</span>{/if}
+      {/key}
     {/if}
 
     {#if countdown != null && next && !pageMode}{@render upNextCard()}{/if}
@@ -1401,7 +1433,7 @@
             <Slider.Thumb index={0} class="vol-thumb" />
           </Slider.Root>
         </div>
-        <span class="time tabular">{#if live}<span class="live-badge"><span class="dot live"></span>LIVE</span>{:else}{timecode(current * 1000)} <span>/ {timecode(duration * 1000)}</span>{/if}</span>
+        <span class="time tabular">{#if live}<span class="on-air"><span class="dot live"></span>LIVE</span>{:else}{timecode(current * 1000)} <span>/ {timecode(duration * 1000)}</span>{/if}</span>
         <span class="spacer"></span>
         {#if stops.length && !pageMode}
           <Tip portal={root} text={chapters.length ? "Chapters" : "Scenes"} hint="c">{#snippet children(props)}<button {...props} class="ctl" class:on={stripOpen} aria-label={chapters.length ? "Chapters" : "Scenes"} aria-expanded={stripOpen} onclick={() => (stripOpen = !stripOpen)}><Stack size={20} /></button>{/snippet}</Tip>
@@ -1430,6 +1462,7 @@
     </div>
   {/if}
   {#if playback.mediaFileId && !live}
+    <ReportDialog portal={root} />
     <SubtitleSearch bind:open={searchingSubtitles} mediaFileId={playback.mediaFileId} portal={root} onpick={useDownloadedSubtitle} />
   {/if}
 </div>
@@ -1483,7 +1516,6 @@
   .title { flex: 1; display: grid; min-width: 0; }
   .title strong { font-size: 1.1rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .title small { display: flex; align-items: center; gap: 8px; color: rgb(255 255 255 / 0.65); font-size: 0.84rem; }
-  .route:hover, .route[aria-pressed="true"] { color: #fff; border-color: rgb(255 255 255 / 0.45); }
   .info { position: absolute; z-index: 3; top: 76px; left: clamp(16px, 3vw, 36px); width: min(420px, calc(100vw - 32px)); max-height: calc(100% - 220px); overflow: auto; padding: 12px 16px 14px; border-radius: 14px; background: rgb(14 15 19 / 0.82); backdrop-filter: blur(18px); border: 1px solid rgb(255 255 255 / 0.14); box-shadow: var(--shadow-3); font-size: 0.82rem; animation: pop-in 160ms var(--ease-out); }
   .info-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
   .ctl.small { width: 30px; height: 30px; }
@@ -1491,7 +1523,6 @@
   .info dt { color: rgb(255 255 255 / 0.55); }
   .info dd { margin: 0; overflow-wrap: anywhere; }
   .info ul { margin: 0; padding-left: 1.1em; }
-  .route { font-size: 0.72rem; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; color: rgb(255 255 255 / 0.5); padding: 4px 10px; border-radius: 99px; border: 1px solid rgb(255 255 255 / 0.18); }
   .bottom { bottom: 0; padding: 70px clamp(16px, 3vw, 36px) max(18px, env(safe-area-inset-bottom)); background: linear-gradient(transparent, rgb(0 0 0 / 0.82)); }
   .center { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; pointer-events: none; }
   .loader { width: 54px; height: 54px; border-radius: 50%; border: 3px solid rgb(255 255 255 / 0.15); border-top-color: #fff; animation: spin 0.9s linear infinite; }
@@ -1544,10 +1575,10 @@
   .volume :global(.vol-thumb) { display: block; width: 13px; height: 13px; border-radius: 50%; background: #fff; box-shadow: var(--shadow-1); outline: none; }
   .time { margin-left: 8px; font-size: 0.9rem; font-weight: 550; }
   .time span { color: rgb(255 255 255 / 0.55); }
-  .live-badge { display: inline-flex; align-items: center; gap: 8px; color: #fff !important; font-weight: 700; letter-spacing: 0.08em; font-size: 0.78rem; }
+  .on-air { display: inline-flex; align-items: center; gap: 8px; color: #fff !important; font-weight: 700; letter-spacing: 0.08em; font-size: 0.78rem; }
 
-  .pill { position: absolute; z-index: 3; right: clamp(16px, 3vw, 36px); bottom: 130px; display: inline-flex; align-items: center; gap: 9px; height: 46px; padding: 0 20px; border-radius: 12px; background: rgb(20 20 24 / 0.7); backdrop-filter: blur(16px); border: 1px solid rgb(255 255 255 / 0.25); font-weight: 650; animation: slide-in 420ms var(--ease-spring); transition: background var(--t); }
-  .pill:hover { background: #fff; color: #000; }
+  .skip-offer { position: absolute; z-index: 3; right: clamp(16px, 3vw, 36px); bottom: 130px; display: inline-flex; align-items: center; gap: 9px; height: 46px; padding: 0 20px; border-radius: 12px; background: rgb(20 20 24 / 0.7); backdrop-filter: blur(16px); border: 1px solid rgb(255 255 255 / 0.25); font-weight: 650; animation: slide-in 420ms var(--ease-spring); transition: background var(--t); }
+  .skip-offer:hover { background: #fff; color: #000; }
   @keyframes slide-in { from { opacity: 0; transform: translateX(24px); } }
   .strip { display: flex; gap: 12px; overflow-x: auto; margin: 0 0 14px; padding: 6px 4px 8px; list-style: none; scrollbar-width: none; animation: fade-up 240ms var(--ease-out); }
   .strip li { flex: none; }
@@ -1609,8 +1640,12 @@
   .upright .middle .play { width: 58px; height: 58px; }
   .upright .flash span { width: 68px; height: 68px; }
   /* Between the middle row and the bottom bar while they show, low in the picture once they hide. */
-  .upright .pill { right: 10px; bottom: 48px; height: 30px; padding: 0 12px; gap: 6px; border-radius: 9px; font-size: 0.8rem; transition: bottom 400ms var(--ease-out), background var(--t); }
-  .upright.idle .pill { bottom: 12px; }
+  .marker-credit { position: absolute; z-index: 3; right: clamp(16px, 3vw, 36px); bottom: 108px; font-size: 0.72rem; color: rgb(255 255 255 / 0.55); text-shadow: 0 1px 6px rgb(0 0 0 / 0.8); animation: fade-up 420ms var(--ease-out) 200ms both; }
+  .marker-credit a { color: rgb(255 255 255 / 0.78); text-decoration: underline; text-decoration-color: rgb(255 255 255 / 0.3); text-underline-offset: 2px; }
+  .marker-credit a:hover { color: #fff; }
+  .upright .marker-credit { display: none; }
+  .upright .skip-offer { right: 10px; bottom: 48px; height: 30px; padding: 0 12px; gap: 6px; border-radius: 9px; font-size: 0.8rem; transition: bottom 400ms var(--ease-out), background var(--t); }
+  .upright.idle .skip-offer { bottom: 12px; }
   .details { position: relative; padding-bottom: max(24px, env(safe-area-inset-bottom)); }
   .details .up-next, .details .info { position: static; width: auto; max-height: none; margin: 12px 12px 0; }
 

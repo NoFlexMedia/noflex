@@ -10,6 +10,7 @@
   import { app } from "$lib/session.svelte.js";
   import { attempt } from "$lib/ui.svelte.js";
   import State from "$components/State.svelte";
+  import Chip from "$components/ui/Chip.svelte";
   import Dialog from "$components/ui/Dialog.svelte";
   import Segmented from "$components/ui/Segmented.svelte";
 
@@ -117,9 +118,9 @@
                   <span class="text">
                     <span class="release">{offer.release ?? "Unnamed release"}</span>
                     <span class="meta">
-                      {#if offer.hashMatch}<span class="chip accent"><CheckCircle size={14} weight="fill" />Matches this file</span>{/if}
-                      {#if offer.hearingImpaired}<span class="chip">SDH</span>{/if}
-                      {#if offer.forced}<span class="chip">Forced</span>{/if}
+                      {#if offer.hashMatch}<Chip label="Matches this file" icon={CheckCircle} tone="success" />{/if}
+                      {#if offer.hearingImpaired}<Chip label="SDH" />{/if}
+                      {#if offer.forced}<Chip label="Forced" />{/if}
                       <span class="faint">{offer.providerName}{#if offer.downloadCount != null} · {count.format(offer.downloadCount)} downloads{/if}</span>
                     </span>
                   </span>

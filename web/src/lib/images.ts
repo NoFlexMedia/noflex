@@ -2,8 +2,7 @@
 //
 // Image URLs come back from GraphQL carrying a user-bound media token that
 // is stable for an hour, so plain <img src> works with native lazy loading
-// and the browser's HTTP cache. The server resizes on `w`/`h`/`fill`, and
-// `anchor=top` crops a fill from the top edge.
+// and the browser's HTTP cache. The server resizes on `w`/`h`/`fill`.
 
 import { mediaUrl } from "$lib/tokens.js";
 
@@ -26,23 +25,21 @@ export function pickImage(images: { kind: string; url: string }[] | null | undef
   return kind === "logo" ? null : mediaUrl(images[0]?.url ?? null);
 }
 
-/** `anchor: "top"` keeps a crop's top edge, where a portrait's face is. */
-export function sized(url: string, width: number, height?: number, anchor?: "top"): string {
+export function sized(url: string, width: number, height?: number): string {
   const params = new URLSearchParams({ w: String(Math.round(width)) });
   if (height) {
     params.set("h", String(Math.round(height)));
     params.set("fill", "true");
-    if (anchor) params.set("anchor", anchor);
   }
   return `${url}${url.includes("?") ? "&" : "?"}${params}`;
 }
 
 /** `srcset` across density buckets for a box of `width` CSS px at `ratio` (h/w). */
-export function srcset(url: string, width: number, ratio?: number, anchor?: "top"): string {
+export function srcset(url: string, width: number, ratio?: number): string {
   return [1, 1.5, 2]
     .map((density) => {
       const w = Math.round(width * density);
-      return `${sized(url, w, ratio ? w * ratio : undefined, anchor)} ${w}w`;
+      return `${sized(url, w, ratio ? w * ratio : undefined)} ${w}w`;
     })
     .join(", ");
 }

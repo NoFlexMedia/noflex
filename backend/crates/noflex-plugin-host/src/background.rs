@@ -32,6 +32,12 @@ pub enum BackgroundTaskKind {
     Trickplay,
     /// Finding intros, recaps and credits.
     Segments,
+    /// Asking marker providers (TheIntroDB, ...) for intros, recaps and
+    /// credits.
+    SegmentProviders,
+    /// Handing approved requests to acquisition services and following
+    /// them until the library plays them.
+    Requests,
     /// Running granted media analysis providers.
     MediaAnalysis,
     /// Bringing Google Takeouts and attached folders into Photos libraries.
@@ -94,6 +100,9 @@ pub enum BackgroundStep {
     MatchingEpisodes,
     FetchingArtwork,
     FetchingRatings,
+    /// Asking more providers for what a title's match left empty, such as
+    /// a book's series.
+    FillingInDetails,
     EpisodeThumbnails,
     MovieArt,
     Trickplay,
@@ -103,6 +112,12 @@ pub enum BackgroundStep {
     DetectingSegments,
     /// Reading the picture for end credits.
     ReadingCredits,
+    /// Asking marker providers about films and episodes.
+    FetchingMarkers,
+    /// Submitting and syncing requests with acquisition services.
+    SyncingRequests,
+    /// Checking requests against what the library now holds.
+    CheckingRequests,
     /// Advancing media analysis jobs by one checkpoint.
     AnalysingMedia,
     /// Reading what an import holds and pairing Takeout's sidecars.
@@ -525,6 +540,7 @@ mod tests {
                 metadata_status: noflex_core::MetadataStatus::Unconfirmed,
                 locked_fields: vec![],
                 metadata_provider: None,
+                scan_key: None,
                 added_at: now,
                 updated_at: now,
             }

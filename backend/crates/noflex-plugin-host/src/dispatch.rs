@@ -992,7 +992,10 @@ impl host_secrets::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
                 "host-secrets.read requires the `secrets.read` capability".into(),
             )));
         }
-        if !declared_secrets.iter().any(|k| k == &key) {
+        // A connection's secret is declared by its field's key.
+        let declared_key = crate::manifest::parse_connection_secret_key(&key)
+            .map_or(key.as_str(), |(_, field)| field);
+        if !declared_secrets.iter().any(|k| k == declared_key) {
             crate::audit::secret_read(&plugin_id.0, &key, false);
             return Ok(Err(types::PluginError::CapabilityDenied(format!(
                 "secret `{}` not declared in plugin manifest",
@@ -1332,17 +1335,12 @@ impl host_library::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
             let ctx = access.get();
             (ctx.storage.clone(), ctx.plugin_id.clone())
         });
-        let kind = crate::registry::from_wit_kind_id(id.kind);
-        let works = match storage {
-            Some(storage) => works_by_id(storage.as_ref(), kind, &id.value).await,
-            None => Vec::new(),
+        let what = format!("{}:{}", id.namespace, id.value);
+        let works = match (storage, crate::registry::from_wit_id(id)) {
+            (Some(storage), Some(id)) => works_by_id(storage.as_ref(), &id).await,
+            _ => Vec::new(),
         };
-        crate::audit::library_lookup(
-            &plugin_id.0,
-            "find_works",
-            &format!("{kind:?}:{}", id.value),
-            !works.is_empty(),
-        );
+        crate::audit::library_lookup(&plugin_id.0, "find_works", &what, !works.is_empty());
         Ok(works.into_iter().map(work_summary).collect())
     }
 
@@ -1358,9 +1356,12 @@ impl host_library::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
         });
         let mut hit = None;
         if let Some(storage) = storage {
-            'ids: for id in series_ids.iter().take(MAX_SERIES_IDS) {
-                let kind = crate::registry::from_wit_kind_id(id.kind);
-                for series in works_by_id(storage.as_ref(), kind, &id.value).await {
+            'ids: for id in series_ids
+                .into_iter()
+                .take(MAX_SERIES_IDS)
+                .filter_map(crate::registry::from_wit_id)
+            {
+                for series in works_by_id(storage.as_ref(), &id).await {
                     if series.kind != noflex_core::model::WorkKind::Series {
                         continue;
                     }
@@ -1391,14 +1392,13 @@ impl host_library::HostWithStore<PluginCtx> for HasSelf<PluginCtx> {
 /// Most series ids one `find-episode` tries; a show has a handful.
 const MAX_SERIES_IDS: usize = 16;
 
-/// The works carrying `(kind, value)`; a storage failure is logged and
-/// answers none, like the other lookups.
+/// The works carrying `id`; a storage failure is logged and answers none,
+/// like the other lookups.
 async fn works_by_id(
     storage: &dyn Storage,
-    kind: noflex_core::model::ExternalIdKind,
-    value: &str,
+    id: &noflex_core::ExternalId,
 ) -> Vec<noflex_storage::domain::Work> {
-    match storage.works_by_external_id(kind, value).await {
+    match storage.works_by_external_id(id).await {
         Ok(works) => works,
         Err(e) => {
             tracing::warn!(error = %e, "host-library: external id lookup failed");
@@ -1429,6 +1429,7 @@ fn work_kind_to_wit(k: noflex_core::model::WorkKind) -> host_library::WorkKind {
         WorkKind::Artist => Wit::Artist,
         WorkKind::AudioBook => Wit::AudioBook,
         WorkKind::Photo => Wit::Photo,
+        WorkKind::Book => Wit::Book,
     }
 }
 

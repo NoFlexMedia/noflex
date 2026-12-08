@@ -21,7 +21,7 @@ static NOFLEX_MANIFEST: [u8; include_bytes!("manifest.toml").len()] =
     *include_bytes!("manifest.toml");
 
 use exports::noflex::plugin::{background, ratings};
-use noflex::plugin::types::{ExternalId, ExternalIdKind, PluginError, Rating, WorkKind};
+use noflex::plugin::types::{ExternalId, PluginError, Rating, WorkKind};
 
 struct Fixture;
 
@@ -50,7 +50,7 @@ impl ratings::Guest for Fixture {
         if ids.iter().any(|id| id.value.contains("broken")) {
             return Err(PluginError::Internal("fixture: broken".into()));
         }
-        let Some(imdb) = ids.iter().find(|id| id.kind == ExternalIdKind::Imdb) else {
+        let Some(imdb) = ids.iter().find(|id| id.namespace == "imdb") else {
             return Ok(Vec::new());
         };
         let mut out = vec![

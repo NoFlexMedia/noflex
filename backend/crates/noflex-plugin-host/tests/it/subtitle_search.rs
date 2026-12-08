@@ -7,10 +7,7 @@
 // `subtitle-quota/`) are built on demand; the tests self-skip if the
 // toolchain can't produce them.
 
-use noflex_core::{
-    model::{ExternalId, ExternalIdKind, WorkKind},
-    providers::SubtitleQuery,
-};
+use noflex_core::{ExternalId, model::WorkKind, providers::SubtitleQuery};
 use noflex_plugin_host::{EngineConfig, PluginRegistry, ProviderError, build_engine};
 
 fn registry(fixtures: &[&str]) -> Option<PluginRegistry> {
@@ -33,18 +30,12 @@ fn episode_query(languages: &[&str]) -> SubtitleQuery {
         title: "A Fractured House".into(),
         year: Some(2014),
         kind: WorkKind::Episode,
-        external_ids: vec![
-            ExternalId {
-                kind: ExternalIdKind::Imdb,
-                value: "tt4078580".into(),
-            },
-            ExternalId {
-                kind: ExternalIdKind::Custom,
-                value: "/media/Shows/Show/Season 2".into(),
-            },
-        ],
+        external_ids: vec![ExternalId {
+            namespace: "imdb".into(),
+            value: "tt4078580".into(),
+        }],
         series_external_ids: vec![ExternalId {
-            kind: ExternalIdKind::Tmdb,
+            namespace: "tmdb".into(),
             value: "1403".into(),
         }],
         season: Some(2),
@@ -97,7 +88,7 @@ async fn one_provider_failing_hides_nothing_the_others_found() {
 }
 
 #[tokio::test]
-async fn the_whole_query_reaches_the_plugin_without_scanner_keys() {
+async fn the_whole_query_reaches_the_plugin() {
     let Some(registry) = registry(&["subtitle"]) else {
         eprintln!("skipping: could not build the subtitle fixture");
         return;
@@ -111,8 +102,8 @@ async fn the_whole_query_reaches_the_plugin_without_scanner_keys() {
         .expect("the id match spells out the query");
     assert_eq!(
         echoed,
-        "WorkKind::Episode|A Fractured House|Some(2014)|ExternalIdKind::Imdb=tt4078580|\
-         ExternalIdKind::Tmdb=1403|Some(2)|Some(6)|Show.S02E06.mkv|12909756|\
+        "WorkKind::Episode|A Fractured House|Some(2014)|imdb=tt4078580|\
+         tmdb=1403|Some(2)|Some(6)|Show.S02E06.mkv|12909756|\
          Some(\"8e245d9679d31e12\")"
     );
 }

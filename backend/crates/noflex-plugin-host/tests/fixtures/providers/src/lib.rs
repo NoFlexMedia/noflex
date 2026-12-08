@@ -26,7 +26,7 @@ use exports::noflex::plugin::{background, provider_operations, user_link};
 use noflex::plugin::{
     host_inference, host_net,
     host_providers::{self, CallError, EmbedInput, EmbeddingPurpose, Operation},
-    types::{ExternalId, ExternalIdKind, PluginError, WorkKind},
+    types::{ExternalId, PluginError, WorkKind},
 };
 
 static WAITING: AtomicBool = AtomicBool::new(false);
@@ -206,7 +206,7 @@ impl user_link::Guest for Fixture {
         let value = match name.as_str() {
             "fetch-ratings" => {
                 let id = ExternalId {
-                    kind: ExternalIdKind::Imdb,
+                    namespace: "imdb".into(),
                     value: "tt0133093".into(),
                 };
                 match host_providers::fetch_ratings(vec![id], WorkKind::Movie, None, false).await {

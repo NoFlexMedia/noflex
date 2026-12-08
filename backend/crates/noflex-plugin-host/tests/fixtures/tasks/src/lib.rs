@@ -30,7 +30,7 @@ static NOFLEX_MANIFEST: [u8; include_bytes!("manifest.toml").len()] =
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use exports::noflex::plugin::{background, metadata};
-use noflex::plugin::{host_tasks, types::ExternalIdKind};
+use noflex::plugin::host_tasks;
 
 static SWEEP_RUNS: AtomicU32 = AtomicU32::new(0);
 static DYNAMIC_RUNS: AtomicU32 = AtomicU32::new(0);
@@ -106,7 +106,7 @@ impl metadata::Guest for Fixture {
     ) -> Result<Vec<metadata::MetadataMatch>, metadata::PluginError> {
         Ok(vec![metadata::MetadataMatch {
             external_id: metadata::ExternalId {
-                kind: ExternalIdKind::Custom,
+                namespace: "fixture".into(),
                 value: "fixture-tasks:probe".into(),
             },
             title: format!(
@@ -132,6 +132,12 @@ impl metadata::Guest for Fixture {
         _parent_work: metadata::WorkId,
     ) -> Result<Vec<metadata::MetadataPayload>, metadata::PluginError> {
         Ok(Vec::new())
+    }
+
+    async fn fetch_person(
+        _id: metadata::ExternalId,
+    ) -> Result<metadata::MetadataPerson, metadata::PluginError> {
+        Err(metadata::PluginError::NotFound)
     }
 }
 

@@ -6,8 +6,11 @@
 resolver = "3"
 members = [
     "concurrency",
+    "acquisition",
     "artwork",
     "embedder",
+    "book-fill",
+    "examplecat",
     "external-auth",
     "http-routes",
     "library-writes",

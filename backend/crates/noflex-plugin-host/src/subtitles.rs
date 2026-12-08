@@ -15,8 +15,8 @@ use std::{
 };
 
 use noflex_core::{
-    DownloadedSubtitleId, MediaFileId, PluginError, SubtitleCodec, UserId,
-    model::{ExternalId, ExternalIdKind, WorkKind},
+    DownloadedSubtitleId, ExternalId, MediaFileId, PluginError, SubtitleCodec, UserId,
+    model::WorkKind,
     providers::{SubtitleFile, SubtitleMatch, SubtitleQuery},
     text::canonical_language,
 };
@@ -618,25 +618,11 @@ fn to_wit_query(query: &SubtitleQuery, languages: &[String]) -> wit::SubtitleQue
     }
 }
 
-/// Scanner keys (`custom`) name files and folders; providers get the rest.
 fn to_wit_ids(ids: &[ExternalId]) -> Vec<wit_types::ExternalId> {
-    use wit_types::ExternalIdKind as W;
     ids.iter()
-        .filter_map(|id| {
-            let kind = match id.kind {
-                ExternalIdKind::Tmdb => W::Tmdb,
-                ExternalIdKind::Tvdb => W::Tvdb,
-                ExternalIdKind::Imdb => W::Imdb,
-                ExternalIdKind::MusicBrainzReleaseGroup => W::MusicBrainzReleaseGroup,
-                ExternalIdKind::MusicBrainzArtist => W::MusicBrainzArtist,
-                ExternalIdKind::MusicBrainzRecording => W::MusicBrainzRecording,
-                ExternalIdKind::AniDb => W::AniDb,
-                ExternalIdKind::Custom => return None,
-            };
-            Some(wit_types::ExternalId {
-                kind,
-                value: id.value.clone(),
-            })
+        .map(|id| wit_types::ExternalId {
+            namespace: id.namespace.clone(),
+            value: id.value.clone(),
         })
         .collect()
 }
@@ -653,6 +639,7 @@ fn to_wit_kind(kind: WorkKind) -> wit_types::WorkKind {
         WorkKind::Artist => W::Artist,
         WorkKind::AudioBook => W::AudioBook,
         WorkKind::Photo => W::Photo,
+        WorkKind::Book => W::Book,
     }
 }
 
@@ -760,21 +747,5 @@ mod tests {
             normalize("srt", b"<html>quota exceeded</html>"),
             Err(SubtitleError::Empty("srt"))
         ));
-    }
-
-    #[test]
-    fn scanner_keys_never_reach_providers() {
-        let ids = to_wit_ids(&[
-            ExternalId {
-                kind: ExternalIdKind::Custom,
-                value: "/media/Films/Alien (1979)".into(),
-            },
-            ExternalId {
-                kind: ExternalIdKind::Imdb,
-                value: "tt0078748".into(),
-            },
-        ]);
-        assert_eq!(ids.len(), 1);
-        assert_eq!(ids[0].value, "tt0078748");
     }
 }

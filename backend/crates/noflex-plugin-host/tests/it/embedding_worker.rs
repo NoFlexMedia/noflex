@@ -122,6 +122,7 @@ fn work(library_id: LibraryId, title: &str, year: Option<i32>, overview: Option<
         metadata_status: MetadataStatus::Unconfirmed,
         locked_fields: vec![],
         metadata_provider: None,
+        scan_key: None,
         added_at: now,
         updated_at: now,
     }

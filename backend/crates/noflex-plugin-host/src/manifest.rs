@@ -115,6 +115,11 @@ pub struct PluginManifest {
     /// Per-hook priority defaults. Server config can override per-WorkKind.
     #[serde(default)]
     pub priority: BTreeMap<String, i32>,
+    /// Also ask this metadata provider, by the ids a work carries, to fill
+    /// in what the provider that matched the work left empty
+    /// (`MetadataService::fill_in`). Requires the `metadata` hook.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub enrich: bool,
     /// Per-hook, per-work-kind priority defaults (`hook -> kind ->
     /// priority`, kinds in kebab case) that beat [`Self::priority`] for
     /// those kinds, as a TV provider whose episode numbering libraries
@@ -154,6 +159,100 @@ pub struct PluginManifest {
     /// [`Self::check_contract`].
     #[serde(default)]
     pub settings: Vec<SettingSpec>,
+    /// Servers an administrator can add any number of, each with the same
+    /// fields (one plugin serving several Sonarr instances). Validated by
+    /// [`Self::check_contract`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connections: Option<ConnectionsSpec>,
+    /// The external-id namespaces this plugin issues as its own, and how
+    /// each is shown: core's (`isbn`, `asin`, `imdb`) may be described too,
+    /// over core's own. Where two loaded plugins describe one, the one of
+    /// higher priority is shown. Validated by [`Self::check_contract`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub id_namespaces: Vec<IdNamespaceSpec>,
+    /// The rating sources this plugin reports, how each is shown, and where
+    /// it ranks for a work's single rating unless configuration says
+    /// otherwise. Validated by [`Self::check_contract`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rating_sources: Vec<RatingSourceSpec>,
+}
+
+/// One `[[id_namespaces]]` entry of a manifest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IdNamespaceSpec {
+    /// Lowercase ASCII letters, digits and inner hyphens (`tmdb`).
+    pub namespace: String,
+    #[serde(flatten)]
+    pub described: noflex_core::IdNamespace,
+}
+
+/// One `[[rating_sources]]` entry of a manifest.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RatingSourceSpec {
+    /// The slug its ratings carry (`imdb`, `rotten-tomatoes`).
+    pub source: String,
+    #[serde(flatten)]
+    pub shown: noflex_core::RatingSourceInfo,
+    /// Counts toward a work's single rating: a community score, not a
+    /// critics' aggregate or a share of positive reviews.
+    #[serde(default = "default_true")]
+    pub community: bool,
+    /// Where it ranks among community sources, lowest first.
+    #[serde(default)]
+    pub rank: i32,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// The `[connections]` table of a manifest: what each connection an
+/// administrator adds holds. The guest reads them from `host-config.read`
+/// under [`CONNECTIONS_KEY`], and a secret field of one with
+/// `host-secrets.read("connection/<id>/<field>")`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectionsSpec {
+    /// What one connection is called in the admin UI ("Server"), sentence case.
+    pub label: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// How many an administrator can add.
+    #[serde(default = "ConnectionsSpec::default_max")]
+    pub max: u32,
+    /// Each connection's fields, as `[[settings]]` entries. A secret field's
+    /// key must be in `secrets_read`.
+    pub fields: Vec<SettingSpec>,
+}
+
+impl ConnectionsSpec {
+    /// The most any manifest may allow.
+    pub const LIMIT: u32 = 32;
+
+    fn default_max() -> u32 {
+        8
+    }
+
+    /// The field `key` names.
+    pub fn field(&self, key: &str) -> Option<&SettingSpec> {
+        self.fields.iter().find(|f| f.key == key)
+    }
+}
+
+/// The reserved config key connections arrive under, and the settings key
+/// storage keeps them in.
+pub const CONNECTIONS_KEY: &str = "connections";
+
+/// The secret key a connection's secret field is read and stored under.
+pub fn connection_secret_key(connection: &str, field: &str) -> String {
+    format!("connection/{connection}/{field}")
+}
+
+/// The connection and field a [`connection_secret_key`] names.
+pub fn parse_connection_secret_key(key: &str) -> Option<(&str, &str)> {
+    let rest = key.strip_prefix("connection/")?;
+    let (connection, field) = rest.split_once('/')?;
+    (!connection.is_empty() && !field.is_empty() && !field.contains('/'))
+        .then_some((connection, field))
 }
 
 /// One `[[settings]]` entry of a manifest.
@@ -395,6 +494,12 @@ pub enum HookKind {
     Metadata,
     Image,
     Subtitle,
+    /// Remote recap, intro and credits markers.
+    Segments,
+    /// Titles outside the library.
+    Discovery,
+    /// Services that fetch what viewers request.
+    Acquisition,
     EventConsumer,
     UserLink,
     Auth,
@@ -413,6 +518,9 @@ impl HookKind {
         HookKind::Metadata,
         HookKind::Image,
         HookKind::Subtitle,
+        HookKind::Segments,
+        HookKind::Discovery,
+        HookKind::Acquisition,
         HookKind::EventConsumer,
         HookKind::UserLink,
         HookKind::Auth,
@@ -430,6 +538,9 @@ impl HookKind {
             HookKind::Metadata => "metadata",
             HookKind::Image => "image",
             HookKind::Subtitle => "subtitle",
+            HookKind::Segments => "segments",
+            HookKind::Discovery => "discovery",
+            HookKind::Acquisition => "acquisition",
             HookKind::EventConsumer => "event-consumer",
             HookKind::UserLink => "user-link",
             HookKind::Auth => "external-auth",
@@ -448,6 +559,9 @@ impl HookKind {
             "metadata" => Some(HookKind::Metadata),
             "image" => Some(HookKind::Image),
             "subtitle" => Some(HookKind::Subtitle),
+            "segments" => Some(HookKind::Segments),
+            "discovery" => Some(HookKind::Discovery),
+            "acquisition" => Some(HookKind::Acquisition),
             "event-consumer" => Some(HookKind::EventConsumer),
             "user-link" | "user_link" => Some(HookKind::UserLink),
             "external-auth" | "external_auth" => Some(HookKind::Auth),
@@ -474,6 +588,7 @@ pub enum WorkKindFilter {
     Artist,
     AudioBook,
     Photo,
+    Book,
 }
 
 impl WorkKindFilter {
@@ -488,6 +603,7 @@ impl WorkKindFilter {
             WorkKindFilter::Artist => "artist",
             WorkKindFilter::AudioBook => "audio-book",
             WorkKindFilter::Photo => "photo",
+            WorkKindFilter::Book => "book",
         }
     }
 }
@@ -575,11 +691,49 @@ impl PluginManifest {
             ));
         }
         self.compile_routes(path)?;
+        self.check_vocabulary().map_err(reject)?;
         for (index, setting) in self.settings.iter().enumerate() {
             if self.settings[..index].iter().any(|s| s.key == setting.key) {
                 return Err(reject(format!("duplicate setting `{}`", setting.key)));
             }
             setting.check(self).map_err(reject)?;
+        }
+        if self.setting(CONNECTIONS_KEY).is_some() {
+            return Err(reject(format!(
+                "setting key `{CONNECTIONS_KEY}` is reserved"
+            )));
+        }
+        if let Some(connections) = &self.connections {
+            if connections.label.trim().is_empty() {
+                return Err(reject("[connections] has no label".into()));
+            }
+            if connections.max == 0 || connections.max > ConnectionsSpec::LIMIT {
+                return Err(reject(format!(
+                    "[connections] max must be between 1 and {}",
+                    ConnectionsSpec::LIMIT
+                )));
+            }
+            if connections.fields.is_empty() {
+                return Err(reject("[connections] declares no fields".into()));
+            }
+            for (index, field) in connections.fields.iter().enumerate() {
+                if matches!(field.key.as_str(), "id" | "name") || field.key.contains('/') {
+                    return Err(reject(format!(
+                        "connection field key `{}` is reserved",
+                        field.key
+                    )));
+                }
+                if connections.fields[..index]
+                    .iter()
+                    .any(|f| f.key == field.key)
+                {
+                    return Err(reject(format!(
+                        "duplicate connection field `{}`",
+                        field.key
+                    )));
+                }
+                field.check(self).map_err(reject)?;
+            }
         }
         Ok(())
     }
@@ -753,6 +907,22 @@ impl PluginManifest {
         Ok(())
     }
 
+    /// Validate `enrich`, which only a metadata provider can serve.
+    pub fn check_enrich(&self, path: &Path) -> Result<(), HostError> {
+        if self.enrich
+            && !self
+                .hooks
+                .iter()
+                .any(|h| HookKind::parse(h) == Some(HookKind::Metadata))
+        {
+            return Err(HostError::Manifest {
+                path: path.to_path_buf(),
+                reason: "enrich declared without the metadata hook".into(),
+            });
+        }
+        Ok(())
+    }
+
     /// Validate the `[embedding]` claim against the declared hooks: the
     /// `embedder` hook requires the table (the host cannot namespace or
     /// dimension-check vectors without it), and a table without the hook
@@ -899,6 +1069,50 @@ impl PluginManifest {
     /// Validate that this manifest names the host's exact plugin API version.
     /// Mixed host/guest versions are unsupported because generated component
     /// bindings move together even when a change looks additive.
+    fn check_vocabulary(&self) -> Result<(), String> {
+        for (index, entry) in self.id_namespaces.iter().enumerate() {
+            let namespace = &entry.namespace;
+            if !noflex_core::external_id::is_namespace(namespace) {
+                return Err(format!(
+                    "id namespace `{namespace}` isn't lowercase letters, digits and hyphens"
+                ));
+            }
+            if self.id_namespaces[..index]
+                .iter()
+                .any(|n| &n.namespace == namespace)
+            {
+                return Err(format!("id namespace `{namespace}` is described twice"));
+            }
+            let described = &entry.described;
+            if described.label.trim().is_empty() || described.label.len() > 64 {
+                return Err(format!("id namespace `{namespace}` needs a short label"));
+            }
+            for template in described.link.iter().chain(described.links.values()) {
+                if !noflex_core::IdNamespace::is_link_template(template) {
+                    return Err(format!(
+                        "id namespace `{namespace}` links somewhere other than an http(s) URL with one {{value}}"
+                    ));
+                }
+            }
+        }
+        for (index, entry) in self.rating_sources.iter().enumerate() {
+            let source = &entry.source;
+            if !noflex_core::providers::is_source_slug(source) {
+                return Err(format!("rating source `{source}` isn't a slug"));
+            }
+            if self.rating_sources[..index]
+                .iter()
+                .any(|r| &r.source == source)
+            {
+                return Err(format!("rating source `{source}` is described twice"));
+            }
+            if entry.shown.label.trim().is_empty() || entry.shown.label.len() > 64 {
+                return Err(format!("rating source `{source}` needs a short label"));
+            }
+        }
+        Ok(())
+    }
+
     pub fn check_api_compat(&self, path: &Path) -> Result<(), HostError> {
         self.api_major_minor().map_err(|e| HostError::Manifest {
             path: path.to_path_buf(),
@@ -1205,6 +1419,25 @@ mod tests {
         let m = PluginManifest::from_bytes(format!("{toml}\nevent_batching = true").as_bytes())
             .expect("parses");
         assert!(m.check_events(Path::new("gotify.wasm")).is_err());
+    }
+
+    #[test]
+    fn enrich_needs_the_metadata_hook() {
+        let toml = r#"
+            manifest_version = 1
+            plugin_id = "series"
+            display_name = "Series"
+            version = "0.1.0"
+            noflex_api_version = "0.1"
+            enrich = true
+        "#;
+        let with = |hooks: &str| {
+            PluginManifest::from_bytes(format!("{toml}\nhooks = [{hooks}]").as_bytes())
+                .expect("parses")
+                .check_enrich(Path::new("series.wasm"))
+        };
+        with(r#""metadata""#).expect("a metadata provider may enrich");
+        assert!(with(r#""image""#).is_err());
     }
 
     #[test]

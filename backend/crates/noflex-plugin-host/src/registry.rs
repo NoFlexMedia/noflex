@@ -88,6 +88,25 @@ impl Plugin {
         })
     }
 
+    /// What each connection holds, when the plugin takes any (several
+    /// servers of one service).
+    async fn connection_schema(&self) -> Option<settings::PluginConnectionSchema> {
+        settings::connection_schema(&self.manifest)
+    }
+
+    /// The connections an administrator added, in order. A secret's value
+    /// is never included.
+    async fn connections(
+        &self,
+        ctx: &Context<'_>,
+    ) -> async_graphql::Result<Vec<settings::PluginConnection>> {
+        let registry = ctx.data::<Arc<PluginRegistry>>()?;
+        registry.connections(&self.manifest).await.map_err(|e| {
+            tracing::warn!(plugin = %self.id, error = %e, "reading plugin connections failed");
+            async_graphql::Error::new("plugin connections are unavailable")
+        })
+    }
+
     /// What the plugin can be granted beyond its manifest, and what it has.
     async fn access(&self, ctx: &Context<'_>) -> async_graphql::Result<crate::PluginAccess> {
         Ok(ctx.data::<Arc<PluginRegistry>>()?.access(&self.manifest))
@@ -861,6 +880,99 @@ impl PluginRegistry {
         Ok(self.load_from_matching(&plugin.path, &plugin.binary_sha256, config)?)
     }
 
+    /// The connections an administrator added to `manifest`'s plugin, each
+    /// resolved for clients without its secrets' values.
+    ///
+    /// # Errors
+    ///
+    /// Storage failing to read the settings.
+    pub async fn connections(
+        &self,
+        manifest: &PluginManifest,
+    ) -> Result<Vec<settings::PluginConnection>, SettingsError> {
+        let Some(storage) = &self.storage else {
+            return Ok(Vec::new());
+        };
+        let admin = storage.plugin_settings(&manifest.plugin_id).await?;
+        let secrets = storage
+            .plugin_secret_setting_keys(&manifest.plugin_id)
+            .await?;
+        Ok(settings::connections_view(manifest, &admin, &secrets))
+    }
+
+    /// Add a connection to a loaded plugin (`id` `None`) or change one, then
+    /// reload the plugin with it. Fields left out keep their value; a `None`
+    /// or empty value clears one. Secret writes are audit-logged against
+    /// `actor`, without their values. Returns the connection's id.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError::is_bad_input`] when the values don't fit the
+    /// plugin's connection schema, and nothing is written. Otherwise storage
+    /// or the reload failing; a failed reload keeps the values written.
+    pub async fn save_connection(
+        &self,
+        plugin: &PluginId,
+        id: Option<&str>,
+        name: &str,
+        changes: Vec<(String, Option<String>)>,
+        actor: &str,
+    ) -> Result<String, SettingsError> {
+        let loaded = self.get_plugin(plugin).ok_or(SettingsError::NotLoaded)?;
+        let storage = self.storage.as_ref().ok_or(SettingsError::NoStorage)?;
+        let _loading = self.load_lock().await;
+        let admin = storage.plugin_settings(&plugin.0).await?;
+        let secrets = storage.plugin_secret_setting_keys(&plugin.0).await?;
+        let (id, writes) =
+            settings::plan_connection(&loaded.manifest, &admin, &secrets, id, name, changes)?;
+        self.write_and_reload(&loaded, &writes, actor).await?;
+        Ok(id)
+    }
+
+    /// Delete connection `id` of a loaded plugin, and the secrets it held,
+    /// then reload the plugin without it.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingsError::UnknownConnection`] when it has no such connection;
+    /// otherwise storage or the reload failing.
+    pub async fn delete_connection(
+        &self,
+        plugin: &PluginId,
+        id: &str,
+        actor: &str,
+    ) -> Result<(), SettingsError> {
+        let loaded = self.get_plugin(plugin).ok_or(SettingsError::NotLoaded)?;
+        let storage = self.storage.as_ref().ok_or(SettingsError::NoStorage)?;
+        let _loading = self.load_lock().await;
+        let admin = storage.plugin_settings(&plugin.0).await?;
+        let writes = settings::plan_connection_delete(&loaded.manifest, &admin, id)?;
+        self.write_and_reload(&loaded, &writes, actor).await
+    }
+
+    /// Write `writes` for `plugin`, audit the secrets among them, and
+    /// reload it. The caller holds the load lock.
+    async fn write_and_reload(
+        &self,
+        plugin: &LoadedPlugin,
+        writes: &[noflex_storage::domain::PluginSettingWrite],
+        actor: &str,
+    ) -> Result<(), SettingsError> {
+        let storage = self.storage.as_ref().ok_or(SettingsError::NoStorage)?;
+        storage.update_plugin_settings(&plugin.id.0, writes).await?;
+        for write in writes.iter().filter(|w| w.secret) {
+            crate::audit::secret_setting_write(
+                &plugin.id.0,
+                &write.key,
+                actor,
+                write.value.is_none(),
+            );
+        }
+        let config = self.config_for(&plugin.manifest).await?;
+        self.load_from_matching(&plugin.path, &plugin.binary_sha256, config)?;
+        Ok(())
+    }
+
     pub(crate) fn loaded_matches(
         &self,
         id: &PluginId,
@@ -1039,6 +1151,34 @@ impl PluginRegistry {
             .filter(|p| p.exports(hook))
             .map(|p| p.id.clone())
             .collect()
+    }
+
+    /// The loaded plugins' manifests, highest priority first (their
+    /// highest hook priority, then id), which decides whose description of
+    /// a namespace or rating source shows when several give one.
+    fn by_priority(&self) -> Vec<Arc<LoadedPlugin>> {
+        let mut plugins = self.loaded();
+        plugins.sort_by(|a, b| {
+            let rank = |p: &LoadedPlugin| p.manifest.priority.values().copied().max().unwrap_or(0);
+            rank(b).cmp(&rank(a)).then_with(|| a.id.0.cmp(&b.id.0))
+        });
+        plugins
+    }
+
+    /// The community rating sources the loaded plugins rank, in their
+    /// order: what a work's single rating is taken from unless
+    /// configuration names the sources itself.
+    pub fn ranked_rating_sources(&self) -> Vec<String> {
+        let mut ranked: Vec<(i32, String)> = Vec::new();
+        for plugin in self.by_priority() {
+            for source in &plugin.manifest.rating_sources {
+                if source.community && !ranked.iter().any(|(_, s)| s == &source.source) {
+                    ranked.push((source.rank, source.source.clone()));
+                }
+            }
+        }
+        ranked.sort_by_key(|(rank, _)| *rank);
+        ranked.into_iter().map(|(_, source)| source).collect()
     }
 
     /// What runs the models behind `host-inference`.
@@ -1266,7 +1406,7 @@ pub async fn metadata_fanout(
     registry: &PluginRegistry,
     query: &noflex_core::providers::SearchQuery,
 ) -> Vec<noflex_core::providers::MetadataMatch> {
-    use noflex_core::{model::ExternalId, providers::MetadataMatch};
+    use noflex_core::providers::MetadataMatch;
 
     use crate::plugin_types::SearchQuery as WitSearchQuery;
 
@@ -1293,11 +1433,12 @@ pub async fn metadata_fanout(
         match result {
             Ok(Ok(matches)) => {
                 for m in matches {
+                    let Some(external_id) = from_wit_id(m.external_id) else {
+                        continue;
+                    };
                     out.push(MetadataMatch {
-                        external_id: ExternalId {
-                            kind: from_wit_kind_id(m.external_id.kind),
-                            value: m.external_id.value,
-                        },
+                        external_id,
+                        kind: query.kind,
                         title: m.title,
                         year: m.year,
                         confidence: m.confidence,
@@ -1338,19 +1479,14 @@ const OVERLOADED_BACKOFF: std::time::Duration = std::time::Duration::from_millis
 pub async fn metadata_fetch(
     registry: &PluginRegistry,
     candidates: &[PluginId],
-    external_ids: &[noflex_core::model::ExternalId],
+    external_ids: &[noflex_core::ExternalId],
 ) -> Option<(PluginId, noflex_core::providers::MetadataPayload)> {
-    use crate::plugin_types::ExternalId as WitExternalId;
-
     for id in candidates {
         let Some(plugin) = registry.get_plugin(id) else {
             continue;
         };
         for external_id in external_ids {
-            let wit_id = WitExternalId {
-                kind: to_wit_kind_id(external_id.kind),
-                value: external_id.value.clone(),
-            };
+            let wit_id = to_wit_id(external_id);
             let mut backoff = OVERLOADED_BACKOFF;
             let mut attempt = 0;
             let outcome = loop {
@@ -1395,23 +1531,10 @@ pub async fn metadata_fetch(
 pub fn metadata_payload_from_wit(
     payload: crate::plugin_metadata::MetadataPayload,
 ) -> noflex_core::providers::MetadataPayload {
-    use noflex_core::{
-        model::ExternalId,
-        providers::{
-            MetadataPayload, Rating,
-            metadata::{MetadataImage, MetadataPerson},
-        },
-    };
+    use noflex_core::providers::{MetadataPayload, Rating, metadata::MetadataImage};
 
     MetadataPayload {
-        external_ids: payload
-            .external_ids
-            .into_iter()
-            .map(|e| ExternalId {
-                kind: from_wit_kind_id(e.kind),
-                value: e.value,
-            })
-            .collect(),
+        external_ids: from_wit_ids(payload.external_ids),
         title: payload.title,
         sort_title: payload.sort_title,
         original_title: payload.original_title,
@@ -1425,19 +1548,7 @@ pub fn metadata_payload_from_wit(
         people: payload
             .people
             .into_iter()
-            .map(|p| MetadataPerson {
-                name: p.name,
-                role: p.role,
-                character: p.character,
-                external_ids: p
-                    .external_ids
-                    .into_iter()
-                    .map(|e| ExternalId {
-                        kind: from_wit_kind_id(e.kind),
-                        value: e.value,
-                    })
-                    .collect(),
-            })
+            .map(metadata_person_from_wit)
             .collect(),
         images: payload
             .images
@@ -1465,6 +1576,61 @@ pub fn metadata_payload_from_wit(
         origin_countries: payload.origin_countries,
         keywords: payload.keywords,
         budget_usd: payload.budget_usd,
+        book: payload.book.map(from_wit_book),
+    }
+}
+
+/// A person a metadata plugin credited or described.
+pub(crate) fn metadata_person_from_wit(
+    p: crate::plugin_types::MetadataPerson,
+) -> noflex_core::providers::MetadataPerson {
+    noflex_core::providers::MetadataPerson {
+        name: p.name,
+        role: p.role,
+        character: p.character,
+        external_ids: from_wit_ids(p.external_ids),
+        details: noflex_core::providers::PersonDetails {
+            biography: p.biography,
+            born: p.born,
+            died: p.died,
+            birthplace: p.birthplace,
+        },
+    }
+}
+
+fn from_wit_book(book: crate::plugin_types::BookDetails) -> noflex_core::providers::BookDetails {
+    use noflex_core::providers::{BookDetails, BookSeries, ChapterMark};
+    BookDetails {
+        subtitle: book.subtitle,
+        series: book
+            .series
+            .into_iter()
+            .map(|s| BookSeries {
+                name: s.name,
+                position: s.position,
+                external_ids: from_wit_ids(s.external_ids),
+            })
+            .collect(),
+        publisher: book.publisher,
+        imprint: book.imprint,
+        language: book.language,
+        original_publication_date: book.original_publication_date,
+        edition_title: book.edition_title,
+        page_count: book.page_count,
+        abridged: book.abridged,
+        dramatized: book.dramatized,
+        chapters: book
+            .chapters
+            .into_iter()
+            .map(|c| ChapterMark {
+                title: c.title,
+                start_ms: c.start_ms,
+                length_ms: c.length_ms,
+            })
+            .collect(),
+        chapters_runtime_ms: book.chapters_runtime_ms,
+        chapters_lead_in_ms: book.chapters_lead_in_ms,
+        chapters_lead_out_ms: book.chapters_lead_out_ms,
     }
 }
 
@@ -1482,44 +1648,33 @@ pub(crate) fn to_wit_kind(k: noflex_core::model::WorkKind) -> crate::plugin_type
         WorkKind::Artist => WitWorkKind::Artist,
         WorkKind::AudioBook => WitWorkKind::AudioBook,
         WorkKind::Photo => WitWorkKind::Photo,
+        WorkKind::Book => WitWorkKind::Book,
     }
 }
 
-pub(crate) fn from_wit_kind_id(
-    k: crate::plugin_types::ExternalIdKind,
-) -> noflex_core::model::ExternalIdKind {
-    use noflex_core::model::ExternalIdKind;
-
-    use crate::plugin_types::ExternalIdKind as WitExternalIdKind;
-    match k {
-        WitExternalIdKind::Tmdb => ExternalIdKind::Tmdb,
-        WitExternalIdKind::Tvdb => ExternalIdKind::Tvdb,
-        WitExternalIdKind::Imdb => ExternalIdKind::Imdb,
-        WitExternalIdKind::MusicBrainzReleaseGroup => ExternalIdKind::MusicBrainzReleaseGroup,
-        WitExternalIdKind::MusicBrainzArtist => ExternalIdKind::MusicBrainzArtist,
-        WitExternalIdKind::MusicBrainzRecording => ExternalIdKind::MusicBrainzRecording,
-        WitExternalIdKind::AniDb => ExternalIdKind::AniDb,
-        WitExternalIdKind::Custom => ExternalIdKind::Custom,
-    }
+/// An id a plugin answered with, as the host keeps it: normalized, or
+/// `None` when it isn't one.
+pub(crate) fn from_wit_id(id: crate::plugin_types::ExternalId) -> Option<noflex_core::ExternalId> {
+    noflex_core::ExternalId::new(id.namespace, id.value).normalized()
 }
 
-/// Core → WIT external-id kind. Public so the GraphQL `identifyWork`
-/// mutation can build the WIT id for an explicit single-provider fetch.
-pub fn to_wit_kind_id(
-    k: noflex_core::model::ExternalIdKind,
-) -> crate::plugin_types::ExternalIdKind {
-    use noflex_core::model::ExternalIdKind;
+/// [`from_wit_id`] for each of `ids`, those that aren't ids and repeats left
+/// out.
+pub(crate) fn from_wit_ids(
+    ids: impl IntoIterator<Item = crate::plugin_types::ExternalId>,
+) -> Vec<noflex_core::ExternalId> {
+    noflex_core::ExternalId::normalize_all(
+        ids.into_iter()
+            .map(|id| noflex_core::ExternalId::new(id.namespace, id.value)),
+    )
+}
 
-    use crate::plugin_types::ExternalIdKind as WitExternalIdKind;
-    match k {
-        ExternalIdKind::Tmdb => WitExternalIdKind::Tmdb,
-        ExternalIdKind::Tvdb => WitExternalIdKind::Tvdb,
-        ExternalIdKind::Imdb => WitExternalIdKind::Imdb,
-        ExternalIdKind::MusicBrainzReleaseGroup => WitExternalIdKind::MusicBrainzReleaseGroup,
-        ExternalIdKind::MusicBrainzArtist => WitExternalIdKind::MusicBrainzArtist,
-        ExternalIdKind::MusicBrainzRecording => WitExternalIdKind::MusicBrainzRecording,
-        ExternalIdKind::AniDb => WitExternalIdKind::AniDb,
-        ExternalIdKind::Custom => WitExternalIdKind::Custom,
+/// An id as plugins take it. Public so the GraphQL `identifyWork` mutation
+/// can build the id for an explicit single-provider fetch.
+pub fn to_wit_id(id: &noflex_core::ExternalId) -> crate::plugin_types::ExternalId {
+    crate::plugin_types::ExternalId {
+        namespace: id.namespace.clone(),
+        value: id.value.clone(),
     }
 }
 
@@ -1538,6 +1693,31 @@ fn from_wit_image_kind(k: crate::plugin_types::ImageKind) -> noflex_core::model:
         WitImageKind::Menu => ImageKind::Menu,
         WitImageKind::Chapter => ImageKind::Chapter,
         WitImageKind::Art => ImageKind::Art,
+    }
+}
+
+impl noflex_core::Vocabulary for PluginRegistry {
+    fn namespace(&self, namespace: &str) -> Option<noflex_core::IdNamespace> {
+        self.by_priority()
+            .iter()
+            .find_map(|p| {
+                p.manifest
+                    .id_namespaces
+                    .iter()
+                    .find(|n| n.namespace == namespace)
+                    .map(|n| n.described.clone())
+            })
+            .or_else(|| noflex_core::external_id::core_namespace(namespace))
+    }
+
+    fn rating_source(&self, source: &str) -> Option<noflex_core::RatingSourceInfo> {
+        self.by_priority().iter().find_map(|p| {
+            p.manifest
+                .rating_sources
+                .iter()
+                .find(|r| r.source == source)
+                .map(|r| r.shown.clone())
+        })
     }
 }
 

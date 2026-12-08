@@ -1,0 +1,23 @@
+manifest_version = 1
+plugin_id = "fixture-acquisition"
+display_name = "Acquisition Test Fixture"
+version = "0.0.1"
+noflex_api_version = "0.1"
+hooks = ["acquisition"]
+capabilities = ["secrets.read"]
+secrets_read = ["api_key"]
+license = "AGPL-3.0-only"
+
+[connections]
+label = "Server"
+
+[[connections.fields]]
+key = "url"
+label = "URL"
+kind = "url"
+required = true
+
+[[connections.fields]]
+key = "api_key"
+label = "API key"
+kind = "secret"

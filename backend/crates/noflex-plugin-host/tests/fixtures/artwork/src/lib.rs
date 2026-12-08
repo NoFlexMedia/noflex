@@ -28,9 +28,7 @@ static NOFLEX_MANIFEST: [u8; include_bytes!("manifest.toml").len()] =
     *include_bytes!("manifest.toml");
 
 use exports::noflex::plugin::{background, image, metadata};
-use noflex::plugin::types::{
-    ExternalId, ExternalIdKind, ImageKind, MetadataImage, MetadataPerson, PluginError,
-};
+use noflex::plugin::types::{ExternalId, ImageKind, MetadataImage, MetadataPerson, PluginError};
 
 /// A valid 1x1 RGBA PNG.
 const PNG: &[u8] = &[
@@ -49,7 +47,7 @@ struct Fixture;
 fn tmdb(value: String, title: String, confidence: f32) -> metadata::MetadataMatch {
     metadata::MetadataMatch {
         external_id: ExternalId {
-            kind: ExternalIdKind::Tmdb,
+            namespace: "tmdb".into(),
             value,
         },
         title,
@@ -151,9 +149,13 @@ impl metadata::Guest for Fixture {
                     role: Some("Actor".into()),
                     character: None,
                     external_ids: vec![ExternalId {
-                        kind: ExternalIdKind::Tmdb,
+                        namespace: "tmdb".into(),
                         value: format!("person/{n}"),
                     }],
+                    biography: None,
+                    born: None,
+                    died: None,
+                    birthplace: None,
                 })
                 .collect()
         } else {
@@ -179,6 +181,7 @@ impl metadata::Guest for Fixture {
             origin_countries: Vec::new(),
             keywords: Vec::new(),
             budget_usd: None,
+            book: None,
         })
     }
 
@@ -187,6 +190,12 @@ impl metadata::Guest for Fixture {
         _parent_work: metadata::WorkId,
     ) -> Result<Vec<metadata::MetadataPayload>, PluginError> {
         Ok(Vec::new())
+    }
+
+    async fn fetch_person(
+        _id: metadata::ExternalId,
+    ) -> Result<metadata::MetadataPerson, metadata::PluginError> {
+        Err(metadata::PluginError::NotFound)
     }
 }
 

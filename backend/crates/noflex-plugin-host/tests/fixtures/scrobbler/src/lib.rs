@@ -38,10 +38,7 @@ use std::sync::Mutex;
 use exports::noflex::plugin::{background, event_consumer, user_link};
 use noflex::plugin::{
     host_secrets,
-    types::{
-        EventEnvelope, EventPayload, ExternalIdKind, PluginError, ScrobbleAction, ScrobbleEvent,
-        WorkKind,
-    },
+    types::{EventEnvelope, EventPayload, PluginError, ScrobbleAction, ScrobbleEvent, WorkKind},
 };
 
 static RECEIVED: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -62,19 +59,7 @@ fn kind_str(kind: &WorkKind) -> &'static str {
         WorkKind::Artist => "artist",
         WorkKind::AudioBook => "audio-book",
         WorkKind::Photo => "photo",
-    }
-}
-
-fn id_kind_str(kind: &ExternalIdKind) -> &'static str {
-    match kind {
-        ExternalIdKind::Tmdb => "tmdb",
-        ExternalIdKind::Tvdb => "tvdb",
-        ExternalIdKind::Imdb => "imdb",
-        ExternalIdKind::MusicBrainzReleaseGroup => "musicbrainz-release-group",
-        ExternalIdKind::MusicBrainzArtist => "musicbrainz-artist",
-        ExternalIdKind::MusicBrainzRecording => "musicbrainz-recording",
-        ExternalIdKind::AniDb => "anidb",
-        ExternalIdKind::Custom => "custom",
+        WorkKind::Book => "book",
     }
 }
 
@@ -101,7 +86,7 @@ fn err_kind(err: &PluginError) -> &'static str {
 fn encode(event: &ScrobbleEvent, token_read: &str, token_write: &str) -> String {
     let ids = |ids: &[noflex::plugin::types::ExternalId]| {
         ids.iter()
-            .map(|id| format!("{}={}", id_kind_str(&id.kind), id.value))
+            .map(|id| format!("{}={}", id.namespace, id.value))
             .collect::<Vec<_>>()
             .join(",")
     };

@@ -10,8 +10,8 @@
 use std::{sync::Arc, time::Duration};
 
 use noflex_core::{
-    DomainEvent, DomainEventBus, ExternalId, ExternalIdKind, LibraryId, PlayTarget, TagTarget,
-    UserId, WorkId, WorkKind,
+    DomainEvent, DomainEventBus, ExternalId, LibraryId, PlayTarget, TagTarget, UserId, WorkId,
+    WorkKind,
 };
 use noflex_plugin_host::{EngineConfig, LoadedPlugin, PluginId, PluginRegistry, build_engine};
 use noflex_storage::{
@@ -117,6 +117,7 @@ impl Harness {
             community_rating: None,
             locked_fields: vec![],
             metadata_provider: None,
+            scan_key: None,
             added_at: now,
             updated_at: now,
         };
@@ -148,13 +149,13 @@ async fn lookups_find_works_by_provider_id_and_episodes_by_number() {
     let user = h.user("lookup").await;
     let mut film = h.work(WorkKind::Movie, "The Matrix", None).await;
     film.external_ids = vec![ExternalId {
-        kind: ExternalIdKind::Tmdb,
+        namespace: "tmdb".into(),
         value: "movie/603".into(),
     }];
     h.storage.upsert_work(&film).await.expect("ids");
     let mut show = h.work(WorkKind::Series, "Show", None).await;
     show.external_ids = vec![ExternalId {
-        kind: ExternalIdKind::Tvdb,
+        namespace: "tvdb".into(),
         value: "series/81189".into(),
     }];
     h.storage.upsert_work(&show).await.expect("ids");

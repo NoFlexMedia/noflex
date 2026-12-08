@@ -38,6 +38,9 @@ world plugin {
     export ratings;
     export image;
     export subtitle;
+    export segments;
+    export discovery;
+    export acquisition;
     export event-consumer;
     export user-link;
     export external-auth;
@@ -183,5 +186,56 @@ world map-tiles-plugin {
     import host-net;
     import host-load;
     export map-tiles;
+    export background;
+}
+
+/// Convenience world for catalogues that describe titles in and outside the
+/// library: metadata and artwork for library works, and discovery for the
+/// rest (the TMDb pattern).
+world catalog-plugin {
+    import host-log;
+    import host-secrets;
+    import host-config;
+    import host-library;
+    import host-metrics;
+    import host-tasks;
+    import host-net;
+    import host-load;
+    export metadata;
+    export image;
+    export discovery;
+    export background;
+}
+
+/// Convenience world for remote marker providers (TheIntroDB, ...), with
+/// `host-storage` to cache answers across reloads.
+world segments-plugin {
+    import host-log;
+    import host-secrets;
+    import host-config;
+    import host-library;
+    import host-metrics;
+    import host-tasks;
+    import host-net;
+    import host-load;
+    import host-storage;
+    export segments;
+    export background;
+}
+
+/// Convenience world for acquisition services (Sonarr, Radarr, Seerr):
+/// `host-net` with `http.private-network` for services on the LAN, and
+/// `host-storage` for what the plugin remembers between calls.
+world acquisition-plugin {
+    import host-log;
+    import host-secrets;
+    import host-config;
+    import host-library;
+    import host-metrics;
+    import host-tasks;
+    import host-net;
+    import host-load;
+    import host-storage;
+    export acquisition;
     export background;
 }

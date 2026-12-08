@@ -24,7 +24,6 @@ static NOFLEX_MANIFEST: [u8; include_bytes!("manifest.toml").len()] =
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use exports::noflex::plugin::{background, image, metadata};
-use noflex::plugin::types::ExternalIdKind;
 
 /// Deterministic fake image payload the host test asserts byte-for-byte.
 const IMAGE_BYTES: &[u8] = b"noflex-fixture-image-bytes";
@@ -59,7 +58,7 @@ impl metadata::Guest for Fixture {
         let max = MAX_IN_FLIGHT.load(Relaxed);
         Ok(vec![metadata::MetadataMatch {
             external_id: metadata::ExternalId {
-                kind: ExternalIdKind::Custom,
+                namespace: "fixture".into(),
                 value: format!("max-in-flight:{max}"),
             },
             // Echo the title so the host can verify each caller got its
@@ -93,6 +92,10 @@ impl metadata::Guest for Fixture {
                 role: Some("Director".into()),
                 character: None,
                 external_ids: vec![],
+                biography: None,
+                born: None,
+                died: None,
+                birthplace: None,
             }],
             images: vec![MetadataImage {
                 kind: ImageKind::Primary,
@@ -112,6 +115,7 @@ impl metadata::Guest for Fixture {
             origin_countries: Vec::new(),
             keywords: Vec::new(),
             budget_usd: None,
+            book: None,
         })
     }
 
@@ -120,6 +124,12 @@ impl metadata::Guest for Fixture {
         _parent_work: metadata::WorkId,
     ) -> Result<Vec<metadata::MetadataPayload>, metadata::PluginError> {
         Ok(Vec::new())
+    }
+
+    async fn fetch_person(
+        _id: metadata::ExternalId,
+    ) -> Result<metadata::MetadataPerson, metadata::PluginError> {
+        Err(metadata::PluginError::NotFound)
     }
 }
 

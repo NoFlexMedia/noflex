@@ -14,6 +14,7 @@ noflex-plugin-wit = { workspace = true }
 noflex-metadata = { workspace = true }
 noflex-transcoder = { workspace = true }
 noflex-inference = { workspace = true }
+noflex-segments = { workspace = true }
 
 anyhow = { workspace = true }
 async-graphql = { workspace = true }
@@ -38,6 +39,7 @@ directories = { workspace = true }
 notify = { workspace = true }
 sysinfo = { workspace = true }
 time = { workspace = true }
+image = { workspace = true }
 
 [dev-dependencies]
 # `examples/text_probe.rs` runs a graph by hand.

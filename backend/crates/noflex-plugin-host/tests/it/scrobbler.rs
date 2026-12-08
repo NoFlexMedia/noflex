@@ -23,9 +23,8 @@ use std::{
 };
 
 use noflex_core::{
-    LibraryId, UserId, WorkId,
+    ExternalId, LibraryId, UserId, WorkId,
     events::{DomainEvent, DomainEventBus},
-    model::{ExternalId, ExternalIdKind},
 };
 use noflex_plugin_host::{
     EngineConfig, LoadedPlugin, PluginId, PluginRegistry, TaskOutcome, build_engine,
@@ -130,6 +129,7 @@ fn work(library_id: LibraryId, title: &str, year: Option<i32>, ids: Vec<External
         metadata_status: noflex_core::MetadataStatus::Unconfirmed,
         locked_fields: vec![],
         metadata_provider: None,
+        scan_key: None,
         added_at: now,
         updated_at: now,
     }
@@ -137,6 +137,7 @@ fn work(library_id: LibraryId, title: &str, year: Option<i32>, ids: Vec<External
 
 fn edition(work_id: WorkId, runtime_ms: Option<i64>) -> Edition {
     Edition {
+        chapters_source: Default::default(),
         id: noflex_core::EditionId::new(),
         work_id,
         name: "Default".to_string(),
@@ -199,11 +200,11 @@ async fn scrobble_reaches_linked_user_enriched_and_rotates_token() {
         Some(1979),
         vec![
             ExternalId {
-                kind: ExternalIdKind::Tmdb,
+                namespace: "tmdb".into(),
                 value: "603".to_string(),
             },
             ExternalId {
-                kind: ExternalIdKind::Imdb,
+                namespace: "imdb".into(),
                 value: "tt0078748".to_string(),
             },
         ],
@@ -344,19 +345,12 @@ async fn an_episode_scrobbles_with_its_series_and_numbers() {
     };
     let lib = library();
     h.storage.upsert_library(&lib).await.expect("library");
-    let id = |kind, value: &str| ExternalId {
-        kind,
-        value: value.to_string(),
-    };
+    let id = ExternalId::new;
     let mut series = work(
         lib.id,
         "Game of Thrones",
         Some(2011),
-        vec![
-            id(ExternalIdKind::Tmdb, "tv/1399"),
-            id(ExternalIdKind::Tvdb, "series/121361"),
-            id(ExternalIdKind::Custom, "scan:got"),
-        ],
+        vec![id("tmdb", "tv/1399"), id("tvdb", "series/121361")],
     );
     series.kind = noflex_core::WorkKind::Series;
     let mut season = work(lib.id, "Season 1", None, vec![]);
@@ -367,7 +361,7 @@ async fn an_episode_scrobbles_with_its_series_and_numbers() {
         lib.id,
         "The Kingsroad",
         Some(2011),
-        vec![id(ExternalIdKind::Tmdb, "tv/1399/season/1/episode/2")],
+        vec![id("tmdb", "tv/1399/season/1/episode/2")],
     );
     episode.kind = noflex_core::WorkKind::Episode;
     episode.parent_id = Some(season.id);

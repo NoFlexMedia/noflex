@@ -1,0 +1,25 @@
+manifest_version = 1
+plugin_id = "examplecat-fixture"
+display_name = "Example Catalogue"
+version = "0.0.1"
+noflex_api_version = "0.1"
+hooks = ["metadata", "image", "discovery", "segments"]
+capabilities = []
+license = "AGPL-3.0-only"
+
+[[id_namespaces]]
+namespace = "examplecat"
+label = "Example Catalogue"
+link = "https://catalogue.example/{value}"
+[id_namespaces.links]
+person = "https://catalogue.example/people/{value}"
+
+[[id_namespaces]]
+namespace = "examplecat-print"
+label = "Example printing"
+scope = "edition"
+
+[[rating_sources]]
+source = "examplecat"
+label = "Example"
+rank = 5

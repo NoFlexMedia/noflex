@@ -72,6 +72,30 @@ impl event_consumer::Guest for Fixture {
                 "playback-stopped:{}:{}:{}:{}",
                 e.user, e.work, e.title, e.media_file
             ),
+            EventPayload::RequestChanged(e) => format!(
+                "request-changed:{}:{:?}:{}:{:?}:{}:{}:{}:{}:{}",
+                e.request,
+                e.action,
+                e.title,
+                e.status,
+                e.quality_4k,
+                e.requester.as_deref().unwrap_or("-"),
+                event.scope.user.as_deref().unwrap_or("-"),
+                e.actor.as_deref().unwrap_or("-"),
+                e.detail.as_deref().unwrap_or("-")
+            ),
+            EventPayload::ReportChanged(e) => format!(
+                "report-changed:{}:{:?}:{:?}:{}:{}:{}:{}:{}:{}",
+                e.report,
+                e.action,
+                e.category,
+                e.title,
+                e.media_file.as_deref().unwrap_or("-"),
+                e.reporter.as_deref().unwrap_or("-"),
+                event.scope.user.as_deref().unwrap_or("-"),
+                e.actor.as_deref().unwrap_or("-"),
+                event.scope.library.as_deref().unwrap_or("-")
+            ),
             _ => "unexpected topic".into(),
         };
         assert!(!line.contains("boom"), "fixture-notifier: boom");

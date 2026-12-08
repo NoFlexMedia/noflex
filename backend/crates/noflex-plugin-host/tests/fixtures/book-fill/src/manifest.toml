@@ -1,0 +1,13 @@
+manifest_version = 1
+plugin_id = "book-fill-fixture"
+display_name = "Book Fill Fixture"
+version = "0.0.1"
+noflex_api_version = "0.1"
+hooks = ["metadata"]
+capabilities = []
+license = "AGPL-3.0-only"
+enrich = true
+
+[[id_namespaces]]
+namespace = "examplebook"
+label = "Example Books"

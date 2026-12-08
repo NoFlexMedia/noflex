@@ -165,7 +165,7 @@ async fn image_fetch_stream_is_buffered_to_completion() {
     let result = plugin
         .call_fetch_image(
             metadata_and_image::noflex::plugin::types::ExternalId {
-                kind: metadata_and_image::noflex::plugin::types::ExternalIdKind::Custom,
+                namespace: "fixture".into(),
                 value: "fixture:1".to_string(),
             },
             metadata_and_image::noflex::plugin::types::ImageKind::Primary,
@@ -197,7 +197,7 @@ async fn metadata_fetch_returns_payload_from_one_instance() {
 
     let payload = plugin
         .call_fetch(plugin_types::ExternalId {
-            kind: plugin_types::ExternalIdKind::Custom,
+            namespace: "fixture".into(),
             value: "fixture:42".to_string(),
         })
         .await
@@ -210,10 +210,7 @@ async fn metadata_fetch_returns_payload_from_one_instance() {
     assert_eq!(payload.runtime_ms, Some(5_420_000));
     assert_eq!(payload.external_ids.len(), 1);
     assert_eq!(payload.external_ids[0].value, "fixture:42");
-    assert!(matches!(
-        payload.external_ids[0].kind,
-        plugin_types::ExternalIdKind::Custom
-    ));
+    assert_eq!(payload.external_ids[0].namespace, "fixture");
 }
 
 #[tokio::test]
@@ -228,8 +225,8 @@ async fn registry_metadata_fetch_walks_candidates() {
         .load_from(&wasm)
         .unwrap_or_else(|e| panic!("load fixture plugin: {e}"));
 
-    let external_ids = vec![noflex_core::model::ExternalId {
-        kind: noflex_core::model::ExternalIdKind::Custom,
+    let external_ids = vec![noflex_core::ExternalId {
+        namespace: "fixture".into(),
         value: "fixture:7".to_string(),
     }];
 
@@ -255,10 +252,7 @@ async fn registry_metadata_fetch_walks_candidates() {
     );
     assert_eq!(payload.external_ids.len(), 1);
     assert_eq!(payload.external_ids[0].value, "fixture:7");
-    assert_eq!(
-        payload.external_ids[0].kind,
-        noflex_core::model::ExternalIdKind::Custom
-    );
+    assert_eq!(payload.external_ids[0].namespace, "fixture");
     assert_eq!(payload.images.len(), 1);
     assert_eq!(
         payload.images[0].kind,

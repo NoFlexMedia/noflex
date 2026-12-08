@@ -14,7 +14,7 @@
 use std::sync::Arc;
 
 use noflex_core::{
-    ExternalId, ExternalIdKind, ImageKind, LibraryId, MetadataStatus, WorkField, WorkId, WorkKind,
+    ExternalId, ImageKind, LibraryId, MetadataStatus, WorkField, WorkId, WorkKind,
     events::{DomainEvent, DomainEventBus},
 };
 use noflex_plugin_host::{
@@ -45,6 +45,12 @@ impl Harness {
     async fn new(plugins: &[&str]) -> Option<Self> {
         let store = TursoStore::open_temp().await.expect("store");
         store.migrate().await.expect("migrate");
+        // The server takes these from its plugins' manifests, which the
+        // fixtures don't rank.
+        store
+            .set_rating_sources(&["imdb", "tmdb", "tvdb", "musicbrainz"].map(String::from))
+            .await
+            .expect("rating sources");
         let storage: Arc<dyn Storage> = Arc::new(store);
         let engine = build_engine(&EngineConfig::default()).expect("engine");
         let registry = Arc::new(
@@ -117,16 +123,14 @@ impl Harness {
             tagline: None,
             original_title: None,
             community_rating: None,
-            external_ids: vec![ExternalId {
-                kind: ExternalIdKind::Custom,
-                value: format!("fs:{title}"),
-            }],
+            external_ids: vec![],
             index_number: None,
             index_end: None,
             parent_index: None,
             metadata_status: MetadataStatus::Unconfirmed,
             locked_fields: vec![],
             metadata_provider: None,
+            scan_key: Some(format!("fs:{title}")),
             added_at: now,
             updated_at: now,
         };
@@ -159,14 +163,14 @@ impl Harness {
 
 fn tmdb(value: &str) -> ExternalId {
     ExternalId {
-        kind: ExternalIdKind::Tmdb,
+        namespace: "tmdb".into(),
         value: value.into(),
     }
 }
 
 fn imdb(value: &str) -> ExternalId {
     ExternalId {
-        kind: ExternalIdKind::Imdb,
+        namespace: "imdb".into(),
         value: value.into(),
     }
 }
@@ -546,10 +550,9 @@ async fn auto_identify_takes_only_confident_matches_of_unconfirmed_works() {
     assert_eq!(provider.0, ART);
     assert_eq!(work.metadata_status, MetadataStatus::Confirmed);
     assert!(work.external_ids.contains(&tmdb("movie/heat")));
-    assert!(
-        work.external_ids
-            .iter()
-            .any(|i| i.kind == ExternalIdKind::Custom),
+    assert_eq!(
+        work.scan_key.as_deref(),
+        Some("fs:Heat"),
         "the scan key is kept"
     );
     assert_eq!(h.provider_art(heat.id).await.len(), 2);
@@ -573,8 +576,10 @@ async fn auto_identify_takes_only_confident_matches_of_unconfirmed_works() {
     let mut confirmed = h.work(&library, WorkKind::Movie, "Confirmed").await;
     confirmed.metadata_status = MetadataStatus::Confirmed;
     h.save(&confirmed).await;
+    // Matched by a provider that's still loaded, whatever its status says.
     let mut has_id = h.work(&library, WorkKind::Movie, "Known").await;
     has_id.external_ids.push(tmdb("movie/elsewhere"));
+    has_id.metadata_provider = Some(ART.into());
     h.save(&has_id).await;
     let track = h.work(&library, WorkKind::Track, "A Song").await;
     for w in [&edited, &confirmed, &has_id, &track] {
@@ -623,7 +628,7 @@ async fn seasons_and_episodes_match_through_their_identified_series() {
     let ids = |w: Work| {
         w.external_ids
             .into_iter()
-            .filter(|i| i.kind == ExternalIdKind::Tmdb)
+            .filter(|i| i.is("tmdb"))
             .map(|i| i.value)
             .collect::<Vec<_>>()
     };

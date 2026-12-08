@@ -11,6 +11,7 @@ mod attribution;
 pub mod audit;
 pub mod background;
 mod bindings;
+pub mod catalog;
 pub mod discovery;
 mod dispatch;
 pub mod dispatcher;
@@ -21,6 +22,8 @@ pub mod error;
 pub mod events;
 mod grants;
 pub mod http_routes;
+pub mod image_tone;
+pub mod integration_hooks;
 mod library_writes;
 pub mod local_model;
 mod manifest;
@@ -37,10 +40,13 @@ mod providers;
 pub mod reclaim;
 mod registry;
 pub mod remote_embedder;
+pub mod reports;
+pub mod requests;
 pub mod resource_limits;
 mod scheduler;
 mod scrobbler;
 pub mod secrets;
+pub mod segment_providers;
 mod settings;
 pub mod subtitles;
 pub mod watcher;
@@ -102,8 +108,8 @@ pub use manifest::{
     SettingKind, SettingSpec, TaskRegistration, WorkKindFilter,
 };
 pub use metadata_service::{
-    ArtworkCandidate, ArtworkFetch, AutoIdentify, MetadataError, MetadataService, RatingsFetch,
-    ServableImage,
+    ArtworkCandidate, ArtworkFetch, AutoIdentify, FillIn, MetadataError, MetadataService,
+    RatingsFetch, ServableImage,
 };
 pub use metadata_worker::{MetadataWorker, SweepReport, spawn_metadata_worker};
 pub use model_store::{ModelStore, ModelStoreError};
@@ -121,12 +127,15 @@ pub use providers::{
 pub use reclaim::spawn_reclaimer;
 pub use registry::{
     EmbedOutcome, Plugin, PluginRegistry, PluginTaskHealth, embed_inputs, embed_photo_query,
-    metadata_fanout, metadata_fetch, metadata_payload_from_wit, to_wit_kind_id,
+    metadata_fanout, metadata_fetch, metadata_payload_from_wit, to_wit_id,
 };
 pub use remote_embedder::{RemoteEmbedError, RemoteEmbedder};
 pub use resource_limits::{MemoryGauge, PluginLimitState, PluginLimits};
 pub use secrets::SecretStore;
-pub use settings::{ConfigStanzas, PluginSetting, SettingSource, SettingsError};
+pub use settings::{
+    ConfigStanzas, PluginConnection, PluginConnectionSchema, PluginSetting, SettingSource,
+    SettingsError, StoredConnection,
+};
 pub use subtitles::{
     ProviderError, ProviderFailure, SubtitleError, SubtitleSearch, SubtitleService, moviehash,
     spawn_subtitle_sweeper,

@@ -159,6 +159,68 @@ async fn opensubtitles_without_a_key_says_how_to_set_one() {
     );
 }
 
+/// Google Books has no shared key: until an administrator sets one, it
+/// matches, fetches and downloads nothing, saying so before any request
+/// (one would fail as `request failed`: no network in tests).
+#[tokio::test]
+async fn googlebooks_without_a_key_asks_nothing() {
+    use noflex_plugin_host::metadata_and_image::noflex::plugin::types as image_types;
+
+    let Some(wasm) = plugin_wasm_path("noflex-metadata-googlebooks", "googlebooks") else {
+        eprintln!("skipping: build the plugin first with `cargo xtask plugin-build googlebooks`");
+        return;
+    };
+    let registry = PluginRegistry::new(build_engine(&EngineConfig::default()).expect("engine"))
+        .expect("registry");
+    registry.load_from(&wasm).expect("load googlebooks");
+    let plugin = registry
+        .get_plugin(&PluginId("googlebooks".into()))
+        .expect("registered");
+    let no_key = |why: &str| why.contains("no API key");
+
+    let search = plugin
+        .call_search(plugin_types::SearchQuery {
+            title: "Dune".into(),
+            year: None,
+            kind: plugin_types::WorkKind::Book,
+            hints: vec![],
+        })
+        .await
+        .expect("dispatch");
+    assert!(
+        matches!(&search, Err(plugin_types::PluginError::Unavailable(why)) if no_key(why)),
+        "{search:?}"
+    );
+    let fetch = plugin
+        .call_fetch(plugin_types::ExternalId {
+            namespace: "isbn".into(),
+            value: "9780441172719".into(),
+        })
+        .await
+        .expect("dispatch");
+    assert!(
+        matches!(&fetch, Err(plugin_types::PluginError::Unavailable(why)) if no_key(why)),
+        "{fetch:?}"
+    );
+    // A volume's cover needs no API request, but isn't fetched either.
+    let cover = plugin
+        .call_fetch_image(
+            image_types::ExternalId {
+                namespace: "googlebooks".into(),
+                value: "-fH-u9sGtIkC".into(),
+            },
+            image_types::ImageKind::Primary,
+            None,
+        )
+        .await
+        .expect("dispatch");
+    assert!(
+        matches!(&cover, Err(image_types::PluginError::Unavailable(why)) if no_key(why)),
+        "{:?}",
+        cover.map(|(meta, _)| meta)
+    );
+}
+
 #[tokio::test]
 async fn loads_real_musicbrainz_plugin() {
     let Some(wasm) = plugin_wasm_path("noflex-metadata-musicbrainz", "musicbrainz") else {
@@ -193,6 +255,86 @@ async fn loads_real_musicbrainz_plugin() {
     );
 }
 
+/// The book providers load together, say which kinds they serve and
+/// whether they fill in, and pass over an id in a namespace they don't know
+/// with `not-found` and no request, as the host asks each in turn with every
+/// id a work carries.
+#[tokio::test]
+async fn the_book_providers_load_together_and_pass_over_unknown_ids() {
+    // (crate, plugin id, serves ebooks, serves audiobooks, fills in)
+    let providers = [
+        (
+            "noflex-metadata-openlibrary",
+            "openlibrary",
+            true,
+            true,
+            true,
+        ),
+        (
+            "noflex-metadata-googlebooks",
+            "googlebooks",
+            true,
+            true,
+            true,
+        ),
+        ("noflex-metadata-gutenberg", "gutenberg", true, false, true),
+        ("noflex-metadata-audnexus", "audnexus", false, true, true),
+        (
+            "noflex-metadata-musicbrainz",
+            "musicbrainz",
+            false,
+            true,
+            false,
+        ),
+        ("noflex-metadata-itunes", "itunes", false, true, false),
+        ("noflex-metadata-wikidata", "wikidata", true, true, true),
+        ("noflex-metadata-bookbrainz", "bookbrainz", true, true, true),
+        ("noflex-metadata-isfdb", "isfdb", true, true, true),
+    ];
+    let mut wasms = Vec::new();
+    for (krate, id, ..) in providers {
+        let Some(wasm) = plugin_wasm_path(krate, id) else {
+            eprintln!("skipping: build {krate} first with `cargo xtask plugin-build`");
+            return;
+        };
+        wasms.push(wasm);
+    }
+    let engine = build_engine(&EngineConfig::default()).expect("engine builds");
+    let registry = PluginRegistry::new(engine).expect("registry");
+    for wasm in &wasms {
+        registry
+            .load_from(wasm)
+            .unwrap_or_else(|e| panic!("load {}: {e}", wasm.display()));
+    }
+    for (_, id, books, audiobooks, fills) in providers {
+        let plugin = registry
+            .get_plugin(&PluginId(id.into()))
+            .unwrap_or_else(|| panic!("{id} registered"));
+        assert_eq!(plugin.manifest.enrich, fills, "{id} fills in");
+        for (kind, serves) in [
+            (plugin_types::WorkKind::Book, books),
+            (plugin_types::WorkKind::AudioBook, audiobooks),
+        ] {
+            assert_eq!(
+                plugin.call_supports(kind).await.expect("supports"),
+                serves,
+                "{id} {kind:?}"
+            );
+        }
+        let outcome = plugin
+            .call_fetch(plugin_types::ExternalId {
+                namespace: "examplecat".into(),
+                value: "film/heat".into(),
+            })
+            .await
+            .expect("dispatch");
+        assert!(
+            matches!(outcome, Err(plugin_types::PluginError::NotFound)),
+            "{id}: {outcome:?}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn loads_real_omdb_plugin() {
     use noflex_plugin_host::ratings::noflex::plugin::types as wit;
@@ -223,12 +365,12 @@ async fn loads_real_omdb_plugin() {
     );
 
     let imdb = |value: &str| wit::ExternalId {
-        kind: wit::ExternalIdKind::Imdb,
+        namespace: "imdb".into(),
         value: value.into(),
     };
     // Nothing to look up asks for nothing, key or no key.
     let tmdb_only = vec![wit::ExternalId {
-        kind: wit::ExternalIdKind::Tmdb,
+        namespace: "tmdb".into(),
         value: "movie/603".into(),
     }];
     let outcome = plugin
@@ -325,10 +467,7 @@ async fn dispatches_search_into_real_plugin() {
         .expect("dispatch succeeds")
         .expect("hint-derived match");
     assert_eq!(season.len(), 1);
-    assert_eq!(
-        season[0].external_id.kind,
-        plugin_types::ExternalIdKind::Tmdb
-    );
+    assert_eq!(season[0].external_id.namespace, "tmdb");
     assert_eq!(season[0].external_id.value, "tv/1399/season/2");
     assert_eq!(season[0].confidence, 1.0);
 }

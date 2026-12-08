@@ -1,0 +1,330 @@
+package noflex:plugin@0.1.0;
+
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/// Acquisition services (Sonarr, Radarr, Seerr, ...) that fetch what
+/// viewers request. NoFlex owns requests, their approval and who may make
+/// them; a plugin only hands an approved request to its service and reports
+/// what the service is doing. Whether a title is playable is never the
+/// plugin's to say: the host decides that from its own library.
+///
+/// Every call names one of the plugin's `[connections]` by id; its fields
+/// are in `host-config.read`, its secrets in
+/// `host-secrets.read("connection/<id>/<field>")`.
+interface acquisition {
+    use types.{external-id, work-kind, plugin-error};
+
+    flags capabilities {
+        movies,
+        series,
+        /// Single seasons of a series.
+        seasons,
+        /// Single episodes.
+        episodes,
+        specials,
+        /// Takes 4K requests as well as standard ones and keeps them apart
+        /// (a service fronting both kinds of server). A direct service set
+        /// up for one quality says which in `connection-info.quality-4k`.
+        quality-4k,
+        cancel,
+        retry,
+        /// Download progress in `status`.
+        progress,
+        /// Requests made in the service itself, through `list-requests`.
+        mirror,
+        /// Approving or declining those, through `decide`.
+        approvals,
+        /// Watching for future seasons or a film's release.
+        monitor-future,
+    }
+
+    /// How an option is set, which picks its form field.
+    enum option-kind {
+        /// One of `choices`.
+        choice,
+        /// Any number of `choices`.
+        multi-choice,
+        /// On or off; its value is `true` or `false`.
+        switch,
+        /// Free text.
+        text,
+    }
+
+    /// One value an option offers, as the service names it.
+    record option-choice {
+        /// What comes back in `option-value.values`.
+        value: string,
+        label: string,
+        /// Free space for a folder, a profile's cutoff.
+        detail: option<string>,
+        /// Offered only for these kinds; empty for any.
+        kinds: list<work-kind>,
+        /// Offered only for a 4K request (`true`) or only for a standard one
+        /// (`false`); none for either.
+        quality-4k: option<bool>,
+        /// Offered only while the option `option-field.depends-on` names
+        /// holds this value (a profile of one of the servers behind the
+        /// service). With that option unset, its default choice counts.
+        parent: option<string>,
+        /// What the service uses when nothing is chosen, among the choices
+        /// offered beside it.
+        is-default: bool,
+    }
+
+    /// Something about how the service fetches a title that an
+    /// administrator's route, or a requester allowed to, may choose: a
+    /// quality profile, a folder, tags, a series type, a server behind the
+    /// service. The host shows each generically and hands back what was
+    /// chosen in `acquisition-options.values`; anything left unset is the
+    /// service's default.
+    record option-field {
+        /// Stable while the service lasts; values come back under it.
+        key: string,
+        /// Sentence case, shown beside the field ("Quality profile").
+        label: string,
+        description: option<string>,
+        kind: option-kind,
+        /// Asked only of requests for these kinds; empty for any.
+        kinds: list<work-kind>,
+        /// The key of another option whose value narrows `choices` by their
+        /// `parent`.
+        depends-on: option<string>,
+        /// What a `choice` or `multi-choice` offers; empty for the others.
+        choices: list<option-choice>,
+    }
+
+    /// What was chosen for one `option-field`.
+    record option-value {
+        key: string,
+        /// One value for a choice, a switch or text; any number for a
+        /// multi-choice.
+        values: list<string>,
+    }
+
+    record connection-info {
+        /// What the service calls itself, for the admin UI.
+        service: string,
+        version: option<string>,
+        capabilities: capabilities,
+        /// `movie` and/or `series`.
+        kinds: list<work-kind>,
+        /// The `external-id` namespaces the service finds a title by
+        /// (`tvdb`, `tmdb`, `imdb`); a request carrying none of them goes to
+        /// another connection. Empty for any.
+        namespaces: list<string>,
+        /// What may be chosen about how it fetches, beyond what every
+        /// service shares (quality, seasons, searching at once, watching for
+        /// what's still to come).
+        options: list<option-field>,
+        /// This connection is a 4K server (direct services), as its
+        /// administrator set it up. A service with `quality-4k` in its
+        /// capabilities says per choice instead.
+        quality-4k: bool,
+        /// This connection is for anime.
+        anime: bool,
+        /// Things an administrator should fix, in sentences.
+        warnings: list<string>,
+    }
+
+    record acquisition-target {
+        /// `movie` or `series`.
+        kind: work-kind,
+        /// Every id the request carries, in any namespace, as discovery
+        /// and the `metadata` hook name them (`tmdb` `movie/603`, `imdb`
+        /// `tt0133093`). The service uses those it understands.
+        external-ids: list<external-id>,
+        title: string,
+        year: option<s32>,
+    }
+
+    record episode-ref {
+        season: u32,
+        episode: u32,
+    }
+
+    /// How to acquire, from the route the administrator set up and any
+    /// choice a permitted requester made.
+    record acquisition-options {
+        quality-4k: bool,
+        /// Watch for seasons or a release still to come; none leaves it to
+        /// the connection's default.
+        monitor-future: option<bool>,
+        /// Search as soon as it's added, rather than waiting for the
+        /// service's own schedule; none leaves it to the connection's default.
+        search-now: option<bool>,
+        /// Discovery classes the title as anime, for a service that fetches
+        /// anime differently.
+        anime: bool,
+        /// The connection's own options as they were chosen; one left out is
+        /// the service's default. A key the connection no longer describes
+        /// is ignored.
+        values: list<option-value>,
+    }
+
+    /// Who asked, for services that keep their own users (Seerr).
+    record requester {
+        user-id: string,
+        username: string,
+        name: string,
+        email: option<string>,
+    }
+
+    record acquisition-submission {
+        /// The host's id for the request: the same id may be submitted
+        /// again after a failure or restart, and must not add twice.
+        request-id: string,
+        target: acquisition-target,
+        /// Seasons wanted; empty for a film or a whole series.
+        seasons: list<u32>,
+        /// Single episodes wanted, when the request names any.
+        episodes: list<episode-ref>,
+        options: acquisition-options,
+        requested-by: option<requester>,
+    }
+
+    enum acquisition-state {
+        /// The service has it and will look when it's due.
+        submitted,
+        searching,
+        /// Grabbed; waiting for the download client.
+        queued,
+        downloading,
+        importing,
+        /// The service has files for part of it.
+        partially-available,
+        /// The service has files for all of it.
+        available,
+        /// Waiting for the service's own approval (Seerr).
+        pending-upstream,
+        declined-upstream,
+        /// Not released yet; monitored for when it is.
+        awaiting-release,
+        failed,
+        /// The service no longer has it.
+        missing,
+        unknown,
+    }
+
+    record download {
+        title: string,
+        /// Progress in [0, 1].
+        progress: f32,
+        size-bytes: option<u64>,
+        remaining-bytes: option<u64>,
+        eta-seconds: option<u64>,
+        /// Warnings and errors from the download client.
+        message: option<string>,
+        failed: bool,
+        season: option<u32>,
+        episode: option<u32>,
+    }
+
+    record acquisition-status {
+        /// Plugin-owned; the host stores it and hands it back unchanged.
+        upstream-ref: string,
+        state: acquisition-state,
+        /// Overall progress in [0, 1], when downloading.
+        progress: option<f32>,
+        downloads: list<download>,
+        message: option<string>,
+        /// Seasons the service has every aired episode of.
+        complete-seasons: list<u32>,
+        /// An administrator's link to the item in the service.
+        upstream-url: option<string>,
+    }
+
+    record status-query {
+        upstream-ref: string,
+        /// The seasons and episodes the request named, which scope its state.
+        seasons: list<u32>,
+        episodes: list<episode-ref>,
+        quality-4k: bool,
+    }
+
+    /// What the service already knows of a title, before anything is sent;
+    /// `inspect` answers it.
+    record lookup-result {
+        managed: bool,
+        monitored: bool,
+        /// For a film: whether the service has its file.
+        has-file: bool,
+        upstream-ref: option<string>,
+        /// Seasons the service has every aired episode of.
+        complete-seasons: list<u32>,
+        /// Seasons it monitors.
+        monitored-seasons: list<u32>,
+        /// Whether a request for it is already open there (Seerr).
+        requested: bool,
+    }
+
+    /// A change to a request the service already has; `update` takes it.
+    record acquisition-change {
+        /// What the request asked for before, with the ref the service
+        /// last answered.
+        previous: status-query,
+        /// The options it was last handed over with.
+        previous-options: acquisition-options,
+        /// What it asks for now, under the same request id.
+        submission: acquisition-submission,
+    }
+
+    enum upstream-request-state { pending, approved, declined, failed, completed }
+
+    /// A request made in the service itself.
+    record external-request {
+        upstream-ref: string,
+        /// Its title may be empty where the service doesn't say; the host
+        /// fills it in from the ids.
+        target: acquisition-target,
+        seasons: list<u32>,
+        quality-4k: bool,
+        requested-by: option<requester>,
+        /// RFC 3339.
+        requested-at: string,
+        state: upstream-request-state,
+    }
+
+    /// What the connection is and offers; also how a connection is tested.
+    describe: async func(connection: string) -> result<connection-info, plugin-error>;
+
+    inspect: async func(connection: string, target: acquisition-target, quality-4k: bool)
+        -> result<lookup-result, plugin-error>;
+
+    /// Hand an approved request to the service. Idempotent by
+    /// `request-id` and by title: a title the service already has is
+    /// adopted, and only the seasons asked for change monitoring.
+    submit: async func(connection: string, submission: acquisition-submission)
+        -> result<acquisition-status, plugin-error>;
+
+    /// Make a request the service already has ask for what
+    /// `change.submission` does, in place: change any option that differs
+    /// from `previous-options`, monitor the seasons it now asks for, and
+    /// unmonitor those it no longer does. Never deletes files or adds the
+    /// title twice. A service that keeps one quality per connection refuses
+    /// a change of quality; one that keeps requests of its own may withdraw
+    /// the request and make it again. The answer's ref replaces the old one.
+    update: async func(connection: string, change: acquisition-change)
+        -> result<acquisition-status, plugin-error>;
+
+    /// One status per query, in order.
+    status: async func(connection: string, queries: list<status-query>)
+        -> result<list<acquisition-status>, plugin-error>;
+
+    /// Stop acquiring what a request asked for: unmonitor those seasons or
+    /// that film, or withdraw the request upstream. Never deletes files.
+    cancel: async func(connection: string, query: status-query) -> result<_, plugin-error>;
+
+    /// Search again, or retry a failed request upstream.
+    retry: async func(connection: string, query: status-query)
+        -> result<acquisition-status, plugin-error>;
+
+    /// Requests made in the service since `since` (RFC 3339), or all of
+    /// them, NoFlex's own submissions included (the host knows them by
+    /// their upstream-ref); empty for a service without requests of its own.
+    list-requests: async func(connection: string, since: option<string>)
+        -> result<list<external-request>, plugin-error>;
+
+    /// Approve or decline a request `list-requests` returned.
+    decide: async func(connection: string, upstream-ref: string, approve: bool)
+        -> result<_, plugin-error>;
+}

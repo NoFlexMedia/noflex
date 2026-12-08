@@ -1,0 +1,255 @@
+package noflex:plugin@0.1.0;
+
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/// Titles outside the library: what's trending, what a person made, the
+/// rest of a franchise, the seasons a series has, and any slice of the
+/// catalogue a filter names (a genre, a studio, a network, a streaming
+/// service). Viewers browse it through the host, which ranks providers by
+/// the administrator's order and marks what the library already holds.
+/// Images are named by handles the plugin's `image.fetch-candidate`
+/// answers, so clients never reach the provider.
+interface discovery {
+    use types.{external-id, work-kind, plugin-error};
+
+    enum trend-window { day, week }
+
+    /// How a filtered browse orders its titles.
+    enum sort-key {
+        popularity,
+        /// The average rating.
+        rating,
+        /// A film's release, a series' first air date.
+        release-date,
+        title,
+    }
+
+    /// Whether a title must carry every genre a filter names, or any one.
+    enum match-mode { any, all }
+
+    /// What a filter can name. Ids come from `choices` and mean nothing
+    /// to another provider.
+    enum facet {
+        genre,
+        /// Production companies.
+        studio,
+        /// Where a series airs or premieres; films have none.
+        network,
+        keyword,
+        /// Where titles stream, in the browse's region.
+        streaming-service,
+        /// ISO 639-1 original languages.
+        language,
+        /// ISO 3166-1 regions the provider knows releases and streaming for.
+        region,
+    }
+
+    /// A slice of the catalogue. Empty lists and absent bounds don't narrow
+    /// it; studios, networks, keywords and streaming services each match a
+    /// title carrying any one of theirs.
+    record title-filter {
+        genres: list<string>,
+        genre-match: match-mode,
+        studios: list<string>,
+        /// Ignored when browsing films.
+        networks: list<string>,
+        keywords: list<string>,
+        /// Streaming in the browse's region.
+        streaming-services: list<string>,
+        /// ISO 8601 dates, inclusive, of a film's first release anywhere or
+        /// a series' first air date.
+        released-from: option<string>,
+        released-to: option<string>,
+        /// Out of 10.
+        min-rating: option<f32>,
+        min-votes: option<u32>,
+        /// In minutes, inclusive; a series' episode runtime.
+        min-runtime: option<u32>,
+        max-runtime: option<u32>,
+        /// ISO 639-1.
+        original-language: option<string>,
+        sort: sort-key,
+        ascending: bool,
+    }
+
+    variant browse-request {
+        trending(trend-window),
+        popular,
+        /// Not yet released, soonest first.
+        upcoming,
+        /// Films in cinemas, series airing now.
+        now-showing,
+        top-rated,
+        /// Recommended for viewers of the title `external-id` names.
+        recommended(external-id),
+        similar(external-id),
+        /// Everything the person `external-id` names is credited on.
+        person-credits(external-id),
+        /// The parts of a collection or franchise, in release order.
+        collection(external-id),
+        search(string),
+        /// The titles the filter lets through.
+        filtered(title-filter),
+    }
+
+    record discover-item {
+        /// `movie` or `series`.
+        kind: work-kind,
+        /// In the style the provider's `metadata` hook returns them
+        /// (TMDb `movie/603`), which the host matches against the library.
+        external-ids: list<external-id>,
+        title: string,
+        original-title: option<string>,
+        year: option<s32>,
+        /// ISO 8601 date of the first release or air date.
+        release-date: option<string>,
+        overview: option<string>,
+        /// Handles for `image.fetch-candidate`.
+        poster: option<string>,
+        backdrop: option<string>,
+        /// The provider's own popularity, only compared within one answer.
+        popularity: option<f32>,
+        /// Out of 10.
+        rating: option<f32>,
+        genres: list<string>,
+        /// ISO 639-1 code of the original language.
+        original-language: option<string>,
+        /// For a person's credits, their role ("Director", or the
+        /// character they play).
+        credit: option<string>,
+    }
+
+    record discover-page {
+        items: list<discover-item>,
+        /// 1-based.
+        page: u32,
+        total-pages: u32,
+        /// How many titles the whole list holds, when the provider says.
+        total-results: option<u32>,
+    }
+
+    /// Something a filter can name: a genre, a studio, a language, ...
+    record choice {
+        /// What `title-filter` takes.
+        id: string,
+        name: string,
+        /// A handle for `image.fetch-candidate`: a studio's, network's or
+        /// streaming service's logo, or a backdrop from a title in a genre.
+        image: option<string>,
+    }
+
+    variant choice-query {
+        /// What to offer before anything is typed: every genre, language
+        /// and region, the region's streaming services, and well-known
+        /// studios and networks. Keywords have none.
+        featured,
+        /// Those whose name matches the text.
+        search(string),
+        /// These ids, to name the parts of a filter someone shared.
+        ids(list<string>),
+    }
+
+    record discover-person {
+        name: string,
+        /// The character played, or the job ("Director").
+        role: option<string>,
+        external-ids: list<external-id>,
+        /// A handle for `image.fetch-candidate`.
+        photo: option<string>,
+    }
+
+    record discover-episode {
+        season: u32,
+        episode: u32,
+        title: string,
+        air-date: option<string>,
+        runtime-ms: option<s64>,
+        overview: option<string>,
+        still: option<string>,
+        external-ids: list<external-id>,
+    }
+
+    record discover-season {
+        /// `0` for specials.
+        number: u32,
+        title: string,
+        air-date: option<string>,
+        /// Every episode listed, aired or not; `0` when it isn't known.
+        episode-count: u32,
+        /// How many have aired, when known without listing them (`details`
+        /// leaves episodes out). The host counts `episodes`' air dates
+        /// itself when they're listed.
+        aired-count: option<u32>,
+        poster: option<string>,
+        overview: option<string>,
+        /// Filled by `season`; `details` may leave it empty.
+        episodes: list<discover-episode>,
+    }
+
+    record discover-collection {
+        id: external-id,
+        name: string,
+        overview: option<string>,
+        poster: option<string>,
+        backdrop: option<string>,
+        /// Every part, in release order.
+        parts: list<discover-item>,
+    }
+
+    record discover-details {
+        item: discover-item,
+        tagline: option<string>,
+        runtime-ms: option<s64>,
+        /// The provider's status: "Released", "In Production", "Returning
+        /// Series", "Ended", "Canceled".
+        status: option<string>,
+        /// The parental certificate ("PG-13").
+        certification: option<string>,
+        studios: list<string>,
+        cast: list<discover-person>,
+        crew: list<discover-person>,
+        seasons: list<discover-season>,
+        collection: option<discover-collection>,
+        /// When a series' next episode airs.
+        next-air-date: option<string>,
+        /// Whether the provider classes the title as anime, which routes
+        /// requests for it to anime configurations.
+        anime: bool,
+        /// A trailer's watch page (YouTube), when the provider lists one.
+        trailer-url: option<string>,
+    }
+
+    record discover-person-details {
+        person: discover-person,
+        biography: option<string>,
+        birthday: option<string>,
+        deathday: option<string>,
+        place-of-birth: option<string>,
+        known-for: option<string>,
+    }
+
+    /// Whether the provider can browse `kind`. Pure and non-blocking.
+    supports: func(kind: work-kind) -> bool;
+
+    /// One page (1-based) of a list. `language` is a BCP 47 tag the
+    /// provider answers in where it can; `region` (ISO 3166-1) is where
+    /// upcoming and in-cinema films and streaming services are counted.
+    browse: async func(kind: work-kind, request: browse-request, page: u32, language: option<string>, region: option<string>)
+        -> result<discover-page, plugin-error>;
+
+    /// What a filter of `kind` titles can name for `facet`, best known
+    /// first. `region` places streaming services.
+    choices: async func(kind: work-kind, facet: facet, query: choice-query, language: option<string>, region: option<string>)
+        -> result<list<choice>, plugin-error>;
+
+    /// Everything the provider knows of one title.
+    details: async func(kind: work-kind, id: external-id, language: option<string>)
+        -> result<discover-details, plugin-error>;
+
+    /// One season of a series, with its episodes.
+    season: async func(series: external-id, number: u32, language: option<string>)
+        -> result<discover-season, plugin-error>;
+
+    person: async func(id: external-id, language: option<string>)
+        -> result<discover-person-details, plugin-error>;
+}

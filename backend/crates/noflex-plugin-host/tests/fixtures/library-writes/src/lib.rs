@@ -45,19 +45,10 @@ static NOFLEX_MANIFEST: [u8; include_bytes!("manifest.toml").len()] =
 use exports::noflex::plugin::{background, user_link};
 use noflex::plugin::{
     host_collections, host_library, host_secrets, host_storage, host_tags, host_user_state,
-    types::{ExternalId, ExternalIdKind, PluginError},
+    types::{ExternalId, PluginError},
 };
 
 struct Fixture;
-
-fn kind(name: &str) -> ExternalIdKind {
-    match name {
-        "tmdb" => ExternalIdKind::Tmdb,
-        "tvdb" => ExternalIdKind::Tvdb,
-        "imdb" => ExternalIdKind::Imdb,
-        _ => ExternalIdKind::Custom,
-    }
-}
 
 fn error_kind(error: &PluginError) -> &'static str {
     match error {
@@ -76,8 +67,8 @@ fn number<T: std::str::FromStr>(raw: &str) -> Option<T> {
 async fn run(command: &str) -> String {
     let parts = command.split(':').collect::<Vec<_>>();
     match parts.as_slice() {
-        ["find", id_kind, value] => host_library::find_works(ExternalId {
-            kind: kind(id_kind),
+        ["find", namespace, value] => host_library::find_works(ExternalId {
+            namespace: namespace.to_string(),
             value: value.to_string(),
         })
         .await
@@ -85,9 +76,9 @@ async fn run(command: &str) -> String {
         .map(|work| work.id)
         .collect::<Vec<_>>()
         .join(","),
-        ["episode", id_kind, value, season, episode] => {
+        ["episode", namespace, value, season, episode] => {
             let ids = vec![ExternalId {
-                kind: kind(id_kind),
+                namespace: namespace.to_string(),
                 value: value.to_string(),
             }];
             let (Some(season), Some(episode)) = (number(season), number(episode)) else {

@@ -1,0 +1,64 @@
+package noflex:plugin@0.1.0;
+
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/// Remote marker providers: where a film's or episode's
+/// recap, intro, credits and preview are, timed by someone else. The host
+/// asks every segments plugin for an edition it can't time from its own
+/// files or detection, in the administrator's provider order, checks each
+/// answer against the edition's runtime, and keeps it as that provider's
+/// segments beside the detected ones. The plugin never sees the file.
+interface segments {
+    use types.{external-id, work-kind, plugin-error};
+
+    enum segment-kind { recap, intro, credits, preview }
+
+    /// What the host knows about the edition being timed.
+    record segment-query {
+        /// `movie` or `episode`.
+        kind: work-kind,
+        /// The work's own ids; an episode's are the episode's.
+        external-ids: list<external-id>,
+        /// For an episode, its series' ids, and its season (`0` for
+        /// specials) and episode numbers, in the order its library numbers
+        /// them. Empty and none otherwise.
+        series-external-ids: list<external-id>,
+        season: option<u32>,
+        episode: option<u32>,
+        title: string,
+        /// The edition's runtime: what the provider should match a release
+        /// by, and what the host checks every segment against.
+        duration-ms: s64,
+        /// The edition's label ("Director's Cut"), when it has one.
+        edition-name: option<string>,
+    }
+
+    /// One range as the provider times it. A recap or intro without a
+    /// start runs from the beginning; credits or a preview without an end
+    /// run to the end. One with neither is dropped.
+    record remote-segment {
+        kind: segment-kind,
+        start-ms: option<s64>,
+        end-ms: option<s64>,
+        /// The provider's confidence in [0, 1], when it has one.
+        confidence: option<f32>,
+    }
+
+    record segments-answer {
+        /// Several of one kind may come, never overlapping.
+        segments: list<remote-segment>,
+        /// Kinds the provider says the edition has none of. They hide what
+        /// less trusted sources found.
+        absent: list<segment-kind>,
+        /// The runtime of the release the segments were timed on, when the
+        /// provider says. Credits and previews are dropped when it differs
+        /// from the edition's by more than five minutes, as they'd fall in
+        /// the wrong place.
+        matched-duration-ms: option<s64>,
+    }
+
+    /// The segments the provider has for one edition. `not-found` when it
+    /// knows nothing of it; `rate-limited` with the seconds until it will
+    /// answer again.
+    fetch: async func(query: segment-query) -> result<segments-answer, plugin-error>;
+}

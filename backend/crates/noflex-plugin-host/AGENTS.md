@@ -52,11 +52,16 @@ The Wasmtime runtime that loads, dispatches and audits plugins, and the services
 
 ## Metadata
 
-- **Provider-exclusive fetch.** `fetch()` runs on exactly one candidate per work; fields never mix across providers. Fall back to the next candidate only on `fetch()` failure.
+- **Ids are open namespaces** (`noflex_core::external_id`): normalize what plugins answer with `registry::from_wit_id(s)`, read scope, labels and links from the registry's `Vocabulary` (its manifests' `[[id_namespaces]]`), and never branch on a namespace. Core knows only `isbn`, `asin` and `imdb`.
+- **A work confirmed by a provider that's gone is matched again** (`MetadataService::needs_match`): by the ids it carries first, else by search.
+- **Provider-exclusive fetch.** `fetch()` runs on exactly one candidate per work, whose answer is applied whole. Fall back to the next candidate only on `fetch()` failure.
+- **Other providers only fill in** (`metadata_service/fill_in.rs`, rules in `noflex_metadata::fill`): an `enrich` provider writes only empty, unlocked fields and namespaces nobody else tagged, recorded per field in `work_fills` so it's credited and replaces only its own. Works wait in the store's fill queue (`queue_work_fill`), never in memory, so a first scan's matches survive a restart. `MetadataService::matched` hands the matching provider back whatever its new answer holds.
 - **Credit follows the data.** Every provider-written row sets `Work.metadata_provider`, `Image.provider` or `WorkRating.provider`, and `provider_attributions` outlives the plugin.
 - **`MetadataService` holds a per-work lock (`WorkLocks`) from the read it decides on to the write**, so a sweep can't overwrite a match or pick an administrator just made. Any new read-decide-write path takes it.
 - **Provider tags land in one transaction** (`Storage::replace_provider_tags`). Never create tags with `tag_by_slug` then `upsert_tag`: two works crediting the same new person collide on `UNIQUE (namespace, slug)`.
 - **Ratings are kept per source, never merged** (`work_ratings`): an answer replaces only its own plugin's rows, so a plugin that fails keeps what it had.
+- **What a book's files say is tagged `provider:file`** (`noflex-scanner/src/scan/books.rs`), written only while the work is unmatched, so a provider's answer takes over each namespace it names and leaves the rest.
+- **A recording's chapters are an administrator's first** (`noflex_metadata::provider_chapters`): a provider's replace only the files' generic or per-part ones, or an earlier provider's, and only when timed for this recording. `set_edition_chapters` checks the source again as it writes.
 
 ## Artwork
 
@@ -79,3 +84,32 @@ The Wasmtime runtime that loads, dispatches and audits plugins, and the services
 - **A vector index belongs to one model.** Anything that changes a model's output changes its namespace and reindexes (`src/embeddings.rs`); old vectors go only once the new index is complete.
 - **An embedder serves one purpose** (`[embedding] purpose`): `works` (the default) feeds the works index, `photos` embeds photo searches for the image model whose pinned dir is its namespace (`noflex-siglip`). Neither stands in for the other, and an embeddings API never replaces a `photos` embedder: its vectors must be the image model's, and photo searches stay on the server. A `photos` embedder's `host-inference` runs as `PHOTO_SEARCH_WORKLOAD`, not search's.
 - **Vision graphs run through `Inference::run`** (`noflex-inference`; named tensors in, every output back), each of Photos' models as its own workload (`workloads` in `noflex-server/src/photos/analysis.rs`), registered at startup before the stored device choices apply. Pre- and post-processing are the caller's (`noflex-vision`).
+
+## Connections
+
+- **A connection is settings, not a plugin instance**: one loaded plugin serves every `[connections]` entry, kept under the reserved settings key `connections` (`src/settings.rs`). A connection's secret is the `secrets_read` key of its field, read as `connection/<id>/<field>`; deleting a connection deletes its secrets in the same write.
+
+## Requests
+
+- **NoFlex owns approval** (`src/requests/`): an acquisition plugin only ever receives an approved request, and only the library makes one available (`lifecycle::with_library`). A service's own "available" is importing until a scan says otherwise.
+- **Every read-decide-write on a request holds its lock** (`RequestService::locks`), as the reconciler and administrators act on the same rows.
+- **A request is updated in place** (`ON CONFLICT … DO UPDATE`, never `INSERT OR REPLACE`): replacing the row cascades away its watchers and audit trail.
+- **A failed sync keeps what the request said**; only a service saying it lost the title, or refusing it, fails a request.
+- **An administrator's change reaches the request's service before it's saved** (`requests/edit.rs`): the same connection's `update`, or withdrawn as `cancel` does and handed to the new one. A change the service refuses saves nothing.
+- **One open request per title, quality and seasons** (`lifecycle::covers`): asking, editing and reopening all join the open request that covers it rather than make a second. A title is the same when requests of one kind share any work-scoped id (`lifecycle::identity`, `media_request_ids`), in any namespace; never key it by a preferred provider.
+- **A series is available only against aired counts kept on the request** (`MediaRequest.aired`, `RequestService::refresh_aired`), refreshed through any discovery provider that knows its ids; with none known it's partly available at most.
+- **A stored plugin or connection id may be gone** (`RequestService::serves`): routing passes over it, retry routes afresh, and a request made in a removed service is decided here alone.
+- **Acquisition options are the plugin's to describe** (`acq::OptionField`); the host carries values by key and never names one.
+- **A 4K request is available only in 4K** (`library_availability`): a version at least 3,200 pixels wide.
+- **Discovery is off until an administrator turns it on** (`RequestSettings::discovery_enabled`), as browsing sends what viewers look at to the providers; `policy_for` folds it into every user's `discover`.
+
+## Problem reports
+
+- **A report names only NoFlex's work, edition and file** (`src/reports.rs`), never a provider's ids, in storage, GraphQL and `report-changed` alike.
+- **One open report per work and category**: filing joins the open one inside `Storage::file_problem_report`'s serial transaction, and reopening is refused while another is open. Never check-then-insert in the service.
+- **A report's bell rings through `RequestService`'s notification feed** (`RequestService::notified`), so clients follow one `unreadNotificationCount` subscription for everything.
+- **`fileChanged` compares `file_signature`s** (size, mtime and probe); a report is never resolved by a change to its file, only by an administrator.
+
+## Segment providers
+
+- **The first provider with a usable answer wins** (`src/segment_providers.rs`), and its answer is checked against the edition by `noflex_segments::remote::accept` before it's stored as the edition's `remote` segments. A failed fetch keeps them; every provider not knowing the edition clears them.

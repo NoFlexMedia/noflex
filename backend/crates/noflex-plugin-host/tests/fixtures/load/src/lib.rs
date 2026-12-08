@@ -92,6 +92,12 @@ impl metadata::Guest for Fixture {
     ) -> Result<Vec<metadata::MetadataPayload>, metadata::PluginError> {
         Ok(Vec::new())
     }
+
+    async fn fetch_person(
+        _id: metadata::ExternalId,
+    ) -> Result<metadata::MetadataPerson, metadata::PluginError> {
+        Err(metadata::PluginError::NotFound)
+    }
 }
 
 export!(Fixture);

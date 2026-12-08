@@ -21,6 +21,11 @@
 // episode of a season, goes ahead of its siblings: it loads what a provider
 // keeps for the rest (TheTVDB lists the season's episodes once), so they
 // don't all ask for it at the same moment.
+//
+// Last, providers that fill in what a match left empty (a book's series)
+// are asked about each work matched or refreshed since, from the store's
+// queue. A match outside a sweep (an administrator's refresh) wakes the
+// worker for that alone, unless a scan is under way: its end sweeps them.
 
 use std::{
     collections::HashMap,
@@ -50,7 +55,7 @@ use tokio::{
 use crate::{
     BackgroundGate, HookKind, PluginId,
     background::{BackgroundStep, BackgroundTaskHandle, BackgroundTaskKind, RunGuard},
-    metadata_service::{AutoIdentify, MetadataError, MetadataService, RatingsFetch},
+    metadata_service::{AutoIdentify, FillIn, MetadataError, MetadataService, RatingsFetch},
     pressure::Resource,
 };
 
@@ -66,6 +71,12 @@ const RATE_LIMIT_WAITS: u32 = 3;
 /// a provider's round trips; the providers pace what they send (TheTVDB at
 /// ~20 requests a second), so more would only queue there.
 const MATCHING_AT_ONCE: usize = 8;
+/// Works filled in at once. Each asks the same few providers in turn, and
+/// those pace themselves (Wikidata and ISFDB at a request a second or
+/// slower), so more would only queue there.
+const FILLING_AT_ONCE: usize = 4;
+/// The most queued works one pass reads; the rest wait for the next.
+const FILL_PAGE: u32 = 50_000;
 /// How long the worker lets a scan's new works gather before matching them.
 const SCAN_SETTLE: Duration = Duration::from_secs(5);
 
@@ -79,6 +90,7 @@ const TIERS: [(&[WorkKind], BackgroundStep); 3] = [
             WorkKind::Artist,
             WorkKind::Album,
             WorkKind::AudioBook,
+            WorkKind::Book,
         ],
         BackgroundStep::MatchingTitles,
     ),
@@ -96,6 +108,7 @@ pub fn spawn_metadata_worker(
     task: BackgroundTaskHandle,
 ) -> JoinHandle<()> {
     let (tx, rx) = mpsc::channel::<()>(8);
+    let fill_wake = service.fill_wake();
     // One pending wake-up stands for any number of new works.
     let (added_tx, added) = mpsc::channel::<()>(1);
     tokio::spawn(forward_events(
@@ -108,6 +121,7 @@ pub fn spawn_metadata_worker(
         MetadataWorker::new(service).with_task(task),
         rx,
         added,
+        fill_wake,
         tx,
     ))
 }
@@ -154,6 +168,7 @@ async fn worker(
     worker: MetadataWorker,
     mut rx: mpsc::Receiver<()>,
     mut added: mpsc::Receiver<()>,
+    fill_wake: Arc<tokio::sync::Notify>,
     // Keeps `rx` open after the forwarder exits so the hourly tick lives on.
     _keepalive: mpsc::Sender<()>,
 ) {
@@ -181,6 +196,11 @@ async fn worker(
                     }
                 }
             }
+            () = fill_wake.notified() => {
+                if !worker.service.indexing().scanning() {
+                    worker.sweep(Sweep::FillIn).await;
+                }
+            }
             _ = tick.tick() => {
                 worker.run_sweep().await;
             }
@@ -199,6 +219,8 @@ pub struct SweepReport {
     pub artwork_written: u32,
     /// Works a ratings plugin rated for the first time, once per plugin.
     pub rated: u32,
+    /// Works another provider filled in something on.
+    pub filled: u32,
 }
 
 /// One sweep's logic, separate from the scheduling so tests can drive it.
@@ -243,7 +265,7 @@ impl MetadataWorker {
     async fn sweep(&self, why: Sweep) -> SweepReport {
         let mut report = SweepReport::default();
         let run = self.task.start();
-        if self.service.has_exporters(HookKind::Metadata) {
+        if why != Sweep::FillIn && self.service.has_exporters(HookKind::Metadata) {
             self.service.indexing().sweep_begun();
             self.identify_pass(&run, &mut report, why).await;
             self.service.indexing().sweep_ended();
@@ -253,12 +275,16 @@ impl MetadataWorker {
             self.service.indexing().sweep_ended();
         }
         // While a scan goes on they wait for its end, which sweeps them all.
-        let rest = why != Sweep::DuringScan;
+        let rest = !matches!(why, Sweep::DuringScan | Sweep::FillIn);
         if rest && self.service.has_exporters(HookKind::Image) {
             self.artwork_pass(&run, &mut report).await;
         }
         if rest && self.service.has_exporters(HookKind::Ratings) {
             self.ratings_pass(&run, &mut report).await;
+        }
+        // After artwork: a first scan's covers matter more than its series.
+        if why != Sweep::DuringScan && self.service.has_fillers() {
+            self.fill_pass(&run, &mut report).await;
         }
         if report != SweepReport::default() {
             tracing::info!(
@@ -266,6 +292,7 @@ impl MetadataWorker {
                 unmatched = report.unmatched,
                 artwork = report.artwork_written,
                 rated = report.rated,
+                filled = report.filled,
                 "metadata sweep finished"
             );
         }
@@ -308,7 +335,7 @@ impl MetadataWorker {
                     };
                     cursor = page.next_cursor();
                     works.extend(page.items.into_iter().filter(|w| {
-                        w.awaits_identification() && !backed_off(&self.identify_backoff, &w.id)
+                        self.service.needs_match(w) && !backed_off(&self.identify_backoff, &w.id)
                     }));
                     if cursor.is_none() {
                         break;
@@ -486,6 +513,84 @@ impl MetadataWorker {
         }
     }
 
+    /// Fill in each queued work, [`FILLING_AT_ONCE`] at a time, until the
+    /// queue is through, a provider can't answer for longer than the pass
+    /// waits, or a scan starts (its end sweeps the rest). A work leaves the
+    /// queue once every provider has answered or failed for it.
+    async fn fill_pass(&self, run: &RunGuard<'_>, report: &mut SweepReport) {
+        let storage = self.service.storage().clone();
+        let queued = match storage.queued_work_fills(FILL_PAGE).await {
+            Ok(queued) => queued,
+            Err(error) => {
+                tracing::warn!(%error, "fill-in sweep: reading the queue failed");
+                return;
+            }
+        };
+        if queued.is_empty() {
+            return;
+        }
+        run.step(
+            BackgroundStep::FillingInDetails,
+            u32::try_from(queued.len()).ok(),
+        );
+        let stop = AtomicBool::new(false);
+        let stop = &stop;
+        let storage = &storage;
+        let jobs = queued.into_iter().map(|entry| {
+            async move {
+                self.yield_to_host(run).await;
+                if stop.load(Ordering::Relaxed) || self.service.indexing().scanning() {
+                    stop.store(true, Ordering::Relaxed);
+                    return false;
+                }
+                let work = match storage.get_work(entry.work).await {
+                    Ok(Some(work)) => work,
+                    // Gone: its queue entry went with it.
+                    Ok(None) => return false,
+                    Err(error) => {
+                        tracing::warn!(work = %entry.work, %error, "fill-in sweep: reading the work failed");
+                        return false;
+                    }
+                };
+                let _in_hand = run.take_up(&work);
+                let mut waits = 0;
+                let answer = loop {
+                    match self.service.fill_in(work.id).await {
+                        Ok(FillIn::Deferred {
+                            provider,
+                            retry_after_secs,
+                        }) => {
+                            if wait_out(&provider, retry_after_secs, &mut waits, "fill-in")
+                                .await
+                                .is_break()
+                            {
+                                stop.store(true, Ordering::Relaxed);
+                                return false;
+                            }
+                        }
+                        answer => break answer,
+                    }
+                };
+                if let Err(error) = &answer {
+                    tracing::warn!(work = %work.id, %error, "fill-in failed");
+                }
+                // A failure would only fail again; the next match queues it anew.
+                if let Err(error) = storage.finish_work_fill(entry).await {
+                    tracing::warn!(work = %work.id, %error, "fill-in sweep: finishing failed");
+                }
+                run.finished(answer.is_ok());
+                matches!(answer, Ok(FillIn::Filled(n)) if n > 0)
+            }
+            .boxed()
+        });
+        let mut filling = futures::stream::iter(jobs).buffer_unordered(FILLING_AT_ONCE);
+        while let Some(filled) = filling.next().await {
+            if filled {
+                report.filled += 1;
+            }
+        }
+    }
+
     async fn yield_to_host(&self, run: &RunGuard<'_>) {
         run.admit(&mut *self.gate.lock().await).await;
     }
@@ -583,6 +688,8 @@ enum Sweep {
     /// A scan still under way added works: matching only, as artwork and
     /// ratings wait for the scan's end.
     DuringScan,
+    /// Works were queued to fill in outside a sweep: that alone.
+    FillIn,
 }
 
 /// How [`MetadataWorker::identify_one`] left a work, for the report.

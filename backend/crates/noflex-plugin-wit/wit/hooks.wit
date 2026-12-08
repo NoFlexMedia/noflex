@@ -8,8 +8,8 @@ package noflex:plugin@0.1.0;
 /// across providers in v1.
 interface metadata {
     use types.{
-        search-query, metadata-match, metadata-payload, provider-attribution,
-        external-id, work-id, work-kind, plugin-error,
+        search-query, metadata-match, metadata-payload, metadata-person,
+        provider-attribution, external-id, work-id, work-kind, plugin-error,
     };
 
     /// How to credit this provider, or `none` if it asks for no credit. Read
@@ -31,6 +31,13 @@ interface metadata {
     /// episodes for a season). Default: return empty so providers can opt out.
     fetch-children: async func(parent: external-id, parent-work: work-id)
         -> result<list<metadata-payload>, plugin-error>;
+
+    /// What the provider knows of a person it credited, by one of their
+    /// `metadata-person.external-ids`: their biography, dates and
+    /// birthplace. The host asks in the background for people it has none
+    /// of and keeps the answer with the person. `not-found` for an id the
+    /// provider doesn't know.
+    fetch-person: async func(id: external-id) -> result<metadata-person, plugin-error>;
 }
 
 /// Image provider — returns binary image bytes plus metadata.

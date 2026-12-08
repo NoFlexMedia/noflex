@@ -66,11 +66,12 @@ use crate::{
     dispatch::{CallTable, PluginCtxParts},
     events::{EventSubscription, MAX_BATCH_BYTES, PendingEvent, batch_bytes, same_scope},
     http_routes::{self, CompiledRoutes, HttpRoutesPlugin, RouteCall, RouteOutcome},
+    integration_hooks as hooks_ext,
     manifest::{EmbeddingClaim, TaskRegistration},
     metadata_and_image::noflex::plugin::types as image_types,
     plugin_metadata::{
         MetadataMatch as WitMetadataMatch, MetadataPayload as WitMetadataPayload,
-        ProviderAttribution as WitProviderAttribution,
+        MetadataPerson as WitMetadataPerson, ProviderAttribution as WitProviderAttribution,
     },
     pressure::{Level, Resource},
     providers::{
@@ -149,6 +150,9 @@ type ListCandidatesOutcome =
 
 /// `call_fetch`'s wire result: dispatch error outside, plugin error inside.
 type FetchOutcome = Result<Result<WitMetadataPayload, WitPluginError>, HostError>;
+
+/// `call_fetch_person`'s wire result: dispatch error outside, plugin error inside.
+type FetchPersonOutcome = Result<Result<WitMetadataPerson, WitPluginError>, HostError>;
 
 type EventOutcome = Result<Result<EventAttempt, event_types::PluginError>, HostError>;
 
@@ -406,6 +410,10 @@ enum HookCall {
         id: WitExternalId,
         respond: oneshot::Sender<FetchOutcome>,
     },
+    FetchPerson {
+        id: WitExternalId,
+        respond: oneshot::Sender<FetchPersonOutcome>,
+    },
     RunTask {
         user: Option<noflex_core::UserId>,
         timer_publication: bool,
@@ -485,6 +493,19 @@ enum HookCall {
         call: AnalysisCall,
         respond: oneshot::Sender<AnalysisOutcome>,
     },
+    Segments {
+        query: hooks_ext::seg::SegmentQuery,
+        respond: oneshot::Sender<hooks_ext::HookOutcome<hooks_ext::seg::SegmentsAnswer>>,
+    },
+    Discovery {
+        op: hooks_ext::DiscoveryOp,
+        respond: oneshot::Sender<hooks_ext::HookOutcome<hooks_ext::DiscoveryAnswer>>,
+    },
+    Acquisition {
+        connection: String,
+        op: hooks_ext::AcquisitionOp,
+        respond: oneshot::Sender<hooks_ext::HookOutcome<hooks_ext::AcquisitionAnswer>>,
+    },
 }
 
 impl HookCall {
@@ -497,6 +518,7 @@ impl HookCall {
             Self::ListCandidates { respond, .. } => respond.is_closed(),
             Self::FetchCandidate { respond, .. } => respond.is_closed(),
             Self::FetchMetadata { respond, .. } => respond.is_closed(),
+            Self::FetchPerson { respond, .. } => respond.is_closed(),
             Self::RunTask { respond, .. } => respond.is_closed(),
             Self::Event {
                 retired, respond, ..
@@ -515,6 +537,9 @@ impl HookCall {
             Self::HttpRoute { respond, .. } => respond.is_closed(),
             Self::Provider { respond, .. } => respond.is_closed(),
             Self::Analysis { respond, .. } => respond.is_closed(),
+            Self::Segments { respond, .. } => respond.is_closed(),
+            Self::Discovery { respond, .. } => respond.is_closed(),
+            Self::Acquisition { respond, .. } => respond.is_closed(),
         }
     }
 
@@ -542,6 +567,9 @@ impl HookCall {
                 let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
             }
             HookCall::FetchMetadata { respond, .. } => {
+                let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
+            }
+            HookCall::FetchPerson { respond, .. } => {
                 let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
             }
             HookCall::RunTask { respond, .. } => {
@@ -592,6 +620,15 @@ impl HookCall {
             HookCall::HttpRoute { respond, .. } => {
                 let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
             }
+            HookCall::Segments { respond, .. } => {
+                let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
+            }
+            HookCall::Discovery { respond, .. } => {
+                let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
+            }
+            HookCall::Acquisition { respond, .. } => {
+                let _ = respond.send(Err(HostError::Wasm(msg.to_string())));
+            }
         }
     }
 }
@@ -614,6 +651,9 @@ struct BoundHooks {
     http_routes: Option<HttpRoutesPlugin>,
     providers: Option<ProviderPlugin>,
     analysis: Option<AnalysisPlugin>,
+    segments: Option<hooks_ext::SegmentsPlugin>,
+    discovery: Option<hooks_ext::DiscoveryPlugin>,
+    acquisition: Option<hooks_ext::AcquisitionPlugin>,
 }
 
 impl BoundHooks {
@@ -630,6 +670,9 @@ impl BoundHooks {
             || self.http_routes.is_some()
             || self.providers.is_some()
             || self.analysis.is_some()
+            || self.segments.is_some()
+            || self.discovery.is_some()
+            || self.acquisition.is_some()
     }
 }
 
@@ -1055,6 +1098,16 @@ impl LoadedPlugin {
             .map_err(|_| HostError::Wasm(format!("{}: instance dropped the call", self.id)))?
     }
 
+    /// Run the plugin's `metadata.fetch-person()` export.
+    pub async fn call_fetch_person(&self, id: WitExternalId) -> FetchPersonOutcome {
+        let (respond, answer) = oneshot::channel();
+        self.instance
+            .enqueue(&self.id, HookCall::FetchPerson { id, respond })?;
+        answer
+            .await
+            .map_err(|_| HostError::Wasm(format!("{}: instance dropped the call", self.id)))?
+    }
+
     /// Run the plugin's `image.fetch()` export. The TMDb/TVDB plugins
     /// implement this alongside `metadata.search` so the host can grab
     /// posters + backdrops on demand.
@@ -1414,6 +1467,49 @@ impl LoadedPlugin {
             .unwrap_or_default()
     }
 
+    /// Run the plugin's `segments.fetch` for one edition.
+    pub async fn call_segments(
+        &self,
+        query: hooks_ext::seg::SegmentQuery,
+    ) -> hooks_ext::HookOutcome<hooks_ext::seg::SegmentsAnswer> {
+        let (respond, rx) = oneshot::channel();
+        self.instance
+            .enqueue(&self.id, HookCall::Segments { query, respond })?;
+        rx.await
+            .map_err(|_| HostError::Wasm(format!("{}: instance dropped call", self.id)))?
+    }
+
+    /// Run one `discovery` operation.
+    pub async fn call_discovery(
+        &self,
+        op: hooks_ext::DiscoveryOp,
+    ) -> hooks_ext::HookOutcome<hooks_ext::DiscoveryAnswer> {
+        let (respond, rx) = oneshot::channel();
+        self.instance
+            .enqueue(&self.id, HookCall::Discovery { op, respond })?;
+        rx.await
+            .map_err(|_| HostError::Wasm(format!("{}: instance dropped call", self.id)))?
+    }
+
+    /// Run one `acquisition` operation on the plugin's `connection`.
+    pub async fn call_acquisition(
+        &self,
+        connection: String,
+        op: hooks_ext::AcquisitionOp,
+    ) -> hooks_ext::HookOutcome<hooks_ext::AcquisitionAnswer> {
+        let (respond, rx) = oneshot::channel();
+        self.instance.enqueue(
+            &self.id,
+            HookCall::Acquisition {
+                connection,
+                op,
+                respond,
+            },
+        )?;
+        rx.await
+            .map_err(|_| HostError::Wasm(format!("{}: instance dropped call", self.id)))?
+    }
+
     /// Run the plugin's `subtitle.search()` export for one file.
     pub async fn call_subtitle_search(
         &self,
@@ -1524,6 +1620,7 @@ impl LoadedPlugin {
         manifest.check_tasks(path)?;
         manifest.check_embedding(path)?;
         manifest.check_events(path)?;
+        manifest.check_enrich(path)?;
         if manifest.http_egress_hosts.iter().any(|h| h == "*") {
             tracing::warn!(
                 plugin = %manifest.plugin_id,
@@ -2178,6 +2275,9 @@ async fn serve_instance(
             map_tiles: MapTilesPlugin::new(&mut store, &instance).ok(),
             subtitle: SubtitlePlugin::new(&mut store, &instance).ok(),
             http_routes: HttpRoutesPlugin::new(&mut store, &instance).ok(),
+            segments: hooks_ext::SegmentsPlugin::new(&mut store, &instance).ok(),
+            discovery: hooks_ext::DiscoveryPlugin::new(&mut store, &instance).ok(),
+            acquisition: hooks_ext::AcquisitionPlugin::new(&mut store, &instance).ok(),
         };
         Ok::<_, wasmtime::Error>(hooks)
     }
@@ -2445,7 +2545,7 @@ impl<T> Drop for Answer<T> {
 /// call is registered in `calls` (principal + deadline) before the guest
 /// task first runs and unregistered when this future completes or is
 /// dropped.
-async fn invoke<P, R>(
+pub(crate) async fn invoke<P, R>(
     accessor: &Accessor<PluginCtx>,
     calls: &CallTable,
     deadline: Instant,
@@ -2671,6 +2771,20 @@ fn dispatch_call<'a>(
                 move |deadline| async move {
                     let func = metadata.noflex_plugin_metadata().func_fetch();
                     invoke(accessor, calls, deadline, func, (id,), None, "fetch")
+                        .await
+                        .map(|(r,)| r)
+                },
+            ),
+            None => missing_export(respond, "metadata"),
+        },
+        HookCall::FetchPerson { id, respond } => match &hooks.metadata {
+            Some(metadata) => env.track(
+                inflight,
+                HookKind::Metadata,
+                respond,
+                move |deadline| async move {
+                    let func = metadata.noflex_plugin_metadata().func_fetch_person();
+                    invoke(accessor, calls, deadline, func, (id,), None, "fetch-person")
                         .await
                         .map(|(r,)| r)
                 },
@@ -3140,6 +3254,28 @@ fn dispatch_call<'a>(
             ),
             None => missing_export(respond, "http-routes"),
         },
+        HookCall::Segments { query, respond } => match &hooks.segments {
+            Some(plugin) => env.track(inflight, HookKind::Segments, respond, move |deadline| {
+                hooks_ext::segments(accessor, calls, deadline, plugin, query)
+            }),
+            None => missing_export(respond, "segments"),
+        },
+        HookCall::Discovery { op, respond } => match &hooks.discovery {
+            Some(plugin) => env.track(inflight, HookKind::Discovery, respond, move |deadline| {
+                hooks_ext::discovery(accessor, calls, deadline, plugin, op)
+            }),
+            None => missing_export(respond, "discovery"),
+        },
+        HookCall::Acquisition {
+            connection,
+            op,
+            respond,
+        } => match &hooks.acquisition {
+            Some(plugin) => env.track(inflight, HookKind::Acquisition, respond, move |deadline| {
+                hooks_ext::acquisition(accessor, calls, deadline, plugin, connection, op)
+            }),
+            None => missing_export(respond, "acquisition"),
+        },
         HookCall::SubtitleDownload { handle, respond } => match &hooks.subtitle {
             Some(subtitle) => env.track(
                 inflight,
@@ -3217,6 +3353,9 @@ async fn run_task_on(
         ratings,
         map_tiles,
         subtitle,
+        segments,
+        discovery,
+        acquisition,
     );
     // Unreachable: serve_instance rejects components with no bound hook.
     Err(HostError::Wasm(

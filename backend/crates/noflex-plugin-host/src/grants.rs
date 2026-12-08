@@ -172,6 +172,15 @@ impl GrantSet {
             .is_some_and(|audience| audience.includes(user))
     }
 
+    /// Whether `plugin` may receive direct events on `topic` about everyone,
+    /// which alone covers an event naming no user.
+    pub fn user_event_for_everyone(&self, plugin: &str, topic: &str) -> bool {
+        self.user_events
+            .get(plugin)
+            .and_then(|topics| topics.get(topic))
+            .is_some_and(|audience| matches!(audience, EventAudience::Everyone))
+    }
+
     /// Whether `plugin` may read `owner`'s managed Photos previews.
     pub fn photo_preview_allowed(&self, plugin: &str, owner: UserId) -> bool {
         self.photo_previews

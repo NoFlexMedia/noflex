@@ -21,25 +21,33 @@ use std::{
 };
 
 use noflex_core::{
-    ExternalId, ExternalIdKind, ImageKind, MetadataStatus, TagId, TagTarget, WorkField, WorkId,
+    EditionId, ExternalId, ImageKind, MetadataStatus, TagId, TagTarget, WorkField, WorkId,
     WorkKind,
+    external_id::{ASIN, ISBN},
     providers::{MetadataPayload, Rating},
     slugify,
 };
 use noflex_metadata::{TagDraft, apply_payload, merge_external_id, merge_tag_metadata, person_ids};
 use noflex_storage::{
     IndexingProgress, Storage, StorageError,
-    domain::{Image, ImageSource, ImageTarget, Library, ProviderTag, Work},
+    domain::{
+        ChaptersSource, Image, ImageSource, ImageTarget, Library, ProviderTag,
+        SERIES_TAG_NAMESPACE, Work,
+    },
 };
 use time::OffsetDateTime;
 use tokio::sync::{OwnedMutexGuard, RwLock};
+
+mod fill_in;
+
+pub use fill_in::FillIn;
 
 use crate::{
     HookKind, HostError, LoadedPlugin, PluginId, PluginRegistry, PriorityTable, WorkKindFilter,
     bindings::ratings::noflex::plugin::types as ratings_types,
     metadata_and_image::noflex::plugin::types as image_types,
     metadata_fetch, metadata_payload_from_wit, plugin_types,
-    registry::{from_wit_kind_id, to_wit_kind, to_wit_kind_id},
+    registry::{from_wit_id, to_wit_id, to_wit_kind},
 };
 
 /// Directory under the image cache root holding `<work id>/<kind>.<ext>`.
@@ -221,6 +229,8 @@ pub struct MetadataService {
     /// whole library doesn't queue thousands of image calls at once.
     photos: Arc<tokio::sync::Semaphore>,
     writing: WorkLocks,
+    /// Woken when a work joins the fill queue ([`Self::fill_in`]).
+    fill_wake: Arc<tokio::sync::Notify>,
 }
 
 impl MetadataService {
@@ -236,6 +246,7 @@ impl MetadataService {
             offers: Mutex::default(),
             photos: Arc::new(tokio::sync::Semaphore::new(1)),
             writing: WorkLocks::default(),
+            fill_wake: Arc::default(),
         }
     }
 
@@ -268,16 +279,22 @@ impl MetadataService {
     }
 
     /// Whether any loaded plugin exports `hook`.
+    /// The registry the service calls plugins through.
+    pub fn registry(&self) -> &Arc<PluginRegistry> {
+        &self.registry
+    }
+
     pub fn has_exporters(&self, hook: HookKind) -> bool {
         !self.registry.exporters_of(hook).is_empty()
     }
 
     /// Plugins to try for `hook` on a `kind` work in `library`, best
-    /// first. A non-empty `preferred_providers` is the whole answer: those
-    /// ids in that order, keeping only loaded plugins that export `hook`
-    /// and (when they export metadata) say they support `kind`. Otherwise
-    /// the priority table's ranking for (hook, kind), or every exporter in
-    /// registry order when that ranking is empty.
+    /// first, keeping only loaded plugins that export `hook` and (when they
+    /// export metadata) say they support `kind`. A non-empty
+    /// `preferred_providers` is the whole answer while any of it can serve:
+    /// those ids in that order. Otherwise, as when none of them is loaded
+    /// any more, the priority table's ranking for (hook, kind), or every
+    /// exporter in registry order when that ranking is empty.
     pub async fn candidates(
         &self,
         hook: HookKind,
@@ -303,10 +320,28 @@ impl MetadataService {
                 out.push(id);
             }
         }
+        if out.is_empty() {
+            return self.default_candidates(hook, kind).await;
+        }
         out
     }
 
     async fn default_candidates(&self, hook: HookKind, kind: WorkKind) -> Vec<PluginId> {
+        let mut out = Vec::new();
+        // A ranking holds every exporter of the hook, whatever it serves: one
+        // that doesn't serve `kind` would be asked to fetch its works by ids
+        // it may well know in another kind (an ISBN on an audiobook release).
+        for id in self.ranked_candidates(hook, kind).await {
+            if let Some(plugin) = self.registry.get_plugin(&id)
+                && supports(&plugin, kind).await
+            {
+                out.push(id);
+            }
+        }
+        out
+    }
+
+    async fn ranked_candidates(&self, hook: HookKind, kind: WorkKind) -> Vec<PluginId> {
         let ranked = match &self.priority {
             Some(table) => table
                 .read()
@@ -418,6 +453,9 @@ impl MetadataService {
             if plugin.exports(HookKind::Image) {
                 fetch_photos(&plugin, storage.as_ref(), &root, &people).await;
             }
+            if plugin.exports(HookKind::Metadata) {
+                fetch_people(&plugin, storage.as_ref(), &people).await;
+            }
         });
     }
 
@@ -441,6 +479,16 @@ impl MetadataService {
         self.fetch_photos_later(provider, people);
         work.updated_at = OffsetDateTime::now_utc();
         self.storage.upsert_work(&work).await?;
+        let mut edition = None;
+        if matches!(work.kind, WorkKind::Book | WorkKind::AudioBook) {
+            match self.apply_book_edition(&work, payload).await {
+                Ok(matched) => edition = matched,
+                Err(error) => {
+                    tracing::warn!(work = %work.id, plugin = %provider.0, %error, "metadata: edition details not stored");
+                }
+            }
+        }
+        self.matched(&work, payload, &report.changed, edition).await;
         // Vectors are computed from this metadata, and a work is usually
         // embedded on being added, before it has any. The next sweep redoes it.
         if let Err(error) = self.storage.delete_work_embeddings(work.id).await {
@@ -482,6 +530,76 @@ impl MetadataService {
         Ok(self.storage.get_work(work.id).await?.unwrap_or(work))
     }
 
+    /// Lay a book's payload over the edition it describes
+    /// ([`noflex_metadata::matched_edition`]): the provider's details over
+    /// the files', and for a recording its chapters, where they fit
+    /// ([`noflex_metadata::provider_chapters`]). An edition it can't tell is
+    /// left alone. Returns the edition it laid over and whether its chapters
+    /// were written.
+    async fn apply_book_edition(
+        &self,
+        work: &Work,
+        payload: &MetadataPayload,
+    ) -> Result<Option<(EditionId, bool)>, StorageError> {
+        let (Some(details), Some(book)) = (noflex_metadata::edition_book(payload), &payload.book)
+        else {
+            return Ok(None);
+        };
+        let mut editions = Vec::new();
+        for edition in self.storage.editions_for_work(work.id).await? {
+            let stored = self.storage.edition_book(edition.id).await?;
+            editions.push((edition, stored));
+        }
+        let Some(edition) = noflex_metadata::matched_edition(&editions, payload) else {
+            return Ok(None);
+        };
+        let stored = editions
+            .iter()
+            .find(|(e, _)| e.id == edition.id)
+            .and_then(|(_, book)| book.clone())
+            .unwrap_or_default();
+        self.storage
+            .set_edition_book(edition.id, &stored.overlaid(&details))
+            .await?;
+        if work.kind != WorkKind::AudioBook {
+            return Ok(Some((edition.id, false)));
+        }
+        let part_starts = self.part_starts(edition.id).await?;
+        let mut written = false;
+        if let Some(chapters) = noflex_metadata::provider_chapters(book, edition, &part_starts) {
+            // The store checks the source again as it writes, so chapters an
+            // administrator saves meanwhile stay.
+            written = self
+                .storage
+                .set_edition_chapters(
+                    edition.id,
+                    &chapters,
+                    ChaptersSource::Provider,
+                    &[ChaptersSource::File, ChaptersSource::Provider],
+                )
+                .await?;
+        }
+        Ok(Some((edition.id, written)))
+    }
+
+    /// Where each of `edition`'s files begins in its recording, in play order.
+    async fn part_starts(&self, edition: EditionId) -> Result<Vec<i64>, StorageError> {
+        let mut files = self.storage.media_files_for_edition(edition).await?;
+        files.sort_by_key(|f| f.part_index);
+        let mut part_starts = Vec::with_capacity(files.len());
+        let mut at = 0_i64;
+        for file in &files {
+            part_starts.push(at);
+            let duration = file
+                .probe
+                .0
+                .get("duration_ms")
+                .and_then(serde_json::Value::as_i64);
+            at += duration.unwrap_or(0);
+        }
+        Ok(part_starts)
+    }
+
     /// Ask every loaded ratings plugin about `work` at once, through its
     /// provider ids, and store each answer as that plugin's ratings of it.
     /// One plugin failing changes nothing of its own or anyone else's; every
@@ -505,7 +623,7 @@ impl MetadataService {
     pub async fn rate(&self, plugin: &LoadedPlugin, work: &Work) -> RatingsFetch {
         let ids: Vec<ratings_types::ExternalId> = provider_ids(work)
             .map(|id| ratings_types::ExternalId {
-                kind: ratings_kind_id(id.kind),
+                namespace: id.namespace.clone(),
                 value: id.value.clone(),
             })
             .collect();
@@ -560,8 +678,7 @@ impl MetadataService {
     /// Fetch each of `kinds` for `work` through the `image` hook and record
     /// it as the work's `Provider` image, replacing the previous one. Tries
     /// `winner` first (when it exports `image`), then the other image
-    /// candidates; within a plugin, each of the work's non-`Custom`
-    /// external ids. The language asked for is the library's preferred
+    /// candidates; within a plugin, each of the work's external ids. The language asked for is the library's preferred
     /// languages in order, else the payload's, else none. A kind an
     /// administrator picked by hand is left alone. Returns how many images
     /// were written; every failure is logged and skipped. A provider that
@@ -775,7 +892,7 @@ impl MetadataService {
             async move {
                 for external_id in ids {
                     let wit_id = image_types::ExternalId {
-                        kind: image_kind_id(external_id.kind),
+                        namespace: external_id.namespace.clone(),
                         value: external_id.value.clone(),
                     };
                     match plugin.call_list_candidates(wit_id, wit_kind).await {
@@ -978,8 +1095,13 @@ impl MetadataService {
     /// answer for now ends the walk with [`AutoIdentify::Deferred`].
     pub async fn auto_identify(&self, id: WorkId) -> Result<AutoIdentify, MetadataError> {
         let (work, library) = self.load(id).await?;
-        if !work.awaits_identification() {
+        if !self.needs_match(&work) {
             return Ok(AutoIdentify::Skipped);
+        }
+        if self.orphaned(&work)
+            && let Some(matched) = self.rematch_by_ids(&work, library.as_ref()).await?
+        {
+            return Ok(matched);
         }
         let Some(query) = self.search_query(&work).await? else {
             return Ok(AutoIdentify::Skipped);
@@ -1041,7 +1163,7 @@ impl MetadataService {
             // A user may have edited or identified the work meanwhile.
             let _writing = self.writing.lock(id).await;
             let (mut fresh, library) = self.load(id).await?;
-            if !fresh.awaits_identification() {
+            if !self.needs_match(&fresh) {
                 return Ok(AutoIdentify::Skipped);
             }
             merge_external_id(&mut fresh, best);
@@ -1054,6 +1176,58 @@ impl MetadataService {
             });
         }
         Ok(AutoIdentify::NoMatch)
+    }
+
+    /// Whether the metadata sweep matches `work`: it was never matched, or
+    /// the provider that matched it isn't loaded any more.
+    pub fn needs_match(&self, work: &Work) -> bool {
+        work.awaits_identification() || self.orphaned(work)
+    }
+
+    /// Confirmed by a provider that's no longer loaded, and so never
+    /// refreshed again unless another provider takes it over. An
+    /// administrator's edits stay theirs.
+    fn orphaned(&self, work: &Work) -> bool {
+        work.metadata_status == MetadataStatus::Confirmed
+            && work.metadata_provider.as_ref().is_some_and(|provider| {
+                !self
+                    .registry
+                    .get_plugin(&PluginId(provider.clone()))
+                    .is_some_and(|p| p.exports(HookKind::Metadata))
+            })
+    }
+
+    /// Take an orphaned work over by the ids it already carries, from the
+    /// first candidate that knows one: no search, so no new guess. `None`
+    /// when none does, and the work is searched for like an unmatched one.
+    async fn rematch_by_ids(
+        &self,
+        work: &Work,
+        library: Option<&Library>,
+    ) -> Result<Option<AutoIdentify>, MetadataError> {
+        if work.external_ids.is_empty() {
+            return Ok(None);
+        }
+        let candidates = self
+            .candidates(HookKind::Metadata, work.kind, library)
+            .await;
+        let Some((provider, payload)) =
+            metadata_fetch(&self.registry, &candidates, &work.external_ids).await
+        else {
+            return Ok(None);
+        };
+        let _writing = self.writing.lock(work.id).await;
+        let (fresh, library) = self.load(work.id).await?;
+        if !self.orphaned(&fresh) {
+            return Ok(Some(AutoIdentify::Skipped));
+        }
+        let work = self
+            .apply(fresh, &provider, &payload, library.as_ref())
+            .await?;
+        Ok(Some(AutoIdentify::Matched {
+            provider,
+            work: Box::new(work),
+        }))
     }
 
     /// The search an automatic match runs for `work`, or `None` when a
@@ -1094,17 +1268,14 @@ impl MetadataService {
                     return Ok(None);
                 }
                 for id in parent_ids {
-                    hints.push(format!(
-                        "parent-external-id:{}:{}",
-                        wit_kind_name(id.kind),
-                        id.value
-                    ));
+                    hints.push(format!("parent-external-id:{}:{}", id.namespace, id.value));
                 }
                 hints.push(format!("season:{season}"));
                 if let Some(episode) = episode {
                     hints.push(format!("episode:{episode}"));
                 }
             }
+            WorkKind::Book | WorkKind::AudioBook => hints = self.book_hints(work).await?,
             _ => {}
         }
         Ok(Some(plugin_types::SearchQuery {
@@ -1114,6 +1285,135 @@ impl MetadataService {
             hints,
         }))
     }
+}
+
+impl MetadataService {
+    /// What a book's providers search by beside its title, gathered from
+    /// its credits, identifiers, series and editions ([`book_hints`]).
+    async fn book_hints(&self, work: &Work) -> Result<Vec<String>, MetadataError> {
+        let mut known = BookHints::default();
+        for assignment in self
+            .storage
+            .tag_assignments_for_target(TagTarget::Work(work.id))
+            .await?
+        {
+            let tag = &assignment.tag;
+            if tag.namespace == "person" {
+                let roles: Vec<&str> = assignment
+                    .metadata
+                    .0
+                    .get("credits")
+                    .and_then(serde_json::Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|credit| credit.get("role")?.as_str())
+                    .collect();
+                let order = assignment
+                    .metadata
+                    .0
+                    .get("order")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(u64::MAX);
+                if roles.contains(&"Author") {
+                    known.authors.push((order, tag.display.clone()));
+                }
+                if roles.contains(&"Narrator") {
+                    known.narrators.push((order, tag.display.clone()));
+                }
+            } else if tag.namespace == SERIES_TAG_NAMESPACE && known.series.is_none() {
+                let position = assignment
+                    .metadata
+                    .0
+                    .get("position")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string);
+                known.series = Some((tag.display.clone(), position));
+            }
+        }
+        known.ids = work.external_ids.clone();
+        for edition in self.storage.editions_for_work(work.id).await? {
+            if work.kind == WorkKind::AudioBook && known.duration_ms.is_none() {
+                known.duration_ms = edition.runtime_ms;
+            }
+            if let Some(book) = self.storage.edition_book(edition.id).await? {
+                known.language = known.language.or(book.language);
+                known.publisher = known.publisher.or(book.publisher);
+                known.ids.extend(
+                    [
+                        book.isbn.map(|value| ExternalId::new(ISBN, value)),
+                        book.asin.map(|value| ExternalId::new(ASIN, value)),
+                    ]
+                    .into_iter()
+                    .flatten(),
+                );
+            }
+        }
+        Ok(book_hints(known))
+    }
+}
+
+/// What's known of a book to search for it by.
+#[derive(Default)]
+struct BookHints {
+    /// Billing order and name.
+    authors: Vec<(u64, String)>,
+    narrators: Vec<(u64, String)>,
+    ids: Vec<ExternalId>,
+    language: Option<String>,
+    publisher: Option<String>,
+    /// The series and the book's place in it.
+    series: Option<(String, Option<String>)>,
+    duration_ms: Option<i64>,
+}
+
+/// A book's search hints, as book providers read them: `author:` and
+/// `narrator:` per person in billing order, each id the book carries as
+/// `<namespace>:<value>` (`isbn:` thirteen digits, `asin:`, a provider's
+/// own such as `gutenberg:`), `language:` (ISO 639-1), `publisher:`,
+/// `series:`, `series-position:` and, for a recording, `duration-ms:`. Each
+/// identifier once.
+fn book_hints(mut known: BookHints) -> Vec<String> {
+    let mut hints = Vec::new();
+    known.authors.sort();
+    known.narrators.sort();
+    for (_, name) in &known.authors {
+        hints.push(format!("author:{name}"));
+    }
+    for (_, name) in &known.narrators {
+        hints.push(format!("narrator:{name}"));
+    }
+    let mut ids: Vec<String> = Vec::new();
+    for id in &known.ids {
+        let hint = id
+            .normalized()
+            .map(|id| format!("{}:{}", id.namespace, id.value));
+        if let Some(hint) = hint
+            && !ids.contains(&hint)
+        {
+            ids.push(hint);
+        }
+    }
+    hints.extend(ids);
+    if let Some(language) = known
+        .language
+        .as_deref()
+        .and_then(noflex_core::text::iso639_1)
+    {
+        hints.push(format!("language:{language}"));
+    }
+    if let Some(publisher) = &known.publisher {
+        hints.push(format!("publisher:{publisher}"));
+    }
+    if let Some((series, position)) = &known.series {
+        hints.push(format!("series:{series}"));
+        if let Some(position) = position {
+            hints.push(format!("series-position:{position}"));
+        }
+    }
+    if let Some(duration) = known.duration_ms.filter(|ms| *ms > 0) {
+        hints.push(format!("duration-ms:{duration}"));
+    }
+    hints
 }
 
 /// `ratings` as `provider` may store them: the first of each source, and
@@ -1143,14 +1443,10 @@ pub fn default_art_kinds(kind: WorkKind) -> &'static [ImageKind] {
     }
 }
 
-/// Kinds automatic matching runs for. Tracks and photos are left to
-/// their albums or to manual identification.
-/// The work's external ids a provider could know — every kind but the
-/// scanner's `Custom` scan keys.
+/// The work's external ids a provider could know: every one, in any
+/// namespace.
 pub fn provider_ids(work: &Work) -> impl Iterator<Item = &ExternalId> {
-    work.external_ids
-        .iter()
-        .filter(|id| id.kind != ExternalIdKind::Custom)
+    work.external_ids.iter()
 }
 
 /// The best match when it clears the threshold and leads every other
@@ -1160,12 +1456,7 @@ fn confident_match(matches: Vec<plugin_types::MetadataMatch>) -> Option<External
     let mut ranked: Vec<plugin_types::MetadataMatch> = matches
         .into_iter()
         .filter(|m| m.confidence.is_finite())
-        .filter(|m| {
-            seen.insert((
-                from_wit_kind_id(m.external_id.kind),
-                m.external_id.value.clone(),
-            ))
-        })
+        .filter(|m| seen.insert((m.external_id.namespace.clone(), m.external_id.value.clone())))
         .collect();
     ranked.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
     let best = ranked.first()?;
@@ -1177,10 +1468,7 @@ fn confident_match(matches: Vec<plugin_types::MetadataMatch>) -> Option<External
     {
         return None;
     }
-    Some(ExternalId {
-        kind: from_wit_kind_id(best.external_id.kind),
-        value: best.external_id.value.clone(),
-    })
+    from_wit_id(best.external_id.clone())
 }
 
 async fn supports(plugin: &LoadedPlugin, kind: WorkKind) -> bool {
@@ -1200,11 +1488,7 @@ async fn fetch_one(
     plugin: &LoadedPlugin,
     id: &ExternalId,
 ) -> Result<MetadataPayload, MetadataError> {
-    let wit_id = plugin_types::ExternalId {
-        kind: to_wit_kind_id(id.kind),
-        value: id.value.clone(),
-    };
-    match plugin.call_fetch(wit_id).await {
+    match plugin.call_fetch(to_wit_id(id)).await {
         Ok(Ok(payload)) => Ok(metadata_payload_from_wit(payload)),
         Ok(Err(plugin_types::PluginError::RateLimited(retry_after_secs))) => {
             Err(MetadataError::RateLimited {
@@ -1265,7 +1549,7 @@ async fn fetch_image(
     language: Option<String>,
 ) -> ImageAnswer {
     let wit_id = image_types::ExternalId {
-        kind: image_kind_id(id.kind),
+        namespace: id.namespace.clone(),
         value: id.value.clone(),
     };
     match plugin
@@ -1504,6 +1788,49 @@ async fn fetch_photos(
     }
 }
 
+/// Ask `plugin` what it knows of each of `people` nothing is kept of yet,
+/// and keep it with them: a person's page reads it from the library, so it
+/// shows after the plugin is gone. A person it doesn't know is skipped;
+/// failures are logged and never returned.
+async fn fetch_people(plugin: &LoadedPlugin, storage: &dyn Storage, people: &[Credited]) {
+    for person in people {
+        let mut tag = match storage.get_tag(person.tag).await {
+            Ok(Some(tag)) => tag,
+            Ok(None) => continue,
+            Err(error) => {
+                tracing::warn!(tag = %person.tag, %error, "person lookup failed");
+                continue;
+            }
+        };
+        if !noflex_metadata::person_details(&tag.metadata.0).is_empty() {
+            continue;
+        }
+        for id in &person.ids {
+            let found = match plugin.call_fetch_person(to_wit_id(id)).await {
+                Ok(Ok(found)) => crate::registry::metadata_person_from_wit(found),
+                Ok(Err(plugin_types::PluginError::RateLimited(_))) => return,
+                Ok(Err(_)) => continue,
+                Err(error) => {
+                    tracing::debug!(plugin = %plugin.id.0, %error, "person details failed");
+                    return;
+                }
+            };
+            let details = noflex_metadata::person_details_metadata(&found.details);
+            if details.is_empty() {
+                break;
+            }
+            let incoming = serde_json::Value::Object(details);
+            if let Some(merged) = merge_tag_metadata(&tag.metadata.0, &incoming) {
+                tag.metadata = async_graphql::Json(merged);
+                if let Err(error) = storage.upsert_tag(&tag).await {
+                    tracing::warn!(tag = %person.tag, %error, "person details not stored");
+                }
+            }
+            break;
+        }
+    }
+}
+
 fn work_kind_filter(kind: WorkKind) -> WorkKindFilter {
     match kind {
         WorkKind::Movie => WorkKindFilter::Movie,
@@ -1515,48 +1842,7 @@ fn work_kind_filter(kind: WorkKind) -> WorkKindFilter {
         WorkKind::Artist => WorkKindFilter::Artist,
         WorkKind::AudioBook => WorkKindFilter::AudioBook,
         WorkKind::Photo => WorkKindFilter::Photo,
-    }
-}
-
-/// `external-id-kind` as spelled in the WIT, for search hints.
-fn wit_kind_name(kind: ExternalIdKind) -> &'static str {
-    match kind {
-        ExternalIdKind::Tmdb => "tmdb",
-        ExternalIdKind::Tvdb => "tvdb",
-        ExternalIdKind::Imdb => "imdb",
-        ExternalIdKind::MusicBrainzReleaseGroup => "music-brainz-release-group",
-        ExternalIdKind::MusicBrainzArtist => "music-brainz-artist",
-        ExternalIdKind::MusicBrainzRecording => "music-brainz-recording",
-        ExternalIdKind::AniDb => "ani-db",
-        ExternalIdKind::Custom => "custom",
-    }
-}
-
-fn image_kind_id(kind: ExternalIdKind) -> image_types::ExternalIdKind {
-    use image_types::ExternalIdKind as K;
-    match kind {
-        ExternalIdKind::Tmdb => K::Tmdb,
-        ExternalIdKind::Tvdb => K::Tvdb,
-        ExternalIdKind::Imdb => K::Imdb,
-        ExternalIdKind::MusicBrainzReleaseGroup => K::MusicBrainzReleaseGroup,
-        ExternalIdKind::MusicBrainzArtist => K::MusicBrainzArtist,
-        ExternalIdKind::MusicBrainzRecording => K::MusicBrainzRecording,
-        ExternalIdKind::AniDb => K::AniDb,
-        ExternalIdKind::Custom => K::Custom,
-    }
-}
-
-fn ratings_kind_id(kind: ExternalIdKind) -> ratings_types::ExternalIdKind {
-    use ratings_types::ExternalIdKind as K;
-    match kind {
-        ExternalIdKind::Tmdb => K::Tmdb,
-        ExternalIdKind::Tvdb => K::Tvdb,
-        ExternalIdKind::Imdb => K::Imdb,
-        ExternalIdKind::MusicBrainzReleaseGroup => K::MusicBrainzReleaseGroup,
-        ExternalIdKind::MusicBrainzArtist => K::MusicBrainzArtist,
-        ExternalIdKind::MusicBrainzRecording => K::MusicBrainzRecording,
-        ExternalIdKind::AniDb => K::AniDb,
-        ExternalIdKind::Custom => K::Custom,
+        WorkKind::Book => WorkKindFilter::Book,
     }
 }
 
@@ -1572,6 +1858,7 @@ fn ratings_work_kind(kind: WorkKind) -> ratings_types::WorkKind {
         WorkKind::Artist => K::Artist,
         WorkKind::AudioBook => K::AudioBook,
         WorkKind::Photo => K::Photo,
+        WorkKind::Book => K::Book,
     }
 }
 
@@ -1598,7 +1885,7 @@ mod tests {
     fn m(value: &str, confidence: f32) -> plugin_types::MetadataMatch {
         plugin_types::MetadataMatch {
             external_id: plugin_types::ExternalId {
-                kind: plugin_types::ExternalIdKind::Tmdb,
+                namespace: "examplecat".into(),
                 value: value.into(),
             },
             title: value.into(),
@@ -1638,6 +1925,43 @@ mod tests {
         assert_eq!(sniff_image(b"GIF89a"), Some("gif"));
         assert_eq!(sniff_image(b"<svg xmlns="), None);
         assert_eq!(sniff_image(b""), None);
+    }
+
+    #[test]
+    fn book_hints_say_what_book_providers_search_by() {
+        let id = ExternalId::new;
+        let hints = book_hints(BookHints {
+            authors: vec![(1, "Second Author".into()), (0, "First Author".into())],
+            narrators: vec![(2, "Kate Reading".into())],
+            ids: vec![
+                id("isbn", "0-7653-1688-9"),
+                id("isbn", "9780765316882"),
+                id("asin", "b002uzmlxm"),
+                id("gutenberg", "1342"),
+                id("isbn", "not an isbn"),
+            ],
+            language: Some("eng".into()),
+            publisher: Some("Tor".into()),
+            series: Some(("Mistborn".into(), Some("2".into()))),
+            duration_ms: Some(86_400_000),
+        });
+        assert_eq!(
+            hints,
+            [
+                "author:First Author",
+                "author:Second Author",
+                "narrator:Kate Reading",
+                "isbn:9780765316882",
+                "asin:B002UZMLXM",
+                "gutenberg:1342",
+                "language:en",
+                "publisher:Tor",
+                "series:Mistborn",
+                "series-position:2",
+                "duration-ms:86400000",
+            ]
+        );
+        assert!(book_hints(BookHints::default()).is_empty());
     }
 
     #[test]

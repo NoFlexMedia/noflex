@@ -44,6 +44,8 @@ pub(crate) const TOPICS: &[&str] = &[
     "scan-started",
     "scan-completed",
     "scrobble",
+    "request-changed",
+    "report-changed",
 ];
 
 /// Built-in topics whose events are about one user, delivered only as an
@@ -60,6 +62,8 @@ pub(crate) const USER_TOPICS: &[&str] = &[
     "transcode-attempted",
     "user-changed",
     "user-logged-in",
+    "request-changed",
+    "report-changed",
 ];
 
 /// The `version` a built-in topic carries: none, as the plugin API version

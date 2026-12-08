@@ -289,6 +289,7 @@ mod tests {
             events: vec![],
             event_subscriptions: vec![],
             event_batching: false,
+            enrich: false,
             event_publications: vec![],
             http_egress_hosts: vec![],
             secrets_read: vec![],
@@ -307,6 +308,9 @@ mod tests {
             embedding: None,
             inference: Default::default(),
             settings: vec![],
+            connections: None,
+            id_namespaces: vec![],
+            rating_sources: vec![],
         }
     }
 

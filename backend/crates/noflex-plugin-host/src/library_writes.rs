@@ -522,26 +522,11 @@ async fn import_user_state(
 }
 
 fn external_ids(work: &Work) -> Vec<types::ExternalId> {
-    use noflex_core::model::ExternalIdKind as Core;
-    use types::ExternalIdKind as Wit;
     work.external_ids
         .iter()
-        .filter_map(|id| {
-            let kind = match id.kind {
-                Core::Tmdb => Wit::Tmdb,
-                Core::Tvdb => Wit::Tvdb,
-                Core::Imdb => Wit::Imdb,
-                Core::MusicBrainzReleaseGroup => Wit::MusicBrainzReleaseGroup,
-                Core::MusicBrainzArtist => Wit::MusicBrainzArtist,
-                Core::MusicBrainzRecording => Wit::MusicBrainzRecording,
-                Core::AniDb => Wit::AniDb,
-                // The scanner's own keys mean nothing elsewhere.
-                Core::Custom => return None,
-            };
-            Some(types::ExternalId {
-                kind,
-                value: id.value.clone(),
-            })
+        .map(|id| types::ExternalId {
+            namespace: id.namespace.clone(),
+            value: id.value.clone(),
         })
         .collect()
 }
@@ -559,6 +544,7 @@ fn work_kind(kind: noflex_core::model::WorkKind) -> types::WorkKind {
         Core::Artist => Wit::Artist,
         Core::AudioBook => Wit::AudioBook,
         Core::Photo => Wit::Photo,
+        Core::Book => Wit::Book,
     }
 }
 

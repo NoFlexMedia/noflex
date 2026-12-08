@@ -52,6 +52,7 @@ async fn lookup_work_by_id_returns_inserted_work() {
         community_rating: None,
         locked_fields: vec![],
         metadata_provider: None,
+        scan_key: None,
         added_at: OffsetDateTime::now_utc(),
         updated_at: OffsetDateTime::now_utc(),
     };

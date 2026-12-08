@@ -23,6 +23,8 @@ interface types {
         artist,
         audio-book,
         photo,
+        /// An ebook.
+        book,
     }
 
     enum image-kind {
@@ -39,21 +41,17 @@ interface types {
         art,
     }
 
-    enum external-id-kind {
-        tmdb,
-        tvdb,
-        imdb,
-        music-brainz-release-group,
-        music-brainz-artist,
-        music-brainz-recording,
-        ani-db,
-        /// Plugin-defined; pair with a namespace prefix in `value`
-        /// (e.g. "fanart:tv:81189") to avoid collisions across plugins.
-        custom,
-    }
-
+    /// An identifier in a namespace: a provider's record of something, or
+    /// a standard identifier. `isbn` (ISBN-13 digits; ISBN-10s are
+    /// converted), `asin` (uppercase) and `imdb` (`tt…`, `nm…`) are the
+    /// host's own, and it normalizes them; any other namespace is a
+    /// plugin's, declared in its manifest's `[[id_namespaces]]` (`tmdb`,
+    /// `tvdb`, `musicbrainz-release-group`, `open-library`). Namespaces are
+    /// lowercase ASCII letters, digits and hyphens. A value is read together
+    /// with the kind of what it names: one provider's film and series ids
+    /// may overlap.
     record external-id {
-        kind: external-id-kind,
+        namespace: string,
         value: string,
     }
 
@@ -64,10 +62,15 @@ interface types {
         /// Hints from the scanner (e.g., parsed folder path) to disambiguate
         /// matches. Plugin authors should treat these as advisory. For
         /// season and episode searches the host sends
-        /// `parent-external-id:<kind>:<value>` (one per id of the parent
-        /// series, `<kind>` spelled as in `external-id-kind`, e.g. `tmdb`),
+        /// `parent-external-id:<namespace>:<value>` (one per id of the parent
+        /// series, `<namespace>` as in `external-id`, e.g. `tmdb`),
         /// `season:<n>`, and for episodes `episode:<n>`, so a provider can
-        /// derive the child's id.
+        /// derive the child's id. For books and audiobooks it sends what it
+        /// knows of `author:<name>` and `narrator:<name>` (one per person,
+        /// in billing order), `isbn:<13 digits>`, `asin:<ASIN>`,
+        /// `gutenberg:<n>`, `language:<ISO 639-1>`, `publisher:<name>`,
+        /// `series:<name>`, `series-position:<n>`, and for an audiobook
+        /// `duration-ms:<n>`, its recording's runtime.
         hints: list<string>,
     }
 
@@ -105,8 +108,18 @@ interface types {
         role: option<string>,
         character: option<string>,
         /// The provider's ids for the person, which its `image.fetch`
-        /// answers with their photo (kind `primary`).
+        /// answers with their photo (kind `primary`) and its
+        /// `metadata.fetch-person` with the rest of what it knows of them.
         external-ids: list<external-id>,
+        /// What the provider knows of the person themselves, where it says
+        /// in the same answer; `metadata.fetch-person` fills them otherwise.
+        /// The host keeps them with the person, so they show after the
+        /// provider is gone.
+        biography: option<string>,
+        /// ISO 8601 dates: `YYYY`, `YYYY-MM` or `YYYY-MM-DD`.
+        born: option<string>,
+        died: option<string>,
+        birthplace: option<string>,
     }
 
     /// One source's rating of a work, on that source's own scale.
@@ -152,6 +165,55 @@ interface types {
         keywords: list<string>,
         /// Production budget in US dollars, when known.
         budget-usd: option<u64>,
+        /// For a book or an audiobook.
+        book: option<book-details>,
+    }
+
+    /// One series a book belongs to.
+    record book-series {
+        name: string,
+        /// Its place in the series as the provider writes it ("3", "2.5").
+        position: option<string>,
+        external-ids: list<external-id>,
+    }
+
+    /// One chapter of a recording or a book.
+    record chapter-mark {
+        title: string,
+        start-ms: s64,
+        length-ms: s64,
+    }
+
+    /// What a book's or an audiobook's payload carries beyond a film's.
+    /// The payload's people carry its contributors, `role` saying which
+    /// ("Author", "Narrator", "Translator", "Editor", "Illustrator"), and
+    /// `release-date` is this edition's or recording's.
+    record book-details {
+        subtitle: option<string>,
+        series: list<book-series>,
+        publisher: option<string>,
+        imprint: option<string>,
+        /// ISO 639-1 code of the edition's language.
+        language: option<string>,
+        /// ISO 8601 date the work itself was first published.
+        original-publication-date: option<string>,
+        /// The edition's own name ("Revised edition", "Omnibus").
+        edition-title: option<string>,
+        page-count: option<u32>,
+        /// For a recording: whether it's abridged, when the provider says.
+        abridged: option<bool>,
+        /// For a recording: a dramatised or full-cast production.
+        dramatized: bool,
+        /// A recording's chapters, timed for a recording `chapters-runtime-ms`
+        /// long. The host applies them only to a recording that long.
+        chapters: list<chapter-mark>,
+        chapters-runtime-ms: option<s64>,
+        /// The publisher's own sound before the first chapter's content
+        /// and after the last (Audible's brand intro and outro), which a
+        /// recording stripped of them lacks: the host shifts the chapters
+        /// by the lead-in for one that's shorter by both.
+        chapters-lead-in-ms: option<s64>,
+        chapters-lead-out-ms: option<s64>,
     }
 
     record image-meta {
@@ -264,6 +326,13 @@ interface types {
         custom(custom-event),
         /// Enriched playback for the acting user's linked account only.
         scrobble(scrobble-event),
+        /// A viewer's request for a title moved: made, decided, changed by
+        /// an administrator, or on its way through acquisition. Once per
+        /// transition, never per progress report.
+        request-changed(request-changed-event),
+        /// A viewer's problem report moved: made, joined by someone seeing
+        /// the same problem, commented on, resolved or reopened.
+        report-changed(report-changed-event),
     }
 
     /// IDs the host knows about the occurrence; not authority to act on them.
@@ -284,6 +353,111 @@ interface types {
         version: u32,
         scope: event-scope,
         payload: event-payload,
+    }
+
+    /// What happened to a request, for `request-changed`.
+    enum request-action {
+        /// A viewer asked, or a request made in a service itself arrived.
+        created,
+        /// Another viewer asked for the same title and joined the request.
+        joined,
+        approved,
+        rejected,
+        /// An administrator changed what it asks for or where it goes.
+        edited,
+        /// Its acquisition moved on: handed over, searching, downloading, …
+        status-changed,
+        partly-available,
+        available,
+        failed,
+        cancelled,
+        retried,
+    }
+
+    /// Where a request is. Only the library makes it available.
+    enum request-status {
+        pending,
+        approved,
+        rejected,
+        submitted,
+        searching,
+        awaiting-release,
+        queued,
+        downloading,
+        importing,
+        partially-available,
+        available,
+        failed,
+        cancelled,
+    }
+
+    record request-changed-event {
+        /// The request's UUID.
+        request: string,
+        action: request-action,
+        /// `movie` or `series`.
+        kind: work-kind,
+        title: string,
+        year: option<s32>,
+        external-ids: list<external-id>,
+        quality-4k: bool,
+        /// Seasons asked for; empty for a film or a whole series.
+        seasons: list<u32>,
+        /// Where it is now.
+        status: request-status,
+        /// Who acted; none for the server (a sync, a scan).
+        actor: option<user-id>,
+        /// Who asked; none for a request made in a service by someone
+        /// without an account here.
+        requester: option<user-id>,
+        /// What an administrator said deciding or changing it.
+        note: option<string>,
+        /// What changed, for `edited` ("Quality: Standard → 4K"); what went
+        /// wrong, for `failed`.
+        detail: option<string>,
+    }
+
+    /// What happened to a problem report, for `report-changed`.
+    enum report-action {
+        created,
+        /// Another viewer saw the same problem and joined the report.
+        joined,
+        commented,
+        resolved,
+        reopened,
+    }
+
+    /// What kind of problem a viewer reported.
+    enum report-category {
+        video,
+        audio,
+        subtitles,
+        /// It won't play at all.
+        playback,
+        /// The wrong title or details: a bad match, artwork or description.
+        metadata,
+        other,
+    }
+
+    /// A problem report. It names only the library's own ids, never a
+    /// provider's.
+    record report-changed-event {
+        /// The report's UUID.
+        report: string,
+        action: report-action,
+        category: report-category,
+        /// What was reported: a film, a series, or an episode.
+        work: work-id,
+        /// The version and file it was about, when there was one.
+        edition: option<edition-id>,
+        media-file: option<media-file-id>,
+        /// The work as a viewer reads it: an episode's with its series and
+        /// number ("Caminandes · S1E2 · Gran Dillama").
+        title: string,
+        /// Who acted; none for the server.
+        actor: option<user-id>,
+        /// Who reported it; none once their account is gone.
+        reporter: option<user-id>,
     }
 
     /// Scrobble state machine (the Trakt `/scrobble/start|pause|stop`

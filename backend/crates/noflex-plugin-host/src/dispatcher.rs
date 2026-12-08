@@ -8,7 +8,10 @@ use std::{
 
 use noflex_core::{
     MediaFileId, UserId, WorkId, WorkKind,
-    events::{AnalysisFeature, BackgroundEventTask, DomainEvent, DomainEventBus, EventChange},
+    events::{
+        AnalysisFeature, BackgroundEventTask, DomainEvent, DomainEventBus, EventChange,
+        ReportAction, ReportChange, RequestAction, RequestChange,
+    },
 };
 use tokio::{sync::broadcast::error::RecvError, task::JoinHandle};
 
@@ -162,6 +165,10 @@ fn dispatch(
 enum DirectScope {
     Unbound,
     User(UserId),
+    /// About a user's own doing, but with no account here to name (a
+    /// request someone made in Seerr itself): only a grant for everyone
+    /// covers it.
+    NoUser,
 }
 
 impl DirectScope {
@@ -186,13 +193,23 @@ impl DirectScope {
             {
                 Some(Self::Unbound)
             }
+            None if matches!(
+                &event.payload,
+                wit::EventPayload::RequestChanged(_) | wit::EventPayload::ReportChanged(_)
+            ) =>
+            {
+                Some(Self::NoUser)
+            }
             None => None,
         }
     }
 
     fn allows(&self, grants: &GrantSet, plugin: &PluginId, topic: &str) -> bool {
-        let Self::User(user) = self else { return true };
-        grants.user_event_allowed(&plugin.0, topic, *user)
+        match self {
+            Self::Unbound => true,
+            Self::User(user) => grants.user_event_allowed(&plugin.0, topic, *user),
+            Self::NoUser => grants.user_event_for_everyone(&plugin.0, topic),
+        }
     }
 }
 
@@ -410,6 +427,25 @@ fn to_envelope(id: uuid::Uuid, event: DomainEvent, version: u32) -> Option<wit::
                 removed_works: ids(removed_works),
             })
         }
+        DomainEvent::RequestChanged(change) => {
+            let change = *change;
+            scope.user = change.requester.map(|user| user.to_string());
+            scope.work = change.work.map(|work| work.to_string());
+            scope.kind = Some(work_kind_to_wit(change.kind));
+            P::RequestChanged(request_to_wit(change)?)
+        }
+        DomainEvent::ReportChanged(change) => {
+            let change = *change;
+            if change.kind == WorkKind::Photo {
+                return None;
+            }
+            scope.user = change.reporter.map(|user| user.to_string());
+            scope.library = Some(change.library.to_string());
+            scope.work = Some(change.work.to_string());
+            scope.media_file = change.media_file.map(|file| file.to_string());
+            scope.kind = Some(work_kind_to_wit(change.kind));
+            P::ReportChanged(report_to_wit(change)?)
+        }
         DomainEvent::Custom(custom) => P::Custom(wit::CustomEvent {
             topic: custom.topic,
             data: custom.payload.to_vec(),
@@ -421,6 +457,87 @@ fn to_envelope(id: uuid::Uuid, event: DomainEvent, version: u32) -> Option<wit::
     Some(wit::EventEnvelope {
         version,
         ..envelope(id, scope, payload)
+    })
+}
+
+/// A request change as the guest's payload; `None` for a status this host
+/// doesn't know.
+fn request_to_wit(change: RequestChange) -> Option<wit::RequestChangedEvent> {
+    use wit::RequestStatus as S;
+    let status = match change.status {
+        "pending" => S::Pending,
+        "approved" => S::Approved,
+        "rejected" => S::Rejected,
+        "submitted" => S::Submitted,
+        "searching" => S::Searching,
+        "awaiting_release" => S::AwaitingRelease,
+        "queued" => S::Queued,
+        "downloading" => S::Downloading,
+        "importing" => S::Importing,
+        "partially_available" => S::PartiallyAvailable,
+        "available" => S::Available,
+        "failed" => S::Failed,
+        "cancelled" => S::Cancelled,
+        _ => return None,
+    };
+    Some(wit::RequestChangedEvent {
+        request: change.request.to_string(),
+        action: match change.action {
+            RequestAction::Created => wit::RequestAction::Created,
+            RequestAction::Joined => wit::RequestAction::Joined,
+            RequestAction::Approved => wit::RequestAction::Approved,
+            RequestAction::Rejected => wit::RequestAction::Rejected,
+            RequestAction::Edited => wit::RequestAction::Edited,
+            RequestAction::StatusChanged => wit::RequestAction::StatusChanged,
+            RequestAction::PartlyAvailable => wit::RequestAction::PartlyAvailable,
+            RequestAction::Available => wit::RequestAction::Available,
+            RequestAction::Failed => wit::RequestAction::Failed,
+            RequestAction::Cancelled => wit::RequestAction::Cancelled,
+            RequestAction::Retried => wit::RequestAction::Retried,
+        },
+        kind: work_kind_to_wit(change.kind),
+        title: change.title,
+        year: change.year,
+        external_ids: crate::scrobbler::event_ids(&change.external_ids),
+        quality_4k: change.quality_4k,
+        seasons: change.seasons,
+        status,
+        actor: change.actor.map(|user| user.to_string()),
+        requester: change.requester.map(|user| user.to_string()),
+        note: change.note,
+        detail: change.detail,
+    })
+}
+
+/// A report change as the guest's payload; `None` for a category this host
+/// doesn't know.
+fn report_to_wit(change: ReportChange) -> Option<wit::ReportChangedEvent> {
+    use wit::ReportCategory as C;
+    let category = match change.category {
+        "video" => C::Video,
+        "audio" => C::Audio,
+        "subtitles" => C::Subtitles,
+        "playback" => C::Playback,
+        "metadata" => C::Metadata,
+        "other" => C::Other,
+        _ => return None,
+    };
+    Some(wit::ReportChangedEvent {
+        report: change.report.to_string(),
+        action: match change.action {
+            ReportAction::Created => wit::ReportAction::Created,
+            ReportAction::Joined => wit::ReportAction::Joined,
+            ReportAction::Commented => wit::ReportAction::Commented,
+            ReportAction::Resolved => wit::ReportAction::Resolved,
+            ReportAction::Reopened => wit::ReportAction::Reopened,
+        },
+        category,
+        work: change.work.to_string(),
+        edition: change.edition.map(|edition| edition.to_string()),
+        media_file: change.media_file.map(|file| file.to_string()),
+        title: change.title,
+        actor: change.actor.map(|user| user.to_string()),
+        reporter: change.reporter.map(|user| user.to_string()),
     })
 }
 
@@ -479,6 +596,53 @@ mod tests {
             .await
             .expect("grant");
         assert!(scope.allows(&grants.current(), &plugin, "user-logged-in"));
+    }
+
+    #[tokio::test]
+    async fn a_request_without_an_account_reaches_only_grants_for_everyone() {
+        let change = |requester| {
+            DomainEvent::RequestChanged(Box::new(RequestChange {
+                request: noflex_core::MediaRequestId::new(),
+                action: RequestAction::Created,
+                kind: WorkKind::Movie,
+                title: "Heat".into(),
+                year: Some(1995),
+                external_ids: Vec::new(),
+                quality_4k: false,
+                seasons: Vec::new(),
+                status: "pending",
+                actor: None,
+                requester,
+                work: None,
+                note: None,
+                detail: None,
+            }))
+        };
+        let user = UserId::new();
+        let plugin = PluginId("notifier".into());
+        let grants = PluginGrants::default();
+        let grant = |users| crate::PluginGrant::UserEvents {
+            topic: "request-changed".into(),
+            users,
+        };
+        grants
+            .set(&plugin.0, grant(crate::EventAudience::Users(vec![user])))
+            .await
+            .expect("grant");
+        let theirs = to_envelope(uuid::Uuid::now_v7(), change(Some(user)), 0).unwrap();
+        let nobodys = to_envelope(uuid::Uuid::now_v7(), change(None), 0).unwrap();
+        let allows = |event: &wit::EventEnvelope| {
+            DirectScope::of(event)
+                .unwrap()
+                .allows(&grants.current(), &plugin, "request-changed")
+        };
+        assert!(allows(&theirs));
+        assert!(!allows(&nobodys), "no named user covers nobody");
+        grants
+            .set(&plugin.0, grant(crate::EventAudience::Everyone))
+            .await
+            .expect("grant");
+        assert!(allows(&nobodys));
     }
 
     #[test]

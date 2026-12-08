@@ -12,7 +12,10 @@ use thiserror::Error;
 
 use crate::{
     HostError, PluginId, PluginManifest, SecretStore,
-    manifest::{SettingKind, setting_string},
+    manifest::{
+        CONNECTIONS_KEY, ConnectionsSpec, SettingKind, SettingSpec, connection_secret_key,
+        setting_string,
+    },
 };
 
 /// The server's `[plugin.per_plugin_config.<id>]` stanzas, by plugin id.
@@ -69,6 +72,12 @@ pub enum SettingsError {
     Required { key: String, label: String },
     #[error("plugin settings need storage")]
     NoStorage,
+    #[error("The plugin takes no connections")]
+    NoConnections,
+    #[error("The plugin has no connection “{0}”")]
+    UnknownConnection(String),
+    #[error("The plugin takes at most {0} connections")]
+    TooManyConnections(u32),
     #[error(transparent)]
     Storage(#[from] StorageError),
     #[error(transparent)]
@@ -81,7 +90,13 @@ impl SettingsError {
     pub fn is_bad_input(&self) -> bool {
         matches!(
             self,
-            Self::NotLoaded | Self::UnknownKey(_) | Self::Invalid { .. } | Self::Required { .. }
+            Self::NotLoaded
+                | Self::UnknownKey(_)
+                | Self::Invalid { .. }
+                | Self::Required { .. }
+                | Self::NoConnections
+                | Self::UnknownConnection(_)
+                | Self::TooManyConnections(_)
         )
     }
 }
@@ -122,10 +137,318 @@ pub(crate) fn render(
             table.insert(spec.key.clone(), default.clone());
         }
     }
+    if let Some(spec) = &manifest.connections {
+        // Stored connections replace whatever config.toml lists; without
+        // any, config.toml's `[[connections]]` pass through as written.
+        let stored = stored_connections(admin);
+        if !stored.is_empty() || !table.contains_key(CONNECTIONS_KEY) {
+            let rendered = stored
+                .iter()
+                .map(|c| toml::Value::Table(c.render(spec)))
+                .collect();
+            table.insert(CONNECTIONS_KEY.to_string(), toml::Value::Array(rendered));
+        }
+    } else {
+        table.remove(CONNECTIONS_KEY);
+    }
     toml::to_string(&table).unwrap_or_else(|e| {
         tracing::warn!(plugin = %manifest.plugin_id, error = %e, "plugin config doesn't render");
         String::new()
     })
+}
+
+/// One server an administrator added under a manifest's `[connections]`,
+/// as storage keeps it: its non-secret values as strings, keyed by field.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct StoredConnection {
+    /// A UUID the host mints; the guest addresses the connection by it.
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub values: BTreeMap<String, String>,
+}
+
+impl StoredConnection {
+    /// The table the guest gets for this connection: `id`, `name`, then
+    /// each non-secret field's typed value or default.
+    fn render(&self, spec: &ConnectionsSpec) -> toml::Table {
+        let mut table = toml::Table::new();
+        table.insert("id".into(), toml::Value::String(self.id.clone()));
+        table.insert("name".into(), toml::Value::String(self.name.clone()));
+        for field in spec.fields.iter().filter(|f| f.kind != SettingKind::Secret) {
+            let value = self
+                .values
+                .get(&field.key)
+                .and_then(|raw| field.parse_value(raw).ok())
+                .or_else(|| field.default.clone());
+            if let Some(value) = value {
+                table.insert(field.key.clone(), value);
+            }
+        }
+        table
+    }
+}
+
+/// The connections kept in an administrator's settings, in order.
+pub(crate) fn stored_connections(admin: &BTreeMap<String, String>) -> Vec<StoredConnection> {
+    admin
+        .get(CONNECTIONS_KEY)
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or_default()
+}
+
+/// One connection as clients see it.
+#[derive(Debug, Clone, SimpleObject)]
+#[graphql(name = "PluginConnection")]
+pub struct PluginConnection {
+    pub id: String,
+    pub name: String,
+    /// Each field of the plugin's connection schema with its value here; a
+    /// secret's value is never included, only whether it's set.
+    pub values: Vec<PluginSetting>,
+}
+
+/// What each connection of a plugin holds, for drawing its form.
+#[derive(Debug, Clone, SimpleObject)]
+#[graphql(name = "PluginConnectionSchema")]
+pub struct PluginConnectionSchema {
+    pub label: String,
+    pub description: Option<String>,
+    pub max: u32,
+    pub fields: Vec<PluginSetting>,
+}
+
+fn unset(spec: &SettingSpec) -> PluginSetting {
+    PluginSetting {
+        key: spec.key.clone(),
+        label: spec.label.clone(),
+        description: spec.description.clone(),
+        kind: spec.kind,
+        required: spec.required,
+        choices: spec.choices.clone().unwrap_or_default(),
+        default: spec.default_string(),
+        value: None,
+        is_set: false,
+        source: SettingSource::Unset,
+    }
+}
+
+/// `manifest`'s connection schema, or `None` when it takes none.
+pub(crate) fn connection_schema(manifest: &PluginManifest) -> Option<PluginConnectionSchema> {
+    let spec = manifest.connections.as_ref()?;
+    Some(PluginConnectionSchema {
+        label: spec.label.clone(),
+        description: spec.description.clone(),
+        max: spec.max,
+        fields: spec.fields.iter().map(unset).collect(),
+    })
+}
+
+/// Every stored connection of `manifest`'s plugin, resolved for clients.
+/// `admin_secrets` are the secret keys storage holds for the plugin.
+pub(crate) fn connections_view(
+    manifest: &PluginManifest,
+    admin: &BTreeMap<String, String>,
+    admin_secrets: &[String],
+) -> Vec<PluginConnection> {
+    let Some(spec) = &manifest.connections else {
+        return Vec::new();
+    };
+    stored_connections(admin)
+        .into_iter()
+        .map(|connection| {
+            let values = spec
+                .fields
+                .iter()
+                .map(|field| {
+                    let mut setting = unset(field);
+                    if field.kind == SettingKind::Secret {
+                        let key = connection_secret_key(&connection.id, &field.key);
+                        if admin_secrets.contains(&key) {
+                            setting.source = SettingSource::Admin;
+                        }
+                    } else if let Some(raw) = connection
+                        .values
+                        .get(&field.key)
+                        .filter(|raw| field.parse_value(raw).is_ok())
+                    {
+                        setting.value = Some(raw.clone());
+                        setting.source = SettingSource::Admin;
+                    } else if let Some(default) = field.default_string() {
+                        setting.value = Some(default);
+                        setting.source = SettingSource::Default;
+                    }
+                    setting.is_set = setting.source != SettingSource::Unset;
+                    setting
+                })
+                .collect();
+            PluginConnection {
+                id: connection.id,
+                name: connection.name,
+                values,
+            }
+        })
+        .collect()
+}
+
+/// What saving one connection writes: the connection list with it added or
+/// replaced, and its secret fields. `id` names the connection to replace,
+/// or `None` to add one under a new id. Absent fields keep their value
+/// when replacing; a `None` or empty value clears it, which a required
+/// field without a default refuses.
+pub(crate) fn plan_connection(
+    manifest: &PluginManifest,
+    admin: &BTreeMap<String, String>,
+    admin_secrets: &[String],
+    id: Option<&str>,
+    name: &str,
+    changes: Vec<(String, Option<String>)>,
+) -> Result<(String, Vec<PluginSettingWrite>), SettingsError> {
+    let spec = manifest
+        .connections
+        .as_ref()
+        .ok_or(SettingsError::NoConnections)?;
+    let mut list = stored_connections(admin);
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 64 {
+        return Err(SettingsError::Invalid {
+            key: "name".into(),
+            label: "Name".into(),
+            reason: "must be between 1 and 64 characters".into(),
+        });
+    }
+    let index = match id {
+        Some(id) => Some(
+            list.iter()
+                .position(|c| c.id == id)
+                .ok_or_else(|| SettingsError::UnknownConnection(id.to_string()))?,
+        ),
+        None if list.len() >= spec.max as usize => {
+            return Err(SettingsError::TooManyConnections(spec.max));
+        }
+        None => None,
+    };
+    if list
+        .iter()
+        .enumerate()
+        .any(|(i, c)| Some(i) != index && c.name.eq_ignore_ascii_case(name))
+    {
+        return Err(SettingsError::Invalid {
+            key: "name".into(),
+            label: "Name".into(),
+            reason: "is already used by another connection".into(),
+        });
+    }
+    let mut connection = match index {
+        Some(i) => list[i].clone(),
+        None => StoredConnection {
+            id: uuid::Uuid::now_v7().to_string(),
+            name: String::new(),
+            values: BTreeMap::new(),
+        },
+    };
+    connection.name = name.to_string();
+    let mut writes = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for (key, value) in changes {
+        let field = spec
+            .field(&key)
+            .ok_or_else(|| SettingsError::UnknownKey(key.clone()))?;
+        let invalid = |reason: &str| SettingsError::Invalid {
+            key: key.clone(),
+            label: field.label.clone(),
+            reason: reason.to_string(),
+        };
+        if seen.contains(&key) {
+            return Err(invalid("is listed twice"));
+        }
+        seen.push(key.clone());
+        let value = match value.filter(|v| !v.is_empty()) {
+            Some(raw) if raw.len() > crate::dispatch::MAX_SECRET_VALUE_BYTES => {
+                return Err(invalid("is too long"));
+            }
+            Some(raw) => Some(setting_string(
+                &field.parse_value(&raw).map_err(|reason| invalid(&reason))?,
+            )),
+            None => None,
+        };
+        if field.kind == SettingKind::Secret {
+            writes.push(PluginSettingWrite {
+                key: connection_secret_key(&connection.id, &key),
+                value,
+                secret: true,
+            });
+        } else {
+            match value {
+                Some(value) => connection.values.insert(key, value),
+                None => connection.values.remove(&key),
+            };
+        }
+    }
+    for field in spec.fields.iter().filter(|f| f.required) {
+        let set = if field.kind == SettingKind::Secret {
+            let key = connection_secret_key(&connection.id, &field.key);
+            match writes.iter().find(|w| w.key == key) {
+                Some(write) => write.value.is_some(),
+                None => admin_secrets.contains(&key),
+            }
+        } else {
+            connection.values.contains_key(&field.key) || field.default.is_some()
+        };
+        if !set {
+            return Err(SettingsError::Required {
+                key: field.key.clone(),
+                label: field.label.clone(),
+            });
+        }
+    }
+    let id = connection.id.clone();
+    match index {
+        Some(i) => list[i] = connection,
+        None => list.push(connection),
+    }
+    writes.push(list_write(&list));
+    Ok((id, writes))
+}
+
+/// What deleting connection `id` writes: the list without it, and every
+/// secret it held cleared.
+pub(crate) fn plan_connection_delete(
+    manifest: &PluginManifest,
+    admin: &BTreeMap<String, String>,
+    id: &str,
+) -> Result<Vec<PluginSettingWrite>, SettingsError> {
+    let spec = manifest
+        .connections
+        .as_ref()
+        .ok_or(SettingsError::NoConnections)?;
+    let mut list = stored_connections(admin);
+    let before = list.len();
+    list.retain(|c| c.id != id);
+    if list.len() == before {
+        return Err(SettingsError::UnknownConnection(id.to_string()));
+    }
+    let mut writes: Vec<PluginSettingWrite> = spec
+        .fields
+        .iter()
+        .filter(|f| f.kind == SettingKind::Secret)
+        .map(|f| PluginSettingWrite {
+            key: connection_secret_key(id, &f.key),
+            value: None,
+            secret: true,
+        })
+        .collect();
+    writes.push(list_write(&list));
+    Ok(writes)
+}
+
+fn list_write(list: &[StoredConnection]) -> PluginSettingWrite {
+    PluginSettingWrite {
+        key: CONNECTIONS_KEY.to_string(),
+        value: (!list.is_empty())
+            .then(|| serde_json::to_string(list).unwrap_or_else(|_| "[]".into())),
+        secret: false,
+    }
 }
 
 /// Every setting `manifest` declares, resolved the way [`render`] and
@@ -364,6 +687,180 @@ mod tests {
         );
         assert!(matches!(
             plan(None, &[("retries", Some("1")), ("retries", None)]),
+            Err(SettingsError::Invalid { .. })
+        ));
+    }
+
+    fn arr_manifest() -> PluginManifest {
+        PluginManifest::from_bytes(
+            br#"
+                manifest_version = 1
+                plugin_id = "sonarr"
+                display_name = "Sonarr"
+                version = "0.1.0"
+                noflex_api_version = "0.1"
+                capabilities = ["secrets.read"]
+                secrets_read = ["api_key"]
+
+                [connections]
+                label = "Server"
+                max = 2
+
+                [[connections.fields]]
+                key = "url"
+                label = "URL"
+                kind = "url"
+                required = true
+
+                [[connections.fields]]
+                key = "api_key"
+                label = "API key"
+                kind = "secret"
+                required = true
+
+                [[connections.fields]]
+                key = "is_4k"
+                label = "4K"
+                kind = "boolean"
+                default = false
+            "#,
+        )
+        .unwrap()
+    }
+
+    fn apply(
+        admin: &mut BTreeMap<String, String>,
+        secrets: &mut Vec<String>,
+        writes: &[PluginSettingWrite],
+    ) {
+        for w in writes {
+            match (w.secret, &w.value) {
+                (true, Some(_)) => secrets.push(w.key.clone()),
+                (true, None) => secrets.retain(|k| k != &w.key),
+                (false, Some(v)) => {
+                    admin.insert(w.key.clone(), v.clone());
+                }
+                (false, None) => {
+                    admin.remove(&w.key);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn connections_render_with_defaults_and_keep_secrets_apart() {
+        let manifest = arr_manifest();
+        let (mut admin, mut secrets) = (BTreeMap::new(), Vec::new());
+        let values = |url: &str| {
+            vec![
+                ("url".to_string(), Some(url.to_string())),
+                ("api_key".to_string(), Some("k".to_string())),
+            ]
+        };
+        let (first, writes) = plan_connection(
+            &manifest,
+            &admin,
+            &secrets,
+            None,
+            "Main",
+            values("https://a.example"),
+        )
+        .expect("valid");
+        apply(&mut admin, &mut secrets, &writes);
+        assert_eq!(secrets, [connection_secret_key(&first, "api_key")]);
+
+        let rendered: toml::Table = toml::from_str(&render(&manifest, None, &admin)).unwrap();
+        let list = rendered[CONNECTIONS_KEY].as_array().unwrap();
+        let only = list[0].as_table().unwrap();
+        assert_eq!(only["id"].as_str(), Some(first.as_str()));
+        assert_eq!(only["url"].as_str(), Some("https://a.example"));
+        assert_eq!(only["is_4k"].as_bool(), Some(false), "typed default");
+        assert!(!only.contains_key("api_key"), "secrets stay out of config");
+
+        assert!(
+            matches!(
+                plan_connection(
+                    &manifest,
+                    &admin,
+                    &secrets,
+                    None,
+                    "main",
+                    values("https://b.example")
+                ),
+                Err(SettingsError::Invalid { .. })
+            ),
+            "names are unique"
+        );
+        let (_, writes) = plan_connection(
+            &manifest,
+            &admin,
+            &secrets,
+            None,
+            "4K",
+            values("https://b.example"),
+        )
+        .unwrap();
+        apply(&mut admin, &mut secrets, &writes);
+        assert!(matches!(
+            plan_connection(
+                &manifest,
+                &admin,
+                &secrets,
+                None,
+                "Third",
+                values("https://c.example")
+            ),
+            Err(SettingsError::TooManyConnections(2))
+        ));
+
+        // Leaving a field out keeps it; the secret stays set.
+        let (_, writes) = plan_connection(
+            &manifest,
+            &admin,
+            &secrets,
+            Some(&first),
+            "Main",
+            vec![("is_4k".into(), Some("true".into()))],
+        )
+        .unwrap();
+        apply(&mut admin, &mut secrets, &writes);
+        let view = connections_view(&manifest, &admin, &secrets);
+        let main = &view[0];
+        let field = |key: &str| main.values.iter().find(|v| v.key == key).unwrap();
+        assert_eq!(field("url").value.as_deref(), Some("https://a.example"));
+        assert_eq!(field("is_4k").value.as_deref(), Some("true"));
+        assert!(field("api_key").is_set && field("api_key").value.is_none());
+
+        let writes = plan_connection_delete(&manifest, &admin, &first).unwrap();
+        apply(&mut admin, &mut secrets, &writes);
+        assert_eq!(connections_view(&manifest, &admin, &secrets).len(), 1);
+        assert!(!secrets.contains(&connection_secret_key(&first, "api_key")));
+    }
+
+    #[test]
+    fn a_connection_needs_its_required_fields() {
+        let manifest = arr_manifest();
+        let admin = BTreeMap::new();
+        assert!(matches!(
+            plan_connection(
+                &manifest,
+                &admin,
+                &[],
+                None,
+                "Main",
+                vec![("url".into(), Some("https://a.example".into()))]
+            ),
+            Err(SettingsError::Required { .. })
+        ));
+        assert!(matches!(
+            plan_connection(
+                &manifest,
+                &admin,
+                &[],
+                None,
+                "Main",
+                vec![("url".into(), Some("ftp://x".into()))]
+            ),
             Err(SettingsError::Invalid { .. })
         ));
     }

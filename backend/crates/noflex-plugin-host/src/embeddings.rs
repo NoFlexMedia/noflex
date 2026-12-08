@@ -429,6 +429,7 @@ mod tests {
             metadata_status: noflex_core::MetadataStatus::Unconfirmed,
             locked_fields: vec![],
             metadata_provider: None,
+            scan_key: None,
             added_at: now,
             updated_at: now,
         }

@@ -145,7 +145,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
+name = "noflex-fixture-acquisition"
+version = "0.0.1"
+dependencies = [
+ "wit-bindgen",
+]
+
+[[package]]
 name = "noflex-fixture-artwork"
+version = "0.0.1"
+dependencies = [
+ "wit-bindgen",
+]
+
+[[package]]
+name = "noflex-fixture-book-fill"
 version = "0.0.1"
 dependencies = [
  "wit-bindgen",
@@ -160,6 +174,13 @@ dependencies = [
 
 [[package]]
 name = "noflex-fixture-embedder"
+version = "0.0.1"
+dependencies = [
+ "wit-bindgen",
+]
+
+[[package]]
+name = "noflex-fixture-examplecat"
 version = "0.0.1"
 dependencies = [
  "wit-bindgen",

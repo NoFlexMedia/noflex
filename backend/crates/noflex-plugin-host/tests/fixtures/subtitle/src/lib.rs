@@ -40,7 +40,7 @@ struct Fixture;
 
 fn ids(ids: &[ExternalId]) -> String {
     ids.iter()
-        .map(|id| format!("{:?}={}", id.kind, id.value))
+        .map(|id| format!("{}={}", id.namespace, id.value))
         .collect::<Vec<_>>()
         .join(",")
 }

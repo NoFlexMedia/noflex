@@ -4,7 +4,7 @@ display_name = "Notifier Test Fixture"
 version = "0.0.1"
 noflex_api_version = "0.1"
 hooks = ["event-consumer"]
-events = ["work-added", "work-played", "favorite", "progress-at-stop", "playback-started", "playback-stopped"]
+events = ["work-added", "work-played", "favorite", "progress-at-stop", "playback-started", "playback-stopped", "request-changed", "report-changed"]
 capabilities = ["events.subscribe"]
 license = "AGPL-3.0-only"
 

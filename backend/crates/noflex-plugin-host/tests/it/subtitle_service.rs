@@ -8,8 +8,8 @@
 use std::{sync::Arc, time::Duration};
 
 use noflex_core::{
-    EditionId, LibraryId, MediaFileId, MetadataStatus, SubtitleCodec, UserId, WorkId,
-    model::{ExternalId, ExternalIdKind, WorkKind},
+    EditionId, ExternalId, LibraryId, MediaFileId, MetadataStatus, SubtitleCodec, UserId, WorkId,
+    model::WorkKind,
 };
 use noflex_plugin_host::{
     EngineConfig, PluginRegistry, SubtitleError, SubtitleService, build_engine,
@@ -57,16 +57,14 @@ fn work(
         community_rating: None,
         locked_fields: vec![],
         metadata_provider: None,
+        scan_key: None,
         added_at: now,
         updated_at: now,
     }
 }
 
-fn id(kind: ExternalIdKind, value: &str) -> ExternalId {
-    ExternalId {
-        kind,
-        value: value.into(),
-    }
+fn id(namespace: &str, value: &str) -> ExternalId {
+    ExternalId::new(namespace, value)
 }
 
 /// An episode, S02E06 of a series with a TMDb id, with a 128 KiB file.
@@ -93,7 +91,7 @@ async fn harness(episode_title: &str) -> Option<Harness> {
         WorkKind::Series,
         "Show",
         None,
-        vec![id(ExternalIdKind::Tmdb, "1403")],
+        vec![id("tmdb", "1403")],
     );
     series.year = Some(2013);
     let mut season = work(
@@ -109,16 +107,14 @@ async fn harness(episode_title: &str) -> Option<Harness> {
         WorkKind::Episode,
         episode_title,
         Some(season.id),
-        vec![
-            id(ExternalIdKind::Imdb, "tt4078580"),
-            id(ExternalIdKind::Custom, "/shows/Show/Season 2/e6"),
-        ],
+        vec![id("imdb", "tt4078580")],
     );
     episode.index_number = Some(6);
     for w in [&series, &season, &episode] {
         storage.upsert_work(w).await.expect("work");
     }
     let edition = Edition {
+        chapters_source: Default::default(),
         id: EditionId::new(),
         work_id: episode.id,
         name: "Default".into(),
@@ -187,8 +183,8 @@ async fn the_query_carries_the_file_the_episode_and_its_series() {
     // 128 KiB of zeros hashes to its size alone.
     assert_eq!(
         echoed,
-        "WorkKind::Episode|A Fractured House|Some(2013)|ExternalIdKind::Imdb=tt4078580|\
-         ExternalIdKind::Tmdb=1403|Some(2)|Some(6)|Show.S02E06.mkv|131072|\
+        "WorkKind::Episode|A Fractured House|Some(2013)|imdb=tt4078580|\
+         tmdb=1403|Some(2)|Some(6)|Show.S02E06.mkv|131072|\
          Some(\"0000000000020000\")"
     );
 }

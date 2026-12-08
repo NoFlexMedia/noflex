@@ -4,10 +4,7 @@ use noflex_core::{MediaFileId, UserId, WorkId, events::DomainEvent};
 use noflex_storage::{Storage, domain::Work};
 use uuid::Uuid;
 
-use crate::{
-    bindings::event_consumer::noflex::plugin::types as wit, events::envelope,
-    registry::to_wit_kind_id,
-};
+use crate::{bindings::event_consumer::noflex::plugin::types as wit, events::envelope};
 
 /// One playback-derived occurrence before storage enrichment.
 pub(crate) struct Occurrence {
@@ -135,11 +132,14 @@ pub(crate) async fn episode_place(
 }
 
 fn wit_ids(work: &Work) -> Vec<wit::ExternalId> {
-    work.external_ids
-        .iter()
-        .filter(|id| id.kind != noflex_core::model::ExternalIdKind::Custom)
+    event_ids(&work.external_ids)
+}
+
+/// Ids as an event payload carries them.
+pub(crate) fn event_ids(ids: &[noflex_core::ExternalId]) -> Vec<wit::ExternalId> {
+    ids.iter()
         .map(|id| wit::ExternalId {
-            kind: retag_kind_id(to_wit_kind_id(id.kind)),
+            namespace: id.namespace.clone(),
             value: id.value.clone(),
         })
         .collect()
@@ -187,20 +187,7 @@ pub(crate) fn work_kind_to_wit(k: noflex_core::model::WorkKind) -> wit::WorkKind
         WorkKind::Artist => wit::WorkKind::Artist,
         WorkKind::AudioBook => wit::WorkKind::AudioBook,
         WorkKind::Photo => wit::WorkKind::Photo,
-    }
-}
-
-fn retag_kind_id(k: crate::plugin_types::ExternalIdKind) -> wit::ExternalIdKind {
-    use crate::plugin_types::ExternalIdKind as M;
-    match k {
-        M::Tmdb => wit::ExternalIdKind::Tmdb,
-        M::Tvdb => wit::ExternalIdKind::Tvdb,
-        M::Imdb => wit::ExternalIdKind::Imdb,
-        M::MusicBrainzReleaseGroup => wit::ExternalIdKind::MusicBrainzReleaseGroup,
-        M::MusicBrainzArtist => wit::ExternalIdKind::MusicBrainzArtist,
-        M::MusicBrainzRecording => wit::ExternalIdKind::MusicBrainzRecording,
-        M::AniDb => wit::ExternalIdKind::AniDb,
-        M::Custom => wit::ExternalIdKind::Custom,
+        WorkKind::Book => wit::WorkKind::Book,
     }
 }
 

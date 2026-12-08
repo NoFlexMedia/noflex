@@ -93,6 +93,10 @@
     if (!event.repeat) menu();
     return true;
   }}>
+  <!-- Focus lifts the card off the page: the shadow it casts fades in under it. -->
+  <View y={10} width={size.width} height={size.height - 10} borderRadius={radius.m} color={color.black}
+    shadow={{ color: 0x000000c0, x: 0, y: 22, blur: 48, spread: -4 }}
+    alpha={focused ? 1 : 0} transition={richMotion() ? ringFade : undefined} skipFocus />
   <Artwork {work} {poster} kind={wide ? 'thumb' : 'poster'} width={size.width} height={size.height} />
   {#if data?.played}
     <View x={12} y={12} width={40} height={40} borderRadius={20} color={color.accent}>
